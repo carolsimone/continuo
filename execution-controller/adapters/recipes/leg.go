@@ -1,0 +1,565 @@
+package recipes
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
+	"github.com/carolsimone/continuo/pkg/compileleg"
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/seedreload"
+)
+
+// legPlan is the pod of a release check leg's Job, the files the worker
+// stages for it (into and out of the pod's scratch folders) and where
+// execution-controller keeps each one, by the recipe's id for it.
+type legPlan struct {
+	pod     pod
+	inputs  []recipe.File
+	outputs []recipe.File
+	files   map[string]workerconn.FilePlace
+}
+
+// input adds the input f, kept at location, to p.
+func (p *legPlan) input(f recipe.File, location string) {
+	p.inputs = append(p.inputs, f)
+	p.place(f.ID, workerconn.FilePlace{Location: location})
+}
+
+// output adds the output f, kept at place, to p.
+func (p *legPlan) output(f recipe.File, place workerconn.FilePlace) {
+	p.outputs = append(p.outputs, f)
+	place.Output = true
+	p.place(f.ID, place)
+}
+
+func (p *legPlan) place(id string, place workerconn.FilePlace) {
+	if p.files == nil {
+		p.files = map[string]workerconn.FilePlace{}
+	}
+	p.files[id] = place
+}
+
+// legKinds is the recipe's kind of each leg's Job.
+var legKinds = map[model.Mode]string{
+	model.ModeValidation: recipe.KindValidation,
+	model.ModeSeedBuild:  recipe.KindSeedBuild,
+	model.ModeCompile:    recipe.KindCompile,
+}
+
+// LegRecipe returns the recipe of the Job of one release check leg (a node's
+// validation or seed build, or a release's compile), which the worker
+// follows, with where execution-controller keeps each file it names. The
+// worker stages every file the leg reads and writes, so no container holds
+// continuo's storage keys: a validation's node file (model.CandidateInput), a
+// fix's overlay (model.OverlayInput) and a seed build's candidate parse cache
+// (model.ParseCacheInput) in, a compile's manifest, compiled code archive,
+// compile extras and parse caches out. The one container that holds storage
+// keys is a python-csv node's validation runtime, which reads its own CSV
+// source's header with the Job storage keys, by Secret and key. The Job
+// carries the labels of the leg (app=dbt-job, mode, release-id, node-id,
+// project_name, and schema_name and table_name for a node), its start timeout
+// is the Builder's and its deadline the start timeout plus the leg's timeout;
+// a leg that lays a fix's overlay over the project is marked as running a
+// fix's code (recipe.Job.Fix), and each file a Job of the worker's cluster
+// produced is named by the stamp name the worker stamped it under (the stamp
+// names of service/artifacts). A request whose Job cannot run (an undeclared
+// node type, an unknown validation op, a changed node with no compiled SQL, a
+// team image with no tag, a manifest URI that names no manifest, no
+// validation image or warehouse Secret) and a mode that is no leg are
+// refused, permanently.
+func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (workerconn.RunPlan, error) {
+	kind, ok := legKinds[mode]
+	if !ok {
+		return workerconn.RunPlan{}, errors.Join(events.ErrPermanent, fmt.Errorf("a %s deployment is no release check leg", mode))
+	}
+	params, err := legParamsOf(mode, spec)
+	if err != nil {
+		return workerconn.RunPlan{}, err
+	}
+	var plan legPlan
+	switch mode {
+	case model.ModeValidation:
+		plan, err = validationPod(params)
+	case model.ModeSeedBuild:
+		plan, err = seedBuildPod(params,
+			b.commands.SeedBuildCommand(params.ProjectName, params.TableName, params.CandidateSchema),
+			b.commands.PartialParsePath(params.ProjectName))
+	default:
+		plan, err = compilePod(params, b.commands.CompileCommand(params.ProjectName),
+			b.commands.ParseCommand(params.ProjectName))
+	}
+	if err != nil {
+		return workerconn.RunPlan{}, fmt.Errorf("failed to build the %s recipe: %w", mode, err)
+	}
+	startTimeout, err := recipeSeconds(int64(b.startTimeout.Seconds()))
+	if err != nil {
+		return workerconn.RunPlan{}, fmt.Errorf("job %s: start timeout: %w", params.JobName, err)
+	}
+	deadline, err := recipeSeconds(b.deadline(b.legTimeout))
+	if err != nil {
+		return workerconn.RunPlan{}, fmt.Errorf("job %s: deadline: %w", params.JobName, err)
+	}
+	r := plan.pod.recipe()
+	r.Job = recipe.Job{Name: params.JobName, Kind: kind, Labels: legLabels(mode, params),
+		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true,
+		Fix: params.laysFixCode()}
+	r.Inputs, r.Outputs = plan.inputs, plan.outputs
+	return workerconn.RunPlan{Recipe: r, Files: plan.files}, nil
+}
+
+// legParams are what the Job of one release check leg is built from: the
+// fields of a task's Job a node's leg still needs and the leg's own (the
+// release and node, the candidate schema, the node's compiled SQL).
+type legParams struct {
+	JobName     string
+	ReleaseID   string
+	NodeID      string
+	ProjectName string
+	SchemaName  string
+	TableName   string
+	NodeType    pkg_model.NodeType
+	ImageTag    string
+	// ImageDigest is the digest of the team image, when the release named
+	// one; a compile or seed-build Job runs the team image by it.
+	ImageDigest string
+
+	// ValidationOp selects the runner operation, a value of the validation_op
+	// vocabulary (pkg/domain/model.ValidationOp): build_from_sql,
+	// build_from_columns, check_binds or build_from_prod. ProdSchema is the
+	// source schema for build_from_prod. Both are set per node by
+	// release-controller; an empty op runs build_from_sql.
+	ValidationOp string
+	ProdSchema   string
+
+	CandidateSchema      string
+	CandidateArtifactURI string
+	// CandidateTables are the [schema, relation] pairs of the node's upstream
+	// tables the release check built in the candidate schema; the validation
+	// runtime points each of them at the candidate schema in the node's SQL.
+	CandidateTables [][2]string
+
+	// ManifestS3URI is where the compile's manifest.json is kept, beside
+	// which the compiled code and the compile extras are kept. Set only for a
+	// compile.
+	ManifestS3URI string
+
+	// ParseProdS3URI and ParseCandidateS3URI are where the compile's parse
+	// caches are kept. Empty when the request names no candidate schema, which
+	// leaves the compile without its parse export. A fix's compile keeps no
+	// production parse cache whatever ParseProdS3URI says
+	// (keptProdParseCache).
+	ParseProdS3URI      string
+	ParseCandidateS3URI string
+
+	// SourceOverlayURI locates the source-overlay tarball a fix's release
+	// check lays over a staged copy of the team project before dbt runs. Set
+	// only for the compile and the seed builds of a fix's release check.
+	SourceOverlayURI string
+
+	// DependentsCheck is the check a seed-build pod runs against the seed's
+	// production table in an init container after every other one; the pod
+	// always runs it in report mode. Set only for a seed build.
+	DependentsCheck *seedreload.DependentsCheck
+}
+
+// laysFixCode reports whether p is a leg of a fix's release check that lays
+// the fix's overlay, code no person has reviewed, over the project: its
+// compile or a seed build, not a validation.
+func (p legParams) laysFixCode() bool { return p.SourceOverlayURI != "" }
+
+// legParamsOf maps spec onto the params of a leg's Job. A validation's or
+// seed build's node type must be one the vocabulary declares; a compile,
+// which builds no node, may name none.
+func legParamsOf(mode model.Mode, spec deploy.ValidationJobSpec) (legParams, error) {
+	if mode == model.ModeCompile {
+		return compileParamsOf(spec)
+	}
+	nodeType, err := pkg_model.ParseNodeType(spec.NodeType)
+	if err != nil {
+		return legParams{}, fmt.Errorf("invalid node type %q: %w", spec.NodeType, errors.Join(err, events.ErrPermanent))
+	}
+	return legParams{
+		JobName:              spec.JobName,
+		ReleaseID:            spec.ReleaseID,
+		NodeID:               spec.NodeID,
+		ProjectName:          spec.ProjectName,
+		SchemaName:           spec.SchemaName,
+		TableName:            spec.TableName,
+		NodeType:             nodeType,
+		ImageTag:             spec.ImageTag,
+		ImageDigest:          spec.ImageDigest,
+		CandidateSchema:      spec.CandidateSchema,
+		CandidateArtifactURI: spec.CandidateArtifactURI,
+		CandidateTables:      spec.CandidateTables,
+		ValidationOp:         spec.ValidationOp,
+		ProdSchema:           spec.ProdSchema,
+		SourceOverlayURI:     spec.SourceOverlayURI,
+		DependentsCheck:      spec.DependentsCheck,
+	}, nil
+}
+
+// compileParamsOf maps spec onto the params of a compile's Job. An empty node
+// type is not an error here: a compile builds no node (it compiles the whole
+// project). A node type the vocabulary does not declare is permanent.
+func compileParamsOf(spec deploy.ValidationJobSpec) (legParams, error) {
+	var nodeType pkg_model.NodeType
+	if spec.NodeType != "" {
+		var err error
+		nodeType, err = pkg_model.ParseNodeType(spec.NodeType)
+		if err != nil {
+			return legParams{}, fmt.Errorf("invalid node type %q: %w", spec.NodeType, errors.Join(err, events.ErrPermanent))
+		}
+	}
+	return legParams{
+		JobName:             spec.JobName,
+		ReleaseID:           spec.ReleaseID,
+		NodeID:              spec.NodeID,
+		ProjectName:         spec.ProjectName,
+		NodeType:            nodeType,
+		ImageTag:            spec.ImageTag,
+		ImageDigest:         spec.ImageDigest,
+		ManifestS3URI:       spec.ManifestS3URI,
+		CandidateSchema:     spec.CandidateSchema,
+		ParseProdS3URI:      spec.ParseProdS3URI,
+		ParseCandidateS3URI: spec.ParseCandidateS3URI,
+		SourceOverlayURI:    spec.SourceOverlayURI,
+	}, nil
+}
+
+// legLabels are the labels of a leg's Job: app=dbt-job, the leg's mode, its
+// release and node and its project, and, for a node's validation or seed
+// build, its schema and table, each a valid label value.
+func legLabels(mode model.Mode, p legParams) map[string]string {
+	labels := map[string]string{
+		recipe.AppLabel:  recipe.JobApp,
+		recipe.ModeLabel: string(mode),
+		"release-id":     labelValue(p.ReleaseID),
+		"node-id":        labelValue(p.NodeID),
+		"project_name":   p.ProjectName,
+	}
+	if mode != model.ModeCompile {
+		labels["schema_name"] = p.SchemaName
+		labels["table_name"] = labelValue(p.TableName)
+	}
+	return labels
+}
+
+// validationPod lays out the plan of a validation node's Job.
+//
+// A validation runs the external continuo-python-runtime-<engine> image
+// (PostgreSQL and Trino today) that bakes one engine adapter — never the
+// per-project team image. The SRE selects the engine at deploy time
+// (Helm/compose) via VALIDATION_IMAGE; the container runs it with an explicit
+// command (model.ValidationCommand), because the image's default command runs
+// the python-node harness rather than the validation runner, as the nonroot
+// profile. The warehouse connection is the keys of the operator-owned Secret
+// VALIDATION_WAREHOUSE_SECRET names, so the warehouse credentials are owned by
+// the operator and separate from execution-controller's own database. The
+// dbt-running team containers get this same Secret — it is the single
+// warehouse connection for validation and dbt Jobs alike.
+//
+// build_from_sql and check_binds nodes read the node's compiled SQL, as its
+// project's compile Job stored it, from CANDIDATE_SQL_PATH; build_from_columns
+// (Python) nodes read their validation spec from CANDIDATE_SPEC_PATH. The
+// worker's stage-in step stages the file, the recipe's input
+// model.CandidateInput, in the candidate folder, so the runtime container
+// holds no storage keys for it, and CANDIDATE_TABLES tells the runtime which
+// upstream tables to point at the candidate schema (stagedValidationPod).
+// build_from_prod nodes read no file: their pod is the runtime container
+// alone, with no storage keys.
+func validationPod(p legParams) (legPlan, error) {
+	image, err := validationImage("node " + p.NodeID)
+	if err != nil {
+		return legPlan{}, err
+	}
+
+	// Without the warehouse Secret the validation cannot connect, so the node
+	// fails permanently with an actionable reason rather than a pod that can
+	// only error.
+	warehouse, err := warehouseSecret("node " + p.NodeID)
+	if err != nil {
+		return legPlan{}, err
+	}
+
+	op := pkg_model.ValidationOp(p.ValidationOp)
+	if op == "" {
+		op = pkg_model.ValidationOpBuildFromSQL
+	}
+
+	main := recipe.Container{
+		Name:    "dbt-job",
+		Image:   image,
+		Command: model.ValidationCommand(p.NodeType, p.TableName),
+		// The environment every validation op gets.
+		Env: []recipe.EnvVar{
+			{Name: "RELEASE_ID", Value: p.ReleaseID},
+			{Name: "NODE_ID", Value: p.NodeID},
+			{Name: "PROJECT_NAME", Value: p.ProjectName},
+			{Name: "SCHEMA", Value: p.SchemaName},
+			{Name: "TABLE_NAME", Value: p.TableName},
+			{Name: "JOB_NAME", Value: p.JobName},
+			{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
+			{Name: "VALIDATION_OP", Value: string(op)},
+			{Name: "PROD_SCHEMA", Value: p.ProdSchema},
+		},
+		Secrets: []string{warehouse},
+		Profile: recipe.ProfileNonroot,
+	}
+
+	switch op {
+	case pkg_model.ValidationOpBuildFromProd:
+		// No candidate SQL, no storage keys, single container.
+		return legPlan{pod: onlyPod(main)}, nil
+
+	case pkg_model.ValidationOpBuildFromSQL, pkg_model.ValidationOpCheckBinds:
+		// The node's compiled SQL, as dbt wrote it, is staged in the candidate
+		// folder; the runtime points each table of CANDIDATE_TABLES at the
+		// candidate schema and runs it: build_from_sql builds it WITH NO DATA,
+		// check_binds (a dbt test's bind check) only EXPLAINs it. Changed models,
+		// snapshots and tests always carry an artifact; nodes without one
+		// (unchanged upstreams, seeds) use build_from_prod.
+		if p.CandidateArtifactURI == "" {
+			return legPlan{}, fmt.Errorf("%w: candidate_artifact_uri missing from %s validation job params for node %s: "+
+				"the release's topology does not say where the node's compiled SQL is; submit the release again",
+				events.ErrPermanent, op, p.NodeID)
+		}
+		return stagedValidationPod(main, p, "CANDIDATE_SQL_PATH", candidateCompiledSQLName)
+
+	case pkg_model.ValidationOpBuildFromColumns:
+		// Python nodes: the node's validation spec (declared reads and output
+		// columns) is staged in the candidate folder; the runtime points each
+		// read at the candidate schema, bind-checks it and creates the empty
+		// typed table. A python-csv node's runtime also reads its CSV file's
+		// header, so its container alone keeps the storage keys
+		// (stagedValidationPod).
+		if p.CandidateArtifactURI == "" {
+			return legPlan{}, fmt.Errorf("%w: candidate_artifact_uri missing from build_from_columns validation job params for node %s",
+				events.ErrPermanent, p.NodeID)
+		}
+		return stagedValidationPod(main, p, "CANDIDATE_SPEC_PATH", candidateSpecName)
+
+	default:
+		return legPlan{}, fmt.Errorf("%w: unknown validation_op %q for node %s",
+			events.ErrPermanent, op, p.NodeID)
+	}
+}
+
+// The candidate folder of a validation Job: a scratch folder the worker's
+// stage-in step writes the node's file into and the runtime container reads,
+// read-only.
+const (
+	candidateScratch         = "candidate"
+	candidateDir             = "/candidate"
+	candidateCompiledSQLName = "compiled.sql"
+	candidateSpecName        = "spec.json"
+)
+
+// stagedValidationPod is the plan of a validation Job whose runtime reads a
+// staged file: the worker stages p.CandidateArtifactURI, the required input
+// model.CandidateInput, as name in the candidate folder (a dbt node's
+// compiled SQL named by the stamp name the worker stamped it under as its
+// compile staged it out), and the main container gets its path as pathEnv
+// and the node's table list as CANDIDATE_TABLES. A python-csv node's main
+// container also reads its CSV source's header with the Job storage keys, by
+// Secret and key (withStorageKeys).
+func stagedValidationPod(main recipe.Container, p legParams, pathEnv, name string) (legPlan, error) {
+	tables := p.CandidateTables
+	if tables == nil {
+		tables = [][2]string{}
+	}
+	tablesJSON, err := json.Marshal(tables)
+	if err != nil {
+		return legPlan{}, fmt.Errorf("%w: encode the candidate tables of node %s: %w", events.ErrPermanent, p.NodeID, err)
+	}
+	main.Env = append(main.Env,
+		recipe.EnvVar{Name: pathEnv, Value: path.Join(candidateDir, name)},
+		recipe.EnvVar{Name: "CANDIDATE_TABLES", Value: string(tablesJSON)},
+	)
+	if p.NodeType == pkg_model.NodeTypePythonCsv {
+		withStorageKeys(&main)
+	}
+	main.Mounts = append(main.Mounts, recipe.Mount{Scratch: candidateScratch, Path: candidateDir, ReadOnly: true})
+	plan := legPlan{pod: pod{scratch: []string{candidateScratch}, main: main}}
+	withTmps(&plan.pod)
+	input := recipe.File{ID: model.CandidateInput, Scratch: candidateScratch, Name: name}
+	if name == candidateCompiledSQLName {
+		// The node's compiled SQL is a member of the compiled code archive
+		// that the compile of the release it is stored under produced and the
+		// worker stamped; a Python node's spec is written on continuo's side.
+		if input.StampName, err = artifacts.CompiledSQLStampName(p.CandidateArtifactURI); err != nil {
+			return legPlan{}, fmt.Errorf("%w: node %s: %w", events.ErrPermanent, p.NodeID, err)
+		}
+	}
+	plan.input(input, p.CandidateArtifactURI)
+	return plan, nil
+}
+
+// onlyPod is the pod of one container, main, and its /tmp.
+func onlyPod(main recipe.Container) pod {
+	p := pod{main: main}
+	withTmps(&p)
+	return p
+}
+
+// seedBuildPod lays out the plan of a seed-build Job: the team image (the
+// release's, by digest when it named one) runs the project's seed-build
+// command with the warehouse Secret and DBT_TARGET_SCHEMA=<CandidateSchema>,
+// so the generate_schema_name macro materializes the seed into the candidate
+// schema. ImageTag must be non-empty: the team image must be explicitly
+// versioned.
+//
+// When p.SourceOverlayURI is non-empty (a fix's release check), the worker
+// stages the fix's overlay, the required input model.OverlayInput, into the
+// shared folder, and the "overlay" initContainer (the s3-sidecar image, no
+// storage keys) lays the proposed files out in /shared/overlay and writes the
+// paths the fix removes, when it removes any, to /shared/overlay-delete-paths
+// (OVERLAY_DELETE_LIST); the pod gets a writable workdir scratch folder, and
+// the team container runs its command through continuo-dbt (overlayCommand),
+// as one plain command, so `dbt seed` loads the proposed CSV from a copy of
+// the project with the overlay laid over it and the listed paths removed,
+// rather than the checked-in one; the continuo-dbt-setup init container
+// (withContinuoDbt) copies the program from continuo's own image first.
+//
+// The team container writes only into scratch folders (withDbtScratch): its
+// target folder at the directory of the project's partial_parse.msgpack
+// (partialParsePath), or, under an overlay, the target folder of
+// continuo-dbt's copy, and its log folder. When S3_BUCKET is set, the worker
+// stages the release's candidate parse cache, the optional input
+// model.ParseCacheInput, into the target folder before every container, so
+// dbt reuses it (under an overlay continuo-dbt's copy takes it along with the
+// rest of the project); one copy serves every seed build of the release on
+// the worker.
+//
+// When p.DependentsCheck is set, the "dependents-check" initContainer runs
+// last, against the seed's production relation, in report mode whatever mode
+// the request names: the leg's result never depends on the check's findings,
+// as the runner exits 0 in report mode by itself, and only a crash below the
+// runner fails the leg.
+func seedBuildPod(p legParams, command []string, partialParsePath string) (legPlan, error) {
+	if p.ImageTag == "" {
+		return legPlan{}, fmt.Errorf("%w: image_tag missing from seed-build job params for project %s",
+			events.ErrPermanent, p.ProjectName)
+	}
+
+	image, err := dbtTeamImage(p.ProjectName, p.ImageTag, p.ImageDigest)
+	if err != nil {
+		return legPlan{}, err
+	}
+	warehouse, err := warehouseSecret("seed-build job " + p.JobName)
+	if err != nil {
+		return legPlan{}, err
+	}
+
+	var plan legPlan
+	plan.pod.main = recipe.Container{
+		Name:    "dbt-job",
+		Image:   image,
+		Command: command,
+		Env: []recipe.EnvVar{
+			{Name: "RELEASE_ID", Value: p.ReleaseID},
+			{Name: "NODE_ID", Value: p.NodeID},
+			{Name: "PROJECT_NAME", Value: p.ProjectName},
+			{Name: "SCHEMA", Value: p.SchemaName},
+			{Name: "TABLE_NAME", Value: p.TableName},
+			{Name: "JOB_NAME", Value: p.JobName},
+			{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
+		},
+		Secrets: []string{warehouse},
+		Profile: recipe.ProfileBase,
+	}
+	withDbtScratch(&plan.pod, partialParsePath)
+
+	if p.laysFixCode() {
+		// A fix's release check: the overlay container lays the proposed files
+		// into /shared/overlay and writes the paths the fix removes to
+		// /shared/overlay-delete-paths, and continuo-dbt copies the project
+		// into the team container's workdir, lays the files over the copy,
+		// removes the listed paths from it, and seeds from there, so a
+		// proposed seed CSV is what gets loaded.
+		team := &plan.pod.main
+		plan.pod.inits = append(plan.pod.inits, overlayContainer())
+		plan.pod.scratch = append(plan.pod.scratch, sharedScratch, workdirScratch(team.Name))
+		team.Mounts = append(team.Mounts, sharedMount(), workdirMount(team.Name))
+		team.Command = overlayCommand(overlayWorkDir, command)
+		setEnv(team, "DBT_TARGET_PATH", targetPath(overlayWorkDir, partialParsePath))
+		withContinuoDbt(&plan.pod, team.Name)
+		plan.input(overlayInput(p), p.SourceOverlayURI)
+	}
+
+	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
+		plan.input(recipe.File{ID: model.ParseCacheInput, Scratch: parseCacheScratch,
+			Name: path.Base(partialParsePath), Optional: true,
+			CacheKey:  "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,
+			StampName: artifacts.ParseCacheCandidateStampName(p.ProjectName, p.ReleaseID)},
+			artifacts.ParseCacheCandidateURI(bucket, p.ProjectName, p.ReleaseID))
+	}
+
+	if p.DependentsCheck != nil {
+		report := *p.DependentsCheck
+		report.Mode = seedreload.ReportMode
+		check, err := dependentsCheckContainer(report, p.NodeID)
+		if err != nil {
+			return legPlan{}, err
+		}
+		plan.pod.inits = append(plan.pod.inits, check)
+	}
+
+	withTmps(&plan.pod)
+	return plan, nil
+}
+
+// overlayDir is where the overlay initContainer lays out a fix's proposed
+// files (its OVERLAY_DEST), for the team-image containers to lay over their
+// staged project.
+const overlayDir = "/shared/overlay"
+
+// overlayArchiveName is the name the worker stages a fix's overlay under in
+// the shared folder, and overlayArchive the path the overlay initContainer
+// reads it from (its OVERLAY_ARCHIVE).
+const (
+	overlayArchiveName = "overlay.tar.gz"
+	overlayArchive     = sharedDir + "/" + overlayArchiveName
+)
+
+// overlayDeleteList is the file the overlay initContainer writes (its
+// OVERLAY_DELETE_LIST) when the overlay removes files: one project-relative
+// path per line, each a file that must not exist in the staged project. It
+// lies outside overlayDir, so laying the overlay over the staged project never
+// copies the list into it. An overlay that removes nothing leaves it unwritten.
+const overlayDeleteList = "/shared/overlay-delete-paths"
+
+// overlayInput is the recipe's input of a fix's overlay, which the worker
+// stages into the shared folder: required, and kept once on the worker for
+// every Job of the release (the compile and each seed build).
+func overlayInput(p legParams) recipe.File {
+	return recipe.File{ID: model.OverlayInput, Scratch: sharedScratch, Name: overlayArchiveName,
+		CacheKey: "overlay/" + p.ProjectName + "/" + p.ReleaseID}
+}
+
+// overlayContainer is the "overlay" initContainer of a fix's compile and seed
+// build: the s3-sidecar image, with no storage keys, reads the overlay the
+// worker staged (OVERLAY_ARCHIVE), lays the proposed files out in overlayDir
+// and writes the paths the fix removes to overlayDeleteList.
+func overlayContainer() recipe.Container {
+	return recipe.Container{
+		Name:    compileleg.OverlayContainer,
+		Image:   s3SidecarImage(),
+		Command: []string{"python", "/overlay_unpacker.py"},
+		Env: []recipe.EnvVar{
+			{Name: "OVERLAY_ARCHIVE", Value: overlayArchive},
+			{Name: "OVERLAY_DEST", Value: overlayDir},
+			{Name: "OVERLAY_DELETE_LIST", Value: overlayDeleteList},
+		},
+		Mounts:  []recipe.Mount{sharedMount()},
+		Profile: recipe.ProfileNonroot,
+	}
+}

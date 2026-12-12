@@ -14,9 +14,9 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/commandcfg"
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	ecredis "github.com/carolsimone/continuo/execution-controller/adapters/redis"
-	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/events"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
@@ -31,41 +31,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// jobsHolding is a Job cache, and the Kubernetes API behind it, holding one
-// Job, labelled with a task and an attempt.
-type jobsHolding struct {
-	name, taskID, attempt string
-}
-
-func (jobsHolding) Synced() bool { return true }
-func (j jobsHolding) JobNames() []string {
-	if j.name == "" {
-		return nil
-	}
-	return []string{j.name}
-}
-func (j jobsHolding) Observe(name string) model.JobObservation {
-	if name != j.name || j.name == "" {
-		return model.JobObservation{}
-	}
-	return model.JobObservation{JobPresent: true, JobTaskID: j.taskID, JobAttempt: j.attempt}
-}
-func (j jobsHolding) ObserveLive(_ context.Context, name string) (model.JobObservation, error) {
-	return j.Observe(name), nil
-}
-func (j jobsHolding) ObserveRun(context.Context, string) (model.RunObservation, error) {
-	if j.name == "" {
-		return model.RunObservation{}, nil
-	}
-	return model.NewRunObservation(map[string]model.JobObservation{j.name: j.Observe(j.name)}), nil
-}
-
 type dispatchFlow struct {
 	t       *testing.T
 	db      *sqlx.DB
 	runID   uuid.UUID
 	taskID  uuid.UUID
-	jobs    jobsHolding
 	stops   *countedStops
 	seq     int
 	handler func(context.Context, goredis.XMessage) error
@@ -73,14 +43,10 @@ type dispatchFlow struct {
 
 func newDispatchFlow(t *testing.T, db *sqlx.DB) *dispatchFlow {
 	f := &dispatchFlow{t: t, db: db, runID: uuid.New(), taskID: uuid.New(), stops: &countedStops{}}
-	f.rebind()
-	return f
-}
-
-func (f *dispatchFlow) rebind() {
 	logger := testDispatchLogger()
 	newUoW := func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(f.db, logger) }
-	f.handler = ecredis.NewTaskDispatchBinding(newUoW, handlers.NewTaskDispatchHandler(f.jobs, f.jobs, commandcfg.Defaults(), f.stops, false, logger), logger)
+	f.handler = ecredis.NewTaskDispatchBinding(newUoW, handlers.NewTaskDispatchHandler(commandcfg.Defaults(), f.stops, false, logger), logger)
+	return f
 }
 
 // dispatch delivers one task.dispatch:v1 entry of attempt n, as a new outbox
@@ -143,8 +109,8 @@ func (f *dispatchFlow) reports() []pkgevents.TaskStatusReport {
 	return out
 }
 
-// A new dispatch is accepted once: queued for its Job and reported queued; a
-// repeated dispatch is answered with the same report and creates nothing.
+// A new dispatch is accepted once: queued for the worker and reported queued;
+// a repeated dispatch is answered with the same report and creates nothing.
 func TestTaskDispatch_AnAttemptIsAcceptedOnceAndARepeatIsAnsweredFromIt(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -177,8 +143,9 @@ func TestTaskDispatch_AnOlderAttemptCreatesNothing(t *testing.T) {
 	assert.Len(t, f.reports(), 1)
 }
 
-// A question about an attempt run-controller knows as acknowledged, of which nothing is
-// held, is answered attempt_lost, and the answer is kept.
+// A question about an attempt run-controller knows as acknowledged, of which
+// nothing is held, of a tenant with no worker, is answered attempt_lost, and
+// the answer is kept.
 func TestTaskDispatch_AnAcknowledgedAttemptWithNoTraceIsLost(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -197,71 +164,51 @@ func TestTaskDispatch_AnAcknowledgedAttemptWithNoTraceIsLost(t *testing.T) {
 	}
 }
 
-// With no record but the attempt's Job present, the record is rebuilt, holding
-// Job capacity, and the observer follows the Job from there.
-func TestTaskDispatch_TheJobOfTheAttemptRebuildsItsRecord(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
-	f := newDispatchFlow(t, db)
-	f.jobs = jobsHolding{name: jobNameOf(f.runID, 1), taskID: f.taskID.String(), attempt: "1"}
-	f.rebind()
-
-	f.dispatch(1, "running", nil)
-
-	assert.Equal(t, []attemptRow{{Attempt: 1, Status: "starting"}}, f.rows())
-	require.Len(t, f.reports(), 1)
-	assert.Equal(t, pkgmodel.AttemptStatusQueued, f.reports()[0].Status)
-}
-
-// A dispatch that cannot run is recorded failed with why; it is never retried.
-func TestTaskDispatch_ADispatchThatCannotRunIsRecordedFailed(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
-	f := newDispatchFlow(t, db)
-
-	f.dispatch(0, "dispatched", func(p *pkgevents.TaskDispatch) { p.NodeType = "dbt-macro" })
-
-	assert.Equal(t, []attemptRow{{Attempt: 0, Status: "failed", Reason: "invalid_node_type"}}, f.rows())
-	require.Len(t, f.reports(), 1)
-	assert.Equal(t, "invalid", f.reports()[0].FailureClass)
-}
-
-// A dispatch refused while it carries the name of another task's running Job
-// is answered from its own stored report when repeated, and the Job stays its
-// owner's: both lookups by the name return the running deployment.
-func TestTaskDispatch_ARefusedDispatchOfARunningJobsNameLeavesTheJobToItsOwner(t *testing.T) {
+// A question about an acknowledged attempt with no record, of a tenant that
+// has a worker, is claimed from that worker: the record is rebuilt starting
+// on the worker, holding Job capacity, a Claim of it is written in the same
+// transaction, and the dispatch is answered queued until the worker answers.
+func TestTaskDispatch_AnAcknowledgedAttemptWithNoRecordIsClaimedFromTheWorker(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
 	ctx := context.Background()
 	f := newDispatchFlow(t, db)
-	name := jobNameOf(f.runID, 0)
-	repo := postgres.NewDeploymentsRepository(db, testDispatchLogger())
-	owner := model.NewDeployment(command.DeployTask{TenantID: "default", TaskID: uuid.NewString(), RunID: uuid.NewString(),
-		ScheduleName: "daily", ProjectName: "dbt", SchemaName: "public", TableName: "orders", JobName: name,
-		NodeType: "dbt-model", Operation: "run", ImageTag: "sha-abc", TimeoutSeconds: 3600}, nil, time.Now().Add(-time.Minute))
-	require.NoError(t, repo.Add(ctx, owner))
-	require.NoError(t, owner.Reserve())
-	require.NoError(t, owner.MarkStarted(time.Now().Add(-time.Minute)))
-	_, err := owner.MarkRunning()
+	conns := postgres.NewWorkerConnectionRepository(db)
+	lease, _, err := conns.Take(ctx, workerconn.Taking{Identity: workerconn.Identity{TenantID: "default", WorkerID: "worker"},
+		Instance: "ec-1"}, time.Minute)
 	require.NoError(t, err)
-	require.NoError(t, repo.Save(ctx, owner))
+	require.NoError(t, conns.Release(ctx, "ec-1", lease, workerconn.DisconnectWorkerClosed))
 
+	f.dispatch(1, "running", nil)
+
+	assert.Equal(t, []attemptRow{{Attempt: 1, Status: "starting"}}, f.rows())
+	got, found, err := postgres.NewDeploymentsRepository(db, testDispatchLogger()).LoadByTaskAttempt(ctx, f.taskID.String(), 1)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "worker", got.WorkerID())
+	assert.Equal(t, 1, countRows(t, db, `SELECT count(*) FROM worker_intents
+		WHERE kind = 'claim' AND deployment_id = $1 AND tenant_id = 'default' AND worker_id = 'worker'`, got.ID()))
+	require.Len(t, f.reports(), 1)
+	assert.Equal(t, pkgmodel.AttemptStatusQueued, f.reports()[0].Status)
+}
+
+// A dispatch that cannot run is recorded failed with why; it is never
+// retried, and a repeat is answered from the stored report.
+func TestTaskDispatch_ADispatchThatCannotRunIsRecordedFailed(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	f := newDispatchFlow(t, db)
 	undeclared := func(p *pkgevents.TaskDispatch) { p.NodeType = "dbt-macro" }
+
 	f.dispatch(0, "dispatched", undeclared)
 	f.dispatch(0, "dispatched", undeclared)
 
 	assert.Equal(t, []attemptRow{{Attempt: 0, Status: "failed", Reason: "invalid_node_type"}}, f.rows())
 	reps := f.reports()
 	require.Len(t, reps, 2)
-	assert.Equal(t, reps[0], reps[1], "the repeat is answered from the stored report")
+	assert.Equal(t, "invalid", reps[0].FailureClass)
 	assert.Equal(t, "invalid_node_type", reps[0].FailureReason)
-	assert.Equal(t, name, reps[0].JobName, "the report names the dispatch's Job")
-	got, err := repo.LoadByJobName(ctx, name)
-	require.NoError(t, err)
-	assert.Equal(t, owner.ID(), got.ID())
-	got, err = postgres.NewObservedDeployments(db, testDispatchLogger()).GetByJobName(ctx, name)
-	require.NoError(t, err)
-	assert.Equal(t, owner.ID(), got.ID())
+	assert.Equal(t, reps[0], reps[1], "the repeat is answered from the stored report")
 }
 
 // fence fences the flow's run as the run.cancelled:v1 consumer does, in one
@@ -272,8 +219,7 @@ func (f *dispatchFlow) fence() {
 	logger := testDispatchLogger()
 	u := postgres.NewPostgresUnitOfWork(f.db, logger)
 	require.NoError(f.t, u.Begin(ctx))
-	_, err := handlers.NewRunCancelledHandler(f.jobs, &committedDeletes{t: f.t, db: f.db, statuses: map[string]string{}},
-		noStopMetrics{}, logger, nil).Handle(ctx, u, events.RunCancelled{RunID: f.runID}, uuid.Nil)
+	err := handlers.NewRunCancelledHandler(noStopMetrics{}, logger, nil).Handle(ctx, u, events.RunCancelled{RunID: f.runID}, uuid.Nil)
 	if err != nil {
 		_ = u.Rollback()
 		require.NoError(f.t, err)
@@ -281,9 +227,9 @@ func (f *dispatchFlow) fence() {
 	require.NoError(f.t, u.Commit())
 }
 
-// A dispatch of a fenced run creates no Job: the attempt is stored done with
-// the outcome stopped and reported stopped, and a repeated dispatch is
-// answered with that report.
+// A dispatch of a fenced run hands nothing to the worker: the attempt is
+// stored done with the outcome stopped and reported stopped, and a repeated
+// dispatch is answered with that report.
 func TestTaskDispatch_AFencedRunsDispatchIsStoredStopped(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -299,6 +245,7 @@ func TestTaskDispatch_AFencedRunsDispatchIsStoredStopped(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, model.OutcomeStopped, got.Outcome())
 	assert.Nil(t, got.DeployedAt(), "no Job was created")
+	assert.Zero(t, countRows(t, db, `SELECT count(*) FROM worker_intents`), "no intent is written")
 	reps := f.reports()
 	require.Len(t, reps, 2, "the answer and the repeat")
 	for _, r := range reps {
@@ -307,28 +254,6 @@ func TestTaskDispatch_AFencedRunsDispatchIsStoredStopped(t *testing.T) {
 	}
 	assert.Equal(t, reps[0].QueuedAt, reps[1].QueuedAt, "a repeat is the stored report")
 	assert.Equal(t, 1, f.stops.stopped, "the attempt is counted stopped once, not again for the repeat")
-}
-
-// A dispatch of a fenced run whose Job exists adopts the Job as terminating
-// with the stop recorded: the observer deletes it and reports the attempt
-// stopped once its pods are gone. The dispatch is answered queued meanwhile.
-func TestTaskDispatch_AFencedRunsDispatchWithALiveJobIsAdoptedTerminating(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
-	f := newDispatchFlow(t, db)
-	f.fence()
-	f.jobs = jobsHolding{name: jobNameOf(f.runID, 0), taskID: f.taskID.String(), attempt: "0"}
-	f.rebind()
-
-	f.dispatch(0, "running", nil)
-
-	assert.Equal(t, []attemptRow{{Attempt: 0, Status: "terminating"}}, f.rows())
-	got, err := postgres.NewDeploymentsRepository(db, testDispatchLogger()).LoadByJobName(context.Background(), jobNameOf(f.runID, 0))
-	require.NoError(t, err)
-	assert.NotNil(t, got.Facts().StopRequestedAt)
-	reps := f.reports()
-	require.Len(t, reps, 1)
-	assert.Equal(t, pkgmodel.AttemptStatusQueued, reps[0].Status)
 }
 
 // A dispatch that was accepted before its run was fenced keeps its row; the

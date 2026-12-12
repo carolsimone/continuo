@@ -38,10 +38,9 @@ def test_hydrates_dest_and_writes_termination_message(tmp_path, monkeypatch):
 
 
 def test_hydrates_when_dest_dir_preexists_and_is_not_owned(tmp_path, monkeypatch):
-    """Regression test for the production layout: PARSE_CACHE_DEST's directory
-    is always the "parse-cache" emptyDir's mount root (see
-    parseCacheInitContainer/CreateQueryJob), which kubelet creates — and
-    already leaves world-writable — before this container starts. This
+    """Regression test for the pod layout: PARSE_CACHE_DEST's directory is
+    always the "parse-cache" emptyDir's mount root, which kubelet creates —
+    and already leaves world-writable — before this container starts. This
     sidecar does not own that directory and runs with every Linux capability
     dropped, so a chmod attempt against it fails with EPERM (os.makedirs(...,
     exist_ok=True) against an already-existing directory does not confer

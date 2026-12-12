@@ -1,7 +1,9 @@
 package k8sjobs_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"flag"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,30 +12,23 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
-	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-// goldenDir holds the golden files execution-controller's tests write: for
-// each kind of dbt task and each Python kind, <case>.recipe.json, its recipe,
-// and <case>.execution-controller-job.json, execution-controller's Job of the
-// same attempt.
-const goldenDir = "../../../pkg/recipe/testdata/"
+var updateGolden = flag.Bool("update", false, "rewrite the golden Jobs under testdata")
 
-// goldenCases are the kinds of dbt task and the Python kinds the golden files
-// describe.
-var goldenCases = []string{
-	"dbt-run", "dbt-test", "dbt-build", "dbt-full-refresh",
-	"seed-dependents-check", "seed-full-refresh-override", "seed-load-trino",
-	"python-node", "python-csv", "python-api",
-}
+// goldenRecipeDir holds the golden recipes execution-controller's tests
+// write, <case>.recipe.json, one for each kind of Job the worker runs;
+// goldenJobDir holds the Job the worker builds from each, <case>.job.json.
+const (
+	goldenRecipeDir = "../../../pkg/recipe/testdata/"
+	goldenJobDir    = "testdata/"
+)
 
 // goldenImage and goldenFileURL are the worker's image and the address of its
 // file port, which its stage steps run from and reach.
@@ -51,14 +46,23 @@ const (
 	goldenRuntime     = "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07"
 )
 
-// goldenNow is when the golden Jobs are created.
+// goldenNow is when the golden Jobs are created, goldenAttempt the attempt
+// and goldenIntent the Run intent each one is created for.
 var goldenNow = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+
+const (
+	goldenAttempt = "3f9c2a7e-attempt"
+	goldenIntent  = 1041
+)
+
+// goldenLinkKey is the key the golden Jobs' file links are signed with:
+// fixed, so each link's token, and with it each golden Job, is the same on
+// every run.
+var goldenLinkKey = bytes.Repeat([]byte{0x2a}, filelink.KeyBytes)
 
 func goldenSettings(t testing.TB) k8sjobs.Settings {
 	t.Helper()
-	key, err := filelink.NewKey()
-	require.NoError(t, err)
-	links, err := filelink.NewSigner(key)
+	links, err := filelink.NewSigner(goldenLinkKey)
 	require.NoError(t, err)
 	return k8sjobs.Settings{Namespace: "continuo-jobs", WorkerID: "worker", JobServiceAccount: "continuo-job",
 		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}, ScratchSizeLimitBytes: 10 << 30,
@@ -66,109 +70,51 @@ func goldenSettings(t testing.TB) k8sjobs.Settings {
 			AllowedImages: []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"}, MaxDeadlineSeconds: 612000}}
 }
 
+// goldenCases are the names of the golden recipes: every <case>.recipe.json
+// of goldenRecipeDir.
+func goldenCases(t testing.TB) []string {
+	t.Helper()
+	paths, err := filepath.Glob(goldenRecipeDir + "*.recipe.json")
+	require.NoError(t, err)
+	require.NotEmpty(t, paths, "no golden recipe in %s", goldenRecipeDir)
+	cases := make([]string, 0, len(paths))
+	for _, p := range paths {
+		cases = append(cases, strings.TrimSuffix(filepath.Base(p), ".recipe.json"))
+	}
+	return cases
+}
+
 func readGoldenRecipe(t testing.TB, name string) recipe.Recipe {
 	t.Helper()
-	raw, err := os.ReadFile(goldenDir + name + ".recipe.json") //nolint:gosec // G304: one of the golden files execution-controller's tests write.
+	raw, err := os.ReadFile(goldenRecipeDir + name + ".recipe.json") //nolint:gosec // G304: one of the golden recipes execution-controller's tests write.
 	require.NoError(t, err)
 	r, err := recipe.Decode(raw)
 	require.NoError(t, err)
 	return r
 }
 
-// plannedChanges applies to execution-controller's Job of a task the changes
-// the worker's Job makes on purpose:
-//   - in place of the hydrate-parse-cache init container and its /tmp, the
-//     worker's stage-in step, first, run from the worker's image as
-//     continuo's own images run, which reads the parse cache through the
-//     worker's file port with a link that works until the Job's deadline, so
-//     the pod holds no storage keys (continuo-dbt copies the project, the
-//     staged parse cache with it, only when the dbt container runs, after
-//     every init container), and which names the stamp the parse cache must
-//     match, since the dbt container reads it with the warehouse Secret;
-//   - every image pulled only when the node lacks it: a recipe holds no pull
-//     policy, and an image named by digest is the same image whatever the
-//     policy;
-//   - the worker's label on the Job and its pod, which keeps the Job out of
-//     execution-controller's own watch;
-//   - the worker's notes on the Job: the attempt, the Run intent, the
-//     recipe's time limits and its inputs;
-//   - the pod's termination grace period set to workerprotocol.PodStopGrace,
-//     the value execution-controller counts on when it settles an attempt of
-//     an offline worker (Kubernetes' default, written out);
-//   - Kubernetes' own time-to-live a week past the worker's debugging window
-//     (none in these settings), a last resort: the worker deletes the Job
-//     once its exit record is stored and the debugging window passed;
-//   - every scratch folder limited to the worker's size (10Gi in these
-//     settings).
-func plannedChanges(t *testing.T, s k8sjobs.Settings, job *batchv1.Job) {
-	t.Helper()
-	spec := &job.Spec.Template.Spec
-	staged := false
-	for i, c := range spec.InitContainers {
-		if c.Name != "hydrate-parse-cache" {
-			continue
-		}
-		staged = true
-		token := s.Steps.Links.Token(filelink.Link{Job: job.Name, Attempt: "3f9c2a7e-attempt", File: "parse-cache",
-			CacheKey: "parse-cache/sales/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
-			Expires:  goldenNow.Add(4500 * time.Second), Stamped: true,
-			StampName: recipe.StampName{Path: "sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack"}})
-		files := `[{"file":"parse-cache","url":"` + goldenFileURL + `/files/` + token +
-			`","path":"/stage/parse-cache/partial_parse.msgpack","optional":true}]`
-		stageIn := c.DeepCopy()
-		stageIn.Name, stageIn.Image, stageIn.Command = "stage-in", goldenImage, []string{"worker", "stage-in"}
-		stageIn.Env = []corev1.EnvVar{{Name: "CONTINUO_STAGE_FILES", Value: files}}
-		stageIn.VolumeMounts = []corev1.VolumeMount{{Name: "parse-cache", MountPath: "/stage/parse-cache"}}
-		spec.InitContainers = append([]corev1.Container{*stageIn}, slices.Delete(spec.InitContainers, i, i+1)...)
-		break
-	}
-	spec.Volumes = slices.DeleteFunc(spec.Volumes, func(v corev1.Volume) bool { return v.Name == "tmp-hydrate-parse-cache" })
-	for _, v := range spec.Volumes {
-		v.EmptyDir.SizeLimit = resource.NewQuantity(s.ScratchSizeLimitBytes, resource.BinarySI)
-	}
-	for _, list := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
-		for i := range list {
-			list[i].ImagePullPolicy = corev1.PullIfNotPresent
-		}
-	}
-	grace := int64(workerprotocol.PodStopGrace.Seconds())
-	spec.TerminationGracePeriodSeconds = &grace
-	job.Labels[recipe.WorkerLabel] = "worker"
-	job.Spec.Template.Labels[recipe.WorkerLabel] = "worker"
-	job.Annotations = map[string]string{
-		"continuo-worker/attempt":               "3f9c2a7e-attempt",
-		"continuo-worker/intent":                "1041",
-		"continuo-worker/start-timeout-seconds": "900",
-		"continuo-worker/deadline-seconds":      "4500",
-		"continuo-worker/stop-on-start-error":   "true",
-	}
-	if staged {
-		job.Annotations["continuo-worker/inputs"] = `[{"id":"parse-cache","optional":true}]`
-	}
-	week := int32(7 * 24 * 60 * 60)
-	job.Spec.TTLSecondsAfterFinished = &week
-}
-
-// The Job the worker builds from each golden recipe equals
-// execution-controller's Job of the same task, apart from the planned changes:
-// a python-csv node's storage keys reach its container by Secret and key.
-func TestTheJobOfEachGoldenRecipeIsExecutionControllersJob(t *testing.T) {
-	for _, name := range goldenCases {
+// The Job the worker builds from each golden recipe is its golden Job: the
+// recipe's containers and scratch folders, the worker's stage-in step first
+// when the recipe names inputs and its stage-out step last when it names
+// outputs, the worker's label and notes, and the Restricted settings of each
+// container's profile. Run the test with -update to write the golden Jobs
+// again, and review the change.
+func TestTheJobOfEachGoldenRecipeIsItsGoldenJob(t *testing.T) {
+	for _, name := range goldenCases(t) {
 		t.Run(name, func(t *testing.T) {
-			raw, err := os.ReadFile(goldenDir + name + ".execution-controller-job.json") //nolint:gosec // G304: one of the golden files execution-controller's tests write.
+			job := k8sjobs.JobOf(goldenSettings(t), readGoldenRecipe(t, name), goldenAttempt, goldenIntent, goldenNow)
+			got, err := json.MarshalIndent(job, "", "  ")
 			require.NoError(t, err)
-			var ecJob batchv1.Job
-			require.NoError(t, json.Unmarshal(raw, &ecJob))
-			settings := goldenSettings(t)
-			plannedChanges(t, settings, &ecJob)
+			got = append(got, '\n')
 
-			got := k8sjobs.JobOf(settings, readGoldenRecipe(t, name), "3f9c2a7e-attempt", 1041, goldenNow)
-
-			want, err := json.MarshalIndent(ecJob, "", "  ")
-			require.NoError(t, err)
-			gotJSON, err := json.MarshalIndent(got, "", "  ")
-			require.NoError(t, err)
-			assert.Equal(t, string(want), string(gotJSON))
+			path := goldenJobDir + name + ".job.json"
+			if *updateGolden {
+				require.NoError(t, os.MkdirAll(goldenJobDir, 0o750))
+				require.NoError(t, os.WriteFile(path, got, 0o600))
+			}
+			want, err := os.ReadFile(path) //nolint:gosec // G304: one of this test's own golden files.
+			require.NoError(t, err, "run the test with -update to write %s", path)
+			assert.Equal(t, string(want), string(got), "%s differs; run the test with -update and review the change", path)
 		})
 	}
 }
@@ -182,12 +128,8 @@ func TestTheJobOfEachGoldenRecipeIsExecutionControllersJob(t *testing.T) {
 // the RuntimeDefault seccomp profile, a user other than root) in the working
 // folder its image names.
 func TestEveryGoldenRecipesJobKeepsTheWorkersFixedRules(t *testing.T) {
-	paths, err := filepath.Glob(goldenDir + "*.recipe.json")
-	require.NoError(t, err)
-	require.NotEmpty(t, paths)
 	settings := goldenSettings(t)
-	for _, p := range paths {
-		name := strings.TrimSuffix(filepath.Base(p), ".recipe.json")
+	for _, name := range goldenCases(t) {
 		job := k8sjobs.JobOf(settings, readGoldenRecipe(t, name), "attempt-1", 1, goldenNow)
 		spec := job.Spec.Template.Spec
 		assert.Equal(t, "continuo-jobs", job.Namespace, name)

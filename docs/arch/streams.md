@@ -233,9 +233,10 @@ task: in the transaction that creates a run, makes a task ready or fails an
 attempt it retries, it adds the attempt's row and writes one `task.dispatch:v1`
 entry for it to its outbox, and it writes an attempt's dispatch again, with its
 `known_status`, whenever it has heard nothing of the attempt within its window.
-execution-controller accepts each `(task_id, attempt)` once, runs it as one
-Kubernetes Job, follows the Job through a watch on its Jobs and pods (no stream
-carries a Job's status), and reports the attempt on `task.status.updated:v1`:
+execution-controller accepts each `(task_id, attempt)` once, hands it to the
+tenant's worker, which runs it as one Kubernetes Job and sends its progress and
+exit record over the worker connection (no stream carries a Job's status), and
+reports the attempt on `task.status.updated:v1`:
 `queued` once accepted, `running` once its main container starts, then
 `succeeded`, `failed` with a failure class and reason, or `stopped` for an
 attempt of a cancelled run, once no pod of it can run again.

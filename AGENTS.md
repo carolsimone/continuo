@@ -34,7 +34,7 @@ Every Markdown file of `docs/arch` declares the rule on the line under its title
 * `cli/` — the `continuo` CLI; a separate Go module (outside `go.work`) that talks to components exclusively via their public gRPC interfaces.
 * `tests/e2e/` — end-to-end test harness; spins up the full stack and exercises flows across components.
 * `migrations/` (`db/`) — Flyway SQL migrations for all component databases.
-* `dbt/base`, `dbt/projects/*` — the dbt base image the e2e project images build on, and those per-project dbt images, which execution-controller's K8s Jobs run in the e2e suite. The base image runs as user 1000 (named by number, so Kubernetes can check it is not root) and is not published: a team builds its own dbt image on any base. `dbt/tests/test_continuo_dbt.py` and `test_full_refresh_macro.py` pin `continuo-dbt` (`execution-controller/cmd/continuo-dbt`), which the `dbt-compile-and-load` image copies from the `continuo-dbt` image; `execution-controller/Dockerfile.continuo-dbt` builds that image (a static binary on `scratch`), which deploy.yml's build-publish matrix publishes as `continuo-dbt` and each release retags.
+* `dbt/base`, `dbt/projects/*` — the dbt base image the e2e project images build on, and those per-project dbt images, which the worker's Kubernetes Jobs run in the e2e suite. The base image runs as user 1000 (named by number, so Kubernetes can check it is not root) and is not published: a team builds its own dbt image on any base. `dbt/tests/test_continuo_dbt.py` and `test_full_refresh_macro.py` pin `continuo-dbt` (`execution-controller/cmd/continuo-dbt`), which the `dbt-compile-and-load` image copies from the `continuo-dbt` image; `execution-controller/Dockerfile.continuo-dbt` builds that image (a static binary on `scratch`), which deploy.yml's build-publish matrix publishes as `continuo-dbt` and each release retags.
 
 # Review
 A reviewer checks a diff against `CODING_STANDARDS.md` (the judgement calls no guard can make) beside this file, each component's `AGENTS.md` and `docs/arch/RULES.md`.
@@ -229,7 +229,7 @@ All should be added to the `docker-compose.yml` file at the root of the project.
 **Basic:**
 * `scripts/setup.sh` builds the base image `continuo-base:latest` too; to build it alone: `DOCKER_BUILDKIT=1 docker build -t continuo-base:latest -f Dockerfile.base .`
 * Run `bash scripts/setup.sh`: this creates a `kind` cluster, builds every image of the stack (`continuo-base` included) with `docker buildx bake` from `docker-bake.hcl` on top of `docker-compose.yml`,
-  and dumps the kubeconfig into the component directories that need it for Kubernetes API calls.
+  and writes the kubeconfig into `kubeconfig/`, which docker-compose mounts into the containers that call the Kubernetes API.
 * You need to access the component's image using docker. Once you are in the container, you can run all the
   `tests`. Tests must pass successfully.
 * Abide by the Go coding standards.

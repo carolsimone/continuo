@@ -98,16 +98,28 @@ const (
 // Intent is one numbered intent of a worker, as the execution-controller
 // instance that holds the worker's lease sends it. StartBy and Recipe are set
 // for a Run and empty for every other kind. A StopRun names its Run and the
-// Attempts it ends, and no Attempt.
+// Attempts it ends, and no Attempt. A Claim carries Adoptable, the Job an
+// execution-controller of an earlier version created for the attempt itself.
 type Intent struct {
 	Identity
-	Number   uint64
-	Kind     string
-	Attempt  uuid.UUID
-	StartBy  time.Time
-	Recipe   recipe.Recipe
-	Run      uuid.UUID
-	Attempts []uuid.UUID
+	Number    uint64
+	Kind      string
+	Attempt   uuid.UUID
+	StartBy   time.Time
+	Recipe    recipe.Recipe
+	Run       uuid.UUID
+	Attempts  []uuid.UUID
+	Adoptable AdoptableJob
+}
+
+// AdoptableJob describes a Job the worker did not create, which it adopts
+// for an attempt it claims when it holds no Job of its own for the attempt: a
+// Job of this Name that carries no worker label and every one of these
+// Labels. An execution-controller of an earlier version created such a Job
+// itself.
+type AdoptableJob struct {
+	Name   string
+	Labels map[string]string
 }
 
 // ErrLeaseLost is the error, wrapped, of numbering intents for a lease this

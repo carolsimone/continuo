@@ -25,13 +25,12 @@ type DeploymentRepository interface {
 	// HasAttemptAfter reports whether the task has a production deployment of
 	// a later attempt than attempt.
 	HasAttemptAfter(ctx context.Context, taskID string, attempt int) (bool, error)
-	// LoadByJobName returns the most recently created deployment that created
-	// or adopted a Job of jobName (its DeployedAt is set), locked for the rest
-	// of the transaction, or sql.ErrNoRows when none exists. A deployment that
-	// only carries the name — refused, failed before its Job was created, or
-	// not created yet — is never returned, so it never stands for the Job of
-	// another.
-	LoadByJobName(ctx context.Context, jobName string) (*model.Deployment, error)
+	// LockEarlierAttempt returns the first started deployment (starting,
+	// running or terminating), by id, not named in skip, that no worker holds:
+	// an attempt an execution-controller of an earlier version ran itself; it
+	// is locked for the rest of the transaction, skipping one another
+	// transaction holds. It reports whether there was one.
+	LockEarlierAttempt(ctx context.Context, skip []uuid.UUID) (*model.Deployment, bool, error)
 	// LockOpenOfRun returns the production deployments of runID that have not
 	// ended (pending, reserved, starting, running or terminating), ordered by
 	// id, each locked for the rest of the transaction. A row another
@@ -139,8 +138,8 @@ type ValidationAggregateRepository interface {
 }
 
 // CancelledRunsRepository holds the run fence: every run run-controller cancelled,
-// in cancelled_runs. No attempt of a fenced run starts, and every Job of it is
-// deleted.
+// in cancelled_runs. No attempt of a fenced run starts, and the worker that
+// runs its attempts is asked to stop them.
 type CancelledRunsRepository interface {
 	// Insert fences runID. Fencing a fenced run again keeps one fence and
 	// restarts its age, so a fence outlives the last cancel run-controller sent for

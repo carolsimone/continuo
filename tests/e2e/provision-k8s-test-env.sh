@@ -10,9 +10,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 K8S_DIR="${SCRIPT_DIR}/k8s"
 
-log_info "Starting execution-controller setup for E2E tests..."
+log_info "Provisioning the kind cluster for E2E tests..."
 
-# Step 1: Detect docker bridge IP
+# The worker reaches the forward proxy worker-proxy, a compose service
+# published on the docker bridge's gateway, and the validation pods reach
+# Postgres there too; envsubst writes that address into their manifests.
 log_info "Detecting docker bridge IP..."
 DOCKER_BRIDGE_IP=$(docker network inspect bridge --format='{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo "")
 
@@ -23,7 +25,6 @@ fi
 
 log_info "Docker bridge IP: ${DOCKER_BRIDGE_IP}"
 
-# Export for envsubst
 export DOCKER_BRIDGE_IP
 
 cd "${REPO_ROOT}"
@@ -33,21 +34,17 @@ cd "${REPO_ROOT}"
 # builds, in one `docker buildx bake` run (scripts/lib/stack-images.sh). The dbt
 # project images are built under a temporary tag and tagged by their content
 # below.
-log_info "Building the controller, worker, Job and fixture images..."
+log_info "Building the worker, Job and fixture images..."
 STACK_DBT_TAG=build-tmp stack_bake "${REPO_ROOT}" --load provision || {
   log_error "failed to build the images"
   exit 1
 }
 
-# execution-controller, the worker and its proxy run in kind as Deployments,
-# not as Jobs, so their images are loaded into the node directly.
-log_info "Loading the controller, worker and worker-proxy images into kind..."
-kind load docker-image continuo-execution-controller:latest --name continuo || {
-  log_error "Failed to load execution-controller image into kind"
-  exit 1
-}
+# The worker runs in kind as a Deployment, not as a Job, so its image is
+# loaded into the node directly. execution-controller and the worker's forward
+# proxy run in docker-compose.
+log_info "Loading the worker image into kind..."
 kind load docker-image continuo-worker:latest --name continuo || { log_error "failed to load worker into kind"; exit 1; }
-kind load docker-image continuo-worker-proxy:latest --name continuo || { log_error "failed to load worker-proxy into kind"; exit 1; }
 
 # Tag each dbt project image by its own content digest (never :latest). The
 # controller composes the dbt job image as
@@ -86,8 +83,9 @@ registry_compose_env "${REPO_ROOT}/tests/e2e/.image-digests" "${REPO_ROOT}/.env"
 
 log_info "Images built, loaded and pushed successfully"
 
-# Regenerate kubeconfig with the current kind API server address so that
-# component containers can reach the cluster (bind-mounted from host).
+# Regenerate kubeconfig with the current kind API server address so that the
+# containers that mount kubeconfig/ (catalog, where the e2e suite runs) can
+# reach the cluster.
 log_info "Regenerating kubeconfig for component containers..."
 CLUSTER_NAME="continuo"
 KUBE_IP=$(docker exec ${CLUSTER_NAME}-control-plane kubectl get endpoints kubernetes -n default -o jsonpath='{.subsets[0].addresses[0].ip}')
@@ -105,19 +103,12 @@ kubectl config view --raw \
     | sed "s|server: https://[^:]*:[0-9]*|server: https://${KUBE_IP}:${KUBE_PORT}|g" \
     > "${REPO_ROOT}/kubeconfig/kubeconfig.yaml"
 
-for svc in execution-controller; do
-    mkdir -p "${REPO_ROOT}/${svc}/kubeconfig"
-    cp "${REPO_ROOT}/kubeconfig/kubeconfig.yaml" "${REPO_ROOT}/${svc}/kubeconfig/kubeconfig.yaml"
-    log_info "Kubeconfig copied to ${svc}/"
-done
-
-# Step 4: Apply K8s manifests with environment variable substitution
 log_info "Applying K8s manifests..."
 
 cd "${K8S_DIR}"
 
-# Apply the validation warehouse Secret before the controller so the validation
-# pods it launches can resolve their warehouse credentials via envFrom.
+# The validation pods resolve their warehouse credentials from this Secret via
+# envFrom.
 log_info "Creating validation warehouse Secret..."
 envsubst < validation-warehouse-secret.yaml | kubectl apply -f - || {
     log_error "Failed to apply validation warehouse Secret"
@@ -144,106 +135,51 @@ kubectl apply -f job-service-account.yaml || {
 # The start-timeout and dormant-node e2e tests apply the e2e-no-pods
 # ResourceQuota, which forbids every new pod in the namespace, and delete it
 # when they end. Delete one a killed test run left behind, or no pod could
-# start here, this Deployment's included.
+# start here, the worker's included.
 log_info "Removing any e2e-no-pods ResourceQuota left behind..."
 kubectl delete resourcequota e2e-no-pods -n default --ignore-not-found=true
 
+# execution-controller and the worker's forward proxy run in docker-compose. A
+# Deployment of either that the cluster still holds would run beside them, and
+# an execution-controller there would consume the same streams, so each is
+# deleted, with execution-controller's RBAC and dbt-commands ConfigMap.
+log_info "Removing any execution-controller or worker-proxy the cluster holds..."
+kubectl delete deployment,service execution-controller worker-proxy -n default --ignore-not-found=true
+kubectl delete serviceaccount,role,rolebinding execution-controller -n default --ignore-not-found=true
+kubectl delete configmap dbt-commands -n default --ignore-not-found=true
+
 # The worker PKI (execution-controller-worker-pki) and the worker's two
-# Secrets; each one that exists is kept, as the chart keeps them.
+# Secrets; each one that exists is kept, as the chart keeps them. The compose
+# execution-controller reads compose/worker-pki, which worker-pki.sh writes
+# from a kept Secret, when its process starts.
 log_info "Applying the worker PKI and the worker's Secrets..."
 bash "${REPO_ROOT}/scripts/worker-pki.sh" apply "${REPO_ROOT}/compose/worker-pki" default || {
     log_error "Failed to apply the worker's Secrets"
     exit 1
 }
 
-# Apply execution-controller
-log_info "Deploying execution-controller..."
-envsubst < execution-controller-deployment.yaml | registry_pin_refs "${REPO_ROOT}/tests/e2e/.image-digests" | kubectl apply -f - || {
-    log_error "Failed to apply execution-controller manifest"
-    exit 1
-}
-
-# Apply the worker's forward proxy, then the worker, which connects to
-# execution-controller's worker port through it.
-log_info "Deploying the worker's proxy..."
-kubectl apply -f worker-proxy.yaml || {
-    log_error "Failed to apply the worker-proxy manifest"
-    exit 1
-}
-
-# Apply the worker, which connects to execution-controller's worker port.
+# The worker, which connects to execution-controller's worker port through
+# worker-proxy at the docker bridge's gateway.
 log_info "Deploying the worker..."
-registry_pin_refs "${REPO_ROOT}/tests/e2e/.image-digests" < worker-deployment.yaml | kubectl apply -f - || {
+# shellcheck disable=SC2016 # envsubst reads the variable's name, not its value.
+envsubst '${DOCKER_BRIDGE_IP}' < worker-deployment.yaml | registry_pin_refs "${REPO_ROOT}/tests/e2e/.image-digests" | kubectl apply -f - || {
     log_error "Failed to apply the worker manifest"
     exit 1
 }
 
-# Step 4.5: Force rollout restart to use the new images
-log_info "Restarting deployments to use the new images..."
-kubectl rollout restart deployment/execution-controller deployment/worker-proxy deployment/worker -n default || {
-    log_error "Failed to restart deployment"
+# A rollout restart, so the worker runs the image this script loaded.
+log_info "Restarting the worker to use the new image..."
+kubectl rollout restart deployment/worker -n default || {
+    log_error "Failed to restart the worker"
     exit 1
 }
 
-# Step 5: Wait for deployment to be ready
-log_info "Waiting for deployment to be ready (timeout: 120s)..."
-
-kubectl wait --for=condition=available --timeout=120s deployment/execution-controller -n default || {
-    log_error "execution-controller deployment did not become ready"
-    log_info "Pod logs:"
-    kubectl logs -l app=execution-controller -n default --tail=50 || true
-    exit 1
-}
-
-kubectl wait --for=condition=available --timeout=120s deployment/worker-proxy -n default || {
-    log_error "worker-proxy deployment did not become ready"
-    kubectl logs -l app=worker-proxy -n default --tail=50 || true
-    exit 1
-}
-
-kubectl wait --for=condition=available --timeout=120s deployment/worker -n default || {
-    log_error "worker deployment did not become ready"
+# `rollout status` returns once the new pod is Ready and the old one is gone.
+log_info "Waiting for the worker's rollout to complete (timeout: 120s)..."
+kubectl rollout status deployment/worker -n default --timeout=120s || {
+    log_error "worker rollout did not complete"
     kubectl logs -l app=worker -n default --tail=50 || true
     exit 1
 }
 
-log_info "Deployment is ready"
-
-log_info "Verifying controller health endpoint..."
-
-# Function to check health for a k8s-deployed component via kubectl port-forward
-check_k8s_health() {
-  local deployment=$1
-  local port=$2
-  local component=$3
-
-  log_info "Checking ${component} health..."
-
-  kubectl port-forward deployment/${deployment} ${port}:${port} -n default >/dev/null 2>&1 &
-  local PF_PID=$!
-
-  # Wait for port-forward to be ready
-  sleep 2
-
-  # Check health endpoint
-  local http_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${port}/health || echo "000")
-
-  # kill port-forward after checking
-  kill ${PF_PID} 2>/dev/null || true
-  wait ${PF_PID} 2>/dev/null || true
-
-  if [ "${http_code}" = "200" ]; then
-    log_info "${component} health check: OK (${http_code})"
-    return 0
-  else
-    log_error "${component} health check: FAILED (${http_code})"
-  fi
-}
-
-check_k8s_health "execution-controller" "8084" "execution-controller" || {
-    log_error "execution-controller health check failed"
-    kubectl logs -l app=execution-controller -n default --tail=50
-    exit 1
-}
-
-log_info "All health checks passed!"
+log_info "The worker is deployed"

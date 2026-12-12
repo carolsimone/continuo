@@ -230,6 +230,10 @@ _Avoid_: API key, join token, enrolment key
 One of the checks a worker runs before it takes work, such as whether it can reach the warehouse. Until every check passes, the worker is not ready.
 _Avoid_: health check, readiness probe, pre-flight (agent-remediation's checks of a draft)
 
+**Adopted Job**:
+A Job the worker takes over for an attempt instead of creating a second one: one of the attempt's name that already carries every label of its recipe, or the Job an execution-controller of an earlier version created for the attempt, which a Claim names.
+_Avoid_: reclaimed Job, orphan Job
+
 **Recipe**:
 The description of one Job that execution-controller writes and a worker follows: its containers, files, secret roles and time limits. It never holds a secret.
 _Avoid_: pod spec, job spec, template, manifest
@@ -297,7 +301,7 @@ One of continuo's own programs, such as run-controller or catalog.
 _Avoid_: service, microservice
 
 **Worker**:
-The component that runs each attempt's Job in its own cluster and reports how the attempt ended. It is the only part of continuo that creates Jobs, and it runs beside execution-controller, in a customer's cluster or in continuo's own.
+The component that runs each attempt's Job in its own cluster and reports how the attempt ended. It is the only part of continuo that talks to Kubernetes, and it runs beside execution-controller, in a customer's cluster or in continuo's own.
 _Avoid_: runner (the code in agent-remediation that drives a remediation), agent, executor
 
 **Control plane**:

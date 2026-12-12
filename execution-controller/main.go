@@ -12,12 +12,11 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/commandcfg"
 	"github.com/carolsimone/continuo/execution-controller/adapters/http"
 	"github.com/carolsimone/continuo/execution-controller/adapters/internalgrpc"
-	"github.com/carolsimone/continuo/execution-controller/adapters/k8s"
-	"github.com/carolsimone/continuo/execution-controller/adapters/k8s/watch"
 	ecmetrics "github.com/carolsimone/continuo/execution-controller/adapters/metrics"
 	"github.com/carolsimone/continuo/execution-controller/adapters/pki"
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/execution-controller/adapters/publisher"
+	"github.com/carolsimone/continuo/execution-controller/adapters/recipes"
 	"github.com/carolsimone/continuo/execution-controller/adapters/redis"
 	s3adapter "github.com/carolsimone/continuo/execution-controller/adapters/s3"
 	"github.com/carolsimone/continuo/execution-controller/adapters/workergrpc"
@@ -28,7 +27,6 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/dependentsdrop"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
-	"github.com/carolsimone/continuo/execution-controller/service/observer"
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
@@ -53,8 +51,8 @@ import (
 
 // consumerHandlerTimeout bounds each message handler invocation, so a hung
 // handler eventually returns control to the read loop. Handlers do short DB
-// writes and K8s API calls, and none waits for a Job; 60s far exceeds any
-// legitimate invocation.
+// writes, and none waits for a Job; 60s far exceeds any legitimate
+// invocation.
 const consumerHandlerTimeout = 60 * time.Second
 
 // cancelledRunsSweepInterval is how often the fences of runs cancelled longer
@@ -64,6 +62,11 @@ const cancelledRunsSweepInterval = time.Hour
 // offlineStopsInterval is how often the attempts asked to stop whose worker
 // stays offline are looked at, to settle each once no pod of it can run.
 const offlineStopsInterval = 30 * time.Second
+
+// earlierAttemptsInterval is how often the started attempts no worker holds,
+// which an execution-controller of an earlier version started itself, are
+// claimed from their tenant's worker.
+const earlierAttemptsInterval = 30 * time.Second
 
 // workerCertificateLifetime is how long a worker certificate execution-controller
 // signs stays valid. A worker registers again, before it connects, once a
@@ -225,32 +228,16 @@ func main() {
 		logger.Error("Invalid dbt commands config", "error", err)
 		os.Exit(1)
 	}
-	k8sClient, err := k8s.NewK8sClient(logger, cmdResolver, k8s.RateLimit{QPS: cfg.K8sClientQPS, Burst: cfg.K8sClientBurst}, cfg.JobTTL)
-	if err != nil {
-		logger.Error("Failed to create K8s client", "error", err)
-		os.Exit(1)
-	}
-
-	// One watch on the Jobs and pods labelled app=dbt-job queues a Job's name
-	// whenever either changes; the observer's workers take names off the
-	// queue. It starts now so its caches fill while the rest boots.
-	observations := watch.NewQueue()
-	jobWatch, err := watch.New(k8sClient.Clientset(), cfg.K8sNamespace, observations)
-	if err != nil {
-		logger.Error("Failed to build the Job watch", "error", err)
-		os.Exit(1)
-	}
-	jobWatch.Start(ctx)
-
-	// A task's Job runs up to the start timeout plus the task's own timeout,
-	// a release leg's up to the start timeout plus the install's task timeout.
-	k8sDeployer := k8s.NewDeployer(k8sClient, cfg.K8sNamespace, cfg.JobStartTimeout, cfg.TaskTimeout)
+	// The recipe of every Job the worker runs: a task's attempt runs up to
+	// the start timeout plus the task's own timeout, a release leg's up to
+	// the start timeout plus the install's task timeout.
+	recipeBuilder := recipes.New(cmdResolver, cfg.JobStartTimeout, cfg.TaskTimeout)
 
 	// The schema Jobs that create and drop a release check's candidate schema,
 	// and the dependents drop after a late-binding seed load, are tries the worker runs: each is
 	// handed to the tenant's worker in the transaction that decides it, and
 	// execution-controller never connects to the warehouse.
-	workerJobs := workerjobs.New(workerjobs.Deps{Recipes: k8sDeployer, Logger: logger})
+	workerJobs := workerjobs.New(workerjobs.Deps{Recipes: recipeBuilder, Logger: logger})
 
 	// The log uploader writes through the shared object-storage client as its
 	// objectstore.Writer role. Static S3 keys when both are set; otherwise the
@@ -267,20 +254,14 @@ func main() {
 	// A fresh unit of work per inbound message keeps concurrent handlers isolated.
 	uowFactory := func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(pgDB, logger) }
 
-	// The observer's series: attempts awaiting a pod stop, attempts reported
-	// stopped, and Jobs deleted because no row deploys them.
-	observerMetrics := ecmetrics.NewObserver(metricsReg)
+	// The attempts reported stopped because their run was cancelled.
+	stopMetrics := ecmetrics.NewStops(metricsReg)
 
 	// ---- handlers and bindings ----
 
-	// The Job control deletes the Jobs of stopped attempts and reads the logs
-	// of finished ones.
-	jobControl := k8s.NewJobControl(k8sClient, cfg.K8sNamespace)
-
-	taskDispatchHandler := handlers.NewTaskDispatchHandler(jobWatch, jobWatch, cmdResolver, observerMetrics, cfg.SeedLoadMacro, logger,
+	taskDispatchHandler := handlers.NewTaskDispatchHandler(cmdResolver, stopMetrics, cfg.SeedLoadMacro, logger,
 		handlers.WithIntentNotifier(postgres.NewIntentNotifier(pgDB)))
-	runCancelledHandler := handlers.NewRunCancelledHandler(jobWatch, jobControl, observerMetrics, logger,
-		postgres.NewIntentNotifier(pgDB))
+	runCancelledHandler := handlers.NewRunCancelledHandler(stopMetrics, logger, postgres.NewIntentNotifier(pgDB))
 	validationReqHandler := handlers.NewValidationRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
 	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
 	schemaDrop := redis.NewSchemaDrop(uowFactory, handlers.NewSchemaTeardownHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB)))
@@ -355,7 +336,7 @@ func main() {
 		return postgres.NewAdmissionRepository(exec, logger)
 	}
 	deployDispatcher := deployer.NewDispatcher(
-		pgDB, k8sDeployer, jobWatch,
+		pgDB,
 		newDeploymentRepo,
 		func(exec pkgoutbox.Executor) repository.ValidationAggregateRepository {
 			return postgres.NewValidationAggregateRepository(exec)
@@ -366,13 +347,13 @@ func main() {
 		},
 		cfg.MaxConcurrentJobs, logger,
 		deployer.DispatcherConfig{Tick: 5 * time.Second, BatchSize: 50, Waker: dispatcherWaker,
-			ErrorMessageMaxLen: cfg.ErrorMessageMaxLength, StopMetrics: observerMetrics, Terminator: jobControl,
-			// Every attempt of a task goes to the tenant's worker: the launch writes its
+			ErrorMessageMaxLen: cfg.ErrorMessageMaxLength, StopMetrics: stopMetrics,
+			// Every Job goes to the tenant's worker: the launch writes its
 			// recipe into a Run intent and notifies every instance once it
 			// commits. The worker may create the Job until the start timeout
 			// has passed.
 			Worker: &deployer.WorkerPath{
-				Recipes: k8sDeployer,
+				Recipes: recipeBuilder,
 				NewIntents: func(exec pkgoutbox.Executor) repository.WorkerIntentRepository {
 					return postgres.NewWorkerIntentRepository(exec)
 				},
@@ -382,43 +363,11 @@ func main() {
 			}},
 	)
 
-	// Nothing creates or observes a Job until both caches have listed every
-	// Job and pod once: until then an absence from the cache means nothing.
-	if !jobWatch.WaitForCacheSync(ctx) {
-		logger.Info("Shutdown requested while the Job watch synced")
-		os.Exit(0)
-	}
 	runWorker("deploy_dispatcher", deployDispatcher.Run)
 
-	// A release check leg's node outcome settles its leg: from the worker's
-	// exit record, or, for a node whose Job execution-controller created
-	// itself (a row with no worker_id), from the observer.
+	// A release check leg's node outcome settles its leg, from the worker's
+	// exit record.
 	legOutcomes := outcomes.NewRecorder(logger)
-
-	// The observer follows every created Job to its end: it records what each
-	// attempt shows, ends one that cannot start, and reports its result once
-	// its pods are finished or gone. Every minute it queues every started
-	// deployment again.
-	attemptObserver := observer.New(observer.Config{
-		StartTimeout:       cfg.JobStartTimeout,
-		ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
-		LogTailLines:       int64(cfg.LogTailLines),
-	}, observer.Deps{
-		NewUoW:      uowFactory,
-		Observed:    postgres.NewObservedDeployments(pgDB, logger),
-		Cancelled:   cancelledRunsRepo,
-		Cache:       jobWatch,
-		Lookup:      jobWatch,
-		Terminator:  jobControl,
-		Logs:        jobControl,
-		Uploader:    logUploader,
-		Queue:       observations,
-		Outcomes:    legOutcomes,
-		Metrics:     observerMetrics,
-		StopMetrics: observerMetrics,
-		Logger:      logger,
-	})
-	runWorker("observer", attemptObserver.Run)
 
 	// Every minute, return to the queue the reservations a crashed launcher
 	// left behind.
@@ -476,7 +425,8 @@ func main() {
 	// Workers register and hold their connections here. This instance holds
 	// the lease of every worker whose connection it took, renews them all in
 	// one statement each heartbeat interval, and releases each when its
-	// connection closes. The instance is named by its pod's host name.
+	// connection closes. The instance is named by its host name: its pod's in
+	// Kubernetes, its container's in compose.
 	instance, err := os.Hostname()
 	if err != nil {
 		logger.Error("Failed to read the host name that names this instance", "error", err)
@@ -516,9 +466,9 @@ func main() {
 		workerconn.WithRemovalSignal(removalWaker),
 		workerconn.WithIntents(postgres.NewWorkerIntentSender(pgDB), intentWaker))
 	// The workers' progress, exit records and logs settle the attempts they
-	// run, as the observer settles the attempts execution-controller runs.
+	// run.
 	workerReports := workerreports.New(workerreports.Deps{
-		NewUoW: uowFactory, Uploader: logUploader, StopMetrics: observerMetrics,
+		NewUoW: uowFactory, Uploader: logUploader, StopMetrics: stopMetrics,
 		Intents: postgres.NewIntentNotifier(pgDB), Jobs: workerJobs, Outcomes: legOutcomes, Logger: logger,
 		ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
 	})
@@ -545,6 +495,23 @@ func main() {
 			case <-ticker.C:
 				if _, err := workerReports.SettleStopsOfOfflineWorkers(ctx); err != nil {
 					logger.Error("Settling the stopped attempts of offline workers failed", "error", err)
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
+	// Every earlierAttemptsInterval, each attempt an execution-controller of
+	// an earlier version started itself is claimed from its tenant's worker,
+	// which adopts its Job and follows it to its end.
+	runWorker("earlier_attempts_claimer", func(ctx context.Context) error {
+		ticker := time.NewTicker(earlierAttemptsInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if _, err := workerReports.ClaimEarlierAttempts(ctx); err != nil {
+					logger.Error("Claiming the attempts no worker holds failed", "error", err)
 				}
 			case <-ctx.Done():
 				return ctx.Err()

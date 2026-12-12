@@ -26,12 +26,8 @@ type AttemptFacts struct {
 	// TerminationReason is the main container's termination reason, or that
 	// of the first failed init when main never terminated, for example OOMKilled.
 	TerminationReason string
-	// PodReason is the pod's status reason, for example Evicted.
-	PodReason string
-	// JobSucceeded is true once the Job reported success. JobFailureReason is
-	// the reason of its failure condition, for example DeadlineExceeded.
-	JobSucceeded     bool
-	JobFailureReason string
+	// JobSucceeded is true once the Job reported success.
+	JobSucceeded bool
 	// Message is what Kubernetes said about a failure: a container's
 	// termination or waiting message, or the pod's status message.
 	Message string
@@ -50,20 +46,16 @@ type AttemptFacts struct {
 	// DependentsCheck is what the dependents-check init container found in the
 	// warehouse; nil when the attempt ran no dependents check or it printed no result.
 	DependentsCheck *seedreload.Findings
-	// AwaitingStopSince is when a pod of the attempt was first seen
-	// terminating, or on a node that stopped reporting.
-	AwaitingStopSince *time.Time
 	// StopRequestedAt is when run-controller asked for the attempt to stop because its
 	// run was cancelled.
 	StopRequestedAt *time.Time
 	// EndingReason is the failure reason the worker's ending word stands for
-	// when execution-controller's own Job watch reads the same ending off
-	// Kubernetes' words (a memory kill, an eviction, the deadline, a lost
-	// node): Classify reads it as it reads those words.
+	// when the worker read it off Kubernetes' words (a memory kill, an
+	// eviction, the deadline, a lost node), which Classify reads after a
+	// decided reason and before the exit code.
 	EndingReason pkgmodel.FailureReason
-	// WorkerStop is what the worker's exit record says of a stop, empty for
-	// an attempt execution-controller ran itself or before an exit record is
-	// recorded.
+	// WorkerStop is what the worker's exit record says of a stop, empty
+	// before an exit record is recorded.
 	WorkerStop WorkerStop
 	// Reason is why the attempt failed; empty until decided.
 	Reason pkgmodel.FailureReason
@@ -93,7 +85,6 @@ func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
 	changed := false
 	fillTime(&f.StartedAt, next.StartedAt, &changed)
 	fillTime(&f.FinishedAt, next.FinishedAt, &changed)
-	fillTime(&f.AwaitingStopSince, next.AwaitingStopSince, &changed)
 	fillTime(&f.StopRequestedAt, next.StopRequestedAt, &changed)
 	if f.ExitCode == nil && next.ExitCode != nil {
 		c := *next.ExitCode
@@ -105,8 +96,6 @@ func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
 	}{
 		{&f.FailedContainer, next.FailedContainer},
 		{&f.TerminationReason, next.TerminationReason},
-		{&f.PodReason, next.PodReason},
-		{&f.JobFailureReason, next.JobFailureReason},
 		{&f.Message, next.Message},
 		{&f.LogKey, next.LogKey},
 		{&f.RunResultsKey, next.RunResultsKey},

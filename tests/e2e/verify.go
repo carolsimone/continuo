@@ -16,8 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// verifyExecutionControllerDeployedJobs checks that execution-controller deployed k8s jobs
-func verifyExecutionControllerDeployedJobs(
+// verifyWorkerCreatedJobs checks that the worker created a Kubernetes Job,
+// labelled app=dbt-job, for each of expectedTables.
+func verifyWorkerCreatedJobs(
 	t *testing.T,
 	ctx context.Context,
 	clients *testClients,
@@ -26,8 +27,9 @@ func verifyExecutionControllerDeployedJobs(
 ) {
 	// Use app=dbt-job rather than schedule=<name> because seed nodes
 	// carry schedule_name="seed" in Neo4j regardless of the parent schedule,
-	// so their K8s jobs get label schedule=seed.  Filtering by the execution-controller
-	// app label and then checking table_name labels avoids this mismatch.
+	// so their Jobs get label schedule=seed. Filtering by the app label every
+	// task recipe gives its Job, then checking table_name labels, avoids this
+	// mismatch.
 	pollUntil(t, ctx, 2*time.Minute, 2*time.Second, func() (bool, error) {
 		jobList, err := getK8sJobs(ctx, "app=dbt-job")
 		if err != nil {
@@ -47,9 +49,9 @@ func verifyExecutionControllerDeployedJobs(
 		}
 
 		return containsAll(deployedTables, expectedTables), nil
-	}, fmt.Sprintf("Timeout waiting for execution-controller to deploy %d jobs", len(expectedTables)))
+	}, fmt.Sprintf("Timeout waiting for the worker to create %d jobs", len(expectedTables)))
 
-	t.Logf("✅ execution-controller deployed %d jobs", len(expectedTables))
+	t.Logf("✅ the worker created %d jobs", len(expectedTables))
 }
 
 // verifyJobsCompleted checks that all tasks have reached 'succeeded' status in
@@ -132,8 +134,8 @@ func verifyFullTopologyExecution(
 	for i, level := range levels {
 		t.Logf("Verifying level %d: %v", i, level)
 
-		// Wait for execution-controller to deploy these jobs
-		verifyExecutionControllerDeployedJobs(t, ctx, clients, level, testScheduleName)
+		// Wait for the worker to create these jobs
+		verifyWorkerCreatedJobs(t, ctx, clients, level, testScheduleName)
 
 		// Wait for jobs to complete
 		verifyJobsCompleted(t, ctx, clients, level, testScheduleName)
@@ -148,13 +150,14 @@ func verifyFullTopologyExecution(
 }
 
 // verifyDialectRouting asserts that production dbt Jobs are actually routed
-// through the per-project command dialect configured via the dbt-commands
-// ConfigMap, rather than silently falling back to the built-in dialect. The
-// e2e cluster maps service-1 to the "customname-dbt" alias (tests/e2e/k8s/
-// execution-controller-deployment.yaml) while service-2/3 have no override and
-// use built-in plain dbt. Without this assertion, a broken env var, volume
-// mount, or ConfigMap wiring would silently fall back to the built-in dialect
-// for every project and the suite would stay green.
+// through the per-project command dialect configured in the dbt-commands file,
+// rather than silently falling back to the built-in dialect. The file
+// execution-controller reads in the e2e stack, config/dbt-commands.yaml
+// (mounted by docker-compose.yml), maps service-1 to the "customname-dbt"
+// alias while service-2/3 have no override and use built-in plain dbt.
+// Without this assertion, a broken env var, volume mount, or file wiring would
+// silently fall back to the built-in dialect for every project and the suite
+// would stay green.
 func verifyDialectRouting(t *testing.T, ctx context.Context) {
 	t.Helper()
 
@@ -169,7 +172,7 @@ func verifyDialectRouting(t *testing.T, ctx context.Context) {
 		command := job.Spec.Template.Spec.Containers[0].Command
 		require.NotEmpty(t, command, "service-1 job %s has an empty container command", job.Metadata.Name)
 		assert.Equal(t, "customname-dbt", command[0],
-			"service-1 jobs must run through the customname-dbt dialect (dbt-commands ConfigMap wiring) — job %s ran %v instead",
+			"service-1 jobs must run through the customname-dbt dialect (config/dbt-commands.yaml wiring) — job %s ran %v instead",
 			job.Metadata.Name, command)
 	}
 

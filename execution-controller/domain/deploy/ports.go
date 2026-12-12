@@ -1,16 +1,15 @@
-// Package deploy holds the domain port for executing a K8s deploy and the
-// JobSpec value object that describes one. The application service depends on
-// this port; the k8s adapter implements it. No infrastructure types leak here.
+// Package deploy holds the JobSpec value object that describes the Job of
+// one attempt of a task, and the errors of a dispatch that can never run. The
+// recipe builder reads a JobSpec. No infrastructure types leak here.
 package deploy
 
 import (
-	"context"
 	"errors"
 
 	"github.com/carolsimone/continuo/pkg/seedreload"
 )
 
-// Errors a Deployer returns for a dispatch it can never run. Each wraps
+// Errors the recipe builder returns for a dispatch it can never run. Each wraps
 // pkg/events.ErrPermanent, so no creation try is repeated.
 var (
 	// ErrInvalidNodeType: the node type is not one the vocabulary declares, or
@@ -19,18 +18,15 @@ var (
 	// ErrMalformedDispatch: another field of the dispatch cannot run (its
 	// operation, image or timeout, or a node type that has no command for the
 	// requested operation, such as a full refresh of a type that cannot be
-	// rebuilt from scratch). The Deployer wraps it itself only for a timeout
+	// rebuilt from scratch). The recipe builder wraps it itself only for a timeout
 	// below one second; the other refusals carry just pkg/events.ErrPermanent,
 	// which the dispatcher reports under the same reason.
 	ErrMalformedDispatch = errors.New("the dispatch cannot run")
-	// ErrJobNameCollision: a Job of the name exists for another task or
-	// attempt.
-	ErrJobNameCollision = errors.New("a Job of the name exists for another task or attempt")
 )
 
-// JobSpec is the domain description of a single deploy operation. It carries
-// only what the domain knows about the work — never adapter concerns such as
-// the Kubernetes namespace or label selector.
+// JobSpec is the domain description of the Job of one attempt of a task. It
+// carries only what the domain knows about the work, never how the worker
+// creates the Job.
 type JobSpec struct {
 	JobName      string
 	TaskID       string
@@ -120,14 +116,4 @@ type ValidationJobSpec struct {
 	// DependentsCheck is the report-mode check a seed-build pod runs against the
 	// seed's production table before dbt; nil when the dispatch asks for none.
 	DependentsCheck *seedreload.DependentsCheck
-}
-
-// Deployer is the driven port the dispatcher uses to create the Job of a
-// task's attempt on execution-controller's own Job path.
-type Deployer interface {
-	// Deploy executes the job described by spec. A Job of the name that
-	// carries the same task and attempt counts as created, so a repeated
-	// launch is a no-op; one of another task or attempt is
-	// ErrJobNameCollision.
-	Deploy(ctx context.Context, spec JobSpec) error
 }

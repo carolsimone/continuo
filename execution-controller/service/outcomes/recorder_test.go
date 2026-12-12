@@ -72,10 +72,6 @@ func (r *stubDeploymentsRepo) LockAcceptedOnWorker(context.Context, string, stri
 	return nil, nil
 }
 
-func (r *stubDeploymentsRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
-	return nil, sql.ErrNoRows
-}
-
 func (r *stubDeploymentsRepo) Save(_ context.Context, d *model.Deployment) error {
 	r.saved = append(r.saved, d)
 	return nil
@@ -116,8 +112,8 @@ func (*stubAggRepo) ClaimEmission(context.Context, string, model.Mode, time.Time
 // status=starting (ready to receive an outcome) for (releaseID, nodeID). Despite
 // the name, it is the "ready" fixture the recorder needs — NewValidationDeployment
 // with no upstreams starts pending, and RecordOutcome requires a started Job, so
-// it is driven to starting via Reserve and MarkStarted before being handed to
-// the recorder.
+// it is reserved and handed to the worker (handToWorker) before being handed
+// to the recorder.
 func newBlockedValidationDeployment(t *testing.T, releaseID, nodeID string) *model.Deployment {
 	t.Helper()
 	cmd := command.ValidationDeployTask{
@@ -129,7 +125,7 @@ func newBlockedValidationDeployment(t *testing.T, releaseID, nodeID string) *mod
 	now := time.Now()
 	d := model.NewValidationDeployment(cmd, nil, now, false)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	return d
 }
 
@@ -195,7 +191,7 @@ func newDeployedSeedBuild(t *testing.T, releaseID, nodeID string) *model.Deploym
 	now := time.Now()
 	d := model.NewSeedBuildDeployment(cmd, nil, now)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	return d
 }
 
@@ -229,7 +225,7 @@ func newDeployedCompile(t *testing.T, releaseID, nodeID string) *model.Deploymen
 	now := time.Now()
 	d := model.NewCompileDeployment(cmd, nil, now)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	return d
 }
 
@@ -277,4 +273,8 @@ func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (st
 
 func (r *stubDeploymentsRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
+}
+
+func (r *stubDeploymentsRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.Deployment, bool, error) {
+	return nil, false, nil
 }

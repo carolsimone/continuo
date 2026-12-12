@@ -1,9 +1,9 @@
 # dbt image contract
 
 What a team's dbt image must provide to run under continuo.
-execution-controller launches your image as Kubernetes Jobs for scheduled
-runs, seed builds, and release-time compiles; this page is the contract
-those Jobs assume. The reference implementation is the
+continuo runs your image as Kubernetes Jobs for scheduled runs, seed builds,
+and release-time compiles: execution-controller writes the recipe of each Job,
+and the worker creates it; this page is the contract those Jobs assume. The reference implementation is the
 [`continuo-demo`](https://github.com/carolsimone/continuo-demo)
 repository.
 

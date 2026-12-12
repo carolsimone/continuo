@@ -55,7 +55,8 @@ bash scripts/setup.sh
 
 `scripts/setup.sh` creates a `kind` cluster, builds every image of the stack (the shared
 base image `continuo-base` included) from `docker-bake.hcl`, and writes the
-kubeconfig into the component directories that need Kubernetes API access. It also runs
+kubeconfig into `kubeconfig/`, which docker-compose mounts into the containers that
+call the Kubernetes API. It also runs
 `scripts/ensure-dev-env.sh`, which generates a throwaway `.env` — **no real credentials
 are needed for local development**, and none should ever be committed.
 

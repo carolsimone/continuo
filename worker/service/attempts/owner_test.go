@@ -43,6 +43,14 @@ type fakeJob struct {
 	// carried a judgement the first time it was deleted.
 	deletes        int
 	judgedAtDelete bool
+	// foreign is true for a Job the worker did not create, which carries no
+	// worker label: the watch never holds it and List does not list it.
+	// labels are its labels and deadline its active deadline.
+	foreign  bool
+	labels   map[string]string
+	deadline time.Duration
+	// adopted is true for a foreign Job the worker adopted (Adopt).
+	adopted bool
 }
 
 // fakeJobs is a cluster of Jobs a test shapes by hand, with a watch whose copy
@@ -71,6 +79,15 @@ type fakeJobs struct {
 	listErr error
 	// sealFailures is how many Seal calls fail before one passes.
 	sealFailures int
+	// adoptErr makes each Adopt fail.
+	adoptErr error
+}
+
+// failAdopting makes Adopt fail with err until it is called with nil.
+func (f *fakeJobs) failAdopting(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.adoptErr = err
 }
 
 // failListing makes List fail with err until it is called with nil.
@@ -100,6 +117,9 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 		return time.Time{}, false, f.createErr
 	}
 	if j, ok := f.jobs[name]; ok {
+		if j.foreign {
+			return time.Time{}, false, fmt.Errorf("%w: %s carries no worker label", ports.ErrNameTaken, name)
+		}
 		if j.held.Attempt != att {
 			return time.Time{}, false, fmt.Errorf("%w: Job %s is attempt %s's", ports.ErrNameTaken, name, j.held.Attempt)
 		}
@@ -238,7 +258,7 @@ func (f *fakeJobs) List(context.Context) ([]ports.HeldJob, error) {
 	}
 	var out []ports.HeldJob
 	for _, j := range f.jobs {
-		if j.deleted {
+		if j.deleted || j.foreign {
 			continue
 		}
 		h := j.held
@@ -308,8 +328,47 @@ func (f *fakeJobs) EndMain(_ testing.TB, name string) { f.set(name, ended(0), ""
 func (f *fakeJobs) HoldUnwatched(_ testing.TB, name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name}, live: attempt.Observation{JobPresent: true,
+	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name}, foreign: true, live: attempt.Observation{JobPresent: true,
 		Pods: []attempt.Pod{{Name: name + "-1", Phase: "Pending", Main: attempt.Container{Name: "main"}}}}}
+}
+
+// HoldEarlier puts a Job of the name in Kubernetes, with one pod whose main
+// container runs, that carries labels and no worker label and whose active
+// deadline is deadline, as an execution-controller of an earlier version
+// created it (jobstest.AdoptCluster).
+func (f *fakeJobs) HoldEarlier(_ testing.TB, name string, labels map[string]string, deadline time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, CreatedAt: time.Now().Add(-time.Minute)}, foreign: true,
+		labels: labels, deadline: deadline, live: running(time.Now().Add(-30 * time.Second))}
+}
+
+// Adopt adopts a foreign Job of the name that carries every label job names
+// and has a deadline, as the adapter does: from then on List lists it, and
+// Observe reads it live, since its pods carry no worker label. A Job it
+// adopted for the attempt already is adopted again, with its notes.
+func (f *fakeJobs) Adopt(_ context.Context, att string, intent uint64, job protocol.AdoptableJob) (ports.HeldJob, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.adoptErr != nil {
+		return ports.HeldJob{}, false, f.adoptErr
+	}
+	j, ok := f.jobs[job.Name]
+	if ok && !j.deleted && j.adopted && j.held.Attempt == att {
+		return j.held, true, nil
+	}
+	if !ok || j.deleted || !j.foreign || j.deadline <= 0 {
+		return ports.HeldJob{}, false, nil
+	}
+	for k, v := range job.Labels {
+		if j.labels[k] != v {
+			return ports.HeldJob{}, false, nil
+		}
+	}
+	j.foreign, j.adopted = false, true
+	j.held = ports.HeldJob{Name: job.Name, Attempt: att, Run: j.labels[recipe.RunLabel], Intent: intent, CreatedAt: j.held.CreatedAt,
+		StartTimeout: j.deadline, Deadline: j.deadline, StopOnStartError: true}
+	return j.held, true, nil
 }
 
 // holds reports whether Kubernetes holds a Job of the name.
@@ -915,9 +974,8 @@ func TestAFailingLogLeavesTheOutputsTheirTime(t *testing.T) {
 
 // An attempt whose init container failed, so that its main container never
 // ran, delivers the log of that init container as the attempt's log, and its
-// last lines are that container's, as execution-controller's own Job path
-// reads a pod whose main container printed nothing: a compile whose dbt
-// compile failed carries dbt's error, not an empty log.
+// last lines are that container's: a compile whose dbt compile failed
+// carries dbt's error, not an empty log.
 func TestAnAttemptWhoseInitContainerFailedDeliversThatContainersLog(t *testing.T) {
 	r := start(t, newFakeJobs())
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))

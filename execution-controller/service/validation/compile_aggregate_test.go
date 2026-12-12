@@ -30,7 +30,7 @@ func compileDep(t *testing.T, releaseID, nodeID, outcome string) *model.Deployme
 	}
 	dep := model.NewCompileDeployment(cmd, nil, time.Now())
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(time.Now()))
+	require.NoError(t, handToWorker(dep, time.Now()))
 	require.NoError(t, dep.RecordOutcome(outcome, "", "", "", time.Now()))
 	return dep
 }
@@ -94,7 +94,7 @@ func TestSettleCompileNode_FailedWithContainer_IncludesFailedContainer(t *testin
 	}
 	dep := model.NewCompileDeployment(cmd, nil, time.Now())
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(time.Now()))
+	require.NoError(t, handToWorker(dep, time.Now()))
 	require.NoError(t, dep.RecordOutcome("failed", "", "", "parse-prod", time.Now()))
 
 	depRepo := &fakeDepRepo{pending: 0, results: []*model.Deployment{dep}}
@@ -141,7 +141,7 @@ func TestSettleCompileNode_CarriesTheNodesRunDuration(t *testing.T) {
 	}
 	dep := model.NewCompileDeployment(cmd, nil, t0)
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(t0))
+	require.NoError(t, handToWorker(dep, t0))
 	require.NoError(t, dep.RecordOutcome("ok", "", "", "", t0.Add(2500*time.Millisecond+400*time.Microsecond)))
 
 	depRepo := &fakeDepRepo{pending: 0, results: []*model.Deployment{dep}}
@@ -228,4 +228,8 @@ func (r *modeScopedDepRepo) CandidateSchemaTenant(context.Context, string) (stri
 
 func (r *modeScopedDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
+}
+
+func (r *modeScopedDepRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.Deployment, bool, error) {
+	return nil, false, nil
 }

@@ -15,8 +15,7 @@ import (
 )
 
 // TestMetrics_ComponentsServePrometheusMetrics scrapes /metrics on every component
-// the e2e stack runs in compose. execution-controller runs in kind; the chart
-// lint covers its metrics port.
+// the e2e stack runs in compose.
 func TestMetrics_ComponentsServePrometheusMetrics(t *testing.T) {
 	withConsumersAndOutbox := []string{"continuo_consumer_pending{", "continuo_outbox_backlog{", "go_sql_open_connections{"}
 	// catalog keeps no outbox and no Postgres, so it exposes consumer series
@@ -28,6 +27,7 @@ func TestMetrics_ComponentsServePrometheusMetrics(t *testing.T) {
 	}{
 		{getEnv("RUN_CONTROLLER_HOST", "run-controller"), withConsumersAndOutbox},
 		{getEnv("CATALOG_HOST", "catalog"), withConsumers},
+		{getEnv("EXECUTION_CONTROLLER_HOST", "execution-controller"), withConsumersAndOutbox},
 		// continuo_releases_total{ is registered at 0 at startup, so it proves
 		// release-controller's own Telemetry series are on the served registry.
 		{getEnv("RELEASE_CONTROLLER_HOST", "release-controller"), append(append([]string{}, withConsumersAndOutbox...), "continuo_releases_total{")},

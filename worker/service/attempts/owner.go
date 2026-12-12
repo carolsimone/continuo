@@ -131,8 +131,9 @@ type Owner struct {
 	// reconnect, and the intents already queued or acted on are not queued twice.
 	takenUpTo uint64
 	// claims are the Claims, by attempt, whose answer waits for Kubernetes to
-	// list the worker's Jobs; each holds "done up to" below its intent number.
-	claims map[string]uint64
+	// list the worker's Jobs or to let it adopt one; each holds "done up to"
+	// below its intent number.
+	claims map[string]pendingClaim
 	// fenced are the runs a StopRun stopped, with when the worker acted on it:
 	// a Run of one is refused with run_fenced until fenceKeep passed.
 	fenced map[string]time.Time
@@ -213,7 +214,7 @@ func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals 
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
 	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
-		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]uint64{}, fenced: map[string]time.Time{}}
+		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
 	for _, opt := range opts {
 		opt(o)
 	}
@@ -393,7 +394,7 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 	case in.StopRun != nil:
 		o.stopRun(ctx, in.Number, in.StopRun.Run, in.StopRun.Attempts)
 	case in.Claim != nil:
-		o.claim(ctx, in.Number, in.Claim.Attempt)
+		o.claim(ctx, in.Number, in.Claim.Attempt, in.Claim.Adoptable)
 	default:
 		o.acted(in.Number)
 		o.logger.Warn("Intent asks for no kind of work this worker knows", "number", in.Number)

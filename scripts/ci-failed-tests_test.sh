@@ -334,7 +334,7 @@ assert "no ##[error] line in the failed step: says so, names the step, prints th
 {
   printf '2026-12-09T13:30:00.1Z ##[group]Run bash scripts/e2e-setup.sh\n'
   printf '2026-12-09T13:30:09.0Z the setup was killed\n'
-  printf '2026-12-09T13:30:12.0Z ##[group]Run bash tests/e2e/cleanup-execution-controller.sh\n'
+  printf '2026-12-09T13:30:12.0Z ##[group]Run bash tests/e2e/cleanup-worker.sh\n'
   printf '2026-12-09T13:30:13.0Z ##[error]Process completed with exit code 1.\n'
 } > "$tmp/log"
 run 1

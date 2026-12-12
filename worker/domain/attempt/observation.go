@@ -316,8 +316,7 @@ func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 // LogContainer names the container whose log stands for the attempt's: the
 // recipe's main container once it started, else the init container whose
 // failure kept it from starting; "" when neither did. A pod whose main
-// container never ran printed its cause in that init container's log, as
-// execution-controller's own Job path reads such a pod.
+// container never ran printed its cause in that init container's log.
 func (o Observation) LogContainer() string {
 	for _, p := range o.Pods {
 		if p.Main.StartedAt != nil || p.Main.Terminated {

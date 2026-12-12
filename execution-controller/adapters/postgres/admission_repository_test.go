@@ -208,42 +208,6 @@ func TestAdmission_ReturnStaleReserved_SkipsAReservationBeingLaunched(t *testing
 	assert.Empty(t, returned, "a reservation a launcher holds is not taken from it")
 }
 
-// Of the deployments that created a Job of the name, the newest is returned:
-// each attempt of a task is accepted once, so two of one Job name belong to
-// two tasks, the older one's Job gone before the newer one's was created. A
-// name no deployment created a Job of is not found.
-func TestRepo_LoadByJobName_NewestRow(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
-	ctx := context.Background()
-	repo := postgres.NewDeploymentsRepository(db, testLogger())
-
-	cmd := validCmd()
-	cmd.JobName = "dbt-public-orders-r1"
-	older := model.NewDeployment(cmd, nil, time.Now().Add(-time.Minute))
-	cmd.TaskID = uuid.NewString()
-	newer := model.NewDeployment(cmd, nil, time.Now())
-	for _, d := range []*model.Deployment{older, newer} {
-		require.NoError(t, repo.Add(ctx, d))
-		require.NoError(t, d.Reserve())
-		require.NoError(t, d.MarkStarted(d.CreatedAt()))
-		require.NoError(t, repo.Save(ctx, d))
-	}
-
-	got, err := repo.LoadByJobName(ctx, "dbt-public-orders-r1")
-	require.NoError(t, err)
-	assert.Equal(t, newer.ID(), got.ID())
-	assert.Equal(t, "dbt-public-orders-r1", got.JobName())
-
-	queued := validCmd()
-	queued.JobName = "dbt-public-orders-queued"
-	require.NoError(t, repo.Add(ctx, model.NewDeployment(queued, nil, time.Now())))
-	_, err = repo.LoadByJobName(ctx, "dbt-public-orders-queued")
-	require.ErrorIs(t, err, sql.ErrNoRows, "a deployment that has not created its Job does not stand for it")
-	_, err = repo.LoadByJobName(ctx, "no-such-job")
-	require.ErrorIs(t, err, sql.ErrNoRows)
-}
-
 func TestRepo_ProductionOutcomeSurvivesAReload(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -255,19 +219,21 @@ func TestRepo_ProductionOutcomeSurvivesAReload(t *testing.T) {
 	dep := model.NewDeployment(cmd, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, dep))
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(time.Now()))
+	require.NoError(t, handToWorker(dep, time.Now()))
 	require.NoError(t, dep.Finish("ok", time.Now()))
 	require.NoError(t, repo.Save(ctx, dep))
 
-	got, err := repo.LoadByJobName(ctx, "dbt-public-orders-outcome")
+	got, found, err := repo.LoadByTaskAttempt(ctx, cmd.TaskID, cmd.Attempt)
 	require.NoError(t, err)
+	require.True(t, found)
 	assert.True(t, got.HasOutcome(), "a reloaded row keeps the outcome it recorded")
 	assert.Equal(t, "ok", got.Outcome())
 	assert.Equal(t, model.StatusDone, got.Status())
 }
 
-// An attempt's facts and the terminating status survive a reload, and a
-// terminating row still counts against Job capacity.
+// An attempt's facts, the time its stop was asked for and the terminating
+// status survive a reload, and a terminating row still counts against Job
+// capacity.
 func TestRepo_FactsAndTerminatingSurviveAReload(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -279,15 +245,21 @@ func TestRepo_FactsAndTerminatingSurviveAReload(t *testing.T) {
 	dep := model.NewDeployment(cmd, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, dep))
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(time.Now()))
+	require.NoError(t, handToWorker(dep, time.Now()))
 	started := time.Date(2026, 10, 20, 23, 1, 24, 0, time.UTC)
-	dep.Observe(model.AttemptFacts{StartedAt: &started, LogKey: "logs/x.log"})
-	require.NoError(t, dep.BeginTermination(pkgmodel.FailureReasonStartTimeout, "not started after 15m0s"))
+	dep.Observe(model.AttemptFacts{StartedAt: &started, LogKey: "logs/x.log",
+		Reason: pkgmodel.FailureReasonStartTimeout, Message: "not started after 15m0s"})
+	stopped := time.Date(2026, 10, 20, 23, 2, 0, 0, time.UTC)
+	err := dep.Stop(stopped)
+	require.NoError(t, err)
 	require.NoError(t, repo.Save(ctx, dep))
 
-	got, err := repo.LoadByJobName(ctx, "dbt-public-orders-terminating")
+	got, found, err := repo.LoadByTaskAttempt(ctx, cmd.TaskID, cmd.Attempt)
 	require.NoError(t, err)
+	require.True(t, found)
 	assert.Equal(t, model.StatusTerminating, got.Status())
+	require.NotNil(t, got.Facts().StopRequestedAt)
+	assert.True(t, stopped.Equal(*got.Facts().StopRequestedAt))
 	require.NotNil(t, got.Facts().StartedAt)
 	assert.True(t, started.Equal(*got.Facts().StartedAt))
 	assert.Equal(t, "logs/x.log", got.Facts().LogKey)

@@ -15,13 +15,15 @@ type ReconcilerConfig struct {
 	Interval time.Duration
 	// ReservedGrace is how long a deployment may stay reserved before its
 	// launcher counts as gone and the reservation returns to pending; default
-	// 2m. A live launcher creates the Job within seconds of the claim.
+	// 2m. A live launcher hands the deployment to the worker within seconds
+	// of the claim.
 	ReservedGrace time.Duration
 }
 
 // Reconciler returns to the queue the reservations a crashed launcher left
-// behind. It never starts work and never reports a result: the observer
-// follows every Job that was created.
+// behind. It never starts work and never reports a result: a launch that
+// committed handed its deployment to the worker, whose exit record settles
+// it.
 type Reconciler struct {
 	db           *sqlx.DB
 	newAdmission AdmissionRepoFactory
@@ -57,8 +59,8 @@ func (r *Reconciler) Run(ctx context.Context) error {
 }
 
 // ReconcileOnce moves every deployment reserved for longer than ReservedGrace
-// back to pending; the claim re-admits it in fair order, and a Job its lost
-// launcher created is found again by name at the next launch. Exported for
+// back to pending; the claim re-admits it in fair order. A launch that did
+// not commit wrote no Run, so no Job of the deployment exists. Exported for
 // tests.
 func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	returned, err := r.newAdmission(r.db).ReturnStaleReserved(ctx, r.cfg.ReservedGrace)
@@ -66,7 +68,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		return err
 	}
 	for _, id := range returned {
-		r.logger.Warn("Deployment reserved without a Job — returned to the queue", "deployment_id", id)
+		r.logger.Warn("Deployment reserved and never handed to the worker — returned to the queue", "deployment_id", id)
 	}
 	return nil
 }

@@ -333,3 +333,9 @@ func TestAStopsWaitEndsOnALiveRead(t *testing.T) {
 	require.Eventually(t, func() bool { return jobs.holds("job-2") }, 5*time.Second, 5*time.Millisecond,
 		"the Run creates its Job once a live read shows the pod finished")
 }
+
+// The fake keeps the contract of Adopt the Kubernetes adapter keeps against a
+// real API server (adapters/k8sjobs, TestTheAdapterKeepsTheAdoptContract).
+func TestFakeJobsKeepsTheAdoptContract(t *testing.T) {
+	jobstest.RunAdoptContract(t, func(*testing.T) jobstest.AdoptCluster { return newFakeJobs() })
+}

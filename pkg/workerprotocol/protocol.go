@@ -20,7 +20,10 @@ import (
 // they read; a recipe names the files the worker stages in and out; and the
 // attempt's log the worker delivers, with the record's last lines, is the
 // recipe's main container's or, when it never started, the log of the init
-// container whose failure kept it from starting. It
+// container whose failure kept it from starting; and a Claim describes the Job
+// an execution-controller of an earlier version created for the attempt
+// itself, which the worker adopts when it holds no Job of its own for the
+// attempt. It
 // refuses a worker that speaks only version 1 (which acts on no intent),
 // version 2 (which sends no snapshot), version 3 (which does not act on
 // StopRun, so a cancelled run's Jobs would keep running), version 4 (which
@@ -33,13 +36,15 @@ import (
 // release check's compile that failed in dbt would reach release-controller
 // and remediation without dbt's error) or version 8 (which stamps no output
 // and checks no input's stamp, so a file changed in storage would reach a
-// container that holds the warehouse login). A change to
+// container that holds the warehouse login) or version 9 (which adopts no
+// Job an execution-controller of an earlier version created, so such an
+// attempt would end attempt_lost while its pod still runs). A change to
 // the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 9
+const ProtocolVersion uint32 = 10
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.

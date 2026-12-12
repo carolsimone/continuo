@@ -500,17 +500,17 @@ done
 
 # Both scripts that apply the manifests of execution-controller and the worker
 # pin their images first.
-for script in tests/e2e/provision-k8s-test-env.sh tests/e2e/deploy-execution-controller.sh; do
-  for manifest in execution-controller-deployment.yaml worker-deployment.yaml; do
+for script in tests/e2e/provision-k8s-test-env.sh tests/e2e/deploy-worker.sh; do
+  for manifest in worker-deployment.yaml; do
     assert "${script} pins the images of ${manifest}" \
       "grep -qE 'registry_pin_refs .*${manifest}|${manifest}.*registry_pin_refs' '${HERE}/../../${script}'"
   done
 done
-# deploy-execution-controller.sh runs on a kind cluster setup.sh or
+# deploy-worker.sh runs on a kind cluster setup.sh or
 # provision-k8s-test-env.sh provisioned: it stops when they never did.
 for step in registry_check_record registry_start registry_attach_cluster registry_pull_on_cluster; do
-  assert "tests/e2e/deploy-execution-controller.sh calls ${step}" \
-    "grep -qE '^[[:space:]]*${step}([[:space:]]|\$)' '${HERE}/../../tests/e2e/deploy-execution-controller.sh'"
+  assert "tests/e2e/deploy-worker.sh calls ${step}" \
+    "grep -qE '^[[:space:]]*${step}([[:space:]]|\$)' '${HERE}/../../tests/e2e/deploy-worker.sh'"
 done
 
 exit "$fail"

@@ -30,23 +30,21 @@ func TestTransitions(t *testing.T) {
 	legal := map[[2]model.Status]bool{
 		{model.StatusPending, model.StatusReserved}:     true, // claim
 		{model.StatusPending, model.StatusDone}:         true, // stopped before its claim
-		{model.StatusPending, model.StatusTerminating}:  true, // stopped, and a Job of its attempt exists
 		{model.StatusBlocked, model.StatusPending}:      true, // upstreams succeeded
 		{model.StatusBlocked, model.StatusSkipped}:      true, // an upstream failed
 		{model.StatusGated, model.StatusPending}:        true, // the candidate schema exists: a root queues
 		{model.StatusGated, model.StatusBlocked}:        true, // the candidate schema exists: a node waits for its upstreams
 		{model.StatusGated, model.StatusSkipped}:        true, // the candidate schema could not be created
-		{model.StatusReserved, model.StatusStarting}:    true, // Job created
+		{model.StatusReserved, model.StatusStarting}:    true, // handed to the worker
 		{model.StatusReserved, model.StatusPending}:     true, // transient failure, or stale reservation
 		{model.StatusReserved, model.StatusFailed}:      true, // could not be deployed
-		{model.StatusReserved, model.StatusDone}:        true, // stopped before its Job was created
-		{model.StatusReserved, model.StatusTerminating}: true, // stopped, and a Job of its attempt exists
+		{model.StatusReserved, model.StatusDone}:        true, // stopped before it was handed to the worker
 		{model.StatusStarting, model.StatusRunning}:     true, // main container started
-		{model.StatusStarting, model.StatusTerminating}: true, // start error or start timeout: Job deleted
+		{model.StatusStarting, model.StatusTerminating}: true, // a stop was asked for
 		{model.StatusStarting, model.StatusDone}:        true, // ended before it was seen running
-		{model.StatusRunning, model.StatusTerminating}:  true, // Job deleted while its container runs
+		{model.StatusRunning, model.StatusTerminating}:  true, // a stop was asked for while its container runs
 		{model.StatusRunning, model.StatusDone}:         true, // ended
-		{model.StatusTerminating, model.StatusDone}:     true, // its pods are gone
+		{model.StatusTerminating, model.StatusDone}:     true, // no pod of it can run
 	}
 	for _, from := range model.AllStatuses() {
 		for _, to := range model.AllStatuses() {

@@ -2,7 +2,6 @@ package commandcfg
 
 import (
 	"bytes"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 )
 
 func testLogger() *slog.Logger {
@@ -722,34 +720,6 @@ func TestParseContextValidation_BuiltinAndShippedConfigsPass(t *testing.T) {
 	} {
 		_, err := Load(shipped, testLogger())
 		require.NoErrorf(t, err, "shipped config %s must load", shipped)
-	}
-}
-
-// The e2e stack mounts its own dbt-commands ConfigMap into execution-controller; the
-// commands it carries must load like the shipped files do.
-func TestLoad_AcceptsTheE2EStackDbtCommandsConfigMap(t *testing.T) {
-	manifest, err := os.Open(filepath.Join("..", "..", "..", "tests", "e2e", "k8s", "execution-controller-deployment.yaml"))
-	require.NoError(t, err)
-	defer manifest.Close()
-
-	decoder := yaml.NewDecoder(manifest)
-	for {
-		var doc struct {
-			Kind     string `yaml:"kind"`
-			Metadata struct {
-				Name string `yaml:"name"`
-			} `yaml:"metadata"`
-			Data map[string]string `yaml:"data"`
-		}
-		err := decoder.Decode(&doc)
-		require.NotErrorIs(t, err, io.EOF, "the manifest must carry the dbt-commands ConfigMap")
-		require.NoError(t, err)
-		if doc.Kind != "ConfigMap" || doc.Metadata.Name != "dbt-commands" {
-			continue
-		}
-		_, err = Load(writeConfig(t, doc.Data["dbt-commands.yaml"]), testLogger())
-		require.NoError(t, err)
-		return
 	}
 }
 

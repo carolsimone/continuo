@@ -7,8 +7,9 @@
 # its version is a plain string, not something `go.mod`/`package.json`
 # resolve for us. That string is hand-maintained in every location that
 # pushes or references it: the Makefile, the library that pushes it to the
-# local registry kind pulls from (scripts/lib/registry.sh), the e2e static
-# Deployment fixture and docker-compose (both name the local registry's copy,
+# local registry kind pulls from (scripts/lib/registry.sh), docker-compose's
+# execution-controller, which the e2e suite runs too, and the worker of
+# docker-compose and of the e2e cluster (each names the local registry's copy,
 # localhost:5001/<the published ref>), the
 # execution-controller Go test fixtures, the chart's own default (read by
 # rendering the chart, not by grepping values.yaml as text, since the actual
@@ -19,9 +20,9 @@
 #
 # Nothing arbitrates between these locations, and the quiet failure is worse
 # than the loud one: if one location advances and another lags, either the
-# lagging side fails an image pull, or — with
-# VALIDATION_IMAGE_PULL_POLICY=IfNotPresent — it silently validates against
-# the OLD runner instead of failing at all.
+# lagging side fails an image pull, or — since a Job pulls an image only when
+# its node lacks it — it silently validates against the OLD runner instead of
+# failing at all.
 #
 # This check extracts the full image ref from every location above, and from
 # the base image of the python-node e2e fixture, and fails unless they are all
@@ -66,12 +67,13 @@ extract_all_refs() {
   grep -oE "$REF_RE" "$1" 2>/dev/null
 }
 
-# Prints the first ref in $1 that names the local registry's copy of the
-# image (localhost:5001/<ref>), without that prefix. A bare ref is not
-# printed: execution-controller would pull it from ghcr.io instead of from the
-# registry kind pulls from, so the location counts as having no pin.
+# Prints the first ref on a line of $1 that matches the extended regex $2
+# and names the local registry's copy of the image (localhost:5001/<ref>),
+# without that prefix. A bare ref is not printed: a Job would pull it from
+# ghcr.io instead of from the registry kind pulls from, so the location counts
+# as having no pin.
 extract_registry_copy_ref() {
-  grep -oE "localhost:5001/${REF_RE}" "$1" 2>/dev/null | head -1 | sed 's#^localhost:5001/##'
+  grep -E "$2" "$1" 2>/dev/null | grep -oE "localhost:5001/${REF_RE}" | head -1 | sed 's#^localhost:5001/##'
 }
 
 names=()
@@ -124,28 +126,32 @@ record "Makefile" "$(extract_all_refs "${REPO_ROOT}/Makefile" | head -1)"
 record "scripts/lib/registry.sh (VALIDATION_IMAGE_REF)" \
   "$(grep -E '^VALIDATION_IMAGE_REF=' "${REPO_ROOT}/scripts/lib/registry.sh" 2>/dev/null | grep -oE "$REF_RE" | head -1)"
 
-record "tests/e2e/k8s/execution-controller-deployment.yaml (localhost:5001/<ref>)" \
-  "$(extract_registry_copy_ref "${REPO_ROOT}/tests/e2e/k8s/execution-controller-deployment.yaml")"
-
 # The python-node e2e fixture is a project's image: it builds FROM the same
 # runtime image and packs its contracts with that image's runtime, so it pins
 # the very ref the validation image does.
 record "tests/e2e/fixtures/py-probe/Dockerfile (FROM)" \
   "$(extract_all_refs "${REPO_ROOT}/tests/e2e/fixtures/py-probe/Dockerfile" | head -1)"
 
-record "docker-compose.yml (localhost:5001/<ref>)" \
-  "$(extract_registry_copy_ref "${REPO_ROOT}/docker-compose.yml")"
+# execution-controller names the validation image in its recipes
+# (VALIDATION_IMAGE); docker-compose's execution-controller is the one the e2e
+# suite runs.
+record "docker-compose.yml (execution-controller VALIDATION_IMAGE)" \
+  "$(extract_registry_copy_ref "${REPO_ROOT}/docker-compose.yml" 'VALIDATION_IMAGE=')"
 
 # The worker knows the validation runtime as one of continuo's own images
 # (CONTINUO_IMAGES), by the very ref execution-controller's recipes name it by.
 record "docker-compose.yml (worker CONTINUO_IMAGES)" \
-  "$(grep -E 'CONTINUO_IMAGES=' "${REPO_ROOT}/docker-compose.yml" 2>/dev/null | grep -oE "localhost:5001/${REF_RE}" | head -1 | sed 's#^localhost:5001/##')"
+  "$(extract_registry_copy_ref "${REPO_ROOT}/docker-compose.yml" 'CONTINUO_IMAGES=')"
 record "tests/e2e/k8s/worker-deployment.yaml (CONTINUO_IMAGES)" \
   "$(grep -A1 -E 'name: CONTINUO_IMAGES' "${REPO_ROOT}/tests/e2e/k8s/worker-deployment.yaml" 2>/dev/null | grep -oE "localhost:5001/${REF_RE}" | head -1 | sed 's#^localhost:5001/##')"
 
-read_refs "${REPO_ROOT}/execution-controller/adapters/k8s/validation_pod_test.go" job_refs
-record "execution-controller/adapters/k8s/validation_pod_test.go (setenv)" "${job_refs[0]:-}"
-record "execution-controller/adapters/k8s/validation_pod_test.go (assert)" "${job_refs[1]:-}"
+# The recipe builder's tests set the validation image for every test
+# (helpers_test.go) and assert that a validation Job's main container runs it
+# (validation_pod_test.go).
+read_refs "${REPO_ROOT}/execution-controller/adapters/recipes/helpers_test.go" setenv_refs
+record "execution-controller/adapters/recipes/helpers_test.go (setenv)" "${setenv_refs[0]:-}"
+read_refs "${REPO_ROOT}/execution-controller/adapters/recipes/validation_pod_test.go" assert_refs
+record "execution-controller/adapters/recipes/validation_pod_test.go (assert)" "${assert_refs[0]:-}"
 
 # --- the chart's own default, read the only honest way: rendered ---------
 

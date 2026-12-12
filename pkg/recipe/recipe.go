@@ -39,9 +39,23 @@ const (
 )
 
 // WorkerLabel is the label the worker puts on every Job it creates, and on
-// its pod, naming itself. A recipe never sets it: execution-controller's own
-// Job watch leaves the Jobs that carry it to the worker.
+// its pod, naming itself, and on a Job it adopts. A recipe never sets it: the
+// worker lists and watches its Jobs by it.
 const WorkerLabel = "continuo.dev/worker"
+
+// The labels that name the attempt a task's or a release check leg's Job
+// runs: AppLabel=JobApp on each, TaskLabel and AttemptLabel on a task's
+// attempt (the task's id and the attempt's number), ModeLabel on a release
+// check leg's node (the leg's mode). An execution-controller of an earlier
+// version gave the Jobs it created itself the same labels, which the worker
+// adopts those Jobs by.
+const (
+	AppLabel     = "app"
+	JobApp       = "dbt-job"
+	TaskLabel    = "task-id"
+	AttemptLabel = "attempt"
+	ModeLabel    = "mode"
+)
 
 // RunLabel is the label of an attempt's Job, and of its pod, that names the
 // attempt's run: the worker stops every Job that carries a run's id when a

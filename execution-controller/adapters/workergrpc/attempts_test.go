@@ -46,8 +46,7 @@ func (w wakeSignal) Wake() <-chan struct{} { return w.ch }
 
 type noStops struct{}
 
-func (noStops) AttemptStopped()  {}
-func (noStops) JobReaped(string) {}
+func (noStops) AttemptStopped() {}
 
 // startWork serves a worker port that sends intents and takes the worker's
 // reports.

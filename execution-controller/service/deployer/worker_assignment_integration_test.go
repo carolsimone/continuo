@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -22,7 +21,6 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
-	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/google/uuid"
@@ -31,45 +29,66 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeRecipes writes a one-container recipe named after the Job, or fails.
-type fakeRecipes struct{ err error }
+// fakeRecipes writes a one-container recipe named after the Job, whose parse
+// cache is kept in object storage, or fails with err. With unplaced, the
+// recipe names its parse cache yet says nowhere where the file is kept.
+type fakeRecipes struct {
+	err      error
+	unplaced bool
+}
 
 func (f fakeRecipes) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error) {
 	if f.err != nil {
 		return workerconn.RunPlan{}, f.err
 	}
-	return workerconn.RunPlan{Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: spec.JobName, Kind: recipe.KindTask,
+	plan := workerconn.RunPlan{Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: spec.JobName, Kind: recipe.KindTask,
 		StartTimeoutSeconds: 900, DeadlineSeconds: 4500}, Scratch: []string{"parse-cache"},
 		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/dbt@sha256:aa", Profile: recipe.ProfileBase}},
 		Inputs:     []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true}}},
-		Files: map[string]workerconn.FilePlace{"parse-cache": {Location: "s3://continuo-artifacts/sales/parse-cache/v1/partial_parse.msgpack"}}}, nil
+		Files: map[string]workerconn.FilePlace{"parse-cache": {Location: "s3://continuo-artifacts/sales/parse-cache/v1/partial_parse.msgpack"}}}
+	if f.unplaced {
+		plan.Files = nil
+	}
+	return plan, nil
 }
 
 func (f fakeRecipes) LegRecipe(model.Mode, deploy.ValidationJobSpec) (workerconn.RunPlan, error) {
 	panic("a task's attempt never asks for a leg's recipe")
 }
 
-// recordingNotifier records which workers were told of a new intent.
+// recordingNotifier records which workers were told of a new intent, and
+// answers each notification with err.
 type recordingNotifier struct {
 	mu       sync.Mutex
 	notified []workerconn.Identity
+	err      error
 }
 
 func (n *recordingNotifier) Notify(_ context.Context, id workerconn.Identity) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.notified = append(n.notified, id)
-	return nil
+	return n.err
+}
+
+func (n *recordingNotifier) workers() []workerconn.Identity {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]workerconn.Identity(nil), n.notified...)
 }
 
 func intentFactory(exec outbox.Executor) repository.WorkerIntentRepository {
 	return postgres.NewWorkerIntentRepository(exec)
 }
 
-func workerDispatcher(db *sqlx.DB, fk *fakeDeployer, recipes fakeRecipes, notifier *recordingNotifier) *deployer.Dispatcher {
-	return newTestDispatcherWith(db, fk, 50, deployer.DispatcherConfig{Worker: &deployer.WorkerPath{
-		Recipes: recipes, NewIntents: intentFactory, Notifier: notifier, StartTimeout: 15 * time.Minute,
-	}}, admissionFactory)
+// workerPath is the hand-over to the worker with recipes from recipes,
+// telling notifier of each new intent, with a start timeout of 15 minutes.
+func workerPath(recipes fakeRecipes, notifier *recordingNotifier) *deployer.WorkerPath {
+	return &deployer.WorkerPath{Recipes: recipes, NewIntents: intentFactory, Notifier: notifier, StartTimeout: 15 * time.Minute}
+}
+
+func workerDispatcher(db *sqlx.DB, recipes fakeRecipes, notifier *recordingNotifier) *deployer.Dispatcher {
+	return newTestDispatcherWith(db, 50, deployer.DispatcherConfig{Worker: workerPath(recipes, notifier)}, admissionFactory)
 }
 
 // registerWorker leaves tenant default's worker registered with no
@@ -129,12 +148,11 @@ func TestLaunch_HandsADbtRunToTheWorkerWhileTheWorkerIsOffline(t *testing.T) {
 	defer cleanup()
 	worker := registerWorker(t, db)
 	id := seedOperation(t, db, "")
-	fk, notifier := &fakeDeployer{}, &recordingNotifier{}
+	notifier := &recordingNotifier{}
 	before := time.Now()
 
-	require.NoError(t, workerDispatcher(db, fk, fakeRecipes{}, notifier).ProcessBatch(context.Background()))
+	require.NoError(t, workerDispatcher(db, fakeRecipes{}, notifier).ProcessBatch(context.Background()))
 
-	assert.Zero(t, fk.calls(), "no Job is created by execution-controller")
 	var row handedRow
 	require.NoError(t, db.Get(&row, `SELECT status, worker_id, start_by, deployed_at FROM deployments WHERE id = $1`, id))
 	assert.Equal(t, "starting", row.Status)
@@ -142,7 +160,7 @@ func TestLaunch_HandsADbtRunToTheWorkerWhileTheWorkerIsOffline(t *testing.T) {
 	assert.Equal(t, "worker", *row.WorkerID)
 	require.NotNil(t, row.StartBy)
 	assert.WithinDuration(t, before.Add(15*time.Minute), *row.StartBy, 5*time.Second)
-	assert.Nil(t, row.DeployedAt, "no Job yet")
+	assert.Nil(t, row.DeployedAt, "no Job until the worker accepts the Run")
 
 	var intent struct {
 		Number *int64 `db:"number"`
@@ -167,13 +185,12 @@ func TestLaunch_HandsADbtRunToTheWorkerWhileTheWorkerIsOffline(t *testing.T) {
 	_, found, err = postgres.NewWorkerIntentRepository(db).RunFile(context.Background(), workerconn.Identity{TenantID: worker.TenantID, WorkerID: "other"}, id, "parse-cache")
 	require.NoError(t, err)
 	assert.False(t, found, "another worker reads no place of this worker's Run")
-	assert.Equal(t, []workerconn.Identity{worker}, notifier.notified)
+	assert.Equal(t, []workerconn.Identity{worker}, notifier.workers())
 	assert.Zero(t, outboxCountByType(t, db, event.EventTypeTaskStatusReport), "nothing is reported until the worker answers")
 }
 
 // Every dbt operation and every Python kind's run and build is handed to the
-// tenant's worker: execution-controller creates no Job of its own for any of
-// them.
+// tenant's worker, one Run intent each.
 func TestLaunch_HandsEveryDbtOperationAndEveryPythonKindToTheWorker(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -185,81 +202,74 @@ func TestLaunch_HandsEveryDbtOperationAndEveryPythonKindToTheWorker(t *testing.T
 	for _, nodeType := range []string{"python-node", "python-csv", "python-api"} {
 		handed = append(handed, seedTask(t, db, nodeType, ""), seedTask(t, db, nodeType, "build"))
 	}
-	fk := &fakeDeployer{}
 
-	require.NoError(t, workerDispatcher(db, fk, fakeRecipes{}, &recordingNotifier{}).ProcessBatch(context.Background()))
+	require.NoError(t, workerDispatcher(db, fakeRecipes{}, &recordingNotifier{}).ProcessBatch(context.Background()))
 
-	assert.Zero(t, fk.calls(), "execution-controller creates no Job itself")
 	for _, id := range handed {
 		var row handedRow
 		require.NoError(t, db.Get(&row, `SELECT status, worker_id, start_by, deployed_at FROM deployments WHERE id = $1`, id))
+		assert.Equal(t, "starting", row.Status)
 		require.NotNil(t, row.WorkerID)
 		assert.Equal(t, "worker", *row.WorkerID)
 	}
-	var runs int
-	require.NoError(t, db.Get(&runs, `SELECT count(*) FROM worker_intents`))
-	assert.Equal(t, len(handed), runs, "one Run intent each")
+	assert.Equal(t, len(handed), runIntentCount(t, db), "one Run intent each")
 }
 
-// A tenant without a worker cannot run a dbt run: the launch is retried with
-// a growing wait, and once its tries are spent the attempt fails
-// create_failed, which run-controller retries.
-func TestLaunch_ATenantWithoutAWorkerFailsTheRunOnceItsTriesAreSpent(t *testing.T) {
+// A tenant without a worker cannot run an attempt: each launch that finds no
+// worker returns the row to pending, waiting longer after every try, writes
+// no Run intent and reports nothing; once its tries are spent the attempt
+// fails create_failed, which run-controller may retry.
+func TestLaunch_ATenantWithoutAWorkerIsTriedWithAGrowingWaitThenFails(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
-	id := seedOperation(t, db, "")
-	_, err := db.Exec(`UPDATE deployments SET retry_count = 2 WHERE id = $1`, id)
-	require.NoError(t, err)
+	ctx := context.Background()
+	id := seedJob(t, db, 3, 0)
 	notifier := &recordingNotifier{}
+	d := newTestDispatcherWith(db, 50, deployer.DispatcherConfig{BackoffBase: time.Minute, BackoffCap: 10 * time.Minute,
+		Worker: workerPath(fakeRecipes{}, notifier)}, admissionFactory)
 
-	require.NoError(t, workerDispatcher(db, &fakeDeployer{}, fakeRecipes{}, notifier).ProcessBatch(context.Background()))
+	for try, wait := range []time.Duration{time.Minute, 2 * time.Minute} {
+		before := time.Now()
+		require.NoError(t, d.ProcessBatch(ctx))
+		var row struct {
+			Status        string    `db:"status"`
+			RetryCount    int       `db:"retry_count"`
+			NextAttemptAt time.Time `db:"next_attempt_at"`
+		}
+		require.NoError(t, db.Get(&row, `SELECT status, retry_count, next_attempt_at FROM deployments WHERE id = $1`, id))
+		assert.Equal(t, "pending", row.Status, "try %d", try+1)
+		assert.Equal(t, try+1, row.RetryCount)
+		assert.WithinDuration(t, before.Add(wait), row.NextAttemptAt, 5*time.Second, "the wait grows with every try")
+		assert.Zero(t, outboxCountByType(t, db, event.EventTypeTaskStatusReport), "no report while tries remain")
+		dueNow(t, db, id)
+	}
+	require.NoError(t, d.ProcessBatch(ctx))
 
 	assert.Equal(t, "failed", countStatusOf(t, db, id))
 	report := failedReport(t, db)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, report.Status)
+	assert.Equal(t, "infra", report.FailureClass, "run-controller may retry the task")
 	assert.Equal(t, string(pkgmodel.FailureReasonCreateFailed), report.FailureReason)
-	assert.Contains(t, report.ErrorMessage, "no worker")
-	assert.Empty(t, notifier.notified)
+	assert.Contains(t, report.ErrorMessage, "no worker of tenant default is registered")
+	assert.Zero(t, runIntentCount(t, db))
+	assert.Empty(t, notifier.workers())
 }
 
-func TestLaunch_ATenantWithoutAWorkerWaitsWhileTriesRemain(t *testing.T) {
+// A notification that fails leaves the hand-over committed: the Run intent
+// stands, and the instance that holds the worker's lease sends it at its
+// next heartbeat interval.
+func TestLaunch_AFailedNotificationLeavesTheHandOverCommitted(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
+	registerWorker(t, db)
 	id := seedOperation(t, db, "")
+	notifier := &recordingNotifier{err: errors.New("the database closed the connection")}
 
-	require.NoError(t, workerDispatcher(db, &fakeDeployer{}, fakeRecipes{}, &recordingNotifier{}).ProcessBatch(context.Background()))
+	require.NoError(t, workerDispatcher(db, fakeRecipes{}, notifier).ProcessBatch(context.Background()))
 
-	assert.Equal(t, "pending", countStatusOf(t, db, id))
-	var count int
-	require.NoError(t, db.Get(&count, `SELECT count(*) FROM worker_intents`))
-	assert.Zero(t, count)
-}
-
-// A dispatch the recipe builder refuses for good fails at once, with no Run
-// intent: a dbt task's, and a Python node's for an operation it does not
-// support, which the builder refuses as a permanent error.
-func TestLaunch_ARecipeRefusedForGoodFailsTheAttempt(t *testing.T) {
-	for name, c := range map[string]struct {
-		nodeType, op string
-		err          error
-	}{
-		"a dbt run":          {"dbt-model", "", errors.Join(deploy.ErrMalformedDispatch, pkgevents.ErrPermanent)},
-		"a Python node test": {"python-node", "test", fmt.Errorf("%w: operation \"test\" is not supported for python node", pkgevents.ErrPermanent)},
-	} {
-		t.Run(name, func(t *testing.T) {
-			db, cleanup := setupPostgres(t)
-			defer cleanup()
-			registerWorker(t, db)
-			id := seedTask(t, db, c.nodeType, c.op)
-
-			require.NoError(t, workerDispatcher(db, &fakeDeployer{}, fakeRecipes{err: c.err}, &recordingNotifier{}).ProcessBatch(context.Background()))
-
-			assert.Equal(t, "failed", countStatusOf(t, db, id))
-			assert.Equal(t, string(pkgmodel.FailureReasonMalformedDispatch), failedReport(t, db).FailureReason)
-			var runs int
-			require.NoError(t, db.Get(&runs, `SELECT count(*) FROM worker_intents`))
-			assert.Zero(t, runs)
-		})
-	}
+	assert.Equal(t, "starting", countStatusOf(t, db, id))
+	assert.Equal(t, 1, runIntentCount(t, db))
+	assert.Len(t, notifier.workers(), 1, "the notification was tried")
 }
 
 // namedJobRecipes writes a one-container recipe named after a schema Job's
@@ -279,10 +289,9 @@ func TestDispatcher_HandsAWaitingSchemaJobTryToTheTenantsWorker(t *testing.T) {
 	defer cleanup()
 	worker := registerWorker(t, db)
 	notifier := &recordingNotifier{}
-	d := newTestDispatcherWith(db, &fakeDeployer{}, 50, deployer.DispatcherConfig{Worker: &deployer.WorkerPath{
-		Recipes: fakeRecipes{}, NewIntents: intentFactory, Notifier: notifier, StartTimeout: 15 * time.Minute,
-		Jobs: workerjobs.New(workerjobs.Deps{Recipes: namedJobRecipes{}, Logger: testLogger()}),
-	}}, admissionFactory)
+	path := workerPath(fakeRecipes{}, notifier)
+	path.Jobs = workerjobs.New(workerjobs.Deps{Recipes: namedJobRecipes{}, Logger: testLogger()})
+	d := newTestDispatcherWith(db, 50, deployer.DispatcherConfig{Worker: path}, admissionFactory)
 	try, err := model.NewWorkerJob(model.ModeSchemaCreate, command.WorkerJob{TenantID: "default", ReleaseID: "rel-1",
 		CandidateSchema: "_candidate_rel_1", Gates: string(model.ModeValidation), Try: 2}, time.Now().Add(-time.Second))
 	require.NoError(t, err)
@@ -298,5 +307,5 @@ func TestDispatcher_HandsAWaitingSchemaJobTryToTheTenantsWorker(t *testing.T) {
 	var runs int
 	require.NoError(t, db.Get(&runs, `SELECT count(*) FROM worker_intents WHERE deployment_id = $1 AND kind = 'run'`, try.ID()))
 	assert.Equal(t, 1, runs)
-	assert.Equal(t, []workerconn.Identity{worker}, notifier.notified)
+	assert.Equal(t, []workerconn.Identity{worker}, notifier.workers())
 }

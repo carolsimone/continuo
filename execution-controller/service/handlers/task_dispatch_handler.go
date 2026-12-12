@@ -21,32 +21,24 @@ import (
 // TaskDispatchHandler accepts each attempt of a task once. A dispatch of an
 // attempt it holds is answered with the attempt's last report; a dispatch of
 // an attempt older than one it holds creates nothing; a dispatch that cannot
-// run is recorded failed; a dispatch whose Job exists without a record has
-// its record rebuilt; a new dispatch run-controller still knows as dispatched is
-// queued for its Job; and an attempt run-controller knows as acknowledged, of
-// which it holds no record and the cache shows no Job, is claimed from the
-// tenant's worker, which runs every attempt of a task. A dispatch of a fenced run
-// (one run-controller cancelled) that is not held creates no Job: the attempt is
-// stored stopped, or, when its Job exists, adopted to be stopped. A full
+// run is recorded failed; a new dispatch run-controller still knows as
+// dispatched is queued for its Job; and an attempt run-controller knows as
+// acknowledged, of which it holds no record, is claimed from the tenant's
+// worker, which runs every Job: its record is rebuilt waiting for the worker,
+// a Claim of it is written for the tenant's worker in the same transaction,
+// and the worker answers with what it holds of the attempt, or says it holds
+// nothing (the attempt is then lost, attempt_lost). A tenant with no worker
+// has its attempt reported lost at once. A dispatch of a fenced run (one
+// run-controller cancelled) that is not held writes no Run (acceptFenced). A full
 // refresh whose dbt-commands block defines no full refresh command for its
-// node type is recorded failed before any Job is made, but only once neither
-// the cache nor a live read shows a Job or an unfinished pod of the attempt:
-// one made while the block defined the command is adopted or awaited like
-// any other. A dispatch that may store an attempt takes its run's lock shared
-// before it reads the fence, so a fence being written is waited for and met,
-// and a fence written after sees the attempt. Each attempt stored stopped is
+// node type is recorded failed when run-controller knows it as dispatched. A
+// dispatch that may store an attempt takes its run's lock shared before it
+// reads the fence, so a fence being written is waited for and met, and a
+// fence written after sees the attempt. Each attempt stored stopped is
 // counted once the transaction commits. On an install that gives seed tasks
 // the seed load macro (a Trino warehouse), every attempt that loads a seed is
-// stored marked for it (model.MarkSeedLoadMacro). A question about an
-// acknowledged attempt with no record reads no Job from Kubernetes, since the
-// Job is in the worker's cluster: its record is rebuilt waiting for the
-// worker, a Claim of it is written for the tenant's worker in the same
-// transaction, and the worker answers with what it holds of the attempt, or
-// says it holds nothing (the attempt is then lost, attempt_lost). A tenant
-// with no worker has its attempt reported lost at once.
+// stored marked for it (model.MarkSeedLoadMacro).
 type TaskDispatchHandler struct {
-	jobs          ports.JobCache
-	lookup        ports.JobLookup
 	commands      ports.CommandResolver
 	metrics       ports.StopMetrics
 	seedLoadMacro bool
@@ -58,23 +50,20 @@ type TaskDispatchHandler struct {
 // TaskDispatchOption changes how NewTaskDispatchHandler builds the handler.
 type TaskDispatchOption func(*TaskDispatchHandler)
 
-// WithIntentNotifier tells every execution-controller instance of the Claim a
-// dispatch wrote once its transaction commits, so the instance that holds the
-// worker's lease sends it at once. Without it the instance sends the Claim at
-// its next heartbeat interval.
+// WithIntentNotifier tells every execution-controller instance of the Claim
+// or StopRun a dispatch wrote once its transaction commits, so the instance
+// that holds the worker's lease sends it at once. Without it the instance
+// sends it at its next heartbeat interval.
 func WithIntentNotifier(n ports.IntentNotifier) TaskDispatchOption {
 	return func(h *TaskDispatchHandler) { h.intents = n }
 }
 
-// NewTaskDispatchHandler constructs the handler; jobs is the watch's cache,
-// read for a Job of the attempt, lookup reads the Job from the Kubernetes
-// API before a full refresh the configuration no longer defines is refused
-// and for a dispatch of a fenced run, commands tells whether the
+// NewTaskDispatchHandler constructs the handler; commands tells whether the
 // dbt-commands block of a full refresh's project defines its command, and
 // seedLoadMacro is whether the install gives seed tasks the seed load macro.
-func NewTaskDispatchHandler(jobs ports.JobCache, lookup ports.JobLookup, commands ports.CommandResolver, metrics ports.StopMetrics,
+func NewTaskDispatchHandler(commands ports.CommandResolver, metrics ports.StopMetrics,
 	seedLoadMacro bool, logger *slog.Logger, opts ...TaskDispatchOption) *TaskDispatchHandler {
-	h := &TaskDispatchHandler{jobs: jobs, lookup: lookup, commands: commands, metrics: metrics, seedLoadMacro: seedLoadMacro,
+	h := &TaskDispatchHandler{commands: commands, metrics: metrics, seedLoadMacro: seedLoadMacro,
 		logger: logger, now: time.Now}
 	for _, o := range opts {
 		o(h)
@@ -113,31 +102,12 @@ func (h *TaskDispatchHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt 
 			return fmt.Errorf("read the fence of run %s: %w", evt.RunID, err)
 		}
 		if fenced {
-			return h.acceptFenced(ctx, u, cmd, procID, now)
+			return h.acceptFenced(ctx, u, evt, cmd, procID, now)
 		}
 	}
 	problem, message := model.DispatchProblem(cmd, evt.KnownStatus)
 	refusal, refusalMessage := h.fullRefreshProblem(cmd)
-	cached := h.jobs.Observe(cmd.JobName)
-
-	action := model.DecideDispatch(found, laterHeld, problem, refusal, cached.RunsAttempt(cmd.TaskID, cmd.Attempt),
-		cached.HasUnfinishedPod(), evt.KnownStatus)
-	if action == model.ReportLost {
-		return h.claim(ctx, u, cmd, procID, evt.KnownStatus, now)
-	}
-	if action == model.RefuseInvalid && problem == "" {
-		// The cache can trail the API, so a Job or a pod it does not hold may
-		// still run: the attempt is refused for a command the configuration
-		// no longer defines only once a live read finds neither. A read that
-		// fails leaves the dispatch unanswered, and its message is delivered
-		// again.
-		live, err := h.lookup.ObserveLive(ctx, cmd.JobName)
-		if err != nil {
-			return fmt.Errorf("read Job %s of attempt %d of task %s: %w", cmd.JobName, cmd.Attempt, cmd.TaskID, err)
-		}
-		action = model.DecideDispatch(found, laterHeld, problem, refusal, live.RunsAttempt(cmd.TaskID, cmd.Attempt),
-			live.HasUnfinishedPod(), evt.KnownStatus)
-	}
+	action := model.DecideDispatch(found, laterHeld, problem, refusal, evt.KnownStatus)
 	switch action {
 	case model.ResendReport:
 		if err := reports.Resend(ctx, u.OutboxRepo(), held); err != nil {
@@ -154,26 +124,20 @@ func (h *TaskDispatchHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt 
 			problem, message = refusal, refusalMessage
 		}
 		return h.add(ctx, u, model.NewRefusedDeployment(cmd, procID, problem, message, now), pkgmodel.AttemptStatusFailed, message)
-	case model.AdoptJob:
-		h.logger.Warn("No record of the attempt, but its Job exists — the record is rebuilt from it",
-			"task_id", cmd.TaskID, "attempt", cmd.Attempt, "job_name", cmd.JobName)
-		return h.add(ctx, u, model.NewAdoptedDeployment(cmd, procID, now), pkgmodel.AttemptStatusQueued, "")
 	case model.CreateAttempt:
 		return h.add(ctx, u, model.NewDeployment(cmd, procID, now), pkgmodel.AttemptStatusQueued, "")
-	case model.AwaitUnfinishedPod:
-		h.logger.Error("An attempt with no record and no Job has a pod that has not finished — "+
-			"nothing is reported until the pod is gone; run-controller asks again",
-			"task_id", cmd.TaskID, "attempt", cmd.Attempt, "job_name", cmd.JobName, "known_status", evt.KnownStatus)
-		return nil
+	case model.ClaimFromWorker:
+		return h.claim(ctx, u, cmd, procID, evt.KnownStatus, now)
 	}
 	return fmt.Errorf("dispatch of attempt %d of task %s: no action %d", cmd.Attempt, cmd.TaskID, action)
 }
 
 // reportLost records an acknowledged attempt that execution-controller holds
-// neither a record nor a Job of as failed attempt_lost, and reports it.
+// no record of, of a tenant with no worker, as failed attempt_lost, and
+// reports it.
 func (h *TaskDispatchHandler) reportLost(ctx context.Context, u uow.UnitOfWork, cmd command.DeployTask, procID *uuid.UUID,
 	known pkgmodel.AttemptStatus, now time.Time) error {
-	message := fmt.Sprintf("run-controller knows attempt %d as %s, and execution-controller holds neither its record nor its Job",
+	message := fmt.Sprintf("run-controller knows attempt %d as %s, and execution-controller holds no record of it and its tenant no worker",
 		cmd.Attempt, known)
 	h.logger.Error("An acknowledged attempt is lost", "task_id", cmd.TaskID, "attempt", cmd.Attempt, "known_status", known)
 	return h.add(ctx, u, model.NewRefusedDeployment(cmd, procID, pkgmodel.FailureReasonAttemptLost, message, now), pkgmodel.AttemptStatusFailed, message)
@@ -228,67 +192,49 @@ func (h *TaskDispatchHandler) fullRefreshProblem(cmd command.DeployTask) (pkgmod
 }
 
 // acceptFenced answers a dispatch of a fenced run that holds no record of the
-// attempt, and creates no Job for it. When a Job of the attempt exists (the
-// cache, then a live read), its record is rebuilt and moved to terminating
-// with the stop recorded: the observer deletes the Job and reports the
-// attempt stopped once its pods are gone. With no Job but a pod of the
-// attempt that has not finished (its Job was deleted with orphan
-// propagation), nothing is written while the pod can still run; run-controller's next
-// cancel names the attempt again. Otherwise the attempt is stored done with
-// the outcome stopped and reported stopped.
-func (h *TaskDispatchHandler) acceptFenced(ctx context.Context, u uow.UnitOfWork, cmd command.DeployTask, procID *uuid.UUID, now time.Time) error {
-	job, obs, err := jobOfAttempt(ctx, h.jobs, h.lookup, cmd)
-	if err != nil {
-		return err
-	}
-	switch action := model.DecideFenced(job, obs.HasUnfinishedPod()); action {
-	case model.StopAdopted:
-		d, err := stoppedAdoption(cmd, procID, now)
+// attempt. An attempt run-controller knows as acknowledged (queued or
+// running), of a tenant with a worker, may run on that worker, its record
+// lost: the worker is asked to stop it (askWorkerToStop). Any other is stored
+// done with the outcome stopped and reported stopped: one known as dispatched
+// had no Run written, one of a tenant with no worker had no worker to run it,
+// and one known in any other status was never acknowledged.
+func (h *TaskDispatchHandler) acceptFenced(ctx context.Context, u uow.UnitOfWork, evt events.TaskDispatch, cmd command.DeployTask,
+	procID *uuid.UUID, now time.Time) error {
+	if model.Acknowledged(evt.KnownStatus) {
+		worker, hasWorker, err := u.WorkerIntentsRepo().WorkerOf(ctx, cmd.TenantID)
 		if err != nil {
 			return err
 		}
-		h.logger.Info("A dispatch of a cancelled run found its Job — the Job is stopped",
-			"run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt, "job_name", cmd.JobName)
-		return h.add(ctx, u, d, pkgmodel.AttemptStatusQueued, "")
-	case model.AwaitFencedPod:
-		h.logger.Error("A dispatch of a cancelled run has no record and no Job, but a pod of it has not finished — "+
-			"nothing is reported until the pod is gone; run-controller asks again",
-			"run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt, "job_name", cmd.JobName)
-		return nil
-	case model.StoreStopped:
-		h.logger.Info("A dispatch of a cancelled run is stored stopped and creates no Job",
-			"run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt)
-		return h.add(ctx, u, model.NewStoppedDeployment(cmd, procID, now), pkgmodel.AttemptStatusStopped, "")
-	default:
-		return fmt.Errorf("fenced dispatch of attempt %d of task %s: no action %d", cmd.Attempt, cmd.TaskID, action)
+		if hasWorker {
+			return h.askWorkerToStop(ctx, u, evt.RunID, model.NewStoppingOnWorker(cmd, procID, worker, now))
+		}
 	}
+	h.logger.Info("A dispatch of a cancelled run is stored stopped and creates no Job",
+		"run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt)
+	return h.add(ctx, u, model.NewStoppedDeployment(cmd, procID, now), pkgmodel.AttemptStatusStopped, "")
 }
 
-// stoppedAdoption is the record of cmd's attempt rebuilt from the command for
-// its existing Job, with the stop recorded at now: it is terminating, so the
-// observer deletes the Job and reports the attempt stopped once its pods are
-// gone.
-func stoppedAdoption(cmd command.DeployTask, procID *uuid.UUID, now time.Time) (*model.Deployment, error) {
-	d := model.NewAdoptedDeployment(cmd, procID, now)
-	if _, err := d.Stop(now); err != nil {
-		return nil, err
+// askWorkerToStop stores d, the rebuilt record of an acknowledged attempt of a
+// fenced run, terminating on its worker, reports it queued, and names it in
+// the worker's StopRun of run in the same transaction. Only the worker's
+// answer, its exit record or the word that it holds no Job of the attempt,
+// settles it. A record of the attempt stored meanwhile is answered instead.
+func (h *TaskDispatchHandler) askWorkerToStop(ctx context.Context, u uow.UnitOfWork, run uuid.UUID, d *model.Deployment) error {
+	added, err := h.store(ctx, u, d, pkgmodel.AttemptStatusQueued, "")
+	if err != nil || !added {
+		return err
 	}
-	return d, nil
-}
-
-// jobOfAttempt reports whether a Job carrying cmd's task and attempt exists:
-// the cache first, then, since the cache can trail the API, a live read. It
-// returns the observation that decided: the cache's when it holds the Job,
-// otherwise the live read's, whose pods are listed even when the Job is gone.
-func jobOfAttempt(ctx context.Context, jobs ports.JobCache, lookup ports.JobLookup, cmd command.DeployTask) (bool, model.JobObservation, error) {
-	if cached := jobs.Observe(cmd.JobName); cached.RunsAttempt(cmd.TaskID, cmd.Attempt) {
-		return true, cached, nil
+	cmd := d.Command()
+	worker := workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()}
+	if err := u.WorkerIntentsRepo().AddStopRun(ctx, worker, run, []uuid.UUID{d.ID()}); err != nil {
+		return err
 	}
-	live, err := lookup.ObserveLive(ctx, cmd.JobName)
-	if err != nil {
-		return false, model.JobObservation{}, fmt.Errorf("read Job %s of attempt %d of task %s: %w", cmd.JobName, cmd.Attempt, cmd.TaskID, err)
+	h.logger.Warn("No record of an acknowledged attempt of a cancelled run — its worker is asked to stop it",
+		"run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", d.WorkerID())
+	if h.intents != nil {
+		u.AfterCommit(func() { workerintents.Notify(h.intents, h.logger, worker, workerconn.IntentKindStopRun) })
 	}
-	return live.RunsAttempt(cmd.TaskID, cmd.Attempt), live, nil
+	return nil
 }
 
 // add stores d, the record of a new attempt, with its first report, and

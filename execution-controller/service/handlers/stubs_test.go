@@ -40,9 +40,6 @@ func (r *stubDeploymentsRepo) Add(_ context.Context, d *model.Deployment) error 
 	r.added = append(r.added, d)
 	return nil
 }
-func (r *stubDeploymentsRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
-	return nil, sql.ErrNoRows
-}
 func (r *stubDeploymentsRepo) LockOpenOfRun(context.Context, string) ([]*model.Deployment, error) {
 	return nil, nil
 }
@@ -169,10 +166,12 @@ func (r fakeResolver) FullRefreshBlock(projectName string, nt pkgmodel.NodeType)
 }
 
 // recordingIntents is a worker intent repository: WorkerOf names worker (no
-// worker when empty), and AddClaim records the attempts claimed.
+// worker when empty), AddClaim records the attempts claimed and AddStopRun
+// the attempts each StopRun names, by run.
 type recordingIntents struct {
-	worker string
-	claims []uuid.UUID
+	worker   string
+	claims   []uuid.UUID
+	stopRuns map[uuid.UUID][]uuid.UUID
 }
 
 func (r *recordingIntents) RunFile(context.Context, workerconn.Identity, uuid.UUID, string) (workerconn.FilePlace, bool, error) {
@@ -191,7 +190,11 @@ func (r *recordingIntents) AddClaim(_ context.Context, _ workerconn.Identity, at
 	return nil
 }
 func (r *recordingIntents) HoldLease(context.Context, string, workerconn.Lease) error { return nil }
-func (r *recordingIntents) AddStopRun(context.Context, workerconn.Identity, uuid.UUID, []uuid.UUID) error {
+func (r *recordingIntents) AddStopRun(_ context.Context, _ workerconn.Identity, run uuid.UUID, attempts []uuid.UUID) error {
+	if r.stopRuns == nil {
+		r.stopRuns = map[uuid.UUID][]uuid.UUID{}
+	}
+	r.stopRuns[run] = append(r.stopRuns[run], attempts...)
 	return nil
 }
 func (r *recordingIntents) WithdrawUnsentRun(context.Context, uuid.UUID, pkgmodel.IntentWithdrawalReason) (bool, error) {
@@ -237,4 +240,8 @@ func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (st
 
 func (r *stubDeploymentsRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
+}
+
+func (r *stubDeploymentsRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.Deployment, bool, error) {
+	return nil, false, nil
 }

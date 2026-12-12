@@ -14,7 +14,8 @@ import (
 
 // TestFullRefreshOperationSingleNode verifies the full_refresh operation end to
 // end for a service-1 model (table_a) and seed (seed_table_1). service-1 is
-// routed through the customname-dbt dialect in the e2e ConfigMap, so each Job
+// routed through the customname-dbt dialect of config/dbt-commands.yaml,
+// which docker-compose mounts into execution-controller, so each Job
 // must run customname-dbt with --full-refresh, the run must succeed, and the
 // run must record operation="full_refresh".
 func TestFullRefreshOperationSingleNode(t *testing.T) {

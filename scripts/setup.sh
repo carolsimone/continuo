@@ -110,13 +110,11 @@ fi
 # real cause.
 echo "Exporting kubeconfig for kind cluster '${CLUSTER_NAME}'..."
 kind export kubeconfig --name ${CLUSTER_NAME}
-# execution-controller, the worker and the worker's forward proxy
-# (tests/e2e/worker-proxy) run in kind as Deployments, not as Jobs, so their
-# images are loaded into the node directly.
-echo "Loading execution-controller, the worker and the worker-proxy into kind..."
-kind load docker-image continuo-execution-controller:latest --name "${CLUSTER_NAME}"
+# The worker runs in kind as a Deployment, not as a Job, so its image is loaded
+# into the node directly. execution-controller and the worker's forward proxy
+# (tests/e2e/worker-proxy) run in docker-compose.
+echo "Loading the worker into kind..."
 kind load docker-image continuo-worker:latest --name "${CLUSTER_NAME}"
-kind load docker-image continuo-worker-proxy:latest --name "${CLUSTER_NAME}"
 # Every image a Job runs comes from the local registry, so it has a registry
 # digest (scripts/lib/registry.sh). This full setup starts the registry empty,
 # so its storage holds only this run's images. tests/e2e/.image-digests records
@@ -209,7 +207,9 @@ kubectl create clusterrolebinding ${CLUSTER_NAME}-app-admin \
 # Warehouse credentials for the validation pods, which execution-controller attaches via
 # envFrom (VALIDATION_WAREHOUSE_SECRET). The host bridge IP is used because the
 # validation Job runs inside kind and reaches Postgres on the host, not via the
-# compose service name.
+# compose service name. It stays exported for `docker compose up` below:
+# execution-controller writes MinIO's address at that IP into the recipes of
+# the Jobs that read S3 (S3_ENDPOINT_URL in docker-compose.yml).
 echo "Creating validation warehouse Secret..."
 export DOCKER_BRIDGE_IP=$(docker network inspect bridge --format='{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo "")
 envsubst < tests/e2e/k8s/validation-warehouse-secret.yaml | kubectl apply -f - || {
@@ -257,10 +257,6 @@ echo "Creating kubeconfig with correct server endpoint..."
 kubectl config view --raw > kubeconfig.yaml.tmp
 sed "s|server: https://[^:]*:[0-9]*|server: https://${KUBE_IP}:${KUBE_PORT}|g" \
     kubeconfig.yaml.tmp > kubeconfig/kubeconfig.yaml
-
-mkdir -p execution-controller/kubeconfig
-cp kubeconfig/kubeconfig.yaml execution-controller/kubeconfig/kubeconfig.yaml
-echo "✓ Copied kubeconfig to execution-controller/"
 
 rm kubeconfig.yaml.tmp
 echo "Kubeconfig created at: kubeconfig/kubeconfig.yaml"

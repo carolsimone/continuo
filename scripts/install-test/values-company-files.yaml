@@ -58,18 +58,8 @@ components:
     secretEnv:
       - {name: POSTGRES_PASSWORD, ref: postgres}
       - {name: REDIS_PASSWORD, ref: redis}
-    rbac:
-      enabled: true
-      rules:
-        - apiGroups: ["batch"]
-          resources: ["jobs"]
-          verbs: ["create", "get", "list", "watch", "delete"]
-        - apiGroups: [""]
-          resources: ["pods", "pods/log"]
-          verbs: ["get", "list", "watch"]
     env:
       POSTGRES_DB: continuo_execution
-      K8S_NAMESPACE: __RELEASE_NAMESPACE__
       VALIDATION_IMAGE: __VALIDATION_IMAGE__
       VALIDATION_WAREHOUSE_SECRET: __VALIDATION_WAREHOUSE_SECRET__
       S3_SIDECAR_IMAGE: __S3_SIDECAR_IMAGE__

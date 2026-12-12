@@ -93,7 +93,8 @@ func (o *Owner) stopAttempts(ctx context.Context, log *slog.Logger, number uint6
 // atts the worker holds nothing of are returned as unknown. It lists the Jobs
 // in Kubernetes, until Kubernetes answers, whenever a named attempt is
 // neither followed nor sealed or runID is set, and reports false when the
-// worker ends first.
+// worker ends first. A named attempt whose Claim waits to adopt its Job has
+// the Job adopted first (adoptPending), so the stop finds it.
 func (o *Owner) stopTargets(ctx context.Context, log *slog.Logger, runID string, atts []string) (targets []*held, unknown []string, ok bool) {
 	var rest, resend []string
 	o.mu.Lock()
@@ -120,6 +121,9 @@ func (o *Owner) stopTargets(ctx context.Context, log *slog.Logger, runID string,
 	}
 	if len(rest) == 0 && runID == "" {
 		return targets, nil, true
+	}
+	if !o.adoptPending(ctx, log, rest) {
+		return nil, nil, false
 	}
 	jobs, ok := o.listUntilAnswered(ctx, log)
 	if !ok {
@@ -168,6 +172,42 @@ func (o *Owner) stopTargets(ctx context.Context, log *slog.Logger, runID string,
 		}
 	}
 	return targets, unknown, true
+}
+
+// adoptPending answers the pending Claim of each attempt of atts whose Job
+// Kubernetes refused to let the worker adopt, again every StopPoll until
+// Kubernetes answers, holding up the intent being acted on: a stop acted on
+// while the Claim still waits would find no Job, and the Job, once the Claim
+// adopted it, would run on unstopped. It reports false when the worker ends
+// first.
+func (o *Owner) adoptPending(ctx context.Context, log *slog.Logger, atts []string) bool {
+	warn := o.warnEvery()
+	for _, att := range atts {
+		for {
+			o.mu.Lock()
+			c, pending := o.claims[att]
+			o.mu.Unlock()
+			if !pending {
+				break
+			}
+			o.answerFromJobs(ctx, c, att, 1)
+			o.mu.Lock()
+			_, pending = o.claims[att]
+			o.mu.Unlock()
+			if !pending {
+				break
+			}
+			if warn() {
+				log.Warn("The Claim of an attempt to stop waits to adopt its Job; the worker tries again", "attempt", att)
+			}
+			select {
+			case <-time.After(o.cfg.StopPoll):
+			case <-ctx.Done():
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // listUntilAnswered lists the worker's Jobs, again every StopPoll while

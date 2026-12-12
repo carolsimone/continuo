@@ -6,7 +6,6 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
-	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,19 +39,18 @@ func TestIsDeployable_FalseWhenIdentityOnly(t *testing.T) {
 	assert.False(t, d.IsDeployable(), "missing JobName/NodeType => not deployable")
 }
 
-func TestMarkStarted_OnlyFromReserved(t *testing.T) {
+// Only a reserved deployment is handed to the worker, once.
+func TestAssignToWorker_OnlyFromReserved(t *testing.T) {
 	now := time.Now()
 	d := model.NewDeployment(deployableCmd(), nil, now)
 
-	assert.Error(t, d.MarkStarted(now), "a pending deployment holds no Job capacity to start in")
+	assert.Error(t, d.AssignToWorker("worker", now.Add(time.Minute)), "a pending deployment holds no Job capacity to start in")
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, d.AssignToWorker("worker", now.Add(time.Minute)))
 	assert.Equal(t, model.StatusStarting, d.Status())
-	require.NotNil(t, d.DeployedAt())
-	assert.Equal(t, now, *d.DeployedAt())
+	assert.Nil(t, d.DeployedAt(), "the worker has not accepted the Run yet")
 
-	// A second transition is rejected.
-	assert.Error(t, d.MarkStarted(now))
+	assert.Error(t, d.AssignToWorker("worker", now.Add(time.Minute)), "a second hand-over is refused")
 }
 
 func TestRegisterFailure_ReschedulesWhileBudgetRemains(t *testing.T) {
@@ -149,7 +147,7 @@ func TestRecordOutcome_OnlyOnceStarted(t *testing.T) {
 	assert.Error(t, d.RecordOutcome("ok", "s3://logs/run", "", "", now))
 
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	require.NoError(t, d.RecordOutcome("ok", "s3://logs/run", "", "", now))
 	assert.Equal(t, "ok", d.Outcome())
 	assert.Equal(t, "s3://logs/run", d.DBTLogURI())
@@ -161,7 +159,7 @@ func TestRecordOutcome_AcceptsFailed(t *testing.T) {
 	now := time.Now()
 	d := model.NewValidationDeployment(validationCmd(), nil, now, false)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	require.NoError(t, d.RecordOutcome("failed", "s3://logs/run", "", "", now))
 	assert.Equal(t, "failed", d.Outcome())
 }
@@ -170,7 +168,7 @@ func TestRecordOutcome_StoresRunResultsURI(t *testing.T) {
 	now := time.Now()
 	d := model.NewValidationDeployment(validationCmd(), nil, now, false)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	require.NoError(t, d.RecordOutcome("failed", "s3://logs/run", "run-results/x.json", "", now))
 	assert.Equal(t, "run-results/x.json", d.DBTRunResultsURI())
 }
@@ -183,7 +181,7 @@ func TestRecordOutcome_StoresFailedContainer(t *testing.T) {
 	now := time.Now()
 	d := model.NewCompileDeployment(compileCmd(), nil, now)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	require.NoError(t, d.RecordOutcome("failed", "", "", "parse-prod", now))
 	assert.Equal(t, "parse-prod", d.FailedContainer())
 }
@@ -194,7 +192,7 @@ func TestRecordOutcome_FailedContainerEmptyByDefault(t *testing.T) {
 	now := time.Now()
 	d := model.NewValidationDeployment(validationCmd(), nil, now, false)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	require.NoError(t, d.RecordOutcome("ok", "s3://logs/run", "", "", now))
 	assert.Equal(t, "", d.FailedContainer())
 }
@@ -203,7 +201,7 @@ func TestRecordOutcome_RejectsInvalidOutcome(t *testing.T) {
 	now := time.Now()
 	d := model.NewValidationDeployment(validationCmd(), nil, now, false)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	assert.Error(t, d.RecordOutcome("maybe", "s3://logs/run", "", "", now))
 	assert.Equal(t, "", d.Outcome(), "rejected outcome is not stored")
 	assert.Nil(t, d.OutcomeAt())
@@ -213,7 +211,7 @@ func TestRecordOutcome_RejectsSecondRecording(t *testing.T) {
 	now := time.Now()
 	d := model.NewValidationDeployment(validationCmd(), nil, now, false)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	require.NoError(t, d.RecordOutcome("ok", "s3://logs/first", "", "", now))
 
 	// A second recording is rejected and leaves the first outcome intact.
@@ -229,7 +227,7 @@ func TestRecordOutcome_RejectsOnProductionDeployment(t *testing.T) {
 	now := time.Now()
 	d := model.NewDeployment(deployableCmd(), nil, now)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	assert.Error(t, d.RecordOutcome("ok", "s3://logs/run", "", "", now), "RecordOutcome is validation-only")
 }
 
@@ -365,12 +363,12 @@ func TestDeployment_CapacityLifecycle(t *testing.T) {
 	now := time.Now()
 	d := productionDeployment(t)
 
-	require.Error(t, d.MarkStarted(now), "a pending deployment holds no Job capacity to start in")
+	require.Error(t, handToWorker(d, now), "a pending deployment holds no Job capacity to start in")
 	require.NoError(t, d.Reserve())
 	assert.Equal(t, model.StatusReserved, d.Status())
 	require.Error(t, d.Reserve(), "reserve is only from pending")
 
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	assert.Equal(t, model.StatusStarting, d.Status())
 	require.NotNil(t, d.DeployedAt(), "deployed_at records when the Job was created")
 
@@ -393,12 +391,12 @@ func TestDeployment_FinishRejections(t *testing.T) {
 	d := productionDeployment(t)
 	require.Error(t, d.Finish("ok", now), "a pending deployment has no Job to finish")
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	require.Error(t, d.Finish("skipped", now), "only ok and failed")
 
 	v := model.NewCompileDeployment(command.ValidationDeployTask{ReleaseID: "r", NodeID: "n", JobName: "j", ImageTag: "i"}, nil, now)
 	require.NoError(t, v.Reserve())
-	require.NoError(t, v.MarkStarted(now))
+	require.NoError(t, handToWorker(v, now))
 	require.Error(t, v.Finish("ok", now), "candidate deployments record through RecordOutcome")
 }
 
@@ -422,7 +420,7 @@ func TestDeployment_RecordOutcomeFromInFlight(t *testing.T) {
 	}, nil, now, false)
 	require.Error(t, v.RecordOutcome("ok", "", "", "", now), "pending has no Job")
 	require.NoError(t, v.Reserve())
-	require.NoError(t, v.MarkStarted(now))
+	require.NoError(t, handToWorker(v, now))
 	require.NoError(t, v.RecordOutcome("ok", "log", "rr", "", now))
 	assert.Equal(t, model.StatusDone, v.Status())
 	assert.True(t, v.HasOutcome())
@@ -434,30 +432,6 @@ func TestDeployment_JobName(t *testing.T) {
 	assert.Equal(t, "seed-j", v.JobName())
 }
 
-// Execution-controller ends an attempt itself by recording why and moving the
-// deployment to terminating, which keeps its Job capacity until the pods are gone.
-func TestDeployment_BeginTerminationHoldsItsCapacityAndKeepsTheFirstReason(t *testing.T) {
-	now := time.Now()
-	d := productionDeployment(t)
-	require.Error(t, d.BeginTermination(pkgmodel.FailureReasonStartTimeout, "not started"), "a pending deployment has no Job to end")
-	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
-
-	require.NoError(t, d.BeginTermination(pkgmodel.FailureReasonStartTimeout, "not started after 15m0s"))
-	assert.Equal(t, model.StatusTerminating, d.Status())
-	assert.True(t, d.Status().InFlight(), "a terminating deployment holds its Job capacity")
-	assert.Equal(t, pkgmodel.FailureReasonStartTimeout, d.Facts().Reason)
-	assert.Equal(t, "not started after 15m0s", d.Facts().Message)
-
-	require.NoError(t, d.BeginTermination(pkgmodel.FailureReasonImagePull, "pull failed"), "ending it again is a no-op")
-	assert.Equal(t, pkgmodel.FailureReasonStartTimeout, d.Facts().Reason, "the first reason stands")
-
-	_, err := d.MarkRunning()
-	require.Error(t, err, "a terminating attempt never runs again")
-	require.NoError(t, d.Finish("failed", now))
-	assert.Equal(t, model.StatusDone, d.Status())
-}
-
 func TestDeployment_ObserveAddsFacts(t *testing.T) {
 	d := productionDeployment(t)
 	start := time.Now().UTC()
@@ -466,12 +440,11 @@ func TestDeployment_ObserveAddsFacts(t *testing.T) {
 	assert.Equal(t, &start, d.Facts().StartedAt)
 }
 
-func TestDeployment_CandidateRecordsItsOutcomeFromTerminating(t *testing.T) {
+func TestDeployment_CandidateRecordsItsOutcomeFromStarting(t *testing.T) {
 	now := time.Now()
 	v := model.NewCompileDeployment(command.ValidationDeployTask{ReleaseID: "r", NodeID: "n", JobName: "j", ImageTag: "i"}, nil, now)
 	require.NoError(t, v.Reserve())
-	require.NoError(t, v.MarkStarted(now))
-	require.NoError(t, v.BeginTermination(pkgmodel.FailureReasonImagePull, "ErrImagePull"))
+	require.NoError(t, handToWorker(v, now))
 	require.NoError(t, v.RecordOutcome("failed", "", "", "", now))
 	assert.Equal(t, model.StatusDone, v.Status())
 }
@@ -482,18 +455,17 @@ func TestDeployment_AwaitingResult(t *testing.T) {
 	assert.False(t, d.AwaitingResult(), "pending: no attempt started")
 	require.NoError(t, d.Reserve())
 	assert.False(t, d.AwaitingResult(), "reserved: no Job yet")
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	assert.True(t, d.AwaitingResult(), "starting")
-	require.NoError(t, d.BeginTermination(pkgmodel.FailureReasonImagePull, ""))
+	err := d.Stop(now)
+	require.NoError(t, err)
 	assert.True(t, d.AwaitingResult(), "terminating")
 	require.NoError(t, d.Finish("failed", now))
 	assert.False(t, d.AwaitingResult(), "done with its outcome recorded")
 }
 
-// A row waiting for its launch, pending or reserved, records no Job, yet one
-// of its attempt may exist (a launch that created it was lost before its
-// commit), so Stop refuses it: StopBeforeLaunch stops it from a look for that
-// Job.
+// A row waiting for its launch, pending or reserved, is stopped by
+// StopBeforeLaunch, so Stop refuses it.
 func TestDeployment_StopRefusesARowWaitingForItsLaunch(t *testing.T) {
 	now := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)
 	for _, reserve := range []bool{false, true} {
@@ -504,7 +476,7 @@ func TestDeployment_StopRefusesARowWaitingForItsLaunch(t *testing.T) {
 		want := d.Status()
 		assert.True(t, d.AwaitsLaunch())
 
-		_, err := d.Stop(now)
+		err := d.Stop(now)
 
 		require.Error(t, err, "reserved=%v", reserve)
 		assert.Equal(t, want, d.Status())
@@ -512,10 +484,10 @@ func TestDeployment_StopRefusesARowWaitingForItsLaunch(t *testing.T) {
 	}
 }
 
-// A row waiting for its launch whose attempt has neither a Job nor a pod
-// left ends at once: the attempt never ran, so it is done with the outcome
-// stopped and holds no Job capacity.
-func TestDeployment_StopBeforeLaunchEndsARowWithNoJob(t *testing.T) {
+// A row waiting for its launch ends at once: no Run of it was written, so no
+// Job of it exists, and it is done with the outcome stopped, holding no Job
+// capacity.
+func TestDeployment_StopBeforeLaunchEndsTheRow(t *testing.T) {
 	now := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)
 	for _, reserve := range []bool{false, true} {
 		d := productionDeployment(t)
@@ -523,10 +495,9 @@ func TestDeployment_StopBeforeLaunchEndsARowWithNoJob(t *testing.T) {
 			require.NoError(t, d.Reserve())
 		}
 
-		effect, err := d.StopBeforeLaunch(now, model.StoreStopped)
+		err := d.StopBeforeLaunch(now)
 
 		require.NoError(t, err)
-		assert.Equal(t, model.StopEnded, effect, "reserved=%v", reserve)
 		assert.Equal(t, model.StatusDone, d.Status())
 		assert.Equal(t, "stopped", d.Outcome())
 		assert.True(t, d.HasOutcome())
@@ -536,90 +507,38 @@ func TestDeployment_StopBeforeLaunchEndsARowWithNoJob(t *testing.T) {
 	}
 }
 
-// A row waiting for its launch whose attempt's Job exists adopts the Job: it
-// moves to terminating with the stop recorded and the Job recorded as
-// deployed, holding Job capacity until the Job's pods are gone, and the Job is to
-// be deleted.
-func TestDeployment_StopBeforeLaunchAdoptsAnExistingJob(t *testing.T) {
-	now := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)
-	for _, reserve := range []bool{false, true} {
-		d := productionDeployment(t)
-		if reserve {
-			require.NoError(t, d.Reserve())
-		}
-
-		effect, err := d.StopBeforeLaunch(now, model.StopAdopted)
-
-		require.NoError(t, err)
-		assert.Equal(t, model.StopTerminate, effect, "reserved=%v", reserve)
-		assert.Equal(t, model.StatusTerminating, d.Status())
-		assert.True(t, d.Status().InFlight(), "it holds Job capacity until its pods are gone")
-		assert.True(t, d.AwaitingResult(), "the observer follows the Job to its end")
-		assert.Equal(t, &now, d.DeployedAt())
-		assert.Equal(t, &now, d.Facts().StopRequestedAt)
-		assert.False(t, d.HasOutcome(), "the outcome is recorded once the pods are gone")
-		assert.Empty(t, d.Facts().Reason, "a stop is not a failure reason")
-	}
-}
-
-// A row waiting for its launch whose attempt has no Job but a pod that has
-// not finished changes nothing: no stop can be reported while the pod may
-// still run.
-func TestDeployment_StopBeforeLaunchAwaitsAnUnfinishedPod(t *testing.T) {
-	now := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)
-	for _, reserve := range []bool{false, true} {
-		d := productionDeployment(t)
-		if reserve {
-			require.NoError(t, d.Reserve())
-		}
-		want := d.Status()
-
-		effect, err := d.StopBeforeLaunch(now, model.AwaitFencedPod)
-
-		require.NoError(t, err)
-		assert.Equal(t, model.StopAwaitPod, effect, "reserved=%v", reserve)
-		assert.Equal(t, want, d.Status())
-		assert.Nil(t, d.Facts().StopRequestedAt, "nothing is recorded")
-		assert.False(t, d.HasOutcome())
-	}
-}
-
 // StopBeforeLaunch stops only a task's attempt that waits for its launch.
 func TestDeployment_StopBeforeLaunchRefusesAnyOtherRow(t *testing.T) {
 	now := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)
 	started := productionDeployment(t)
 	require.NoError(t, started.Reserve())
-	require.NoError(t, started.MarkStarted(now))
+	require.NoError(t, handToWorker(started, now))
 	assert.False(t, started.AwaitsLaunch())
-	_, err := started.StopBeforeLaunch(now, model.StoreStopped)
+	err := started.StopBeforeLaunch(now)
 	require.Error(t, err)
 	assert.Equal(t, model.StatusStarting, started.Status())
 
 	v := model.NewValidationDeployment(command.ValidationDeployTask{ReleaseID: "r", NodeID: "n", JobName: "j", ImageTag: "i"}, nil, now, false)
-	_, err = v.StopBeforeLaunch(now, model.StoreStopped)
+	err = v.StopBeforeLaunch(now)
 	require.Error(t, err)
 	assert.Equal(t, model.StatusPending, v.Status())
-
-	_, err = productionDeployment(t).StopBeforeLaunch(now, model.FencedAction(0))
-	require.Error(t, err, "an unknown action is refused")
 }
 
 // A started row keeps its Job capacity until its pods are gone, so the stop moves it
-// to terminating and asks for its Job to be deleted.
+// to terminating, and its worker stops its Job.
 func TestDeployment_StopMovesAStartedRowToTerminating(t *testing.T) {
 	now := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)
 	for _, running := range []bool{false, true} {
 		d := productionDeployment(t)
 		require.NoError(t, d.Reserve())
-		require.NoError(t, d.MarkStarted(now))
+		require.NoError(t, handToWorker(d, now))
 		if running {
 			_, err := d.MarkRunning()
 			require.NoError(t, err)
 		}
 
-		effect, err := d.Stop(now.Add(time.Minute))
+		err := d.Stop(now.Add(time.Minute))
 		require.NoError(t, err)
-		assert.Equal(t, model.StopTerminate, effect, "running=%v", running)
 		assert.Equal(t, model.StatusTerminating, d.Status())
 		assert.True(t, d.Status().InFlight(), "it keeps its Job capacity until its pods are gone")
 		stopAt := now.Add(time.Minute)
@@ -629,26 +548,20 @@ func TestDeployment_StopMovesAStartedRowToTerminating(t *testing.T) {
 	}
 }
 
-// A row execution-controller already ends keeps the reason it decided; the
-// stop is recorded beside it and a repeated stop changes nothing.
-func TestDeployment_StopKeepsATerminatingRowsReason(t *testing.T) {
+// A terminating row keeps the first stop request: a repeated stop changes
+// nothing.
+func TestDeployment_StopOfATerminatingRowKeepsTheFirstRequest(t *testing.T) {
 	now := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)
 	d := productionDeployment(t)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
-	require.NoError(t, d.BeginTermination(pkgmodel.FailureReasonStartTimeout, "not started"))
-
-	effect, err := d.Stop(now.Add(time.Minute))
+	require.NoError(t, handToWorker(d, now))
+	err := d.Stop(now.Add(time.Minute))
 	require.NoError(t, err)
-	assert.Equal(t, model.StopNone, effect)
+
+	err = d.Stop(now.Add(time.Hour))
+	require.NoError(t, err)
 	assert.Equal(t, model.StatusTerminating, d.Status())
-	assert.Equal(t, pkgmodel.FailureReasonStartTimeout, d.Facts().Reason)
 	stopAt := now.Add(time.Minute)
-	assert.Equal(t, &stopAt, d.Facts().StopRequestedAt)
-
-	effect, err = d.Stop(now.Add(time.Hour))
-	require.NoError(t, err)
-	assert.Equal(t, model.StopNone, effect)
 	assert.Equal(t, &stopAt, d.Facts().StopRequestedAt, "the first stop request stands")
 }
 
@@ -657,12 +570,11 @@ func TestDeployment_StopOfAnEndedRowChangesNothing(t *testing.T) {
 	now := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)
 	d := productionDeployment(t)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	require.NoError(t, d.Finish("ok", now))
 
-	effect, err := d.Stop(now.Add(time.Minute))
+	err := d.Stop(now.Add(time.Minute))
 	require.NoError(t, err)
-	assert.Equal(t, model.StopNone, effect)
 	assert.Equal(t, "ok", d.Outcome())
 	assert.Nil(t, d.Facts().StopRequestedAt)
 }
@@ -670,7 +582,7 @@ func TestDeployment_StopOfAnEndedRowChangesNothing(t *testing.T) {
 // Only a task's attempt is stopped; a release leg's row is not.
 func TestDeployment_StopRefusesACandidateRow(t *testing.T) {
 	v := model.NewValidationDeployment(command.ValidationDeployTask{ReleaseID: "r", NodeID: "n", JobName: "j", ImageTag: "i"}, nil, time.Now(), false)
-	_, err := v.Stop(time.Now())
+	err := v.Stop(time.Now())
 	require.Error(t, err)
 	assert.Equal(t, model.StatusPending, v.Status())
 }
@@ -680,8 +592,8 @@ func TestDeployment_FinishAcceptsStopped(t *testing.T) {
 	now := time.Now()
 	d := productionDeployment(t)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
-	_, err := d.Stop(now)
+	require.NoError(t, handToWorker(d, now))
+	err := d.Stop(now)
 	require.NoError(t, err)
 	require.NoError(t, d.Finish("stopped", now))
 	assert.Equal(t, "stopped", d.Outcome())
@@ -725,7 +637,7 @@ func TestDeployment_RunDurationNeedsAStartBeforeTheOutcome(t *testing.T) {
 
 	ran := model.NewSeedBuildDeployment(cmd, nil, t0)
 	require.NoError(t, ran.Reserve())
-	require.NoError(t, ran.MarkStarted(t0))
+	require.NoError(t, handToWorker(ran, t0))
 	require.NoError(t, ran.RecordOutcome("ok", "", "", "", t0.Add(1500*time.Millisecond)))
 	took, ok := ran.RunDuration()
 	assert.True(t, ok)
@@ -741,7 +653,7 @@ func TestDeployment_RunDurationNeedsAStartBeforeTheOutcome(t *testing.T) {
 	// An outcome stamped before the start (clock skew between replicas) is no duration.
 	skewed := model.NewSeedBuildDeployment(cmd, nil, t0)
 	require.NoError(t, skewed.Reserve())
-	require.NoError(t, skewed.MarkStarted(t0.Add(5*time.Second)))
+	require.NoError(t, handToWorker(skewed, t0.Add(5*time.Second)))
 	require.NoError(t, skewed.RecordOutcome("ok", "", "", "", t0))
 	_, ok = skewed.RunDuration()
 	assert.False(t, ok)
@@ -749,7 +661,7 @@ func TestDeployment_RunDurationNeedsAStartBeforeTheOutcome(t *testing.T) {
 	// A started node with no outcome yet has nothing to measure to.
 	running := model.NewSeedBuildDeployment(cmd, nil, t0)
 	require.NoError(t, running.Reserve())
-	require.NoError(t, running.MarkStarted(t0))
+	require.NoError(t, handToWorker(running, t0))
 	_, ok = running.RunDuration()
 	assert.False(t, ok)
 }
@@ -760,7 +672,7 @@ func TestDeployment_RunDurationOfAnOutcomeAtTheStartIsZero(t *testing.T) {
 
 	d := model.NewValidationDeployment(cmd, nil, t0, false)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(t0))
+	require.NoError(t, handToWorker(d, t0))
 	require.NoError(t, d.RecordOutcome("ok", "", "", "", t0))
 	took, ok := d.RunDuration()
 	assert.True(t, ok, "an outcome at the instant of the start is a measured duration of zero")

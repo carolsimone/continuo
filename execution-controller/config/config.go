@@ -22,26 +22,6 @@ const defaultShutdownGrace = 15 * time.Second
 // defaultMaxConcurrentJobs is the admission cap when MAX_CONCURRENT_JOBS is unset.
 const defaultMaxConcurrentJobs = 50
 
-// The finished-Job TTL's default and the range execution-controller accepts:
-// the chart's execution.jobTTLMinutes, 1 minute to 7 days.
-const (
-	defaultJobTTL = 30 * time.Minute
-	MinJobTTL     = time.Minute
-	MaxJobTTL     = 7 * 24 * time.Hour
-)
-
-// The Kubernetes client's request rate limit: its defaults and the ranges
-// execution-controller accepts, the chart's execution.kubeClientQPS and
-// execution.kubeClientBurst.
-const (
-	defaultK8sClientQPS   = 50
-	defaultK8sClientBurst = 100
-	MinK8sClientQPS       = 1
-	MaxK8sClientQPS       = 1000
-	MinK8sClientBurst     = 1
-	MaxK8sClientBurst     = 2000
-)
-
 // The worker port, the internal port and the folder of the worker PKI when
 // WORKER_GRPC_PORT, INTERNAL_GRPC_PORT and WORKER_PKI_DIR are unset.
 const (
@@ -65,23 +45,13 @@ type Config struct {
 
 	HTTPPort int
 
-	// K8sNamespace is where every Job is created and observed.
-	K8sNamespace string
 	// MaxConcurrentJobs is the Job capacity: it caps the deployments holding it
 	// (reserved, starting, running or terminating) across every replica.
 	MaxConcurrentJobs int
-	// JobStartTimeout is how long a Job's pod may take, after the Job is
-	// created, to start any container; past it the attempt is ended.
+	// JobStartTimeout is how long the worker has, from a launch, to create
+	// the attempt's Job, and how long its pod may then take to start any
+	// container; the recipe carries it as the Job's start timeout.
 	JobStartTimeout time.Duration
-	// JobTTL is how long a finished Job execution-controller created itself,
-	// and its pod, stays on the cluster before Kubernetes deletes it.
-	JobTTL time.Duration
-	// K8sClientQPS and K8sClientBurst limit the requests per second the
-	// Kubernetes client sends, and how many it may send at once in a spike.
-	K8sClientQPS   int
-	K8sClientBurst int
-	// LogTailLines is how many trailing log lines feed the error message.
-	LogTailLines int
 	// ErrorMessageMaxLength truncates the error message recorded for a failed Job.
 	ErrorMessageMaxLength int
 
@@ -127,27 +97,20 @@ type Config struct {
 // Load reads configuration from environment variables. v accumulates missing
 // required vars; check v.Missing() after calling.
 func Load(v *pkgconfig.Validator) Config {
-	// Every Job this component creates attaches the warehouse Secret named by
-	// VALIDATION_WAREHOUSE_SECRET via envFrom. The k8s adapter reads it through
+	// Every recipe whose container reads the warehouse names the Secret
+	// VALIDATION_WAREHOUSE_SECRET names. The recipe builder reads it through
 	// os.Getenv; it is required here so a missing name fails at boot rather
 	// than failing every Job at dispatch time.
 	_ = v.Require("VALIDATION_WAREHOUSE_SECRET")
 	// The setup step of every dbt Job whose team container runs continuo-dbt
 	// copies the program from the image CONTINUO_DBT_IMAGE names (the chart
-	// sets it on the shared ConfigMap). The k8s adapter reads it through
+	// sets it on the shared ConfigMap). The recipe builder reads it through
 	// os.Getenv; no default image can be assumed, so a missing one fails at
-	// boot rather than creating Jobs whose pods cannot start.
+	// boot rather than writing recipes whose pods cannot start.
 	_ = v.Require("CONTINUO_DBT_IMAGE")
-	// Every Job pod runs under the ServiceAccount JOB_SERVICE_ACCOUNT names
-	// (the chart, compose and the e2e manifests create it with no permissions,
-	// and no Job pod mounts its token). The k8s adapter reads it through
-	// os.Getenv; a pod that names none would run as the namespace's default
-	// account, so a missing name fails at boot.
-	_ = v.Require("JOB_SERVICE_ACCOUNT")
 
 	requireJobS3SecretWithStaticKeys(v)
 
-	k8sClientQPS, k8sClientBurst := k8sClientRateLimit(v)
 	engine, _ := pkgconfig.LoadWarehouse(v)
 	// LoadWarehouse has recorded an unsupported engine on v; it then has no
 	// seed load macro.
@@ -162,13 +125,8 @@ func Load(v *pkgconfig.Validator) Config {
 		RetentionSweepIntervalMin: envInt("RETENTION_SWEEP_INTERVAL_MINUTES", 60),
 
 		HTTPPort:              envInt("HTTP_PORT", 8084),
-		K8sNamespace:          v.Require("K8S_NAMESPACE"),
 		MaxConcurrentJobs:     maxConcurrentJobs(v),
 		JobStartTimeout:       wholeSecondsInRange(v, "JOB_START_TIMEOUT_SECONDS", pkgconfig.DefaultJobStartTimeout, pkgconfig.MinJobStartTimeout, pkgconfig.MaxJobStartTimeout),
-		JobTTL:                wholeSecondsInRange(v, "JOB_TTL_SECONDS", defaultJobTTL, MinJobTTL, MaxJobTTL),
-		K8sClientQPS:          k8sClientQPS,
-		K8sClientBurst:        k8sClientBurst,
-		LogTailLines:          envInt("LOG_TAIL_LINES", 50),
 		ErrorMessageMaxLength: envInt("ERROR_MESSAGE_MAX_LENGTH", 4096),
 
 		ShutdownGrace: pkgconfig.EnvDurationOrDefault("SHUTDOWN_GRACE", defaultShutdownGrace),
@@ -189,7 +147,7 @@ func Load(v *pkgconfig.Validator) Config {
 // requireJobS3SecretWithStaticKeys requires JOB_S3_SECRET_NAME when
 // execution-controller holds S3 keys of its own, as values or files. Job pods
 // get the keys by reference to that Secret and never as values, so without it
-// they would run with no key while this process has one. The adapter reads the
+// they would run with no key while this process has one. The recipe builder reads the
 // name and the Secret's key names through os.Getenv. The keys are read on a
 // throwaway validator: S3 loading reports any problem with them.
 func requireJobS3SecretWithStaticKeys(v *pkgconfig.Validator) {
@@ -213,7 +171,7 @@ func maxConcurrentJobs(v *pkgconfig.Validator) int {
 // unset selects fallback. Any other value is a validation failure naming the
 // key. The seconds are compared with the range before they become a duration,
 // so a value too large for one is refused rather than wrapped into the range.
-// It reads JOB_START_TIMEOUT_SECONDS and JOB_TTL_SECONDS.
+// It reads JOB_START_TIMEOUT_SECONDS.
 func wholeSecondsInRange(v *pkgconfig.Validator, key string, fallback, lo, hi time.Duration) time.Duration {
 	raw := os.Getenv(key)
 	if raw == "" {
@@ -227,18 +185,6 @@ func wholeSecondsInRange(v *pkgconfig.Validator, key string, fallback, lo, hi ti
 		return fallback
 	}
 	return time.Duration(n) * time.Second
-}
-
-// k8sClientRateLimit reads K8S_CLIENT_QPS and K8S_CLIENT_BURST, whole numbers
-// within their ranges; unset selects the default. The burst must be at least
-// the QPS. Any other value is a validation failure naming the key.
-func k8sClientRateLimit(v *pkgconfig.Validator) (qps, burst int) {
-	qps = wholeNumberInRange(v, "K8S_CLIENT_QPS", defaultK8sClientQPS, MinK8sClientQPS, MaxK8sClientQPS)
-	burst = wholeNumberInRange(v, "K8S_CLIENT_BURST", defaultK8sClientBurst, MinK8sClientBurst, MaxK8sClientBurst)
-	if burst < qps {
-		v.Add(fmt.Sprintf("K8S_CLIENT_BURST (%d is below K8S_CLIENT_QPS %d: the burst must be at least the QPS)", burst, qps))
-	}
-	return qps, burst
 }
 
 // wholeNumberInRange reads key as a whole number from lo to hi; unset selects

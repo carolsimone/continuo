@@ -3,7 +3,6 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -119,7 +118,7 @@ func waitForJobEnded(t *testing.T, ctx context.Context, name string, timeout tim
 // arrives once the connection is back:
 //
 //	a Job of the worker runs → the worker's only way to execution-controller,
-//	the forward proxy, is scaled to zero → the lease is released and the
+//	the forward proxy's container, is stopped → the lease is released and the
 //	worker cannot connect
 //	→ Kubernetes stops the Job at its deadline, with execution-controller still
 //	  holding the attempt as running
@@ -139,13 +138,13 @@ func TestE2E_Worker_ADroppedConnectionLosesNoExitRecord(t *testing.T) {
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
-	scaleBackToOneWhenDone(t, "worker-proxy")
+	t.Cleanup(func() { startContainer(t, context.Background(), workerProxyContainer) })
 	startTimeout := jobStartTimeout(t, ctx)
 
 	a := startRunningAttempt(t, ctx, clients)
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
 
-	scale(t, ctx, "worker-proxy", 0)
+	stopContainer(t, ctx, workerProxyContainer)
 	var last workerLease
 	pollUntilDescribed(t, ctx, 3*time.Minute, time.Second, func() (bool, error) {
 		l, err := readWorkerLease(ctx, clients)
@@ -160,7 +159,7 @@ func TestE2E_Worker_ADroppedConnectionLosesNoExitRecord(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, exit.Digest, "no exit record can have arrived while the connection was down")
 
-	scale(t, ctx, "worker-proxy", 1)
+	startContainer(t, ctx, workerProxyContainer)
 	back := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 5*time.Minute)
 	t.Logf("the worker holds its lease again at epoch %d (was %d)", back.Epoch, connected.Epoch)
 
@@ -226,11 +225,16 @@ func TestE2E_Worker_ARestartedWorkerPodAdoptsItsJobs(t *testing.T) {
 // execution-controller instance that holds the worker's lease loses no
 // attempt:
 //
-//	two execution-controller instances → a Job of the worker runs → the instance
-//	that holds the worker's lease is deleted → the worker connects to the other
-//	at a higher epoch
+//	two execution-controller instances, the compose containers
+//	execution-controller and execution-controller-2 → a Job of the worker runs
+//	→ the container of the instance that holds the worker's lease is stopped
+//	→ the worker connects to the other through the proxy, whose lookup of
+//	  execution-controller now reaches it alone, at a higher epoch
 //	→ the attempt ends timeout:deadline_exceeded with the exit record the
 //	  worker sent over its new connection, and is not retried.
+//
+// When it ends, execution-controller-2 is stopped and execution-controller
+// runs its process again and holds the worker's lease.
 func TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -242,25 +246,23 @@ func TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops(t *testing.T) {
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
-	scaleBackToOneWhenDone(t, "execution-controller")
+	t.Cleanup(func() { restoreOneExecutionControllerInstance(t, clients) })
 
-	scale(t, ctx, "execution-controller", 2)
-	out, err := kubectlOut(ctx, "rollout", "status", "deployment/execution-controller", "--timeout=5m")
-	require.NoError(t, err, out)
-	require.Len(t, executionControllerPods(t, ctx), 2)
+	startExecutionControllerInstance(t, ctx, secondExecutionControllerContainer)
+	require.ElementsMatch(t, []string{executionControllerContainer, secondExecutionControllerContainer},
+		executionControllerInstances(t, ctx), "both execution-controller instances run")
 
 	a := startRunningAttempt(t, ctx, clients)
 	held := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
 	holder := held.HeldBy.String
-	require.Contains(t, executionControllerPods(t, ctx), holder)
+	require.Contains(t, executionControllerInstances(t, ctx), holder)
 	t.Logf("instance %s holds the worker's lease at epoch %d", holder, held.Epoch)
 
-	out, err = kubectlOut(ctx, "delete", "pod", holder, "--wait=true")
-	require.NoError(t, err, out)
+	stopContainer(t, ctx, holder)
 
 	moved := waitForWorkerConnected(t, ctx, clients, held.Epoch, 3*time.Minute)
 	require.NotEqual(t, holder, moved.HeldBy.String, "the worker's lease moved to another instance")
-	require.Contains(t, executionControllerPods(t, ctx), moved.HeldBy.String)
+	require.Contains(t, executionControllerInstances(t, ctx), moved.HeldBy.String)
 	t.Logf("instance %s holds the worker's lease at epoch %d", moved.HeldBy.String, moved.Epoch)
 
 	ended := waitForTaskEnded(t, ctx, clients, a.taskID, deadlineTable, 8*time.Minute)
@@ -407,12 +409,10 @@ func TestE2E_Worker_ACancelWhileTheWorkerIsOfflineStopsItsJobWhenItReturns(t *te
 }
 
 // postToProxyControl posts to path on worker-proxy's control port
-// (tests/e2e/worker-proxy), from inside the proxy pod. The namespace comes
-// before "--", so nothing follows the command wget runs.
+// (tests/e2e/worker-proxy), which the proxy's container alone reaches, from
+// inside that container.
 func postToProxyControl(ctx context.Context, path string) (string, error) {
-	url := "http://127.0.0.1:3130/" + path
-	out, err := exec.CommandContext(ctx, "kubectl", "exec", "-n", "default", "deploy/worker-proxy", "--", "wget", "-q", "-O", "-", "--post-data=", url).CombinedOutput() //nolint:gosec // path is hold or release, fixed by the tests
-	return strings.TrimSpace(string(out)), err
+	return dockerOut(ctx, "exec", workerProxyContainer, "wget", "-q", "-O", "-", "--post-data=", "http://127.0.0.1:3130/"+path)
 }
 
 // proxyControl asks worker-proxy to hold or release the tunnels.

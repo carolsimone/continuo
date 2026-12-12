@@ -7,46 +7,10 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
-	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// Every attempt of a dbt task goes through the worker, whatever its operation
-// and whatever its pod runs before or around dbt, and so does every attempt of
-// a Python node, of each of its three kinds; an external node's, which runs no
-// Job, does not.
-func TestEveryDbtTaskAndEveryPythonNodeGoesToTheWorker(t *testing.T) {
-	run := deployableCmd()
-	for name, c := range map[string]struct {
-		change func(*command.DeployTask)
-		want   bool
-	}{
-		"a dbt model's run":         {func(*command.DeployTask) {}, true},
-		"the run named by its word": {func(c *command.DeployTask) { c.Operation = "run" }, true},
-		"a dbt snapshot's run":      {func(c *command.DeployTask) { c.NodeType = "dbt-snapshot" }, true},
-		"a dbt seed's load":         {func(c *command.DeployTask) { c.NodeType = "dbt-seed" }, true},
-		"a dbt test":                {func(c *command.DeployTask) { c.Operation = "test" }, true},
-		"a dbt build":               {func(c *command.DeployTask) { c.Operation = "build" }, true},
-		"a full refresh":            {func(c *command.DeployTask) { c.Operation = "full_refresh" }, true},
-		"a Python node":             {func(c *command.DeployTask) { c.NodeType = "python-node" }, true},
-		"a python-csv node":         {func(c *command.DeployTask) { c.NodeType = "python-csv" }, true},
-		"a python-api node":         {func(c *command.DeployTask) { c.NodeType = "python-api" }, true},
-		"a Python node's build":     {func(c *command.DeployTask) { c.NodeType = "python-node"; c.Operation = "build" }, true},
-		"an external node":          {func(c *command.DeployTask) { c.NodeType = "external" }, false},
-		"a seed with a dependents check": {func(c *command.DeployTask) {
-			c.NodeType = "dbt-seed"
-			c.DependentsCheck = &seedreload.DependentsCheck{}
-		}, true},
-		"a seed with the load macro":  {func(c *command.DeployTask) { c.NodeType = "dbt-seed"; c.SeedLoadMacro = true }, true},
-		"an override of full refresh": {func(c *command.DeployTask) { c.OverridesFullRefreshSetting = true }, true},
-	} {
-		cmd := run
-		c.change(&cmd)
-		assert.Equal(t, c.want, model.GoesToWorker(cmd), name)
-	}
-}
 
 func assigned(t *testing.T) *model.Deployment {
 	t.Helper()
@@ -126,9 +90,8 @@ func TestAnExitRecordIsRecordedOnce(t *testing.T) {
 // doing.
 func TestAJobDeletedAfterAStopIsStopped(t *testing.T) {
 	d := assigned(t)
-	effect, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
-	assert.Equal(t, model.StopTerminate, effect)
 	_, err = d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingVanished, Digest: "sha256:bb"})
 	require.NoError(t, err)
 	assert.True(t, model.Classify(d.Facts()).Stopped)
@@ -144,8 +107,7 @@ func TestAWithdrawnRunEndsTheAttemptStopped(t *testing.T) {
 
 	other := model.NewDeployment(deployableCmd(), nil, time.Now())
 	require.NoError(t, other.Reserve())
-	require.NoError(t, other.MarkStarted(time.Now()))
-	assert.Error(t, other.StopWithdrawn(time.Now()), "an attempt execution-controller started itself has no Run to withdraw")
+	assert.Error(t, other.StopWithdrawn(time.Now()), "an attempt not handed to the worker has no Run to withdraw")
 }
 
 // The worker sees its own stop and the attempt's own end in its own cluster,
@@ -157,7 +119,7 @@ func TestAWorkerEndingOtherThanStoppedIsTheAttemptsOwnResult(t *testing.T) {
 	stopped := func(t *testing.T) *model.Deployment {
 		t.Helper()
 		d := assigned(t)
-		_, err := d.Stop(time.Now())
+		err := d.Stop(time.Now())
 		require.NoError(t, err)
 		return d
 	}
@@ -242,7 +204,7 @@ func TestALateRunFailsWorkerOffline(t *testing.T) {
 	assert.Equal(t, pkgmodel.FailureClassInfra, v.Reason.Class())
 
 	asked := assigned(t)
-	_, err = asked.Stop(time.Now())
+	err = asked.Stop(time.Now())
 	require.NoError(t, err)
 	_, err = asked.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalStartByPassed,
 		Digest: "sha256:late-stopped"})
@@ -265,7 +227,7 @@ func TestARunRefusedForAClockOffFailsWorkerNotReady(t *testing.T) {
 	assert.Equal(t, "the worker's clock is 15s ahead of continuo's database clock", off.Facts().Message)
 
 	asked := assigned(t)
-	_, err = asked.Stop(time.Now())
+	err = asked.Stop(time.Now())
 	require.NoError(t, err)
 	_, err = asked.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalClockOff,
 		Digest: "sha256:clock-stopped"})
@@ -278,7 +240,7 @@ func TestARunRefusedForAClockOffFailsWorkerNotReady(t *testing.T) {
 // it ends stopped.
 func TestAnUnknownAttemptIsStoppedWhenAStopWasAskedFor(t *testing.T) {
 	asked := assigned(t)
-	_, err := asked.Stop(time.Now())
+	err := asked.Stop(time.Now())
 	require.NoError(t, err)
 	_, err = asked.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:unknown"})
 	require.NoError(t, err)
@@ -336,7 +298,7 @@ func TestAnAcceptedAttemptWhoseJobIsGoneIsJobMissing(t *testing.T) {
 func TestAnAttemptAskedToStopWhoseJobIsGoneIsStopped(t *testing.T) {
 	d := assigned(t)
 	require.True(t, d.MarkAccepted(time.Now()))
-	_, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
 
 	require.NoError(t, d.LoseJob("the Job is gone"))
@@ -367,7 +329,6 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 
 	assert.Equal(t, first.ID(), model.NewDeployment(cmd, nil, time.Now().Add(time.Hour)).ID(), "the same attempt, built again")
 	assert.Equal(t, first.ID(), model.NewClaimedDeployment(cmd, nil, "worker", time.Now()).ID(), "the record rebuilt for a Claim")
-	assert.Equal(t, first.ID(), model.NewAdoptedDeployment(cmd, nil, time.Now()).ID())
 	assert.Equal(t, first.ID(), model.AttemptID(cmd.TaskID, cmd.Attempt))
 
 	next := cmd
@@ -425,7 +386,7 @@ func TestNoPodOfAWorkerAttemptRunsPastItsWindow(t *testing.T) {
 // stopped, noting since when the worker is offline.
 func TestAStoppedAttemptOfAnOfflineWorkerEndsStoppedWithANote(t *testing.T) {
 	d := assigned(t)
-	_, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
 	since := time.Date(2026, 12, 8, 10, 15, 0, 0, time.UTC)
 

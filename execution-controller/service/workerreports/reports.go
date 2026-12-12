@@ -729,9 +729,8 @@ func (s *Service) failUnansweredRun(ctx context.Context, skip []uuid.UUID, passS
 	return attempt, ended && err == nil, err
 }
 
-// StoreLog stores the log the worker delivered for an attempt as
-// execution-controller stores a log it reads itself: its text, with the
-// result block cut out, under the attempt's log key, and the result block,
+// StoreLog stores the log the worker delivered for an attempt: its text, with
+// the result block cut out, under the attempt's log key, and the result block,
 // when it printed one, under its run results key. It returns where the log
 // went (empty for an empty log), or, for an attempt that is not the worker's,
 // why it refused it; an error is a store that failed, which the worker tries

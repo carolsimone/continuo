@@ -13,94 +13,44 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// The design's table of what a dispatch leads to: only a dispatch run-controller still
-// knows as dispatched, with neither a record nor a Job of the attempt, creates
-// the attempt.
+// The table of what a dispatch leads to: only a dispatch run-controller still
+// knows as dispatched, with no record of the attempt, creates the attempt, and
+// an acknowledged attempt with no record is claimed from the tenant's worker,
+// which runs every Job.
 func TestDecideDispatch(t *testing.T) {
 	cases := []struct {
-		name             string
-		held, later, job bool
-		problem          pkgmodel.FailureReason
-		known            pkgmodel.AttemptStatus
-		want             DispatchAction
+		name        string
+		held, later bool
+		problem     pkgmodel.FailureReason
+		known       pkgmodel.AttemptStatus
+		want        DispatchAction
 	}{
-		{"its record is held", true, false, false, "", pkgmodel.AttemptStatusRunning, ResendReport},
-		{"its record is held, whatever else", true, true, true, pkgmodel.FailureReasonMalformedDispatch, pkgmodel.AttemptStatusDispatched, ResendReport},
-		{"a later attempt is held", false, true, false, "", pkgmodel.AttemptStatusDispatched, IgnoreOlder},
-		{"the dispatch cannot run", false, false, false, pkgmodel.FailureReasonInvalidNodeType, pkgmodel.AttemptStatusDispatched, RefuseInvalid},
-		{"its Job exists", false, false, true, "", pkgmodel.AttemptStatusRunning, AdoptJob},
-		{"a new dispatch", false, false, false, "", pkgmodel.AttemptStatusDispatched, CreateAttempt},
-		{"a question about a queued attempt it lost", false, false, false, "", pkgmodel.AttemptStatusQueued, ReportLost},
-		{"a question about a running attempt it lost", false, false, false, "", pkgmodel.AttemptStatusRunning, ReportLost},
+		{"its record is held", true, false, "", pkgmodel.AttemptStatusRunning, ResendReport},
+		{"its record is held, whatever else", true, true, pkgmodel.FailureReasonMalformedDispatch, pkgmodel.AttemptStatusDispatched, ResendReport},
+		{"a later attempt is held", false, true, "", pkgmodel.AttemptStatusDispatched, IgnoreOlder},
+		{"the dispatch cannot run", false, false, pkgmodel.FailureReasonInvalidNodeType, pkgmodel.AttemptStatusDispatched, RefuseInvalid},
+		{"the dispatch cannot run, acknowledged", false, false, pkgmodel.FailureReasonInvalidNodeType, pkgmodel.AttemptStatusRunning, RefuseInvalid},
+		{"a new dispatch", false, false, "", pkgmodel.AttemptStatusDispatched, CreateAttempt},
+		{"a question about a queued attempt it holds no record of", false, false, "", pkgmodel.AttemptStatusQueued, ClaimFromWorker},
+		{"a question about a running attempt it holds no record of", false, false, "", pkgmodel.AttemptStatusRunning, ClaimFromWorker},
 	}
 	for _, c := range cases {
-		assert.Equal(t, c.want, DecideDispatch(c.held, c.later, c.problem, "", c.job, false, c.known), c.name)
+		assert.Equal(t, c.want, DecideDispatch(c.held, c.later, c.problem, "", c.known), c.name)
 	}
-}
-
-// An acknowledged attempt with neither a record nor a Job, but with a pod of
-// it that has not finished (its Job was deleted with orphan propagation), is
-// not reported lost: the pod may still write the table. Nothing is decided
-// until the pod is gone, and an attempt with a record or a Job is decided as
-// before.
-func TestDecideDispatch_AnUnfinishedPodIsAwaitedNotReportedLost(t *testing.T) {
-	for _, known := range []pkgmodel.AttemptStatus{pkgmodel.AttemptStatusQueued, pkgmodel.AttemptStatusRunning} {
-		assert.Equal(t, AwaitUnfinishedPod, DecideDispatch(false, false, "", "", false, true, known), known)
-		assert.Equal(t, ReportLost, DecideDispatch(false, false, "", "", false, false, known), known)
-	}
-	assert.Equal(t, ResendReport, DecideDispatch(true, false, "", "", false, true, pkgmodel.AttemptStatusRunning))
-	assert.Equal(t, AdoptJob, DecideDispatch(false, false, "", "", true, true, pkgmodel.AttemptStatusRunning))
-	assert.Equal(t, CreateAttempt, DecideDispatch(false, false, "", "", false, true, pkgmodel.AttemptStatusDispatched))
 }
 
 // A refusal that depends on the dbt-commands configuration (a full refresh
-// command the block no longer defines) only stops a Job from being created:
-// a Job of the attempt, or a pod of it that has not finished, may have been
-// made under a configuration that defined the command, so it is adopted or
-// awaited first. A problem of the command itself still wins over a Job, since
-// that command could never have made one.
-func TestDecideDispatch_AConfigRefusalNeverPreemptsAJobOrAPod(t *testing.T) {
+// command the block no longer defines) refuses a dispatch run-controller still knows
+// as dispatched at once: with no record, no Run of the attempt was ever
+// written, so no Job of it can exist. An acknowledged attempt with no record
+// may run on the worker, made while the configuration defined the command,
+// so it is claimed from the worker instead.
+func TestDecideDispatch_AConfigRefusalRefusesOnlyANewDispatch(t *testing.T) {
 	refusal := pkgmodel.FailureReasonFullRefreshUndefined
-	cases := []struct {
-		name     string
-		problem  pkgmodel.FailureReason
-		job, pod bool
-		known    pkgmodel.AttemptStatus
-		want     DispatchAction
-	}{
-		{"its Job exists", "", true, false, pkgmodel.AttemptStatusDispatched, AdoptJob},
-		{"its Job exists, acknowledged", "", true, false, pkgmodel.AttemptStatusRunning, AdoptJob},
-		{"a pod of it has not finished", "", false, true, pkgmodel.AttemptStatusDispatched, AwaitUnfinishedPod},
-		{"a pod of it has not finished, acknowledged", "", false, true, pkgmodel.AttemptStatusRunning, AwaitUnfinishedPod},
-		{"nothing of it runs", "", false, false, pkgmodel.AttemptStatusDispatched, RefuseInvalid},
-		{"nothing of an acknowledged attempt runs", "", false, false, pkgmodel.AttemptStatusRunning, ReportLost},
-		{"the command cannot run and its Job exists", pkgmodel.FailureReasonMalformedDispatch, true, true, pkgmodel.AttemptStatusDispatched, RefuseInvalid},
-	}
-	for _, c := range cases {
-		assert.Equal(t, c.want, DecideDispatch(false, false, c.problem, refusal, c.job, c.pod, c.known), c.name)
-	}
-	assert.Equal(t, ResendReport, DecideDispatch(true, false, "", refusal, false, false, pkgmodel.AttemptStatusDispatched))
-	assert.Equal(t, IgnoreOlder, DecideDispatch(false, true, "", refusal, false, false, pkgmodel.AttemptStatusDispatched))
-}
-
-// An attempt of a fenced run with no record never starts: its Job, when one
-// exists, is stopped; with no Job but a pod of it that has not finished,
-// nothing is decided until the pod is gone; with neither, the attempt is
-// stored stopped.
-func TestDecideFenced(t *testing.T) {
-	cases := []struct {
-		name          string
-		job, podAlive bool
-		want          FencedAction
-	}{
-		{"its Job exists", true, false, StopAdopted},
-		{"its Job exists with a pod running", true, true, StopAdopted},
-		{"no Job, but a pod of it has not finished", false, true, AwaitFencedPod},
-		{"neither a Job nor a pod", false, false, StoreStopped},
-	}
-	for _, c := range cases {
-		assert.Equal(t, c.want, DecideFenced(c.job, c.podAlive), c.name)
-	}
+	assert.Equal(t, RefuseInvalid, DecideDispatch(false, false, "", refusal, pkgmodel.AttemptStatusDispatched))
+	assert.Equal(t, ClaimFromWorker, DecideDispatch(false, false, "", refusal, pkgmodel.AttemptStatusRunning))
+	assert.Equal(t, ResendReport, DecideDispatch(true, false, "", refusal, pkgmodel.AttemptStatusDispatched))
+	assert.Equal(t, IgnoreOlder, DecideDispatch(false, true, "", refusal, pkgmodel.AttemptStatusDispatched))
 }
 
 func validDispatch() command.DeployTask {
@@ -213,15 +163,10 @@ func TestDispatchProblemAcceptsTheJobNamesRunControllerComputes(t *testing.T) {
 	}
 }
 
-// A rebuilt record holds Job capacity and is starting; a refused one has ended
-// failed with its reason, so a repeated dispatch is answered from it.
-func TestNewAdoptedAndRefusedDeployments(t *testing.T) {
+// A refused record has ended failed with its reason, so a repeated dispatch
+// is answered from it.
+func TestNewRefusedDeployment(t *testing.T) {
 	now := time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
-	adopted := NewAdoptedDeployment(validDispatch(), nil, now)
-	assert.Equal(t, StatusStarting, adopted.Status())
-	assert.True(t, adopted.Status().InFlight())
-	assert.Equal(t, &now, adopted.DeployedAt())
-
 	refused := NewRefusedDeployment(validDispatch(), nil, pkgmodel.FailureReasonAttemptLost, "lost", now)
 	assert.Equal(t, StatusFailed, refused.Status())
 	assert.Equal(t, "failed", refused.Outcome())

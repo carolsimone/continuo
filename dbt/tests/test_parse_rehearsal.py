@@ -1,9 +1,11 @@
 """Integration tests that pin the compile Job's parse-export leg against a
 REAL dbt (not mocks). These tests exist to empirically prove the assumptions
-that execution-controller's compile Job (adapters/k8s/compile_job.go) and the
-s3-sidecar's parse_rehearsal_check.py hard-code. In each context the Job runs
-the project's parse command twice as a plain command, with dbt's target path in
-the same scratch folder (DBT_TARGET_PATH): the export, and the rehearsal, which
+that the compile Job's recipe, which execution-controller writes
+(execution-controller/adapters/recipes/compile.go, compilePod) and the worker
+creates the Job from, and the s3-sidecar's parse_rehearsal_check.py
+hard-code. In each context the Job runs the project's parse command twice
+as a plain command, with dbt's target path in the same scratch folder
+(DBT_TARGET_PATH): the export, and the rehearsal, which
 also writes dbt's whole debug log to one file (DBT_LOG_PATH,
 DBT_LOG_LEVEL_FILE=debug, DBT_LOG_FILE_MAX_BYTES=0).
 The check then reads that log for three markers:

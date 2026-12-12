@@ -17,9 +17,7 @@ type AttemptFactsDTO struct {
 	ExitCode          *int32                             `json:"exit_code,omitempty"`
 	FailedContainer   string                             `json:"failed_container,omitempty"`
 	TerminationReason string                             `json:"termination_reason,omitempty"`
-	PodReason         string                             `json:"pod_reason,omitempty"`
 	JobSucceeded      bool                               `json:"job_succeeded,omitempty"`
-	JobFailureReason  string                             `json:"job_failure_reason,omitempty"`
 	Message           string                             `json:"message,omitempty"`
 	NothingToDo       bool                               `json:"nothing_to_do,omitempty"`
 	LogKey            string                             `json:"log_s3_key,omitempty"`
@@ -28,7 +26,6 @@ type AttemptFactsDTO struct {
 	ParseCache        string                             `json:"parse_cache,omitempty"`
 	ParseCacheReason  string                             `json:"parse_cache_reason,omitempty"`
 	DependentsCheck   *pkgevents.DependentsCheckFindings `json:"dependents_check,omitempty"`
-	AwaitingStopSince *time.Time                         `json:"awaiting_stop_since,omitempty"`
 	StopRequestedAt   *time.Time                         `json:"stop_requested_at,omitempty"`
 	FailureClass      string                             `json:"failure_class,omitempty"`
 	FailureReason     string                             `json:"failure_reason,omitempty"`
@@ -40,14 +37,14 @@ type AttemptFactsDTO struct {
 func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 	return AttemptFactsDTO{
 		StartedAt: f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode, FailedContainer: f.FailedContainer,
-		TerminationReason: f.TerminationReason, PodReason: f.PodReason,
-		JobSucceeded: f.JobSucceeded, JobFailureReason: f.JobFailureReason,
-		Message: f.Message, NothingToDo: f.NothingToDo,
+		TerminationReason: f.TerminationReason,
+		JobSucceeded:      f.JobSucceeded,
+		Message:           f.Message, NothingToDo: f.NothingToDo,
 		LogKey: f.LogKey, RunResultsKey: f.RunResultsKey, LogMessage: f.LogMessage,
 		ParseCache: f.ParseCache, ParseCacheReason: f.ParseCacheReason,
-		DependentsCheck:   pkgevents.DependentsCheckFindingsOf(f.DependentsCheck),
-		AwaitingStopSince: f.AwaitingStopSince, StopRequestedAt: f.StopRequestedAt,
-		FailureClass: string(f.Class()), FailureReason: string(f.Reason), EndingReason: string(f.EndingReason),
+		DependentsCheck: pkgevents.DependentsCheckFindingsOf(f.DependentsCheck),
+		StopRequestedAt: f.StopRequestedAt,
+		FailureClass:    string(f.Class()), FailureReason: string(f.Reason), EndingReason: string(f.EndingReason),
 		WorkerStop: string(f.WorkerStop),
 	}
 }
@@ -56,14 +53,14 @@ func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 func (d AttemptFactsDTO) ToDomain() model.AttemptFacts {
 	return model.AttemptFacts{
 		StartedAt: d.StartedAt, FinishedAt: d.FinishedAt, ExitCode: d.ExitCode, FailedContainer: d.FailedContainer,
-		TerminationReason: d.TerminationReason, PodReason: d.PodReason,
-		JobSucceeded: d.JobSucceeded, JobFailureReason: d.JobFailureReason,
-		Message: d.Message, NothingToDo: d.NothingToDo,
+		TerminationReason: d.TerminationReason,
+		JobSucceeded:      d.JobSucceeded,
+		Message:           d.Message, NothingToDo: d.NothingToDo,
 		LogKey: d.LogKey, RunResultsKey: d.RunResultsKey, LogMessage: d.LogMessage,
 		ParseCache: d.ParseCache, ParseCacheReason: d.ParseCacheReason,
-		DependentsCheck:   d.DependentsCheck.ToDomain(),
-		AwaitingStopSince: d.AwaitingStopSince, StopRequestedAt: d.StopRequestedAt,
-		Reason: pkgmodel.FailureReason(d.FailureReason), EndingReason: pkgmodel.FailureReason(d.EndingReason),
+		DependentsCheck: d.DependentsCheck.ToDomain(),
+		StopRequestedAt: d.StopRequestedAt,
+		Reason:          pkgmodel.FailureReason(d.FailureReason), EndingReason: pkgmodel.FailureReason(d.EndingReason),
 		WorkerStop: model.WorkerStop(d.WorkerStop),
 	}
 }

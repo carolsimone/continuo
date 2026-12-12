@@ -46,6 +46,11 @@ metadata:
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+{{- /* A component's pod mounts a Kubernetes token only when the component
+       holds a Role (rbac.enabled): no component of the chart does, since the
+       worker, which has its own ServiceAccount, is the only part of continuo
+       that talks to Kubernetes. */}}
+automountServiceAccountToken: {{ if and $svc.rbac $svc.rbac.enabled }}true{{ else }}false{{ end }}
 {{- $pullSecrets := $.Values.imagePullSecrets }}
 {{- if hasKey ($svc.serviceAccount | default dict) "imagePullSecrets" }}
 {{- $pullSecrets = $svc.serviceAccount.imagePullSecrets }}

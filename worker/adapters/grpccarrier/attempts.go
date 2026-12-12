@@ -181,6 +181,9 @@ func intentFromProto(in *workerv1.Intent) *protocol.Intent {
 	}
 	if c := in.GetClaim(); c != nil && c.GetAttempt() != "" {
 		out.Claim = &protocol.Claim{Attempt: c.GetAttempt()}
+		if j := c.GetAdoptableJob(); j != nil {
+			out.Claim.Adoptable = protocol.AdoptableJob{Name: j.GetName(), Labels: j.GetLabels()}
+		}
 	}
 	return out
 }

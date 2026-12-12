@@ -18,11 +18,9 @@ import (
 
 // NewRunCancelledBinding returns a pkg/redis.MessageHandler that parses each
 // run.cancelled:v1 message, runs dedup, and invokes RunCancelledHandler inside
-// one Unit-of-Work transaction; once it commits, the Jobs of the rows it moved
-// to terminating are deleted. A message that cannot be read is permanent
+// one Unit-of-Work transaction. A message that cannot be read is permanent
 // (dead-lettered); a handler error leaves the message pending for retry; a
-// duplicate commits an empty transaction, deletes nothing and is
-// acknowledged.
+// duplicate commits an empty transaction and is acknowledged.
 func NewRunCancelledBinding(
 	uowFactory func() uow.UnitOfWork,
 	handler *handlers.RunCancelledHandler,
@@ -67,8 +65,7 @@ func NewRunCancelledBinding(
 			committed = true
 			return nil
 		}
-		deleteJobs, err := handler.Handle(ctx, u, evt, msgProcID)
-		if err != nil {
+		if err := handler.Handle(ctx, u, evt, msgProcID); err != nil {
 			logger.Error("run.cancelled: handler error", "message_id", msg.ID, "run_id", evt.RunID,
 				"permanent", errors.Is(err, pkgevents.ErrPermanent), "error", err)
 			return err
@@ -80,7 +77,6 @@ func NewRunCancelledBinding(
 			return fmt.Errorf("commit tx: %w", err)
 		}
 		committed = true
-		handler.DeleteJobs(ctx, deleteJobs)
 		return nil
 	}
 }

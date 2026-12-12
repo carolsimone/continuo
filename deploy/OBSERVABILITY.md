@@ -78,9 +78,7 @@ Every series also carries a `component` label.
 | `continuo_egress_requests_total` | counter | `decision` (`allowed`, `denied`), `reason` | `egress-proxy` |
 | `continuo_egress_bytes_total` | counter | `direction` (`up` to the destination, `down` to the agent) | `egress-proxy` |
 | `continuo_egress_active_tunnels` | gauge | none beyond `component` | `egress-proxy` |
-| `continuo_attempts_awaiting_pod_stop` | gauge | none beyond `component` | `execution-controller` |
 | `continuo_attempts_stopped_total` | counter | none beyond `component` | `execution-controller` |
-| `continuo_fenced_jobs_deleted_total` | counter | `reason` (`fenced_run`, `ended_undeployed`) | `execution-controller` |
 | `continuo_worker_connected` | gauge | `tenant`, `worker` | `execution-controller` |
 | `continuo_worker_disconnects_total` | counter | `tenant`, `worker`, `reason` (`missed_heartbeats`, `worker_closed`, `shutdown`, `connection_max_age`, `worker_removed`, `stopped_reading`, `replaced`, `error`) | `execution-controller` |
 | `continuo_worker_offline_seconds` | histogram | `tenant`, `worker` | `execution-controller` |

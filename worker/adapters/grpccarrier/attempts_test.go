@@ -160,9 +160,10 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	assert.Empty(t, f.delivered[1].GetAttempt(), "only the first chunk names the attempt")
 }
 
-// A Stop and a Claim reach the worker with their attempt, and a StopRun with
-// its run and the attempts it names; one that names no attempt, or no run, is
-// read as an intent that asks for nothing this worker knows.
+// A Stop and a Claim reach the worker with their attempt, a Claim with the
+// Job the worker may adopt for it, and a StopRun with its run and the
+// attempts it names; one that names no attempt, or no run, is read as an
+// intent that asks for nothing this worker knows.
 func TestStopStopRunAndClaimIntentsCrossTheCarrier(t *testing.T) {
 	f := startFakeEC(t)
 	intent := func(number uint64, kind any) *workerv1.ToWorker {
@@ -179,7 +180,8 @@ func TestStopStopRunAndClaimIntentsCrossTheCarrier(t *testing.T) {
 	}
 	f.afterWelcome = []*workerv1.ToWorker{
 		intent(8, &workerv1.Stop{Attempt: "a-8"}),
-		intent(9, &workerv1.Claim{Attempt: "a-9"}),
+		intent(9, &workerv1.Claim{Attempt: "a-9", AdoptableJob: &workerv1.AdoptableJob{Name: "dbt-orders-1a2b",
+			Labels: map[string]string{"app": "dbt-job", "task-id": "t-9", "attempt": "0"}}}),
 		intent(10, &workerv1.Stop{}),
 		intent(11, &workerv1.Claim{}),
 		intent(12, &workerv1.StopRun{Run: "r-1", Attempts: []string{"a-12", "a-13"}}),
@@ -200,7 +202,8 @@ func TestStopStopRunAndClaimIntentsCrossTheCarrier(t *testing.T) {
 	}
 	assert.Equal(t, []protocol.Intent{
 		{Number: 8, Epoch: 3, Stop: &protocol.Stop{Attempt: "a-8"}},
-		{Number: 9, Epoch: 3, Claim: &protocol.Claim{Attempt: "a-9"}},
+		{Number: 9, Epoch: 3, Claim: &protocol.Claim{Attempt: "a-9", Adoptable: protocol.AdoptableJob{Name: "dbt-orders-1a2b",
+			Labels: map[string]string{"app": "dbt-job", "task-id": "t-9", "attempt": "0"}}}},
 		{Number: 10, Epoch: 3},
 		{Number: 11, Epoch: 3},
 		{Number: 12, Epoch: 3, StopRun: &protocol.StopRun{Run: "r-1", Attempts: []string{"a-12", "a-13"}}},

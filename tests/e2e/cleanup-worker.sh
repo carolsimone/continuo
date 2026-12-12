@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Removes what tests/e2e/deploy-worker.sh and the e2e suite leave in the kind
+# cluster: the worker, its RBAC and the Secrets of the worker connection, the
+# Secret the Job pods read their S3 keys from, the e2e schedule's Jobs and the
+# ResourceQuota a killed test run can leave behind. execution-controller and
+# the worker's forward proxy run in docker-compose and are left running.
+set -euo pipefail
+
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
+
+log_info "Cleaning up the worker..."
+
+# Delete the worker, its RBAC and the Secrets of the worker connection
+log_info "Deleting the worker and the worker connection's Secrets..."
+kubectl delete deployment worker -n default --ignore-not-found=true
+kubectl delete service worker -n default --ignore-not-found=true
+kubectl delete serviceaccount worker -n default --ignore-not-found=true
+kubectl delete role worker -n default --ignore-not-found=true
+kubectl delete rolebinding worker -n default --ignore-not-found=true
+kubectl delete secret execution-controller-worker-pki worker-registration worker-identity -n default --ignore-not-found=true
+
+# Delete the Secret the Job pods read their S3 keys from
+log_info "Deleting the Job S3 Secret..."
+kubectl delete secret continuo-job-s3 -n default --ignore-not-found=true
+
+# Delete any test jobs (cleanup test data)
+log_info "Deleting test jobs..."
+kubectl delete jobs -n default -l schedule=e2e-schedule --ignore-not-found=true || true
+
+# The start-timeout and dormant-node e2e tests apply this ResourceQuota, which
+# forbids every new pod in the namespace, and delete it when they end; a killed
+# test run leaves it behind.
+log_info "Deleting the e2e-no-pods ResourceQuota..."
+kubectl delete resourcequota e2e-no-pods -n default --ignore-not-found=true || true
+
+log_info "Cleanup complete!"

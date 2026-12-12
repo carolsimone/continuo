@@ -1,8 +1,9 @@
 # Python image contract
 
 What a domain team's python image must provide to run under continuo.
-execution-controller launches your image as a Kubernetes Job for every run
-of your `python-node` nodes; this page is continuo's side of that contract.
+continuo runs your image as a Kubernetes Job for every run of your
+`python-node` nodes: execution-controller writes the Job's recipe, and the
+worker creates it; this page is continuo's side of that contract.
 
 The normative specification of what the image must *do* with the environment
 below — the harness, the baked contract files, output conformance, the result

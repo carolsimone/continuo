@@ -71,9 +71,7 @@ Where a label's values are a closed list, this table and the one in `deploy/OBSE
 | `continuo_egress_requests_total` | counter | `decision` (`allowed`, `denied`), `reason` | `egress-proxy` |
 | `continuo_egress_bytes_total` | counter | `direction` (`up` to the destination, `down` to the agent) | `egress-proxy` |
 | `continuo_egress_active_tunnels` | gauge | none beyond `component` | `egress-proxy` |
-| `continuo_attempts_awaiting_pod_stop` | gauge | none beyond `component` | `execution-controller` |
 | `continuo_attempts_stopped_total` | counter | none beyond `component` | `execution-controller` |
-| `continuo_fenced_jobs_deleted_total` | counter | `reason` (`fenced_run`, `ended_undeployed`) | `execution-controller` |
 | `continuo_worker_connected` | gauge | `tenant`, `worker` | `execution-controller`, read from the database at each scrape |
 | `continuo_worker_disconnects_total` | counter | `tenant`, `worker`, `reason` (`missed_heartbeats`, `worker_closed`, `shutdown`, `connection_max_age`, `worker_removed`, `stopped_reading`, `replaced`, `error`) | `execution-controller`, read from the database at each scrape |
 | `continuo_worker_offline_seconds` | histogram | `tenant`, `worker` | `execution-controller`, read from the database at each scrape |
@@ -183,7 +181,6 @@ Label meanings:
 | `direction` on `continuo_remediation_model_tokens_total` | `in` (tokens of the request) or `out` (tokens of the answer). |
 | `decision` and `reason` on `continuo_remediation_classified_total` | The classifier's decision for a failing node: `emit` (a change to the release's source can fix it) or `drop` (none can, so the trigger carries it marked unfixable), and the family of the rule that matched: `infra`, `parse`, `logic`, `test` or `unknown`. |
 | `kind` on `continuo_catalog_backup_records` | `node` or `relationship`: the records of that kind in the last backup the pod stored. |
-| `reason` on `continuo_fenced_jobs_deleted_total` | Why execution-controller's observer deleted a Job no row deploys: `fenced_run` (the Job's `run-id` label names a run `run-controller` cancelled) or `ended_undeployed` (the row of the Job's attempt ended `failed` without ever deploying a Job, so Kubernetes created the Job after the create call reported failure). |
 
 What each series measures:
 
@@ -206,11 +203,6 @@ What each series measures:
   `continuo_stream_trim_last_success_timestamp_seconds` is the Unix time of the last trim run that finished without an error; it is 0 until a run succeeds, and a value that stops advancing means the loop is failing, lock-starved or disabled (`STREAM_TRIM_ENABLED=false`).
 - `continuo_outbox_published_total` counts rows published to Redis; `continuo_outbox_publish_failures_total` counts failed publish attempts by outcome.
 - `continuo_outbox_backlog` is the number of rows still `pending` or `scheduled`; `continuo_outbox_oldest_open_age_seconds` is the age of the oldest of them; `continuo_outbox_dead_letters` is the number of rows parked as `failed`.
-- `continuo_attempts_awaiting_pod_stop` is the number of attempts execution-controller's observer has seen wait more than 15 minutes for a pod to stop: a pod being deleted, or one on a node that stopped reporting (phase `Unknown`).
-  Such an attempt is not reported while the pod remains, since its container may still be running.
-  Each such pod is also logged at ERROR with the remedy: when its node is lost, force-delete the pod (`kubectl delete pod --force --grace-period=0` in the Job namespace), and the attempt then ends as `node_lost`.
-  An attempt leaves the gauge once it is reported or no pod of it awaits its stop.
-  The count is held in the process, and every replica observes every Job, so each replica reports the attempts it has seen waiting.
 - `continuo_runs_stalled_total` counts the runs `run-controller`'s attempt reconcile ended by its stall rule: an active run with no work in flight and no progress for 5 minutes.
   A task dispatched, queued, running or stopping is work in flight, and so is a pending task that waits for a node lease whose holder is one of those or that is queued behind an older waiter of a running run for its node.
   The rule runs after a lease waker pass, which grants a freed node to its waiter first, and grants, under the run's lock, each free node a waiting task of the run is next in line for before it ends the run: a run granted a task is not stalled.
@@ -220,7 +212,7 @@ What each series measures:
   The counter is held in the process, so each `run-controller` replica counts the runs it failed.
 - `continuo_runs_cancelling` is the number of runs that are `cancelling` — cancelled, with attempts execution-controller has not yet reported stopped — and `continuo_runs_cancelling_overdue` the number of those whose cancel is more than 15 minutes old.
   `run-controller`'s attempt reconcile reads both from `runs`, on the database clock, on every 60-second pass, across every tenant.
-  A run stays overdue while an attempt of it has not answered its stop — for instance one whose pod does not stop (see `continuo_attempts_awaiting_pod_stop`); each re-send of such a run's cancel is logged at ERROR with the attempts it waits for.
+  A run stays overdue while an attempt of it has not answered its stop — for instance one whose worker stays offline, or whose pod does not stop in the worker's cluster; each re-send of such a run's cancel is logged at ERROR with the attempts it waits for.
 - `continuo_run_cancel_seconds` observes, for each run a report ends `cancelled`, the time from the run's cancel (`cancelled_at`) to that report, once the transaction that ended the run has committed.
   Buckets run from 1 s to 1 h.
   A run a cancel ends at once, with nothing in flight, or that the stall rule ends, is not observed.
@@ -253,10 +245,8 @@ What each series measures:
   `continuo_seed_reload_stops_total` counts the tasks of a seed reload, a seed's load or a view's rebuild, that one of the six seed rules ended before they changed the warehouse, at the same moments.
   `continuo_view_outage_seconds` observes, once the transaction commits, the seconds from a seed load's success to the next success of a task of a view that load dropped or left stale (buckets 5, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600 and 86400 s).
   `continuo_views_missing` is the number of open `view_outages` rows of every tenant by state, read at each scrape with a 2-second budget; a failed read exports no sample of it and logs at WARN.
-- `continuo_attempts_stopped_total` counts the attempts execution-controller reported `stopped` because their run was cancelled: by the fence, a fenced dispatch or the launch for an attempt that never got a Job (a withdrawn Run of the worker included), by the observer once every pod of an attempt is gone, by the worker's exit record of an attempt its stop ended, and by the offline stops settler for an attempt of a worker that stayed offline until no pod of it could run.
+- `continuo_attempts_stopped_total` counts the attempts execution-controller reported `stopped` because their run was cancelled: by the fence, a fenced dispatch or the launch for an attempt that never got a Job (a withdrawn Run of the worker included), by the worker's exit record of an attempt its stop ended, and by the offline stops settler for an attempt of a worker that stayed offline until no pod of it could run.
   Each is counted once the transaction that wrote its report has committed.
-- `continuo_fenced_jobs_deleted_total` counts the Jobs execution-controller's observer deleted because no row deploys them, by `reason`.
-  `fenced_run` follows a cancel; `ended_undeployed` is a Job Kubernetes created after the create call reported failure.
 - The nine `continuo_topology_*` series are registered by `topology-controller` (see `docs/arch/components/topology-controller.md`, "Metrics") and move once a release's parse has ended, published or failed, never for a handler that raised.
   `continuo_topology_stage_duration_seconds` observes each stage's seconds summed over its runs, once per release, for every stage that ran (a stage that did not run observes nothing, and every stage is exported at 0 from startup); buckets run from 5 ms to 30 min.
   `continuo_topology_releases_total` counts the releases that ended, by outcome and failure kind.
@@ -339,7 +329,6 @@ The lint fails on a serving component the list lacks and on a listed component t
 A series that more than one component registers, such as the three `continuo_consumer_*` series `topology-controller` shares with the Go components, has one row.
 
 `docker-compose.yml` sets `METRICS_PORT=9464` on each of the nine Go components and on `topology-controller`.
-The e2e Kubernetes manifest for `execution-controller` (`tests/e2e/k8s/`) declares the same container port and variable.
 The e2e test `TestMetrics_ComponentsServePrometheusMetrics` scrapes `/metrics` on every component the e2e stack runs in compose and asserts the series each exposes are present: the consumer, outbox and `go_sql_*` series on every component that keeps an outbox, the consumer series and `continuo_catalog_backups_total` on catalog, `continuo_releases_total{` on release-controller (its release counters are exported at 0 from startup), `go_sql_*` on agent-chat, the tunnel gauge on egress-proxy and, on `topology-controller`, the `# TYPE` line of `continuo_topology_stage_duration_seconds` (present before any release) and `continuo_topology_releases_total{` (its release pairs are exported at 0 from boot).
 `tests/e2e/start-components.sh` starts the `topology-controller` process by hand, since its dev container otherwise runs `tail -f /dev/null`.
-The chart lint covers `execution-controller`, which runs in kind.
+The chart lint covers every component's metrics port, `execution-controller`'s included.

@@ -31,7 +31,7 @@ func seedBuildDep(t *testing.T, releaseID, nodeID, outcome string) *model.Deploy
 	}
 	dep := model.NewSeedBuildDeployment(cmd, nil, time.Now())
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(time.Now()))
+	require.NoError(t, handToWorker(dep, time.Now()))
 	require.NoError(t, dep.RecordOutcome(outcome, "", "", "", time.Now()))
 	return dep
 }
@@ -88,7 +88,7 @@ func TestEmitSeedBuildAggregate_CarriesEachNodesRunDuration(t *testing.T) {
 	}
 	dep := model.NewSeedBuildDeployment(cmd, nil, t0)
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(t0))
+	require.NoError(t, handToWorker(dep, t0))
 	require.NoError(t, dep.RecordOutcome("ok", "", "", "", t0.Add(1500*time.Millisecond)))
 	depRepo := &fakeDepRepo{pending: 0, results: []*model.Deployment{dep}}
 	outboxRepo := &captureOutbox{}
@@ -134,7 +134,7 @@ func TestEmitSeedBuildAggregate_ASkewedOutcomeCarriesNoDuration(t *testing.T) {
 	}
 	dep := model.NewSeedBuildDeployment(cmd, nil, t0)
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(t0.Add(5*time.Second)))
+	require.NoError(t, handToWorker(dep, t0.Add(5*time.Second)))
 	require.NoError(t, dep.RecordOutcome("ok", "", "", "", t0))
 	depRepo := &fakeDepRepo{pending: 0, results: []*model.Deployment{dep}}
 	outboxRepo := &captureOutbox{}
@@ -212,7 +212,7 @@ func validationDepForMode(t *testing.T, releaseID, nodeID, outcome string) *mode
 	}
 	dep := model.NewValidationDeployment(cmd, nil, time.Now(), false)
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(time.Now()))
+	require.NoError(t, handToWorker(dep, time.Now()))
 	require.NoError(t, dep.RecordOutcome(outcome, "", "", "", time.Now()))
 	return dep
 }
@@ -240,10 +240,6 @@ func (r *modeScopedDepRepo) LockUnansweredRun(context.Context, []uuid.UUID) (mod
 
 func (r *modeScopedDepRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
 	return nil, nil
-}
-
-func (r *modeScopedDepRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
-	return nil, sql.ErrNoRows
 }
 
 func (r *modeScopedDepRepo) Save(context.Context, *model.Deployment) error { return nil }

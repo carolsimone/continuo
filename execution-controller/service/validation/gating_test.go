@@ -56,10 +56,6 @@ func (r *chainDepRepo) LockAcceptedOnWorker(context.Context, string, string) ([]
 	return nil, nil
 }
 
-func (r *chainDepRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
-	return nil, sql.ErrNoRows
-}
-
 func (r *chainDepRepo) Save(_ context.Context, d *model.Deployment) error {
 	r.calls.record("Save")
 	r.nodes[d.NodeID()] = d
@@ -162,7 +158,7 @@ func validationNode(t *testing.T, releaseID, nodeID string, status model.Status,
 		require.NoError(t, d.Reserve(), "seed %s reserved", nodeID)
 	case model.StatusRunning:
 		require.NoError(t, d.Reserve(), "seed %s reserved", nodeID)
-		require.NoError(t, d.MarkStarted(now), "seed %s started", nodeID)
+		require.NoError(t, handToWorker(d, now), "seed %s started", nodeID)
 		_, err := d.MarkRunning()
 		require.NoError(t, err, "seed %s running", nodeID)
 	case model.StatusBlocked:
@@ -496,4 +492,8 @@ func (r *chainDepRepo) CandidateSchemaTenant(context.Context, string) (string, b
 
 func (r *chainDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
+}
+
+func (r *chainDepRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.Deployment, bool, error) {
+	return nil, false, nil
 }

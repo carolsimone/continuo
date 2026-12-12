@@ -42,11 +42,13 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   rebuilt) from the exact commit's digests, and chart publish is gated on a
   passing kind install test in bundled and BYO modes.
 - **Least-privilege RBAC.** Every `components` entry runs under its own ServiceAccount.
-  Two ServiceAccounts hold (namespace-scoped, minimal) Kubernetes API access:
-  execution-controller's, and the worker's, whose Role reaches its two Secrets
-  by name and every Job, pod and pod log of the namespace. Every other one is
-  bound to nothing, and so is the Job ServiceAccount every Job pod runs under,
-  which holds no permission. egress-proxy, the bundled datastores, Dex and the
+  One ServiceAccount holds (namespace-scoped, minimal) Kubernetes API access:
+  the worker's, whose Role reaches its two Secrets by name and every Job, pod
+  and pod log of the namespace, so the worker is the only part of continuo that
+  talks to Kubernetes. Every other one is bound to nothing and mounts no
+  Kubernetes token (`automountServiceAccountToken: false`), execution-controller's
+  included, and so is the Job ServiceAccount every Job pod runs under, which
+  holds no permission. egress-proxy, the bundled datastores, Dex and the
   chart's own Jobs run as the namespace's `default` ServiceAccount.
 - **Credentials as files.** With `credentials.delivery: file` the chart
   mounts each credential read-only under `/var/run/secrets/continuo` and sets

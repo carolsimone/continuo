@@ -1,0 +1,206 @@
+{
+  "metadata": {
+    "name": "prod-sales-analytics-fct-orders-3f9c2a-a2",
+    "namespace": "continuo-jobs",
+    "labels": {
+      "app": "dbt-job",
+      "attempt": "2",
+      "continuo.dev/worker": "worker",
+      "project_name": "sales",
+      "run-id": "9a1b4f20-0000-4000-8000-000000000002",
+      "schedule": "daily",
+      "schema_name": "analytics",
+      "table_name": "fct_orders",
+      "task-id": "3f9c2a7e-0000-4000-8000-000000000001"
+    },
+    "annotations": {
+      "continuo-worker/attempt": "3f9c2a7e-attempt",
+      "continuo-worker/deadline-seconds": "4500",
+      "continuo-worker/inputs": "[{\"id\":\"parse-cache\",\"optional\":true}]",
+      "continuo-worker/intent": "1041",
+      "continuo-worker/start-timeout-seconds": "900",
+      "continuo-worker/stop-on-start-error": "true"
+    }
+  },
+  "spec": {
+    "activeDeadlineSeconds": 4500,
+    "backoffLimit": 0,
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "dbt-job",
+          "attempt": "2",
+          "continuo.dev/worker": "worker",
+          "project_name": "sales",
+          "run-id": "9a1b4f20-0000-4000-8000-000000000002",
+          "schedule": "daily",
+          "schema_name": "analytics",
+          "table_name": "fct_orders",
+          "task-id": "3f9c2a7e-0000-4000-8000-000000000001"
+        }
+      },
+      "spec": {
+        "volumes": [
+          {
+            "name": "parse-cache",
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
+          },
+          {
+            "name": "dbt-logs",
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
+          },
+          {
+            "name": "tmp-dbt-job",
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
+          }
+        ],
+        "initContainers": [
+          {
+            "name": "stage-in",
+            "image": "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1",
+            "command": [
+              "worker",
+              "stage-in"
+            ],
+            "env": [
+              {
+                "name": "CONTINUO_STAGE_FILES",
+                "value": "[{\"file\":\"parse-cache\",\"url\":\"http://worker-files.continuo:8098/files/NDE6cHJvZC1zYWxlcy1hbmFseXRpY3MtZmN0LW9yZGVycy0zZjljMmEtYTIxNjozZjljMmE3ZS1hdHRlbXB0MTE6cGFyc2UtY2FjaGU1OmZhbHNlODk6cGFyc2UtY2FjaGUvc2FsZXMvc2hhMjU2LTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTExMDoxNzk2ODE0OTAwNDp0cnVlMDoxMTE6c2FsZXMvcGFyc2UtY2FjaGUvc2hhMjU2LTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTEvcGFydGlhbF9wYXJzZS5tc2dwYWNr.j02V8NSRp_YjEw22blH6hKUWLAesEHNzxv7uQ4s8BC0\",\"path\":\"/stage/parse-cache/partial_parse.msgpack\",\"optional\":true}]"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "parse-cache",
+                "mountPath": "/stage/parse-cache"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "dbt-job",
+            "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+            "command": [
+              "dbt",
+              "test",
+              "--select",
+              "fct_orders"
+            ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "continuo-warehouse"
+                }
+              }
+            ],
+            "env": [
+              {
+                "name": "TASK_ID",
+                "value": "3f9c2a7e-0000-4000-8000-000000000001"
+              },
+              {
+                "name": "TASK_ATTEMPT",
+                "value": "2"
+              },
+              {
+                "name": "SCHEDULE_ID",
+                "value": "9a1b4f20-0000-4000-8000-000000000002"
+              },
+              {
+                "name": "SCHEDULE_NAME",
+                "value": "daily"
+              },
+              {
+                "name": "PROJECT_NAME",
+                "value": "sales"
+              },
+              {
+                "name": "SCHEMA",
+                "value": "analytics"
+              },
+              {
+                "name": "TABLE_NAME",
+                "value": "fct_orders"
+              },
+              {
+                "name": "JOB_NAME",
+                "value": "prod-sales-analytics-fct-orders-3f9c2a-a2"
+              },
+              {
+                "name": "DBT_TARGET_PATH",
+                "value": "/project/target"
+              },
+              {
+                "name": "DBT_LOG_PATH",
+                "value": "/dbt-logs"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "parse-cache",
+                "mountPath": "/project/target"
+              },
+              {
+                "name": "dbt-logs",
+                "mountPath": "/dbt-logs"
+              },
+              {
+                "name": "tmp-dbt-job",
+                "mountPath": "/tmp"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        ],
+        "restartPolicy": "Never",
+        "terminationGracePeriodSeconds": 30,
+        "serviceAccountName": "continuo-job",
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        }
+      }
+    },
+    "ttlSecondsAfterFinished": 604800
+  },
+  "status": {}
+}

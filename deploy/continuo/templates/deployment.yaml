@@ -384,12 +384,7 @@ spec:
             {{- if $needsRedisLogin }}{{ $ownEnv = omit $ownEnv "REDIS_USERNAME" }}{{ end }}
             {{- range $key, $val := $ownEnv }}
             - name: {{ $key }}
-              {{- if and (eq $key "K8S_NAMESPACE") (eq $val "__RELEASE_NAMESPACE__") }}
-              valueFrom:
-                fieldRef:
-                  apiVersion: v1
-                  fieldPath: metadata.namespace
-              {{- else if eq $val "__REDIS_URL__" }}
+              {{- if eq $val "__REDIS_URL__" }}
               value: {{ include "continuo.redis.url" $ | quote }}
               {{- else if eq $val "__DEAD_LETTER_CONTROLLER_ADDR__" }}
               value: {{ $.Values.global.deadLetterControllerGrpcAddr | quote }}

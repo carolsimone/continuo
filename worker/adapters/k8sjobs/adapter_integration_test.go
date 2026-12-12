@@ -5,7 +5,6 @@ package k8sjobs_test
 import (
 	"context"
 	"maps"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,23 +24,13 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// workerJobGoldenCases are the golden recipes of continuo's own Jobs the
-// worker runs, the schema Jobs and the dependents drop, and legGoldenCases
-// those of each shape of a release check leg's Job; the worker's Job of each
-// is held to the API server's validation, as every golden recipe's is.
-var (
-	workerJobGoldenCases = []string{"schema-create", "schema-drop", "dependents-drop"}
-	legGoldenCases       = []string{"validation-dbt", "validation-python-csv", "validation-from-prod",
-		"seed-build", "seed-build-fix", "compile", "compile-fix"}
-)
-
 // The Job the worker builds from each golden recipe is one the API server
 // accepts, under the chart's Role: every container, profile, Secret reference,
 // folder and stage step of each kind of dbt task, each Python kind, each
 // release check leg, each schema Job and the dependents drop passes the API
 // server's validation.
 func TestTheAPIServerAcceptsTheJobOfEachGoldenRecipe(t *testing.T) {
-	for _, name := range slices.Concat(goldenCases, workerJobGoldenCases, legGoldenCases) {
+	for _, name := range goldenCases(t) {
 		t.Run(name, func(t *testing.T) {
 			f := newWorkerFixture(t)
 			jobs, admin, s := f.jobs, f.admin, f.settings
