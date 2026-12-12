@@ -56,7 +56,7 @@ func TestAWorkerJobRunsItsOpWithTheProjectsLoginAlone(t *testing.T) {
 	c := create.Main()
 	assert.Equal(t, "schema-job", c.Name)
 	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, c.Command)
-	assert.Equal(t, []recipe.Role{warehouseRole}, c.Roles)
+	assert.Equal(t, []recipe.Role{ownLogin}, c.Roles)
 	assert.ElementsMatch(t, []recipe.EnvVar{{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_e2e_rel_669e6eb5"},
 		{Name: "VALIDATION_OP", Value: "ensure_schema"}}, c.Env)
 	assert.Equal(t, recipe.ProfileNonroot, c.Profile)

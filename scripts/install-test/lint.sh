@@ -379,7 +379,9 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
 grep -qF 'value: "{\"sales\":{\"api_secret\":[\"continuo-api-fx\"],\"warehouse\":{\"secret\":\"warehouse-sales\"}}}"' "${tmp}/secret-roles.yaml" \
   || { echo "FAIL: WORKER_SECRET_ROLES does not carry worker.secretRoles"; grep -n WORKER_SECRET_ROLES -A1 "${tmp}/secret-roles.yaml"; exit 1; }
 for removed in 'validation.warehouseSecret=x' 'execution.jobS3Secret.name=x' \
-               'worker.secretRoles.sales.admin.secret=x' 'worker.secretRoles.sales.api_secret={continuo-warehouse}'; do
+               'worker.secretRoles.sales.admin.secret=x' 'worker.secretRoles.sales.api_secret={continuo-warehouse}' \
+               'worker.secretRoles.sales.csv_source.secret=s3-keys' \
+               'worker.secretRoles.sales.warehouse.secret=w,worker.secretRoles.sales.warehouse.keys.K=..'; do
   if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$removed" > /dev/null 2>&1; then
     echo "FAIL: --set ${removed} must fail the schema"; exit 1
   fi
@@ -1307,7 +1309,8 @@ refuse_reserved continuo-api-prod
 refuse_reserved continuo --set fullnameOverride=continuo-api
 refuse_reserved continuo --set s3.existingSecret=continuo-api-s3
 refuse_reserved continuo --set worker.secretRoles.sales.warehouse.secret=continuo-api-warehouse
-refuse_reserved continuo --set worker.secretRoles.sales.csv_source.secret=continuo-api-s3
+refuse_reserved continuo --set worker.secretRoles.sales.csv_source.secret=continuo-api-s3 --set worker.secretRoles.sales.csv_source.keys.AWS_ACCESS_KEY_ID=id
+refuse_reserved continuo --set worker.secretRoles.sales.warehouse_verify.secret=continuo-api-verify
 refuse_reserved continuo --set worker.pki.existingSecret=continuo-api-pki --set worker.registration.existingSecret=x
 refuse_reserved continuo --set worker.pki.existingSecret=x --set worker.registration.existingSecret=continuo-api-reg
 # The worker's three Secrets keep distinct names however long the fullname is.
@@ -1906,6 +1909,9 @@ refuse_render 'ends in /v1' --set llm.provider=openai-compatible --set llm.baseU
 refuse_render 'baseUrl' --set llm.baseUrl=api.mistral.ai
 refuse_render 'with a host' --set llm.baseUrl=https://
 refuse_render 'bare server root' --set 'llm.baseUrl=https://h/api?x=1'
+refuse_render 'worker.secretRoles.sales.warehouse: PGUSER is under both keys and values' \
+  --set worker.secretRoles.sales.warehouse.secret=w --set worker.secretRoles.sales.warehouse.keys.PGUSER=user \
+  --set worker.secretRoles.sales.warehouse.values.PGUSER=sales
 refuse_render 'bare server root' --set 'llm.baseUrl=https://u:p@h'
 refuse_render 'provider' --set llm.provider=grok
 refuse_render 'LLM_BASE_URL' --set-json 'components=[{"name":"agent-chat","enabled":true,"env":{"LLM_BASE_URL":"http://x:1"}}]'

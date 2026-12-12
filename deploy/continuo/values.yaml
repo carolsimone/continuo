@@ -686,7 +686,8 @@ worker:
   #   warehouse_verify: the project's login that reaches only the candidate
   #     schemas (_candidate_...), which a fix's release check runs the fix's
   #     code with. Unmapped, a fix's release check fails naming the role.
-  #   csv_source: the store a python-csv node reads its CSV source from.
+  #   csv_source: the store a python-csv node reads its CSV source from. It
+  #     names its keys, so the node never gets the whole Secret.
   #   api_secret: the continuo-api-<name> Secrets the project's Python nodes
   #     may name, a list.
   # Each of the first three maps to {secret, keys, values}: with keys
@@ -694,6 +695,7 @@ worker:
   # by reference; without, every key of the Secret. values are plain
   # environment values that come with the role, such as csv_source's
   # S3_ENDPOINT_URL and AWS_DEFAULT_REGION; a value the recipe sets itself wins.
+  # An environment name goes under keys or values, not both: the render fails.
   # Give every project's login Secret the same keys, so one dbt profile serves
   # them all. The grants each login holds are the company's
   # (deploy/WAREHOUSE-LOGINS.md). Reaches the worker as WORKER_SECRET_ROLES,

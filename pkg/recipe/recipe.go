@@ -24,9 +24,10 @@ import (
 )
 
 // Version is the recipe format version execution-controller writes and the
-// worker follows; pkg/workerprotocol.RecipeVersion repeats it in Hello.
-// Version 2 names secret roles where version 1 named Secrets, so a worker
-// refuses a recipe of version 1 rather than misread it.
+// worker follows; pkg/workerprotocol.RecipeVersion repeats it in Hello. A
+// recipe of this version names secret roles, never a Secret but an
+// api_secret's, and a worker refuses a recipe of any other version rather
+// than misread it.
 const Version uint32 = 2
 
 // The kinds of Job a recipe describes: an attempt of a task; the three legs

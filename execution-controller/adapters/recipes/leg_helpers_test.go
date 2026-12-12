@@ -45,4 +45,4 @@ func legErr(b *Builder, kind string, p legParams) error {
 
 // wantLogin is the roles every container that reaches the warehouse names
 // outside a fix's release check: the project's own login.
-func wantLogin() []recipe.Role { return []recipe.Role{warehouseRole} }
+func wantLogin() []recipe.Role { return []recipe.Role{ownLogin} }

@@ -521,9 +521,8 @@ func (r *deploymentsRepository) LockSchemaDrop(ctx context.Context, schema strin
 // newest row of releaseID that used a candidate schema (a schema Job's try, a
 // validation or a seed-build row), and false when none remains. A schema Job's
 // try names the project in job_params' project, a validation or seed-build row
-// in its release_project. A release check whose rows were written before they
-// named it, one under way while the install was upgraded, takes the project of
-// its newest compile row, the project it released.
+// in its release_project. A row that names no releasing project takes the
+// project of the release's newest compile row, the project it released.
 func (r *deploymentsRepository) CandidateSchemaOwner(ctx context.Context, releaseID string) (string, string, bool, error) {
 	var owners []struct {
 		TenantID string `db:"tenant_id"`
@@ -545,6 +544,23 @@ func (r *deploymentsRepository) CandidateSchemaOwner(ctx context.Context, releas
 		return "", "", false, nil
 	}
 	return owners[0].TenantID, owners[0].Project, true, nil
+}
+
+// CompiledProject reads the project of the newest compile row of releaseID,
+// the project its release check released, and false when it has none.
+func (r *deploymentsRepository) CompiledProject(ctx context.Context, releaseID string) (string, bool, error) {
+	var projects []string
+	if err := r.exec.SelectContext(ctx, &projects, `SELECT COALESCE(job_params->>'project_name', '')
+		FROM deployments
+		WHERE release_id = $1 AND mode = $2
+		ORDER BY created_at DESC
+		LIMIT 1`, releaseID, string(model.ModeCompile)); err != nil {
+		return "", false, fmt.Errorf("read the project release check %s compiled: %w", releaseID, err)
+	}
+	if len(projects) == 0 || projects[0] == "" {
+		return "", false, nil
+	}
+	return projects[0], true, nil
 }
 
 // LockOverdueDrops locks every dependents drop's try that is starting or running

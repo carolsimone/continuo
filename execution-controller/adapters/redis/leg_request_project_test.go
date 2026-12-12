@@ -10,7 +10,8 @@ import (
 // A validation or seed-build request names the project the release check
 // releases, whose roles every Job of the leg runs with, whichever project
 // each node belongs to, and marks a fix's release check; a request that names
-// no releasing project is refused, since no Job of it could name a login.
+// no releasing project (one an earlier release-controller wrote) parses with
+// none, and the handler takes the project of the release's compile.
 func TestALegRequestCarriesTheReleasingProjectAndTheFixMark(t *testing.T) {
 	v := validationPayload()
 	v["project"], v["fix"] = "shop", true
@@ -25,8 +26,9 @@ func TestALegRequestCarriesTheReleasingProjectAndTheFixMark(t *testing.T) {
 
 	v = validationPayload()
 	delete(v, "project")
-	_, err = ParseValidationRequested(validationMsg(t, v, ""))
-	assert.ErrorContains(t, err, "missing project")
+	evt, err = ParseValidationRequested(validationMsg(t, v, ""))
+	require.NoError(t, err)
+	assert.Empty(t, evt.Project)
 
 	s := seedBuildPayload()
 	s["project"], s["fix"] = "shop", true
@@ -37,8 +39,9 @@ func TestALegRequestCarriesTheReleasingProjectAndTheFixMark(t *testing.T) {
 
 	s = seedBuildPayload()
 	delete(s, "project")
-	_, err = ParseSeedBuildRequested(seedBuildMsg(t, s, ""))
-	assert.ErrorContains(t, err, "missing project")
+	seed, err = ParseSeedBuildRequested(seedBuildMsg(t, s, ""))
+	require.NoError(t, err)
+	assert.Empty(t, seed.Project)
 
 	c := compileRequestedPayload()
 	c["fix"] = true

@@ -1568,23 +1568,3 @@ func TestHandleValidationResult_RejectionNamesTheOpTheValidationRequestNamed(t *
 	_, rejectedOps := decodeRejectedValidation(t, store)
 	assert.Equal(t, requestedOps, rejectedOps)
 }
-
-// A validation leg whose node the worker refused before any Job (a role its
-// project does not map) carries the worker's sentence as its error_detail; no
-// log says why, so the rejection's detail ends with it, after what the
-// topology says.
-func TestHandleValidationResult_ARefusedNodesSentenceEndsTheDetail(t *testing.T) {
-	deps, store := seedToValidating(t, "rR")
-	seedValidationNodes(t, deps, "rR", []handlers.NodeResult{{NodeID: "a", Status: "failed"}})
-	refusal := "refused (unknown_secret_role): container dbt-job names the role warehouse_verify, which the worker's settings " +
-		"(WORKER_SECRET_ROLES) map to no Secret for the project core"
-
-	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
-		ReleaseID: "rR", AggregateStatus: "failed", ErrorDetail: refusal,
-	}))
-
-	r, err := store.GetRelease("rR")
-	require.NoError(t, err)
-	assert.Equal(t, releasecheck.StatusRejected, r.Status())
-	assert.True(t, strings.HasSuffix(r.FailDetail(), refusal), "detail %q ends with the worker's sentence", r.FailDetail())
-}

@@ -159,7 +159,7 @@ func TestDbtTaskPod_ASeedWithADependentsCheckRunsItLastBeforeDbt(t *testing.T) {
 	for _, e := range last.Env {
 		assert.NotEqual(t, "DBT_TARGET_SCHEMA", e.Name, "R0's dependents_check reads PROD_SCHEMA, never DBT_TARGET_SCHEMA")
 	}
-	assert.Equal(t, []recipe.Role{warehouseRole}, last.Roles, "the check reads production with the project's own login")
+	assert.Equal(t, []recipe.Role{ownLogin}, last.Roles, "the check reads production with the project's own login")
 	assert.Equal(t, "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0", last.Image)
 	assert.Equal(t, recipe.ProfileNonroot, last.Profile)
 	// The runner's exit code is the container's: a stop (1) or a bad input

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -49,10 +51,122 @@ func TestTheChartsSecretRolesAreTheVocabularysRoles(t *testing.T) {
 	// Each role the chart maps parses in the worker's settings.
 	for _, role := range vocabulary {
 		mapping := `{"secret": "s"}`
-		if role == string(model.SecretRoleAPISecret) {
+		switch model.SecretRole(role) {
+		case model.SecretRoleAPISecret:
 			mapping = `["continuo-api-x"]`
+		case model.SecretRoleCSVSource:
+			mapping = `{"secret": "s", "keys": {"AWS_ACCESS_KEY_ID": "id"}}`
 		}
 		_, err := parseSecretRoles([]byte(`{"sales": {"` + role + `": ` + mapping + `}}`))
 		assert.NoError(t, err, role)
+	}
+}
+
+// chartRule is what values.schema.json requires of one string of a
+// worker.secretRoles mapping: its pattern and its length bounds.
+type chartRule struct {
+	Pattern   string `json:"pattern"`
+	MinLength *int   `json:"minLength"`
+	MaxLength *int   `json:"maxLength"`
+}
+
+// accepts reports whether the chart's schema accepts s under r.
+func (r chartRule) accepts(t *testing.T, s string) bool {
+	t.Helper()
+	require.NotEmpty(t, r.Pattern, "the chart's schema gives this string no pattern")
+	if r.MinLength != nil && len(s) < *r.MinLength || r.MaxLength != nil && len(s) > *r.MaxLength {
+		return false
+	}
+	return regexp.MustCompile(r.Pattern).MatchString(s)
+}
+
+// chartSecretRoleRules reads, from the chart's values.schema.json, the rules
+// of a mapping's Secret, of an environment name, of a Secret key and of an
+// api_secret Secret.
+func chartSecretRoleRules(t *testing.T) (secret, env, key, apiSecret chartRule) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json")) //nolint:gosec // G304: a fixed file of the repository's chart
+	require.NoError(t, err)
+	var schema struct {
+		Definitions struct {
+			SecretRoleMapping struct {
+				Properties struct {
+					Secret chartRule `json:"secret"`
+					Keys   struct {
+						PropertyNames        chartRule `json:"propertyNames"`
+						AdditionalProperties chartRule `json:"additionalProperties"`
+					} `json:"keys"`
+				} `json:"properties"`
+			} `json:"secretRoleMapping"`
+		} `json:"definitions"`
+		Properties struct {
+			Worker struct {
+				Properties struct {
+					SecretRoles struct {
+						AdditionalProperties struct {
+							Properties struct {
+								APISecret struct {
+									Items chartRule `json:"items"`
+								} `json:"api_secret"`
+							} `json:"properties"`
+						} `json:"additionalProperties"`
+					} `json:"secretRoles"`
+				} `json:"properties"`
+			} `json:"worker"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	m := schema.Definitions.SecretRoleMapping.Properties
+	return m.Secret, m.Keys.PropertyNames, m.Keys.AdditionalProperties,
+		schema.Properties.Worker.Properties.SecretRoles.AdditionalProperties.Properties.APISecret.Items
+}
+
+// The chart's schema and the worker's settings agree on every string of a
+// worker.secretRoles mapping, branch by branch: a value the chart accepted
+// and the worker refused would render and then stop the worker at startup.
+// The examples are each form one side's check refuses (IsDNS1123Subdomain,
+// IsCIdentifier, IsConfigMapKey, model.ValidateApiSecretRef), both ends of
+// each length and one past them.
+func TestTheChartAndTheWorkerAgreeOnEverySecretRoleString(t *testing.T) {
+	secret, env, key, apiSecret := chartSecretRoleRules(t)
+	long := func(prefix string, n int) string { return prefix + strings.Repeat("a", n-len(prefix)) }
+	worker := func(roles string) bool {
+		_, err := parseSecretRoles([]byte(roles))
+		return err == nil
+	}
+	quote := func(s string) string {
+		b, err := json.Marshal(s)
+		require.NoError(t, err)
+		return string(b)
+	}
+	for _, s := range []string{"s", "a.b", "a-b", "a1", "", "-a", "a-", "A", "a_b", ".a", "a.", "a..b", "a b",
+		long("", 253), long("", 254)} {
+		assert.Equal(t, secret.accepts(t, s), worker(`{"sales": {"warehouse": {"secret": `+quote(s)+`}}}`), "secret %q", s)
+	}
+	for _, s := range []string{"A", "_a", "a1", "A_B", "", "1a", "A-B", "A B", "A.B"} {
+		assert.Equal(t, env.accepts(t, s), worker(`{"sales": {"warehouse": {"secret": "s", "keys": {`+quote(s)+`: "k"}}}}`), "environment name %q", s)
+	}
+	for _, s := range []string{"k", "a-1_.B", ".x", "a..b", "", ".", "..", "..x", "a b", "a/b", long("", 253), long("", 254)} {
+		assert.Equal(t, key.accepts(t, s), worker(`{"sales": {"warehouse": {"secret": "s", "keys": {"K": `+quote(s)+`}}}}`), "key %q", s)
+	}
+	for _, s := range []string{"continuo-api-x", "continuo-api-a-1", "continuo-api-", "continuo-api-X", "continuo-api-a.b",
+		"continuo-api--a", "continuo-api-a-", "other", long("continuo-api-", 253), long("continuo-api-", 254)} {
+		assert.Equal(t, apiSecret.accepts(t, s), worker(`{"sales": {"api_secret": [`+quote(s)+`]}}`), "api_secret %q", s)
+	}
+}
+
+// Two projects that each break a rule are refused naming the first by name,
+// whatever order the JSON lists them in, so one setting always gives one
+// error.
+func TestSecretRolesNameTheFirstBrokenProjectByName(t *testing.T) {
+	for _, raw := range []string{
+		`{"b": {"admin": {"secret": "s"}}, "a": {"warehouse": {}}}`,
+		`{"a": {"warehouse": {}}, "b": {"admin": {"secret": "s"}}}`,
+	} {
+		for range 20 {
+			_, err := parseSecretRoles([]byte(raw))
+			require.Error(t, err)
+			assert.True(t, strings.HasPrefix(err.Error(), "project a: warehouse:"), err.Error())
+		}
 	}
 }

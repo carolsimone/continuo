@@ -103,8 +103,12 @@ func loginRole(fixCode bool) recipe.Role {
 	if fixCode {
 		return recipe.Role{Name: pkg_model.SecretRoleWarehouseVerify}
 	}
-	return recipe.Role{Name: pkg_model.SecretRoleWarehouse}
+	return warehouseRole
 }
+
+// warehouseRole is the project's own login: the role of every container
+// that reaches the warehouse and runs no fix's code (loginRole).
+var warehouseRole = recipe.Role{Name: pkg_model.SecretRoleWarehouse}
 
 // csvSourceRole is the secret role of a container that reads a python-csv
 // node's CSV source itself: the worker gives it the storage keys, the

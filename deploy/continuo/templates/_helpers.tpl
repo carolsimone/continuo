@@ -27,8 +27,8 @@
      pod as environment variables when its project's api_secret role lists
      it. The prefix is reserved for those operator-created API Secrets, so a
      Secret the chart is told to use for its own credentials, or for a
-     project's warehouse, warehouse_verify or csv_source role
-     (worker.secretRoles), must not carry it. */}}
+     project's role that maps to a Secret (each role of worker.secretRoles but
+     api_secret, which lists them), must not carry it. */}}
 {{- define "continuo.assertSecretValuesOutsideApiPrefix" -}}
 {{- $v := .Values -}}
 {{- $names := dict
@@ -47,8 +47,10 @@
       "worker.pki.existingSecret" (dig "pki" "existingSecret" "" ($v.worker | default dict))
       "worker.registration.existingSecret" (dig "registration" "existingSecret" "" ($v.worker | default dict)) -}}
 {{- range $project, $roles := (dig "secretRoles" dict ($v.worker | default dict) | default dict) -}}
-{{- range $role := list "warehouse" "warehouse_verify" "csv_source" -}}
-{{- $_ := set $names (printf "worker.secretRoles.%s.%s.secret" $project $role) (dig $role "secret" "" ($roles | default dict)) -}}
+{{- range $role, $mapping := ($roles | default dict) -}}
+{{- if kindIs "map" $mapping -}}
+{{- $_ := set $names (printf "worker.secretRoles.%s.%s.secret" $project $role) (get $mapping "secret" | default "") -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- range $key := keys $names | sortAlpha -}}
@@ -2809,4 +2811,23 @@ has nothing to connect to otherwise.
 {{- $on := false -}}
 {{- range .Values.components }}{{ if and (eq .name "execution-controller") .enabled }}{{ $on = true }}{{ end }}{{ end -}}
 {{- $on -}}
+{{- end -}}
+
+{{/* worker.secretRoles: each role's mapping gives one environment name once,
+     under keys or under values, as the worker requires
+     (worker/config/secret_roles.go): the schema cannot compare the two
+     objects, so the render does, and an install never stops the worker at
+     startup on a name given twice. */}}
+{{- define "continuo.worker.assertSecretRolesNameEachEnvOnce" -}}
+{{- range $project, $roles := (dig "secretRoles" dict (.Values.worker | default dict) | default dict) -}}
+{{- range $role, $mapping := ($roles | default dict) -}}
+{{- if kindIs "map" $mapping -}}
+{{- range $env := keys (get $mapping "values" | default dict) | sortAlpha -}}
+{{- if hasKey (get $mapping "keys" | default dict) $env -}}
+{{- fail (printf "worker.secretRoles.%s.%s: %s is under both keys and values; give each environment name once" $project $role $env) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

@@ -367,6 +367,10 @@ vocabularies:
         const: CandidateSchemaNotCreated
         healable: false
         description: the release check could not create its candidate schema in the warehouse, so no node of the leg ran; the detail carries the schema Job's message (a missing right, an unreachable warehouse, an image that cannot be pulled), which no change to the release's code fixes.
+      - value: recipe_refused
+        const: RecipeRefused
+        healable: false
+        description: the worker refused the recipe of a Job of the release check before the Job ran, by a rule of its own settings (a secret role the project does not map, an image named by no digest or from a registry it does not allow, a deadline over its maximum, a file whose stamp does not match); the detail carries the worker's sentence, which names the rule, and the fix is a setting or a new release, not a change to the release's code.
 
   - name: validation_op
     const: ValidationOp

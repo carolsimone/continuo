@@ -253,6 +253,7 @@ func TestExit_AFixsCompileRefusedForItsVerifyLoginFailsTheLegNamingTheRole(t *te
 	agg := f.legAggregate(t, model.ModeCompile, d.ReleaseID())
 	assert.Equal(t, "failed", agg["status"])
 	assert.Equal(t, text, agg["error_detail"], "the leg's result names the role the worker refused")
+	assert.Equal(t, true, agg["recipe_refused"], "release-controller rejects it recipe_refused, which no model call fixes")
 }
 
 // A seed build's dependents check findings, which the check's init container

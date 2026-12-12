@@ -22,6 +22,7 @@ func TestSeedBuildRequestedHandler_EnqueuesOneSeedBuildDeploymentPerSeed(t *test
 
 	evt := events.SeedBuildRequested{
 		ReleaseID:       "rel-seed-2026",
+		Project:         "shop",
 		Mode:            "seed_build",
 		CandidateSchema: "_candidate_rel_seed_2026",
 		Seeds: []events.SeedBuildNode{
@@ -74,6 +75,7 @@ func TestSeedBuildRequestedHandler_MultipleSeeds(t *testing.T) {
 
 	evt := events.SeedBuildRequested{
 		ReleaseID:       "rel-multi",
+		Project:         "shop",
 		CandidateSchema: "_candidate_rel_multi",
 		Seeds: []events.SeedBuildNode{
 			{
@@ -107,6 +109,7 @@ func TestSeedBuildRequestedHandler_MsgProcIDNilAllowed(t *testing.T) {
 
 	evt := events.SeedBuildRequested{
 		ReleaseID:       "rel-nil",
+		Project:         "shop",
 		CandidateSchema: "_cand",
 		Seeds: []events.SeedBuildNode{
 			{NodeID: "seed.s.x", ProjectName: "s", SchemaName: "sc", TableName: "x",
@@ -130,6 +133,7 @@ func TestSeedBuildRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 
 	evt := events.SeedBuildRequested{
 		ReleaseID:       "verify-rel-seed-1-shop-a1",
+		Project:         "shop",
 		Mode:            "seed_build",
 		CandidateSchema: "_candidate_verify_rel_seed_1",
 		Seeds: []events.SeedBuildNode{
@@ -156,7 +160,7 @@ func TestSeedBuildRequestedHandler_ThreadsEachSeedsImageDigest(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 	evt := events.SeedBuildRequested{
-		ReleaseID: "rel-1", Mode: "seed_build", CandidateSchema: "_candidate_rel_1",
+		ReleaseID: "rel-1", Project: "shop", Mode: "seed_build", CandidateSchema: "_candidate_rel_1",
 		Seeds: []events.SeedBuildNode{
 			{NodeID: "seed.shop.country_codes", ProjectName: "shop", SchemaName: "public", TableName: "country_codes",
 				NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1", ImageDigest: "sha256:6553655365536553655365536553655365536553655365536553655365536553"},
@@ -177,7 +181,7 @@ func TestSeedBuildRequestedHandler_StoresEachSeedsDependentsCheck(t *testing.T) 
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 	pf := &seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.SchemaBound, Relation: "public.country_codes"}
 	evt := events.SeedBuildRequested{
-		ReleaseID: "rel-seed-2026", Mode: "seed_build", CandidateSchema: "_candidate_rel_seed_2026",
+		ReleaseID: "rel-seed-2026", Project: "shop", Mode: "seed_build", CandidateSchema: "_candidate_rel_seed_2026",
 		Seeds: []events.SeedBuildNode{
 			{NodeID: "seed.shop.country_codes", ProjectName: "shop", SchemaName: "public", TableName: "country_codes",
 				NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1", DependentsCheck: pf},
@@ -209,5 +213,23 @@ func TestSeedBuildRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixMa
 	require.Len(t, depl.added, 1)
 	assert.Equal(t, "shop", depl.added[0].ValidationCommand().ReleaseProject)
 	assert.True(t, depl.added[0].ValidationCommand().Fix)
+	assert.Equal(t, []string{"shop"}, schemas.projects)
+}
+
+// A seed-build request that names no releasing project (one an earlier
+// release-controller wrote) takes the project of the release's compile.
+func TestSeedBuildRequestedHandler_ARequestWithNoProjectTakesTheProjectItsCompileCompiled(t *testing.T) {
+	depl := &stubDeploymentsRepo{compiledProjects: map[string]string{"rel": "shop"}}
+	schemas := &recordedSchemas{}
+	evt := events.SeedBuildRequested{
+		ReleaseID: "rel", Mode: "seed_build", CandidateSchema: "_candidate_rel",
+		Seeds: []events.SeedBuildNode{{NodeID: "seed.shop.fx", ProjectName: "shop", SchemaName: "public",
+			TableName: "fx", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "t"}},
+		SeedIDsInOrder: []string{"seed.shop.fx"},
+	}
+	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), schemas, nil).Handle(context.Background(),
+		&fakes.FakeUnitOfWork{Deployments: depl}, evt, uuid.Nil))
+	require.Len(t, depl.added, 1)
+	assert.Equal(t, "shop", depl.added[0].ValidationCommand().ReleaseProject)
 	assert.Equal(t, []string{"shop"}, schemas.projects)
 }

@@ -48,7 +48,7 @@ func dependentsCheckContainer(p seedreload.DependentsCheck, nodeID string) (reci
 			{Name: "DEPENDENTS_CHECK_ACKNOWLEDGED", Value: jsonNames(p.Acknowledged)},
 			{Name: "NODE_ID", Value: nodeID},
 		},
-		Roles:   []recipe.Role{loginRole(false)},
+		Roles:   []recipe.Role{warehouseRole},
 		Profile: recipe.ProfileNonroot,
 	}, nil
 }

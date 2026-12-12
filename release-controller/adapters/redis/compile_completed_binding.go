@@ -20,15 +20,19 @@ type compileResultDTO struct {
 	Status      string               `json:"status"` // "ok" | "failed"
 	PerNode     []stageNodeResultDTO `json:"per_node"`
 	ErrorDetail string               `json:"error_detail,omitempty"`
+	// RecipeRefused is true when the worker refused the compile's recipe
+	// before its Job ran.
+	RecipeRefused bool `json:"recipe_refused,omitempty"`
 }
 
 // toInput maps the decoded wire DTO to the handler's input.
 func (d compileResultDTO) toInput() handlers.HandleCompileResultInput {
 	return handlers.HandleCompileResultInput{
-		ReleaseID:   d.ReleaseID,
-		Status:      d.Status,
-		PerNode:     stageNodeResultsToInput(d.PerNode),
-		ErrorDetail: d.ErrorDetail,
+		ReleaseID:     d.ReleaseID,
+		Status:        d.Status,
+		PerNode:       stageNodeResultsToInput(d.PerNode),
+		ErrorDetail:   d.ErrorDetail,
+		RecipeRefused: d.RecipeRefused,
 	}
 }
 

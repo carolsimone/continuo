@@ -150,10 +150,10 @@ func pinnedRecipe() recipe.Recipe {
 		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []recipe.Container{{
 			Name: "init-name", Init: true, Image: "registry/init@sha256:abc", Command: []string{"cmd", "arg"},
-			Env:        []recipe.EnvVar{{Name: "ENV_NAME", Value: "env-value"}, {Name: "ENV_TWO", Value: "env-two"}},
-			Roles:      []recipe.Role{{Name: "role-one", Secret: "secret-one"}, {Name: "role-two", Secret: "role-secret"}},
-			Mounts:     []recipe.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}, {Scratch: "scratch-b", Path: "/mount/two"}},
-			Profile:    recipe.ProfileBase,
+			Env:     []recipe.EnvVar{{Name: "ENV_NAME", Value: "env-value"}, {Name: "ENV_TWO", Value: "env-two"}},
+			Roles:   []recipe.Role{{Name: "role-one", Secret: "secret-one"}, {Name: "role-two", Secret: "role-secret"}},
+			Mounts:  []recipe.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}, {Scratch: "scratch-b", Path: "/mount/two"}},
+			Profile: recipe.ProfileBase,
 		}, {
 			Name: "main-name", Image: "registry/main@sha256:def", Profile: recipe.ProfileNonroot,
 		}},
@@ -180,10 +180,10 @@ func pinnedMessage() *workerv1.Recipe {
 		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []*workerv1.RecipeContainer{{
 			Name: "init-name", Init: true, Image: "registry/init@sha256:abc", Command: []string{"cmd", "arg"},
-			Env:        []*workerv1.EnvVar{{Name: "ENV_NAME", Value: "env-value"}, {Name: "ENV_TWO", Value: "env-two"}},
-			Roles:      []*workerv1.RecipeRole{{Name: "role-one", Secret: "secret-one"}, {Name: "role-two", Secret: "role-secret"}},
-			Mounts:     []*workerv1.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}, {Scratch: "scratch-b", Path: "/mount/two"}},
-			Profile:    "base",
+			Env:     []*workerv1.EnvVar{{Name: "ENV_NAME", Value: "env-value"}, {Name: "ENV_TWO", Value: "env-two"}},
+			Roles:   []*workerv1.RecipeRole{{Name: "role-one", Secret: "secret-one"}, {Name: "role-two", Secret: "role-secret"}},
+			Mounts:  []*workerv1.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}, {Scratch: "scratch-b", Path: "/mount/two"}},
+			Profile: "base",
 		}, {
 			Name: "main-name", Image: "registry/main@sha256:def", Profile: "nonroot",
 		}},

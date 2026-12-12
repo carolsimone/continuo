@@ -152,7 +152,7 @@ func TestSeedBuildPod_NoOverlayIsTheOrdinarySeedBuild(t *testing.T) {
 				{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_rel_1"},
 				{Name: "DBT_TARGET_PATH", Value: "/project/target"}, {Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
 			},
-			Roles: []recipe.Role{warehouseRole},
+			Roles: []recipe.Role{ownLogin},
 			Mounts: []recipe.Mount{{Scratch: "parse-cache", Path: "/project/target"}, {Scratch: "dbt-logs", Path: "/dbt-logs"},
 				{Scratch: "tmp-dbt-job", Path: "/tmp"}},
 			Profile: recipe.ProfileBase,

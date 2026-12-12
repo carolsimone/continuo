@@ -15,8 +15,8 @@ import (
 
 // The roles a container of the recipes names.
 var (
-	warehouseRole = recipe.Role{Name: pkgmodel.SecretRoleWarehouse}
-	verifyRole    = recipe.Role{Name: pkgmodel.SecretRoleWarehouseVerify}
+	ownLogin    = recipe.Role{Name: pkgmodel.SecretRoleWarehouse}
+	verifyLogin = recipe.Role{Name: pkgmodel.SecretRoleWarehouseVerify}
 )
 
 // rolesOf maps each container of r that names a role to its roles.
@@ -47,9 +47,9 @@ func TestATasksRecipeNamesItsProjectAndItsLogin(t *testing.T) {
 		require.NoError(t, err, c.name)
 		assert.Equal(t, "sales", plan.Recipe.Job.Project, c.name)
 		roles := rolesOf(plan.Recipe)
-		assert.Equal(t, []recipe.Role{warehouseRole}, roles["dbt-job"], c.name)
+		assert.Equal(t, []recipe.Role{ownLogin}, roles["dbt-job"], c.name)
 		if _, ok := roles["dependents-check"]; ok {
-			assert.Equal(t, []recipe.Role{warehouseRole}, roles["dependents-check"], c.name)
+			assert.Equal(t, []recipe.Role{ownLogin}, roles["dependents-check"], c.name)
 		}
 		for name := range roles {
 			assert.Contains(t, []string{"dbt-job", "dependents-check"}, name, "%s: only dbt and the check reach the warehouse", c.name)
@@ -65,20 +65,20 @@ func TestAPythonTasksRolesAreItsAPISecretItsLoginAndItsCSVSource(t *testing.T) {
 	plan, err := goldenBuilder().TaskRecipe(goldenPythonRun(t))
 	require.NoError(t, err)
 	assert.Equal(t, "crm", plan.Recipe.Job.Project)
-	assert.Equal(t, []recipe.Role{warehouseRole}, plan.Recipe.Main().Roles, "python-node")
+	assert.Equal(t, []recipe.Role{ownLogin}, plan.Recipe.Main().Roles, "python-node")
 
 	api := goldenPythonRun(t)
 	api.NodeType, api.SecretRef = "python-api", "continuo-api-crm"
 	plan, err = goldenBuilder().TaskRecipe(api)
 	require.NoError(t, err)
-	assert.Equal(t, []recipe.Role{{Name: pkgmodel.SecretRoleAPISecret, Secret: "continuo-api-crm"}, warehouseRole},
+	assert.Equal(t, []recipe.Role{{Name: pkgmodel.SecretRoleAPISecret, Secret: "continuo-api-crm"}, ownLogin},
 		plan.Recipe.Main().Roles, "python-api")
 
 	csv := goldenPythonRun(t)
 	csv.NodeType = "python-csv"
 	plan, err = goldenBuilder().TaskRecipe(csv)
 	require.NoError(t, err)
-	assert.Equal(t, []recipe.Role{warehouseRole, csvSourceRole}, plan.Recipe.Main().Roles, "python-csv")
+	assert.Equal(t, []recipe.Role{ownLogin, csvSourceRole}, plan.Recipe.Main().Roles, "python-csv")
 	for _, e := range plan.Recipe.Main().Env {
 		assert.NotContains(t, []string{"S3_ENDPOINT_URL", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, e.Name,
 			"python-csv: the store's address and keys come with the csv_source role")
@@ -104,7 +104,7 @@ func TestEveryJobOfAReleaseCheckNamesTheReleasingProject(t *testing.T) {
 	} {
 		assert.Equal(t, "sales", legRecipe(t, c.mode, c.spec).Job.Project, name)
 	}
-	assert.Equal(t, []recipe.Role{warehouseRole}, legRecipe(t, model.ModeValidation, fromProd).Main().Roles)
+	assert.Equal(t, []recipe.Role{ownLogin}, legRecipe(t, model.ModeValidation, fromProd).Main().Roles)
 }
 
 // A candidate release's legs run with the releasing project's own login: the
@@ -113,14 +113,14 @@ func TestEveryJobOfAReleaseCheckNamesTheReleasingProject(t *testing.T) {
 func TestACandidateReleasesLegsRunWithTheProjectsLogin(t *testing.T) {
 	compile := rolesOf(legRecipe(t, model.ModeCompile, goldenCompile(t)))
 	for _, name := range dbtContainersOfTheCompile() {
-		assert.Equal(t, []recipe.Role{warehouseRole}, compile[name], name)
+		assert.Equal(t, []recipe.Role{ownLogin}, compile[name], name)
 	}
 	assert.Len(t, compile, len(dbtContainersOfTheCompile()), "only the compile's dbt containers reach the warehouse")
 
 	seed := rolesOf(legRecipe(t, model.ModeSeedBuild, goldenSeedBuild(t)))
-	assert.Equal(t, map[string][]recipe.Role{"dbt-job": {warehouseRole}, "dependents-check": {warehouseRole}}, seed)
+	assert.Equal(t, map[string][]recipe.Role{"dbt-job": {ownLogin}, "dependents-check": {ownLogin}}, seed)
 
-	assert.Equal(t, []recipe.Role{warehouseRole}, legRecipe(t, model.ModeValidation, goldenValidation(t)).Main().Roles)
+	assert.Equal(t, []recipe.Role{ownLogin}, legRecipe(t, model.ModeValidation, goldenValidation(t)).Main().Roles)
 }
 
 // In a fix's release check, the containers that run the fix's code, which no
@@ -139,27 +139,27 @@ func TestAFixsCodeRunsWithTheVerifyLogin(t *testing.T) {
 	compile.SourceOverlayURI = goldenFixOverlay
 	roles := rolesOf(legRecipe(t, model.ModeCompile, fix(compile)))
 	for _, name := range dbtContainersOfTheCompile() {
-		assert.Equal(t, []recipe.Role{verifyRole}, roles[name], name)
+		assert.Equal(t, []recipe.Role{verifyLogin}, roles[name], name)
 	}
 	assert.Len(t, roles, len(dbtContainersOfTheCompile()))
 
 	seed := goldenSeedBuild(t)
 	seed.SourceOverlayURI = goldenFixOverlay
-	assert.Equal(t, map[string][]recipe.Role{"dbt-job": {verifyRole}, "dependents-check": {warehouseRole}},
+	assert.Equal(t, map[string][]recipe.Role{"dbt-job": {verifyLogin}, "dependents-check": {ownLogin}},
 		rolesOf(legRecipe(t, model.ModeSeedBuild, fix(seed))))
 
-	assert.Equal(t, []recipe.Role{verifyRole}, legRecipe(t, model.ModeValidation, fix(goldenValidation(t))).Main().Roles,
+	assert.Equal(t, []recipe.Role{verifyLogin}, legRecipe(t, model.ModeValidation, fix(goldenValidation(t))).Main().Roles,
 		"a node built from the fix's compiled SQL")
 
 	csv := fix(goldenValidation(t))
 	csv.NodeType, csv.ValidationOp = "python-csv", "build_from_columns"
 	csv.CandidateArtifactURI = "s3://continuo-artifacts/candidate-sql/rel-669e6eb5/fx_csv.json"
-	assert.Equal(t, []recipe.Role{verifyRole, csvSourceRole}, legRecipe(t, model.ModeValidation, csv).Main().Roles,
+	assert.Equal(t, []recipe.Role{verifyLogin, csvSourceRole}, legRecipe(t, model.ModeValidation, csv).Main().Roles,
 		"a python-csv node built from the fix's spec, reading its CSV source")
 
 	fromProd := fix(goldenValidation(t))
 	fromProd.ValidationOp, fromProd.ProdSchema, fromProd.CandidateArtifactURI, fromProd.CandidateTables = "build_from_prod", "analytics", "", nil
-	assert.Equal(t, []recipe.Role{warehouseRole}, legRecipe(t, model.ModeValidation, fromProd).Main().Roles,
+	assert.Equal(t, []recipe.Role{ownLogin}, legRecipe(t, model.ModeValidation, fromProd).Main().Roles,
 		"an upstream copied from production runs continuo's own SQL and reads production")
 }
 
@@ -181,7 +181,7 @@ func TestASchemaJobAndADependentsDropRunWithTheProjectsLogin(t *testing.T) {
 		require.NoError(t, err, name)
 		require.NoError(t, r.Check(), name)
 		assert.Equal(t, "sales", r.Job.Project, name)
-		assert.Equal(t, []recipe.Role{warehouseRole}, r.Main().Roles, name)
+		assert.Equal(t, []recipe.Role{ownLogin}, r.Main().Roles, name)
 	}
 }
 

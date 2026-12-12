@@ -283,16 +283,17 @@ The vocabularies that carry a failure or the status of an attempt are:
   candidate release's or a fix's release check short of promotion.
   It travels as `reason`
   on `release.rejected:v1` and as the check's stored fail reason.
-  Of its sixteen
+  Of its seventeen
   values, six are healable — `compile_failed`, `seed_build_failed`, `validation_failed`,
   `duplicate_table`, `invalid_sql`, `unqualified_reference` — and those are
   exactly the rejections the remediation classifier turns into a heal trigger
   and that release-controller's retry endpoint accepts.
-  The other ten —
+  The other eleven —
   `parse_rehearsal_failed`, `artifact_upload_failed`, `invalid_contract`, `invalid_artifact`,
   `internal_error`, `unbuildable_cross_project_upstream`,
   `nothing_to_validate`, `upgrade_interrupted`, `upstream_build_from_prod_failed`,
-  `candidate_schema_not_created` (no node of the leg ran, since the warehouse refused the candidate schema) — are refused as not healable, since a retry of one
+  `candidate_schema_not_created` (no node of the leg ran, since the warehouse refused the candidate schema),
+  `recipe_refused` (the worker refused a Job of the leg by a rule of its own settings, such as a secret role the project does not map) — are refused as not healable, since a retry of one
   would spend a round for nothing, and remediation's binding drops a
   rejection of any of them before it reads a node.
 
@@ -857,9 +858,10 @@ whose digest is not `sha256:` followed by 64 lowercase hex digits as permanent;
 a validation Job runs continuo's own validation image, which no release names.
 `validation.requested:v1` and `seed.build.requested:v1` carry `project`, the
 releasing project (`release.ChangedProject`), whose secret roles every Job of
-the leg runs with, and execution-controller refuses a request without it as
-permanent (`missing project`); `compile.requested:v1` names it as `project`
-too.
+the leg runs with; a request without it (an earlier release-controller's)
+takes the project of the release's newest compile, and one of a release with
+no compile is refused as permanent; `compile.requested:v1` names it as
+`project` too.
 The three leg requests carry `fix`, `true` for a fix's release check, which
 makes the Jobs that run the fix's code sign in with the `warehouse_verify`
 role (see `components/execution-controller.md`, "Secret roles"); a request
@@ -1266,11 +1268,12 @@ whose candidate schema execution-controller could not create carries
 A leg result (`compile.completed:v1`, `seed.build.completed:v1` or a
 validation result's `kind=complete` row) of a leg whose candidate schema was
 not refused and a node of which the worker refused (`recipe_refused`) carries
-the worker's sentence for the first such node as `error_detail`, such as
+`recipe_refused` (`true`) and the worker's sentence for the refused node with
+the lowest id as `error_detail`, such as
 `refused (unknown_secret_role): container compile names the role
 warehouse_verify, which the worker's settings (WORKER_SECRET_ROLES) map to no
-Secret for the project sales`; release-controller puts it in the
-rejection's detail.
+Secret for the project sales`; release-controller rejects the release
+`recipe_refused`, which is not healable, with that sentence in its detail.
 
 **`task.dispatch:v1`** — dispatches one attempt of one task, from `run-controller` to
 execution-controller (group `execution-controller-task-dispatch`).

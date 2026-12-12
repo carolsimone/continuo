@@ -104,6 +104,8 @@ const (
 	RejectReasonUpstreamBuildFromProdFailed RejectReason = "upstream_build_from_prod_failed"
 	// RejectReasonCandidateSchemaNotCreated — the release check could not create its candidate schema in the warehouse, so no node of the leg ran; the detail carries the schema Job's message (a missing right, an unreachable warehouse, an image that cannot be pulled), which no change to the release's code fixes.
 	RejectReasonCandidateSchemaNotCreated RejectReason = "candidate_schema_not_created"
+	// RejectReasonRecipeRefused — the worker refused the recipe of a Job of the release check before the Job ran, by a rule of its own settings (a secret role the project does not map, an image named by no digest or from a registry it does not allow, a deadline over its maximum, a file whose stamp does not match); the detail carries the worker's sentence, which names the rule, and the fix is a setting or a new release, not a change to the release's code.
+	RejectReasonRecipeRefused RejectReason = "recipe_refused"
 )
 
 // RejectReasons returns every value in contract.yaml declaration order.
@@ -125,6 +127,7 @@ func RejectReasons() []RejectReason {
 		RejectReasonUpgradeInterrupted,
 		RejectReasonUpstreamBuildFromProdFailed,
 		RejectReasonCandidateSchemaNotCreated,
+		RejectReasonRecipeRefused,
 	}
 }
 
@@ -162,6 +165,8 @@ func (v RejectReason) IsValid() bool {
 	case RejectReasonUpstreamBuildFromProdFailed:
 		return true
 	case RejectReasonCandidateSchemaNotCreated:
+		return true
+	case RejectReasonRecipeRefused:
 		return true
 	}
 	return false

@@ -50,7 +50,8 @@ type SeedBuildRequested struct {
 	ReleaseID     string
 	// Project is the project the release check releases, whose roles every
 	// Job of the leg runs with; Fix is true for a fix's release check, whose
-	// seed loads run with the project's verify login.
+	// seed loads run with the project's verify login. Empty when the request
+	// names none: the handler then takes the project of the release's compile.
 	Project          string
 	Fix              bool
 	Mode             string

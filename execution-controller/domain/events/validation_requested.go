@@ -74,7 +74,8 @@ type ValidationRequested struct {
 	// Project is the project the release check releases, whose roles every
 	// Job of the leg runs with, whichever project each node belongs to; Fix
 	// is true for a fix's release check, whose nodes built from the fix's code
-	// run with the project's verify login.
+	// run with the project's verify login. Empty when the request names none:
+	// the handler then takes the project of the release's compile.
 	Project         string
 	Fix             bool
 	Mode            string

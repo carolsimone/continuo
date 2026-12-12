@@ -144,7 +144,7 @@ func TestPythonTaskPod_NamesTheProjectsLogin(t *testing.T) {
 	spec, err := pythonTaskRecipe(pythonParams())
 	require.NoError(t, err)
 
-	assert.Equal(t, []recipe.Role{warehouseRole}, spec.Main().Roles)
+	assert.Equal(t, []recipe.Role{ownLogin}, spec.Main().Roles)
 }
 
 // TestPythonTaskPod_ImageTagValidation verifies an unusable image
@@ -242,7 +242,7 @@ func TestPythonTaskPod_CsvNamesItsCSVSource(t *testing.T) {
 	spec, err := pythonTaskRecipe(csvParams())
 	require.NoError(t, err)
 
-	assert.Equal(t, []recipe.Role{warehouseRole, csvSourceRole}, spec.Main().Roles)
+	assert.Equal(t, []recipe.Role{ownLogin, csvSourceRole}, spec.Main().Roles)
 	env := envMap(spec.Main().Env)
 	for _, name := range []string{"S3_ENDPOINT_URL", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} {
 		assert.NotContains(t, env, name)
@@ -267,7 +267,7 @@ func TestPythonTaskPod_ModelStillGetsNoS3Credentials(t *testing.T) {
 	} {
 		assert.NotContains(t, env, name, "%s must not reach a python-node pod", name)
 	}
-	assert.Equal(t, []recipe.Role{warehouseRole}, spec.Main().Roles, "no csv_source role")
+	assert.Equal(t, []recipe.Role{ownLogin}, spec.Main().Roles, "no csv_source role")
 }
 
 // pythonSpec is the dispatch of pythonParams' run, of a node of nodeType.
@@ -311,7 +311,7 @@ func TestTaskRecipe_PythonCsv_UsesThePythonPod(t *testing.T) {
 	assert.Equal(t, []string{"python-job"}, containerNames(r.Containers), "no init container")
 	assert.Equal(t, "ghcr.io/acme/marketing-py:12-abc1234", r.Main().Image)
 	assert.Equal(t, "analytics.py_probe", envOf(r.Main(), "NODE_ID"))
-	assert.Equal(t, []recipe.Role{warehouseRole, csvSourceRole}, r.Main().Roles)
+	assert.Equal(t, []recipe.Role{ownLogin, csvSourceRole}, r.Main().Roles)
 }
 
 // TestPythonKindRoles_CoversEveryPythonNodeType pins that a new python kind
@@ -370,7 +370,7 @@ func apiParams() taskParams {
 func TestPythonTaskPod_PythonApiWithoutSecretGetsOnlyTheWarehouse(t *testing.T) {
 	spec, err := pythonTaskRecipe(apiParams())
 	require.NoError(t, err)
-	assert.Equal(t, []recipe.Role{warehouseRole}, spec.Main().Roles)
+	assert.Equal(t, []recipe.Role{ownLogin}, spec.Main().Roles)
 }
 
 func TestPythonTaskPod_PythonApiSecretComesBeforeTheWarehouse(t *testing.T) {
@@ -380,7 +380,7 @@ func TestPythonTaskPod_PythonApiSecretComesBeforeTheWarehouse(t *testing.T) {
 	require.NoError(t, err)
 	// Kubernetes takes the LAST Secret on a duplicate key, so the login must
 	// come last to win over an API Secret's keys.
-	assert.Equal(t, []recipe.Role{{Name: pkg_model.SecretRoleAPISecret, Secret: "continuo-api-fx"}, warehouseRole}, spec.Main().Roles)
+	assert.Equal(t, []recipe.Role{{Name: pkg_model.SecretRoleAPISecret, Secret: "continuo-api-fx"}, ownLogin}, spec.Main().Roles)
 	env := envMap(spec.Main().Env)
 	assert.Equal(t, "analytics.fx", env["NODE_ID"], "explicit env still set")
 }
@@ -410,5 +410,5 @@ func TestTaskRecipe_PythonApi_GetsItsSecret(t *testing.T) {
 	plan, err := testBuilder().TaskRecipe(spec)
 	require.NoError(t, err)
 
-	assert.Equal(t, []recipe.Role{{Name: pkg_model.SecretRoleAPISecret, Secret: "continuo-api-fx"}, warehouseRole}, plan.Recipe.Main().Roles)
+	assert.Equal(t, []recipe.Role{{Name: pkg_model.SecretRoleAPISecret, Secret: "continuo-api-fx"}, ownLogin}, plan.Recipe.Main().Roles)
 }

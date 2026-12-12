@@ -224,3 +224,24 @@ func TestRepo_CandidateSchemaOwner_ReadsAnOlderReleaseCheckFromItsCompile(t *tes
 	assert.Equal(t, "acme", tenant)
 	assert.Equal(t, "sales", project)
 }
+
+// The project a release check compiled is the one its newest compile row
+// names; a release check with no compile, as a Python release's, has none.
+func TestRepo_CompiledProject_IsTheProjectOfTheReleasesCompile(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	repo := postgres.NewDeploymentsRepository(db, testLogger())
+	ctx := context.Background()
+	release := "rel-" + uuid.NewString()[:8]
+	legRow(t, repo, model.ModeValidation, command.ValidationDeployTask{ReleaseID: release, NodeID: "model.crm.accounts", ProjectName: "crm"})
+	legRow(t, repo, model.ModeCompile, command.ValidationDeployTask{ReleaseID: release, NodeID: "sales", ProjectName: "sales"})
+
+	project, found, err := repo.CompiledProject(ctx, release)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "sales", project, "the compile's project, not a validated node's")
+
+	_, found, err = repo.CompiledProject(ctx, "rel-"+uuid.NewString()[:8])
+	require.NoError(t, err)
+	assert.False(t, found)
+}

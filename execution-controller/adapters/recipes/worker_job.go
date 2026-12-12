@@ -158,7 +158,7 @@ func validationOpPod(name, subject string, env []recipe.EnvVar) (pod, error) {
 		// pod runs.
 		Command: model.ValidationCommand("", ""),
 		Env:     env,
-		Roles:   []recipe.Role{loginRole(false)},
+		Roles:   []recipe.Role{warehouseRole},
 		Profile: recipe.ProfileNonroot,
 	}), nil
 }

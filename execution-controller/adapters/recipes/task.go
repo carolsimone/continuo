@@ -265,7 +265,7 @@ func dbtTaskPod(params taskParams, command []string, partialParsePath string) (p
 			{Name: "TABLE_NAME", Value: params.TableName},
 			{Name: "JOB_NAME", Value: params.JobName},
 		},
-		Roles:   []recipe.Role{loginRole(false)},
+		Roles:   []recipe.Role{warehouseRole},
 		Profile: recipe.ProfileBase,
 	}}
 	withDbtScratch(&p, partialParsePath)
@@ -442,7 +442,7 @@ func pythonTaskPod(p taskParams) (pod, error) {
 		return pod{}, err
 	}
 
-	roles, err := withAPISecret(p, loginRole(false))
+	roles, err := withAPISecret(p, warehouseRole)
 	if err != nil {
 		return pod{}, err
 	}

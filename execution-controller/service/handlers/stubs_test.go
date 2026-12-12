@@ -30,6 +30,9 @@ type stubDeploymentsRepo struct {
 	storedByRace map[string]*model.Deployment
 	addAttempts  int
 	saved        []*model.Deployment
+	// compiledProjects is the canned answer of CompiledProject: the project
+	// of each release's compile.
+	compiledProjects map[string]string
 }
 
 func attemptKey(taskID string, attempt int) string { return fmt.Sprintf("%s/%d", taskID, attempt) }
@@ -237,6 +240,11 @@ func (r *recordedSchemas) DropSchema(_ context.Context, _ uow.UnitOfWork, releas
 
 func (r *stubDeploymentsRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
 	return "", "", false, nil
+}
+
+func (r *stubDeploymentsRepo) CompiledProject(_ context.Context, releaseID string) (string, bool, error) {
+	p, ok := r.compiledProjects[releaseID]
+	return p, ok, nil
 }
 
 func (r *stubDeploymentsRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {

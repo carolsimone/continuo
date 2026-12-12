@@ -513,8 +513,16 @@ func (r *fakeDeploymentRepo) CandidateSchemaOwner(context.Context, string) (stri
 	return "", "", false, nil
 }
 
+func (r *fakeDeploymentRepo) CompiledProject(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
 func (r *chainDeploymentRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
 	return "", "", false, nil
+}
+
+func (r *chainDeploymentRepo) CompiledProject(context.Context, string) (string, bool, error) {
+	return "", false, nil
 }
 
 func (r *fakeDeploymentRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {

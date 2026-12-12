@@ -490,6 +490,10 @@ func (r *chainDepRepo) CandidateSchemaOwner(context.Context, string) (string, st
 	return "", "", false, nil
 }
 
+func (r *chainDepRepo) CompiledProject(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
 func (r *chainDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
 }

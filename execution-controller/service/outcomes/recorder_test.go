@@ -271,6 +271,10 @@ func (r *stubDeploymentsRepo) CandidateSchemaOwner(context.Context, string) (str
 	return "", "", false, nil
 }
 
+func (r *stubDeploymentsRepo) CompiledProject(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
 func (r *stubDeploymentsRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
 }

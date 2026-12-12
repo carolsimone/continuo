@@ -190,8 +190,8 @@ func emitAggregateIfComplete(
 // could not be created when schemaFailure, the schema Job's message, is not
 // empty: the result then says so (candidate_schema_not_created) and carries
 // the message as its error_detail. Otherwise a failed leg one of whose nodes
-// the worker refused (recipe_refused) carries the worker's sentence of the
-// first such node as its error_detail.
+// the worker refused (recipe_refused) says so and carries the worker's
+// sentence of the refused node with the lowest id as its error_detail.
 func emitAggregate(
 	ctx context.Context,
 	depRepo repository.DeploymentRepository,
@@ -227,7 +227,7 @@ func emitAggregate(
 
 	perNode := make([]map[string]any, 0, len(results))
 	aggregate := "ok"
-	refused := ""
+	refused, refusedNode := "", ""
 	for _, r := range results {
 		node := map[string]any{
 			"node_id": r.NodeID(),
@@ -251,8 +251,8 @@ func emitAggregate(
 		perNode = append(perNode, node)
 		if r.Outcome() != "ok" {
 			aggregate = "failed"
-			if refused == "" && r.Facts().Reason == pkgmodel.FailureReasonRecipeRefused {
-				refused = r.Facts().Message
+			if r.Facts().Reason == pkgmodel.FailureReasonRecipeRefused && (refusedNode == "" || r.NodeID() < refusedNode) {
+				refused, refusedNode = r.Facts().Message, r.NodeID()
 			}
 		}
 	}
@@ -270,7 +270,9 @@ func emitAggregate(
 	case refused != "":
 		// The worker refused a node's recipe before any Job (a role its
 		// project does not map, an image it does not allow): no log says why,
-		// so the result carries the worker's sentence of the first one.
+		// so the result says so and carries the worker's sentence of the
+		// refused node with the lowest id.
+		result["recipe_refused"] = true
 		result["error_detail"] = refused
 	}
 	body, err := json.Marshal(result)

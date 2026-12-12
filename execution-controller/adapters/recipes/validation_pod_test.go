@@ -127,7 +127,7 @@ func TestValidationPod_NamesTheProjectsLogin(t *testing.T) {
 
 	main := legRecipeOf(t, c, validationLeg, p).Main()
 
-	assert.Equal(t, []recipe.Role{warehouseRole}, main.Roles)
+	assert.Equal(t, []recipe.Role{ownLogin}, main.Roles)
 	for _, e := range main.Env {
 		assert.NotContains(t, e.Name, "DBT_POSTGRES_",
 			"warehouse creds must come from the login's Secret, not inline env")

@@ -359,6 +359,8 @@ This section applies to `dbt` releases only: a Python release never emits `compi
 status=failed:
   decode per_node (one entry per compile unit; node_id = project name)
   RecordStageResults("compile", per_node results)
+  reason = "recipe_refused" (not healable) when the event says recipe_refused (the worker refused the
+           compile's recipe before its Job ran), with the event's error_detail as the detail; else
   reason = compileRejection(per_node):
      any entry's failed_container is a parse-export container (compileleg.IsParseContainer:
        parse-<ctx>, parse-<ctx>-rehearsal, parse-<ctx>-check) → "parse_rehearsal_failed"
@@ -523,7 +525,8 @@ status=failed:
   detail = the event's error_detail, else SummarizeSeedFailure(failed seeds, each with the project the
            candidate topology declares) = "2 seeds did not build: seed_a (finance) and seed_b (core)"
   Reject(reason=seed_build_failed, or candidate_schema_not_created (not healable) when the event says
-         candidate_schema_not_created, detail, failing_nodes=[node_id of failed entries])
+         candidate_schema_not_created, or recipe_refused (not healable) when it says recipe_refused,
+         detail, failing_nodes=[node_id of failed entries])
   emit release.rejected:v1 {release_id, stage="seed_build", reason, error_detail=detail, failing_nodes,
        per_node[{node_id, status, dbt_log_uri, run_results_uri}], repo, commit_sha,
        code_bundle_uri, candidate_schema}
@@ -601,6 +604,8 @@ all stored (and present) nodes ok and aggregate_status ok → handleValidationOK
       upsert the changed project's production pointer (canonical key + image tag and digest + release id),
       transition to Promoted, emit release.promoted:v1
 the result says candidate_schema_not_created → Fail(candidate_schema_not_created, the result's error_detail, failing_nodes) (not healable: no node ran)
+the result says recipe_refused → Fail(recipe_refused, the summary below + "; " + the result's error_detail, failing_nodes)
+   (not healable: the worker refused a node's recipe by a rule of its own settings, such as a role the project does not map)
 any stored node not ok (failed or skipped) / aggregate_status not ok → Fail(reason, detail, failing_nodes):
    reason: release.DecideValidationRejection (domain/release/build_from_prod_failures.go) splits the failed
         nodes (any status but ok and skipped) into built (rebuilt from the candidate's code,
@@ -617,7 +622,7 @@ any stored node not ok (failed or skipped) / aggregate_status not ok → Fail(re
         failing_nodes is sorted by id in every case
    detail = SummarizeValidationFailure (domain/release/failure_summary.go), stored as fail_detail and never
         put on the event (the validation shape has no error_detail). execution-controller reports outcomes
-        and log pointers, and error text only for a node the worker refused (below), so it is what the topology can say:
+        and log pointers, and error text only for a node the worker refused (recipe_refused, above), so it is what the topology can say:
         "3 of 44 nodes failed validation: <node> (<project>), … and N more; 24 were skipped because an upstream
         failed; changed upstream of the failing nodes: <node> (<project>) …". A node the executor skipped
         because an upstream failed is a consequence, so skipped nodes are counted apart and never named. It
@@ -627,8 +632,6 @@ any stored node not ok (failed or skipped) / aggregate_status not ok → Fail(re
         for nothing.
         With no failing node recorded (only aggregate_status failed) it reads "validation failed, but no
         per-node failure was recorded". It says where to look, not why: the why is in the node's log.
-        A result whose error_detail is set (the worker refused a node's recipe before any Job, such as a
-        role its project does not map, which no log explains) ends the detail with "; " and that sentence.
         It reuses the changed_ancestors computed for per_node, so the graph is walked once. A fix's release check
         gets the same detail, read through fail_detail on GET /release-checks/{id}.
    candidate → Rejected, emit release.rejected:v1 {release_id, stage="validation", reason, failing_nodes,

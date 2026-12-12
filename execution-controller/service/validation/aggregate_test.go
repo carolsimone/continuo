@@ -3,6 +3,7 @@ package validation_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/google/uuid"
@@ -198,10 +200,48 @@ func (r *fakeDepRepo) CandidateSchemaOwner(context.Context, string) (string, str
 	return "", "", false, nil
 }
 
+func (r *fakeDepRepo) CompiledProject(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
 func (r *fakeDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
 }
 
 func (r *fakeDepRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.Deployment, bool, error) {
 	return nil, false, nil
+}
+
+// refusedNode is a validation node of release rel that the worker refused
+// before its Job ran, with the worker's sentence.
+func refusedNode(t *testing.T, nodeID, sentence string) *model.Deployment {
+	t.Helper()
+	dep := model.NewValidationDeployment(command.ValidationDeployTask{TenantID: legTenant, ReleaseID: "rel", NodeID: nodeID,
+		CandidateSchema: "_candidate_rel", JobName: "j-" + nodeID, NodeType: "dbt-model", ImageTag: "t"}, nil, time.Now(), false)
+	require.NoError(t, dep.Reserve())
+	require.NoError(t, handToWorker(dep, time.Now()))
+	dep.Observe(model.AttemptFacts{Reason: pkgmodel.FailureReasonRecipeRefused, Message: sentence})
+	require.NoError(t, dep.RecordOutcome("failed", "", "", "", time.Now()))
+	return dep
+}
+
+// A leg one of whose nodes the worker refused says so (recipe_refused) and
+// carries one worker's sentence, the refused node's with the lowest id,
+// whatever order the nodes are listed in.
+func TestEmitValidationAggregate_ARefusedNodeGivesTheSameSentenceInAnyOrder(t *testing.T) {
+	a := refusedNode(t, "model.a", "refused (unknown_secret_role): container validate names the role warehouse_verify (a)")
+	b := refusedNode(t, "model.b", "refused (unknown_secret_role): container validate names the role warehouse_verify (b)")
+	for _, results := range [][]*model.Deployment{{a, b}, {b, a}} {
+		outboxRepo := &captureOutbox{}
+		require.NoError(t, validation.EmitValidationAggregateIfComplete(context.Background(), &fakeDepRepo{results: results},
+			outboxRepo, &fakeAggRepo{won: true}, validation.DedupNamespace, "rel", time.Now()))
+		require.NotNil(t, outboxRepo.last)
+		var entry struct {
+			Payload map[string]any `json:"payload"`
+		}
+		require.NoError(t, json.Unmarshal(outboxRepo.last.Payload, &entry))
+		payload := entry.Payload
+		require.Equal(t, true, payload["recipe_refused"])
+		require.Equal(t, "refused (unknown_secret_role): container validate names the role warehouse_verify (a)", payload["error_detail"])
+	}
 }

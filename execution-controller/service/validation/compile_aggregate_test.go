@@ -226,6 +226,10 @@ func (r *modeScopedDepRepo) CandidateSchemaOwner(context.Context, string) (strin
 	return "", "", false, nil
 }
 
+func (r *modeScopedDepRepo) CompiledProject(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
 func (r *modeScopedDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
 }

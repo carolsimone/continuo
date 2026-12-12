@@ -22,7 +22,7 @@
           "type": "object",
           "description": "Environment name to the key of the Secret the container receives as it.",
           "propertyNames": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
-          "additionalProperties": {"type": "string", "minLength": 1, "pattern": "^[-._a-zA-Z0-9]+$"}
+          "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^\\.?[-_a-zA-Z0-9][-._a-zA-Z0-9]*$"}
         },
         "values": {
           "type": "object",
@@ -579,7 +579,7 @@
             "properties": {
               "warehouse": {"$ref": "#/definitions/secretRoleMapping", "description": "The project's own warehouse login."},
               "warehouse_verify": {"$ref": "#/definitions/secretRoleMapping", "description": "The project's login that reaches only the candidate schemas, which a fix's release check runs the fix's code with."},
-              "csv_source": {"$ref": "#/definitions/secretRoleMapping", "description": "The store a python-csv node reads its CSV source from."},
+              "csv_source": {"allOf": [{"$ref": "#/definitions/secretRoleMapping"}, {"required": ["keys"], "properties": {"keys": {"minProperties": 1}}}], "description": "The store a python-csv node reads its CSV source from: the keys of its Secret it gives by name, never the whole Secret, and its endpoint and region as values."},
               "api_secret": {
                 "type": "array",
                 "description": "The continuo-api-<name> Secrets the project's Python nodes may name.",

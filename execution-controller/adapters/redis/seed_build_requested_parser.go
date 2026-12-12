@@ -60,9 +60,6 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 	if dto.ReleaseID == "" {
 		return events.SeedBuildRequested{}, fmt.Errorf("missing release_id")
 	}
-	if dto.Project == "" {
-		return events.SeedBuildRequested{}, fmt.Errorf("missing project: the request names no releasing project, whose roles the leg's Jobs run with")
-	}
 	if dto.Mode != "seed_build" {
 		return events.SeedBuildRequested{},
 			fmt.Errorf("unexpected mode %q (want %q)", dto.Mode, "seed_build")

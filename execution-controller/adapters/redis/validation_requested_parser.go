@@ -67,9 +67,6 @@ func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested,
 	if dto.ReleaseID == "" {
 		return events.ValidationRequested{}, fmt.Errorf("missing release_id")
 	}
-	if dto.Project == "" {
-		return events.ValidationRequested{}, fmt.Errorf("missing project: the request names no releasing project, whose roles the leg's Jobs run with")
-	}
 	if dto.Mode != "validation" {
 		return events.ValidationRequested{},
 			fmt.Errorf("unexpected mode %q (want %q)", dto.Mode, "validation")

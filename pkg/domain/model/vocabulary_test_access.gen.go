@@ -9,7 +9,7 @@ package model
 func VocabularyValuesForTest() map[string][]string {
 	return map[string][]string{
 		"ParseFailureKind": {"invalid_sql", "unqualified_reference", "invalid_contract", "invalid_artifact", "internal"},
-		"RejectReason": {"compile_failed", "parse_rehearsal_failed", "artifact_upload_failed", "invalid_sql", "unqualified_reference", "invalid_contract", "invalid_artifact", "internal_error", "duplicate_table", "unbuildable_cross_project_upstream", "nothing_to_validate", "seed_build_failed", "validation_failed", "upgrade_interrupted", "upstream_build_from_prod_failed", "candidate_schema_not_created"},
+		"RejectReason": {"compile_failed", "parse_rehearsal_failed", "artifact_upload_failed", "invalid_sql", "unqualified_reference", "invalid_contract", "invalid_artifact", "internal_error", "duplicate_table", "unbuildable_cross_project_upstream", "nothing_to_validate", "seed_build_failed", "validation_failed", "upgrade_interrupted", "upstream_build_from_prod_failed", "candidate_schema_not_created", "recipe_refused"},
 		"ValidationOp": {"build_from_sql", "build_from_columns", "check_binds", "build_from_prod"},
 		"HandoverReason": {"tries_spent", "drafts_spent", "declined", "no_type", "classifier_infra", "classifier_unhealable_parse", "no_repository", "unverifiable_edits", "check_rejected"},
 		"ApproverSource": {"bundle", "contract_file", "none"},

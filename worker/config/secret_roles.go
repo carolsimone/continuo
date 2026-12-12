@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -32,8 +33,10 @@ type roleMappingJSON struct {
 // cannot apply stops it at startup: no JSON object, a project with no name, a
 // role that is no secret role, a mapping with an unknown field, no Secret or
 // one that is no Secret name, an environment name that is no C identifier, a
-// key that is no Secret key, one environment name twice in a mapping, or an
-// api_secret that is no list of continuo-api-<name> Secrets.
+// key that is no Secret key, one environment name twice in a mapping, a
+// csv_source that names no keys, or an api_secret that is no list of
+// continuo-api-<name> Secrets. Projects and roles are read in name order, so
+// the error names the same one whatever the order of the JSON.
 func secretRoles(v *pkgconfig.Validator) secretroles.Map {
 	raw := strings.TrimSpace(os.Getenv("WORKER_SECRET_ROLES"))
 	if raw == "" {
@@ -53,33 +56,46 @@ func parseSecretRoles(raw []byte) (secretroles.Map, error) {
 		return nil, fmt.Errorf("not a JSON object of projects to their roles: %w", err)
 	}
 	out := secretroles.Map{}
-	for project, roles := range projects {
+	for _, project := range slices.Sorted(maps.Keys(projects)) {
 		if project == "" {
 			return nil, errors.New("a project has no name")
 		}
+		roles := projects[project]
 		p := secretroles.Project{Roles: map[model.SecretRole]secretroles.Mapping{}}
-		for name, value := range roles {
+		for _, name := range slices.Sorted(maps.Keys(roles)) {
 			role := model.SecretRole(name)
 			switch {
 			case role == model.SecretRoleAPISecret:
-				apiSecrets, err := parseAPISecrets(value)
+				apiSecrets, err := parseAPISecrets(roles[name])
 				if err != nil {
 					return nil, fmt.Errorf("project %s: api_secret: %w", project, err)
 				}
 				p.APISecrets = apiSecrets
 			case role.IsValid():
-				mapping, err := parseRoleMapping(value)
+				mapping, err := parseRoleMapping(roles[name])
 				if err != nil {
 					return nil, fmt.Errorf("project %s: %s: %w", project, role, err)
 				}
+				if role == model.SecretRoleCSVSource && len(mapping.Keys) == 0 {
+					return nil, fmt.Errorf("project %s: csv_source names no keys: a python-csv node gets only the keys of its Secret the role names, never the whole Secret", project)
+				}
 				p.Roles[role] = mapping
 			default:
-				return nil, fmt.Errorf("project %s: %q is no secret role (warehouse, warehouse_verify, csv_source or api_secret)", project, name)
+				return nil, fmt.Errorf("project %s: %q is no secret role (%s)", project, name, secretRoleNames())
 			}
 		}
 		out[project] = p
 	}
 	return out, nil
+}
+
+// secretRoleNames lists the secret roles of the vocabulary, for an error.
+func secretRoleNames() string {
+	names := make([]string, 0, len(model.SecretRoles()))
+	for _, role := range model.SecretRoles() {
+		names = append(names, string(role))
+	}
+	return strings.Join(names, ", ")
 }
 
 func parseAPISecrets(raw json.RawMessage) ([]string, error) {
@@ -106,18 +122,18 @@ func parseRoleMapping(raw json.RawMessage) (secretroles.Mapping, error) {
 		return secretroles.Mapping{}, fmt.Errorf("the Secret %q is no Secret name", m.Secret)
 	}
 	out := secretroles.Mapping{Secret: m.Secret}
-	for _, env := range sortedKeys(m.Keys) {
-		if len(validation.IsCIdentifier(env)) > 0 {
-			return secretroles.Mapping{}, fmt.Errorf("the environment name %q is no C identifier", env)
+	for _, env := range slices.Sorted(maps.Keys(m.Keys)) {
+		if err := envName(env); err != nil {
+			return secretroles.Mapping{}, err
 		}
 		if key := m.Keys[env]; key == "" || len(validation.IsConfigMapKey(key)) > 0 {
 			return secretroles.Mapping{}, fmt.Errorf("the key %q of %s is no Secret key", key, env)
 		}
 		out.Keys = append(out.Keys, secretroles.Key{Env: env, Key: m.Keys[env]})
 	}
-	for _, env := range sortedKeys(m.Values) {
-		if len(validation.IsCIdentifier(env)) > 0 {
-			return secretroles.Mapping{}, fmt.Errorf("the environment name %q is no C identifier", env)
+	for _, env := range slices.Sorted(maps.Keys(m.Values)) {
+		if err := envName(env); err != nil {
+			return secretroles.Mapping{}, err
 		}
 		if _, twice := m.Keys[env]; twice {
 			return secretroles.Mapping{}, fmt.Errorf("%s is both a key and a value", env)
@@ -127,11 +143,10 @@ func parseRoleMapping(raw json.RawMessage) (secretroles.Mapping, error) {
 	return out, nil
 }
 
-func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
+// envName refuses an environment name that is no C identifier.
+func envName(env string) error {
+	if len(validation.IsCIdentifier(env)) > 0 {
+		return fmt.Errorf("the environment name %q is no C identifier", env)
 	}
-	slices.Sort(keys)
-	return keys
+	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
+	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,7 @@ func TestValidationRequestedHandler_EnqueuesOneRowPerNode(t *testing.T) {
 
 	evt := events.ValidationRequested{
 		ReleaseID:       "rel-2026-05-29",
+		Project:         "shop",
 		Mode:            "validation",
 		CandidateSchema: "public_candidate",
 		Nodes: []events.ValidationNode{
@@ -86,6 +88,7 @@ func TestValidationRequestedHandler_RootNodeEnqueuesPending(t *testing.T) {
 	// A request that names no candidate schema holds no row behind a gate.
 	evt := events.ValidationRequested{
 		ReleaseID: "rel-1",
+		Project:   "shop",
 		Nodes: []events.ValidationNode{
 			{NodeID: "model.shop.orders", NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "sha-1"},
 		},
@@ -111,7 +114,7 @@ func TestValidationRequestedHandler_BlocksGatedNodes(t *testing.T) {
 	// A request that names no candidate schema holds no row behind a gate;
 	// OpenGate queues a held row the same way (TestOpenGate_*).
 	evt := events.ValidationRequested{
-		ReleaseID: "rel", Mode: "validation",
+		ReleaseID: "rel", Project: "shop", Mode: "validation",
 		Nodes: []events.ValidationNode{
 			{NodeID: "a1", ProjectName: "s", SchemaName: "sc", TableName: "a1",
 				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t"},
@@ -150,6 +153,7 @@ func TestValidationRequestedHandler_ThreadsOp(t *testing.T) {
 
 	evt := events.ValidationRequested{
 		ReleaseID:       "rel",
+		Project:         "shop",
 		CandidateSchema: "_candidate_rel",
 		Nodes: []events.ValidationNode{
 			{
@@ -209,6 +213,7 @@ func TestValidationRequestedHandler_ThreadsTheCandidateTables(t *testing.T) {
 
 	evt := events.ValidationRequested{
 		ReleaseID:       "rel",
+		Project:         "shop",
 		CandidateSchema: "_candidate_rel",
 		Nodes: []events.ValidationNode{{
 			NodeID: "core.orders", ProjectName: "s", SchemaName: "core", TableName: "orders",
@@ -254,4 +259,39 @@ func TestValidationRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixM
 	}
 	assert.Equal(t, "crm", depl.added[1].ValidationCommand().ProjectName, "the node keeps its own project")
 	assert.Equal(t, []string{"shop"}, schemas.projects)
+}
+
+// A validation request that names no releasing project (one an earlier
+// release-controller wrote) takes the project of the release's compile, the
+// project it released, so its rows and its schema Job still name a login.
+func TestValidationRequestedHandler_ARequestWithNoProjectTakesTheProjectItsCompileCompiled(t *testing.T) {
+	depl := &stubDeploymentsRepo{compiledProjects: map[string]string{"rel": "shop"}}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+	schemas := &recordedSchemas{}
+	h := handlers.NewValidationRequestedHandler(discardLogger(), schemas, nil)
+	evt := events.ValidationRequested{
+		ReleaseID: "rel", Mode: "validation", CandidateSchema: "_candidate_rel",
+		Nodes: []events.ValidationNode{{NodeID: "model.crm.churn", ProjectName: "crm", SchemaName: "sc", TableName: "churn",
+			NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t"}},
+	}
+	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
+	require.Len(t, depl.added, 1)
+	assert.Equal(t, "shop", depl.added[0].ValidationCommand().ReleaseProject)
+	assert.Equal(t, []string{"shop"}, schemas.projects)
+}
+
+// A validation request that names no releasing project, of a release no
+// compile of which this install holds (a Python release), is refused for
+// good: none of its Jobs could name a login.
+func TestValidationRequestedHandler_ARequestWithNoProjectAndNoCompileIsRefusedForGood(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	err := h.Handle(context.Background(), &fakes.FakeUnitOfWork{Deployments: depl}, events.ValidationRequested{
+		ReleaseID: "rel-py", Mode: "validation", CandidateSchema: "_candidate_rel_py",
+		Nodes: []events.ValidationNode{{NodeID: "py.n", ProjectName: "py", SchemaName: "sc", TableName: "n",
+			NodeType: pkg_model.NodeTypePythonNode, ImageTag: "t"}},
+	}, uuid.Nil)
+	require.ErrorIs(t, err, pkgevents.ErrPermanent)
+	assert.ErrorContains(t, err, "names no releasing project")
+	assert.Empty(t, depl.added)
 }

@@ -5,7 +5,9 @@ project. A recipe names a **secret role**, never a Secret, and the worker
 attaches the Secret that `worker.secretRoles` maps that role to for the Job's
 project. A project with no mapping runs nothing that signs in: there is no
 default login, and the worker refuses such a Job (`unknown_secret_role`), so
-the attempt fails `recipe_refused`, naming the role and the project.
+the attempt fails `recipe_refused`, naming the role and the project. A release
+check whose Job the worker refuses is rejected `recipe_refused`, which starts no
+AI fix: the cure is a mapping, not a code change.
 
 continuo never creates a login or a grant in your warehouse. The logins, their
 Secrets and their grants are yours. This guide says what each login needs and
@@ -53,6 +55,10 @@ worker:
 - `keys` gives only the keys it names, each under the environment name on its
   left (`secretKeyRef`).
 - `values` are plain environment values that come with the role.
+- An environment name goes under `keys` or `values`, not both; the render
+  fails otherwise.
+- `csv_source` must name its `keys`, so a python-csv node never gets the whole
+  Secret.
 - A Secret named for `warehouse`, `warehouse_verify` or `csv_source` may not
   start with `continuo-api-`, which is kept for `api_secret`.
 
