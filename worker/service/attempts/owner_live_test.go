@@ -113,6 +113,29 @@ func TestACheckJudgesAtOneTime(t *testing.T) {
 	assert.Nil(t, job.held.Judged, "no judgement is noted on the Job")
 }
 
+// A container the worker saw start keeps the attempt from ending
+// start_timeout once its pods are gone: Kubernetes deletes the pods of a Job
+// at its deadline before it marks the Job failed, and the attempt ends with
+// the Job's own end, deadline_exceeded, not with a start it was seen to make.
+func TestAnAttemptSeenStartedIsNotJudgedUnstartedWhenItsPodsAreGone(t *testing.T) {
+	at := time.Now()
+	r := followed(t, 20*time.Minute, running(at), running(at))
+	m := r.next(t)
+	require.NotNil(t, m.Progress, "the worker reports the main container's start: %+v", m)
+	require.NotNil(t, m.Progress.Running)
+
+	podsGone := attempt.Observation{JobPresent: true}
+	r.jobs.set("job-1", podsGone, "")
+	time.Sleep(100 * time.Millisecond)
+	job := r.jobs.job("job-1")
+	assert.False(t, job.deleted, "the Job is not deleted")
+	assert.Nil(t, job.held.Judged, "no judgement is noted on the Job")
+
+	r.jobs.set("job-1", attempt.Observation{JobPresent: true, JobFailed: true, JobFailureReason: "DeadlineExceeded"}, "")
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingDeadlineExceeded, rec.Ending, "the Job's own end stands")
+}
+
 // What the watch's copy shows calls for deleting the Job only when a live
 // read shows it too: then the Job is judged, noted and deleted.
 func TestTheWorkerDeletesAJobWhenTheLiveReadShowsWhatTheCopyShowed(t *testing.T) {

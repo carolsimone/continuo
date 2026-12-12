@@ -165,6 +165,11 @@ type held struct {
 	deleted bool
 	// running is the main container's start, nil until it was reported.
 	running *protocol.ContainerRunning
+	// seenStarted is true once a read showed a container of the attempt
+	// started. The start timeout no longer applies then, even to a read that
+	// shows no pod: Kubernetes deletes the pods of a Job at its deadline
+	// before it marks the Job failed.
+	seenStarted bool
 	// finishing is true while the attempt's log is delivered and its record
 	// sealed.
 	finishing bool
@@ -723,7 +728,7 @@ func (o *Owner) check(ctx context.Context, name string) {
 		o.mu.Unlock()
 		return
 	}
-	judged := h.judged
+	judged, seenStarted := h.judged, h.seenStarted
 	o.mu.Unlock()
 	obs, err := o.jobs.Observe(ctx, name)
 	if err != nil {
@@ -737,7 +742,7 @@ func (o *Owner) check(ctx context.Context, name string) {
 		if judged != nil {
 			return attempt.Judged{}, false
 		}
-		return h.judgement(obs, now, o.cfg.DeadlineGrace)
+		return h.judgement(obs, now, o.cfg.DeadlineGrace, seenStarted)
 	}
 	j, ends := wouldEnd(obs)
 	live := false
@@ -748,6 +753,11 @@ func (o *Owner) check(ctx context.Context, name string) {
 		}
 		live = true
 		j, ends = wouldEnd(obs)
+	}
+	if obs.Started() && !seenStarted {
+		o.mu.Lock()
+		h.seenStarted = true
+		o.mu.Unlock()
 	}
 	if since, started := obs.MainRunningSince(); started {
 		o.reportRunning(h, mainName(obs), since)
@@ -777,14 +787,16 @@ func (o *Owner) check(ctx context.Context, name string) {
 // judgement returns how the worker judges the attempt h at now when obs
 // shows that it cannot start (a start error, when its recipe stops on one),
 // that no container started within its start timeout, or that it ran grace
-// past its deadline; ends is false when none holds. It reads only what does
-// not change while the worker follows h.
-func (h *held) judgement(obs attempt.Observation, now time.Time, grace time.Duration) (j attempt.Judged, ends bool) {
+// past its deadline; ends is false when none holds. seenStarted is whether an
+// earlier read showed a container started, which a read with no pod left
+// does not undo. It reads only what does not change while the worker follows
+// h.
+func (h *held) judgement(obs attempt.Observation, now time.Time, grace time.Duration, seenStarted bool) (j attempt.Judged, ends bool) {
 	age := now.Sub(h.createdAt)
 	switch ending, text, stuck := obs.StartError(); {
 	case stuck && h.stopOnStartError:
 		return attempt.Judged{Ending: ending, Text: text}, true
-	case !obs.Started() && age >= h.startTimeout:
+	case !seenStarted && !obs.Started() && age >= h.startTimeout:
 		return attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: obs.StartTimeoutText(h.startTimeout)}, true
 	case age >= h.deadline+grace:
 		return attempt.Judged{Ending: pkgmodel.WorkerEndingDeadlineExceeded,
