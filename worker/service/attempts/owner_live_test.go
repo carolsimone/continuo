@@ -136,6 +136,31 @@ func TestAnAttemptSeenStartedIsNotJudgedUnstartedWhenItsPodsAreGone(t *testing.T
 	assert.Equal(t, pkgmodel.WorkerEndingDeadlineExceeded, rec.Ending, "the Job's own end stands")
 }
 
+// A Job past its deadline whose pod Kubernetes is stopping is left to
+// Kubernetes: the pod has its stop grace to exit, so 45 seconds past the
+// deadline the worker neither judges nor deletes the Job, and the attempt
+// ends with the Job's own end, its Job kept for the debugging window.
+func TestAJobWhosePodKubernetesIsStoppingIsNotDeletedWithinThePodsStopGrace(t *testing.T) {
+	at := time.Now()
+	stopping := running(at)
+	stopping.Pods[0].Deleting = true
+	r := followed(t, 75*time.Minute+45*time.Second, stopping, stopping)
+	m := r.next(t)
+	require.NotNil(t, m.Progress, "the worker reports the main container's start: %+v", m)
+	require.NotNil(t, m.Progress.Running)
+
+	time.Sleep(100 * time.Millisecond)
+	job := r.jobs.job("job-1")
+	assert.False(t, job.deleted, "the Job is not deleted while its pod stops")
+	assert.Nil(t, job.held.Judged, "no judgement is noted on the Job")
+
+	r.jobs.set("job-1", attempt.Observation{JobPresent: true, JobFailed: true, JobFailureReason: "DeadlineExceeded", Pods: []attempt.Pod{{
+		Phase: attempt.PhaseFailed, Main: attempt.Container{Name: "dbt-job", StartedAt: &at, Terminated: true, ExitCode: 143, FinishedAt: &at}}}}, "")
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingDeadlineExceeded, rec.Ending, "the Job's own end stands")
+	assert.False(t, r.jobs.job("job-1").deleted, "the Job is kept for the debugging window")
+}
+
 // What the watch's copy shows calls for deleting the Job only when a live
 // read shows it too: then the Job is judged, noted and deleted.
 func TestTheWorkerDeletesAJobWhenTheLiveReadShowsWhatTheCopyShowed(t *testing.T) {
