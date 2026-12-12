@@ -125,7 +125,7 @@ A pull request that stores a new field updates this list in the same pull reques
 | Field | What it is | How long it is kept | Who can read it | How it is deleted |
 |---|---|---|---|---|
 | `id`, `aggregate_type`, `aggregate_id`, `event_type`, `stream_name`, `status`, `max_retries`, `retry_count`, `created_at`, `message_processing_id`, `processed_at`, `next_attempt_at` | One event waiting to be published, and its publishing state | Published: `RETENTION_DAYS` after publishing. Failed: for good | run-controller | run-controller's retention sweeper deletes published rows; failed rows have no delete path today |
-| `payload` | The event: a dispatch (`task.dispatch:v1`: the node, its image, its Secret's name) or a cancel (`run.cancelled:v1`: the canceller's user id and reason) | As above | run-controller | As above |
+| `payload` | The event: a dispatch (`task.dispatch:v1`: the node, its image, its Secret's name) or a cancel (`run.cancelled:v1`: the canceller's user id and reason, and each attempt to stop with its Job name and its timeout) | As above | run-controller | As above |
 | `error_message` | Why publishing the event failed | As above | run-controller | As above |
 
 ### `continuo_execution` (execution-controller)
@@ -543,7 +543,7 @@ Each stream entry is one event between components. The entries are removed by de
 |---|---|---|---|---|
 | `task.dispatch:v1` | An attempt to run: the run, task, schedule, node, image (tag, and digest when the release named one) and Secret name | The trim rule above | execution-controller | dead-letter-controller's trim |
 | `task.status.updated:v1` | What happened to an attempt: its status, times, exit code, failure, error message (not cleaned), log address, and a seed's dependents check findings with what the drop of the acknowledged objects did to each | The trim rule above | run-controller | dead-letter-controller's trim |
-| `run.cancelled:v1` | A run's cancel: the canceller's user id, the reason and the attempts to stop | The trim rule above | execution-controller | dead-letter-controller's trim |
+| `run.cancelled:v1` | A run's cancel: the canceller's user id, the reason and the attempts to stop, each with its Job name and its timeout | The trim rule above | execution-controller | dead-letter-controller's trim |
 | `outbox.dead_letter:v1` | An event a component could not publish: a full copy of it and the error | The trim rule above | dead-letter-controller | dead-letter-controller's trim |
 | `consumer.dead_letter:v1` | A message a component could not process: a full copy of it and the error | The trim rule above | dead-letter-controller | dead-letter-controller's trim |
 | `release.requested:v1` | A release to parse: its id, the address of each project's manifest, its image tag and, when its release named one, its image digest | The trim rule above | topology-controller | dead-letter-controller's trim |

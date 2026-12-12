@@ -5,14 +5,10 @@ FROM python:3.13-slim
 # compile_extras.py writes compile-extras.json with the Python that runs dbt,
 # overlay_unpacker.py lays a fix's proposed source files over the project (compile and
 # seed-build legs of a fix's release check), and parse_rehearsal_check.py checks the parse
-# cache the compile Job exported and the rehearsal's log. parse_cache_fetcher.py downloads a
-# partial-parse msgpack cache with boto3 into the target dir of a dbt task's pod; no recipe
-# execution-controller writes runs it, since the worker stages a dbt task's parse cache.
-RUN pip install --no-cache-dir "boto3>=1.34.0"
-COPY s3_common.py /s3_common.py
+# cache the compile Job exported and the rehearsal's log. Every script uses only Python's
+# standard library.
 COPY compiled_code.py /compiled_code.py
 COPY compile_extras.py /compile_extras.py
-COPY parse_cache_fetcher.py /parse_cache_fetcher.py
 COPY overlay_unpacker.py /overlay_unpacker.py
 COPY parse_rehearsal_check.py /parse_rehearsal_check.py
 

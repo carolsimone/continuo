@@ -37,11 +37,15 @@ import (
 // fence written after sees the attempt. Each attempt stored stopped is
 // counted once the transaction commits. On an install that gives seed tasks
 // the seed load macro (a Trino warehouse), every attempt that loads a seed is
-// stored marked for it (model.MarkSeedLoadMacro).
+// stored marked for it (model.MarkSeedLoadMacro). A record rebuilt for an
+// attempt the worker may run (claimed, or asked to stop) gets the start-by
+// time the start timeout after the rebuild: a Run of it written before the
+// record was lost lets the worker create its Job until then at the latest.
 type TaskDispatchHandler struct {
 	commands      ports.CommandResolver
 	metrics       ports.StopMetrics
 	seedLoadMacro bool
+	startTimeout  time.Duration
 	intents       ports.IntentNotifier
 	logger        *slog.Logger
 	now           func() time.Time
@@ -59,12 +63,13 @@ func WithIntentNotifier(n ports.IntentNotifier) TaskDispatchOption {
 }
 
 // NewTaskDispatchHandler constructs the handler; commands tells whether the
-// dbt-commands block of a full refresh's project defines its command, and
-// seedLoadMacro is whether the install gives seed tasks the seed load macro.
+// dbt-commands block of a full refresh's project defines its command,
+// seedLoadMacro is whether the install gives seed tasks the seed load macro,
+// and startTimeout is the start timeout a launch gives a Run.
 func NewTaskDispatchHandler(commands ports.CommandResolver, metrics ports.StopMetrics,
-	seedLoadMacro bool, logger *slog.Logger, opts ...TaskDispatchOption) *TaskDispatchHandler {
+	seedLoadMacro bool, startTimeout time.Duration, logger *slog.Logger, opts ...TaskDispatchOption) *TaskDispatchHandler {
 	h := &TaskDispatchHandler{commands: commands, metrics: metrics, seedLoadMacro: seedLoadMacro,
-		logger: logger, now: time.Now}
+		startTimeout: startTimeout, logger: logger, now: time.Now}
 	for _, o := range opts {
 		o(h)
 	}
@@ -159,7 +164,7 @@ func (h *TaskDispatchHandler) claim(ctx context.Context, u uow.UnitOfWork, cmd c
 	if !found {
 		return h.reportLost(ctx, u, cmd, procID, known, now)
 	}
-	d := model.NewClaimedDeployment(cmd, procID, workerID, now)
+	d := model.NewClaimedDeployment(cmd, procID, workerID, now, now.Add(h.startTimeout))
 	added, err := h.store(ctx, u, d, pkgmodel.AttemptStatusQueued, "")
 	if err != nil || !added {
 		return err
@@ -206,7 +211,7 @@ func (h *TaskDispatchHandler) acceptFenced(ctx context.Context, u uow.UnitOfWork
 			return err
 		}
 		if hasWorker {
-			return h.askWorkerToStop(ctx, u, evt.RunID, model.NewStoppingOnWorker(cmd, procID, worker, now))
+			return h.askWorkerToStop(ctx, u, evt.RunID, model.NewStoppingOnWorker(cmd, procID, worker, now, now.Add(h.startTimeout)))
 		}
 	}
 	h.logger.Info("A dispatch of a cancelled run is stored stopped and creates no Job",

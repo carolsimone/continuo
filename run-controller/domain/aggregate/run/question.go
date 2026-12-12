@@ -1,7 +1,6 @@
 package run
 
 import (
-	"slices"
 	"time"
 
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
@@ -64,15 +63,21 @@ type StopQuestion struct {
 }
 
 // Cancel is the question as the run's cancel, naming every attempt it waits
-// for. execution-controller answers each with the attempt's stopped report
-// once no pod of it can run again.
-func (q StopQuestion) Cancel() RunCancelled {
+// for with its timeout: the one its node declares, else d's, as its dispatch
+// carries it. execution-controller answers each with the attempt's stopped
+// report once no pod of it can run again.
+func (q StopQuestion) Cancel(d TaskDefaults) RunCancelled {
+	attempts := make([]CancelledAttempt, len(q.Attempts))
+	for i, t := range q.Attempts {
+		timeout, _ := EffectiveTimeout(t.DeclaredTimeoutSeconds, d)
+		attempts[i] = CancelledAttempt{TaskID: t.TaskID, Attempt: t.Attempt, JobName: t.JobName, Timeout: timeout}
+	}
 	return RunCancelled{
 		ID:                 q.RunID,
 		TenantID:           q.TenantID,
 		Name:               q.ScheduleName,
 		By:                 q.CancelledBy,
 		CancellationReason: q.Reason,
-		Attempts:           slices.Clone(q.Attempts),
+		Attempts:           attempts,
 	}
 }

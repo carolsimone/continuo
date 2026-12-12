@@ -381,13 +381,14 @@ func TestDeployments_KeepTheWorkerAssignment(t *testing.T) {
 }
 
 // An attempt added already belonging to the worker, as a claimed one is, keeps
-// its worker and has no start-by time.
+// its worker and its start-by time.
 func TestDeployments_AnAddedClaimedAttemptKeepsItsWorker(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
 	ctx := context.Background()
 	repo := postgres.NewDeploymentsRepository(db, testLogger())
-	d := model.NewClaimedDeployment(validCmd(), nil, "worker", time.Now())
+	startBy := time.Date(2026, 12, 12, 9, 2, 0, 0, time.UTC)
+	d := model.NewClaimedDeployment(validCmd(), nil, "worker", startBy.Add(-2*time.Minute), startBy)
 
 	added, err := repo.AddAttempt(ctx, d)
 	require.NoError(t, err)
@@ -396,7 +397,8 @@ func TestDeployments_AnAddedClaimedAttemptKeepsItsWorker(t *testing.T) {
 	back, err := repo.LoadForWorker(ctx, d.ID())
 	require.NoError(t, err)
 	assert.Equal(t, "worker", back.WorkerID())
-	assert.Nil(t, back.StartBy())
+	require.NotNil(t, back.StartBy())
+	assert.True(t, startBy.Equal(*back.StartBy()))
 	assert.Equal(t, model.StatusStarting, back.Status())
 	assert.True(t, back.AwaitsWorkerAcceptance())
 }

@@ -38,7 +38,8 @@ func fixtureCancel(t *testing.T, name string) goredis.XMessage {
 }
 
 // The first send of a cancel names no attempt; a re-send names each attempt
-// run-controller waits for, with its Job.
+// run-controller waits for, with its Job and its timeout (0 when the cancel
+// names none).
 func TestParseRunCancelled_ReadsTheGoldenFixtures(t *testing.T) {
 	runID := uuid.MustParse("7f3e1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b")
 	for name, want := range map[string]events.RunCancelled{
@@ -46,7 +47,8 @@ func TestParseRunCancelled_ReadsTheGoldenFixtures(t *testing.T) {
 			Attempts: []events.AttemptRef{}},
 		"run_cancelled_v1_attempts.json": {TenantID: "default", RunID: runID, CancelledBy: "alice@example.com", Reason: "bad upstream data",
 			Attempts: []events.AttemptRef{
-				{TaskID: "3e41c7d2-5a98-4b36-8f10-2d7e9a4c6b15", Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b"},
+				{TaskID: "3e41c7d2-5a98-4b36-8f10-2d7e9a4c6b15", Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b",
+					TimeoutSeconds: 3600},
 				{TaskID: "9b07e5a3-1c64-4d82-b9f7-3a5c8e0d2f46", Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1"},
 			}},
 	} {

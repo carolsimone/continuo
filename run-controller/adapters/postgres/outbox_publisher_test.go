@@ -93,18 +93,18 @@ func TestTranslateRunEvent_RunCancelledIsARunCancelledV1Row(t *testing.T) {
 	db := newTestDB(t)
 	taskA, taskB := uuid.New(), uuid.New()
 	for name, tc := range map[string]struct {
-		attempts []run.StopTarget
+		attempts []run.CancelledAttempt
 		want     []pkgevents.CancelledAttempt
 	}{
 		"the first send names no attempt": {want: []pkgevents.CancelledAttempt{}},
 		"a re-send names the unanswered attempts": {
-			attempts: []run.StopTarget{
-				{TaskID: taskA, Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b", ChecksSent: 2},
-				{TaskID: taskB, Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1", ChecksSent: 2},
+			attempts: []run.CancelledAttempt{
+				{TaskID: taskA, Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b", Timeout: 90 * time.Minute},
+				{TaskID: taskB, Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1", Timeout: 24 * time.Hour},
 			},
 			want: []pkgevents.CancelledAttempt{
-				{TaskID: taskA.String(), Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b"},
-				{TaskID: taskB.String(), Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1"},
+				{TaskID: taskA.String(), Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b", TimeoutSeconds: 5400},
+				{TaskID: taskB.String(), Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1", TimeoutSeconds: 86400},
 			},
 		},
 	} {

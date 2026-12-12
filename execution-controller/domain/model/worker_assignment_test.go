@@ -254,16 +254,20 @@ func TestAnUnknownAttemptIsStoppedWhenAStopWasAskedFor(t *testing.T) {
 
 // The record of an acknowledged attempt of the worker that execution-controller
 // lost is rebuilt waiting for the worker's answer to a Claim: it holds its Job
-// capacity, belongs to the worker, and has no Job it knows of and no time by
-// which the worker must create one.
+// capacity, belongs to the worker, has no Job it knows of, and takes the
+// start-by time it is given, the latest moment a Run of it written before the
+// rebuild lets the worker create its Job.
 func TestAClaimedAttemptAwaitsTheWorkersAnswer(t *testing.T) {
-	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", time.Now())
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	startBy := now.Add(5 * time.Minute)
+	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", now, startBy)
 
 	assert.Equal(t, model.StatusStarting, d.Status(), "it holds its Job capacity")
 	assert.True(t, d.RunsOnWorker())
 	assert.Equal(t, "worker", d.WorkerID())
 	assert.True(t, d.AwaitsWorkerAcceptance())
-	assert.Nil(t, d.StartBy())
+	require.NotNil(t, d.StartBy())
+	assert.Equal(t, startBy, *d.StartBy())
 	assert.True(t, d.AwaitingResult())
 	assert.Empty(t, d.ExitDigest())
 }
@@ -271,7 +275,7 @@ func TestAClaimedAttemptAwaitsTheWorkersAnswer(t *testing.T) {
 // The worker's answer that it holds nothing of the attempt ends the attempt
 // lost, as an exit record of that ending does.
 func TestAClaimedAttemptTheWorkerKnowsNothingOfIsLost(t *testing.T) {
-	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", time.Now())
+	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", time.Now(), time.Now())
 
 	recorded, err := d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:u", PlatformText: "nothing held"})
 
@@ -328,7 +332,7 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 	first := model.NewDeployment(cmd, nil, time.Now())
 
 	assert.Equal(t, first.ID(), model.NewDeployment(cmd, nil, time.Now().Add(time.Hour)).ID(), "the same attempt, built again")
-	assert.Equal(t, first.ID(), model.NewClaimedDeployment(cmd, nil, "worker", time.Now()).ID(), "the record rebuilt for a Claim")
+	assert.Equal(t, first.ID(), model.NewClaimedDeployment(cmd, nil, "worker", time.Now(), time.Now()).ID(), "the record rebuilt for a Claim")
 	assert.Equal(t, first.ID(), model.AttemptID(cmd.TaskID, cmd.Attempt))
 
 	next := cmd
@@ -341,17 +345,22 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 
 // The record of an attempt a cancel names that execution-controller holds no
 // record of is rebuilt as an attempt of the worker asked to stop: it holds its
-// Job capacity until the worker answers, and has no start-by time, so only
-// the worker's answer settles it.
+// Job capacity until the worker answers, or until no pod of it can run, which
+// its start-by time, the one it is given, bounds.
 func TestAStoppingAttemptOfTheWorkerAwaitsTheWorkersAnswer(t *testing.T) {
-	d := model.NewStoppingOnWorker(deployableCmd(), nil, "worker", time.Now())
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	startBy := now.Add(5 * time.Minute)
+	d := model.NewStoppingOnWorker(deployableCmd(), nil, "worker", now, startBy)
 
 	assert.Equal(t, model.StatusTerminating, d.Status())
 	assert.Equal(t, "worker", d.WorkerID())
-	assert.Nil(t, d.StartBy())
+	require.NotNil(t, d.StartBy())
+	assert.Equal(t, startBy, *d.StartBy())
 	require.NotNil(t, d.Facts().StopRequestedAt)
-	_, ok := d.NoPodRunsAfter(time.Hour)
-	assert.False(t, ok)
+	assert.Equal(t, now, *d.Facts().StopRequestedAt)
+	at, ok := d.NoPodRunsAfter(time.Hour)
+	require.True(t, ok)
+	assert.Equal(t, startBy.Add(time.Hour+workerprotocol.PodStopGrace), at)
 
 	_, err := d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:unknown"})
 	require.NoError(t, err)
@@ -376,10 +385,6 @@ func TestNoPodOfAWorkerAttemptRunsPastItsWindow(t *testing.T) {
 	assert.Equal(t, startBy.Add(75*time.Minute+workerprotocol.PodStopGrace), at)
 	_, ok = d.NoPodRunsAfter(0)
 	assert.False(t, ok, "no known deadline")
-
-	claimed := model.NewClaimedDeployment(cmd, nil, "worker", startBy)
-	_, ok = claimed.NoPodRunsAfter(75 * time.Minute)
-	assert.False(t, ok, "a claimed attempt has no start-by time")
 }
 
 // An attempt asked to stop whose worker stayed offline past that moment ends

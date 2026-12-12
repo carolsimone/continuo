@@ -48,7 +48,7 @@ func (b *Builder) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error) {
 	if err != nil {
 		return workerconn.RunPlan{}, fmt.Errorf("job %s: start timeout: %w", spec.JobName, err)
 	}
-	deadline, err := recipeSeconds(b.deadline(time.Duration(spec.TimeoutSeconds) * time.Second))
+	deadline, err := recipeSeconds(int64(b.JobDeadline(model.ModeProduction, time.Duration(spec.TimeoutSeconds)*time.Second).Seconds()))
 	if err != nil {
 		return workerconn.RunPlan{}, fmt.Errorf("job %s: deadline: %w", spec.JobName, err)
 	}

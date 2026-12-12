@@ -1366,7 +1366,8 @@ The envelope
 (`pkg/events.RunCancelled`, pinned by
 `pkg/events/testdata/run_cancelled_v1.json` and
 `run_cancelled_v1_attempts.json`), each `attempts` entry `{task_id, attempt,
-job_name}`.
+job_name, timeout_seconds}`, `timeout_seconds` the timeout the attempt's
+dispatch carries, left out when the producer sends none.
 `run-controller` writes it with `attempts` empty in the transaction that
 cancels the run, and again from its attempt reconcile, naming each attempt it
 asked to stop that has not answered, 5 minutes after the stop was requested and

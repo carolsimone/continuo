@@ -915,7 +915,7 @@ The row stores the tenant of its run beside the payload, which is the bare `pkg/
 - `run_id` — the run
 - `cancelled_by` — the cancelling user, or `system`
 - `reason` — the cancellation reason
-- `attempts` — `{task_id, attempt, job_name}` of each attempt to stop: empty on the cancel's first send, the unanswered stop-requested attempts on a re-send
+- `attempts` — `{task_id, attempt, job_name, timeout_seconds}` of each attempt to stop: empty on the cancel's first send, the unanswered stop-requested attempts on a re-send; `timeout_seconds` is the timeout the attempt's dispatch carries (its node's declared timeout in the run's release, else `TASK_TIMEOUT_SECONDS`), from which execution-controller tells when no pod of an attempt it holds no record of can still run
 
 The wire shapes are pinned by `pkg/events/testdata/run_cancelled_v1.json` and `run_cancelled_v1_attempts.json`.
 A payload the publisher cannot decode is a permanent publish error.
@@ -1150,10 +1150,10 @@ A cancel's first `run.cancelled:v1` names no attempt.
 While attempts it asked to stop stay unanswered, the pass sends it again: `AttemptRepository.DueStops` reads up to 100 `cancelling` runs, of every tenant, with an open stop-requested attempt whose `next_check_at` has passed on the database clock, the longest due first.
 For each run, in a transaction of its own:
 
-1. `LockStops` locks every open stop-requested attempt of the run (`FOR UPDATE SKIP LOCKED`), re-checks that the run is `cancelling` and that one of them is due, and reads the run's `cancelled_by`, `cancellation_reason` and `cancelled_at`.
+1. `LockStops` locks every open stop-requested attempt of the run (`FOR UPDATE SKIP LOCKED`), re-checks that the run is `cancelling` and that one of them is due, and reads the run's `cancelled_by`, `cancellation_reason` and `cancelled_at`, and each attempt's node's declared timeout in the run's release (`topology_nodes.timeout_seconds`, `StopTarget.DeclaredTimeoutSeconds`).
    A run none of whose attempts it can lock, or none of whose locked attempts is due, is skipped.
 2. `MarkQuestioned` moves each of those attempts to its next stop window (`run.NextStopCheckAfter`) and adds one to its `checks_sent`.
-3. `StopQuestion.Cancel` builds the run's `RunCancelled` again, naming every one of those attempts with its Job name, and it is appended to `run_controller_outbox`.
+3. `StopQuestion.Cancel` builds the run's `RunCancelled` again, naming every one of those attempts with its Job name and its timeout (`run.EffectiveTimeout`: the declared one, else the install's default), and it is appended to `run_controller_outbox`.
    The pass logs `Sent the cancel again` with the attempts, at ERROR (`A cancelling run is still waiting for attempts to stop`) once the cancel is more than 15 minutes old (`attemptreconcile.CancelOverdueAfter`).
 
 The stop windows (`run.NextStopCheckAfter`), whatever status the attempt last reported:

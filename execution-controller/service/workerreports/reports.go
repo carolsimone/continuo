@@ -38,12 +38,16 @@ import (
 // ErrorMessageMaxLen cuts the failure message an attempt reports (0 keeps it
 // whole).
 type Deps struct {
-	NewUoW             func() uow.UnitOfWork
-	Uploader           ports.LogUploader
-	StopMetrics        ports.StopMetrics
-	Intents            ports.IntentNotifier
-	Jobs               *workerjobs.Service
-	Outcomes           *outcomes.Recorder
+	NewUoW      func() uow.UnitOfWork
+	Uploader    ports.LogUploader
+	StopMetrics ports.StopMetrics
+	Intents     ports.IntentNotifier
+	Jobs        *workerjobs.Service
+	Outcomes    *outcomes.Recorder
+	// Deadlines gives the deadline of an attempt's Job when no Run intent of
+	// it is held (one rebuilt or claimed from its worker), which
+	// SettleStopsOfOfflineWorkers reads.
+	Deadlines          ports.JobDeadlines
 	Logger             *slog.Logger
 	ErrorMessageMaxLen int
 }
@@ -545,7 +549,8 @@ func (s *Service) settleWorkerJob(ctx context.Context, u uow.UnitOfWork, d *mode
 // drop's try (model.Mode.SettledWhileOffline), that awaits its exit record
 // while its worker has no working connection, once the moment no pod of it
 // can run has passed (model.Deployment.NoPodRunsAfter, from the deadline its
-// recipe gave its Job): Kubernetes enforced the Job's deadline in the
+// Run intent's recipe gave its Job, else from the deadline the recipe of its
+// mode carries, jobDeadline): Kubernetes enforced the Job's deadline in the
 // worker's cluster, so the attempts asked to stop end stopped in one
 // transaction, each report noting since when the worker is offline, and then
 // each node or try fails in a transaction of its own (failWhileOffline); each
@@ -563,7 +568,7 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 		}
 		for _, stop := range stops {
 			d := stop.Deployment
-			if at, ok := d.NoPodRunsAfter(stop.JobDeadline); !ok || now.Before(at) {
+			if at, ok := d.NoPodRunsAfter(s.jobDeadline(stop)); !ok || now.Before(at) {
 				continue
 			}
 			if d.Mode().SettledWhileOffline() {
@@ -608,6 +613,25 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 	return settled, errors.Join(errs...)
 }
 
+// jobDeadline is the deadline of the Job of stop's attempt: the one its Run
+// intent's recipe gave it, else, for an attempt whose Run intent is not held
+// (one rebuilt for a lost record or claimed from an earlier
+// execution-controller, which never had one, or one whose recipe cannot be
+// read), the deadline the recipe of its mode carries (ports.JobDeadlines),
+// read with a task's attempt's own timeout. Zero is no known deadline: a
+// task's attempt with no timeout, which only its worker's answer settles.
+func (s *Service) jobDeadline(stop model.OfflineStop) time.Duration {
+	if stop.JobDeadline > 0 {
+		return stop.JobDeadline
+	}
+	d := stop.Deployment
+	var taskTimeout time.Duration
+	if d.Mode() == model.ModeProduction {
+		taskTimeout = time.Duration(d.Command().TimeoutSeconds) * time.Second
+	}
+	return s.deps.Deadlines.JobDeadline(d.Mode(), taskTimeout)
+}
+
 // failWhileOffline fails, in a transaction of its own, the release check
 // leg's node or the schema Job's or dependents drop's try id, whose worker
 // has stayed offline past the moment no pod of it can run, and decides what
@@ -625,7 +649,7 @@ func (s *Service) failWhileOffline(ctx context.Context, id uuid.UUID) (bool, err
 			return err
 		}
 		d := stop.Deployment
-		if at, ok := d.NoPodRunsAfter(stop.JobDeadline); !ok || now.Before(at) {
+		if at, ok := d.NoPodRunsAfter(s.jobDeadline(stop)); !ok || now.Before(at) {
 			return nil
 		}
 		note, err := d.FailWhileOffline(stop.OfflineSince)

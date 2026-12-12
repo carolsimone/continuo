@@ -210,13 +210,15 @@ type stopRow struct {
 	Attempt      int32      `db:"attempt"`
 	JobName      string     `db:"job_name"`
 	ChecksSent   int        `db:"checks_sent"`
+	Timeout      *int       `db:"timeout_seconds"`
 	Due          bool       `db:"due"`
 }
 
 // LockStops locks every open attempt of the cancelling run ref names, under
 // the run's tenant, that was asked to stop, skipping one another transaction
-// holds, and reads the run's cancel with them. It finds nothing when none of
-// the attempts it locked is due.
+// holds, and reads the run's cancel with them, each attempt with the task
+// timeout its node declares in the run's release. It finds nothing when none
+// of the attempts it locked is due.
 func (r *AttemptRepository) LockStops(ctx context.Context, ref repository.RunRef) (run.StopQuestion, bool, error) {
 	if r.tx == nil {
 		return run.StopQuestion{}, false, errors.New("LockStops requires an active transaction")
@@ -224,10 +226,11 @@ func (r *AttemptRepository) LockStops(ctx context.Context, ref repository.RunRef
 	var rows []stopRow
 	if err := r.tx.SelectContext(ctx, &rows, `
 		SELECT s.run_id, s.schedule_name, s.cancelled_by, s.cancellation_reason, s.cancelled_at,
-		       a.task_id, a.attempt, a.job_name, a.checks_sent, a.next_check_at <= now() AS due
+		       a.task_id, a.attempt, a.job_name, a.checks_sent, n.timeout_seconds, a.next_check_at <= now() AS due
 		FROM task_attempts a
 		JOIN tasks t ON t.tenant_id = a.tenant_id AND t.task_id = a.task_id
 		JOIN runs s ON s.tenant_id = t.tenant_id AND s.run_id = t.run_id
+		LEFT JOIN topology_nodes n ON n.tenant_id = s.tenant_id AND n.release_id = s.release_id AND n.node_key = t.node_key
 		WHERE s.tenant_id = $2 AND s.run_id = $1 AND s.status = 'cancelling'
 		  AND a.status IN ('dispatched', 'queued', 'running')
 		  AND a.stop_requested_at IS NOT NULL
@@ -254,7 +257,8 @@ func (r *AttemptRepository) LockStops(ctx context.Context, ref repository.RunRef
 	}
 	q.Attempts = make([]run.StopTarget, 0, len(rows))
 	for _, row := range rows {
-		q.Attempts = append(q.Attempts, run.StopTarget{TaskID: row.TaskID, Attempt: row.Attempt, JobName: row.JobName, ChecksSent: row.ChecksSent})
+		q.Attempts = append(q.Attempts, run.StopTarget{TaskID: row.TaskID, Attempt: row.Attempt, JobName: row.JobName, ChecksSent: row.ChecksSent,
+			DeclaredTimeoutSeconds: row.Timeout})
 	}
 	slices.SortFunc(q.Attempts, func(x, y run.StopTarget) int { return strings.Compare(x.TaskID.String(), y.TaskID.String()) })
 	return q, true, nil

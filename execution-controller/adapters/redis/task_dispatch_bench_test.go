@@ -5,6 +5,7 @@ package redis_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/commandcfg"
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
@@ -16,6 +17,9 @@ import (
 	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
 )
+
+// testStartTimeout is the start timeout the handlers under test give a Run.
+const testStartTimeout = 2 * time.Minute
 
 // BenchmarkTaskDispatch_AcceptsANewAttempt measures the dispatch handler's
 // busiest path: one task.dispatch:v1 entry of a new attempt, run-controller
@@ -29,7 +33,7 @@ func BenchmarkTaskDispatch_AcceptsANewAttempt(b *testing.B) {
 	logger := testDispatchLogger()
 	newUoW := func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger) }
 	handler := ecredis.NewTaskDispatchBinding(newUoW,
-		handlers.NewTaskDispatchHandler(commandcfg.Defaults(), &countedStops{}, false, logger), logger)
+		handlers.NewTaskDispatchHandler(commandcfg.Defaults(), &countedStops{}, false, testStartTimeout, logger), logger)
 	runID := uuid.New()
 	msgs := make([]goredis.XMessage, b.N)
 	for i := range msgs {

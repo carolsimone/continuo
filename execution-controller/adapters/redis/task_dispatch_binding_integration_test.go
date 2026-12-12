@@ -45,7 +45,7 @@ func newDispatchFlow(t *testing.T, db *sqlx.DB) *dispatchFlow {
 	f := &dispatchFlow{t: t, db: db, runID: uuid.New(), taskID: uuid.New(), stops: &countedStops{}}
 	logger := testDispatchLogger()
 	newUoW := func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(f.db, logger) }
-	f.handler = ecredis.NewTaskDispatchBinding(newUoW, handlers.NewTaskDispatchHandler(commandcfg.Defaults(), f.stops, false, logger), logger)
+	f.handler = ecredis.NewTaskDispatchBinding(newUoW, handlers.NewTaskDispatchHandler(commandcfg.Defaults(), f.stops, false, testStartTimeout, logger), logger)
 	return f
 }
 
@@ -219,7 +219,7 @@ func (f *dispatchFlow) fence() {
 	logger := testDispatchLogger()
 	u := postgres.NewPostgresUnitOfWork(f.db, logger)
 	require.NoError(f.t, u.Begin(ctx))
-	err := handlers.NewRunCancelledHandler(noStopMetrics{}, logger, nil).Handle(ctx, u, events.RunCancelled{RunID: f.runID}, uuid.Nil)
+	err := handlers.NewRunCancelledHandler(noStopMetrics{}, logger, nil, testStartTimeout).Handle(ctx, u, events.RunCancelled{RunID: f.runID}, uuid.Nil)
 	if err != nil {
 		_ = u.Rollback()
 		require.NoError(f.t, err)

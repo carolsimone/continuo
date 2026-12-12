@@ -169,7 +169,7 @@ func (l *Loop) resendStop(ctx context.Context, ref repository.RunRef) error {
 				return err
 			}
 		}
-		if err := u.Outbox().Append(ctx, []run.DomainEvent{q.Cancel()}, uuid.Nil); err != nil {
+		if err := u.Outbox().Append(ctx, []run.DomainEvent{q.Cancel(l.tasks)}, uuid.Nil); err != nil {
 			return fmt.Errorf("append the cancel of run %s again: %w", ref.RunID, err)
 		}
 		waiting := stopTargets(q.Attempts)

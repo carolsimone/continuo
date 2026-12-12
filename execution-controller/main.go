@@ -259,9 +259,9 @@ func main() {
 
 	// ---- handlers and bindings ----
 
-	taskDispatchHandler := handlers.NewTaskDispatchHandler(cmdResolver, stopMetrics, cfg.SeedLoadMacro, logger,
+	taskDispatchHandler := handlers.NewTaskDispatchHandler(cmdResolver, stopMetrics, cfg.SeedLoadMacro, cfg.JobStartTimeout, logger,
 		handlers.WithIntentNotifier(postgres.NewIntentNotifier(pgDB)))
-	runCancelledHandler := handlers.NewRunCancelledHandler(stopMetrics, logger, postgres.NewIntentNotifier(pgDB))
+	runCancelledHandler := handlers.NewRunCancelledHandler(stopMetrics, logger, postgres.NewIntentNotifier(pgDB), cfg.JobStartTimeout)
 	validationReqHandler := handlers.NewValidationRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
 	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
 	schemaDrop := redis.NewSchemaDrop(uowFactory, handlers.NewSchemaTeardownHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB)))
@@ -469,7 +469,7 @@ func main() {
 	// run.
 	workerReports := workerreports.New(workerreports.Deps{
 		NewUoW: uowFactory, Uploader: logUploader, StopMetrics: stopMetrics,
-		Intents: postgres.NewIntentNotifier(pgDB), Jobs: workerJobs, Outcomes: legOutcomes, Logger: logger,
+		Intents: postgres.NewIntentNotifier(pgDB), Jobs: workerJobs, Outcomes: legOutcomes, Deadlines: recipeBuilder, Logger: logger,
 		ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
 	})
 	// The files the workers' Jobs read and write: the worker asks for each

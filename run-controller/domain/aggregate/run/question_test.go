@@ -48,16 +48,20 @@ func TestQuestion_DispatchKeepsTheTasksDispatchSpec(t *testing.T) {
 }
 
 // A stop question is the run's cancel again, naming every attempt run-controller still
-// waits for.
-func TestStopQuestion_CancelNamesEveryAttempt(t *testing.T) {
-	attempts := []StopTarget{
-		{TaskID: uuid.New(), Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b", ChecksSent: 1},
-		{TaskID: uuid.New(), Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1", ChecksSent: 1},
-	}
-	q := StopQuestion{RunID: uuid.New(), ScheduleName: "daily", CancelledBy: "alice", Reason: "bad data", Attempts: attempts}
+// waits for, each with how long its container may run: the timeout its node
+// declares, else the install's default, as its dispatch carried.
+func TestStopQuestion_CancelNamesEveryAttemptWithItsTimeout(t *testing.T) {
+	declared := 5400
+	a, b := uuid.New(), uuid.New()
+	q := StopQuestion{RunID: uuid.New(), ScheduleName: "daily", CancelledBy: "alice", Reason: "bad data", Attempts: []StopTarget{
+		{TaskID: a, Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b", ChecksSent: 1, DeclaredTimeoutSeconds: &declared},
+		{TaskID: b, Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1", ChecksSent: 1},
+	}}
 
-	assert.Equal(t, RunCancelled{ID: q.RunID, Name: "daily", By: "alice", CancellationReason: "bad data", Attempts: attempts},
-		q.Cancel())
+	assert.Equal(t, RunCancelled{ID: q.RunID, Name: "daily", By: "alice", CancellationReason: "bad data", Attempts: []CancelledAttempt{
+		{TaskID: a, Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b", Timeout: 90 * time.Minute},
+		{TaskID: b, Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1", Timeout: 2 * time.Hour},
+	}}, q.Cancel(TaskDefaults{MaxRetries: 2, Timeout: 2 * time.Hour}))
 }
 
 // A question about the attempt of a load that overrides the seed's full
