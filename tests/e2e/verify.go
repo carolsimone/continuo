@@ -49,9 +49,9 @@ func verifyWorkerCreatedJobs(
 		}
 
 		return containsAll(deployedTables, expectedTables), nil
-	}, fmt.Sprintf("Timeout waiting for execution-controller to deploy %d jobs", len(expectedTables)))
+	}, fmt.Sprintf("Timeout waiting for the worker to create %d jobs", len(expectedTables)))
 
-	t.Logf("✅ execution-controller deployed %d jobs", len(expectedTables))
+	t.Logf("✅ the worker created %d jobs", len(expectedTables))
 }
 
 // verifyJobsCompleted checks that all tasks have reached 'succeeded' status in
@@ -134,7 +134,7 @@ func verifyFullTopologyExecution(
 	for i, level := range levels {
 		t.Logf("Verifying level %d: %v", i, level)
 
-		// Wait for execution-controller to deploy these jobs
+		// Wait for the worker to create these jobs
 		verifyWorkerCreatedJobs(t, ctx, clients, level, testScheduleName)
 
 		// Wait for jobs to complete

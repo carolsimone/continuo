@@ -893,8 +893,8 @@ A refusal of the dbt-commands configuration depends on the file the process load
 An acknowledged attempt the configuration refuses may run on the worker, made while the configuration defined the command, so it is claimed from the tenant's worker like any other, and `run-controller` never releases the node's write lease while a pod made under the earlier configuration may still write.
 
 A dispatch of a fenced run that holds no row of its attempt, nor of a later attempt of its task, writes no Run.
-When run-controller knows the attempt as `dispatched`, or in a status no running attempt has, or its tenant has no worker, the attempt is stored `done` with the outcome `stopped` and reported `stopped`, since no Run of it was written or no worker could run it.
-When run-controller knows it as `queued` or `running` and its tenant has a worker, the worker may run it with its record lost: its row is rebuilt `terminating` on that worker and reported `queued`, and the same transaction names it in the worker's StopRun of the run, so only the worker's answer (its exit record, or `unknown_attempt`, which ends it `stopped`) settles it.
+When run-controller knows the attempt as `dispatched`, or in a status that is not acknowledged, or its tenant has no worker, the attempt is stored `done` with the outcome `stopped` and reported `stopped`, since no Run of it was written or no worker could run it.
+When run-controller knows it as acknowledged (`queued` or `running`, `model.Acknowledged`) and its tenant has a worker, the worker may run it with its record lost: its row is rebuilt `terminating` on that worker and reported `queued`, and the same transaction names it in the worker's StopRun of the run, so only the worker's answer (its exit record, or `unknown_attempt`, which ends it `stopped`) settles it.
 The handler logs each case; an attempt stored `stopped` is counted in `continuo_attempts_stopped_total` once the transaction commits, and one its worker is asked to stop once the worker's answer stops it.
 
 The run's hold makes the fence and a dispatch of the same run meet.
@@ -964,7 +964,7 @@ Every other gate reads the fence:
 
 | Gate | A fenced run |
 |---|---|
-| `TaskDispatchHandler` | a held row is answered with its last report; otherwise the attempt is stored `stopped` and no Run is written (see "On `task.dispatch:v1`") |
+| `TaskDispatchHandler` | a held row is answered with its last report; otherwise no Run is written: the attempt is stored `stopped`, or, known as acknowledged and of a tenant with a worker, rebuilt `terminating` and named in that worker's StopRun (see "On `task.dispatch:v1`") |
 | The claim (`reserveNextQuery`) | a production row of a fenced run is never due, so no Job capacity is taken for it |
 | The launch (`Dispatcher.launch`) | re-reads the fence under the row lock; a fenced reserved row is handed to no worker and ends `done`, outcome `stopped`, with a `stopped` report (`Dispatcher.stopFenced`, `Deployment.StopBeforeLaunch`), counted in `continuo_attempts_stopped_total` once the launch commits |
 | The worker | refuses a later Run of a run a StopRun stopped (`run_fenced`), which ends the attempt stopped |

@@ -192,15 +192,15 @@ func (h *TaskDispatchHandler) fullRefreshProblem(cmd command.DeployTask) (pkgmod
 }
 
 // acceptFenced answers a dispatch of a fenced run that holds no record of the
-// attempt. An attempt run-controller knows as queued or running, of a tenant
-// with a worker, may run on that worker, its record lost: the worker is asked
-// to stop it (askWorkerToStop). Any other is stored done with the outcome
-// stopped and reported stopped: one known as dispatched had no Run written,
-// one of a tenant with no worker had no worker to run it, and no other status
-// is one of an attempt that runs.
+// attempt. An attempt run-controller knows as acknowledged (queued or
+// running), of a tenant with a worker, may run on that worker, its record
+// lost: the worker is asked to stop it (askWorkerToStop). Any other is stored
+// done with the outcome stopped and reported stopped: one known as dispatched
+// had no Run written, one of a tenant with no worker had no worker to run it,
+// and one known in any other status was never acknowledged.
 func (h *TaskDispatchHandler) acceptFenced(ctx context.Context, u uow.UnitOfWork, evt events.TaskDispatch, cmd command.DeployTask,
 	procID *uuid.UUID, now time.Time) error {
-	if evt.KnownStatus == pkgmodel.AttemptStatusQueued || evt.KnownStatus == pkgmodel.AttemptStatusRunning {
+	if model.Acknowledged(evt.KnownStatus) {
 		worker, hasWorker, err := u.WorkerIntentsRepo().WorkerOf(ctx, cmd.TenantID)
 		if err != nil {
 			return err

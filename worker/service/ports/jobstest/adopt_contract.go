@@ -103,7 +103,7 @@ func RunAdoptContract(t *testing.T, newCluster func(t *testing.T) AdoptCluster) 
 			for _, intent := range []uint64{7, 9} {
 				go func() {
 					<-start
-					held, adopted, err := c.Adopt(ctx, "a-1", intent, job)
+					held, adopted, err := c.Adopt(ctx, fmt.Sprintf("a-%d", i), intent, job)
 					answers <- answer{held, adopted, err}
 				}()
 			}

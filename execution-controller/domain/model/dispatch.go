@@ -62,6 +62,12 @@ func DecideDispatch(held, laterHeld bool, problem, configRefusal pkgmodel.Failur
 	return ClaimFromWorker
 }
 
+// Acknowledged reports whether run-controller knows an attempt in
+// knownStatus as acknowledged by execution-controller: queued or running.
+func Acknowledged(knownStatus pkgmodel.AttemptStatus) bool {
+	return knownStatus == pkgmodel.AttemptStatusQueued || knownStatus == pkgmodel.AttemptStatusRunning
+}
+
 // maxJobNameLen is the longest name of the Job the worker creates: Kubernetes
 // copies it into a label value, which holds at most 63 characters.
 const maxJobNameLen = 63
@@ -96,8 +102,7 @@ func DispatchProblem(cmd command.DeployTask, knownStatus pkgmodel.AttemptStatus)
 	problem := ""
 	digestErr := pkgmodel.ValidateImageDigest(cmd.ImageDigest)
 	switch {
-	case knownStatus != pkgmodel.AttemptStatusDispatched && knownStatus != pkgmodel.AttemptStatusQueued &&
-		knownStatus != pkgmodel.AttemptStatusRunning:
+	case knownStatus != pkgmodel.AttemptStatusDispatched && !Acknowledged(knownStatus):
 		problem = fmt.Sprintf("known_status %q is not dispatched, queued or running", knownStatus)
 	case len(cmd.JobName) > maxJobNameLen || !jobNamePattern.MatchString(cmd.JobName):
 		problem = fmt.Sprintf("job_name %q is not a Kubernetes name: 1 to %d lowercase letters, digits or dashes, starting and ending with a letter or digit",
