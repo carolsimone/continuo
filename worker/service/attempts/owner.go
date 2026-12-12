@@ -776,15 +776,19 @@ func (o *Owner) check(ctx context.Context, name string) {
 
 // judgement returns how the worker judges the attempt h at now when obs
 // shows that it cannot start (a start error, when its recipe stops on one),
-// that no container started within its start timeout, or that it ran grace
-// past its deadline; ends is false when none holds. It reads only what does
-// not change while the worker follows h.
+// that no container started within its start timeout while its deadline has
+// not passed, or that it ran grace past its deadline; ends is false when none
+// holds. Past its deadline Kubernetes ends the Job itself, and its ending is
+// the deadline's, so no start timeout is judged then: a Job the worker
+// adopted carries its deadline as its start timeout, and at that deadline a
+// live read can find its pods already gone. It reads only what does not
+// change while the worker follows h.
 func (h *held) judgement(obs attempt.Observation, now time.Time, grace time.Duration) (j attempt.Judged, ends bool) {
 	age := now.Sub(h.createdAt)
 	switch ending, text, stuck := obs.StartError(); {
 	case stuck && h.stopOnStartError:
 		return attempt.Judged{Ending: ending, Text: text}, true
-	case !obs.Started() && age >= h.startTimeout:
+	case !obs.Started() && age >= h.startTimeout && age < h.deadline:
 		return attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: obs.StartTimeoutText(h.startTimeout)}, true
 	case age >= h.deadline+grace:
 		return attempt.Judged{Ending: pkgmodel.WorkerEndingDeadlineExceeded,
