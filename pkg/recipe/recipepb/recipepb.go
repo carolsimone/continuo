@@ -11,6 +11,7 @@
 package recipepb
 
 import (
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
@@ -22,15 +23,16 @@ func ToProto(r recipe.Recipe) *workerv1.Recipe {
 	out := &workerv1.Recipe{Version: r.Version, Scratch: r.Scratch, Job: &workerv1.RecipeJob{
 		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels, StartTimeoutSeconds: r.Job.StartTimeoutSeconds,
 		DeadlineSeconds: r.Job.DeadlineSeconds, StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix,
+		Project: r.Job.Project,
 	}}
 	for _, c := range r.Containers {
 		pc := &workerv1.RecipeContainer{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command,
-			Secrets: c.Secrets, Profile: string(c.Profile)}
+			Profile: string(c.Profile)}
 		for _, e := range c.Env {
 			pc.Env = append(pc.Env, &workerv1.EnvVar{Name: e.Name, Value: e.Value})
 		}
-		for _, k := range c.SecretKeys {
-			pc.SecretKeys = append(pc.SecretKeys, &workerv1.RecipeSecretKey{Env: k.Env, Secret: k.Secret, Key: k.Key})
+		for _, role := range c.Roles {
+			pc.Roles = append(pc.Roles, &workerv1.RecipeRole{Name: string(role.Name), Secret: role.Secret})
 		}
 		for _, m := range c.Mounts {
 			pc.Mounts = append(pc.Mounts, &workerv1.Mount{Scratch: m.Scratch, Path: m.Path, ReadOnly: m.ReadOnly})
@@ -53,15 +55,16 @@ func FromProto(r *workerv1.Recipe) recipe.Recipe {
 	out := recipe.Recipe{Version: r.GetVersion(), Scratch: r.GetScratch(), Job: recipe.Job{
 		Name: j.GetName(), Kind: j.GetKind(), Labels: j.GetLabels(), StartTimeoutSeconds: j.GetStartTimeoutSeconds(),
 		DeadlineSeconds: j.GetDeadlineSeconds(), StopOnStartError: j.GetStopOnStartError(), Fix: j.GetFix(),
+		Project: j.GetProject(),
 	}}
 	for _, c := range r.GetContainers() {
 		rc := recipe.Container{Name: c.GetName(), Init: c.GetInit(), Image: c.GetImage(), Command: c.GetCommand(),
-			Secrets: c.GetSecrets(), Profile: recipe.Profile(c.GetProfile())}
+			Profile: recipe.Profile(c.GetProfile())}
 		for _, e := range c.GetEnv() {
 			rc.Env = append(rc.Env, recipe.EnvVar{Name: e.GetName(), Value: e.GetValue()})
 		}
-		for _, k := range c.GetSecretKeys() {
-			rc.SecretKeys = append(rc.SecretKeys, recipe.SecretKey{Env: k.GetEnv(), Secret: k.GetSecret(), Key: k.GetKey()})
+		for _, role := range c.GetRoles() {
+			rc.Roles = append(rc.Roles, recipe.Role{Name: model.SecretRole(role.GetName()), Secret: role.GetSecret()})
 		}
 		for _, m := range c.GetMounts() {
 			rc.Mounts = append(rc.Mounts, recipe.Mount{Scratch: m.GetScratch(), Path: m.GetPath(), ReadOnly: m.GetReadOnly()})

@@ -126,6 +126,27 @@ func TestSeedBuildResultDTO_CarriesACandidateSchemaNotCreated(t *testing.T) {
 	}
 }
 
+// A compile or seed-build result whose recipe the worker refused says so, and
+// the handler's input carries it with the worker's sentence.
+func TestLegResultDTOs_CarryARecipeTheWorkerRefused(t *testing.T) {
+	payload := `{"release_id":"rel-5","status":"failed","per_node":[{"node_id":"core","status":"failed"}],` +
+		`"recipe_refused":true,"error_detail":"refused (unknown_secret_role): container compile names the role warehouse_verify"}`
+	var compile compileResultDTO
+	if err := decodePayload(goredis.XMessage{Values: map[string]any{"payload": payload}}, &compile); err != nil {
+		t.Fatalf("decodePayload: %v", err)
+	}
+	if in := compile.toInput(); !in.RecipeRefused || in.ErrorDetail == "" {
+		t.Errorf("compile: want the refusal and its sentence, got %+v", in)
+	}
+	var seed seedBuildResultDTO
+	if err := decodePayload(goredis.XMessage{Values: map[string]any{"payload": payload}}, &seed); err != nil {
+		t.Fatalf("decodePayload: %v", err)
+	}
+	if in := seed.toInput(); !in.RecipeRefused || in.ErrorDetail == "" {
+		t.Errorf("seed build: want the refusal and its sentence, got %+v", in)
+	}
+}
+
 // A payload with no per_node key leaves the input's slice nil, and one with an
 // empty array leaves it non-nil: the rejection body the leg emits repeats that
 // difference as null vs [].

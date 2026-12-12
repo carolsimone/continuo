@@ -14,17 +14,16 @@ import (
 
 // recipeKinds builds the recipe, containers and scratch folders, of every
 // Job kind the worker runs for execution-controller, with every storage
-// setting present so each container that can carry the storage keys does.
+// setting of execution-controller's own present, so a container that took
+// one from it would carry it.
 func recipeKinds(t *testing.T) map[string]recipe.Recipe {
 	t.Helper()
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/x/continuo-python-runtime-postgres:test")
 	t.Setenv("S3_BUCKET", "continuo-artifacts")
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
 	t.Setenv("AWS_DEFAULT_REGION", "us-east-1")
 	t.Setenv("AWS_ACCESS_KEY_ID", "plain-access-key")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "plain-secret-key")
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v1.2.3")
 
 	recipes := map[string]recipe.Recipe{}
@@ -108,60 +107,24 @@ func TestRecipeContainersCarryNoPlainCredentials(t *testing.T) {
 	}
 }
 
-// The storage keys of a container are keys of the Secret JOB_S3_SECRET_NAME
-// names, under the keys the chart sets.
-func TestStorageKeysComeFromTheJobSecret(t *testing.T) {
-	t.Setenv("AWS_ACCESS_KEY_ID", "plain-access-key")
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-
-	t.Run("default keys", func(t *testing.T) {
-		t.Setenv("JOB_S3_ACCESS_KEY_ID_KEY", "")
-		t.Setenv("JOB_S3_SECRET_ACCESS_KEY_KEY", "")
-		var c recipe.Container
-		withStorageKeys(&c)
-		assert.Equal(t, []recipe.SecretKey{
-			{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "AWS_ACCESS_KEY_ID"},         //nolint:gosec // G101: names of a Secret and its key, not a value
-			{Env: "AWS_SECRET_ACCESS_KEY", Secret: "continuo-job-s3", Key: "AWS_SECRET_ACCESS_KEY"}, //nolint:gosec // G101: names of a Secret and its key, not a value
-		}, c.SecretKeys)
-		for _, name := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} {
-			assert.NotContains(t, envMap(c.Env), name, "a key is never a plain value")
+// No recipe holds a storage address or a storage key: a python-csv node's
+// container names the csv_source role, which the worker maps to the store's
+// keys, endpoint and region, so a team's CSVs may live in a store other than
+// continuo's, and execution-controller's own storage settings reach no Job.
+func TestNoRecipeHoldsAStorageAddressOrAKey(t *testing.T) {
+	for kind, r := range recipeKinds(t) {
+		for _, c := range r.Containers {
+			for _, name := range []string{"S3_ENDPOINT_URL", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} {
+				assert.NotContains(t, envMap(c.Env), name, "%s: container %s", kind, c.Name)
+			}
 		}
-	})
-
-	t.Run("keys named by the environment", func(t *testing.T) {
-		t.Setenv("JOB_S3_ACCESS_KEY_ID_KEY", "access")
-		t.Setenv("JOB_S3_SECRET_ACCESS_KEY_KEY", "secret")
-		var c recipe.Container
-		withStorageKeys(&c)
-		id, ok := secretKeyFor(c, "AWS_ACCESS_KEY_ID")
-		require.True(t, ok)
-		secret, ok := secretKeyFor(c, "AWS_SECRET_ACCESS_KEY")
-		require.True(t, ok)
-		assert.Equal(t, "access", id.Key)
-		assert.Equal(t, "secret", secret.Key)
-	})
-}
-
-// Without a Job Secret a container carries no storage key and uses the SDK's
-// default credential chain; the endpoint and region stay plain values.
-func TestNoStorageKeysWithoutAJobSecret(t *testing.T) {
-	t.Setenv("JOB_S3_SECRET_NAME", "")
-	t.Setenv("AWS_ACCESS_KEY_ID", "plain-access-key")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "plain-secret-key")
-	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
-	t.Setenv("AWS_DEFAULT_REGION", "us-east-2")
-
-	var c recipe.Container
-	withStorageKeys(&c)
-	assert.False(t, setsEnv(c, "AWS_ACCESS_KEY_ID"))
-	assert.False(t, setsEnv(c, "AWS_SECRET_ACCESS_KEY"))
-	assert.Equal(t, []recipe.EnvVar{{Name: "S3_ENDPOINT_URL", Value: "http://minio:9000"}, {Name: "AWS_DEFAULT_REGION", Value: "us-east-2"}}, c.Env)
+	}
 }
 
 // Every recipe of every kind is one the worker can follow.
 func TestEveryRecipeKindIsOneTheWorkerCanFollow(t *testing.T) {
 	for kind, r := range recipeKinds(t) {
-		r.Job = recipe.Job{Name: "job", Kind: recipe.KindTask, StartTimeoutSeconds: 1, DeadlineSeconds: 1}
+		r.Job = recipe.Job{Name: "job", Kind: recipe.KindTask, Project: "core", StartTimeoutSeconds: 1, DeadlineSeconds: 1}
 		assert.NoError(t, r.Check(), kind)
 	}
 }

@@ -353,7 +353,7 @@
             "envFrom": [
               {
                 "secretRef": {
-                  "name": "continuo-warehouse"
+                  "name": "warehouse-verify-sales"
                 }
               }
             ],
@@ -488,7 +488,7 @@
             "envFrom": [
               {
                 "secretRef": {
-                  "name": "continuo-warehouse"
+                  "name": "warehouse-verify-sales"
                 }
               }
             ],
@@ -561,7 +561,7 @@
             "envFrom": [
               {
                 "secretRef": {
-                  "name": "continuo-warehouse"
+                  "name": "warehouse-verify-sales"
                 }
               }
             ],
@@ -696,7 +696,7 @@
             "envFrom": [
               {
                 "secretRef": {
-                  "name": "continuo-warehouse"
+                  "name": "warehouse-verify-sales"
                 }
               }
             ],
@@ -773,7 +773,7 @@
             "envFrom": [
               {
                 "secretRef": {
-                  "name": "continuo-warehouse"
+                  "name": "warehouse-verify-sales"
                 }
               }
             ],

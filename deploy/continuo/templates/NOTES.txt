@@ -29,7 +29,7 @@ UPGRADE NOTES
   reloaded; a Python project is released as "python", built on
   continuo-python-runtime 0.13.0 or later. The steps are in deploy/README.md,
   "Re-baseline after a fingerprint change".
-  The default validation image is now v0.18.0.
+  The default validation image is now v0.18.1.
   An overridden dbt-commands file whose run commands parse with other --vars,
   --target, --profile, --profiles-dir or --project-dir values than its compile
   command stops execution-controller from starting, and so does one whose
@@ -68,12 +68,14 @@ UPGRADE NOTES
   buildx imagetools create, crane copy), to keep the digest. With
   global.imageRegistry "" (side-loaded images) images stay named by tag.
 
-  A validation.imageTag below v0.18.0 fails the render: a runner below v0.15.0
+  A validation.imageTag below v0.18.1 fails the render: a runner below v0.15.0
   knows neither the dependents check's op dependents_check nor build_from_prod,
   one below v0.17.0 exits 2 in a report-mode dependents check it cannot run,
   which fails the seed's load, and one below v0.18.0 cannot read the compiled
   SQL or spec a validation Job stages for it, so every release check of a
-  changed node fails. Re-pin it to v0.18.0 or later, or drop the
+  changed node fails, and on Postgres one below v0.18.1 runs CREATE SCHEMA
+  with a project's verify login, which may create none, so every fix's release
+  check fails. Re-pin it to v0.18.1 or later, or drop the
   override to track the chart's default (an upgrade with --reuse-values keeps
   the earlier chart's default: use --reset-then-reuse-values). A components
   entry that sets VALIDATION_IMAGE to anything but __VALIDATION_IMAGE__ fails
@@ -198,6 +200,32 @@ run-controller never retries; the message names the rule. Before the upgrade:
 
 {{- if .Release.IsUpgrade }}
 
+BREAKING: a recipe names secret roles, not Secrets. The worker maps each
+project's roles in worker.secretRoles and refuses every Job of a project that
+names a role it does not map (unknown_secret_role): there is no default
+login. Before the upgrade, map every project that runs Jobs: its warehouse
+login (warehouse), its login for a fix's release check, which reads what
+the project reads and creates only in candidate schemas (warehouse_verify), a python-csv node's store (csv_source) and the API Secrets
+its Python nodes name (api_secret). validation.warehouseSecret and
+execution.jobS3Secret are gone: remove them from your values, which the chart
+otherwise refuses. Map csv_source to the Secret execution.jobS3Secret named,
+with its keys and the store's endpoint and region. With
+validation.createWarehouseSecret the chart now names its Secret
+<release>-warehouse-validation whatever validation.warehouseSecret said, and
+the upgrade removes one under another name: map the roles to the new name.
+Finish or reject every release check in flight first: a Run written before
+the upgrade is refused recipe_unsupported, and a Python release's leg
+requested before it, which names no releasing project, fails.
+deploy/WAREHOUSE-LOGINS.md says how to upgrade from one shared login and
+shows the grants each login needs on Postgres, Trino and DuckDB.
+{{- if empty (.Values.worker | default dict).secretRoles }}
+worker.secretRoles is empty: every Job that reaches the warehouse is refused
+until you map its project.
+{{- end }}
+{{- end }}
+
+{{- if .Release.IsUpgrade }}
+
 BREAKING: a type file counts the drafts a cluster gets in one try with the
 key drafts. If agentRemediation.files holds a type file, rename its
 agent.rounds to agent.drafts before the upgrade, and in a fixture write the
@@ -284,9 +312,8 @@ is missing or has more rights than its own.
 {{- range $svc, $_ := (include "continuo.postgres.componentDatabases" . | fromJson) }}
   {{ (include "continuo.postgres.login" (dict "root" $ "svc" $svc) | fromJson).username }} ({{ $svc }})
 {{- end }}
-dbt and the validation runner sign in with the warehouse Secret
-validation.warehouseSecret, which is yours: the chart builds one only for the
-bundled Postgres.
+Each project's Jobs sign in with the login Secrets worker.secretRoles maps
+for it, which are yours: the chart builds one only for the bundled Postgres.
 {{- end }}
 
 {{- if and .Release.IsUpgrade (not .Values.redis.enabled) (eq (include "continuo.redis.mode" .) "perComponent") }}

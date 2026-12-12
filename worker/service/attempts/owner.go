@@ -23,6 +23,7 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -55,8 +56,10 @@ type Config struct {
 	// Default 2 minutes.
 	StoreWait time.Duration
 	// DeadlineGrace is how long past a Job's deadline the worker waits for
-	// Kubernetes to stop it before it deletes the Job itself. Default 30
-	// seconds.
+	// Kubernetes to stop it before it deletes the Job itself. Default 60
+	// seconds: Kubernetes gives the pod workerprotocol.PodStopGrace (30
+	// seconds) to exit after the deadline, and the worker waits 30 seconds
+	// more.
 	DeadlineGrace time.Duration
 	// StopPoll is how often acting on a Stop reads the pods of the stopped
 	// attempt while it waits for them to finish, and StopWarn how often it
@@ -82,7 +85,7 @@ func (c Config) withDefaults() Config {
 	def(&c.Cleanup, time.Minute)
 	def(&c.CreateBackoff, time.Second)
 	def(&c.StoreWait, 2*time.Minute)
-	def(&c.DeadlineGrace, 30*time.Second)
+	def(&c.DeadlineGrace, workerprotocol.PodStopGrace+30*time.Second)
 	def(&c.StopWarn, time.Minute)
 	def(&c.StopPoll, 500*time.Millisecond)
 	if c.CreateTries <= 0 {
@@ -140,8 +143,8 @@ type Owner struct {
 }
 
 // held is one attempt whose Job the worker follows. Owner.mu guards the
-// fields that change while the worker follows it: judged, deleted, running
-// and finishing.
+// fields that change while the worker follows it: judged, deleted, running,
+// seenStarted and finishing.
 type held struct {
 	name, attempt    string
 	run              string
@@ -165,6 +168,12 @@ type held struct {
 	deleted bool
 	// running is the main container's start, nil until it was reported.
 	running *protocol.ContainerRunning
+	// seenStarted is true once a read showed a container of the attempt
+	// started. The start timeout no longer applies then, even to a read that
+	// shows no pod: Kubernetes deletes the pods of a Job at its deadline
+	// before it marks the Job failed. It lives in memory only: a restarted
+	// worker starts with it false.
+	seenStarted bool
 	// finishing is true while the attempt's log is delivered and its record
 	// sealed.
 	finishing bool
@@ -418,7 +427,7 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	recordLog := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
 	recordLog.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
-		"containers", containerLines(run.Recipe))
+		"project", run.Recipe.Job.Project, "containers", containerLines(run.Recipe))
 	runID := run.Recipe.Job.Labels[recipe.RunLabel]
 	o.mu.Lock()
 	_, fenced := o.fenced[runID]
@@ -723,13 +732,16 @@ func (o *Owner) check(ctx context.Context, name string) {
 		o.mu.Unlock()
 		return
 	}
-	judged := h.judged
+	judged, seenStarted := h.judged, h.seenStarted
 	o.mu.Unlock()
 	obs, err := o.jobs.Observe(ctx, name)
 	if err != nil {
 		o.logger.Warn("Reading the Job failed; read again at the next check", "job_name", name, "error", err)
 		return
 	}
+	// A start the copy shows counts for the live read too, which may come
+	// after Kubernetes deleted the pod.
+	seenStarted = seenStarted || obs.Started()
 	// One time for the whole check, so the attempt is judged to end only on
 	// what the live read shows, never on a later look at the copy.
 	now := o.now()
@@ -737,7 +749,7 @@ func (o *Owner) check(ctx context.Context, name string) {
 		if judged != nil {
 			return attempt.Judged{}, false
 		}
-		return h.judgement(obs, now, o.cfg.DeadlineGrace)
+		return h.judgement(obs, now, o.cfg.DeadlineGrace, seenStarted)
 	}
 	j, ends := wouldEnd(obs)
 	live := false
@@ -748,6 +760,11 @@ func (o *Owner) check(ctx context.Context, name string) {
 		}
 		live = true
 		j, ends = wouldEnd(obs)
+	}
+	if seenStarted = seenStarted || obs.Started(); seenStarted {
+		o.mu.Lock()
+		h.seenStarted = true
+		o.mu.Unlock()
 	}
 	if since, started := obs.MainRunningSince(); started {
 		o.reportRunning(h, mainName(obs), since)
@@ -777,14 +794,16 @@ func (o *Owner) check(ctx context.Context, name string) {
 // judgement returns how the worker judges the attempt h at now when obs
 // shows that it cannot start (a start error, when its recipe stops on one),
 // that no container started within its start timeout, or that it ran grace
-// past its deadline; ends is false when none holds. It reads only what does
-// not change while the worker follows h.
-func (h *held) judgement(obs attempt.Observation, now time.Time, grace time.Duration) (j attempt.Judged, ends bool) {
+// past its deadline; ends is false when none holds. seenStarted is whether an
+// earlier read showed a container started, which a read with no pod left
+// does not undo. It reads only what does not change while the worker follows
+// h.
+func (h *held) judgement(obs attempt.Observation, now time.Time, grace time.Duration, seenStarted bool) (j attempt.Judged, ends bool) {
 	age := now.Sub(h.createdAt)
 	switch ending, text, stuck := obs.StartError(); {
 	case stuck && h.stopOnStartError:
 		return attempt.Judged{Ending: ending, Text: text}, true
-	case !obs.Started() && age >= h.startTimeout:
+	case !seenStarted && !obs.Started() && age >= h.startTimeout:
 		return attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: obs.StartTimeoutText(h.startTimeout)}, true
 	case age >= h.deadline+grace:
 		return attempt.Judged{Ending: pkgmodel.WorkerEndingDeadlineExceeded,

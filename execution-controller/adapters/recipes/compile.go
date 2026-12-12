@@ -74,7 +74,8 @@ func dbtLogPath(container string) string { return dbtTargetDir + "/" + container
 //     and writes the paths the fix removes to /shared/overlay-delete-paths;
 //   - "extras-script": the s3-sidecar image copies /compile_extras.py into
 //     /shared;
-//   - "compile": the team image runs compileArgv with the warehouse login and
+//   - "compile": the team image runs compileArgv with the project's login (its
+//     verify login in a fix's release check, loginRole) and
 //     DBT_TARGET_PATH=/compile-target;
 //   - "compile-extras": the team image's Python runs the script against the
 //     manifest dbt wrote and the project the compile command names (its
@@ -83,7 +84,7 @@ func dbtLogPath(container string) string { return dbtTargetDir + "/" + container
 //     warehouse login;
 //   - when p.CandidateSchema is set, the parse-export leg, for prod and then
 //     for candidate (with DBT_TARGET_SCHEMA=<candidate schema>): "parse-<ctx>"
-//     runs parseArgv with the warehouse login and
+//     runs parseArgv with the same login and
 //     DBT_TARGET_PATH=/parse-<ctx>-target, so dbt exports its parse cache
 //     there; "parse-<ctx>-rehearsal" runs parseArgv again, reading that cache
 //     as a task's dbt container would, with its debug log in
@@ -128,10 +129,6 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 	if err != nil {
 		return legPlan{}, err
 	}
-	warehouse, err := warehouseSecret("compile job for project " + p.ProjectName)
-	if err != nil {
-		return legPlan{}, err
-	}
 	extrasURI, err := besideManifest(p.ManifestS3URI, compileExtrasName)
 	if err != nil {
 		return legPlan{}, err
@@ -143,7 +140,7 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 
 	b := compilePodBuilder{
 		teamImage: teamImage,
-		warehouse: warehouse,
+		login:     loginRole(p.Fix),
 		staged:    p.laysFixCode(),
 	}
 	b.plan.pod.scratch = []string{sharedScratch, dbtTargetScratch, compileTargetScratch}
@@ -238,7 +235,9 @@ func keptProdParseCache(p legParams) string {
 type compilePodBuilder struct {
 	plan      legPlan
 	teamImage string
-	warehouse string
+	// login is the role of every dbt container: the verify login in a fix's
+	// release check, whose dbt runs the fix's code.
+	login recipe.Role
 	// staged is true for a fix's release check: each team-image container
 	// works on a copy of the project with the fix's overlay laid over it.
 	staged bool
@@ -286,7 +285,7 @@ func (b *compilePodBuilder) team(c recipe.Container) {
 }
 
 // dbt adds a team-image container named name that runs t.argv with the
-// warehouse login and t's environment, writing only into scratch folders: its
+// project's login (b.login) and t's environment, writing only into scratch folders: its
 // target path, the folder t.scratch mounted at t.dir (DBT_TARGET_PATH), and
 // its log path (DBT_LOG_PATH, a folder of its own, dbtLogPath).
 func (b *compilePodBuilder) dbt(name string, t argvTarget) {
@@ -296,7 +295,7 @@ func (b *compilePodBuilder) dbt(name string, t argvTarget) {
 		Name:    name,
 		Command: t.argv,
 		Env:     env,
-		Secrets: []string{b.warehouse},
+		Roles:   []recipe.Role{b.login},
 		Mounts:  []recipe.Mount{scratchMount(t.scratch, t.dir, false), dbtTargetMount(false)},
 	})
 }

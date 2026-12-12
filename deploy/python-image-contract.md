@@ -66,29 +66,31 @@ declared columns, and performs the only write.
 | `TABLE_NAME` | The target table. Must match the selected node's `table`. |
 | `TARGET_SCHEMA` | The node's declared schema. Must match the selected node's `schema`. There is **no fallback** — `SCHEMA` and `DBT_TARGET_SCHEMA` are dbt names and are deliberately not set. |
 
-Plus the warehouse connection: the operator-owned warehouse Secret
-(`validation.warehouseSecret`, the company's warehouse login; in the bundled
-quickstart the login `continuo_warehouse`) is attached to your container
-verbatim via `envFrom`, exactly as for dbt images, so the
+Plus the warehouse connection: the login Secret `worker.secretRoles` maps your
+project's `warehouse` role to (the company's login for your project, or, in a
+fix's release check, its `warehouse_verify` login) is attached to your
+container verbatim via `envFrom`, exactly as for dbt images, so the
 runtime adapter baked into your image reads the deployment engine's native keys
 (`POSTGRES_HOST` / `POSTGRES_DB` / `POSTGRES_USER` / …, or that engine's
 equivalents). A missing one fails the node with a `LoadError`.
 
 A `python-api` node may also name a `continuo-api-*` Secret (`secret_ref` in its
-contract). That Secret is attached through `envFrom` as well, listed before the
-warehouse Secret, so its keys reach your container as env vars and a warehouse
-key of the same name wins. An explicitly set variable (`NODE_ID`, `TABLE_NAME`,
+contract), which your project's `api_secret` list in `worker.secretRoles` must
+name. That Secret is attached through `envFrom` as well, listed before the
+login Secret, so its keys reach your container as env vars and a login key of
+the same name wins. An explicitly set variable (`NODE_ID`, `TABLE_NAME`,
 `TARGET_SCHEMA`) beats both.
 
 `CONTRACT_DIR` and `APP_ROOT` are **not** set by execution-controller — the runtime base
 image declares them, because the image owns its own layout.
 
-A `python-csv` node's container also receives the four variables its harness
-needs to read the node's CSV source itself: `S3_ENDPOINT_URL` and
-`AWS_DEFAULT_REGION`, and `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
-which Kubernetes reads from two keys of the install's Job storage Secret
-(`execution.jobS3Secret`); continuo names the Secret and the keys, never the
-values, and the CSV never passes through continuo.
+A `python-csv` node's container also receives what its harness needs to read
+the node's CSV source itself, from your project's `csv_source` role in
+`worker.secretRoles`: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, which
+Kubernetes reads from the keys of the Secret the role names, and
+`S3_ENDPOINT_URL` and `AWS_DEFAULT_REGION` as its plain values. continuo names
+the Secret and the keys, never the values, and the CSV never passes through
+continuo.
 
 Nothing else is injected. In particular the image of any other node never
 receives S3 credentials, and the pod has no init containers and no mounted

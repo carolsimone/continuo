@@ -68,9 +68,16 @@ type ValidationNode struct {
 // TenantID is the tenant of the request's envelope: the tenant the leg runs
 // for, which its deployments are stored under and its results published under.
 type ValidationRequested struct {
-	TenantID        string
-	OutboxEntryID   uuid.UUID
-	ReleaseID       string
+	TenantID      string
+	OutboxEntryID uuid.UUID
+	ReleaseID     string
+	// Project is the project the release check releases, whose roles every
+	// Job of the leg runs with, whichever project each node belongs to; Fix
+	// is true for a fix's release check, whose nodes built from the fix's code
+	// run with the project's verify login. Empty when the request names none:
+	// the handler then takes the project of the release's compile.
+	Project         string
+	Fix             bool
 	Mode            string
 	Nodes           []ValidationNode
 	NodeIDsInOrder  []string

@@ -14,6 +14,7 @@ reference.
 | Install from the published chart without cloning this repo | [OCI install](continuo/README.md#continuo-helm-chart) — `helm install continuo oci://ghcr.io/carolsimone/charts/continuo --version <X.Y.Z>` |
 | Run it in production with my own Postgres/Redis/Neo4j/S3/OIDC | [Production (BYO datastores)](continuo/README.md#2-production-bring-your-own-datastores) + [`values-byo.yaml.example`](continuo/values-byo.yaml.example) |
 | Create the Postgres and Redis logins continuo signs in with, and hand their passwords to the pods | [CREDENTIALS.md](CREDENTIALS.md) — every login, its rights, the statements and rules that create it, and env, file and Vault/CSI delivery |
+| Give each project its own warehouse logins and grants, and map them in `worker.secretRoles` | [WAREHOUSE-LOGINS.md](WAREHOUSE-LOGINS.md) — the secret roles, what each login needs, and grants for Postgres, Trino and DuckDB |
 | Understand the security posture before adopting | [SECURITY.md](SECURITY.md) and the chart's [Security defaults](continuo/README.md#3-security-defaults) |
 | Configure real OIDC authentication | [AUTH.md](AUTH.md) |
 | Release a project from my CD pipeline | [Releasing from CI](#releasing-from-ci-github-actions) — the public `/api/v1` API with a GitHub Actions token |

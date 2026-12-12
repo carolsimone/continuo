@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "job": {
     "name": "prod-sales-analytics-fx-rates-3f9c2a-a2",
     "kind": "task",
@@ -15,7 +15,8 @@
     },
     "start_timeout_seconds": 900,
     "deadline_seconds": 4500,
-    "stop_on_start_error": true
+    "stop_on_start_error": true,
+    "project": "sales"
   },
   "scratch": [
     "parse-cache",
@@ -66,8 +67,10 @@
           "value": "analytics.fx_rates"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse"
+        }
       ],
       "mounts": [
         {
@@ -128,8 +131,10 @@
           "value": "/dbt-logs"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse"
+        }
       ],
       "mounts": [
         {

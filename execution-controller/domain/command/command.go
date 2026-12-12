@@ -87,14 +87,21 @@ type ValidationDeployTask struct {
 	// TenantID is the tenant of the leg request the deployment came from; the
 	// leg's result is published under it. It is stored in the deployments
 	// row's tenant_id column, not in job_params.
-	TenantID    string
-	ReleaseID   string
-	NodeID      string
-	ProjectName string
-	SchemaName  string
-	TableName   string
-	NodeType    string
-	ImageTag    string
+	TenantID  string
+	ReleaseID string
+	NodeID    string
+	// ProjectName is the project of the node (a compile's: the releasing
+	// project); ReleaseProject is the project the release check releases,
+	// whose secret roles every Job of the check runs with.
+	ProjectName    string
+	ReleaseProject string
+	// Fix is true for a leg of a fix's release check, whose containers that
+	// run the fix's code run with the project's verify login.
+	Fix        bool
+	SchemaName string
+	TableName  string
+	NodeType   string
+	ImageTag   string
 	// ImageDigest is the digest of the team image, when the release named one:
 	// a compile or seed-build Job runs the team image by it. Empty otherwise.
 	ImageDigest          string
@@ -139,6 +146,10 @@ type WorkerJob struct {
 	// or the seed load's.
 	TenantID string
 	JobName  string
+	// Project is the project whose secret roles the Job runs with: the
+	// releasing project of a schema Job's release check, the seed's project of
+	// a dependents drop.
+	Project string
 	// Try numbers the tries of one schema Job or dependents drop from 1.
 	Try int
 
@@ -202,6 +213,8 @@ func (c ValidationDeployTask) ToValidationJobSpec() deploy.ValidationJobSpec {
 		ReleaseID:            c.ReleaseID,
 		NodeID:               c.NodeID,
 		ProjectName:          c.ProjectName,
+		ReleaseProject:       c.ReleaseProject,
+		Fix:                  c.Fix,
 		SchemaName:           c.SchemaName,
 		TableName:            c.TableName,
 		NodeType:             c.NodeType,

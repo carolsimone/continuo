@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -75,7 +76,7 @@ func (f *fixture) gatedLeg(t *testing.T) string {
 			require.NoError(t, d.HoldForSchema())
 			require.NoError(t, u.DeploymentsRepo().Add(ctx, d))
 		}
-		handed, err := f.jobs.CreateSchema(ctx, u, acme.TenantID, release, "_candidate_"+release, model.ModeValidation)
+		handed, err := f.jobs.CreateSchema(ctx, u, acme.TenantID, "sales", release, "_candidate_"+release, model.ModeValidation)
 		require.NoError(t, err)
 		if f.recipes.schemaErr == nil {
 			require.NotNil(t, handed)
@@ -204,6 +205,32 @@ func TestExit_ACreateThatFailsEveryTryFailsItsLegWithTheJobsMessage(t *testing.T
 	assert.Empty(t, f.reports(t))
 }
 
+// A create the worker refused before its Job ran (its project maps no
+// warehouse role) is not tried again, since no try can pass a rule of the
+// worker's settings: its leg fails at once, every row skipped, and the leg's
+// result says the schema was not created because the worker refused the
+// recipe, with the worker's sentence.
+func TestExit_ACreateTheWorkerRefusedFailsItsLegAtOnceAsARefusal(t *testing.T) {
+	f := newFixture(t)
+	release := f.gatedLeg(t)
+	first := f.tries(t, model.ModeSchemaCreate, release)[0]
+	text := "refused (unknown_secret_role): container ensure-schema names the role warehouse, which the worker's " +
+		"settings (WORKER_SECRET_ROLES) map to no Secret for the project shop"
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, first.ID(), model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused,
+		Refusal: pkgmodel.WorkerRefusalUnknownSecretRole, PlatformText: text, Digest: "sha256:" + uuid.NewString()}))
+
+	assert.Len(t, f.tries(t, model.ModeSchemaCreate, release), 1, "no try can pass a rule of the worker's settings")
+	assert.Equal(t, map[string]string{"model.shop.orders": "skipped", "model.shop.daily": "skipped"}, f.legStatuses(t, release))
+	results := f.legResults(t, release)
+	require.NotEmpty(t, results)
+	leg := results[len(results)-1]
+	assert.Equal(t, "complete", leg["kind"])
+	assert.Equal(t, true, leg["candidate_schema_not_created"])
+	assert.Equal(t, true, leg["recipe_refused"])
+	assert.Equal(t, text, leg["error_detail"])
+}
+
 // A schema Job's Run the worker never answered counts as a failed try: the
 // next try waits its turn, and no task's report is written.
 func TestFailUnansweredRuns_AnUnansweredSchemaJobIsTriedAgain(t *testing.T) {
@@ -323,4 +350,23 @@ func TestSettleStopsOfOfflineWorkers_AnAcceptedSchemaJobOfAnOfflineWorkerIsTried
 	assert.Contains(t, *tries[0].ErrorMessage(), "worker offline since ")
 	assert.Equal(t, model.StatusPending, tries[1].Status())
 	assert.Empty(t, f.reports(t))
+}
+
+// A schema create the worker refused with no sentence of its own still fails
+// its leg as a refusal, with a message that says the schema was not created,
+// so the release is never rejected for a reason a code change could fix.
+func TestExit_ACreateTheWorkerRefusedWithNoTextStillFailsItsLegAsARefusal(t *testing.T) {
+	f := newFixture(t)
+	release := f.gatedLeg(t)
+	first := f.tries(t, model.ModeSchemaCreate, release)[0]
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, first.ID(), model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused,
+		Refusal: pkgmodel.WorkerRefusalUnknownSecretRole, Digest: "sha256:" + uuid.NewString()}))
+
+	results := f.legResults(t, release)
+	require.NotEmpty(t, results)
+	leg := results[len(results)-1]
+	assert.Equal(t, true, leg["candidate_schema_not_created"])
+	assert.Equal(t, true, leg["recipe_refused"])
+	assert.Equal(t, "the worker refused the recipe of the schema Job that creates the candidate schema", leg["error_detail"])
 }

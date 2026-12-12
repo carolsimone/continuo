@@ -79,14 +79,21 @@ type JobSpec struct {
 // JobSpec it carries no adapter concerns such as the namespace; NodeType stays
 // a string so the domain port does not depend on pkg_model.
 type ValidationJobSpec struct {
-	JobName     string
-	ReleaseID   string
-	NodeID      string
-	ProjectName string
-	SchemaName  string
-	TableName   string
-	NodeType    string
-	ImageTag    string
+	JobName   string
+	ReleaseID string
+	NodeID    string
+	// ProjectName is the project of the leg's node (a compile's: the
+	// releasing project); ReleaseProject is the project the release check
+	// releases, whose secret roles every Job of the check runs with.
+	ProjectName    string
+	ReleaseProject string
+	// Fix is true for a leg of a fix's release check: the containers that run
+	// the fix's code run with the project's verify login.
+	Fix        bool
+	SchemaName string
+	TableName  string
+	NodeType   string
+	ImageTag   string
 	// ImageDigest is the digest of the team image, when the release named one:
 	// a compile or seed-build Job runs the team image by it. Empty otherwise.
 	ImageDigest          string

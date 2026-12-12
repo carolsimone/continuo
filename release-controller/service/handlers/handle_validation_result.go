@@ -23,8 +23,13 @@ type HandleValidationResultInput struct {
 	AggregateStatus string `json:"aggregate_status"`
 	// CandidateSchemaNotCreated is true when no node ran because the
 	// candidate schema could not be created; ErrorDetail then carries the
-	// schema Job's message.
+	// schema Job's message. RecipeRefused is true when the worker refused the
+	// recipe of a node's Job, or of the schema Job (with
+	// CandidateSchemaNotCreated), before it ran, by a rule of its own
+	// settings; ErrorDetail then carries the worker's sentence. It decides the
+	// reason over CandidateSchemaNotCreated.
 	CandidateSchemaNotCreated bool   `json:"candidate_schema_not_created,omitempty"`
+	RecipeRefused             bool   `json:"recipe_refused,omitempty"`
 	ErrorDetail               string `json:"error_detail,omitempty"`
 }
 
@@ -366,7 +371,8 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 		perNode = append(perNode, entry)
 	}
 
-	// execution-controller reports a node's outcome, never its error text, so,
+	// execution-controller reports a node's outcome, never its error text
+	// (only the worker's refusal of a node, as the leg's error_detail), so,
 	// unless the candidate schema could not be created, the operator-facing
 	// detail is what the topology can say: which nodes failed,
 	// how many were skipped because of them, and which changed nodes sit upstream
@@ -376,11 +382,27 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	// domain decides the reason, detail and failing nodes from that.
 	summary := release.SummarizeValidationFailure(len(r.ValidationNodeIDs()), notPassed, upstream)
 	rejection := release.DecideValidationRejection(outcomes, rebuilt, failing, summary)
-	if in.CandidateSchemaNotCreated {
+	switch {
+	case in.RecipeRefused && in.CandidateSchemaNotCreated:
+		// No node ran: the worker refused the schema Job's recipe by a rule of
+		// its own settings, so its sentence is the whole detail.
+		rejection = release.ValidationRejection{Reason: pkg_model.RejectReasonRecipeRefused,
+			Detail: in.ErrorDetail, FailingNodes: rejection.FailingNodes}
+	case in.CandidateSchemaNotCreated:
 		// No node ran: the warehouse refused the candidate schema, which no
 		// change to the release's code fixes.
 		rejection = release.ValidationRejection{Reason: pkg_model.RejectReasonCandidateSchemaNotCreated,
 			Detail: in.ErrorDetail, FailingNodes: rejection.FailingNodes}
+	case in.RecipeRefused:
+		// The worker refused a node's recipe before its Job ran, by a rule of
+		// its own settings, which no change to the release's code fixes and no
+		// log explains: its sentence, when it sent one, ends the detail.
+		detail := rejection.Detail
+		if in.ErrorDetail != "" {
+			detail += "; " + in.ErrorDetail
+		}
+		rejection = release.ValidationRejection{Reason: pkg_model.RejectReasonRecipeRefused,
+			Detail: detail, FailingNodes: rejection.FailingNodes}
 	}
 	if err := r.Fail(string(rejection.Reason), rejection.Detail, rejection.FailingNodes, now); err != nil {
 		return fmt.Errorf("transition to rejected: %w", err)

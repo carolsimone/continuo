@@ -367,6 +367,10 @@ vocabularies:
         const: CandidateSchemaNotCreated
         healable: false
         description: the release check could not create its candidate schema in the warehouse, so no node of the leg ran; the detail carries the schema Job's message (a missing right, an unreachable warehouse, an image that cannot be pulled), which no change to the release's code fixes.
+      - value: recipe_refused
+        const: RecipeRefused
+        healable: false
+        description: the worker refused the recipe of a Job of the release check before the Job ran, by a rule of its own settings (a secret role the project does not map, an image named by no digest or from a registry it does not allow, a deadline over its maximum, a file whose stamp does not match); the detail carries the worker's sentence, which names the rule, and the fix is a setting or a new release, not a change to the release's code.
 
   - name: validation_op
     const: ValidationOp
@@ -611,7 +615,27 @@ vocabularies:
         description: the recipe gives its Job a deadline longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
       - value: folder_refused
         const: FolderRefused
-        description: a container that does not carry every secret of a container with a secret writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
+        description: a container that does not carry every secret role of a container with a role writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
+      - value: unknown_secret_role
+        const: UnknownSecretRole
+        description: a container of the recipe names a secret role the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the recipe's project, or an api_secret Secret its project may not use, so the worker creates no Job.
+
+  - name: secret_role
+    const: SecretRole
+    description: What a container of a recipe needs a Secret for. A recipe names a container's roles, never a Secret, except an api_secret's; the worker's settings (WORKER_SECRET_ROLES, the chart's worker.secretRoles) map each project's roles to the Secrets the worker attaches by name and never reads. Travels as the `name` of each role of a container in the recipe (pkg/recipe, pkg/proto/worker/v1).
+    values:
+      - value: warehouse
+        const: Warehouse
+        description: the project's own warehouse login, which its Jobs run with.
+      - value: warehouse_verify
+        const: WarehouseVerify
+        description: the project's login that reads what the project reads and creates only in the candidate schemas, which a fix's release check runs the fix's code with.
+      - value: csv_source
+        const: CSVSource
+        description: the storage keys, endpoint and region a python-csv node reads its CSV source with.
+      - value: api_secret
+        const: APISecret
+        description: a continuo-api-<name> Secret a Python node's contract names; the recipe names the Secret, and the project's mapping lists the ones it may use.
 
   - name: intent_withdrawal_reason
     const: IntentWithdrawalReason

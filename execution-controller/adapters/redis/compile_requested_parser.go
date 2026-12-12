@@ -21,6 +21,7 @@ type compileRequestedDTO struct {
 	Bucket           string `json:"bucket"`
 	CandidateSchema  string `json:"candidate_schema"`
 	SourceOverlayURI string `json:"source_overlay_uri"`
+	Fix              bool   `json:"fix"`
 }
 
 // ParseCompileRequested translates a compile.requested:v1 XMessage into a
@@ -77,5 +78,6 @@ func ParseCompileRequested(msg goredis.XMessage) (events.CompileRequested, error
 		Bucket:           dto.Bucket,
 		CandidateSchema:  dto.CandidateSchema,
 		SourceOverlayURI: dto.SourceOverlayURI,
+		Fix:              dto.Fix,
 	}, nil
 }

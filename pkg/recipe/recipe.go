@@ -1,13 +1,14 @@
 // Package recipe is the description of one Job that execution-controller
-// writes and the worker follows: its containers, the empty folders they
-// share, the files the worker stages in and out of those folders, and its
-// time limits. A recipe names Secrets, and keys of Secrets, only by name and
-// never holds a password or a storage key. It names each file by an id and
-// never by where the file is stored: only execution-controller knows that.
-// The one storage address it carries is a python-csv node's S3_ENDPOINT_URL,
-// the store the node reads its own CSV source from. Check says whether the
-// worker can follow a recipe; Encode and Decode give its JSON form, which
-// execution-controller stores with the Run intent.
+// writes and the worker follows: its project, its containers, the empty
+// folders they share, the files the worker stages in and out of those
+// folders, and its time limits. A container names what it needs a Secret for
+// by secret role (model.SecretRole), never a Secret, a key or a storage
+// address, except the continuo-api-<name> Secret of an api_secret role: the
+// worker's settings map each project's roles to Secrets. It names each file
+// by an id and never by where the file is stored: only execution-controller
+// knows that. Check says whether the worker can follow a recipe; Encode and
+// Decode give its JSON form, which execution-controller stores with the Run
+// intent.
 package recipe
 
 import (
@@ -18,11 +19,16 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/carolsimone/continuo/pkg/domain/model"
 )
 
 // Version is the recipe format version execution-controller writes and the
-// worker follows; pkg/workerprotocol.RecipeVersion repeats it in Hello.
-const Version uint32 = 1
+// worker follows; pkg/workerprotocol.RecipeVersion repeats it in Hello. A
+// recipe of this version names secret roles, never a Secret but an
+// api_secret's, and a worker refuses a recipe of any other version rather
+// than misread it.
+const Version uint32 = 2
 
 // The kinds of Job a recipe describes: an attempt of a task; the three legs
 // of a release check, validation, seed build and compile; a schema Job,
@@ -194,6 +200,9 @@ func (s StampName) check(id string) []error {
 type Job struct {
 	Name string
 	Kind string
+	// Project is the project whose secret roles the containers' roles map to:
+	// the task's, or the releasing project's for every Job of a release check.
+	Project string
 	// Labels go on the Job and on its pod.
 	Labels map[string]string
 	// StartTimeoutSeconds is how long the pod may take, from the Job's
@@ -219,22 +228,28 @@ type Container struct {
 	// Command is what the container runs, empty for the image's own command.
 	Command []string
 	Env     []EnvVar
-	// Secrets name the Secrets whose keys become the container's environment.
-	Secrets []string
-	// SecretKeys name single keys of Secrets, each of which becomes one
-	// environment value of the container, after Env.
-	SecretKeys []SecretKey
-	Mounts     []Mount
-	Profile    Profile
+	// Roles name what the container needs a Secret for, in the order the
+	// worker attaches their Secrets: a key two Secrets hold takes the value of
+	// the later one.
+	Roles   []Role
+	Mounts  []Mount
+	Profile Profile
 }
 
-// SecretKey is one environment value of a container that Kubernetes reads
-// from the key Key of the Secret Secret: the recipe names both, never the
-// value.
-type SecretKey struct {
-	Env    string
+// Role is one secret role of a container: Name, and for an api_secret role
+// the continuo-api-<name> Secret it names, empty for every other role.
+type Role struct {
+	Name   model.SecretRole
 	Secret string
-	Key    string
+}
+
+// String is the role as a person reads it: its name, followed by its Secret
+// for an api_secret role.
+func (r Role) String() string {
+	if r.Secret == "" {
+		return string(r.Name)
+	}
+	return string(r.Name) + " " + r.Secret
 }
 
 // EnvVar is one plain environment value.
@@ -265,9 +280,11 @@ func (r Recipe) Main() Container {
 // container or one that is not last, two containers of one name, a container
 // without a name or an image, or named as a container the worker adds
 // (StageInContainer, StageOutContainer), a profile not in Profiles, a secret
-// key without an environment name, a Secret or a key, or whose environment
-// name the container already sets, a mount of a scratch folder r does not
-// name or at a path that is not absolute, or a file (File) with an id that is
+// role that is not a model.SecretRole, an api_secret role whose Secret is no
+// continuo-api-<name> name, a Secret on any other role, a role twice in one
+// container, a container with a role on a Job of no project, a mount of a
+// scratch folder r does not name or at a path that is not absolute, or a file
+// (File) with an id that is
 // no plain word or that another file has, in a scratch folder r does not
 // name, with a name that is no plain file name, at the place of another
 // file, or with a cache key that is too long or on an output.
@@ -305,6 +322,9 @@ func (r Recipe) Check() error {
 			}
 		}
 		problems = append(problems, c.check(scratch, names)...)
+		if len(c.Roles) > 0 && r.Job.Project == "" {
+			problems = append(problems, fmt.Errorf("container %q names secret roles, and the Job names no project to map them for", c.Name))
+		}
 	}
 	if mains != 1 {
 		problems = append(problems, fmt.Errorf("%d main containers, not 1", mains))
@@ -381,18 +401,23 @@ func (c Container) check(scratch, names map[string]bool) []error {
 	if !slices.Contains(Profiles(), c.Profile) {
 		problems = append(problems, fmt.Errorf("container %q has the unknown profile %q", c.Name, c.Profile))
 	}
-	envNames := map[string]bool{}
-	for _, e := range c.Env {
-		envNames[e.Name] = true
-	}
-	for _, k := range c.SecretKeys {
+	roles := map[Role]bool{}
+	for _, role := range c.Roles {
 		switch {
-		case k.Env == "" || k.Secret == "" || k.Key == "":
-			problems = append(problems, fmt.Errorf("container %q names a secret key without an environment name, a Secret or a key", c.Name))
-		case envNames[k.Env]:
-			problems = append(problems, fmt.Errorf("container %q sets %s twice", c.Name, k.Env))
+		case !role.Name.IsValid():
+			problems = append(problems, fmt.Errorf("container %q names the unknown secret role %q", c.Name, role.Name))
+		case role.Name == model.SecretRoleAPISecret:
+			if err := model.ValidateApiSecretRef(role.Secret); err != nil {
+				problems = append(problems, fmt.Errorf("container %q names an api_secret role: %w", c.Name, err))
+			}
+		case role.Secret != "":
+			problems = append(problems, fmt.Errorf("container %q names the Secret %q for the role %s, and only an api_secret role names a Secret",
+				c.Name, role.Secret, role.Name))
 		}
-		envNames[k.Env] = true
+		if roles[role] {
+			problems = append(problems, fmt.Errorf("container %q names the role %s twice", c.Name, role))
+		}
+		roles[role] = true
 	}
 	for _, m := range c.Mounts {
 		if !scratch[m.Scratch] {

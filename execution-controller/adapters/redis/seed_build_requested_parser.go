@@ -16,6 +16,8 @@ import (
 // the "payload" field of a seed.build.requested:v1 message.
 type seedBuildRequestedDTO struct {
 	ReleaseID        string             `json:"release_id"`
+	Project          string             `json:"project"`
+	Fix              bool               `json:"fix"`
 	Mode             string             `json:"mode"`
 	Seeds            []seedBuildNodeDTO `json:"seeds"`
 	SeedIDsInOrder   []string           `json:"seed_ids_in_order"`
@@ -127,6 +129,8 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 		TenantID:         tenantID,
 		OutboxEntryID:    outboxEntryID,
 		ReleaseID:        dto.ReleaseID,
+		Project:          dto.Project,
+		Fix:              dto.Fix,
 		Mode:             dto.Mode,
 		Seeds:            seeds,
 		SeedIDsInOrder:   dto.SeedIDsInOrder,

@@ -130,13 +130,14 @@ command runs as your image would run it: your `dbt`, your Python, your user.
 
 ## Environment your container receives
 
-Database (every Job): the operator-owned warehouse Secret
-(`validation.warehouseSecret`) is attached to your container verbatim via
-`envFrom`, so your `profiles.yml` reads the deployment engine's native keys and
-your image bakes that engine's dbt adapter. It carries the company's warehouse
-login, never a login of continuo's own components; in the bundled quickstart it
-is the chart's `<release>-warehouse-validation`, for the login
-`continuo_warehouse`, which owns the warehouse database.
+Database (every Job that signs in): the login Secret `worker.secretRoles` maps
+your project's role to is attached to your container verbatim via `envFrom`, so
+your `profiles.yml` reads the deployment engine's native keys and your image
+bakes that engine's dbt adapter. It is your project's `warehouse` login, or,
+when a fix's release check runs the fix's code, its `warehouse_verify` login,
+which reads what the project reads and creates only in the candidate schemas; give both the same keys, so one
+profile serves both. It carries the company's login, never a login of
+continuo's own components (see `deploy/WAREHOUSE-LOGINS.md`).
 
 | Variable (postgres engine) | Meaning |
 |---|---|

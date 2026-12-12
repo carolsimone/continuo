@@ -1668,7 +1668,10 @@ type RecipeJob struct {
 	// True for a Job of a fix's release check that lays the fix's code, which no
 	// person has reviewed, over the project: the worker's stamp and
 	// shared-folder rules do not apply to it.
-	Fix           bool `protobuf:"varint,7,opt,name=fix,proto3" json:"fix,omitempty"`
+	Fix bool `protobuf:"varint,7,opt,name=fix,proto3" json:"fix,omitempty"`
+	// The project whose secret roles the containers' roles map to, in the
+	// worker's settings (WORKER_SECRET_ROLES).
+	Project       string `protobuf:"bytes,8,opt,name=project,proto3" json:"project,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1752,6 +1755,13 @@ func (x *RecipeJob) GetFix() bool {
 	return false
 }
 
+func (x *RecipeJob) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
 type RecipeContainer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1763,8 +1773,6 @@ type RecipeContainer struct {
 	Command []string `protobuf:"bytes,4,rep,name=command,proto3" json:"command,omitempty"`
 	// Plain environment values, in order.
 	Env []*EnvVar `protobuf:"bytes,5,rep,name=env,proto3" json:"env,omitempty"`
-	// The Secrets, by name, whose keys become the container's environment.
-	Secrets []string `protobuf:"bytes,6,rep,name=secrets,proto3" json:"secrets,omitempty"`
 	// The scratch folders the container mounts.
 	Mounts []*Mount `protobuf:"bytes,7,rep,name=mounts,proto3" json:"mounts,omitempty"`
 	// The security profile: nonroot (continuo's own images: user 65532, a
@@ -1772,9 +1780,9 @@ type RecipeContainer struct {
 	// read-only root filesystem) or base_writable_root (base with a writable
 	// root filesystem).
 	Profile string `protobuf:"bytes,8,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Single keys of Secrets, each of which becomes one environment value of
-	// the container, after env, in order.
-	SecretKeys    []*RecipeSecretKey `protobuf:"bytes,9,rep,name=secret_keys,json=secretKeys,proto3" json:"secret_keys,omitempty"`
+	// What the container needs a Secret for, in the order the worker attaches
+	// their Secrets, after env.
+	Roles         []*RecipeRole `protobuf:"bytes,10,rep,name=roles,proto3" json:"roles,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1844,13 +1852,6 @@ func (x *RecipeContainer) GetEnv() []*EnvVar {
 	return nil
 }
 
-func (x *RecipeContainer) GetSecrets() []string {
-	if x != nil {
-		return x.Secrets
-	}
-	return nil
-}
-
 func (x *RecipeContainer) GetMounts() []*Mount {
 	if x != nil {
 		return x.Mounts
@@ -1865,41 +1866,41 @@ func (x *RecipeContainer) GetProfile() string {
 	return ""
 }
 
-func (x *RecipeContainer) GetSecretKeys() []*RecipeSecretKey {
+func (x *RecipeContainer) GetRoles() []*RecipeRole {
 	if x != nil {
-		return x.SecretKeys
+		return x.Roles
 	}
 	return nil
 }
 
-// RecipeSecretKey is one environment value Kubernetes reads from one key of
-// a Secret: the recipe names the Secret and the key, never the value.
-type RecipeSecretKey struct {
+// RecipeRole is one secret role of a container (the secret_role vocabulary of
+// pkg/streams/contract.yaml): the worker's settings map it, for the Job's
+// project, to a Secret it attaches by name and never reads.
+type RecipeRole struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The environment variable's name.
-	Env string `protobuf:"bytes,1,opt,name=env,proto3" json:"env,omitempty"`
-	// The Secret's name.
-	Secret string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
-	// The key of the Secret whose value the variable takes.
-	Key           string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	// The role: warehouse, warehouse_verify, csv_source or api_secret.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The continuo-api-<name> Secret of an api_secret role; empty for every
+	// other role.
+	Secret        string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RecipeSecretKey) Reset() {
-	*x = RecipeSecretKey{}
+func (x *RecipeRole) Reset() {
+	*x = RecipeRole{}
 	mi := &file_proto_worker_v1_worker_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RecipeSecretKey) String() string {
+func (x *RecipeRole) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RecipeSecretKey) ProtoMessage() {}
+func (*RecipeRole) ProtoMessage() {}
 
-func (x *RecipeSecretKey) ProtoReflect() protoreflect.Message {
+func (x *RecipeRole) ProtoReflect() protoreflect.Message {
 	mi := &file_proto_worker_v1_worker_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -1911,28 +1912,21 @@ func (x *RecipeSecretKey) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RecipeSecretKey.ProtoReflect.Descriptor instead.
-func (*RecipeSecretKey) Descriptor() ([]byte, []int) {
+// Deprecated: Use RecipeRole.ProtoReflect.Descriptor instead.
+func (*RecipeRole) Descriptor() ([]byte, []int) {
 	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{21}
 }
 
-func (x *RecipeSecretKey) GetEnv() string {
+func (x *RecipeRole) GetName() string {
 	if x != nil {
-		return x.Env
+		return x.Name
 	}
 	return ""
 }
 
-func (x *RecipeSecretKey) GetSecret() string {
+func (x *RecipeRole) GetSecret() string {
 	if x != nil {
 		return x.Secret
-	}
-	return ""
-}
-
-func (x *RecipeSecretKey) GetKey() string {
-	if x != nil {
-		return x.Key
 	}
 	return ""
 }
@@ -3492,7 +3486,7 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\rstamp_release\x18\x06 \x01(\tR\fstampRelease\x12\x1d\n" +
 	"\n" +
 	"stamp_path\x18\a \x01(\tR\tstampPath\x12\x18\n" +
-	"\aarchive\x18\b \x01(\bR\aarchive\"\xc8\x02\n" +
+	"\aarchive\x18\b \x01(\bR\aarchive\"\xe2\x02\n" +
 	"\tRecipeJob\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x128\n" +
@@ -3500,25 +3494,26 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\x15start_timeout_seconds\x18\x04 \x01(\rR\x13startTimeoutSeconds\x12)\n" +
 	"\x10deadline_seconds\x18\x05 \x01(\rR\x0fdeadlineSeconds\x12-\n" +
 	"\x13stop_on_start_error\x18\x06 \x01(\bR\x10stopOnStartError\x12\x10\n" +
-	"\x03fix\x18\a \x01(\bR\x03fix\x1a9\n" +
+	"\x03fix\x18\a \x01(\bR\x03fix\x12\x18\n" +
+	"\aproject\x18\b \x01(\tR\aproject\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa9\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa1\x02\n" +
 	"\x0fRecipeContainer\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04init\x18\x02 \x01(\bR\x04init\x12\x14\n" +
 	"\x05image\x18\x03 \x01(\tR\x05image\x12\x18\n" +
 	"\acommand\x18\x04 \x03(\tR\acommand\x12#\n" +
-	"\x03env\x18\x05 \x03(\v2\x11.worker.v1.EnvVarR\x03env\x12\x18\n" +
-	"\asecrets\x18\x06 \x03(\tR\asecrets\x12(\n" +
+	"\x03env\x18\x05 \x03(\v2\x11.worker.v1.EnvVarR\x03env\x12(\n" +
 	"\x06mounts\x18\a \x03(\v2\x10.worker.v1.MountR\x06mounts\x12\x18\n" +
-	"\aprofile\x18\b \x01(\tR\aprofile\x12;\n" +
-	"\vsecret_keys\x18\t \x03(\v2\x1a.worker.v1.RecipeSecretKeyR\n" +
-	"secretKeys\"M\n" +
-	"\x0fRecipeSecretKey\x12\x10\n" +
-	"\x03env\x18\x01 \x01(\tR\x03env\x12\x16\n" +
-	"\x06secret\x18\x02 \x01(\tR\x06secret\x12\x10\n" +
-	"\x03key\x18\x03 \x01(\tR\x03key\"2\n" +
+	"\aprofile\x18\b \x01(\tR\aprofile\x12+\n" +
+	"\x05roles\x18\n" +
+	" \x03(\v2\x15.worker.v1.RecipeRoleR\x05rolesJ\x04\b\x06\x10\aJ\x04\b\t\x10\n" +
+	"R\asecretsR\vsecret_keys\"8\n" +
+	"\n" +
+	"RecipeRole\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06secret\x18\x02 \x01(\tR\x06secret\"2\n" +
 	"\x06EnvVar\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"R\n" +
@@ -3666,7 +3661,7 @@ var file_proto_worker_v1_worker_proto_goTypes = []any{
 	(*RecipeFile)(nil),            // 18: worker.v1.RecipeFile
 	(*RecipeJob)(nil),             // 19: worker.v1.RecipeJob
 	(*RecipeContainer)(nil),       // 20: worker.v1.RecipeContainer
-	(*RecipeSecretKey)(nil),       // 21: worker.v1.RecipeSecretKey
+	(*RecipeRole)(nil),            // 21: worker.v1.RecipeRole
 	(*EnvVar)(nil),                // 22: worker.v1.EnvVar
 	(*Mount)(nil),                 // 23: worker.v1.Mount
 	(*Progress)(nil),              // 24: worker.v1.Progress
@@ -3728,7 +3723,7 @@ var file_proto_worker_v1_worker_proto_depIdxs = []int32{
 	42, // 33: worker.v1.RecipeJob.labels:type_name -> worker.v1.RecipeJob.LabelsEntry
 	22, // 34: worker.v1.RecipeContainer.env:type_name -> worker.v1.EnvVar
 	23, // 35: worker.v1.RecipeContainer.mounts:type_name -> worker.v1.Mount
-	21, // 36: worker.v1.RecipeContainer.secret_keys:type_name -> worker.v1.RecipeSecretKey
+	21, // 36: worker.v1.RecipeContainer.roles:type_name -> worker.v1.RecipeRole
 	26, // 37: worker.v1.Progress.running:type_name -> worker.v1.ContainerRunning
 	43, // 38: worker.v1.ContainerRunning.since:type_name -> google.protobuf.Timestamp
 	29, // 39: worker.v1.Exit.containers:type_name -> worker.v1.ContainerEnd

@@ -62,9 +62,12 @@ var legKinds = map[model.Mode]string{
 // continuo's storage keys: a validation's node file (model.CandidateInput), a
 // fix's overlay (model.OverlayInput) and a seed build's candidate parse cache
 // (model.ParseCacheInput) in, a compile's manifest, compiled code archive,
-// compile extras and parse caches out. The one container that holds storage
-// keys is a python-csv node's validation runtime, which reads its own CSV
-// source's header with the Job storage keys, by Secret and key. The Job
+// compile extras and parse caches out. The one container that reads a store
+// itself is a python-csv node's validation runtime, which reads its own CSV
+// source's header through the csv_source role. The Job names the releasing
+// project, whose roles every container runs with: its own login, or, in a
+// fix's release check, its verify login for each container that runs the
+// fix's code (loginRole). The Job
 // carries the labels of the leg (app=dbt-job, mode, release-id, node-id,
 // project_name, and schema_name and table_name for a node), its start timeout
 // is the Builder's and its deadline the start timeout plus the leg's timeout;
@@ -74,7 +77,7 @@ var legKinds = map[model.Mode]string{
 // names of service/artifacts). A request whose Job cannot run (an undeclared
 // node type, an unknown validation op, a changed node with no compiled SQL, a
 // team image with no tag, a manifest URI that names no manifest, no
-// validation image or warehouse Secret) and a mode that is no leg are
+// validation image, no releasing project) and a mode that is no leg are
 // refused, permanently.
 func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (workerconn.RunPlan, error) {
 	kind, ok := legKinds[mode]
@@ -84,6 +87,10 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	params, err := legParamsOf(mode, spec)
 	if err != nil {
 		return workerconn.RunPlan{}, err
+	}
+	if params.Project == "" {
+		return workerconn.RunPlan{}, errors.Join(events.ErrPermanent,
+			fmt.Errorf("job %s names no releasing project, whose roles its containers run with; release the project again", params.JobName))
 	}
 	var plan legPlan
 	switch mode {
@@ -109,7 +116,7 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 		return workerconn.RunPlan{}, fmt.Errorf("job %s: deadline: %w", params.JobName, err)
 	}
 	r := plan.pod.recipe()
-	r.Job = recipe.Job{Name: params.JobName, Kind: kind, Labels: legLabels(mode, params),
+	r.Job = recipe.Job{Name: params.JobName, Kind: kind, Project: params.Project, Labels: legLabels(mode, params),
 		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true,
 		Fix: params.laysFixCode()}
 	r.Inputs, r.Outputs = plan.inputs, plan.outputs
@@ -120,14 +127,21 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 // fields of a task's Job a node's leg still needs and the leg's own (the
 // release and node, the candidate schema, the node's compiled SQL).
 type legParams struct {
-	JobName     string
-	ReleaseID   string
-	NodeID      string
+	JobName   string
+	ReleaseID string
+	NodeID    string
+	// ProjectName is the project of the node (a compile's: the releasing
+	// project); Project is the releasing project, whose roles every container
+	// runs with.
 	ProjectName string
-	SchemaName  string
-	TableName   string
-	NodeType    pkg_model.NodeType
-	ImageTag    string
+	Project     string
+	// Fix is true for a leg of a fix's release check: its containers that run
+	// the fix's code run with the verify login.
+	Fix        bool
+	SchemaName string
+	TableName  string
+	NodeType   pkg_model.NodeType
+	ImageTag   string
 	// ImageDigest is the digest of the team image, when the release named
 	// one; a compile or seed-build Job runs the team image by it.
 	ImageDigest string
@@ -192,6 +206,8 @@ func legParamsOf(mode model.Mode, spec deploy.ValidationJobSpec) (legParams, err
 		ReleaseID:            spec.ReleaseID,
 		NodeID:               spec.NodeID,
 		ProjectName:          spec.ProjectName,
+		Project:              spec.ReleaseProject,
+		Fix:                  spec.Fix,
 		SchemaName:           spec.SchemaName,
 		TableName:            spec.TableName,
 		NodeType:             nodeType,
@@ -224,6 +240,8 @@ func compileParamsOf(spec deploy.ValidationJobSpec) (legParams, error) {
 		ReleaseID:           spec.ReleaseID,
 		NodeID:              spec.NodeID,
 		ProjectName:         spec.ProjectName,
+		Project:             spec.ReleaseProject,
+		Fix:                 spec.Fix,
 		NodeType:            nodeType,
 		ImageTag:            spec.ImageTag,
 		ImageDigest:         spec.ImageDigest,
@@ -261,11 +279,10 @@ func legLabels(mode model.Mode, p legParams) map[string]string {
 // (Helm/compose) via VALIDATION_IMAGE; the container runs it with an explicit
 // command (model.ValidationCommand), because the image's default command runs
 // the python-node harness rather than the validation runner, as the nonroot
-// profile. The warehouse connection is the keys of the operator-owned Secret
-// VALIDATION_WAREHOUSE_SECRET names, so the warehouse credentials are owned by
-// the operator and separate from execution-controller's own database. The
-// dbt-running team containers get this same Secret — it is the single
-// warehouse connection for validation and dbt Jobs alike.
+// profile. The warehouse connection is the releasing project's login, which
+// the worker maps from the container's role (loginRole): its verify login for
+// a node built from a fix's code, its own login otherwise, the same login the
+// project's dbt containers run with.
 //
 // build_from_sql and check_binds nodes read the node's compiled SQL, as its
 // project's compile Job stored it, from CANDIDATE_SQL_PATH; build_from_columns
@@ -278,14 +295,6 @@ func legLabels(mode model.Mode, p legParams) map[string]string {
 // alone, with no storage keys.
 func validationPod(p legParams) (legPlan, error) {
 	image, err := validationImage("node " + p.NodeID)
-	if err != nil {
-		return legPlan{}, err
-	}
-
-	// Without the warehouse Secret the validation cannot connect, so the node
-	// fails permanently with an actionable reason rather than a pod that can
-	// only error.
-	warehouse, err := warehouseSecret("node " + p.NodeID)
 	if err != nil {
 		return legPlan{}, err
 	}
@@ -311,7 +320,10 @@ func validationPod(p legParams) (legPlan, error) {
 			{Name: "VALIDATION_OP", Value: string(op)},
 			{Name: "PROD_SCHEMA", Value: p.ProdSchema},
 		},
-		Secrets: []string{warehouse},
+		// A node built from the fix's compiled SQL or spec runs the fix's code;
+		// an upstream built from production runs continuo's own SQL, which reads
+		// the production table's columns.
+		Roles:   []recipe.Role{loginRole(p.Fix && op != pkg_model.ValidationOpBuildFromProd)},
 		Profile: recipe.ProfileNonroot,
 	}
 
@@ -339,7 +351,7 @@ func validationPod(p legParams) (legPlan, error) {
 		// columns) is staged in the candidate folder; the runtime points each
 		// read at the candidate schema, bind-checks it and creates the empty
 		// typed table. A python-csv node's runtime also reads its CSV file's
-		// header, so its container alone keeps the storage keys
+		// header, so its container alone names the csv_source role
 		// (stagedValidationPod).
 		if p.CandidateArtifactURI == "" {
 			return legPlan{}, fmt.Errorf("%w: candidate_artifact_uri missing from build_from_columns validation job params for node %s",
@@ -369,8 +381,7 @@ const (
 // compiled SQL named by the stamp name the worker stamped it under as its
 // compile staged it out), and the main container gets its path as pathEnv
 // and the node's table list as CANDIDATE_TABLES. A python-csv node's main
-// container also reads its CSV source's header with the Job storage keys, by
-// Secret and key (withStorageKeys).
+// container also reads its CSV source's header, through the csv_source role.
 func stagedValidationPod(main recipe.Container, p legParams, pathEnv, name string) (legPlan, error) {
 	tables := p.CandidateTables
 	if tables == nil {
@@ -385,7 +396,7 @@ func stagedValidationPod(main recipe.Container, p legParams, pathEnv, name strin
 		recipe.EnvVar{Name: "CANDIDATE_TABLES", Value: string(tablesJSON)},
 	)
 	if p.NodeType == pkg_model.NodeTypePythonCsv {
-		withStorageKeys(&main)
+		main.Roles = append(main.Roles, csvSourceRole)
 	}
 	main.Mounts = append(main.Mounts, recipe.Mount{Scratch: candidateScratch, Path: candidateDir, ReadOnly: true})
 	plan := legPlan{pod: pod{scratch: []string{candidateScratch}, main: main}}
@@ -412,7 +423,8 @@ func onlyPod(main recipe.Container) pod {
 
 // seedBuildPod lays out the plan of a seed-build Job: the team image (the
 // release's, by digest when it named one) runs the project's seed-build
-// command with the warehouse Secret and DBT_TARGET_SCHEMA=<CandidateSchema>,
+// command with the project's login (its verify login in a fix's release
+// check) and DBT_TARGET_SCHEMA=<CandidateSchema>,
 // so the generate_schema_name macro materializes the seed into the candidate
 // schema. ImageTag must be non-empty: the team image must be explicitly
 // versioned.
@@ -454,11 +466,6 @@ func seedBuildPod(p legParams, command []string, partialParsePath string) (legPl
 	if err != nil {
 		return legPlan{}, err
 	}
-	warehouse, err := warehouseSecret("seed-build job " + p.JobName)
-	if err != nil {
-		return legPlan{}, err
-	}
-
 	var plan legPlan
 	plan.pod.main = recipe.Container{
 		Name:    "dbt-job",
@@ -473,7 +480,7 @@ func seedBuildPod(p legParams, command []string, partialParsePath string) (legPl
 			{Name: "JOB_NAME", Value: p.JobName},
 			{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
 		},
-		Secrets: []string{warehouse},
+		Roles:   []recipe.Role{loginRole(p.Fix)},
 		Profile: recipe.ProfileBase,
 	}
 	withDbtScratch(&plan.pod, partialParsePath)

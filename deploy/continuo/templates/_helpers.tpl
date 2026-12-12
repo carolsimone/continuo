@@ -23,10 +23,12 @@
 {{- end -}}
 
 {{/* A python-api node's data contract may name one Secret whose name starts with
-     "continuo-api-" (secret_ref); execution-controller attaches it to the
-     node's pod as environment variables. The prefix is reserved for those
-     operator-created API Secrets, so a Secret the chart is told to use for
-     its own credentials must not carry it. */}}
+     "continuo-api-" (secret_ref), which the worker attaches to the node's
+     pod as environment variables when its project's api_secret role lists
+     it. The prefix is reserved for those operator-created API Secrets, so a
+     Secret the chart is told to use for its own credentials, or for a
+     project's role that maps to a Secret (each role of worker.secretRoles but
+     api_secret, which lists them), must not carry it. */}}
 {{- define "continuo.assertSecretValuesOutsideApiPrefix" -}}
 {{- $v := .Values -}}
 {{- $names := dict
@@ -41,10 +43,16 @@
       "auth.existingSecret" $v.auth.existingSecret
       "llm.existingSecret" $v.llm.existingSecret
       "github.existingSecret" $v.github.existingSecret
-      "validation.warehouseSecret" $v.validation.warehouseSecret
       "ingress.tls.secretName" $v.ingress.tls.secretName
       "worker.pki.existingSecret" (dig "pki" "existingSecret" "" ($v.worker | default dict))
       "worker.registration.existingSecret" (dig "registration" "existingSecret" "" ($v.worker | default dict)) -}}
+{{- range $project, $roles := (dig "secretRoles" dict ($v.worker | default dict) | default dict) -}}
+{{- range $role, $mapping := ($roles | default dict) -}}
+{{- if kindIs "map" $mapping -}}
+{{- $_ := set $names (printf "worker.secretRoles.%s.%s.secret" $project $role) (get $mapping "secret" | default "") -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- range $key := keys $names | sortAlpha -}}
 {{- $name := get $names $key | default "" | toString -}}
 {{- if hasPrefix "continuo-api-" $name -}}
@@ -174,38 +182,36 @@ app.kubernetes.io/name: {{ .name }}
 {{- fail (printf "validation.imageTag=%q predates the dependents_check and build_from_prod ops (added in v0.15.0): execution-controller runs dependents_check before every seed load that creates its table again and build_from_prod for every unchanged upstream a release check builds, and this runner knows neither op, so each such load and release check would fail. Re-pin validation.imageTag to \"v0.15.0\" or later, or drop the override to track the chart's default." $tag) -}}
 {{- end -}}
 {{- if regexMatch "^v0\\.1[56]\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates the report-mode dependents check that exits 0 by itself (added in v0.17.0): execution-controller runs a seed's dependents check in report mode as its one plain command, and this runner exits 2 there when it cannot run the check, which fails the seed's load. Re-pin validation.imageTag to \"v0.18.0\" or later, or drop the override to track the chart's default." $tag) -}}
+{{- fail (printf "validation.imageTag=%q predates the report-mode dependents check that exits 0 by itself (added in v0.17.0): execution-controller runs a seed's dependents check in report mode as its one plain command, and this runner exits 2 there when it cannot run the check, which fails the seed's load. Re-pin validation.imageTag to \"v0.18.1\" or later, or drop the override to track the chart's default." $tag) -}}
 {{- end -}}
 {{- if regexMatch "^v0\\.17\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates validation building its SQL in the pod (added in v0.18.0): the worker stages each changed node's compiled SQL or spec as a local file with the list of upstream tables to read from the candidate schema, and this runner reads neither, so every release check of a changed dbt or Python node would fail. Re-pin validation.imageTag to \"v0.18.0\" or later, or drop the override to track the chart's default." $tag) -}}
+{{- fail (printf "validation.imageTag=%q predates validation building its SQL in the pod (added in v0.18.0): the worker stages each changed node's compiled SQL or spec as a local file with the list of upstream tables to read from the candidate schema, and this runner reads neither, so every release check of a changed dbt or Python node would fail. Re-pin validation.imageTag to \"v0.18.1\" or later, or drop the override to track the chart's default." $tag) -}}
+{{- end -}}
+{{- if regexMatch "^v0\\.18\\.0$" $bareTag -}}
+{{- fail (printf "validation.imageTag=%q predates finding a candidate schema without creating it (added in v0.18.1): a fix's release check runs the fix's nodes with the project's verify login (worker.secretRoles warehouse_verify), which may create no schema, and on Postgres this runner runs CREATE SCHEMA before every node, which Postgres refuses to such a login even when the schema is there, so every fix's release check would fail. Re-pin validation.imageTag to \"v0.18.1\" or later, or drop the override to track the chart's default." $tag) -}}
 {{- end -}}
 {{- else -}}
-{{- $tag = "v0.18.0" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
+{{- $tag = "v0.18.1" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
 {{- end -}}
 {{- include "continuo.pinnedImage" (dict "root" . "name" (printf "python-runtime-%s" $eng) "tag" $tag) -}}
 {{- end -}}
 
-{{/* Name of the validation warehouse Secret execution-controller attaches via envFrom.
-     - createWarehouseSecret=true: the bundled quickstart only. The chart creates
-       the Secret (postgresql/warehouse-secret.yaml) for the warehouse login
-       credentials.postgres.warehouse, named validation.warehouseSecret or
-       <release>-warehouse-validation. Any other engine, or an external
-       Postgres, fails the render: the warehouse and its login are the company's.
-     - createWarehouseSecret=false: the operator supplies validation.warehouseSecret. */}}
+{{/* Name of the warehouse Secret the chart builds for the bundled quickstart
+     (validation.createWarehouseSecret=true): <release>-warehouse-validation,
+     for the warehouse login credentials.postgres.warehouse, which no Job reads
+     until worker.secretRoles maps it as a project's warehouse role. Any other
+     engine, or an external Postgres, fails the render: the warehouse, its
+     logins and their Secrets are then the company's. */}}
 {{- define "continuo.validation.warehouseSecretName" -}}
 {{- $v := .Values -}}
-{{- if $v.validation.createWarehouseSecret -}}
-  {{- $eng := $v.validation.engine | default "postgres" -}}
-  {{- if ne $eng "postgres" -}}
-    {{- fail (printf "validation.createWarehouseSecret=true only works with validation.engine=postgres: the generated Secret carries POSTGRES_* keys, which the %q engine library does not read. Set validation.createWarehouseSecret=false and supply validation.warehouseSecret with that engine's keys (e.g. trino reads TRINO_HOST/TRINO_CATALOG)." $eng) -}}
-  {{- end -}}
-  {{- if not $v.postgresql.enabled -}}
-    {{- fail "validation.createWarehouseSecret needs the bundled Postgres: set validation.warehouseSecret to your warehouse Secret and validation.createWarehouseSecret=false (deploy/CREDENTIALS.md)" -}}
-  {{- end -}}
-  {{- default (printf "%s-warehouse-validation" (include "continuo.fullname" .)) $v.validation.warehouseSecret -}}
-{{- else -}}
-  {{- required "set validation.warehouseSecret (the name of your warehouse credentials Secret) when validation.createWarehouseSecret=false" $v.validation.warehouseSecret -}}
+{{- $eng := $v.validation.engine | default "postgres" -}}
+{{- if ne $eng "postgres" -}}
+  {{- fail (printf "validation.createWarehouseSecret=true only works with validation.engine=postgres: the generated Secret carries POSTGRES_* keys, which the %q engine library does not read. Set validation.createWarehouseSecret=false and map each project's login Secret, with that engine's keys (e.g. trino reads TRINO_HOST/TRINO_CATALOG), in worker.secretRoles." $eng) -}}
 {{- end -}}
+{{- if not $v.postgresql.enabled -}}
+  {{- fail "validation.createWarehouseSecret needs the bundled Postgres: set validation.createWarehouseSecret=false and map each project's warehouse login Secret in worker.secretRoles (deploy/WAREHOUSE-LOGINS.md)" -}}
+{{- end -}}
+{{- printf "%s-warehouse-validation" (include "continuo.fullname" .) -}}
 {{- end -}}
 
 {{- define "continuo.configMapName" -}}
@@ -2199,26 +2205,6 @@ volumeMounts:
 {{- end }}
 {{- end -}}
 
-{{/* The Secret Job pods read the S3 key pair from, as a JSON object {name,
-     accessKeyIdKey, secretAccessKeyKey}: execution.jobS3Secret, its keys
-     defaulting to AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or, with no
-     name, the chart's own S3 Secret and keys. Fails the render when
-     execution-controller's S3 keys are company files and no name is set: Job
-     pods cannot read a file execution-controller was given. */}}
-{{- define "continuo.execution.jobS3Secret" -}}
-{{- $cfg := dig "jobS3Secret" dict (.Values.execution | default dict) | default dict -}}
-{{- $name := $cfg.name | default "" -}}
-{{- if $name -}}
-{{- dict "name" $name "accessKeyIdKey" ($cfg.accessKeyIdKey | default "AWS_ACCESS_KEY_ID") "secretAccessKeyKey" ($cfg.secretAccessKeyKey | default "AWS_SECRET_ACCESS_KEY") | toJson -}}
-{{- else -}}
-{{- $files := get (include "continuo.credentialFiles" . | fromJson) "execution-controller" | default dict -}}
-{{- if or (hasKey $files "AWS_ACCESS_KEY_ID") (hasKey $files "AWS_SECRET_ACCESS_KEY") -}}
-{{- fail "execution.jobS3Secret.name is required when execution-controller's S3 keys are files: Job pods can only reference a Kubernetes Secret" -}}
-{{- end -}}
-{{- dict "name" (include "continuo.secretName" (dict "root" . "ref" "s3AccessKeyId")) "accessKeyIdKey" (include "continuo.secretKey" (dict "root" . "ref" "s3AccessKeyId")) "secretAccessKeyKey" (include "continuo.secretKey" (dict "root" . "ref" "s3SecretAccessKey")) | toJson -}}
-{{- end -}}
-{{- end -}}
-
 {{- /* The Job ServiceAccount: the one every Job pod runs under, which the
      worker names in each Job it creates (JOB_SERVICE_ACCOUNT), with its annotations and the
      pull secrets it carries (execution.jobServiceAccount.imagePullSecrets when
@@ -2828,4 +2814,23 @@ has nothing to connect to otherwise.
 {{- $on := false -}}
 {{- range .Values.components }}{{ if and (eq .name "execution-controller") .enabled }}{{ $on = true }}{{ end }}{{ end -}}
 {{- $on -}}
+{{- end -}}
+
+{{/* worker.secretRoles: each role's mapping gives one environment name once,
+     under keys or under values, as the worker requires
+     (worker/config/secret_roles.go): the schema cannot compare the two
+     objects, so the render does, and an install never stops the worker at
+     startup on a name given twice. */}}
+{{- define "continuo.worker.assertSecretRolesNameEachEnvOnce" -}}
+{{- range $project, $roles := (dig "secretRoles" dict (.Values.worker | default dict) | default dict) -}}
+{{- range $role, $mapping := ($roles | default dict) -}}
+{{- if kindIs "map" $mapping -}}
+{{- range $env := keys (get $mapping "values" | default dict) | sortAlpha -}}
+{{- if hasKey (get $mapping "keys" | default dict) $env -}}
+{{- fail (printf "worker.secretRoles.%s.%s: %s is under both keys and values; give each environment name once" $project $role $env) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

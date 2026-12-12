@@ -1,6 +1,7 @@
 package recipes
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
@@ -27,7 +28,7 @@ func goldenValidation(t *testing.T) deploy.ValidationJobSpec {
 	goldenDbtRun(t)
 	return deploy.ValidationJobSpec{
 		JobName: "validate-sales-fct-orders-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales.analytics.fct_orders",
-		ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders", NodeType: "dbt-model",
+		ProjectName: "sales", ReleaseProject: "sales", SchemaName: "analytics", TableName: "fct_orders", NodeType: "dbt-model",
 		ImageTag: "v42", CandidateSchema: "_candidate_e2e_rel_669e6eb5",
 		CandidateArtifactURI: goldenLegFolder + "/compiled/model.sales.fct_orders.sql",
 		CandidateTables:      [][2]string{{"analytics", "stg_orders"}},
@@ -42,7 +43,7 @@ func goldenSeedBuild(t *testing.T) deploy.ValidationJobSpec {
 	goldenDbtRun(t)
 	return deploy.ValidationJobSpec{
 		JobName: "seed-build-sales-fx-rates-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales.analytics.fx_rates",
-		ProjectName: "sales", SchemaName: "analytics", TableName: "fx_rates", NodeType: "dbt-seed",
+		ProjectName: "sales", ReleaseProject: "sales", SchemaName: "analytics", TableName: "fx_rates", NodeType: "dbt-seed",
 		ImageTag: "v42", ImageDigest: "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
 		CandidateSchema: "_candidate_e2e_rel_669e6eb5",
 		DependentsCheck: &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound,
@@ -55,7 +56,7 @@ func goldenSeedBuild(t *testing.T) deploy.ValidationJobSpec {
 func goldenCompile(t *testing.T) deploy.ValidationJobSpec {
 	goldenDbtRun(t)
 	return deploy.ValidationJobSpec{
-		JobName: "compile-sales-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales", ProjectName: "sales",
+		JobName: "compile-sales-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales", ProjectName: "sales", ReleaseProject: "sales",
 		ImageTag: "v42", ImageDigest: "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
 		CandidateSchema:     "_candidate_e2e_rel_669e6eb5",
 		ManifestS3URI:       goldenLegFolder + "/manifest.json",
@@ -95,13 +96,13 @@ var goldenLegs = []struct {
 	// project with the fix's overlay laid over it.
 	{"seed-build-fix", model.ModeSeedBuild, func(t *testing.T) deploy.ValidationJobSpec {
 		s := goldenSeedBuild(t)
-		s.SourceOverlayURI = goldenFixOverlay
+		s.SourceOverlayURI, s.Fix = goldenFixOverlay, true
 		return s
 	}},
 	{"compile", model.ModeCompile, goldenCompile},
 	{"compile-fix", model.ModeCompile, func(t *testing.T) deploy.ValidationJobSpec {
 		s := goldenCompile(t)
-		s.SourceOverlayURI = goldenFixOverlay
+		s.SourceOverlayURI, s.Fix = goldenFixOverlay, true
 		return s
 	}},
 }
@@ -261,33 +262,23 @@ func TestASeedBuildNamesNoParseCacheWithoutABucket(t *testing.T) {
 	assert.Empty(t, plan.Files)
 }
 
-// No container of any leg's recipe holds continuo's storage keys or names a
-// storage address: the worker stages every file. The one exception is a
-// python-csv node's validation, whose runtime reads its own CSV source's
-// header with the Job storage keys, by Secret and key, at the store
-// S3_ENDPOINT_URL names.
+// No container of any leg's recipe holds a storage key or names a storage
+// address: the worker stages every file, and a python-csv node's validation,
+// whose runtime reads its own CSV source's header, names the csv_source role,
+// which the worker maps to the store's keys, endpoint and region.
 func TestNoLegRecipeHoldsStorageKeys(t *testing.T) {
 	for _, c := range goldenLegs {
 		t.Run(c.name, func(t *testing.T) {
 			plan, err := goldenBuilder().LegRecipe(c.mode, c.spec(t))
 			require.NoError(t, err)
 			for _, ctr := range plan.Recipe.Containers {
-				csvSource := c.name == "validation-python-csv" && ctr.Name == "dbt-job"
 				for _, e := range ctr.Env {
-					assert.NotContains(t, []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, e.Name, "container %s", ctr.Name)
-					if !csvSource {
-						assert.NotEqual(t, "S3_ENDPOINT_URL", e.Name, "container %s", ctr.Name)
-					}
+					assert.NotContains(t, []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "S3_ENDPOINT_URL", "AWS_DEFAULT_REGION"},
+						e.Name, "container %s", ctr.Name)
 					assert.NotContains(t, e.Value, "s3://", "container %s names a storage address in %s", ctr.Name, e.Name)
 				}
-				if csvSource {
-					assert.Equal(t, []recipe.SecretKey{
-						{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "AWS_ACCESS_KEY_ID"},         //nolint:gosec // G101: names of a Secret and its key, no value
-						{Env: "AWS_SECRET_ACCESS_KEY", Secret: "continuo-job-s3", Key: "AWS_SECRET_ACCESS_KEY"}, //nolint:gosec // G101: names of a Secret and its key, no value
-					}, ctr.SecretKeys)
-					continue
-				}
-				assert.Empty(t, ctr.SecretKeys, "container %s", ctr.Name)
+				csvSource := c.name == "validation-python-csv" && ctr.Name == "dbt-job"
+				assert.Equal(t, csvSource, slices.Contains(ctr.Roles, csvSourceRole), "container %s", ctr.Name)
 			}
 		})
 	}
@@ -330,8 +321,9 @@ func TestALongTableNameIsAValidLabelOfTheLegsJob(t *testing.T) {
 
 // A request whose Job cannot run is refused for good, before any recipe: a
 // node type the vocabulary does not declare, a validation op nobody knows, a
-// changed node with no compiled SQL, an install with no validation image or
-// warehouse Secret, a team image with no tag, and a mode that is no leg.
+// changed node with no compiled SQL, an install with no validation image, a
+// request that names no releasing project, a team image with no tag, and a
+// mode that is no leg.
 func TestLegRecipeRefusesARequestWhoseJobCannotRun(t *testing.T) {
 	cases := map[string]struct {
 		mode   model.Mode
@@ -354,7 +346,11 @@ func TestLegRecipeRefusesARequestWhoseJobCannotRun(t *testing.T) {
 			return s
 		}, nil},
 		"no validation image": {model.ModeValidation, goldenValidation, func(t *testing.T) { t.Setenv("VALIDATION_IMAGE", "") }},
-		"no warehouse Secret": {model.ModeSeedBuild, goldenSeedBuild, func(t *testing.T) { t.Setenv("VALIDATION_WAREHOUSE_SECRET", "") }},
+		"no releasing project": {model.ModeSeedBuild, func(t *testing.T) deploy.ValidationJobSpec {
+			s := goldenSeedBuild(t)
+			s.ReleaseProject = ""
+			return s
+		}, nil},
 		"no image tag": {model.ModeCompile, func(t *testing.T) deploy.ValidationJobSpec {
 			s := goldenCompile(t)
 			s.ImageTag = ""

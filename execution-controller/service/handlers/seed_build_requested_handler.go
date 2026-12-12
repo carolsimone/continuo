@@ -47,12 +47,18 @@ func (h *SeedBuildRequestedHandler) Handle(
 	msgProcID uuid.UUID,
 ) error {
 	now := time.Now()
+	project, err := releasingProject(ctx, u, evt.Project, evt.ReleaseID)
+	if err != nil {
+		return err
+	}
 	for _, s := range evt.Seeds {
 		cmd := command.ValidationDeployTask{
 			TenantID:        evt.TenantID,
 			ReleaseID:       evt.ReleaseID,
 			NodeID:          s.NodeID,
 			ProjectName:     s.ProjectName,
+			ReleaseProject:  project,
+			Fix:             evt.Fix,
 			SchemaName:      s.SchemaName,
 			TableName:       s.TableName,
 			NodeType:        string(s.NodeType),
@@ -84,5 +90,5 @@ func (h *SeedBuildRequestedHandler) Handle(
 	}
 	h.logger.Info("enqueued seed-build deployments",
 		"release_id", evt.ReleaseID, "seed_count", len(evt.Seeds))
-	return createCandidateSchema(ctx, u, h.schemas, h.intents, h.logger, evt.TenantID, evt.ReleaseID, evt.CandidateSchema, model.ModeSeedBuild)
+	return createCandidateSchema(ctx, u, h.schemas, h.intents, h.logger, evt.TenantID, project, evt.ReleaseID, evt.CandidateSchema, model.ModeSeedBuild)
 }

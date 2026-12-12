@@ -30,7 +30,6 @@ func pythonParams() taskParams {
 // subset: every variable execution-controller injects becomes a surface a domain image
 // can read, and therefore one we can never remove.
 func TestPythonTaskPod_InjectsExactlyTheNormativeEnv(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 
 	spec, err := pythonTaskRecipe(pythonParams())
 	require.NoError(t, err)
@@ -47,7 +46,6 @@ func TestPythonTaskPod_InjectsExactlyTheNormativeEnv(t *testing.T) {
 // TestPythonTaskPod_InjectsExactlyFiveVariablesWithAContentHash extends the
 // closed set by the one variable a dispatch's content hash adds.
 func TestPythonTaskPod_InjectsExactlyFiveVariablesWithAContentHash(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	p := pythonParams()
 	p.ContentHash = "sha256:91d4c0"
 
@@ -62,7 +60,6 @@ func TestPythonTaskPod_InjectsExactlyFiveVariablesWithAContentHash(t *testing.T)
 }
 
 func TestPythonTaskPod_SetsContentHashFromTheDispatch(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	p := pythonParams()
 	p.ContentHash = "sha256:91d4c0"
 	spec, err := pythonTaskRecipe(p)
@@ -71,7 +68,6 @@ func TestPythonTaskPod_SetsContentHashFromTheDispatch(t *testing.T) {
 }
 
 func TestPythonTaskPod_OmitsContentHashWhenTheDispatchHasNone(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	spec, err := pythonTaskRecipe(pythonParams())
 	require.NoError(t, err)
 	assert.NotContains(t, envMap(spec.Main().Env), "CONTENT_HASH")
@@ -82,7 +78,6 @@ func TestPythonTaskPod_OmitsContentHashWhenTheDispatchHasNone(t *testing.T) {
 // the dbt names would silently misroute a node's output; CONTRACT_DIR and
 // APP_ROOT are declared by the image, which owns its own layout.
 func TestPythonTaskPod_OmitsDbtEnvNames(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 
 	spec, err := pythonTaskRecipe(pythonParams())
 	require.NoError(t, err)
@@ -100,7 +95,6 @@ func TestPythonTaskPod_OmitsDbtEnvNames(t *testing.T) {
 // complete registry reference used as-is — never composed with the project name
 // and never prefixed, which is how dbt team images are resolved.
 func TestPythonTaskPod_ImageIsVerbatim(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 
 	spec, err := pythonTaskRecipe(pythonParams())
@@ -113,7 +107,6 @@ func TestPythonTaskPod_ImageIsVerbatim(t *testing.T) {
 // names its command, continuo-runtime run, the harness the whole contract is
 // built around, rather than relying on the image's own start command.
 func TestPythonTaskPod_RunsTheRuntimeHarnessByName(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 
 	spec, err := pythonTaskRecipe(pythonParams())
 	require.NoError(t, err)
@@ -125,7 +118,6 @@ func TestPythonTaskPod_RunsTheRuntimeHarnessByName(t *testing.T) {
 // leaks onto a python pod. S3_BUCKET is set deliberately: that is exactly what
 // makes a dbt task's recipe name a parse cache.
 func TestPythonTaskPod_OmitsDbtPlumbing(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	t.Setenv("S3_BUCKET", "continuo-artifacts")
 	t.Setenv("AWS_ACCESS_KEY_ID", "key")
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
@@ -145,28 +137,14 @@ func TestPythonTaskPod_OmitsDbtPlumbing(t *testing.T) {
 	}
 }
 
-// TestPythonTaskPod_AttachesWarehouseSecret verifies the pod gets its
-// warehouse connection from the same operator-owned Secret dbt Jobs attach —
-// its engine-native keys are what the image's baked adapter reads.
-func TestPythonTaskPod_AttachesWarehouseSecret(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
-
+// TestPythonTaskPod_NamesTheProjectsLogin verifies the pod gets its
+// warehouse connection from the project's own login, as dbt Jobs do: its
+// engine-native keys are what the image's baked adapter reads.
+func TestPythonTaskPod_NamesTheProjectsLogin(t *testing.T) {
 	spec, err := pythonTaskRecipe(pythonParams())
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"warehouse-conn"}, spec.Main().Secrets)
-}
-
-// TestPythonTaskPod_MissingWarehouseSecretIsPermanent verifies an
-// unconfigured Secret fails the node with an actionable reason rather than
-// launching a pod that can only error.
-func TestPythonTaskPod_MissingWarehouseSecretIsPermanent(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "")
-
-	_, err := pythonTaskRecipe(pythonParams())
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, pkgevents.ErrPermanent)
+	assert.Equal(t, []recipe.Role{ownLogin}, spec.Main().Roles)
 }
 
 // TestPythonTaskPod_ImageTagValidation verifies an unusable image
@@ -175,7 +153,6 @@ func TestPythonTaskPod_MissingWarehouseSecretIsPermanent(t *testing.T) {
 // release that promoted it — refused for python for the same reason it is
 // refused for dbt images.
 func TestPythonTaskPod_ImageTagValidation(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 
 	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	for _, tc := range []struct {
@@ -213,7 +190,6 @@ func TestPythonTaskPod_ImageTagValidation(t *testing.T) {
 // vacuous, exactly as `dbt build` on a testless model is `dbt run`. Anything
 // else is refused rather than silently treated as a materialization.
 func TestPythonTaskPod_Operations(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 
 	runSpec, err := pythonTaskRecipe(pythonParams())
 	require.NoError(t, err)
@@ -238,7 +214,6 @@ func TestPythonTaskPod_Operations(t *testing.T) {
 // NOT forced to a fixed uid, the user is the one the image names (the runtime
 // base declares USER 65532:65532), which must be a number other than 0.
 func TestPythonTaskPod_Profile(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 
 	spec, err := pythonTaskRecipe(pythonParams())
 	require.NoError(t, err)
@@ -253,31 +228,24 @@ func csvParams() taskParams {
 	return p
 }
 
-// TestPythonTaskPod_CsvGetsS3Credentials verifies a python-csv pod carries
-// the S3 endpoint and region as values and the access key pair as keys of the
-// Job Secret — the csv harness fetches its own source and needs real
-// credentials, and a recipe never holds them as values.
-func TestPythonTaskPod_CsvGetsS3Credentials(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
+// TestPythonTaskPod_CsvNamesItsCSVSource verifies a python-csv pod names
+// the csv_source role after its login, and holds no storage address and no
+// key, whatever execution-controller's own storage settings are: the worker
+// maps the role to the keys, endpoint and region of the store the node reads,
+// so a team's CSVs may live in a store other than continuo's.
+func TestPythonTaskPod_CsvNamesItsCSVSource(t *testing.T) {
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
 	t.Setenv("AWS_ACCESS_KEY_ID", "csv-access-key")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "csv-secret-key")
 	t.Setenv("AWS_DEFAULT_REGION", "us-east-2")
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-	t.Setenv("JOB_S3_ACCESS_KEY_ID_KEY", "")
-	t.Setenv("JOB_S3_SECRET_ACCESS_KEY_KEY", "")
 
 	spec, err := pythonTaskRecipe(csvParams())
 	require.NoError(t, err)
 
+	assert.Equal(t, []recipe.Role{ownLogin, csvSourceRole}, spec.Main().Roles)
 	env := envMap(spec.Main().Env)
-	assert.Equal(t, "http://minio:9000", env["S3_ENDPOINT_URL"])
-	assert.Equal(t, "us-east-2", env["AWS_DEFAULT_REGION"])
-	for _, name := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} {
-		assert.NotContains(t, env, name, "a key is never a plain value")
-		k, ok := secretKeyFor(spec.Main(), name)
-		require.True(t, ok, name)
-		assert.Equal(t, recipe.SecretKey{Env: name, Secret: "continuo-job-s3", Key: name}, k, name) //nolint:gosec // G101: names of a Secret and its key, not a value
+	for _, name := range []string{"S3_ENDPOINT_URL", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} {
+		assert.NotContains(t, env, name)
 	}
 }
 
@@ -285,7 +253,6 @@ func TestPythonTaskPod_CsvGetsS3Credentials(t *testing.T) {
 // of the csv exception: a python-node pod must never carry S3 credentials,
 // since its contract files travel inside the image itself.
 func TestPythonTaskPod_ModelStillGetsNoS3Credentials(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
 	t.Setenv("AWS_ACCESS_KEY_ID", "csv-access-key")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "csv-secret-key")
@@ -300,7 +267,7 @@ func TestPythonTaskPod_ModelStillGetsNoS3Credentials(t *testing.T) {
 	} {
 		assert.NotContains(t, env, name, "%s must not reach a python-node pod", name)
 	}
-	assert.Empty(t, spec.Main().SecretKeys)
+	assert.Equal(t, []recipe.Role{ownLogin}, spec.Main().Roles, "no csv_source role")
 }
 
 // pythonSpec is the dispatch of pythonParams' run, of a node of nodeType.
@@ -315,7 +282,6 @@ func pythonSpec(nodeType pkg_model.NodeType) deploy.JobSpec {
 // app=dbt-job among them, plus the runtime label, and its pod is the python
 // one.
 func TestTaskRecipe_PythonNode_UsesThePythonPod(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 
 	plan, err := testBuilder().TaskRecipe(pythonSpec(pkg_model.NodeTypePythonNode))
 	require.NoError(t, err)
@@ -331,14 +297,9 @@ func TestTaskRecipe_PythonNode_UsesThePythonPod(t *testing.T) {
 }
 
 // A python-csv task takes the same python pod as a python-node (both are
-// IsPython), carries the runtime=python label, and additionally gets the
-// storage keys, by Secret and key.
+// IsPython), carries the runtime=python label, and additionally names the
+// csv_source role.
 func TestTaskRecipe_PythonCsv_UsesThePythonPod(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
-	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-	t.Setenv("JOB_S3_ACCESS_KEY_ID_KEY", "")
-	t.Setenv("AWS_DEFAULT_REGION", "us-east-2")
 
 	plan, err := testBuilder().TaskRecipe(pythonSpec(pkg_model.NodeTypePythonCsv))
 	require.NoError(t, err)
@@ -350,48 +311,37 @@ func TestTaskRecipe_PythonCsv_UsesThePythonPod(t *testing.T) {
 	assert.Equal(t, []string{"python-job"}, containerNames(r.Containers), "no init container")
 	assert.Equal(t, "ghcr.io/acme/marketing-py:12-abc1234", r.Main().Image)
 	assert.Equal(t, "analytics.py_probe", envOf(r.Main(), "NODE_ID"))
-	k, ok := secretKeyFor(r.Main(), "AWS_ACCESS_KEY_ID")
-	require.True(t, ok)
-	assert.Equal(t, recipe.SecretKey{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "AWS_ACCESS_KEY_ID"}, k) //nolint:gosec // G101: names of a Secret and its key, not a value
+	assert.Equal(t, []recipe.Role{ownLogin, csvSourceRole}, r.Main().Roles)
 }
 
-// TestPythonKindEnv_CoversEveryPythonNodeType pins that a new python kind
+// TestPythonKindRoles_CoversEveryPythonNodeType pins that a new python kind
 // cannot silently fall through: every python NodeType must have an entry in
-// pythonKindEnv, so pythonTaskPod can never reach the unknown-kind error
+// pythonKindRoles, so pythonTaskPod can never reach the unknown-kind error
 // for a kind the domain already knows about.
-func TestPythonKindEnv_CoversEveryPythonNodeType(t *testing.T) {
+func TestPythonKindRoles_CoversEveryPythonNodeType(t *testing.T) {
 	for _, nt := range pkg_model.NodeTypes() {
 		if !nt.IsPython() {
 			continue
 		}
-		if _, ok := pythonKindEnv[nt]; !ok {
-			t.Errorf("python node type %q has no pod env entry in pythonKindEnv", nt)
+		if _, ok := pythonKindRoles[nt]; !ok {
+			t.Errorf("python node type %q has no entry in pythonKindRoles", nt)
 		}
 	}
 }
 
-// TestPythonKindEnv_OnlyCsvGetsS3Credentials pins the boundary rule: a
-// python-node container never receives storage keys, while a python-csv
-// container receives exactly the storage environment.
-func TestPythonKindEnv_OnlyCsvGetsS3Credentials(t *testing.T) {
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-	var storage recipe.Container
-	withStorageKeys(&storage)
-	for nodeType, want := range map[pkg_model.NodeType]recipe.Container{
-		pkg_model.NodeTypePythonNode: {},
-		pkg_model.NodeTypePythonCsv:  storage,
-		pkg_model.NodeTypePythonApi:  {},
-	} {
-		var got recipe.Container
-		pythonKindEnv[nodeType](&got)
-		assert.Equal(t, want, got, nodeType)
-	}
+// TestPythonKindRoles_OnlyCsvReadsAStore pins the boundary rule: only a
+// python-csv container names the csv_source role.
+func TestPythonKindRoles_OnlyCsvReadsAStore(t *testing.T) {
+	assert.Equal(t, map[pkg_model.NodeType][]recipe.Role{
+		pkg_model.NodeTypePythonNode: nil,
+		pkg_model.NodeTypePythonCsv:  {csvSourceRole},
+		pkg_model.NodeTypePythonApi:  nil,
+	}, pythonKindRoles)
 }
 
 // A dbt model's task takes the dbt pod: its recipe holds the pod dbtTaskPod
 // lays out for the project's command, and no runtime label.
 func TestTaskRecipe_DbtModel_UsesTheDbtPod(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	t.Setenv("S3_BUCKET", "continuo-artifacts")
 	spec := pythonSpec(pkg_model.NodeTypeDbtModel)
 	spec.JobName, spec.ProjectName, spec.TableName, spec.ImageTag = "run-dbt-orders", "service-1", "orders", "abc123"
@@ -418,27 +368,24 @@ func apiParams() taskParams {
 }
 
 func TestPythonTaskPod_PythonApiWithoutSecretGetsOnlyTheWarehouse(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	spec, err := pythonTaskRecipe(apiParams())
 	require.NoError(t, err)
-	assert.Equal(t, []string{"warehouse-conn"}, spec.Main().Secrets)
+	assert.Equal(t, []recipe.Role{ownLogin}, spec.Main().Roles)
 }
 
 func TestPythonTaskPod_PythonApiSecretComesBeforeTheWarehouse(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	p := apiParams()
 	p.SecretRef = "continuo-api-fx"
 	spec, err := pythonTaskRecipe(p)
 	require.NoError(t, err)
-	// Kubernetes takes the LAST Secret on a duplicate key, so the warehouse
-	// Secret must come last to win over an API Secret's keys.
-	assert.Equal(t, []string{"continuo-api-fx", "warehouse-conn"}, spec.Main().Secrets)
+	// Kubernetes takes the LAST Secret on a duplicate key, so the login must
+	// come last to win over an API Secret's keys.
+	assert.Equal(t, []recipe.Role{{Name: pkg_model.SecretRoleAPISecret, Secret: "continuo-api-fx"}, ownLogin}, spec.Main().Roles)
 	env := envMap(spec.Main().Env)
 	assert.Equal(t, "analytics.fx", env["NODE_ID"], "explicit env still set")
 }
 
 func TestPythonTaskPod_SecretRefOnAnotherKindIsPermanent(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	p := pythonParams()
 	p.SecretRef = "continuo-api-fx"
 	_, err := pythonTaskRecipe(p)
@@ -447,7 +394,6 @@ func TestPythonTaskPod_SecretRefOnAnotherKindIsPermanent(t *testing.T) {
 }
 
 func TestPythonTaskPod_InvalidSecretRefIsPermanent(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	for _, ref := range []string{"continuo-app-credentials", "warehouse-conn", "continuo-api-FX"} {
 		p := apiParams()
 		p.SecretRef = ref
@@ -458,12 +404,11 @@ func TestPythonTaskPod_InvalidSecretRefIsPermanent(t *testing.T) {
 }
 
 func TestTaskRecipe_PythonApi_GetsItsSecret(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	spec := pythonSpec(pkg_model.NodeTypePythonApi)
 	spec.SecretRef = "continuo-api-fx"
 
 	plan, err := testBuilder().TaskRecipe(spec)
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"continuo-api-fx", "warehouse-conn"}, plan.Recipe.Main().Secrets)
+	assert.Equal(t, []recipe.Role{{Name: pkg_model.SecretRoleAPISecret, Secret: "continuo-api-fx"}, ownLogin}, plan.Recipe.Main().Roles)
 }

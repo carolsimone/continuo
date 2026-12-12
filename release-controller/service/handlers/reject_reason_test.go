@@ -120,6 +120,9 @@ func TestIsHealableReasonMatchesTheContract(t *testing.T) {
 		// An upstream built from production whose production table could not be read is not a
 		// fault in the release's code: no fix can make that build succeed.
 		pkg_model.RejectReasonUpstreamBuildFromProdFailed: false,
+		// A recipe the worker refused by a rule of its own settings is a setting
+		// or a new release to make, not a change to the release's code.
+		pkg_model.RejectReasonRecipeRefused: false,
 	}
 	for _, reason := range pkg_model.RejectReasons() {
 		if got := IsHealableReason(string(reason)); got != healable[reason] {

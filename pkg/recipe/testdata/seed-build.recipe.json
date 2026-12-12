@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "job": {
     "name": "seed-build-sales-fx-rates-669e6eb5",
     "kind": "seed_build",
@@ -14,7 +14,8 @@
     },
     "start_timeout_seconds": 900,
     "deadline_seconds": 2700,
-    "stop_on_start_error": true
+    "stop_on_start_error": true,
+    "project": "sales"
   },
   "scratch": [
     "parse-cache",
@@ -65,8 +66,10 @@
           "value": "sales.analytics.fx_rates"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse"
+        }
       ],
       "mounts": [
         {
@@ -123,8 +126,10 @@
           "value": "/dbt-logs"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse"
+        }
       ],
       "mounts": [
         {

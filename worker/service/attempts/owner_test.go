@@ -19,6 +19,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/rules"
+	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
@@ -453,9 +454,14 @@ type rig struct {
 }
 
 // testRules are the worker's rules as the chart sets them for these tests'
-// images: the team image prefix acme and continuo's own repositories, and
-// the longest deadline continuo writes.
-var testRules = rules.Rules{AllowedImages: []string{"acme", "ghcr.io/carolsimone"}, MaxDeadlineSeconds: 612000}
+// images: the team image prefix acme and continuo's own repositories, the
+// longest deadline continuo writes, and the project sales's own login and CSV
+// source, with no verify login.
+var testRules = rules.Rules{AllowedImages: []string{"acme", "ghcr.io/carolsimone"}, MaxDeadlineSeconds: 612000,
+	SecretRoles: secretroles.Map{"sales": {Roles: map[pkgmodel.SecretRole]secretroles.Mapping{
+		pkgmodel.SecretRoleWarehouse: {Secret: "warehouse-sales"},
+		pkgmodel.SecretRoleCSVSource: {Secret: "job-s3", Keys: []secretroles.Key{{Env: "AWS_ACCESS_KEY_ID", Key: "access-key-id"}}},
+	}}}}
 
 // teamDigest is the digest the tests' team image is named by.
 const teamDigest = "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
@@ -550,9 +556,10 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 
 func run(number uint64, att, name string) protocol.Intent {
 	return protocol.Intent{Number: number, Epoch: 1, Run: &protocol.Run{Attempt: att, StartBy: time.Now().Add(time.Minute),
-		Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: name, Kind: recipe.KindTask,
+		Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: name, Kind: recipe.KindTask, Project: "sales",
 			Labels: map[string]string{"app": "dbt-job"}, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},
-			Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@" + teamDigest, Profile: recipe.ProfileBase}}}}}
+			Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@" + teamDigest, Profile: recipe.ProfileBase,
+				Roles: []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}}}}}}}
 }
 
 // next returns the next message the owner hands the connector.
