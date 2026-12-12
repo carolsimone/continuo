@@ -222,10 +222,11 @@ func (r *stubDeploymentsRepo) LockOfflineTry(context.Context, uuid.UUID) (model.
 
 // recordedSchemas records each candidate schema a handler asked to create or
 // drop, as "<release>/<schema>/<leg>", and hands nothing to a worker.
-type recordedSchemas struct{ created, dropped []string }
+type recordedSchemas struct{ created, dropped, projects []string }
 
-func (r *recordedSchemas) CreateSchema(_ context.Context, _ uow.UnitOfWork, _, releaseID, schema string, gates model.Mode) (*workerconn.Identity, error) {
+func (r *recordedSchemas) CreateSchema(_ context.Context, _ uow.UnitOfWork, _, project, releaseID, schema string, gates model.Mode) (*workerconn.Identity, error) {
 	r.created = append(r.created, releaseID+"/"+schema+"/"+string(gates))
+	r.projects = append(r.projects, project)
 	return nil, nil
 }
 
@@ -234,8 +235,8 @@ func (r *recordedSchemas) DropSchema(_ context.Context, _ uow.UnitOfWork, releas
 	return nil, nil
 }
 
-func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
-	return "", false, nil
+func (r *stubDeploymentsRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
+	return "", "", false, nil
 }
 
 func (r *stubDeploymentsRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {

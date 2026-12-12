@@ -58,6 +58,8 @@ func (h *ValidationRequestedHandler) Handle(
 			ReleaseID:            evt.ReleaseID,
 			NodeID:               n.NodeID,
 			ProjectName:          n.ProjectName,
+			ReleaseProject:       evt.Project,
+			Fix:                  evt.Fix,
 			SchemaName:           n.SchemaName,
 			TableName:            n.TableName,
 			NodeType:             string(n.NodeType),
@@ -77,7 +79,7 @@ func (h *ValidationRequestedHandler) Handle(
 	}
 	h.logger.Info("enqueued validation deployments",
 		"release_id", evt.ReleaseID, "node_count", len(evt.Nodes))
-	return createCandidateSchema(ctx, u, h.schemas, h.intents, h.logger, evt.TenantID, evt.ReleaseID, evt.CandidateSchema, model.ModeValidation)
+	return createCandidateSchema(ctx, u, h.schemas, h.intents, h.logger, evt.TenantID, evt.Project, evt.ReleaseID, evt.CandidateSchema, model.ModeValidation)
 }
 
 // createValidationDeployment writes one validation Deployment aggregate to the

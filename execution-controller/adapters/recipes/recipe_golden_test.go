@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
@@ -27,11 +28,9 @@ const goldenDir = "../../../pkg/recipe/testdata"
 // attempt of a dbt model's run, its image recorded by digest.
 func goldenDbtRun(t *testing.T) deploy.JobSpec {
 	t.Setenv("DOCKERHUB_USERNAME", "acme")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "continuo-warehouse")
 	t.Setenv("S3_BUCKET", "continuo-artifacts")
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
 	t.Setenv("AWS_DEFAULT_REGION", "us-east-1")
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41")
 	t.Setenv("S3_SIDECAR_IMAGE", "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1")
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07")
@@ -96,8 +95,6 @@ var goldenCases = []struct {
 // defaults, so a python-csv recipe shows which key each value comes from.
 func goldenPythonRun(t *testing.T) deploy.JobSpec {
 	spec := goldenDbtRun(t)
-	t.Setenv("JOB_S3_ACCESS_KEY_ID_KEY", "s3-access-key-id")
-	t.Setenv("JOB_S3_SECRET_ACCESS_KEY_KEY", "s3-secret-access-key")
 	spec.JobName, spec.TaskID = "prod-crm-analytics-churn-score-7d21e0-a1", "7d21e0b4-0000-4000-8000-000000000003"
 	spec.ProjectName, spec.TableName, spec.NodeType = "crm", "churn_score", "python-node"
 	spec.ImageTag = "registry.acme.com/crm-python:v7"
@@ -161,8 +158,9 @@ func TestTheRecipeOfEachPythonKindIsItsGoldenRecipe(t *testing.T) {
 }
 
 // A Python node's recipe names its command, continuo-runtime run, rather than
-// relying on the image's own start command, and carries the run's values: a
-// python-csv node's storage keys by Secret and key, never by value.
+// relying on the image's own start command, and carries the run's values, and
+// never a storage key (TestAPythonTasksRolesAreItsAPISecretItsLoginAndItsCSVSource
+// holds its roles).
 func TestThePythonRecipeNamesItsCommandAndItsValues(t *testing.T) {
 	for _, c := range pythonGoldenCases {
 		plan, err := goldenBuilder().TaskRecipe(c.change(goldenPythonRun(t)))
@@ -183,29 +181,6 @@ func TestThePythonRecipeNamesItsCommandAndItsValues(t *testing.T) {
 		assert.NotContains(t, env, "AWS_ACCESS_KEY_ID", c.name)
 		assert.NotContains(t, env, "AWS_SECRET_ACCESS_KEY", c.name)
 	}
-	plan, err := goldenBuilder().TaskRecipe(goldenPythonRun(t))
-	r := plan.Recipe
-	require.NoError(t, err)
-	assert.Equal(t, []string{"continuo-warehouse"}, r.Main().Secrets, "python-node: the warehouse Secret only")
-	assert.Empty(t, r.Main().SecretKeys, "python-node: no storage keys")
-
-	csv := goldenPythonRun(t)
-	csv.NodeType = "python-csv"
-	plan, err = goldenBuilder().TaskRecipe(csv)
-	r = plan.Recipe
-	require.NoError(t, err)
-	assert.Equal(t, []recipe.SecretKey{
-		{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "s3-access-key-id"},         //nolint:gosec // G101: names of a Secret and its key, not a value
-		{Env: "AWS_SECRET_ACCESS_KEY", Secret: "continuo-job-s3", Key: "s3-secret-access-key"}, //nolint:gosec // G101: names of a Secret and its key, not a value
-	}, r.Main().SecretKeys, "python-csv: the Job storage keys, by Secret and key")
-
-	api := goldenPythonRun(t)
-	api.NodeType, api.SecretRef = "python-api", "continuo-api-crm"
-	plan, err = goldenBuilder().TaskRecipe(api)
-	r = plan.Recipe
-	require.NoError(t, err)
-	assert.Equal(t, []string{"continuo-api-crm", "continuo-warehouse"}, r.Main().Secrets,
-		"python-api: its API Secret first, so a warehouse key wins a duplicate name")
 }
 
 // A Python node's dispatch for an operation it does not support, without an
@@ -248,7 +223,7 @@ func TestTheRecipeOfADbtTaskNamesTheParseCacheAsAnOptionalInput(t *testing.T) {
 			Location: "s3://continuo-artifacts/sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack"}},
 			plan.Files, c.name)
 		for _, rc := range r.Containers {
-			assert.Empty(t, rc.SecretKeys, "%s: container %s reads storage keys", c.name, rc.Name)
+			assert.NotContains(t, rc.Roles, csvSourceRole, "%s: container %s reads a store", c.name, rc.Name)
 		}
 	}
 	for _, c := range pythonGoldenCases {
@@ -260,9 +235,9 @@ func TestTheRecipeOfADbtTaskNamesTheParseCacheAsAnOptionalInput(t *testing.T) {
 }
 
 // No Job pod of a kind that runs through the worker holds continuo's storage
-// keys: no container of any task's recipe reads them, by value or from the
-// Job storage Secret, apart from a python-csv node's python-job container,
-// which reads its own CSV source with them.
+// keys: no container of any task's recipe carries them as values, and only a
+// python-csv node's python-job container, which reads its own CSV source,
+// names the csv_source role.
 func TestNoTaskRecipeHoldsStorageKeys(t *testing.T) {
 	storageNames := []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
 	check := func(name string, r recipe.Recipe) {
@@ -270,11 +245,8 @@ func TestNoTaskRecipeHoldsStorageKeys(t *testing.T) {
 			for _, e := range rc.Env {
 				assert.NotContains(t, storageNames, e.Name, "%s: container %s", name, rc.Name)
 			}
-			assert.NotContains(t, rc.Secrets, "continuo-job-s3", "%s: container %s reads the Job storage Secret whole", name, rc.Name)
-			if name == "python-csv" && rc.Name == "python-job" {
-				continue
-			}
-			assert.Empty(t, rc.SecretKeys, "%s: container %s reads keys of a Secret", name, rc.Name)
+			csvSource := name == "python-csv" && rc.Name == "python-job"
+			assert.Equal(t, csvSource, slices.Contains(rc.Roles, csvSourceRole), "%s: container %s", name, rc.Name)
 		}
 	}
 	for _, c := range goldenCases {

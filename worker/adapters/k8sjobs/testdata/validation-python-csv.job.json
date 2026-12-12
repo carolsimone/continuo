@@ -101,11 +101,37 @@
             "envFrom": [
               {
                 "secretRef": {
-                  "name": "continuo-warehouse"
+                  "name": "warehouse-sales"
                 }
               }
             ],
             "env": [
+              {
+                "name": "AWS_ACCESS_KEY_ID",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "continuo-job-s3",
+                    "key": "access-key-id"
+                  }
+                }
+              },
+              {
+                "name": "AWS_SECRET_ACCESS_KEY",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "continuo-job-s3",
+                    "key": "secret-access-key"
+                  }
+                }
+              },
+              {
+                "name": "AWS_DEFAULT_REGION",
+                "value": "us-east-1"
+              },
+              {
+                "name": "S3_ENDPOINT_URL",
+                "value": "http://minio:9000"
+              },
               {
                 "name": "RELEASE_ID",
                 "value": "rel-669e6eb5"
@@ -148,32 +174,6 @@
               {
                 "name": "CANDIDATE_TABLES",
                 "value": "[[\"analytics\",\"stg_orders\"]]"
-              },
-              {
-                "name": "S3_ENDPOINT_URL",
-                "value": "http://minio:9000"
-              },
-              {
-                "name": "AWS_DEFAULT_REGION",
-                "value": "us-east-1"
-              },
-              {
-                "name": "AWS_ACCESS_KEY_ID",
-                "valueFrom": {
-                  "secretKeyRef": {
-                    "name": "continuo-job-s3",
-                    "key": "AWS_ACCESS_KEY_ID"
-                  }
-                }
-              },
-              {
-                "name": "AWS_SECRET_ACCESS_KEY",
-                "valueFrom": {
-                  "secretKeyRef": {
-                    "name": "continuo-job-s3",
-                    "key": "AWS_SECRET_ACCESS_KEY"
-                  }
-                }
               }
             ],
             "resources": {},

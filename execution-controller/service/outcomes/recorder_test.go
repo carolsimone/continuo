@@ -267,8 +267,8 @@ func (r *stubDeploymentsRepo) LockOfflineTry(context.Context, uuid.UUID) (model.
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
-	return "", false, nil
+func (r *stubDeploymentsRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
+	return "", "", false, nil
 }
 
 func (r *stubDeploymentsRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {

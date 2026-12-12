@@ -486,8 +486,8 @@ func (r *chainDepRepo) LockOfflineTry(context.Context, uuid.UUID) (model.Offline
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *chainDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
-	return "", false, nil
+func (r *chainDepRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
+	return "", "", false, nil
 }
 
 func (r *chainDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {

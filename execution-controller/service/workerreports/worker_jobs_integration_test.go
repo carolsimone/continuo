@@ -75,7 +75,7 @@ func (f *fixture) gatedLeg(t *testing.T) string {
 			require.NoError(t, d.HoldForSchema())
 			require.NoError(t, u.DeploymentsRepo().Add(ctx, d))
 		}
-		handed, err := f.jobs.CreateSchema(ctx, u, acme.TenantID, release, "_candidate_"+release, model.ModeValidation)
+		handed, err := f.jobs.CreateSchema(ctx, u, acme.TenantID, "sales", release, "_candidate_"+release, model.ModeValidation)
 		require.NoError(t, err)
 		if f.recipes.schemaErr == nil {
 			require.NotNil(t, handed)

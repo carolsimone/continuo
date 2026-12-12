@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,16 +34,16 @@ func plainDbtRun() recipe.Recipe {
 	return recipe.Recipe{
 		Version: recipe.Version,
 		Job: recipe.Job{
-			Name: "prod-svc-analytics-orders-abc456", Kind: recipe.KindTask,
+			Name: "prod-svc-analytics-orders-abc456", Kind: recipe.KindTask, Project: "svc",
 			Labels:              map[string]string{"app": "dbt-job", "task-id": "t-1", "attempt": "2"},
 			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true,
 		},
 		Scratch: []string{"parse-cache", "dbt-logs", "tmp-dbt-job"},
 		Containers: []recipe.Container{{
 			Name: "dbt-job", Image: "acme/svc@sha256:4be1", Command: []string{"dbt", "run", "--select", "orders"},
-			Env:        []recipe.EnvVar{{Name: "TASK_ID", Value: "t-1"}, {Name: "DBT_LOG_PATH", Value: "/dbt-logs"}},
-			Secrets:    []string{"continuo-warehouse"},
-			SecretKeys: []recipe.SecretKey{{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "access-key-id"}}, //nolint:gosec // G101: names of a Secret and its key, not a value
+			Env: []recipe.EnvVar{{Name: "TASK_ID", Value: "t-1"}, {Name: "DBT_LOG_PATH", Value: "/dbt-logs"}},
+			Roles: []recipe.Role{{Name: model.SecretRoleAPISecret, Secret: "continuo-api-fx"}, {Name: model.SecretRoleWarehouse},
+				{Name: model.SecretRoleCSVSource}},
 			Mounts: []recipe.Mount{{Scratch: "parse-cache", Path: "/app/target"}, {Scratch: "dbt-logs", Path: "/dbt-logs"},
 				{Scratch: "tmp-dbt-job", Path: "/tmp"}},
 			Profile: recipe.ProfileBase,
@@ -84,23 +85,29 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 		"two containers of a name": func(r *recipe.Recipe) {
 			r.Containers = append([]recipe.Container{{Name: "dbt-job", Init: true, Image: "x", Profile: recipe.ProfileNonroot}}, r.Containers...)
 		},
-		"a container with no image":     func(r *recipe.Recipe) { r.Containers[0].Image = "" },
-		"an unknown profile":            func(r *recipe.Recipe) { r.Containers[0].Profile = "privileged" },
-		"a mount of no scratch folder":  func(r *recipe.Recipe) { r.Containers[0].Mounts[0].Scratch = "elsewhere" },
-		"a relative mount path":         func(r *recipe.Recipe) { r.Containers[0].Mounts[0].Path = "target" },
-		"a scratch folder twice":        func(r *recipe.Recipe) { r.Scratch = append(r.Scratch, "dbt-logs") },
-		"a reserved label":              func(r *recipe.Recipe) { r.Job.Labels[recipe.WorkerLabel] = "w" },
-		"no deadline":                   func(r *recipe.Recipe) { r.Job.DeadlineSeconds = 0 },
-		"no start timeout":              func(r *recipe.Recipe) { r.Job.StartTimeoutSeconds = 0 },
-		"a secret key with no env name": func(r *recipe.Recipe) { r.Containers[0].SecretKeys[0].Env = "" },
-		"a secret key with no Secret":   func(r *recipe.Recipe) { r.Containers[0].SecretKeys[0].Secret = "" },
-		"a secret key with no key":      func(r *recipe.Recipe) { r.Containers[0].SecretKeys[0].Key = "" },
-		"a secret key named as a plain value": func(r *recipe.Recipe) {
-			r.Containers[0].SecretKeys[0].Env = "TASK_ID"
+		"a container with no image":       func(r *recipe.Recipe) { r.Containers[0].Image = "" },
+		"an unknown profile":              func(r *recipe.Recipe) { r.Containers[0].Profile = "privileged" },
+		"a mount of no scratch folder":    func(r *recipe.Recipe) { r.Containers[0].Mounts[0].Scratch = "elsewhere" },
+		"a relative mount path":           func(r *recipe.Recipe) { r.Containers[0].Mounts[0].Path = "target" },
+		"a scratch folder twice":          func(r *recipe.Recipe) { r.Scratch = append(r.Scratch, "dbt-logs") },
+		"a reserved label":                func(r *recipe.Recipe) { r.Job.Labels[recipe.WorkerLabel] = "w" },
+		"no deadline":                     func(r *recipe.Recipe) { r.Job.DeadlineSeconds = 0 },
+		"no start timeout":                func(r *recipe.Recipe) { r.Job.StartTimeoutSeconds = 0 },
+		"the version before secret roles": func(r *recipe.Recipe) { r.Version = 1 },
+		"an unknown secret role": func(r *recipe.Recipe) {
+			r.Containers[0].Roles = append(r.Containers[0].Roles, recipe.Role{Name: "admin"})
 		},
-		"two secret keys of one name": func(r *recipe.Recipe) {
-			r.Containers[0].SecretKeys = append(r.Containers[0].SecretKeys, r.Containers[0].SecretKeys[0])
+		"an api_secret that names no Secret": func(r *recipe.Recipe) { r.Containers[0].Roles[0].Secret = "" },
+		"an api_secret outside continuo-api-": func(r *recipe.Recipe) {
+			r.Containers[0].Roles[0].Secret = "continuo-warehouse"
 		},
+		"a Secret named for a role that is no api_secret": func(r *recipe.Recipe) {
+			r.Containers[0].Roles[1].Secret = "continuo-api-root"
+		},
+		"a role twice in a container": func(r *recipe.Recipe) {
+			r.Containers[0].Roles = append(r.Containers[0].Roles, recipe.Role{Name: model.SecretRoleWarehouse})
+		},
+		"secret roles on a Job of no project":    func(r *recipe.Recipe) { r.Job.Project = "" },
 		"a container named as the stage-in step": func(r *recipe.Recipe) { r.Containers[0].Name = recipe.StageInContainer },
 		"a container named as the stage-out step": func(r *recipe.Recipe) {
 			r.Containers[0].Name = recipe.StageOutContainer
@@ -155,4 +162,22 @@ func TestARecipeSurvivesItsJSONForm(t *testing.T) {
 func TestDecodeRefusesTextThatIsNoRecipe(t *testing.T) {
 	_, err := recipe.Decode([]byte(`{"version": "one"}`))
 	assert.Error(t, err)
+}
+
+// Two api_secret roles of different Secrets are two roles, and a Job whose
+// containers name no role needs no project.
+func TestRolesNameTheirSecretOnlyForAnAPISecret(t *testing.T) {
+	r := dbtRun()
+	r.Containers[0].Roles = append(r.Containers[0].Roles, recipe.Role{Name: model.SecretRoleAPISecret, Secret: "continuo-api-github"})
+	require.NoError(t, r.Check())
+
+	r = dbtRun()
+	r.Job.Project = ""
+	r.Containers[0].Roles = nil
+	require.NoError(t, r.Check())
+}
+
+func TestARoleReadsAsItsNameAndItsSecret(t *testing.T) {
+	assert.Equal(t, "warehouse_verify", recipe.Role{Name: model.SecretRoleWarehouseVerify}.String())
+	assert.Equal(t, "api_secret continuo-api-fx", recipe.Role{Name: model.SecretRoleAPISecret, Secret: "continuo-api-fx"}.String())
 }

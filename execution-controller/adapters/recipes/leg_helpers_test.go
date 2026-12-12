@@ -43,6 +43,6 @@ func legErr(b *Builder, kind string, p legParams) error {
 	return err
 }
 
-// wantWarehouseSecrets is the Secrets every dbt-running container gets when
-// VALIDATION_WAREHOUSE_SECRET=wh-secret (set via t.Setenv).
-func wantWarehouseSecrets() []string { return []string{"wh-secret"} }
+// wantLogin is the roles every container that reaches the warehouse names
+// outside a fix's release check: the project's own login.
+func wantLogin() []recipe.Role { return []recipe.Role{warehouseRole} }

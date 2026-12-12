@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "job": {
     "name": "compile-sales-669e6eb5",
     "kind": "compile",
@@ -13,7 +13,8 @@
     "start_timeout_seconds": 900,
     "deadline_seconds": 2700,
     "stop_on_start_error": true,
-    "fix": true
+    "fix": true,
+    "project": "sales"
   },
   "scratch": [
     "shared",
@@ -143,8 +144,10 @@
           "value": "/dbt-target/compile-log"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse_verify"
+        }
       ],
       "mounts": [
         {
@@ -248,8 +251,10 @@
           "value": "/dbt-target/parse-prod-log"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse_verify"
+        }
       ],
       "mounts": [
         {
@@ -312,8 +317,10 @@
           "value": "/dbt-target/parse-prod-rehearsal-log"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse_verify"
+        }
       ],
       "mounts": [
         {
@@ -412,8 +419,10 @@
           "value": "/dbt-target/parse-candidate-log"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse_verify"
+        }
       ],
       "mounts": [
         {
@@ -480,8 +489,10 @@
           "value": "/dbt-target/parse-candidate-rehearsal-log"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse_verify"
+        }
       ],
       "mounts": [
         {

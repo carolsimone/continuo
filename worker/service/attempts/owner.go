@@ -418,7 +418,7 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	recordLog := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
 	recordLog.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
-		"containers", containerLines(run.Recipe))
+		"project", run.Recipe.Job.Project, "containers", containerLines(run.Recipe))
 	runID := run.Recipe.Job.Labels[recipe.RunLabel]
 	o.mu.Lock()
 	_, fenced := o.fenced[runID]

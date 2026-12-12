@@ -517,20 +517,27 @@ func (r *deploymentsRepository) LockSchemaDrop(ctx context.Context, schema strin
 	return len(found) > 0, nil
 }
 
-// CandidateSchemaTenant reads the tenant of the newest row of releaseID that
-// used a candidate schema.
-func (r *deploymentsRepository) CandidateSchemaTenant(ctx context.Context, releaseID string) (string, bool, error) {
-	var tenants []string
-	if err := r.exec.SelectContext(ctx, &tenants, `SELECT tenant_id FROM deployments
+// CandidateSchemaOwner reads the tenant and the releasing project of the
+// newest row of releaseID that used a candidate schema: a schema Job's try
+// names the project in job_params' project, a validation or seed-build row in
+// its release_project.
+func (r *deploymentsRepository) CandidateSchemaOwner(ctx context.Context, releaseID string) (string, string, bool, error) {
+	var owners []struct {
+		TenantID string `db:"tenant_id"`
+		Project  string `db:"project"`
+	}
+	if err := r.exec.SelectContext(ctx, &owners, `SELECT tenant_id,
+			COALESCE(NULLIF(job_params->>'project', ''), job_params->>'release_project', '') AS project
+		FROM deployments
 		WHERE release_id = $1 AND mode = ANY($2)
 		ORDER BY created_at DESC
 		LIMIT 1`, releaseID, pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeValidation, model.ModeSeedBuild}))); err != nil {
-		return "", false, fmt.Errorf("read the tenant of release check %s: %w", releaseID, err)
+		return "", "", false, fmt.Errorf("read the tenant and project of release check %s: %w", releaseID, err)
 	}
-	if len(tenants) == 0 {
-		return "", false, nil
+	if len(owners) == 0 {
+		return "", "", false, nil
 	}
-	return tenants[0], true, nil
+	return owners[0].TenantID, owners[0].Project, true, nil
 }
 
 // LockOverdueDrops locks every dependents drop's try that is starting or running

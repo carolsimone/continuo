@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "job": {
     "name": "drop-dependents-analytics-fx-rates-8c9d0e1f",
     "kind": "dependents_drop",
@@ -8,7 +8,8 @@
     },
     "start_timeout_seconds": 20,
     "deadline_seconds": 30,
-    "stop_on_start_error": true
+    "stop_on_start_error": true,
+    "project": "sales"
   },
   "scratch": [
     "tmp-drop-dependents"
@@ -43,8 +44,10 @@
           "value": "analytics.fx_rates"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse"
+        }
       ],
       "mounts": [
         {

@@ -226,3 +226,32 @@ func TestValidationRequestedHandler_ThreadsTheCandidateTables(t *testing.T) {
 	assert.Equal(t, [][2]string{{"core", "stg_orders"}}, cmd.CandidateTables)
 	assert.Equal(t, [][2]string{{"core", "stg_orders"}}, cmd.ToValidationJobSpec().CandidateTables)
 }
+
+// Every row of a validation request names the project the release check
+// releases, whose roles its Job runs with, beside the project of its node, and
+// carries the fix mark; the schema Job that creates the candidate schema runs
+// with the releasing project's login too.
+func TestValidationRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixMark(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+	schemas := &recordedSchemas{}
+	h := handlers.NewValidationRequestedHandler(discardLogger(), schemas, nil)
+	evt := events.ValidationRequested{
+		ReleaseID: "rel", Project: "shop", Fix: true, Mode: "validation", CandidateSchema: "_candidate_rel",
+		Nodes: []events.ValidationNode{
+			{NodeID: "model.shop.orders", ProjectName: "shop", SchemaName: "sc", TableName: "orders",
+				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t"},
+			{NodeID: "model.crm.churn", ProjectName: "crm", SchemaName: "sc", TableName: "churn",
+				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t", ValidationOp: "build_from_prod", ProdSchema: "sc"},
+		},
+	}
+	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
+	require.Len(t, depl.added, 2)
+	for _, dep := range depl.added {
+		cmd := dep.ValidationCommand()
+		assert.Equal(t, "shop", cmd.ReleaseProject, cmd.NodeID)
+		assert.True(t, cmd.Fix, cmd.NodeID)
+	}
+	assert.Equal(t, "crm", depl.added[1].ValidationCommand().ProjectName, "the node keeps its own project")
+	assert.Equal(t, []string{"shop"}, schemas.projects)
+}

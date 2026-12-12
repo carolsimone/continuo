@@ -16,7 +16,6 @@ import (
 )
 
 func TestLoad_RetentionSweeperSettings(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "sec")
 	t.Setenv("RETENTION_DAYS", "")
 	t.Setenv("RETENTION_SWEEP_INTERVAL_MINUTES", "")
 	cfg := Load(&pkgconfig.Validator{})
@@ -30,9 +29,7 @@ func TestLoad_RetentionSweeperSettings(t *testing.T) {
 }
 
 func TestLoad_MaxConcurrentJobsDefault(t *testing.T) {
-	os.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	os.Unsetenv("MAX_CONCURRENT_JOBS")
-	defer func() { os.Unsetenv("VALIDATION_WAREHOUSE_SECRET") }()
 
 	cfg := Load(&pkgconfig.Validator{})
 	if cfg.MaxConcurrentJobs != 50 {
@@ -41,10 +38,8 @@ func TestLoad_MaxConcurrentJobsDefault(t *testing.T) {
 }
 
 func TestLoad_MaxConcurrentJobsFromEnv(t *testing.T) {
-	os.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	os.Setenv("MAX_CONCURRENT_JOBS", "12")
 	defer func() {
-		os.Unsetenv("VALIDATION_WAREHOUSE_SECRET")
 		os.Unsetenv("MAX_CONCURRENT_JOBS")
 	}()
 
@@ -62,8 +57,7 @@ func setRequiredEnv(t *testing.T) {
 		"REDIS_HOST": "r", "REDIS_PORT": "6379", "REDIS_PASSWORD": "p",
 		"POSTGRES_HOST": "h", "POSTGRES_DB": "d", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "pw",
 		"S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "b", "AWS_DEFAULT_REGION": "us-east-1",
-		"VALIDATION_WAREHOUSE_SECRET": "sec",
-		"CONTINUO_DBT_IMAGE":          "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"CONTINUO_DBT_IMAGE": "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
 	} {
 		t.Setenv(k, v)
 	}
@@ -118,7 +112,7 @@ func TestLoad_Defaults(t *testing.T) {
 		"REDIS_HOST": "r", "REDIS_PORT": "6379", "REDIS_PASSWORD": "p",
 		"POSTGRES_HOST": "h", "POSTGRES_DB": "d", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "pw",
 		"S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "b", "AWS_DEFAULT_REGION": "us-east-1",
-		"VALIDATION_WAREHOUSE_SECRET": "sec", "DB_SSLMODE": "require",
+		"DB_SSLMODE":         "require",
 		"CONTINUO_DBT_IMAGE": "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
 	} {
 		t.Setenv(k, v)
@@ -242,55 +236,19 @@ func TestDeploymentsSetOnlySettingsTheServiceReads(t *testing.T) {
 	}
 }
 
-// A Job pod gets the S3 key by reference to a Secret, so execution-controller
-// refuses to start with S3 keys of its own and no Job Secret to hand its pods.
-func TestJobS3SecretRequiredWithStaticKeys(t *testing.T) {
-	dir := t.TempDir()
-	keyFile := filepath.Join(dir, "key")
-	require.NoError(t, os.WriteFile(keyFile, []byte("file-key\n"), 0o600))
-
-	// The Job Secret's name is a variable so the linter does not read the
-	// JOB_S3_SECRET_NAME entry below as a credential.
-	jobS3Name := "continuo-job-s3"
-	cases := map[string]struct {
-		env     map[string]string
-		missing bool
-	}{
-		"keys in the environment": {env: map[string]string{
-			"AWS_ACCESS_KEY_ID": "k", "AWS_SECRET_ACCESS_KEY": "s",
-		}, missing: true},
-		"access key in a file": {env: map[string]string{
-			"AWS_ACCESS_KEY_ID_FILE": keyFile, "AWS_SECRET_ACCESS_KEY_FILE": keyFile,
-		}, missing: true},
-		"only the secret key": {env: map[string]string{
-			"AWS_SECRET_ACCESS_KEY": "s",
-		}, missing: true},
-		"keys and a Job Secret": {env: map[string]string{
-			"AWS_ACCESS_KEY_ID": "k", "AWS_SECRET_ACCESS_KEY": "s", "JOB_S3_SECRET_NAME": jobS3Name,
-		}},
-		"no keys, the SDK's default chain": {env: map[string]string{}},
+// execution-controller names no Secret in a recipe: the worker maps each
+// project's roles to Secrets, so it starts with no warehouse Secret and no Job
+// storage Secret, whatever storage keys it holds itself.
+func TestLoad_NeedsNoWarehouseOrJobStorageSecret(t *testing.T) {
+	setRequiredEnv(t)
+	for _, k := range []string{"VALIDATION_WAREHOUSE_SECRET", "JOB_S3_SECRET_NAME", "AWS_ACCESS_KEY_ID_FILE", "AWS_SECRET_ACCESS_KEY_FILE"} {
+		t.Setenv(k, "")
 	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Setenv("VALIDATION_WAREHOUSE_SECRET", "sec")
-			for _, k := range []string{
-				"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID_FILE",
-				"AWS_SECRET_ACCESS_KEY_FILE", "JOB_S3_SECRET_NAME",
-			} {
-				t.Setenv(k, "")
-			}
-			for k, val := range tc.env {
-				t.Setenv(k, val)
-			}
-			v := &pkgconfig.Validator{}
-			Load(v)
-			if tc.missing {
-				assert.Contains(t, v.Missing(), "JOB_S3_SECRET_NAME")
-			} else {
-				assert.NotContains(t, v.Missing(), "JOB_S3_SECRET_NAME")
-			}
-		})
-	}
+	t.Setenv("AWS_ACCESS_KEY_ID", "k")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "s")
+	v := &pkgconfig.Validator{}
+	Load(v)
+	assert.Empty(t, v.Missing())
 }
 
 // execution-controller marks every seed task for the seed load macro
@@ -298,7 +256,6 @@ func TestJobS3SecretRequiredWithStaticKeys(t *testing.T) {
 // no seed task on Postgres or DuckDB, where dbt's load keeps it. It refuses to
 // start on an engine it has no answer for.
 func TestLoad_SeedLoadMacroFollowsTheWarehouseEngine(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "sec")
 	for engine, want := range map[string]bool{"": false, "postgres": false, "trino": true, "duckdb": false} {
 		t.Setenv("WAREHOUSE_ENGINE", engine)
 		v := &pkgconfig.Validator{}
@@ -317,7 +274,6 @@ func TestLoad_SeedLoadMacroFollowsTheWarehouseEngine(t *testing.T) {
 // The worker port, the folder of the worker PKI and the release version are
 // read from the environment, with the port and the folder defaulted.
 func TestLoad_WorkerPort(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "sec")
 	t.Setenv("CONTINUO_DBT_IMAGE", "img")
 	t.Setenv("WORKER_GRPC_PORT", "")
 	t.Setenv("WORKER_PKI_DIR", "")
@@ -349,7 +305,6 @@ func TestLoad_WorkerPort(t *testing.T) {
 // worker check would otherwise read it as a build that is no release and
 // accept a worker of any version.
 func TestLoad_ContinuoVersionMustBeARelease(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "sec")
 	t.Setenv("CONTINUO_DBT_IMAGE", "img")
 	for _, good := range []string{"", "0.27.0", "v0.27.0", "0.0.0-dev", "0.27.0+abc"} {
 		t.Setenv("CONTINUO_VERSION", good)
@@ -368,7 +323,6 @@ func TestLoad_ContinuoVersionMustBeARelease(t *testing.T) {
 // The internal port, which the ui reads, is read from INTERNAL_GRPC_PORT,
 // 50058 when unset; a value that is no port stops the component.
 func TestLoad_InternalPort(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "sec")
 	t.Setenv("CONTINUO_DBT_IMAGE", "img")
 	t.Setenv("INTERNAL_GRPC_PORT", "")
 	v := &pkgconfig.Validator{}

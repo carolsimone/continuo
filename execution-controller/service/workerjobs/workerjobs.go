@@ -59,26 +59,27 @@ func StoreOf(u uow.UnitOfWork) Store {
 }
 
 // CreateSchema writes the first try of the schema Job that creates the
-// candidate schema of releaseID (a release, or a fix's release check) and
-// hands it to the worker of tenantID. The rows of the leg gates waits for it
+// candidate schema of releaseID (a release, or a fix's release check), run
+// with the login of project, the releasing project, and hands it to the
+// worker of tenantID. The rows of the leg gates waits for it
 // (model.ModeValidation or model.ModeSeedBuild), held behind their gate. It
 // returns the worker to notify once the transaction commits, nil when the try
 // could not be handed over (it then counts as a failed try).
-func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, releaseID, schema string, gates model.Mode) (*workerconn.Identity, error) {
-	return s.start(ctx, StoreOf(u), model.ModeSchemaCreate, command.WorkerJob{TenantID: tenantID, ReleaseID: releaseID,
+func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, project, releaseID, schema string, gates model.Mode) (*workerconn.Identity, error) {
+	return s.start(ctx, StoreOf(u), model.ModeSchemaCreate, command.WorkerJob{TenantID: tenantID, Project: project, ReleaseID: releaseID,
 		CandidateSchema: schema, Gates: string(gates), Try: 1})
 }
 
 // DropSchema writes the first try of the schema Job that drops schema, the
-// candidate schema of releaseID, and hands it to the worker of the tenant
-// whose release check used it, unless a drop of that schema is already under
-// way. A release check of which this install holds no row that used a
+// candidate schema of releaseID, run with the login of the releasing project
+// that created it, and hands it to the worker of the tenant whose release
+// check used it, unless a drop of that schema is already under way. A release check of which this install holds no row that used a
 // candidate schema created none here, so nothing is dropped. It returns the
 // worker to notify once the transaction commits, nil when nothing was handed
 // over.
 func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) (*workerconn.Identity, error) {
 	st := StoreOf(u)
-	tenantID, found, err := st.Deployments.CandidateSchemaTenant(ctx, releaseID)
+	tenantID, project, found, err := st.Deployments.CandidateSchemaOwner(ctx, releaseID)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +92,7 @@ func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, s
 	if err != nil || busy {
 		return nil, err
 	}
-	return s.start(ctx, st, model.ModeSchemaDrop, command.WorkerJob{TenantID: tenantID, ReleaseID: releaseID,
+	return s.start(ctx, st, model.ModeSchemaDrop, command.WorkerJob{TenantID: tenantID, Project: project, ReleaseID: releaseID,
 		CandidateSchema: schema, Try: 1})
 }
 
@@ -101,7 +102,7 @@ func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, s
 // worker. It returns an error, and writes nothing, when the drop's recipe
 // cannot be written: the caller then reports each object failed.
 func (s *Service) Drop(ctx context.Context, st Store, parent *model.Deployment, drop model.DependentsDrop) (workerconn.Identity, error) {
-	job := command.WorkerJob{TenantID: parent.TenantID(), DropFor: parent.ID().String(),
+	job := command.WorkerJob{TenantID: parent.TenantID(), Project: parent.Command().ProjectName, DropFor: parent.ID().String(),
 		Schema: drop.Schema, Table: drop.Table, Objects: drop.Objects, Try: 1}
 	d, err := model.NewWorkerJob(model.ModeDependentsDrop, job, s.now())
 	if err != nil {

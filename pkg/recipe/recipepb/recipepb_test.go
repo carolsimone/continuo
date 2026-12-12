@@ -145,14 +145,13 @@ func pinnedRecipe() recipe.Recipe {
 		Version: 1,
 		Job: recipe.Job{
 			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
-			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true,
+			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true, Project: "project-name",
 		},
 		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []recipe.Container{{
 			Name: "init-name", Init: true, Image: "registry/init@sha256:abc", Command: []string{"cmd", "arg"},
 			Env:        []recipe.EnvVar{{Name: "ENV_NAME", Value: "env-value"}, {Name: "ENV_TWO", Value: "env-two"}},
-			Secrets:    []string{"secret-one", "secret-two"},
-			SecretKeys: []recipe.SecretKey{{Env: "KEY_ENV", Secret: "key-secret", Key: "key-name"}, {Env: "KEY_TWO", Secret: "key-secret-two", Key: "key-two"}}, //nolint:gosec // G101: names of a Secret and its key, not a value
+			Roles:      []recipe.Role{{Name: "role-one", Secret: "secret-one"}, {Name: "role-two", Secret: "role-secret"}},
 			Mounts:     []recipe.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}, {Scratch: "scratch-b", Path: "/mount/two"}},
 			Profile:    recipe.ProfileBase,
 		}, {
@@ -176,14 +175,13 @@ func pinnedMessage() *workerv1.Recipe {
 		Version: 1,
 		Job: &workerv1.RecipeJob{
 			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
-			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true,
+			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true, Project: "project-name",
 		},
 		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []*workerv1.RecipeContainer{{
 			Name: "init-name", Init: true, Image: "registry/init@sha256:abc", Command: []string{"cmd", "arg"},
 			Env:        []*workerv1.EnvVar{{Name: "ENV_NAME", Value: "env-value"}, {Name: "ENV_TWO", Value: "env-two"}},
-			Secrets:    []string{"secret-one", "secret-two"},
-			SecretKeys: []*workerv1.RecipeSecretKey{{Env: "KEY_ENV", Secret: "key-secret", Key: "key-name"}, {Env: "KEY_TWO", Secret: "key-secret-two", Key: "key-two"}}, //nolint:gosec // G101: names of a Secret and its key, not a value
+			Roles:      []*workerv1.RecipeRole{{Name: "role-one", Secret: "secret-one"}, {Name: "role-two", Secret: "role-secret"}},
 			Mounts:     []*workerv1.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}, {Scratch: "scratch-b", Path: "/mount/two"}},
 			Profile:    "base",
 		}, {

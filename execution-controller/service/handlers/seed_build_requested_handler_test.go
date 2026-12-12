@@ -192,3 +192,22 @@ func TestSeedBuildRequestedHandler_StoresEachSeedsDependentsCheck(t *testing.T) 
 	assert.Same(t, pf, depl.added[0].ValidationCommand().DependentsCheck)
 	assert.Nil(t, depl.added[1].ValidationCommand().DependentsCheck)
 }
+
+// Every seed build of a request names the releasing project and carries the
+// fix mark, and so does the schema Job that creates its candidate schema.
+func TestSeedBuildRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixMark(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+	schemas := &recordedSchemas{}
+	evt := events.SeedBuildRequested{
+		ReleaseID: "rel", Project: "shop", Fix: true, Mode: "seed_build", CandidateSchema: "_candidate_rel",
+		Seeds: []events.SeedBuildNode{{NodeID: "seed.shop.fx", ProjectName: "shop", SchemaName: "public",
+			TableName: "fx", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "t"}},
+		SeedIDsInOrder: []string{"seed.shop.fx"},
+	}
+	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), schemas, nil).Handle(context.Background(), u, evt, uuid.Nil))
+	require.Len(t, depl.added, 1)
+	assert.Equal(t, "shop", depl.added[0].ValidationCommand().ReleaseProject)
+	assert.True(t, depl.added[0].ValidationCommand().Fix)
+	assert.Equal(t, []string{"shop"}, schemas.projects)
+}

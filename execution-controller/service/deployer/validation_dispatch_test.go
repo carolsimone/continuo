@@ -509,12 +509,12 @@ func (r *chainDeploymentRepo) LockOfflineTry(context.Context, uuid.UUID) (model.
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *fakeDeploymentRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
-	return "", false, nil
+func (r *fakeDeploymentRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
+	return "", "", false, nil
 }
 
-func (r *chainDeploymentRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
-	return "", false, nil
+func (r *chainDeploymentRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
+	return "", "", false, nil
 }
 
 func (r *fakeDeploymentRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {

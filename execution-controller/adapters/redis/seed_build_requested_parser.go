@@ -16,6 +16,8 @@ import (
 // the "payload" field of a seed.build.requested:v1 message.
 type seedBuildRequestedDTO struct {
 	ReleaseID        string             `json:"release_id"`
+	Project          string             `json:"project"`
+	Fix              bool               `json:"fix"`
 	Mode             string             `json:"mode"`
 	Seeds            []seedBuildNodeDTO `json:"seeds"`
 	SeedIDsInOrder   []string           `json:"seed_ids_in_order"`
@@ -57,6 +59,9 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 
 	if dto.ReleaseID == "" {
 		return events.SeedBuildRequested{}, fmt.Errorf("missing release_id")
+	}
+	if dto.Project == "" {
+		return events.SeedBuildRequested{}, fmt.Errorf("missing project: the request names no releasing project, whose roles the leg's Jobs run with")
 	}
 	if dto.Mode != "seed_build" {
 		return events.SeedBuildRequested{},
@@ -127,6 +132,8 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 		TenantID:         tenantID,
 		OutboxEntryID:    outboxEntryID,
 		ReleaseID:        dto.ReleaseID,
+		Project:          dto.Project,
+		Fix:              dto.Fix,
 		Mode:             dto.Mode,
 		Seeds:            seeds,
 		SeedIDsInOrder:   dto.SeedIDsInOrder,

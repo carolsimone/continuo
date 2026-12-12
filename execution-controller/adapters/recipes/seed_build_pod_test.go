@@ -59,7 +59,6 @@ func seedOverlayParams() legParams {
 // and can never pass.
 func TestSeedBuildPod_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	t.Setenv("S3_BUCKET", "")
 	c := testBuilder()
 	p := seedOverlayParams()
@@ -98,7 +97,6 @@ func TestSeedBuildPod_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 // the overlay and the candidate parse cache apply, the worker stages both and
 // both volumes/mounts survive — neither leg overwrites the other's wiring.
 func TestSeedBuildPod_OverlayAndParseCacheCoexist(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	t.Setenv("S3_BUCKET", "continuo")
 	plan, err := seedBuildPod(seedOverlayParams(),
 		[]string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
@@ -127,12 +125,11 @@ func TestSeedBuildPod_OverlayAndParseCacheCoexist(t *testing.T) {
 }
 
 // A seed build of a release without a fix's source overlay is the ordinary
-// seed build, exactly: the dbt container with the warehouse Secret and its
+// seed build, exactly: the dbt container with the project's login and its
 // scratch folders for its target, its log and its temporary files. A fix's
 // overlay is additive, never a rewrite of it.
 func TestSeedBuildPod_NoOverlayIsTheOrdinarySeedBuild(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	t.Setenv("S3_BUCKET", "")
 	p := legParams{
 		JobName: "seedbuild-fx", ReleaseID: "rel-1", NodeID: "seed.core.fx",
@@ -155,7 +152,7 @@ func TestSeedBuildPod_NoOverlayIsTheOrdinarySeedBuild(t *testing.T) {
 				{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_rel_1"},
 				{Name: "DBT_TARGET_PATH", Value: "/project/target"}, {Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
 			},
-			Secrets: []string{"wh-secret"},
+			Roles: []recipe.Role{warehouseRole},
 			Mounts: []recipe.Mount{{Scratch: "parse-cache", Path: "/project/target"}, {Scratch: "dbt-logs", Path: "/dbt-logs"},
 				{Scratch: "tmp-dbt-job", Path: "/tmp"}},
 			Profile: recipe.ProfileBase,

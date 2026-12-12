@@ -228,7 +228,7 @@
             "envFrom": [
               {
                 "secretRef": {
-                  "name": "continuo-warehouse"
+                  "name": "warehouse-sales"
                 }
               }
             ],
@@ -308,7 +308,7 @@
             "envFrom": [
               {
                 "secretRef": {
-                  "name": "continuo-warehouse"
+                  "name": "warehouse-verify-sales"
                 }
               }
             ],

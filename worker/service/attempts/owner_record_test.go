@@ -17,6 +17,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/rules"
+	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
@@ -49,6 +50,11 @@ func TestARunThatBreaksARuleIsRefusedWithItsRule(t *testing.T) {
 				", which is under none of the repositories the worker allows (WORKER_ALLOWED_IMAGES)"},
 		"a deadline over the maximum": {func(r *recipe.Recipe) { r.Job.DeadlineSeconds = 612001 }, pkgmodel.WorkerRefusalDeadlineOverCap,
 			"refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)"},
+		"a fix's code with a verify login its project does not map": {func(r *recipe.Recipe) {
+			r.Job.Fix = true
+			r.Containers[0].Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouseVerify}}
+		}, pkgmodel.WorkerRefusalUnknownSecretRole,
+			"refused (unknown_secret_role): container dbt-job names the role warehouse_verify, which the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the project sales"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			jobs := newFakeJobs()
@@ -72,14 +78,14 @@ func TestARunThatBreaksARuleIsRefusedWithItsRule(t *testing.T) {
 }
 
 // The worker's own log has one line for every recipe it receives, with the
-// recipe's digest and each container's name, image, Secrets and command, and
+// recipe's digest, its project and each container's name, image, roles and
+// command, and
 // one line for each decision: the recipe accepted, and its Job created.
 func TestTheLocalRecordHasALineForTheRecipeAndEachDecision(t *testing.T) {
 	r := start(t, newFakeJobs())
 	intent := run(7, "a-1", "job-1")
 	intent.Run.Recipe.Containers[0].Command = []string{"dbt", "run", "--select", "fct_orders"}
-	intent.Run.Recipe.Containers[0].Secrets = []string{"continuo-warehouse"}
-	intent.Run.Recipe.Containers[0].SecretKeys = []recipe.SecretKey{{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "s3-access-key-id"}} //nolint:gosec // G101: the names of a Secret and its key, no credential
+	intent.Run.Recipe.Containers[0].Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}, {Name: pkgmodel.SecretRoleCSVSource}}
 	require.NoError(t, r.owner.Take(context.Background(), intent))
 	require.NotNil(t, r.next(t).Progress)
 
@@ -93,8 +99,9 @@ func TestTheLocalRecordHasALineForTheRecipeAndEachDecision(t *testing.T) {
 	assert.InDelta(t, 7, received["number"], 0)
 	assert.Equal(t, "a-1", received["attempt"])
 	assert.Equal(t, "job-1", received["job_name"])
+	assert.Equal(t, "sales", received["project"])
 	assert.Equal(t, []any{map[string]any{"name": "dbt-job", "image": "acme/sales@" + teamDigest,
-		"secrets": []any{"continuo-job-s3", "continuo-warehouse"}, "command": []any{"dbt", "run", "--select", "fct_orders"}}},
+		"roles": []any{"csv_source", "warehouse"}, "command": []any{"dbt", "run", "--select", "fct_orders"}}},
 		received["containers"])
 	for _, e := range events[1:] {
 		assert.Equal(t, "a-1", e["attempt"])
@@ -169,7 +176,7 @@ func TestARunSentAgainForAJobTheWorkerHoldsIsNotRefusedByTheRules(t *testing.T) 
 		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
 	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now()},
 		live: ended(0), sealed: &sealed}
-	stricter := rules.Rules{AllowedImages: []string{"ghcr.io/carolsimone"}, MaxDeadlineSeconds: 60}
+	stricter := rules.Rules{AllowedImages: []string{"ghcr.io/carolsimone"}, MaxDeadlineSeconds: 60, SecretRoles: secretroles.Map{}}
 	r := startWith(t, jobs, attempts.Config{}, attempts.WithRules(stricter))
 
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))

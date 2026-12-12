@@ -8,6 +8,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/rules"
+	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -16,16 +17,21 @@ import (
 const digest = "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
 
 // limited are rules that allow the images of ghcr.io/acme and of the registry
-// registry.acme.com, and deadlines of up to an hour.
-var limited = rules.Rules{AllowedImages: []string{"ghcr.io/acme", "registry.acme.com"}, MaxDeadlineSeconds: 3600}
+// registry.acme.com, deadlines of up to an hour, and the project sales its
+// warehouse login and the API Secret continuo-api-fx, and nothing else.
+var limited = rules.Rules{AllowedImages: []string{"ghcr.io/acme", "registry.acme.com"}, MaxDeadlineSeconds: 3600,
+	SecretRoles: secretroles.Map{"sales": {
+		Roles:      map[pkgmodel.SecretRole]secretroles.Mapping{pkgmodel.SecretRoleWarehouse: {Secret: "warehouse-sales"}},
+		APISecrets: []string{"continuo-api-fx"},
+	}}}
 
 // task is a one-container recipe whose image is image and whose Job may run
 // for deadline seconds.
 func task(image string, deadline uint32) recipe.Recipe {
 	return recipe.Recipe{Version: recipe.Version,
-		Job: recipe.Job{Name: "prod-sales-fct-orders", Kind: recipe.KindTask, StartTimeoutSeconds: 900, DeadlineSeconds: deadline},
+		Job: recipe.Job{Name: "prod-sales-fct-orders", Kind: recipe.KindTask, Project: project, StartTimeoutSeconds: 900, DeadlineSeconds: deadline},
 		Containers: []recipe.Container{{Name: "dbt-job", Image: image, Command: []string{"dbt", "run"},
-			Secrets: []string{warehouse}, Profile: recipe.ProfileBase}}}
+			Roles: []recipe.Role{warehouseRole}, Profile: recipe.ProfileBase}}}
 }
 
 // An image named by a tag, or by no tag and no digest, or by a digest that is
@@ -80,7 +86,7 @@ func TestAnImageOutsideTheAllowedRepositoriesIsRefused(t *testing.T) {
 			", which is under none of the repositories the worker allows (WORKER_ALLOWED_IMAGES)", refusal.Text, image)
 	}
 
-	hub := rules.Rules{AllowedImages: []string{"acme", "sales"}, MaxDeadlineSeconds: 3600}
+	hub := rules.Rules{AllowedImages: []string{"acme", "sales"}, MaxDeadlineSeconds: 3600, SecretRoles: limited.SecretRoles}
 	for image, allowed := range map[string]bool{
 		"acme/sales@" + digest:                    true,
 		"docker.io/acme/sales@" + digest:          true,
@@ -93,7 +99,7 @@ func TestAnImageOutsideTheAllowedRepositoriesIsRefused(t *testing.T) {
 		_, refused := hub.Check(task(image, 3600))
 		assert.Equal(t, !allowed, refused, image)
 	}
-	library := rules.Rules{AllowedImages: []string{"docker.io/library"}, MaxDeadlineSeconds: 3600}
+	library := rules.Rules{AllowedImages: []string{"docker.io/library"}, MaxDeadlineSeconds: 3600, SecretRoles: limited.SecretRoles}
 	_, refused := library.Check(task("sales@"+digest, 3600))
 	assert.False(t, refused, "a single-word name is docker.io/library/<name>")
 }
@@ -110,9 +116,49 @@ func TestADeadlineOverTheWorkersMaximumIsRefused(t *testing.T) {
 	assert.False(t, refused, refusal.Text)
 }
 
+// A container's role must map to a Secret for the recipe's project: a role
+// the project does not map, a project the settings do not name, and an API
+// Secret the project may not use are refused with unknown_secret_role,
+// naming the container, the role and the project. There is no default login.
+func TestARoleTheProjectDoesNotMapIsRefused(t *testing.T) {
+	image := "ghcr.io/acme/sales@" + digest
+	for name, c := range map[string]struct {
+		change func(*recipe.Recipe)
+		text   string
+	}{
+		"a role the project does not map": {func(r *recipe.Recipe) {
+			r.Containers[0].Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouseVerify}}
+		}, "container dbt-job names the role warehouse_verify, which the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the project sales"},
+		"a project the settings do not name": {func(r *recipe.Recipe) { r.Job.Project = "finance" },
+			"container dbt-job names the role warehouse, which the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the project finance"},
+		"an API Secret the project may not use": {func(r *recipe.Recipe) {
+			r.Containers[0].Roles = append([]recipe.Role{{Name: pkgmodel.SecretRoleAPISecret, Secret: "continuo-api-github"}}, r.Containers[0].Roles...)
+		}, "container dbt-job names the role api_secret continuo-api-github, which the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the project sales"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := task(image, 60)
+			c.change(&r)
+			refusal, refused := limited.Check(r)
+			require.True(t, refused)
+			assert.Equal(t, pkgmodel.WorkerRefusalUnknownSecretRole, refusal.Rule)
+			assert.Equal(t, c.text, refusal.Text)
+		})
+	}
+
+	r := task(image, 60)
+	r.Containers[0].Roles = append([]recipe.Role{{Name: pkgmodel.SecretRoleAPISecret, Secret: "continuo-api-fx"}}, r.Containers[0].Roles...)
+	refusal, refused := limited.Check(r)
+	assert.False(t, refused, "an API Secret the project may use, and its login: %s", refusal.Text)
+
+	r = task(image, 60)
+	r.Job.Project, r.Containers[0].Roles = "", nil
+	refusal, refused = limited.Check(r)
+	assert.False(t, refused, "a Job whose containers name no role needs no mapping: %s", refusal.Text)
+}
+
 // The rules are checked in one order, and the first rule a recipe breaks
 // names its refusal: the digest, then the repository, then the deadline,
-// then the shared folders.
+// then the secret roles, then the shared folders.
 func TestTheFirstRuleARecipeBreaksNamesItsRefusal(t *testing.T) {
 	both := task("ghcr.io/acmeevil/sales:v1", 9999)
 	refusal, _ := limited.Check(both)
@@ -129,11 +175,16 @@ func TestTheFirstRuleARecipeBreaksNamesItsRefusal(t *testing.T) {
 
 	folders.Job.DeadlineSeconds = 3600
 	refusal, _ = open.Check(folders)
+	assert.Equal(t, pkgmodel.WorkerRefusalUnknownSecretRole, refusal.Rule)
+
+	open.SecretRoles = limited.SecretRoles
+	refusal, _ = open.Check(folders)
 	assert.Equal(t, pkgmodel.WorkerRefusalFolderRefused, refusal.Rule)
 }
 
-// Rules with no allowed repository and no maximum deadline allow nothing, so
-// a worker given no settings refuses every recipe rather than run any.
+// Rules with no allowed repository, no maximum deadline and no secret roles
+// allow nothing, so a worker given no settings refuses every recipe rather
+// than run any.
 func TestTheZeroRulesRefuseEveryRecipe(t *testing.T) {
 	refusal, refused := rules.Rules{}.Check(task("ghcr.io/acme/sales@"+digest, 60))
 	require.True(t, refused)
@@ -142,6 +193,10 @@ func TestTheZeroRulesRefuseEveryRecipe(t *testing.T) {
 	refusal, refused = rules.Rules{AllowedImages: []string{"ghcr.io/acme"}}.Check(task("ghcr.io/acme/sales@"+digest, 60))
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalDeadlineOverCap, refusal.Rule)
+
+	refusal, refused = rules.Rules{AllowedImages: []string{"ghcr.io/acme"}, MaxDeadlineSeconds: 60}.Check(task("ghcr.io/acme/sales@"+digest, 60))
+	require.True(t, refused)
+	assert.Equal(t, pkgmodel.WorkerRefusalUnknownSecretRole, refusal.Rule, "no setting maps a role")
 }
 
 // Every recipe execution-controller writes passes the rules the chart sets
@@ -162,14 +217,14 @@ func TestEveryGoldenRecipePassesTheChartsDefaultRules(t *testing.T) {
 // an allowed entry written in capitals allows the images of its registry, and
 // an image whose host is written in capitals lies on the registry it names.
 func TestARegistryHostMatchesInAnyCase(t *testing.T) {
-	upper := rules.Rules{AllowedImages: []string{"GHCR.IO/acme", "Registry.Acme.com:5000"}, MaxDeadlineSeconds: 3600}
+	upper := rules.Rules{AllowedImages: []string{"GHCR.IO/acme", "Registry.Acme.com:5000"}, MaxDeadlineSeconds: 3600, SecretRoles: limited.SecretRoles}
 	for _, image := range []string{"ghcr.io/acme/sales@" + digest, "GHCR.io/acme/sales@" + digest, "registry.acme.com:5000/sales@" + digest} {
 		refusal, refused := upper.Check(task(image, 3600))
 		assert.False(t, refused, "%s: %s", image, refusal.Text)
 	}
 	_, refused := upper.Check(task("ghcr.io/ACME/sales@"+digest, 3600))
 	assert.True(t, refused, "a repository path is no host: it keeps its case, and capitals are no repository")
-	local := rules.Rules{AllowedImages: []string{"localhost"}, MaxDeadlineSeconds: 3600}
+	local := rules.Rules{AllowedImages: []string{"localhost"}, MaxDeadlineSeconds: 3600, SecretRoles: limited.SecretRoles}
 	refusal, refused := local.Check(task("LOCALHOST/acme/sales@"+digest, 3600))
 	assert.False(t, refused, "LOCALHOST is the host localhost: %s", refusal.Text)
 }

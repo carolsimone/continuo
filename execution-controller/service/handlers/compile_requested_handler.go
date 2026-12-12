@@ -45,6 +45,8 @@ func (h *CompileRequestedHandler) Handle(
 		ReleaseID:        evt.ReleaseID,
 		NodeID:           evt.Project,
 		ProjectName:      evt.Project,
+		ReleaseProject:   evt.Project,
+		Fix:              evt.Fix,
 		ImageTag:         evt.ImageTag,
 		ImageDigest:      evt.ImageDigest,
 		JobName:          BuildValidationJobName(evt.ReleaseID, evt.Project),
