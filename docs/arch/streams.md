@@ -1265,7 +1265,8 @@ A seed-build result, and a validation result's `kind=complete` row, of a leg
 whose candidate schema execution-controller could not create carries
 `candidate_schema_not_created` (`true`) and the schema Job's message as
 `error_detail`, every node `skipped`; release-controller rejects it
-`candidate_schema_not_created`.
+`candidate_schema_not_created`, or `recipe_refused` when the result also says
+`recipe_refused` (the worker refused the schema Job's recipe).
 A leg result (`compile.completed:v1`, `seed.build.completed:v1` or a
 validation result's `kind=complete` row) of a leg one of whose Jobs the
 worker refused (`recipe_refused`: a node's, or the schema Job that creates the

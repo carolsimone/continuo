@@ -27,9 +27,10 @@ type HandleSeedBuildResultInput struct {
 	// schema could not be created; ErrorDetail then carries the schema Job's
 	// message.
 	CandidateSchemaNotCreated bool
-	// RecipeRefused says the worker refused the recipe of a seed's Job before
-	// it ran, by a rule of its own settings; ErrorDetail then carries the
-	// worker's sentence.
+	// RecipeRefused says the worker refused the recipe of a seed's Job, or of
+	// the schema Job (CandidateSchemaNotCreated is then true too), before it
+	// ran, by a rule of its own settings; ErrorDetail then carries the
+	// worker's sentence. It decides the reason over CandidateSchemaNotCreated.
 	RecipeRefused bool
 }
 

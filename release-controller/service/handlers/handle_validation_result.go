@@ -23,9 +23,11 @@ type HandleValidationResultInput struct {
 	AggregateStatus string `json:"aggregate_status"`
 	// CandidateSchemaNotCreated is true when no node ran because the
 	// candidate schema could not be created; ErrorDetail then carries the
-	// schema Job's message. RecipeRefused is true when the worker refused a
-	// node's recipe before its Job ran, by a rule of its own settings;
-	// ErrorDetail then carries the worker's sentence.
+	// schema Job's message. RecipeRefused is true when the worker refused the
+	// recipe of a node's Job, or of the schema Job (with
+	// CandidateSchemaNotCreated), before it ran, by a rule of its own
+	// settings; ErrorDetail then carries the worker's sentence. It decides the
+	// reason over CandidateSchemaNotCreated.
 	CandidateSchemaNotCreated bool   `json:"candidate_schema_not_created,omitempty"`
 	RecipeRefused             bool   `json:"recipe_refused,omitempty"`
 	ErrorDetail               string `json:"error_detail,omitempty"`
@@ -394,9 +396,13 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	case in.RecipeRefused:
 		// The worker refused a node's recipe before its Job ran, by a rule of
 		// its own settings, which no change to the release's code fixes and no
-		// log explains: its sentence ends the detail.
+		// log explains: its sentence, when it sent one, ends the detail.
+		detail := rejection.Detail
+		if in.ErrorDetail != "" {
+			detail += "; " + in.ErrorDetail
+		}
 		rejection = release.ValidationRejection{Reason: pkg_model.RejectReasonRecipeRefused,
-			Detail: rejection.Detail + "; " + in.ErrorDetail, FailingNodes: rejection.FailingNodes}
+			Detail: detail, FailingNodes: rejection.FailingNodes}
 	}
 	if err := r.Fail(string(rejection.Reason), rejection.Detail, rejection.FailingNodes, now); err != nil {
 		return fmt.Errorf("transition to rejected: %w", err)

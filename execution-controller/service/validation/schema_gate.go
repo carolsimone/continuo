@@ -59,9 +59,13 @@ type SchemaFailure struct {
 // the leg's advisory lock, and emits the leg's result: a validation leg's
 // per-node rows first, then the result of the whole leg, which says the
 // candidate schema was not created, and that the worker refused the recipe
-// when it did, and carries the message as its error_detail.
+// when it did, and carries the message, or a sentence that says the schema
+// Job failed when it has none, as its error_detail.
 func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository, releaseID string, leg model.Mode, failure SchemaFailure, now time.Time) error {
+	if failure.Message == "" {
+		failure.Message = "the schema Job that creates the candidate schema failed with no message"
+	}
 	cfg, ok := legEmits[leg]
 	if !ok {
 		return fmt.Errorf("the %s leg waits for no candidate schema", leg)

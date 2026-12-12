@@ -245,3 +245,18 @@ func TestEmitValidationAggregate_ARefusedNodeGivesTheSameSentenceInAnyOrder(t *t
 		require.Equal(t, "refused (unknown_secret_role): container validate names the role warehouse_verify (a)", payload["error_detail"])
 	}
 }
+
+// A leg whose node the worker refused with no sentence of its own still says
+// recipe_refused, so release-controller rejects it as a refusal.
+func TestEmitValidationAggregate_ARefusedNodeWithNoSentenceStillSaysRecipeRefused(t *testing.T) {
+	outboxRepo := &captureOutbox{}
+	require.NoError(t, validation.EmitValidationAggregateIfComplete(context.Background(),
+		&fakeDepRepo{results: []*model.Deployment{refusedNode(t, "model.a", "")}}, outboxRepo, &fakeAggRepo{won: true},
+		validation.DedupNamespace, "rel", time.Now()))
+	require.NotNil(t, outboxRepo.last)
+	var entry struct {
+		Payload map[string]any `json:"payload"`
+	}
+	require.NoError(t, json.Unmarshal(outboxRepo.last.Payload, &entry))
+	require.Equal(t, true, entry.Payload["recipe_refused"])
+}

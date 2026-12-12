@@ -351,3 +351,22 @@ func TestSettleStopsOfOfflineWorkers_AnAcceptedSchemaJobOfAnOfflineWorkerIsTried
 	assert.Equal(t, model.StatusPending, tries[1].Status())
 	assert.Empty(t, f.reports(t))
 }
+
+// A schema create the worker refused with no sentence of its own still fails
+// its leg as a refusal, with a message that says the schema was not created,
+// so the release is never rejected for a reason a code change could fix.
+func TestExit_ACreateTheWorkerRefusedWithNoTextStillFailsItsLegAsARefusal(t *testing.T) {
+	f := newFixture(t)
+	release := f.gatedLeg(t)
+	first := f.tries(t, model.ModeSchemaCreate, release)[0]
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, first.ID(), model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused,
+		Refusal: pkgmodel.WorkerRefusalUnknownSecretRole, Digest: "sha256:" + uuid.NewString()}))
+
+	results := f.legResults(t, release)
+	require.NotEmpty(t, results)
+	leg := results[len(results)-1]
+	assert.Equal(t, true, leg["candidate_schema_not_created"])
+	assert.Equal(t, true, leg["recipe_refused"])
+	assert.NotEmpty(t, leg["error_detail"])
+}

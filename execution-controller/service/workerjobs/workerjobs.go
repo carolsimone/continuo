@@ -205,9 +205,9 @@ func (s *Service) failBeforeHandOver(ctx context.Context, st Store, d *model.Dep
 // record is recorded on d, or the try failed without one: its Job was lost
 // or its Run went unanswered) and decides what follows: a created schema
 // opens its leg's gate; a failed try is followed by the next one, and a
-// create whose tries are spent fails its leg with the try's message; a drop
-// whose tries are spent is logged, and the schema stays behind. message is
-// the try's failure message.
+// create whose tries are spent, or whose recipe the worker refused, fails its
+// leg with the try's message; such a drop is logged, and the schema stays
+// behind. message is the try's failure message.
 func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, message string) error {
 	v := model.Classify(d.Facts())
 	if err := d.EndTry(v, message, s.now()); err != nil {
@@ -244,12 +244,12 @@ func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deploym
 		return st.Deployments.Add(ctx, next)
 	}
 	if d.Mode() == model.ModeSchemaDrop {
-		s.deps.Logger.Error("Dropping a candidate schema failed on every try; the schema stays in the warehouse",
-			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "tries", job.Try, "message", message)
+		s.deps.Logger.Error("Dropping a candidate schema failed and is not tried again; the schema stays in the warehouse",
+			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "tries", job.Try, "refused", refused, "message", message)
 		return nil
 	}
-	s.deps.Logger.Error("Creating a candidate schema failed on every try; its leg fails", "candidate_schema", job.CandidateSchema,
-		"release_id", job.ReleaseID, "leg", job.Gates, "tries", job.Try, "message", message)
+	s.deps.Logger.Error("Creating a candidate schema failed and is not tried again; its leg fails", "candidate_schema", job.CandidateSchema,
+		"release_id", job.ReleaseID, "leg", job.Gates, "tries", job.Try, "refused", refused, "message", message)
 	return validation.FailSchemaGate(ctx, st.Deployments, st.Outbox, st.Aggregates, job.ReleaseID, model.Mode(job.Gates),
 		validation.SchemaFailure{Message: message, Refused: refused}, s.now())
 }

@@ -387,3 +387,17 @@ func TestLegResults_ASchemaJobTheWorkerRefusedRejectsRecipeRefused(t *testing.T)
 	assert.Equal(t, string(pkg_model.RejectReasonRecipeRefused), v.FailReason())
 	assert.Equal(t, refusalSentence, v.FailDetail())
 }
+
+// A validation one of whose nodes the worker refused with no sentence of its
+// own is still rejected recipe_refused, its detail the summary alone.
+func TestHandleValidationResult_ARefusalWithNoSentenceLeavesTheSummaryAlone(t *testing.T) {
+	deps, store := seedToValidating(t, "rRefusedNoText")
+	seedValidationNodes(t, deps, "rRefusedNoText", []handlers.NodeResult{{NodeID: "a", Status: "failed"}})
+	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
+		ReleaseID: "rRefusedNoText", AggregateStatus: "failed", RecipeRefused: true,
+	}))
+	r, err := store.GetRelease("rRefusedNoText")
+	require.NoError(t, err)
+	assert.Equal(t, string(pkg_model.RejectReasonRecipeRefused), r.FailReason())
+	assert.False(t, strings.HasSuffix(r.FailDetail(), "; "), "detail %q", r.FailDetail())
+}
