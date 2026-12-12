@@ -183,7 +183,7 @@ func TestLoad_WithNoSecretRolesMapsNoRole(t *testing.T) {
 // A mapping the worker cannot apply stops it at startup, naming
 // WORKER_SECRET_ROLES.
 func TestLoad_RefusesSecretRolesTheWorkerCannotApply(t *testing.T) {
-	for name, value := range map[string]string{
+	for name, value := range map[string]string{ //nolint:gosec // G101: settings that name Secrets and keys, never a value
 		"no JSON":                             `warehouse=continuo-warehouse`,
 		"a list":                              `[]`,
 		"a project with no name":              `{"": {"warehouse": {"secret": "w"}}}`,

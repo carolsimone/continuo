@@ -487,7 +487,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		// reaches it whole.
 		job := jobContainersOf(t, ctx, "run-id="+runID.String())["python-job"]
 		assert.Equal(t, []string{"continuo-warehouse-" + pyE2EProject}, job.EnvFrom, "the project's own login, whole")
-		assert.Equal(t, map[string]string{
+		assert.Equal(t, map[string]string{ //nolint:gosec // G101: the names of a Secret and its keys, as the Job references them, never a value
 			"AWS_ACCESS_KEY_ID":     "continuo-job-s3/AWS_ACCESS_KEY_ID",
 			"AWS_SECRET_ACCESS_KEY": "continuo-job-s3/AWS_SECRET_ACCESS_KEY",
 		}, job.Keys, "only csv_source's two keys, by reference")

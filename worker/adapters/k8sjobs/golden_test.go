@@ -84,7 +84,7 @@ var goldenSecretRoles = func() secretroles.Map {
 			Roles: map[model.SecretRole]secretroles.Mapping{
 				model.SecretRoleWarehouse:       {Secret: "warehouse-" + project},
 				model.SecretRoleWarehouseVerify: {Secret: "warehouse-verify-" + project},
-				model.SecretRoleCSVSource: {Secret: "continuo-job-s3",
+				model.SecretRoleCSVSource: {Secret: "continuo-job-s3", //nolint:gosec // G101: the names of a Secret and its keys, never a value
 					Keys: []secretroles.Key{{Env: "AWS_ACCESS_KEY_ID", Key: "access-key-id"},
 						{Env: "AWS_SECRET_ACCESS_KEY", Key: "secret-access-key"}},
 					Values: []secretroles.Value{{Env: "AWS_DEFAULT_REGION", Value: "us-east-1"},
