@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -105,5 +106,13 @@ func TestCheckSchema_RequiresTheSeedReloadColumns(t *testing.T) {
 		if !required[c] {
 			t.Errorf("RequiredColumns lacks %s", c)
 		}
+	}
+}
+
+// run-controller refuses to start until the column that stores each attempt's
+// timeout exists, since every dispatch writes it.
+func TestCheckSchema_RequiresTheAttemptsTimeoutColumn(t *testing.T) {
+	if !slices.Contains(RequiredColumns, "task_attempts.timeout_seconds") {
+		t.Error("RequiredColumns lacks task_attempts.timeout_seconds")
 	}
 }

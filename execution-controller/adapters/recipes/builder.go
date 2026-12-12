@@ -13,7 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 )
 
@@ -31,8 +33,9 @@ type Builder struct {
 }
 
 var (
-	_ ports.RecipeBuilder    = (*Builder)(nil)
-	_ ports.WorkerJobRecipes = (*Builder)(nil)
+	_ ports.RecipeBuilder     = (*Builder)(nil)
+	_ ports.WorkerJobRecipes  = (*Builder)(nil)
+	_ ports.JobDeadlineBounds = (*Builder)(nil)
 )
 
 // New returns a Builder whose recipes run each project's dbt commands as
@@ -42,10 +45,44 @@ func New(commands ports.CommandResolver, startTimeout, legTimeout time.Duration)
 	return &Builder{commands: commands, startTimeout: startTimeout, legTimeout: legTimeout}
 }
 
-// deadline is the deadline of a Job whose container may run for timeout: the
-// worker counts it from the Job's creation, so the start timeout is added.
-func (b *Builder) deadline(timeout time.Duration) int64 {
-	return int64((b.startTimeout + timeout).Seconds())
+// jobDeadline is the deadline the recipe of a Job of mode carries, counted
+// from the Job's creation, so the start timeout is in it: a task's attempt's
+// the start timeout plus taskTimeout, a release check leg's the start timeout
+// plus the leg timeout, a schema Job's the start timeout plus
+// schemaJobRunTime, and a dependents drop's dropDeadline. It is zero for any
+// other mode.
+func (b *Builder) jobDeadline(mode model.Mode, taskTimeout time.Duration) time.Duration {
+	return deadlineOf(mode, b.startTimeout, b.legTimeout, taskTimeout)
+}
+
+// JobDeadlineBound is the longest deadline the recipe of a Job of mode can
+// have carried under any setting execution-controller accepts: jobDeadline
+// with the longest start timeout (pkgconfig.MaxJobStartTimeout) and the
+// longest leg timeout (pkgconfig.MaxTaskTimeout), and taskTimeout, a task's
+// attempt's own timeout as its dispatch carried it. It is zero, no known
+// bound, for a task's attempt with no timeout and for any other mode.
+func (b *Builder) JobDeadlineBound(mode model.Mode, taskTimeout time.Duration) time.Duration {
+	return deadlineOf(mode, pkgconfig.MaxJobStartTimeout, pkgconfig.MaxTaskTimeout, taskTimeout)
+}
+
+// deadlineOf is the deadline of a Job of mode whose pod may take startTimeout
+// to start, a leg's container legTimeout and a task's container taskTimeout to
+// run.
+func deadlineOf(mode model.Mode, startTimeout, legTimeout, taskTimeout time.Duration) time.Duration {
+	switch {
+	case mode == model.ModeProduction:
+		if taskTimeout <= 0 {
+			return 0
+		}
+		return startTimeout + taskTimeout
+	case mode.IsLeg():
+		return startTimeout + legTimeout
+	case mode == model.ModeSchemaCreate, mode == model.ModeSchemaDrop:
+		return startTimeout + schemaJobRunTime
+	case mode == model.ModeDependentsDrop:
+		return dropDeadline
+	}
+	return 0
 }
 
 // recipeSeconds is seconds as a recipe holds it; a value that is not

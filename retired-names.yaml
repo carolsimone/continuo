@@ -186,7 +186,6 @@ names:
       - "pkg/num"
       - "pkg/objectstore"
       - "pkg/outbox"
-      - "pkg/parsecache"
       - "pkg/redis"
       - "pkg/retention"
       - "pkg/sanitize"

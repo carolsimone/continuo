@@ -31,6 +31,17 @@ type countedStops struct{ stopped int }
 
 func (c *countedStops) AttemptStopped() { c.stopped++ }
 
+// assertRebuiltStartBy checks that d's start-by time is the one of a record
+// rebuilt at a moment between before and after (model.RebuiltStartBy): the
+// latest a Run written before the rebuild could let the worker create its
+// Job.
+func assertRebuiltStartBy(t *testing.T, d *model.Deployment, before, after time.Time) {
+	t.Helper()
+	require.NotNil(t, d.StartBy())
+	assert.False(t, d.StartBy().Before(model.RebuiltStartBy(before)), "start-by %s, rebuilt after %s", d.StartBy(), before)
+	assert.False(t, d.StartBy().After(model.RebuiltStartBy(after)), "start-by %s, rebuilt before %s", d.StartBy(), after)
+}
+
 // quietLogger logs errors only.
 func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
@@ -120,7 +131,9 @@ func TestTaskDispatch_AnAcknowledgedAttemptOfTheWorkerIsClaimedFromIt(t *testing
 			h := handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger(), handlers.WithIntentNotifier(notified))
 
 			require.NoError(t, u.Begin(context.Background()))
+			before := time.Now()
 			require.NoError(t, h.Handle(context.Background(), u, evt, uuid.New()))
+			after := time.Now()
 			assert.Empty(t, notified.workers, "the instances hear of the Claim once the transaction commits")
 			require.NoError(t, u.Commit())
 
@@ -131,6 +144,8 @@ func TestTaskDispatch_AnAcknowledgedAttemptOfTheWorkerIsClaimedFromIt(t *testing
 			assert.Equal(t, model.AttemptID(evt.TaskID.String(), 1), stored.ID(),
 				"the record carries the id the Run intent gave the attempt's Job, which the worker's notes name")
 			assert.True(t, stored.AwaitsWorkerAcceptance())
+			assertRebuiltStartBy(t, stored, before, after)
+			assert.Equal(t, evt.TimeoutSeconds, stored.Command().TimeoutSeconds, "its Job's deadline is read from the dispatch's timeout")
 			assert.Equal(t, []uuid.UUID{stored.ID()}, intents.claims)
 			assert.Equal(t, []workerconn.Identity{{TenantID: "default", WorkerID: "worker-1"}}, notified.workers)
 			require.Len(t, out.created, 1)
@@ -270,7 +285,9 @@ func TestTaskDispatch_AFencedRunsAcknowledgedAttemptWithNoRecordIsStoppedOnItsWo
 			h := handlers.NewTaskDispatchHandler(fakeResolver{}, stops, false, quietLogger(), handlers.WithIntentNotifier(notified))
 
 			require.NoError(t, u.Begin(context.Background()))
+			before := time.Now()
 			require.NoError(t, h.Handle(context.Background(), u, evt, uuid.New()))
+			after := time.Now()
 			require.NoError(t, u.Commit())
 
 			stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
@@ -278,6 +295,7 @@ func TestTaskDispatch_AFencedRunsAcknowledgedAttemptWithNoRecordIsStoppedOnItsWo
 			assert.Equal(t, model.StatusTerminating, stored.Status(), "it waits for the worker's answer, holding its Job capacity")
 			assert.Equal(t, "worker-1", stored.WorkerID())
 			assert.NotNil(t, stored.Facts().StopRequestedAt)
+			assertRebuiltStartBy(t, stored, before, after)
 			assert.Equal(t, map[uuid.UUID][]uuid.UUID{evt.RunID: {stored.ID()}}, intents.stopRuns)
 			assert.Equal(t, []workerconn.Identity{{TenantID: "default", WorkerID: "worker-1"}}, notified.workers)
 			require.Len(t, out.created, 1)

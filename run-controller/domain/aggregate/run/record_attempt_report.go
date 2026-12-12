@@ -219,14 +219,15 @@ func (r *Run) dispatchNextAttempt(ctx context.Context, tasks TaskCollection, gra
 	if err != nil {
 		return nil, fmt.Errorf("name attempt %d of task %s: %w", next, taskID, err)
 	}
+	timeout := TaskTimeout(node, d)
 	if err := tasks.AddAttempts(ctx, []Attempt{{TaskID: taskID, Number: next, JobName: jobName,
-		Status: AttemptDispatched, NextCheckIn: NextCheckAfter(AttemptDispatched, 0)}}); err != nil {
+		Status: AttemptDispatched, NextCheckIn: NextCheckAfter(AttemptDispatched, 0), Timeout: timeout}}); err != nil {
 		return nil, fmt.Errorf("add attempt %d of task %s: %w", next, taskID, err)
 	}
 	if err := r.moveTask(ctx, tasks, taskID, TaskStatusDispatched, next, now); err != nil {
 		return nil, err
 	}
-	return []DomainEvent{r.dispatchEvent(taskID, next, node, jobName, task.Spec, d)}, nil
+	return []DomainEvent{r.dispatchEvent(taskID, next, node, jobName, task.Spec, timeout)}, nil
 }
 
 // finalizeWhenEveryTaskEnded finalizes r when every task has ended, the plan

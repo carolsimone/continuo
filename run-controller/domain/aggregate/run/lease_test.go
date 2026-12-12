@@ -157,7 +157,7 @@ func TestGrantLease_DispatchesTheWaitingTask(t *testing.T) {
 	require.True(t, ok)
 	at := grantAt
 	assert.Equal(t, run.Attempt{TaskID: a, Number: 0, JobName: task.JobName, Status: run.AttemptDispatched,
-		DispatchedAt: &at, NextCheckIn: 5 * time.Minute}, attempt)
+		DispatchedAt: &at, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour}, attempt)
 	assert.Equal(t, grantAt, *r.LastProgressAt())
 	assert.True(t, r.Changes().IsHeartbeatDirty())
 }

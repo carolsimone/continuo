@@ -1,6 +1,8 @@
 package ports
 
 import (
+	"time"
+
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
@@ -16,4 +18,16 @@ import (
 type RecipeBuilder interface {
 	TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error)
 	LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (workerconn.RunPlan, error)
+}
+
+// JobDeadlineBounds gives the longest deadline the recipe of a Job of a mode
+// can have carried under any setting execution-controller accepts, counted
+// from the Job's creation: the deadline of an attempt whose Run intent is not
+// held (one rebuilt for a lost record or claimed from an earlier
+// execution-controller), whose Job was given a deadline no record keeps, so
+// that no setting changed since can make it look shorter. taskTimeout is a
+// task's attempt's own timeout, as its dispatch carried it, which only that
+// mode reads. Zero is no known bound.
+type JobDeadlineBounds interface {
+	JobDeadlineBound(mode model.Mode, taskTimeout time.Duration) time.Duration
 }

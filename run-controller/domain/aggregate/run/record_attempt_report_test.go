@@ -63,7 +63,8 @@ func TestRecordAttemptReport_AnEqualRankReportMovesNoStatus(t *testing.T) {
 }
 
 // A success dispatches attempt 0 of each task it makes ready, with its node's
-// timeout, and the attempt row is stored dispatched in the same transaction.
+// timeout, and the attempt row is stored dispatched in the same transaction,
+// with the timeout its dispatch carries.
 func TestRecordAttemptReport_ASuccessDispatchesAttemptZeroOfTheTasksItMakesReady(t *testing.T) {
 	r, tc, g := startedFailureRun(t)
 
@@ -83,6 +84,7 @@ func TestRecordAttemptReport_ASuccessDispatchesAttemptZeroOfTheTasksItMakesReady
 	a, ok := attemptOf(t, tc, r, "ftable_g", 0)
 	require.True(t, ok)
 	assert.Equal(t, run.AttemptDispatched, a.Status)
+	assert.Equal(t, 24*time.Hour, a.Timeout, "the attempt stores the timeout its dispatch carries")
 	assert.Equal(t, run.TaskStatusDispatched, tc.statuses[created.TaskID])
 	assert.Equal(t, run.TaskStatusSucceeded, tc.statuses[taskOf(r, "ftable_a")])
 	assert.Equal(t, int32(1), r.TerminalTaskCount())
@@ -144,7 +146,8 @@ func TestRecordAttemptReport_ARetryableFailureDispatchesTheNextAttempt(t *testin
 	next, ok := attemptOf(t, tc, r, "ftable_a", 1)
 	require.True(t, ok)
 	assert.Equal(t, run.Attempt{TaskID: id, Number: 1, JobName: jobName, Status: run.AttemptDispatched,
-		NextCheckIn: 5 * time.Minute}, next, "the retry is stored dispatched, its dispatch time on the database clock")
+		NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour}, next,
+		"the retry is stored dispatched, with the timeout its dispatch carries, its dispatch time on the database clock")
 	assert.Equal(t, run.TaskStatusDispatched, tc.statuses[id])
 	assert.Equal(t, int32(1), tc.attempts[id])
 	assert.Empty(t, tc.skipped)

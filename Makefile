@@ -368,14 +368,14 @@ test-topology-controller:
 	docker exec -e REQUIRE_TEST_DEPS=1 topology-controller uv run pytest -v
 
 # continuo's own s3-sidecar scripts (compiled_code, compile_extras,
-# parse_cache_fetcher, parse_rehearsal_check, overlay_unpacker, s3_common),
-# tested against boto3 and PyYAML in the uv image. The image's Python is the one
-# s3-sidecar/Dockerfile runs: change the image tag below when that moves.
+# parse_rehearsal_check, overlay_unpacker), tested in the uv image with PyYAML,
+# which compile_extras reads with the Python that runs dbt. The image's Python
+# is the one s3-sidecar/Dockerfile runs: change the image tag below when that moves.
 # The folder has no uv.lock, so the dependencies are named with --with.
 test-s3-sidecar:
 	docker run --rm -v "$(CURDIR)/s3-sidecar:/app" -w /app \
 	  ghcr.io/astral-sh/uv:python3.13-bookworm-slim \
-	  sh -c "uv run --with boto3 --with pyyaml --with pytest pytest tests/ -v"
+	  sh -c "uv run --with pyyaml --with pytest pytest tests/ -v"
 
 # Every test under dbt/tests, unit and integration: the compile and S3 upload
 # round trip, the partial-parse rehearsal, continuo-dbt's full refresh against

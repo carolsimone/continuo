@@ -48,16 +48,35 @@ func TestQuestion_DispatchKeepsTheTasksDispatchSpec(t *testing.T) {
 }
 
 // A stop question is the run's cancel again, naming every attempt run-controller still
-// waits for.
-func TestStopQuestion_CancelNamesEveryAttempt(t *testing.T) {
-	attempts := []StopTarget{
-		{TaskID: uuid.New(), Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b", ChecksSent: 1},
-		{TaskID: uuid.New(), Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1", ChecksSent: 1},
-	}
-	q := StopQuestion{RunID: uuid.New(), ScheduleName: "daily", CancelledBy: "alice", Reason: "bad data", Attempts: attempts}
+// waits for, each with the timeout its dispatch carried, which the attempt
+// stores; an attempt that stores none names none.
+func TestStopQuestion_CancelNamesEveryAttemptWithItsTimeout(t *testing.T) {
+	a, b := uuid.New(), uuid.New()
+	q := StopQuestion{RunID: uuid.New(), ScheduleName: "daily", CancelledBy: "alice", Reason: "bad data", Attempts: []StopTarget{
+		{TaskID: a, Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b", ChecksSent: 1, Timeout: 90 * time.Minute},
+		{TaskID: b, Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1", ChecksSent: 1},
+	}}
 
-	assert.Equal(t, RunCancelled{ID: q.RunID, Name: "daily", By: "alice", CancellationReason: "bad data", Attempts: attempts},
-		q.Cancel())
+	assert.Equal(t, RunCancelled{ID: q.RunID, Name: "daily", By: "alice", CancellationReason: "bad data", Attempts: []CancelledAttempt{
+		{TaskID: a, Attempt: 0, JobName: "service-1-e2e-schema-table-a-7f3e1a2b", Timeout: 90 * time.Minute},
+		{TaskID: b, Attempt: 1, JobName: "service-1-e2e-schema-table-b-7f3e1a2b-r1"},
+	}}, q.Cancel())
+}
+
+// A question about an attempt carries the timeout the attempt stores, the one
+// its first dispatch carried, whatever its node or the install's default says
+// now; an attempt that stores none is asked about with its node's timeout,
+// else the default.
+func TestQuestion_DispatchCarriesTheTimeoutTheAttemptStores(t *testing.T) {
+	declared := 3600
+	node := topology.Node{TimeoutSeconds: &declared}
+	defaults := TaskDefaults{MaxRetries: 2, Timeout: 24 * time.Hour}
+
+	stored, _ := Question{RunID: uuid.New(), TaskID: uuid.New(), Status: AttemptQueued, Node: node, Timeout: 90 * time.Minute}.Dispatch(defaults)
+	none, _ := Question{RunID: uuid.New(), TaskID: uuid.New(), Status: AttemptQueued, Node: node}.Dispatch(defaults)
+
+	assert.Equal(t, 90*time.Minute, stored.Timeout)
+	assert.Equal(t, time.Hour, none.Timeout)
 }
 
 // A question about the attempt of a load that overrides the seed's full

@@ -813,8 +813,9 @@ func (r *Run) dispatchAttemptZero(ctx context.Context, tasks TaskCollection, rea
 		if !isStamped[t.taskID] {
 			continue
 		}
-		attempts = append(attempts, firstAttempt(t.taskID, t.jobName, &at))
-		events = append(events, r.dispatchEvent(t.taskID, 0, t.node, t.jobName, t.spec, d))
+		timeout := TaskTimeout(t.node, d)
+		attempts = append(attempts, firstAttempt(t.taskID, t.jobName, &at, timeout))
+		events = append(events, r.dispatchEvent(t.taskID, 0, t.node, t.jobName, t.spec, timeout))
 	}
 	if err := tasks.AddAttempts(ctx, attempts); err != nil {
 		return nil, fmt.Errorf("add the first attempts of %d ready tasks: %w", len(attempts), err)
@@ -822,17 +823,17 @@ func (r *Run) dispatchAttemptZero(ctx context.Context, tasks TaskCollection, rea
 	return events, nil
 }
 
-// firstAttempt is attempt 0 of a task run-controller dispatches at at: dispatched, due
-// for its first check.
-func firstAttempt(taskID uuid.UUID, jobName string, at *time.Time) Attempt {
+// firstAttempt is attempt 0 of a task run-controller dispatches at at with
+// timeout: dispatched, due for its first check.
+func firstAttempt(taskID uuid.UUID, jobName string, at *time.Time, timeout time.Duration) Attempt {
 	return Attempt{TaskID: taskID, Number: 0, JobName: jobName, Status: AttemptDispatched,
-		DispatchedAt: at, NextCheckIn: NextCheckAfter(AttemptDispatched, 0)}
+		DispatchedAt: at, NextCheckIn: NextCheckAfter(AttemptDispatched, 0), Timeout: timeout}
 }
 
 // dispatchEvent records the first send of attempt n of the task at node, in
-// r's run, with the task's spec and its node's timeout (d's when the node
-// declares none).
-func (r *Run) dispatchEvent(taskID uuid.UUID, n int32, node topology.Node, jobName string, spec DispatchSpec, d TaskDefaults) TaskDispatched {
+// r's run, with the task's spec and timeout, the attempt's timeout
+// (TaskTimeout), which the attempt stores.
+func (r *Run) dispatchEvent(taskID uuid.UUID, n int32, node topology.Node, jobName string, spec DispatchSpec, timeout time.Duration) TaskDispatched {
 	return TaskDispatched{
 		ID:              r.runID,
 		TenantID:        r.tenantID,
@@ -845,7 +846,7 @@ func (r *Run) dispatchEvent(taskID uuid.UUID, n int32, node topology.Node, jobNa
 		Operation:       spec.Operation,
 		Reason:          spec.Reason,
 		DependentsCheck: spec.DependentsCheck,
-		Timeout:         TaskTimeout(node, d),
+		Timeout:         timeout,
 
 		OverridesFullRefreshSetting: spec.OverridesFullRefreshSetting,
 	}

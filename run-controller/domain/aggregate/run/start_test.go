@@ -109,8 +109,8 @@ func TestStart_StoresEveryTaskAndDispatchesTheReadyOnes(t *testing.T) {
 	}
 	at := startNow
 	assert.Equal(t, []run.Attempt{
-		{TaskID: a.TaskID, Number: 0, JobName: a.JobName, Status: run.AttemptDispatched, DispatchedAt: &at, NextCheckIn: 5 * time.Minute},
-		{TaskID: b.TaskID, Number: 0, JobName: b.JobName, Status: run.AttemptDispatched, DispatchedAt: &at, NextCheckIn: 5 * time.Minute},
+		{TaskID: a.TaskID, Number: 0, JobName: a.JobName, Status: run.AttemptDispatched, DispatchedAt: &at, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour},
+		{TaskID: b.TaskID, Number: 0, JobName: b.JobName, Status: run.AttemptDispatched, DispatchedAt: &at, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour},
 	}, tc.added, "each ready task's attempt 0 is stored dispatched, due for its first check in 5 minutes")
 	assert.Equal(t, [][]run.LeaseClaim{{claimOf(r, "ftable_a"), claimOf(r, "ftable_b")}}, tc.leaseTakes,
 		"a run writes its nodes: its ready tasks claim their nodes' leases in one call")

@@ -22,7 +22,9 @@ type cancelledAttemptWire struct {
 // DecodeRunCancelled reads one run.cancelled:v1 entry. Every error wraps
 // ErrMalformedEnvelope: an unreadable envelope, another schema_version, a
 // payload that is not JSON, a run_id or task_id that is not a UUID, an attempt
-// that is missing, not an integer or negative, or a job_name that is empty.
+// that is missing, not an integer or negative, a job_name that is empty, or a
+// timeout_seconds that is not an integer or negative. A missing
+// timeout_seconds reads as 0, no known timeout.
 // Attempts is never nil: a payload without any reads as no attempt in flight.
 func DecodeRunCancelled(fields map[string]string) (Envelope, RunCancelled, error) {
 	env, payload, err := ParseEnvelope(fields)
@@ -48,7 +50,12 @@ func DecodeRunCancelled(fields map[string]string) (Envelope, RunCancelled, error
 		if a.JobName == "" {
 			return Envelope{}, RunCancelled{}, fmt.Errorf("%w: no job_name for task %s attempt %d", ErrMalformedEnvelope, a.TaskID, *a.Attempt)
 		}
-		p.Attempts = append(p.Attempts, CancelledAttempt{TaskID: a.TaskID, Attempt: *a.Attempt, JobName: a.JobName})
+		if a.TimeoutSeconds < 0 {
+			return Envelope{}, RunCancelled{}, fmt.Errorf("%w: timeout_seconds %d for task %s attempt %d", ErrMalformedEnvelope,
+				a.TimeoutSeconds, a.TaskID, *a.Attempt)
+		}
+		p.Attempts = append(p.Attempts, CancelledAttempt{TaskID: a.TaskID, Attempt: *a.Attempt, JobName: a.JobName,
+			TimeoutSeconds: a.TimeoutSeconds})
 	}
 	return env, p, nil
 }

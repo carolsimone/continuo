@@ -6,6 +6,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/stretchr/testify/assert"
@@ -254,16 +255,20 @@ func TestAnUnknownAttemptIsStoppedWhenAStopWasAskedFor(t *testing.T) {
 
 // The record of an acknowledged attempt of the worker that execution-controller
 // lost is rebuilt waiting for the worker's answer to a Claim: it holds its Job
-// capacity, belongs to the worker, and has no Job it knows of and no time by
-// which the worker must create one.
+// capacity, belongs to the worker, has no Job it knows of, and takes the
+// longest start timeout after the rebuild as its start-by time, the latest
+// moment a Run of it written before the rebuild lets the worker create its
+// Job, whatever start timeout that Run was written under.
 func TestAClaimedAttemptAwaitsTheWorkersAnswer(t *testing.T) {
-	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", time.Now())
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", now)
 
 	assert.Equal(t, model.StatusStarting, d.Status(), "it holds its Job capacity")
 	assert.True(t, d.RunsOnWorker())
 	assert.Equal(t, "worker", d.WorkerID())
 	assert.True(t, d.AwaitsWorkerAcceptance())
-	assert.Nil(t, d.StartBy())
+	require.NotNil(t, d.StartBy())
+	assert.Equal(t, time.Date(2026, 12, 12, 11, 0, 0, 0, time.UTC), *d.StartBy())
 	assert.True(t, d.AwaitingResult())
 	assert.Empty(t, d.ExitDigest())
 }
@@ -341,17 +346,22 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 
 // The record of an attempt a cancel names that execution-controller holds no
 // record of is rebuilt as an attempt of the worker asked to stop: it holds its
-// Job capacity until the worker answers, and has no start-by time, so only
-// the worker's answer settles it.
+// Job capacity until the worker answers, or until no pod of it can run, which
+// its start-by time, the longest start timeout after the rebuild, bounds.
 func TestAStoppingAttemptOfTheWorkerAwaitsTheWorkersAnswer(t *testing.T) {
-	d := model.NewStoppingOnWorker(deployableCmd(), nil, "worker", time.Now())
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	startBy := time.Date(2026, 12, 12, 11, 0, 0, 0, time.UTC)
+	d := model.NewStoppingOnWorker(deployableCmd(), nil, "worker", now)
 
 	assert.Equal(t, model.StatusTerminating, d.Status())
 	assert.Equal(t, "worker", d.WorkerID())
-	assert.Nil(t, d.StartBy())
+	require.NotNil(t, d.StartBy())
+	assert.Equal(t, startBy, *d.StartBy())
 	require.NotNil(t, d.Facts().StopRequestedAt)
-	_, ok := d.NoPodRunsAfter(time.Hour)
-	assert.False(t, ok)
+	assert.Equal(t, now, *d.Facts().StopRequestedAt)
+	at, ok := d.NoPodRunsAfter(time.Hour)
+	require.True(t, ok)
+	assert.Equal(t, startBy.Add(time.Hour+workerprotocol.PodStopGrace), at)
 
 	_, err := d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:unknown"})
 	require.NoError(t, err)
@@ -376,10 +386,6 @@ func TestNoPodOfAWorkerAttemptRunsPastItsWindow(t *testing.T) {
 	assert.Equal(t, startBy.Add(75*time.Minute+workerprotocol.PodStopGrace), at)
 	_, ok = d.NoPodRunsAfter(0)
 	assert.False(t, ok, "no known deadline")
-
-	claimed := model.NewClaimedDeployment(cmd, nil, "worker", startBy)
-	_, ok = claimed.NoPodRunsAfter(75 * time.Minute)
-	assert.False(t, ok, "a claimed attempt has no start-by time")
 }
 
 // An attempt asked to stop whose worker stayed offline past that moment ends
@@ -401,4 +407,11 @@ func TestAStoppedAttemptOfAnOfflineWorkerEndsStoppedWithANote(t *testing.T) {
 	running := assigned(t)
 	_, err = running.SettleStoppedWhileOffline(since, time.Now())
 	assert.Error(t, err, "only an attempt asked to stop is settled so")
+}
+
+// The longest start timeout a rebuilt record assumes is the longest
+// JOB_START_TIMEOUT_SECONDS execution-controller accepts, so no setting can
+// give a Run a later start-by time than a rebuilt record allows for.
+func TestTheLongestStartTimeoutIsTheLongestTheSettingAccepts(t *testing.T) {
+	assert.Equal(t, pkgconfig.MaxJobStartTimeout, model.LongestStartTimeout)
 }

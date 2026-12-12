@@ -37,10 +37,12 @@ import (
 // worker a Claim and a Stop of it. Each attempt the cancel names is answered
 // too: a row that has ended has its last report sent again; an attempt with
 // no row, of a tenant that has a worker, has its record rebuilt terminating
-// on that worker and is named in the StopRun, so it is reported stopped only
-// once the worker answers; one with no row, of a tenant with no worker, is
-// stored stopped and reported stopped. Each attempt reported stopped is
-// counted once the transaction commits.
+// on that worker, with the task's timeout the cancel names
+// (model.NewStoppingOnWorker), and is named in the StopRun,
+// so it is reported stopped once the worker answers, or once its worker
+// stays offline past the moment no pod of it can run; one with no row, of a
+// tenant with no worker, is stored stopped and reported stopped. Each
+// attempt reported stopped is counted once the transaction commits.
 type RunCancelledHandler struct {
 	metrics ports.StopMetrics
 	intents ports.IntentNotifier
@@ -88,7 +90,8 @@ func (h *RunCancelledHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt 
 		if stopped[attemptOf{a.TaskID, a.Attempt}] {
 			continue
 		}
-		cmd := command.DeployTask{TenantID: evt.TenantID, TaskID: a.TaskID, RunID: evt.RunID.String(), JobName: a.JobName, Attempt: a.Attempt}
+		cmd := command.DeployTask{TenantID: evt.TenantID, TaskID: a.TaskID, RunID: evt.RunID.String(), JobName: a.JobName,
+			Attempt: a.Attempt, TimeoutSeconds: a.TimeoutSeconds}
 		if err := h.stopNamed(ctx, u, c, cmd, procID, now); err != nil {
 			return err
 		}
@@ -207,7 +210,8 @@ func (h *RunCancelledHandler) stopOnWorker(ctx context.Context, u uow.UnitOfWork
 // open rows. A row of it that has ended has its last report sent again. With
 // no row and a worker of the tenant, its record is rebuilt terminating on
 // that worker and named in the worker's StopRun, since the worker may hold a
-// Job of it whose record was lost, and only the worker's answer settles it;
+// Job of it whose record was lost: the worker's answer settles it, or the
+// offline settle once its worker stays offline until no pod of it can run;
 // with no row and no worker, the attempt is stored stopped and reported
 // stopped. A row of the attempt another transaction stores meanwhile is
 // stopped as a row of the run.

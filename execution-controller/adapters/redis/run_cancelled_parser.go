@@ -22,7 +22,7 @@ func ParseRunCancelled(msg goredis.XMessage) (events.RunCancelled, error) {
 	}
 	attempts := make([]events.AttemptRef, len(p.Attempts))
 	for i, a := range p.Attempts {
-		attempts[i] = events.AttemptRef{TaskID: a.TaskID, Attempt: int(a.Attempt), JobName: a.JobName}
+		attempts[i] = events.AttemptRef{TaskID: a.TaskID, Attempt: int(a.Attempt), JobName: a.JobName, TimeoutSeconds: a.TimeoutSeconds}
 	}
 	return events.RunCancelled{TenantID: env.TenantID, RunID: uuid.MustParse(p.RunID), CancelledBy: p.CancelledBy, Reason: p.Reason,
 		Attempts: attempts}, nil

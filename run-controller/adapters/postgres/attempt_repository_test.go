@@ -125,7 +125,9 @@ func TestAttemptRepository_DueAttemptsSpanEveryTenant(t *testing.T) {
 }
 
 // A question carries what the attempt's dispatch carries, read from its task,
-// its run and the node of its run's release.
+// its run and the node of its run's release, and the timeout the attempt
+// stored when it was dispatched, which a later change of its node's timeout
+// does not move.
 func TestAttemptRepository_LockQuestionCarriesTheAttemptsDispatch(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
@@ -134,6 +136,10 @@ func TestAttemptRepository_LockQuestionCarriesTheAttemptsDispatch(t *testing.T) 
 	f.report(t, "e2e_schema.ftable_a", 0, run.AttemptQueued, "")
 	f.makeDue(t)
 	jobName, _, _ := f.task(t, "e2e_schema.ftable_a")
+	_, err := db.Exec(`UPDATE topology_nodes n SET timeout_seconds = 5400 FROM runs s
+		WHERE s.run_id = $1 AND n.tenant_id = s.tenant_id AND n.release_id = s.release_id AND n.node_key = 'e2e_schema.ftable_a'`, f.r.RunID())
+	require.NoError(t, err)
+	declared := 5400
 
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
 		q, found, err := u.Attempts().LockQuestion(ctx, f.keyOf("e2e_schema.ftable_a", 0))
@@ -144,7 +150,8 @@ func TestAttemptRepository_LockQuestionCarriesTheAttemptsDispatch(t *testing.T) 
 			Attempt: 0, Status: run.AttemptQueued, JobName: jobName, Spec: run.DispatchSpec{Operation: model.OperationRun},
 			Node: topology.Node{Key: "e2e_schema.ftable_a", UniqueID: "e2e_schema.ftable_a", ProjectName: "service-1",
 				SchemaName: "e2e_schema", TableName: "ftable_a", NodeType: "dbt-model", ContentHash: "h-ftable_a",
-				ImageTag: "service-1:5", ScheduleName: "e2e-schedule-failure"},
+				ImageTag: "service-1:5", ScheduleName: "e2e-schedule-failure", TimeoutSeconds: &declared},
+			Timeout: testTaskDefaults.Timeout,
 		}, q)
 	})
 }
@@ -487,8 +494,10 @@ func uniqueRefs(refs []repository.RunRef) map[repository.RunRef]struct{} {
 }
 
 // LockStops returns the cancel the run was given and every open attempt asked
-// to stop, with how often each was re-sent; an attempt that ended is not
-// named, and a run that is not cancelling yields nothing.
+// to stop, with how often each was re-sent and the timeout its dispatch
+// carried, which a later change of its node's timeout does not move; an
+// attempt that ended is not named, and a run that is not cancelling yields
+// nothing.
 func TestAttemptRepository_LockStopsCarriesTheRunsCancelAndItsOpenStops(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
@@ -515,7 +524,11 @@ func TestAttemptRepository_LockStopsCarriesTheRunsCancelAndItsOpenStops(t *testi
 	f.makeStopsDue(t, time.Minute)
 	_, err := db.Exec(`UPDATE task_attempts SET checks_sent = 2 WHERE task_id = $1 AND attempt = 0`, b.TaskID)
 	require.NoError(t, err)
-	want := []run.StopTarget{{TaskID: a.TaskID, Attempt: 0, JobName: jobA}, {TaskID: b.TaskID, Attempt: 0, JobName: jobB, ChecksSent: 2}}
+	_, err = db.Exec(`UPDATE topology_nodes n SET timeout_seconds = 5400 FROM runs s
+		WHERE s.run_id = $1 AND n.tenant_id = s.tenant_id AND n.release_id = s.release_id AND n.node_key = 'e2e_schema.ftable_a'`, f.r.RunID())
+	require.NoError(t, err)
+	want := []run.StopTarget{{TaskID: a.TaskID, Attempt: 0, JobName: jobA, Timeout: testTaskDefaults.Timeout},
+		{TaskID: b.TaskID, Attempt: 0, JobName: jobB, ChecksSent: 2, Timeout: testTaskDefaults.Timeout}}
 	slices.SortFunc(want, func(x, y run.StopTarget) int { return strings.Compare(x.TaskID.String(), y.TaskID.String()) })
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
 		_, found, err := u.Attempts().LockStops(ctx, repository.RunRef{TenantID: "stops-" + uuid.NewString(), RunID: f.r.RunID()})
@@ -629,7 +642,8 @@ func TestAttemptReconcile_AResentCancelMovesEachStopToItsNextWindow(t *testing.T
 }
 
 // The re-sent cancel is stored as a run.cancelled:v1 row that names every
-// attempt of the run asked to stop that has not answered, each with its Job,
+// attempt of the run asked to stop that has not answered, each with its Job
+// and its timeout (here the install's default, since no node declares one),
 // so execution-controller can stop an attempt it holds no row for.
 func TestAttemptReconcile_AResentCancelRowNamesTheUnansweredAttempts(t *testing.T) {
 	ctx := context.Background()
@@ -651,7 +665,8 @@ func TestAttemptReconcile_AResentCancelRowNamesTheUnansweredAttempts(t *testing.
 	require.Len(t, requested, 2, "both running attempts were asked to stop")
 	stops := make([]pkgevents.CancelledAttempt, 0, len(requested))
 	for _, a := range requested {
-		stops = append(stops, pkgevents.CancelledAttempt{TaskID: a.TaskID, Attempt: a.Attempt, JobName: a.JobName})
+		stops = append(stops, pkgevents.CancelledAttempt{TaskID: a.TaskID, Attempt: a.Attempt, JobName: a.JobName,
+			TimeoutSeconds: int64(testTaskDefaults.Timeout / time.Second)})
 	}
 	loop := attemptreconcile.New(scopedUoW(db, tenant), testTaskDefaults, noRunMetrics{}, nil, discardLogger())
 
@@ -698,5 +713,41 @@ func cancelRun(t *testing.T, db *sqlx.DB, r *run.Run) {
 		_, err = loaded.Cancel(ctx, u.TaskCollection(loaded.TenantID()), "user", "", u.Clock().Now())
 		require.NoError(t, err)
 		require.NoError(t, u.Run().SaveRun(ctx, loaded))
+	})
+}
+
+// A report rewrites the facts of an attempt, never the timeout it stored at
+// its dispatch, which loading the attempt returns; an attempt that stores
+// none is named in the cancel sent again with no timeout.
+func TestAttemptRepository_TheStoredTimeoutOutlivesReportsAndMayBeAbsent(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	tenant := storeFailureSchedule(t, db)
+	f := statusFlow{db: db, tenant: tenant, r: startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)}
+	a, b := f.keyOf("e2e_schema.ftable_a", 0), f.keyOf("e2e_schema.ftable_b", 0)
+	f.report(t, "e2e_schema.ftable_a", 0, run.AttemptQueued, "")
+	f.report(t, "e2e_schema.ftable_a", 0, run.AttemptRunning, "")
+
+	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
+		got, found, err := u.TaskCollection(tenant).LoadAttempt(ctx, a.TaskID, 0)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, run.AttemptRunning, got.Status)
+		assert.Equal(t, testTaskDefaults.Timeout, got.Timeout, "the reports left the stored timeout alone")
+	})
+
+	_, err := db.Exec(`UPDATE task_attempts SET timeout_seconds = NULL WHERE task_id = $1 AND attempt = 0`, b.TaskID)
+	require.NoError(t, err)
+	cancelRun(t, db, f.r)
+	f.makeStopsDue(t, time.Minute)
+	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
+		q, found, err := u.Attempts().LockStops(ctx, f.ref())
+		require.NoError(t, err)
+		require.True(t, found)
+		timeouts := map[uuid.UUID]time.Duration{}
+		for _, s := range q.Attempts {
+			timeouts[s.TaskID] = s.Timeout
+		}
+		assert.Equal(t, map[uuid.UUID]time.Duration{a.TaskID: testTaskDefaults.Timeout, b.TaskID: 0}, timeouts)
 	})
 }

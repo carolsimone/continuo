@@ -18,14 +18,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// earlierAttempt stores an attempt of tenant's dbt model that an
-// execution-controller of an earlier version started itself: of status, its
-// Job created a minute ago, and no worker holding it.
+// earlierAttempt stores an attempt of tenant's dbt model, with a 60-second
+// timeout, that an execution-controller of an earlier version started itself:
+// of status, its Job created a minute ago, and no worker holding it.
 func (f *fixture) earlierAttempt(t *testing.T, tenant string, status model.Status) *model.Deployment {
 	t.Helper()
 	d := model.NewDeployment(command.DeployTask{TenantID: tenant, TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
-		JobName: "dbt-fct-orders-" + uuid.NewString()[:8], NodeType: "dbt-model", ImageTag: "v1", Attempt: 1}, nil, time.Now())
+		JobName: "dbt-fct-orders-" + uuid.NewString()[:8], NodeType: "dbt-model", ImageTag: "v1", Attempt: 1,
+		TimeoutSeconds: 60}, nil, time.Now())
 	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Add(context.Background(), d))
 	_, err := f.db.Exec(`UPDATE deployments SET status = $2, deployed_at = now() - interval '1 minute' WHERE id = $1`, d.ID(), string(status))
 	require.NoError(t, err)
@@ -47,7 +48,8 @@ func (f *fixture) intentsOf(t *testing.T, id uuid.UUID) []intentOf {
 // After an upgrade, every attempt an execution-controller of an earlier
 // version started itself (starting, running or terminating, with no worker)
 // is claimed from its tenant's worker: it is handed to that worker, as an
-// attempt whose Claim the worker has not answered yet, with a Claim of it,
+// attempt whose Claim the worker has not answered yet, its start-by time the
+// claim's moment, with a Claim of it,
 // and a terminating one with a Stop after its Claim, since its run was
 // cancelled. An attempt of a tenant with no worker waits for one, and an
 // attempt that awaits its launch or that a worker holds is left alone.
@@ -61,6 +63,8 @@ func TestClaimEarlierAttempts_ClaimsEveryStartedAttemptNoWorkerHolds(t *testing.
 	pending := f.earlierAttempt(t, acme.TenantID, model.StatusPending)
 	onWorker := f.handed(t)
 
+	claimedAt := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	f.svc.SetNow(func() time.Time { return claimedAt })
 	claimed, err := f.svc.ClaimEarlierAttempts(ctx)
 
 	require.NoError(t, err)
@@ -69,7 +73,8 @@ func TestClaimEarlierAttempts_ClaimsEveryStartedAttemptNoWorkerHolds(t *testing.
 		got := f.load(t, d.ID())
 		assert.Equal(t, acme.WorkerID, got.WorkerID())
 		assert.Nil(t, got.DeployedAt(), "the worker has not adopted its Job yet")
-		assert.Nil(t, got.StartBy())
+		require.NotNil(t, got.StartBy())
+		assert.True(t, claimedAt.Equal(*got.StartBy()), "no Job of it is created after the claim")
 		assert.Equal(t, status, got.Status())
 		assert.Equal(t, []intentOf{{Kind: workerconn.IntentKindClaim, Worker: acme.WorkerID}}, f.intentsOf(t, d.ID()))
 	}

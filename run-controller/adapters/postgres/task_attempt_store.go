@@ -24,7 +24,7 @@ func loadAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, taskID uuid.
 		SELECT task_id, attempt, job_name, status, failure_class, failure_reason,
 		       dispatched_at, queued_at, started_at, finished_at,
 		       execution_seconds, exit_code, error_message, log_s3_key,
-		       run_results_uri, parse_cache, parse_cache_reason, dependents_check_findings
+		       run_results_uri, parse_cache, parse_cache_reason, dependents_check_findings, timeout_seconds
 		FROM task_attempts
 		WHERE tenant_id = $3 AND task_id = $1 AND attempt = $2
 		FOR UPDATE`, taskID, attempt, tenantID)
@@ -68,12 +68,14 @@ func attemptFromRow(r taskAttemptRow) (run.Attempt, error) {
 		ParseCache:       r.ParseCache,
 		ParseCacheReason: r.ParseCacheReason,
 		DependentsCheck:  findings,
+		Timeout:          secondsOf(r.TimeoutSeconds),
 	}, nil
 }
 
 // saveAttempt inserts the tenant's attempt, or replaces every fact of the stored
 // one with the same (tenant_id, task_id, attempt). dispatched_at is the supplied value or the
-// database clock on insert and is left alone on replace. last_report_at is the
+// database clock on insert and is left alone on replace, as timeout_seconds,
+// written only by addAttempts at the attempt's dispatch, is. last_report_at is the
 // database clock and never moves backwards. next_check_at is NextCheckIn after
 // the database clock when that is set, NULL once the attempt has ended (a final
 // attempt's NextCheckIn is ignored), and otherwise left as it is.
@@ -125,9 +127,10 @@ func saveAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, a run.Attemp
 }
 
 // addAttempts inserts the tenant's attempts run-controller has just dispatched with one
-// INSERT over arrays: each with its dispatched_at (the database clock when nil) and
+// INSERT over arrays: each with its dispatched_at (the database clock when nil),
 // next_check_at NextCheckIn after the database clock, which the database
-// evaluates, so the attempt clocks compare against one clock.
+// evaluates, so the attempt clocks compare against one clock, and its timeout
+// in whole seconds (timeout_seconds, NULL when it has none).
 func addAttempts(ctx context.Context, tx *sqlx.Tx, tenantID string, attempts []run.Attempt) error {
 	if len(attempts) == 0 {
 		return nil
@@ -138,18 +141,20 @@ func addAttempts(ctx context.Context, tx *sqlx.Tx, tenantID string, attempts []r
 	statuses := make([]string, len(attempts))
 	dispatched := make([]*time.Time, len(attempts))
 	checkIn := make([]float64, len(attempts))
+	timeouts := make([]int64, len(attempts))
 	for i, a := range attempts {
 		taskIDs[i], numbers[i], jobNames[i], statuses[i] = a.TaskID, a.Number, a.JobName, string(a.Status)
-		dispatched[i], checkIn[i] = a.DispatchedAt, a.NextCheckIn.Seconds()
+		dispatched[i], checkIn[i], timeouts[i] = a.DispatchedAt, a.NextCheckIn.Seconds(), int64(a.Timeout/time.Second)
 	}
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at, next_check_at)
+		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at, next_check_at, timeout_seconds)
 		SELECT $7, u.task_id, u.attempt, u.job_name, u.status, COALESCE(u.dispatched_at, now()),
-		       CASE WHEN u.check_in > 0 THEN now() + make_interval(secs => u.check_in) END
-		FROM unnest($1::uuid[], $2::int[], $3::text[], $4::text[], $5::timestamptz[], $6::float8[])
-		     AS u(task_id, attempt, job_name, status, dispatched_at, check_in)`,
+		       CASE WHEN u.check_in > 0 THEN now() + make_interval(secs => u.check_in) END,
+		       NULLIF(u.timeout_seconds, 0)
+		FROM unnest($1::uuid[], $2::int[], $3::text[], $4::text[], $5::timestamptz[], $6::float8[], $8::bigint[])
+		     AS u(task_id, attempt, job_name, status, dispatched_at, check_in, timeout_seconds)`,
 		pq.Array(taskIDs), pq.Array(numbers), pq.Array(jobNames), pq.Array(statuses), pq.Array(dispatched), pq.Array(checkIn),
-		tenantID)
+		tenantID, pq.Array(timeouts))
 	if err != nil {
 		return fmt.Errorf("add %d attempts: %w", len(attempts), err)
 	}
