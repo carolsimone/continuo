@@ -31,7 +31,6 @@ type countedStops struct{ stopped int }
 
 func (c *countedStops) AttemptStopped() { c.stopped++ }
 
-// quietLogger logs errors only.
 // testStartTimeout is the start timeout the handlers under test give a Run.
 const testStartTimeout = 2 * time.Minute
 
@@ -45,6 +44,7 @@ func assertStartByIsTheStartTimeoutAfter(t *testing.T, d *model.Deployment, befo
 	assert.False(t, d.StartBy().After(after.Add(testStartTimeout)), "start-by %s, rebuilt before %s", d.StartBy(), after)
 }
 
+// quietLogger logs errors only.
 func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 }

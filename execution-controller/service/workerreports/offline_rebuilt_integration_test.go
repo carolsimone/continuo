@@ -103,7 +103,7 @@ func (f *fixture) rebuiltStopping(t *testing.T, timeoutSeconds int64, startBy ti
 	t.Helper()
 	cmd := command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		JobName: "prod-fct-orders-" + uuid.NewString()[:6], Attempt: 0, TimeoutSeconds: timeoutSeconds}
-	d := model.NewStoppingOnWorker(cmd, nil, acme.WorkerID, startBy.Add(-2*time.Minute), startBy)
+	d := model.NewStoppingOnWorker(cmd, nil, acme.WorkerID, startBy.Add(-2*time.Minute), 2*time.Minute)
 	added, err := postgres.NewDeploymentsRepository(f.db, logger()).AddAttempt(context.Background(), d)
 	require.NoError(t, err)
 	require.True(t, added)

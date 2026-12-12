@@ -164,7 +164,7 @@ func (h *TaskDispatchHandler) claim(ctx context.Context, u uow.UnitOfWork, cmd c
 	if !found {
 		return h.reportLost(ctx, u, cmd, procID, known, now)
 	}
-	d := model.NewClaimedDeployment(cmd, procID, workerID, now, now.Add(h.startTimeout))
+	d := model.NewClaimedDeployment(cmd, procID, workerID, now, h.startTimeout)
 	added, err := h.store(ctx, u, d, pkgmodel.AttemptStatusQueued, "")
 	if err != nil || !added {
 		return err
@@ -211,7 +211,7 @@ func (h *TaskDispatchHandler) acceptFenced(ctx context.Context, u uow.UnitOfWork
 			return err
 		}
 		if hasWorker {
-			return h.askWorkerToStop(ctx, u, evt.RunID, model.NewStoppingOnWorker(cmd, procID, worker, now, now.Add(h.startTimeout)))
+			return h.askWorkerToStop(ctx, u, evt.RunID, model.NewStoppingOnWorker(cmd, procID, worker, now, h.startTimeout))
 		}
 	}
 	h.logger.Info("A dispatch of a cancelled run is stored stopped and creates no Job",

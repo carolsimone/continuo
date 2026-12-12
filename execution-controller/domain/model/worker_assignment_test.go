@@ -255,19 +255,18 @@ func TestAnUnknownAttemptIsStoppedWhenAStopWasAskedFor(t *testing.T) {
 // The record of an acknowledged attempt of the worker that execution-controller
 // lost is rebuilt waiting for the worker's answer to a Claim: it holds its Job
 // capacity, belongs to the worker, has no Job it knows of, and takes the
-// start-by time it is given, the latest moment a Run of it written before the
-// rebuild lets the worker create its Job.
+// start timeout after the rebuild as its start-by time, the latest moment a
+// Run of it written before the rebuild lets the worker create its Job.
 func TestAClaimedAttemptAwaitsTheWorkersAnswer(t *testing.T) {
 	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
-	startBy := now.Add(5 * time.Minute)
-	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", now, startBy)
+	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", now, 5*time.Minute)
 
 	assert.Equal(t, model.StatusStarting, d.Status(), "it holds its Job capacity")
 	assert.True(t, d.RunsOnWorker())
 	assert.Equal(t, "worker", d.WorkerID())
 	assert.True(t, d.AwaitsWorkerAcceptance())
 	require.NotNil(t, d.StartBy())
-	assert.Equal(t, startBy, *d.StartBy())
+	assert.Equal(t, time.Date(2026, 12, 12, 9, 5, 0, 0, time.UTC), *d.StartBy())
 	assert.True(t, d.AwaitingResult())
 	assert.Empty(t, d.ExitDigest())
 }
@@ -275,7 +274,7 @@ func TestAClaimedAttemptAwaitsTheWorkersAnswer(t *testing.T) {
 // The worker's answer that it holds nothing of the attempt ends the attempt
 // lost, as an exit record of that ending does.
 func TestAClaimedAttemptTheWorkerKnowsNothingOfIsLost(t *testing.T) {
-	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", time.Now(), time.Now())
+	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", time.Now(), time.Minute)
 
 	recorded, err := d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:u", PlatformText: "nothing held"})
 
@@ -332,7 +331,7 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 	first := model.NewDeployment(cmd, nil, time.Now())
 
 	assert.Equal(t, first.ID(), model.NewDeployment(cmd, nil, time.Now().Add(time.Hour)).ID(), "the same attempt, built again")
-	assert.Equal(t, first.ID(), model.NewClaimedDeployment(cmd, nil, "worker", time.Now(), time.Now()).ID(), "the record rebuilt for a Claim")
+	assert.Equal(t, first.ID(), model.NewClaimedDeployment(cmd, nil, "worker", time.Now(), time.Minute).ID(), "the record rebuilt for a Claim")
 	assert.Equal(t, first.ID(), model.AttemptID(cmd.TaskID, cmd.Attempt))
 
 	next := cmd
@@ -346,11 +345,11 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 // The record of an attempt a cancel names that execution-controller holds no
 // record of is rebuilt as an attempt of the worker asked to stop: it holds its
 // Job capacity until the worker answers, or until no pod of it can run, which
-// its start-by time, the one it is given, bounds.
+// its start-by time, the start timeout after the rebuild, bounds.
 func TestAStoppingAttemptOfTheWorkerAwaitsTheWorkersAnswer(t *testing.T) {
 	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
-	startBy := now.Add(5 * time.Minute)
-	d := model.NewStoppingOnWorker(deployableCmd(), nil, "worker", now, startBy)
+	startBy := time.Date(2026, 12, 12, 9, 5, 0, 0, time.UTC)
+	d := model.NewStoppingOnWorker(deployableCmd(), nil, "worker", now, 5*time.Minute)
 
 	assert.Equal(t, model.StatusTerminating, d.Status())
 	assert.Equal(t, "worker", d.WorkerID())

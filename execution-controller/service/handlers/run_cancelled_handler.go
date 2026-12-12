@@ -213,7 +213,8 @@ func (h *RunCancelledHandler) stopOnWorker(ctx context.Context, u uow.UnitOfWork
 // open rows. A row of it that has ended has its last report sent again. With
 // no row and a worker of the tenant, its record is rebuilt terminating on
 // that worker and named in the worker's StopRun, since the worker may hold a
-// Job of it whose record was lost, and only the worker's answer settles it;
+// Job of it whose record was lost: the worker's answer settles it, or the
+// offline settle once its worker stays offline until no pod of it can run;
 // with no row and no worker, the attempt is stored stopped and reported
 // stopped. A row of the attempt another transaction stores meanwhile is
 // stopped as a row of the run.
@@ -231,7 +232,7 @@ func (h *RunCancelledHandler) stopNamed(ctx context.Context, u uow.UnitOfWork, c
 		return err
 	}
 	if hasWorker {
-		return h.askWorkerToStop(ctx, u, c, model.NewStoppingOnWorker(cmd, procID, worker, now, now.Add(h.startTimeout)), now)
+		return h.askWorkerToStop(ctx, u, c, model.NewStoppingOnWorker(cmd, procID, worker, now, h.startTimeout), now)
 	}
 	d := model.NewStoppedDeployment(cmd, procID, now)
 	d.RecordReport(d.ReportOf(pkgmodel.AttemptStatusStopped, ""))

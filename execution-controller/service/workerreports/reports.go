@@ -625,11 +625,7 @@ func (s *Service) jobDeadline(stop model.OfflineStop) time.Duration {
 		return stop.JobDeadline
 	}
 	d := stop.Deployment
-	var taskTimeout time.Duration
-	if d.Mode() == model.ModeProduction {
-		taskTimeout = time.Duration(d.Command().TimeoutSeconds) * time.Second
-	}
-	return s.deps.Deadlines.JobDeadline(d.Mode(), taskTimeout)
+	return s.deps.Deadlines.JobDeadline(d.Mode(), time.Duration(d.Command().TimeoutSeconds)*time.Second)
 }
 
 // failWhileOffline fails, in a transaction of its own, the release check

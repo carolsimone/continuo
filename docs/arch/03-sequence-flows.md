@@ -1921,7 +1921,7 @@ sequenceDiagram
   participant K as Kubernetes (the worker's cluster)
 
   R->>EC: consume run.cancelled:v1 (execution-controller-run-cancelled)
-  Note over EC,PG: T2, one transaction: fence the run, lock its open rows<br/>an attempt on the worker whose Run has no number: Run withdrawn (run_cancelled), row done, stopped report<br/>every other attempt on the worker: terminating, the stop recorded<br/>worker_intents: one stop_run per worker (run_id, attempts), no number<br/>a pending or reserved row: done, stopped report (no Run of it was written)<br/>a started row no worker holds: terminating, left for the claim pass (Flow 21)<br/>a named attempt with no row, of a tenant with a worker: rebuilt terminating on it, no start-by time, and named too
+  Note over EC,PG: T2, one transaction: fence the run, lock its open rows<br/>an attempt on the worker whose Run has no number: Run withdrawn (run_cancelled), row done, stopped report<br/>every other attempt on the worker: terminating, the stop recorded<br/>worker_intents: one stop_run per worker (run_id, attempts), no number<br/>a pending or reserved row: done, stopped report (no Run of it was written)<br/>a started row no worker holds: terminating, left for the claim pass (Flow 21)<br/>a named attempt with no row, of a tenant with a worker: rebuilt terminating on it, its start-by time the start timeout after now, and named too
   EC->>PG: commit, then NOTIFY worker_intents (tenant/worker)
   Note over EC,PG: the instance holding the worker's lease numbers the StopRun in order with the worker's other intents
   EC->>W: Intent(number, epoch, StopRun: run, attempts)

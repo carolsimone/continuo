@@ -47,11 +47,12 @@ func (d *Deployment) AssignToWorker(workerID string, startBy time.Time) error {
 // knows it as acknowledged: it holds Job capacity and is starting, as if the
 // worker had not accepted its Run yet, until the worker answers the Claim
 // that asks it what it holds of the attempt. No Run of it is written after
-// the rebuild, so its start-by time startBy is the latest a Run written
-// before it lets the worker create its Job: the caller passes the rebuild's
-// moment plus the start timeout.
-func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now, startBy time.Time) *Deployment {
+// the rebuild at now, so its start-by time is the latest a Run written before
+// it lets the worker create its Job: startTimeout, the start timeout a launch
+// gives a Run, after now.
+func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time, startTimeout time.Duration) *Deployment {
 	d := NewDeployment(cmd, msgProcID, now)
+	startBy := now.Add(startTimeout)
 	d.status = StatusStarting
 	d.worker = workerAssignment{workerID: workerID, startBy: &startBy}
 	return d
@@ -87,12 +88,12 @@ func (d *Deployment) ClaimOnWorker(workerID string, startBy time.Time) error {
 // cluster. It is terminating, asked to stop at now, and holds its Job
 // capacity until the worker answers the StopRun that names it, or until its
 // worker stays offline past the moment no pod of it can run
-// (NoPodRunsAfter). No Run of it is written after the rebuild, so its
-// start-by time startBy is the latest a Run written before it lets the worker
-// create its Job: the caller passes the rebuild's moment plus the start
-// timeout.
-func NewStoppingOnWorker(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now, startBy time.Time) *Deployment {
+// (NoPodRunsAfter). No Run of it is written after the rebuild at now, so its
+// start-by time is the latest a Run written before it lets the worker create
+// its Job: startTimeout, the start timeout a launch gives a Run, after now.
+func NewStoppingOnWorker(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time, startTimeout time.Duration) *Deployment {
 	d := NewDeployment(cmd, msgProcID, now)
+	startBy := now.Add(startTimeout)
 	d.status = StatusTerminating
 	d.worker = workerAssignment{workerID: workerID, startBy: &startBy}
 	d.recordStopRequest(now)

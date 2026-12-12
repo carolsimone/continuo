@@ -499,7 +499,7 @@ func claimedAttempt(t *testing.T, db *sqlx.DB) *model.Deployment {
 	ctx := context.Background()
 	d := model.NewClaimedDeployment(command.DeployTask{TenantID: "default", TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders", Attempt: 1,
-		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1"}, nil, "worker", time.Now(), time.Now())
+		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1"}, nil, "worker", time.Now(), time.Minute)
 	added, err := postgres.NewDeploymentsRepository(db, slog.Default()).AddAttempt(ctx, d)
 	require.NoError(t, err)
 	require.True(t, added)
