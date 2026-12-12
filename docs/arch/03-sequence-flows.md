@@ -2051,7 +2051,7 @@ Step by step:
 
 - While Kubernetes refuses the adoption or cannot list the worker's Jobs, the Claim stays pending: the worker's "done up to" stays below it, and the worker tries again at each check.
 - execution-controller refuses a worker that speaks only an older protocol, whose Claim names no Job to adopt (`protocol_unsupported`, see "Worker port" in `components/execution-controller.md`), since such a worker would answer `unknown_attempt` while the Job's pod still runs.
-- A launch an earlier execution-controller had in progress when it stopped, whose Job it created and never recorded, is handed to the worker as a new Run: the worker finds a Job of the name without its label and answers `name_taken`, which fails the attempt `invalid` / `job_name_collision`.
+- A launch an earlier execution-controller had in progress when it stopped, whose Job it created and never recorded, left its row `reserved` with no worker: the upgrade's migration `V13` makes that row `starting`, or `terminating` with the stop recorded when its run was cancelled, so step 1 claims it, and the worker adopts the Job, or answers `unknown_attempt` when that launch created none.
 
 ## Why These Diagrams Are Not Enough On Their Own
 
