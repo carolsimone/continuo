@@ -516,7 +516,7 @@ The image owns no runtime state; it is only the packaging and entrypoint for tho
   `TaskDispatchHandler` keys every dispatch by `(task_id, attempt)` (`uq_deployments_task_attempt`): a new attempt `run-controller` still knows as `dispatched` becomes a `pending` row with its `queued` report, a repeated dispatch is answered with the stored last report, a dispatch older than an attempt held creates nothing, a dispatch that cannot run is recorded failed (`invalid`), and an acknowledged attempt it holds no row of is claimed from the tenant's worker: its row is rebuilt waiting for the worker and a Claim written in the same transaction, and it is reported `infra` / `attempt_lost` when the worker holds nothing of it, or at once when the tenant has no worker.
   `model.DecideDispatch` decides from the held row, a later attempt's row, the command's problem, the dbt-commands configuration's refusal and `run-controller`'s known status, first match wins: `ResendReport`, `IgnoreOlder`, `RefuseInvalid`, `CreateAttempt`, `ClaimFromWorker`.
   A full refresh that the dbt-commands block refuses is recorded failed only when `run-controller` knows the attempt as `dispatched`: with no row, no Run of it was written, so no Job of it exists; an acknowledged one is claimed from the worker like any other.
-  A dispatch of a fenced run with no row of its attempt, nor of a later one, is stored `stopped` at once.
+  A dispatch of a fenced run with no row of its attempt, nor of a later one, writes no Run: it is stored `stopped` at once, unless `run-controller` knows it as queued or running and its tenant has a worker, which is then asked in a StopRun to stop it.
   It writes only `deployments`, `worker_intents` and `execution_outbox`, and reads nothing from Kubernetes.
 - **execution-controller never retries a task.**
   A failed attempt is reported with its failure class and reason; `run-controller` decides whether the task runs again and dispatches the next attempt itself.
@@ -742,7 +742,7 @@ The full dossier is `docs/arch/components/dead-letter-controller.md`.
 | gRPC | client of `worker.v1.WorkerConnection` on execution-controller's worker port (`Register`, `Attempts`, `Deliver`: a log or an output, `Fetch`: an input) |
 | HTTP server | `/health`, `/ready`, `/livez`, `/status` on port 8097; the file port on `WORKER_FILE_PORT` (default 8099: `GET` and `PUT /files/<token>`, for the stage steps of its Jobs' pods); metrics on `METRICS_PORT` |
 | Redis | none |
-| Kubernetes API | create, get, list, watch, patch and delete — the Jobs labelled `continuo.dev/worker=<WORKER_ID>`; get and patch — the Job an execution-controller of an earlier version created for an attempt it claims, which one merge patch adopts by adding that label and its notes; get, list and watch — their pods; get — the pods' logs; get and update — its identity Secret; get — its registration Secret |
+| Kubernetes API | create, get, list, watch, patch and delete — the Jobs labelled `continuo.dev/worker=<WORKER_ID>`; get and patch — the Job an execution-controller of an earlier version created for an attempt it claims, which a merge patch adopts by adding that label and its notes and the time-to-live of the worker's own Jobs; get, list and watch — their pods; get — the pods' logs; get and update — its identity Secret; get — its registration Secret |
 | S3 | none |
 
 The full dossier is `docs/arch/components/worker.md`.

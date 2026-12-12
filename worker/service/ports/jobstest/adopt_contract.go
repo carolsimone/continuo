@@ -2,6 +2,7 @@ package jobstest
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -87,30 +88,43 @@ func RunAdoptContract(t *testing.T, newCluster func(t *testing.T) AdoptCluster) 
 
 	t.Run("two adoptions of one Job for the attempt at once both find it adopted", func(t *testing.T) {
 		c := newCluster(t)
-		c.HoldEarlier(t, "job-e", earlierLabels(), 75*time.Minute)
 		type answer struct {
 			held    ports.HeldJob
 			adopted bool
 			err     error
 		}
-		answers := make(chan answer, 2)
-		start := make(chan struct{})
-		for _, intent := range []uint64{7, 9} {
-			go func() {
-				<-start
-				held, adopted, err := c.Adopt(ctx, "a-1", intent, claimed)
-				answers <- answer{held, adopted, err}
-			}()
+		// Five races, so that the API server refuses a patch that lost its
+		// race (a conflict) in nearly every run, not only in a lucky one.
+		for i := range 5 {
+			job := protocol.AdoptableJob{Name: fmt.Sprintf("job-e-%d", i), Labels: claimed.Labels}
+			c.HoldEarlier(t, job.Name, earlierLabels(), 75*time.Minute)
+			answers := make(chan answer, 2)
+			start := make(chan struct{})
+			for _, intent := range []uint64{7, 9} {
+				go func() {
+					<-start
+					held, adopted, err := c.Adopt(ctx, "a-1", intent, job)
+					answers <- answer{held, adopted, err}
+				}()
+			}
+			close(start)
+
+			var got []answer
+			for range 2 {
+				select {
+				case a := <-answers:
+					got = append(got, a)
+				case <-time.After(30 * time.Second):
+					t.Fatalf("an adoption of %s gave no answer within 30 seconds", job.Name)
+				}
+			}
+
+			for _, a := range got {
+				require.NoError(t, a.err, "an adoption that loses the race finds the Job adopted, and is no error")
+				assert.True(t, a.adopted)
+			}
+			assert.Equal(t, got[0].held.Intent, got[1].held.Intent, "both answer with the notes of the adoption that won")
 		}
-		close(start)
-
-		first, second := <-answers, <-answers
-
-		require.NoError(t, first.err, "an adoption that loses the race finds the Job adopted, and is no error")
-		require.NoError(t, second.err, "an adoption that loses the race finds the Job adopted, and is no error")
-		assert.True(t, first.adopted)
-		assert.True(t, second.adopted)
-		assert.Equal(t, first.held.Intent, second.held.Intent, "both answer with the notes of the adoption that won")
 	})
 
 	t.Run("a Job that lacks a label the Claim names is not adopted", func(t *testing.T) {

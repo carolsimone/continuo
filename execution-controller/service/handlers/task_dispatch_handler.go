@@ -29,8 +29,7 @@ import (
 // and the worker answers with what it holds of the attempt, or says it holds
 // nothing (the attempt is then lost, attempt_lost). A tenant with no worker
 // has its attempt reported lost at once. A dispatch of a fenced run (one
-// run-controller cancelled) that is not held is stored stopped: with no
-// record, no Run of the attempt was written, so no Job of it runs. A full
+// run-controller cancelled) that is not held writes no Run (acceptFenced). A full
 // refresh whose dbt-commands block defines no full refresh command for its
 // node type is recorded failed when run-controller knows it as dispatched. A
 // dispatch that may store an attempt takes its run's lock shared before it
@@ -51,10 +50,10 @@ type TaskDispatchHandler struct {
 // TaskDispatchOption changes how NewTaskDispatchHandler builds the handler.
 type TaskDispatchOption func(*TaskDispatchHandler)
 
-// WithIntentNotifier tells every execution-controller instance of the Claim a
-// dispatch wrote once its transaction commits, so the instance that holds the
-// worker's lease sends it at once. Without it the instance sends the Claim at
-// its next heartbeat interval.
+// WithIntentNotifier tells every execution-controller instance of the Claim
+// or StopRun a dispatch wrote once its transaction commits, so the instance
+// that holds the worker's lease sends it at once. Without it the instance
+// sends it at its next heartbeat interval.
 func WithIntentNotifier(n ports.IntentNotifier) TaskDispatchOption {
 	return func(h *TaskDispatchHandler) { h.intents = n }
 }
@@ -193,20 +192,21 @@ func (h *TaskDispatchHandler) fullRefreshProblem(cmd command.DeployTask) (pkgmod
 }
 
 // acceptFenced answers a dispatch of a fenced run that holds no record of the
-// attempt. An attempt run-controller knows as dispatched had no Run written,
-// and one of a tenant with no worker had no worker to run it: it is stored
-// done with the outcome stopped and reported stopped. An acknowledged attempt
-// of a tenant with a worker may run on that worker, its record lost: it is
-// stopped on that worker.
+// attempt. An attempt run-controller knows as queued or running, of a tenant
+// with a worker, may run on that worker, its record lost: the worker is asked
+// to stop it (askWorkerToStop). Any other is stored done with the outcome
+// stopped and reported stopped: one known as dispatched had no Run written,
+// one of a tenant with no worker had no worker to run it, and no other status
+// is one of an attempt that runs.
 func (h *TaskDispatchHandler) acceptFenced(ctx context.Context, u uow.UnitOfWork, evt events.TaskDispatch, cmd command.DeployTask,
 	procID *uuid.UUID, now time.Time) error {
-	if evt.KnownStatus != pkgmodel.AttemptStatusDispatched {
+	if evt.KnownStatus == pkgmodel.AttemptStatusQueued || evt.KnownStatus == pkgmodel.AttemptStatusRunning {
 		worker, hasWorker, err := u.WorkerIntentsRepo().WorkerOf(ctx, cmd.TenantID)
 		if err != nil {
 			return err
 		}
 		if hasWorker {
-			return h.stopOnWorker(ctx, u, evt.RunID, model.NewStoppingOnWorker(cmd, procID, worker, now))
+			return h.askWorkerToStop(ctx, u, evt.RunID, model.NewStoppingOnWorker(cmd, procID, worker, now))
 		}
 	}
 	h.logger.Info("A dispatch of a cancelled run is stored stopped and creates no Job",
@@ -214,12 +214,12 @@ func (h *TaskDispatchHandler) acceptFenced(ctx context.Context, u uow.UnitOfWork
 	return h.add(ctx, u, model.NewStoppedDeployment(cmd, procID, now), pkgmodel.AttemptStatusStopped, "")
 }
 
-// stopOnWorker stores d, the rebuilt record of an acknowledged attempt of a
+// askWorkerToStop stores d, the rebuilt record of an acknowledged attempt of a
 // fenced run, terminating on its worker, reports it queued, and names it in
 // the worker's StopRun of run in the same transaction. Only the worker's
 // answer, its exit record or the word that it holds no Job of the attempt,
 // settles it. A record of the attempt stored meanwhile is answered instead.
-func (h *TaskDispatchHandler) stopOnWorker(ctx context.Context, u uow.UnitOfWork, run uuid.UUID, d *model.Deployment) error {
+func (h *TaskDispatchHandler) askWorkerToStop(ctx context.Context, u uow.UnitOfWork, run uuid.UUID, d *model.Deployment) error {
 	added, err := h.store(ctx, u, d, pkgmodel.AttemptStatusQueued, "")
 	if err != nil || !added {
 		return err

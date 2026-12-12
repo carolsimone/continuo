@@ -401,7 +401,7 @@ kind pulls every image a Job runs from a local registry, so each image has a reg
 | `ui_http_test.go` | HTTP assertions against the ui (`verifyUIHTTPAPI`) |
 | `public_api_test.go`, `ci_token.go` | `TestPublicAPI_Authorization` — the public `/api/v1` release API's refusals (unbound repository, bootstrap without `allowBootstrap`, body/token repository mismatch, garbage token) and a CI token reading `live-release`. `ci_token.go` mints GitHub Actions-shaped tokens from `stub-github`, which the ui trusts as its CI issuer through `tests/e2e/ci-auth.json`; every release the suite submits goes through `/api/v1/releases` with such a token |
 | `auth_oidc_test.go` | `TestAuthOIDC` — real OIDC login flow against Dex (auth-e2e profile), plus Dex password-grant bearers against `/api/v1`; skipped unless `UI_AUTH_HTTP_BASE` is set |
-| `verify.go` | topology-level assertions (execution-controller's k8s Jobs, dispatch of ready tasks, failure helpers) |
+| `verify.go` | topology-level assertions (the worker's Kubernetes Jobs, dispatch of ready tasks, failure helpers) |
 | `clients.go` | gRPC, Redis, Postgres, Neo4j, S3, and release-controller client setup |
 | `helpers.go` | `pollUntil`, k8s Job and pod helpers (a pod's phase, start time and container termination times), `containsAll` |
 | `cleanup.go` | Removes all test data from every data store |

@@ -2022,7 +2022,7 @@ sequenceDiagram
   alt the worker holds a Job or a sealed record of the attempt
     W->>EC: Progress, and the Exit when sealed
   else a Job of that name with no continuo.dev/worker label, every named label and an active deadline
-    W->>K: Get the Job, then one merge patch at its resourceVersion:<br/>continuo.dev/worker label, continuo-worker/attempt, intent = the Claim's number,<br/>start-timeout-seconds and deadline-seconds = activeDeadlineSeconds, stop-on-start-error, continuo-worker/adopted
+    W->>K: Get the Job, then one merge patch at its resourceVersion:<br/>continuo.dev/worker label, continuo-worker/attempt, intent = the Claim's number,<br/>start-timeout-seconds and deadline-seconds = activeDeadlineSeconds, stop-on-start-error, continuo-worker/adopted,<br/>ttlSecondsAfterFinished = the worker's own Jobs' (tried again from a fresh read on a conflict)
     W->>EC: Progress(attempt, accepted_intent = the Claim's number)
     EC->>PG: deployed_at set (MarkAccepted)
     Note over W,K: follows the Job like its own, its pods read live (they carry no worker label)
@@ -2042,7 +2042,7 @@ Step by step:
 4. The instance holding the worker's lease numbers and sends the Claim, naming the Job the worker may adopt (`model.AdoptableJobOf`, which the intent sender computes from the row: nothing new is stored).
    A schema Job's or a dependents drop's try always ran on the worker, so its Claim names no Job.
 5. The worker answers from a Job or record of its own for the attempt first.
-   Otherwise it adopts the named Job (`ports.Jobs.Adopt`) only when it carries no `continuo.dev/worker` label, every label the Claim names and an active deadline: one merge patch, which the API server refuses when the Job changed since the worker read it, labels it with the worker's id and notes the attempt, the Claim's number as its intent, its active deadline as both its start timeout and its deadline, a stop on a start error, and `continuo-worker/adopted`.
+   Otherwise it adopts the named Job (`ports.Jobs.Adopt`) only when it carries no `continuo.dev/worker` label, every label the Claim names and an active deadline: one merge patch, which the API server refuses when the Job changed since the worker read it, labels it with the worker's id and notes the attempt, the Claim's number as its intent, its active deadline as both its start timeout and its deadline, a stop on a start error, and `continuo-worker/adopted`, and gives it the time-to-live of the worker's own Jobs; a patch refused for a change since the read is tried again from a fresh read.
    It reports the attempt accepted, and execution-controller records `deployed_at`.
    The adopted Job's pods carry no worker label, so the worker reads them live rather than from its watch's copy.
 6. The Stop that follows the Claim of a cancelled run's attempt makes the worker delete the Job it adopted and wait until no pod of it can run.

@@ -16,8 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// verifyExecutionControllerDeployedJobs checks that execution-controller deployed k8s jobs
-func verifyExecutionControllerDeployedJobs(
+// verifyWorkerCreatedJobs checks that the worker created a Kubernetes Job,
+// labelled app=dbt-job, for each of expectedTables.
+func verifyWorkerCreatedJobs(
 	t *testing.T,
 	ctx context.Context,
 	clients *testClients,
@@ -26,8 +27,9 @@ func verifyExecutionControllerDeployedJobs(
 ) {
 	// Use app=dbt-job rather than schedule=<name> because seed nodes
 	// carry schedule_name="seed" in Neo4j regardless of the parent schedule,
-	// so their K8s jobs get label schedule=seed.  Filtering by the execution-controller
-	// app label and then checking table_name labels avoids this mismatch.
+	// so their Jobs get label schedule=seed. Filtering by the app label every
+	// task recipe gives its Job, then checking table_name labels, avoids this
+	// mismatch.
 	pollUntil(t, ctx, 2*time.Minute, 2*time.Second, func() (bool, error) {
 		jobList, err := getK8sJobs(ctx, "app=dbt-job")
 		if err != nil {
@@ -133,7 +135,7 @@ func verifyFullTopologyExecution(
 		t.Logf("Verifying level %d: %v", i, level)
 
 		// Wait for execution-controller to deploy these jobs
-		verifyExecutionControllerDeployedJobs(t, ctx, clients, level, testScheduleName)
+		verifyWorkerCreatedJobs(t, ctx, clients, level, testScheduleName)
 
 		// Wait for jobs to complete
 		verifyJobsCompleted(t, ctx, clients, level, testScheduleName)

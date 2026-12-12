@@ -45,6 +45,11 @@ class HoldsNoKubernetesAccessTest(unittest.TestCase):
             "Deployment execution-controller runs as 'default', not its own ServiceAccount execution-controller",
         ])
 
+    def test_a_missing_deployment_fails_naming_it(self):
+        self.assertEqual(holds_no_access.problems([account()], "execution-controller"), [
+            "want one Deployment execution-controller, found 0",
+        ])
+
     def test_a_document_with_no_metadata_is_read_without_failing(self):
         self.assertEqual(holds_no_access.problems([{"kind": "List"}, account(), deployment()], "execution-controller"), [])
 

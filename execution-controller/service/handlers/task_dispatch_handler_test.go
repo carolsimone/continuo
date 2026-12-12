@@ -198,9 +198,9 @@ func decodeReport(t *testing.T, e *outbox.Entry) map[string]any {
 }
 
 // A dispatch of a fenced run of which no record is held, that run-controller
-// knows as dispatched or whose tenant has no worker, is stored done with the
-// outcome stopped and reported stopped: no Run of the attempt was written, or
-// no worker could have run it. The dispatch holds the run before it reads the
+// knows as dispatched, or in a status no running attempt has, or whose tenant
+// has no worker, is stored done with the outcome stopped and reported
+// stopped: no Run of the attempt was written, or no worker could have run it. The dispatch holds the run before it reads the
 // fence, no worker is asked anything, and the stop is counted once the
 // transaction commits.
 func TestTaskDispatch_AFencedRunsAttemptWithNoRecordIsStoredStopped(t *testing.T) {
@@ -210,6 +210,8 @@ func TestTaskDispatch_AFencedRunsAttemptWithNoRecordIsStoredStopped(t *testing.T
 	}{
 		"dispatched":                   {pkgmodel.AttemptStatusDispatched, "worker-1"},
 		"acknowledged, with no worker": {pkgmodel.AttemptStatusRunning, ""},
+		"of a status that cannot run":  {pkgmodel.AttemptStatusSucceeded, "worker-1"},
+		"of no status":                 {"", "worker-1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			evt := acknowledgedWorkerDispatch()

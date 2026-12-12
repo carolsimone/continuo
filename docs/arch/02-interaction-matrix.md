@@ -184,7 +184,7 @@ Its gRPC callers are `ui` and the `continuo` CLI (including the subprocess `agen
 
 > `worker` has no Postgres, Redis, Neo4j or S3 edge.
 > In Kubernetes it reads and writes its own two Secrets, by name (`get`/`update` on its identity Secret, `get` on its registration Secret), and creates, watches, annotates and deletes the Jobs of the attempts it runs and reads their pods and logs, in its own namespace.
-> It also adopts, with one merge patch that adds its label and its notes, the Job an execution-controller of an earlier version created for an attempt it claims, and is the only part of continuo that talks to Kubernetes.
+> It also adopts, with a merge patch that adds its label and its notes and gives it the time-to-live of the worker's own Jobs, the Job an execution-controller of an earlier version created for an attempt it claims, and is the only part of continuo that talks to Kubernetes.
 > In a Kubernetes install the NetworkPolicy `<release>-allow-execution-controller-worker-port` admits the worker pod alone to port 50057 (so a connection that arrives from a proxy is refused), and `<release>-allow-execution-controller-internal-port` admits the ui alone to the internal port.
 
 ### Calls to `worker`
