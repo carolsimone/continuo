@@ -23,6 +23,7 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -55,8 +56,10 @@ type Config struct {
 	// Default 2 minutes.
 	StoreWait time.Duration
 	// DeadlineGrace is how long past a Job's deadline the worker waits for
-	// Kubernetes to stop it before it deletes the Job itself. Default 30
-	// seconds.
+	// Kubernetes to stop it before it deletes the Job itself. Kubernetes marks
+	// a Job failed for its deadline only once its pods stopped, which takes up
+	// to their termination grace period (workerprotocol.PodStopGrace), so the
+	// default is that period plus 30 seconds.
 	DeadlineGrace time.Duration
 	// StopPoll is how often acting on a Stop reads the pods of the stopped
 	// attempt while it waits for them to finish, and StopWarn how often it
@@ -82,7 +85,7 @@ func (c Config) withDefaults() Config {
 	def(&c.Cleanup, time.Minute)
 	def(&c.CreateBackoff, time.Second)
 	def(&c.StoreWait, 2*time.Minute)
-	def(&c.DeadlineGrace, 30*time.Second)
+	def(&c.DeadlineGrace, workerprotocol.PodStopGrace+30*time.Second)
 	def(&c.StopWarn, time.Minute)
 	def(&c.StopPoll, 500*time.Millisecond)
 	if c.CreateTries <= 0 {

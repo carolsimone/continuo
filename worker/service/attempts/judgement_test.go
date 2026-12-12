@@ -5,6 +5,7 @@ import (
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/stretchr/testify/assert"
 )
@@ -38,4 +39,12 @@ func TestTheStartTimeoutIsJudgedOnlyBeforeTheDeadline(t *testing.T) {
 			assert.Equal(t, c.ending, j.Ending)
 		})
 	}
+}
+
+// Kubernetes marks a Job failed for its deadline only once its pods stopped,
+// which takes up to their termination grace period (PodStopGrace), so the
+// worker waits longer than that past the deadline before it ends the Job
+// itself.
+func TestTheDeadlineGraceOutlastsThePodsStopGrace(t *testing.T) {
+	assert.Greater(t, Config{}.withDefaults().DeadlineGrace, workerprotocol.PodStopGrace)
 }
