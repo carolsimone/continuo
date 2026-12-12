@@ -9,6 +9,7 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -124,6 +125,15 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 	require.Equal(t, recordedJobImage(t, changedProject+":"+changedImageTag).Digest(),
 		releaseCheckImageDigests(t, ctx, clients, checkID)[changedProject],
 		"the fix's release check carries the digest of the release it fixes")
+
+	// The fix's compile runs dbt with the project's verify login, which reaches
+	// only the candidate schemas (warehouse-logins.sh): its code is the fix's,
+	// which no person has reviewed.
+	compile := waitForJobContainers(t, ctx, "mode=compile,release-id="+jobLabelValue(checkID), batchVerifyBudget)
+	require.Contains(t, compile, "compile")
+	assert.Equal(t, []string{"continuo-warehouse-verify-" + changedProject}, compile["compile"].EnvFrom,
+		"a fix's compile runs dbt with the verify login")
+	assert.Empty(t, compile["compile-extras"].EnvFrom, "the compile extras run with no login")
 
 	// 4. The release check rebuilds ybreak_up from the candidate (ok) and fails
 	//    the consumer that still reads the dropped column. Under a

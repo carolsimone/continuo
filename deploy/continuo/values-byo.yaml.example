@@ -91,7 +91,15 @@ ingress:
     cert-manager.io/cluster-issuer: letsencrypt
 
 validation:
-  # The warehouse and its login are yours: supply the Secret dbt and the
-  # validation runner sign in with.
+  # The warehouse and its logins are yours: each project's Jobs sign in with
+  # the Secrets worker.secretRoles maps for it (deploy/WAREHOUSE-LOGINS.md).
   createWarehouseSecret: false
-  warehouseSecret: continuo-warehouse-validation
+
+worker:
+  # Each project that runs Jobs, by the name it releases under: its own
+  # warehouse login and the candidate-only login a fix's release check runs
+  # the fix's code with. Every login Secret holds the same keys.
+  secretRoles:
+    sales:
+      warehouse: {secret: warehouse-sales}
+      warehouse_verify: {secret: warehouse-verify-sales}

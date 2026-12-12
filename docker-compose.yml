@@ -201,11 +201,6 @@ services:
       # (registry_compose_env), and by tag when neither has run (the worker
       # then refuses every Job that runs one of them, image_without_digest).
       - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0}
-      # Warehouse credentials for validation pods come from this Secret (envFrom).
-      - VALIDATION_WAREHOUSE_SECRET=continuo-warehouse-validation
-      # Job pods read the S3 key pair from this Secret in the kind cluster
-      # (keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
-      - JOB_S3_SECRET_NAME=continuo-job-s3
       - S3_SIDECAR_IMAGE=${S3_SIDECAR_IMAGE_BY_DIGEST:-localhost:5001/s3-sidecar:latest}
       # The image a dbt Job's continuo-dbt-setup init container copies
       # continuo-dbt from.
@@ -677,6 +672,10 @@ services:
       - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0}
       # Every image a Job runs here lies in the local registry.
       - WORKER_ALLOWED_IMAGES=localhost:5001
+      # Each local project's secret roles, which scripts/setup.sh writes into
+      # .env from tests/e2e/warehouse-logins.sh; unset maps no role, so every
+      # Job that reaches the warehouse is refused unknown_secret_role.
+      - WORKER_SECRET_ROLES=${WORKER_SECRET_ROLES:-}
     volumes:
       - ./worker:/app/worker
       - ./pkg:/app/pkg

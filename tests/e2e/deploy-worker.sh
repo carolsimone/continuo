@@ -68,13 +68,22 @@ kubectl delete configmap dbt-commands -n default --ignore-not-found=true
 log_info "Removing any e2e-no-pods ResourceQuota left behind..."
 kubectl delete resourcequota e2e-no-pods -n default --ignore-not-found=true
 
-# The Job pods read their S3 keys from this Secret (JOB_S3_SECRET_NAME); a Job
+# A python project's csv_source role maps the MinIO keys of this Secret; a Job
 # pod referencing a missing Secret never starts.
 log_info "Applying the Job S3 Secret..."
 kubectl apply -f job-s3-secret.yaml || {
     log_error "Failed to apply Job S3 Secret"
     exit 1
 }
+
+# Each project's warehouse logins on the compose Postgres and their Secrets,
+# and the worker's WORKER_SECRET_ROLES for them (warehouse-logins.sh).
+log_info "Creating each project's warehouse logins and Secrets..."
+WORKER_SECRET_ROLES="$(bash "${SCRIPT_DIR}/warehouse-logins.sh")" || {
+    log_error "Failed to create the warehouse logins"
+    exit 1
+}
+export WORKER_SECRET_ROLES
 
 # The worker PKI (execution-controller-worker-pki) and the worker's two
 # Secrets; each one that exists is kept, as the chart keeps them. The compose
@@ -105,8 +114,8 @@ kubectl apply -f job-service-account.yaml || {
 # The worker, which connects to execution-controller's worker port through
 # worker-proxy at the docker bridge's gateway.
 log_info "Deploying the worker..."
-# shellcheck disable=SC2016 # envsubst reads the variable's name, not its value.
-envsubst '${DOCKER_BRIDGE_IP}' < worker-deployment.yaml | registry_pin_refs "${SCRIPT_DIR}/.image-digests" | kubectl apply -f - || {
+# shellcheck disable=SC2016 # envsubst reads the variables' names, not their values.
+envsubst '${DOCKER_BRIDGE_IP} ${WORKER_SECRET_ROLES}' < worker-deployment.yaml | registry_pin_refs "${SCRIPT_DIR}/.image-digests" | kubectl apply -f - || {
     log_error "Failed to apply the worker manifest"
     exit 1
 }

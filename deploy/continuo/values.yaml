@@ -372,8 +372,8 @@ credentials:
   #     the logins; existingSecret, when set, is used instead.
   # `warehouse` is the login dbt and the validation runner sign in as in the
   # bundled quickstart, owner of validation.warehouseDatabase. With an external
-  # Postgres the warehouse belongs to the company: set
-  # validation.warehouseSecret to its Secret.
+  # Postgres the warehouse belongs to the company: map each project's login in
+  # worker.secretRoles.
   postgres:
     run-controller: {username: continuo_run_controller, existingSecret: "", key: password}
     execution-controller: {username: continuo_execution_controller, existingSecret: "", key: password}
@@ -453,12 +453,12 @@ validation:
   # │     DUCKDB_CATALOG_HOST/DB/USER and DUCKDB_DATA_PATH (plus optional           │
   # │     DUCKDB_CATALOG_PORT/PASSWORD and DUCKDB_S3_*); neither reads a            │
   # │     POSTGRES_* database —                                                     │
-  # │     so you MUST supply your own Secret (`warehouseSecret:`) with YOUR         │
-  # │     engine's keys. Do not assume POSTGRES_* carries over. IT DOES NOT.        │
+  # │     so each project's login Secret (mapped in worker.secretRoles) MUST hold  │
+  # │     YOUR engine's keys. Do not assume POSTGRES_* carries over. IT DOES NOT.   │
   # │  3. `warehouseDatabase:` → the postgres DATABASE name. Other engines do not   │
   # │     have a flat "database" (Trino → catalog.schema, BigQuery → dataset), so   │
   # │     this value's meaning changes with the engine.                            │
-  # │  4. Your dbt team images: dbt job pods receive the warehouse Secret's keys   │
+  # │  4. Your dbt team images: dbt job pods receive the login Secret's keys      │
   # │     verbatim (envFrom), so each team's profiles.yml must read YOUR engine's  │
   # │     native env names (POSTGRES_*, TRINO_*, ...) and the image must bake that │
   # │     engine's dbt adapter — that is your dbt setup, not a value here.         │
@@ -523,19 +523,14 @@ validation:
   # `continuo.validation.image` that must be kept equal to the default below —
   # scripts/check-validation-image-pin.sh guards the two staying in sync.
   imageTag: "v0.18.0"
-  # POSTGRES-ONLY. When true (default) the chart builds the warehouse Secret from the
-  # Postgres it configures (bundled or externalDatabase), emitting the keys the POSTGRES
-  # runner reads: POSTGRES_HOST/PORT/DB/USER/PASSWORD. This is postgres-shaped and cannot
-  # produce another engine's keys — for ANY non-postgres engine set this to `false` and
-  # provide your own Secret via `warehouseSecret`. Also set false when
-  # externalDatabase.existingSecret holds the password (the chart cannot inline a password
-  # it does not itself hold).
+  # POSTGRES-ONLY, bundled quickstart. When true (default) the chart builds the
+  # warehouse Secret <release>-warehouse-validation for the bundled Postgres's
+  # warehouse login, with the keys the POSTGRES runner and dbt profiles read:
+  # POSTGRES_HOST/PORT/DB/USER/PASSWORD. No Job reads it until worker.secretRoles
+  # maps it as a project's warehouse role. Set false for any other warehouse:
+  # the warehouse, its logins and their Secrets are then the company's, each
+  # project's mapped in worker.secretRoles (deploy/WAREHOUSE-LOGINS.md).
   createWarehouseSecret: true
-  # Name of the warehouse Secret attached to each validation pod, schema Job and dependents drop
-  # via envFrom. Empty = chart-derived (<release>-warehouse-validation, postgres keys).
-  # REQUIRED when createWarehouseSecret=false — this is where a non-postgres operator
-  # points at their own Secret carrying that engine's connection env.
-  warehouseSecret: ""
   # POSTGRES DATABASE the warehouse Secret carries as POSTGRES_DB — the database the
   # validation runner writes candidate schemas into and dbt job pods materialize into
   # (both read it from the Secret). For a non-postgres engine this maps to that engine's
@@ -574,20 +569,6 @@ execution:
   # from. A NetworkPolicy admits only the ui to it. Must differ from every
   # component's httpPort and grpcPort, worker.port and the metrics port.
   internalGrpcPort: 50058
-  # The Secret a Job pod reads the S3 key pair from, by reference (a Job pod
-  # can only reference a Kubernetes Secret): only a python-csv node's run and
-  # validation read their own CSV source with it, since the worker stages
-  # every other file a Job reads or writes. Empty name: the
-  # chart's own S3 Secret and keys (MinIO's, s3.existingSecret's, or the
-  # chart's credentials Secret). With a name, the keys default to
-  # AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Required when
-  # execution-controller's S3 keys are company files (credentials.files).
-  # Reaches execution-controller as JOB_S3_SECRET_NAME,
-  # JOB_S3_ACCESS_KEY_ID_KEY and JOB_S3_SECRET_ACCESS_KEY_KEY.
-  jobS3Secret:
-    name: ""
-    accessKeyIdKey: ""
-    secretAccessKeyKey: ""
   # The ServiceAccount every Job pod runs under: the worker names it in each
   # Job it creates. The chart creates it with no Role or RoleBinding, so it
   # holds no Kubernetes permission, and with its token not mounted; no Job pod
@@ -693,6 +674,40 @@ worker:
     # 1Ti; Kubernetes evicts a pod whose folder outgrows it, and the attempt
     # fails evicted, which run-controller retries (WORKER_SCRATCH_SIZE_LIMIT).
     scratchSizeLimit: 10Gi
+  # Each project's secret roles: the Secret the worker attaches, by name, for
+  # each role a container of the project's Jobs names. A recipe names roles,
+  # never a Secret, and the worker never reads a Secret. A container that names
+  # a role its project does not map is refused before any Job
+  # (unknown_secret_role): there is no default login, so map every project
+  # that runs Jobs, by the name it releases under. The roles:
+  #   warehouse: the project's own warehouse login, which its tasks, its
+  #     release checks (an upstream of another project included) and their
+  #     schema Jobs run with.
+  #   warehouse_verify: the project's login that reaches only the candidate
+  #     schemas (_candidate_...), which a fix's release check runs the fix's
+  #     code with. Unmapped, a fix's release check fails naming the role.
+  #   csv_source: the store a python-csv node reads its CSV source from.
+  #   api_secret: the continuo-api-<name> Secrets the project's Python nodes
+  #     may name, a list.
+  # Each of the first three maps to {secret, keys, values}: with keys
+  # (environment name: key of the Secret) the container gets only those keys,
+  # by reference; without, every key of the Secret. values are plain
+  # environment values that come with the role, such as csv_source's
+  # S3_ENDPOINT_URL and AWS_DEFAULT_REGION; a value the recipe sets itself wins.
+  # Give every project's login Secret the same keys, so one dbt profile serves
+  # them all. The grants each login holds are the company's
+  # (deploy/WAREHOUSE-LOGINS.md). Reaches the worker as WORKER_SECRET_ROLES,
+  # JSON. Example:
+  #   secretRoles:
+  #     sales:
+  #       warehouse: {secret: warehouse-sales}
+  #       warehouse_verify: {secret: warehouse-verify-sales}
+  #       csv_source:
+  #         secret: sales-s3
+  #         keys: {AWS_ACCESS_KEY_ID: access-key-id, AWS_SECRET_ACCESS_KEY: secret-access-key}
+  #         values: {S3_ENDPOINT_URL: "https://s3.eu-central-1.amazonaws.com", AWS_DEFAULT_REGION: eu-central-1}
+  #       api_secret: [continuo-api-fx]
+  secretRoles: {}
   # The forward proxy the worker's connection to execution-controller goes
   # through. The worker tunnels through it with CONNECT, unopened, and trusts
   # only the worker certificate authority: a proxy that inspects the traffic
@@ -1205,8 +1220,8 @@ components:
       - {name: REDIS_PASSWORD, ref: redis}
       # Used by this process to store the logs, results and output files of
       # the worker's Jobs and to serve their inputs. A Job pod never gets
-      # them from execution-controller: it reads the S3 key pair by reference
-      # to execution.jobS3Secret.
+      # them: a python-csv node's container reads its own store through the
+      # csv_source role its project maps in worker.secretRoles.
       - {name: AWS_ACCESS_KEY_ID, ref: s3AccessKeyId}
       - {name: AWS_SECRET_ACCESS_KEY, ref: s3SecretAccessKey}
     env:
@@ -1215,7 +1230,6 @@ components:
       # The chart fills it from validation.engine and validation.imageTag, whose
       # gate refuses a runner older than v0.18.0; any other value fails the render.
       VALIDATION_IMAGE: __VALIDATION_IMAGE__
-      VALIDATION_WAREHOUSE_SECRET: __VALIDATION_WAREHOUSE_SECRET__
       S3_SIDECAR_IMAGE: __S3_SIDECAR_IMAGE__
       HTTP_PORT: "8084"
       DOCKERHUB_USERNAME: __DOCKERHUB_USERNAME__

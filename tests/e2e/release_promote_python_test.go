@@ -445,7 +445,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		defer cleanupSingleNodeRun(t, ctx, clients, runID, scheduleName)
 
 		verifySchedulerSucceeded(t, ctx, clients, runID)
-		// The worker's Job reads the storage keys from the Job storage Secret
+		// The worker's Job reads the storage keys the csv_source role maps,
 		// by key, so the harness fetched its CSV itself.
 		assertJobRanOnTheWorker(t, ctx, "run-id="+runID.String())
 
@@ -480,6 +480,19 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 			"the declared INTEGER column type must be what the table carries")
 		assert.Equal(t, "double precision", columnTypes["amount"],
 			"the declared DOUBLE PRECISION column type must be what the table carries")
+
+		// Its container got only the two keys csv_source maps, by
+		// reference, and the store's address and region with the role: the
+		// recipe carries no storage address, and the Job storage Secret never
+		// reaches it whole.
+		job := jobContainersOf(t, ctx, "run-id="+runID.String())["python-job"]
+		assert.Equal(t, []string{"continuo-warehouse-" + pyE2EProject}, job.EnvFrom, "the project's own login, whole")
+		assert.Equal(t, map[string]string{
+			"AWS_ACCESS_KEY_ID":     "continuo-job-s3/AWS_ACCESS_KEY_ID",
+			"AWS_SECRET_ACCESS_KEY": "continuo-job-s3/AWS_SECRET_ACCESS_KEY",
+		}, job.Keys, "only csv_source's two keys, by reference")
+		assert.NotEmpty(t, job.Values["S3_ENDPOINT_URL"], "the store's address comes with the role")
+		assert.Equal(t, "us-east-1", job.Values["AWS_DEFAULT_REGION"])
 
 		t.Log("✅ python-csv node fetched its S3 source and materialized the csv's rows in the warehouse")
 	})

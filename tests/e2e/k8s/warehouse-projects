@@ -1,0 +1,16 @@
+# The projects of the e2e suite and the local stack that run Jobs, one per
+# line: its name, as it releases, and its kind (dbt or python).
+# tests/e2e/warehouse-logins.sh gives each its own warehouse login and a
+# verify login, their Secrets, and its line of the worker's WORKER_SECRET_ROLES;
+# a python project also gets the csv_source role (the MinIO keys) and the
+# api_secret continuo-api-probe. A project of the suite missing here gets every
+# Job refused unknown_secret_role, naming it.
+service-1 dbt
+service-2 dbt
+service-3 dbt
+e2e-dup-collider dbt
+svc-py-e2e python
+svc-py-e2e-loop python
+svc-py-e2e-parse python
+svc-py-mismatch-e2e python
+svc-py-named-user-e2e python

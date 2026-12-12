@@ -53,6 +53,12 @@ credentials:
 
 validation:
   # The warehouse and its login belong to the company with an external
-  # Postgres; run.sh creates this Secret for the continuo_warehouse login.
+  # Postgres; run.sh creates the Secret worker.secretRoles maps below.
   createWarehouseSecret: false
-  warehouseSecret: continuo-warehouse-validation
+
+# The project the install test would release runs with the warehouse login
+# run.sh creates the Secret of.
+worker:
+  secretRoles:
+    install-test:
+      warehouse: {secret: continuo-warehouse-validation}

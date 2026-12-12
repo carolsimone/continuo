@@ -367,25 +367,26 @@ grep -qF 'credentials.files.agent-chat: no enabled component named agent-chat' "
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set credentials.files.agent-chat.LLM_API_KEY=/vault/secrets/llm > /dev/null \
   || { echo "FAIL: a credentials.files key that names an enabled component must render"; exit 1; }
-# Job pods take the S3 key pair only from a Kubernetes Secret, so S3 keys that
-# reach execution-controller as company files need execution.jobS3Secret.name.
-if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" -f scripts/install-test/values-company-files.yaml \
-     --set execution.jobS3Secret.name= > /dev/null 2> "${tmp}/jobs3.err"; then
-  echo "FAIL: execution-controller S3 keys as company files without execution.jobS3Secret.name must fail the render"; exit 1
+# The worker gets each project's secret roles as WORKER_SECRET_ROLES, the
+# JSON of worker.secretRoles, an empty object by default; execution-controller
+# names no Secret of a Job, so no Job storage Secret reaches it.
+grep -qF 'value: "{}"' "${tmp}/defaults.yaml" \
+  || { echo "FAIL: defaults render lacks WORKER_SECRET_ROLES {}"; exit 1; }
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
+  --set worker.secretRoles.sales.warehouse.secret=warehouse-sales \
+  --set 'worker.secretRoles.sales.api_secret={continuo-api-fx}' > "${tmp}/secret-roles.yaml" \
+  || { echo "FAIL: a worker.secretRoles mapping must render"; exit 1; }
+grep -qF 'value: "{\"sales\":{\"api_secret\":[\"continuo-api-fx\"],\"warehouse\":{\"secret\":\"warehouse-sales\"}}}"' "${tmp}/secret-roles.yaml" \
+  || { echo "FAIL: WORKER_SECRET_ROLES does not carry worker.secretRoles"; grep -n WORKER_SECRET_ROLES -A1 "${tmp}/secret-roles.yaml"; exit 1; }
+for removed in 'validation.warehouseSecret=x' 'execution.jobS3Secret.name=x' \
+               'worker.secretRoles.sales.admin.secret=x' 'worker.secretRoles.sales.api_secret={continuo-warehouse}'; do
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$removed" > /dev/null 2>&1; then
+    echo "FAIL: --set ${removed} must fail the schema"; exit 1
+  fi
+done
+if grep -qE 'JOB_S3_|VALIDATION_WAREHOUSE_SECRET' "${tmp}/defaults.yaml"; then
+  echo "FAIL: the defaults render still names a Job storage or warehouse Secret for execution-controller"; exit 1
 fi
-grep -qF "execution.jobS3Secret.name is required when execution-controller's S3 keys are files: Job pods can only reference a Kubernetes Secret" "${tmp}/jobs3.err" \
-  || { echo "FAIL: unexpected error:"; cat "${tmp}/jobs3.err"; exit 1; }
-# The Secret Job pods read the S3 key pair from: the chart's own S3 Secret and
-# keys by default, or execution.jobS3Secret with its keys defaulting to the
-# variable names.
-for want in 'JOB_S3_SECRET_NAME: "continuo-minio"' 'JOB_S3_ACCESS_KEY_ID_KEY: "access-key-id"' \
-            'JOB_S3_SECRET_ACCESS_KEY_KEY: "secret-access-key"'; do
-  grep -qF "$want" "${tmp}/defaults.yaml" || { echo "FAIL: defaults render lacks ${want}"; exit 1; }
-done
-for want in 'JOB_S3_SECRET_NAME: "company-job-s3"' 'JOB_S3_ACCESS_KEY_ID_KEY: "AWS_ACCESS_KEY_ID"' \
-            'JOB_S3_SECRET_ACCESS_KEY_KEY: "AWS_SECRET_ACCESS_KEY"'; do
-  grep -qF "$want" "${tmp}/company-files.yaml" || { echo "FAIL: company-files render lacks ${want}"; exit 1; }
-done
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set credentials=null > "${tmp}/credentials-null.yaml" \
   || { echo "FAIL: rendering with credentials=null failed; values without a credentials block must render"; exit 1; }
 uv run --project scripts scripts/install-test/assert-credential-delivery.py "${tmp}/credentials-null.yaml" env
@@ -524,7 +525,7 @@ mc_checksum() {
 base="$(mc_checksum)"
 [ -n "$base" ] || { echo "FAIL: no checksum/config on the topology-controller pod template"; exit 1; }
 [ "$(mc_checksum)" = "$base" ] || { echo "FAIL: checksum/config is unstable across identical renders — every upgrade would roll every pod"; exit 1; }
-engine_changed="$(mc_checksum --set validation.engine=trino --set validation.createWarehouseSecret=false --set validation.warehouseSecret=byo-warehouse)"
+engine_changed="$(mc_checksum --set validation.engine=trino --set validation.createWarehouseSecret=false)"
 [ "$engine_changed" != "$base" ] || { echo "FAIL: changing validation.engine leaves the topology-controller pod template identical — an engine change would not roll it, so it would keep the dialect it resolved at boot"; exit 1; }
 loglevel_changed="$(mc_checksum --set global.logLevel=DEBUG)"
 [ "$loglevel_changed" != "$base" ] || { echo "FAIL: changing a shared ConfigMap value leaves the pod template identical"; exit 1; }
@@ -1305,7 +1306,8 @@ refuse_reserved continuo-api
 refuse_reserved continuo-api-prod
 refuse_reserved continuo --set fullnameOverride=continuo-api
 refuse_reserved continuo --set s3.existingSecret=continuo-api-s3
-refuse_reserved continuo --set validation.createWarehouseSecret=false --set validation.warehouseSecret=continuo-api-warehouse
+refuse_reserved continuo --set worker.secretRoles.sales.warehouse.secret=continuo-api-warehouse
+refuse_reserved continuo --set worker.secretRoles.sales.csv_source.secret=continuo-api-s3
 refuse_reserved continuo --set worker.pki.existingSecret=continuo-api-pki --set worker.registration.existingSecret=x
 refuse_reserved continuo --set worker.pki.existingSecret=x --set worker.registration.existingSecret=continuo-api-reg
 # The worker's three Secrets keep distinct names however long the fullname is.
@@ -1938,14 +1940,14 @@ refuse_render 'predates python-csv validation support' --set "validation.imageTa
 # engine outside the list fails the render, naming the list.
 echo "--- validation.engine=duckdb renders the duckdb runtime image and WAREHOUSE_ENGINE"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set validation.engine=duckdb \
-  --set validation.createWarehouseSecret=false --set validation.warehouseSecret=byo-warehouse > "${tmp}/duckdb.yaml"
+  --set validation.createWarehouseSecret=false > "${tmp}/duckdb.yaml"
 grep -qF 'value: "ghcr.io/carolsimone/continuo-python-runtime-duckdb:v0.18.0"' "${tmp}/duckdb.yaml" \
   || { echo "FAIL: validation.engine=duckdb does not run the continuo-python-runtime-duckdb image at the default tag"; exit 1; }
 grep -qxF '  WAREHOUSE_ENGINE: "duckdb"' "${tmp}/duckdb.yaml" \
   || { echo "FAIL: validation.engine=duckdb does not publish WAREHOUSE_ENGINE \"duckdb\" on the shared ConfigMap"; exit 1; }
 refuse_render 'POSTGRES_* keys, which the "duckdb" engine library does not read' --set validation.engine=duckdb
 refuse_render 'only postgres, trino, duckdb have a published continuo-python-runtime image' \
-  --set validation.engine=snowflake --set validation.createWarehouseSecret=false --set validation.warehouseSecret=byo-warehouse
+  --set validation.engine=snowflake --set validation.createWarehouseSecret=false
 # The gate reads validation.engine and validation.imageTag, so a components
 # entry that sets VALIDATION_IMAGE itself, to anything but the placeholder the
 # chart fills from them, would run a runner the gate never saw: refused, in env

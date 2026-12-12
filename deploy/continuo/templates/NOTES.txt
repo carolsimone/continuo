@@ -198,6 +198,26 @@ run-controller never retries; the message names the rule. Before the upgrade:
 
 {{- if .Release.IsUpgrade }}
 
+BREAKING: a recipe names secret roles, not Secrets. The worker maps each
+project's roles in worker.secretRoles and refuses every Job of a project that
+names a role it does not map (unknown_secret_role): there is no default
+login. Before the upgrade, map every project that runs Jobs: its warehouse
+login (warehouse), its candidate-only login for a fix's release check
+(warehouse_verify), a python-csv node's store (csv_source) and the API Secrets
+its Python nodes name (api_secret). validation.warehouseSecret and
+execution.jobS3Secret are gone: remove them from your values, which the chart
+otherwise refuses. Finish or reject every release check in flight first: a
+leg requested before the upgrade names no releasing project and fails, and a
+Run written before it is refused recipe_unsupported. deploy/WAREHOUSE-LOGINS.md
+shows the grants each login needs on Postgres, Trino and DuckDB.
+{{- if empty (.Values.worker | default dict).secretRoles }}
+worker.secretRoles is empty: every Job that reaches the warehouse is refused
+until you map its project.
+{{- end }}
+{{- end }}
+
+{{- if .Release.IsUpgrade }}
+
 BREAKING: a type file counts the drafts a cluster gets in one try with the
 key drafts. If agentRemediation.files holds a type file, rename its
 agent.rounds to agent.drafts before the upgrade, and in a fixture write the
@@ -284,9 +304,8 @@ is missing or has more rights than its own.
 {{- range $svc, $_ := (include "continuo.postgres.componentDatabases" . | fromJson) }}
   {{ (include "continuo.postgres.login" (dict "root" $ "svc" $svc) | fromJson).username }} ({{ $svc }})
 {{- end }}
-dbt and the validation runner sign in with the warehouse Secret
-validation.warehouseSecret, which is yours: the chart builds one only for the
-bundled Postgres.
+Each project's Jobs sign in with the login Secrets worker.secretRoles maps
+for it, which are yours: the chart builds one only for the bundled Postgres.
 {{- end }}
 
 {{- if and .Release.IsUpgrade (not .Values.redis.enabled) (eq (include "continuo.redis.mode" .) "perComponent") }}

@@ -103,6 +103,10 @@ spec:
               value: {{ include "continuo.worker.maxDeadlineSeconds" . | quote }}
             - name: WORKER_SCRATCH_SIZE_LIMIT
               value: {{ include "continuo.worker.scratchSizeLimit" . | quote }}
+            # Each project's secret roles (worker.secretRoles): the Secret,
+            # by name, the worker attaches for each role a container names.
+            - name: WORKER_SECRET_ROLES
+              value: {{ $w.secretRoles | default dict | toJson | quote }}
             {{- with ($w.proxy | default dict) }}
             {{- if .httpsProxy }}
             # The forward proxy of the connection to execution-controller

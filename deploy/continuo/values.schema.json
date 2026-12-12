@@ -11,6 +11,27 @@
     "defaultResources", "components"
   ],
   "definitions": {
+    "secretRoleMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["secret"],
+      "description": "The Secret one secret role maps to: with keys only those keys reach the container, each as its environment name; without, every key. values are plain environment values that come with the role.",
+      "properties": {
+        "secret": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
+        "keys": {
+          "type": "object",
+          "description": "Environment name to the key of the Secret the container receives as it.",
+          "propertyNames": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+          "additionalProperties": {"type": "string", "minLength": 1, "pattern": "^[-._a-zA-Z0-9]+$"}
+        },
+        "values": {
+          "type": "object",
+          "description": "Environment name to a plain value the container receives with the role.",
+          "propertyNames": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+          "additionalProperties": {"type": "string"}
+        }
+      }
+    },
     "credentialLogin": {
       "type": "object",
       "additionalProperties": false,
@@ -407,7 +428,6 @@
           "description": "continuo-python-runtime-<engine> image name. Not an enum: new engines are added by publishing a new adapter image, not by editing this chart."
         },
         "createWarehouseSecret": {"type": "boolean"},
-        "warehouseSecret": {"type": "string"},
         "warehouseDatabase": {"type": "string"},
         "imageTag": {
           "type": "string",
@@ -443,16 +463,6 @@
           "minimum": 1,
           "maximum": 65535,
           "description": "execution-controller's internal port (INTERNAL_GRPC_PORT), which the ui reads the workers' connections from."
-        },
-        "jobS3Secret": {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "The Secret a Job pod reads the S3 key pair from, by reference: only a python-csv node's run and validation read their own CSV source with it, since the worker stages every other file. Empty name: the chart's own S3 Secret and keys. Required when execution-controller's S3 keys are company files (credentials.files).",
-          "properties": {
-            "name": {"type": "string"},
-            "accessKeyIdKey": {"type": "string", "description": "Key of the access key id in the named Secret; empty is AWS_ACCESS_KEY_ID."},
-            "secretAccessKeyKey": {"type": "string", "description": "Key of the secret access key in the named Secret; empty is AWS_SECRET_ACCESS_KEY."}
-          }
         },
         "jobServiceAccount": {
           "type": "object",
@@ -556,6 +566,25 @@
               "type": "string",
               "pattern": "^[1-9][0-9]*(Mi|Gi|Ti)$",
               "description": "The size limit of each scratch folder of a Job, an emptyDir, from 64Mi to 1Ti (WORKER_SCRATCH_SIZE_LIMIT)."
+            }
+          }
+        },
+        "secretRoles": {
+          "type": "object",
+          "description": "Each project's secret roles, by the name the project releases under: the Secret the worker attaches for each role a container of the project's Jobs names (WORKER_SECRET_ROLES). A container that names a role its project does not map is refused (unknown_secret_role); there is no default login.",
+          "propertyNames": {"type": "string", "minLength": 1},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "warehouse": {"$ref": "#/definitions/secretRoleMapping", "description": "The project's own warehouse login."},
+              "warehouse_verify": {"$ref": "#/definitions/secretRoleMapping", "description": "The project's login that reaches only the candidate schemas, which a fix's release check runs the fix's code with."},
+              "csv_source": {"$ref": "#/definitions/secretRoleMapping", "description": "The store a python-csv node reads its CSV source from."},
+              "api_secret": {
+                "type": "array",
+                "description": "The continuo-api-<name> Secrets the project's Python nodes may name.",
+                "items": {"type": "string", "maxLength": 253, "pattern": "^continuo-api-[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
+              }
             }
           }
         },

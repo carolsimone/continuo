@@ -204,24 +204,25 @@ kubectl create clusterrolebinding ${CLUSTER_NAME}-app-admin \
   --clusterrole=cluster-admin \
   --serviceaccount=default:${CLUSTER_NAME}-app-sa || echo "ClusterRoleBinding already exists, continuing..."
 
-# Warehouse credentials for the validation pods, which execution-controller attaches via
-# envFrom (VALIDATION_WAREHOUSE_SECRET). The host bridge IP is used because the
-# validation Job runs inside kind and reaches Postgres on the host, not via the
-# compose service name. It stays exported for `docker compose up` below:
-# execution-controller writes MinIO's address at that IP into the recipes of
-# the Jobs that read S3 (S3_ENDPOINT_URL in docker-compose.yml).
-echo "Creating validation warehouse Secret..."
+# Each local project's warehouse logins and their Secrets, and the worker's
+# WORKER_SECRET_ROLES for them, which the compose worker reads from .env
+# (tests/e2e/warehouse-logins.sh). The host bridge IP is used because a Job
+# runs inside kind and reaches Postgres and MinIO on the host, not via the
+# compose service names. It stays exported for `docker compose up` below:
+# execution-controller's S3_ENDPOINT_URL names MinIO at that IP.
+echo "Creating each project's warehouse logins and Secrets..."
 export DOCKER_BRIDGE_IP=$(docker network inspect bridge --format='{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo "")
-envsubst < tests/e2e/k8s/validation-warehouse-secret.yaml | kubectl apply -f - || {
-  echo "Error: failed to create validation warehouse Secret"; exit 1
-}
-
-# S3 keys for the Job pods, which they read by Secret reference
-# (JOB_S3_SECRET_NAME).
-echo "Creating Job S3 Secret..."
+# The csv_source role of a python project maps the MinIO keys of this Secret.
 kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml || {
   echo "Error: failed to create Job S3 Secret"; exit 1
 }
+worker_secret_roles="$(bash tests/e2e/warehouse-logins.sh)" || {
+  echo "Error: failed to create the warehouse logins"; exit 1
+}
+touch .env
+grep -v '^WORKER_SECRET_ROLES=' .env > .env.tmp || true
+printf 'WORKER_SECRET_ROLES=%s\n' "$worker_secret_roles" >> .env.tmp
+mv .env.tmp .env
 
 # The worker PKI: the folder the compose execution-controller reads, and the
 # Secrets the worker reads in kind (the compose worker with its kubeconfig, and

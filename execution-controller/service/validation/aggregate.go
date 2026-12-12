@@ -17,6 +17,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
@@ -188,7 +189,9 @@ func emitAggregateIfComplete(
 // emitAggregate is emitAggregateIfComplete for a leg whose candidate schema
 // could not be created when schemaFailure, the schema Job's message, is not
 // empty: the result then says so (candidate_schema_not_created) and carries
-// the message as its error_detail.
+// the message as its error_detail. Otherwise a failed leg one of whose nodes
+// the worker refused (recipe_refused) carries the worker's sentence of the
+// first such node as its error_detail.
 func emitAggregate(
 	ctx context.Context,
 	depRepo repository.DeploymentRepository,
@@ -224,6 +227,7 @@ func emitAggregate(
 
 	perNode := make([]map[string]any, 0, len(results))
 	aggregate := "ok"
+	refused := ""
 	for _, r := range results {
 		node := map[string]any{
 			"node_id": r.NodeID(),
@@ -247,6 +251,9 @@ func emitAggregate(
 		perNode = append(perNode, node)
 		if r.Outcome() != "ok" {
 			aggregate = "failed"
+			if refused == "" && r.Facts().Reason == pkgmodel.FailureReasonRecipeRefused {
+				refused = r.Facts().Message
+			}
 		}
 	}
 
@@ -254,11 +261,17 @@ func emitAggregate(
 	// candidate schema and its tenant.
 	first := results[0]
 	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
-	if schemaFailure != "" {
+	switch {
+	case schemaFailure != "":
 		// Every node was skipped, so the leg already failed; the result says
 		// why no node ran.
 		result["candidate_schema_not_created"] = true
 		result["error_detail"] = schemaFailure
+	case refused != "":
+		// The worker refused a node's recipe before any Job (a role its
+		// project does not map, an image it does not allow): no log says why,
+		// so the result carries the worker's sentence of the first one.
+		result["error_detail"] = refused
 	}
 	body, err := json.Marshal(result)
 	if err != nil {
