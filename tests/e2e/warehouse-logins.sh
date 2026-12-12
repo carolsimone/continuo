@@ -1,20 +1,28 @@
 #!/usr/bin/env bash
 # Gives every project of tests/e2e/k8s/warehouse-projects its own warehouse
-# logins on the compose Postgres, their Secrets in the kind cluster, and prints
-# the worker's WORKER_SECRET_ROLES for them on stdout, as a company does for
-# an install (deploy/WAREHOUSE-LOGINS.md). Safe to run again: it creates what
-# is missing and sets the rest again.
+# logins on the compose Postgres, the grants of the design (each project reads
+# only the tables it refers to, and creates only in its own place), their
+# Secrets in the kind cluster, and prints the worker's WORKER_SECRET_ROLES for
+# them on stdout, as a company does for an install (deploy/WAREHOUSE-LOGINS.md).
+# Safe to run again: it creates what is missing and sets the rest again.
 #
 # For each project P (continuo_wh_<P with - as _>):
-#   - its own login, which signs in with its own password and then acts as the
-#     shared warehouse login continuo_warehouse (ALTER ROLE ... SET role), so
-#     the tables of every project keep one owner and every test that reads or
-#     drops them keeps working; the Secret continuo-warehouse-<P> names it.
-#   - its verify login, <login>_verify, which may only connect: the event
+#   - its own login, which creates in e2e_schema, owns the tables its Jobs
+#     build there, may create schemas (its release checks' candidate schemas),
+#     and reads its own tables and what P reads; the Secret
+#     continuo-warehouse-<P> names it.
+#   - its verify login, <login>_verify, which reads P's own tables and what P
+#     reads, and creates nothing outside P's candidate schemas: the event
 #     trigger continuo_grant_candidate_schema gives it USAGE and CREATE on each
-#     candidate schema (_candidate_...) its project's login creates, and SELECT
-#     on every table that schema's owner creates there, and nothing else; the
-#     Secret continuo-warehouse-verify-<P> names it.
+#     candidate schema (_candidate_...) P's login creates, and SELECT on every
+#     table that schema's owner creates there; the Secret
+#     continuo-warehouse-verify-<P> names it.
+# What P reads is its line's third field: another project (the tables that
+# project's login owns in e2e_schema) or schema:<schema> (every table of a
+# schema continuo_warehouse owns, the tables no project builds). Each read is
+# granted on the tables there now and, through default privileges, on those
+# their owner creates later. continuo_warehouse owns e2e_schema and e2e_raw and
+# plays the ingestion tool; the tests sign in as continuo_svc.
 # A python project also maps csv_source to the MinIO keys of continuo-job-s3
 # (k8s/job-s3-secret.yaml) with MinIO's address and region, and api_secret to
 # continuo-api-probe. Every Secret holds the same keys (POSTGRES_HOST, _PORT,
@@ -35,15 +43,34 @@ login_of() { printf 'continuo_wh_%s' "${1//-/_}"; }
 
 projects=()
 kinds=()
-while read -r project kind _; do
+reads=()
+while read -r project kind read _; do
   case "$project" in "" | \#*) continue ;; esac
   [[ $project =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || { echo "warehouse-logins.sh: project '$project' is no lowercase name" >&2; exit 1; }
   [[ $kind == dbt || $kind == python ]] || { echo "warehouse-logins.sh: project $project has kind '$kind', not dbt or python" >&2; exit 1; }
   projects+=("$project")
   kinds+=("$kind")
+  reads+=("${read:--}")
 done <"$PROJECTS_FILE"
 
+# grant_reads <owner> <schema> <readers>: SELECT for readers (comma-separated
+# roles) on every table owner has in schema now, and on the ones it creates
+# there later.
+# shellcheck disable=SC2016 # the $do$ quote of a DO block is SQL, not a shell expansion
+grant_reads() {
+  printf 'ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s GRANT SELECT ON TABLES TO %s;\n' "$1" "$2" "$3"
+  printf 'DO $do$ DECLARE t record; BEGIN\n'
+  printf '  FOR t IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace\n'
+  printf "    WHERE n.nspname = '%s' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND pg_get_userbyid(c.relowner) = '%s' LOOP\n" "$2" "$1"
+  printf "    EXECUTE format('GRANT SELECT ON %%I.%%I TO %s', '%s', t.relname);\n" "$3" "$2"
+  printf '  END LOOP;\nEND $do$;\n'
+}
+
 sql="$(
+  cat <<'SQL'
+CREATE SCHEMA IF NOT EXISTS e2e_schema AUTHORIZATION continuo_warehouse;
+CREATE SCHEMA IF NOT EXISTS e2e_raw AUTHORIZATION continuo_warehouse;
+SQL
   for project in "${projects[@]}"; do
     login="$(login_of "$project")"
     for l in "$login" "${login}_verify"; do
@@ -53,15 +80,49 @@ DO \$do\$ BEGIN
     CREATE ROLE ${l} LOGIN PASSWORD 'local-${l}';
   END IF;
 END \$do\$;
-GRANT CONNECT ON DATABASE continuo_dbt TO ${l};
 SQL
     done
     cat <<SQL
-GRANT continuo_warehouse TO ${login};
-ALTER ROLE ${login} SET role = 'continuo_warehouse';
+DO \$do\$ BEGIN
+  IF pg_has_role('${login}', 'continuo_warehouse', 'MEMBER') THEN
+    REVOKE continuo_warehouse FROM ${login};
+  END IF;
+END \$do\$;
+ALTER ROLE ${login} RESET role;
+GRANT CONNECT, CREATE ON DATABASE continuo_dbt TO ${login};
+GRANT CONNECT ON DATABASE continuo_dbt TO ${login}_verify;
+GRANT USAGE, CREATE ON SCHEMA e2e_schema TO ${login};
+GRANT USAGE ON SCHEMA e2e_schema TO ${login}_verify;
 SQL
   done
+  for i in "${!projects[@]}"; do
+    login="$(login_of "${projects[$i]}")"
+    readers="${login}, ${login}_verify"
+    grant_reads "$login" e2e_schema "${login}_verify"
+    [ "${reads[$i]}" = - ] && continue
+    IFS=, read -r -a entries <<<"${reads[$i]}"
+    for entry in "${entries[@]}"; do
+      case "$entry" in
+        (schema:*)
+          schema="${entry#schema:}"
+          [[ $schema =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "warehouse-logins.sh: ${projects[$i]} reads '$entry', no schema name" >&2; exit 1; }
+          printf 'GRANT USAGE ON SCHEMA %s TO %s;\n' "$schema" "$readers"
+          grant_reads continuo_warehouse "$schema" "$readers"
+          ;;
+        (*)
+          [[ " ${projects[*]} " == *" ${entry} "* ]] || { echo "warehouse-logins.sh: ${projects[$i]} reads '$entry', which is no project of $PROJECTS_FILE" >&2; exit 1; }
+          grant_reads "$(login_of "$entry")" e2e_schema "$readers"
+          ;;
+      esac
+    done
+  done
   cat <<'SQL'
+DO $do$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'e2e_schema' AND pg_get_userbyid(c.relowner) = 'continuo_warehouse') THEN
+    RAISE WARNING 'e2e_schema holds tables continuo_warehouse owns, from a stack set up before each project had its own login: a Job cannot replace them. Run make nuke and scripts/setup.sh again.';
+  END IF;
+END $do$;
 CREATE OR REPLACE FUNCTION public.continuo_grant_candidate_schema() RETURNS event_trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
 DECLARE

@@ -580,7 +580,8 @@ It travels as `outcome` on each entry of `dependents_check.drops` in
 One vocabulary names what a container of a recipe needs a login for:
 `secret_role` (`model.SecretRole`, `model.SecretRoles()`): `warehouse` (the
 project's own warehouse login), `warehouse_verify` (the project's login that
-reaches only the candidate schemas, which a fix's code runs with),
+reads what the project reads and creates only in the candidate schemas, which
+a fix's code runs with),
 `csv_source` (the storage keys, endpoint and region a `python-csv` node reads
 its CSV source with) and `api_secret` (a `continuo-api-<name>` Secret a
 Python node's contract names, the one role that names its Secret).

@@ -124,8 +124,8 @@ func TestACandidateReleasesLegsRunWithTheProjectsLogin(t *testing.T) {
 }
 
 // In a fix's release check, the containers that run the fix's code, which no
-// person has reviewed, run with the project's verify login, which reaches
-// only the candidate schemas: the compile's dbt containers, the seed build's
+// person has reviewed, run with the project's verify login, which reads what
+// the project reads and creates only in the candidate schemas: the compile's dbt containers, the seed build's
 // dbt container, and the validation of a node built from the fix's code. The
 // containers that run only continuo's code and must read production keep the
 // project's own login: the seed's dependents check and the copy of an

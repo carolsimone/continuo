@@ -629,7 +629,7 @@ vocabularies:
         description: the project's own warehouse login, which its Jobs run with.
       - value: warehouse_verify
         const: WarehouseVerify
-        description: the project's login that reaches only the candidate schemas, which a fix's release check runs the fix's code with.
+        description: the project's login that reads what the project reads and creates only in the candidate schemas, which a fix's release check runs the fix's code with.
       - value: csv_source
         const: CSVSource
         description: the storage keys, endpoint and region a python-csv node reads its CSV source with.

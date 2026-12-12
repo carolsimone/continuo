@@ -18,12 +18,13 @@ shows how to give it on Postgres, Trino and DuckDB.
 | Role | Which Jobs sign in with it | What its login needs |
 |---|---|---|
 | `warehouse` | The project's scheduled runs, every Job of the release checks it releases, the schema Jobs that create and drop its candidate schemas (`_candidate_<release>`), a seed's dependents check and drop | Write its own production tables; create schemas whose name starts with `_candidate_`; read the production tables of the projects it reads, since a release check builds each upstream of a changed node as an empty copy of its production table |
-| `warehouse_verify` | In a fix's release check (agent remediation verifying its fix), the containers that run the fix's code: the compile and parse containers, the seed build, and the validation of each node built from the fix's code | Only the candidate schemas its project's `warehouse` login creates: create tables in them and read the tables there. No production schema |
+| `warehouse_verify` | In a fix's release check (agent remediation verifying its fix), the containers that run the fix's code: the compile and parse containers, the seed build, and the validation of each node built from the fix's code | Read what its project's `warehouse` login reads (its own production tables and the projects it reads), since a fix's code reads them and Postgres checks read rights even to plan a query; create tables only in the candidate schemas its project's `warehouse` login creates, and read the tables there. No write in any production schema |
 | `csv_source` | A `python-csv` node's run and validation, which read the node's CSV source themselves | Read the bucket that holds the CSV source |
 | `api_secret` | A `python-api` node whose contract names a `continuo-api-<name>` Secret (`secret_ref`) | Whatever the API needs; list the Secret under the project's `api_secret` |
 
 A fix's code is code no person has reviewed yet. `warehouse_verify` keeps it
-away from production: give that login nothing outside the candidate schemas.
+from changing production: give that login reads alone outside the candidate
+schemas.
 Give `warehouse` and `warehouse_verify` Secrets with the same keys, so one dbt
 profile serves both.
 
@@ -78,7 +79,7 @@ CREATE ROLE continuo_wh_crm LOGIN PASSWORD '...';
 CREATE ROLE continuo_wh_crm_verify LOGIN PASSWORD '...';
 
 -- CREATE on the database lets a project's release check create its
--- candidate schema. The verify login may only connect.
+-- candidate schema. The verify login may only connect and read.
 GRANT CONNECT, CREATE ON DATABASE warehouse TO continuo_wh_sales, continuo_wh_crm;
 GRANT CONNECT ON DATABASE warehouse TO continuo_wh_sales_verify, continuo_wh_crm_verify;
 
@@ -86,11 +87,22 @@ GRANT CONNECT ON DATABASE warehouse TO continuo_wh_sales_verify, continuo_wh_crm
 CREATE SCHEMA IF NOT EXISTS sales AUTHORIZATION continuo_wh_sales;
 CREATE SCHEMA IF NOT EXISTS crm AUTHORIZATION continuo_wh_crm;
 
--- sales reads crm: every table crm's login owns there, now and later.
-GRANT USAGE ON SCHEMA crm TO continuo_wh_sales;
-GRANT SELECT ON ALL TABLES IN SCHEMA crm TO continuo_wh_sales;
+-- Each verify login reads its own project's tables, now and later.
+GRANT USAGE ON SCHEMA sales TO continuo_wh_sales_verify;
+GRANT SELECT ON ALL TABLES IN SCHEMA sales TO continuo_wh_sales_verify;
+ALTER DEFAULT PRIVILEGES FOR ROLE continuo_wh_sales IN SCHEMA sales
+  GRANT SELECT ON TABLES TO continuo_wh_sales_verify;
+GRANT USAGE ON SCHEMA crm TO continuo_wh_crm_verify;
+GRANT SELECT ON ALL TABLES IN SCHEMA crm TO continuo_wh_crm_verify;
 ALTER DEFAULT PRIVILEGES FOR ROLE continuo_wh_crm IN SCHEMA crm
-  GRANT SELECT ON TABLES TO continuo_wh_sales;
+  GRANT SELECT ON TABLES TO continuo_wh_crm_verify;
+
+-- sales reads crm, and so does its verify login: every table crm's login
+-- owns there, now and later.
+GRANT USAGE ON SCHEMA crm TO continuo_wh_sales, continuo_wh_sales_verify;
+GRANT SELECT ON ALL TABLES IN SCHEMA crm TO continuo_wh_sales, continuo_wh_sales_verify;
+ALTER DEFAULT PRIVILEGES FOR ROLE continuo_wh_crm IN SCHEMA crm
+  GRANT SELECT ON TABLES TO continuo_wh_sales, continuo_wh_sales_verify;
 ```
 
 A table belongs to the login that created it, so one project cannot replace or
@@ -149,22 +161,25 @@ the schema name, so a verify login reaches only schemas named `_candidate_…`.
   ],
   "schemas": [
     {"user": "continuo_wh_sales", "schema": "sales|_candidate_.*", "owner": true},
-    {"user": "continuo_wh_sales_verify", "schema": "_candidate_.*", "owner": false},
+    {"user": "continuo_wh_sales_verify", "schema": "sales|crm|_candidate_.*", "owner": false},
     {"user": "continuo_wh_crm", "schema": "crm|_candidate_.*", "owner": true},
-    {"user": "continuo_wh_crm_verify", "schema": "_candidate_.*", "owner": false}
+    {"user": "continuo_wh_crm_verify", "schema": "crm|_candidate_.*", "owner": false}
   ],
   "tables": [
     {"user": "continuo_wh_sales", "schema": "sales|_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP"]},
     {"user": "continuo_wh_sales", "schema": "crm", "privileges": ["SELECT"]},
     {"user": "continuo_wh_sales_verify", "schema": "_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "OWNERSHIP"]},
+    {"user": "continuo_wh_sales_verify", "schema": "sales|crm", "privileges": ["SELECT"]},
     {"user": "continuo_wh_crm", "schema": "crm|_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP"]},
-    {"user": "continuo_wh_crm_verify", "schema": "_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "OWNERSHIP"]}
+    {"user": "continuo_wh_crm_verify", "schema": "_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "OWNERSHIP"]},
+    {"user": "continuo_wh_crm_verify", "schema": "crm", "privileges": ["SELECT"]}
   ]
 }
 ```
 
 A rule cannot tell which project created a candidate schema, so a verify login
-reaches every project's candidate schemas, never a production one. Each Secret
+reaches every project's candidate schemas; in production it only reads what its
+project reads. Each Secret
 holds the keys the Trino engine reads (`TRINO_HOST`, `TRINO_CATALOG` and the
 rest of `TRINO_*`).
 

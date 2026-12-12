@@ -126,9 +126,9 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 		releaseCheckImageDigests(t, ctx, clients, checkID)[changedProject],
 		"the fix's release check carries the digest of the release it fixes")
 
-	// The fix's compile runs dbt with the project's verify login, which reaches
-	// only the candidate schemas (warehouse-logins.sh): its code is the fix's,
-	// which no person has reviewed.
+	// The fix's compile runs dbt with the project's verify login, which reads
+	// what the project reads and creates only in the candidate schemas
+	// (warehouse-logins.sh): its code is the fix's, which no person has reviewed.
 	compile := waitForJobContainers(t, ctx, "mode=compile,release-id="+jobLabelValue(checkID), batchVerifyBudget)
 	require.Contains(t, compile, "compile")
 	assert.Equal(t, []string{"continuo-warehouse-verify-" + changedProject}, compile["compile"].EnvFrom,

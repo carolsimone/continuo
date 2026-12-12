@@ -97,8 +97,9 @@ validation:
 
 worker:
   # Each project that runs Jobs, by the name it releases under: its own
-  # warehouse login and the candidate-only login a fix's release check runs
-  # the fix's code with. Every login Secret holds the same keys.
+  # warehouse login and the login a fix's release check runs the fix's code
+  # with, which reads what the project reads and creates only in the
+  # candidate schemas. Every login Secret holds the same keys.
   secretRoles:
     sales:
       warehouse: {secret: warehouse-sales}

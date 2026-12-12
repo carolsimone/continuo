@@ -135,7 +135,7 @@ your project's role to is attached to your container verbatim via `envFrom`, so
 your `profiles.yml` reads the deployment engine's native keys and your image
 bakes that engine's dbt adapter. It is your project's `warehouse` login, or,
 when a fix's release check runs the fix's code, its `warehouse_verify` login,
-which reaches only the candidate schemas; give both the same keys, so one
+which reads what the project reads and creates only in the candidate schemas; give both the same keys, so one
 profile serves both. It carries the company's login, never a login of
 continuo's own components (see `deploy/WAREHOUSE-LOGINS.md`).
 

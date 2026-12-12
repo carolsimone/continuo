@@ -730,7 +730,7 @@ type SecretRole string
 const (
 	// SecretRoleWarehouse — the project's own warehouse login, which its Jobs run with.
 	SecretRoleWarehouse SecretRole = "warehouse"
-	// SecretRoleWarehouseVerify — the project's login that reaches only the candidate schemas, which a fix's release check runs the fix's code with.
+	// SecretRoleWarehouseVerify — the project's login that reads what the project reads and creates only in the candidate schemas, which a fix's release check runs the fix's code with.
 	SecretRoleWarehouseVerify SecretRole = "warehouse_verify"
 	// SecretRoleCSVSource — the storage keys, endpoint and region a python-csv node reads its CSV source with.
 	SecretRoleCSVSource SecretRole = "csv_source"

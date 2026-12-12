@@ -482,32 +482,60 @@ func queryFirstTaskImageTag(t *testing.T, db *sqlx.DB, scheduleID uuid.UUID) str
 // "SELECT a.id FROM e2e_schema.ftable_a a LEFT JOIN e2e_schema.ftable_b b ON
 // a.id = b.id"; ftable_d, ftable_e, ftable_k and ftable_u select c.id from
 // ftable_c; ftable_f reads d.id from ftable_d).
-var ftableBuiltFromProdRelations = []string{
-	"e2e_schema.ftable_a", "e2e_schema.ftable_b", "e2e_schema.ftable_c", "e2e_schema.ftable_d",
+var ftableBuiltFromProdRelations = []ownedRelation{
+	{"e2e_schema.ftable_a", "service-1"}, {"e2e_schema.ftable_b", "service-1"},
+	{"e2e_schema.ftable_c", "service-3"}, {"e2e_schema.ftable_d", "service-2"},
+}
+
+// ownedRelation is a warehouse relation and the project whose login owns it,
+// the login whose Jobs build it and may replace it.
+type ownedRelation struct {
+	Relation string
+	Project  string
+}
+
+// warehouseLoginOf is the warehouse login of project, as
+// tests/e2e/warehouse-logins.sh names it.
+func warehouseLoginOf(project string) string {
+	return "continuo_wh_" + strings.ReplaceAll(project, "-", "_")
+}
+
+// createAs runs statement in the warehouse as role, which then owns what it
+// creates: a project's login for one of its tables, continuo_warehouse for one
+// no project builds. The role holds only for statement's transaction.
+func createAs(t *testing.T, ctx context.Context, db *sqlx.DB, role, statement string) {
+	t.Helper()
+	tx, err := db.BeginTxx(ctx, nil)
+	require.NoError(t, err, "begin a transaction as %s", role)
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `SELECT set_config('role', $1, true)`, role)
+	require.NoError(t, err, "act as %s", role)
+	_, err = tx.ExecContext(ctx, statement)
+	require.NoError(t, err, "%s as %s", statement, role)
+	require.NoError(t, tx.Commit(), "%s as %s", statement, role)
 }
 
 // ensureBuiltFromProdRelations creates each relation that is not already in the
-// warehouse as a table with one `id integer` column, so a release check that
-// builds it from production finds it, and returns a cleanup that drops only
+// warehouse as a table with one `id integer` column, owned by its project's
+// login, so a release check that builds it from production finds it and that
+// project's Jobs may replace it, and returns a cleanup that drops only
 // the ones this call created. A stack where an earlier run built them keeps
 // that run's tables untouched. Call it before posting the release, and defer
 // the cleanup in the test function so it runs while the pool is open.
-func ensureBuiltFromProdRelations(t *testing.T, ctx context.Context, clients *testClients, relations []string) func() {
+func ensureBuiltFromProdRelations(t *testing.T, ctx context.Context, clients *testClients, relations []ownedRelation) func() {
 	t.Helper()
-	_, err := clients.dbtDB.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS e2e_schema`)
-	require.NoError(t, err, "create e2e_schema")
+	createAs(t, ctx, clients.dbtDB, "continuo_warehouse", `CREATE SCHEMA IF NOT EXISTS e2e_schema`)
 
 	var created []string
 	for _, rel := range relations {
 		var exists bool
-		err := clients.dbtDB.GetContext(ctx, &exists, `SELECT to_regclass($1) IS NOT NULL`, rel)
-		require.NoError(t, err, "check existence of %s", rel)
+		err := clients.dbtDB.GetContext(ctx, &exists, `SELECT to_regclass($1) IS NOT NULL`, rel.Relation)
+		require.NoError(t, err, "check existence of %s", rel.Relation)
 		if exists {
 			continue
 		}
-		_, err = clients.dbtDB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id integer)`, rel))
-		require.NoError(t, err, "create %s in the warehouse", rel)
-		created = append(created, rel)
+		createAs(t, ctx, clients.dbtDB, warehouseLoginOf(rel.Project), fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id integer)`, rel.Relation))
+		created = append(created, rel.Relation)
 	}
 
 	return func() {

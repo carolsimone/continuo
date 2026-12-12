@@ -202,8 +202,8 @@ BREAKING: a recipe names secret roles, not Secrets. The worker maps each
 project's roles in worker.secretRoles and refuses every Job of a project that
 names a role it does not map (unknown_secret_role): there is no default
 login. Before the upgrade, map every project that runs Jobs: its warehouse
-login (warehouse), its candidate-only login for a fix's release check
-(warehouse_verify), a python-csv node's store (csv_source) and the API Secrets
+login (warehouse), its login for a fix's release check, which reads what
+the project reads and creates only in candidate schemas (warehouse_verify), a python-csv node's store (csv_source) and the API Secrets
 its Python nodes name (api_secret). validation.warehouseSecret and
 execution.jobS3Secret are gone: remove them from your values, which the chart
 otherwise refuses. Map csv_source to the Secret execution.jobS3Secret named,

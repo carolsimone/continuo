@@ -284,7 +284,7 @@ A recipe never names the Secret a container signs in with.
 Each container names its secret roles (`recipe.Container.Roles`, the `secret_role` vocabulary), and the recipe's Job names its project (`recipe.Job.Project`).
 The worker's settings map each project's roles to Secrets in its own namespace (`WORKER_SECRET_ROLES`, `secretroles.Map`), so a recipe can only ask for a login its project's mapping gives it.
 - `warehouse`: the project's warehouse login, for its production runs, the release checks it releases and the schema Jobs of its candidate schemas.
-- `warehouse_verify`: the login a fix's code runs with (see `components/execution-controller.md`, "Secret roles"); the company grants it the candidate schemas alone.
+- `warehouse_verify`: the login a fix's code runs with (see `components/execution-controller.md`, "Secret roles"); the company grants it what the project reads and creation only in the candidate schemas, so the fix's code can write nothing in production.
 - `csv_source`: the storage keys a `python-csv` node's harness reads its own CSV source with, given by key, and the storage endpoint and region as plain values.
 - `api_secret`: the `continuo-api-<name>` Secret a `python-api` node names (`secret_ref`), which maps to that Secret whole when the project's `api_secret` list names it.
 

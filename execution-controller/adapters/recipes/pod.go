@@ -89,8 +89,9 @@ func setEnv(c *recipe.Container, name, value string) {
 }
 
 // loginRole is the secret role of a container that reaches the warehouse:
-// the project's verify login, which reaches only the candidate schemas, for a
-// container that runs a fix's code in a fix's release check (fixCode), and
+// the project's verify login, which reads what the project reads and creates
+// only in the candidate schemas, for a container that runs a fix's code in a
+// fix's release check (fixCode), and
 // the project's own login for every other one. The worker maps the role, for
 // the recipe's project, to the Secret whose engine-native keys (POSTGRES_*,
 // TRINO_*, ...) the container reads: dbt team profiles read them directly,

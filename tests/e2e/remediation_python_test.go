@@ -445,9 +445,7 @@ func ensureBindingRelation(t *testing.T, ctx context.Context, clients *testClien
 	// a query parameter. pyBindingRelation is a constant in this file and the
 	// same one the assertions read, so the table this creates and the table the
 	// repaired contract is checked against can never name different relations.
-	_, err := clients.dbtDB.ExecContext(ctx,
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id integer)`, pyBindingRelation))
-	require.NoError(t, err, "create %s in the warehouse", pyBindingRelation)
+	createAs(t, ctx, clients.dbtDB, "continuo_warehouse", fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id integer)`, pyBindingRelation))
 	return func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

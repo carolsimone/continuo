@@ -1,16 +1,25 @@
 # The projects of the e2e suite and the local stack that run Jobs, one per
-# line: its name, as it releases, and its kind (dbt or python).
-# tests/e2e/warehouse-logins.sh gives each its own warehouse login and a
-# verify login, their Secrets, and its line of the worker's WORKER_SECRET_ROLES;
-# a python project also gets the csv_source role (the MinIO keys) and the
-# api_secret continuo-api-probe. A project of the suite missing here gets every
-# Job refused unknown_secret_role, naming it.
-service-1 dbt
-service-2 dbt
-service-3 dbt
-e2e-dup-collider dbt
-svc-py-e2e python
-svc-py-e2e-loop python
-svc-py-e2e-parse python
-svc-py-mismatch-e2e python
-svc-py-named-user-e2e python
+# line: its name, as it releases, its kind (dbt or python), and what it reads,
+# a comma-separated list or - for nothing beyond its own tables:
+#   <project>        the tables that project's login owns in e2e_schema
+#   schema:<schema>  every table of a schema no project builds, which
+#                    continuo_warehouse owns, as an ingestion tool would
+# A project reads the tables its nodes refer to and the ones its release
+# checks build from production: the other upstreams of the nodes below its own
+# in other projects, so service-1, -2 and -3 read each other.
+# tests/e2e/warehouse-logins.sh gives each its own warehouse login, which owns
+# the tables its Jobs build and reads only these, and a verify login, which
+# reads the same and creates only in its project's candidate schemas; their
+# Secrets; and its line of the worker's WORKER_SECRET_ROLES. A python project
+# also gets the csv_source role (the MinIO keys) and the api_secret
+# continuo-api-probe. A project of the suite missing here gets every Job
+# refused unknown_secret_role, naming it.
+service-1 dbt service-2,service-3,schema:e2e_raw
+service-2 dbt service-1,service-3
+service-3 dbt service-1,service-2
+e2e-dup-collider dbt -
+svc-py-e2e python schema:public
+svc-py-e2e-loop python schema:public
+svc-py-e2e-parse python schema:public
+svc-py-mismatch-e2e python -
+svc-py-named-user-e2e python -
