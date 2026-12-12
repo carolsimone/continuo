@@ -130,8 +130,8 @@ type Refusal struct {
 func (r Refusal) Sentence() string { return "refused (" + string(r.Rule) + "): " + r.Text }
 
 // Folders returns the refusal of r, and true, when a container writes a
-// scratch folder that a container with a secret reads, without being one of
-// the worker's own steps or carrying every secret of that container, outside
+// scratch folder that a container with a secret role reads, without being one
+// of the worker's own steps or carrying every role of that container, outside
 // a Job that runs a fix's code: folder_refused, naming the first such writer, in
 // the order of r's containers.
 func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
@@ -139,7 +139,7 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 		return Refusal{}, false
 	}
 	for _, reader := range r.Containers {
-		held := Secrets(reader)
+		held := Roles(reader)
 		if len(held) == 0 {
 			continue
 		}
@@ -148,7 +148,7 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 				if writer.Name == reader.Name || !writes(writer, m.Scratch) || rs.copyStep(writer) {
 					continue
 				}
-				if missing := missingSecret(held, Secrets(writer)); missing != "" {
+				if missing := missingRole(held, Roles(writer)); missing != "" {
 					return Refusal{Rule: pkgmodel.WorkerRefusalFolderRefused, Text: fmt.Sprintf(
 						"container %s writes the folder %s, which container %s reads with the role %s",
 						writer.Name, m.Scratch, reader.Name, missing)}, true
@@ -159,10 +159,10 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 	return Refusal{}, false
 }
 
-// Stamped returns the ids of r's inputs that reach a container with a secret
+// Stamped returns the ids of r's inputs that reach a container with a role
 // only once their stamp matched: every input such a container reads, outside
 // a Job that runs a fix's code, but one the recipe names no stamp for that only
-// containers of continuo's own images read with a secret.
+// containers of continuo's own images read with a role.
 func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	out := map[string]bool{}
 	if r.Job.Fix {
@@ -171,7 +171,7 @@ func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	for _, f := range r.Inputs {
 		readers, ownOnly := 0, true
 		for _, c := range r.Containers {
-			if len(Secrets(c)) == 0 || !mounts(c, f.Scratch) {
+			if len(Roles(c)) == 0 || !mounts(c, f.Scratch) {
 				continue
 			}
 			readers++
@@ -194,9 +194,9 @@ func (rs Rules) copyStep(c recipe.Container) bool {
 		len(c.Command) == 3 && c.Command[0] == "/continuo-dbt" && c.Command[1] == "install"
 }
 
-// Secrets are the roles c names (recipe.Role.String), sorted and each named
+// Roles are the roles c names (recipe.Role.String), sorted and each named
 // once.
-func Secrets(c recipe.Container) []string {
+func Roles(c recipe.Container) []string {
 	out := make([]string, 0, len(c.Roles))
 	for _, role := range c.Roles {
 		out = append(out, role.String())
@@ -205,8 +205,8 @@ func Secrets(c recipe.Container) []string {
 	return slices.Compact(out)
 }
 
-// missingSecret is the first of held that has does not hold, or "".
-func missingSecret(held, has []string) string {
+// missingRole is the first of held that has does not hold, or "".
+func missingRole(held, has []string) string {
 	for _, s := range held {
 		if !slices.Contains(has, s) {
 			return s

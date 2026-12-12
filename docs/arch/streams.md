@@ -553,12 +553,14 @@ stream:
   for), `image_without_digest` (an image of the recipe is named by no
   sha256 digest), `image_not_allowed` (an image of the recipe lies under none
   of the repositories the worker's settings allow), `deadline_over_cap` (the
-  recipe's deadline is over the worker's maximum), these three read as
-  `recipe_refused`, `invalid`; `stamp_mismatch` (an input a container with a Secret reads does not
+  recipe's deadline is over the worker's maximum), `unknown_secret_role` (a
+  container names a secret role the worker's settings map to no Secret for
+  the recipe's project), these four read as
+  `recipe_refused`, `invalid`; `stamp_mismatch` (an input a container with a secret role reads does not
   match the stamp the worker made of it when a Job of its cluster staged it
   out: a required one refuses the attempt, read as `recipe_refused`,
   `invalid`, an optional one is left out) and `folder_refused` (a container
-  that does not carry every Secret of a container with a Secret writes a
+  that does not carry every secret role of a container with a role writes a
   scratch folder that container reads, outside a Job that runs a fix's
   code, read as `recipe_refused`).
   It travels as `refusal` on the `Exit` message whose ending is
@@ -573,6 +575,20 @@ late-binding warehouse did to one object an operator acknowledged:
 dropped) and `failed` (the drop could not remove it, or could not run).
 It travels as `outcome` on each entry of `dependents_check.drops` in
 `task.status.updated:v1`.
+
+One vocabulary names what a container of a recipe needs a login for:
+`secret_role` (`model.SecretRole`, `model.SecretRoles()`): `warehouse` (the
+project's own warehouse login), `warehouse_verify` (the project's login that
+reaches only the candidate schemas, which a fix's code runs with),
+`csv_source` (the storage keys, endpoint and region a `python-csv` node reads
+its CSV source with) and `api_secret` (a `continuo-api-<name>` Secret a
+Python node's contract names, the one role that names its Secret).
+It travels on no stream: execution-controller writes it as the `name` of each
+role of a recipe's container (`pkg/recipe`, `pkg/proto/worker/v1`), and the
+worker maps it to a Secret for the recipe's project (`WORKER_SECRET_ROLES`;
+see `components/worker.md`, "Secret roles").
+`TestTheChartsSecretRolesAreTheVocabularysRoles` (`worker/config`) holds the
+roles the chart's `worker.secretRoles` schema accepts to it.
 
 One vocabulary names why execution-controller withdrew a worker intent before
 it was sent, so it never reaches the worker: `intent_withdrawal_reason`
@@ -784,7 +800,7 @@ has nodes to validate; consumed by execution-controller (group
 `execution-controller-validation-requested`).
 The entry carries the release
 check leg envelope (see "Release check legs" below), and the flat JSON `payload` carries
-`release_id`, `mode` (`validation`), `candidate_schema` and every node to validate, each with
+`release_id`, `mode` (`validation`), `project` and `fix` (see "Release check legs"), `candidate_schema` and every node to validate, each with
 `unique_id`, `project_name`, `schema_name`, `table_name`, `node_type`,
 `image_tag`, `upstream_node_ids`, `candidate_artifact_uri`, `candidate_tables`, `validation_op`,
 `prod_schema` and, only when set, `image_digest` (the node's from the topology
@@ -839,6 +855,15 @@ execution-controller runs the team image of a compile or
 seed-build Job by digest when the request names one, and refuses a request
 whose digest is not `sha256:` followed by 64 lowercase hex digits as permanent;
 a validation Job runs continuo's own validation image, which no release names.
+`validation.requested:v1` and `seed.build.requested:v1` carry `project`, the
+releasing project (`release.ChangedProject`), whose secret roles every Job of
+the leg runs with, and execution-controller refuses a request without it as
+permanent (`missing project`); `compile.requested:v1` names it as `project`
+too.
+The three leg requests carry `fix`, `true` for a fix's release check, which
+makes the Jobs that run the fix's code sign in with the `warehouse_verify`
+role (see `components/execution-controller.md`, "Secret roles"); a request
+without it is no fix's.
 
 **`release.promoted:v1`** — emitted by release-controller when a topology
 becomes the live one: a candidate's promotion, or an announcement that moves no
@@ -1238,6 +1263,14 @@ whose candidate schema execution-controller could not create carries
 `candidate_schema_not_created` (`true`) and the schema Job's message as
 `error_detail`, every node `skipped`; release-controller rejects it
 `candidate_schema_not_created`.
+A leg result (`compile.completed:v1`, `seed.build.completed:v1` or a
+validation result's `kind=complete` row) of a leg whose candidate schema was
+not refused and a node of which the worker refused (`recipe_refused`) carries
+the worker's sentence for the first such node as `error_detail`, such as
+`refused (unknown_secret_role): container compile names the role
+warehouse_verify, which the worker's settings (WORKER_SECRET_ROLES) map to no
+Secret for the project sales`; release-controller puts it in the
+rejection's detail.
 
 **`task.dispatch:v1`** — dispatches one attempt of one task, from `run-controller` to
 execution-controller (group `execution-controller-task-dispatch`).

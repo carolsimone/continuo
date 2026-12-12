@@ -518,20 +518,27 @@ func (r *deploymentsRepository) LockSchemaDrop(ctx context.Context, schema strin
 }
 
 // CandidateSchemaOwner reads the tenant and the releasing project of the
-// newest row of releaseID that used a candidate schema: a schema Job's try
-// names the project in job_params' project, a validation or seed-build row in
-// its release_project.
+// newest row of releaseID that used a candidate schema (a schema Job's try, a
+// validation or a seed-build row), and false when none remains. A schema Job's
+// try names the project in job_params' project, a validation or seed-build row
+// in its release_project. A release check whose rows were written before they
+// named it, one under way while the install was upgraded, takes the project of
+// its newest compile row, the project it released.
 func (r *deploymentsRepository) CandidateSchemaOwner(ctx context.Context, releaseID string) (string, string, bool, error) {
 	var owners []struct {
 		TenantID string `db:"tenant_id"`
 		Project  string `db:"project"`
 	}
 	if err := r.exec.SelectContext(ctx, &owners, `SELECT tenant_id,
-			COALESCE(NULLIF(job_params->>'project', ''), job_params->>'release_project', '') AS project
+			COALESCE(NULLIF(job_params->>'project', ''), NULLIF(job_params->>'release_project', ''),
+				(SELECT c.job_params->>'project_name' FROM deployments c
+				 WHERE c.release_id = $1 AND c.mode = $3
+				 ORDER BY c.created_at DESC LIMIT 1), '') AS project
 		FROM deployments
 		WHERE release_id = $1 AND mode = ANY($2)
 		ORDER BY created_at DESC
-		LIMIT 1`, releaseID, pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeValidation, model.ModeSeedBuild}))); err != nil {
+		LIMIT 1`, releaseID, pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeValidation, model.ModeSeedBuild})),
+		string(model.ModeCompile)); err != nil {
 		return "", "", false, fmt.Errorf("read the tenant and project of release check %s: %w", releaseID, err)
 	}
 	if len(owners) == 0 {

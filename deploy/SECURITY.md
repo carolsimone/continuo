@@ -80,9 +80,11 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   rotating them is operator process. continuo grants each Postgres login its
   rights and checks them; it never creates a login on your datastores, and
   never runs `ACL SETUSER` on your Redis.
-- **The warehouse login** — dbt and validation Job pods sign in to your
-  warehouse with the Secret you name (`validation.warehouseSecret`); continuo
-  builds that Secret only for the bundled Postgres.
+- **The warehouse logins** — every Job pod signs in to your warehouse with
+  its project's login, the Secret `worker.secretRoles` maps its role to, and
+  a project with no mapping runs nothing that signs in. The logins, their
+  Secrets and their grants are yours ([WAREHOUSE-LOGINS.md](WAREHOUSE-LOGINS.md));
+  continuo builds one login Secret only for the bundled Postgres.
 - **Datastore hardening and backups** — bundled datastores are
   quickstart-grade (single instance, no backups); production datastores,
   their TLS, HA, and backup story are yours.

@@ -668,7 +668,7 @@ const (
 	WorkerRefusalImageNotAllowed WorkerRefusal = "image_not_allowed"
 	// WorkerRefusalDeadlineOverCap — the recipe gives its Job a deadline longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
 	WorkerRefusalDeadlineOverCap WorkerRefusal = "deadline_over_cap"
-	// WorkerRefusalFolderRefused — a container that does not carry every secret of a container with a secret writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
+	// WorkerRefusalFolderRefused — a container that does not carry every secret role of a container with a role writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
 	WorkerRefusalFolderRefused WorkerRefusal = "folder_refused"
 	// WorkerRefusalUnknownSecretRole — a container of the recipe names a secret role the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the recipe's project, or an api_secret Secret its project may not use, so the worker creates no Job.
 	WorkerRefusalUnknownSecretRole WorkerRefusal = "unknown_secret_role"

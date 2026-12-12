@@ -243,7 +243,7 @@ The content hash that names one exact version of an image. A tag can be moved to
 _Avoid_: image hash, image ID, image tag
 
 **Secret role**:
-The name a recipe gives a secret it needs, such as `warehouse`. The worker turns it into the name of one of the tenant's own secrets.
+The name a recipe gives a secret it needs, such as `warehouse` or `warehouse_verify`. The worker turns it into the name of one of the tenant's own secrets, the one its settings give the recipe's project, and refuses a role the project does not map: there is no default login.
 _Avoid_: secret name, credential, secret ref
 
 **Intent**:

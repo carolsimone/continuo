@@ -68,7 +68,7 @@ bash tests/e2e/cleanup-worker.sh
 
 When the kind cluster and all Docker images already exist:
 
-> The compose execution-controller sets `JOB_S3_SECRET_NAME=continuo-job-s3`, so its Job pods fail with class `start` on a kind cluster that lacks that Secret. `setup.sh`, `provision-k8s-test-env.sh` and `deploy-worker.sh` apply it; on an existing cluster without it, run `kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml` once. The same goes for the Job ServiceAccount every Job pod runs under (the worker's `JOB_SERVICE_ACCOUNT=continuo-job`): a Job whose ServiceAccount is missing gets no pod, so its attempt fails at the start timeout. On an existing cluster without it, run `kubectl apply -f tests/e2e/k8s/job-service-account.yaml` once.
+> Every Job signs in with its project's logins, which `tests/e2e/warehouse-logins.sh` makes on the compose Postgres for each project of `tests/e2e/k8s/warehouse-projects`, with their Secrets in kind, and prints as the worker's `WORKER_SECRET_ROLES`: `setup.sh` and `deploy-worker.sh` run it, and a project it does not list has every Job refused `unknown_secret_role`. A Python project's `csv_source` role names the Secret `continuo-job-s3` (`tests/e2e/k8s/job-s3-secret.yaml`), which `setup.sh`, `provision-k8s-test-env.sh` and `deploy-worker.sh` apply; on an existing cluster without it, run `kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml` once. The same goes for the Job ServiceAccount every Job pod runs under (the worker's `JOB_SERVICE_ACCOUNT=continuo-job`): a Job whose ServiceAccount is missing gets no pod, so its attempt fails at the start timeout. On an existing cluster without it, run `kubectl apply -f tests/e2e/k8s/job-service-account.yaml` once.
 
 ```bash
 # Tear down stale containers — including any left over from the main project directory
@@ -323,7 +323,8 @@ The E2E test uses a hybrid setup:
 
 **In kind cluster (Kubernetes):**
 - dbt project jobs (run as k8s Jobs, one per table), every image pulled from the local registry
-- Secret `continuo-job-s3` (`tests/e2e/k8s/job-s3-secret.yaml`, the MinIO keys), which `scripts/setup.sh`, `deploy-worker.sh` and `provision-k8s-test-env.sh` apply: the Job pods that read S3 themselves read their keys from it by reference (`JOB_S3_SECRET_NAME`)
+- Secret `continuo-job-s3` (`tests/e2e/k8s/job-s3-secret.yaml`, the MinIO keys), which `scripts/setup.sh`, `deploy-worker.sh` and `provision-k8s-test-env.sh` apply: the Job pods that read S3 themselves (a `python-csv` node's run and validation) read their keys from it by reference, through their project's `csv_source` role
+- each project's warehouse logins (`tests/e2e/warehouse-logins.sh`, for the projects of `tests/e2e/k8s/warehouse-projects`): the Secrets `continuo-warehouse-<project>` (its own login, which acts as the shared `continuo_warehouse`) and `continuo-warehouse-verify-<project>` (its verify login, which the Postgres event trigger `continuo_grant_candidate_schema` gives only its project's candidate schemas), mapped in the worker's `WORKER_SECRET_ROLES`
 - ServiceAccount `continuo-job` (`tests/e2e/k8s/job-service-account.yaml`), which the same three scripts apply: every Job pod runs under it (the worker's `JOB_SERVICE_ACCOUNT`), with no Role bound to it and its token not mounted
 - the image `continuo-e2e-named-user:latest` (`tests/e2e/fixtures/named-user/Dockerfile`, built on `continuo-dbt:latest` with `USER continuo`), which `scripts/setup.sh` and `provision-k8s-test-env.sh` build and push to the local registry under a tag of its content: its user is a name, so the kubelet refuses to start it
 

@@ -311,7 +311,7 @@ func TestAnInputRefusedForItsStampFailsTheAttemptRecipeRefused(t *testing.T) {
 	assert.Equal(t, pkgmodel.FailureReasonRecipeRefused, model.Classify(f).Reason)
 
 	folder := model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalFolderRefused,
-		PlatformText: "refused (folder_refused): container prep writes the folder work, which container dbt-job reads with the Secret continuo-warehouse"}
+		PlatformText: "refused (folder_refused): container prep writes the folder work, which container dbt-job reads with the role warehouse"}
 	assert.Equal(t, pkgmodel.FailureReasonRecipeRefused, folder.Facts(false).Reason)
 }
 

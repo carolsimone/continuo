@@ -48,6 +48,7 @@ func TestSeedBuildRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 	releaseID := "rel-seed-completed-1"
 	require.NoError(t, binding(context.Background(), payloadXMessage(t, "400-0", map[string]any{
 		"release_id": releaseID,
+		"project":    "shop",
 		"mode":       "seed_build",
 		"seeds": []map[string]any{{
 			"unique_id": "seed.shop.country_codes", "project_name": "shop", "node_type": "dbt-seed",

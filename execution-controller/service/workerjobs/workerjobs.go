@@ -73,10 +73,10 @@ func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, 
 // DropSchema writes the first try of the schema Job that drops schema, the
 // candidate schema of releaseID, run with the login of the releasing project
 // that created it, and hands it to the worker of the tenant whose release
-// check used it, unless a drop of that schema is already under way. A release check of which this install holds no row that used a
-// candidate schema created none here, so nothing is dropped. It returns the
-// worker to notify once the transaction commits, nil when nothing was handed
-// over.
+// check used it, unless a drop of that schema is already under way. A release
+// check of which this install holds no row that used a candidate schema
+// created none here, so nothing is dropped. It returns the worker to notify
+// once the transaction commits, nil when nothing was handed over.
 func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) (*workerconn.Identity, error) {
 	st := StoreOf(u)
 	tenantID, project, found, err := st.Deployments.CandidateSchemaOwner(ctx, releaseID)

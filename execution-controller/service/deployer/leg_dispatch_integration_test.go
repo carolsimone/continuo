@@ -40,7 +40,6 @@ var legCases = []struct {
 func legRecipeBuilder(t *testing.T) *recipes.Builder {
 	t.Helper()
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "continuo-warehouse")
 	t.Setenv("S3_BUCKET", "continuo")
 	return recipes.New(commandcfg.Defaults(), 15*time.Minute, 30*time.Minute)
 }
@@ -55,14 +54,17 @@ func legDispatcher(t *testing.T, db *sqlx.DB) *deployer.Dispatcher {
 }
 
 // seedLeg stores tenant acme's node of the leg of mode, due now: a node
-// whose recipe can be written, or, with broken, one whose command cannot be
-// read as a node's.
-func seedLeg(t *testing.T, db *sqlx.DB, mode model.Mode, broken bool) uuid.UUID {
+// whose recipe can be written, changed by edits, or, with broken, one whose
+// command cannot be read as a node's.
+func seedLeg(t *testing.T, db *sqlx.DB, mode model.Mode, broken bool, edits ...func(*command.ValidationDeployTask)) uuid.UUID {
 	t.Helper()
-	cmd := command.ValidationDeployTask{TenantID: legTenant, ReleaseID: legRelease, NodeID: "model.shop.orders", ProjectName: "shop",
+	cmd := command.ValidationDeployTask{TenantID: legTenant, ReleaseID: legRelease, NodeID: "model.shop.orders", ProjectName: "shop", ReleaseProject: "shop",
 		SchemaName: "public", TableName: "orders", NodeType: "dbt-model", ImageTag: "sha-orders",
 		JobName: string(mode) + "-" + uuid.NewString()[:8], CandidateSchema: "_candidate_rel_legs_1",
 		CandidateArtifactURI: "s3://continuo/shop/rel-legs-1/compiled/model.shop.orders.sql"}
+	for _, edit := range edits {
+		edit(&cmd)
+	}
 	var d *model.Deployment
 	switch mode {
 	case model.ModeValidation:
@@ -152,10 +154,10 @@ func TestLaunch_HandsEachLegsNodeToTheTenantsWorker(t *testing.T) {
 	}
 }
 
-// A request whose Job cannot run (an install with no validation image or
-// warehouse Secret), and a node whose command cannot be read, fail the node
-// at once, before any Run intent, and settle its leg: the leg's result is
-// written, as it is the release's last node.
+// A request whose Job cannot run (an install with no validation image, a leg
+// that names no releasing project), and a node whose command cannot be read,
+// fail the node at once, before any Run intent, and settle its leg: the leg's
+// result is written, as it is the release's last node.
 func TestLaunch_ALegsNodeThatCanNeverRunFailsAndSettlesItsLeg(t *testing.T) {
 	for _, c := range legCases {
 		for _, broken := range []bool{false, true} {
@@ -167,10 +169,9 @@ func TestLaunch_ALegsNodeThatCanNeverRunFailsAndSettlesItsLeg(t *testing.T) {
 				db, cleanup := setupPostgres(t)
 				defer cleanup()
 				registerWorkerOf(t, db, legTenant)
-				id := seedLeg(t, db, c.mode, broken)
+				id := seedLeg(t, db, c.mode, broken, func(cmd *command.ValidationDeployTask) { cmd.ReleaseProject = "" })
 				d := legDispatcher(t, db)
 				t.Setenv("VALIDATION_IMAGE", "")
-				t.Setenv("VALIDATION_WAREHOUSE_SECRET", "")
 
 				require.NoError(t, d.ProcessBatch(context.Background()))
 

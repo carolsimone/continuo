@@ -105,8 +105,8 @@ type DeploymentRepository interface {
 	// CandidateSchemaOwner names the tenant and the releasing project of the
 	// release check releaseID, read from its newest row that used a candidate
 	// schema (a schema Job's try, or a validation or seed-build row); found is
-	// false when it has none. The project is empty on a row written before
-	// rows named it.
+	// false when it has none. A release check whose rows were written before
+	// they named the releasing project takes the project its compile compiled.
 	CandidateSchemaOwner(ctx context.Context, releaseID string) (tenantID, project string, found bool, err error)
 	// LockOverdueDrops locks and returns every dependents drop's try that still
 	// awaits its answer wait after it was written, skipping rows another

@@ -146,6 +146,7 @@ func requestedXMessage(t *testing.T, msgID, releaseID, candidateSchema string, n
 	}
 	body := map[string]any{
 		"release_id":        releaseID,
+		"project":           "shop",
 		"mode":              "validation",
 		"nodes":             nodes,
 		"node_ids_in_order": order,

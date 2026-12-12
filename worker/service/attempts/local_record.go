@@ -86,12 +86,12 @@ type containerLine struct {
 }
 
 // containerLines says, for each container of r in order, its name, image,
-// the secret roles it names (rules.Secrets: sorted, each named once, an
+// the secret roles it names (rules.Roles: sorted, each named once, an
 // api_secret with its Secret) and its command.
 func containerLines(r recipe.Recipe) []containerLine {
 	out := make([]containerLine, 0, len(r.Containers))
 	for _, c := range r.Containers {
-		out = append(out, containerLine{Name: c.Name, Image: c.Image, Roles: append([]string{}, rules.Secrets(c)...),
+		out = append(out, containerLine{Name: c.Name, Image: c.Image, Roles: append([]string{}, rules.Roles(c)...),
 			Command: append([]string{}, c.Command...)})
 	}
 	return out

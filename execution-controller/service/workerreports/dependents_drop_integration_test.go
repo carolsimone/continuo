@@ -101,7 +101,7 @@ func TestExit_ALateBindingLoadThatSucceededHoldsItsReportUntilTheDropAnswers(t *
 	require.NotNil(t, drop)
 	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), withDependentsCheck(ended(0, "Completed successfully"), 0, acknowledgedCheckBlock)))
 	assert.Equal(t, drop.ID(), f.dropOf(t, d).ID(), "the load's record sent again writes no second drop")
-	assert.Equal(t, command.WorkerJob{TenantID: acme.TenantID, DropFor: d.ID().String(), Schema: "analytics", Table: "fx_rates",
+	assert.Equal(t, command.WorkerJob{TenantID: acme.TenantID, Project: "sales", DropFor: d.ID().String(), Schema: "analytics", Table: "fx_rates",
 		Objects: []string{"bi.fx_rates_old", "bi.fx_rates_report"}, Try: 1, JobName: drop.JobName()}, drop.WorkerJob())
 	assert.Equal(t, acme.WorkerID, drop.WorkerID(), "the drop runs on the seed load's worker")
 	assert.Equal(t, []workerconn.Identity{acme}, f.notified.workers)
