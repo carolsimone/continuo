@@ -21,6 +21,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/stage"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/domain/rules"
+	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -173,9 +174,9 @@ func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) cor
 	}
 	for _, c := range r.Containers {
 		if c.Init || len(r.Outputs) > 0 {
-			spec.InitContainers = append(spec.InitContainers, container(c))
+			spec.InitContainers = append(spec.InitContainers, container(c, s.Rules.SecretRoles, r.Job.Project))
 		} else {
-			spec.Containers = append(spec.Containers, container(c))
+			spec.Containers = append(spec.Containers, container(c, s.Rules.SecretRoles, r.Job.Project))
 		}
 	}
 	if len(r.Outputs) > 0 {
@@ -220,7 +221,7 @@ func stepContainer(s Settings, r recipe.Recipe, attempt string, expires time.Tim
 	for _, folder := range folders {
 		c.Mounts = append(c.Mounts, recipe.Mount{Scratch: folder, Path: path.Join(stageRoot, folder), ReadOnly: out})
 	}
-	return container(c)
+	return container(c, nil, "")
 }
 
 // fileNote is one file as the Job's inputs or outputs note lists it: its id,
@@ -284,23 +285,38 @@ func decodeFiles(raw string) []recipe.File {
 	return out
 }
 
-// container is the container c of a recipe: its plain environment values,
-// then each secret key as a value Kubernetes reads from that key of that
-// Secret, which must exist, so the worker writes only the names and never
-// reads a value.
-func container(c recipe.Container) corev1.Container {
+// container is the container c of a recipe of project, with each of its
+// roles as roles map it for project: a role mapped without keys is the whole
+// Secret (envFrom), in the recipe's order, so the later of two Secrets that
+// hold a key gives its value; a role mapped with keys is each key as a value
+// Kubernetes reads from that key of that Secret, and the mapping's plain
+// values. The container's own plain values come after every role's, so a
+// mapping never overrides a value the recipe sets. A Secret must exist; the
+// worker writes only its name and never reads a value. Every role is mapped,
+// since the rules refuse a recipe with a role its project does not map
+// (rules.Rules.Check) before the worker builds its Job.
+func container(c recipe.Container, roles secretroles.Map, project string) corev1.Container {
 	out := corev1.Container{Name: c.Name, Image: c.Image, ImagePullPolicy: corev1.PullIfNotPresent,
 		Command: c.Command, SecurityContext: securityContext(c.Profile)}
+	for _, role := range c.Roles {
+		mapping, ok := roles.Find(project, role)
+		if !ok {
+			continue
+		}
+		if len(mapping.Keys) == 0 {
+			out.EnvFrom = append(out.EnvFrom, corev1.EnvFromSource{SecretRef: &corev1.SecretEnvSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: mapping.Secret}}})
+		}
+		for _, k := range mapping.Keys {
+			out.Env = append(out.Env, corev1.EnvVar{Name: k.Env, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: mapping.Secret}, Key: k.Key}}})
+		}
+		for _, v := range mapping.Values {
+			out.Env = append(out.Env, corev1.EnvVar{Name: v.Env, Value: v.Value})
+		}
+	}
 	for _, e := range c.Env {
 		out.Env = append(out.Env, corev1.EnvVar{Name: e.Name, Value: e.Value})
-	}
-	for _, k := range c.SecretKeys {
-		out.Env = append(out.Env, corev1.EnvVar{Name: k.Env, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-			LocalObjectReference: corev1.LocalObjectReference{Name: k.Secret}, Key: k.Key}}})
-	}
-	for _, secret := range c.Secrets {
-		out.EnvFrom = append(out.EnvFrom, corev1.EnvFromSource{SecretRef: &corev1.SecretEnvSource{
-			LocalObjectReference: corev1.LocalObjectReference{Name: secret}}})
 	}
 	for _, m := range c.Mounts {
 		out.VolumeMounts = append(out.VolumeMounts, corev1.VolumeMount{Name: m.Scratch, MountPath: m.Path, ReadOnly: m.ReadOnly})

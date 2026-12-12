@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/domain/rules"
+	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -67,8 +69,32 @@ func goldenSettings(t testing.TB) k8sjobs.Settings {
 	return k8sjobs.Settings{Namespace: "continuo-jobs", WorkerID: "worker", JobServiceAccount: "continuo-job",
 		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}, ScratchSizeLimitBytes: 10 << 30,
 		Rules: rules.Rules{ContinuoDbt: goldenContinuoDbt, ContinuoImages: []string{goldenRuntime},
-			AllowedImages: []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"}, MaxDeadlineSeconds: 612000}}
+			AllowedImages: []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"}, MaxDeadlineSeconds: 612000,
+			SecretRoles: goldenSecretRoles}}
 }
+
+// goldenSecretRoles map the roles of the golden recipes' projects, sales (dbt)
+// and crm (Python): each project's own login and verify login, its CSV source
+// as two keys of the Job storage Secret with the store's endpoint and region,
+// and the API Secret continuo-api-crm.
+var goldenSecretRoles = func() secretroles.Map {
+	out := secretroles.Map{}
+	for _, project := range []string{"sales", "crm"} {
+		out[project] = secretroles.Project{
+			Roles: map[model.SecretRole]secretroles.Mapping{
+				model.SecretRoleWarehouse:       {Secret: "warehouse-" + project},
+				model.SecretRoleWarehouseVerify: {Secret: "warehouse-verify-" + project},
+				model.SecretRoleCSVSource: {Secret: "continuo-job-s3", //nolint:gosec // G101: the names of a Secret and its keys, never a value
+					Keys: []secretroles.Key{{Env: "AWS_ACCESS_KEY_ID", Key: "access-key-id"},
+						{Env: "AWS_SECRET_ACCESS_KEY", Key: "secret-access-key"}},
+					Values: []secretroles.Value{{Env: "AWS_DEFAULT_REGION", Value: "us-east-1"},
+						{Env: "S3_ENDPOINT_URL", Value: "http://minio:9000"}}},
+			},
+			APISecrets: []string{"continuo-api-crm"},
+		}
+	}
+	return out
+}()
 
 // goldenCases are the names of the golden recipes: every <case>.recipe.json
 // of goldenRecipeDir.

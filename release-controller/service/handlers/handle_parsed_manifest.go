@@ -381,8 +381,13 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 		inSet[id] = true
 	}
 
+	// project is the releasing project, whose roles every Job of the leg runs
+	// with, whichever project each node belongs to; fix marks a fix's release
+	// check, whose nodes built from the fix's code run with its verify login.
 	payload, err := json.Marshal(map[string]any{
 		"release_id":        in.ReleaseID,
+		"project":           r.ChangedProject(),
+		"fix":               r.Fix() != nil,
 		"mode":              "validation",
 		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, rebuiltFromCandidate),
 		"node_ids_in_order": validationIDs,
@@ -564,6 +569,8 @@ func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	candidateSchema := CandidateSchemaFor(releaseID)
 	body := map[string]any{
 		"release_id":        releaseID,
+		"project":           r.ChangedProject(),
+		"fix":               r.Fix() != nil,
 		"mode":              "seed_build",
 		"candidate_schema":  candidateSchema,
 		"image_tags":        r.ImageTags(),

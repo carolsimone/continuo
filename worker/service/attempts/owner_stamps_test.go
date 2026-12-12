@@ -19,11 +19,11 @@ import (
 )
 
 // withPrep is the Run in, its dbt container reading the folder work with the
-// warehouse Secret, which a container without a Secret writes first.
+// warehouse role, which a container without a role writes first.
 func withPrep(in protocol.Intent) protocol.Intent {
 	r := &in.Run.Recipe
 	r.Scratch = []string{"work"}
-	r.Containers[0].Secrets = []string{"continuo-warehouse"}
+	r.Containers[0].Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}}
 	r.Containers[0].Mounts = []recipe.Mount{{Scratch: "work", Path: "/work", ReadOnly: true}}
 	prep := recipe.Container{Name: "prep", Init: true, Image: "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1", Profile: recipe.ProfileNonroot,
 		Mounts: []recipe.Mount{{Scratch: "work", Path: "/work"}}}
@@ -43,7 +43,7 @@ func TestARunThatBreaksTheFolderRuleIsRefusedWithNoJob(t *testing.T) {
 	rec := r.nextExit(t)
 	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
 	assert.Equal(t, pkgmodel.WorkerRefusalFolderRefused, rec.Refusal)
-	assert.Equal(t, "refused (folder_refused): container prep writes the folder work, which container dbt-job reads with the Secret continuo-warehouse",
+	assert.Equal(t, "refused (folder_refused): container prep writes the folder work, which container dbt-job reads with the role warehouse",
 		rec.PlatformText)
 	r.jobs.mu.Lock()
 	assert.Empty(t, r.jobs.jobs, "no Job is created")
@@ -59,11 +59,11 @@ func TestARunThatBreaksTheFolderRuleIsRefusedWithNoJob(t *testing.T) {
 }
 
 // withInput is the Run in with one input, read by its dbt container with the
-// warehouse Secret.
+// warehouse role.
 func withInput(in protocol.Intent, id string, optional bool) protocol.Intent {
 	r := &in.Run.Recipe
 	r.Scratch = []string{"files"}
-	r.Containers[0].Secrets = []string{"continuo-warehouse"}
+	r.Containers[0].Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}}
 	r.Containers[0].Mounts = []recipe.Mount{{Scratch: "files", Path: "/files"}}
 	r.Inputs = []recipe.File{{ID: id, Scratch: "files", Name: id + ".bin", Optional: optional,
 		StampName: recipe.StampName{Release: "rel-42", Path: "sales/" + id}}}

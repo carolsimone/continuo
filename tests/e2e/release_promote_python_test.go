@@ -70,9 +70,9 @@ const (
 	// release, at <project>/<release_id>/odcs-bundle.json.
 	odcsBundleName = "odcs-bundle.json"
 	// pyBundleRuntime and pyBundleContracts are the producer versions a
-	// hand-built bundle names: continuo-python-runtime 0.18.0, the runtime the
+	// hand-built bundle names: continuo-python-runtime 0.18.1, the runtime the
 	// fixture image is built on, and the continuo-contracts 0.5.0 it carries.
-	pyBundleRuntime   = "0.18.0"
+	pyBundleRuntime   = "0.18.1"
 	pyBundleContracts = "0.5.0"
 )
 
@@ -170,7 +170,7 @@ func continuoProperties(t *testing.T, contractPath, text string) map[string]any 
 }
 
 // encodeODCSBundle writes the bundle of project holding nodes, in path order,
-// with the producer versions of a bundle runtime 0.18.0 packs.
+// with the producer versions of a bundle runtime 0.18.1 packs.
 func encodeODCSBundle(t *testing.T, project string, imagePackages map[string]string, nodes []odcsBundleNode) []byte {
 	t.Helper()
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Path < nodes[j].Path })
@@ -445,7 +445,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		defer cleanupSingleNodeRun(t, ctx, clients, runID, scheduleName)
 
 		verifySchedulerSucceeded(t, ctx, clients, runID)
-		// The worker's Job reads the storage keys from the Job storage Secret
+		// The worker's Job reads the storage keys the csv_source role maps,
 		// by key, so the harness fetched its CSV itself.
 		assertJobRanOnTheWorker(t, ctx, "run-id="+runID.String())
 
@@ -480,6 +480,19 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 			"the declared INTEGER column type must be what the table carries")
 		assert.Equal(t, "double precision", columnTypes["amount"],
 			"the declared DOUBLE PRECISION column type must be what the table carries")
+
+		// Its container got only the two keys csv_source maps, by
+		// reference, and the store's address and region with the role: the
+		// recipe carries no storage address, and the Job storage Secret never
+		// reaches it whole.
+		job := jobContainersOf(t, ctx, "run-id="+runID.String())["python-job"]
+		assert.Equal(t, []string{"continuo-warehouse-" + pyE2EProject}, job.EnvFrom, "the project's own login, whole")
+		assert.Equal(t, map[string]string{ //nolint:gosec // G101: the names of a Secret and its keys, as the Job references them, never a value
+			"AWS_ACCESS_KEY_ID":     "continuo-job-s3/AWS_ACCESS_KEY_ID",
+			"AWS_SECRET_ACCESS_KEY": "continuo-job-s3/AWS_SECRET_ACCESS_KEY",
+		}, job.Keys, "only csv_source's two keys, by reference")
+		assert.NotEmpty(t, job.Values["S3_ENDPOINT_URL"], "the store's address comes with the role")
+		assert.Equal(t, "us-east-1", job.Values["AWS_DEFAULT_REGION"])
 
 		t.Log("✅ python-csv node fetched its S3 source and materialized the csv's rows in the warehouse")
 	})

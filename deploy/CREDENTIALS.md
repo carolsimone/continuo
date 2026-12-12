@@ -137,12 +137,19 @@ It then reads the catalog back and fails the deploy unless every runtime login:
 
 ### The warehouse
 
-dbt Job pods and the validation runner sign in to the warehouse with the
-Secret `validation.warehouseSecret`, attached to each Job pod with `envFrom`.
-With your own Postgres the warehouse, its login and that Secret are yours: set
-`validation.createWarehouseSecret: false` and `validation.warehouseSecret` to
-your Secret. continuo never builds that Secret from one of its own logins, and
-does not create the warehouse database.
+Every Job pod signs in to the warehouse with the login of its project. A
+recipe names a secret role, such as `warehouse`, never a Secret, and the worker
+attaches the Secret that `worker.secretRoles` maps that role to for the Job's
+project. A project with no mapping runs nothing that signs in: there is no
+default login. `deploy/WAREHOUSE-LOGINS.md` says how to give each project its
+logins and grants, and how to fill `worker.secretRoles`.
+
+With your own Postgres the warehouse, its logins and their Secrets are yours:
+set `validation.createWarehouseSecret: false`. continuo never builds a login
+Secret from one of its own logins, and does not create the warehouse database.
+In the bundled quickstart `validation.createWarehouseSecret` builds the Secret
+`<release>-warehouse-validation` for `continuo_warehouse`, which no Job reads
+until `worker.secretRoles` maps a project's `warehouse` role to it.
 
 **Objects continuo's login created in your warehouse.** On an install where the
 migration login ran dbt, the tables and views in the warehouse belong to it,
@@ -382,9 +389,9 @@ components:
         readOnly: true
 ```
 
-Job pods cannot read a file execution-controller was given: they read the S3
-key from the Secret `execution.jobS3Secret`, and the warehouse from
-`validation.warehouseSecret`.
+Job pods cannot read a file execution-controller was given: they read the
+warehouse login, and a `python-csv` node the storage keys of its CSV source,
+from the Secrets `worker.secretRoles` maps their project's roles to.
 
 ## How an upgrade names a missing login
 

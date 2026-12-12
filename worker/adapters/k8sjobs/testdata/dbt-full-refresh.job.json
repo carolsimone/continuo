@@ -112,7 +112,7 @@
             "envFrom": [
               {
                 "secretRef": {
-                  "name": "continuo-warehouse"
+                  "name": "warehouse-sales"
                 }
               }
             ],

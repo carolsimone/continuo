@@ -9,6 +9,7 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -125,6 +126,15 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 		releaseCheckImageDigests(t, ctx, clients, checkID)[changedProject],
 		"the fix's release check carries the digest of the release it fixes")
 
+	// The fix's compile runs dbt with the project's verify login, which reads
+	// what the project reads and creates only in the candidate schemas
+	// (warehouse-logins.sh): its code is the fix's, which no person has reviewed.
+	compile := waitForJobContainers(t, ctx, "mode=compile,release-id="+jobLabelValue(checkID), batchVerifyBudget)
+	require.Contains(t, compile, "compile")
+	assert.Equal(t, []string{"continuo-warehouse-verify-" + changedProject}, compile["compile"].EnvFrom,
+		"a fix's compile runs dbt with the verify login")
+	assert.Empty(t, compile["compile-extras"].EnvFrom, "the compile extras run with no login")
+
 	// 4. The release check rebuilds ybreak_up from the candidate (ok) and fails
 	//    the consumer that still reads the dropped column. Under a
 	//    build-from-production baseline the consumer would pass instead.
@@ -134,6 +144,14 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 		"the changed upstream is rebuilt from the candidate, not built from production; per-node=%v", perNode)
 	require.Equal(t, "failed", perNode[ybreakDownUniqueID],
 		"the consumer that still reads the dropped column must fail; per-node=%v", perNode)
+	// The validation of the node the fix changed builds it from the fix's
+	// compiled code, so it runs with the verify login too, and passes on the
+	// grants the event trigger gave that login on the candidate schema.
+	changed := waitForJobContainers(t, ctx, "mode=validation,release-id="+jobLabelValue(checkID)+
+		",node-id="+jobLabelValue(ybreakUpUniqueID), batchVerifyBudget)
+	require.Contains(t, changed, "dbt-job")
+	assert.Equal(t, []string{"continuo-warehouse-verify-" + changedProject}, changed["dbt-job"].EnvFrom,
+		"a fix's validation of a node built from its code runs with the verify login")
 
 	// 5. The try records the verdict.
 	failed := waitForBatchFix(t, ctx, clients, releaseID, 1, "failed", batchFixBudget)

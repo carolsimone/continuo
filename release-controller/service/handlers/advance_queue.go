@@ -183,6 +183,9 @@ func AdvanceQueue(ctx context.Context, d *Deps) error {
 		Bucket           string `json:"bucket"`
 		CandidateSchema  string `json:"candidate_schema"`
 		SourceOverlayURI string `json:"source_overlay_uri,omitempty"`
+		// Fix marks a fix's release check, whose compile runs dbt with the
+		// project's verify login.
+		Fix bool `json:"fix"`
 	}
 	payload, err := json.Marshal(compileRequestedPayload{
 		ReleaseID:        next.ID(),
@@ -192,6 +195,7 @@ func AdvanceQueue(ctx context.Context, d *Deps) error {
 		Bucket:           d.Bucket,
 		CandidateSchema:  CandidateSchemaFor(next.ID()),
 		SourceOverlayURI: next.SourceOverlayURI(),
+		Fix:              next.Fix() != nil,
 	})
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)

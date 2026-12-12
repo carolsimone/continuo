@@ -189,3 +189,15 @@ func TestCompileRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 	cmd := depl.added[0].ValidationCommand()
 	assert.Equal(t, evt.SourceOverlayURI, cmd.SourceOverlayURI)
 }
+
+// A compile names its project as the releasing project, and carries the fix
+// mark of a fix's release check.
+func TestCompileRequestedHandler_CarriesTheReleasingProjectAndTheFixMark(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+	evt := events.CompileRequested{ReleaseID: "rel-1", Project: "finance", ImageTag: "sha-1", Bucket: "b", Fix: true}
+	require.NoError(t, handlers.NewCompileRequestedHandler(discardLogger()).Handle(context.Background(), u, evt, uuid.Nil))
+	require.Len(t, depl.added, 1)
+	assert.Equal(t, "finance", depl.added[0].ValidationCommand().ReleaseProject)
+	assert.True(t, depl.added[0].ValidationCommand().Fix)
+}

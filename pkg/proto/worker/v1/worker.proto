@@ -338,6 +338,9 @@ message RecipeJob {
   // person has reviewed, over the project: the worker's stamp and
   // shared-folder rules do not apply to it.
   bool fix = 7;
+  // The project whose secret roles the containers' roles map to, in the
+  // worker's settings (WORKER_SECRET_ROLES).
+  string project = 8;
 }
 
 message RecipeContainer {
@@ -350,8 +353,9 @@ message RecipeContainer {
   repeated string command = 4;
   // Plain environment values, in order.
   repeated EnvVar env = 5;
-  // The Secrets, by name, whose keys become the container's environment.
-  repeated string secrets = 6;
+  // Recipe version 1 named Secrets and keys of Secrets here.
+  reserved 6, 9;
+  reserved "secrets", "secret_keys";
   // The scratch folders the container mounts.
   repeated Mount mounts = 7;
   // The security profile: nonroot (continuo's own images: user 65532, a
@@ -359,20 +363,20 @@ message RecipeContainer {
   // read-only root filesystem) or base_writable_root (base with a writable
   // root filesystem).
   string profile = 8;
-  // Single keys of Secrets, each of which becomes one environment value of
-  // the container, after env, in order.
-  repeated RecipeSecretKey secret_keys = 9;
+  // What the container needs a Secret for, in the order the worker attaches
+  // their Secrets, after env.
+  repeated RecipeRole roles = 10;
 }
 
-// RecipeSecretKey is one environment value Kubernetes reads from one key of
-// a Secret: the recipe names the Secret and the key, never the value.
-message RecipeSecretKey {
-  // The environment variable's name.
-  string env = 1;
-  // The Secret's name.
+// RecipeRole is one secret role of a container (the secret_role vocabulary of
+// pkg/streams/contract.yaml): the worker's settings map it, for the Job's
+// project, to a Secret it attaches by name and never reads.
+message RecipeRole {
+  // The role: warehouse, warehouse_verify, csv_source or api_secret.
+  string name = 1;
+  // The continuo-api-<name> Secret of an api_secret role; empty for every
+  // other role.
   string secret = 2;
-  // The key of the Secret whose value the variable takes.
-  string key = 3;
 }
 
 message EnvVar {

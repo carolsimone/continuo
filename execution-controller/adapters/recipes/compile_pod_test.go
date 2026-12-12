@@ -39,7 +39,6 @@ func withOverlay(p legParams) legParams {
 // compile and parse commands.
 func compileRecipeOf(t *testing.T, p legParams) recipe.Recipe {
 	t.Helper()
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	r, err := compileRecipe(p, []string{"dbt", "compile", "--profiles-dir", "/project"}, []string{"dbt", "parse"})
 	require.NoError(t, err)
 	return r
@@ -51,7 +50,6 @@ func compileRecipeOf(t *testing.T, p legParams) recipe.Recipe {
 // volumes the container mounts.
 func TestCompilePod_TheCompileContainerRunsTheCompileCommandAsItIs(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	c := testBuilder()
 	p := compileParams()
 	spec := legRecipeOf(t, c, compileLeg, p)
@@ -67,7 +65,7 @@ func TestCompilePod_TheCompileContainerRunsTheCompileCommandAsItIs(t *testing.T)
 		{Name: "DBT_TARGET_PATH", Value: "/compile-target"},
 		{Name: "DBT_LOG_PATH", Value: "/dbt-target/compile-log"},
 	}, compile.Env, "dbt writes its target and its log only into scratch folders")
-	assert.Equal(t, wantWarehouseSecrets(), compile.Secrets)
+	assert.Equal(t, wantLogin(), compile.Roles)
 	assert.Equal(t, []string{"compile-target /compile-target", "dbt-target /dbt-target"}, mountsOf(compile),
 		"without an overlay the compile container reads nothing another container wrote")
 }
@@ -89,7 +87,7 @@ func TestCompilePod_TheCompileExtrasRunWithoutTheWarehouseLogin(t *testing.T) {
 	assert.Equal(t, []string{"python3", "/shared/compile_extras.py",
 		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
 		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}, extras.Command)
-	assert.Empty(t, extras.Secrets, "the compile extras read files only and get no warehouse login")
+	assert.Empty(t, extras.Roles, "the compile extras read files only and get no warehouse login")
 	assert.Empty(t, extras.Env)
 	assert.Equal(t, []string{"shared /shared", "compile-target /compile-target ro"}, mountsOf(extras))
 	assert.Equal(t, recipe.ProfileBase, extras.Profile)
@@ -100,7 +98,6 @@ func TestCompilePod_TheCompileExtrasRunWithoutTheWarehouseLogin(t *testing.T) {
 // relative path keeps relative to the working directory both containers start
 // in, or the working directory itself.
 func TestCompilePod_TheExtrasReadTheProjectTheCompileCommandNames(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	for _, tc := range []struct {
 		argv []string
 		want string
@@ -126,8 +123,6 @@ func TestCompilePod_TheExtrasReadTheProjectTheCompileCommandNames(t *testing.T) 
 // the compile extras as the outputs the worker stages out, and no parse cache
 // without a candidate schema.
 func TestCompilePod_TheOutputsContainerWritesTheCompiledCodeArchive(t *testing.T) {
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	plan, err := compilePod(compileParams(), []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	require.NoError(t, err)
 	outputs := containerNamed(t, plan.pod.recipe(), "outputs")
@@ -137,7 +132,7 @@ func TestCompilePod_TheOutputsContainerWritesTheCompiledCodeArchive(t *testing.T
 		{Name: "COMPILED_CODE_ARCHIVE", Value: "/shared/compiled-code.tar"},
 	}, outputs.Env)
 	assert.Equal(t, []string{"shared /shared", "compile-target /compile-target ro"}, mountsOf(outputs))
-	assert.Empty(t, outputs.SecretKeys, "the outputs container holds no storage keys")
+	assert.Empty(t, outputs.Roles, "the outputs container names no role")
 	ids := []string{}
 	for _, f := range plan.outputs {
 		ids = append(ids, f.ID+" "+f.Scratch+"/"+f.Name)
@@ -149,7 +144,6 @@ func TestCompilePod_TheOutputsContainerWritesTheCompiledCodeArchive(t *testing.T
 
 func TestCompilePod_RespectsS3SidecarImageEnv(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	t.Setenv("S3_SIDECAR_IMAGE", "ghcr.io/acme/s3-sidecar:v2")
 	c := testBuilder()
 	p := withParseLeg(compileParams())
@@ -161,7 +155,6 @@ func TestCompilePod_RespectsS3SidecarImageEnv(t *testing.T) {
 }
 
 func TestCompilePod_EmptyImageTagErrors(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	c := testBuilder()
 	p := legParams{JobName: "x", ProjectName: "core", NodeID: "core",
 		ManifestS3URI: "s3://b/core/rel-1/manifest.json"}
@@ -195,7 +188,7 @@ func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testi
 		assert.Equal(t, slices.Concat(ctx.schema, target, []recipe.EnvVar{
 			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-log"},
 		}), export.Env, ctx.name)
-		assert.Equal(t, wantWarehouseSecrets(), export.Secrets, ctx.name)
+		assert.Equal(t, wantLogin(), export.Roles, ctx.name)
 		assert.Equal(t, mounts, mountsOf(export), ctx.name)
 
 		rehearsal := containerNamed(t, spec, "parse-"+ctx.name+"-rehearsal")
@@ -206,7 +199,7 @@ func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testi
 			{Name: "DBT_LOG_FILE_MAX_BYTES", Value: "0"},
 			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-rehearsal-log"},
 		}), rehearsal.Env, "%s: the whole debug log stays in one dbt.log, which dbt would otherwise roll over at 10 MB, in a folder no other container writes", ctx.name)
-		assert.Equal(t, wantWarehouseSecrets(), rehearsal.Secrets, ctx.name)
+		assert.Equal(t, wantLogin(), rehearsal.Roles, ctx.name)
 		assert.Equal(t, mounts, mountsOf(rehearsal), ctx.name)
 
 		check := containerNamed(t, spec, "parse-"+ctx.name+"-check")
@@ -217,7 +210,7 @@ func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testi
 			{Name: "PARSE_CACHE_PATH", Value: "/parse-" + ctx.name + "-target/partial_parse.msgpack"},
 			{Name: "PARSE_REHEARSAL_LOG", Value: "/dbt-target/parse-" + ctx.name + "-rehearsal-log/dbt.log"},
 		}, check.Env, ctx.name)
-		assert.Empty(t, check.Secrets, ctx.name)
+		assert.Empty(t, check.Roles, ctx.name)
 		assert.Equal(t, []string{"parse-" + ctx.name + "-target /parse-" + ctx.name + "-target ro", "dbt-target /dbt-target ro"},
 			mountsOf(check), ctx.name)
 		assert.Equal(t, recipe.ProfileNonroot, check.Profile, ctx.name)
@@ -302,7 +295,6 @@ func TestBesideManifest_ReplacesTheLastSegment(t *testing.T) {
 // A manifest URI that does not end in /manifest.json gives the compiled code no
 // place beside it, so no recipe is written.
 func TestCompilePod_RefusesAManifestURIThatNamesNoManifest(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	p := compileParams()
 	p.ManifestS3URI = "s3://continuo/core/rel-1/contract.yaml"
 	_, err := compilePod(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})

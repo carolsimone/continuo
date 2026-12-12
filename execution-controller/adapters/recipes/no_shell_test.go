@@ -1,6 +1,7 @@
 package recipes
 
 import (
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -35,10 +36,12 @@ func runsAShell(c recipe.Container) bool {
 	return false
 }
 
-// carriesTheWarehouseLogin reports whether c gets the keys of the warehouse
-// Secret (recipeKinds names it warehouse-conn).
+// carriesTheWarehouseLogin reports whether c names a role of a warehouse
+// login: the project's own or its verify login.
 func carriesTheWarehouseLogin(c recipe.Container) bool {
-	return slices.Contains(c.Secrets, "warehouse-conn")
+	return slices.ContainsFunc(c.Roles, func(r recipe.Role) bool {
+		return r.Name == pkg_model.SecretRoleWarehouse || r.Name == pkg_model.SecretRoleWarehouseVerify
+	})
 }
 
 // No container that carries the warehouse login runs a shell, in any recipe

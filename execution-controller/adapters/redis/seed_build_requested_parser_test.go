@@ -21,6 +21,7 @@ func seedBuildPayload() map[string]any {
 	return map[string]any{
 		"release_id": "rel-456",
 		"mode":       "seed_build",
+		"project":    "shop",
 		"seeds": []map[string]any{
 			{
 				"unique_id":    "seed.shop.country_codes",

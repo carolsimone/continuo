@@ -675,3 +675,24 @@ func TestAdvanceQueue_ACheckKeepingItsProjectsKindSideIsNotRejected(t *testing.T
 
 	assert.Equal(t, releasecheck.StatusParsing, mustGetRelease(t, store, "rOnt2").Status())
 }
+
+// A compile request says whether its release check is a fix's, whose compile
+// runs dbt with the project's verify login.
+func TestAdvanceQueue_CompileRequestedCarriesTheFixMark(t *testing.T) {
+	for name, fix := range map[string]bool{"a fix's release check": true, "a candidate release": false} {
+		t.Run(name, func(t *testing.T) {
+			deps, store := newDeps(time.Now())
+			r := releasecheck.NewCandidate("r-c", "svc", release.Image{Tag: "tag"}, false, false, "", "", release.ManifestKindDbt, deps.Clock.Now())
+			if fix {
+				r = releasecheck.NewFix("r-c", "svc", release.Image{Tag: "tag"}, "rel-orig", 1, 1,
+					"s3://b/svc/r-c/source-overlay.tar.gz", release.ManifestKindDbt, deps.Clock.Now())
+			}
+			store.SeedRelease(r)
+			require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
+			var payload map[string]any
+			require.NoError(t, json.Unmarshal(findEntry(t, store, streams.CompileRequestedV1).Payload, &payload))
+			assert.Equal(t, "svc", payload["project"])
+			assert.Equal(t, fix, payload["fix"])
+		})
+	}
+}

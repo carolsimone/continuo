@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
@@ -88,49 +88,34 @@ func setEnv(c *recipe.Container, name, value string) {
 	c.Env = append(c.Env, recipe.EnvVar{Name: name, Value: value})
 }
 
-// withStorageKeys gives c the environment of a container that reads
-// continuo's object store itself: the endpoint and region as values, after
-// every value c already has, and, when JOB_S3_SECRET_NAME names a Secret, the
-// access key pair as keys of that Secret (JOB_S3_ACCESS_KEY_ID_KEY and
-// JOB_S3_SECRET_ACCESS_KEY_KEY, defaulting to the variable names). A recipe
-// never holds a key as a value; without a Job Secret the container carries no
-// key and the SDK's default credential chain applies. S3_BUCKET is left out:
-// a container that reads the store takes the bucket from the URI it reads.
-func withStorageKeys(c *recipe.Container) {
-	c.Env = append(c.Env,
-		recipe.EnvVar{Name: "S3_ENDPOINT_URL", Value: os.Getenv("S3_ENDPOINT_URL")},
-		recipe.EnvVar{Name: "AWS_DEFAULT_REGION", Value: os.Getenv("AWS_DEFAULT_REGION")},
-	)
-	secret := os.Getenv("JOB_S3_SECRET_NAME")
-	if secret == "" {
-		return
+// loginRole is the secret role of a container that reaches the warehouse:
+// the project's verify login, which reads what the project reads and creates
+// only in the candidate schemas, for a container that runs a fix's code in a
+// fix's release check (fixCode), and
+// the project's own login for every other one. The worker maps the role, for
+// the recipe's project, to the Secret whose engine-native keys (POSTGRES_*,
+// TRINO_*, ...) the container reads: dbt team profiles read them directly,
+// and execution-controller forwards no warehouse connection of its own. Every
+// project's Secrets hold the same keys, so one profile serves every project.
+// The dbt containers of one Job and the parse caches they read and write run
+// with one login, since a parse cache made under one connection is never
+// reused under another.
+func loginRole(fixCode bool) recipe.Role {
+	if fixCode {
+		return recipe.Role{Name: pkg_model.SecretRoleWarehouseVerify}
 	}
-	c.SecretKeys = append(c.SecretKeys,
-		recipe.SecretKey{Env: "AWS_ACCESS_KEY_ID", Secret: secret,
-			Key: pkgconfig.EnvOrDefault("JOB_S3_ACCESS_KEY_ID_KEY", "AWS_ACCESS_KEY_ID")},
-		recipe.SecretKey{Env: "AWS_SECRET_ACCESS_KEY", Secret: secret,
-			Key: pkgconfig.EnvOrDefault("JOB_S3_SECRET_ACCESS_KEY_KEY", "AWS_SECRET_ACCESS_KEY")},
-	)
+	return warehouseRole
 }
 
-// warehouseSecret returns the name of the operator-owned warehouse Secret
-// (VALIDATION_WAREHOUSE_SECRET), whose keys become the environment of every
-// container that reaches the warehouse. dbt team profiles read the Secret's
-// engine-native keys (POSTGRES_*, TRINO_*, ...) directly; execution-controller
-// forwards no warehouse connection of its own. The compile's parse containers
-// and the dbt container of every dbt task and seed build get this same
-// Secret: a parse cache made under one connection is never reused under
-// another, so connections that drift apart leave every staged parse cache
-// unused. An install that names no Secret is refused permanently, naming
-// subject.
-func warehouseSecret(subject string) (string, error) {
-	name := os.Getenv("VALIDATION_WAREHOUSE_SECRET")
-	if name == "" {
-		return "", fmt.Errorf("%w: validation warehouse secret not configured (set VALIDATION_WAREHOUSE_SECRET) for %s",
-			events.ErrPermanent, subject)
-	}
-	return name, nil
-}
+// warehouseRole is the project's own login: the role of every container
+// that reaches the warehouse and runs no fix's code (loginRole).
+var warehouseRole = recipe.Role{Name: pkg_model.SecretRoleWarehouse}
+
+// csvSourceRole is the secret role of a container that reads a python-csv
+// node's CSV source itself: the worker gives it the storage keys, the
+// endpoint and the region its project's csv_source maps to, so the recipe
+// holds no storage address and no key.
+var csvSourceRole = recipe.Role{Name: pkg_model.SecretRoleCSVSource}
 
 // validationImage returns VALIDATION_IMAGE, the engine's
 // continuo-python-runtime-<engine> image, which the SRE chooses at deploy

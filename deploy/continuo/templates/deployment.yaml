@@ -77,12 +77,11 @@ kind: Deployment
 metadata:
   name: {{ $svc.name }}
   namespace: {{ $.Release.Namespace }}
-  {{- if or (eq $svc.name "execution-controller") $fileDelivery $companyFiles }}
+  {{- if or $fileDelivery $companyFiles }}
   annotations:
     # kube-linter flags every variable whose name contains SECRET and that has
-    # a value. VALIDATION_WAREHOUSE_SECRET holds the NAME of a Secret, and a
-    # <VAR>_FILE variable the path of a credential file; no credential value
-    # is ever in a container's environment.
+    # a value. A <VAR>_FILE variable holds the path of a credential file; no
+    # credential value is ever in a container's environment.
     ignore-check.kube-linter.io/env-var-secret: "values are Secret names and credential file paths, not secrets"
   {{- end }}
   labels:
@@ -394,8 +393,6 @@ spec:
               value: {{ $.Values.global.teamImagePrefix | quote }}
               {{- else if eq $val "__VALIDATION_IMAGE__" }}
               value: {{ include "continuo.validation.image" $ | quote }}
-              {{- else if eq $val "__VALIDATION_WAREHOUSE_SECRET__" }}
-              value: {{ include "continuo.validation.warehouseSecretName" $ | quote }}
               {{- else if eq $val "__S3_SIDECAR_IMAGE__" }}
               value: {{ include "continuo.image" (dict "root" $ "name" "s3-sidecar") | quote }}
               {{- else if eq $val "__AUTH_ISSUER_URL__" }}

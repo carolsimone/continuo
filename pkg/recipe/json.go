@@ -3,6 +3,8 @@ package recipe
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/carolsimone/continuo/pkg/domain/model"
 )
 
 // recipeJSON is the JSON form of a Recipe.
@@ -54,24 +56,23 @@ type jobJSON struct {
 	DeadlineSeconds     uint32            `json:"deadline_seconds"`
 	StopOnStartError    bool              `json:"stop_on_start_error"`
 	Fix                 bool              `json:"fix,omitempty"`
+	Project             string            `json:"project,omitempty"`
 }
 
 type containerJSON struct {
-	Name       string          `json:"name"`
-	Init       bool            `json:"init,omitempty"`
-	Image      string          `json:"image"`
-	Command    []string        `json:"command,omitempty"`
-	Env        []envJSON       `json:"env,omitempty"`
-	Secrets    []string        `json:"secrets,omitempty"`
-	SecretKeys []secretKeyJSON `json:"secret_keys,omitempty"`
-	Mounts     []mountJSON     `json:"mounts,omitempty"`
-	Profile    string          `json:"profile"`
+	Name    string      `json:"name"`
+	Init    bool        `json:"init,omitempty"`
+	Image   string      `json:"image"`
+	Command []string    `json:"command,omitempty"`
+	Env     []envJSON   `json:"env,omitempty"`
+	Roles   []roleJSON  `json:"roles,omitempty"`
+	Mounts  []mountJSON `json:"mounts,omitempty"`
+	Profile string      `json:"profile"`
 }
 
-type secretKeyJSON struct {
-	Env    string `json:"env"`
-	Secret string `json:"secret"`
-	Key    string `json:"key"`
+type roleJSON struct {
+	Name   string `json:"name"`
+	Secret string `json:"secret,omitempty"`
 }
 
 type envJSON struct {
@@ -90,15 +91,15 @@ func Encode(r Recipe) ([]byte, error) {
 	out := recipeJSON{Version: r.Version, Scratch: r.Scratch, Job: jobJSON{
 		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels,
 		StartTimeoutSeconds: r.Job.StartTimeoutSeconds, DeadlineSeconds: r.Job.DeadlineSeconds,
-		StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix,
+		StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix, Project: r.Job.Project,
 	}}
 	for _, c := range r.Containers {
-		cj := containerJSON{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command, Secrets: c.Secrets, Profile: string(c.Profile)}
+		cj := containerJSON{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command, Profile: string(c.Profile)}
 		for _, e := range c.Env {
 			cj.Env = append(cj.Env, envJSON(e))
 		}
-		for _, k := range c.SecretKeys {
-			cj.SecretKeys = append(cj.SecretKeys, secretKeyJSON(k))
+		for _, role := range c.Roles {
+			cj.Roles = append(cj.Roles, roleJSON{Name: string(role.Name), Secret: role.Secret})
 		}
 		for _, m := range c.Mounts {
 			cj.Mounts = append(cj.Mounts, mountJSON(m))
@@ -127,15 +128,15 @@ func Decode(raw []byte) (Recipe, error) {
 	r := Recipe{Version: in.Version, Scratch: in.Scratch, Job: Job{
 		Name: in.Job.Name, Kind: in.Job.Kind, Labels: in.Job.Labels,
 		StartTimeoutSeconds: in.Job.StartTimeoutSeconds, DeadlineSeconds: in.Job.DeadlineSeconds,
-		StopOnStartError: in.Job.StopOnStartError, Fix: in.Job.Fix,
+		StopOnStartError: in.Job.StopOnStartError, Fix: in.Job.Fix, Project: in.Job.Project,
 	}}
 	for _, cj := range in.Containers {
-		c := Container{Name: cj.Name, Init: cj.Init, Image: cj.Image, Command: cj.Command, Secrets: cj.Secrets, Profile: Profile(cj.Profile)}
+		c := Container{Name: cj.Name, Init: cj.Init, Image: cj.Image, Command: cj.Command, Profile: Profile(cj.Profile)}
 		for _, e := range cj.Env {
 			c.Env = append(c.Env, EnvVar(e))
 		}
-		for _, k := range cj.SecretKeys {
-			c.SecretKeys = append(c.SecretKeys, SecretKey(k))
+		for _, role := range cj.Roles {
+			c.Roles = append(c.Roles, Role{Name: model.SecretRole(role.Name), Secret: role.Secret})
 		}
 		for _, m := range cj.Mounts {
 			c.Mounts = append(c.Mounts, Mount(m))

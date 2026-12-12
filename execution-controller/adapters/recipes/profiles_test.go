@@ -124,10 +124,6 @@ func TestNoContainerNamesAnEnvironmentVariableTwice(t *testing.T) {
 				assert.False(t, seen[e.Name], "%s: container %s names %s twice", kind, c.Name, e.Name)
 				seen[e.Name] = true
 			}
-			for _, k := range c.SecretKeys {
-				assert.False(t, seen[k.Env], "%s: container %s names %s twice", kind, c.Name, k.Env)
-				seen[k.Env] = true
-			}
 		}
 	}
 }

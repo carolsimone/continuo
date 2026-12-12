@@ -222,7 +222,11 @@ func (r *modeScopedDepRepo) LockOfflineTry(context.Context, uuid.UUID) (model.Of
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *modeScopedDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+func (r *modeScopedDepRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
+	return "", "", false, nil
+}
+
+func (r *modeScopedDepRepo) CompiledProject(context.Context, string) (string, bool, error) {
 	return "", false, nil
 }
 

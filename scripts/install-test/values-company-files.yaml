@@ -5,8 +5,7 @@
 # either and sets <VAR>_FILE to the given path. agent-chat reads its other
 # credentials as files from their Secrets (credentialDelivery: file), and
 # execution-controller as environment variables (the install's env delivery).
-# Job pods can only reference a Kubernetes Secret, so execution.jobS3Secret
-# names the one they get the S3 key pair from. lint.sh asserts the render.
+# lint.sh asserts the render.
 # `components` is a list that Helm replaces whole: the other components keep
 # minimal entries so every NetworkPolicy still selects their pods.
 credentials:
@@ -16,10 +15,6 @@ credentials:
     execution-controller:
       AWS_ACCESS_KEY_ID: /mnt/secrets-store/s3-access-key-id
       AWS_SECRET_ACCESS_KEY: /mnt/secrets-store/s3-secret-access-key
-
-execution:
-  jobS3Secret:
-    name: company-job-s3
 
 components:
   - name: agent-chat
@@ -61,7 +56,6 @@ components:
     env:
       POSTGRES_DB: continuo_execution
       VALIDATION_IMAGE: __VALIDATION_IMAGE__
-      VALIDATION_WAREHOUSE_SECRET: __VALIDATION_WAREHOUSE_SECRET__
       S3_SIDECAR_IMAGE: __S3_SIDECAR_IMAGE__
       HTTP_PORT: "8084"
       DOCKERHUB_USERNAME: __DOCKERHUB_USERNAME__

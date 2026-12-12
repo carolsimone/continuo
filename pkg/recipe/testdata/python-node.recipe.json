@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "job": {
     "name": "prod-crm-analytics-churn-score-7d21e0-a1",
     "kind": "task",
@@ -16,7 +16,8 @@
     },
     "start_timeout_seconds": 900,
     "deadline_seconds": 4500,
-    "stop_on_start_error": true
+    "stop_on_start_error": true,
+    "project": "crm"
   },
   "containers": [
     {
@@ -48,8 +49,10 @@
           "value": "sha256:5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3a"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse"
+        }
       ],
       "profile": "base_writable_root"
     }

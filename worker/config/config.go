@@ -149,8 +149,9 @@ type Config struct {
 	// program (CONTINUO_DBT_IMAGE), the images that read a file continuo's
 	// side wrote only as data (CONTINUO_IMAGES, a comma-separated list), the
 	// repositories a recipe's images may come from (WORKER_ALLOWED_IMAGES, a
-	// comma-separated list) and the longest deadline a recipe may give its
-	// Job (WORKER_MAX_DEADLINE_SECONDS).
+	// comma-separated list), the longest deadline a recipe may give its Job
+	// (WORKER_MAX_DEADLINE_SECONDS) and each project's secret roles
+	// (WORKER_SECRET_ROLES, see secretRoles).
 	Rules rules.Rules
 	// ScratchSizeLimitBytes is how many bytes each scratch folder of a Job
 	// may hold (WORKER_SCRATCH_SIZE_LIMIT, a Kubernetes quantity such as
@@ -193,7 +194,7 @@ func Load(v *pkgconfig.Validator) Config {
 		FileBufferBytes:               int64(wholeNumber(v, "WORKER_FILE_BUFFER_BYTES", defaultFileBufferBytes, MinFileBufferBytes, MaxFileBufferBytes)),
 		FileStreams:                   wholeNumber(v, "WORKER_FILE_STREAMS", defaultFileStreams, 1, MaxFileStreams),
 		Rules: rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), ContinuoImages: continuoImages(v),
-			AllowedImages: allowedImages(v), MaxDeadlineSeconds: deadlineCap(v)},
+			AllowedImages: allowedImages(v), MaxDeadlineSeconds: deadlineCap(v), SecretRoles: secretRoles(v)},
 		ScratchSizeLimitBytes: scratchSizeLimit(v),
 	}
 }

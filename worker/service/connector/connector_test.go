@@ -300,7 +300,7 @@ func TestAFirstStartRegistersOnceAndSaysHello(t *testing.T) {
 	hello := recvHello(t, s)
 
 	assert.Equal(t, protocol.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion},
-		RecipeVersions: []uint32{1}, JobCapacity: 8, CheckResults: protocol.CheckResults{Ready: true}}, hello)
+		RecipeVersions: []uint32{workerprotocol.RecipeVersion}, JobCapacity: 8, CheckResults: protocol.CheckResults{Ready: true}}, hello)
 	assert.Equal(t, 1, h.carrier.registerCount())
 	stored, _ := h.store.Load(context.Background())
 	assert.NotEmpty(t, stored.Key)

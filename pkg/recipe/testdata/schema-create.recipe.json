@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "job": {
     "name": "ensure-schema-candidate-e2e-rel-669e6eb5-0a1b2c3d",
     "kind": "schema",
@@ -10,7 +10,8 @@
     },
     "start_timeout_seconds": 900,
     "deadline_seconds": 1200,
-    "stop_on_start_error": true
+    "stop_on_start_error": true,
+    "project": "sales"
   },
   "scratch": [
     "tmp-schema-job"
@@ -33,8 +34,10 @@
           "value": "ensure_schema"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse"
+        }
       ],
       "mounts": [
         {

@@ -19,6 +19,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/stamp"
+	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -53,13 +54,16 @@ func TestAnIntentWithAnOlderEpochClosesItsConnection(t *testing.T) {
 // The highest epoch outlives the connection: a later Welcome older than an
 // epoch seen before is refused, and the connection closes.
 func TestAWelcomeOlderThanAnEpochSeenBeforeClosesItsConnection(t *testing.T) {
-	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	obs := &recordingObserver{}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithObserver(obs))
 	first := newFakeStream(protocol.Welcome{Epoch: 5})
 	h.carrier.streams <- first
 	run(t, h)
 	recvHello(t, first)
 	first.incoming <- protocol.Incoming{Intent: &protocol.Intent{Number: 1, Epoch: 7}}
-	time.Sleep(50 * time.Millisecond)
+	require.Eventually(t, func() bool { return obs.snapshot().intents == 1 }, 5*time.Second, 5*time.Millisecond,
+		"the worker takes the intent at epoch 7 before its first connection closes")
 	second := newFakeStream(protocol.Welcome{Epoch: 6})
 	h.carrier.streams <- second
 	first.Close()

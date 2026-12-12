@@ -170,31 +170,6 @@ echo "✓ dbt manifests compiled and uploaded to MinIO S3 (key: <project>/e2e-ba
 # image_tag from the production pointers, the production source of truth, so no
 # S3 image-tag sidecar is needed.
 
-# Materialize dbt seeds into e2e_schema. The e2e topology is seeded directly
-# through release-controller's announce-topology (no release is parsed), and the standing "seed" schedule is
-# not run before the seed-dependent models (e.g. table_a = ref('seed_table_1')),
-# so their seed inputs must already exist in the shared dbt database. Only
-# service-1 ships seeds; dbt-compile-and-load shares continuo_dbt with the kind
-# run-jobs, so seeds land where those jobs read them.
-echo "Materializing dbt seeds into e2e_schema..."
-docker exec dbt-compile-and-load bash -c "cd /app/projects/service-1 && dbt seed --profiles-dir ."
-echo "✓ dbt seeds materialized"
-
-# Create the table that service-1's external_probe_reader model reads and no model
-# builds: the table an outside system loads. topology-controller turns that read
-# into an unknown-external node, and the unknown-external-node e2e test runs
-# the reader, whose Job selects from it. It is created as the warehouse's own
-# login, the one dbt and the run Jobs sign in as, so the reader may select from
-# it. The local warehouse is Postgres (WAREHOUSE_ENGINE=postgres, the dbt
-# profiles' type), and both statements are idempotent.
-echo "Creating the outside table e2e_raw.external_probe..."
-docker compose exec -T -e PGPASSWORD=local-continuo_warehouse postgres \
-  psql -v ON_ERROR_STOP=1 -U continuo_warehouse -d continuo_dbt <<'SQL'
-CREATE SCHEMA IF NOT EXISTS e2e_raw;
-CREATE TABLE IF NOT EXISTS e2e_raw.external_probe AS SELECT 1 AS id;
-SQL
-echo "✓ outside table e2e_raw.external_probe created"
-
 # Wait for control plane
 echo "Waiting for control plane..."
 kubectl wait --for=condition=Ready node/${CLUSTER_NAME}-control-plane --timeout=60s
@@ -204,24 +179,53 @@ kubectl create clusterrolebinding ${CLUSTER_NAME}-app-admin \
   --clusterrole=cluster-admin \
   --serviceaccount=default:${CLUSTER_NAME}-app-sa || echo "ClusterRoleBinding already exists, continuing..."
 
-# Warehouse credentials for the validation pods, which execution-controller attaches via
-# envFrom (VALIDATION_WAREHOUSE_SECRET). The host bridge IP is used because the
-# validation Job runs inside kind and reaches Postgres on the host, not via the
-# compose service name. It stays exported for `docker compose up` below:
-# execution-controller writes MinIO's address at that IP into the recipes of
-# the Jobs that read S3 (S3_ENDPOINT_URL in docker-compose.yml).
-echo "Creating validation warehouse Secret..."
+# Each local project's warehouse logins and their Secrets, and the worker's
+# WORKER_SECRET_ROLES for them, which the compose worker reads from .env
+# (tests/e2e/warehouse-logins.sh). The host bridge IP is used because a Job
+# runs inside kind and reaches Postgres and MinIO on the host, not via the
+# compose service names. It stays exported for `docker compose up` below:
+# execution-controller's S3_ENDPOINT_URL names MinIO at that IP.
+echo "Creating each project's warehouse logins and Secrets..."
 export DOCKER_BRIDGE_IP=$(docker network inspect bridge --format='{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo "")
-envsubst < tests/e2e/k8s/validation-warehouse-secret.yaml | kubectl apply -f - || {
-  echo "Error: failed to create validation warehouse Secret"; exit 1
-}
-
-# S3 keys for the Job pods, which they read by Secret reference
-# (JOB_S3_SECRET_NAME).
-echo "Creating Job S3 Secret..."
+# The csv_source role of a python project maps the MinIO keys of this Secret.
 kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml || {
   echo "Error: failed to create Job S3 Secret"; exit 1
 }
+worker_secret_roles="$(bash tests/e2e/warehouse-logins.sh)" || {
+  echo "Error: failed to create the warehouse logins"; exit 1
+}
+touch .env
+grep -v '^WORKER_SECRET_ROLES=' .env > .env.tmp || true
+printf 'WORKER_SECRET_ROLES=%s\n' "$worker_secret_roles" >> .env.tmp
+mv .env.tmp .env
+
+# Materialize dbt seeds into e2e_schema. The e2e topology is seeded directly
+# through release-controller's announce-topology (no release is parsed), and the standing "seed" schedule is
+# not run before the seed-dependent models (e.g. table_a = ref('seed_table_1')),
+# so their seed inputs must already exist in the shared dbt database. Only
+# service-1 ships seeds; dbt-compile-and-load shares continuo_dbt with the kind
+# run-jobs, so seeds land where those jobs read them. They load as service-1's
+# own login, after warehouse-logins.sh made it, so service-1 owns them and its
+# Jobs can load them again.
+echo "Materializing dbt seeds into e2e_schema..."
+docker exec -e POSTGRES_USER=continuo_wh_service_1 -e POSTGRES_PASSWORD=local-continuo_wh_service_1 \
+  dbt-compile-and-load bash -c "cd /app/projects/service-1 && dbt seed --profiles-dir ."
+echo "✓ dbt seeds materialized"
+
+# Create the table that service-1's external_probe_reader model reads and no model
+# builds: the table an outside system loads. topology-controller turns that read
+# into an unknown-external node, and the unknown-external-node e2e test runs
+# the reader, whose Job selects from it. It is created as continuo_warehouse,
+# which owns the tables no project builds, and warehouse-logins.sh lets the
+# projects that read e2e_raw select from it. The local warehouse is Postgres (WAREHOUSE_ENGINE=postgres, the dbt
+# profiles' type), and both statements are idempotent.
+echo "Creating the outside table e2e_raw.external_probe..."
+docker compose exec -T -e PGPASSWORD=local-continuo_warehouse postgres \
+  psql -v ON_ERROR_STOP=1 -U continuo_warehouse -d continuo_dbt <<'SQL'
+CREATE SCHEMA IF NOT EXISTS e2e_raw;
+CREATE TABLE IF NOT EXISTS e2e_raw.external_probe AS SELECT 1 AS id;
+SQL
+echo "✓ outside table e2e_raw.external_probe created"
 
 # The worker PKI: the folder the compose execution-controller reads, and the
 # Secrets the worker reads in kind (the compose worker with its kubeconfig, and

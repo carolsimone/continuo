@@ -54,7 +54,7 @@ func (b *Builder) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error) {
 	}
 	r := p.recipe()
 	r.Job = recipe.Job{
-		Name: params.JobName, Kind: recipe.KindTask, Labels: taskLabels(params),
+		Name: params.JobName, Kind: recipe.KindTask, Project: params.ProjectName, Labels: taskLabels(params),
 		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true,
 	}
 	plan := workerconn.RunPlan{Recipe: r}
@@ -230,9 +230,9 @@ func withDbtScratch(p *pod, partialParsePath string) {
 
 // dbtTaskPod lays out the pod of one dbt attempt: the dbt container runs
 // command in the team image (the release's, by digest when it named one), as
-// the base profile, with the operator-owned warehouse Secret
-// (VALIDATION_WAREHOUSE_SECRET), whose engine-native keys (POSTGRES_*,
-// TRINO_*, ...) the team image's dbt profile reads. An empty ImageTag is
+// the base profile, with the project's own login (loginRole), whose
+// engine-native keys (POSTGRES_*, TRINO_*, ...) the team image's dbt profile
+// reads. An empty ImageTag is
 // refused: content-addressed tags must be explicit, and falling back to
 // "latest" is refused on purpose. The dbt container writes only into scratch
 // folders (withDbtScratch): its target folder at the directory of the
@@ -251,11 +251,6 @@ func dbtTaskPod(params taskParams, command []string, partialParsePath string) (p
 	if err != nil {
 		return pod{}, err
 	}
-	warehouse, err := warehouseSecret("dbt job " + params.JobName)
-	if err != nil {
-		return pod{}, err
-	}
-
 	p := pod{main: recipe.Container{
 		Name:    "dbt-job",
 		Image:   image,
@@ -270,7 +265,7 @@ func dbtTaskPod(params taskParams, command []string, partialParsePath string) (p
 			{Name: "TABLE_NAME", Value: params.TableName},
 			{Name: "JOB_NAME", Value: params.JobName},
 		},
-		Secrets: []string{warehouse},
+		Roles:   []recipe.Role{warehouseRole},
 		Profile: recipe.ProfileBase,
 	}}
 	withDbtScratch(&p, partialParsePath)
@@ -371,15 +366,15 @@ func commandNamesFlag(argv []string, flag string) bool {
 	return false
 }
 
-// pythonKindEnv adds to a Python node's container the environment its node
-// type needs on top of NODE_ID, TABLE_NAME, TARGET_SCHEMA and TASK_ATTEMPT. A
-// python-csv harness fetches its own source, so it receives the storage keys
-// regardless of the uri scheme; execution-controller knows only the node type
-// and never parses the contract's uri.
-var pythonKindEnv = map[pkg_model.NodeType]func(*recipe.Container){
-	pkg_model.NodeTypePythonNode: func(*recipe.Container) {},
-	pkg_model.NodeTypePythonCsv:  withStorageKeys,
-	pkg_model.NodeTypePythonApi:  func(*recipe.Container) {},
+// pythonKindRoles are the roles a Python node's container names, after its
+// API Secret and its login, by node type. A python-csv harness fetches its
+// own source, so it names the csv_source role regardless of the uri scheme;
+// execution-controller knows only the node type and never parses the
+// contract's uri.
+var pythonKindRoles = map[pkg_model.NodeType][]recipe.Role{
+	pkg_model.NodeTypePythonNode: nil,
+	pkg_model.NodeTypePythonCsv:  {csvSourceRole},
+	pkg_model.NodeTypePythonApi:  nil,
 }
 
 // pythonJobContainer is the name of a Python node's container, the only one of
@@ -411,16 +406,17 @@ var pythonRunCommand = []string{"continuo-runtime", "run"}
 // deliberately differ from the dbt Job's — the harness recognizes no
 // SCHEMA/DBT_TARGET_SCHEMA fallback — and CONTRACT_DIR and APP_ROOT are left
 // to the image, which declares its own layout. The warehouse connection
-// arrives as the keys of the same operator-owned Secret dbt Jobs get; its
-// engine-native keys are what the image's baked runtime adapter reads.
+// arrives as the keys of the project's own login (loginRole), as for a dbt
+// Job; its engine-native keys are what the image's baked runtime adapter
+// reads.
 //
 // None of the dbt Job's plumbing applies: no parse cache, no scratch folder.
 // A domain image never receives storage keys — its contract files travel
 // inside the image itself — except a python-csv node, whose harness fetches
-// its own source and so gets the storage keys (withStorageKeys), after the
-// other values, its two keys read from the Job storage Secret by key. Which
-// environment each Python kind gets on top of the normative variables is
-// declared in pythonKindEnv. The container runs as the base profile with a
+// its own source and so names the csv_source role, which the worker maps to
+// the keys, endpoint and region of the store the node reads. Which roles each
+// Python kind names on top of its API Secret and its login is declared in
+// pythonKindRoles. The container runs as the base profile with a
 // writable root filesystem, as the user the image names.
 func pythonTaskPod(p taskParams) (pod, error) {
 	switch p.Operation {
@@ -446,11 +442,7 @@ func pythonTaskPod(p taskParams) (pod, error) {
 		return pod{}, err
 	}
 
-	warehouse, err := warehouseSecret("python job " + p.JobName)
-	if err != nil {
-		return pod{}, err
-	}
-	secrets, err := withAPISecret(p, warehouse)
+	roles, err := withAPISecret(p, warehouseRole)
 	if err != nil {
 		return pod{}, err
 	}
@@ -473,36 +465,38 @@ func pythonTaskPod(p taskParams) (pod, error) {
 			{Name: "TARGET_SCHEMA", Value: p.SchemaName},
 			{Name: "TASK_ATTEMPT", Value: strconv.Itoa(p.Attempt)},
 		},
-		Secrets: secrets,
+		Roles:   roles,
 		Profile: recipe.ProfileBaseWritableRoot,
 	}
-	kindEnv, ok := pythonKindEnv[p.NodeType]
+	kindRoles, ok := pythonKindRoles[p.NodeType]
 	if !ok {
-		return pod{}, fmt.Errorf("%w: no pod env declared for python node type %q (%s.%s)",
+		return pod{}, fmt.Errorf("%w: no roles declared for python node type %q (%s.%s)",
 			events.ErrPermanent, p.NodeType, p.SchemaName, p.TableName)
 	}
 	if p.ContentHash != "" {
 		main.Env = append(main.Env, recipe.EnvVar{Name: "CONTENT_HASH", Value: p.ContentHash})
 	}
-	kindEnv(&main)
+	main.Roles = append(main.Roles, kindRoles...)
 
 	return onlyPod(main), nil
 }
 
-// withAPISecret puts the node's continuo-api-* Secret before the warehouse
-// Secret. Kubernetes resolves a key present in several Secrets of a container
-// to the LAST one, so listing the warehouse Secret last keeps an API Secret
-// from overriding warehouse credentials; a plain environment value (NODE_ID,
-// ...) beats both. The Secret must exist: a missing one keeps the container
-// from starting, which fails the attempt as missing_config.
-func withAPISecret(p taskParams, warehouse string) ([]string, error) {
+// withAPISecret puts the api_secret role of the node's continuo-api-*
+// Secret before login. The worker attaches the roles' Secrets in order, and
+// Kubernetes resolves a key present in several Secrets of a container to the
+// LAST one, so naming the login last keeps an API Secret from overriding
+// warehouse credentials; a plain environment value (NODE_ID, ...) beats both.
+// The project's mapping must list the API Secret, or the worker refuses the
+// recipe (unknown_secret_role); a listed Secret that does not exist keeps the
+// container from starting, which fails the attempt as missing_config.
+func withAPISecret(p taskParams, login recipe.Role) ([]recipe.Role, error) {
 	if err := pkg_model.ValidateNodeSecretRef(p.NodeType, p.SecretRef); err != nil {
 		return nil, fmt.Errorf("%w: %s.%s: %v", events.ErrPermanent, p.SchemaName, p.TableName, err)
 	}
 	if p.SecretRef == "" {
-		return []string{warehouse}, nil
+		return []recipe.Role{login}, nil
 	}
-	return []string{p.SecretRef, warehouse}, nil
+	return []recipe.Role{{Name: pkg_model.SecretRoleAPISecret, Secret: p.SecretRef}, login}, nil
 }
 
 // pythonImageHasExplicitTag reports whether ref names an explicit tag or

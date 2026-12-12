@@ -28,7 +28,8 @@ import (
 // accepts, under the chart's Role: every container, profile, Secret reference,
 // folder and stage step of each kind of dbt task, each Python kind, each
 // release check leg, each schema Job and the dependents drop passes the API
-// server's validation.
+// server's validation, and the Job it keeps references the Secret of each
+// secret role its project maps, whole or by key, with the role's plain values.
 func TestTheAPIServerAcceptsTheJobOfEachGoldenRecipe(t *testing.T) {
 	for _, name := range goldenCases(t) {
 		t.Run(name, func(t *testing.T) {
@@ -38,9 +39,43 @@ func TestTheAPIServerAcceptsTheJobOfEachGoldenRecipe(t *testing.T) {
 			_, adopted, err := jobs.Create(context.Background(), "a-1", 1041, r)
 			require.NoError(t, err)
 			assert.False(t, adopted)
-			_, err = admin.BatchV1().Jobs(s.Namespace).Get(context.Background(), r.Job.Name, metav1.GetOptions{})
+			got, err := admin.BatchV1().Jobs(s.Namespace).Get(context.Background(), r.Job.Name, metav1.GetOptions{})
 			require.NoError(t, err)
+			assertRoleSecrets(t, r, got)
 		})
+	}
+}
+
+// assertRoleSecrets checks that each container of job references the Secret
+// of each role its recipe container names, as goldenSecretRoles maps it for
+// the recipe's project: the whole Secret, or each key under its environment
+// name, and each plain value of the role.
+func assertRoleSecrets(t *testing.T, r recipe.Recipe, job *batchv1.Job) {
+	t.Helper()
+	spec := job.Spec.Template.Spec
+	byName := map[string]corev1.Container{}
+	for _, c := range append(append([]corev1.Container{}, spec.InitContainers...), spec.Containers...) {
+		byName[c.Name] = c
+	}
+	for _, c := range r.Containers {
+		got, ok := byName[c.Name]
+		require.True(t, ok, "the Job has no container %s", c.Name)
+		for _, role := range c.Roles {
+			mapping, ok := goldenSecretRoles.Find(r.Job.Project, role)
+			require.True(t, ok, "%s: the golden roles map no %s for %s", c.Name, role, r.Job.Project)
+			if len(mapping.Keys) == 0 {
+				assert.Contains(t, got.EnvFrom, corev1.EnvFromSource{SecretRef: &corev1.SecretEnvSource{
+					LocalObjectReference: corev1.LocalObjectReference{Name: mapping.Secret}}}, "%s: %s", c.Name, role)
+			}
+			for _, k := range mapping.Keys {
+				assert.Contains(t, got.Env, corev1.EnvVar{Name: k.Env, ValueFrom: &corev1.EnvVarSource{
+					SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: mapping.Secret}, Key: k.Key}}},
+					"%s: %s", c.Name, role)
+			}
+			for _, v := range mapping.Values {
+				assert.Contains(t, got.Env, corev1.EnvVar{Name: v.Env, Value: v.Value}, "%s: %s", c.Name, role)
+			}
+		}
 	}
 }
 
