@@ -195,8 +195,37 @@ reaches production.
 ## Upgrading from one shared login
 
 A chart before secret roles gave every Job the Secret `validation.warehouseSecret`
-named. To keep that behaviour while you make per-project logins, map each
-project's `warehouse` role, and its `warehouse_verify` role, to that Secret.
+named, a python-csv node the keys of the Secret `execution.jobS3Secret` named,
+and a python-api node the `continuo-api-*` Secret its contract names. Map each
+of them before the upgrade, or the worker refuses those Jobs:
+
+1. **The warehouse login.** Map each project's `warehouse` role, and its
+   `warehouse_verify` role, to the Secret `validation.warehouseSecret` named.
+   With `validation.createWarehouseSecret: true` the chart now always names its
+   Secret `<release>-warehouse-validation`, and an upgrade removes a Secret it
+   made under another name: map the roles to `<release>-warehouse-validation`.
+   Then remove `validation.warehouseSecret` from your values.
+2. **The CSV store.** Map each project with a `python-csv` node to the Job S3
+   Secret as its `csv_source`. That is the Secret `execution.jobS3Secret.name`
+   named, with its two keys (`accessKeyIdKey` and `secretAccessKeyKey`,
+   by default `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`). With no name,
+   it is the chart's own S3 Secret: `s3.existingSecret`, or the bundled
+   MinIO's. Give the store's endpoint and region as values, which the recipe
+   no longer carries. Then remove `execution.jobS3Secret` from your values.
+
+   ```yaml
+   worker:
+     secretRoles:
+       crm-py:
+         csv_source:
+           secret: continuo-s3                 # the Job S3 Secret
+           keys: {AWS_ACCESS_KEY_ID: access-key-id, AWS_SECRET_ACCESS_KEY: secret-access-key}
+           values: {S3_ENDPOINT_URL: "https://s3.eu-central-1.amazonaws.com", AWS_DEFAULT_REGION: eu-central-1}
+   ```
+
+3. **API Secrets.** List each `continuo-api-*` Secret your `python-api` nodes
+   name (their `secretRef`) under their project's `api_secret`.
+
 Then give each project its own logins as above, move each project's tables to
 its login, and change its mapping. Finish or reject every release check in
 flight before the upgrade.

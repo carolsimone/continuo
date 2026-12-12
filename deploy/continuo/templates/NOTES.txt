@@ -206,9 +206,15 @@ login (warehouse), its candidate-only login for a fix's release check
 (warehouse_verify), a python-csv node's store (csv_source) and the API Secrets
 its Python nodes name (api_secret). validation.warehouseSecret and
 execution.jobS3Secret are gone: remove them from your values, which the chart
-otherwise refuses. Finish or reject every release check in flight first: a
-leg requested before the upgrade names no releasing project and fails, and a
-Run written before it is refused recipe_unsupported. deploy/WAREHOUSE-LOGINS.md
+otherwise refuses. Map csv_source to the Secret execution.jobS3Secret named,
+with its keys and the store's endpoint and region. With
+validation.createWarehouseSecret the chart now names its Secret
+<release>-warehouse-validation whatever validation.warehouseSecret said, and
+the upgrade removes one under another name: map the roles to the new name.
+Finish or reject every release check in flight first: a Run written before
+the upgrade is refused recipe_unsupported, and a Python release's leg
+requested before it, which names no releasing project, fails.
+deploy/WAREHOUSE-LOGINS.md says how to upgrade from one shared login and
 shows the grants each login needs on Postgres, Trino and DuckDB.
 {{- if empty (.Values.worker | default dict).secretRoles }}
 worker.secretRoles is empty: every Job that reaches the warehouse is refused
