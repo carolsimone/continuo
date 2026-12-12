@@ -368,5 +368,5 @@ func TestExit_ACreateTheWorkerRefusedWithNoTextStillFailsItsLegAsARefusal(t *tes
 	leg := results[len(results)-1]
 	assert.Equal(t, true, leg["candidate_schema_not_created"])
 	assert.Equal(t, true, leg["recipe_refused"])
-	assert.NotEmpty(t, leg["error_detail"])
+	assert.Equal(t, "the worker refused the recipe of the schema Job that creates the candidate schema", leg["error_detail"])
 }

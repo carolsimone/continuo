@@ -606,7 +606,7 @@ all stored (and present) nodes ok and aggregate_status ok → handleValidationOK
 the result says recipe_refused and candidate_schema_not_created → Fail(recipe_refused, the result's error_detail, failing_nodes)
    (not healable: the worker refused the schema Job's recipe, so no node ran)
 the result says candidate_schema_not_created → Fail(candidate_schema_not_created, the result's error_detail, failing_nodes) (not healable: no node ran)
-the result says recipe_refused → Fail(recipe_refused, the summary below + "; " + the result's error_detail, failing_nodes)
+the result says recipe_refused → Fail(recipe_refused, the summary below, + "; " + the result's error_detail when it has one, failing_nodes)
    (not healable: the worker refused a node's recipe by a rule of its own settings, such as a role the project does not map)
 any stored node not ok (failed or skipped) / aggregate_status not ok → Fail(reason, detail, failing_nodes):
    reason: release.DecideValidationRejection (domain/release/build_from_prod_failures.go) splits the failed

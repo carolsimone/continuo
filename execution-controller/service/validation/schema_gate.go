@@ -63,7 +63,9 @@ type SchemaFailure struct {
 // Job failed when it has none, as its error_detail.
 func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository, releaseID string, leg model.Mode, failure SchemaFailure, now time.Time) error {
-	if failure.Message == "" {
+	if failure.Message == "" && failure.Refused {
+		failure.Message = "the worker refused the recipe of the schema Job that creates the candidate schema"
+	} else if failure.Message == "" {
 		failure.Message = "the schema Job that creates the candidate schema failed with no message"
 	}
 	cfg, ok := legEmits[leg]
