@@ -79,7 +79,7 @@ func TestRunCancelledBinding_AppliesTheCancelOnceUnderItsDedupRow(t *testing.T) 
 	require.NoError(t, repo.Save(ctx, d))
 	notified := &countedNotifications{}
 	newUoW := func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger) }
-	bind := ecredis.NewRunCancelledBinding(newUoW, handlers.NewRunCancelledHandler(noStopMetrics{}, logger, notified), logger)
+	bind := ecredis.NewRunCancelledBinding(newUoW, handlers.NewRunCancelledHandler(noStopMetrics{}, logger, notified, testStartTimeout), logger)
 	unseen := pkgevents.CancelledAttempt{TaskID: uuid.NewString(), Attempt: 0, JobName: "dbt-public-items-" + runID.String()[:8]}
 	msg := runCancelledMessage(t, msgID(1), runID, unseen)
 
@@ -106,7 +106,7 @@ func TestRunCancelledBinding_AnUnreadableCancelIsPermanent(t *testing.T) {
 	defer cleanup()
 	logger := testDispatchLogger()
 	newUoW := func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger) }
-	bind := ecredis.NewRunCancelledBinding(newUoW, handlers.NewRunCancelledHandler(noStopMetrics{}, logger, nil), logger)
+	bind := ecredis.NewRunCancelledBinding(newUoW, handlers.NewRunCancelledHandler(noStopMetrics{}, logger, nil, testStartTimeout), logger)
 	msg := runCancelledMessage(t, msgID(1), uuid.New())
 	msg.Values["payload"] = `{"run_id":"not-a-uuid"}`
 

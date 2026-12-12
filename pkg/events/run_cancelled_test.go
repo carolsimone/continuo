@@ -90,6 +90,8 @@ func TestDecodeRunCancelled_RejectsUnreadableCancels(t *testing.T) {
 		"negative attempt":     cancelledFields(run + `,"attempts":[{` + task + `,"attempt":-1,"job_name":"j"}]`),
 		"empty job name":       cancelledFields(run + `,"attempts":[{` + task + `,"attempt":0,"job_name":""}]`),
 		"no job name":          cancelledFields(run + `,"attempts":[{` + task + `,"attempt":0}]`),
+		"negative timeout":     cancelledFields(run + `,"attempts":[{` + task + `,"attempt":0,"job_name":"j","timeout_seconds":-1}]`),
+		"timeout not integer":  cancelledFields(run + `,"attempts":[{` + task + `,"attempt":0,"job_name":"j","timeout_seconds":"60"}]`),
 	}
 	for name, fields := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -97,6 +99,20 @@ func TestDecodeRunCancelled_RejectsUnreadableCancels(t *testing.T) {
 			require.ErrorIs(t, err, events.ErrMalformedEnvelope)
 		})
 	}
+}
+
+// Each attempt carries its timeout, which execution-controller reads as the
+// task's timeout of an attempt it rebuilds from the cancel; an attempt that
+// carries none (a producer that sends no timeout) reads as 0, no known
+// timeout.
+func TestDecodeRunCancelled_ReadsEachAttemptsTimeout(t *testing.T) {
+	_, p, err := events.DecodeRunCancelled(cancelledFields(`"run_id":"7f3e1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b","attempts":[` +
+		`{"task_id":"3e41c7d2-5a98-4b36-8f10-2d7e9a4c6b15","attempt":0,"job_name":"a","timeout_seconds":5400},` +
+		`{"task_id":"9b07e5a3-1c64-4d82-b9f7-3a5c8e0d2f46","attempt":1,"job_name":"b"}]`))
+	require.NoError(t, err)
+	require.Len(t, p.Attempts, 2)
+	assert.Equal(t, int64(5400), p.Attempts[0].TimeoutSeconds)
+	assert.Zero(t, p.Attempts[1].TimeoutSeconds)
 }
 
 // A payload that omits attempts reads as a cancel with none in flight.

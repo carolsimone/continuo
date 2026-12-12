@@ -8,7 +8,7 @@ as a plain command, with dbt's target path in the same scratch folder
 (DBT_TARGET_PATH): the export, and the rehearsal, which
 also writes dbt's whole debug log to one file (DBT_LOG_PATH,
 DBT_LOG_LEVEL_FILE=debug, DBT_LOG_FILE_MAX_BYTES=0).
-The check then reads that log for three markers:
+The check then reads that log for markers; these tests pin three invariants:
 
   1. A second `dbt parse` into the same target path, with an unchanged env,
      hits the partial-parse cache: its log holds "skipping partial parsing"
@@ -23,12 +23,8 @@ The check then reads that log for three markers:
      logs "Partial parsing not enabled" (a debug line) on the second run, even
      though it does NOT log "Unable to do partial parsing": the two markers
      detect two distinct conditions and neither one covers the other.
-  4. The DEPLOYED /parse_cache_fetcher.py reads back, byte-for-byte, a
-     partial_parse.msgpack stored in S3 as the worker stores a compile Job's
-     output: its bytes as they are.
 
-Each of the first three runs the DEPLOYED /parse_rehearsal_check.py over what
-dbt wrote. If any of these fail against the pinned dbt version
+Each test runs the DEPLOYED /parse_rehearsal_check.py over what dbt wrote. If any of these fail against the pinned dbt version
 (dbt-core==1.12.0b1, dbt-postgres==1.10.0), the check's markers are wrong and
 must be corrected: this suite is the empirical source of truth for them, not
 the other way around.
@@ -39,22 +35,17 @@ existing cache, never *writing* one. The disabled-project signal is the
 debug-level "Partial parsing not enabled" log line of the second run, which
 tests 1 and 3 below pin.
 
-Run inside the dbt-compile-and-load image (bakes the pinned dbt + the
-deployed s3-sidecar scripts at /parse_cache_fetcher.py and
-/parse_rehearsal_check.py, and the shared macros at /project/macros):
+Run inside the dbt-compile-and-load image (bakes the pinned dbt, the
+deployed s3-sidecar script at /parse_rehearsal_check.py, and the shared macros
+at /project/macros):
 
-  docker run --rm -v $(pwd)/dbt:/app -w /app --network <net> \
-    -e AWS_ACCESS_KEY_ID=minioadmin -e AWS_SECRET_ACCESS_KEY=minioadmin \
-    -e AWS_DEFAULT_REGION=us-east-1 -e S3_ENDPOINT_URL=http://<minio>:9000 \
-    -e S3_BUCKET=continuo -e S3_ENV=local \
-    <dbt-compile-and-load image> uv run --with pytest pytest tests/test_parse_rehearsal.py -v -m integration
+  docker exec dbt-compile-and-load uv run --with pytest pytest tests/test_parse_rehearsal.py -v -m integration
 """
 import os
 import shutil
 import subprocess
 import sys
 
-import boto3
 import pytest
 
 PARTIAL_PARSE_MARKER = "Unable to do partial parsing"
@@ -69,9 +60,6 @@ PROJECT_FIXTURE_DIR = "/app/projects/service-1"
 # content the real project images ship, including generate_schema_name's
 # DBT_TARGET_SCHEMA env_var() read.
 BASE_MACROS_DIR = "/project/macros"
-
-S3_ENDPOINT = os.getenv("S3_ENDPOINT_URL", "http://minio:9000")
-S3_BUCKET = os.getenv("S3_BUCKET", "continuo")
 
 
 def _fixture_project(tmp_path):
@@ -224,55 +212,3 @@ def test_disabled_partial_parse_is_detected(tmp_path):
     checked = _check(target, log_dir)
     assert checked.returncode == 43, f"exit {checked.returncode}:\n{checked.stderr}"
 
-
-@pytest.mark.integration
-def test_fetcher_round_trip_through_deployed_script():
-    """Pins invariant 4: a partial_parse.msgpack stored in real S3 (minio) as
-    the worker stores a compile Job's output, its bytes as they are, comes back
-    byte-for-byte through the DEPLOYED /parse_cache_fetcher.py, and the
-    fetcher's termination message is exactly "hydrated" on success."""
-    s3 = boto3.client(
-        "s3",
-        endpoint_url=S3_ENDPOINT,
-        aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "minioadmin"),
-        aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "minioadmin"),
-        region_name=os.getenv("AWS_DEFAULT_REGION", "us-east-1"),
-    )
-    try:
-        s3.create_bucket(Bucket=S3_BUCKET)
-    except s3.exceptions.BucketAlreadyOwnedByYou:
-        pass
-    except Exception:
-        pass
-
-    import tempfile
-    with tempfile.TemporaryDirectory() as tmp:
-        msgpack_bytes = b"\x81\xa4test\xa9partial_parse_payload_bytes_1234567890"
-        parse_key = "service-1/parse-cache/test-tag-fetcher/partial_parse.msgpack"
-        parse_uri = f"s3://{S3_BUCKET}/{parse_key}"
-        s3.put_object(Bucket=S3_BUCKET, Key=parse_key, Body=msgpack_bytes)
-
-        dest = os.path.join(tmp, "hydrated_partial_parse.msgpack")
-        term_log = os.path.join(tmp, "termination-log")
-        fetch_env = {
-            **os.environ,
-            "PARSE_CACHE_S3_URI": parse_uri,
-            "PARSE_CACHE_DEST": dest,
-            "TERMINATION_LOG_PATH": term_log,
-            "S3_ENDPOINT_URL": S3_ENDPOINT,
-            "AWS_ACCESS_KEY_ID": os.getenv("AWS_ACCESS_KEY_ID", "minioadmin"),
-            "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY", "minioadmin"),
-            "AWS_DEFAULT_REGION": os.getenv("AWS_DEFAULT_REGION", "us-east-1"),
-        }
-        fetched = subprocess.run(
-            [sys.executable, "/parse_cache_fetcher.py"], capture_output=True, text=True, env=fetch_env,
-        )
-        assert fetched.returncode == 0, f"parse_cache_fetcher failed:\n{fetched.stderr}"
-
-        with open(dest, "rb") as f:
-            got_bytes = f.read()
-        assert got_bytes == msgpack_bytes, "fetched msgpack bytes differ from the uploaded original"
-
-        with open(term_log) as f:
-            termination = f.read()
-        assert termination == "hydrated", f"expected termination message 'hydrated', got {termination!r}"

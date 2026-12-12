@@ -78,7 +78,7 @@ func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recip
 				fmt.Errorf("refusing to run %s on non-candidate schema %q", op, job.CandidateSchema))
 		}
 		p, err = schemaJobPod(op, job.CandidateSchema)
-		kind, startTimeout, end = recipe.KindSchema, b.startTimeout, b.startTimeout+schemaJobRunTime
+		kind, startTimeout, end = recipe.KindSchema, b.startTimeout, b.JobDeadline(mode, 0)
 		// app=continuo-schema-op is the label installed clusters select on:
 		// the chart's NetworkPolicy lets these pods reach the bundled
 		// warehouse by it.
@@ -86,7 +86,7 @@ func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recip
 			"candidate-schema": labelValue(job.CandidateSchema)}
 	case model.ModeDependentsDrop:
 		p, err = dropPod(job.Schema, job.Table, job.Objects)
-		kind, startTimeout, end = recipe.KindDependentsDrop, dropStartTimeout, dropDeadline
+		kind, startTimeout, end = recipe.KindDependentsDrop, dropStartTimeout, b.JobDeadline(mode, 0)
 		labels = map[string]string{"app": "continuo-dependents-drop"}
 	default:
 		return recipe.Recipe{}, errors.Join(events.ErrPermanent, fmt.Errorf("a %s deployment is no schema Job or dependents drop", mode))

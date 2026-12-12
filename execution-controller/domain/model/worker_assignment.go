@@ -46,25 +46,29 @@ func (d *Deployment) AssignToWorker(workerID string, startBy time.Time) error {
 // workerID that execution-controller held no record of, though run-controller
 // knows it as acknowledged: it holds Job capacity and is starting, as if the
 // worker had not accepted its Run yet, until the worker answers the Claim
-// that asks it what it holds of the attempt. It has no time by which the
-// worker must create a Job, since the Claim creates none.
-func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time) *Deployment {
+// that asks it what it holds of the attempt. No Run of it is written after
+// the rebuild at now, so its start-by time is the latest a Run written before
+// it lets the worker create its Job: startTimeout, the start timeout a launch
+// gives a Run, after now.
+func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time, startTimeout time.Duration) *Deployment {
 	d := NewDeployment(cmd, msgProcID, now)
+	startBy := now.Add(startTimeout)
 	d.status = StatusStarting
-	d.worker = workerAssignment{workerID: workerID}
+	d.worker = workerAssignment{workerID: workerID, startBy: &startBy}
 	return d
 }
 
 // ClaimOnWorker hands a started attempt no worker holds, one an
 // execution-controller of an earlier version ran itself, to the tenant's
-// worker workerID, which a Claim then asks what
-// it holds of the attempt: the worker adopts the attempt's Job, which the
-// Claim describes (AdoptableJobOf), and follows it to its end. The attempt
-// keeps its status and its Job capacity, has no start-by time, since a Claim
-// creates no Job, and counts as not yet accepted by the worker until the
-// worker's Progress says it adopted the Job (MarkAccepted), so the worker's
-// snapshot cannot lose it before that.
-func (d *Deployment) ClaimOnWorker(workerID string) error {
+// worker workerID, which a Claim then asks what it holds of the attempt: the
+// worker adopts the attempt's Job, which the Claim describes
+// (AdoptableJobOf), and follows it to its end. The attempt keeps its status
+// and its Job capacity, and counts as not yet accepted by the worker until
+// the worker's Progress says it adopted the Job (MarkAccepted), so the
+// worker's snapshot cannot lose it before that. Its start-by time is startBy,
+// the claim's moment: the earlier execution-controller created its Job before
+// it, and no Run of it is ever written.
+func (d *Deployment) ClaimOnWorker(workerID string, startBy time.Time) error {
 	if d.RunsOnWorker() {
 		return fmt.Errorf("deployment %s runs on worker %s already", d.id, d.worker.workerID)
 	}
@@ -73,22 +77,25 @@ func (d *Deployment) ClaimOnWorker(workerID string) error {
 	default:
 		return fmt.Errorf("deployment %s in status %q has no Job to claim", d.id, d.status)
 	}
-	d.worker = workerAssignment{workerID: workerID}
+	d.worker = workerAssignment{workerID: workerID, startBy: &startBy}
 	d.deployedAt = nil
 	return nil
 }
 
 // NewStoppingOnWorker rebuilds the record of an attempt a cancel names that
 // execution-controller held no record of: it may be an attempt of the worker
-// workerID whose record was lost,
-// whose Job may still run in the worker's cluster. It is terminating, asked
-// to stop at now, and holds its Job capacity until the worker answers the
-// StopRun that names it. It has no start-by time, since no Run of it is
-// known, so only the worker's answer settles it, never the offline window.
-func NewStoppingOnWorker(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time) *Deployment {
+// workerID whose record was lost, whose Job may still run in the worker's
+// cluster. It is terminating, asked to stop at now, and holds its Job
+// capacity until the worker answers the StopRun that names it, or until its
+// worker stays offline past the moment no pod of it can run
+// (NoPodRunsAfter). No Run of it is written after the rebuild at now, so its
+// start-by time is the latest a Run written before it lets the worker create
+// its Job: startTimeout, the start timeout a launch gives a Run, after now.
+func NewStoppingOnWorker(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time, startTimeout time.Duration) *Deployment {
 	d := NewDeployment(cmd, msgProcID, now)
+	startBy := now.Add(startTimeout)
 	d.status = StatusTerminating
-	d.worker = workerAssignment{workerID: workerID}
+	d.worker = workerAssignment{workerID: workerID, startBy: &startBy}
 	d.recordStopRequest(now)
 	return d
 }
@@ -169,7 +176,8 @@ func (d *Deployment) RunsOnWorker() bool { return d.worker.workerID != "" }
 // version started itself, until it is claimed).
 func (d *Deployment) WorkerID() string { return d.worker.workerID }
 
-// StartBy is the latest time the worker may create the attempt's Job.
+// StartBy is the latest time the worker may create the attempt's Job; nil
+// before the attempt is handed to a worker.
 func (d *Deployment) StartBy() *time.Time { return d.worker.startBy }
 
 // ExitEnding and ExitDigest are the ending and digest of the stored exit
@@ -181,7 +189,7 @@ func (d *Deployment) ExitDigest() string                { return d.worker.exitDi
 // record while its worker has no working connection, offline since
 // OfflineSince: since its connection closed, or since its lease ran out.
 // JobDeadline is the deadline its Run's recipe gave its Job, zero when no Run
-// intent of it is held.
+// intent of it is held or its recipe cannot be read.
 type OfflineStop struct {
 	Deployment   *Deployment
 	OfflineSince time.Time

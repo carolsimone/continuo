@@ -422,7 +422,7 @@ While the run is `cancelling` it holds its schedule (the active-run index covers
 A second `CancelRun` or `CancelActiveRun` of it succeeds and writes nothing.
 
 When a stop goes unanswered — the cancel or a dispatch was lost, a `stopped` report was dead-lettered, a pod does not stop — `run-controller`'s attempt reconcile sends `run.cancelled:v1` again 5 minutes after the stop was requested, then at gaps of 10, 20, 40 and 60 minutes and every 60 minutes after that, naming each unanswered attempt with its Job name.
-execution-controller re-sends the last report of a named attempt whose row has ended, stops one whose row it holds, asks the tenant's worker to stop one it holds no row of when the tenant has a worker (Flow 19: the record is rebuilt `terminating` and named in the StopRun, and only the worker's answer settles it), and otherwise stores and reports `stopped` one it holds no row of.
+execution-controller re-sends the last report of a named attempt whose row has ended, stops one whose row it holds, asks the tenant's worker to stop one it holds no row of when the tenant has a worker (Flow 19: the record is rebuilt `terminating`, with the attempt's `timeout_seconds`, and named in the StopRun, and the worker's answer settles it, or the offline settle once the worker stays offline until no pod of it can run), and otherwise stores and reports `stopped` one it holds no row of.
 A cancel still waiting after 15 minutes counts in `continuo_runs_cancelling_overdue` and is logged at ERROR on each re-send.
 A warehouse statement a deleted pod sent may outlive the pod.
 `CancelRun` (cancel by run id) and `CancelActiveRun` (cancel by schedule name, once per request id) go through the same cancellation transaction.
@@ -514,7 +514,7 @@ sequenceDiagram
     end
     L->>PG: DueStops — cancelling runs with an open stop-requested attempt whose next_check_at ≤ now(), ≤ 100
     loop each such run, one transaction each
-      Note over L,PG: LockStops — its open stop-requested attempts FOR UPDATE SKIP LOCKED<br/>MarkQuestioned each — checks_sent + 1, next_check_at = now() + the next stop window<br/>run_controller_outbox: run.cancelled:v1 naming those attempts
+      Note over L,PG: LockStops — its open stop-requested attempts FOR UPDATE SKIP LOCKED<br/>MarkQuestioned each — checks_sent + 1, next_check_at = now() + the next stop window<br/>run_controller_outbox: run.cancelled:v1 naming those attempts, each with its timeout
     end
     L->>PG: CountCancelling → continuo_runs_cancelling, continuo_runs_cancelling_overdue
   end
@@ -545,7 +545,7 @@ Step by step:
    A grant that returns an error rolls the check back (`run.ErrGrantFailed`) and is tried once more in a new transaction; when it fails again, `Run.FailStalledWithoutGrants` ends a run idle for 10 minutes (`run.StallAfterFailedGrant`) the same way, logged at ERROR with the grant error, so a grant that keeps failing cannot hold its node's queue, and leaves a run idle for less to the next pass, which returns the grant error.
 7. **Cancels sent again.**
    `AttemptRepository.DueStops` reads up to 100 `cancelling` runs with an open stop-requested attempt whose `next_check_at` has passed.
-   For each, a transaction of its own: `LockStops` locks the run's open stop-requested attempts (`FOR UPDATE SKIP LOCKED`) and re-checks that one is due, `MarkQuestioned` moves each to its next stop window (`run.NextStopCheckAfter`: 5 minutes after the stop, then gaps of 10, 20, 40 and 60 minutes, then every 60), and `StopQuestion.Cancel` writes `run.cancelled:v1` naming those attempts with their Job names (see Flow 6).
+   For each, a transaction of its own: `LockStops` locks the run's open stop-requested attempts (`FOR UPDATE SKIP LOCKED`) and re-checks that one is due, `MarkQuestioned` moves each to its next stop window (`run.NextStopCheckAfter`: 5 minutes after the stop, then gaps of 10, 20, 40 and 60 minutes, then every 60), and `StopQuestion.Cancel` writes `run.cancelled:v1` naming those attempts with their Job names and their timeouts (the timeout each node declares in the run's release, else `TASK_TIMEOUT_SECONDS`, as each dispatch carries it) (see Flow 6).
    The pass ends by setting `continuo_runs_cancelling` and `continuo_runs_cancelling_overdue` (`CountCancelling`, overdue after 15 minutes).
 
 The windows (`run.NextCheckAfter`):
@@ -1921,7 +1921,7 @@ sequenceDiagram
   participant K as Kubernetes (the worker's cluster)
 
   R->>EC: consume run.cancelled:v1 (execution-controller-run-cancelled)
-  Note over EC,PG: T2, one transaction: fence the run, lock its open rows<br/>an attempt on the worker whose Run has no number: Run withdrawn (run_cancelled), row done, stopped report<br/>every other attempt on the worker: terminating, the stop recorded<br/>worker_intents: one stop_run per worker (run_id, attempts), no number<br/>a pending or reserved row: done, stopped report (no Run of it was written)<br/>a started row no worker holds: terminating, left for the claim pass (Flow 21)<br/>a named attempt with no row, of a tenant with a worker: rebuilt terminating on it, no start-by time, and named too
+  Note over EC,PG: T2, one transaction: fence the run, lock its open rows<br/>an attempt on the worker whose Run has no number: Run withdrawn (run_cancelled), row done, stopped report<br/>every other attempt on the worker: terminating, the stop recorded<br/>worker_intents: one stop_run per worker (run_id, attempts), no number<br/>a pending or reserved row: done, stopped report (no Run of it was written)<br/>a started row no worker holds: terminating, left for the claim pass (Flow 21)<br/>a named attempt with no row, of a tenant with a worker: rebuilt terminating on it, its start-by time the start timeout after now, and named too
   EC->>PG: commit, then NOTIFY worker_intents (tenant/worker)
   Note over EC,PG: the instance holding the worker's lease numbers the StopRun in order with the worker's other intents
   EC->>W: Intent(number, epoch, StopRun: run, attempts)
@@ -1950,7 +1950,7 @@ Step by step:
 
 - A `pending` or `reserved` row of the run ends `stopped` in the cancel's transaction and is reported at once: no Run of it was written, so no Job of it exists.
 - A started row no worker holds, an attempt an execution-controller of an earlier version started itself, moves to `terminating` with the stop recorded and is named in no StopRun; the pass that claims such rows from the tenant's worker writes it a Claim and then a Stop (Flow 21), and the worker deletes the Job it adopted.
-- An attempt the cancel names that has no row is rebuilt `terminating` on the tenant's worker (`model.NewStoppingOnWorker`: the stop recorded, no start-by time) and named in the StopRun, so only the worker's answer settles it, never the offline settle below; with no worker of the tenant it is stored `stopped` and reported at once.
+- An attempt the cancel names that has no row is rebuilt `terminating` on the tenant's worker (`model.NewStoppingOnWorker`: the stop recorded, the cancel's `timeout_seconds` as the task's timeout, the start timeout after the rebuild as its start-by time) and named in the StopRun, so the worker's answer settles it, or the offline settle below once no pod of it can run; with no worker of the tenant it is stored `stopped` and reported at once.
 - A worker that is offline when the cancel commits keeps its Jobs running until it returns.
   It receives the StopRun after its snapshot on the next connection, stops the Jobs, and its records settle the attempts.
 - A worker that stays offline: every 30 seconds execution-controller settles each `terminating` attempt of a worker with no working connection once its start-by time plus the deadline its Run's recipe gave its Job (the start timeout plus the task's timeout) and 30 seconds has passed, since Kubernetes' Job deadline means no pod of it can run.
@@ -2037,7 +2037,7 @@ Step by step:
 
 1. Every 30 seconds (`earlier_attempts_claimer`, `workerreports.Service.ClaimEarlierAttempts`) execution-controller takes, one transaction each, every started deployment no worker holds: `DeploymentRepository.LockEarlierAttempt` locks the first row, by id, that is `starting`, `running` or `terminating` with no `worker_id`, whatever its mode, skipping a row another transaction holds, and reads the in-flight index, so once every such row is claimed a pass reads only the rows that hold Job capacity.
 2. The row goes to its tenant's worker (`WorkerOf`); a tenant with no worker leaves it for a later pass.
-   `Deployment.ClaimOnWorker` sets the worker, clears `deployed_at` and gives it no start-by time, keeping its status and its Job capacity: the worker's snapshot cannot fail it `job_missing` until the worker's Progress records the adoption, and neither the unanswered Run settler nor the offline settle, which both need a start-by time, judges it.
+   `Deployment.ClaimOnWorker` sets the worker, clears `deployed_at` and gives it the claim's moment as its start-by time, keeping its status and its Job capacity: the worker's snapshot cannot fail it `job_missing` until the worker's Progress records the adoption, the unanswered Run settler, which reads only rows with a Run intent, never judges it, and the offline settle counts its window from the claim, with the deadline the recipe of its mode carries (`ports.JobDeadlines`).
 3. The same transaction writes a Claim of the attempt (`AddClaim`) and, for a `terminating` row, whose run was cancelled, a Stop after it (`AddStop`); every instance is told once it commits.
 4. The instance holding the worker's lease numbers and sends the Claim, naming the Job the worker may adopt (`model.AdoptableJobOf`, which the intent sender computes from the row: nothing new is stored).
    A schema Job's or a dependents drop's try always ran on the worker, so its Claim names no Job.

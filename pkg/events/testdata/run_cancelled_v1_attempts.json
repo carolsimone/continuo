@@ -12,7 +12,8 @@
         {
           "task_id": "3e41c7d2-5a98-4b36-8f10-2d7e9a4c6b15",
           "attempt": 0,
-          "job_name": "service-1-e2e-schema-table-a-7f3e1a2b"
+          "job_name": "service-1-e2e-schema-table-a-7f3e1a2b",
+          "timeout_seconds": 3600
         },
         {
           "task_id": "9b07e5a3-1c64-4d82-b9f7-3a5c8e0d2f46",
@@ -36,7 +37,8 @@
         {
           "task_id": "3e41c7d2-5a98-4b36-8f10-2d7e9a4c6b15",
           "attempt": 0,
-          "job_name": "service-1-e2e-schema-table-a-7f3e1a2b"
+          "job_name": "service-1-e2e-schema-table-a-7f3e1a2b",
+          "timeout_seconds": 3600
         },
         {
           "task_id": "9b07e5a3-1c64-4d82-b9f7-3a5c8e0d2f46",

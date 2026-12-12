@@ -135,7 +135,7 @@ func (f *fenceFlow) earlierAttempt(status model.Status) *model.Deployment {
 }
 
 func (f *fenceFlow) handler() *handlers.RunCancelledHandler {
-	return handlers.NewRunCancelledHandler(f.metrics, f.logger, f.notified)
+	return handlers.NewRunCancelledHandler(f.metrics, f.logger, f.notified, testStartTimeout)
 }
 
 func (f *fenceFlow) event(attempts ...events.AttemptRef) events.RunCancelled {
@@ -582,7 +582,7 @@ func TestRunCancelled_WaitsForADispatchThatMayStoreAnAttemptOfTheRun(t *testing.
 	u := postgres.NewPostgresUnitOfWork(f.db, f.logger)
 	require.NoError(t, u.Begin(ctx))
 	t.Cleanup(func() { _ = u.Rollback() })
-	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, f.metrics, false, f.logger).Handle(ctx, u, evt, uuid.Nil))
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, f.metrics, false, testStartTimeout, f.logger).Handle(ctx, u, evt, uuid.Nil))
 
 	fenced := f.inTx(func(fu *postgres.PostgresUnitOfWork) error {
 		return f.handler().Handle(ctx, fu, f.event(), uuid.Nil)
@@ -619,7 +619,7 @@ func TestTaskDispatch_WaitsForAFenceInProgressAndMeetsIt(t *testing.T) {
 
 	evt := f.dispatchOf()
 	dispatched := f.inTx(func(du *postgres.PostgresUnitOfWork) error {
-		return handlers.NewTaskDispatchHandler(fakeResolver{}, f.metrics, false, f.logger).Handle(ctx, du, evt, uuid.Nil)
+		return handlers.NewTaskDispatchHandler(fakeResolver{}, f.metrics, false, testStartTimeout, f.logger).Handle(ctx, du, evt, uuid.Nil)
 	})
 	assert.True(t, f.waitForAdvisoryWaiter(), "the dispatch waits for the fence's run lock")
 	dispatchErr, early := waitOrNot(dispatched)

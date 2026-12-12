@@ -19,20 +19,24 @@ func earlierAttempt(status model.Status, deployed time.Time) *model.Deployment {
 
 // A started attempt an execution-controller of an earlier version ran itself
 // is claimed from the tenant's worker: it runs on that worker from now, with
-// no start-by time, as an attempt whose Claim the worker has not answered
-// yet, so the worker's snapshot cannot lose it before the worker adopts its
-// Job; it keeps its status and its Job capacity.
+// the claim's moment as its start-by time (that execution-controller created
+// its Job before it, and no Run of it is ever written), as an attempt whose
+// Claim the worker has not answered yet, so the worker's snapshot cannot lose
+// it before the worker adopts its Job; it keeps its status and its Job
+// capacity.
 func TestDeployment_ClaimOnWorkerHandsAStartedEarlierAttemptToTheWorker(t *testing.T) {
 	deployed := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
 	for _, status := range []model.Status{model.StatusStarting, model.StatusRunning, model.StatusTerminating} {
 		d := earlierAttempt(status, deployed)
 		require.False(t, d.RunsOnWorker())
 
-		require.NoError(t, d.ClaimOnWorker("worker"), status)
+		claimedAt := deployed.Add(30 * time.Minute)
+		require.NoError(t, d.ClaimOnWorker("worker", claimedAt), status)
 
 		assert.True(t, d.RunsOnWorker(), status)
 		assert.Equal(t, "worker", d.WorkerID(), status)
-		assert.Nil(t, d.StartBy(), "a Claim creates no Job, so it has no start-by time")
+		require.NotNil(t, d.StartBy(), status)
+		assert.Equal(t, claimedAt, *d.StartBy(), "no Job of it is created after the claim")
 		assert.Nil(t, d.DeployedAt(), "the worker has not adopted its Job yet")
 		assert.Equal(t, status, d.Status())
 		assert.True(t, d.Status().InFlight(), "it keeps its Job capacity")
@@ -46,11 +50,11 @@ func TestDeployment_ClaimOnWorkerHandsAStartedEarlierAttemptToTheWorker(t *testi
 func TestDeployment_ClaimOnWorkerRefusesAnyOtherAttempt(t *testing.T) {
 	now := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
 	for _, status := range []model.Status{model.StatusPending, model.StatusReserved, model.StatusDone, model.StatusFailed} {
-		assert.Error(t, earlierAttempt(status, now).ClaimOnWorker("worker"), status)
+		assert.Error(t, earlierAttempt(status, now).ClaimOnWorker("worker", now), status)
 	}
 	held := model.NewDeployment(deployableCmd(), nil, now)
 	require.NoError(t, held.Reserve())
 	require.NoError(t, handToWorker(held, now))
-	assert.Error(t, held.ClaimOnWorker("other"), "an attempt a worker holds")
+	assert.Error(t, held.ClaimOnWorker("other", now), "an attempt a worker holds")
 	assert.Equal(t, "worker", held.WorkerID())
 }

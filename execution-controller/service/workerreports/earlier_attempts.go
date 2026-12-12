@@ -14,10 +14,12 @@ import (
 
 // ClaimEarlierAttempts claims from its tenant's worker every attempt an
 // execution-controller of an earlier version started itself: a started
-// deployment (starting, running or terminating) no worker holds. Each is claimed in a transaction of its own: it is handed
-// to the worker as an attempt whose Claim the worker has not answered yet
-// (model.Deployment.ClaimOnWorker), and a Claim of it is written, which the
-// worker answers by adopting the attempt's Job (the Claim names it,
+// deployment (starting, running or terminating) no worker holds. Each is
+// claimed in a transaction of its own: it is handed to the worker as an
+// attempt whose Claim the worker has not answered yet
+// (model.Deployment.ClaimOnWorker, its start-by time the claim's moment, since
+// that execution-controller created its Job before it), and a Claim of it is
+// written, which the worker answers by adopting the attempt's Job (the Claim names it,
 // model.AdoptableJobOf) and following it to its end; a terminating attempt,
 // whose run was cancelled, also gets a Stop after its Claim, so the worker
 // deletes the Job it adopted. Every instance is told of the intents once the
@@ -60,7 +62,7 @@ func (s *Service) claimEarlierAttempt(ctx context.Context, skip []uuid.UUID) (uu
 		if err != nil || !hasWorker {
 			return err
 		}
-		if err := d.ClaimOnWorker(workerID); err != nil {
+		if err := d.ClaimOnWorker(workerID, s.now()); err != nil {
 			return err
 		}
 		if err := u.DeploymentsRepo().Save(ctx, d); err != nil {

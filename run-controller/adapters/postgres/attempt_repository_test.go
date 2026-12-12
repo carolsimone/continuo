@@ -487,8 +487,9 @@ func uniqueRefs(refs []repository.RunRef) map[repository.RunRef]struct{} {
 }
 
 // LockStops returns the cancel the run was given and every open attempt asked
-// to stop, with how often each was re-sent; an attempt that ended is not
-// named, and a run that is not cancelling yields nothing.
+// to stop, with how often each was re-sent and the task timeout its node
+// declares in the run's release (none when it declares none); an attempt that
+// ended is not named, and a run that is not cancelling yields nothing.
 func TestAttemptRepository_LockStopsCarriesTheRunsCancelAndItsOpenStops(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
@@ -515,7 +516,12 @@ func TestAttemptRepository_LockStopsCarriesTheRunsCancelAndItsOpenStops(t *testi
 	f.makeStopsDue(t, time.Minute)
 	_, err := db.Exec(`UPDATE task_attempts SET checks_sent = 2 WHERE task_id = $1 AND attempt = 0`, b.TaskID)
 	require.NoError(t, err)
-	want := []run.StopTarget{{TaskID: a.TaskID, Attempt: 0, JobName: jobA}, {TaskID: b.TaskID, Attempt: 0, JobName: jobB, ChecksSent: 2}}
+	_, err = db.Exec(`UPDATE topology_nodes n SET timeout_seconds = 5400 FROM runs s
+		WHERE s.run_id = $1 AND n.tenant_id = s.tenant_id AND n.release_id = s.release_id AND n.node_key = 'e2e_schema.ftable_a'`, f.r.RunID())
+	require.NoError(t, err)
+	declared := 5400
+	want := []run.StopTarget{{TaskID: a.TaskID, Attempt: 0, JobName: jobA, DeclaredTimeoutSeconds: &declared},
+		{TaskID: b.TaskID, Attempt: 0, JobName: jobB, ChecksSent: 2}}
 	slices.SortFunc(want, func(x, y run.StopTarget) int { return strings.Compare(x.TaskID.String(), y.TaskID.String()) })
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
 		_, found, err := u.Attempts().LockStops(ctx, repository.RunRef{TenantID: "stops-" + uuid.NewString(), RunID: f.r.RunID()})
@@ -629,7 +635,8 @@ func TestAttemptReconcile_AResentCancelMovesEachStopToItsNextWindow(t *testing.T
 }
 
 // The re-sent cancel is stored as a run.cancelled:v1 row that names every
-// attempt of the run asked to stop that has not answered, each with its Job,
+// attempt of the run asked to stop that has not answered, each with its Job
+// and its timeout (here the install's default, since no node declares one),
 // so execution-controller can stop an attempt it holds no row for.
 func TestAttemptReconcile_AResentCancelRowNamesTheUnansweredAttempts(t *testing.T) {
 	ctx := context.Background()
@@ -651,7 +658,8 @@ func TestAttemptReconcile_AResentCancelRowNamesTheUnansweredAttempts(t *testing.
 	require.Len(t, requested, 2, "both running attempts were asked to stop")
 	stops := make([]pkgevents.CancelledAttempt, 0, len(requested))
 	for _, a := range requested {
-		stops = append(stops, pkgevents.CancelledAttempt{TaskID: a.TaskID, Attempt: a.Attempt, JobName: a.JobName})
+		stops = append(stops, pkgevents.CancelledAttempt{TaskID: a.TaskID, Attempt: a.Attempt, JobName: a.JobName,
+			TimeoutSeconds: int64(testTaskDefaults.Timeout / time.Second)})
 	}
 	loop := attemptreconcile.New(scopedUoW(db, tenant), testTaskDefaults, noRunMetrics{}, nil, discardLogger())
 

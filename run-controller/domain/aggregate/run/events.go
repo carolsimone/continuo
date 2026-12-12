@@ -44,7 +44,18 @@ type RunCancelled struct {
 	Name               string
 	By                 string
 	CancellationReason string
-	Attempts           []StopTarget
+	Attempts           []CancelledAttempt
+}
+
+// CancelledAttempt is one attempt a cancel names: its task, its number, the
+// Kubernetes Job that runs it, and how long its container may run, the
+// timeout its dispatch carries (TaskTimeout), from which execution-controller
+// tells when no pod of an attempt it holds no record of can still run.
+type CancelledAttempt struct {
+	TaskID  uuid.UUID
+	Attempt int32
+	JobName string
+	Timeout time.Duration
 }
 
 func (RunCancelled) runDomainEvent()    {}

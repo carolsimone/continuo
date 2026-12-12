@@ -699,7 +699,7 @@ func (r *deploymentsRepository) lockOffline(ctx context.Context, only *uuid.UUID
 		if l.Recipe != nil {
 			rec, err := recipe.Decode(l.Recipe)
 			if err != nil {
-				r.logger.Warn("The recipe of an attempt's Run intent cannot be read; the attempt is not settled while its worker is offline",
+				r.logger.Warn("The recipe of an attempt's Run intent cannot be read; its Job's deadline is the one the recipe of its mode carries",
 					"attempt", d.ID(), "error", err)
 			} else {
 				stop.JobDeadline = time.Duration(rec.Job.DeadlineSeconds) * time.Second

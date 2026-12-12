@@ -17,9 +17,12 @@ type RunCancelled struct {
 	Attempts    []AttemptRef
 }
 
-// AttemptRef names one attempt of a cancelled run and the Job that runs it.
+// AttemptRef names one attempt of a cancelled run, the Job that runs it, and
+// TimeoutSeconds, how long its container may run (0 when the cancel names no
+// timeout).
 type AttemptRef struct {
-	TaskID  string
-	Attempt int
-	JobName string
+	TaskID         string
+	Attempt        int
+	JobName        string
+	TimeoutSeconds int64
 }

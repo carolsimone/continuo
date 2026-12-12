@@ -85,7 +85,8 @@ func translateRunEvent(evt run.DomainEvent, msgProcID uuid.UUID) (*pkgoutbox.Ent
 	case run.RunCancelled:
 		attempts := make([]pkgevents.CancelledAttempt, 0, len(e.Attempts))
 		for _, a := range e.Attempts {
-			attempts = append(attempts, pkgevents.CancelledAttempt{TaskID: a.TaskID.String(), Attempt: a.Attempt, JobName: a.JobName})
+			attempts = append(attempts, pkgevents.CancelledAttempt{TaskID: a.TaskID.String(), Attempt: a.Attempt, JobName: a.JobName,
+				TimeoutSeconds: int64(a.Timeout / time.Second)})
 		}
 		payload, err := json.Marshal(pkgevents.RunCancelled{
 			RunID:       e.ID.String(),

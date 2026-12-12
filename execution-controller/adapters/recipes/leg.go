@@ -104,7 +104,7 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	if err != nil {
 		return workerconn.RunPlan{}, fmt.Errorf("job %s: start timeout: %w", params.JobName, err)
 	}
-	deadline, err := recipeSeconds(b.deadline(b.legTimeout))
+	deadline, err := recipeSeconds(int64(b.JobDeadline(mode, 0).Seconds()))
 	if err != nil {
 		return workerconn.RunPlan{}, fmt.Errorf("job %s: deadline: %w", params.JobName, err)
 	}
