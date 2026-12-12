@@ -74,6 +74,22 @@ func TestSingleNodeRunLatest(t *testing.T) {
 	verifySchedulerSucceeded(t, ctx, clients, runID)
 	t.Log("Single-node run reached 'succeeded'")
 
+	// The task's dbt container ran with its project's own warehouse login:
+	// the worker mapped the recipe's warehouse role for service-1 to its
+	// Secret (warehouse-logins.sh), and no other Secret reached it.
+	containers := jobContainersOf(t, ctx, "run-id="+runID.String())
+	require.Contains(t, containers, "dbt-job")
+	assert.Equal(t, []string{"continuo-warehouse-" + targetProject}, containers["dbt-job"].EnvFrom,
+		"the task runs with its project's own login")
+	assert.Empty(t, containers["dbt-job"].Keys, "a dbt task reads no key of a Secret")
+	// In the warehouse the table belongs to service-1's own login: setup.sh
+	// loaded it as that login, and the run loaded it again, which only its
+	// owner may do now that no project's login acts as a shared one.
+	var owner string
+	require.NoError(t, clients.dbtDB.GetContext(ctx, &owner,
+		`SELECT tableowner FROM pg_tables WHERE schemaname = $1 AND tablename = $2`, targetSchema, targetTable))
+	assert.Equal(t, warehouseLoginOf(targetProject), owner, "the project's own login owns its table")
+
 	// Assert exactly one task was dispatched.
 	t.Log("Verifying tasks has exactly 1 row...")
 	var taskCount int

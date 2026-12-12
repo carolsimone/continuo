@@ -32,4 +32,7 @@ type CompileRequested struct {
 	// release check's compile Job lays over the project before compiling; empty for
 	// every production release.
 	SourceOverlayURI string
+	// Fix is true for a fix's release check, whose compile runs dbt with the
+	// project's verify login.
+	Fix bool
 }

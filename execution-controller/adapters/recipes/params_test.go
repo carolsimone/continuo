@@ -13,7 +13,6 @@ import (
 // A python-node task's recipe runs the node's own image with the harness's
 // environment.
 func TestTaskRecipe_APythonNodeRunsItsOwnImage(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 
 	plan, err := testBuilder().TaskRecipe(deploy.JobSpec{
 		JobName:        "run-py-probe",

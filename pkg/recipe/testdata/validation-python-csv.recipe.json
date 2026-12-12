@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "job": {
     "name": "validate-sales-fx-csv-669e6eb5",
     "kind": "validation",
@@ -14,7 +14,8 @@
     },
     "start_timeout_seconds": 900,
     "deadline_seconds": 2700,
-    "stop_on_start_error": true
+    "stop_on_start_error": true,
+    "project": "sales"
   },
   "scratch": [
     "candidate",
@@ -72,29 +73,14 @@
         {
           "name": "CANDIDATE_TABLES",
           "value": "[[\"analytics\",\"stg_orders\"]]"
-        },
-        {
-          "name": "S3_ENDPOINT_URL",
-          "value": "http://minio:9000"
-        },
-        {
-          "name": "AWS_DEFAULT_REGION",
-          "value": "us-east-1"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
-      ],
-      "secret_keys": [
+      "roles": [
         {
-          "env": "AWS_ACCESS_KEY_ID",
-          "secret": "continuo-job-s3",
-          "key": "AWS_ACCESS_KEY_ID"
+          "name": "warehouse"
         },
         {
-          "env": "AWS_SECRET_ACCESS_KEY",
-          "secret": "continuo-job-s3",
-          "key": "AWS_SECRET_ACCESS_KEY"
+          "name": "csv_source"
         }
       ],
       "mounts": [

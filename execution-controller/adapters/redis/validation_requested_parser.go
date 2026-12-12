@@ -17,6 +17,8 @@ import (
 // identity arrives under the "unique_id" key.
 type validationRequestedDTO struct {
 	ReleaseID       string                    `json:"release_id"`
+	Project         string                    `json:"project"`
+	Fix             bool                      `json:"fix"`
 	Mode            string                    `json:"mode"`
 	Nodes           []validationRequestedNode `json:"nodes"`
 	NodeIDsInOrder  []string                  `json:"node_ids_in_order"`
@@ -136,6 +138,8 @@ func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested,
 		TenantID:        tenantID,
 		OutboxEntryID:   outboxEntryID,
 		ReleaseID:       dto.ReleaseID,
+		Project:         dto.Project,
+		Fix:             dto.Fix,
 		Mode:            dto.Mode,
 		Nodes:           nodes,
 		NodeIDsInOrder:  dto.NodeIDsInOrder,

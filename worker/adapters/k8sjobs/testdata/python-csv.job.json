@@ -52,11 +52,37 @@
             "envFrom": [
               {
                 "secretRef": {
-                  "name": "continuo-warehouse"
+                  "name": "warehouse-crm"
                 }
               }
             ],
             "env": [
+              {
+                "name": "AWS_ACCESS_KEY_ID",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "continuo-job-s3",
+                    "key": "access-key-id"
+                  }
+                }
+              },
+              {
+                "name": "AWS_SECRET_ACCESS_KEY",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "continuo-job-s3",
+                    "key": "secret-access-key"
+                  }
+                }
+              },
+              {
+                "name": "AWS_DEFAULT_REGION",
+                "value": "us-east-1"
+              },
+              {
+                "name": "S3_ENDPOINT_URL",
+                "value": "http://minio:9000"
+              },
               {
                 "name": "NODE_ID",
                 "value": "analytics.churn_score"
@@ -76,32 +102,6 @@
               {
                 "name": "CONTENT_HASH",
                 "value": "sha256:5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3a"
-              },
-              {
-                "name": "S3_ENDPOINT_URL",
-                "value": "http://minio:9000"
-              },
-              {
-                "name": "AWS_DEFAULT_REGION",
-                "value": "us-east-1"
-              },
-              {
-                "name": "AWS_ACCESS_KEY_ID",
-                "valueFrom": {
-                  "secretKeyRef": {
-                    "name": "continuo-job-s3",
-                    "key": "s3-access-key-id"
-                  }
-                }
-              },
-              {
-                "name": "AWS_SECRET_ACCESS_KEY",
-                "valueFrom": {
-                  "secretKeyRef": {
-                    "name": "continuo-job-s3",
-                    "key": "s3-secret-access-key"
-                  }
-                }
               }
             ],
             "resources": {},

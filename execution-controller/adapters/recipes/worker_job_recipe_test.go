@@ -20,11 +20,11 @@ var goldenWorkerJobs = []struct {
 	mode model.Mode
 	job  command.WorkerJob
 }{
-	{"schema-create", model.ModeSchemaCreate, command.WorkerJob{TenantID: "default", ReleaseID: "rel-669e6eb5",
+	{"schema-create", model.ModeSchemaCreate, command.WorkerJob{TenantID: "default", Project: "sales", ReleaseID: "rel-669e6eb5",
 		CandidateSchema: "_candidate_e2e_rel_669e6eb5", Gates: "validation", Try: 1, JobName: "ensure-schema-candidate-e2e-rel-669e6eb5-0a1b2c3d"}},
-	{"schema-drop", model.ModeSchemaDrop, command.WorkerJob{TenantID: "default", ReleaseID: "rel-669e6eb5",
+	{"schema-drop", model.ModeSchemaDrop, command.WorkerJob{TenantID: "default", Project: "sales", ReleaseID: "rel-669e6eb5",
 		CandidateSchema: "_candidate_e2e_rel_669e6eb5", Try: 2, JobName: "drop-schema-candidate-e2e-rel-669e6eb5-4e5f6a7b"}},
-	{"dependents-drop", model.ModeDependentsDrop, command.WorkerJob{TenantID: "default", DropFor: "6f1c3b0e-0000-4000-8000-000000000009",
+	{"dependents-drop", model.ModeDependentsDrop, command.WorkerJob{TenantID: "default", Project: "sales", DropFor: "6f1c3b0e-0000-4000-8000-000000000009",
 		Schema: "analytics", Table: "fx_rates", Objects: []string{"bi.fx_rates_report"}, Try: 1,
 		JobName: "drop-dependents-analytics-fx-rates-8c9d0e1f"}},
 }
@@ -46,17 +46,17 @@ func TestTheRecipeOfEachWorkerJobIsItsGoldenRecipe(t *testing.T) {
 }
 
 // A schema Job runs one plain command of the validation image, the op on the
-// candidate schema, with the warehouse Secret and nothing else: no storage
+// candidate schema, with the project's login and nothing else: no storage
 // keys, no SQL, no table. A dependents drop runs the drop op on the objects, under
 // the 55 seconds its seed load waits for it.
-func TestAWorkerJobRunsItsOpWithTheWarehouseSecretAlone(t *testing.T) {
+func TestAWorkerJobRunsItsOpWithTheProjectsLoginAlone(t *testing.T) {
 	create, err := goldenBuilder().WorkerJobRecipe(model.ModeSchemaCreate, goldenWorkerJobs[0].job)
 	require.NoError(t, err)
 	require.Len(t, create.Containers, 1)
 	c := create.Main()
 	assert.Equal(t, "schema-job", c.Name)
 	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, c.Command)
-	assert.Equal(t, []string{"continuo-warehouse-validation"}, c.Secrets)
+	assert.Equal(t, []recipe.Role{ownLogin}, c.Roles)
 	assert.ElementsMatch(t, []recipe.EnvVar{{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_e2e_rel_669e6eb5"},
 		{Name: "VALIDATION_OP", Value: "ensure_schema"}}, c.Env)
 	assert.Equal(t, recipe.ProfileNonroot, c.Profile)

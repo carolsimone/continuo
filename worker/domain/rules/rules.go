@@ -1,14 +1,19 @@
 // Package rules holds the worker's rules about what a recipe may ask for and
 // what the containers of a pod may receive and write, which it checks from a
-// recipe alone, knowing nothing of dbt or node kinds. A container "with a
-// secret" is one that reads a Secret, whole or by key; its secrets are the
-// names of those Secrets.
+// recipe and the worker's settings alone, knowing nothing of dbt or node
+// kinds. A container "with a secret" is one that names a secret role; its
+// secrets are its roles (recipe.Role.String), which within one Job, of one
+// project, each map to one Secret.
 //
 //   - Images: every image is named by a sha256 digest, so no one can move it to
 //     other content (image_without_digest), and lies under a repository the
 //     worker's settings allow (image_not_allowed).
 //   - Time: the Job's deadline is at most the worker's maximum
 //     (deadline_over_cap).
+//   - Secret roles: every role a container names maps to a Secret for the
+//     recipe's project in the worker's settings (unknown_secret_role). There
+//     is no default login: a project with no mapping runs no container that
+//     names a role.
 //   - Stamped files: a file a container with a secret reads reaches it only
 //     once its stamp matched (domain/stamp), so code changed on continuo's
 //     side never runs with the tenant's login. Two kinds of container are left
@@ -32,6 +37,7 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/domain/secretroles"
 )
 
 // Rules are the worker's rules, with the images of continuo's own it knows.
@@ -52,13 +58,18 @@ type Rules struct {
 	// MaxDeadlineSeconds is the longest deadline a recipe may give its Job
 	// (WORKER_MAX_DEADLINE_SECONDS); 0 allows none.
 	MaxDeadlineSeconds uint32
+	// SecretRoles maps each project's secret roles to Secrets
+	// (WORKER_SECRET_ROLES); none maps no role.
+	SecretRoles secretroles.Map
 }
 
 // Check returns the first rule r breaks, and true, checking in this order:
 // every image is named by a sha256 digest (image_without_digest), every image
 // lies under an allowed repository (image_not_allowed), the Job's deadline is
-// at most MaxDeadlineSeconds (deadline_over_cap), and the shared folders
-// (Folders). The zero Rules allow no image and no deadline.
+// at most MaxDeadlineSeconds (deadline_over_cap), every role of a container
+// maps to a Secret for the Job's project (unknown_secret_role), and the
+// shared folders (Folders). The zero Rules allow no image, no deadline and no
+// role.
 func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 	for _, c := range r.Containers {
 		if _, digest, _ := strings.Cut(c.Image, "@"); !sha256Digest.MatchString(digest) {
@@ -80,6 +91,17 @@ func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 		// it reaches continuo's side, which keeps none of the worker's settings.
 		return Refusal{Rule: pkgmodel.WorkerRefusalDeadlineOverCap, Text: fmt.Sprintf(
 			"the Job's deadline of %d seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)", r.Job.DeadlineSeconds)}, true
+	}
+	for _, c := range r.Containers {
+		for _, role := range c.Roles {
+			if _, ok := rs.SecretRoles.Find(r.Job.Project, role); !ok {
+				// The text names the setting, the role and the project, all of
+				// which continuo's side knows, and no Secret of the tenant's.
+				return Refusal{Rule: pkgmodel.WorkerRefusalUnknownSecretRole, Text: fmt.Sprintf(
+					"container %s names the role %s, which the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the project %s",
+					c.Name, role, r.Job.Project)}, true
+			}
+		}
 	}
 	return rs.Folders(r)
 }
@@ -108,8 +130,8 @@ type Refusal struct {
 func (r Refusal) Sentence() string { return "refused (" + string(r.Rule) + "): " + r.Text }
 
 // Folders returns the refusal of r, and true, when a container writes a
-// scratch folder that a container with a secret reads, without being one of
-// the worker's own steps or carrying every secret of that container, outside
+// scratch folder that a container with a secret role reads, without being one
+// of the worker's own steps or carrying every role of that container, outside
 // a Job that runs a fix's code: folder_refused, naming the first such writer, in
 // the order of r's containers.
 func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
@@ -117,7 +139,7 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 		return Refusal{}, false
 	}
 	for _, reader := range r.Containers {
-		held := Secrets(reader)
+		held := Roles(reader)
 		if len(held) == 0 {
 			continue
 		}
@@ -126,9 +148,9 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 				if writer.Name == reader.Name || !writes(writer, m.Scratch) || rs.copyStep(writer) {
 					continue
 				}
-				if missing := missingSecret(held, Secrets(writer)); missing != "" {
+				if missing := missingRole(held, Roles(writer)); missing != "" {
 					return Refusal{Rule: pkgmodel.WorkerRefusalFolderRefused, Text: fmt.Sprintf(
-						"container %s writes the folder %s, which container %s reads with the Secret %s",
+						"container %s writes the folder %s, which container %s reads with the role %s",
 						writer.Name, m.Scratch, reader.Name, missing)}, true
 				}
 			}
@@ -137,10 +159,10 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 	return Refusal{}, false
 }
 
-// Stamped returns the ids of r's inputs that reach a container with a secret
+// Stamped returns the ids of r's inputs that reach a container with a role
 // only once their stamp matched: every input such a container reads, outside
 // a Job that runs a fix's code, but one the recipe names no stamp for that only
-// containers of continuo's own images read with a secret.
+// containers of continuo's own images read with a role.
 func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	out := map[string]bool{}
 	if r.Job.Fix {
@@ -149,7 +171,7 @@ func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	for _, f := range r.Inputs {
 		readers, ownOnly := 0, true
 		for _, c := range r.Containers {
-			if len(Secrets(c)) == 0 || !mounts(c, f.Scratch) {
+			if len(Roles(c)) == 0 || !mounts(c, f.Scratch) {
 				continue
 			}
 			readers++
@@ -172,19 +194,19 @@ func (rs Rules) copyStep(c recipe.Container) bool {
 		len(c.Command) == 3 && c.Command[0] == "/continuo-dbt" && c.Command[1] == "install"
 }
 
-// Secrets are the names of the Secrets c reads, whole or by key, sorted and
-// each named once.
-func Secrets(c recipe.Container) []string {
-	out := slices.Clone(c.Secrets)
-	for _, k := range c.SecretKeys {
-		out = append(out, k.Secret)
+// Roles are the roles c names (recipe.Role.String), sorted and each named
+// once.
+func Roles(c recipe.Container) []string {
+	out := make([]string, 0, len(c.Roles))
+	for _, role := range c.Roles {
+		out = append(out, role.String())
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
 
-// missingSecret is the first of held that has does not hold, or "".
-func missingSecret(held, has []string) string {
+// missingRole is the first of held that has does not hold, or "".
+func missingRole(held, has []string) string {
 	for _, s := range held {
 		if !slices.Contains(has, s) {
 			return s

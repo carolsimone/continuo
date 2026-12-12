@@ -267,7 +267,11 @@ func (r *stubDeploymentsRepo) LockOfflineTry(context.Context, uuid.UUID) (model.
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+func (r *stubDeploymentsRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
+	return "", "", false, nil
+}
+
+func (r *stubDeploymentsRepo) CompiledProject(context.Context, string) (string, bool, error) {
 	return "", false, nil
 }
 

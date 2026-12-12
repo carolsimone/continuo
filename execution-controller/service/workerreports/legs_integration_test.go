@@ -229,6 +229,33 @@ func TestExit_AValidationWhoseCompiledSQLDoesNotMatchItsStampFailsRecipeRefused(
 	assert.Equal(t, "failed", results[1]["aggregate_status"])
 }
 
+// A fix's compile whose verify login its project does not map is refused by
+// the worker before any Job: the node fails recipe_refused with the worker's
+// sentence, and the compile leg's result carries that sentence as its
+// error_detail, which release-controller makes the release check's failure
+// detail, so the fix's release check fails naming warehouse_verify and the
+// project.
+func TestExit_AFixsCompileRefusedForItsVerifyLoginFailsTheLegNamingTheRole(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.handedLeg(t, model.ModeCompile, time.Now().Add(15*time.Minute))
+	text := "refused (unknown_secret_role): container compile names the role warehouse_verify, which the worker's settings " +
+		"(WORKER_SECRET_ROLES) map to no Secret for the project sales"
+	rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalUnknownSecretRole,
+		PlatformText: text, Digest: "sha256:" + uuid.NewString()}
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+	got := f.load(t, d.ID())
+	assert.Equal(t, "failed", got.Outcome())
+	assert.Equal(t, model.StatusDone, got.Status(), "no other try")
+	assert.Equal(t, pkgmodel.FailureReasonRecipeRefused, got.Facts().Reason)
+	agg := f.legAggregate(t, model.ModeCompile, d.ReleaseID())
+	assert.Equal(t, "failed", agg["status"])
+	assert.Equal(t, text, agg["error_detail"], "the leg's result names the role the worker refused")
+	assert.Equal(t, true, agg["recipe_refused"], "release-controller rejects it recipe_refused, which no model call fixes")
+}
+
 // A seed build's dependents check findings, which the check's init container
 // printed, travel on the seed-build leg's result, and the leg's result never
 // depends on them.

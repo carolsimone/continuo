@@ -7,8 +7,8 @@
 export type ParseFailureKind = 'invalid_sql' | 'unqualified_reference' | 'invalid_contract' | 'invalid_artifact' | 'internal';
 export const PARSE_FAILURE_KINDS: readonly ParseFailureKind[] = ['invalid_sql', 'unqualified_reference', 'invalid_contract', 'invalid_artifact', 'internal'];
 
-export type RejectReason = 'compile_failed' | 'parse_rehearsal_failed' | 'artifact_upload_failed' | 'invalid_sql' | 'unqualified_reference' | 'invalid_contract' | 'invalid_artifact' | 'internal_error' | 'duplicate_table' | 'unbuildable_cross_project_upstream' | 'nothing_to_validate' | 'seed_build_failed' | 'validation_failed' | 'upgrade_interrupted' | 'upstream_build_from_prod_failed' | 'candidate_schema_not_created';
-export const REJECT_REASONS: readonly RejectReason[] = ['compile_failed', 'parse_rehearsal_failed', 'artifact_upload_failed', 'invalid_sql', 'unqualified_reference', 'invalid_contract', 'invalid_artifact', 'internal_error', 'duplicate_table', 'unbuildable_cross_project_upstream', 'nothing_to_validate', 'seed_build_failed', 'validation_failed', 'upgrade_interrupted', 'upstream_build_from_prod_failed', 'candidate_schema_not_created'];
+export type RejectReason = 'compile_failed' | 'parse_rehearsal_failed' | 'artifact_upload_failed' | 'invalid_sql' | 'unqualified_reference' | 'invalid_contract' | 'invalid_artifact' | 'internal_error' | 'duplicate_table' | 'unbuildable_cross_project_upstream' | 'nothing_to_validate' | 'seed_build_failed' | 'validation_failed' | 'upgrade_interrupted' | 'upstream_build_from_prod_failed' | 'candidate_schema_not_created' | 'recipe_refused';
+export const REJECT_REASONS: readonly RejectReason[] = ['compile_failed', 'parse_rehearsal_failed', 'artifact_upload_failed', 'invalid_sql', 'unqualified_reference', 'invalid_contract', 'invalid_artifact', 'internal_error', 'duplicate_table', 'unbuildable_cross_project_upstream', 'nothing_to_validate', 'seed_build_failed', 'validation_failed', 'upgrade_interrupted', 'upstream_build_from_prod_failed', 'candidate_schema_not_created', 'recipe_refused'];
 
 export type ValidationOp = 'build_from_sql' | 'build_from_columns' | 'check_binds' | 'build_from_prod';
 export const VALIDATION_OPS: readonly ValidationOp[] = ['build_from_sql', 'build_from_columns', 'check_binds', 'build_from_prod'];
@@ -37,8 +37,11 @@ export const WORKER_LEAVE_REASONS: readonly WorkerLeaveReason[] = ['shutdown', '
 export type WorkerEnding = 'none' | 'killed_by_signal' | 'out_of_memory' | 'evicted' | 'node_lost' | 'vanished' | 'launch_failed' | 'image_pull_failed' | 'invalid_image' | 'missing_config' | 'image_user' | 'create_failed' | 'start_timeout' | 'deadline_exceeded' | 'name_taken' | 'refused' | 'stopped' | 'unknown_attempt';
 export const WORKER_ENDINGS: readonly WorkerEnding[] = ['none', 'killed_by_signal', 'out_of_memory', 'evicted', 'node_lost', 'vanished', 'launch_failed', 'image_pull_failed', 'invalid_image', 'missing_config', 'image_user', 'create_failed', 'start_timeout', 'deadline_exceeded', 'name_taken', 'refused', 'stopped', 'unknown_attempt'];
 
-export type WorkerRefusal = 'recipe_unsupported' | 'run_fenced' | 'start_by_passed' | 'clock_off' | 'stamp_mismatch' | 'image_without_digest' | 'image_not_allowed' | 'deadline_over_cap' | 'folder_refused';
-export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 'run_fenced', 'start_by_passed', 'clock_off', 'stamp_mismatch', 'image_without_digest', 'image_not_allowed', 'deadline_over_cap', 'folder_refused'];
+export type WorkerRefusal = 'recipe_unsupported' | 'run_fenced' | 'start_by_passed' | 'clock_off' | 'stamp_mismatch' | 'image_without_digest' | 'image_not_allowed' | 'deadline_over_cap' | 'folder_refused' | 'unknown_secret_role';
+export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 'run_fenced', 'start_by_passed', 'clock_off', 'stamp_mismatch', 'image_without_digest', 'image_not_allowed', 'deadline_over_cap', 'folder_refused', 'unknown_secret_role'];
+
+export type SecretRole = 'warehouse' | 'warehouse_verify' | 'csv_source' | 'api_secret';
+export const SECRET_ROLES: readonly SecretRole[] = ['warehouse', 'warehouse_verify', 'csv_source', 'api_secret'];
 
 export type IntentWithdrawalReason = 'run_cancelled' | 'worker_offline' | 'control_plane_unavailable' | 'drop_overdue';
 export const INTENT_WITHDRAWAL_REASONS: readonly IntentWithdrawalReason[] = ['run_cancelled', 'worker_offline', 'control_plane_unavailable', 'drop_overdue'];

@@ -29,9 +29,9 @@ Moving the files a recipe names into a Job's pod before its first container star
 _Avoid_: hydration, file sync, sidecar
 
 **Shared-folder rule**:
-The worker's rule that a scratch folder a container with a Secret reads is written only by containers that carry every one of its Secrets, or by the worker's own steps. The worker refuses a recipe that breaks it, outside a Job that runs a fix's code, with `folder_refused`, before any Job exists. It is one of the worker's rules, beside the rule that a container with a Secret reads only a file that matches its stamp and the rules on a recipe's images and deadline.
+The worker's rule that a scratch folder a container with a secret role reads is written only by containers that carry every one of its secret roles, or by the worker's own steps. The worker refuses a recipe that breaks it, outside a Job that runs a fix's code, with `folder_refused`, before any Job exists. It is one of the worker's rules, beside the rule that a container with a secret role reads only a file that matches its stamp and the rules on a recipe's images, deadline and secret roles.
 _Avoid_: folder policy, mount rule, policy file (the tenant's own list)
 
 **Local record**:
-The lines the worker writes in its own log, in its own cluster, for every recipe it receives (its digest, and each container's image, Secrets and command) and every decision it takes on one: accepted, refused with its rule, sent again and answered as before, Job created, Job not created, Job creation cut by the worker's stop, Job found when the worker starts, Job deleted. A company's own security tools read them to check what ran without asking continuo.
+The lines the worker writes in its own log, in its own cluster, for every recipe it receives (its digest, its project, and each container's image, secret roles and command) and every decision it takes on one: accepted, refused with its rule, sent again and answered as before, Job created, Job not created, Job creation cut by the worker's stop, Job found when the worker starts, Job deleted. A company's own security tools read them to check what ran without asking continuo.
 _Avoid_: audit log (the ui's audit lines are another thing), journal, trail

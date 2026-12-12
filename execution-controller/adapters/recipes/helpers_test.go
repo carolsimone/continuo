@@ -14,16 +14,14 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestMain defaults VALIDATION_IMAGE and VALIDATION_WAREHOUSE_SECRET for the
-// whole package: the validation image and the warehouse Secret are both
-// required (the engine image is the SRE's choice, the warehouse Secret is
-// operator-owned), so success-path tests need not set them individually.
-// Tests of a missing image or Secret override them with t.Setenv. It also
+// TestMain defaults VALIDATION_IMAGE for the whole package: the validation
+// image is required (the engine image is the SRE's choice), so success-path
+// tests need not set it individually. Tests of a missing image override it
+// with t.Setenv. It also
 // makes programDir, the folder builtProgram builds continuo-dbt into, and
 // removes it once the tests end.
 func TestMain(m *testing.M) {
 	os.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0")
-	os.Setenv("VALIDATION_WAREHOUSE_SECRET", "continuo-warehouse-validation")
 	dir, err := os.MkdirTemp("", "continuo-dbt-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -164,22 +162,10 @@ func envMap(env []recipe.EnvVar) map[string]string {
 	return m
 }
 
-// secretKeyFor returns the secret key of c that becomes its environment
-// variable env.
-func secretKeyFor(c recipe.Container, env string) (recipe.SecretKey, bool) {
-	for _, k := range c.SecretKeys {
-		if k.Env == env {
-			return k, true
-		}
-	}
-	return recipe.SecretKey{}, false
-}
-
-// setsEnv reports whether c sets the environment variable name, as a plain
-// value or from a Secret's key.
+// setsEnv reports whether c sets the environment variable name as a plain
+// value.
 func setsEnv(c recipe.Container, name string) bool {
-	_, fromSecret := secretKeyFor(c, name)
-	return fromSecret || slices.ContainsFunc(c.Env, func(e recipe.EnvVar) bool { return e.Name == name })
+	return slices.ContainsFunc(c.Env, func(e recipe.EnvVar) bool { return e.Name == name })
 }
 
 // Kubernetes' rules for the names a Job carries: a label value (at most 63

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "job": {
     "name": "validate-sales-fct-orders-669e6eb5",
     "kind": "validation",
@@ -14,7 +14,8 @@
     },
     "start_timeout_seconds": 900,
     "deadline_seconds": 2700,
-    "stop_on_start_error": true
+    "stop_on_start_error": true,
+    "project": "sales"
   },
   "scratch": [
     "candidate",
@@ -74,8 +75,10 @@
           "value": "[[\"analytics\",\"stg_orders\"]]"
         }
       ],
-      "secrets": [
-        "continuo-warehouse"
+      "roles": [
+        {
+          "name": "warehouse"
+        }
       ],
       "mounts": [
         {

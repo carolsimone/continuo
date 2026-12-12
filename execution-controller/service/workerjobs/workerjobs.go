@@ -22,6 +22,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -59,26 +60,27 @@ func StoreOf(u uow.UnitOfWork) Store {
 }
 
 // CreateSchema writes the first try of the schema Job that creates the
-// candidate schema of releaseID (a release, or a fix's release check) and
-// hands it to the worker of tenantID. The rows of the leg gates waits for it
+// candidate schema of releaseID (a release, or a fix's release check), run
+// with the login of project, the releasing project, and hands it to the
+// worker of tenantID. The rows of the leg gates waits for it
 // (model.ModeValidation or model.ModeSeedBuild), held behind their gate. It
 // returns the worker to notify once the transaction commits, nil when the try
 // could not be handed over (it then counts as a failed try).
-func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, releaseID, schema string, gates model.Mode) (*workerconn.Identity, error) {
-	return s.start(ctx, StoreOf(u), model.ModeSchemaCreate, command.WorkerJob{TenantID: tenantID, ReleaseID: releaseID,
+func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, project, releaseID, schema string, gates model.Mode) (*workerconn.Identity, error) {
+	return s.start(ctx, StoreOf(u), model.ModeSchemaCreate, command.WorkerJob{TenantID: tenantID, Project: project, ReleaseID: releaseID,
 		CandidateSchema: schema, Gates: string(gates), Try: 1})
 }
 
 // DropSchema writes the first try of the schema Job that drops schema, the
-// candidate schema of releaseID, and hands it to the worker of the tenant
-// whose release check used it, unless a drop of that schema is already under
-// way. A release check of which this install holds no row that used a
-// candidate schema created none here, so nothing is dropped. It returns the
-// worker to notify once the transaction commits, nil when nothing was handed
-// over.
+// candidate schema of releaseID, run with the login of the releasing project
+// that created it, and hands it to the worker of the tenant whose release
+// check used it, unless a drop of that schema is already under way. A release
+// check of which this install holds no row that used a candidate schema
+// created none here, so nothing is dropped. It returns the worker to notify
+// once the transaction commits, nil when nothing was handed over.
 func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) (*workerconn.Identity, error) {
 	st := StoreOf(u)
-	tenantID, found, err := st.Deployments.CandidateSchemaTenant(ctx, releaseID)
+	tenantID, project, found, err := st.Deployments.CandidateSchemaOwner(ctx, releaseID)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +93,7 @@ func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, s
 	if err != nil || busy {
 		return nil, err
 	}
-	return s.start(ctx, st, model.ModeSchemaDrop, command.WorkerJob{TenantID: tenantID, ReleaseID: releaseID,
+	return s.start(ctx, st, model.ModeSchemaDrop, command.WorkerJob{TenantID: tenantID, Project: project, ReleaseID: releaseID,
 		CandidateSchema: schema, Try: 1})
 }
 
@@ -101,7 +103,7 @@ func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, s
 // worker. It returns an error, and writes nothing, when the drop's recipe
 // cannot be written: the caller then reports each object failed.
 func (s *Service) Drop(ctx context.Context, st Store, parent *model.Deployment, drop model.DependentsDrop) (workerconn.Identity, error) {
-	job := command.WorkerJob{TenantID: parent.TenantID(), DropFor: parent.ID().String(),
+	job := command.WorkerJob{TenantID: parent.TenantID(), Project: parent.Command().ProjectName, DropFor: parent.ID().String(),
 		Schema: drop.Schema, Table: drop.Table, Objects: drop.Objects, Try: 1}
 	d, err := model.NewWorkerJob(model.ModeDependentsDrop, job, s.now())
 	if err != nil {
@@ -203,9 +205,9 @@ func (s *Service) failBeforeHandOver(ctx context.Context, st Store, d *model.Dep
 // record is recorded on d, or the try failed without one: its Job was lost
 // or its Run went unanswered) and decides what follows: a created schema
 // opens its leg's gate; a failed try is followed by the next one, and a
-// create whose tries are spent fails its leg with the try's message; a drop
-// whose tries are spent is logged, and the schema stays behind. message is
-// the try's failure message.
+// create whose tries are spent, or whose recipe the worker refused, fails its
+// leg with the try's message; such a drop is logged, and the schema stays
+// behind. message is the try's failure message.
 func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, message string) error {
 	v := model.Classify(d.Facts())
 	if err := d.EndTry(v, message, s.now()); err != nil {
@@ -228,9 +230,13 @@ func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, mes
 
 // afterFailedTry writes the schema Job's next try when it has one left and
 // the failure is not final, else fails the create's leg with message, or
-// logs that the drop gave up.
+// logs that the drop gave up. A try whose recipe the worker refused, by a
+// rule of its own settings such as a role the project does not map, is final:
+// no later try passes the rule.
 func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deployment, message string, final bool) error {
 	job := d.WorkerJob()
+	refused := d.Facts().Reason == pkgmodel.FailureReasonRecipeRefused
+	final = final || refused
 	if next, ok := d.NextTry(s.now()); ok && !final {
 		s.deps.Logger.Warn("A schema Job's try failed; it is tried again", "mode", d.Mode(),
 			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "try", job.Try,
@@ -238,12 +244,12 @@ func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deploym
 		return st.Deployments.Add(ctx, next)
 	}
 	if d.Mode() == model.ModeSchemaDrop {
-		s.deps.Logger.Error("Dropping a candidate schema failed on every try; the schema stays in the warehouse",
-			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "tries", job.Try, "message", message)
+		s.deps.Logger.Error("Dropping a candidate schema failed and is not tried again; the schema stays in the warehouse",
+			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "tries", job.Try, "refused", refused, "message", message)
 		return nil
 	}
-	s.deps.Logger.Error("Creating a candidate schema failed on every try; its leg fails", "candidate_schema", job.CandidateSchema,
-		"release_id", job.ReleaseID, "leg", job.Gates, "tries", job.Try, "message", message)
+	s.deps.Logger.Error("Creating a candidate schema failed and is not tried again; its leg fails", "candidate_schema", job.CandidateSchema,
+		"release_id", job.ReleaseID, "leg", job.Gates, "tries", job.Try, "refused", refused, "message", message)
 	return validation.FailSchemaGate(ctx, st.Deployments, st.Outbox, st.Aggregates, job.ReleaseID, model.Mode(job.Gates),
-		message, s.now())
+		validation.SchemaFailure{Message: message, Refused: refused}, s.now())
 }

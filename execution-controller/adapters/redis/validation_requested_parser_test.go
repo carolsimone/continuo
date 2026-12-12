@@ -22,6 +22,7 @@ func validationPayload() map[string]any {
 	return map[string]any{
 		"release_id": "rel-123",
 		"mode":       "validation",
+		"project":    "shop",
 		"nodes": []map[string]any{
 			{
 				"unique_id":              "model.shop.orders",
@@ -218,7 +219,7 @@ func TestParseValidationRequested_NodesMismatchOrderList(t *testing.T) {
 
 func TestParseValidationRequested_CarriesValidationOpAndProdSchema(t *testing.T) {
 	payload := `{
-	  "release_id":"rel-1","mode":"validation",
+	  "release_id":"rel-1","project":"s","mode":"validation",
 	  "node_ids_in_order":["model.core.dim","model.shop.orders"],
 	  "nodes":[
 	    {"unique_id":"model.core.dim","project_name":"core","node_type":"dbt-model",
@@ -244,7 +245,7 @@ func TestParseValidationRequested_CarriesValidationOpAndProdSchema(t *testing.T)
 
 // Missing op/prod_schema keys must parse cleanly (back-compat / default path).
 func TestParseValidationRequested_AbsentOpDefaultsEmpty(t *testing.T) {
-	payload := `{"release_id":"r","mode":"validation","node_ids_in_order":["model.a"],
+	payload := `{"release_id":"r","project":"s","mode":"validation","node_ids_in_order":["model.a"],
 	  "nodes":[{"unique_id":"model.a","project_name":"s","node_type":"dbt-model",
 	  "schema_name":"sc","table_name":"a","image_tag":"t"}]}`
 	evt, err := ParseValidationRequested(legRequestMsg(t, "1-0", legTenant, []byte(payload), ""))
@@ -258,7 +259,7 @@ func TestParseValidationRequested_AbsentOpDefaultsEmpty(t *testing.T) {
 // a wire payload still using the legacy key must decode to an empty
 // CandidateArtifactURI, not silently populate it.
 func TestParseValidationRequested_LegacyKeyNotDecoded(t *testing.T) {
-	payload := `{"release_id":"r","mode":"validation","node_ids_in_order":["model.a"],
+	payload := `{"release_id":"r","project":"s","mode":"validation","node_ids_in_order":["model.a"],
 	  "nodes":[{"unique_id":"model.a","project_name":"s","node_type":"dbt-model",
 	  "schema_name":"sc","table_name":"a","image_tag":"t",
 	  "candidate_sql_uri":"s3://b/o.sql"}]}`

@@ -9,18 +9,24 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/rules"
+	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	goldenDir     = "../../../pkg/recipe/testdata/"
-	continuoDbt   = "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41"
-	runtime       = "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07"
-	teamImage     = "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
-	sidecarImage  = "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1"
-	warehouse     = "continuo-warehouse"
-	jobStorageKey = "continuo-job-s3"
+	goldenDir    = "../../../pkg/recipe/testdata/"
+	continuoDbt  = "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41"
+	runtime      = "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07"
+	teamImage    = "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
+	sidecarImage = "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1"
+	project      = "sales"
+)
+
+// The roles the containers of the tests name.
+var (
+	warehouseRole = recipe.Role{Name: pkgmodel.SecretRoleWarehouse}
+	csvSourceRole = recipe.Role{Name: pkgmodel.SecretRoleCSVSource}
 )
 
 // golden reads the golden recipe of the name from pkg/recipe/testdata.
@@ -39,25 +45,44 @@ func golden(t *testing.T, name string) recipe.Recipe {
 // tag the chart names beside the digest does not change which image it is.
 // The images come from continuo's own repositories, the team image prefix
 // acme and the registry of the Python project's images, which an operator
-// lists, and a Job may run for the longest deadline continuo writes.
+// lists, and a Job may run for the longest deadline continuo writes. Each
+// project of the golden recipes maps every role they name.
 var workerRules = rules.Rules{
 	ContinuoDbt:        strings.Replace(continuoDbt, "@", ":v0.30.0@", 1),
 	ContinuoImages:     []string{strings.Replace(runtime, "@", ":v0.18.0@", 1)},
 	AllowedImages:      []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"},
 	MaxDeadlineSeconds: 612000,
+	SecretRoles:        everyRole("sales", "crm"),
+}
+
+// everyRole maps every role of each project: its logins, its CSV source and
+// the API Secret continuo-api-crm.
+func everyRole(projects ...string) secretroles.Map {
+	out := secretroles.Map{}
+	for _, p := range projects {
+		out[p] = secretroles.Project{
+			Roles: map[pkgmodel.SecretRole]secretroles.Mapping{
+				pkgmodel.SecretRoleWarehouse:       {Secret: "warehouse-" + p},
+				pkgmodel.SecretRoleWarehouseVerify: {Secret: "warehouse-verify-" + p},
+				pkgmodel.SecretRoleCSVSource:       {Secret: "job-s3", Keys: []secretroles.Key{{Env: "AWS_ACCESS_KEY_ID", Key: "access-key-id"}}},
+			},
+			APISecrets: []string{"continuo-api-crm"},
+		}
+	}
+	return out
 }
 
 // dbtTask is a dbt task whose team container reads its parse cache with the
-// warehouse Secret.
+// warehouse role.
 func dbtTask() recipe.Recipe {
 	return recipe.Recipe{
 		Version: recipe.Version,
-		Job:     recipe.Job{Name: "prod-sales-fct-orders", Kind: recipe.KindTask, StartTimeoutSeconds: 900, DeadlineSeconds: 3600},
+		Job:     recipe.Job{Name: "prod-sales-fct-orders", Kind: recipe.KindTask, Project: project, StartTimeoutSeconds: 900, DeadlineSeconds: 3600},
 		Scratch: []string{"parse-cache", "work", "continuo-bin"},
 		Containers: []recipe.Container{
 			{Name: "continuo-dbt-setup", Init: true, Image: continuoDbt, Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
 				Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileNonroot},
-			{Name: "dbt-job", Image: teamImage, Command: []string{"/continuo-bin/continuo-dbt", "--", "dbt", "run"}, Secrets: []string{warehouse},
+			{Name: "dbt-job", Image: teamImage, Command: []string{"/continuo-bin/continuo-dbt", "--", "dbt", "run"}, Roles: []recipe.Role{warehouseRole},
 				Mounts: []recipe.Mount{{Scratch: "parse-cache", Path: "/app/target"}, {Scratch: "work", Path: "/work"},
 					{Scratch: "continuo-bin", Path: "/continuo-bin", ReadOnly: true}},
 				Profile: recipe.ProfileBase},
@@ -67,8 +92,8 @@ func dbtTask() recipe.Recipe {
 	}
 }
 
-// withPrep is r with a container that carries no Secret and writes the
-// folder work, which the dbt container reads with the warehouse Secret.
+// withPrep is r with a container that carries no role and writes the folder
+// work, which the dbt container reads with the warehouse role.
 func withPrep(r recipe.Recipe) recipe.Recipe {
 	prep := recipe.Container{Name: "prep", Init: true, Image: sidecarImage, Command: []string{"python", "/prep.py"},
 		Mounts: []recipe.Mount{{Scratch: "work", Path: "/work"}}, Profile: recipe.ProfileNonroot}
@@ -76,15 +101,15 @@ func withPrep(r recipe.Recipe) recipe.Recipe {
 	return r
 }
 
-// A container without a Secret that writes the folder the dbt container
-// reads with the warehouse Secret could plant code that container runs with
-// the warehouse login: the recipe is refused with folder_refused, naming the
-// writer, the folder, the reader and the Secret.
+// A container without a role that writes the folder the dbt container reads
+// with the warehouse role could plant code that container runs with the
+// warehouse login: the recipe is refused with folder_refused, naming the
+// writer, the folder, the reader and the role.
 func TestAContainerWithoutTheSecretThatWritesTheFolderASecretContainerReadsIsRefused(t *testing.T) {
 	refusal, refused := workerRules.Folders(withPrep(dbtTask()))
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalFolderRefused, refusal.Rule)
-	assert.Equal(t, "container prep writes the folder work, which container dbt-job reads with the Secret continuo-warehouse", refusal.Text)
+	assert.Equal(t, "container prep writes the folder work, which container dbt-job reads with the role warehouse", refusal.Text)
 	assert.Equal(t, "refused (folder_refused): "+refusal.Text, refusal.Sentence(), "as the exit record says it")
 }
 
@@ -103,28 +128,27 @@ func TestTheWritersAFolderOfASecretContainerMayHave(t *testing.T) {
 		refused bool
 	}{
 		"the worker's copy of continuo-dbt": {dbtTask, false},
-		"a writer with the same Secret": {func() recipe.Recipe {
+		"a writer with the same role": {func() recipe.Recipe {
 			r := withPrep(dbtTask())
-			r.Containers[0].Secrets = []string{warehouse}
+			r.Containers[0].Roles = []recipe.Role{warehouseRole}
 			return r
 		}, false},
-		"a writer with the Secret among others": {func() recipe.Recipe {
+		"a writer with the role among others": {func() recipe.Recipe {
 			r := withPrep(dbtTask())
-			r.Containers[0].Secrets = []string{jobStorageKey}
-			r.Containers[0].SecretKeys = []recipe.SecretKey{{Env: "PGPASSWORD", Secret: warehouse, Key: "password"}}
+			r.Containers[0].Roles = []recipe.Role{csvSourceRole, warehouseRole}
 			// The dbt container only reads work, so it writes nothing that prep
-			// reads with the Secret dbt-job does not carry.
+			// reads with the role dbt-job does not carry.
 			r.Containers[2].Mounts[1].ReadOnly = true
 			return r
 		}, false},
-		"a reader that holds a Secret its writer lacks": {func() recipe.Recipe {
+		"a reader that holds a role its writer lacks": {func() recipe.Recipe {
 			r := withPrep(dbtTask())
-			r.Containers[0].Secrets = []string{jobStorageKey, warehouse}
+			r.Containers[0].Roles = []recipe.Role{csvSourceRole, warehouseRole}
 			return r
 		}, true},
-		"a writer with another Secret only": {func() recipe.Recipe {
+		"a writer with another role only": {func() recipe.Recipe {
 			r := withPrep(dbtTask())
-			r.Containers[0].Secrets = []string{jobStorageKey}
+			r.Containers[0].Roles = []recipe.Role{csvSourceRole}
 			return r
 		}, true},
 		"a container that only reads the folder": {func() recipe.Recipe {
@@ -192,7 +216,7 @@ func TestAFileAContainerOfTheTeamReadsMustMatchItsStampEvenBesideContinuosImage(
 	r := golden(t, "validation-python-csv")
 	require.Empty(t, workerRules.Stamped(r), "continuo's runtime reads the spec only as data")
 
-	team := recipe.Container{Name: "peek", Init: true, Image: teamImage, Secrets: []string{warehouse},
+	team := recipe.Container{Name: "peek", Init: true, Image: teamImage, Roles: []recipe.Role{warehouseRole},
 		Mounts: []recipe.Mount{{Scratch: "candidate", Path: "/candidate", ReadOnly: true}}, Profile: recipe.ProfileBase}
 	r.Containers = append([]recipe.Container{team}, r.Containers...)
 	assert.Equal(t, []string{"candidate"}, keys(workerRules.Stamped(r)))

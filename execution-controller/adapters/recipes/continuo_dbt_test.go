@@ -21,7 +21,7 @@ func assertContinuoDbtSetup(t *testing.T, r recipe.Recipe, teams ...string) {
 	assert.Equal(t, "ghcr.io/carolsimone/continuo-dbt:v1.2.3", setup.Image)
 	assert.Equal(t, []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"}, setup.Command)
 	assert.Equal(t, []string{"continuo-bin /continuo-bin"}, mountsOf(setup))
-	assert.Empty(t, setup.Secrets, "the setup step gets no warehouse login")
+	assert.Empty(t, setup.Roles, "the setup step gets no warehouse login")
 	assert.Equal(t, recipe.ProfileNonroot, setup.Profile)
 	assert.Contains(t, scratchNames(r), "continuo-bin")
 	for _, name := range teams {
@@ -50,7 +50,6 @@ func TestDbtTaskPod_ALoadThatOverridesTheFullRefreshSettingGetsContinuoDbtFromCo
 }
 
 func TestSeedBuildPod_AFixsSeedBuildGetsContinuoDbtFromContinuosImage(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v1.2.3")
 	r, err := seedBuildRecipe(seedOverlayParams(), []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)

@@ -156,6 +156,10 @@ spec:
             # Every image a Job of the e2e runs lies in the local registry.
             - name: WORKER_ALLOWED_IMAGES
               value: "localhost:5001"
+            # Each e2e project's secret roles, which deploy-worker.sh writes
+            # from warehouse-logins.sh.
+            - name: WORKER_SECRET_ROLES
+              value: '${WORKER_SECRET_ROLES}'
           readinessProbe:
             httpGet:
               path: /ready

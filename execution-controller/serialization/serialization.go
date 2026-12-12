@@ -102,6 +102,8 @@ type ValidationDeployTaskDTO struct {
 	ReleaseID            string `json:"release_id"`
 	NodeID               string `json:"node_id"`
 	ProjectName          string `json:"project_name"`
+	ReleaseProject       string `json:"release_project"`
+	Fix                  bool   `json:"fix,omitempty"`
 	SchemaName           string `json:"schema_name"`
 	TableName            string `json:"table_name"`
 	NodeType             string `json:"node_type"`
@@ -131,6 +133,8 @@ func ValidationDeployTaskFromDomain(c command.ValidationDeployTask) ValidationDe
 		ReleaseID:            c.ReleaseID,
 		NodeID:               c.NodeID,
 		ProjectName:          c.ProjectName,
+		ReleaseProject:       c.ReleaseProject,
+		Fix:                  c.Fix,
 		SchemaName:           c.SchemaName,
 		TableName:            c.TableName,
 		NodeType:             c.NodeType,
@@ -157,6 +161,8 @@ func (d ValidationDeployTaskDTO) ToDomain() command.ValidationDeployTask {
 		ReleaseID:            d.ReleaseID,
 		NodeID:               d.NodeID,
 		ProjectName:          d.ProjectName,
+		ReleaseProject:       d.ReleaseProject,
+		Fix:                  d.Fix,
 		SchemaName:           d.SchemaName,
 		TableName:            d.TableName,
 		NodeType:             d.NodeType,
@@ -182,6 +188,7 @@ func (d ValidationDeployTaskDTO) ToDomain() command.ValidationDeployTask {
 // try. Its tenant lives in the row's tenant_id column.
 type WorkerJobDTO struct {
 	JobName         string   `json:"job_name"`
+	Project         string   `json:"project"`
 	Try             int      `json:"try"`
 	ReleaseID       string   `json:"release_id,omitempty"`
 	CandidateSchema string   `json:"candidate_schema,omitempty"`
@@ -194,13 +201,13 @@ type WorkerJobDTO struct {
 
 // WorkerJobFromDomain maps a domain command to its DTO.
 func WorkerJobFromDomain(c command.WorkerJob) WorkerJobDTO {
-	return WorkerJobDTO{JobName: c.JobName, Try: c.Try, ReleaseID: c.ReleaseID, CandidateSchema: c.CandidateSchema,
+	return WorkerJobDTO{JobName: c.JobName, Project: c.Project, Try: c.Try, ReleaseID: c.ReleaseID, CandidateSchema: c.CandidateSchema,
 		Gates: c.Gates, DropFor: c.DropFor, Schema: c.Schema, Table: c.Table, Objects: c.Objects}
 }
 
 // ToDomain maps a decoded DTO back to the domain command, with tenantID, the
 // tenant of the row.
 func (d WorkerJobDTO) ToDomain(tenantID string) command.WorkerJob {
-	return command.WorkerJob{TenantID: tenantID, JobName: d.JobName, Try: d.Try, ReleaseID: d.ReleaseID,
+	return command.WorkerJob{TenantID: tenantID, JobName: d.JobName, Project: d.Project, Try: d.Try, ReleaseID: d.ReleaseID,
 		CandidateSchema: d.CandidateSchema, Gates: d.Gates, DropFor: d.DropFor, Schema: d.Schema, Table: d.Table, Objects: d.Objects}
 }

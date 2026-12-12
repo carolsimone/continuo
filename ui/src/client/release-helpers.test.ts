@@ -60,6 +60,10 @@ describe('reasonLabel', () => {
     expect(reasonLabel('upstream_build_from_prod_failed')).toBe('Could not build an upstream from production');
   });
 
+  it('says the worker refused a recipe of the release check', () => {
+    expect(reasonLabel('recipe_refused')).toBe('Recipe refused by the worker');
+  });
+
   it('falls back to the raw token for an unrecognized reason', () => {
     expect(reasonLabel('mystery_failed')).toBe('mystery');
   });

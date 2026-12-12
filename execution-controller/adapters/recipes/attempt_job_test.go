@@ -27,7 +27,6 @@ func attemptSpec(nodeType pkg_model.NodeType, image string) deploy.JobSpec {
 // TASK_ATTEMPT, and the Job ends once the start timeout plus the task's
 // timeout has passed since its creation.
 func TestTaskRecipe_TheJobCarriesItsAttemptAndItsDeadline(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	t.Setenv("DOCKERHUB_USERNAME", "")
 	for nodeType, image := range map[pkg_model.NodeType]string{
 		pkg_model.NodeTypeDbtModel:   "v42",
@@ -122,7 +121,6 @@ func seedLoadParams(mode seedreload.DependentsCheckMode) taskParams {
 func setDependentsCheckEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "continuo-warehouse-validation")
 	t.Setenv("S3_BUCKET", "continuo")
 }
 
@@ -161,7 +159,7 @@ func TestDbtTaskPod_ASeedWithADependentsCheckRunsItLastBeforeDbt(t *testing.T) {
 	for _, e := range last.Env {
 		assert.NotEqual(t, "DBT_TARGET_SCHEMA", e.Name, "R0's dependents_check reads PROD_SCHEMA, never DBT_TARGET_SCHEMA")
 	}
-	assert.Equal(t, []string{"continuo-warehouse-validation"}, last.Secrets)
+	assert.Equal(t, []recipe.Role{ownLogin}, last.Roles, "the check reads production with the project's own login")
 	assert.Equal(t, "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0", last.Image)
 	assert.Equal(t, recipe.ProfileNonroot, last.Profile)
 	// The runner's exit code is the container's: a stop (1) or a bad input

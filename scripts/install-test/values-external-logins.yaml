@@ -26,4 +26,10 @@ credentials:
       dead-letter-controller: {existingSecret: continuo-redis-dead-letter-controller}
 validation:
   createWarehouseSecret: false
-  warehouseSecret: continuo-warehouse-validation
+
+# The project the install test would release runs with the warehouse login
+# run.sh creates the Secret of.
+worker:
+  secretRoles:
+    install-test:
+      warehouse: {secret: continuo-warehouse-validation}

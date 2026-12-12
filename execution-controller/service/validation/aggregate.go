@@ -17,6 +17,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
@@ -182,20 +183,23 @@ func emitAggregateIfComplete(
 	releaseID string,
 	now time.Time,
 ) error {
-	return emitAggregate(ctx, depRepo, outboxRepo, aggRepo, cfg, releaseID, "", now)
+	return emitAggregate(ctx, depRepo, outboxRepo, aggRepo, cfg, releaseID, SchemaFailure{}, now)
 }
 
 // emitAggregate is emitAggregateIfComplete for a leg whose candidate schema
-// could not be created when schemaFailure, the schema Job's message, is not
-// empty: the result then says so (candidate_schema_not_created) and carries
-// the message as its error_detail.
+// could not be created when schemaFailure names the schema Job's message: the
+// result then says so (candidate_schema_not_created, and recipe_refused when
+// the worker refused the schema Job's recipe) and carries the message as its
+// error_detail. Otherwise a failed leg one of whose nodes
+// the worker refused (recipe_refused) says so and carries the worker's
+// sentence of the refused node with the lowest id as its error_detail.
 func emitAggregate(
 	ctx context.Context,
 	depRepo repository.DeploymentRepository,
 	outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository,
 	cfg emitConfig,
-	releaseID, schemaFailure string,
+	releaseID string, schemaFailure SchemaFailure,
 	now time.Time,
 ) error {
 	pending, err := depRepo.PendingValidationCount(ctx, releaseID, cfg.mode)
@@ -224,6 +228,7 @@ func emitAggregate(
 
 	perNode := make([]map[string]any, 0, len(results))
 	aggregate := "ok"
+	refused, refusedNode := "", ""
 	for _, r := range results {
 		node := map[string]any{
 			"node_id": r.NodeID(),
@@ -247,6 +252,9 @@ func emitAggregate(
 		perNode = append(perNode, node)
 		if r.Outcome() != "ok" {
 			aggregate = "failed"
+			if r.Facts().Reason == pkgmodel.FailureReasonRecipeRefused && (refusedNode == "" || r.NodeID() < refusedNode) {
+				refused, refusedNode = r.Facts().Message, r.NodeID()
+			}
 		}
 	}
 
@@ -254,11 +262,22 @@ func emitAggregate(
 	// candidate schema and its tenant.
 	first := results[0]
 	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
-	if schemaFailure != "" {
+	switch {
+	case schemaFailure.Message != "":
 		// Every node was skipped, so the leg already failed; the result says
 		// why no node ran.
 		result["candidate_schema_not_created"] = true
-		result["error_detail"] = schemaFailure
+		if schemaFailure.Refused {
+			result["recipe_refused"] = true
+		}
+		result["error_detail"] = schemaFailure.Message
+	case refusedNode != "":
+		// The worker refused a node's recipe before any Job (a role its
+		// project does not map, an image it does not allow): no log says why,
+		// so the result says so and carries the worker's sentence of the
+		// refused node with the lowest id.
+		result["recipe_refused"] = true
+		result["error_detail"] = refused
 	}
 	body, err := json.Marshal(result)
 	if err != nil {

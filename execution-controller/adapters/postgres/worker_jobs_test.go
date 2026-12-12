@@ -146,3 +146,102 @@ func TestRepo_LockSchemaDrop_SerialisesTwoTeardownsOfOneSchema(t *testing.T) {
 	require.NoError(t, first.Commit())
 	assert.True(t, <-second, "the second teardown finds the first's drop under way")
 }
+
+// legRow stores one row of a release check's leg of mode for tenant acme.
+func legRow(t *testing.T, repo interface {
+	Add(context.Context, *model.Deployment) error
+}, mode model.Mode, cmd command.ValidationDeployTask) {
+	t.Helper()
+	cmd.TenantID = "acme"
+	cmd.JobName = string(mode) + "-" + uuid.NewString()[:8]
+	var d *model.Deployment
+	switch mode {
+	case model.ModeCompile:
+		d = model.NewCompileDeployment(cmd, nil, time.Now())
+	case model.ModeSeedBuild:
+		d = model.NewSeedBuildDeployment(cmd, nil, time.Now())
+	default:
+		d = model.NewValidationDeployment(cmd, nil, time.Now(), false)
+	}
+	require.NoError(t, repo.Add(context.Background(), d))
+}
+
+// The drop of a candidate schema runs with the login of the project whose
+// release check created it: the project the schema create names, and the
+// releasing project a leg's row names when no schema create remains.
+func TestRepo_CandidateSchemaOwner_IsTheReleasingProject(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	repo := postgres.NewDeploymentsRepository(db, testLogger())
+	ctx := context.Background()
+
+	created := "rel-" + uuid.NewString()[:8]
+	legRow(t, repo, model.ModeValidation, command.ValidationDeployTask{ReleaseID: created, NodeID: "model.crm.accounts",
+		ProjectName: "crm", ReleaseProject: "sales"})
+	create, err := model.NewWorkerJob(model.ModeSchemaCreate, command.WorkerJob{TenantID: "acme", Project: "sales", ReleaseID: created,
+		CandidateSchema: "_candidate_" + created, Gates: "validation", Try: 1}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(ctx, create))
+	tenant, project, found, err := repo.CandidateSchemaOwner(ctx, created)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "acme", tenant)
+	assert.Equal(t, "sales", project, "the releasing project, not the project of a node it validated")
+
+	legsOnly := "rel-" + uuid.NewString()[:8]
+	legRow(t, repo, model.ModeSeedBuild, command.ValidationDeployTask{ReleaseID: legsOnly, NodeID: "seed.crm.regions",
+		ProjectName: "crm", ReleaseProject: "sales"})
+	_, project, found, err = repo.CandidateSchemaOwner(ctx, legsOnly)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "sales", project)
+
+	_, _, found, err = repo.CandidateSchemaOwner(ctx, "rel-"+uuid.NewString()[:8])
+	require.NoError(t, err)
+	assert.False(t, found, "a release check with no row here created no schema here")
+}
+
+// A release check whose rows were written before they named the releasing
+// project (one under way while the install was upgraded) has its schema
+// dropped with the login of the project its compile compiled, which is the
+// releasing project, and never with the project of a node it validated.
+func TestRepo_CandidateSchemaOwner_ReadsAnOlderReleaseCheckFromItsCompile(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	repo := postgres.NewDeploymentsRepository(db, testLogger())
+	ctx := context.Background()
+	release := "rel-" + uuid.NewString()[:8]
+	legRow(t, repo, model.ModeCompile, command.ValidationDeployTask{ReleaseID: release, NodeID: "sales", ProjectName: "sales"})
+	create, err := model.NewWorkerJob(model.ModeSchemaCreate, command.WorkerJob{TenantID: "acme", ReleaseID: release,
+		CandidateSchema: "_candidate_" + release, Gates: "validation", Try: 1}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(ctx, create))
+	legRow(t, repo, model.ModeValidation, command.ValidationDeployTask{ReleaseID: release, NodeID: "model.crm.accounts", ProjectName: "crm"})
+
+	tenant, project, found, err := repo.CandidateSchemaOwner(ctx, release)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "acme", tenant)
+	assert.Equal(t, "sales", project)
+}
+
+// The project a release check compiled is the one its newest compile row
+// names; a release check with no compile, as a Python release's, has none.
+func TestRepo_CompiledProject_IsTheProjectOfTheReleasesCompile(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	repo := postgres.NewDeploymentsRepository(db, testLogger())
+	ctx := context.Background()
+	release := "rel-" + uuid.NewString()[:8]
+	legRow(t, repo, model.ModeValidation, command.ValidationDeployTask{ReleaseID: release, NodeID: "model.crm.accounts", ProjectName: "crm"})
+	legRow(t, repo, model.ModeCompile, command.ValidationDeployTask{ReleaseID: release, NodeID: "sales", ProjectName: "sales"})
+
+	project, found, err := repo.CompiledProject(ctx, release)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "sales", project, "the compile's project, not a validated node's")
+
+	_, found, err = repo.CompiledProject(ctx, "rel-"+uuid.NewString()[:8])
+	require.NoError(t, err)
+	assert.False(t, found)
+}

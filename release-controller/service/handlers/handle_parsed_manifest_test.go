@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -2966,4 +2967,42 @@ func TestHandleParsedManifest_ARebaselineStoresNoNotices(t *testing.T) {
 	assert.JSONEq(t, `{"notices":[]}`, string(body))
 	assert.Contains(t, logBuf.String(), "rebaseline release: no seed reload notices")
 	assert.Contains(t, logBuf.String(), "release_id=rel-rebase-notice")
+}
+
+// Every leg request names the project the release check releases, whose
+// roles every Job of the leg runs with, and says whether the check is a
+// fix's, whose code runs with the project's verify login.
+func TestHandleParsedManifest_LegRequestsNameTheReleasingProjectAndTheFixMark(t *testing.T) {
+	seedTopo := release.Topology{
+		{UniqueID: "seed.core.fx", ProjectName: "core", NodeType: "dbt-seed", SchemaName: "analytics", TableName: "fx", ContentHash: "hash-fx-NEW"},
+	}
+	modelTopo := release.Topology{
+		{UniqueID: "model.core.report", ProjectName: "core", NodeType: "dbt-model", SchemaName: "fin", TableName: "report", ContentHash: "hash-rep-NEW"},
+	}
+	for _, c := range []struct {
+		name   string
+		fix    bool
+		topo   release.Topology
+		stream string
+	}{
+		{"a fix's seed build", true, seedTopo, streams.SeedBuildRequestedV1},
+		{"a candidate release's seed build", false, seedTopo, streams.SeedBuildRequestedV1},
+		{"a fix's validation", true, modelTopo, streams.ValidationRequestedV1},
+		{"a candidate release's validation", false, modelTopo, streams.ValidationRequestedV1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			id := "rel-project-" + strings.ReplaceAll(c.name, " ", "-")
+			deps, store := seedToParsing(t, id, map[string]string{"core": "sha-core"})
+			if c.fix {
+				deps, store = seedToParsingFixWithOverlay(t, id, map[string]string{"core": "sha-core"}, "s3://continuo/core/"+id+"/source-overlay.tar.gz")
+			}
+			require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+				ReleaseID: id, Status: "ok", TopologyRef: putTopology(t, deps, id, c.topo),
+			}))
+			var payload map[string]any
+			require.NoError(t, json.Unmarshal(findEntry(t, store, c.stream).Payload, &payload))
+			assert.Equal(t, "core", payload["project"])
+			assert.Equal(t, c.fix, payload["fix"])
+		})
+	}
 }

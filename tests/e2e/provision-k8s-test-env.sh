@@ -107,16 +107,10 @@ log_info "Applying K8s manifests..."
 
 cd "${K8S_DIR}"
 
-# The validation pods resolve their warehouse credentials from this Secret via
-# envFrom.
-log_info "Creating validation warehouse Secret..."
-envsubst < validation-warehouse-secret.yaml | kubectl apply -f - || {
-    log_error "Failed to apply validation warehouse Secret"
-    exit 1
-}
-
-# The S3 keys of every Job pod come from a Secret, by reference: the Job
-# objects hold no key as a value.
+# The MinIO keys a python project's csv_source role maps, which a Job pod
+# reads by reference: the Job objects hold no key as a value. Each project's
+# warehouse logins and their Secrets come with the worker (deploy-worker.sh,
+# warehouse-logins.sh), once the compose Postgres runs.
 log_info "Creating Job S3 Secret..."
 kubectl apply -f job-s3-secret.yaml || {
     log_error "Failed to apply Job S3 Secret"

@@ -41,7 +41,7 @@ done
 helm template continuo "$chart" > "$tmp/render"
 for eng in $engines; do
   helm template continuo "$chart" --set "validation.engine=${eng}" \
-    --set validation.createWarehouseSecret=false --set validation.warehouseSecret=warehouse >> "$tmp/render"
+    --set validation.createWarehouseSecret=false >> "$tmp/render"
 done
 pattern="${PREFIX}/continuo-($(printf '%s\n' $names | paste -sd'|' -)|python-runtime-[a-z0-9-]+)[:@][^\"' ]*"
 refs="$(grep -oE "$pattern" "$tmp/render" | sort -u || true)"

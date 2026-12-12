@@ -27,6 +27,11 @@ type HandleSeedBuildResultInput struct {
 	// schema could not be created; ErrorDetail then carries the schema Job's
 	// message.
 	CandidateSchemaNotCreated bool
+	// RecipeRefused says the worker refused the recipe of a seed's Job, or of
+	// the schema Job (CandidateSchemaNotCreated is then true too), before it
+	// ran, by a rule of its own settings; ErrorDetail then carries the
+	// worker's sentence. It decides the reason over CandidateSchemaNotCreated.
+	RecipeRefused bool
 }
 
 // HandleSeedBuildResult advances a SeedBuilding release. On success it emits
@@ -110,7 +115,13 @@ func handleSeedBuildFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 			failedNodes(failing, func(id string) string { return locByNodeID[id].project }))
 	}
 	reason := pkg_model.RejectReasonSeedBuildFailed
-	if in.CandidateSchemaNotCreated {
+	switch {
+	case in.RecipeRefused:
+		// The worker refused the recipe of a seed's Job or of the schema Job
+		// by a rule of its own settings, which no change to the release's code
+		// fixes.
+		reason = pkg_model.RejectReasonRecipeRefused
+	case in.CandidateSchemaNotCreated:
 		// No seed ran: the warehouse refused the candidate schema, which no
 		// change to the release's code fixes.
 		reason = pkg_model.RejectReasonCandidateSchemaNotCreated

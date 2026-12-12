@@ -3,6 +3,7 @@ package handlers_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -284,4 +285,119 @@ func TestHandleValidationResult_ACandidateSchemaNotCreatedRejectsWithTheJobsMess
 	assert.Equal(t, "permission denied for database warehouse", r.FailDetail())
 	payload := decodeJSON(t, findEntry(t, store, streams.ReleaseRejectedV1).Payload)
 	assert.Equal(t, "candidate_schema_not_created", payload["reason"])
+}
+
+// --- a recipe the worker refused ---
+
+// refusalSentence is the worker's sentence for a recipe whose role the
+// project does not map, as a leg result carries it in error_detail.
+const refusalSentence = "refused (unknown_secret_role): container compile names the role warehouse_verify, which the worker's " +
+	"settings (WORKER_SECRET_ROLES) map to no Secret for the project core"
+
+// A compile the worker refused before its Job ran (a role the project does
+// not map) is rejected recipe_refused with the worker's sentence: no change
+// to the release's code fixes a setting, so remediation makes no model call.
+func TestHandleCompileResult_ARefusedRecipeRejectsRecipeRefusedWithTheWorkersSentence(t *testing.T) {
+	deps, store := newTestDeps(t)
+	releaseID := "rel-compile-refused"
+	putCompilingRelease(t, store, deps, releaseID)
+
+	require.NoError(t, handlers.HandleCompileResult(ctx(t), deps, handlers.HandleCompileResultInput{
+		ReleaseID: releaseID, Status: "failed", PerNode: []handlers.NodeResult{{NodeID: "core", Status: "failed"}},
+		ErrorDetail: refusalSentence, RecipeRefused: true,
+	}))
+
+	r := mustGetRelease(t, store, releaseID)
+	assert.Equal(t, string(pkg_model.RejectReasonRecipeRefused), r.FailReason())
+	assert.Equal(t, refusalSentence, r.FailDetail())
+	assert.False(t, pkg_model.RejectReasonRecipeRefused.Healable(), "remediation drops it: no model call")
+	payload := decodeJSON(t, findEntry(t, store, streams.ReleaseRejectedV1).Payload)
+	assert.Equal(t, "recipe_refused", payload["reason"])
+	assert.Equal(t, "compile", payload["stage"])
+	assert.Equal(t, refusalSentence, payload["error_detail"])
+}
+
+// A seed build one of whose seeds the worker refused is rejected
+// recipe_refused with the worker's sentence, not seed_build_failed.
+func TestHandleSeedBuildResult_ARefusedRecipeRejectsRecipeRefusedWithTheWorkersSentence(t *testing.T) {
+	deps, store := newTestDeps(t)
+	releaseID := "rel-seed-refused"
+	putSeedBuildingRelease(t, store, deps, releaseID, topoSeedsWithFilePath())
+
+	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
+		ReleaseID: releaseID, Status: "failed",
+		PerNode: []handlers.NodeResult{
+			{NodeID: "analytics.seed_fx_rates_eur", Status: "failed"},
+			{NodeID: "analytics.seed_equities", Status: "skipped"},
+		},
+		ErrorDetail: refusalSentence, RecipeRefused: true,
+	}))
+
+	r := mustGetRelease(t, store, releaseID)
+	assert.Equal(t, string(pkg_model.RejectReasonRecipeRefused), r.FailReason())
+	assert.Equal(t, refusalSentence, r.FailDetail())
+	payload := decodeJSON(t, findEntry(t, store, streams.ReleaseRejectedV1).Payload)
+	assert.Equal(t, "recipe_refused", payload["reason"])
+	assert.Equal(t, "seed_build", payload["stage"])
+}
+
+// A validation one of whose nodes the worker refused is rejected
+// recipe_refused, its detail the summary of the failed nodes followed by the
+// worker's sentence, not validation_failed.
+func TestHandleValidationResult_ARefusedRecipeRejectsRecipeRefusedWithTheWorkersSentence(t *testing.T) {
+	deps, store := seedToValidating(t, "rRefused")
+	seedValidationNodes(t, deps, "rRefused", []handlers.NodeResult{{NodeID: "a", Status: "failed"}})
+
+	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
+		ReleaseID: "rRefused", AggregateStatus: "failed", ErrorDetail: refusalSentence, RecipeRefused: true,
+	}))
+
+	r, err := store.GetRelease("rRefused")
+	require.NoError(t, err)
+	assert.Equal(t, releasecheck.StatusRejected, r.Status())
+	assert.Equal(t, string(pkg_model.RejectReasonRecipeRefused), r.FailReason())
+	assert.True(t, strings.HasSuffix(r.FailDetail(), "; "+refusalSentence), "detail %q ends with the worker's sentence", r.FailDetail())
+	assert.Equal(t, "recipe_refused", decodeJSON(t, findEntry(t, store, streams.ReleaseRejectedV1).Payload)["reason"])
+}
+
+// A leg whose candidate schema was not created because the worker refused
+// the schema Job's recipe is rejected recipe_refused, with the worker's
+// sentence alone as the detail: the cure is a setting, and the warehouse
+// refused nothing.
+func TestLegResults_ASchemaJobTheWorkerRefusedRejectsRecipeRefused(t *testing.T) {
+	deps, store := newTestDeps(t)
+	putSeedBuildingRelease(t, store, deps, "rel-seed-schema-refused", topoSeedsWithFilePath())
+	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
+		ReleaseID: "rel-seed-schema-refused", Status: "failed",
+		PerNode:     []handlers.NodeResult{{NodeID: "analytics.seed_fx_rates_eur", Status: "skipped"}},
+		ErrorDetail: refusalSentence, CandidateSchemaNotCreated: true, RecipeRefused: true,
+	}))
+	r := mustGetRelease(t, store, "rel-seed-schema-refused")
+	assert.Equal(t, string(pkg_model.RejectReasonRecipeRefused), r.FailReason())
+	assert.Equal(t, refusalSentence, r.FailDetail())
+
+	vdeps, vstore := seedToValidating(t, "rValSchemaRefused")
+	seedValidationNodes(t, vdeps, "rValSchemaRefused", []handlers.NodeResult{{NodeID: "a", Status: "skipped"}})
+	require.NoError(t, handlers.HandleValidationResult(context.Background(), vdeps, handlers.HandleValidationResultInput{
+		ReleaseID: "rValSchemaRefused", AggregateStatus: "failed", ErrorDetail: refusalSentence,
+		CandidateSchemaNotCreated: true, RecipeRefused: true,
+	}))
+	v, err := vstore.GetRelease("rValSchemaRefused")
+	require.NoError(t, err)
+	assert.Equal(t, string(pkg_model.RejectReasonRecipeRefused), v.FailReason())
+	assert.Equal(t, refusalSentence, v.FailDetail())
+}
+
+// A validation one of whose nodes the worker refused with no sentence of its
+// own is still rejected recipe_refused, its detail the summary alone.
+func TestHandleValidationResult_ARefusalWithNoSentenceLeavesTheSummaryAlone(t *testing.T) {
+	deps, store := seedToValidating(t, "rRefusedNoText")
+	seedValidationNodes(t, deps, "rRefusedNoText", []handlers.NodeResult{{NodeID: "a", Status: "failed"}})
+	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
+		ReleaseID: "rRefusedNoText", AggregateStatus: "failed", RecipeRefused: true,
+	}))
+	r, err := store.GetRelease("rRefusedNoText")
+	require.NoError(t, err)
+	assert.Equal(t, string(pkg_model.RejectReasonRecipeRefused), r.FailReason())
+	assert.False(t, strings.HasSuffix(r.FailDetail(), "; "), "detail %q", r.FailDetail())
 }

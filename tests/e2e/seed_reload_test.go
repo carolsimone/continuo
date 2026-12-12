@@ -41,8 +41,9 @@ const (
 // setup.sh loads. Each joins its readers USING (id), and seed_table_2 and
 // seed_table_3, which they come from, hold only `id`, so a table with one
 // `id integer` column has production's shape.
-var seedReloadBuiltFromProdRelations = []string{
-	seedSchemaName + ".table_b", seedSchemaName + ".table_c", seedSchemaName + ".table_e",
+var seedReloadBuiltFromProdRelations = []ownedRelation{
+	{seedSchemaName + ".table_b", "service-1"}, {seedSchemaName + ".table_c", "service-1"},
+	{seedSchemaName + ".table_e", "service-3"},
 }
 
 // seedReloadNotice is the part of one seed reload notice this test reads, in

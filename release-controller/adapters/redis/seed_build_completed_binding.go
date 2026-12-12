@@ -23,6 +23,9 @@ type seedBuildResultDTO struct {
 	// CandidateSchemaNotCreated is true when no seed ran because the
 	// candidate schema could not be created.
 	CandidateSchemaNotCreated bool `json:"candidate_schema_not_created,omitempty"`
+	// RecipeRefused is true when the worker refused the recipe of a seed's
+	// Job, or of the schema Job, before it ran.
+	RecipeRefused bool `json:"recipe_refused,omitempty"`
 }
 
 // toInput maps the decoded wire DTO to the handler's input.
@@ -34,6 +37,7 @@ func (d seedBuildResultDTO) toInput() handlers.HandleSeedBuildResultInput {
 		ErrorDetail: d.ErrorDetail,
 
 		CandidateSchemaNotCreated: d.CandidateSchemaNotCreated,
+		RecipeRefused:             d.RecipeRefused,
 	}
 }
 

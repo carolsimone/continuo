@@ -16,8 +16,9 @@ import (
 // SnapshotDone: execution-controller sends a worker no intent before it has
 // handled that message; an exit record carries, on each init container's
 // end, the result block that container printed, and what became of each file
-// the recipe names; a recipe's containers carry the single keys of Secrets
-// they read; a recipe names the files the worker stages in and out; and the
+// the recipe names; a recipe's containers carry their secret roles, and its
+// Job the project those roles are mapped for; a recipe names the files the
+// worker stages in and out; and the
 // attempt's log the worker delivers, with the record's last lines, is the
 // recipe's main container's or, when it never started, the log of the init
 // container whose failure kept it from starting; and a Claim describes the Job
@@ -36,15 +37,17 @@ import (
 // release check's compile that failed in dbt would reach release-controller
 // and remediation without dbt's error) or version 8 (which stamps no output
 // and checks no input's stamp, so a file changed in storage would reach a
-// container that holds the warehouse login) or version 9 (which adopts no
+// container that holds the warehouse login), version 9 (which adopts no
 // Job an execution-controller of an earlier version created, so such an
-// attempt would end attempt_lost while its pod still runs). A change to
+// attempt would end attempt_lost while its pod still runs) or version 10
+// (which reads Secrets by name in a recipe, so a recipe that names secret
+// roles would run its containers with no login). A change to
 // the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 10
+const ProtocolVersion uint32 = 11
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.

@@ -39,6 +39,7 @@ class RejectReason(StrEnum):
     UPGRADE_INTERRUPTED = "upgrade_interrupted"
     UPSTREAM_BUILD_FROM_PROD_FAILED = "upstream_build_from_prod_failed"
     CANDIDATE_SCHEMA_NOT_CREATED = "candidate_schema_not_created"
+    RECIPE_REFUSED = "recipe_refused"
 
 
 REJECT_REASON_HEALABLE = frozenset({RejectReason.COMPILE_FAILED, RejectReason.INVALID_SQL, RejectReason.UNQUALIFIED_REFERENCE, RejectReason.DUPLICATE_TABLE, RejectReason.SEED_BUILD_FAILED, RejectReason.VALIDATION_FAILED})
@@ -146,6 +147,15 @@ class WorkerRefusal(StrEnum):
     IMAGE_NOT_ALLOWED = "image_not_allowed"
     DEADLINE_OVER_CAP = "deadline_over_cap"
     FOLDER_REFUSED = "folder_refused"
+    UNKNOWN_SECRET_ROLE = "unknown_secret_role"
+
+
+class SecretRole(StrEnum):
+    """What a container of a recipe needs a Secret for. A recipe names a container's roles, never a Secret, except an api_secret's; the worker's settings (WORKER_SECRET_ROLES, the chart's worker.secretRoles) map each project's roles to the Secrets the worker attaches by name and never reads. Travels as the `name` of each role of a container in the recipe (pkg/recipe, pkg/proto/worker/v1)."""
+    WAREHOUSE = "warehouse"
+    WAREHOUSE_VERIFY = "warehouse_verify"
+    CSV_SOURCE = "csv_source"
+    API_SECRET = "api_secret"
 
 
 class IntentWithdrawalReason(StrEnum):

@@ -102,10 +102,16 @@ type DeploymentRepository interface {
 	// worker reconnected or the try no longer awaits its exit record, and
 	// while another transaction holds it.
 	LockOfflineTry(ctx context.Context, id uuid.UUID) (stop model.OfflineStop, now time.Time, found bool, err error)
-	// CandidateSchemaTenant names the tenant of the release check releaseID,
-	// read from its rows that used a candidate schema (a schema Job's try, or
-	// a validation or seed-build row); found is false when it has none.
-	CandidateSchemaTenant(ctx context.Context, releaseID string) (tenantID string, found bool, err error)
+	// CandidateSchemaOwner names the tenant and the releasing project of the
+	// release check releaseID, read from its newest row that used a candidate
+	// schema (a schema Job's try, or a validation or seed-build row); found is
+	// false when it has none. A row that names no releasing project takes the
+	// project of the release's newest compile, the project it released.
+	CandidateSchemaOwner(ctx context.Context, releaseID string) (tenantID, project string, found bool, err error)
+	// CompiledProject names the project of the newest compile row of the
+	// release check releaseID, the project it released; found is false when
+	// it has none, as a Python release check has.
+	CompiledProject(ctx context.Context, releaseID string) (project string, found bool, err error)
 	// LockOverdueDrops locks and returns every dependents drop's try that still
 	// awaits its answer wait after it was written, skipping rows another
 	// transaction holds.

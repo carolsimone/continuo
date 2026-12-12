@@ -17,7 +17,6 @@ const teamDigest = "sha256:65536553655365536553655365536553655365536553655365536
 // A task whose release named its project's image digest runs the image by
 // digest, under the install's registry prefix; the tag is not part of the name.
 func TestTaskRecipe_ADbtTaskWithAnImageDigestRunsTheImageByDigest(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	t.Setenv("DOCKERHUB_USERNAME", "localhost:5001")
 	spec := attemptSpec(pkg_model.NodeTypeDbtModel, "3f9c2a7e1b0d")
 	spec.ImageDigest = teamDigest
@@ -30,7 +29,6 @@ func TestTaskRecipe_ADbtTaskWithAnImageDigestRunsTheImageByDigest(t *testing.T) 
 
 // A task whose release named no digest runs the image by its tag.
 func TestTaskRecipe_ADbtTaskWithoutAnImageDigestRunsTheImageByTag(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	t.Setenv("DOCKERHUB_USERNAME", "localhost:5001")
 
 	plan, err := testBuilder().TaskRecipe(attemptSpec(pkg_model.NodeTypeDbtModel, "3f9c2a7e1b0d"))
@@ -43,7 +41,6 @@ func TestTaskRecipe_ADbtTaskWithoutAnImageDigestRunsTheImageByTag(t *testing.T) 
 // Job runs the repository that reference names, by digest. A registry's port
 // is not mistaken for a tag.
 func TestTaskRecipe_APythonTaskWithAnImageDigestRunsItsRepositoryByDigest(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	t.Setenv("DOCKERHUB_USERNAME", "ignored-for-python")
 	for ref, want := range map[string]string{
 		"ghcr.io/acme/marketing-py:12-abc1234":            "ghcr.io/acme/marketing-py@" + teamDigest,
@@ -65,7 +62,6 @@ func TestTaskRecipe_APythonTaskWithAnImageDigestRunsItsRepositoryByDigest(t *tes
 // A digest that is not sha256: followed by 64 lowercase hex digits can never
 // name an image, so the recipe is refused for good.
 func TestTaskRecipe_AMalformedImageDigestIsRefusedForGood(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	for _, nodeType := range []pkg_model.NodeType{pkg_model.NodeTypeDbtModel, pkg_model.NodeTypePythonNode} {
 		t.Run(string(nodeType), func(t *testing.T) {
 			spec := attemptSpec(nodeType, "ghcr.io/acme/py:1")
@@ -83,10 +79,9 @@ func TestTaskRecipe_AMalformedImageDigestIsRefusedForGood(t *testing.T) {
 // team-image container of its recipe by that digest.
 func TestLegRecipe_EveryTeamImageContainerOfACompileRunsTheImageByDigest(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 
 	plan, err := testBuilder().LegRecipe(model.ModeCompile, deploy.ValidationJobSpec{
-		JobName: "compile-core-rel-1", ReleaseID: "rel-1", NodeID: "core", ProjectName: "core",
+		JobName: "compile-core-rel-1", ReleaseID: "rel-1", NodeID: "core", ProjectName: "core", ReleaseProject: "core",
 		ImageTag: "abc123", ImageDigest: teamDigest, CandidateSchema: "_candidate_rel_1",
 		ManifestS3URI:       "s3://continuo/core/rel-1/manifest.json",
 		ParseProdS3URI:      "s3://continuo/core/parse-cache/abc123/partial_parse.msgpack",
@@ -108,10 +103,9 @@ func TestLegRecipe_EveryTeamImageContainerOfACompileRunsTheImageByDigest(t *test
 // The seed-build leg runs the team image by digest when the release named one.
 func TestLegRecipe_ASeedBuildRunsTheTeamImageByDigest(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 
 	plan, err := testBuilder().LegRecipe(model.ModeSeedBuild, deploy.ValidationJobSpec{
-		JobName: "seedbuild-fx", ReleaseID: "r", NodeID: "seed.core.fx", ProjectName: "core",
+		JobName: "seedbuild-fx", ReleaseID: "r", NodeID: "seed.core.fx", ProjectName: "core", ReleaseProject: "core",
 		SchemaName: "analytics", TableName: "fx", NodeType: string(pkg_model.NodeTypeDbtSeed),
 		ImageTag: "abc123", ImageDigest: teamDigest, CandidateSchema: "_candidate_r",
 	})

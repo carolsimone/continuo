@@ -109,9 +109,11 @@ func setupClients(t *testing.T, ctx context.Context) *testClients {
 
 	// Setup PostgreSQL connections for each database
 	// The components' databases are read as the migration login, which owns
-	// them; the warehouse is read and written as its own login, the one dbt
-	// and the validation runner sign in as, so every table the harness creates
-	// there belongs to the login that may replace it.
+	// them. The warehouse is read as the superuser too, so the harness reads,
+	// drops and ends what any project's login made; a table the harness creates
+	// there it creates as its owner (createAs): a project's login for one of its
+	// tables, continuo_warehouse for one no project builds
+	// (tests/e2e/warehouse-logins.sh).
 	migrationLogin := func(db string) *sqlx.DB {
 		return connectPostgres(t, pgHost, db, "continuo_svc", getEnv("E2E_POSTGRES_PASSWORD", "continuo"))
 	}
@@ -119,7 +121,7 @@ func setupClients(t *testing.T, ctx context.Context) *testClients {
 	runControllerDB := migrationLogin("continuo_run_controller")
 	releaseDB := migrationLogin("continuo_release")
 	dbtDB := connectPostgres(t, pgHost, getEnv("E2E_WAREHOUSE_DB", "continuo_dbt"),
-		getEnv("E2E_WAREHOUSE_USER", "continuo_warehouse"), getEnv("E2E_WAREHOUSE_PASSWORD", "local-continuo_warehouse"))
+		getEnv("E2E_WAREHOUSE_USER", "continuo_svc"), getEnv("E2E_WAREHOUSE_PASSWORD", getEnv("E2E_POSTGRES_PASSWORD", "continuo")))
 	remediationDB := migrationLogin("continuo_remediation")
 	agentRemediationDB := migrationLogin("continuo_agent_remediation")
 	deadLetterDB := migrationLogin("continuo_dead_letter")

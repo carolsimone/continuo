@@ -16,8 +16,9 @@ import (
 // line carries the field "event" with one of these words; a Run's lines also
 // carry its intent's number, its attempt and its Job's name.
 const (
-	// eventRecipeReceived names the recipe's digest (recipeDigest) and each
-	// container's name, image, Secrets and command (containerLines).
+	// eventRecipeReceived names the recipe's digest (recipeDigest), its
+	// project and each container's name, image, roles and command
+	// (containerLines).
 	eventRecipeReceived = "recipe_received"
 	// eventRunSentAgain: a Run sent again for an attempt whose Job the worker
 	// follows, or whose record it sealed, answered with no check, rule or
@@ -80,17 +81,17 @@ func recipeDigest(r recipe.Recipe) string {
 type containerLine struct {
 	Name    string   `json:"name"`
 	Image   string   `json:"image"`
-	Secrets []string `json:"secrets"`
+	Roles   []string `json:"roles"`
 	Command []string `json:"command"`
 }
 
 // containerLines says, for each container of r in order, its name, image,
-// the Secrets it reads (rules.Secrets: whole or by key, sorted, each named
-// once) and its command.
+// the secret roles it names (rules.Roles: sorted, each named once, an
+// api_secret with its Secret) and its command.
 func containerLines(r recipe.Recipe) []containerLine {
 	out := make([]containerLine, 0, len(r.Containers))
 	for _, c := range r.Containers {
-		out = append(out, containerLine{Name: c.Name, Image: c.Image, Secrets: append([]string{}, rules.Secrets(c)...),
+		out = append(out, containerLine{Name: c.Name, Image: c.Image, Roles: append([]string{}, rules.Roles(c)...),
 			Command: append([]string{}, c.Command...)})
 	}
 	return out

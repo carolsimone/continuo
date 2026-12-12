@@ -50,15 +50,16 @@ var candidateSchemaNameRe = regexp.MustCompile(`^_candidate_[a-zA-Z0-9_]+$`)
 // (model.ModeSchemaCreate, model.ModeSchemaDrop) or of a dependents drop
 // (model.ModeDependentsDrop), which the worker follows: one container of the
 // validation image (VALIDATION_IMAGE) that runs its op through the
-// validation entrypoint with the warehouse Secret (VALIDATION_WAREHOUSE_SECRET)
-// and no storage keys, as the nonroot profile. A schema Job's op is
+// validation entrypoint with the project's own login (the Job names the
+// project: the releasing project of a schema Job, the seed's of a dependents
+// drop) and no storage keys, as the nonroot profile. A schema Job's op is
 // ensure_schema or drop_schema on the candidate schema, its Job labelled
 // app=continuo-schema-op, and its deadline the start timeout plus 5 minutes;
 // the dependents drop's op is drop_dependents on the seed's relation and the
 // objects, its Job labelled app=continuo-dependents-drop, which starts within
 // 20 seconds and ends within 30. A schema that is not a candidate schema, a
-// missing validation image or warehouse Secret, and any other mode are
-// refused, permanently.
+// missing validation image, a Job that names no project, and any other mode
+// are refused, permanently.
 func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
 	var (
 		p                 pod
@@ -102,15 +103,19 @@ func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recip
 	if err != nil {
 		return recipe.Recipe{}, fmt.Errorf("job %s: deadline: %w", job.JobName, err)
 	}
+	if job.Project == "" {
+		return recipe.Recipe{}, errors.Join(events.ErrPermanent,
+			fmt.Errorf("job %s names no project, whose login it runs with", job.JobName))
+	}
 	r := p.recipe()
-	r.Job = recipe.Job{Name: job.JobName, Kind: kind, Labels: labels,
+	r.Job = recipe.Job{Name: job.JobName, Kind: kind, Project: job.Project, Labels: labels,
 		StartTimeoutSeconds: start, DeadlineSeconds: deadline, StopOnStartError: true}
 	return r, nil
 }
 
 // schemaJobPod lays out the pod of a schema Job: the validation image
 // (VALIDATION_IMAGE) under the explicit validation command, with the
-// operator's warehouse Secret, invoking the ensure_schema or drop_schema op on
+// project's own login, invoking the ensure_schema or drop_schema op on
 // DBT_TARGET_SCHEMA: one short-lived container that runs one DDL statement
 // through the engine adapter and exits. No storage keys, no candidate SQL, no
 // table.
@@ -124,7 +129,7 @@ func schemaJobPod(op, candidateSchema string) (pod, error) {
 // dropPod lays out the pod of a dependents drop: the validation image's
 // runner with VALIDATION_OP=drop_dependents, the seed's relation as
 // PROD_SCHEMA and TABLE_NAME, the objects as DROP_DEPENDENTS_OBJECTS, the
-// relation as NODE_ID and the warehouse Secret.
+// relation as NODE_ID and the project's own login.
 func dropPod(schema, table string, objects []string) (pod, error) {
 	nodeID := schema + "." + table
 	return validationOpPod(dropContainer, "the drop of the objects that read "+nodeID, []recipe.EnvVar{
@@ -137,16 +142,11 @@ func dropPod(schema, table string, objects []string) (pod, error) {
 }
 
 // validationOpPod is the pod of one container, name, of the validation image
-// that runs the validation entrypoint with env and the warehouse Secret, as
-// the nonroot profile. subject names the pod in an error, which wraps
-// events.ErrPermanent when VALIDATION_IMAGE or the warehouse Secret is not
-// configured.
+// that runs the validation entrypoint with env and the project's own login,
+// as the nonroot profile. subject names the pod in an error, which wraps
+// events.ErrPermanent when VALIDATION_IMAGE is not configured.
 func validationOpPod(name, subject string, env []recipe.EnvVar) (pod, error) {
 	image, err := validationImage(subject)
-	if err != nil {
-		return pod{}, err
-	}
-	warehouse, err := warehouseSecret(subject)
 	if err != nil {
 		return pod{}, err
 	}
@@ -158,7 +158,7 @@ func validationOpPod(name, subject string, env []recipe.EnvVar) (pod, error) {
 		// pod runs.
 		Command: model.ValidationCommand("", ""),
 		Env:     env,
-		Secrets: []string{warehouse},
+		Roles:   []recipe.Role{warehouseRole},
 		Profile: recipe.ProfileNonroot,
 	}), nil
 }

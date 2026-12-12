@@ -11,8 +11,10 @@ import (
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/worker/config"
 	"github.com/carolsimone/continuo/worker/domain/rules"
+	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,6 +34,7 @@ func setRequired(t *testing.T) {
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v0.30.0@sha256:2c41")
 	t.Setenv("CONTINUO_IMAGES", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0@sha256:9d07")
 	t.Setenv("WORKER_ALLOWED_IMAGES", "ghcr.io/carolsimone,acme")
+	t.Setenv("WORKER_SECRET_ROLES", "")
 	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS"} {
 		t.Setenv(key, "")
 	}
@@ -123,6 +126,89 @@ func TestLoad_AcceptsAScratchSizeLimitAtEitherEnd(t *testing.T) {
 			cfg := config.Load(v)
 			require.Empty(t, v.Missing())
 			assert.Equal(t, bytes, cfg.ScratchSizeLimitBytes)
+		})
+	}
+}
+
+// WORKER_SECRET_ROLES maps each project's roles: a role with keys gets only
+// those keys of its Secret, each as its environment name, in name order, and
+// its plain values; an api_secret list names the API Secrets the project's
+// nodes may name.
+func TestLoad_ReadsTheSecretRoles(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WORKER_SECRET_ROLES", `{
+	  "sales": {
+	    "warehouse": {"secret": "warehouse-sales"},
+	    "warehouse_verify": {"secret": "warehouse-verify-sales"},
+	    "csv_source": {"secret": "job-s3",
+	      "keys": {"AWS_SECRET_ACCESS_KEY": "secret-access-key", "AWS_ACCESS_KEY_ID": "access-key-id"},
+	      "values": {"S3_ENDPOINT_URL": "https://s3.example.com", "AWS_DEFAULT_REGION": "eu-central-1"}},
+	    "api_secret": ["continuo-api-fx"]
+	  },
+	  "finance": {"warehouse": {"secret": "warehouse-finance"}}
+	}`)
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	require.Empty(t, v.Missing())
+	assert.Equal(t, secretroles.Map{
+		"sales": {
+			Roles: map[model.SecretRole]secretroles.Mapping{
+				model.SecretRoleWarehouse:       {Secret: "warehouse-sales"},
+				model.SecretRoleWarehouseVerify: {Secret: "warehouse-verify-sales"},
+				model.SecretRoleCSVSource: {Secret: "job-s3",
+					Keys: []secretroles.Key{{Env: "AWS_ACCESS_KEY_ID", Key: "access-key-id"},
+						{Env: "AWS_SECRET_ACCESS_KEY", Key: "secret-access-key"}},
+					Values: []secretroles.Value{{Env: "AWS_DEFAULT_REGION", Value: "eu-central-1"},
+						{Env: "S3_ENDPOINT_URL", Value: "https://s3.example.com"}}},
+			},
+			APISecrets: []string{"continuo-api-fx"},
+		},
+		"finance": {Roles: map[model.SecretRole]secretroles.Mapping{model.SecretRoleWarehouse: {Secret: "warehouse-finance"}}},
+	}, cfg.Rules.SecretRoles)
+}
+
+// With no WORKER_SECRET_ROLES the worker maps no role, so it refuses every
+// recipe that names one, and starts.
+func TestLoad_WithNoSecretRolesMapsNoRole(t *testing.T) {
+	for _, value := range []string{"", "{}", "  "} {
+		setRequired(t)
+		t.Setenv("WORKER_SECRET_ROLES", value)
+		v := &pkgconfig.Validator{}
+		cfg := config.Load(v)
+		require.Empty(t, v.Missing())
+		assert.Empty(t, cfg.Rules.SecretRoles)
+	}
+}
+
+// A mapping the worker cannot apply stops it at startup, naming
+// WORKER_SECRET_ROLES.
+func TestLoad_RefusesSecretRolesTheWorkerCannotApply(t *testing.T) {
+	for name, value := range map[string]string{ //nolint:gosec // G101: settings that name Secrets and keys, never a value
+		"no JSON":                             `warehouse=continuo-warehouse`,
+		"a list":                              `[]`,
+		"a project with no name":              `{"": {"warehouse": {"secret": "w"}}}`,
+		"an unknown role":                     `{"sales": {"admin": {"secret": "w"}}}`,
+		"a role with no Secret":               `{"sales": {"warehouse": {}}}`,
+		"a Secret that is no name":            `{"sales": {"warehouse": {"secret": "Warehouse_Sales"}}}`,
+		"an unknown field":                    `{"sales": {"warehouse": {"secret": "w", "secrets": ["x"]}}}`,
+		"a key with no environment":           `{"sales": {"warehouse": {"secret": "s", "keys": {"": "k"}}}}`,
+		"an environment that is no name":      `{"sales": {"warehouse": {"secret": "s", "keys": {"1KEY": "k"}}}}`,
+		"a key with no key name":              `{"sales": {"warehouse": {"secret": "s", "keys": {"KEY": ""}}}}`,
+		"a key that is no Secret key":         `{"sales": {"warehouse": {"secret": "s", "keys": {"KEY": "a/b"}}}}`,
+		"a value that is no name":             `{"sales": {"warehouse": {"secret": "s", "values": {"A-B": "v"}}}}`,
+		"one environment twice":               `{"sales": {"warehouse": {"secret": "s", "keys": {"KEY": "k"}, "values": {"KEY": "v"}}}}`,
+		"a csv_source with no keys":           `{"sales": {"csv_source": {"secret": "s", "values": {"S3_ENDPOINT_URL": "http://minio:9000"}}}}`,
+		"an api_secret outside continuo-api-": `{"sales": {"api_secret": ["continuo-warehouse"]}}`,
+		"an api_secret that is no list":       `{"sales": {"api_secret": "continuo-api-fx"}}`,
+		"an api_secret mapped as a role":      `{"sales": {"api_secret": {"secret": "continuo-api-fx"}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("WORKER_SECRET_ROLES", value)
+			v := &pkgconfig.Validator{}
+			config.Load(v)
+			require.Len(t, v.Missing(), 1)
+			assert.True(t, strings.HasPrefix(v.Missing()[0], "WORKER_SECRET_ROLES"), v.Missing()[0])
 		})
 	}
 }

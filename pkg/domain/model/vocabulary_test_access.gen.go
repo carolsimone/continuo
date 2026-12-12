@@ -9,7 +9,7 @@ package model
 func VocabularyValuesForTest() map[string][]string {
 	return map[string][]string{
 		"ParseFailureKind": {"invalid_sql", "unqualified_reference", "invalid_contract", "invalid_artifact", "internal"},
-		"RejectReason": {"compile_failed", "parse_rehearsal_failed", "artifact_upload_failed", "invalid_sql", "unqualified_reference", "invalid_contract", "invalid_artifact", "internal_error", "duplicate_table", "unbuildable_cross_project_upstream", "nothing_to_validate", "seed_build_failed", "validation_failed", "upgrade_interrupted", "upstream_build_from_prod_failed", "candidate_schema_not_created"},
+		"RejectReason": {"compile_failed", "parse_rehearsal_failed", "artifact_upload_failed", "invalid_sql", "unqualified_reference", "invalid_contract", "invalid_artifact", "internal_error", "duplicate_table", "unbuildable_cross_project_upstream", "nothing_to_validate", "seed_build_failed", "validation_failed", "upgrade_interrupted", "upstream_build_from_prod_failed", "candidate_schema_not_created", "recipe_refused"},
 		"ValidationOp": {"build_from_sql", "build_from_columns", "check_binds", "build_from_prod"},
 		"HandoverReason": {"tries_spent", "drafts_spent", "declined", "no_type", "classifier_infra", "classifier_unhealable_parse", "no_repository", "unverifiable_edits", "check_rejected"},
 		"ApproverSource": {"bundle", "contract_file", "none"},
@@ -19,7 +19,8 @@ func VocabularyValuesForTest() map[string][]string {
 		"WorkerConnectionRefusal": {"token_refused", "worker_id_invalid", "certificate_request_invalid", "protocol_unsupported", "version_unsupported", "hello_expected", "worker_mismatch", "worker_removed"},
 		"WorkerLeaveReason": {"shutdown", "connection_max_age"},
 		"WorkerEnding": {"none", "killed_by_signal", "out_of_memory", "evicted", "node_lost", "vanished", "launch_failed", "image_pull_failed", "invalid_image", "missing_config", "image_user", "create_failed", "start_timeout", "deadline_exceeded", "name_taken", "refused", "stopped", "unknown_attempt"},
-		"WorkerRefusal": {"recipe_unsupported", "run_fenced", "start_by_passed", "clock_off", "stamp_mismatch", "image_without_digest", "image_not_allowed", "deadline_over_cap", "folder_refused"},
+		"WorkerRefusal": {"recipe_unsupported", "run_fenced", "start_by_passed", "clock_off", "stamp_mismatch", "image_without_digest", "image_not_allowed", "deadline_over_cap", "folder_refused", "unknown_secret_role"},
+		"SecretRole": {"warehouse", "warehouse_verify", "csv_source", "api_secret"},
 		"IntentWithdrawalReason": {"run_cancelled", "worker_offline", "control_plane_unavailable", "drop_overdue"},
 		"DependentsDropOutcome": {"dropped", "skipped", "failed"},
 		"WorkerFileState": {"staged", "absent", "failed", "refused", "stored", "missing"},

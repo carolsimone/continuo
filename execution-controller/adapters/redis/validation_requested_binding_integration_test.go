@@ -135,6 +135,7 @@ func validationRequestedXMessage(t *testing.T, msgID, releaseID string, nodeIDs 
 	}
 	body := map[string]interface{}{
 		"release_id":        releaseID,
+		"project":           "shop",
 		"mode":              "validation",
 		"nodes":             nodes,
 		"node_ids_in_order": nodeIDs,

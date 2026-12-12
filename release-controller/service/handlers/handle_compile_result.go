@@ -18,6 +18,10 @@ type HandleCompileResultInput struct {
 	Status      string // "ok" | "failed"
 	PerNode     []NodeResult
 	ErrorDetail string
+	// RecipeRefused says the worker refused the compile's recipe before its
+	// Job ran, by a rule of its own settings; ErrorDetail then carries the
+	// worker's sentence.
+	RecipeRefused bool
 }
 
 // compileRejection derives the reject reason and the operator/remediation-facing
@@ -96,6 +100,11 @@ func HandleCompileResult(ctx context.Context, d *Deps, in HandleCompileResultInp
 				"release_id", in.ReleaseID)
 		}
 		reason, errorDetail := compileRejection(in.PerNode)
+		if in.RecipeRefused {
+			// No container ran: the worker refused the recipe by a rule of its
+			// own settings, which no change to the release's code fixes.
+			reason, errorDetail = pkg_model.RejectReasonRecipeRefused, in.ErrorDetail
+		}
 		if errorDetail == "" {
 			errorDetail = in.ErrorDetail
 		}

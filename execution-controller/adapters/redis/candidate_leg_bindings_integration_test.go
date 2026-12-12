@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +49,7 @@ func TestSeedBuildRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 	releaseID := "rel-seed-completed-1"
 	require.NoError(t, binding(context.Background(), payloadXMessage(t, "400-0", map[string]any{
 		"release_id": releaseID,
+		"project":    "shop",
 		"mode":       "seed_build",
 		"seeds": []map[string]any{{
 			"unique_id": "seed.shop.country_codes", "project_name": "shop", "node_type": "dbt-seed",
@@ -83,4 +85,48 @@ func TestCompileRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 		"the compile deployment is stored under the request's tenant")
 	assert.Equal(t, messageprocessing.StateCompleted, dedupState(t, db, streams.CompileRequestedV1),
 		"the dedup row is marked completed in the handler's transaction")
+}
+
+// A seed-build request of a release-controller of the previous version names no
+// releasing project: once the release's compile is stored, its rows and its
+// schema Job take the project the compile compiled; with no compile, the
+// request is refused for good and stores nothing.
+func TestSeedBuildRequestedBinding_ARequestWithNoProjectTakesTheProjectItsCompileCompiled(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	registerWorker(t, db)
+	f := newLegFixture(t, db)
+	compile := ecredis.NewCompileRequestedBinding(
+		func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, f.logger) },
+		handlers.NewCompileRequestedHandler(f.logger), f.logger)
+	seed := ecredis.NewSeedBuildRequestedBinding(
+		func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, f.logger) },
+		handlers.NewSeedBuildRequestedHandler(f.logger, f.jobs, f.notified), f.logger)
+	request := func(releaseID string) map[string]any {
+		return map[string]any{
+			"release_id": releaseID, "mode": "seed_build",
+			"seeds": []map[string]any{{
+				"unique_id": "seed.shop.regions", "project_name": "shop", "node_type": "dbt-seed",
+				"schema_name": "public", "table_name": "regions", "image_tag": "sha-seed",
+			}},
+			"seed_ids_in_order": []string{"seed.shop.regions"},
+			"candidate_schema":  "_candidate_" + strings.ReplaceAll(releaseID, "-", "_"),
+		}
+	}
+
+	compiled := "rel-seed-no-project-1"
+	require.NoError(t, compile(context.Background(), payloadXMessage(t, "600-0", map[string]any{
+		"release_id": compiled, "project": "finance", "image_tag": "sha-compile", "bucket": "continuo",
+	})))
+	require.NoError(t, seed(context.Background(), payloadXMessage(t, "600-1", request(compiled))))
+	assert.Equal(t, 1, countRows(t, db, `SELECT COUNT(*) FROM deployments
+		WHERE mode = 'seed_build' AND release_id = $1 AND job_params->>'release_project' = 'finance'`, compiled))
+	assert.Equal(t, 1, countRows(t, db, `SELECT COUNT(*) FROM deployments
+		WHERE mode = $1 AND release_id = $2 AND job_params->>'project' = 'finance'`, string(model.ModeSchemaCreate), compiled),
+		"the schema Job runs with the login of the project the release compiled")
+
+	uncompiled := "rel-seed-no-project-2"
+	err := seed(context.Background(), payloadXMessage(t, "600-2", request(uncompiled)))
+	require.ErrorIs(t, err, pkgevents.ErrPermanent)
+	assert.Zero(t, countRows(t, db, `SELECT COUNT(*) FROM deployments WHERE release_id = $1`, uncompiled))
 }

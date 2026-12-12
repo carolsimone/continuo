@@ -4,10 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
-	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,8 +21,6 @@ func TestDbtTaskPod_TheDbtContainerRunsTheCommandWithItsEnvAndScratchFolders(t *
 			t.Setenv("S3_BUCKET", bucket)
 			t.Setenv("DOCKERHUB_USERNAME", "")
 			t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
-			t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-			t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 
 			params := taskParams{
 				ProjectName: "service-1",
@@ -53,8 +49,7 @@ func TestDbtTaskPod_TheDbtContainerRunsTheCommandWithItsEnvAndScratchFolders(t *
 				{Name: "DBT_TARGET_PATH", Value: "/project/target"},
 				{Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
 			}, main.Env)
-			assert.Empty(t, main.SecretKeys, "the dbt container holds no storage keys")
-			assert.Equal(t, wantWarehouseSecrets(), main.Secrets, "the dbt container gets the warehouse Secret")
+			assert.Equal(t, wantLogin(), main.Roles, "the dbt container names the project's login, and no storage keys")
 		})
 	}
 }
@@ -109,8 +104,6 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 	t.Setenv("S3_BUCKET", "continuo")
 	t.Setenv("DOCKERHUB_USERNAME", "")
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 
 	p := validationParams()
 	p.ReleaseID = "rel123"
@@ -131,7 +124,7 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 		assert.False(t, strings.HasPrefix(name, "AWS_") || strings.HasPrefix(name, "S3_"),
 			"team container must not receive S3/AWS env var %s", name)
 	}
-	assert.Empty(t, main.SecretKeys)
+	assert.Equal(t, wantLogin(), main.Roles, "the project's login, and no storage keys")
 	assertDbtScratch(t, r)
 	assert.Equal(t, command, main.Command)
 	assert.Equal(t, []recipe.EnvVar{
@@ -145,14 +138,13 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 		{Name: "DBT_TARGET_PATH", Value: "/project/target"},
 		{Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
 	}, main.Env)
-	assert.Equal(t, wantWarehouseSecrets(), main.Secrets, "the dbt container gets the warehouse Secret")
+	assert.Equal(t, wantLogin(), main.Roles, "the dbt container names the project's login")
 }
 
 // Without a bucket a seed build names no parse cache and keeps its scratch
 // folders.
 func TestSeedBuildPod_NamesNoParseCacheWithoutABucket(t *testing.T) {
 	t.Setenv("S3_BUCKET", "")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	plan, err := seedBuildPod(validationParams(), []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	r := plan.pod.recipe()
@@ -162,15 +154,10 @@ func TestSeedBuildPod_NamesNoParseCacheWithoutABucket(t *testing.T) {
 }
 
 // The compile's parse containers and the dbt containers of a task and a seed
-// build get the SAME warehouse Secret, and none of them carries an inline
-// warehouse value. If any builder diverges, a staged parse cache silently
-// stops matching the task's actual connection and this test catches it.
-func TestTheWarehouseSecretIsTheSameInEveryDbtContainer(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
-	want, err := warehouseSecret("test")
-	require.NoError(t, err)
-	require.Equal(t, wantWarehouseSecrets(), []string{want})
-
+// build name the SAME login, and none of them carries an inline warehouse
+// value. If any builder diverges, a staged parse cache silently stops matching
+// the task's actual connection and this test catches it.
+func TestTheLoginIsTheSameInEveryDbtContainer(t *testing.T) {
 	run, err := dbtTaskRecipe(taskParams{
 		ProjectName: "service-1",
 		ImageTag:    "abc123",
@@ -195,12 +182,12 @@ func TestTheWarehouseSecretIsTheSameInEveryDbtContainer(t *testing.T) {
 		containers["compile initContainer "+name] = containerNamed(t, compile, name)
 	}
 	// The compile extras, the parse checks and the outputs container run no dbt
-	// and get no warehouse Secret.
+	// and name no login.
 	for _, name := range []string{"extras-script", "compile-extras", "parse-prod-check", "parse-candidate-check", "outputs"} {
-		assert.Empty(t, containerNamed(t, compile, name).Secrets, name)
+		assert.Empty(t, containerNamed(t, compile, name).Roles, name)
 	}
 	for label, c := range containers {
-		assert.Equal(t, wantWarehouseSecrets(), c.Secrets, "%s: warehouse Secret drift", label)
+		assert.Equal(t, wantLogin(), c.Roles, "%s: login drift", label)
 		for _, e := range c.Env {
 			assert.False(t, strings.HasPrefix(e.Name, "DBT_POSTGRES"),
 				"%s: leftover fabricated warehouse env %s", label, e.Name)
@@ -208,20 +195,4 @@ func TestTheWarehouseSecretIsTheSameInEveryDbtContainer(t *testing.T) {
 				"%s: inline warehouse env %s must come from the Secret, not env", label, e.Name)
 		}
 	}
-}
-
-// A dbt task is refused permanently, with an actionable reason, rather than
-// written with no warehouse connection at all.
-func TestTaskRecipeIsPermanentWithoutAWarehouseSecret(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "")
-	_, err := testBuilder().TaskRecipe(deploy.JobSpec{
-		JobName:        "run-orders",
-		ProjectName:    "service-1",
-		ImageTag:       "abc123",
-		NodeType:       string(pkg_model.NodeTypeDbtModel),
-		TableName:      "orders",
-		TimeoutSeconds: 3600,
-	})
-	require.ErrorIs(t, err, events.ErrPermanent)
-	require.Contains(t, err.Error(), "VALIDATION_WAREHOUSE_SECRET")
 }

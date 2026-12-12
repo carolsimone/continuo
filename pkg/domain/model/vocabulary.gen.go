@@ -104,6 +104,8 @@ const (
 	RejectReasonUpstreamBuildFromProdFailed RejectReason = "upstream_build_from_prod_failed"
 	// RejectReasonCandidateSchemaNotCreated — the release check could not create its candidate schema in the warehouse, so no node of the leg ran; the detail carries the schema Job's message (a missing right, an unreachable warehouse, an image that cannot be pulled), which no change to the release's code fixes.
 	RejectReasonCandidateSchemaNotCreated RejectReason = "candidate_schema_not_created"
+	// RejectReasonRecipeRefused — the worker refused the recipe of a Job of the release check before the Job ran, by a rule of its own settings (a secret role the project does not map, an image named by no digest or from a registry it does not allow, a deadline over its maximum, a file whose stamp does not match); the detail carries the worker's sentence, which names the rule, and the fix is a setting or a new release, not a change to the release's code.
+	RejectReasonRecipeRefused RejectReason = "recipe_refused"
 )
 
 // RejectReasons returns every value in contract.yaml declaration order.
@@ -125,6 +127,7 @@ func RejectReasons() []RejectReason {
 		RejectReasonUpgradeInterrupted,
 		RejectReasonUpstreamBuildFromProdFailed,
 		RejectReasonCandidateSchemaNotCreated,
+		RejectReasonRecipeRefused,
 	}
 }
 
@@ -162,6 +165,8 @@ func (v RejectReason) IsValid() bool {
 	case RejectReasonUpstreamBuildFromProdFailed:
 		return true
 	case RejectReasonCandidateSchemaNotCreated:
+		return true
+	case RejectReasonRecipeRefused:
 		return true
 	}
 	return false
@@ -668,8 +673,10 @@ const (
 	WorkerRefusalImageNotAllowed WorkerRefusal = "image_not_allowed"
 	// WorkerRefusalDeadlineOverCap — the recipe gives its Job a deadline longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
 	WorkerRefusalDeadlineOverCap WorkerRefusal = "deadline_over_cap"
-	// WorkerRefusalFolderRefused — a container that does not carry every secret of a container with a secret writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
+	// WorkerRefusalFolderRefused — a container that does not carry every secret role of a container with a role writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
 	WorkerRefusalFolderRefused WorkerRefusal = "folder_refused"
+	// WorkerRefusalUnknownSecretRole — a container of the recipe names a secret role the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the recipe's project, or an api_secret Secret its project may not use, so the worker creates no Job.
+	WorkerRefusalUnknownSecretRole WorkerRefusal = "unknown_secret_role"
 )
 
 // WorkerRefusals returns every value in contract.yaml declaration order.
@@ -684,6 +691,7 @@ func WorkerRefusals() []WorkerRefusal {
 		WorkerRefusalImageNotAllowed,
 		WorkerRefusalDeadlineOverCap,
 		WorkerRefusalFolderRefused,
+		WorkerRefusalUnknownSecretRole,
 	}
 }
 
@@ -707,6 +715,49 @@ func (v WorkerRefusal) IsValid() bool {
 	case WorkerRefusalDeadlineOverCap:
 		return true
 	case WorkerRefusalFolderRefused:
+		return true
+	case WorkerRefusalUnknownSecretRole:
+		return true
+	}
+	return false
+}
+
+// SecretRole — What a container of a recipe needs a Secret for. A recipe names a container's roles, never a Secret, except an api_secret's; the worker's settings (WORKER_SECRET_ROLES, the chart's worker.secretRoles) map each project's roles to the Secrets the worker attaches by name and never reads. Travels as the `name` of each role of a container in the recipe (pkg/recipe, pkg/proto/worker/v1).
+// Values come from the vocabulary "secret_role" in contract.yaml, in
+// declaration order.
+type SecretRole string
+
+const (
+	// SecretRoleWarehouse — the project's own warehouse login, which its Jobs run with.
+	SecretRoleWarehouse SecretRole = "warehouse"
+	// SecretRoleWarehouseVerify — the project's login that reads what the project reads and creates only in the candidate schemas, which a fix's release check runs the fix's code with.
+	SecretRoleWarehouseVerify SecretRole = "warehouse_verify"
+	// SecretRoleCSVSource — the storage keys, endpoint and region a python-csv node reads its CSV source with.
+	SecretRoleCSVSource SecretRole = "csv_source"
+	// SecretRoleAPISecret — a continuo-api-<name> Secret a Python node's contract names; the recipe names the Secret, and the project's mapping lists the ones it may use.
+	SecretRoleAPISecret SecretRole = "api_secret"
+)
+
+// SecretRoles returns every value in contract.yaml declaration order.
+func SecretRoles() []SecretRole {
+	return []SecretRole{
+		SecretRoleWarehouse,
+		SecretRoleWarehouseVerify,
+		SecretRoleCSVSource,
+		SecretRoleAPISecret,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v SecretRole) IsValid() bool {
+	switch v {
+	case SecretRoleWarehouse:
+		return true
+	case SecretRoleWarehouseVerify:
+		return true
+	case SecretRoleCSVSource:
+		return true
+	case SecretRoleAPISecret:
 		return true
 	}
 	return false

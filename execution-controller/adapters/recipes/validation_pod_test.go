@@ -1,6 +1,7 @@
 package recipes
 
 import (
+	"slices"
 	"testing"
 
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
@@ -46,7 +47,6 @@ func TestValidationPod_BuildsExpectedCommand_DbtSeed(t *testing.T) {
 // actionable reason instead of launching a pod that can only error.
 func TestValidationPod_BuildFromColumns_EmptyURIFailsPermanently(t *testing.T) {
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/x/continuo-python-runtime-postgres:test")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	p := legParams{JobName: "vj", NodeID: "n1", NodeType: pkg_model.NodeTypePythonNode,
 		ValidationOp: string(pkg_model.ValidationOpBuildFromColumns)}
 	_, err := validationPod(p)
@@ -116,11 +116,9 @@ func TestValidationPod_MissingImageErrors(t *testing.T) {
 	assert.Contains(t, err.Error(), "VALIDATION_IMAGE not configured")
 }
 
-// The validation container gets its warehouse credentials from the keys of the
-// operator-owned Secret VALIDATION_WAREHOUSE_SECRET names, never inline
-// DBT_POSTGRES_*.
-func TestValidationPod_GetsTheWarehouseSecret(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "continuo-warehouse-validation")
+// The validation container gets its warehouse credentials from the project's
+// login, by role, never inline DBT_POSTGRES_*.
+func TestValidationPod_NamesTheProjectsLogin(t *testing.T) {
 	c := testBuilder()
 	p := validationParams()
 	p.ValidationOp = string(pkg_model.ValidationOpBuildFromProd)
@@ -129,23 +127,11 @@ func TestValidationPod_GetsTheWarehouseSecret(t *testing.T) {
 
 	main := legRecipeOf(t, c, validationLeg, p).Main()
 
-	assert.Equal(t, []string{"continuo-warehouse-validation"}, main.Secrets)
+	assert.Equal(t, []recipe.Role{ownLogin}, main.Roles)
 	for _, e := range main.Env {
 		assert.NotContains(t, e.Name, "DBT_POSTGRES_",
-			"warehouse creds must come from the Secret, not inline env")
+			"warehouse creds must come from the login's Secret, not inline env")
 	}
-}
-
-// Without VALIDATION_WAREHOUSE_SECRET configured, validation cannot connect to the
-// warehouse, so the node fails permanently with an actionable reason.
-func TestValidationPod_MissingWarehouseSecretErrors(t *testing.T) {
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "")
-	c := testBuilder()
-	p := validationParams()
-
-	err := legErr(c, validationLeg, p)
-	require.ErrorIs(t, err, events.ErrPermanent)
-	assert.Contains(t, err.Error(), "warehouse secret")
 }
 
 // An explicit VALIDATION_IMAGE override is used verbatim (no prefixing).
@@ -212,7 +198,6 @@ func TestValidationPod_UnknownOpErrors(t *testing.T) {
 // table list it points at the candidate schema, and holds no storage keys.
 func TestValidationPod_StagesTheNodesCompiledSQLForTheRuntime(t *testing.T) {
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
 	for _, op := range []pkg_model.ValidationOp{pkg_model.ValidationOpBuildFromSQL, pkg_model.ValidationOpCheckBinds} {
 		p := validationParams()
 		p.ValidationOp = string(op)
@@ -255,10 +240,9 @@ func TestValidationPod_GivesAnEmptyTableList(t *testing.T) {
 }
 
 // A Python node's validation reads its spec from the candidate folder too,
-// which the worker stages. Only a python-csv node's runtime container keeps
-// storage keys, by Secret and key: it reads its CSV file's header.
+// which the worker stages. Only a python-csv node's runtime container names
+// the csv_source role: it reads its CSV file's header.
 func TestValidationPod_StagesAPythonNodesSpec(t *testing.T) {
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
 	for _, tc := range []struct {
 		nodeType pkg_model.NodeType
 		keys     bool
@@ -285,8 +269,7 @@ func TestValidationPod_StagesAPythonNodesSpec(t *testing.T) {
 		assert.JSONEq(t, `[["analytics","stg_orders"]]`, env["CANDIDATE_TABLES"], tc.nodeType)
 		assert.NotContains(t, env, "CANDIDATE_SPEC_URI", tc.nodeType)
 		assert.NotContains(t, env, "CANDIDATE_SQL_PATH", tc.nodeType)
-		_, hasKey := secretKeyFor(main, "AWS_ACCESS_KEY_ID")
-		assert.Equal(t, tc.keys, hasKey, tc.nodeType)
+		assert.Equal(t, tc.keys, slices.Contains(main.Roles, csvSourceRole), tc.nodeType)
 		assert.NotContains(t, env, "AWS_ACCESS_KEY_ID", "%s: a key is never a plain value", tc.nodeType)
 	}
 }

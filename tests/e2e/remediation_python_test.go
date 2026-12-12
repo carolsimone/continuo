@@ -5,12 +5,15 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"path"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/google/uuid"
 	neo4jdriver "github.com/neo4j/neo4j-go-driver/v5/neo4j"
@@ -445,9 +448,7 @@ func ensureBindingRelation(t *testing.T, ctx context.Context, clients *testClien
 	// a query parameter. pyBindingRelation is a constant in this file and the
 	// same one the assertions read, so the table this creates and the table the
 	// repaired contract is checked against can never name different relations.
-	_, err := clients.dbtDB.ExecContext(ctx,
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id integer)`, pyBindingRelation))
-	require.NoError(t, err, "create %s in the warehouse", pyBindingRelation)
+	createAs(t, ctx, clients.dbtDB, "continuo_warehouse", fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id integer)`, pyBindingRelation))
 	return func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -555,8 +556,9 @@ func decodeReleaseChecks(t *testing.T, raw []byte) []pyReleaseCheck {
 }
 
 // waitForReleaseCheckStatus polls GET /release-checks/{id} until the
-// check reaches want ("passed" or "failed"); either is the expected result of one
-// test or the other, so no status is treated as a failure on the way.
+// check reaches want ("passed" or "failed"). A check that ends in the other
+// of the two fails the test at once, printing its detail and the end of the
+// log of each node that failed, which the CI log otherwise lacks.
 func waitForReleaseCheckStatus(
 	t *testing.T, ctx context.Context, clients *testClients,
 	checkID, want string, timeout time.Duration,
@@ -573,8 +575,14 @@ func waitForReleaseCheckStatus(
 			return false, nil
 		}
 		var r struct {
-			Status     string `json:"status"`
-			FailReason string `json:"fail_reason"`
+			Status         string `json:"status"`
+			FailReason     string `json:"fail_reason"`
+			FailDetail     string `json:"fail_detail"`
+			PerNodeResults []struct {
+				NodeID    string `json:"node_id"`
+				Status    string `json:"status"`
+				DBTLogURI string `json:"dbt_log_uri"`
+			} `json:"per_node_results"`
 		}
 		if json.NewDecoder(resp.Body).Decode(&r) != nil {
 			return false, nil
@@ -583,8 +591,36 @@ func waitForReleaseCheckStatus(
 			t.Logf("release check %s: status=%s fail_reason=%q", checkID, r.Status, r.FailReason)
 			last = r.Status
 		}
+		if r.Status != want && (r.Status == "passed" || r.Status == "failed") {
+			for _, n := range r.PerNodeResults {
+				if n.Status == "failed" {
+					t.Logf("node %s failed; the end of its log (%s):\n%s", n.NodeID, n.DBTLogURI, tailOfLog(ctx, clients, n.DBTLogURI, 40))
+				}
+			}
+			t.Fatalf("release check %s ended %s (%s), not %s: %s", checkID, r.Status, r.FailReason, want, r.FailDetail)
+		}
 		return r.Status == want, nil
 	}, fmt.Sprintf("timeout waiting for release check %s to reach %q", checkID, want))
+}
+
+// tailOfLog is the last n lines of the log stored at uri, or why it cannot
+// be read, for a failure message.
+func tailOfLog(ctx context.Context, clients *testClients, uri string, n int) string {
+	key := stripS3Prefix(uri)
+	if key == "" {
+		return "(no log)"
+	}
+	resp, err := clients.s3Client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(e2eS3Bucket), Key: aws.String(key)})
+	if err != nil {
+		return fmt.Sprintf("(cannot read %s: %v)", key, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Sprintf("(cannot read %s: %v)", key, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(body), "\n"), "\n")
+	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
 // assertNotListedAsRelease asserts a release check has no release

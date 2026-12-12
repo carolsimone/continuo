@@ -1,0 +1,246 @@
+# Warehouse logins
+
+Every Job continuo runs signs in to your warehouse with the login of its
+project. A recipe names a **secret role**, never a Secret, and the worker
+attaches the Secret that `worker.secretRoles` maps that role to for the Job's
+project. A project with no mapping runs nothing that signs in: there is no
+default login, and the worker refuses such a Job (`unknown_secret_role`), so
+the attempt fails `recipe_refused`, naming the role and the project. A release
+check whose Job the worker refuses is rejected `recipe_refused`, which starts no
+AI fix: the cure is a mapping, not a code change.
+
+continuo never creates a login or a grant in your warehouse. The logins, their
+Secrets and their grants are yours. This guide says what each login needs and
+shows how to give it on Postgres, Trino and DuckDB.
+
+## The roles
+
+| Role | Which Jobs sign in with it | What its login needs |
+|---|---|---|
+| `warehouse` | The project's scheduled runs, every Job of the release checks it releases, the schema Jobs that create and drop its candidate schemas (`_candidate_<release>`), a seed's dependents check and drop | Write its own production tables; create schemas whose name starts with `_candidate_`; read the production tables of the projects it reads, since a release check builds each upstream of a changed node as an empty copy of its production table |
+| `warehouse_verify` | In a fix's release check (agent remediation verifying its fix), the containers that run the fix's code: the compile and parse containers, the seed build, and the validation of each node built from the fix's code | Read what its project's `warehouse` login reads (its own production tables and the projects it reads), since a fix's code reads them and Postgres checks read rights even to plan a query; create tables only in the candidate schemas its project's `warehouse` login creates, and read the tables there. No write in any production schema |
+| `csv_source` | A `python-csv` node's run and validation, which read the node's CSV source themselves | Read the bucket that holds the CSV source |
+| `api_secret` | A `python-api` node whose contract names a `continuo-api-<name>` Secret (`secret_ref`) | Whatever the API needs; list the Secret under the project's `api_secret` |
+
+A fix's code is code no person has reviewed yet. `warehouse_verify` keeps it
+from changing production: give that login reads alone outside the candidate
+schemas.
+Give `warehouse` and `warehouse_verify` Secrets with the same keys, so one dbt
+profile serves both.
+
+## `worker.secretRoles`
+
+The map is keyed by the name each project releases under. Each Secret lives in
+the namespace the worker runs its Jobs in.
+
+```yaml
+worker:
+  secretRoles:
+    sales:
+      warehouse: {secret: warehouse-sales}
+      warehouse_verify: {secret: warehouse-sales-verify}
+    crm:
+      warehouse: {secret: warehouse-crm}
+      warehouse_verify: {secret: warehouse-crm-verify}
+    crm-py:
+      warehouse: {secret: warehouse-crm-py}
+      warehouse_verify: {secret: warehouse-crm-py-verify}
+      csv_source:
+        secret: csv-source-keys
+        keys: {AWS_ACCESS_KEY_ID: access-key-id, AWS_SECRET_ACCESS_KEY: secret-access-key}
+        values: {S3_ENDPOINT_URL: "https://s3.eu-central-1.amazonaws.com", AWS_DEFAULT_REGION: eu-central-1}
+      api_secret: [continuo-api-fx]
+```
+
+- `secret` alone gives the container every key of the Secret (`envFrom`).
+- `keys` gives only the keys it names, each under the environment name on its
+  left (`secretKeyRef`).
+- `values` are plain environment values that come with the role.
+- An environment name goes under `keys` or `values`, not both; the render
+  fails otherwise.
+- `csv_source` must name its `keys`, so a python-csv node never gets the whole
+  Secret.
+- A Secret named for `warehouse`, `warehouse_verify` or `csv_source` may not
+  start with `continuo-api-`, which is kept for `api_secret`.
+
+The worker reads the map at startup and stops on a value it cannot apply,
+naming `WORKER_SECRET_ROLES`. A role Secret that does not exist keeps the Job's
+pod from starting, and the attempt fails `start` `missing_config`.
+
+## Postgres
+
+As a superuser, in the warehouse database. The example gives two projects their
+logins: `sales`, which reads `crm`, and `crm`.
+
+```sql
+CREATE ROLE continuo_wh_sales LOGIN PASSWORD '...';
+CREATE ROLE continuo_wh_sales_verify LOGIN PASSWORD '...';
+CREATE ROLE continuo_wh_crm LOGIN PASSWORD '...';
+CREATE ROLE continuo_wh_crm_verify LOGIN PASSWORD '...';
+
+-- CREATE on the database lets a project's release check create its
+-- candidate schema. The verify login may only connect and read.
+GRANT CONNECT, CREATE ON DATABASE warehouse TO continuo_wh_sales, continuo_wh_crm;
+GRANT CONNECT ON DATABASE warehouse TO continuo_wh_sales_verify, continuo_wh_crm_verify;
+
+-- The schemas each project writes.
+CREATE SCHEMA IF NOT EXISTS sales AUTHORIZATION continuo_wh_sales;
+CREATE SCHEMA IF NOT EXISTS crm AUTHORIZATION continuo_wh_crm;
+
+-- Each verify login reads its own project's tables, now and later.
+GRANT USAGE ON SCHEMA sales TO continuo_wh_sales_verify;
+GRANT SELECT ON ALL TABLES IN SCHEMA sales TO continuo_wh_sales_verify;
+ALTER DEFAULT PRIVILEGES FOR ROLE continuo_wh_sales IN SCHEMA sales
+  GRANT SELECT ON TABLES TO continuo_wh_sales_verify;
+GRANT USAGE ON SCHEMA crm TO continuo_wh_crm_verify;
+GRANT SELECT ON ALL TABLES IN SCHEMA crm TO continuo_wh_crm_verify;
+ALTER DEFAULT PRIVILEGES FOR ROLE continuo_wh_crm IN SCHEMA crm
+  GRANT SELECT ON TABLES TO continuo_wh_crm_verify;
+
+-- sales reads crm, and so does its verify login: every table crm's login
+-- owns there, now and later.
+GRANT USAGE ON SCHEMA crm TO continuo_wh_sales, continuo_wh_sales_verify;
+GRANT SELECT ON ALL TABLES IN SCHEMA crm TO continuo_wh_sales, continuo_wh_sales_verify;
+ALTER DEFAULT PRIVILEGES FOR ROLE continuo_wh_crm IN SCHEMA crm
+  GRANT SELECT ON TABLES TO continuo_wh_sales, continuo_wh_sales_verify;
+```
+
+A table belongs to the login that created it, so one project cannot replace or
+drop another's table. Tables a shared login created before move to their
+project's login with `ALTER TABLE ... OWNER TO`, one by one.
+
+The verify login reaches a candidate schema through an event trigger: when a
+project's login creates a schema named `_candidate_…`, the trigger gives
+`<login>_verify` the right to create tables in it and to read every table the
+schema's owner creates there. The verify login of a project is named after its
+login with `_verify` at the end.
+
+```sql
+CREATE OR REPLACE FUNCTION public.continuo_grant_candidate_schema() RETURNS event_trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+DECLARE
+  verify text := session_user || '_verify';
+  obj record;
+  created text;
+  owner text;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = verify) THEN
+    RETURN;
+  END IF;
+  FOR obj IN SELECT * FROM pg_event_trigger_ddl_commands() WHERE command_tag = 'CREATE SCHEMA' LOOP
+    SELECT nspname, pg_get_userbyid(nspowner) INTO created, owner FROM pg_namespace WHERE oid = obj.objid;
+    IF created LIKE '\_candidate\_%' THEN
+      EXECUTE format('GRANT USAGE, CREATE ON SCHEMA %I TO %I', created, verify);
+      EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT ON TABLES TO %I', owner, created, verify);
+    END IF;
+  END LOOP;
+END
+$fn$;
+REVOKE ALL ON FUNCTION public.continuo_grant_candidate_schema() FROM PUBLIC;
+CREATE EVENT TRIGGER continuo_grant_candidate_schema ON ddl_command_end
+  WHEN TAG IN ('CREATE SCHEMA')
+  EXECUTE FUNCTION public.continuo_grant_candidate_schema();
+```
+
+Only a superuser can create an event trigger. continuo's end-to-end suite runs
+this trigger (`tests/e2e/warehouse-logins.sh`): a fix's release check there
+compiles and validates with the verify login.
+
+Each Secret holds the keys the Postgres engine reads: `POSTGRES_HOST`,
+`POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`.
+
+## Trino
+
+Trino has no event triggers. Use file-based access control: rules that match
+the schema name, so a verify login reaches only schemas named `_candidate_…`.
+
+```json
+{
+  "catalogs": [
+    {"user": "continuo_wh_(sales|crm)(_verify)?", "catalog": "lake", "allow": "all"}
+  ],
+  "schemas": [
+    {"user": "continuo_wh_sales", "schema": "sales|_candidate_.*", "owner": true},
+    {"user": "continuo_wh_sales_verify", "schema": "sales|crm|_candidate_.*", "owner": false},
+    {"user": "continuo_wh_crm", "schema": "crm|_candidate_.*", "owner": true},
+    {"user": "continuo_wh_crm_verify", "schema": "crm|_candidate_.*", "owner": false}
+  ],
+  "tables": [
+    {"user": "continuo_wh_sales", "schema": "sales|_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP"]},
+    {"user": "continuo_wh_sales", "schema": "crm", "privileges": ["SELECT"]},
+    {"user": "continuo_wh_sales_verify", "schema": "_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "OWNERSHIP"]},
+    {"user": "continuo_wh_sales_verify", "schema": "sales|crm", "privileges": ["SELECT"]},
+    {"user": "continuo_wh_crm", "schema": "crm|_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP"]},
+    {"user": "continuo_wh_crm_verify", "schema": "_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "OWNERSHIP"]},
+    {"user": "continuo_wh_crm_verify", "schema": "crm", "privileges": ["SELECT"]}
+  ]
+}
+```
+
+A rule cannot tell which project created a candidate schema, so a verify login
+reaches every project's candidate schemas; in production it only reads what its
+project reads. Each Secret
+holds the keys the Trino engine reads (`TRINO_HOST`, `TRINO_CATALOG` and the
+rest of `TRINO_*`).
+
+## DuckDB
+
+A DuckLake has no logins of its own: a DuckDB connection that can write the
+lake's catalog (a Postgres database) and its data path can write every schema.
+So no login keeps a fix's code to the candidate schemas. Choose one:
+
+- Map `warehouse_verify` to the same Secret as `warehouse`. A fix's release
+  check then runs, and the fix's code can write production tables.
+- Leave `warehouse_verify` unmapped. A fix's release check then fails, naming
+  the role, and no fix is verified on this install.
+
+Each Secret holds the keys the DuckDB engine reads (`DUCKDB_CATALOG_HOST`,
+`DUCKDB_CATALOG_DB`, `DUCKDB_CATALOG_USER`, `DUCKDB_DATA_PATH` and the optional
+`DUCKDB_CATALOG_PORT`, `DUCKDB_CATALOG_PASSWORD` and `DUCKDB_S3_*`).
+
+## The bundled quickstart
+
+With the bundled Postgres, `validation.createWarehouseSecret` builds the Secret
+`<release>-warehouse-validation` for the login `continuo_warehouse`, which owns
+the warehouse database. No Job reads it until a project maps it. To run a
+project with that one login, map its `warehouse` role to it; to verify fixes
+too, map `warehouse_verify` to it as well, knowing that the fix's code then
+reaches production.
+
+## Upgrading from one shared login
+
+A chart before secret roles gave every Job the Secret `validation.warehouseSecret`
+named, a python-csv node the keys of the Secret `execution.jobS3Secret` named,
+and a python-api node the `continuo-api-*` Secret its contract names. Map each
+of them before the upgrade, or the worker refuses those Jobs:
+
+1. **The warehouse login.** Map each project's `warehouse` role, and its
+   `warehouse_verify` role, to the Secret `validation.warehouseSecret` named.
+   With `validation.createWarehouseSecret: true` the chart now always names its
+   Secret `<release>-warehouse-validation`, and an upgrade removes a Secret it
+   made under another name: map the roles to `<release>-warehouse-validation`.
+   Then remove `validation.warehouseSecret` from your values.
+2. **The CSV store.** Map each project with a `python-csv` node to the Job S3
+   Secret as its `csv_source`. That is the Secret `execution.jobS3Secret.name`
+   named, with its two keys (`accessKeyIdKey` and `secretAccessKeyKey`,
+   by default `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`). With no name,
+   it is the chart's own S3 Secret: `s3.existingSecret`, or the bundled
+   MinIO's. Give the store's endpoint and region as values, which the recipe
+   no longer carries. Then remove `execution.jobS3Secret` from your values.
+
+   ```yaml
+   worker:
+     secretRoles:
+       crm-py:
+         csv_source:
+           secret: continuo-s3                 # the Job S3 Secret
+           keys: {AWS_ACCESS_KEY_ID: access-key-id, AWS_SECRET_ACCESS_KEY: secret-access-key}
+           values: {S3_ENDPOINT_URL: "https://s3.eu-central-1.amazonaws.com", AWS_DEFAULT_REGION: eu-central-1}
+   ```
+
+3. **API Secrets.** List each `continuo-api-*` Secret your `python-api` nodes
+   name (their `secretRef`) under their project's `api_secret`.
+
+Then give each project its own logins as above, move each project's tables to
+its login, and change its mapping. Finish or reject every release check in
+flight before the upgrade.

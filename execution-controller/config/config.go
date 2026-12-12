@@ -97,19 +97,12 @@ type Config struct {
 // Load reads configuration from environment variables. v accumulates missing
 // required vars; check v.Missing() after calling.
 func Load(v *pkgconfig.Validator) Config {
-	// Every recipe whose container reads the warehouse names the Secret
-	// VALIDATION_WAREHOUSE_SECRET names. The recipe builder reads it through
-	// os.Getenv; it is required here so a missing name fails at boot rather
-	// than failing every Job at dispatch time.
-	_ = v.Require("VALIDATION_WAREHOUSE_SECRET")
 	// The setup step of every dbt Job whose team container runs continuo-dbt
 	// copies the program from the image CONTINUO_DBT_IMAGE names (the chart
 	// sets it on the shared ConfigMap). The recipe builder reads it through
 	// os.Getenv; no default image can be assumed, so a missing one fails at
 	// boot rather than writing recipes whose pods cannot start.
 	_ = v.Require("CONTINUO_DBT_IMAGE")
-
-	requireJobS3SecretWithStaticKeys(v)
 
 	engine, _ := pkgconfig.LoadWarehouse(v)
 	// LoadWarehouse has recorded an unsupported engine on v; it then has no
@@ -141,19 +134,6 @@ func Load(v *pkgconfig.Validator) Config {
 		Version:          releaseVersion(v),
 
 		SeedLoadMacro: seedLoadMacro,
-	}
-}
-
-// requireJobS3SecretWithStaticKeys requires JOB_S3_SECRET_NAME when
-// execution-controller holds S3 keys of its own, as values or files. Job pods
-// get the keys by reference to that Secret and never as values, so without it
-// they would run with no key while this process has one. The recipe builder reads the
-// name and the Secret's key names through os.Getenv. The keys are read on a
-// throwaway validator: S3 loading reports any problem with them.
-func requireJobS3SecretWithStaticKeys(v *pkgconfig.Validator) {
-	var probe pkgconfig.Validator
-	if probe.OptionalSecret("AWS_ACCESS_KEY_ID").IsSet() || probe.OptionalSecret("AWS_SECRET_ACCESS_KEY").IsSet() {
-		_ = v.Require("JOB_S3_SECRET_NAME")
 	}
 }
 
