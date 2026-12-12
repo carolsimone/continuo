@@ -1,12 +1,12 @@
 package model_test
 
 import (
-	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"testing"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/stretchr/testify/assert"

@@ -24,7 +24,7 @@ func loadAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, taskID uuid.
 		SELECT task_id, attempt, job_name, status, failure_class, failure_reason,
 		       dispatched_at, queued_at, started_at, finished_at,
 		       execution_seconds, exit_code, error_message, log_s3_key,
-		       run_results_uri, parse_cache, parse_cache_reason, dependents_check_findings
+		       run_results_uri, parse_cache, parse_cache_reason, dependents_check_findings, timeout_seconds
 		FROM task_attempts
 		WHERE tenant_id = $3 AND task_id = $1 AND attempt = $2
 		FOR UPDATE`, taskID, attempt, tenantID)
@@ -68,12 +68,14 @@ func attemptFromRow(r taskAttemptRow) (run.Attempt, error) {
 		ParseCache:       r.ParseCache,
 		ParseCacheReason: r.ParseCacheReason,
 		DependentsCheck:  findings,
+		Timeout:          secondsOf(r.TimeoutSeconds),
 	}, nil
 }
 
 // saveAttempt inserts the tenant's attempt, or replaces every fact of the stored
 // one with the same (tenant_id, task_id, attempt). dispatched_at is the supplied value or the
-// database clock on insert and is left alone on replace. last_report_at is the
+// database clock on insert and is left alone on replace, as timeout_seconds,
+// written only by addAttempts at the attempt's dispatch, is. last_report_at is the
 // database clock and never moves backwards. next_check_at is NextCheckIn after
 // the database clock when that is set, NULL once the attempt has ended (a final
 // attempt's NextCheckIn is ignored), and otherwise left as it is.
