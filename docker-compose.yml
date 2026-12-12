@@ -693,10 +693,12 @@ services:
   # that excludes execution-controller's address from inspection does: the
   # worker's HTTPS_PROXY names it (tests/e2e/k8s/worker-deployment.yaml). Port
   # 3129 answers the TLS handshake itself, as a proxy that inspects traffic
-  # does. Both are published on the host, where a pod in kind reaches them at
-  # the docker bridge's gateway (DOCKER_BRIDGE_IP). The proxy dials the target
-  # the worker names, execution-controller:50057, itself, so compose's DNS
-  # resolves it to whichever execution-controller instance runs. Port 3130,
+  # does. Both are published only on the docker bridge's gateway
+  # (DOCKER_BRIDGE_IP), where a pod in kind reaches them, and on no other
+  # interface of the host. The proxy dials the target the worker names,
+  # execution-controller:50057, itself, so compose's DNS resolves it to
+  # whichever execution-controller instance runs; TUNNEL_TARGETS allows that
+  # target alone, and the proxy answers a CONNECT to any other 403. Port 3130,
   # the control port that holds and releases the tunnels, is not published:
   # the tests reach it with `docker exec worker-proxy wget ...`. It runs as
   # the image's unprivileged user, on a read-only root filesystem, with no
@@ -712,9 +714,11 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    environment:
+      - TUNNEL_TARGETS=execution-controller:50057
     ports:
-      - "3128:3128"   # Tunnelling port
-      - "3129:3129"   # Inspecting port
+      - "${DOCKER_BRIDGE_IP:-172.17.0.1}:3128:3128"   # Tunnelling port
+      - "${DOCKER_BRIDGE_IP:-172.17.0.1}:3129:3129"   # Inspecting port
     networks:
       - default
 

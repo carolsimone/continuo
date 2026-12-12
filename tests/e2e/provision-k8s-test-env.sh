@@ -13,8 +13,8 @@ K8S_DIR="${SCRIPT_DIR}/k8s"
 log_info "Provisioning the kind cluster for E2E tests..."
 
 # The worker reaches the forward proxy worker-proxy, a compose service
-# published on the host, and the validation pods reach Postgres, at the docker
-# bridge's gateway; envsubst writes it into their manifests.
+# published on the docker bridge's gateway, and the validation pods reach
+# Postgres there too; envsubst writes that address into their manifests.
 log_info "Detecting docker bridge IP..."
 DOCKER_BRIDGE_IP=$(docker network inspect bridge --format='{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo "")
 

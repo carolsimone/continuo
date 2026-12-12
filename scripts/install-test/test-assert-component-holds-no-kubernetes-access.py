@@ -45,6 +45,17 @@ class HoldsNoKubernetesAccessTest(unittest.TestCase):
             "Deployment execution-controller runs as 'default', not its own ServiceAccount execution-controller",
         ])
 
+    def test_a_projected_token_fails_naming_its_volume(self):
+        d = deployment(automount=False)
+        d["spec"]["template"]["spec"]["volumes"] = [
+            {"name": "config", "configMap": {"name": "continuo-config"}},
+            {"name": "kube-api", "projected": {"sources": [{"configMap": {"name": "ca"}},
+                                                           {"serviceAccountToken": {"path": "token"}}]}},
+        ]
+        self.assertEqual(holds_no_access.problems([account(), d], "execution-controller"), [
+            "Deployment execution-controller mounts a Kubernetes token in its projected volume kube-api",
+        ])
+
     def test_a_missing_deployment_fails_naming_it(self):
         self.assertEqual(holds_no_access.problems([account()], "execution-controller"), [
             "want one Deployment execution-controller, found 0",

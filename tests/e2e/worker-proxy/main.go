@@ -5,7 +5,9 @@
 // CONNECT on two ports:
 //
 //   - TUNNEL_ADDR (default :3128) tunnels the connection to the host and port
-//     the CONNECT names, unopened, as a proxy excluded from inspection does.
+//     the CONNECT names, unopened, as a proxy excluded from inspection does,
+//     when TUNNEL_TARGETS (required, comma-separated host:port) names it; a
+//     CONNECT to any other target is answered 403 and dials nothing.
 //   - INSPECT_ADDR (default :3129) opens the traffic, as a proxy that inspects
 //     it does: it answers the TLS handshake itself, with a certificate for the
 //     name the client asked for, signed by its own authority, whose name is
@@ -36,6 +38,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -49,6 +52,16 @@ func main() {
 	authority, err := newAuthority()
 	if err != nil {
 		logger.Error("make the inspecting authority", "error", err)
+		os.Exit(1)
+	}
+	targets := map[string]bool{}
+	for _, t := range strings.Split(os.Getenv("TUNNEL_TARGETS"), ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			targets[t] = true
+		}
+	}
+	if len(targets) == 0 {
+		logger.Error("TUNNEL_TARGETS names no host:port the tunnel port may reach")
 		os.Exit(1)
 	}
 	tunnel, err := net.Listen("tcp", envOr("TUNNEL_ADDR", ":3128"))
@@ -70,7 +83,7 @@ func main() {
 		}
 	}()
 	logger.Info("worker-proxy listening", "tunnel", tunnel.Addr().String(), "inspect", inspect.Addr().String(), "control", control.Addr)
-	go serve(tunnel, func(c net.Conn, target string) { tunnelTo(c, target, logger, g) }, logger)
+	go serve(tunnel, tunnelOnlyTo(targets, logger, g), logger)
 	serve(inspect, func(c net.Conn, _ string) { authority.answer(c) }, logger)
 }
 
@@ -99,6 +112,21 @@ func serve(ln net.Listener, handle func(net.Conn, string), logger *slog.Logger) 
 			logger.Info("CONNECT", "port", ln.Addr().String(), "target", req.Host, "from", c.RemoteAddr().String())
 			handle(c, req.Host)
 		}()
+	}
+}
+
+// tunnelOnlyTo returns the tunnel port's handler: a CONNECT to a target in
+// allowed is tunnelled (tunnelTo); any other is answered 403 and dials
+// nothing, so the published port reaches no other service of the compose
+// network.
+func tunnelOnlyTo(allowed map[string]bool, logger *slog.Logger, g *gate) func(net.Conn, string) {
+	return func(c net.Conn, target string) {
+		if !allowed[target] {
+			logger.Warn("CONNECT refused: the target is not allowed", "target", target)
+			_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\n\r\n")
+			return
+		}
+		tunnelTo(c, target, logger, g)
 	}
 }
 

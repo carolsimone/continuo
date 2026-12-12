@@ -59,7 +59,7 @@ func TestTheTunnelPortPassesBytesUnopened(t *testing.T) {
 	}()
 	proxy := listen(t)
 	logger := slog.New(slog.DiscardHandler)
-	go serve(proxy, func(c net.Conn, target string) { tunnelTo(c, target, logger, newGate()) }, logger)
+	go serve(proxy, tunnelOnlyTo(map[string]bool{echo.Addr().String(): true}, logger, newGate()), logger)
 
 	c := connect(t, proxy.Addr().String(), echo.Addr().String())
 	if _, err := io.WriteString(c, "ping"); err != nil {
@@ -71,6 +71,50 @@ func TestTheTunnelPortPassesBytesUnopened(t *testing.T) {
 	}
 	if string(got) != "ping" {
 		t.Fatalf("got %q through the tunnel, want ping", got)
+	}
+}
+
+// The tunnel port refuses, 403, a CONNECT to any target it is not allowed to
+// reach, and dials nothing: its published port reaches only the targets
+// TUNNEL_TARGETS names.
+func TestTheTunnelPortRefusesATargetItIsNotAllowed(t *testing.T) {
+	other := listen(t)
+	dialled := make(chan struct{}, 1)
+	go func() {
+		c, err := other.Accept()
+		if err != nil {
+			return
+		}
+		_ = c.Close()
+		dialled <- struct{}{}
+	}()
+	proxy := listen(t)
+	logger := slog.New(slog.DiscardHandler)
+	go serve(proxy, tunnelOnlyTo(map[string]bool{"execution-controller:50057": true}, logger, newGate()), logger)
+
+	c, err := net.Dial("tcp", proxy.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	target := other.Addr().String()
+	if _, err := io.WriteString(c, "CONNECT "+target+" HTTP/1.1\r\nHost: "+target+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("CONNECT %s: %s, want 403 Forbidden", target, resp.Status)
+	}
+	select {
+	case <-dialled:
+		t.Fatalf("the proxy dialled %s, which it is not allowed to reach", target)
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 

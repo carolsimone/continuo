@@ -4,8 +4,8 @@
 # Job images in the local registry, recorded in tests/e2e/.image-digests, and
 # the worker's own image, loaded into the kind nodes. The worker connects out
 # to the compose execution-controller's worker port through the forward proxy
-# worker-proxy, a compose service published on the host, which a pod reaches
-# at the docker bridge's gateway (HTTPS_PROXY in k8s/worker-deployment.yaml).
+# worker-proxy, a compose service published only on the docker bridge's
+# gateway, where a pod reaches it (HTTPS_PROXY in k8s/worker-deployment.yaml).
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
@@ -17,8 +17,9 @@ K8S_DIR="${SCRIPT_DIR}/k8s"
 
 log_info "Deploying the worker for E2E tests..."
 
-# The worker reaches worker-proxy, published on the host, at the docker
-# bridge's gateway; envsubst writes it into the worker's manifest.
+# The worker reaches worker-proxy, published on the docker bridge's gateway;
+# envsubst writes that address into the worker's manifest, and compose binds
+# the proxy's ports to the same address (DOCKER_BRIDGE_IP).
 log_info "Detecting docker bridge IP..."
 DOCKER_BRIDGE_IP=$(docker network inspect bridge --format='{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo "")
 

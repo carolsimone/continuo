@@ -3,7 +3,7 @@
 execution-controller holds no Kubernetes access: the worker is the only part
 of continuo that talks to Kubernetes. The chart must render the component's
 ServiceAccount with automountServiceAccountToken false, its pod must not mount
-a token itself, and no Role, ClusterRole, RoleBinding or ClusterRoleBinding
+a token itself, neither by automount nor in a projected volume, and no Role, ClusterRole, RoleBinding or ClusterRoleBinding
 may name it or bind its ServiceAccount.
 
 Usage: assert-component-holds-no-kubernetes-access.py <rendered-manifest.yaml> <component>
@@ -40,6 +40,10 @@ def problems(docs, name):
             found.append(f"Deployment {name} runs as {pod.get('serviceAccountName')!r}, not its own ServiceAccount {name}")
         if pod.get("automountServiceAccountToken") is True:
             found.append(f"Deployment {name} mounts a Kubernetes token")
+        for volume in pod.get("volumes") or []:
+            sources = (volume.get("projected") or {}).get("sources") or []
+            if any("serviceAccountToken" in source for source in sources):
+                found.append(f"Deployment {name} mounts a Kubernetes token in its projected volume {volume.get('name')}")
 
     for doc in docs:
         kind = doc.get("kind")
