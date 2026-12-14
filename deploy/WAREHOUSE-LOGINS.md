@@ -34,8 +34,11 @@ core's login never reads finance's production tables, so each login keeps the
 reads its own project's nodes need. The tables meet in the candidate schema,
 which every project's logins share: map the roles of every project whose
 tables a release check builds or copies, or its Jobs are refused
-`unknown_secret_role`. A candidate schema holds only empty tables and is
-dropped when the check ends.
+`unknown_secret_role`. A candidate schema is dropped when the check ends.
+Its tables are empty, except a seed the release changed: the seed build loads
+every row of its CSV, so while the check runs, every project's logins can read
+those rows, including a project whose login cannot read that seed in
+production.
 
 A fix's code is code no person has reviewed yet. `warehouse_verify` keeps it
 from changing production: give that login reads alone outside the candidate

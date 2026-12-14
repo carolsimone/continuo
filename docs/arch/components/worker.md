@@ -287,7 +287,7 @@ The worker's settings map each project's roles to Secrets in its own namespace (
 - `warehouse_verify`: the login a fix's code runs with, the releasing project's (see `components/execution-controller.md`, "Secret roles"); the company grants it what the project reads and creation only in the candidate schemas, so the fix's code can write nothing in production.
 
 A release check's Jobs name several projects: each validation and seed build names the project its node belongs to, so the worker maps the roles of every project whose tables the check builds or copies, and refuses the Job of one it does not map (`unknown_secret_role`), as for any recipe.
-The candidate schema is shared: every project's `warehouse` and `warehouse_verify` logins may create and read tables in every `_candidate_…` schema, whose tables are always empty (`deploy/WAREHOUSE-LOGINS.md`).
+The candidate schema is shared: every project's `warehouse` and `warehouse_verify` logins may create and read tables in every `_candidate_…` schema, whose tables are empty except a changed seed, which the seed build loads in full (`deploy/WAREHOUSE-LOGINS.md`).
 - `csv_source`: the storage keys a `python-csv` node's harness reads its own CSV source with, given by key, and the storage endpoint and region as plain values.
 - `api_secret`: the `continuo-api-<name>` Secret a `python-api` node names (`secret_ref`), which maps to that Secret whole when the project's `api_secret` list names it.
 

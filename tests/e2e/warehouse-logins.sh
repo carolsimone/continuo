@@ -19,7 +19,8 @@
 # project that owns it, and the next table reads it. The event trigger
 # continuo_grant_candidate_schema gives the group USAGE and CREATE on each
 # candidate schema any login creates, and SELECT on every table any member of
-# the group creates there. The tables there are always empty.
+# the group creates there. The tables there are empty, except a seed a
+# release changed, which the seed build loads in full.
 # What P reads is its line's third field: another project (the tables that
 # project's login owns in e2e_schema) or schema:<schema> (every table of a
 # schema continuo_warehouse owns, the tables no project builds). Each read is
