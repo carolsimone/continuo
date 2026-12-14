@@ -7,13 +7,13 @@ import (
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 )
 
-// BenchmarkValidationSet measures planning the nodes a release check builds
+// BenchmarkPlanValidation measures planning the nodes a release check builds
 // for a release that changes one node, on a topology of chains of 84 nodes
 // where every tenth node of a chain also reads the node at its place in the
 // chain before: 713 nodes (the size of dev's topology) and ten times that.
 //
-//	go test -run '^$' -bench ValidationSet -count 10 -benchmem ./domain/release/
-func BenchmarkValidationSet(b *testing.B) {
+//	go test -run '^$' -bench PlanValidation -count 10 -benchmem ./domain/release/
+func BenchmarkPlanValidation(b *testing.B) {
 	for _, n := range []int{713, 7130} {
 		topo := benchChains(n)
 		changed := []string{benchNodeID(n/2 - (n/2)%84 + 1)}

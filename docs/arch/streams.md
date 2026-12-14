@@ -805,7 +805,7 @@ check leg envelope (see "Release check legs" below), and the flat JSON `payload`
 `release_id`, `mode` (`validation`), `project` and `fix` (see "Release check legs"), `candidate_schema` and every node to validate, each with
 `unique_id`, `project_name`, `schema_name`, `table_name`, `node_type`,
 `image_tag`, `upstream_node_ids` (the nodes of the leg it waits for: a rebuilt
-node's upstreams in the leg, none for a node copied from production),
+node's upstreams in the leg, none for a node built from its production shape),
 `candidate_artifact_uri`, `candidate_tables`, `validation_op`,
 `prod_schema` and, only when set, `image_digest` (the node's from the topology
 artifact) and `relation_name` (the relation the node's build writes when

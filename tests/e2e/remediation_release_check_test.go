@@ -45,8 +45,8 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 
 	clients := setupClients(t, ctx)
 
-	// The release check copies from production the ftable_* tables its rebuilt
-	// nodes read (ftableBuiltFromProdRelations), so they must exist in the
+	// The release check builds from their production shape the ftable_* tables its
+	// rebuilt nodes read (ftableBuiltFromProdRelations), so they must exist in the
 	// warehouse before the release is posted.
 	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, ftableBuiltFromProdRelations)
 	defer dropBuiltFromProd()

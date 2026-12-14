@@ -298,8 +298,8 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 
 	// Plan the candidate build (release.PlanValidation): the scope and every
 	// node below it rebuilt from its code, the fix's context rebuilds those
-	// nodes read rebuilt too, and each table a rebuilt node reads copied from
-	// production. Nothing above a copied table is built. The
+	// nodes read rebuilt too, and each table a rebuilt node reads built empty
+	// from its production shape. Nothing above such a table is built. The
 	// execution-controller runs each rebuilt node after its upstreams in the
 	// check, and the validation pod reads each upstream table its
 	// candidate_tables lists from the candidate schema.
@@ -309,8 +309,9 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	// Every node built from its code must have all its upstreams present in the
 	// candidate topology; an upstream absent from it cannot be built into the
 	// candidate schema and would fail the node's build with a missing relation.
-	// Reject early with a clear, actionable message instead. A copied node
-	// reads only its production table, so its upstreams do not matter.
+	// Reject early with a clear, actionable message instead. A node built from
+	// its production shape reads only its production table, so its upstreams
+	// do not matter.
 	if edges := release.UnbuildableCrossProjectUpstreams(topo, plan.RebuiltNodeIDs()); len(edges) > 0 {
 		return rejectUnbuildableCrossProjectUpstream(ctx, d, u, r, in.ReleaseID, edges, now)
 	}
@@ -480,9 +481,9 @@ func changedNodeIDsFor(ctx context.Context, u uow.UnitOfWork, d *Deps, r *releas
 // parse leg (release.PlanValidation over the check's scope and context
 // rebuilds). The seed-build leg reads it to find the seeds it just built and
 // what each node waits for, and the validation-result leg reads it to tell a
-// node checked from its own code from an upstream copied from production. Both
-// derive it exactly as the parse leg did when it requested the check, so every
-// leg names the same validation op for a node.
+// node checked from its own code from an upstream built from its production
+// shape. Both derive it exactly as the parse leg did when it requested the
+// check, so every leg names the same validation op for a node.
 func validationPlanFor(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, topo, prod release.Topology) (release.ValidationPlan, error) {
 	scope, contextRebuilds, err := changedNodeIDsFor(ctx, u, d, r, topo, prod)
 	if err != nil {
@@ -672,10 +673,12 @@ func releaseNotices(d *Deps, r *releasecheck.Check, candidate, prod release.Topo
 // build a candidate dbt job. upstream_node_ids lists the nodes of inSet (intra-
 // AND cross-project) that must succeed before this node can run its candidate
 // schema build (release.ValidationPlan.WaitsFor: a rebuilt node's upstreams in
-// the leg, none for a node copied from production). candidate_artifact_uri is
-// derived from the check and the node (candidateArtifactURI), and
-// candidate_tables lists the upstream tables the node's validation pod reads
-// from the candidate schema (release.NodesByID.CandidateTables). Dispatch
+// the leg, none for a node built from its production shape).
+// candidate_artifact_uri is derived from the check and the node
+// (candidateArtifactURI), and candidate_tables lists the upstream tables the
+// node's validation pod reads from the candidate schema
+// (release.ValidationPlan.CandidateTables: none for a node built from its
+// production shape). Dispatch
 // ordering is deterministic but NOT topological; per-node execution sequencing
 // is enforced at runtime by the execution-controller's gating on
 // upstream_node_ids, not by position in this list.
@@ -697,7 +700,7 @@ func validationNodesInOrder(bucket, releaseID string, topo release.Topology, val
 			"image_tag":              n.ImageTag,
 			"upstream_node_ids":      plan.WaitsFor(topo, id, inSet),
 			"candidate_artifact_uri": candidateArtifactURI(bucket, releaseID, n),
-			"candidate_tables":       byID.CandidateTables(id),
+			"candidate_tables":       plan.CandidateTables(byID, id),
 			"validation_op":          string(op),
 			"prod_schema":            prodSchema,
 		}

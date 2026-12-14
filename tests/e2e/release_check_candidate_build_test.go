@@ -14,7 +14,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/streams"
 )
 
-// TestE2E_ReleaseCheck_CopiesOnlyTheTablesARebuiltNodeReads proves that a
+// TestE2E_ReleaseCheck_BuildsOnlyTheTablesARebuiltNodeReads proves that a
 // release check builds only the tables its rebuilt nodes read, when the
 // changed node's chain runs two steps into other projects:
 //
@@ -22,13 +22,14 @@ import (
 //	                                                    └→ ftable_e [service-2] ─┘
 //
 // The release of service-2 changes ftable_d (the live release is seeded
-// without it). The check rebuilds ftable_d and ftable_f below it, copies
-// ftable_c (read by ftable_d) and ftable_e (read by ftable_f) from
-// production, and builds nothing of ftable_a or ftable_b: ftable_c is copied,
-// so nothing reads the tables above it. Each copy waits for no other node.
+// without it). The check rebuilds ftable_d and ftable_f below it, builds
+// ftable_c (read by ftable_d) and ftable_e (read by ftable_f) from their
+// production shape, and builds nothing of ftable_a or ftable_b: ftable_c's
+// build reads only production, so nothing reads the tables above it. A node
+// built from its production shape waits for no other node.
 // The release promotes, and its per_node_results name exactly those four
 // nodes.
-func TestE2E_ReleaseCheck_CopiesOnlyTheTablesARebuiltNodeReads(t *testing.T) {
+func TestE2E_ReleaseCheck_BuildsOnlyTheTablesARebuiltNodeReads(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
 	}
@@ -39,7 +40,7 @@ func TestE2E_ReleaseCheck_CopiesOnlyTheTablesARebuiltNodeReads(t *testing.T) {
 
 	clients := setupClients(t, ctx)
 
-	// The check copies ftable_c and ftable_e from production, so they must
+	// The check builds ftable_c and ftable_e from their production shape, so they must
 	// exist in the warehouse before the release is posted.
 	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, []ownedRelation{
 		{"e2e_schema.ftable_c", "service-3"}, {"e2e_schema.ftable_e", "service-2"},
@@ -111,7 +112,7 @@ func TestE2E_ReleaseCheck_CopiesOnlyTheTablesARebuiltNodeReads(t *testing.T) {
 
 	require.ElementsMatch(t, planned, validatedNodeIDs(t, clients, releaseID),
 		"per_node_results name the rebuilt nodes and the tables they read, nothing of ftable_a or ftable_b")
-	t.Log("✅ the check built ftable_d and ftable_f, copied ftable_c and ftable_e, and built nothing above ftable_c")
+	t.Log("✅ the check built ftable_d and ftable_f, built ftable_c and ftable_e from their production shape, and built nothing above ftable_c")
 }
 
 // plannedNode is how a validation.requested:v1 node is built and what it
