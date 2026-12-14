@@ -114,51 +114,6 @@ func DescendantsClosure(topo Topology, seeds []string) []string {
 	return out
 }
 
-// FullAncestorsClosure returns the union of the seed nodes and ALL their
-// transitive upstream ancestors — across project boundaries — deduplicated and
-// sorted topologically (upstreams before downstreams). Under self-contained
-// validation every upstream (intra- or cross-project) is built into the
-// candidate schema, so the walk follows every known edge. Seeds absent from the
-// topology are ignored. An unknown-external node is never an ancestor and never a seed:
-// nothing builds it, so an edge to it is followed like an edge to an unknown
-// node. Panics on a cycle — a data-integrity violation dbt rejects at compile
-// time.
-func FullAncestorsClosure(topo Topology, seeds []string) []string {
-	byID := make(map[string]Node, len(topo))
-	parents := map[string][]string{}
-	for _, n := range topo {
-		byID[n.UniqueID] = n
-	}
-	for _, n := range topo {
-		for _, up := range n.UpstreamUniqueIDs {
-			upNode, ok := byID[up]
-			if !ok || upNode.IsExternal() {
-				continue // an upstream the topology lacks, or an unknown-external one: not a buildable ancestor
-			}
-			parents[n.UniqueID] = append(parents[n.UniqueID], up)
-		}
-	}
-
-	included := map[string]bool{}
-	for _, s := range seeds {
-		if seed, ok := byID[s]; !ok || seed.IsExternal() {
-			continue
-		}
-		stack := []string{s}
-		for len(stack) > 0 {
-			cur := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if included[cur] {
-				continue
-			}
-			included[cur] = true
-			stack = append(stack, parents[cur]...)
-		}
-	}
-
-	return topoSortIncluded(byID, included)
-}
-
 // InSetUpstreams returns nodeID's upstreams that are in the build-set — the
 // gating edges (intra- AND cross-project) that must succeed before nodeID's
 // candidate --empty run can resolve its refs. Out-of-set edges are excluded.
@@ -285,50 +240,5 @@ func ChangedAncestors(topo Topology, nodeID string, changed map[string]bool) []C
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].NodeID < out[j].NodeID })
-	return out
-}
-
-// topoSortIncluded returns the included node IDs in topological order
-// (upstreams before downstreams), considering only intra-included edges.
-// Ties break on lexical order for determinism. Panics on a cycle.
-func topoSortIncluded(byID map[string]Node, included map[string]bool) []string {
-	children := map[string][]string{}
-	indegree := map[string]int{}
-	for id := range included {
-		indegree[id] = 0
-	}
-	for id := range included {
-		for _, up := range byID[id].UpstreamUniqueIDs {
-			if included[up] {
-				indegree[id]++
-				children[up] = append(children[up], id)
-			}
-		}
-	}
-	queue := []string{}
-	for id, d := range indegree {
-		if d == 0 {
-			queue = append(queue, id)
-		}
-	}
-	sort.Strings(queue)
-	out := make([]string, 0, len(included))
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		out = append(out, cur)
-		var ready []string
-		for _, c := range children[cur] {
-			indegree[c]--
-			if indegree[c] == 0 {
-				ready = append(ready, c)
-			}
-		}
-		sort.Strings(ready)
-		queue = append(queue, ready...)
-	}
-	if len(out) != len(included) {
-		panic(fmt.Sprintf("topology_walker: cycle detected; included=%d emitted=%d", len(included), len(out)))
-	}
 	return out
 }

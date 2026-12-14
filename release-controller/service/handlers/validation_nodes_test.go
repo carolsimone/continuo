@@ -15,7 +15,7 @@ func TestValidationNodesInOrder_CarriesRelationNameOnlyWhenSet(t *testing.T) {
 	}
 	ids := []string{"analytics.dim.v2", "analytics.orders", "analytics.plain"}
 	in := map[string]bool{"analytics.dim.v2": true, "analytics.orders": true, "analytics.plain": true}
-	got := validationNodesInOrder("b", "rel-1", topo, ids, in, in, nil)
+	got := validationNodesInOrder("b", "rel-1", topo, ids, in, release.ValidationPlan{Rebuilt: in}, nil)
 	assert.Equal(t, "dim_v2", got[0]["relation_name"])
 	assert.Equal(t, "dim.v2", got[0]["table_name"])
 	assert.Equal(t, "Orders_Tbl", got[1]["relation_name"])
@@ -33,7 +33,7 @@ func TestValidationNodesInOrder_CarriesEachNodesCandidateTables(t *testing.T) {
 	}
 	ids := []string{"analytics.orders", "analytics.stg_orders"}
 	in := map[string]bool{"analytics.orders": true, "analytics.stg_orders": true}
-	got := validationNodesInOrder("b", "rel-1", topo, ids, in, map[string]bool{"analytics.orders": true}, nil)
+	got := validationNodesInOrder("b", "rel-1", topo, ids, in, release.ValidationPlan{Rebuilt: map[string]bool{"analytics.orders": true}}, nil)
 	assert.Equal(t, [][2]string{{"analytics", "stg_orders"}}, got[0]["candidate_tables"])
 	assert.Equal(t, "s3://b/s/rel-1/compiled/model.s.orders.sql", got[0]["candidate_artifact_uri"])
 	assert.Equal(t, [][2]string{}, got[1]["candidate_tables"])

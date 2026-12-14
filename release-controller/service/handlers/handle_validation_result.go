@@ -285,10 +285,11 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	}
 	// Which validation nodes were built from their own candidate code; every
 	// other validation node was built empty from its production table.
-	rebuilt, _, err := candidateBuildSetsFor(ctx, d, u, r, topo, prod, r.ValidationNodeIDs())
+	plan, _, err := validationPlanFor(ctx, d, u, r, topo, prod)
 	if err != nil {
 		return err
 	}
+	rebuilt := plan.Rebuilt
 
 	// Build a per-node lookup over the candidate topology so each entry in the
 	// rejected payload carries, alongside its outcome:

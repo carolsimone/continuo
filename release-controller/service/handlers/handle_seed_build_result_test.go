@@ -692,3 +692,60 @@ func TestHandleSeedBuildResult_AnEntryWithoutFindingsLeavesTheNoticeAlone(t *tes
 	assert.Equal(t, "reloads", r.Notices()[0].Prediction)
 	assert.Empty(t, r.Notices()[0].Warehouse.OutsideContinuo)
 }
+
+// TestHandleSeedBuildResult_ANodeBuiltFromItsProductionShapeWaitsForNothing
+// proves the seed-build leg's validation.requested:v1 plans the check as the
+// parse leg does: model.core.up, which the rebuilt report reads, is built from
+// its production shape with no upstream_node_ids and no candidate_tables, and
+// model.core.top above it is not built.
+func TestHandleSeedBuildResult_ANodeBuiltFromItsProductionShapeWaitsForNothing(t *testing.T) {
+	deps, store := newTestDeps(t)
+	releaseID := "rel-seed-shape"
+	prod := release.Topology{
+		{UniqueID: "model.core.top", ProjectName: "svc-core", NodeType: "dbt-model", SchemaName: "schema_core", TableName: "top",
+			ResolvedRelationID: "schema_core.top", ContentHash: "h-top"},
+		{UniqueID: "model.core.up", ProjectName: "svc-core", NodeType: "dbt-model", SchemaName: "schema_core", TableName: "up",
+			ResolvedRelationID: "schema_core.up", ContentHash: "h-up", UpstreamUniqueIDs: []string{"model.core.top"}},
+	}
+	store.SeedProductionPointer(release.NewProductionPointer("svc-core", "prev", "s3://continuo/svc-core/prev/manifest.json", release.Image{Tag: "sha-core"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
+	topo := append(release.Topology{}, prod...)
+	topo = append(topo,
+		release.Node{UniqueID: "seed.core.fx", ProjectName: "svc-fin", NodeType: "dbt-seed",
+			SchemaName: "schema_fin", TableName: "fx", ImageTag: "sha-fin", ResolvedRelationID: "schema_fin.fx"},
+		release.Node{UniqueID: "model.fin.report", ProjectName: "svc-fin", NodeType: "dbt-model",
+			SchemaName: "schema_fin", TableName: "report", ImageTag: "sha-fin", ResolvedRelationID: "schema_fin.report",
+			UpstreamUniqueIDs: []string{"seed.core.fx", "model.core.up"}},
+	)
+	putSeedBuildingRelease(t, store, deps, releaseID, topo)
+
+	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
+		ReleaseID: releaseID, Status: "ok",
+	}))
+
+	entry := lastOutbox(t, store)
+	require.Equal(t, streams.ValidationRequestedV1, entry.StreamName)
+	var payload struct {
+		Nodes []struct {
+			UniqueID        string      `json:"unique_id"`
+			ValidationOp    string      `json:"validation_op"`
+			UpstreamNodeIDs []string    `json:"upstream_node_ids"`
+			CandidateTables [][2]string `json:"candidate_tables"`
+		} `json:"nodes"`
+	}
+	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
+	type planned struct {
+		op        string
+		upstreams []string
+		tables    [][2]string
+	}
+	got := map[string]planned{}
+	for _, n := range payload.Nodes {
+		got[n.UniqueID] = planned{n.ValidationOp, n.UpstreamNodeIDs, n.CandidateTables}
+	}
+	assert.Equal(t, map[string]planned{
+		"model.core.up":    {"build_from_prod", nil, [][2]string{}},
+		"model.fin.report": {"build_from_sql", []string{"model.core.up"}, [][2]string{{"schema_core", "up"}, {"schema_fin", "fx"}}},
+	}, got, "the built seed leaves the leg; model.core.top is not built")
+	assert.Equal(t, []string{"model.core.up", "model.fin.report"}, mustGetRelease(t, store, releaseID).ValidationNodeIDs())
+}

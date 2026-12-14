@@ -6,9 +6,10 @@
 #                    continuo_warehouse owns, as an ingestion tool would
 # A project reads only the tables its nodes refer to: a release check builds
 # or copies each table with the login of the project that owns it, in a
-# candidate schema every login shares. service-2 reads only service-3, which
-# reads service-1, so a service-2 release whose chain runs into service-1
-# proves it.
+# candidate schema every login shares. So service-1 reads none of the
+# projects below it: a service-1 release rebuilds service-3's and service-2's
+# nodes below its change, and the tables those nodes read are copied by their
+# own projects' logins.
 # tests/e2e/warehouse-logins.sh gives each its own warehouse login, which owns
 # the tables its Jobs build and reads only these, and a verify login, which
 # reads the same and creates only in the candidate schemas; their

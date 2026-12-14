@@ -296,27 +296,26 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 		return err
 	}
 
-	// Validate the scope closure — the fix's own delta and everything downstream
-	// of it — plus the FULL transitive upstream closure (across project
-	// boundaries) so every upstream is built as an empty table in the candidate
-	// schema before its dependents. Only scope seeds the downstream closure: a
-	// fix's context rebuilds are pulled in only where they land in this
-	// set as ancestors, never expanded to their own other descendants. The
-	// execution-controller builds each node in dependency order, and the
-	// validation pod reads each upstream table its candidate_tables lists from
-	// the candidate schema.
-	changedClosure := release.DescendantsClosure(topo, scope)
-	validationIDs := unionSorted(changedClosure, release.FullAncestorsClosure(topo, changedClosure))
+	// Plan the candidate build (release.PlanValidation): the scope and every
+	// node below it rebuilt from its code, the fix's context rebuilds those
+	// nodes read rebuilt too, and each table a rebuilt node reads built empty
+	// from its production shape. Nothing above such a table is built. The
+	// execution-controller runs each rebuilt node after its upstreams in the
+	// check, and the validation pod reads each upstream table its
+	// candidate_tables lists from the candidate schema.
+	plan := release.PlanValidation(topo, scope, contextRebuilds)
+	validationIDs := plan.NodeIDs
 
-	// Every node in the validation build set must have all its upstreams present
-	// in the candidate topology; an upstream absent from it cannot be built into
-	// the candidate schema and would fail the dbt --empty run with a missing
-	// relation. Reject early with a clear, actionable message instead.
-	if edges := release.UnbuildableCrossProjectUpstreams(topo, validationIDs); len(edges) > 0 {
+	// Every node built from its code must have all its upstreams present in the
+	// candidate topology; an upstream absent from it cannot be built into the
+	// candidate schema and would fail the node's build with a missing relation.
+	// Reject early with a clear, actionable message instead. A node built from
+	// its production shape reads only its production table, so its upstreams
+	// do not matter.
+	if edges := release.UnbuildableCrossProjectUpstreams(topo, plan.RebuiltNodeIDs()); len(edges) > 0 {
 		return rejectUnbuildableCrossProjectUpstream(ctx, d, u, r, in.ReleaseID, edges, now)
 	}
 
-	rebuiltFromCandidate := release.RebuiltFromCandidateSet(changedClosure, contextRebuilds, validationIDs)
 	changedByFix := nodesTheFixChanged(r, scope)
 
 	// Nothing to validate: no candidate node is new or content-changed vs prod
@@ -361,7 +360,7 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	// schema (real data, team image) BEFORE validation, so dependent candidate
 	// models validate against the correct seed structure. Route to the seed-build
 	// leg; validation.requested is emitted later, on seed.build.completed.
-	seedIDs := newChangedSeedIDs(topo, validationIDs, rebuiltFromCandidate)
+	seedIDs := newChangedSeedIDs(topo, validationIDs, plan.Rebuilt)
 	if len(seedIDs) > 0 {
 		return emitSeedBuildRequested(ctx, d, u, r, in.ReleaseID, in.TopologyRef, topo, validationIDs, seedIDs, dependentsChecks, now)
 	}
@@ -392,7 +391,7 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 		"project":           r.ChangedProject(),
 		"fix":               r.Fix() != nil,
 		"mode":              "validation",
-		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, rebuiltFromCandidate, changedByFix),
+		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, plan, changedByFix),
 		"node_ids_in_order": validationIDs,
 		"image_tags":        r.ImageTags(),
 		"image_digests":     r.ImageDigests(),
@@ -482,22 +481,21 @@ func changedNodeIDsFor(ctx context.Context, u uow.UnitOfWork, d *Deps, r *releas
 	return scope, contextRebuilds, nil
 }
 
-// candidateBuildSetsFor derives, for a check whose validation set is already
-// chosen, the set of validation nodes built from their own candidate code
-// (release.RebuiltFromCandidateSet over the check's scope closure and context
+// validationPlanFor plans a check's candidate build again, for a leg after the
+// parse leg (release.PlanValidation over the check's scope and context
 // rebuilds), and the nodes the fix changed (nodesTheFixChanged). The
-// seed-build leg reads them to find the seeds it just built and to mark the
-// nodes the fix changed, and the validation-result leg reads the first to
-// tell a node checked from its own code from an unchanged upstream built from
-// production. Both derive them exactly as the parse leg did when it requested
-// the check, so every leg names the same validation op and login for a node.
-func candidateBuildSetsFor(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, topo, prod release.Topology, validationIDs []string) (rebuilt, changedByFix map[string]bool, err error) {
+// seed-build leg reads them to find the seeds it just built, what each node
+// waits for and which nodes the fix changed, and the validation-result leg
+// reads the plan to tell a node checked from its own code from an upstream
+// built from its production shape. Both derive them exactly as the parse leg
+// did when it requested the check, so every leg names the same validation op
+// and login for a node.
+func validationPlanFor(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, topo, prod release.Topology) (release.ValidationPlan, map[string]bool, error) {
 	scope, contextRebuilds, err := changedNodeIDsFor(ctx, u, d, r, topo, prod)
 	if err != nil {
-		return nil, nil, err
+		return release.ValidationPlan{}, nil, err
 	}
-	changedClosure := release.DescendantsClosure(topo, scope)
-	return release.RebuiltFromCandidateSet(changedClosure, contextRebuilds, validationIDs), nodesTheFixChanged(r, scope), nil
+	return release.PlanValidation(topo, scope, contextRebuilds), nodesTheFixChanged(r, scope), nil
 }
 
 // nodesTheFixChanged is the set of nodes a fix's release check builds from
@@ -693,19 +691,22 @@ func releaseNotices(d *Deps, r *releasecheck.Check, candidate, prod release.Topo
 
 // validationNodesInOrder returns one map per validation node in lexical
 // (sorted) order, carrying the per-node fields execution-controller needs to
-// build a candidate dbt job. upstream_node_ids lists the in-set upstreams (intra-
+// build a candidate dbt job. upstream_node_ids lists the nodes of inSet (intra-
 // AND cross-project) that must succeed before this node can run its candidate
-// schema build. candidate_artifact_uri is derived from the check and the node
+// schema build (release.ValidationPlan.WaitsFor: a rebuilt node's upstreams in
+// the leg, none for a node built from its production shape).
+// candidate_artifact_uri is derived from the check and the node
 // (candidateArtifactURI), and candidate_tables lists the upstream tables the
 // node's validation pod reads from the candidate schema
-// (release.NodesByID.CandidateTables). project_name is the project the node
-// belongs to, whose login builds it, and changed_by_fix, set only on a node in
-// changedByFix, marks a node the fix changed, whose Job runs the fix's code
-// with the releasing project's verify login. Dispatch ordering is
-// deterministic but NOT topological; per-node execution sequencing is
-// enforced at runtime by the execution-controller's gating on
-// upstream_node_ids, not by position in this list.
-func validationNodesInOrder(bucket, releaseID string, topo release.Topology, validationIDs []string, inSet, rebuiltFromCandidate, changedByFix map[string]bool) []map[string]any {
+// (release.ValidationPlan.CandidateTables: none for a node built from its
+// production shape). project_name is the project the node belongs to, whose
+// login builds it, and changed_by_fix, set only on a node in changedByFix,
+// marks a node the fix changed, whose Job runs the fix's code with the
+// releasing project's verify login. Dispatch ordering is deterministic but
+// NOT topological; per-node execution sequencing is enforced at runtime by
+// the execution-controller's gating on upstream_node_ids, not by position in
+// this list.
+func validationNodesInOrder(bucket, releaseID string, topo release.Topology, validationIDs []string, inSet map[string]bool, plan release.ValidationPlan, changedByFix map[string]bool) []map[string]any {
 	byID := topo.ByID()
 	out := make([]map[string]any, 0, len(validationIDs))
 	for _, id := range validationIDs {
@@ -713,7 +714,7 @@ func validationNodesInOrder(bucket, releaseID string, topo release.Topology, val
 		if !ok {
 			continue
 		}
-		op, prodSchema := release.ValidationOpFor(n, rebuiltFromCandidate)
+		op, prodSchema := release.ValidationOpFor(n, plan.Rebuilt)
 		node := map[string]any{
 			"unique_id":              n.UniqueID,
 			"project_name":           n.ProjectName,
@@ -721,9 +722,9 @@ func validationNodesInOrder(bucket, releaseID string, topo release.Topology, val
 			"schema_name":            n.SchemaName,
 			"table_name":             n.TableName,
 			"image_tag":              n.ImageTag,
-			"upstream_node_ids":      release.InSetUpstreams(topo, id, inSet),
+			"upstream_node_ids":      plan.WaitsFor(topo, id, inSet),
 			"candidate_artifact_uri": candidateArtifactURI(bucket, releaseID, n),
-			"candidate_tables":       byID.CandidateTables(id),
+			"candidate_tables":       plan.CandidateTables(byID, id),
 			"validation_op":          string(op),
 			"prod_schema":            prodSchema,
 		}
@@ -748,23 +749,6 @@ var nonAlphanumUnderscore = regexp.MustCompile(`[^a-zA-Z0-9_]`)
 // It is used by CandidateSchemaFor to construct the candidate schema name.
 func SanitizeSchemaSuffix(s string) string {
 	return nonAlphanumUnderscore.ReplaceAllString(s, "_")
-}
-
-// unionSorted merges two ID slices into a deduplicated, lexically-sorted slice.
-func unionSorted(a, b []string) []string {
-	seen := make(map[string]bool, len(a)+len(b))
-	for _, s := range a {
-		seen[s] = true
-	}
-	for _, s := range b {
-		seen[s] = true
-	}
-	out := make([]string, 0, len(seen))
-	for s := range seen {
-		out = append(out, s)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // failFixNothingToValidate ends a fix's release check whose packaged

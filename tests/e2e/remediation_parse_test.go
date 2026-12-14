@@ -113,7 +113,8 @@ func TestE2E_Remediation_ParseFailureProposesFix(t *testing.T) {
 	// fix's release check assembles from production alone (assemble_release.go
 	// and changedNodeIDsFor both take their no-candidate fallback). Every live
 	// project keeps its baseline pointer, including service-1; the release check
-	// replaces service-2 with the fix and builds its complete upstream closure from production.
+	// replaces service-2 with the fix and builds each table its rebuilt nodes read
+	// from its production shape.
 	var prodNodes []map[string]string
 	for svc, si := range allProjects {
 		for _, n := range si.nodes {

@@ -33,7 +33,7 @@ The warehouse schema where the release check builds a candidate release's tables
 _Avoid_: staging schema, scratch schema, blue schema
 
 **Production shape**:
-The columns and types of a node's production table, from which the release check builds an empty table for a node that only feeds the nodes that changed. It copies no rows.
+The columns and types of a node's production table, from which the release check builds an empty table for each node that a node built from its code reads directly and that is not built from its code itself. It copies no rows.
 _Avoid_: clone, prod clone, production copy, snapshot
 
 **Seed reload notice**:

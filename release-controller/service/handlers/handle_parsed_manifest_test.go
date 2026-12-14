@@ -1185,7 +1185,7 @@ func TestHandleParseOK_CrossProjectUpstreamInCandidatePromotes(t *testing.T) {
 	require.NoError(t, rErr)
 	assert.Equal(t, releasecheck.StatusValidating, r.Status(), "cross-project upstream present in candidate must transition to Validating")
 
-	// The full ancestor closure must include b_up (cross-project upstream of the changed a2).
+	// The check builds b_up, the cross-project table the changed a2 reads.
 	validIDs := r.ValidationNodeIDs()
 	assert.Contains(t, validIDs, "a2", "changed node is in validation set")
 	assert.Contains(t, validIDs, "b_up", "cross-project upstream pulled into validation closure")
@@ -3017,4 +3017,101 @@ func TestHandleParsedManifest_LegRequestsNameTheReleasingProjectAndTheFixMark(t 
 			}
 		})
 	}
+}
+
+// TestHandleParseOK_PlansOnlyTheTablesARebuiltNodeReads drives dev's chain
+// of project-py:
+//
+//	seed_fx_rates_eur [finance] → fx_transactions_eur [finance] → daily_transactions [core] → py_daily_kpis [project-py] → dbt_daily_kpis [core]
+//
+// The release changes py_daily_kpis. validation.requested:v1 lists the
+// planned nodes with their ops and upstreams: py_daily_kpis and
+// dbt_daily_kpis rebuilt, daily_transactions built from its production shape
+// and waiting for nothing, nothing of finance's. The stored validation_node_ids match the payload.
+func TestHandleParseOK_PlansOnlyTheTablesARebuiltNodeReads(t *testing.T) {
+	deps, store := seedToParsing(t, "rA", map[string]string{"svc-a": "sha-a"})
+	prod := release.Topology{
+		{UniqueID: "finance.seed_fx_rates_eur", ResolvedRelationID: "finance.seed_fx_rates_eur", ProjectName: "finance", NodeType: "dbt-seed", SchemaName: "finance", ContentHash: "h1"},
+		{UniqueID: "finance.fx_transactions_eur", ResolvedRelationID: "finance.fx_transactions_eur", ProjectName: "finance", NodeType: "dbt-model", SchemaName: "finance", ContentHash: "h2", UpstreamUniqueIDs: []string{"finance.seed_fx_rates_eur"}},
+		{UniqueID: "core.daily_transactions", ResolvedRelationID: "core.daily_transactions", ProjectName: "core", NodeType: "dbt-model", SchemaName: "core", ContentHash: "h3", UpstreamUniqueIDs: []string{"finance.fx_transactions_eur"}},
+		{UniqueID: "py.py_daily_kpis", ResolvedRelationID: "py.py_daily_kpis", ProjectName: "svc-a", NodeType: "python-node", SchemaName: "py", ContentHash: "h4", UpstreamUniqueIDs: []string{"core.daily_transactions"}},
+		{UniqueID: "core.dbt_daily_kpis", ResolvedRelationID: "core.dbt_daily_kpis", ProjectName: "core", NodeType: "dbt-model", SchemaName: "core", ContentHash: "h5", UpstreamUniqueIDs: []string{"py.py_daily_kpis"}},
+	}
+	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
+	candidate := append(release.Topology{}, prod...)
+	candidate[3].ContentHash = "h4-comment-changed"
+
+	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		ReleaseID:   "rA",
+		Status:      "ok",
+		TopologyRef: putTopology(t, deps, "rA", candidate),
+	}))
+
+	want := []string{"core.daily_transactions", "core.dbt_daily_kpis", "py.py_daily_kpis"}
+	var payload struct {
+		NodeIDsInOrder []string `json:"node_ids_in_order"`
+		Nodes          []struct {
+			UniqueID        string      `json:"unique_id"`
+			ValidationOp    string      `json:"validation_op"`
+			ProdSchema      string      `json:"prod_schema"`
+			CandidateTables [][2]string `json:"candidate_tables"`
+			UpstreamNodeIDs []string    `json:"upstream_node_ids"`
+		} `json:"nodes"`
+	}
+	require.NoError(t, json.Unmarshal(findEntry(t, store, streams.ValidationRequestedV1).Payload, &payload))
+	assert.Equal(t, want, payload.NodeIDsInOrder)
+	tables := map[string][][2]string{}
+	for _, n := range payload.Nodes {
+		tables[n.UniqueID] = n.CandidateTables
+	}
+	assert.Equal(t, map[string][][2]string{
+		"core.daily_transactions": {},
+		"py.py_daily_kpis":        {{"core", "daily_transactions"}},
+		"core.dbt_daily_kpis":     {{"py", "py_daily_kpis"}},
+	}, tables, "a node built from its production shape reads no candidate table")
+	type planned struct {
+		op, prodSchema string
+		upstreams      []string
+	}
+	got := map[string]planned{}
+	for _, n := range payload.Nodes {
+		got[n.UniqueID] = planned{n.ValidationOp, n.ProdSchema, n.UpstreamNodeIDs}
+	}
+	assert.Equal(t, map[string]planned{
+		"core.daily_transactions": {string(pkg_model.ValidationOpBuildFromProd), "core", nil},
+		"py.py_daily_kpis":        {string(pkg_model.ValidationOpBuildFromColumns), "", []string{"core.daily_transactions"}},
+		"core.dbt_daily_kpis":     {string(pkg_model.ValidationOpBuildFromSQL), "", []string{"py.py_daily_kpis"}},
+	}, got)
+
+	r, err := store.GetRelease("rA")
+	require.NoError(t, err)
+	assert.Equal(t, want, r.ValidationNodeIDs(), "the stored validation_node_ids are the nodes the payload lists")
+}
+
+// TestHandleParseOK_AProductionShapeNodesMissingUpstreamDoesNotReject proves
+// the unbuildable-upstream guard covers only the nodes built from their code.
+// up is built from its production shape, which reads none of its upstreams,
+// so its own upstream missing from the candidate topology rejects nothing, and
+// the check validates.
+func TestHandleParseOK_AProductionShapeNodesMissingUpstreamDoesNotReject(t *testing.T) {
+	deps, store := seedToParsing(t, "rA", map[string]string{"svc-a": "sha-a"})
+	seedProd(t, deps, store, "prev", release.Topology{
+		{UniqueID: "up", ProjectName: "svc-b", ContentHash: "h_up", UpstreamUniqueIDs: []string{"ghost_upstream"}},
+		{UniqueID: "m", ProjectName: "svc-a", ContentHash: "h_m", UpstreamUniqueIDs: []string{"up"}},
+	}, time.Unix(50, 0).UTC())
+
+	topo := release.Topology{
+		{UniqueID: "up", ProjectName: "svc-b", ContentHash: "h_up", UpstreamUniqueIDs: []string{"ghost_upstream"}},
+		{UniqueID: "m", ProjectName: "svc-a", ContentHash: "h_m_new", UpstreamUniqueIDs: []string{"up"}},
+	}
+	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		ReleaseID:   "rA",
+		Status:      "ok",
+		TopologyRef: putTopology(t, deps, "rA", topo),
+	}))
+
+	r, err := store.GetRelease("rA")
+	require.NoError(t, err)
+	assert.Equal(t, releasecheck.StatusValidating, r.Status())
+	assert.Equal(t, []string{"m", "up"}, r.ValidationNodeIDs())
 }
