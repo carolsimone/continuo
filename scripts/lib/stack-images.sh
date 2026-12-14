@@ -183,7 +183,7 @@ stack_pull_images() {
 stack_pull_one() {
   local image="$1" err kind waits=(5 15) tries=1
   until err="$(docker pull -q "$image" 2>&1 >/dev/null)"; do
-    kind="$(stack_pull_error_kind "$err")"
+    kind="$(stack_pull_error_kind "$image" "$err")"
     if [ "$kind" != transient ] || [ "$tries" -gt "${#waits[@]}" ]; then
       echo "${kind} ${image} ($([ "$tries" -eq 1 ] && echo "1 try" || echo "${tries} tries")): $(tr '\n' ' ' <<<"$err")"
       return 0
@@ -193,19 +193,25 @@ stack_pull_one() {
   done
 }
 
-# stack_pull_error_kind <docker's error>: prints the kind of a failed pull.
+# stack_pull_error_kind <image> <docker's error>: prints the kind of a failed
+# pull of <image>. It reads docker's error with <image> and its tag taken out,
+# so a name such as ui-timeout-fix or ui-run-512 matches no kind.
 #   - transient: an unexpected status code, a reset connection, a timeout or a
 #     5xx status line (such as "503 Service Unavailable"), which a later try
 #     can get past. An unexpected status code is transient even when its
 #     answer says not found.
-#   - missing: manifest unknown or not found, an image the registry does not
-#     hold.
-#   - other: any other error, such as a denied pull, which fails at once.
+#   - missing: manifest unknown, or containerd's "failed to resolve reference
+#     ...: not found": the registry does not hold the image.
+#   - other: any other error, such as a denied pull or a credential helper
+#     that is not installed, which fails at once.
 stack_pull_error_kind() {
-  if grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded' <<<"$1" ||
-    grep -qE '(^|[^0-9])5[0-9]{2} [A-Z][a-z]' <<<"$1"; then
+  local image="$1" msg="$2"
+  msg="${msg//"$image"/}"
+  msg="${msg//"${image##*:}"/}"
+  if grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded' <<<"$msg" ||
+    grep -qE '(^|[^0-9])5[0-9]{2} [A-Z][a-z]' <<<"$msg"; then
     echo transient
-  elif grep -qiE 'manifest unknown|not found' <<<"$1"; then
+  elif grep -qiE 'manifest unknown|failed to resolve reference.*: not found' <<<"$msg"; then
     echo missing
   else
     echo other

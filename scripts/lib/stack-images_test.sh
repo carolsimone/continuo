@@ -16,10 +16,11 @@
 #   - a pull that fails with a transient error (a 503 from ghcr) is tried
 #     again after 5 s, then after 15 s, and passes when a later try pulls;
 #     after three tries it fails without blaming an expired image;
-#   - a pull of an image the registry does not hold (manifest unknown, not
-#     found, a tag that holds a number like a 5xx included) or that it denies
-#     fails on its first try, and only the first says the image may have
-#     expired;
+#   - a pull of an image the registry does not hold (manifest unknown, or
+#     containerd's not found, a tag that holds a number like a 5xx or the word
+#     timeout included), that it denies, or whose credential helper is not
+#     installed fails on its first try, and only the first says the image may
+#     have expired;
 #   - when xargs cannot run the pulls it fails, tagging nothing;
 #   - in skip and pull mode, a service a compose profile adds that
 #     docker-bake.hcl does not build fails it before it pulls.
@@ -179,6 +180,18 @@ run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-512 "STUB_FAIL
   "STUB_ERROR=Error response from daemon: manifest for $ui512 not found: manifest unknown: manifest unknown"
 assert "a missing image whose tag holds a number like a 5xx fails on its first try" "[ $rc -ne 0 ] && [ \$(grep -cx 'pull $ui512' '$tmp/log') -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
 assert "the message says that image may have expired" "grep -q '$ui512 (1 try): ' '$tmp/out' && grep -q 'expire' '$tmp/out'"
+
+uitimeout=ghcr.io/acme/ci-images:ui-timeout-fix
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=timeout-fix "STUB_FAIL=$uitimeout" \
+  "STUB_ERROR=Error response from daemon: manifest for $uitimeout not found: manifest unknown: manifest unknown"
+assert "a missing image whose tag holds the word timeout fails on its first try" "[ $rc -ne 0 ] && [ \$(grep -cx 'pull $uitimeout' '$tmp/log') -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
+assert "the message says that image may have expired too" "grep -q '$uitimeout (1 try): ' '$tmp/out' && grep -q 'expire' '$tmp/out'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" \
+  'STUB_ERROR=error getting credentials - err: exec: "docker-credential-desktop": executable file not found in $PATH, out: ``'
+assert "a pull whose credential helper is not installed fails on its first try" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
+assert "the message names the credential helper's error" "grep -q '$ui (1 try): error getting credentials' '$tmp/out'"
+assert "the message for a missing credential helper does not blame an expired image" "! grep -q 'expire' '$tmp/out'"
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" 'STUB_ERROR=Error response from daemon: denied: denied'
 assert "a pull the registry denies fails on its first try" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
