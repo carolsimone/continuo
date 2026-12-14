@@ -36,6 +36,9 @@ type seedBuildNodeDTO struct {
 	ImageDigest string `json:"image_digest"`
 	// DependentsCheck is present only on a seed whose release noticed a reload.
 	DependentsCheck *pkgevents.DependentsCheck `json:"dependents_check,omitempty"`
+	// ChangedByFix marks a seed a fix's release check builds from the code
+	// the fix changed.
+	ChangedByFix bool `json:"changed_by_fix,omitempty"`
 }
 
 // ParseSeedBuildRequested translates a seed.build.requested:v1 XMessage into a
@@ -108,6 +111,7 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 			ImageTag:        s.ImageTag,
 			ImageDigest:     s.ImageDigest,
 			DependentsCheck: s.DependentsCheck.ToDomain(),
+			ChangedByFix:    s.ChangedByFix,
 		})
 		seedIDSet[s.UniqueID] = struct{}{}
 	}

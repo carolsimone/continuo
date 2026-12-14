@@ -67,9 +67,9 @@ var SeedBuildDedupNamespace = uuid.MustParse("b7f3d1a8-6c20-4e9d-8a14-2f5e0c9b4a
 
 // CompileDedupNamespace is the compile leg's equivalent of DedupNamespace.
 // It MUST be distinct from both DedupNamespace (validation) and
-// SeedBuildDedupNamespace (seed-build) so the three legs of one release derive
+// SeedBuildDedupNamespace (seed-build) so the legs of one release derive
 // different outbox aggregate_ids (they share release_id); the consumer-side
-// dedup then treats the three legs' emissions independently.
+// dedup then treats the legs' emissions independently.
 // IMMUTABLE for the same reason as DedupNamespace.
 var CompileDedupNamespace = uuid.MustParse("c4e2a1f7-8b3d-4c9e-a0f1-5d8b2c7e4a91")
 

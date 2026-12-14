@@ -7,6 +7,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/seedreload"
@@ -416,4 +417,32 @@ func TestATableChecksJobAsksWithItsProjectsLogin(t *testing.T) {
 		assert.NotContains(t, env, "DBT_TARGET_SCHEMA", "a table check names no candidate schema")
 		assert.Equal(t, []recipe.Role{warehouseRole}, main.Roles)
 	}
+}
+
+// In a fix's release check, a seed the fix did not change (a seed of another
+// project that production lacks) lays no overlay and runs no fix's code: its
+// Job signs in with its own project's warehouse login, as its production
+// load does. A seed the fix changed lays the overlay and signs in with the
+// releasing project's verify login.
+func TestAFixsSeedBuildRunsTheFixsLoginOnlyForASeedTheFixChanged(t *testing.T) {
+	other := goldenSeedBuild(t)
+	other.ProjectName, other.Fix = "finance", true
+	plan, err := goldenBuilder().LegRecipe(model.ModeSeedBuild, other)
+	require.NoError(t, err)
+	assert.Equal(t, "finance", plan.Recipe.Job.Project)
+	assert.False(t, plan.Recipe.Job.Fix)
+	for _, c := range plan.Recipe.Containers {
+		assert.NotContains(t, c.Roles, recipe.Role{Name: pkgmodel.SecretRoleWarehouseVerify}, "container %s", c.Name)
+	}
+
+	changed := goldenSeedBuild(t)
+	changed.Fix, changed.SourceOverlayURI = true, goldenFixOverlay
+	plan, err = goldenBuilder().LegRecipe(model.ModeSeedBuild, changed)
+	require.NoError(t, err)
+	assert.Equal(t, "sales", plan.Recipe.Job.Project)
+	var verify bool
+	for _, c := range plan.Recipe.Containers {
+		verify = verify || slices.Contains(c.Roles, recipe.Role{Name: pkgmodel.SecretRoleWarehouseVerify})
+	}
+	assert.True(t, verify, "the seed the fix changed loads with the verify login")
 }

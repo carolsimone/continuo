@@ -59,7 +59,7 @@ func TestTaskRecipe_LabelsTheJobWithItsRunID(t *testing.T) {
 }
 
 // A production task's Job carries no "mode" label: only the release check
-// legs (validation, seed-build, compile) name their leg on the Job.
+// legs (validation, seed build, compile, table check) name their leg on the Job.
 func TestTaskRecipe_AProductionJobHasNoModeLabel(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "")
 	plan, err := testBuilder().TaskRecipe(attemptSpec(pkg_model.NodeTypeDbtModel, "v1"))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
@@ -16,8 +17,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// tableCheckStage is the stage under which a check records the table
-// check's per-project results (releasecheck.NodeValidationResult.Stage),
+// tableCheckStage is the value of releasecheck.NodeValidationResult.Stage
+// under which a check records the table check leg's per-project results,
 // each named by its project.
 const tableCheckStage = "table_check"
 
@@ -82,7 +83,8 @@ type tableCheckTableWire struct {
 // production holds: one Job per project, with that project's own login,
 // since a login sees only the tables it may use.
 func requestTableCheck(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check,
-	releaseID string, ref release.TopologyRef, tables []release.ProjectTables, now time.Time) error {
+	ref release.TopologyRef, tables []release.ProjectTables, now time.Time) error {
+	releaseID := r.ID()
 	if err := r.TransitionToCheckingTables(ref, now); err != nil {
 		return fmt.Errorf("transition to checking tables: %w", err)
 	}
@@ -152,7 +154,7 @@ func HandleTableCheckResult(ctx context.Context, d *Deps, in HandleTableCheckRes
 	now := d.Clock.Now()
 	r.RecordStageResults(tableCheckStage, tableCheckResults(in.Projects))
 	if in.Status != release.NodeStatusOK {
-		return rejectTableCheckFailed(ctx, d, u, r, in, now)
+		return rejectTableCheckFailed(ctx, d, u, r, in, failedTableChecks(in.Projects), now)
 	}
 
 	topo, err := candidateTopology(ctx, d, r)
@@ -168,7 +170,13 @@ func HandleTableCheckResult(ctx context.Context, d *Deps, in HandleTableCheckRes
 		return err
 	}
 	asked := release.TablesToCheck(topo, release.PlanValidation(topo, scope, contextRebuilds, nil))
-	r.RecordMissingProductionTables(missingTables(asked, in.Projects))
+	missing, unanswered := missingTables(asked, in.Projects)
+	if len(unanswered) > 0 {
+		// A Job that ended ok but answered nothing for a table it was asked
+		// about leaves the plan unknown: the check fails closed.
+		return rejectTableCheckFailed(ctx, d, u, r, in, unanswered, now)
+	}
+	r.RecordMissingProductionTables(missing)
 	plan := release.PlanValidation(topo, scope, contextRebuilds, r.MissingProductionTables())
 
 	// A node built from its code because production lacks it needs its own
@@ -194,10 +202,9 @@ func tableCheckResults(projects []ProjectTableCheck) []releasecheck.NodeValidati
 }
 
 // missingTables returns the nodes asked about whose table a project's answer
-// says production lacks. A table the answers do not mention counts as held,
-// so the check copies it, and a copy that fails rejects the release
-// upstream_build_from_prod_failed as before.
-func missingTables(asked []release.ProjectTables, answers []ProjectTableCheck) []string {
+// says production lacks, and, per project, the tables asked about that its
+// answer does not mention (a Job that printed no answer it could read).
+func missingTables(asked []release.ProjectTables, answers []ProjectTableCheck) (missing []string, unanswered []release.FailedTableCheck) {
 	present := make(map[string]map[string]bool, len(answers))
 	for _, a := range answers {
 		tables := make(map[string]bool, len(a.Tables))
@@ -206,29 +213,44 @@ func missingTables(asked []release.ProjectTables, answers []ProjectTableCheck) [
 		}
 		present[a.Project] = tables
 	}
-	var missing []string
 	for _, p := range asked {
+		var silent []string
 		for _, n := range p.Nodes {
-			held, answered := present[p.Project][n.SchemaName+"."+n.TableName]
-			if answered && !held {
+			table := n.SchemaName + "." + n.TableName
+			held, answered := present[p.Project][table]
+			switch {
+			case !answered:
+				silent = append(silent, table)
+			case !held:
 				missing = append(missing, n.UniqueID)
 			}
 		}
+		if len(silent) > 0 {
+			unanswered = append(unanswered, release.FailedTableCheck{Project: p.Project, Detail: "no answer for " + strings.Join(silent, ", ")})
+		}
 	}
-	return missing
+	return missing, unanswered
 }
 
-// rejectTableCheckFailed rejects a check whose table check could not answer:
-// it cannot plan without the answer, and no change to the release's code
-// fixes a warehouse that could not be asked.
-func rejectTableCheckFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, in HandleTableCheckResultInput, now time.Time) error {
-	reason := pkg_model.RejectReasonProductionTablesNotChecked
+// failedTableChecks lists each project whose table check Job failed, with
+// the Job's own message.
+func failedTableChecks(projects []ProjectTableCheck) []release.FailedTableCheck {
 	var failed []release.FailedTableCheck
-	for _, p := range in.Projects {
+	for _, p := range projects {
 		if p.Status != release.NodeStatusOK {
 			failed = append(failed, release.FailedTableCheck{Project: p.Project, Detail: p.ErrorDetail})
 		}
 	}
+	return failed
+}
+
+// rejectTableCheckFailed rejects a check whose table check could not answer,
+// failed naming each project that gave no answer and why: it cannot plan
+// without the answer, and no change to the release's code fixes a warehouse
+// that could not be asked.
+func rejectTableCheckFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, in HandleTableCheckResultInput,
+	failed []release.FailedTableCheck, now time.Time) error {
+	reason := pkg_model.RejectReasonProductionTablesNotChecked
 	detail := release.SummarizeTableCheckFailure(failed)
 	if in.RecipeRefused {
 		reason = pkg_model.RejectReasonRecipeRefused

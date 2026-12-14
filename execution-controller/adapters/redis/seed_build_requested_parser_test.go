@@ -264,3 +264,14 @@ func TestParseSeedBuildRequested_ReadsEachSeedsDependentsCheck(t *testing.T) {
 	}, *evt.Seeds[0].DependentsCheck)
 	assert.Nil(t, evt.Seeds[1].DependentsCheck, "a seed without the key asks for no dependents check")
 }
+
+// A seed of a fix's release check that the fix changed says so; any other
+// seed does not.
+func TestParseSeedBuildRequested_ReadsWhichSeedsTheFixChanged(t *testing.T) {
+	p := seedBuildPayload()
+	p["seeds"].([]map[string]any)[0]["changed_by_fix"] = true
+	evt, err := ParseSeedBuildRequested(seedBuildMsg(t, p, ""))
+	require.NoError(t, err)
+	assert.True(t, evt.Seeds[0].ChangedByFix)
+	assert.False(t, evt.Seeds[1].ChangedByFix)
+}

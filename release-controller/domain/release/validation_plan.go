@@ -44,32 +44,20 @@ func PlanValidation(topo Topology, scope, contextRebuilds, missing []string) Val
 		rebuilt[id] = true
 	}
 
-	// A context rebuild a rebuilt node reads is rebuilt too, and so on upward.
+	// Each table a rebuilt node reads is in the plan. A context rebuild among
+	// them is rebuilt, and so is one production lacks; the tables either reads
+	// join the plan by the same rule, so the walk goes on upward from them.
 	isContext := make(map[string]bool, len(contextRebuilds))
 	for _, id := range contextRebuilds {
 		isContext[id] = true
 	}
-	queue := sortedKeys(rebuilt)
-	for len(queue) > 0 {
-		id := queue[len(queue)-1]
-		queue = queue[:len(queue)-1]
-		for _, up := range byID[id].UpstreamUniqueIDs {
-			if isContext[up] && !rebuilt[up] && buildable(up) {
-				rebuilt[up] = true
-				queue = append(queue, up)
-			}
-		}
-	}
-
-	// Each table a rebuilt node reads is in the plan; one production lacks is
-	// rebuilt, and the tables it reads join the plan by the same rule.
 	isMissing := make(map[string]bool, len(missing))
 	for _, id := range missing {
 		isMissing[id] = true
 	}
 	lacked := make(map[string]bool)
 	inPlan := make(map[string]bool, len(rebuilt))
-	queue = sortedKeys(rebuilt)
+	queue := sortedKeys(rebuilt)
 	for len(queue) > 0 {
 		id := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
@@ -79,11 +67,14 @@ func PlanValidation(topo Topology, scope, contextRebuilds, missing []string) Val
 				continue
 			}
 			inPlan[up] = true
-			if isMissing[up] && !rebuilt[up] {
-				rebuilt[up] = true
-				lacked[up] = true
-				queue = append(queue, up)
+			if rebuilt[up] || (!isContext[up] && !isMissing[up]) {
+				continue
 			}
+			rebuilt[up] = true
+			if !isContext[up] {
+				lacked[up] = true
+			}
+			queue = append(queue, up)
 		}
 	}
 	return ValidationPlan{NodeIDs: sortedKeys(inPlan), Rebuilt: rebuilt, Missing: lacked}

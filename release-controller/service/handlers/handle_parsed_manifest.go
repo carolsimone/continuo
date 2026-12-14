@@ -363,7 +363,7 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	// first which of the tables it may copy production holds; the plan is
 	// fixed once the table check answers (HandleTableCheckResult).
 	if tables := release.TablesToCheck(topo, plan); len(tables) > 0 {
-		return requestTableCheck(ctx, d, u, r, in.ReleaseID, in.TopologyRef, tables, now)
+		return requestTableCheck(ctx, d, u, r, in.TopologyRef, tables, now)
 	}
 	return requestCandidateBuild(ctx, d, u, r, in.TopologyRef, topo, plan, changedByFix, dependentsChecks, releasecheck.StatusParsing, now)
 }
@@ -384,7 +384,7 @@ func requestCandidateBuild(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 	validationIDs := plan.NodeIDs
 	seedIDs := newChangedSeedIDs(topo, validationIDs, plan.Rebuilt)
 	if len(seedIDs) > 0 {
-		return emitSeedBuildRequested(ctx, d, u, r, releaseID, ref, topo, validationIDs, seedIDs, dependentsChecks, ended, now)
+		return emitSeedBuildRequested(ctx, d, u, r, releaseID, ref, topo, validationIDs, seedIDs, dependentsChecks, changedByFix, ended, now)
 	}
 
 	if err := r.TransitionToValidating(ref, validationIDs, now); err != nil {
@@ -569,7 +569,11 @@ func newChangedSeedIDs(topo release.Topology, validationIDs []string, rebuiltFro
 // seeds are built, not checked by the adapter; no upstreams: seeds are roots.
 // A seed with an entry in dependentsChecks also carries it as dependents_check,
 // the check execution-controller runs against the warehouse before the seed loads.
-func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsChecks map[string]*seedreload.DependentsCheck) []map[string]any {
+// A seed of changedByFix (the seeds a fix's release check builds from the code
+// the fix changed) carries changed_by_fix: only its Job lays the fix's overlay
+// and runs with the releasing project's verify login.
+func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsChecks map[string]*seedreload.DependentsCheck,
+	changedByFix map[string]bool) []map[string]any {
 	byID := make(map[string]release.Node, len(topo))
 	for _, n := range topo {
 		byID[n.UniqueID] = n
@@ -594,6 +598,9 @@ func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsCh
 		if p := dependentsChecks[id]; p != nil {
 			seed["dependents_check"] = events.DependentsCheckOf(p)
 		}
+		if changedByFix[id] {
+			seed["changed_by_fix"] = true
+		}
 		out = append(out, seed)
 	}
 	return out
@@ -605,7 +612,7 @@ func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsCh
 // dependentsChecks holds the report-mode dependents check of each noticed seed.
 func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check,
 	releaseID string, ref release.TopologyRef, topo release.Topology, validationIDs, seedIDs []string,
-	dependentsChecks map[string]*seedreload.DependentsCheck, ended releasecheck.Status, now time.Time) error {
+	dependentsChecks map[string]*seedreload.DependentsCheck, changedByFix map[string]bool, ended releasecheck.Status, now time.Time) error {
 
 	if err := r.TransitionToSeedBuilding(ref, validationIDs, now); err != nil {
 		return fmt.Errorf("transition to seed building: %w", err)
@@ -623,7 +630,7 @@ func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 		"candidate_schema":  candidateSchema,
 		"image_tags":        r.ImageTags(),
 		"image_digests":     r.ImageDigests(),
-		"seeds":             seedBuildNodesInOrder(topo, seedIDs, dependentsChecks),
+		"seeds":             seedBuildNodesInOrder(topo, seedIDs, dependentsChecks, changedByFix),
 		"seed_ids_in_order": seedIDs,
 	}
 	// A fix's release check carries the overlay of proposed source files; the
@@ -857,7 +864,8 @@ func rejectUnbuildableCrossProjectUpstream(ctx context.Context, d *Deps, u uow.U
 	if err := u.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
-	// Parse phase succeeded; the release is rejected at validation-policy level, not parse level.
+	// The leg that fixed the plan, the parse or the table check, succeeded; the
+	// release is rejected on its plan, not on that leg.
 	recordLegEnded(ctx, d, r, ended)
 	recordTerminalTelemetry(ctx, d, r, 0)
 	return nil

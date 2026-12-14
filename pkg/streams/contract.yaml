@@ -380,7 +380,7 @@ vocabularies:
       - value: upstream_build_from_prod_failed
         const: UpstreamBuildFromProdFailed
         healable: false
-        description: the release check could not build an unchanged upstream from its production table; a run of that node, not a code change, settles it.
+        description: the release check could not build an unchanged upstream, from its production table or, when production has no table for it, from its own code; a run of that node, not a code change, settles it.
       - value: production_tables_not_checked
         const: ProductionTablesNotChecked
         healable: false

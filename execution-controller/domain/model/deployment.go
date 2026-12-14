@@ -708,8 +708,8 @@ func (d *Deployment) setError(reason string) {
 }
 
 // RecordOutcome attaches the terminal outcome to a started (starting, running
-// or terminating) validation, seed-build, OR compile
-// deployment and releases its Job capacity — all three legs report a per-node terminal
+// or terminating) deployment of a release check leg (validation, seed build,
+// compile or table check) and releases its Job capacity — every leg reports a per-node terminal
 // status the same way: the worker's exit record ends the attempt, and
 // outcomes.Recorder records it here. Production deployments announce their result through a
 // different path (Finish) and are rejected. Only "ok" and "failed" are accepted.

@@ -138,20 +138,29 @@ func TestSeedBuildRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 		CandidateSchema: "_candidate_verify_rel_seed_1",
 		Seeds: []events.SeedBuildNode{
 			{NodeID: "seed.shop.country_codes", ProjectName: "shop", SchemaName: "public",
-				TableName: "country_codes", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1"},
+				TableName: "country_codes", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1", ChangedByFix: true},
 			{NodeID: "seed.shop.currencies", ProjectName: "shop", SchemaName: "public",
-				TableName: "currencies", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1"},
+				TableName: "currencies", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1", ChangedByFix: true},
+			// A seed of another project that production lacks: the fix did not
+			// change it, so its Job runs no fix's code.
+			{NodeID: "seed.finance.rates", ProjectName: "finance", SchemaName: "finance",
+				TableName: "rates", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-fin"},
 		},
-		SeedIDsInOrder:   []string{"seed.shop.country_codes", "seed.shop.currencies"},
+		SeedIDsInOrder:   []string{"seed.shop.country_codes", "seed.shop.currencies", "seed.finance.rates"},
 		SourceOverlayURI: "s3://continuo/shop/verify-rel-seed-1-shop-a1/source-overlay.tar.gz",
+		Fix:              true,
 	}
 
 	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
-	require.Len(t, depl.added, 2)
-	for _, dep := range depl.added {
-		assert.Equal(t, evt.SourceOverlayURI, dep.ValidationCommand().SourceOverlayURI)
+	require.Len(t, depl.added, 3)
+	for _, dep := range depl.added[:2] {
+		assert.Equal(t, evt.SourceOverlayURI, dep.ValidationCommand().SourceOverlayURI, "a seed the fix changed loads the fix's file")
+		assert.True(t, dep.ValidationCommand().ChangedByFix)
 	}
+	other := depl.added[2].ValidationCommand()
+	assert.Empty(t, other.SourceOverlayURI, "a seed the fix did not change gets no overlay")
+	assert.False(t, other.ChangedByFix)
 }
 
 // Each seed's deployment keeps its image's digest, so its Job runs the team

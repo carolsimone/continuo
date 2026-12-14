@@ -1400,9 +1400,9 @@ runtime_tag="$(default_runtime_tag "$CHART")"
 helm template continuo "$pinned" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 >/dev/null \
   || { echo "FAIL: a chart whose record names every Job image by digest must render"; exit 1; }
 helm template continuo "$pinned" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 \
-  --set "validation.imageTag=v0.19.0@sha256:$(printf '%064x' 99)" >/dev/null \
+  --set "validation.imageTag=v0.20.0@sha256:$(printf '%064x' 99)" >/dev/null \
   || { echo "FAIL: a validation.imageTag override that carries its digest must render"; exit 1; }
-for bad in 'validation.imageTag=v0.19.0|validation.imageTag' 'global.imageTag=v9.9.8|global.imageTag' 'global.imageRegistry=|global.imageRegistry'; do
+for bad in 'validation.imageTag=v0.20.0|validation.imageTag' 'global.imageTag=v9.9.8|global.imageTag' 'global.imageRegistry=|global.imageRegistry'; do
   value=${bad%%|*} want=${bad#*|}
   set_tag=(--set global.imageTag=v9.9.9)
   [ "${value%%=*}" = global.imageTag ] && set_tag=()

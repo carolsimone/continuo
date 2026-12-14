@@ -883,6 +883,7 @@ Each node of `validation.requested:v1` the fix changed carries
 `changed_by_fix: true`: its Job runs the fix's code with that verify role, and
 every other node's Job runs with the `warehouse` role of its `project_name`.
 A node without it is not changed by a fix.
+Each seed of `seed.build.requested:v1` the fix changed carries `changed_by_fix: true` too: only its Job lays the request's `source_overlay_uri` and loads with the releasing project's verify role, and every other seed (such as a seed of another project production lacks) loads with the `warehouse` role of its `project_name`.
 Every validation request carries these fields: the parse leg's, the one the
 table check's answer sends and the one a seed build's success sends.
 

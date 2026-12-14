@@ -8,7 +8,8 @@ import (
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 )
 
-// ownerPicture is the owner's picture of the candidate build design:
+// ownerPicture is a chain across three projects, where core's table_c reads
+// two finance tables and one of them reads a table of project other:
 //
 //	OTHER          FINANCE                 CORE
 //	table_xx ──> table_b ──┐
@@ -25,7 +26,7 @@ func ownerPicture() release.Topology {
 	}
 }
 
-// Case G1: production has no table_b. The check builds table_b from its code
+// Production has no table_b. The check builds table_b from its code
 // and copies table_a and table_xx, which table_c and table_b read; table_e,
 // another reader of table_b, is not built.
 func TestPlanValidation_AnUpstreamProductionLacksIsBuiltFromItsCode(t *testing.T) {
@@ -46,7 +47,8 @@ func TestPlanValidation_NothingMissingCopiesOneStepUp(t *testing.T) {
 	assert.Empty(t, plan.Missing)
 }
 
-// Case G3: table_xx is outside continuo. table_b, built from its code, reads
+// table_xx is outside continuo (unknown-external) and production has no
+// table_b. table_b, built from its code, reads
 // it where it is, so the check builds nothing of it.
 func TestPlanValidation_AMissingUpstreamReadsATableOutsideContinuoWhereItIs(t *testing.T) {
 	topo := ownerPicture()
@@ -81,7 +83,7 @@ func TestPlanValidation_AMissingTableNothingReadsIsNotBuilt(t *testing.T) {
 	assert.Empty(t, plan.Missing)
 }
 
-// Case C: finance's fx_rates_latest is in the live release but was never
+// finance's fx_rates_latest is in the live release but was never
 // built in production; core changes a node to read it. The check builds
 // fx_rates_latest from its code and copies the seed it reads.
 func TestPlanValidation_CaseC_AnUpstreamNeverBuiltInProductionIsBuiltFromItsCode(t *testing.T) {
@@ -133,4 +135,20 @@ func TestTablesToCheck_IsEmptyWhenTheCheckCopiesNothing(t *testing.T) {
 	plan := release.PlanValidation(topo, []string{"a.x"}, nil, nil)
 
 	assert.Empty(t, release.TablesToCheck(topo, plan))
+}
+
+// In a fix's release check, a context rebuild that only a missing upstream
+// reads is rebuilt too: the missing upstream is built from its code, and it
+// reads the shape the rejected release made, as every rebuilt node does.
+func TestPlanValidation_AContextRebuildAMissingUpstreamReadsIsRebuilt(t *testing.T) {
+	topo := release.Topology{
+		planNode("a.ctx", "a"),
+		planNode("a.lacking", "a", "a.ctx"),
+		planNode("b.scope", "b", "a.lacking"),
+	}
+
+	plan := release.PlanValidation(topo, []string{"b.scope"}, []string{"a.ctx"}, []string{"a.lacking"})
+
+	assert.Equal(t, map[string]bool{"b.scope": true, "a.lacking": true, "a.ctx": true}, plan.Rebuilt)
+	assert.Equal(t, map[string]bool{"a.lacking": true}, plan.Missing, "a context rebuild is not missing, it is the fix's context")
 }

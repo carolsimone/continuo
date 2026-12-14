@@ -68,14 +68,9 @@ func SummarizeBuildFromProdFailure(fromProd []string) string {
 	if len(fromProd) == 0 {
 		return ""
 	}
-	ids := slices.Sorted(slices.Values(fromProd))
-	named := ids[:min(maxNamedNodes, len(ids))]
-	list := strings.Join(named, ", ")
-	if rest := len(ids) - len(named); rest > 0 {
-		list = andMore(list, rest)
-	}
+	n := len(fromProd)
 	return fmt.Sprintf("Could not build %s from %s. Run %s, then release again.",
-		list, plural(len(ids), "its production table", "their production tables"), plural(len(ids), "it", "them"))
+		nameIDs(fromProd), plural(n, "its production table", "their production tables"), plural(n, "it", "them"))
 }
 
 // SummarizeUpstreamFailure is the operator-facing explanation of the
@@ -91,13 +86,7 @@ func SummarizeUpstreamFailure(fromProd, lacking []string) string {
 		sentences = append(sentences, s)
 	}
 	if len(lacking) > 0 {
-		ids := slices.Sorted(slices.Values(lacking))
-		named := ids[:min(maxNamedNodes, len(ids))]
-		list := strings.Join(named, ", ")
-		if rest := len(ids) - len(named); rest > 0 {
-			list = andMore(list, rest)
-		}
-		n := len(ids)
+		list, n := nameIDs(lacking), len(lacking)
 		sentences = append(sentences, fmt.Sprintf("Could not build %s from %s, and production has no %s for %s. Run %s, then release again.",
 			list, plural(n, "its code", "their code"), plural(n, "table", "tables"), plural(n, "it", "them"), plural(n, "it", "them")))
 	}
@@ -245,4 +234,16 @@ func SummarizeTableCheckFailure(failed []FailedTableCheck) string {
 		}
 	}
 	return fmt.Sprintf("%s%s of %s failed.", lead, plural(len(sorted), "the table check", "the table checks"), joinWithAnd(labels))
+}
+
+// nameIDs renders node ids in id order, the first maxNamedNodes by name and
+// the rest counted: "a, b, c, d, e and 7 more".
+func nameIDs(ids []string) string {
+	sorted := slices.Sorted(slices.Values(ids))
+	named := sorted[:min(maxNamedNodes, len(sorted))]
+	list := strings.Join(named, ", ")
+	if rest := len(sorted) - len(named); rest > 0 {
+		list = andMore(list, rest)
+	}
+	return list
 }

@@ -303,7 +303,8 @@ When that plan builds a table from its production shape, the check fixes no plan
 It asks about the whole chain above the rebuilt nodes at once, so one table check always settles the plan, at the price of asking about tables the plan then does not build.
 A plan that builds nothing from its production shape skips the table check and goes straight to the seed-build or validation leg.
 On the answer (see "On `table.check.completed:v1`") the check stores the nodes production lacks in `missing_production_tables` and plans from them, and the plan is fixed: the seed-build and validation-result legs derive the same plan from the topology and that stored set (`validationPlanFor`), so every leg names the same op for a node; for a check that took no table check the stored set is `NULL`, and they derive the parse leg's plan.
-A table the answer does not mention counts as held, and a table dropped from production after the table check fails its build from its production shape, which rejects the release `upstream_build_from_prod_failed`.
+An asked table that a project's Job, though it ended ok, answered nothing for rejects the release `production_tables_not_checked` (the detail says `no answer for <tables>`), so the check never plans a table it did not learn about.
+A table dropped from production after the table check fails its build from its production shape, which rejects the release `upstream_build_from_prod_failed`.
 
 **The overlay.**
 The release check of a fix is submitted for either manifest kind (`dbt` or `python`), and the kind decides what it actually runs.
@@ -585,9 +586,15 @@ status=ok:
   load the candidate topology and the live release's; derive scope and context as the parse leg did
   asked = TablesToCheck(candidate, PlanValidation(candidate, scope, context, nil))
   missing = each asked node whose table its project's answer (per_node[].tables, by schema and name)
-            says production lacks; a table the answer does not mention counts as held
+            says production lacks
+  an asked table an ok project's answer does not mention (a Job that printed no answer it could
+      read) → Reject(reason=production_tables_not_checked, detail names "no answer for <tables>"),
+      emit release.rejected:v1, advance queue, return
   RecordMissingProductionTables(missing)   # sorted, stored in release_checks.missing_production_tables
   plan = PlanValidation(candidate, scope, context, missing)
+          # one walk up from the rebuilt nodes: each upstream a rebuilt node reads joins the plan;
+          #   a context rebuild or a table production lacks among them is rebuilt, and the walk
+          #   goes on upward from it (a context rebuild only a missing table reads is rebuilt too)
   for each rebuilt node (a table production lacks included): if any of its direct upstreams is absent
       from the candidate topology: Reject(reason=unbuildable_cross_project_upstream), emit
       release.rejected:v1, advance queue, return

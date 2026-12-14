@@ -100,7 +100,7 @@ const (
 	RejectReasonValidationFailed RejectReason = "validation_failed"
 	// RejectReasonUpgradeInterrupted — the release check was in `parsing` when release-controller moved to topology artifacts; its parse result was published on a stream the new version no longer reads. Submit the release again.
 	RejectReasonUpgradeInterrupted RejectReason = "upgrade_interrupted"
-	// RejectReasonUpstreamBuildFromProdFailed — the release check could not build an unchanged upstream from its production table; a run of that node, not a code change, settles it.
+	// RejectReasonUpstreamBuildFromProdFailed — the release check could not build an unchanged upstream, from its production table or, when production has no table for it, from its own code; a run of that node, not a code change, settles it.
 	RejectReasonUpstreamBuildFromProdFailed RejectReason = "upstream_build_from_prod_failed"
 	// RejectReasonProductionTablesNotChecked — the release check could not learn which of the tables it may build from their production shape production holds, so it could not plan its candidate build; the detail carries the table check Job's message (an unreachable warehouse, a lookup the login may not make, an image that cannot be pulled), which no change to the release's code fixes.
 	RejectReasonProductionTablesNotChecked RejectReason = "production_tables_not_checked"

@@ -26,8 +26,8 @@ func tableCheckNode(id, project, table, hash string, ups ...string) release.Node
 	}
 }
 
-// ownerPictureTopology is the owner's picture of the candidate build design,
-// with core's table_c changed against production:
+// ownerPictureTopology is a chain across three projects, with core's table_c
+// changed against production:
 //
 //	OTHER          FINANCE                 CORE
 //	table_xx ──> table_b ──┐
@@ -120,7 +120,7 @@ func TestHandleTableCheckResult_NothingMissingCopiesWhatTheRebuiltNodeReads(t *t
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromSQL), byID["core.table_c"]["validation_op"])
 }
 
-// Case G1: production has no table_b. The check builds table_b from its own
+// Production has no table_b. The check builds table_b from its own
 // code with finance's login, after copying table_xx with other's, and copies
 // table_a; core's table_c waits for both.
 func TestHandleTableCheckResult_BuildsFromItsCodeATableProductionLacks(t *testing.T) {
@@ -355,4 +355,88 @@ func TestHandleTableCheckResult_AMissingUpstreamWithAnUnbuildableUpstreamRejects
 		stages = append(stages, c.stage)
 	}
 	assert.Equal(t, []string{"parsing", "checking_tables"}, stages)
+}
+
+// A project's table check Job that ended ok but gave no answer for a table it
+// was asked about (it printed no answer it could read) leaves the plan
+// unknown: the release is rejected production_tables_not_checked, never
+// planned as if production held the table.
+func TestHandleTableCheckResult_AnUnansweredTableRejectsTheRelease(t *testing.T) {
+	deps, store := parsedOwnerPicture(t)
+	in := answer()
+	in.Projects[0].Tables = in.Projects[0].Tables[:1] // finance answers for table_a alone
+
+	require.NoError(t, handlers.HandleTableCheckResult(context.Background(), deps, in))
+
+	r, err := store.GetRelease("rTC")
+	require.NoError(t, err)
+	assert.Equal(t, releasecheck.StatusRejected, r.Status())
+	assert.Equal(t, string(pkg_model.RejectReasonProductionTablesNotChecked), r.FailReason())
+	assert.Equal(t, "Could not learn which tables production holds: the table check of finance (no answer for finance.table_b) failed.", r.FailDetail())
+	assert.Nil(t, lastEntryOn(store, streams.ValidationRequestedV1))
+}
+
+// A check whose plan builds nothing from its production shape asks production
+// nothing: it goes from parsing straight to validating.
+func TestHandleParsedManifest_ACheckThatCopiesNothingAsksNothing(t *testing.T) {
+	deps, store := seedToParsing(t, "rTC", map[string]string{"core": "sha-core"})
+	topo := func(hash string) release.Topology {
+		return release.Topology{
+			tableCheckNode("core.root", "core", "root", hash),
+			tableCheckNode("core.below", "core", "below", "h-below", "core.root"),
+		}
+	}
+	seedProd(t, deps, store, "prev", topo("h-old"), time.Unix(50, 0).UTC())
+
+	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		ReleaseID: "rTC", Status: "ok", TopologyRef: putTopology(t, deps, "rTC", topo("h-new")),
+	}))
+
+	r, err := store.GetRelease("rTC")
+	require.NoError(t, err)
+	assert.Equal(t, releasecheck.StatusValidating, r.Status())
+	assert.Nil(t, lastEntryOn(store, streams.TableCheckRequestedV1))
+	assert.Nil(t, r.MissingProductionTables(), "no table check answered")
+	assert.NotNil(t, lastEntryOn(store, streams.ValidationRequestedV1))
+}
+
+// In a fix's release check, only a seed the fix changed runs the fix's code:
+// its seed-build entry carries changed_by_fix, so its Job lays the fix's
+// overlay and signs in with the releasing project's verify login. A seed of
+// another project that production lacks is built with its own project's
+// login, from its own code.
+func TestHandleTableCheckResult_AFixsSeedBuildMarksOnlyTheSeedsTheFixChanged(t *testing.T) {
+	const overlay = "s3://continuo/core/verify-rel-seed-2/source-overlay.tar.gz"
+	deps, store := seedToParsingFixWithOverlay(t, "verify-rel-seed-2", map[string]string{"core": "sha-core"}, overlay)
+	seed := func(id, project, table, hash string) release.Node {
+		n := tableCheckNode(id, project, table, hash)
+		n.NodeType = "dbt-seed"
+		return n
+	}
+	topo := func(fxHash string) release.Topology {
+		return release.Topology{
+			seed("core.seed_fx", "core", "seed_fx", fxHash),
+			seed("finance.seed_rates", "finance", "seed_rates", "h-rates"),
+			tableCheckNode("core.report", "core", "report", "h-report", "core.seed_fx", "finance.seed_rates"),
+		}
+	}
+	seedProd(t, deps, store, "prev", topo("h-fx-old"), time.Unix(50, 0).UTC())
+	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		ReleaseID: "verify-rel-seed-2", Status: "ok", TopologyRef: putTopology(t, deps, "verify-rel-seed-2", topo("h-fx-new")),
+	}))
+
+	require.NoError(t, answerTableCheck(context.Background(), deps, "verify-rel-seed-2", "finance.seed_rates"))
+
+	entry := lastEntryOn(store, streams.SeedBuildRequestedV1)
+	require.NotNil(t, entry)
+	var payload struct {
+		SourceOverlayURI string           `json:"source_overlay_uri"`
+		Seeds            []map[string]any `json:"seeds"`
+	}
+	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
+	assert.Equal(t, overlay, payload.SourceOverlayURI)
+	bySeed := indexNodesByUniqueID(t, payload.Seeds)
+	assert.Equal(t, true, bySeed["core.seed_fx"]["changed_by_fix"])
+	assert.Nil(t, bySeed["finance.seed_rates"]["changed_by_fix"], "the fix did not change finance's seed")
+	assert.Equal(t, "finance", bySeed["finance.seed_rates"]["project_name"])
 }

@@ -180,7 +180,7 @@ func validatedNodeIDs(t *testing.T, clients *testClients, releaseID string) []st
 
 // TestE2E_ReleaseCheck_BuildsFromItsCodeAnUpstreamProductionLacks proves that a
 // release whose upstream is in the live release but was never built in
-// production passes (case C of the candidate build design):
+// production passes:
 //
 //	ftable_a, ftable_b [service-1] → ftable_c [service-3] → ftable_d [service-2] → ftable_f [service-3]
 //	                                                    └→ ftable_e [service-2] ─┘

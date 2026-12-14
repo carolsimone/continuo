@@ -26,7 +26,7 @@ import (
 // legRelease is the release of the legs these tests hand to the worker.
 const legRelease = "rel-legs-1"
 
-// legCases are the three legs, each with the event type of its leg result.
+// legCases are the legs, each with the event type of its leg result.
 var legCases = []struct {
 	mode      model.Mode
 	completed string
@@ -34,6 +34,7 @@ var legCases = []struct {
 	{model.ModeValidation, validation.EventTypeValidationCompleted},
 	{model.ModeSeedBuild, validation.EventTypeSeedBuildCompleted},
 	{model.ModeCompile, validation.EventTypeCompileCompleted},
+	{model.ModeTableCheck, validation.EventTypeTableCheckCompleted},
 }
 
 // legRecipeBuilder is execution-controller's own recipe builder, which writes
@@ -79,6 +80,13 @@ func seedLeg(t *testing.T, db *sqlx.DB, mode model.Mode, broken bool, edits ...f
 			cmd = command.ValidationDeployTask{TenantID: legTenant, ReleaseID: legRelease, NodeID: cmd.NodeID}
 		}
 		d = model.NewSeedBuildDeployment(cmd, nil, time.Now())
+	case model.ModeTableCheck:
+		cmd.NodeID, cmd.SchemaName, cmd.TableName, cmd.NodeType, cmd.CandidateSchema, cmd.CandidateArtifactURI = "shop", "", "", "", "", ""
+		cmd.Tables = []string{"public.orders"}
+		if broken {
+			cmd = command.ValidationDeployTask{TenantID: legTenant, ReleaseID: legRelease, NodeID: cmd.NodeID}
+		}
+		d = model.NewTableCheckDeployment(cmd, nil, time.Now())
 	default:
 		cmd.NodeID, cmd.SchemaName, cmd.TableName, cmd.NodeType = "shop", "", "", ""
 		cmd.ManifestS3URI = "s3://continuo/shop/rel-legs-1/manifest.json"
@@ -139,6 +147,11 @@ func TestLaunch_HandsEachLegsNodeToTheTenantsWorker(t *testing.T) {
 			assert.Equal(t, string(c.mode), r.Job.Labels["mode"])
 			assert.Equal(t, legRelease, r.Job.Labels["release-id"])
 			assert.NotContains(t, string(intent.Recipe), "s3://", "the recipe never says where a file is stored")
+			if c.mode == model.ModeTableCheck {
+				assert.Empty(t, intent.Files, "a table check reads and writes no file")
+				assert.Zero(t, outboxCountByType(t, db, c.completed), "nothing is published until the worker answers")
+				return
+			}
 			var files map[string]map[string]any
 			require.NoError(t, json.Unmarshal(intent.Files, &files))
 			switch c.mode {

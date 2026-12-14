@@ -509,7 +509,10 @@ func seedBuildPod(p legParams, command []string, partialParsePath string) (legPl
 			{Name: "JOB_NAME", Value: p.JobName},
 			{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
 		},
-		Roles:   []recipe.Role{loginRole(p.Fix)},
+		// A seed the fix changed loads the fix's CSV with the releasing
+		// project's verify login; every other seed loads with its own
+		// project's login (legParamsOf).
+		Roles:   []recipe.Role{loginRole(p.runsFixCode())},
 		Profile: recipe.ProfileBase,
 	}
 	withDbtScratch(&plan.pod, partialParsePath)
