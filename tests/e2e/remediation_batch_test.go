@@ -87,8 +87,9 @@ func TestE2E_BatchedRemediation_TwoIndependentFailuresOnePullRequest(t *testing.
 
 	clients := setupClients(t, ctx)
 
-	// The release check builds ftable_c and its upstreams from production, so
-	// they must exist in the warehouse before the release is posted.
+	// The release check builds from their production shape the ftable_* tables its
+	// rebuilt nodes read (ftableBuiltFromProdRelations), so they must exist in the
+	// warehouse before the release is posted.
 	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, ftableBuiltFromProdRelations)
 	defer dropBuiltFromProd()
 
@@ -289,8 +290,9 @@ func TestE2E_BatchedRemediation_SharedUpstreamFixedOnce(t *testing.T) {
 
 	clients := setupClients(t, ctx)
 
-	// The release check builds ftable_c and its upstreams from production, so
-	// they must exist in the warehouse before the release is posted.
+	// The release check builds from their production shape the ftable_* tables its
+	// rebuilt nodes read (ftableBuiltFromProdRelations), so they must exist in the
+	// warehouse before the release is posted.
 	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, ftableBuiltFromProdRelations)
 	defer dropBuiltFromProd()
 
@@ -550,8 +552,9 @@ func TestE2E_BatchedRemediation_TwoProjectsTwoPullRequests(t *testing.T) {
 
 	clients := setupClients(t, ctx)
 
-	// The release check builds ftable_c and its upstreams from production, so
-	// they must exist in the warehouse before the release is posted.
+	// The release check builds from their production shape the ftable_* tables its
+	// rebuilt nodes read (ftableBuiltFromProdRelations), so they must exist in the
+	// warehouse before the release is posted.
 	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, ftableBuiltFromProdRelations)
 	defer dropBuiltFromProd()
 
@@ -780,8 +783,9 @@ func TestE2E_BatchedRemediation_AmendedMergeMarksProvenanceAmended(t *testing.T)
 
 	clients := setupClients(t, ctx)
 
-	// The release check builds ftable_c and its upstreams from production, so
-	// they must exist in the warehouse before the release is posted.
+	// The release check builds from their production shape the ftable_* tables its
+	// rebuilt nodes read (ftableBuiltFromProdRelations), so they must exist in the
+	// warehouse before the release is posted.
 	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, ftableBuiltFromProdRelations)
 	defer dropBuiltFromProd()
 
@@ -1284,8 +1288,9 @@ func TestE2E_BatchedRemediation_CrossProjectBreakFixedAtProducer(t *testing.T) {
 
 	clients := setupClients(t, ctx)
 
-	// The release check builds ftable_c and its upstreams from production, so
-	// they must exist in the warehouse before the release is posted.
+	// The release check builds from their production shape the ftable_* tables its
+	// rebuilt nodes read (ftableBuiltFromProdRelations), so they must exist in the
+	// warehouse before the release is posted.
 	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, ftableBuiltFromProdRelations)
 	defer dropBuiltFromProd()
 

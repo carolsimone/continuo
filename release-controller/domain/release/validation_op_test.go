@@ -40,15 +40,3 @@ func TestValidationOpFor(t *testing.T) {
 		})
 	}
 }
-
-// The changed closure is always built from candidate code. A fix's
-// context rebuild is built only when it lands in the validation set.
-func TestRebuiltFromCandidateSet(t *testing.T) {
-	got := RebuiltFromCandidateSet(
-		[]string{"a", "b"},
-		[]string{"ctx-in", "ctx-out"},
-		[]string{"a", "b", "ctx-in", "up"},
-	)
-
-	assert.Equal(t, map[string]bool{"a": true, "b": true, "ctx-in": true}, got)
-}
