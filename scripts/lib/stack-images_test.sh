@@ -69,7 +69,8 @@ STUB
 chmod +x "$tmp/bin/sleep"
 # The stub xargs runs the real one, or with STUB_XARGS_CLEAR_ENV set runs it
 # with an empty environment, so the commands it starts find none of the shell
-# functions the caller exported.
+# functions the caller exported. The real xargs always passes the caller's
+# environment on, so a test has no other way to make a pull fail to run.
 cat > "$tmp/bin/xargs" <<STUB
 #!/usr/bin/env bash
 [ -z "\${STUB_XARGS_CLEAR_ENV:-}" ] || exec env -i PATH="\$PATH" "$REAL_XARGS" "\$@"
@@ -173,10 +174,11 @@ run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=
 assert "an image the registry answers not found for fails on its first try" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
 assert "the message says an image not found may have expired" "grep -q '$ui (1 try): ' '$tmp/out' && grep -q 'expire' '$tmp/out'"
 
-run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-512 "STUB_FAIL=ghcr.io/acme/ci-images:ui-run-512" \
-  'STUB_ERROR=Error response from daemon: manifest for ghcr.io/acme/ci-images:ui-run-512 not found: manifest unknown: manifest unknown'
-assert "a missing image whose tag holds a number like a 5xx fails on its first try" "[ $rc -ne 0 ] && [ \$(grep -cx 'pull ghcr.io/acme/ci-images:ui-run-512' '$tmp/log') -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
-assert "the message says that image may have expired" "grep -q 'ghcr.io/acme/ci-images:ui-run-512 (1 try): ' '$tmp/out' && grep -q 'expire' '$tmp/out'"
+ui512=ghcr.io/acme/ci-images:ui-run-512
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-512 "STUB_FAIL=$ui512" \
+  "STUB_ERROR=Error response from daemon: manifest for $ui512 not found: manifest unknown: manifest unknown"
+assert "a missing image whose tag holds a number like a 5xx fails on its first try" "[ $rc -ne 0 ] && [ \$(grep -cx 'pull $ui512' '$tmp/log') -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
+assert "the message says that image may have expired" "grep -q '$ui512 (1 try): ' '$tmp/out' && grep -q 'expire' '$tmp/out'"
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" 'STUB_ERROR=Error response from daemon: denied: denied'
 assert "a pull the registry denies fails on its first try" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"

@@ -143,7 +143,7 @@ stack_compose_only_services() {
 # stack_pull_one, and tags it with its local name. Fails before it tags any,
 # naming each image it could not pull with its tries and docker's last error,
 # and then each image the registry does not hold, which may have expired. It
-# fails too, with xargs' exit code, when xargs could not run a pull.
+# fails too when xargs could not run a pull, naming xargs' exit code.
 stack_pull_images() {
   local dir="$1" registry="$2" tag="$3" registry_def local_def pairs failed missing image name rc=0
   registry_def="$(STACK_REGISTRY="$registry" STACK_TAG="$tag" STACK_CACHE='' stack_print "$dir" e2e)" || return 1
@@ -165,7 +165,7 @@ stack_pull_images() {
     fi
   fi
   if [ "$rc" -ne 0 ]; then
-    echo "stack_pull_images: the pulls did not run to their end (xargs exited ${rc}); the error above says why" >&2
+    echo "stack_pull_images: the pulls did not run to their end (xargs exited ${rc}); the error printed while pulling says why" >&2
   fi
   [ -z "$failed" ] && [ "$rc" -eq 0 ] || return 1
   while read -r image name; do

@@ -235,7 +235,9 @@ is tried again after 5 s, then after 15 s. A pull that still fails, or that
 fails for another reason, fails `setup.sh`, naming each image, its tries and
 docker's last error. When the registry does not hold an image
 (`manifest unknown`, `not found`), the message adds that ci-sharded's images
-expire, so an expired one needs every job of its run re-run.
+expire, so an expired one needs every job of its run re-run. When a pull
+could not run at all, it fails naming `xargs`' exit code; the error printed
+while pulling says why.
 `tests/e2e/provision-k8s-test-env.sh` builds the images it
 loads and pushes, the `provision` group of the same file. `scripts/check-stack-images.sh` (`make guards`) fails
 when `docker-bake.hcl` leaves out a service `docker-compose.yml` builds, tags
