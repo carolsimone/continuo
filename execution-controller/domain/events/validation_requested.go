@@ -50,6 +50,11 @@ type ValidationNode struct {
 	// from the changed-closure membership.
 	ValidationOp string
 	ProdSchema   string
+	// ChangedByFix is true for a node a fix's release check builds from the
+	// code the fix changed: its Job runs the fix's code with the releasing
+	// project's verify login. Every other node's Job runs with the login of
+	// ProjectName, the project the node belongs to.
+	ChangedByFix bool
 }
 
 // ValidationRequested is the parsed validation.requested:v1 stream payload —
@@ -71,10 +76,11 @@ type ValidationRequested struct {
 	TenantID      string
 	OutboxEntryID uuid.UUID
 	ReleaseID     string
-	// Project is the project the release check releases, whose roles every
-	// Job of the leg runs with, whichever project each node belongs to; Fix
-	// is true for a fix's release check, whose nodes built from the fix's code
-	// run with the project's verify login. Empty when the request names none:
+	// Project is the project the release check releases, whose roles the
+	// schema Jobs and the Jobs that run the fix's code run with; every other
+	// node's Job runs with the roles of its own ProjectName. Fix is true for a
+	// fix's release check, whose nodes the fix changed (ChangedByFix) run with
+	// the releasing project's verify login. Empty when the request names none:
 	// the handler then takes the project of the release's compile.
 	Project         string
 	Fix             bool

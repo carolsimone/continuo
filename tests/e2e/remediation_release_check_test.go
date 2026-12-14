@@ -146,13 +146,14 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 	require.Equal(t, "failed", perNode[ybreakDownUniqueID],
 		"the consumer that still reads the dropped column must fail; per-node=%v", perNode)
 	// The validation of the node the fix changed builds it from the fix's
-	// compiled code, so it runs with the verify login too, and passes on the
-	// grants the event trigger gave that login on the candidate schema.
-	changed := waitForJobContainers(t, ctx, "mode=validation,release-id="+jobLabelValue(checkID)+
-		",node-id="+jobLabelValue(ybreakUpUniqueID), batchVerifyBudget)
-	require.Contains(t, changed, "dbt-job")
-	assert.Equal(t, []string{"continuo-warehouse-verify-" + changedProject}, changed["dbt-job"].EnvFrom,
-		"a fix's validation of a node built from its code runs with the verify login")
+	// compiled code, so it runs with the verify login too, and reads the
+	// table service-2's own login built in the candidate schema: the
+	// rejected release's change, rebuilt for context, which the fix did not
+	// touch.
+	assertValidationLogins(t, ctx, checkID, map[string]string{
+		ybreakDownUniqueID: "continuo-warehouse-verify-" + changedProject,
+		ybreakUpUniqueID:   "continuo-warehouse-" + changedProject,
+	}, batchVerifyBudget)
 
 	// 5. The try records the verdict.
 	failed := waitForBatchFix(t, ctx, clients, releaseID, 1, "failed", batchFixBudget)

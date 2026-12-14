@@ -86,7 +86,7 @@ streams:
 
   - name: validation.requested:v1
     const: ValidationRequestedV1
-    description: dbt --empty validation run requested by release-controller; execution-controller dispatches per-node jobs. Carries the event envelope, naming the tenant the leg runs for.
+    description: dbt --empty validation run requested by release-controller; execution-controller dispatches per-node jobs, each with the roles of the node's project (project_name), or the releasing project's verify role for a node the fix changed (changed_by_fix). Carries the event envelope, naming the tenant the leg runs for.
     producers: [release-controller]
     consumers:
       - component: execution-controller
@@ -107,7 +107,7 @@ streams:
 
   - name: seed.build.requested:v1
     const: SeedBuildRequestedV1
-    description: release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs. Carries the event envelope, naming the tenant the leg runs for.
+    description: release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs, each with the roles of the seed's project (project_name), or the releasing project's verify role in a fix's release check. Carries the event envelope, naming the tenant the leg runs for.
     producers: [release-controller]
     consumers:
       - component: execution-controller

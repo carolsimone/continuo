@@ -285,7 +285,7 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	}
 	// Which validation nodes were built from their own candidate code; every
 	// other validation node was built empty from its production table.
-	plan, err := validationPlanFor(ctx, d, u, r, topo, prod)
+	plan, _, err := validationPlanFor(ctx, d, u, r, topo, prod)
 	if err != nil {
 		return err
 	}

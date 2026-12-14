@@ -9,7 +9,8 @@ import (
 )
 
 // releasingProject is the project a validation or seed-build request names,
-// whose roles every Job of the leg runs with. A request that names none, as
+// whose roles the leg's schema Jobs and the Jobs that run a fix's code run
+// with. A request that names none, as
 // a release-controller of the previous version writes during a rolling
 // upgrade, takes the project of the release's newest compile, the project it
 // released. A request with neither, such as a Python release's, is refused

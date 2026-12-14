@@ -316,6 +316,8 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 		return rejectUnbuildableCrossProjectUpstream(ctx, d, u, r, in.ReleaseID, edges, now)
 	}
 
+	changedByFix := nodesTheFixChanged(r, scope)
+
 	// Nothing to validate: no candidate node is new or content-changed vs prod
 	// (e.g. a release that only bumps image tags, or removes a node). Emitting an
 	// empty validation.requested would be rejected by execution-controller as a
@@ -379,15 +381,17 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 		inSet[id] = true
 	}
 
-	// project is the releasing project, whose roles every Job of the leg runs
-	// with, whichever project each node belongs to; fix marks a fix's release
-	// check, whose nodes built from the fix's code run with its verify login.
+	// project is the releasing project, whose roles the schema Jobs run with;
+	// each node's Job runs with the roles of the project the node belongs to
+	// (project_name). fix marks a fix's release check, and changed_by_fix each
+	// node the fix changed, whose Job runs the fix's code with the releasing
+	// project's verify login.
 	payload, err := json.Marshal(map[string]any{
 		"release_id":        in.ReleaseID,
 		"project":           r.ChangedProject(),
 		"fix":               r.Fix() != nil,
 		"mode":              "validation",
-		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, plan),
+		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, plan, changedByFix),
 		"node_ids_in_order": validationIDs,
 		"image_tags":        r.ImageTags(),
 		"image_digests":     r.ImageDigests(),
@@ -479,17 +483,34 @@ func changedNodeIDsFor(ctx context.Context, u uow.UnitOfWork, d *Deps, r *releas
 
 // validationPlanFor plans a check's candidate build again, for a leg after the
 // parse leg (release.PlanValidation over the check's scope and context
-// rebuilds). The seed-build leg reads it to find the seeds it just built and
-// what each node waits for, and the validation-result leg reads it to tell a
-// node checked from its own code from an upstream built from its production
-// shape. Both derive it exactly as the parse leg did when it requested the
-// check, so every leg names the same validation op for a node.
-func validationPlanFor(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, topo, prod release.Topology) (release.ValidationPlan, error) {
+// rebuilds), and the nodes the fix changed (nodesTheFixChanged). The
+// seed-build leg reads them to find the seeds it just built, what each node
+// waits for and which nodes the fix changed, and the validation-result leg
+// reads the plan to tell a node checked from its own code from an upstream
+// built from its production shape. Both derive them exactly as the parse leg
+// did when it requested the check, so every leg names the same validation op
+// and login for a node.
+func validationPlanFor(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, topo, prod release.Topology) (release.ValidationPlan, map[string]bool, error) {
 	scope, contextRebuilds, err := changedNodeIDsFor(ctx, u, d, r, topo, prod)
 	if err != nil {
-		return release.ValidationPlan{}, err
+		return release.ValidationPlan{}, nil, err
 	}
-	return release.PlanValidation(topo, scope, contextRebuilds), nil
+	return release.PlanValidation(topo, scope, contextRebuilds), nodesTheFixChanged(r, scope), nil
+}
+
+// nodesTheFixChanged is the set of nodes a fix's release check builds from
+// the code the fix changed, its scope (changedNodeIDsFor), whose Jobs run
+// the fix's code with the releasing project's verify login; nil for a
+// candidate release, whose nodes run no fix's code.
+func nodesTheFixChanged(r *releasecheck.Check, scope []string) map[string]bool {
+	if r.Kind() != releasecheck.KindFix {
+		return nil
+	}
+	out := make(map[string]bool, len(scope))
+	for _, id := range scope {
+		out[id] = true
+	}
+	return out
 }
 
 // newChangedSeedIDs returns the validation-set node IDs that are dbt-seeds in the
@@ -678,11 +699,14 @@ func releaseNotices(d *Deps, r *releasecheck.Check, candidate, prod release.Topo
 // (candidateArtifactURI), and candidate_tables lists the upstream tables the
 // node's validation pod reads from the candidate schema
 // (release.ValidationPlan.CandidateTables: none for a node built from its
-// production shape). Dispatch
-// ordering is deterministic but NOT topological; per-node execution sequencing
-// is enforced at runtime by the execution-controller's gating on
-// upstream_node_ids, not by position in this list.
-func validationNodesInOrder(bucket, releaseID string, topo release.Topology, validationIDs []string, inSet map[string]bool, plan release.ValidationPlan) []map[string]any {
+// production shape). project_name is the project the node belongs to, whose
+// login builds it, and changed_by_fix, set only on a node in changedByFix,
+// marks a node the fix changed, whose Job runs the fix's code with the
+// releasing project's verify login. Dispatch ordering is deterministic but
+// NOT topological; per-node execution sequencing is enforced at runtime by
+// the execution-controller's gating on upstream_node_ids, not by position in
+// this list.
+func validationNodesInOrder(bucket, releaseID string, topo release.Topology, validationIDs []string, inSet map[string]bool, plan release.ValidationPlan, changedByFix map[string]bool) []map[string]any {
 	byID := topo.ByID()
 	out := make([]map[string]any, 0, len(validationIDs))
 	for _, id := range validationIDs {
@@ -709,6 +733,9 @@ func validationNodesInOrder(bucket, releaseID string, topo release.Topology, val
 		}
 		if n.ImageDigest != "" {
 			node["image_digest"] = n.ImageDigest
+		}
+		if changedByFix[id] {
+			node["changed_by_fix"] = true
 		}
 		out = append(out, node)
 	}

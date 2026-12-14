@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -154,8 +155,44 @@ func TestLaunch_HandsEachLegsNodeToTheTenantsWorker(t *testing.T) {
 	}
 }
 
+// A validation node's row keeps the project the node belongs to and whether
+// the fix changed it, and the recipe written from the stored row names that
+// project and its login: a node of another project below a fix's change runs
+// with that project's own login, a node the fix changed with the releasing
+// project's verify login.
+func TestLaunch_AValidationNodeRunsWithItsProjectsLogin(t *testing.T) {
+	for name, c := range map[string]struct {
+		edit    func(*command.ValidationDeployTask)
+		project string
+		role    pkgmodel.SecretRole
+	}{
+		"a node of another project below the fix's change": {func(cmd *command.ValidationDeployTask) {
+			cmd.ProjectName, cmd.Fix = "finance", true
+		}, "finance", pkgmodel.SecretRoleWarehouse},
+		"a node the fix changed": {func(cmd *command.ValidationDeployTask) {
+			cmd.Fix, cmd.ChangedByFix = true, true
+		}, "shop", pkgmodel.SecretRoleWarehouseVerify},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, cleanup := setupPostgres(t)
+			defer cleanup()
+			registerWorkerOf(t, db, legTenant)
+			id := seedLeg(t, db, model.ModeValidation, false, c.edit)
+
+			require.NoError(t, legDispatcher(t, db).ProcessBatch(context.Background()))
+
+			var stored []byte
+			require.NoError(t, db.Get(&stored, `SELECT recipe FROM worker_intents WHERE deployment_id = $1`, id))
+			r, err := recipe.Decode(stored)
+			require.NoError(t, err)
+			assert.Equal(t, c.project, r.Job.Project)
+			assert.Equal(t, []recipe.Role{{Name: c.role}}, r.Main().Roles)
+		})
+	}
+}
+
 // A request whose Job cannot run (an install with no validation image, a leg
-// that names no releasing project), and a node whose command cannot be read,
+// that names no project for its Job), and a node whose command cannot be read,
 // fail the node at once, before any Run intent, and settle its leg: the leg's
 // result is written, as it is the release's last node.
 func TestLaunch_ALegsNodeThatCanNeverRunFailsAndSettlesItsLeg(t *testing.T) {
@@ -169,7 +206,7 @@ func TestLaunch_ALegsNodeThatCanNeverRunFailsAndSettlesItsLeg(t *testing.T) {
 				db, cleanup := setupPostgres(t)
 				defer cleanup()
 				registerWorkerOf(t, db, legTenant)
-				id := seedLeg(t, db, c.mode, broken, func(cmd *command.ValidationDeployTask) { cmd.ReleaseProject = "" })
+				id := seedLeg(t, db, c.mode, broken, func(cmd *command.ValidationDeployTask) { cmd.ProjectName, cmd.ReleaseProject = "", "" })
 				d := legDispatcher(t, db)
 				t.Setenv("VALIDATION_IMAGE", "")
 

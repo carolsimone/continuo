@@ -75,6 +75,7 @@ func (h *ValidationRequestedHandler) Handle(
 			CandidateTables:      n.CandidateTables,
 			ValidationOp:         n.ValidationOp,
 			ProdSchema:           n.ProdSchema,
+			ChangedByFix:         n.ChangedByFix,
 		}
 		gated := evt.CandidateSchema != ""
 		if err := createValidationDeployment(ctx, u, cmd, msgProcID, now, len(n.UpstreamNodeIDs) > 0, gated); err != nil {

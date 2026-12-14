@@ -322,7 +322,8 @@ func TestALongTableNameIsAValidLabelOfTheLegsJob(t *testing.T) {
 // A request whose Job cannot run is refused for good, before any recipe: a
 // node type the vocabulary does not declare, a validation op nobody knows, a
 // changed node with no compiled SQL, an install with no validation image, a
-// request that names no releasing project, a team image with no tag, and a
+// request that names no project for its Job (a node of no project, or one the
+// fix changed, with no releasing project), a team image with no tag, and a
 // mode that is no leg.
 func TestLegRecipeRefusesARequestWhoseJobCannotRun(t *testing.T) {
 	cases := map[string]struct {
@@ -346,9 +347,14 @@ func TestLegRecipeRefusesARequestWhoseJobCannotRun(t *testing.T) {
 			return s
 		}, nil},
 		"no validation image": {model.ModeValidation, goldenValidation, func(t *testing.T) { t.Setenv("VALIDATION_IMAGE", "") }},
-		"no releasing project": {model.ModeSeedBuild, func(t *testing.T) deploy.ValidationJobSpec {
+		"no project": {model.ModeSeedBuild, func(t *testing.T) deploy.ValidationJobSpec {
 			s := goldenSeedBuild(t)
-			s.ReleaseProject = ""
+			s.ProjectName, s.ReleaseProject = "", ""
+			return s
+		}, nil},
+		"a node the fix changed, with no releasing project": {model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
+			s := goldenValidation(t)
+			s.Fix, s.ChangedByFix, s.ReleaseProject = true, true, ""
 			return s
 		}, nil},
 		"no image tag": {model.ModeCompile, func(t *testing.T) deploy.ValidationJobSpec {

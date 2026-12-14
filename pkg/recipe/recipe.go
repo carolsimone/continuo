@@ -201,7 +201,9 @@ type Job struct {
 	Name string
 	Kind string
 	// Project is the project whose secret roles the containers' roles map to:
-	// the task's, or the releasing project's for every Job of a release check.
+	// the task's; for a release check's Job, the node's own project, or the
+	// releasing project for a compile, a schema Job and a Job that runs a
+	// fix's code.
 	Project string
 	// Labels go on the Job and on its pod.
 	Labels map[string]string

@@ -232,10 +232,10 @@ func TestValidationRequestedHandler_ThreadsTheCandidateTables(t *testing.T) {
 	assert.Equal(t, [][2]string{{"core", "stg_orders"}}, cmd.ToValidationJobSpec().CandidateTables)
 }
 
-// Every row of a validation request names the project the release check
-// releases, whose roles its Job runs with, beside the project of its node, and
-// carries the fix mark; the schema Job that creates the candidate schema runs
-// with the releasing project's login too.
+// Every row of a validation request keeps the project the release check
+// releases beside the project of its node, and carries the fix mark; the
+// schema Job that creates the candidate schema runs with the releasing
+// project's login.
 func TestValidationRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixMark(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
@@ -259,6 +259,28 @@ func TestValidationRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixM
 	}
 	assert.Equal(t, "crm", depl.added[1].ValidationCommand().ProjectName, "the node keeps its own project")
 	assert.Equal(t, []string{"shop"}, schemas.projects)
+}
+
+// Each row keeps whether the fix changed its node, so its Job runs the fix's
+// code with the releasing project's verify login and every other node's Job
+// with its own project's login.
+func TestValidationRequestedHandler_EachRowKeepsWhetherTheFixChangedItsNode(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	evt := events.ValidationRequested{
+		ReleaseID: "rel", Project: "shop", Fix: true, Mode: "validation", CandidateSchema: "_candidate_rel",
+		Nodes: []events.ValidationNode{
+			{NodeID: "model.shop.orders", ProjectName: "shop", SchemaName: "sc", TableName: "orders",
+				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t", ChangedByFix: true},
+			{NodeID: "model.crm.churn", ProjectName: "crm", SchemaName: "sc", TableName: "churn",
+				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t"},
+		},
+	}
+	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
+	require.Len(t, depl.added, 2)
+	assert.True(t, depl.added[0].ValidationCommand().ChangedByFix, "model.shop.orders")
+	assert.False(t, depl.added[1].ValidationCommand().ChangedByFix, "model.crm.churn")
 }
 
 // A validation request that names no releasing project (one an earlier

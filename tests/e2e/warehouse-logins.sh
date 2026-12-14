@@ -12,11 +12,15 @@
 #     and reads its own tables and what P reads; the Secret
 #     continuo-warehouse-<P> names it.
 #   - its verify login, <login>_verify, which reads P's own tables and what P
-#     reads, and creates nothing outside P's candidate schemas: the event
-#     trigger continuo_grant_candidate_schema gives it USAGE and CREATE on each
-#     candidate schema (_candidate_...) P's login creates, and SELECT on every
-#     table that schema's owner creates there; the Secret
+#     reads, and creates nothing outside the candidate schemas; the Secret
 #     continuo-warehouse-verify-<P> names it.
+# Both join the group continuo_candidate, which shares every candidate schema
+# (_candidate_...): a release check builds each table with the login of the
+# project that owns it, and the next table reads it. The event trigger
+# continuo_grant_candidate_schema gives the group USAGE and CREATE on each
+# candidate schema any login creates, and SELECT on every table any member of
+# the group creates there. The tables there are empty, except a seed a
+# release changed, which the seed build loads in full.
 # What P reads is its line's third field: another project (the tables that
 # project's login owns in e2e_schema) or schema:<schema> (every table of a
 # schema continuo_warehouse owns, the tables no project builds). Each read is
@@ -71,6 +75,11 @@ sql="$(
   cat <<'SQL'
 CREATE SCHEMA IF NOT EXISTS e2e_schema AUTHORIZATION continuo_warehouse;
 CREATE SCHEMA IF NOT EXISTS e2e_raw AUTHORIZATION continuo_warehouse;
+DO $do$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'continuo_candidate') THEN
+    CREATE ROLE continuo_candidate NOLOGIN;
+  END IF;
+END $do$;
 SQL
   for project in "${projects[@]}"; do
     login="$(login_of "$project")"
@@ -94,6 +103,7 @@ GRANT CONNECT, CREATE ON DATABASE continuo_dbt TO ${login};
 GRANT CONNECT ON DATABASE continuo_dbt TO ${login}_verify;
 GRANT USAGE, CREATE ON SCHEMA e2e_schema TO ${login};
 GRANT USAGE ON SCHEMA e2e_schema TO ${login}_verify;
+GRANT continuo_candidate TO ${login}, ${login}_verify;
 SQL
   done
   for i in "${!projects[@]}"; do
@@ -127,19 +137,19 @@ END $do$;
 CREATE OR REPLACE FUNCTION public.continuo_grant_candidate_schema() RETURNS event_trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
 DECLARE
-  verify text := session_user || '_verify';
   obj record;
   created text;
-  owner text;
+  member text;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = verify) THEN
-    RETURN;
-  END IF;
   FOR obj IN SELECT * FROM pg_event_trigger_ddl_commands() WHERE command_tag = 'CREATE SCHEMA' LOOP
-    SELECT nspname, pg_get_userbyid(nspowner) INTO created, owner FROM pg_namespace WHERE oid = obj.objid;
+    SELECT nspname INTO created FROM pg_namespace WHERE oid = obj.objid;
     IF created LIKE '\_candidate\_%' THEN
-      EXECUTE format('GRANT USAGE, CREATE ON SCHEMA %I TO %I', created, verify);
-      EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT ON TABLES TO %I', owner, created, verify);
+      EXECUTE format('GRANT USAGE, CREATE ON SCHEMA %I TO continuo_candidate', created);
+      FOR member IN SELECT m.rolname FROM pg_auth_members a
+          JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member
+          WHERE r.rolname = 'continuo_candidate' LOOP
+        EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT ON TABLES TO continuo_candidate', member, created);
+      END LOOP;
     END IF;
   END LOOP;
 END

@@ -680,12 +680,16 @@ worker:
   # a role its project does not map is refused before any Job
   # (unknown_secret_role): there is no default login, so map every project
   # that runs Jobs, by the name it releases under. The roles:
-  #   warehouse: the project's own warehouse login, which its tasks, its
-  #     release checks (an upstream of another project included) and their
-  #     schema Jobs run with.
+  #   warehouse: the project's own warehouse login, which its tasks, the
+  #     schema Jobs of its release checks, and each Job of any project's
+  #     release check that builds or copies one of its tables run with. Every
+  #     project's logins share the candidate schemas (_candidate_...): grant
+  #     each the right to create and read tables there before upgrading to
+  #     this version (deploy/WAREHOUSE-LOGINS.md).
   #   warehouse_verify: the project's login that reads what the project reads
-  #     and creates only in the candidate schemas (_candidate_...), which a
-  #     fix's release check runs the fix's code with. Unmapped, a fix's release check fails naming the role.
+  #     and creates only in the candidate schemas, which a fix's release check
+  #     runs the code the fix changed with. Unmapped, a fix's release check
+  #     fails naming the role.
   #   csv_source: the store a python-csv node reads its CSV source from. It
   #     names its keys, so the node never gets the whole Secret.
   #   api_secret: the continuo-api-<name> Secrets the project's Python nodes

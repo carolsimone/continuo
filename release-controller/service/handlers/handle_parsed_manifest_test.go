@@ -2512,15 +2512,20 @@ func TestHandleParsedManifest_OK_FixRebuildsTheRejectedReleasesValidatedChange(t
 		Nodes []struct {
 			UniqueID     string `json:"unique_id"`
 			ValidationOp string `json:"validation_op"`
+			ChangedByFix bool   `json:"changed_by_fix"`
 		} `json:"nodes"`
 	}
 	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
 	ops := map[string]string{}
+	changedByFix := map[string]bool{}
 	for _, n := range payload.Nodes {
 		ops[n.UniqueID] = n.ValidationOp
+		changedByFix[n.UniqueID] = n.ChangedByFix
 	}
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromSQL), ops[verifyMID], "the validated change is built from its candidate SQL, never built from production")
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromSQL), ops[verifyDID])
+	assert.True(t, changedByFix[verifyDID], "the fix's own edit runs the fix's code")
+	assert.False(t, changedByFix[verifyMID], "the rejected release's validated change is not the fix's code: its project's own login builds it")
 }
 
 // TestHandleParsedManifest_OK_FixLeavesTheRejectedReleasesSkippedNodeAlone:
@@ -2970,8 +2975,9 @@ func TestHandleParsedManifest_ARebaselineStoresNoNotices(t *testing.T) {
 }
 
 // Every leg request names the project the release check releases, whose
-// roles every Job of the leg runs with, and says whether the check is a
-// fix's, whose code runs with the project's verify login.
+// roles its compile and schema Jobs run with, and says whether the check is a
+// fix's; a fix's validation request marks the node the fix changed, whose
+// Job runs the fix's code with the releasing project's verify login.
 func TestHandleParsedManifest_LegRequestsNameTheReleasingProjectAndTheFixMark(t *testing.T) {
 	seedTopo := release.Topology{
 		{UniqueID: "seed.core.fx", ProjectName: "core", NodeType: "dbt-seed", SchemaName: "analytics", TableName: "fx", ContentHash: "hash-fx-NEW"},
@@ -3003,6 +3009,12 @@ func TestHandleParsedManifest_LegRequestsNameTheReleasingProjectAndTheFixMark(t 
 			require.NoError(t, json.Unmarshal(findEntry(t, store, c.stream).Payload, &payload))
 			assert.Equal(t, "core", payload["project"])
 			assert.Equal(t, c.fix, payload["fix"])
+			if c.stream == streams.ValidationRequestedV1 {
+				nodes := payload["nodes"].([]any)
+				require.Len(t, nodes, 1)
+				assert.Equal(t, c.fix, nodes[0].(map[string]any)["changed_by_fix"] == true,
+					"a fix's changed node is marked; a candidate release marks none")
+			}
 		})
 	}
 }

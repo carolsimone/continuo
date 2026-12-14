@@ -370,6 +370,15 @@ func TestE2E_BatchedRemediation_SharedUpstreamFixedOnce(t *testing.T) {
 		"only the two descendants that read the dropped column may fail; got %v", failing)
 	t.Logf("release %s failing_nodes=%v", releaseID, failing)
 
+	// Each table of the check is built by the login of the project that owns
+	// it: ftable_c, service-3's, is copied from production by service-3's
+	// login, not by the releasing service-2's.
+	assertValidationLogins(t, ctx, releaseID, map[string]string{
+		ftableUUniqueID:       "continuo-warehouse-service-2",
+		ftableVUniqueID:       "continuo-warehouse-service-2",
+		"e2e_schema.ftable_c": "continuo-warehouse-service-3",
+	}, batchVerifyBudget)
+
 	trigger := waitForBatchedTrigger(t, ctx, requestedTap, releaseID,
 		[]string{ftableVUniqueID, ftableWUniqueID}, batchTriggerBudget)
 	vNode, ok := trigger.findNode(ftableVUniqueID)
@@ -441,6 +450,15 @@ func TestE2E_BatchedRemediation_SharedUpstreamFixedOnce(t *testing.T) {
 	waitForReleaseCheckStatus(t, ctx, clients, releaseChecks[0].CheckID, "passed", batchVerifyBudget)
 	assertNotListedAsRelease(t, ctx, clients, releaseChecks[0].CheckID)
 	t.Logf("✅ release check %s passed for the upstream fix", releaseChecks[0].CheckID)
+
+	// The node the fix changed runs the fix's code with service-2's verify
+	// login; every other node of the fix's check is built by its own
+	// project's login.
+	assertValidationLogins(t, ctx, releaseChecks[0].CheckID, map[string]string{
+		ftableUUniqueID:       "continuo-warehouse-verify-service-2",
+		ftableVUniqueID:       "continuo-warehouse-service-2",
+		"e2e_schema.ftable_c": "continuo-warehouse-service-3",
+	}, batchVerifyBudget)
 
 	// 8. The proposed source really restores the column both descendants read —
 	//    the release check could not have passed otherwise, but asserting it

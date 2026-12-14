@@ -216,6 +216,11 @@ the upgrade removes one under another name: map the roles to the new name.
 Finish or reject every release check in flight first: a Run written before
 the upgrade is refused recipe_unsupported, and a Python release's leg
 requested before it, which names no releasing project, fails.
+A release check builds or copies each table with the login of the project
+that owns it, in a candidate schema (_candidate_...) every project's logins
+share: before the upgrade, let every warehouse and warehouse_verify login
+create and read tables in every candidate schema, and map the roles of every
+project whose tables a release check reads.
 deploy/WAREHOUSE-LOGINS.md says how to upgrade from one shared login and
 shows the grants each login needs on Postgres, Trino and DuckDB.
 {{- if empty (.Values.worker | default dict).secretRoles }}

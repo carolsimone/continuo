@@ -104,6 +104,7 @@ type ValidationDeployTaskDTO struct {
 	ProjectName          string `json:"project_name"`
 	ReleaseProject       string `json:"release_project"`
 	Fix                  bool   `json:"fix,omitempty"`
+	ChangedByFix         bool   `json:"changed_by_fix,omitempty"`
 	SchemaName           string `json:"schema_name"`
 	TableName            string `json:"table_name"`
 	NodeType             string `json:"node_type"`
@@ -135,6 +136,7 @@ func ValidationDeployTaskFromDomain(c command.ValidationDeployTask) ValidationDe
 		ProjectName:          c.ProjectName,
 		ReleaseProject:       c.ReleaseProject,
 		Fix:                  c.Fix,
+		ChangedByFix:         c.ChangedByFix,
 		SchemaName:           c.SchemaName,
 		TableName:            c.TableName,
 		NodeType:             c.NodeType,
@@ -163,6 +165,7 @@ func (d ValidationDeployTaskDTO) ToDomain() command.ValidationDeployTask {
 		ProjectName:          d.ProjectName,
 		ReleaseProject:       d.ReleaseProject,
 		Fix:                  d.Fix,
+		ChangedByFix:         d.ChangedByFix,
 		SchemaName:           d.SchemaName,
 		TableName:            d.TableName,
 		NodeType:             d.NodeType,

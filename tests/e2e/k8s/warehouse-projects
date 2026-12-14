@@ -4,18 +4,21 @@
 #   <project>        the tables that project's login owns in e2e_schema
 #   schema:<schema>  every table of a schema no project builds, which
 #                    continuo_warehouse owns, as an ingestion tool would
-# A project reads the tables its nodes refer to and the ones its release
-# checks build from production: the other upstreams of the nodes below its own
-# in other projects, so service-1, -2 and -3 read each other.
+# A project reads only the tables its nodes refer to: a release check builds
+# or copies each table with the login of the project that owns it, in a
+# candidate schema every login shares. So service-1 reads none of the
+# projects below it: a service-1 release rebuilds service-3's and service-2's
+# nodes below its change, and the tables those nodes read are copied by their
+# own projects' logins.
 # tests/e2e/warehouse-logins.sh gives each its own warehouse login, which owns
 # the tables its Jobs build and reads only these, and a verify login, which
-# reads the same and creates only in its project's candidate schemas; their
+# reads the same and creates only in the candidate schemas; their
 # Secrets; and its line of the worker's WORKER_SECRET_ROLES. A python project
 # also gets the csv_source role (the MinIO keys) and the api_secret
 # continuo-api-probe. A project of the suite missing here gets every Job
 # refused unknown_secret_role, naming it.
-service-1 dbt service-2,service-3,schema:e2e_raw
-service-2 dbt service-1,service-3
+service-1 dbt schema:e2e_raw
+service-2 dbt service-3
 service-3 dbt service-1,service-2
 e2e-dup-collider dbt -
 svc-py-e2e python schema:public
