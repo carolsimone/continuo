@@ -808,8 +808,8 @@ sequenceDiagram
     RC->>R: publish release.promoted:v1 {release_id, promotion_seq, topology_uri, topology_sha256, changed_node_ids, ..., code_bundle_uri, contract_bundle_uri, contract_bundle_sha256, bootstrap, rebaseline}
     RC->>R: publish release_check.finished:v1 {check_kind="candidate", outcome="promoted", ...}
   else has changed nodes
-    Note over RC: changed = content_hash diff vs the live release's topology artifact<br/>(empty live release / new node ⇒ treated as changed, except an unknown-external node, which is never changed)<br/>inSet = DescendantsClosure(changed) ∪ FullAncestorsClosure(inSet)<br/>(changed + downstream + full transitive upstream closure, cross-project, an unknown-external node is never an ancestor)
-    alt an in-set node has a direct upstream absent from the candidate topology
+    Note over RC: changed = content_hash diff vs the live release's topology artifact<br/>(empty live release / new node ⇒ treated as changed, except an unknown-external node, which is never changed)<br/>inSet = PlanValidation(changed): rebuilt = changed + downstream,<br/>copied = each table a rebuilt node reads directly (cross-project), nothing above a copy<br/>(an unknown-external node is never built)
+    alt a rebuilt node has a direct upstream absent from the candidate topology
       Note over RC: Reject(unbuildable_cross_project_upstream)
       RC->>R: publish release.rejected:v1
       RC->>R: publish release_check.finished:v1 {check_kind="candidate", outcome="rejected", ...}
@@ -894,11 +894,11 @@ sequenceDiagram
 ```
 
 **Self-contained validation (zero model edits).**
-The validation build set is the changed nodes, their downstream descendants, and their *full transitive upstream closure across project boundaries*.
-An `unknown-external` node (a table that nodes read and no node builds) is never changed and never an ancestor, so the candidate schema holds no table for it and no `upstream_node_ids` entry names it.
+The validation build set is the changed nodes and their downstream descendants, rebuilt from their code, and an empty copy of each production table those nodes read directly, across project boundaries; a table above a copied table is not built, since the copy reads only production (`components/release-controller.md`, "Which tables a check builds").
+An `unknown-external` node (a table that nodes read and no node builds) is never changed, rebuilt or copied, so the candidate schema holds no table for it and no `upstream_node_ids` entry names it.
 Each changed node's validation reads one object in S3, named by the per-node `candidate_artifact_uri` of `validation.requested:v1`: for a dbt model, snapshot or test, the compiled SQL its project's compile Job stored (`<project>/<manifest_release_id>/compiled/<manifest_unique_id>.sql`), exactly as dbt wrote it with production schema names; for a python node, the validation spec `topology-controller` uploads to `candidate-sql/<release_id>/candidate_<unique_id>.json` (its declared read queries exactly as written, its output columns and physical-layout config).
 Beside it, `candidate_tables` lists the `[schema, relation]` pairs of the node's upstream tables the release check builds in the candidate schema (`release.NodesByID.CandidateTables`: an unknown-external upstream and the node's own table are left out).
-`execution-controller` builds every upstream as an empty table in `_candidate_<release>` in dependency order, then the changed node against them.
+`execution-controller` builds each copied table as an empty table in `_candidate_<release>`, and each rebuilt node once its upstreams in the check are built.
 Every validation Job's main container runs the external `continuo-python-runtime-<engine>` image (PostgreSQL, Trino and DuckDB), released from the `continuo-python-runtime` repository and pinned by the chart's `validation.engine` and `validation.imageTag` independently of `global.imageTag`/`appVersion` (the chart refuses a tag below v0.18.1, the first runner that reads a staged file, points its upstream tables at the candidate schema itself and finds a candidate schema that is there without creating it, and a `components` entry that sets `VALIDATION_IMAGE` to anything but `__VALIDATION_IMAGE__`); the engine adapter, the runtime harness, and the validation-result contract are installed into the image from PyPI at pinned versions — no dbt.
 The image is dual-role — its default command runs the python-node harness — so execution-controller sets the command explicitly to `["continuo-runtime","validation-op"]` on every validation and schema Job pod.
 (The runtime, contract, and both engine adapters publish to PyPI from that same repository on the same `v*` tag that publishes the images; the image installs those published, versioned packages, and an outside adapter author consumes the same published `continuo-engine-contract`.)
@@ -920,7 +920,7 @@ A schema the warehouse refuses on three tries (a missing right, an unreachable w
 Nothing in production is touched during validation.
 
 **Gating and exactly-once aggregation.**
-Each node's `deployments` row starts `blocked` if it has in-set upstreams; a node is dispatched only once all its upstreams have settled `ok` (their empty tables now exist).
+Each node's `deployments` row starts `blocked` if its `upstream_node_ids` is not empty (a rebuilt node with upstreams in the check; a copied node has none); a node is dispatched only once all its upstreams have settled `ok` (their empty tables now exist).
 A non-`ok` terminal skips all reachable downstream nodes.
 When no node remains non-terminal, a per-release advisory lock plus an insert-once emission sentinel guarantee a single `validation.result:v1` `kind=complete` is produced even under redelivery or crash-retry.
 `aggregate_status` is `ok` iff every per-node status is `ok`.

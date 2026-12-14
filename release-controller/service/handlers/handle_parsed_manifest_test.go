@@ -3006,3 +3006,90 @@ func TestHandleParsedManifest_LegRequestsNameTheReleasingProjectAndTheFixMark(t 
 		})
 	}
 }
+
+// TestHandleParseOK_PlansOnlyTheTablesARebuiltNodeReads drives dev's chain
+// of project-py:
+//
+//	seed_fx_rates_eur [finance] → fx_transactions_eur [finance] → daily_transactions [core] → py_daily_kpis [project-py] → dbt_daily_kpis [core]
+//
+// The release changes py_daily_kpis. validation.requested:v1 lists the
+// planned nodes with their ops and upstreams: py_daily_kpis and
+// dbt_daily_kpis rebuilt, daily_transactions copied and waiting for nothing,
+// nothing of finance's. The stored validation_node_ids match the payload.
+func TestHandleParseOK_PlansOnlyTheTablesARebuiltNodeReads(t *testing.T) {
+	deps, store := seedToParsing(t, "rA", map[string]string{"svc-a": "sha-a"})
+	prod := release.Topology{
+		{UniqueID: "finance.seed_fx_rates_eur", ProjectName: "finance", NodeType: "dbt-seed", SchemaName: "finance", ContentHash: "h1"},
+		{UniqueID: "finance.fx_transactions_eur", ProjectName: "finance", NodeType: "dbt-model", SchemaName: "finance", ContentHash: "h2", UpstreamUniqueIDs: []string{"finance.seed_fx_rates_eur"}},
+		{UniqueID: "core.daily_transactions", ProjectName: "core", NodeType: "dbt-model", SchemaName: "core", ContentHash: "h3", UpstreamUniqueIDs: []string{"finance.fx_transactions_eur"}},
+		{UniqueID: "py.py_daily_kpis", ProjectName: "svc-a", NodeType: "python-node", SchemaName: "py", ContentHash: "h4", UpstreamUniqueIDs: []string{"core.daily_transactions"}},
+		{UniqueID: "core.dbt_daily_kpis", ProjectName: "core", NodeType: "dbt-model", SchemaName: "core", ContentHash: "h5", UpstreamUniqueIDs: []string{"py.py_daily_kpis"}},
+	}
+	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
+	candidate := append(release.Topology{}, prod...)
+	candidate[3].ContentHash = "h4-comment-changed"
+
+	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		ReleaseID:   "rA",
+		Status:      "ok",
+		TopologyRef: putTopology(t, deps, "rA", candidate),
+	}))
+
+	want := []string{"core.daily_transactions", "core.dbt_daily_kpis", "py.py_daily_kpis"}
+	var payload struct {
+		NodeIDsInOrder []string `json:"node_ids_in_order"`
+		Nodes          []struct {
+			UniqueID        string   `json:"unique_id"`
+			ValidationOp    string   `json:"validation_op"`
+			ProdSchema      string   `json:"prod_schema"`
+			UpstreamNodeIDs []string `json:"upstream_node_ids"`
+		} `json:"nodes"`
+	}
+	require.NoError(t, json.Unmarshal(findEntry(t, store, streams.ValidationRequestedV1).Payload, &payload))
+	assert.Equal(t, want, payload.NodeIDsInOrder)
+	type planned struct {
+		op, prodSchema string
+		upstreams      []string
+	}
+	got := map[string]planned{}
+	for _, n := range payload.Nodes {
+		got[n.UniqueID] = planned{n.ValidationOp, n.ProdSchema, n.UpstreamNodeIDs}
+	}
+	assert.Equal(t, map[string]planned{
+		"core.daily_transactions": {string(pkg_model.ValidationOpBuildFromProd), "core", nil},
+		"py.py_daily_kpis":        {string(pkg_model.ValidationOpBuildFromColumns), "", []string{"core.daily_transactions"}},
+		"core.dbt_daily_kpis":     {string(pkg_model.ValidationOpBuildFromSQL), "", []string{"py.py_daily_kpis"}},
+	}, got)
+
+	r, err := store.GetRelease("rA")
+	require.NoError(t, err)
+	assert.Equal(t, want, r.ValidationNodeIDs(), "the stored validation_node_ids are the nodes the payload lists")
+}
+
+// TestHandleParseOK_ACopiedNodesMissingUpstreamDoesNotReject proves the
+// unbuildable-upstream guard covers only the nodes built from their code. up
+// is copied from production, which reads none of its upstreams, so its own
+// upstream missing from the candidate topology rejects nothing, and the check
+// validates.
+func TestHandleParseOK_ACopiedNodesMissingUpstreamDoesNotReject(t *testing.T) {
+	deps, store := seedToParsing(t, "rA", map[string]string{"svc-a": "sha-a"})
+	seedProd(t, deps, store, "prev", release.Topology{
+		{UniqueID: "up", ProjectName: "svc-b", ContentHash: "h_up", UpstreamUniqueIDs: []string{"ghost_upstream"}},
+		{UniqueID: "m", ProjectName: "svc-a", ContentHash: "h_m", UpstreamUniqueIDs: []string{"up"}},
+	}, time.Unix(50, 0).UTC())
+
+	topo := release.Topology{
+		{UniqueID: "up", ProjectName: "svc-b", ContentHash: "h_up", UpstreamUniqueIDs: []string{"ghost_upstream"}},
+		{UniqueID: "m", ProjectName: "svc-a", ContentHash: "h_m_new", UpstreamUniqueIDs: []string{"up"}},
+	}
+	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		ReleaseID:   "rA",
+		Status:      "ok",
+		TopologyRef: putTopology(t, deps, "rA", topo),
+	}))
+
+	r, err := store.GetRelease("rA")
+	require.NoError(t, err)
+	assert.Equal(t, releasecheck.StatusValidating, r.Status())
+	assert.Equal(t, []string{"m", "up"}, r.ValidationNodeIDs())
+}

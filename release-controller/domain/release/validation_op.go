@@ -2,33 +2,6 @@ package release
 
 import pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 
-// RebuiltFromCandidateSet is the set of validation nodes built from their own
-// candidate code rather than built empty from production: the scope's
-// descendant closure, plus any context rebuild of a fix's release check that lands in the
-// validation set as an ancestor of the scope. A context node outside the
-// validation set is irrelevant to the check and is not built. The parse,
-// seed-build and validation-result legs all derive a node's validation op from
-// this same set, so they never disagree on whether a node is built from the
-// candidate.
-func RebuiltFromCandidateSet(changedClosure, contextRebuilds, validationIDs []string) map[string]bool {
-	set := make(map[string]bool, len(changedClosure)+len(contextRebuilds))
-	for _, id := range changedClosure {
-		set[id] = true
-	}
-	if len(contextRebuilds) > 0 {
-		inValidation := make(map[string]bool, len(validationIDs))
-		for _, id := range validationIDs {
-			inValidation[id] = true
-		}
-		for _, id := range contextRebuilds {
-			if inValidation[id] {
-				set[id] = true
-			}
-		}
-	}
-	return set
-}
-
 // ValidationOpFor returns how validation prepares node n, and the production
 // schema it builds n from (empty unless the op is build_from_prod). A node in
 // rebuiltFromCandidate is built from its own candidate code: a python node

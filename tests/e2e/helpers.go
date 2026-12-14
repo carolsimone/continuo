@@ -469,13 +469,15 @@ func queryFirstTaskImageTag(t *testing.T, db *sqlx.DB, scheduleID uuid.UUID) str
 }
 
 // ftableBuiltFromProdRelations are the production relations that the release
-// check of a release changing a reader of ftable_c (ftable_d, ftable_e,
-// ftable_k, ftable_u and the nodes below them) builds empty from production
-// rather than from its code (VALIDATION_OP=build_from_prod: "CREATE TABLE
+// checks of the ftable_* tests copy from production rather than build from
+// their code (VALIDATION_OP=build_from_prod: "CREATE TABLE
 // <candidate>.<table> AS SELECT * FROM <prod_schema>.<table> WHERE 1=0"). A
-// stack that has never run the ftable_* schedules holds none of them, and the
-// release is rejected upstream_build_from_prod_failed instead of failing where
-// the test expects.
+// check copies each table a node it rebuilds reads: ftable_c for its readers
+// (ftable_d, ftable_e, ftable_k, ftable_u), ftable_d for ftable_f, ftable_a
+// for ftable_g, and ftable_a and ftable_b for ftable_c when a check rebuilds
+// it. A stack that has never run the ftable_* schedules holds none of them,
+// and the release is rejected upstream_build_from_prod_failed instead of
+// failing where the test expects.
 //
 // Each is declared with a single `id integer` column because that is the only
 // column their readers select (dbt/projects/service-3/models/ftable_c.sql:

@@ -3,7 +3,7 @@ One sentence per line, so git merges edits to different sentences.
 
 ## Purpose
 
-`release-controller` owns the dbt release check candidate-release lifecycle: it gates every candidate behind a validation of the changed nodes, their downstream descendants, and their full transitive upstream closure across project boundaries — making every validation self-contained — and only swaps production (topology, schedules, image tags) when validation passes.
+`release-controller` owns the dbt release check candidate-release lifecycle: it gates every candidate behind a validation that rebuilds the changed nodes and their downstream descendants in a candidate schema, beside an empty copy of each production table those nodes read (across project boundaries), and only swaps production (topology, schedules, image tags) when validation passes.
 It holds the live release — the single source of truth for what is live — and each project's production pointer, and orchestrates the release state machine across topology-controller, execution-controller, and catalog via Redis streams.
 A release check comes in two kinds, a candidate release's, which a team's CI posts, and a fix's, which agent-remediation posts to find out whether a proposed fix holds, and one FIFO queue serialises both, so a fix's release check and a candidate release never build against the same candidate schema at the same time.
 
@@ -273,14 +273,23 @@ Every check's validation build set starts from the candidate nodes whose `conten
 A node of type `unknown-external` (a table that nodes read and no node builds) is never changed: it has no content, so `DerivedChangedNodeIDs` skips it whether it is new or not, and every consumer of that list (the validation build set, the changed ancestors of a failing node, the fix build sets and the `changed_node_ids` of a promotion) leaves it out.
 The first release that carries an unknown-external node therefore re-validates none of its readers, and a release whose only difference from the live release is an unknown-external node promotes through the nothing-to-validate short-circuit.
 A dormant node (a dbt model or snapshot with an owner and no tag, whose `schedule` is empty) is a node like any other here: a new one, or one whose code changed, is in the changed set.
-It is built from its candidate code when it is in the changed set or below a node that is (`rebuiltFromCandidateFor`, the changed set's `DescendantsClosure`), and built empty from its production table when it is only an ancestor of those.
+It is built from its candidate code when it is in the changed set or below a node that is (`release.PlanValidation`, the changed set's `DescendantsClosure`), and built empty from its production table when a node built from its code reads it directly.
 A node's declared task timeout is not part of its `content_hash`, so a release whose only difference from the live release is a timeout has no changed node and promotes through the nothing-to-validate short-circuit without a validation; the promoted artifact carries the new timeout.
 A candidate, and a fix's release check naming no `verifies_release_id`, seed the downstream validation closure with all of them.
 A fix's release check naming `verifies_release_id` splits those nodes into two roles (`release.FixBuildSets`): the **scope** — the fix's own delta, nodes whose hash also differs from the rejected release's candidate topology (or are absent from it) — and the **context** — nodes the rejected release changed and validated ok, which the fix did not touch and which the rejected release did not record in `failing_nodes`.
-Only the scope seeds the downstream closure (`DescendantsClosure`); the context nodes are rebuilt from the candidate only where the scope closure already needs them as ancestors, so the fix's node sees the shape that release produced rather than production's older one, without dragging the ancestor's OTHER descendants into this check.
+Only the scope seeds the downstream closure (`DescendantsClosure`); a context node is rebuilt from the candidate only when a rebuilt node reads it directly (a context node read by a rebuilt context node included), and a context node behind a table copied from production is not built, since nothing in the check reads it, so the fix's node sees the shape that release produced rather than production's older one, without dragging the ancestor's OTHER descendants into this check.
 That separation keeps a fix spanning two projects shippable: each project's fix has a release check of its own, and a shared changed ancestor is rebuilt for context without pulling the other project's still-broken descendant — named in the rejected release's `failing_nodes` — back in to re-fail this check.
 A node the rejected release recorded as not ok (failed or skipped) that the fix did not touch is in neither set and built from production; a node another candidate promoted since the rejection matches the live release and is in neither set.
 When the verified release is unreadable or has no candidate topology, `changedNodeIDsFor` falls back to the plain diff against the live release as scope, the same graceful degradation `assembleFor` takes.
+
+**Which tables a check builds.**
+`release.PlanValidation` plans the candidate build from the scope and the context, and the parse, seed-build and validation-result legs each derive the same plan (`validationPlanFor`), so they name the same op for a node.
+It rebuilds the scope and every node below it, and each context node a rebuilt node reads directly, repeated upward.
+It copies from production (`build_from_prod`) each table a rebuilt node reads directly that is not rebuilt itself, across project boundaries.
+It builds no other ancestor: a copy reads only its production table, so nothing in the check reads a table above it.
+For dev's chain `seed_fx_rates_eur` [finance] → `fx_transactions_eur` [finance] → `daily_transactions` [core] → `py_daily_kpis` [project-py] → `dbt_daily_kpis` [core], a release changing `py_daily_kpis` rebuilds it and `dbt_daily_kpis`, copies `daily_transactions`, and builds nothing of finance's.
+A copied node's `upstream_node_ids` is empty, so its Job waits for no other node; a rebuilt node's lists its upstreams in the leg.
+The `unbuildable_cross_project_upstream` check covers only the rebuilt nodes, since a copied node's own upstreams do not matter.
 
 **The overlay.**
 The release check of a fix is submitted for either manifest kind (`dbt` or `python`), and the kind decides what it actually runs.
@@ -455,17 +464,24 @@ status=ok:
              # failing_nodes, untouched) and a node promoted since the rejection (matches
              # the live release) are in neither. Falls back to a live-release-only scope when
              # the verified release is unreadable or has no candidate topology.
-  inSet = DescendantsClosure(candidate, scope) ∪ FullAncestorsClosure(candidate, that)
-          # FullAncestorsClosure follows an edge to an unknown-external node like an edge to an unknown
-          # node: an unknown-external node is neither an ancestor nor a seed, so it is never in inSet
-          # only scope seeds the downstream closure (plus the full transitive upstream
-          # closure across project boundaries); context nodes are rebuilt from the
-          # candidate (build_from_sql) only where they land in inSet as ancestors of the
-          # scope, so a shared changed ancestor is rebuilt without dragging its other
-          # descendants — a sibling's still-broken node — into this check
-  for each inSet node: if any of its direct upstreams is absent from the candidate topology:
+  plan = PlanValidation(candidate, scope, context)
+          # rebuilt = DescendantsClosure(candidate, scope), then every context node a
+          #   rebuilt node reads directly, repeated upward (a context node read by a
+          #   rebuilt context node is rebuilt too); only scope seeds the downstream
+          #   closure, so a shared changed ancestor is rebuilt without dragging its
+          #   other descendants — a sibling's still-broken node — into this check
+          # copied  = each direct upstream of a rebuilt node that is not rebuilt itself
+          #   (build_from_prod), across project boundaries
+          # not built: every other ancestor — a table above a copied table is read by
+          #   nothing in the check, since the copy reads only production; so is a
+          #   context node behind a copied table
+          # an unknown-external node is never rebuilt or copied: nodes read it where it is
+  inSet = rebuilt ∪ copied, sorted by id
+  for each rebuilt node: if any of its direct upstreams is absent from the candidate topology:
       Reject(reason=unbuildable_cross_project_upstream), emit release.rejected:v1, advance queue, return
+      # a copied node's upstreams do not matter: a copy reads only its production table
   for each inSet node: upstream_node_ids = inSet ∩ direct upstreams of node (intra- and cross-project)
+                       for a rebuilt node; empty for a copied node, which waits for nothing
   if inSet is empty:
       if check.kind == fix and the candidate topology is empty:
           Fail(reason=nothing_to_validate, no stage, no per_node) → Failed,

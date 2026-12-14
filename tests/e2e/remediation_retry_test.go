@@ -38,8 +38,9 @@ func TestE2E_RemediationRetry_RoundTwo(t *testing.T) {
 
 	clients := setupClients(t, ctx)
 
-	// The release check builds ftable_c and its upstreams from production, so
-	// they must exist in the warehouse before the release is posted.
+	// The release check copies from production the ftable_* tables its rebuilt
+	// nodes read (ftableBuiltFromProdRelations), so they must exist in the
+	// warehouse before the release is posted.
 	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, ftableBuiltFromProdRelations)
 	defer dropBuiltFromProd()
 

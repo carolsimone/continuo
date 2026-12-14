@@ -95,59 +95,6 @@ func TestTopologyWalker_CycleDetected_Panics(t *testing.T) {
 	}, "expected panic on cyclic topology")
 }
 
-func TestFullAncestorsClosure_CrossesProjectBoundaries(t *testing.T) {
-	// svcA: a1 -> a2 -> a3; svcB: b1 is a CROSS-project upstream of a3 and MUST
-	// be followed under self-contained validation.
-	topo := release.Topology{
-		{UniqueID: "a1", ProjectName: "svcA"},
-		{UniqueID: "a2", ProjectName: "svcA", UpstreamUniqueIDs: []string{"a1"}},
-		{UniqueID: "a3", ProjectName: "svcA", UpstreamUniqueIDs: []string{"a2", "b1"}},
-		{UniqueID: "b1", ProjectName: "svcB"},
-	}
-	got := release.FullAncestorsClosure(topo, []string{"a3"})
-	assert.ElementsMatch(t, []string{"a1", "a2", "a3", "b1"}, got)
-	pos := map[string]int{}
-	for i, id := range got {
-		pos[id] = i
-	}
-	assert.Less(t, pos["a1"], pos["a2"])
-	assert.Less(t, pos["a2"], pos["a3"])
-	assert.Less(t, pos["b1"], pos["a3"])
-}
-
-func TestFullAncestorsClosure_SeedsNotInTopoIgnored(t *testing.T) {
-	topo := release.Topology{{UniqueID: "a1", ProjectName: "svcA"}}
-	got := release.FullAncestorsClosure(topo, []string{"ghost"})
-	assert.Empty(t, got)
-}
-
-func TestFullAncestorsClosure_MultiSeedUnionDeduped(t *testing.T) {
-	// svcA: a1 <- a2 <- a3, a1 <- a4
-	// Seeds a3 and a4 share ancestor a1; the union must be deduplicated and
-	// topologically ordered (upstreams before downstreams).
-	topo := release.Topology{
-		{UniqueID: "a1", ProjectName: "svcA"},
-		{UniqueID: "a2", ProjectName: "svcA", UpstreamUniqueIDs: []string{"a1"}},
-		{UniqueID: "a3", ProjectName: "svcA", UpstreamUniqueIDs: []string{"a2"}},
-		{UniqueID: "a4", ProjectName: "svcA", UpstreamUniqueIDs: []string{"a1"}},
-	}
-	got := release.FullAncestorsClosure(topo, []string{"a3", "a4"})
-	// Expected: a1 first (root), then a2 and a4 (both depend only on a1),
-	// then a3 (depends on a2). Ties between a2 and a4 break lexically.
-	assert.Equal(t, []string{"a1", "a2", "a4", "a3"}, got)
-}
-
-func TestFullAncestorsClosure_CycleDetected_Panics(t *testing.T) {
-	// a -> b -> a (cycle within same project)
-	topo := release.Topology{
-		withUpstream(release.Node{UniqueID: "a", ProjectName: "svcA"}, "b"),
-		withUpstream(release.Node{UniqueID: "b", ProjectName: "svcA"}, "a"),
-	}
-	assert.Panics(t, func() {
-		release.FullAncestorsClosure(topo, []string{"a"})
-	}, "expected panic on cyclic topology")
-}
-
 func TestInSetUpstreams_IncludesCrossProjectWhenInSet(t *testing.T) {
 	topo := release.Topology{
 		{UniqueID: "a1", ProjectName: "svcA"},
@@ -277,32 +224,6 @@ func TestDerivedChangedNodeIDs_ATableANodeStopsBuildingIsNotChanged(t *testing.T
 	cand := release.Topology{{UniqueID: "raw.x", NodeType: "unknown-external", SchemaName: "raw", TableName: "x", ResolvedRelationID: "raw.x"}}
 
 	assert.Empty(t, release.DerivedChangedNodeIDs(cand, prod))
-}
-
-// TestFullAncestorsClosure_StopsAtAnUnknownExternalNode pins that an unknown-external
-// ancestor is never part of a build closure, so it is never built, from its code or from production.
-func TestFullAncestorsClosure_StopsAtAnUnknownExternalNode(t *testing.T) {
-	topo := release.Topology{
-		unknownExternalProbe(),
-		{UniqueID: "a.m", NodeType: "dbt-model", UpstreamUniqueIDs: []string{"raw.external_probe"}},
-	}
-
-	assert.Equal(t, []string{"a.m"}, release.FullAncestorsClosure(topo, []string{"a.m"}))
-	assert.Empty(t, release.FullAncestorsClosure(topo, []string{"raw.external_probe"}),
-		"an unknown-external seed yields nothing to build")
-}
-
-// TestFullAncestorsClosure_ReachesAnAncestorBeyondTheUnknownExternalEdge pins that
-// only the unknown-external edge is dropped: the real ancestors of the same node are
-// still followed.
-func TestFullAncestorsClosure_ReachesAnAncestorBeyondTheUnknownExternalEdge(t *testing.T) {
-	topo := release.Topology{
-		unknownExternalProbe(),
-		{UniqueID: "a.up", NodeType: "dbt-model"},
-		{UniqueID: "a.m", NodeType: "dbt-model", UpstreamUniqueIDs: []string{"raw.external_probe", "a.up"}},
-	}
-
-	assert.Equal(t, []string{"a.up", "a.m"}, release.FullAncestorsClosure(topo, []string{"a.m"}))
 }
 
 // TestChangedAncestors_NeverNamesAnUnknownExternalNode pins that a failing node below
