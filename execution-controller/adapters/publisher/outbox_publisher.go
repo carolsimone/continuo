@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
@@ -84,6 +85,9 @@ func (p *OutboxPublisher) Render(entry *outbox.Entry) (map[string]any, error) {
 // during a rolling upgrade an older replica can dequeue a row a newer replica
 // will publish once it cycles back.
 func (p *OutboxPublisher) toValues(entry *outbox.Entry) (map[string]interface{}, error) {
+	if slices.Contains(validation.LegResultEventTypes(), entry.EventType) {
+		return legResultValues(entry)
+	}
 	switch entry.EventType {
 	case outbox.DeadLetterEventType:
 		values, err := outbox.DeadLetterValues(entry)
@@ -109,22 +113,24 @@ func (p *OutboxPublisher) toValues(entry *outbox.Entry) (map[string]interface{},
 		}
 		return values, nil
 
-	case validation.EventTypeValidationCompleted, validation.EventTypeSeedBuildCompleted, validation.EventTypeCompileCompleted,
-		validation.EventTypeValidationNodeResult:
-		// A leg result row stores the leg's body beside the tenant of its
-		// deployments; the envelope names the row as the event, the time it was
-		// written and the tenant, and the body travels as the "payload" field.
-		tenantID, body, err := outbox.UnwrapTenant(entry.Payload)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", pkgevents.ErrPermanent, entry.EventType, err)
-		}
-		values, err := pkgevents.ReleaseLegFields(entry.ID.String(), tenantID, producer, entry.CreatedAt, body)
-		if err != nil {
-			return nil, fmt.Errorf("%w: render %s: %v", pkgevents.ErrPermanent, entry.EventType, err)
-		}
-		return values, nil
-
 	default:
 		return nil, fmt.Errorf("execution publisher: unknown event_type %q (retryable: a newer replica may handle it during a rolling upgrade)", entry.EventType)
 	}
+}
+
+// legResultValues renders a release check leg's result row (one of
+// validation.LegResultEventTypes): the row stores the leg's body beside the
+// tenant of its deployments; the envelope names the row as the event, the
+// time it was written and the tenant, and the body travels as the "payload"
+// field.
+func legResultValues(entry *outbox.Entry) (map[string]interface{}, error) {
+	tenantID, body, err := outbox.UnwrapTenant(entry.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", pkgevents.ErrPermanent, entry.EventType, err)
+	}
+	values, err := pkgevents.ReleaseLegFields(entry.ID.String(), tenantID, producer, entry.CreatedAt, body)
+	if err != nil {
+		return nil, fmt.Errorf("%w: render %s: %v", pkgevents.ErrPermanent, entry.EventType, err)
+	}
+	return values, nil
 }

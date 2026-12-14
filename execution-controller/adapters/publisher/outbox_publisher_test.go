@@ -95,6 +95,7 @@ func TestPublisher_LegResultsCarryTheStoredTenant(t *testing.T) {
 		// Regression: the compile leg's aggregate event must be publishable — a
 		// missing switch case stranded releases in `compiling` (no compile.completed:v1).
 		{validation.EventTypeCompileCompleted, streams.CompileCompletedV1, `{"release_id":"rel_1","status":"ok"}`},
+		{validation.EventTypeTableCheckCompleted, streams.TableCheckCompletedV1, `{"release_id":"rel_1","status":"ok","per_node":[{"node_id":"finance","status":"ok","tables":[]}]}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.eventType, func(t *testing.T) {

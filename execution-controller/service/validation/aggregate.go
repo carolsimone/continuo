@@ -397,3 +397,25 @@ func tableAnswers(in []model.TableAnswer) []pkgevents.TableAnswer {
 	}
 	return out
 }
+
+// legResultEmits names the emit configuration of each release check leg, by its
+// mode (model.LegModes).
+var legResultEmits = map[model.Mode]emitConfig{
+	model.ModeValidation: validationEmit,
+	model.ModeSeedBuild:  seedBuildEmit,
+	model.ModeCompile:    compileEmit,
+	model.ModeTableCheck: tableCheckEmit,
+}
+
+// LegResultEventTypes lists the outbox event types of every leg's result, in
+// the order of model.LegModes, then the validation leg's per-node rows: the
+// rows the outbox publisher renders as leg results.
+func LegResultEventTypes() []string {
+	out := make([]string, 0, len(legResultEmits)+1)
+	for _, mode := range model.LegModes() {
+		if cfg, ok := legResultEmits[mode]; ok {
+			out = append(out, cfg.eventType)
+		}
+	}
+	return append(out, EventTypeValidationNodeResult)
+}
