@@ -261,6 +261,28 @@ func TestValidationRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixM
 	assert.Equal(t, []string{"shop"}, schemas.projects)
 }
 
+// Each row keeps whether the fix changed its node, so its Job runs the fix's
+// code with the releasing project's verify login and every other node's Job
+// with its own project's login.
+func TestValidationRequestedHandler_EachRowKeepsWhetherTheFixChangedItsNode(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	evt := events.ValidationRequested{
+		ReleaseID: "rel", Project: "shop", Fix: true, Mode: "validation", CandidateSchema: "_candidate_rel",
+		Nodes: []events.ValidationNode{
+			{NodeID: "model.shop.orders", ProjectName: "shop", SchemaName: "sc", TableName: "orders",
+				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t", ChangedByFix: true},
+			{NodeID: "model.crm.churn", ProjectName: "crm", SchemaName: "sc", TableName: "churn",
+				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t"},
+		},
+	}
+	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
+	require.Len(t, depl.added, 2)
+	assert.True(t, depl.added[0].ValidationCommand().ChangedByFix, "model.shop.orders")
+	assert.False(t, depl.added[1].ValidationCommand().ChangedByFix, "model.crm.churn")
+}
+
 // A validation request that names no releasing project (one an earlier
 // release-controller wrote) takes the project of the release's compile, the
 // project it released, so its rows and its schema Job still name a login.

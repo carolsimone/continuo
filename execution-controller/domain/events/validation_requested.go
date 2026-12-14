@@ -50,6 +50,11 @@ type ValidationNode struct {
 	// from the changed-closure membership.
 	ValidationOp string
 	ProdSchema   string
+	// ChangedByFix is true for a node a fix's release check builds from the
+	// code the fix changed: its Job runs the fix's code with the releasing
+	// project's verify login. Every other node's Job runs with the login of
+	// ProjectName, the project the node belongs to.
+	ChangedByFix bool
 }
 
 // ValidationRequested is the parsed validation.requested:v1 stream payload —

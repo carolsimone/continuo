@@ -85,26 +85,37 @@ func TestAPythonTasksRolesAreItsAPISecretItsLoginAndItsCSVSource(t *testing.T) {
 	}
 }
 
-// Every Job of a release check names the releasing project, whichever
-// project its node belongs to: an upstream of another project, built from
-// production, reads that project's table with the releasing project's login,
-// so the company's grants follow the real dependencies.
-func TestEveryJobOfAReleaseCheckNamesTheReleasingProject(t *testing.T) {
-	fromProd := goldenValidation(t)
-	fromProd.JobName, fromProd.NodeID, fromProd.ProjectName, fromProd.TableName = "validate-crm-churn-669e6eb5", "crm.analytics.churn", "crm", "churn"
-	fromProd.ValidationOp, fromProd.ProdSchema, fromProd.CandidateArtifactURI, fromProd.CandidateTables = "build_from_prod", "analytics", "", nil
-	for name, c := range map[string]struct {
-		mode model.Mode
-		spec deploy.ValidationJobSpec
-	}{
-		"a validation":               {model.ModeValidation, goldenValidation(t)},
-		"another project's upstream": {model.ModeValidation, fromProd},
-		"a seed build":               {model.ModeSeedBuild, goldenSeedBuild(t)},
-		"a compile":                  {model.ModeCompile, goldenCompile(t)},
-	} {
-		assert.Equal(t, "sales", legRecipe(t, c.mode, c.spec).Job.Project, name)
+// Each Job of a release check that builds a node names the project the node
+// belongs to, whose roles the worker maps: a node of another project, rebuilt
+// below the change or copied from production, is built by that project's own
+// login, so the releasing project's login never reads another project's
+// production tables. A compile names the releasing project.
+func TestEachJobOfAReleaseCheckNamesItsNodesProject(t *testing.T) {
+	ofFinance := func(s deploy.ValidationJobSpec) deploy.ValidationJobSpec {
+		s.ReleaseProject = "core"
+		s.JobName, s.NodeID, s.ProjectName, s.TableName = "validate-core-fx-669e6eb5", "model.finance.fx", "finance", "fx"
+		return s
 	}
-	assert.Equal(t, []recipe.Role{ownLogin}, legRecipe(t, model.ModeValidation, fromProd).Main().Roles)
+	fromProd := ofFinance(goldenValidation(t))
+	fromProd.ValidationOp, fromProd.ProdSchema, fromProd.CandidateArtifactURI, fromProd.CandidateTables = "build_from_prod", "analytics", "", nil
+	compile := goldenCompile(t)
+	compile.ReleaseProject = "core"
+	for name, c := range map[string]struct {
+		mode    model.Mode
+		spec    deploy.ValidationJobSpec
+		project string
+	}{
+		"a node below the change, of another project":    {model.ModeValidation, ofFinance(goldenValidation(t)), "finance"},
+		"another project's table copied from production": {model.ModeValidation, fromProd, "finance"},
+		"another project's seed build":                   {model.ModeSeedBuild, ofFinance(goldenSeedBuild(t)), "finance"},
+		"a compile":                                      {model.ModeCompile, compile, "core"},
+	} {
+		r := legRecipe(t, c.mode, c.spec)
+		assert.Equal(t, c.project, r.Job.Project, name)
+		for container, roles := range rolesOf(r) {
+			assert.Equal(t, []recipe.Role{ownLogin}, roles, "%s: %s", name, container)
+		}
+	}
 }
 
 // A candidate release's legs run with the releasing project's own login: the
@@ -124,20 +135,32 @@ func TestACandidateReleasesLegsRunWithTheProjectsLogin(t *testing.T) {
 }
 
 // In a fix's release check, the containers that run the fix's code, which no
-// person has reviewed, run with the project's verify login, which reads what
-// the project reads and creates only in the candidate schemas: the compile's dbt containers, the seed build's
-// dbt container, and the validation of a node built from the fix's code. The
-// containers that run only continuo's code and must read production keep the
-// project's own login: the seed's dependents check and the copy of an
-// upstream built from production.
+// person has reviewed, run with the releasing project's verify login, which
+// reads what the project reads and creates only in the candidate schemas: the
+// compile's dbt containers, the seed build's dbt container, and the
+// validation of a node the fix changed. Every other node of the check is built
+// by its own project's login, as in any release check: a node below the fix's
+// change, of the releasing project or another, and a table copied from
+// production. The seed's dependents check runs continuo's code and reads
+// production with the releasing project's own login.
 func TestAFixsCodeRunsWithTheVerifyLogin(t *testing.T) {
 	fix := func(s deploy.ValidationJobSpec) deploy.ValidationJobSpec {
 		s.Fix = true
 		return s
 	}
+	changed := func(s deploy.ValidationJobSpec) deploy.ValidationJobSpec {
+		s.Fix, s.ChangedByFix = true, true
+		return s
+	}
+	ofFinance := func(s deploy.ValidationJobSpec) deploy.ValidationJobSpec {
+		s.JobName, s.NodeID, s.ProjectName, s.TableName = "validate-sales-fx-669e6eb5", "model.finance.fx", "finance", "fx"
+		return s
+	}
 	compile := goldenCompile(t)
 	compile.SourceOverlayURI = goldenFixOverlay
-	roles := rolesOf(legRecipe(t, model.ModeCompile, fix(compile)))
+	r := legRecipe(t, model.ModeCompile, fix(compile))
+	assert.Equal(t, "sales", r.Job.Project)
+	roles := rolesOf(r)
 	for _, name := range dbtContainersOfTheCompile() {
 		assert.Equal(t, []recipe.Role{verifyLogin}, roles[name], name)
 	}
@@ -145,22 +168,31 @@ func TestAFixsCodeRunsWithTheVerifyLogin(t *testing.T) {
 
 	seed := goldenSeedBuild(t)
 	seed.SourceOverlayURI = goldenFixOverlay
-	assert.Equal(t, map[string][]recipe.Role{"dbt-job": {verifyLogin}, "dependents-check": {ownLogin}},
-		rolesOf(legRecipe(t, model.ModeSeedBuild, fix(seed))))
+	r = legRecipe(t, model.ModeSeedBuild, fix(seed))
+	assert.Equal(t, "sales", r.Job.Project)
+	assert.Equal(t, map[string][]recipe.Role{"dbt-job": {verifyLogin}, "dependents-check": {ownLogin}}, rolesOf(r))
 
-	assert.Equal(t, []recipe.Role{verifyLogin}, legRecipe(t, model.ModeValidation, fix(goldenValidation(t))).Main().Roles,
-		"a node built from the fix's compiled SQL")
+	r = legRecipe(t, model.ModeValidation, changed(goldenValidation(t)))
+	assert.Equal(t, "sales", r.Job.Project, "a node the fix changed")
+	assert.Equal(t, []recipe.Role{verifyLogin}, r.Main().Roles, "a node the fix changed")
 
-	csv := fix(goldenValidation(t))
+	csv := changed(goldenValidation(t))
 	csv.NodeType, csv.ValidationOp = "python-csv", "build_from_columns"
 	csv.CandidateArtifactURI = "s3://continuo-artifacts/candidate-sql/rel-669e6eb5/fx_csv.json"
 	assert.Equal(t, []recipe.Role{verifyLogin, csvSourceRole}, legRecipe(t, model.ModeValidation, csv).Main().Roles,
-		"a python-csv node built from the fix's spec, reading its CSV source")
+		"a python-csv node the fix changed, reading its CSV source")
 
-	fromProd := fix(goldenValidation(t))
+	fromProd := fix(ofFinance(goldenValidation(t)))
 	fromProd.ValidationOp, fromProd.ProdSchema, fromProd.CandidateArtifactURI, fromProd.CandidateTables = "build_from_prod", "analytics", "", nil
-	assert.Equal(t, []recipe.Role{ownLogin}, legRecipe(t, model.ModeValidation, fromProd).Main().Roles,
-		"an upstream copied from production runs continuo's own SQL and reads production")
+	for name, spec := range map[string]deploy.ValidationJobSpec{
+		"a node of the releasing project below the fix's change": fix(goldenValidation(t)),
+		"a node of another project below the fix's change":       fix(ofFinance(goldenValidation(t))),
+		"another project's table copied from production":         fromProd,
+	} {
+		r := legRecipe(t, model.ModeValidation, spec)
+		assert.Equal(t, spec.ProjectName, r.Job.Project, name)
+		assert.Equal(t, []recipe.Role{ownLogin}, r.Main().Roles, name)
+	}
 }
 
 // A schema Job and a dependents drop run continuo's own code with the

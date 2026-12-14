@@ -283,8 +283,11 @@ An attempt whose exit record never arrives ends through `workerreports.Service.S
 A recipe never names the Secret a container signs in with.
 Each container names its secret roles (`recipe.Container.Roles`, the `secret_role` vocabulary), and the recipe's Job names its project (`recipe.Job.Project`).
 The worker's settings map each project's roles to Secrets in its own namespace (`WORKER_SECRET_ROLES`, `secretroles.Map`), so a recipe can only ask for a login its project's mapping gives it.
-- `warehouse`: the project's warehouse login, for its production runs, the release checks it releases and the schema Jobs of its candidate schemas.
-- `warehouse_verify`: the login a fix's code runs with (see `components/execution-controller.md`, "Secret roles"); the company grants it what the project reads and creation only in the candidate schemas, so the fix's code can write nothing in production.
+- `warehouse`: the project's warehouse login, for its production runs, the schema Jobs of the release checks it releases, and each Job of any release check that builds or copies one of its tables in the candidate schema.
+- `warehouse_verify`: the login a fix's code runs with, the releasing project's (see `components/execution-controller.md`, "Secret roles"); the company grants it what the project reads and creation only in the candidate schemas, so the fix's code can write nothing in production.
+
+A release check's Jobs name several projects: each validation and seed build names the project its node belongs to, so the worker maps the roles of every project whose tables the check builds or copies, and refuses the Job of one it does not map (`unknown_secret_role`), as for any recipe.
+The candidate schema is shared: every project's `warehouse` and `warehouse_verify` logins may create and read tables in every `_candidate_…` schema, whose tables are always empty (`deploy/WAREHOUSE-LOGINS.md`).
 - `csv_source`: the storage keys a `python-csv` node's harness reads its own CSV source with, given by key, and the storage endpoint and region as plain values.
 - `api_secret`: the `continuo-api-<name>` Secret a `python-api` node names (`secret_ref`), which maps to that Secret whole when the project's `api_secret` list names it.
 

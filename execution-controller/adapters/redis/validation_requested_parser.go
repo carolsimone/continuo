@@ -42,6 +42,8 @@ type validationRequestedNode struct {
 	CandidateTables [][2]string `json:"candidate_tables"`
 	ValidationOp    string      `json:"validation_op"`
 	ProdSchema      string      `json:"prod_schema"`
+	// ChangedByFix marks a node of a fix's release check that the fix changed.
+	ChangedByFix bool `json:"changed_by_fix"`
 }
 
 // ParseValidationRequested translates a validation.requested:v1 XMessage into
@@ -113,6 +115,7 @@ func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested,
 			CandidateTables:      n.CandidateTables,
 			ValidationOp:         n.ValidationOp,
 			ProdSchema:           n.ProdSchema,
+			ChangedByFix:         n.ChangedByFix,
 		})
 		nodeIDSet[n.UniqueID] = struct{}{}
 	}

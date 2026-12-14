@@ -72,6 +72,13 @@ assert "crm reads nothing of sales" \
 assert "each verify login reads its own project's tables" \
   '[[ $sql == *"FOR ROLE continuo_wh_crm IN SCHEMA e2e_schema GRANT SELECT ON TABLES TO continuo_wh_crm_verify;"* ]] && [[ $sql == *"FOR ROLE continuo_wh_py_1 IN SCHEMA e2e_schema GRANT SELECT ON TABLES TO continuo_wh_py_1_verify;"* ]]'
 assert "a project's name turns - into _ in its login" '[[ $sql == *"CREATE ROLE continuo_wh_py_1 LOGIN"* ]]'
+assert "every login and verify login joins the group continuo_candidate" \
+  '[[ $sql == *"CREATE ROLE continuo_candidate NOLOGIN"* ]] && [[ $sql == *"GRANT continuo_candidate TO continuo_wh_sales, continuo_wh_sales_verify;"* ]] && [[ $sql == *"GRANT continuo_candidate TO continuo_wh_py_1, continuo_wh_py_1_verify;"* ]]'
+assert "the event trigger gives the group CREATE on each candidate schema" \
+  '[[ $sql == *"GRANT USAGE, CREATE ON SCHEMA %I TO continuo_candidate"* ]] && [[ $sql == *"LIKE '"'"'\\_candidate\\_%'"'"'"* ]]'
+assert "the event trigger gives the group SELECT on the tables each member creates there" \
+  '[[ $sql == *"WHERE r.rolname = '"'"'continuo_candidate'"'"'"* ]] && [[ $sql == *"ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT ON TABLES TO continuo_candidate"* ]]'
+assert "no grant is tied to the login that created the schema" '[[ $sql != *"session_user"* ]]'
 secrets="$(cat "${WORK}/secrets")"
 assert "each project's two Secrets name its two logins" \
   '[[ $secrets == *"continuo-warehouse-sales continuo_wh_sales"* ]] && [[ $secrets == *"continuo-warehouse-verify-sales continuo_wh_sales_verify"* ]] && [[ $secrets == *"continuo-warehouse-verify-py-1 continuo_wh_py_1_verify"* ]]'

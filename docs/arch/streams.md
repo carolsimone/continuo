@@ -858,16 +858,24 @@ seed-build Job by digest when the request names one, and refuses a request
 whose digest is not `sha256:` followed by 64 lowercase hex digits as permanent;
 a validation Job runs continuo's own validation image, which no release names.
 `validation.requested:v1` and `seed.build.requested:v1` carry `project`, the
-releasing project (`release.ChangedProject`), whose secret roles every Job of
-the leg runs with; a request without it, as a release-controller of the
+releasing project (`release.ChangedProject`), whose secret roles the schema
+Jobs run with; a request without it, as a release-controller of the
 previous version sends during a rolling upgrade, takes the project of the
 release's newest compile, and one of a release with no compile is refused as
 permanent; `compile.requested:v1` names it as
 `project` too.
+Each node of the two carries `project_name`, the project it belongs to, whose
+own login builds or copies its table in the candidate schema.
 The three leg requests carry `fix`, `true` for a fix's release check, which
-makes the Jobs that run the fix's code sign in with the `warehouse_verify`
-role (see `components/execution-controller.md`, "Secret roles"); a request
-without it is no fix's.
+makes the Jobs that run the fix's code sign in with the releasing project's
+`warehouse_verify` role (see `components/execution-controller.md`, "Secret
+roles"); a request without it is no fix's.
+Each node of `validation.requested:v1` the fix changed carries
+`changed_by_fix: true`: its Job runs the fix's code with that verify role, and
+every other node's Job runs with the `warehouse` role of its `project_name`.
+A node without it is not changed by a fix.
+Both validation requests carry these fields: the parse leg's and the one a
+seed build's success sends.
 
 **`release.promoted:v1`** — emitted by release-controller when a topology
 becomes the live one: a candidate's promotion, or an announcement that moves no

@@ -64,9 +64,11 @@ var legKinds = map[model.Mode]string{
 // (model.ParseCacheInput) in, a compile's manifest, compiled code archive,
 // compile extras and parse caches out. The one container that reads a store
 // itself is a python-csv node's validation runtime, which reads its own CSV
-// source's header through the csv_source role. The Job names the releasing
-// project, whose roles every container runs with: its own login, or, in a
-// fix's release check, its verify login for each container that runs the
+// source's header through the csv_source role. The Job names the project
+// whose roles every container runs with (jobProject): a validation or seed
+// build names the project its node belongs to, whose own login builds the
+// node, and a compile, a node the fix changed or a seed build of a fix's
+// release check names the releasing project, whose verify login runs the
 // fix's code (loginRole). The Job
 // carries the labels of the leg (app=dbt-job, mode, release-id, node-id,
 // project_name, and schema_name and table_name for a node), its start timeout
@@ -77,7 +79,7 @@ var legKinds = map[model.Mode]string{
 // names of service/artifacts). A request whose Job cannot run (an undeclared
 // node type, an unknown validation op, a changed node with no compiled SQL, a
 // team image with no tag, a manifest URI that names no manifest, no
-// validation image, no releasing project) and a mode that is no leg are
+// validation image, no project for its Job) and a mode that is no leg are
 // refused, permanently.
 func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (workerconn.RunPlan, error) {
 	kind, ok := legKinds[mode]
@@ -90,7 +92,7 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	}
 	if params.Project == "" {
 		return workerconn.RunPlan{}, errors.Join(events.ErrPermanent,
-			fmt.Errorf("job %s names no releasing project, whose roles its containers run with; release the project again", params.JobName))
+			fmt.Errorf("job %s names no project whose roles its containers run with; release the project again", params.JobName))
 	}
 	var plan legPlan
 	switch mode {
@@ -131,17 +133,19 @@ type legParams struct {
 	ReleaseID string
 	NodeID    string
 	// ProjectName is the project of the node (a compile's: the releasing
-	// project); Project is the releasing project, whose roles every container
-	// runs with.
+	// project); Project is the project whose roles every container of the Job
+	// runs with (jobProject).
 	ProjectName string
 	Project     string
-	// Fix is true for a leg of a fix's release check: its containers that run
-	// the fix's code run with the verify login.
-	Fix        bool
-	SchemaName string
-	TableName  string
-	NodeType   pkg_model.NodeType
-	ImageTag   string
+	// Fix is true for a leg of a fix's release check, and ChangedByFix for a
+	// validation node the fix changed: the containers that run the fix's code
+	// run with the releasing project's verify login.
+	Fix          bool
+	ChangedByFix bool
+	SchemaName   string
+	TableName    string
+	NodeType     pkg_model.NodeType
+	ImageTag     string
 	// ImageDigest is the digest of the team image, when the release named
 	// one; a compile or seed-build Job runs the team image by it.
 	ImageDigest string
@@ -193,6 +197,19 @@ func (p legParams) laysFixCode() bool { return p.SourceOverlayURI != "" }
 // legParamsOf maps spec onto the params of a leg's Job. A validation's or
 // seed build's node type must be one the vocabulary declares; a compile,
 // which builds no node, may name none.
+// jobProject is the project whose roles a validation's or seed build's Job
+// runs with: the releasing project for a Job that runs a fix's code (a node
+// the fix changed, a seed build that lays the fix's overlay), and otherwise
+// the project the node belongs to, which owns its production table, so the
+// releasing project's login never reads another project's production
+// tables. A node that names no project takes the releasing project.
+func jobProject(spec deploy.ValidationJobSpec) string {
+	if spec.ChangedByFix || spec.SourceOverlayURI != "" || spec.ProjectName == "" {
+		return spec.ReleaseProject
+	}
+	return spec.ProjectName
+}
+
 func legParamsOf(mode model.Mode, spec deploy.ValidationJobSpec) (legParams, error) {
 	if mode == model.ModeCompile {
 		return compileParamsOf(spec)
@@ -206,8 +223,9 @@ func legParamsOf(mode model.Mode, spec deploy.ValidationJobSpec) (legParams, err
 		ReleaseID:            spec.ReleaseID,
 		NodeID:               spec.NodeID,
 		ProjectName:          spec.ProjectName,
-		Project:              spec.ReleaseProject,
+		Project:              jobProject(spec),
 		Fix:                  spec.Fix,
+		ChangedByFix:         spec.ChangedByFix,
 		SchemaName:           spec.SchemaName,
 		TableName:            spec.TableName,
 		NodeType:             nodeType,
@@ -320,10 +338,10 @@ func validationPod(p legParams) (legPlan, error) {
 			{Name: "VALIDATION_OP", Value: string(op)},
 			{Name: "PROD_SCHEMA", Value: p.ProdSchema},
 		},
-		// A node built from the fix's compiled SQL or spec runs the fix's code;
-		// an upstream built from production runs continuo's own SQL, which reads
-		// the production table's columns.
-		Roles:   []recipe.Role{loginRole(p.Fix && op != pkg_model.ValidationOpBuildFromProd)},
+		// A node the fix changed runs the fix's code, with the releasing
+		// project's verify login; every other node, rebuilt or copied from
+		// production, runs with its own project's login (jobProject).
+		Roles:   []recipe.Role{loginRole(p.ChangedByFix)},
 		Profile: recipe.ProfileNonroot,
 	}
 

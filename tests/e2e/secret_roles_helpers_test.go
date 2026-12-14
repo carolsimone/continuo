@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,6 +90,19 @@ func waitForJobContainers(t *testing.T, ctx context.Context, selector string, ti
 		return len(got) > 0, nil
 	}, "no Job labelled "+selector)
 	return got
+}
+
+// assertValidationLogins checks, for each node of release check checkID, the
+// one Secret its validation Job's dbt-job container receives whole: the
+// login that built or copied the node's table.
+func assertValidationLogins(t *testing.T, ctx context.Context, checkID string, secretOf map[string]string, timeout time.Duration) {
+	t.Helper()
+	for nodeID, secret := range secretOf {
+		containers := waitForJobContainers(t, ctx, "mode=validation,release-id="+jobLabelValue(checkID)+
+			",node-id="+jobLabelValue(nodeID), timeout)
+		require.Contains(t, containers, "dbt-job", nodeID)
+		assert.Equal(t, []string{secret}, containers["dbt-job"].EnvFrom, "the login of %s's validation Job", nodeID)
+	}
 }
 
 // notInJobLabel matches the characters a label value cannot hold.

@@ -17,10 +17,25 @@ shows how to give it on Postgres, Trino and DuckDB.
 
 | Role | Which Jobs sign in with it | What its login needs |
 |---|---|---|
-| `warehouse` | The project's scheduled runs, every Job of the release checks it releases, the schema Jobs that create and drop its candidate schemas (`_candidate_<release>`), a seed's dependents check and drop | Write its own production tables; create schemas whose name starts with `_candidate_`; read the production tables of the projects it reads, since a release check builds each upstream of a changed node as an empty copy of its production table |
-| `warehouse_verify` | In a fix's release check (agent remediation verifying its fix), the containers that run the fix's code: the compile and parse containers, the seed build, and the validation of each node built from the fix's code | Read what its project's `warehouse` login reads (its own production tables and the projects it reads), since a fix's code reads them and Postgres checks read rights even to plan a query; create tables only in the candidate schemas its project's `warehouse` login creates, and read the tables there. No write in any production schema |
+| `warehouse` | The project's scheduled runs; the compile and the schema Jobs that create and drop the candidate schemas (`_candidate_<release>`) of the release checks it releases; each Job of any project's release check that builds or copies one of its tables; a seed's dependents check and drop | Write its own production tables; read the production tables of the projects its nodes refer to; create schemas whose name starts with `_candidate_`; create and read tables in every candidate schema |
+| `warehouse_verify` | In a fix's release check (agent remediation verifying its fix), the releasing project's containers that run the fix's code: the compile and parse containers, the seed build, and the validation of each node the fix changed | Read what its project's `warehouse` login reads (its own production tables and the projects it reads), since a fix's code reads them and Postgres checks read rights even to plan a query; create and read tables in every candidate schema. No write in any production schema |
 | `csv_source` | A `python-csv` node's run and validation, which read the node's CSV source themselves | Read the bucket that holds the CSV source |
 | `api_secret` | A `python-api` node whose contract names a `continuo-api-<name>` Secret (`secret_ref`) | Whatever the API needs; list the Secret under the project's `api_secret` |
+
+A release check builds each table with the login of the project that owns
+it, in one candidate schema. When `core` changes `table_c`, which reads
+finance's `table_a`:
+
+1. finance's `warehouse` login copies `table_a` from production into core's
+   candidate schema, as an empty table of its columns and types.
+2. core's `warehouse` login builds `table_c` there, reading that copy.
+
+core's login never reads finance's production tables, so each login keeps the
+reads its own project's nodes need. The tables meet in the candidate schema,
+which every project's logins share: map the roles of every project whose
+tables a release check builds or copies, or its Jobs are refused
+`unknown_secret_role`. A candidate schema holds only empty tables and is
+dropped when the check ends.
 
 A fix's code is code no person has reviewed yet. `warehouse_verify` keeps it
 from changing production: give that login reads alone outside the candidate
@@ -70,13 +85,20 @@ pod from starting, and the attempt fails `start` `missing_config`.
 ## Postgres
 
 As a superuser, in the warehouse database. The example gives two projects their
-logins: `sales`, which reads `crm`, and `crm`.
+logins: `sales`, which reads `crm`, and `crm`. The group `continuo_candidate`
+holds every login, so all of them share the candidate schemas.
 
 ```sql
 CREATE ROLE continuo_wh_sales LOGIN PASSWORD '...';
 CREATE ROLE continuo_wh_sales_verify LOGIN PASSWORD '...';
 CREATE ROLE continuo_wh_crm LOGIN PASSWORD '...';
 CREATE ROLE continuo_wh_crm_verify LOGIN PASSWORD '...';
+
+-- The group that shares every candidate schema: each project's login and
+-- verify login.
+CREATE ROLE continuo_candidate NOLOGIN;
+GRANT continuo_candidate TO continuo_wh_sales, continuo_wh_sales_verify,
+  continuo_wh_crm, continuo_wh_crm_verify;
 
 -- CREATE on the database lets a project's release check create its
 -- candidate schema, with the project's own login. The verify login may only
@@ -111,29 +133,29 @@ A table belongs to the login that created it, so one project cannot replace or
 drop another's table. Tables a shared login created before move to their
 project's login with `ALTER TABLE ... OWNER TO`, one by one.
 
-The verify login reaches a candidate schema through an event trigger: when a
-project's login creates a schema named `_candidate_…`, the trigger gives
-`<login>_verify` the right to create tables in it and to read every table the
-schema's owner creates there. The verify login of a project is named after its
-login with `_verify` at the end.
+Every login reaches a candidate schema through an event trigger: when a
+project's login creates a schema named `_candidate_…`, the trigger gives the
+group `continuo_candidate` the right to create tables in it, and to read every
+table any member of the group creates there. A login that joins the group
+later reaches the candidate schemas created after it joined.
 
 ```sql
 CREATE OR REPLACE FUNCTION public.continuo_grant_candidate_schema() RETURNS event_trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
 DECLARE
-  verify text := session_user || '_verify';
   obj record;
   created text;
-  owner text;
+  member text;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = verify) THEN
-    RETURN;
-  END IF;
   FOR obj IN SELECT * FROM pg_event_trigger_ddl_commands() WHERE command_tag = 'CREATE SCHEMA' LOOP
-    SELECT nspname, pg_get_userbyid(nspowner) INTO created, owner FROM pg_namespace WHERE oid = obj.objid;
+    SELECT nspname INTO created FROM pg_namespace WHERE oid = obj.objid;
     IF created LIKE '\_candidate\_%' THEN
-      EXECUTE format('GRANT USAGE, CREATE ON SCHEMA %I TO %I', created, verify);
-      EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT ON TABLES TO %I', owner, created, verify);
+      EXECUTE format('GRANT USAGE, CREATE ON SCHEMA %I TO continuo_candidate', created);
+      FOR member IN SELECT m.rolname FROM pg_auth_members a
+          JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member
+          WHERE r.rolname = 'continuo_candidate' LOOP
+        EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT ON TABLES TO continuo_candidate', member, created);
+      END LOOP;
     END IF;
   END LOOP;
 END
@@ -144,9 +166,11 @@ CREATE EVENT TRIGGER continuo_grant_candidate_schema ON ddl_command_end
   EXECUTE FUNCTION public.continuo_grant_candidate_schema();
 ```
 
-Only a superuser can create an event trigger. continuo's end-to-end suite runs
-this trigger (`tests/e2e/warehouse-logins.sh`): a fix's release check there
-compiles and validates with the verify login.
+Only a superuser can create an event trigger, and the function's owner must be
+one, since it sets default privileges for every member of the group.
+continuo's end-to-end suite runs this trigger (`tests/e2e/warehouse-logins.sh`):
+its release checks copy and build each table with its owner's login, and a
+fix's release check compiles and validates with the verify login.
 
 Each Secret holds the keys the Postgres engine reads: `POSTGRES_HOST`,
 `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`.
@@ -155,7 +179,8 @@ Each Secret holds the keys the Postgres engine reads: `POSTGRES_HOST`,
 
 Trino has no event triggers. Use file-based access control: rules that match
 the schema name, so a verify login reads the schemas its project reads and
-writes only in schemas named `_candidate_…`.
+writes only in schemas named `_candidate_…`. The first table rule shares every
+candidate schema with every login: Trino takes the first rule that matches.
 
 ```json
 {
@@ -169,20 +194,18 @@ writes only in schemas named `_candidate_…`.
     {"user": "continuo_wh_crm_verify", "schema": "crm|_candidate_.*", "owner": false}
   ],
   "tables": [
-    {"user": "continuo_wh_sales", "schema": "sales|_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP"]},
+    {"user": "continuo_wh_.*", "schema": "_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "OWNERSHIP"]},
+    {"user": "continuo_wh_sales", "schema": "sales", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP"]},
     {"user": "continuo_wh_sales", "schema": "crm", "privileges": ["SELECT"]},
-    {"user": "continuo_wh_sales_verify", "schema": "_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "OWNERSHIP"]},
     {"user": "continuo_wh_sales_verify", "schema": "sales|crm", "privileges": ["SELECT"]},
-    {"user": "continuo_wh_crm", "schema": "crm|_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP"]},
-    {"user": "continuo_wh_crm_verify", "schema": "_candidate_.*", "privileges": ["SELECT", "INSERT", "DELETE", "OWNERSHIP"]},
+    {"user": "continuo_wh_crm", "schema": "crm", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP"]},
     {"user": "continuo_wh_crm_verify", "schema": "crm", "privileges": ["SELECT"]}
   ]
 }
 ```
 
-A rule cannot tell which project created a candidate schema, so a verify login
-reaches every project's candidate schemas; in production it only reads what its
-project reads. Each Secret
+Every login reaches every project's candidate schemas, whose tables are always
+empty; in production each reads only what its project reads. Each Secret
 holds the keys the Trino engine reads (`TRINO_HOST`, `TRINO_CATALOG` and the
 rest of `TRINO_*`).
 
@@ -190,7 +213,8 @@ rest of `TRINO_*`).
 
 A DuckLake has no logins of its own: a DuckDB connection that can write the
 lake's catalog (a Postgres database) and its data path can write every schema.
-So no login keeps a fix's code to the candidate schemas. Choose one:
+So no login keeps a fix's code to the candidate schemas, and sharing the
+candidate schemas needs no grant. Choose one:
 
 - Map `warehouse_verify` to the same Secret as `warehouse`. A fix's release
   check then runs, and the fix's code can write production tables.

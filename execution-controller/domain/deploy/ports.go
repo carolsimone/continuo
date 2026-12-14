@@ -82,18 +82,22 @@ type ValidationJobSpec struct {
 	JobName   string
 	ReleaseID string
 	NodeID    string
-	// ProjectName is the project of the leg's node (a compile's: the
-	// releasing project); ReleaseProject is the project the release check
-	// releases, whose secret roles every Job of the check runs with.
+	// ProjectName is the project the leg's node belongs to (a compile's: the
+	// releasing project), whose secret roles its Job runs with;
+	// ReleaseProject is the project the release check releases, whose roles
+	// the Jobs that run the fix's code and the schema Jobs run with.
 	ProjectName    string
 	ReleaseProject string
 	// Fix is true for a leg of a fix's release check: the containers that run
-	// the fix's code run with the project's verify login.
-	Fix        bool
-	SchemaName string
-	TableName  string
-	NodeType   string
-	ImageTag   string
+	// the fix's code run with the releasing project's verify login.
+	// ChangedByFix is true for a validation node the fix changed, whose Job
+	// runs the fix's code.
+	Fix          bool
+	ChangedByFix bool
+	SchemaName   string
+	TableName    string
+	NodeType     string
+	ImageTag     string
 	// ImageDigest is the digest of the team image, when the release named one:
 	// a compile or seed-build Job runs the team image by it. Empty otherwise.
 	ImageDigest          string

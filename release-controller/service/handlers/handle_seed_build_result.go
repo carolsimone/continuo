@@ -198,7 +198,7 @@ func handleSeedBuildOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releas
 	if err != nil {
 		return err
 	}
-	rebuiltFromCandidate, err := rebuiltFromCandidateFor(ctx, d, u, r, topo, prod, allIDs)
+	rebuiltFromCandidate, changedByFix, err := rebuiltFromCandidateFor(ctx, d, u, r, topo, prod, allIDs)
 	if err != nil {
 		return err
 	}
@@ -249,10 +249,13 @@ func handleSeedBuildOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releas
 		inSet[id] = true
 	}
 	candidateSchema := CandidateSchemaFor(in.ReleaseID)
+	// The request carries the fields of the parse leg's (handleParseOK).
 	payload, err := json.Marshal(map[string]any{
 		"release_id":        in.ReleaseID,
+		"project":           r.ChangedProject(),
+		"fix":               r.Fix() != nil,
 		"mode":              "validation",
-		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, rebuiltFromCandidate),
+		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, rebuiltFromCandidate, changedByFix),
 		"node_ids_in_order": validationIDs,
 		"image_tags":        r.ImageTags(),
 		"image_digests":     r.ImageDigests(),

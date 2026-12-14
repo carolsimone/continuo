@@ -243,6 +243,31 @@ func TestParseValidationRequested_CarriesValidationOpAndProdSchema(t *testing.T)
 	assert.Equal(t, "", byID["model.shop.orders"].ProdSchema)
 }
 
+// Each node carries whether the fix changed it (changed_by_fix), beside the
+// project it belongs to; a node that does not say is not changed by a fix.
+func TestParseValidationRequested_CarriesTheFixMarkOfEachNode(t *testing.T) {
+	payload := `{
+	  "release_id":"rel-1","project":"shop","fix":true,"mode":"validation",
+	  "node_ids_in_order":["model.finance.fx","model.shop.orders"],
+	  "nodes":[
+	    {"unique_id":"model.finance.fx","project_name":"finance","node_type":"dbt-model",
+	     "schema_name":"finance","table_name":"fx","image_tag":"t1",
+	     "candidate_artifact_uri":"s3://b/fx.sql","validation_op":"build_from_sql"},
+	    {"unique_id":"model.shop.orders","project_name":"shop","node_type":"dbt-model",
+	     "schema_name":"shop","table_name":"orders","image_tag":"t2",
+	     "candidate_artifact_uri":"s3://b/o.sql","validation_op":"build_from_sql","changed_by_fix":true}
+	  ]}`
+	evt, err := ParseValidationRequested(legRequestMsg(t, "1-0", legTenant, []byte(payload), ""))
+	require.NoError(t, err)
+	byID := map[string]events.ValidationNode{}
+	for _, n := range evt.Nodes {
+		byID[n.NodeID] = n
+	}
+	assert.False(t, byID["model.finance.fx"].ChangedByFix)
+	assert.Equal(t, "finance", byID["model.finance.fx"].ProjectName)
+	assert.True(t, byID["model.shop.orders"].ChangedByFix)
+}
+
 // Missing op/prod_schema keys must parse cleanly (back-compat / default path).
 func TestParseValidationRequested_AbsentOpDefaultsEmpty(t *testing.T) {
 	payload := `{"release_id":"r","project":"s","mode":"validation","node_ids_in_order":["model.a"],
