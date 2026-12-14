@@ -10,27 +10,31 @@
 #     the e2e group is in the image store, and fails naming each one that is
 #     not;
 #   - with STACK_PULL_REGISTRY and STACK_PULL_TAG it builds nothing, pulls each
-#     image of the e2e group once from <registry>:<target>-<tag> and tags it
-#     with its local name, and fails naming each image it could not pull with
-#     its tries and docker's last error;
-#   - a pull that fails with a transient error (the 503 a ghcr pull printed)
-#     is tried again after 5 s, then after 15 s, and passes when a later try
-#     pulls; after three tries it fails without blaming an expired image;
+#     image of the e2e group from <registry>:<target>-<tag>, once when the
+#     pull succeeds, and tags it with its local name, and fails naming each
+#     image it could not pull with its tries and docker's last error;
+#   - a pull that fails with a transient error (a 503 from ghcr) is tried
+#     again after 5 s, then after 15 s, and passes when a later try pulls;
+#     after three tries it fails without blaming an expired image;
 #   - a pull of an image the registry does not hold (manifest unknown, not
-#     found) or that it denies fails on its first try, and only the first says
-#     the image may have expired;
+#     found, a tag that holds a number like a 5xx included) or that it denies
+#     fails on its first try, and only the first says the image may have
+#     expired;
+#   - when xargs cannot run the pulls it fails, tagging nothing;
 #   - in skip and pull mode, a service a compose profile adds that
 #     docker-bake.hcl does not build fails it before it pulls.
-# The stub pulls an image named in STUB_MISSING with manifest unknown, one in
-# STUB_FAIL with STUB_ERROR every time, and one in STUB_FLAKY with the 503 the
-# first time only. A stub sleep logs each wait and returns at once.
+# The stub stands in for the registry, which cannot be made to answer a
+# transient error in a test. It fails the pull of an image named in
+# STUB_MISSING with manifest unknown, one in STUB_FAIL with STUB_ERROR every
+# time, and one in STUB_FLAKY with a 503 the first time only. A stub sleep
+# logs each wait and returns at once.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$(cd "${HERE}/../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
 command -v jq >/dev/null || { echo "stack-images_test: jq is required" >&2; exit 1; }
 
-REAL_DOCKER="$(command -v docker)"
+REAL_DOCKER="$(command -v docker)"; REAL_XARGS="$(command -v xargs)"
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/docker" <<STUB
 #!/usr/bin/env bash
@@ -63,8 +67,17 @@ cat > "$tmp/bin/sleep" <<'STUB'
 printf 'sleep %s\n' "$*" >> "$STUB_LOG"
 STUB
 chmod +x "$tmp/bin/sleep"
-# UNAVAILABLE is the error a ghcr pull printed in run 48353051920, which the
-# same job's re-run pulled.
+# The stub xargs runs the real one, or with STUB_XARGS_CLEAR_ENV set runs it
+# with an empty environment, so the commands it starts find none of the shell
+# functions the caller exported.
+cat > "$tmp/bin/xargs" <<STUB
+#!/usr/bin/env bash
+[ -z "\${STUB_XARGS_CLEAR_ENV:-}" ] || exec env -i PATH="\$PATH" "$REAL_XARGS" "\$@"
+exec "$REAL_XARGS" "\$@"
+STUB
+chmod +x "$tmp/bin/xargs"
+# UNAVAILABLE is the error docker prints when ghcr answers a blob fetch with a
+# 503, which a later try gets past.
 export UNAVAILABLE='failed to copy: httpReadSeeker: failed open: unexpected status code https://ghcr.io/v2/acme/ci-images/blobs/sha256:8e8799961d118a68fe54af90875a36340d00cf3bc2e4711df4bf13e34e94d8c6: 503 Service Unavailable - Server message: unavailable'
 
 # run [VAR=value...]: runs stack_build_images on this repository with the
@@ -130,38 +143,50 @@ assert "a fixture image gets its local name" "grep -qx 'tag ghcr.io/acme/ci-imag
 assert "every pulled image is tagged" "[ \$(grep -c '^tag ' '$tmp/log') -eq $targets ]"
 assert "the base images are not pulled" "! grep -q 'continuo-base\\|dbt-base' '$tmp/log'"
 
-run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_MISSING=ghcr.io/acme/ci-images:ui-run-42"
+ui=ghcr.io/acme/ci-images:ui-run-42
+# ui_pulls: how many times the stub was asked to pull $ui.
+ui_pulls(){ grep -cx "pull $ui" "$tmp/log"; }
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_MISSING=$ui"
 assert "in pull mode a failed pull fails" "[ $rc -ne 0 ]"
-assert "a failed pull names the image" "grep -q 'ghcr.io/acme/ci-images:ui-run-42' '$tmp/out'"
-assert "a failed pull prints docker's error" "grep -q 'ghcr.io/acme/ci-images:ui-run-42 .*: manifest unknown' '$tmp/out'"
+assert "a failed pull names the image" "grep -q '$ui' '$tmp/out'"
 assert "a failed pull tags nothing" "! grep -q '^tag' '$tmp/log'"
-assert "an image the registry does not hold is pulled once, with no wait" "[ \$(grep -cx 'pull ghcr.io/acme/ci-images:ui-run-42' '$tmp/log') -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
-assert "the message says the image got one try" "grep -q 'ghcr.io/acme/ci-images:ui-run-42 (1 try): manifest unknown' '$tmp/out'"
+assert "an image the registry does not hold is pulled once, with no wait" "[ \$(ui_pulls) -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
+assert "the message names the image, its one try and docker's error" "grep -q '$ui (1 try): manifest unknown' '$tmp/out'"
 assert "the message says an expired image needs its run re-run" "grep -q 'expire' '$tmp/out' && grep -q 're-run' '$tmp/out'"
 
-run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FLAKY=ghcr.io/acme/ci-images:ui-run-42"
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FLAKY=$ui"
 assert "a pull that fails once with a 503 and then pulls passes" "[ $rc -eq 0 ]"
-assert "the image that failed once is pulled twice, every other once" "[ \$(grep -cx 'pull ghcr.io/acme/ci-images:ui-run-42' '$tmp/log') -eq 2 ] && [ \$(grep '^pull ' '$tmp/log' | grep -vcx 'pull ghcr.io/acme/ci-images:ui-run-42') -eq $((targets - 1)) ]"
+assert "the image that failed once is pulled twice, every other once" "[ \$(ui_pulls) -eq 2 ] && [ \$(grep '^pull ' '$tmp/log' | grep -vcx 'pull $ui') -eq $((targets - 1)) ]"
 assert "the second try waits 5 s" "[ \"\$(grep '^sleep' '$tmp/log')\" = 'sleep 5' ]"
 assert "every image is tagged after the second try" "[ \$(grep -c '^tag ' '$tmp/log') -eq $targets ]"
 
-run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=ghcr.io/acme/ci-images:ui-run-42" "STUB_ERROR=$UNAVAILABLE"
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" "STUB_ERROR=$UNAVAILABLE"
 assert "a pull that always fails with a 503 fails" "[ $rc -ne 0 ]"
-assert "it is tried three times, waiting 5 s and then 15 s" "[ \$(grep -cx 'pull ghcr.io/acme/ci-images:ui-run-42' '$tmp/log') -eq 3 ] && [ \"\$(grep '^sleep' '$tmp/log' | paste -sd ' ' -)\" = 'sleep 5 sleep 15' ]"
-assert "the message names the image, its three tries and docker's last error" "grep -qF \"ghcr.io/acme/ci-images:ui-run-42 (3 tries): \$UNAVAILABLE\" '$tmp/out'"
+assert "it is tried three times, waiting 5 s and then 15 s" "[ \$(ui_pulls) -eq 3 ] && [ \"\$(grep '^sleep' '$tmp/log' | paste -sd ' ' -)\" = 'sleep 5 sleep 15' ]"
+assert "the message names the image, its three tries and docker's last error" "grep -qF \"$ui (3 tries): \$UNAVAILABLE\" '$tmp/out'"
 assert "the message does not blame an expired image" "! grep -q 'expire' '$tmp/out'"
 assert "a pull that fails three times tags nothing" "! grep -q '^tag' '$tmp/log'"
 
-run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=ghcr.io/acme/ci-images:ui-run-42" \
-  'STUB_ERROR=Error response from daemon: failed to resolve reference "ghcr.io/acme/ci-images:ui-run-42": ghcr.io/acme/ci-images:ui-run-42: not found'
-assert "an image the registry answers not found for fails on its first try" "[ $rc -ne 0 ] && [ \$(grep -cx 'pull ghcr.io/acme/ci-images:ui-run-42' '$tmp/log') -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
-assert "the message says an image not found may have expired" "grep -q 'ghcr.io/acme/ci-images:ui-run-42 (1 try): ' '$tmp/out' && grep -q 'expire' '$tmp/out'"
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" \
+  "STUB_ERROR=Error response from daemon: failed to resolve reference \"$ui\": $ui: not found"
+assert "an image the registry answers not found for fails on its first try" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
+assert "the message says an image not found may have expired" "grep -q '$ui (1 try): ' '$tmp/out' && grep -q 'expire' '$tmp/out'"
 
-run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=ghcr.io/acme/ci-images:ui-run-42" \
-  'STUB_ERROR=Error response from daemon: denied: denied'
-assert "a pull the registry denies fails on its first try" "[ $rc -ne 0 ] && [ \$(grep -cx 'pull ghcr.io/acme/ci-images:ui-run-42' '$tmp/log') -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
-assert "the message for a denied pull names the image and docker's error" "grep -q 'ghcr.io/acme/ci-images:ui-run-42 (1 try): Error response from daemon: denied: denied' '$tmp/out'"
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-512 "STUB_FAIL=ghcr.io/acme/ci-images:ui-run-512" \
+  'STUB_ERROR=Error response from daemon: manifest for ghcr.io/acme/ci-images:ui-run-512 not found: manifest unknown: manifest unknown'
+assert "a missing image whose tag holds a number like a 5xx fails on its first try" "[ $rc -ne 0 ] && [ \$(grep -cx 'pull ghcr.io/acme/ci-images:ui-run-512' '$tmp/log') -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
+assert "the message says that image may have expired" "grep -q 'ghcr.io/acme/ci-images:ui-run-512 (1 try): ' '$tmp/out' && grep -q 'expire' '$tmp/out'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" 'STUB_ERROR=Error response from daemon: denied: denied'
+assert "a pull the registry denies fails on its first try" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"
+assert "the message for a denied pull names the image and docker's error" "grep -q '$ui (1 try): Error response from daemon: denied: denied' '$tmp/out'"
 assert "the message for a denied pull does not blame an expired image" "! grep -q 'expire' '$tmp/out'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 STUB_XARGS_CLEAR_ENV=1
+assert "a pull command xargs could not run fails" "[ $rc -ne 0 ]"
+assert "it says the pulls did not run to their end" "grep -q 'xargs exited' '$tmp/out'"
+assert "a pull command xargs could not run tags nothing" "! grep -q '^tag' '$tmp/log'"
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=
 assert "a pull registry with no tag fails" "[ $rc -ne 0 ] && ! grep -q '^pull\\|^build' '$tmp/log'"
