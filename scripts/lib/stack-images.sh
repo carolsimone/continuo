@@ -54,9 +54,12 @@ stack_print() {
 #   - Pull (STACK_PULL_REGISTRY and STACK_PULL_TAG set): builds nothing. It
 #     pulls each image of the e2e group from
 #     <STACK_PULL_REGISTRY>:<target>-<STACK_PULL_TAG>, up to four at once, and
-#     tags it with its local name. A pull that fails fails it, naming the
-#     image and printing docker's error; ci-sharded's images expire
-#     (scripts/ci-expire-images.sh), so a job re-run after that finds none.
+#     tags it with its local name. A pull that fails with a transient error
+#     gets up to three tries (stack_pull_one). A pull that still fails fails
+#     it, naming the image, its tries and docker's last error. When the
+#     registry does not hold an image it says so too: ci-sharded's images
+#     expire (scripts/ci-expire-images.sh), so a job re-run after that finds
+#     none.
 #   - SKIP_IMAGE_BUILD=1: builds and pulls nothing.
 # In pull and skip mode a service a compose profile adds that docker-bake.hcl
 # does not build fails it before it pulls, since compose would build that
@@ -136,11 +139,12 @@ stack_compose_only_services() {
 }
 
 # stack_pull_images <repo dir> <registry> <tag>: pulls each image of the e2e
-# group from <registry>:<target>-<tag>, up to four at once, and tags it with
-# its local name. Fails before it tags any, naming each image it could not
-# pull with docker's error.
+# group from <registry>:<target>-<tag>, up to four at once, each with
+# stack_pull_one, and tags it with its local name. Fails before it tags any,
+# naming each image it could not pull with its tries and docker's last error,
+# and then each image the registry does not hold, which may have expired.
 stack_pull_images() {
-  local dir="$1" registry="$2" tag="$3" registry_def local_def pairs failed image name
+  local dir="$1" registry="$2" tag="$3" registry_def local_def pairs failed missing image name
   registry_def="$(STACK_REGISTRY="$registry" STACK_TAG="$tag" STACK_CACHE='' stack_print "$dir" e2e)" || return 1
   local_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" e2e)" || return 1
   pairs="$(jq -nr --argjson r "$registry_def" --argjson l "$local_def" '
@@ -148,16 +152,53 @@ stack_pull_images() {
     | "\($r.target[$t].tags[0]) \($l.target[$t].tags[0])"')" || return 1
   [ -n "$pairs" ] || { echo "stack_pull_images: docker-bake.hcl's e2e group names no image" >&2; return 1; }
   echo "Pulling $(wc -l <<<"$pairs" | tr -d ' ') images from ${registry} (tag suffix ${tag})..."
-  # Each failed pull prints one line: the image, then docker's error.
-  failed="$(cut -d' ' -f1 <<<"$pairs" | xargs -P 4 -I{} sh -c \
-    'err="$(docker pull -q "$1" 2>&1 >/dev/null)" || echo "$1: $(echo "$err" | tr "\n" " ")"' _ {})"
+  # shellcheck disable=SC2016 # $1 expands in the bash xargs starts.
+  failed="$(export -f stack_pull_one stack_pull_error
+    cut -d' ' -f1 <<<"$pairs" | xargs -P 4 -I{} bash -c 'stack_pull_one "$1"' _ {})" || true
   if [ -n "$failed" ]; then
-    echo "stack_pull_images: could not pull these images (one that has expired needs every job of its run re-run, to build it again):" >&2
-    sed 's/^/  /' <<<"$failed" >&2
+    echo "stack_pull_images: could not pull these images:" >&2
+    cut -d' ' -f2- <<<"$failed" | sed 's/^/  /' >&2
+    missing="$(awk '$1 == "missing" { print $2 }' <<<"$failed" | paste -sd ' ' -)"
+    if [ -n "$missing" ]; then
+      echo "stack_pull_images: the registry does not hold ${missing}. ci-sharded's images expire (scripts/ci-expire-images.sh), and one that has expired needs every job of its run re-run, to build it again." >&2
+    fi
     return 1
   fi
   while read -r image name; do
     docker tag "$image" "$name" || return 1
     echo "  ${name} <- ${image}"
   done <<<"$pairs"
+}
+
+# stack_pull_one <image>: pulls <image>. A pull that fails with a transient
+# error is tried again after 5 s, then after 15 s; any other error ends it at
+# once. When it fails it prints one line, the kind of docker's last error
+# (stack_pull_error), the image, how many tries it got and that error, and
+# returns 1.
+stack_pull_one() {
+  local image="$1" err kind waits=(5 15) tries=1
+  until err="$(docker pull -q "$image" 2>&1 >/dev/null)"; do
+    kind="$(stack_pull_error "$err")"
+    if [ "$kind" != transient ] || [ "$tries" -gt "${#waits[@]}" ]; then
+      echo "${kind} ${image} ($([ "$tries" -eq 1 ] && echo "1 try" || echo "${tries} tries")): $(tr '\n' ' ' <<<"$err")"
+      return 1
+    fi
+    sleep "${waits[tries - 1]}"
+    tries=$((tries + 1))
+  done
+}
+
+# stack_pull_error <docker's error>: prints the kind of a failed pull.
+# transient: an unexpected status code, a reset connection, a timeout or a 5xx
+# answer, which a later try can get past. missing: manifest unknown or not
+# found, an image the registry does not hold. other: any other error. An
+# unexpected status code is transient even when its answer says not found.
+stack_pull_error() {
+  if grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded|(^|[^0-9])5[0-9]{2} [A-Z]' <<<"$1"; then
+    echo transient
+  elif grep -qiE 'manifest unknown|not found' <<<"$1"; then
+    echo missing
+  else
+    echo other
+  fi
 }

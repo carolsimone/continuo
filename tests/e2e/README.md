@@ -226,8 +226,14 @@ image built on another names it as a build context
 (`contexts = { continuo-base = "target:continuo-base" }`), so the bake run
 builds it first. The dbt project images are tagged `STACK_DBT_TAG`, which
 defaults to the commit and the time. With `STACK_PULL_REGISTRY` and
-`STACK_PULL_TAG` set, `setup.sh` pulls the `e2e` group instead of building;
-with `SKIP_IMAGE_BUILD=1` it uses the images already in the image store. In
+`STACK_PULL_TAG` set, `setup.sh` pulls the `e2e` group instead of building.
+A pull that fails with a transient registry error (an unexpected status code,
+a reset connection, a timeout, a 5xx answer) is tried again after 5 s, then
+after 15 s. A pull that still fails, or that fails for another reason, fails
+`setup.sh`, naming each image, its tries and docker's last error. When the
+registry does not hold an image (`manifest unknown`, `not found`), the message
+adds that ci-sharded's images expire, so an expired one needs every job of its
+run re-run. With `SKIP_IMAGE_BUILD=1` it uses the images already in the image store. In
 both cases it fails, naming each one, when an image of the `e2e` group is not
 in the image store. `tests/e2e/provision-k8s-test-env.sh` builds the images it
 loads and pushes, the `provision` group of the same file. `scripts/check-stack-images.sh` (`make guards`) fails
