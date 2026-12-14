@@ -97,7 +97,7 @@ var goldenLegs = []struct {
 	// project with the fix's overlay laid over it.
 	{"seed-build-fix", model.ModeSeedBuild, func(t *testing.T) deploy.ValidationJobSpec {
 		s := goldenSeedBuild(t)
-		s.SourceOverlayURI, s.Fix = goldenFixOverlay, true
+		s.SourceOverlayURI, s.Fix, s.ChangedByFix = goldenFixOverlay, true, true
 		return s
 	}},
 	// A project's table check asks which of its tables production holds, with

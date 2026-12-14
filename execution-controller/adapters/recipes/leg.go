@@ -201,9 +201,15 @@ type legParams struct {
 // compile or a seed build, not a validation.
 func (p legParams) laysFixCode() bool { return p.SourceOverlayURI != "" }
 
-// runsFixCode reports whether p's Job runs a fix's code: a validation of a
-// node the fix changed, or a leg that lays the fix's overlay.
+// runsFixCode reports whether p's Job runs a fix's code: a validation or seed
+// build of a node or seed the fix changed, or a leg that lays the fix's overlay.
 func (p legParams) runsFixCode() bool { return p.ChangedByFix || p.laysFixCode() }
+
+// readsCandidateParseCache reports whether p's seed build may read the
+// release's candidate parse cache: always outside a fix's release check, and
+// in one only when the Job runs the fix's code, since the fix's compile wrote
+// that cache from the fix's code.
+func (p legParams) readsCandidateParseCache() bool { return !p.Fix || p.runsFixCode() }
 
 // legParamsOf maps spec onto the params of a leg's Job. A validation's or
 // seed build's node type must be one the vocabulary declares; a compile,
@@ -537,7 +543,7 @@ func seedBuildPod(p legParams, command []string, partialParsePath string) (legPl
 	// In a fix's release check the candidate parse cache was written by the
 	// fix's compile from the fix's code, so only a seed that runs the fix's
 	// code reads it; any other seed of the check parses its project itself.
-	if bucket := os.Getenv("S3_BUCKET"); bucket != "" && (!p.Fix || p.runsFixCode()) {
+	if bucket := os.Getenv("S3_BUCKET"); bucket != "" && p.readsCandidateParseCache() {
 		plan.input(recipe.File{ID: model.ParseCacheInput, Scratch: parseCacheScratch,
 			Name: path.Base(partialParsePath), Optional: true,
 			CacheKey:  "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,

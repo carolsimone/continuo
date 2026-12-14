@@ -210,8 +210,10 @@ func nearestFirstExcept(ancestors []ChangedAncestor, except []FailedNode) []Fail
 	return nodes
 }
 
-// FailedTableCheck is one project whose table check Job failed, with the
-// Job's own message, empty when it gave none.
+// FailedTableCheck is one project whose table check gave no answer the plan
+// can use: its Job failed (Detail is the Job's own message, empty when it
+// gave none), or it ended ok without an answer for some tables
+// (UnansweredTableCheck).
 type FailedTableCheck struct {
 	Project string
 	Detail  string
