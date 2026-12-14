@@ -233,8 +233,9 @@ in the image store. In pull mode, a pull that fails with a transient registry
 error (an unexpected status code, a reset connection, a timeout, a 5xx answer)
 is tried again after 5 s, then after 15 s. A pull that still fails, or that
 fails for another reason, fails `setup.sh`, naming each image, its tries and
-docker's last error. The image's name is left out when the error is read,
-so a tag such as `timeout-fix` reads as no kind of error. When the registry
+docker's last error. Docker's error is read with the image's reference, its
+repository and its tag left out, so a tag such as `ui-timeout-fix` matches no
+kind of error. When the registry
 does not hold an image (`manifest unknown`, or containerd's
 `failed to resolve reference …: not found`), the message adds that
 ci-sharded's images expire, so an expired one needs every job of its run

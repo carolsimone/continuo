@@ -194,8 +194,9 @@ stack_pull_one() {
 }
 
 # stack_pull_error_kind <image> <docker's error>: prints the kind of a failed
-# pull of <image>. It reads docker's error with <image> and its tag taken out,
-# so a name such as ui-timeout-fix or ui-run-512 matches no kind.
+# pull of <image>. It reads docker's error with <image>, its repository and
+# its tag taken out, so a name such as ui-timeout-fix or ui-run-512 matches no
+# kind.
 #   - transient: an unexpected status code, a reset connection, a timeout or a
 #     5xx status line (such as "503 Service Unavailable"), which a later try
 #     can get past. An unexpected status code is transient even when its
@@ -207,6 +208,7 @@ stack_pull_one() {
 stack_pull_error_kind() {
   local image="$1" msg="$2"
   msg="${msg//"$image"/}"
+  msg="${msg//"${image%:*}"/}"
   msg="${msg//"${image##*:}"/}"
   if grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded' <<<"$msg" ||
     grep -qE '(^|[^0-9])5[0-9]{2} [A-Z][a-z]' <<<"$msg"; then
