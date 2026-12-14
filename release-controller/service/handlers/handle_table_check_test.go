@@ -325,3 +325,34 @@ func TestHandleValidationResult_AMissingUpstreamThatFailsIsNotTheReleasesCode(t 
 	assert.Equal(t, "Could not build finance.table_b from its code, and production has no table for it. Run it, then release again.", r.FailDetail())
 	assert.Equal(t, []string{"finance.table_b"}, r.FailingNodes())
 }
+
+// A table production lacks whose own upstream is absent from the candidate
+// topology cannot be built from its code: the release is rejected
+// unbuildable_cross_project_upstream, and the leg that ended is reported as
+// the table check, once, not as a second parse.
+func TestHandleTableCheckResult_AMissingUpstreamWithAnUnbuildableUpstreamRejects(t *testing.T) {
+	deps, store := seedToParsing(t, "rTC", map[string]string{"core": "sha-core"})
+	spy := &stageSpy{}
+	deps.Telemetry = spy
+	topo := func(hash string) release.Topology {
+		return release.Topology{
+			tableCheckNode("finance.table_b", "finance", "table_b", "h-b", "ghost.table_x"),
+			tableCheckNode("core.table_c", "core", "table_c", hash, "finance.table_b"),
+		}
+	}
+	seedProd(t, deps, store, "prev", topo("h-old"), time.Unix(50, 0).UTC())
+	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		ReleaseID: "rTC", Status: "ok", TopologyRef: putTopology(t, deps, "rTC", topo("h-new")),
+	}))
+
+	require.NoError(t, answerTableCheck(context.Background(), deps, "rTC", "finance.table_b"))
+
+	r, err := store.GetRelease("rTC")
+	require.NoError(t, err)
+	assert.Equal(t, string(pkg_model.RejectReasonUnbuildableCrossProjectUpstream), r.FailReason())
+	var stages []string
+	for _, c := range spy.calls {
+		stages = append(stages, c.stage)
+	}
+	assert.Equal(t, []string{"parsing", "checking_tables"}, stages)
+}

@@ -59,7 +59,9 @@ Healable set
 | 4 | `handle_parsed_manifest.go` | topology ref zero, artifact missing, checksum corrupt | `internal_error` | no | yes |
 | 5 | `handle_parsed_manifest.go` | two nodes claim one relation | `duplicate_table` | yes | yes (identity collisions carry no `per_node`, so no heal trigger) |
 | 6 | `handle_parsed_manifest.go` | changed node's upstream absent from candidate topology | `unbuildable_cross_project_upstream` | no | yes (payload has no per-node data) |
-| 7 | `handle_validation_result.go` | any failing node or aggregate not ok | `recipe_refused` when the result says the worker refused a recipe (a node's or the schema Job's), else `candidate_schema_not_created` when it says the candidate schema could not be created, else `upstream_build_from_prod_failed` when every failed node is an unchanged upstream built from its production table (`build_from_prod`), else `validation_failed` | only `validation_failed` | yes |
+| 7 | `handle_validation_result.go` | any failing node or aggregate not ok | `recipe_refused` when the result says the worker refused a recipe (a node's or the schema Job's), else `candidate_schema_not_created` when it says the candidate schema could not be created, else `upstream_build_from_prod_failed` when every failed node is an unchanged upstream built from its production table (`build_from_prod`) or a table production lacks that the check rebuilt from its own code (`ValidationPlan.Missing`), else `validation_failed` | only `validation_failed` | yes |
+| 7a | `handle_table_check_result.go` | a table check Job failed, so the check cannot learn which tables production holds | `recipe_refused` when the result says the worker refused a table check Job's recipe, else `production_tables_not_checked` | no | yes (stage `table_check`, no `failing_nodes`, no `per_node`) |
+| 7b | `handle_table_check_result.go` | a rebuilt node of the plan the table check fixes (a table production lacks included) has an upstream absent from the candidate topology | `unbuildable_cross_project_upstream` | no | yes (payload has no per-node data) |
 | 8 | `handle_parsed_manifest.go` | a fix's release check with empty topology | `nothing_to_validate` | no | no, only `release_check.finished` |
 | 9 | none in Go | `upgrade_interrupted` appears only in a migration comment | `upgrade_interrupted` | no | not found |
 
@@ -100,15 +102,20 @@ A
 build from production that fails failed on its production table, not on the
 release's code, and `release.DecideValidationRejection` decides the rejection
 from that.
-When only builds from production failed, the reason is
+A table production lacks, which the release check rebuilt from its own
+unchanged code (`ValidationPlan.Missing`), counts the same way.
+When only such upstreams failed, the reason is
 `upstream_build_from_prod_failed`, `failing_nodes` names those nodes, and the
 detail is `Could not build <ids> from their production tables. Run them, then
-release again.` (`from its production table` and `Run it` for one node).
+release again.` (`from its production table` and `Run it` for one node), then,
+for the tables production lacks, `Could not build <ids> from their code, and
+production has no tables for them. Run them, then release again.` (`from its
+code`, `no table for it` and `Run it` for one node).
 `<ids>` names up to five nodes in id order and counts the rest (`a, b, c, d, e
 and 7 more`).
-When a built node failed
-too, the reason stays `validation_failed`, the nodes built from production leave `failing_nodes`,
-and the detail ends with that sentence.
+When a node built from the release's code failed
+too, the reason stays `validation_failed`, those upstreams leave `failing_nodes`,
+and the detail ends with those sentences.
 `failing_nodes` is sorted by id.
 
 ### Where `changed_ancestors` and `project` come from
@@ -164,7 +171,7 @@ The binding drops every reason the `reject_reason` vocabulary declares and
 marks not healable (`parse_rehearsal_failed`, `artifact_upload_failed`,
 `invalid_contract`, `invalid_artifact`, `internal_error`, `unbuildable_cross_project_upstream`,
 `nothing_to_validate`, `upgrade_interrupted`, `upstream_build_from_prod_failed`,
-`candidate_schema_not_created`, `recipe_refused`) before it reads a node, so such a rejection leaves no decision row, only a DEBUG log
+`production_tables_not_checked`, `candidate_schema_not_created`, `recipe_refused`) before it reads a node, so such a rejection leaves no decision row, only a DEBUG log
 line naming its release, stage and reason (`release rejection has no failed
 node to classify`, which every rejection that yields no failed node logs).
 An
@@ -630,7 +637,7 @@ It writes the stored rejection, unchanged, with the next round on
 
 | Situation | Dropped at |
 |---|---|
-| `parse_rehearsal_failed`, `artifact_upload_failed`, `invalid_contract`, `invalid_artifact`, `internal_error`, `upstream_build_from_prod_failed`, `candidate_schema_not_created`, `recipe_refused` | binding (the reason is not healable) |
+| `parse_rehearsal_failed`, `artifact_upload_failed`, `invalid_contract`, `invalid_artifact`, `internal_error`, `upstream_build_from_prod_failed`, `production_tables_not_checked`, `candidate_schema_not_created`, `recipe_refused` | binding (the reason is not healable) |
 | `unbuildable_cross_project_upstream`, `nothing_to_validate`, `upgrade_interrupted` | binding (or never emitted) |
 | a failed build of an unchanged upstream from production (`validation_op` `build_from_prod`) in a `validation_failed` rejection | binding (the node is skipped) |
 | a parse node whose kind is not healable | classifier (`parse:not_healable`): forwarded `unfixable` with `classifier_unhealable_parse`, handed over without a model call |

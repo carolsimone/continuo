@@ -25,8 +25,12 @@ _Avoid_: reset release, re-seed
 ### The release check
 
 **Leg**:
-One part of the release check, done in order: compile, parse, seed build, validation.
+One part of the release check, done in order: compile, parse, table check, seed build, validation.
 _Avoid_: stage, step, phase
+
+**Table check**:
+The leg that asks, before the check's plan is fixed, which of the tables the check may build from their production shape production holds. Each project that owns such a table is asked with its own login, since a login sees only the tables it may use. A table production lacks is built from its own code instead. A check that builds nothing from its production shape skips it.
+_Avoid_: probe, existence check, table lookup
 
 **Candidate schema**:
 The warehouse schema where the release check builds a candidate release's tables, apart from production's.

@@ -42,3 +42,23 @@ func benchChains(n int) release.Topology {
 	}
 	return topo
 }
+
+// BenchmarkTablesToCheck measures listing the tables a release check asks
+// production about, for a release that changes one node in the middle of the
+// chains of BenchmarkPlanValidation: 713 nodes (the size of dev's topology)
+// and ten times that.
+//
+//	go test -run '^$' -bench TablesToCheck -count 10 -benchmem ./domain/release/
+func BenchmarkTablesToCheck(b *testing.B) {
+	for _, n := range []int{713, 7130} {
+		topo := benchChains(n)
+		changed := []string{benchNodeID(n/2 - (n/2)%84 + 41)}
+		plan := release.PlanValidation(topo, changed, nil, nil)
+		b.Run(fmt.Sprintf("nodes=%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = release.TablesToCheck(topo, plan)
+			}
+		})
+	}
+}

@@ -831,6 +831,7 @@ func failFixNothingToValidate(ctx context.Context, d *Deps, u uow.UnitOfWork, r 
 // referenced by a changed node but absent from the candidate topology and
 // therefore cannot be built into the candidate schema.
 func rejectUnbuildableCrossProjectUpstream(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, releaseID string, edges []release.CrossProjectEdge, now time.Time) error {
+	ended := r.Status()
 	detail := formatCrossProjectEdges(edges)
 	if err := r.Fail(string(pkg_model.RejectReasonUnbuildableCrossProjectUpstream), detail, nil, now); err != nil {
 		return fmt.Errorf("transition to rejected: %w", err)
@@ -857,7 +858,7 @@ func rejectUnbuildableCrossProjectUpstream(ctx context.Context, d *Deps, u uow.U
 		return fmt.Errorf("commit: %w", err)
 	}
 	// Parse phase succeeded; the release is rejected at validation-policy level, not parse level.
-	d.Telemetry.ReleaseParseCompleted(ctx, releaseID, true, r.StageDuration(releasecheck.StatusParsing))
+	recordLegEnded(ctx, d, r, ended)
 	recordTerminalTelemetry(ctx, d, r, 0)
 	return nil
 }

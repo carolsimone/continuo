@@ -538,3 +538,21 @@ func TestEvidenceFromRejected_CarriesChangedAncestorsWithTheirLocation(t *testin
 		{NodeID: "s.v", FilePath: "models/v.sql", Project: "svc-b", Depth: 2},
 	}, got[0].ChangedAncestors)
 }
+
+// A validation rejection names in failing_nodes only the nodes that failed on
+// the release's code. A table production lacks, which the check built from
+// its own unchanged code (validation_op build_from_sql), that failed too is in
+// per_node alone: no change to the release's code fixes it, so it yields no
+// evidence.
+func TestEvidenceFromRejected_SkipsAFailedNodeTheValidationRejectionDoesNotName(t *testing.T) {
+	raw := []byte(`{"release_id":"rel-1","stage":"validation","reason":"validation_failed",
+		"repo":"o/r","commit_sha":"sha","failing_nodes":["core.table_c"],
+		"per_node":[
+			{"node_id":"core.table_c","status":"failed","validation_op":"build_from_sql","dbt_log_uri":"s3://b/c.log"},
+			{"node_id":"finance.table_b","status":"failed","validation_op":"build_from_sql","dbt_log_uri":"s3://b/b.log"}
+		]}`)
+	evs, err := evidenceFromRejected(raw)
+	require.NoError(t, err)
+	require.Len(t, evs, 1, "the upstream production lacks is never fixed")
+	assert.Equal(t, "core.table_c", evs[0].NodeID)
+}

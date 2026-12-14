@@ -34,8 +34,11 @@ type rejectedPayload struct {
 	// release event at all — so it appears only on a message another producer
 	// left in the backlog. The field exists solely so such a message is
 	// dropped (see evidenceFromRejected) rather than misclassified.
-	Shadow  bool `json:"shadow"`
-	PerNode []struct {
+	Shadow bool `json:"shadow"`
+	// FailingNodes names the nodes the rejection is for; absent (nil) in a
+	// payload that names none.
+	FailingNodes []string `json:"failing_nodes"`
+	PerNode      []struct {
 		NodeID               string `json:"node_id"`
 		Status               string `json:"status"`
 		DBTLogURI            string `json:"dbt_log_uri"`
@@ -151,7 +154,9 @@ func sourceFromPayload(stage, reason string) (pkg_model.RemediationSource, bool)
 // is round 1, and a retry stamps its own round on the evidence. Nodes with
 // status != "failed" are skipped, and so is a node the release check built
 // empty from its production table (build_from_prod): its failure points at
-// that production table, which no change to the release's code fixes. A
+// that production table, which no change to the release's code fixes. So is
+// a failed node a validation rejection's failing_nodes leaves out, such as an
+// upstream production has no table for, built from its own unchanged code. A
 // rejection whose reason the contract declares and marks not healable yields
 // no evidence at all.
 // The Source field is derived from the payload's stage field; when stage is
@@ -197,9 +202,24 @@ func evidenceFromRejected(raw []byte) ([]failure.FailureEvidence, error) {
 		return nil, nil
 	}
 
+	// A validation rejection names in failing_nodes only the nodes that failed
+	// on the release's code: a failed node it leaves out is an unchanged
+	// upstream (built from its production table, or from its own code because
+	// production has no table for it), which no change to the release's code
+	// fixes.
+	named := map[string]bool{}
+	for _, id := range p.FailingNodes {
+		named[id] = true
+	}
+	notTheReleasesCode := func(nodeID string) bool {
+		return src == pkg_model.RemediationSourceValidation && p.FailingNodes != nil && !named[nodeID]
+	}
 	out := make([]failure.FailureEvidence, 0, len(p.PerNode))
 	for _, n := range p.PerNode {
 		if n.Status != "failed" || pkg_model.ValidationOp(n.ValidationOp) == pkg_model.ValidationOpBuildFromProd {
+			continue
+		}
+		if notTheReleasesCode(n.NodeID) {
 			continue
 		}
 		out = append(out, failure.FailureEvidence{
