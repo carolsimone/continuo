@@ -191,14 +191,14 @@ func handleSeedBuildOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releas
 
 	// Recompute the rebuilt-from-candidate set to identify the just-built seeds
 	// and exclude them from the validation leg (they are already in the candidate
-	// schema). rebuiltFromCandidateFor derives it as the parse leg did, so a
+	// schema). candidateBuildSetsFor derives it as the parse leg did, so a
 	// fix's release check identifies the same built seeds and assigns the same
 	// per-node build strategy here as it did when it requested the seed build.
 	prod, err := liveReleaseTopology(ctx, d, u)
 	if err != nil {
 		return err
 	}
-	rebuiltFromCandidate, changedByFix, err := rebuiltFromCandidateFor(ctx, d, u, r, topo, prod, allIDs)
+	rebuiltFromCandidate, changedByFix, err := candidateBuildSetsFor(ctx, d, u, r, topo, prod, allIDs)
 	if err != nil {
 		return err
 	}

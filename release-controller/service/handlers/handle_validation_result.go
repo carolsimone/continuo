@@ -285,7 +285,7 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	}
 	// Which validation nodes were built from their own candidate code; every
 	// other validation node was built empty from its production table.
-	rebuilt, _, err := rebuiltFromCandidateFor(ctx, d, u, r, topo, prod, r.ValidationNodeIDs())
+	rebuilt, _, err := candidateBuildSetsFor(ctx, d, u, r, topo, prod, r.ValidationNodeIDs())
 	if err != nil {
 		return err
 	}

@@ -482,7 +482,7 @@ func changedNodeIDsFor(ctx context.Context, u uow.UnitOfWork, d *Deps, r *releas
 	return scope, contextRebuilds, nil
 }
 
-// rebuiltFromCandidateFor derives, for a check whose validation set is already
+// candidateBuildSetsFor derives, for a check whose validation set is already
 // chosen, the set of validation nodes built from their own candidate code
 // (release.RebuiltFromCandidateSet over the check's scope closure and context
 // rebuilds), and the nodes the fix changed (nodesTheFixChanged). The
@@ -491,7 +491,7 @@ func changedNodeIDsFor(ctx context.Context, u uow.UnitOfWork, d *Deps, r *releas
 // tell a node checked from its own code from an unchanged upstream built from
 // production. Both derive them exactly as the parse leg did when it requested
 // the check, so every leg names the same validation op and login for a node.
-func rebuiltFromCandidateFor(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, topo, prod release.Topology, validationIDs []string) (rebuilt, changedByFix map[string]bool, err error) {
+func candidateBuildSetsFor(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, topo, prod release.Topology, validationIDs []string) (rebuilt, changedByFix map[string]bool, err error) {
 	scope, contextRebuilds, err := changedNodeIDsFor(ctx, u, d, r, topo, prod)
 	if err != nil {
 		return nil, nil, err

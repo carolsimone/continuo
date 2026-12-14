@@ -585,29 +585,31 @@ func TestHandleSeedBuildResult_Fix_SeedOnlyOK_PassesNoReleaseEvents_FinishedEmit
 // verify login; a candidate release's marks none.
 func TestHandleSeedBuildResult_OKValidationRequestNamesTheProjectAndMarksTheNodesTheFixChanged(t *testing.T) {
 	for _, fix := range []bool{true, false} {
-		releaseID := fmt.Sprintf("rel-seed-mark-%t", fix)
-		var deps *handlers.Deps
-		var store *fakeStore
-		if fix {
-			deps, store = putSeedBuildingFix(t, releaseID, "svc-fin", topoSeedPlusModel())
-		} else {
-			deps, store = newTestDeps(t)
-			putSeedBuildingRelease(t, store, deps, releaseID, topoSeedPlusModel())
-		}
+		t.Run(fmt.Sprintf("fix=%t", fix), func(t *testing.T) {
+			releaseID := fmt.Sprintf("rel-seed-mark-%t", fix)
+			var deps *handlers.Deps
+			var store *fakeStore
+			if fix {
+				deps, store = putSeedBuildingFix(t, releaseID, "svc-fin", topoSeedPlusModel())
+			} else {
+				deps, store = newTestDeps(t)
+				putSeedBuildingRelease(t, store, deps, releaseID, topoSeedPlusModel())
+			}
 
-		require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
-			ReleaseID: releaseID, Status: "ok",
-		}))
+			require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
+				ReleaseID: releaseID, Status: "ok",
+			}))
 
-		entry := findEntry(t, store, streams.ValidationRequestedV1)
-		var payload map[string]any
-		require.NoError(t, json.Unmarshal(entry.Payload, &payload))
-		assert.Equal(t, "svc-fin", payload["project"], releaseID)
-		assert.Equal(t, fix, payload["fix"], releaseID)
-		nodes := decodeValidationNodes(t, entry)
-		require.Len(t, nodes, 1, releaseID)
-		assert.Equal(t, "model.fin.report", nodes[0]["unique_id"])
-		assert.Equal(t, fix, nodes[0]["changed_by_fix"] == true, releaseID)
+			entry := findEntry(t, store, streams.ValidationRequestedV1)
+			var payload map[string]any
+			require.NoError(t, json.Unmarshal(entry.Payload, &payload))
+			assert.Equal(t, "svc-fin", payload["project"], releaseID)
+			assert.Equal(t, fix, payload["fix"], releaseID)
+			nodes := decodeValidationNodes(t, entry)
+			require.Len(t, nodes, 1, releaseID)
+			assert.Equal(t, "model.fin.report", nodes[0]["unique_id"])
+			assert.Equal(t, fix, nodes[0]["changed_by_fix"] == true, releaseID)
+		})
 	}
 }
 

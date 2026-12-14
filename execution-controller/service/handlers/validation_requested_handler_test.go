@@ -232,10 +232,10 @@ func TestValidationRequestedHandler_ThreadsTheCandidateTables(t *testing.T) {
 	assert.Equal(t, [][2]string{{"core", "stg_orders"}}, cmd.ToValidationJobSpec().CandidateTables)
 }
 
-// Every row of a validation request names the project the release check
-// releases, whose roles its Job runs with, beside the project of its node, and
-// carries the fix mark; the schema Job that creates the candidate schema runs
-// with the releasing project's login too.
+// Every row of a validation request keeps the project the release check
+// releases beside the project of its node, and carries the fix mark; the
+// schema Job that creates the candidate schema runs with the releasing
+// project's login.
 func TestValidationRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixMark(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}

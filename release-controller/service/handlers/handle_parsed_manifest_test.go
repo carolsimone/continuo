@@ -2975,8 +2975,9 @@ func TestHandleParsedManifest_ARebaselineStoresNoNotices(t *testing.T) {
 }
 
 // Every leg request names the project the release check releases, whose
-// roles every Job of the leg runs with, and says whether the check is a
-// fix's, whose code runs with the project's verify login.
+// roles its compile and schema Jobs run with, and says whether the check is a
+// fix's; a fix's validation request marks the node the fix changed, whose
+// Job runs the fix's code with the releasing project's verify login.
 func TestHandleParsedManifest_LegRequestsNameTheReleasingProjectAndTheFixMark(t *testing.T) {
 	seedTopo := release.Topology{
 		{UniqueID: "seed.core.fx", ProjectName: "core", NodeType: "dbt-seed", SchemaName: "analytics", TableName: "fx", ContentHash: "hash-fx-NEW"},

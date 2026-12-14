@@ -8,8 +8,8 @@ import (
 )
 
 // A validation or seed-build request names the project the release check
-// releases, whose roles every Job of the leg runs with, whichever project
-// each node belongs to, and marks a fix's release check; a request that names
+// releases, whose roles its schema Jobs and the Jobs that run a fix's code
+// run with, and marks a fix's release check; a request that names
 // no releasing project (as a release-controller of the previous version
 // sends) parses with none, and the handler takes the project of the release's compile.
 func TestALegRequestCarriesTheReleasingProjectAndTheFixMark(t *testing.T) {
