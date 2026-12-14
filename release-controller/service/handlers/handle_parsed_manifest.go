@@ -384,7 +384,7 @@ func requestCandidateBuild(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 	validationIDs := plan.NodeIDs
 	seedIDs := newChangedSeedIDs(topo, validationIDs, plan.Rebuilt)
 	if len(seedIDs) > 0 {
-		return emitSeedBuildRequested(ctx, d, u, r, releaseID, ref, topo, validationIDs, seedIDs, dependentsChecks, changedByFix, ended, now)
+		return emitSeedBuildRequested(ctx, d, u, r, ref, topo, validationIDs, seedIDs, dependentsChecks, changedByFix, ended, now)
 	}
 
 	if err := r.TransitionToValidating(ref, validationIDs, now); err != nil {
@@ -611,8 +611,9 @@ func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsCh
 // emits seed.build.requested:v1 with ONLY the seed nodes, and commits.
 // dependentsChecks holds the report-mode dependents check of each noticed seed.
 func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check,
-	releaseID string, ref release.TopologyRef, topo release.Topology, validationIDs, seedIDs []string,
+	ref release.TopologyRef, topo release.Topology, validationIDs, seedIDs []string,
 	dependentsChecks map[string]*seedreload.DependentsCheck, changedByFix map[string]bool, ended releasecheck.Status, now time.Time) error {
+	releaseID := r.ID()
 
 	if err := r.TransitionToSeedBuilding(ref, validationIDs, now); err != nil {
 		return fmt.Errorf("transition to seed building: %w", err)
@@ -634,8 +635,9 @@ func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 		"seed_ids_in_order": seedIDs,
 	}
 	// A fix's release check carries the overlay of proposed source files; the
-	// seed Job lays it over the checked-in project so a fixed seed CSV is what
-	// gets loaded. Omitted entirely for a candidate release.
+	// Job of each seed the fix changed (changed_by_fix) lays it over the
+	// checked-in project so a fixed seed CSV is what gets loaded. Omitted
+	// entirely for a candidate release.
 	if uri := r.SourceOverlayURI(); uri != "" {
 		body["source_overlay_uri"] = uri
 	}

@@ -8,14 +8,14 @@ import (
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 )
 
-// ownerPicture is a chain across three projects, where core's table_c reads
+// threeProjectChain is a chain across three projects, where core's table_c reads
 // two finance tables and one of them reads a table of project other:
 //
 //	OTHER          FINANCE                 CORE
 //	table_xx ──> table_b ──┐
 //	             table_a ──┴──> table_c (changed) ──> table_d
 //	             table_b ──────> table_e (another reader of table_b)
-func ownerPicture() release.Topology {
+func threeProjectChain() release.Topology {
 	return release.Topology{
 		planNode("other.table_xx", "other"),
 		planNode("finance.table_a", "finance"),
@@ -30,7 +30,7 @@ func ownerPicture() release.Topology {
 // and copies table_a and table_xx, which table_c and table_b read; table_e,
 // another reader of table_b, is not built.
 func TestPlanValidation_AnUpstreamProductionLacksIsBuiltFromItsCode(t *testing.T) {
-	plan := release.PlanValidation(ownerPicture(), []string{"core.table_c"}, nil, []string{"finance.table_b"})
+	plan := release.PlanValidation(threeProjectChain(), []string{"core.table_c"}, nil, []string{"finance.table_b"})
 
 	assert.Equal(t, []string{"core.table_c", "core.table_d", "finance.table_a", "finance.table_b", "other.table_xx"}, plan.NodeIDs)
 	assert.Equal(t, map[string]bool{"core.table_c": true, "core.table_d": true, "finance.table_b": true}, plan.Rebuilt)
@@ -40,7 +40,7 @@ func TestPlanValidation_AnUpstreamProductionLacksIsBuiltFromItsCode(t *testing.T
 // With production holding every table, the plan is the plan of a check that
 // asked nothing: table_a and table_b are copied, table_xx is not touched.
 func TestPlanValidation_NothingMissingCopiesOneStepUp(t *testing.T) {
-	plan := release.PlanValidation(ownerPicture(), []string{"core.table_c"}, nil, nil)
+	plan := release.PlanValidation(threeProjectChain(), []string{"core.table_c"}, nil, nil)
 
 	assert.Equal(t, []string{"core.table_c", "core.table_d", "finance.table_a", "finance.table_b"}, plan.NodeIDs)
 	assert.Equal(t, map[string]bool{"core.table_c": true, "core.table_d": true}, plan.Rebuilt)
@@ -51,7 +51,7 @@ func TestPlanValidation_NothingMissingCopiesOneStepUp(t *testing.T) {
 // table_b. table_b, built from its code, reads
 // it where it is, so the check builds nothing of it.
 func TestPlanValidation_AMissingUpstreamReadsATableOutsideContinuoWhereItIs(t *testing.T) {
-	topo := ownerPicture()
+	topo := threeProjectChain()
 	topo[0] = unknownExternalProbe()
 	topo[2].UpstreamUniqueIDs = []string{"raw.external_probe"}
 
@@ -64,7 +64,7 @@ func TestPlanValidation_AMissingUpstreamReadsATableOutsideContinuoWhereItIs(t *t
 // A missing upstream whose own upstream is missing too: both are built from
 // their code, and the check reaches the source above them.
 func TestPlanValidation_AChainOfMissingUpstreamsIsBuiltFromItsCode(t *testing.T) {
-	topo := append(ownerPicture(), planNode("other.source", "other"))
+	topo := append(threeProjectChain(), planNode("other.source", "other"))
 	topo[0].UpstreamUniqueIDs = []string{"other.source"}
 
 	plan := release.PlanValidation(topo, []string{"core.table_c"}, nil, []string{"finance.table_b", "other.table_xx"})
@@ -77,7 +77,7 @@ func TestPlanValidation_AChainOfMissingUpstreamsIsBuiltFromItsCode(t *testing.T)
 // A missing table the plan does not read changes nothing: the check builds
 // only what its rebuilt nodes read.
 func TestPlanValidation_AMissingTableNothingReadsIsNotBuilt(t *testing.T) {
-	plan := release.PlanValidation(ownerPicture(), []string{"core.table_c"}, nil, []string{"other.table_xx"})
+	plan := release.PlanValidation(threeProjectChain(), []string{"core.table_c"}, nil, []string{"other.table_xx"})
 
 	assert.Equal(t, []string{"core.table_c", "core.table_d", "finance.table_a", "finance.table_b"}, plan.NodeIDs)
 	assert.Empty(t, plan.Missing)
@@ -86,7 +86,7 @@ func TestPlanValidation_AMissingTableNothingReadsIsNotBuilt(t *testing.T) {
 // finance's fx_rates_latest is in the live release but was never
 // built in production; core changes a node to read it. The check builds
 // fx_rates_latest from its code and copies the seed it reads.
-func TestPlanValidation_CaseC_AnUpstreamNeverBuiltInProductionIsBuiltFromItsCode(t *testing.T) {
+func TestPlanValidation_AnUpstreamNeverBuiltInProductionIsBuiltFromItsCode(t *testing.T) {
 	seed := planNode("finance.seed_fx_rates_eur", "finance")
 	seed.NodeType = "dbt-seed"
 	topo := release.Topology{
@@ -105,7 +105,7 @@ func TestPlanValidation_CaseC_AnUpstreamNeverBuiltInProductionIsBuiltFromItsCode
 // from its production shape, grouped by the project that owns it, so one
 // table check settles the plan whatever production lacks.
 func TestTablesToCheck_AsksEachOwnerAboutEveryTableAboveTheRebuiltNodes(t *testing.T) {
-	topo := ownerPicture()
+	topo := threeProjectChain()
 	plan := release.PlanValidation(topo, []string{"core.table_c"}, nil, nil)
 
 	got := release.TablesToCheck(topo, plan)
@@ -118,7 +118,7 @@ func TestTablesToCheck_AsksEachOwnerAboutEveryTableAboveTheRebuiltNodes(t *testi
 
 // A table outside continuo is never asked about: nothing builds it.
 func TestTablesToCheck_LeavesOutATableOutsideContinuo(t *testing.T) {
-	topo := ownerPicture()
+	topo := threeProjectChain()
 	topo[0] = unknownExternalProbe()
 	topo[2].UpstreamUniqueIDs = []string{"raw.external_probe"}
 	plan := release.PlanValidation(topo, []string{"core.table_c"}, nil, nil)

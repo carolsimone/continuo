@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
@@ -226,7 +225,7 @@ func missingTables(asked []release.ProjectTables, answers []ProjectTableCheck) (
 			}
 		}
 		if len(silent) > 0 {
-			unanswered = append(unanswered, release.FailedTableCheck{Project: p.Project, Detail: "no answer for " + strings.Join(silent, ", ")})
+			unanswered = append(unanswered, release.UnansweredTableCheck(p.Project, silent))
 		}
 	}
 	return missing, unanswered

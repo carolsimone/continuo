@@ -105,9 +105,9 @@ var goldenLegs = []struct {
 	{"table-check", model.ModeTableCheck, func(t *testing.T) deploy.ValidationJobSpec {
 		goldenDbtRun(t)
 		return deploy.ValidationJobSpec{
-			JobName: "validate-rel-669e6eb5-table-check-finance-1a2b3c4d", ReleaseID: goldenLegRelease, NodeID: "finance",
-			ProjectName: "finance", ReleaseProject: "sales",
-			Tables: []string{"finance.fx_rates", "finance.fx_rates_latest"},
+			JobName: "validate-rel-669e6eb5-table-check-sales-1a2b3c4d", ReleaseID: goldenLegRelease, NodeID: "sales",
+			ProjectName: "sales", ReleaseProject: "core",
+			Tables: []string{"analytics.fx_rates", "analytics.fx_rates_latest"},
 		}
 	}},
 	{"compile", model.ModeCompile, goldenCompile},
@@ -403,7 +403,7 @@ func TestATableChecksJobAsksWithItsProjectsLogin(t *testing.T) {
 		}
 		plan, err := goldenBuilder().LegRecipe(c.mode, c.spec(t))
 		require.NoError(t, err)
-		assert.Equal(t, "finance", plan.Recipe.Job.Project)
+		assert.Equal(t, "sales", plan.Recipe.Job.Project, "the owner's project, not the releasing project core")
 		assert.Equal(t, recipe.KindValidation, plan.Recipe.Job.Kind)
 		require.Len(t, plan.Recipe.Containers, 1)
 		main := plan.Recipe.Containers[0]
@@ -412,8 +412,8 @@ func TestATableChecksJobAsksWithItsProjectsLogin(t *testing.T) {
 			env[e.Name] = e.Value
 		}
 		assert.Equal(t, "tables_exist", env["VALIDATION_OP"])
-		assert.Equal(t, `["finance.fx_rates","finance.fx_rates_latest"]`, env["TABLES"])
-		assert.Equal(t, "finance", env["NODE_ID"])
+		assert.Equal(t, `["analytics.fx_rates","analytics.fx_rates_latest"]`, env["TABLES"])
+		assert.Equal(t, "sales", env["NODE_ID"])
 		assert.NotContains(t, env, "DBT_TARGET_SCHEMA", "a table check names no candidate schema")
 		assert.Equal(t, []recipe.Role{warehouseRole}, main.Roles)
 	}
@@ -436,7 +436,7 @@ func TestAFixsSeedBuildRunsTheFixsLoginOnlyForASeedTheFixChanged(t *testing.T) {
 	}
 
 	changed := goldenSeedBuild(t)
-	changed.Fix, changed.SourceOverlayURI = true, goldenFixOverlay
+	changed.Fix, changed.ChangedByFix, changed.SourceOverlayURI = true, true, goldenFixOverlay
 	plan, err = goldenBuilder().LegRecipe(model.ModeSeedBuild, changed)
 	require.NoError(t, err)
 	assert.Equal(t, "sales", plan.Recipe.Job.Project)
@@ -445,4 +445,31 @@ func TestAFixsSeedBuildRunsTheFixsLoginOnlyForASeedTheFixChanged(t *testing.T) {
 		verify = verify || slices.Contains(c.Roles, recipe.Role{Name: pkgmodel.SecretRoleWarehouseVerify})
 	}
 	assert.True(t, verify, "the seed the fix changed loads with the verify login")
+}
+
+// In a fix's release check the project's candidate parse cache was written
+// by the fix's compile, from the fix's code. A seed the fix did not change
+// runs with its project's warehouse login, so its Job never reads that cache
+// (dbt parses the project itself); a seed the fix changed reads it, with the
+// verify login.
+func TestAFixsUnchangedSeedReadsNoParseCacheTheFixsCompileWrote(t *testing.T) {
+	unchanged := goldenSeedBuild(t)
+	unchanged.Fix = true
+	plan, err := goldenBuilder().LegRecipe(model.ModeSeedBuild, unchanged)
+	require.NoError(t, err)
+	assert.NotContains(t, plan.Files, model.ParseCacheInput)
+	for _, in := range plan.Recipe.Inputs {
+		assert.NotEqual(t, model.ParseCacheInput, in.ID)
+	}
+
+	changed := goldenSeedBuild(t)
+	changed.Fix, changed.ChangedByFix, changed.SourceOverlayURI = true, true, goldenFixOverlay
+	plan, err = goldenBuilder().LegRecipe(model.ModeSeedBuild, changed)
+	require.NoError(t, err)
+	assert.Contains(t, plan.Files, model.ParseCacheInput)
+
+	candidate := goldenSeedBuild(t)
+	plan, err = goldenBuilder().LegRecipe(model.ModeSeedBuild, candidate)
+	require.NoError(t, err)
+	assert.Contains(t, plan.Files, model.ParseCacheInput, "a candidate release's seed reads its compile's parse cache")
 }

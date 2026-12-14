@@ -26,13 +26,13 @@ func tableCheckNode(id, project, table, hash string, ups ...string) release.Node
 	}
 }
 
-// ownerPictureTopology is a chain across three projects, with core's table_c
+// threeProjectChain is a chain across three projects, with core's table_c
 // changed against production:
 //
 //	OTHER          FINANCE                 CORE
 //	table_xx ──> table_b ──┐
 //	             table_a ──┴──> table_c (changed)
-func ownerPictureTopology(tableCHash string) release.Topology {
+func threeProjectChain(tableCHash string) release.Topology {
 	return release.Topology{
 		tableCheckNode("other.table_xx", "other", "table_xx", "h-xx"),
 		tableCheckNode("finance.table_a", "finance", "table_a", "h-a"),
@@ -41,14 +41,14 @@ func ownerPictureTopology(tableCHash string) release.Topology {
 	}
 }
 
-// parsedOwnerPicture drives core's release rTC through its parse, with
+// parsedThreeProjectChain drives core's release rTC through its parse, with
 // production holding the picture before table_c changed.
-func parsedOwnerPicture(t *testing.T) (*handlers.Deps, *fakeStore) {
+func parsedThreeProjectChain(t *testing.T) (*handlers.Deps, *fakeStore) {
 	t.Helper()
 	deps, store := seedToParsing(t, "rTC", map[string]string{"core": "sha-core"})
-	seedProd(t, deps, store, "prev", ownerPictureTopology("h-c-old"), time.Unix(50, 0).UTC())
+	seedProd(t, deps, store, "prev", threeProjectChain("h-c-old"), time.Unix(50, 0).UTC())
 	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
-		ReleaseID: "rTC", Status: "ok", TopologyRef: putTopology(t, deps, "rTC", ownerPictureTopology("h-c-new")),
+		ReleaseID: "rTC", Status: "ok", TopologyRef: putTopology(t, deps, "rTC", threeProjectChain("h-c-new")),
 	}))
 	return deps, store
 }
@@ -78,7 +78,7 @@ func answer(missing ...string) handlers.HandleTableCheckResultInput {
 // table.check.requested:v1 names every table above the rebuilt node, grouped
 // by project. Nothing is planned yet.
 func TestHandleParsedManifest_AsksProductionWhichTablesItHoldsBeforeItPlans(t *testing.T) {
-	_, store := parsedOwnerPicture(t)
+	_, store := parsedThreeProjectChain(t)
 
 	r, err := store.GetRelease("rTC")
 	require.NoError(t, err)
@@ -105,7 +105,7 @@ func TestHandleParsedManifest_AsksProductionWhichTablesItHoldsBeforeItPlans(t *t
 // Production holds every table: the check plans as if nothing was asked,
 // copying only what the rebuilt node reads, and keeps the empty answer.
 func TestHandleTableCheckResult_NothingMissingCopiesWhatTheRebuiltNodeReads(t *testing.T) {
-	deps, store := parsedOwnerPicture(t)
+	deps, store := parsedThreeProjectChain(t)
 
 	require.NoError(t, handlers.HandleTableCheckResult(context.Background(), deps, answer()))
 
@@ -124,7 +124,7 @@ func TestHandleTableCheckResult_NothingMissingCopiesWhatTheRebuiltNodeReads(t *t
 // code with finance's login, after copying table_xx with other's, and copies
 // table_a; core's table_c waits for both.
 func TestHandleTableCheckResult_BuildsFromItsCodeATableProductionLacks(t *testing.T) {
-	deps, store := parsedOwnerPicture(t)
+	deps, store := parsedThreeProjectChain(t)
 
 	require.NoError(t, handlers.HandleTableCheckResult(context.Background(), deps, answer("finance.table_b")))
 
@@ -152,7 +152,7 @@ func TestHandleTableCheckResult_BuildsFromItsCodeATableProductionLacks(t *testin
 // release is rejected production_tables_not_checked, which no change to its
 // code fixes, with the Job's message.
 func TestHandleTableCheckResult_AFailedTableCheckRejectsTheRelease(t *testing.T) {
-	deps, store := parsedOwnerPicture(t)
+	deps, store := parsedThreeProjectChain(t)
 	in := answer()
 	in.Status = "failed"
 	in.Projects[1] = handlers.ProjectTableCheck{Project: "other", Status: "failed", ErrorDetail: "warehouse_unreachable: connection refused"}
@@ -173,7 +173,7 @@ func TestHandleTableCheckResult_AFailedTableCheckRejectsTheRelease(t *testing.T)
 // The worker refused the recipe of a table check Job by a rule of its own
 // settings: the release is rejected recipe_refused with the worker's sentence.
 func TestHandleTableCheckResult_ARefusedRecipeRejectsRecipeRefused(t *testing.T) {
-	deps, store := parsedOwnerPicture(t)
+	deps, store := parsedThreeProjectChain(t)
 	in := answer()
 	in.Status = "failed"
 	in.RecipeRefused = true
@@ -191,7 +191,7 @@ func TestHandleTableCheckResult_ARefusedRecipeRejectsRecipeRefused(t *testing.T)
 // A result for a check that is no longer waiting for one (a redelivery after
 // the check went on) changes nothing.
 func TestHandleTableCheckResult_IgnoresAResultForACheckNotWaitingForOne(t *testing.T) {
-	deps, store := parsedOwnerPicture(t)
+	deps, store := parsedThreeProjectChain(t)
 	require.NoError(t, handlers.HandleTableCheckResult(context.Background(), deps, answer()))
 	before := len(outboxEntries(store))
 
@@ -306,7 +306,7 @@ func answerTableCheck(ctx context.Context, d *handlers.Deps, releaseID string, m
 // upstream_build_from_prod_failed, which remediation does not try to fix, and
 // the detail says production has no table for it.
 func TestHandleValidationResult_AMissingUpstreamThatFailsIsNotTheReleasesCode(t *testing.T) {
-	deps, store := parsedOwnerPicture(t)
+	deps, store := parsedThreeProjectChain(t)
 	require.NoError(t, handlers.HandleTableCheckResult(context.Background(), deps, answer("finance.table_b")))
 	seedValidationNodes(t, deps, "rTC", []handlers.NodeResult{
 		{NodeID: "other.table_xx", Status: "ok"},
@@ -362,7 +362,7 @@ func TestHandleTableCheckResult_AMissingUpstreamWithAnUnbuildableUpstreamRejects
 // unknown: the release is rejected production_tables_not_checked, never
 // planned as if production held the table.
 func TestHandleTableCheckResult_AnUnansweredTableRejectsTheRelease(t *testing.T) {
-	deps, store := parsedOwnerPicture(t)
+	deps, store := parsedThreeProjectChain(t)
 	in := answer()
 	in.Projects[0].Tables = in.Projects[0].Tables[:1] // finance answers for table_a alone
 

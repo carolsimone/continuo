@@ -102,7 +102,7 @@ const (
 	RejectReasonUpgradeInterrupted RejectReason = "upgrade_interrupted"
 	// RejectReasonUpstreamBuildFromProdFailed — the release check could not build an unchanged upstream, from its production table or, when production has no table for it, from its own code; a run of that node, not a code change, settles it.
 	RejectReasonUpstreamBuildFromProdFailed RejectReason = "upstream_build_from_prod_failed"
-	// RejectReasonProductionTablesNotChecked — the release check could not learn which of the tables it may build from their production shape production holds, so it could not plan its candidate build; the detail carries the table check Job's message (an unreachable warehouse, a lookup the login may not make, an image that cannot be pulled), which no change to the release's code fixes.
+	// RejectReasonProductionTablesNotChecked — the release check could not learn which of the tables it may build from their production shape production holds, so it could not plan its candidate build; the detail names each project whose table check Job failed, with the Job's message (an unreachable warehouse, a lookup the login may not make, an image that cannot be pulled), or that gave no answer for a table it was asked about, which no change to the release's code fixes.
 	RejectReasonProductionTablesNotChecked RejectReason = "production_tables_not_checked"
 	// RejectReasonCandidateSchemaNotCreated — the release check could not create its candidate schema in the warehouse, so no node of the leg ran; the detail carries the schema Job's message (a missing right, an unreachable warehouse, an image that cannot be pulled), which no change to the release's code fixes.
 	RejectReasonCandidateSchemaNotCreated RejectReason = "candidate_schema_not_created"

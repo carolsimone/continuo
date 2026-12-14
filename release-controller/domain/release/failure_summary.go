@@ -247,3 +247,9 @@ func nameIDs(ids []string) string {
 	}
 	return list
 }
+
+// UnansweredTableCheck is a project whose table check Job ended ok but gave
+// no answer for tables, each "<schema>.<table>", that it was asked about.
+func UnansweredTableCheck(project string, tables []string) FailedTableCheck {
+	return FailedTableCheck{Project: project, Detail: "no answer for " + strings.Join(tables, ", ")}
+}

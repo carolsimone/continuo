@@ -30,8 +30,9 @@ import (
 // than misread it.
 const Version uint32 = 2
 
-// The kinds of Job a recipe describes: an attempt of a task; the three legs
-// of a release check, validation, seed build and compile; a schema Job,
+// The kinds of Job a recipe describes: an attempt of a task; three legs of a
+// release check, validation, seed build and compile (the table check leg's
+// Job is of kind validation); a schema Job,
 // which creates or drops a release check's candidate schema; and a
 // dependents drop, which drops, after a late-binding seed load, the objects
 // an operator acknowledged.

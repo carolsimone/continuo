@@ -128,7 +128,7 @@ func TestLoad_Defaults(t *testing.T) {
 	require.Equal(t, "require", cfg.Postgres.SSLMode)
 }
 
-// Validation, seed-build and compile Jobs run up to TASK_TIMEOUT_SECONDS; unset
+// Validation, seed-build, compile and table check Jobs run up to TASK_TIMEOUT_SECONDS; unset
 // selects the chart's default.
 func TestLoad_TaskTimeout(t *testing.T) {
 	setRequiredEnv(t)

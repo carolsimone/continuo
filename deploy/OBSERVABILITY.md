@@ -196,7 +196,7 @@ Dashes become underscores in Prometheus, so `run-id` becomes `label_run_id`.
 
 ### Failed Jobs that are expected
 
-Validation, seed-build and compile Jobs are all named `validate-*`. When one fails, it usually means the release was rejected, which continuo handles itself, so leave these Jobs out of your alerts.
+Validation, seed-build, compile and table check Jobs are all named `validate-*`. When one fails, it usually means the release was rejected, which continuo handles itself, so leave these Jobs out of your alerts.
 
 A failed Job stays on the cluster for `execution.jobTTLMinutes` (default 30). An alert on it can only fire during that time, so its wait must be shorter than this value.
 

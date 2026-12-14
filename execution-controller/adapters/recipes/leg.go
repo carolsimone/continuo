@@ -69,9 +69,9 @@ var legKinds = map[model.Mode]string{
 // source's header through the csv_source role. The Job names the project
 // whose roles every container runs with (legParamsOf): a validation or seed
 // build names the project its node belongs to, whose own login builds the
-// node, and a compile, a node the fix changed or a seed build of a fix's
-// release check names the releasing project, whose verify login runs the
-// fix's code (loginRole). The Job
+// node, and in a fix's release check a compile, a node the fix changed or a
+// seed build of a seed the fix changed names the releasing project, whose
+// verify login runs the fix's code (loginRole). The Job
 // carries the labels of the leg (app=dbt-job, mode, release-id, node-id,
 // project_name, and schema_name and table_name for a node), its start timeout
 // is the Builder's and its deadline the start timeout plus the leg's timeout;
@@ -142,8 +142,8 @@ type legParams struct {
 	ProjectName string
 	Project     string
 	// Fix is true for a leg of a fix's release check, and ChangedByFix for a
-	// validation node the fix changed: the containers that run the fix's code
-	// run with the releasing project's verify login.
+	// validation node or a seed the fix changed: the containers that run the
+	// fix's code run with the releasing project's verify login.
 	Fix          bool
 	ChangedByFix bool
 	SchemaName   string
@@ -184,7 +184,7 @@ type legParams struct {
 
 	// SourceOverlayURI locates the source-overlay tarball a fix's release
 	// check lays over a staged copy of the team project before dbt runs. Set
-	// only for the compile and the seed builds of a fix's release check.
+	// only for the compile and the seed builds of the seeds a fix changed.
 	SourceOverlayURI string
 
 	// DependentsCheck is the check a seed-build pod runs against the seed's
@@ -534,7 +534,10 @@ func seedBuildPod(p legParams, command []string, partialParsePath string) (legPl
 		plan.input(overlayInput(p), p.SourceOverlayURI)
 	}
 
-	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
+	// In a fix's release check the candidate parse cache was written by the
+	// fix's compile from the fix's code, so only a seed that runs the fix's
+	// code reads it; any other seed of the check parses its project itself.
+	if bucket := os.Getenv("S3_BUCKET"); bucket != "" && (!p.Fix || p.runsFixCode()) {
 		plan.input(recipe.File{ID: model.ParseCacheInput, Scratch: parseCacheScratch,
 			Name: path.Base(partialParsePath), Optional: true,
 			CacheKey:  "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,

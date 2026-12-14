@@ -1,13 +1,13 @@
 {
   "metadata": {
-    "name": "validate-rel-669e6eb5-table-check-finance-1a2b3c4d",
+    "name": "validate-rel-669e6eb5-table-check-sales-1a2b3c4d",
     "namespace": "continuo-jobs",
     "labels": {
       "app": "dbt-job",
       "continuo.dev/worker": "worker",
       "mode": "table_check",
-      "node-id": "finance",
-      "project_name": "finance",
+      "node-id": "sales",
+      "project_name": "sales",
       "release-id": "rel-669e6eb5",
       "schema_name": "",
       "table_name": ""
@@ -29,8 +29,8 @@
           "app": "dbt-job",
           "continuo.dev/worker": "worker",
           "mode": "table_check",
-          "node-id": "finance",
-          "project_name": "finance",
+          "node-id": "sales",
+          "project_name": "sales",
           "release-id": "rel-669e6eb5",
           "schema_name": "",
           "table_name": ""
@@ -53,6 +53,13 @@
               "continuo-runtime",
               "validation-op"
             ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "warehouse-sales"
+                }
+              }
+            ],
             "env": [
               {
                 "name": "RELEASE_ID",
@@ -60,15 +67,15 @@
               },
               {
                 "name": "NODE_ID",
-                "value": "finance"
+                "value": "sales"
               },
               {
                 "name": "PROJECT_NAME",
-                "value": "finance"
+                "value": "sales"
               },
               {
                 "name": "JOB_NAME",
-                "value": "validate-rel-669e6eb5-table-check-finance-1a2b3c4d"
+                "value": "validate-rel-669e6eb5-table-check-sales-1a2b3c4d"
               },
               {
                 "name": "VALIDATION_OP",
@@ -76,7 +83,7 @@
               },
               {
                 "name": "TABLES",
-                "value": "[\"finance.fx_rates\",\"finance.fx_rates_latest\"]"
+                "value": "[\"analytics.fx_rates\",\"analytics.fx_rates_latest\"]"
               }
             ],
             "resources": {},

@@ -98,8 +98,8 @@ type ValidationDeployTask struct {
 	ReleaseProject string
 	// Fix is true for a leg of a fix's release check, whose containers that
 	// run the fix's code run with the releasing project's verify login;
-	// ChangedByFix is true for a validation node the fix changed, whose Job
-	// runs the fix's code.
+	// ChangedByFix is true for a validation node or a seed the fix changed,
+	// whose Job runs the fix's code.
 	Fix          bool
 	ChangedByFix bool
 	SchemaName   string

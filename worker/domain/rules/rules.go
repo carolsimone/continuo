@@ -18,8 +18,8 @@
 //     once its stamp matched (domain/stamp), so code changed on continuo's
 //     side never runs with the tenant's login. Two kinds of container are left
 //     out: those of a Job that runs a fix's code (recipe.Job.Fix), the compile
-//     and seed builds of a fix's release check, which lay code no person has
-//     reviewed over the project by design, and those of continuo's own images, which
+//     of a fix's release check and the seed build of each seed the fix changed,
+//     which lay code no person has reviewed over the project by design, and those of continuo's own images, which
 //     read a file the recipe names no stamp for (one continuo's side wrote,
 //     such as a Python node's spec) only as data.
 //   - Shared folders: a scratch folder a container with a secret reads is
