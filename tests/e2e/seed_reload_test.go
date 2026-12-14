@@ -307,7 +307,7 @@ func cleanupSeedReload(t *testing.T, clients *testClients, releaseID string) {
 
 // releaseInFlight holds the statuses of a release whose release check has not ended.
 var releaseInFlight = map[string]bool{
-	"received": true, "compiling": true, "parsing": true, "seed_building": true, "validating": true,
+	"received": true, "compiling": true, "parsing": true, "checking_tables": true, "seed_building": true, "validating": true,
 }
 
 // waitForReleaseToEnd waits until releaseID's release check has ended:

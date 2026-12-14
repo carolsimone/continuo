@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { ReleaseListItem, ReleasesListResponse, LiveRelease, ReleaseQueueResponse } from './types';
 import { releasePillClass, reasonLabel, tryLabel } from './release-helpers';
 
-const STATUS_FILTERS = ['', 'promoted', 'rejected', 'superseded', 'validating', 'seed_building', 'parsing', 'compiling', 'received'];
+const STATUS_FILTERS = ['', 'promoted', 'rejected', 'superseded', 'validating', 'seed_building', 'checking_tables', 'parsing', 'compiling', 'received'];
 
 export default function ReleasesPanel() {
   const navigate = useNavigate();

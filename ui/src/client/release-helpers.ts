@@ -14,6 +14,7 @@ export function releasePillClass(status: string): string {
     case 'rejected':   return 'pill--failed';
     case 'validating':
     case 'seed_building':
+    case 'checking_tables':
     case 'compiling':
     case 'parsing':    return 'pill--running';
     case 'received':   return 'pill--pending';
@@ -49,13 +50,14 @@ export function fixPillClass(status: string): string {
 
 // Fixed display order of release failure stages. Matches the order
 // release-controller runs a release check's stages in (parse → compile →
-// seed_build → validation).
-export const STAGE_ORDER = ['parse', 'compile', 'seed_build', 'validation'] as const;
+// table_check → seed_build → validation).
+export const STAGE_ORDER = ['parse', 'compile', 'table_check', 'seed_build', 'validation'] as const;
 
 const STAGE_LABELS: Record<string, string> = {
   parse: 'Parse',
   compile: 'Compilation',
   seed_build: 'Seed build',
+  table_check: 'Table check',
   validation: 'Validation',
   duplicate_table: 'Duplicate table',
   invalid_sql: 'Invalid SQL',
@@ -71,6 +73,7 @@ const STAGE_LABELS: Record<string, string> = {
   // upstream_build_from_prod_failed, after reasonLabel drops its "_failed" suffix.
   upstream_build_from_prod: 'Could not build an upstream from production',
   candidate_schema_not_created: 'Candidate schema not created',
+  production_tables_not_checked: 'Could not check which tables production holds',
   recipe_refused: 'Recipe refused by the worker',
 };
 
@@ -343,7 +346,7 @@ export function groupFixes(fixes: FixDTO[]): FixGroup[] {
 // The stages a release check can pass through, in order, before it ends with
 // a terminal status (promoted/rejected/superseded for a candidate release's,
 // passed/failed for a fix's).
-const RELEASE_CHECK_STAGES = ['received', 'compiling', 'parsing', 'seed_building', 'validating'];
+const RELEASE_CHECK_STAGES = ['received', 'compiling', 'parsing', 'checking_tables', 'seed_building', 'validating'];
 
 // A stage a release check has not reached yet, with the condition on it when
 // it does not run on every path.
@@ -381,6 +384,9 @@ const KINDS_WITHOUT_COMPILE = ['python', 'ontology'];
 //   artifact (a Python project's contract bundle, the ontology file) before
 //   the release is posted, so activation goes straight to parsing;
 // - parsing: every release check;
+// - checking_tables: every kind but the ontology, whose release builds no
+//   table, and only when the check would build a table from its production
+//   shape: it asks each owning project which of those tables production holds;
 // - seed_building: dbt only, and only when the validation set holds a new or
 //   changed seed;
 // - validating: unless nothing changed against the live release (then a candidate
@@ -393,6 +399,7 @@ function releaseCheckPath(check: TimelineCheck): UpcomingStage[] {
   if (compiles) path.push({ stage: 'compiling' });
   path.push({ stage: 'parsing' });
   if (check.bootstrap) return path;
+  if (check.manifestKind !== 'ontology') path.push({ stage: 'checking_tables', condition: 'if it copies a table' });
   if (compiles) path.push({ stage: 'seed_building', condition: 'if seeds changed' });
   path.push({ stage: 'validating', condition: 'unless nothing changed' });
   return path;

@@ -122,7 +122,7 @@ func phaseOf(status string) fix.Phase {
 		return fix.PhasePassed
 	case "failed":
 		return fix.PhaseFailed
-	default: // compiling, parsing, seed_building, validating
+	default: // compiling, parsing, checking_tables, seed_building, validating
 		return fix.PhaseRunning
 	}
 }

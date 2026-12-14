@@ -9,6 +9,7 @@ describe('releasePillClass', () => {
     expect(releasePillClass('parsing')).toBe('pill--running');
     expect(releasePillClass('compiling')).toBe('pill--running');
     expect(releasePillClass('seed_building')).toBe('pill--running');
+    expect(releasePillClass('checking_tables')).toBe('pill--running');
     expect(releasePillClass('received')).toBe('pill--pending');
     expect(releasePillClass('superseded')).toBe('pill--cancelled');
   });
@@ -56,6 +57,7 @@ describe('upcomingStages', () => {
   it('previews the rest of a dbt release, naming the condition on the stages that may not run', () => {
     expect(upcomingStages(t('received', 'compiling'), { manifestKind: 'dbt' })).toEqual([
       { stage: 'parsing' },
+      { stage: 'checking_tables', condition: 'if it copies a table' },
       { stage: 'seed_building', condition: 'if seeds changed' },
       { stage: 'validating', condition: 'unless nothing changed' },
     ]);
@@ -63,13 +65,14 @@ describe('upcomingStages', () => {
   it('skips the compile leg and the seed build for a python release', () => {
     expect(upcomingStages(t('received'), { manifestKind: 'python' })).toEqual([
       { stage: 'parsing' },
+      { stage: 'checking_tables', condition: 'if it copies a table' },
       { stage: 'validating', condition: 'unless nothing changed' },
     ]);
   });
   it.each([
-    ['dbt', ['compiling', 'parsing', 'seed_building', 'validating']],
-    ['python', ['parsing', 'validating']],
-    ['an-unknown-kind', ['compiling', 'parsing', 'seed_building', 'validating']],
+    ['dbt', ['compiling', 'parsing', 'checking_tables', 'seed_building', 'validating']],
+    ['python', ['parsing', 'checking_tables', 'validating']],
+    ['an-unknown-kind', ['compiling', 'parsing', 'checking_tables', 'seed_building', 'validating']],
   ])('lists the stages ahead of a received %s release', (manifestKind, stages) => {
     expect(upcomingStages(t('received'), { manifestKind }).map(s => s.stage)).toEqual(stages);
   });
@@ -82,10 +85,12 @@ describe('upcomingStages', () => {
   });
   it('treats an unknown kind as dbt, the common one', () => {
     expect(upcomingStages(t('received', 'compiling', 'parsing'), {})).toEqual([
+      { stage: 'checking_tables', condition: 'if it copies a table' },
       { stage: 'seed_building', condition: 'if seeds changed' },
       { stage: 'validating', condition: 'unless nothing changed' },
     ]);
     expect(upcomingStages(t('received', 'compiling', 'parsing'), { manifestKind: 'an-unknown-kind' })).toEqual([
+      { stage: 'checking_tables', condition: 'if it copies a table' },
       { stage: 'seed_building', condition: 'if seeds changed' },
       { stage: 'validating', condition: 'unless nothing changed' },
     ]);

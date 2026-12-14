@@ -17,12 +17,12 @@ const n = (stage: string, node_id: string): NodeValidationResult => ({
 });
 
 describe('groupByStage', () => {
-  it('orders parse → compile → seed_build → validation and preserves node order within a stage', () => {
+  it('orders parse → compile → table_check → seed_build → validation and preserves node order within a stage', () => {
     const groups = groupByStage([
-      n('validation', 'v1'), n('compile', 'c1'), n('validation', 'v2'), n('seed_build', 's1'), n('parse', 'p1'),
+      n('validation', 'v1'), n('compile', 'c1'), n('validation', 'v2'), n('seed_build', 's1'), n('table_check', 't1'), n('parse', 'p1'),
     ]);
-    expect(groups.map(g => g.stage)).toEqual(['parse', 'compile', 'seed_build', 'validation']);
-    expect(groups[3].nodes.map(x => x.node_id)).toEqual(['v1', 'v2']);
+    expect(groups.map(g => g.stage)).toEqual(['parse', 'compile', 'table_check', 'seed_build', 'validation']);
+    expect(groups[4].nodes.map(x => x.node_id)).toEqual(['v1', 'v2']);
   });
 
   it('emits a section only for stages that have results', () => {
@@ -40,6 +40,7 @@ describe('stageLabel', () => {
   it('maps known literals to display labels and falls back to the raw value', () => {
     expect(stageLabel('compile')).toBe('Compilation');
     expect(stageLabel('seed_build')).toBe('Seed build');
+    expect(stageLabel('table_check')).toBe('Table check');
     expect(stageLabel('validation')).toBe('Validation');
     expect(stageLabel('mystery')).toBe('mystery');
   });
@@ -180,7 +181,7 @@ describe('tryReleaseCheckPhase', () => {
 describe('releaseCheckPhase', () => {
   it('maps release check statuses onto phases', () => {
     expect(releaseCheckPhase('received')).toBe('queued');
-    for (const s of ['compiling', 'parsing', 'seed_building', 'validating']) expect(releaseCheckPhase(s)).toBe('running');
+    for (const s of ['compiling', 'parsing', 'checking_tables', 'seed_building', 'validating']) expect(releaseCheckPhase(s)).toBe('running');
     expect(releaseCheckPhase('passed')).toBe('passed');
     expect(releaseCheckPhase('failed')).toBe('failed');
   });
@@ -333,16 +334,16 @@ describe('upcomingStages', () => {
   const stagesOf = (to: string, manifestKind?: string) => upcomingStages(reached(to), { manifestKind }).map(s => s.stage);
 
   it('takes a dbt release through compiling, parsing, seed building and validating', () => {
-    expect(stagesOf('received', 'dbt')).toEqual(['compiling', 'parsing', 'seed_building', 'validating']);
+    expect(stagesOf('received', 'dbt')).toEqual(['compiling', 'parsing', 'checking_tables', 'seed_building', 'validating']);
   });
 
   it('takes a release of an unknown kind down the dbt path', () => {
-    expect(stagesOf('received', 'something-new')).toEqual(['compiling', 'parsing', 'seed_building', 'validating']);
-    expect(stagesOf('received')).toEqual(['compiling', 'parsing', 'seed_building', 'validating']);
+    expect(stagesOf('received', 'something-new')).toEqual(['compiling', 'parsing', 'checking_tables', 'seed_building', 'validating']);
+    expect(stagesOf('received')).toEqual(['compiling', 'parsing', 'checking_tables', 'seed_building', 'validating']);
   });
 
   it('shows no compiling and no seed building for a python release', () => {
-    expect(stagesOf('received', 'python')).toEqual(['parsing', 'validating']);
+    expect(stagesOf('received', 'python')).toEqual(['parsing', 'checking_tables', 'validating']);
   });
 
   it('shows no compiling and no seed building for an ontology release', () => {

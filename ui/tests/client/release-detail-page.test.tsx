@@ -498,7 +498,7 @@ describe('ReleaseDetailPage — timeline preview follows the release kind', () =
     await waitFor(() => expect(screen.getByText('rel_abc')).toBeInTheDocument());
     const ghosts = Array.from(container.querySelectorAll('.release-timeline__step--upcoming .pill-sm'))
       .map(p => p.firstChild?.textContent);
-    expect(ghosts).toEqual(['parsing', 'validating']);
+    expect(ghosts).toEqual(['parsing', 'checking_tables', 'validating']);
   });
 
   it('shows no validation ahead of a bootstrap release', async () => {
