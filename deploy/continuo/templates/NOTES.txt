@@ -29,7 +29,7 @@ UPGRADE NOTES
   reloaded; a Python project is released as "python", built on
   continuo-python-runtime 0.13.0 or later. The steps are in deploy/README.md,
   "Re-baseline after a fingerprint change".
-  The default validation image is now v0.18.1.
+  The default validation image is now v0.19.0.
   An overridden dbt-commands file whose run commands parse with other --vars,
   --target, --profile, --profiles-dir or --project-dir values than its compile
   command stops execution-controller from starting, and so does one whose
@@ -68,14 +68,16 @@ UPGRADE NOTES
   buildx imagetools create, crane copy), to keep the digest. With
   global.imageRegistry "" (side-loaded images) images stay named by tag.
 
-  A validation.imageTag below v0.18.1 fails the render: a runner below v0.15.0
+  A validation.imageTag below v0.19.0 fails the render: a runner below v0.15.0
   knows neither the dependents check's op dependents_check nor build_from_prod,
   one below v0.17.0 exits 2 in a report-mode dependents check it cannot run,
   which fails the seed's load, and one below v0.18.0 cannot read the compiled
   SQL or spec a validation Job stages for it, so every release check of a
   changed node fails, and on Postgres one below v0.18.1 runs CREATE SCHEMA
   with a project's verify login, which may create none, so every fix's release
-  check fails. Re-pin it to v0.18.1 or later, or drop the
+  check fails, and one below v0.19.0 knows no tables_exist op, which a release
+  check runs before it plans, so every release check that copies a table
+  fails. Re-pin it to v0.19.0 or later, or drop the
   override to track the chart's default (an upgrade with --reuse-values keeps
   the earlier chart's default: use --reset-then-reuse-values). A components
   entry that sets VALIDATION_IMAGE to anything but __VALIDATION_IMAGE__ fails

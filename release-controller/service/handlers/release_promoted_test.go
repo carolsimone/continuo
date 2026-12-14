@@ -24,7 +24,7 @@ func promoteCandidate(t *testing.T, deps *handlers.Deps, releaseID string, topo 
 	require.NoError(t, handlers.HandleCompileResult(ctx, deps, handlers.HandleCompileResultInput{ReleaseID: releaseID, Status: "ok"}))
 	ref, err := deps.Topologies.Write(ctx, releaseID, topo)
 	require.NoError(t, err)
-	require.NoError(t, handlers.HandleParsedManifest(ctx, deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(ctx, deps, handlers.HandleParsedManifestInput{
 		ReleaseID: releaseID, Status: "ok", TopologyRef: ref,
 	}))
 	results := make([]handlers.NodeResult, 0, len(topo))
@@ -101,7 +101,7 @@ func TestPromote_BootstrapListsTheExactDiff(t *testing.T) {
 	require.NoError(t, handlers.HandleCompileResult(ctx, deps, handlers.HandleCompileResultInput{ReleaseID: "rBoot", Status: "ok"}))
 	ref, err := deps.Topologies.Write(ctx, "rBoot", release.Topology{{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}}})
 	require.NoError(t, err)
-	require.NoError(t, handlers.HandleParsedManifest(ctx, deps, handlers.HandleParsedManifestInput{ReleaseID: "rBoot", Status: "ok", TopologyRef: ref}))
+	require.NoError(t, parseHoldingEveryTable(ctx, deps, handlers.HandleParsedManifestInput{ReleaseID: "rBoot", Status: "ok", TopologyRef: ref}))
 
 	p := promotedEvent(t, findEntry(t, store, streams.ReleasePromotedV1))
 	assert.True(t, p.Bootstrap)
@@ -140,7 +140,7 @@ func TestPromoteToProduction_CarriesTheContractBundle(t *testing.T) {
 		in.Kind = "python"
 		require.NoError(t, handlers.ReceiveCandidate(ctx, deps, in))
 		require.NoError(t, handlers.AdvanceQueue(ctx, deps))
-		require.NoError(t, handlers.HandleParsedManifest(ctx, deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(ctx, deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rV", Status: "ok", TopologyRef: putTopology(t, deps, "rV", topo),
 			ContractBundle: ref("rV"), ContinuoContracts: "0.2.0",
 		}))
@@ -154,7 +154,7 @@ func TestPromoteToProduction_CarriesTheContractBundle(t *testing.T) {
 
 	t.Run("a bootstrap", func(t *testing.T) {
 		deps, store := seedToParsingBootstrap(t, "rB", map[string]string{"svc-a": "sha-a"})
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rB", Status: "ok", TopologyRef: putTopology(t, deps, "rB", topo),
 			ContractBundle: ref("rB"), ContinuoContracts: "0.2.0",
 		}))

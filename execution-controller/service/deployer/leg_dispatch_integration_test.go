@@ -40,7 +40,7 @@ var legCases = []struct {
 // a recipe without reaching a cluster, configured as an install runs it.
 func legRecipeBuilder(t *testing.T) *recipes.Builder {
 	t.Helper()
-	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.1")
+	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0")
 	t.Setenv("S3_BUCKET", "continuo")
 	return recipes.New(commandcfg.Defaults(), 15*time.Minute, 30*time.Minute)
 }

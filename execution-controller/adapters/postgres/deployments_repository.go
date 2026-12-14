@@ -258,6 +258,8 @@ func (r *deploymentsRepository) toAggregate(row *deploymentRow) *model.Deploymen
 		reconstitute = model.ReconstituteSeedBuild
 	case model.ModeCompile:
 		reconstitute = model.ReconstituteCompile
+	case model.ModeTableCheck:
+		reconstitute = model.ReconstituteTableCheck
 	}
 	if model.Mode(row.Mode).IsWorkerJob() {
 		return r.workerJobAggregate(row, facts)

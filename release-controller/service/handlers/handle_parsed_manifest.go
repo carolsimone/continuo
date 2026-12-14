@@ -296,14 +296,17 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 		return err
 	}
 
-	// Plan the candidate build (release.PlanValidation): the scope and every
-	// node below it rebuilt from its code, the fix's context rebuilds those
-	// nodes read rebuilt too, and each table a rebuilt node reads built empty
-	// from its production shape. Nothing above such a table is built. The
-	// execution-controller runs each rebuilt node after its upstreams in the
-	// check, and the validation pod reads each upstream table its
-	// candidate_tables lists from the candidate schema.
-	plan := release.PlanValidation(topo, scope, contextRebuilds)
+	// Plan the candidate build as if production held every table
+	// (release.PlanValidation): the scope and every node below it rebuilt from
+	// its code, the fix's context rebuilds those nodes read rebuilt too, and
+	// each table a rebuilt node reads built empty from its production shape.
+	// Nothing above such a table is built. When the plan builds a table from
+	// its production shape, the table check asks production first which
+	// tables it holds, and the plan is fixed once it answers
+	// (HandleTableCheckResult). The execution-controller runs each rebuilt
+	// node after its upstreams in the check, and the validation pod reads each
+	// upstream table its candidate_tables lists from the candidate schema.
+	plan := release.PlanValidation(topo, scope, contextRebuilds, nil)
 	validationIDs := plan.NodeIDs
 
 	// Every node built from its code must have all its upstreams present in the
@@ -356,17 +359,35 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 		return nil
 	}
 
-	// New/changed seeds in the validation set must be built into the candidate
-	// schema (real data, team image) BEFORE validation, so dependent candidate
-	// models validate against the correct seed structure. Route to the seed-build
-	// leg; validation.requested is emitted later, on seed.build.completed.
+	// A plan that builds a table from its production shape asks production
+	// first which of the tables it may copy production holds; the plan is
+	// fixed once the table check answers (HandleTableCheckResult).
+	if tables := release.TablesToCheck(topo, plan); len(tables) > 0 {
+		return requestTableCheck(ctx, d, u, r, in.ReleaseID, in.TopologyRef, tables, now)
+	}
+	return requestCandidateBuild(ctx, d, u, r, in.TopologyRef, topo, plan, changedByFix, dependentsChecks, releasecheck.StatusParsing, now)
+}
+
+// requestCandidateBuild starts the candidate build of a check whose plan is
+// fixed, ending the leg ended (parsing, or checking_tables after a table
+// check), whose duration it reports.
+//
+// New or changed seeds of the plan, and seeds production lacks, are built
+// into the candidate schema (real data, the team's image) before validation,
+// so the models that read them validate against their structure: the check
+// goes to the seed-build leg, and validation.requested is emitted later, on
+// seed.build.completed. Any other plan goes straight to validation.
+func requestCandidateBuild(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check,
+	ref release.TopologyRef, topo release.Topology, plan release.ValidationPlan, changedByFix map[string]bool,
+	dependentsChecks map[string]*seedreload.DependentsCheck, ended releasecheck.Status, now time.Time) error {
+	releaseID := r.ID()
+	validationIDs := plan.NodeIDs
 	seedIDs := newChangedSeedIDs(topo, validationIDs, plan.Rebuilt)
 	if len(seedIDs) > 0 {
-		return emitSeedBuildRequested(ctx, d, u, r, in.ReleaseID, in.TopologyRef, topo, validationIDs, seedIDs, dependentsChecks, now)
+		return emitSeedBuildRequested(ctx, d, u, r, releaseID, ref, topo, validationIDs, seedIDs, dependentsChecks, ended, now)
 	}
 
-	// No new/changed seeds: Part A path (validate directly).
-	if err := r.TransitionToValidating(in.TopologyRef, validationIDs, now); err != nil {
+	if err := r.TransitionToValidating(ref, validationIDs, now); err != nil {
 		return fmt.Errorf("transition to validating: %w", err)
 	}
 
@@ -374,7 +395,7 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 		return fmt.Errorf("save release: %w", err)
 	}
 
-	candidateSchema := CandidateSchemaFor(in.ReleaseID)
+	candidateSchema := CandidateSchemaFor(releaseID)
 
 	inSet := make(map[string]bool, len(validationIDs))
 	for _, id := range validationIDs {
@@ -387,11 +408,11 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	// node the fix changed, whose Job runs the fix's code with the releasing
 	// project's verify login.
 	payload, err := json.Marshal(map[string]any{
-		"release_id":        in.ReleaseID,
+		"release_id":        releaseID,
 		"project":           r.ChangedProject(),
 		"fix":               r.Fix() != nil,
 		"mode":              "validation",
-		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, plan, changedByFix),
+		"nodes":             validationNodesInOrder(d.Bucket, releaseID, topo, validationIDs, inSet, plan, changedByFix),
 		"node_ids_in_order": validationIDs,
 		"image_tags":        r.ImageTags(),
 		"image_digests":     r.ImageDigests(),
@@ -404,7 +425,7 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	if err := u.OutboxRepo().Create(ctx, &pkgoutbox.Entry{
 		ID:            uuid.New(),
 		AggregateType: "release-controller",
-		AggregateID:   AggregateIDForRelease(in.ReleaseID),
+		AggregateID:   AggregateIDForRelease(releaseID),
 		EventType:     "validation_requested",
 		Payload:       payload,
 		StreamName:    streams.ValidationRequestedV1,
@@ -416,9 +437,19 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	if err := u.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
-	d.Telemetry.ReleaseParseCompleted(ctx, in.ReleaseID, true, r.StageDuration(releasecheck.StatusParsing))
-	d.Telemetry.ReleaseValidationRequested(ctx, in.ReleaseID, len(validationIDs))
+	recordLegEnded(ctx, d, r, ended)
+	d.Telemetry.ReleaseValidationRequested(ctx, releaseID, len(validationIDs))
 	return nil
+}
+
+// recordLegEnded reports the duration of the leg that ended with a fixed
+// plan: the parse, or the table check.
+func recordLegEnded(ctx context.Context, d *Deps, r *releasecheck.Check, ended releasecheck.Status) {
+	if ended == releasecheck.StatusCheckingTables {
+		d.Telemetry.ReleaseTableCheckCompleted(ctx, r.ID(), true, r.StageDuration(releasecheck.StatusCheckingTables))
+		return
+	}
+	d.Telemetry.ReleaseParseCompleted(ctx, r.ID(), true, r.StageDuration(releasecheck.StatusParsing))
 }
 
 // changedNodeIDsFor returns the check's validation build sets — the candidate
@@ -495,7 +526,7 @@ func validationPlanFor(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releas
 	if err != nil {
 		return release.ValidationPlan{}, nil, err
 	}
-	return release.PlanValidation(topo, scope, contextRebuilds), nodesTheFixChanged(r, scope), nil
+	return release.PlanValidation(topo, scope, contextRebuilds, r.MissingProductionTables()), nodesTheFixChanged(r, scope), nil
 }
 
 // nodesTheFixChanged is the set of nodes a fix's release check builds from
@@ -574,7 +605,7 @@ func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsCh
 // dependentsChecks holds the report-mode dependents check of each noticed seed.
 func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check,
 	releaseID string, ref release.TopologyRef, topo release.Topology, validationIDs, seedIDs []string,
-	dependentsChecks map[string]*seedreload.DependentsCheck, now time.Time) error {
+	dependentsChecks map[string]*seedreload.DependentsCheck, ended releasecheck.Status, now time.Time) error {
 
 	if err := r.TransitionToSeedBuilding(ref, validationIDs, now); err != nil {
 		return fmt.Errorf("transition to seed building: %w", err)
@@ -619,7 +650,7 @@ func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	if err := u.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
-	d.Telemetry.ReleaseParseCompleted(ctx, releaseID, true, r.StageDuration(releasecheck.StatusParsing))
+	recordLegEnded(ctx, d, r, ended)
 	d.Telemetry.ReleaseSeedBuildRequested(ctx, releaseID, len(seedIDs))
 	return nil
 }

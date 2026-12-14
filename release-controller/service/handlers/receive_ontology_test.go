@@ -239,7 +239,7 @@ func TestHandleParsedManifest_AnOntologyReleasePromotesWithNothingToValidate(t *
 	require.NoError(t, err)
 	require.Equal(t, releasecheck.StatusParsing, parsing.Status(), "an ontology release has no compile leg")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:     "rOnt",
 		Status:        "ok",
 		TopologyRef:   putTopology(t, deps, "rOnt", topo),

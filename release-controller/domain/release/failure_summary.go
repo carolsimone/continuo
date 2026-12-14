@@ -78,6 +78,32 @@ func SummarizeBuildFromProdFailure(fromProd []string) string {
 		list, plural(len(ids), "its production table", "their production tables"), plural(len(ids), "it", "them"))
 }
 
+// SummarizeUpstreamFailure is the operator-facing explanation of the
+// unchanged upstreams the release check could not build: fromProd, which it
+// could not build from their production shape (SummarizeBuildFromProdFailure),
+// then lacking, which production has no table for and which it could not build
+// from their own code either. Each list names its first maxNamedNodes in id
+// order and counts the rest; running a node builds its production table, so
+// each sentence asks for that. It is empty when neither list holds a node.
+func SummarizeUpstreamFailure(fromProd, lacking []string) string {
+	var sentences []string
+	if s := SummarizeBuildFromProdFailure(fromProd); s != "" {
+		sentences = append(sentences, s)
+	}
+	if len(lacking) > 0 {
+		ids := slices.Sorted(slices.Values(lacking))
+		named := ids[:min(maxNamedNodes, len(ids))]
+		list := strings.Join(named, ", ")
+		if rest := len(ids) - len(named); rest > 0 {
+			list = andMore(list, rest)
+		}
+		n := len(ids)
+		sentences = append(sentences, fmt.Sprintf("Could not build %s from %s, and production has no %s for %s. Run %s, then release again.",
+			list, plural(n, "its code", "their code"), plural(n, "table", "tables"), plural(n, "it", "them"), plural(n, "it", "them")))
+	}
+	return strings.Join(sentences, " ")
+}
+
 // SummarizeSeedFailure is the operator-facing explanation of a seed-build
 // rejection: which seeds did not build, and in which project.
 func SummarizeSeedFailure(failing []FailedNode) string {
@@ -193,4 +219,30 @@ func nearestFirstExcept(ancestors []ChangedAncestor, except []FailedNode) []Fail
 		nodes[i] = FailedNode{NodeID: a.NodeID, Project: a.Project}
 	}
 	return nodes
+}
+
+// FailedTableCheck is one project whose table check Job failed, with the
+// Job's own message, empty when it gave none.
+type FailedTableCheck struct {
+	Project string
+	Detail  string
+}
+
+// SummarizeTableCheckFailure is the operator-facing explanation of a table
+// check that could not answer: which projects' Jobs failed, in project order,
+// each with its Job's message.
+func SummarizeTableCheckFailure(failed []FailedTableCheck) string {
+	const lead = "Could not learn which tables production holds: "
+	if len(failed) == 0 {
+		return lead + "the table check failed."
+	}
+	sorted := slices.SortedFunc(slices.Values(failed), func(a, b FailedTableCheck) int { return strings.Compare(a.Project, b.Project) })
+	labels := make([]string, len(sorted))
+	for i, f := range sorted {
+		labels[i] = f.Project
+		if f.Detail != "" {
+			labels[i] += " (" + f.Detail + ")"
+		}
+	}
+	return fmt.Sprintf("%s%s of %s failed.", lead, plural(len(sorted), "the table check", "the table checks"), joinWithAnd(labels))
 }

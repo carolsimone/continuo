@@ -87,6 +87,10 @@ func (s *stageSpy) ReleaseSeedBuildCompleted(_ context.Context, _ string, ok boo
 	s.calls = append(s.calls, stageCall{"seed_building", ok, took})
 }
 
+func (s *stageSpy) ReleaseTableCheckCompleted(_ context.Context, _ string, ok bool, took time.Duration) {
+	s.calls = append(s.calls, stageCall{"checking_tables", ok, took})
+}
+
 func (s *stageSpy) ReleaseValidationCompleted(_ context.Context, _ string, ok bool, _, _ int, took time.Duration) {
 	s.calls = append(s.calls, stageCall{"validating", ok, took})
 }

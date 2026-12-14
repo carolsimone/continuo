@@ -27,16 +27,19 @@ const (
 	KindFix       Kind = "fix"
 )
 
-// Status is where a check is in its release check. The five non-terminal statuses
+// Status is where a check is in its release check. The six non-terminal statuses
 // are shared; the terminal ones belong to one kind each.
 type Status string
 
 const (
-	StatusReceived     Status = "received"
-	StatusCompiling    Status = "compiling"
-	StatusParsing      Status = "parsing"
-	StatusSeedBuilding Status = "seed_building"
-	StatusValidating   Status = "validating"
+	StatusReceived  Status = "received"
+	StatusCompiling Status = "compiling"
+	StatusParsing   Status = "parsing"
+	// StatusCheckingTables: the table check asks each project's login which
+	// of the tables the check may copy production holds.
+	StatusCheckingTables Status = "checking_tables"
+	StatusSeedBuilding   Status = "seed_building"
+	StatusValidating     Status = "validating"
 	// Candidate terminals.
 	StatusPromoted   Status = "promoted"
 	StatusRejected   Status = "rejected"
@@ -140,19 +143,22 @@ type Check struct {
 	manifestKind      release.ManifestKind
 	candidateTopology release.TopologyRef
 	validationNodeIDs []string
-	perNodeResults    []NodeValidationResult
-	failReason        string
-	failDetail        string
-	failingNodes      []string
-	codeBundleURI     string
-	contractBundle    release.ContractBundleRef
-	continuoContracts string
-	parseTimings      release.ParseTimings
-	createdAt         time.Time
-	transitions       []Transition
-	notices           []release.Notice
-	candidate         *Candidate // non-nil iff kind == KindCandidate
-	fix               *Fix       // non-nil iff kind == KindFix
+	// missingProductionTables holds the nodes the table check found production
+	// has no table for, sorted; nil until a table check answered.
+	missingProductionTables []string
+	perNodeResults          []NodeValidationResult
+	failReason              string
+	failDetail              string
+	failingNodes            []string
+	codeBundleURI           string
+	contractBundle          release.ContractBundleRef
+	continuoContracts       string
+	parseTimings            release.ParseTimings
+	createdAt               time.Time
+	transitions             []Transition
+	notices                 []release.Notice
+	candidate               *Candidate // non-nil iff kind == KindCandidate
+	fix                     *Fix       // non-nil iff kind == KindFix
 }
 
 func newCheck(id string, kind Kind, project string, image release.Image, manifestKind release.ManifestKind, now time.Time) *Check {
@@ -210,12 +216,25 @@ func (r *Check) ManifestKind() release.ManifestKind        { return r.manifestKi
 func (r *Check) CodeBundleURI() string                     { return r.codeBundleURI }
 func (r *Check) CandidateTopologyRef() release.TopologyRef { return r.candidateTopology }
 func (r *Check) ValidationNodeIDs() []string               { return r.validationNodeIDs }
-func (r *Check) FailReason() string                        { return r.failReason }
-func (r *Check) FailDetail() string                        { return r.failDetail }
-func (r *Check) FailingNodes() []string                    { return r.failingNodes }
-func (r *Check) PerNodeResults() []NodeValidationResult    { return r.perNodeResults }
-func (r *Check) CreatedAt() time.Time                      { return r.createdAt }
-func (r *Check) Transitions() []Transition                 { return r.transitions }
+
+// MissingProductionTables returns the nodes the check's table check found
+// production has no table for, sorted by id: nil when no table check answered,
+// empty when production holds every table it asked about.
+func (r *Check) MissingProductionTables() []string { return r.missingProductionTables }
+
+// RecordMissingProductionTables keeps the table check's answer: the nodes
+// production has no table for. Every later leg plans from it.
+func (r *Check) RecordMissingProductionTables(nodeIDs []string) {
+	missing := append([]string{}, nodeIDs...)
+	slices.Sort(missing)
+	r.missingProductionTables = missing
+}
+func (r *Check) FailReason() string                     { return r.failReason }
+func (r *Check) FailDetail() string                     { return r.failDetail }
+func (r *Check) FailingNodes() []string                 { return r.failingNodes }
+func (r *Check) PerNodeResults() []NodeValidationResult { return r.perNodeResults }
+func (r *Check) CreatedAt() time.Time                   { return r.createdAt }
+func (r *Check) Transitions() []Transition              { return r.transitions }
 
 // Notices returns the check's seed reload notices, in node-id order.
 func (r *Check) Notices() []release.Notice { return r.notices }
@@ -491,10 +510,30 @@ func (r *Check) TransitionFromCompiling(now time.Time) error {
 	return nil
 }
 
-// TransitionToValidating records the reference to the candidate topology
-// artifact and the validation set, and moves a parsing check into validating.
-func (r *Check) TransitionToValidating(topology release.TopologyRef, validationNodeIDs []string, now time.Time) error {
+// TransitionToCheckingTables records the reference to the candidate topology
+// artifact and moves a parsing check into checking_tables, for a check that
+// may build tables from their production shape and so asks production first
+// which of them it holds.
+func (r *Check) TransitionToCheckingTables(topology release.TopologyRef, now time.Time) error {
 	if r.status != StatusParsing {
+		return fmt.Errorf("cannot transition to checking_tables from %s", r.status)
+	}
+	r.candidateTopology = topology
+	r.move(StatusCheckingTables, now)
+	return nil
+}
+
+// plansFrom reports whether a check in this status may fix its plan: a parsed
+// check, or one whose table check answered.
+func (s Status) plansFrom() bool {
+	return s == StatusParsing || s == StatusCheckingTables
+}
+
+// TransitionToValidating records the reference to the candidate topology
+// artifact and the validation set, and moves a parsing check, or one in
+// checking_tables, into validating.
+func (r *Check) TransitionToValidating(topology release.TopologyRef, validationNodeIDs []string, now time.Time) error {
+	if !r.status.plansFrom() {
 		return fmt.Errorf("cannot transition to validating from %s", r.status)
 	}
 	r.candidateTopology = topology
@@ -504,11 +543,11 @@ func (r *Check) TransitionToValidating(topology release.TopologyRef, validationN
 }
 
 // TransitionToSeedBuilding records the reference to the candidate topology
-// artifact and the validation set, and moves a parsing check into
-// seed_building, for a check whose changed closure holds new or changed seeds
+// artifact and the validation set, and moves a parsing check, or one in
+// checking_tables, into seed_building, for a check whose plan rebuilds seeds
 // that must be built before validation.
 func (r *Check) TransitionToSeedBuilding(topology release.TopologyRef, validationNodeIDs []string, now time.Time) error {
-	if r.status != StatusParsing {
+	if !r.status.plansFrom() {
 		return fmt.Errorf("cannot transition to seed_building from %s", r.status)
 	}
 	r.candidateTopology = topology
@@ -562,7 +601,7 @@ func (r *Check) Pass(now time.Time) error {
 // the path has none), failingNodes the nodes that did not pass.
 func (r *Check) Fail(reason, detail string, failingNodes []string, now time.Time) error {
 	switch r.status {
-	case StatusReceived, StatusCompiling, StatusParsing, StatusSeedBuilding, StatusValidating:
+	case StatusReceived, StatusCompiling, StatusParsing, StatusCheckingTables, StatusSeedBuilding, StatusValidating:
 	default:
 		return fmt.Errorf("cannot fail from %s", r.status)
 	}
@@ -608,11 +647,14 @@ type RehydrateInput struct {
 	ManifestKind      release.ManifestKind
 	CandidateTopology release.TopologyRef
 	ValidationNodeIDs []string
-	PerNodeResults    []NodeValidationResult
-	FailReason        string
-	FailDetail        string
-	FailingNodes      []string
-	CodeBundleURI     string
+	// MissingProductionTables is the table check's answer, nil when none
+	// answered.
+	MissingProductionTables []string
+	PerNodeResults          []NodeValidationResult
+	FailReason              string
+	FailDetail              string
+	FailingNodes            []string
+	CodeBundleURI           string
 	// CandidateContractBundle, ContinuoContracts and ParseTimings are the contract
 	// bundle reference, the continuo-contracts version and the timings the parse
 	// recorded.
@@ -640,25 +682,26 @@ type RehydrateInput struct {
 // Rehydrate reconstructs a Check from persistence. Only repositories call it.
 func Rehydrate(in RehydrateInput) *Check {
 	r := &Check{
-		id:                in.ID,
-		kind:              in.Kind,
-		status:            in.Status,
-		images:            joinImages(in.ImageTags, in.ImageDigests),
-		changedProject:    in.ChangedProject,
-		manifestKind:      in.ManifestKind,
-		candidateTopology: in.CandidateTopology,
-		validationNodeIDs: in.ValidationNodeIDs,
-		perNodeResults:    in.PerNodeResults,
-		failReason:        in.FailReason,
-		failDetail:        in.FailDetail,
-		failingNodes:      in.FailingNodes,
-		codeBundleURI:     in.CodeBundleURI,
-		contractBundle:    in.CandidateContractBundle,
-		continuoContracts: in.ContinuoContracts,
-		parseTimings:      in.ParseTimings,
-		createdAt:         in.CreatedAt,
-		transitions:       in.Transitions,
-		notices:           in.Notices,
+		id:                      in.ID,
+		kind:                    in.Kind,
+		status:                  in.Status,
+		images:                  joinImages(in.ImageTags, in.ImageDigests),
+		changedProject:          in.ChangedProject,
+		manifestKind:            in.ManifestKind,
+		candidateTopology:       in.CandidateTopology,
+		validationNodeIDs:       in.ValidationNodeIDs,
+		missingProductionTables: in.MissingProductionTables,
+		perNodeResults:          in.PerNodeResults,
+		failReason:              in.FailReason,
+		failDetail:              in.FailDetail,
+		failingNodes:            in.FailingNodes,
+		codeBundleURI:           in.CodeBundleURI,
+		contractBundle:          in.CandidateContractBundle,
+		continuoContracts:       in.ContinuoContracts,
+		parseTimings:            in.ParseTimings,
+		createdAt:               in.CreatedAt,
+		transitions:             in.Transitions,
+		notices:                 in.Notices,
 	}
 	switch in.Kind {
 	case KindFix:

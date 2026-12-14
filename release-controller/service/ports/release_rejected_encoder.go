@@ -36,6 +36,10 @@ const (
 	// names only the release, the reason and the offending edges: there is no
 	// per-node evidence a fixer could act on.
 	RejectionShapeUnbuildableUpstream RejectionShape = "unbuildable_cross_project_upstream"
+	// RejectionShapeTableCheck is the body emitted when the table check could
+	// not learn which tables production holds. Its stage is "table_check"; it
+	// names no node, since no node of the release failed.
+	RejectionShapeTableCheck RejectionShape = "table_check"
 )
 
 // ChangedAncestor is one changed upstream of a failing validation node,

@@ -13,11 +13,13 @@ import (
 )
 
 // The ops of continuo's own Jobs the worker runs, which the validation image's
-// runner takes as VALIDATION_OP.
+// runner takes as VALIDATION_OP: the schema Jobs, the dependents drop and the
+// table check.
 const (
 	ensureSchemaOp   = "ensure_schema"
 	dropSchemaOp     = "drop_schema"
 	dropDependentsOp = "drop_dependents"
+	tablesExistOp    = "tables_exist"
 )
 
 const (

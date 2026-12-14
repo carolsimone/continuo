@@ -127,4 +127,7 @@ type ValidationJobSpec struct {
 	// DependentsCheck is the report-mode check a seed-build pod runs against the
 	// seed's production table before dbt; nil when the dispatch asks for none.
 	DependentsCheck *seedreload.DependentsCheck
+	// Tables are the tables a table check asks production about, each
+	// "<schema>.<table>"; empty for every other leg.
+	Tables []string
 }

@@ -95,3 +95,24 @@ func TestAttemptFactsDTO_StoresTheDependentsCheckFindings(t *testing.T) {
 		t.Fatalf("toDomain:\n got %+v\nwant %+v", got, want)
 	}
 }
+
+// A table check Job's answer is stored table by table, and read back as it was.
+func TestAttemptFactsDTO_StoresTheTableAnswers(t *testing.T) {
+	want := model.AttemptFacts{Tables: []model.TableAnswer{{Schema: "finance", Name: "table_a", Present: true}, {Schema: "finance", Name: "table_b"}}}
+
+	out, err := json.Marshal(AttemptFactsFromDomain(want))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	const golden = `{"tables":[{"schema":"finance","name":"table_a","present":true},{"schema":"finance","name":"table_b","present":false}]}`
+	if string(out) != golden {
+		t.Fatalf("bytes changed:\n got %s\nwant %s", out, golden)
+	}
+	var dto AttemptFactsDTO
+	if err := json.Unmarshal(out, &dto); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got := dto.ToDomain(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("toDomain:\n got %+v\nwant %+v", got, want)
+	}
+}

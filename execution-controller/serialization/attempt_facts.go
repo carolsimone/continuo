@@ -26,6 +26,7 @@ type AttemptFactsDTO struct {
 	ParseCache        string                             `json:"parse_cache,omitempty"`
 	ParseCacheReason  string                             `json:"parse_cache_reason,omitempty"`
 	DependentsCheck   *pkgevents.DependentsCheckFindings `json:"dependents_check,omitempty"`
+	Tables            []pkgevents.TableAnswer            `json:"tables,omitempty"`
 	StopRequestedAt   *time.Time                         `json:"stop_requested_at,omitempty"`
 	FailureClass      string                             `json:"failure_class,omitempty"`
 	FailureReason     string                             `json:"failure_reason,omitempty"`
@@ -43,6 +44,7 @@ func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 		LogKey: f.LogKey, RunResultsKey: f.RunResultsKey, LogMessage: f.LogMessage,
 		ParseCache: f.ParseCache, ParseCacheReason: f.ParseCacheReason,
 		DependentsCheck: pkgevents.DependentsCheckFindingsOf(f.DependentsCheck),
+		Tables:          tableAnswersOf(f.Tables),
 		StopRequestedAt: f.StopRequestedAt,
 		FailureClass:    string(f.Class()), FailureReason: string(f.Reason), EndingReason: string(f.EndingReason),
 		WorkerStop: string(f.WorkerStop),
@@ -59,8 +61,33 @@ func (d AttemptFactsDTO) ToDomain() model.AttemptFacts {
 		LogKey: d.LogKey, RunResultsKey: d.RunResultsKey, LogMessage: d.LogMessage,
 		ParseCache: d.ParseCache, ParseCacheReason: d.ParseCacheReason,
 		DependentsCheck: d.DependentsCheck.ToDomain(),
+		Tables:          tableAnswersFrom(d.Tables),
 		StopRequestedAt: d.StopRequestedAt,
 		Reason:          pkgmodel.FailureReason(d.FailureReason), EndingReason: pkgmodel.FailureReason(d.EndingReason),
 		WorkerStop: model.WorkerStop(d.WorkerStop),
 	}
+}
+
+// tableAnswersOf renders a table check's answer for storage; nil stays nil.
+func tableAnswersOf(in []model.TableAnswer) []pkgevents.TableAnswer {
+	if in == nil {
+		return nil
+	}
+	out := make([]pkgevents.TableAnswer, len(in))
+	for i, t := range in {
+		out[i] = pkgevents.TableAnswer(t)
+	}
+	return out
+}
+
+// tableAnswersFrom reads a stored table check answer; nil stays nil.
+func tableAnswersFrom(in []pkgevents.TableAnswer) []model.TableAnswer {
+	if in == nil {
+		return nil
+	}
+	out := make([]model.TableAnswer, len(in))
+	for i, t := range in {
+		out[i] = model.TableAnswer(t)
+	}
+	return out
 }

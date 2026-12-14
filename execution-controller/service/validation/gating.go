@@ -131,6 +131,8 @@ func SettleLegNodeTerminal(
 		return SettleSeedBuildNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, releaseID, completedNodeID, outcome, now)
 	case model.ModeCompile:
 		return SettleCompileNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, releaseID, completedNodeID, outcome, now)
+	case model.ModeTableCheck:
+		return settleRootLegNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, tableCheckEmit, releaseID, completedNodeID, outcome, now)
 	default:
 		return fmt.Errorf("settle a leg's node: %s is no release check leg", mode)
 	}
@@ -280,4 +282,25 @@ func reachable(children map[string][]string, root string) []string {
 		queue = append(queue, children[cur]...)
 	}
 	return out
+}
+
+// settleRootLegNodeTerminal settles a node of a leg whose nodes have no in-leg
+// upstreams, such as a project's table check: under the per-(release, leg)
+// advisory lock it emits the leg's result once every row of the leg settles.
+func settleRootLegNodeTerminal(
+	ctx context.Context,
+	depRepo repository.DeploymentRepository,
+	outboxRepo outbox.Repository,
+	aggRepo repository.ValidationAggregateRepository,
+	cfg emitConfig,
+	releaseID, completedNodeID, outcome string,
+	now time.Time,
+) error {
+	if err := aggRepo.LockRelease(ctx, releaseID, cfg.mode); err != nil {
+		return fmt.Errorf("lock release for %s settle: %w", cfg.mode, err)
+	}
+	if _, err := propagateGating(ctx, depRepo, cfg.mode, releaseID, completedNodeID, outcome, now); err != nil {
+		return fmt.Errorf("propagate %s gating: %w", cfg.mode, err)
+	}
+	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, cfg, releaseID, now)
 }

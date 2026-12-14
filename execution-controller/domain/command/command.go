@@ -137,6 +137,9 @@ type ValidationDeployTask struct {
 	// the seed's production table, ahead of dbt; nil for every other leg and
 	// for a seed whose request asks for none.
 	DependentsCheck *seedreload.DependentsCheck
+	// Tables are the tables a table check asks production about, each
+	// "<schema>.<table>"; empty for every other leg.
+	Tables []string
 }
 
 func (ValidationDeployTask) isCommand() {}
@@ -235,5 +238,6 @@ func (c ValidationDeployTask) ToValidationJobSpec() deploy.ValidationJobSpec {
 		ParseCandidateS3URI:  c.ParseCandidateS3URI,
 		SourceOverlayURI:     c.SourceOverlayURI,
 		DependentsCheck:      c.DependentsCheck,
+		Tables:               c.Tables,
 	}
 }

@@ -46,6 +46,9 @@ type AttemptFacts struct {
 	// DependentsCheck is what the dependents-check init container found in the
 	// warehouse; nil when the attempt ran no dependents check or it printed no result.
 	DependentsCheck *seedreload.Findings
+	// Tables is a table check Job's answer, table by table; nil for every
+	// other attempt and for a table check that printed no answer.
+	Tables []TableAnswer
 	// StopRequestedAt is when run-controller asked for the attempt to stop because its
 	// run was cancelled.
 	StopRequestedAt *time.Time
@@ -109,6 +112,9 @@ func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
 	}
 	if f.DependentsCheck == nil && next.DependentsCheck != nil {
 		f.DependentsCheck, changed = next.DependentsCheck, true
+	}
+	if f.Tables == nil && next.Tables != nil {
+		f.Tables, changed = next.Tables, true
 	}
 	if f.Reason == "" && next.Reason != "" {
 		f.Reason, changed = next.Reason, true

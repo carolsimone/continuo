@@ -20,7 +20,7 @@ func BenchmarkPlanValidation(b *testing.B) {
 		b.Run(fmt.Sprintf("nodes=%d", n), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				_ = release.PlanValidation(topo, changed, nil)
+				_ = release.PlanValidation(topo, changed, nil, nil)
 			}
 		})
 	}

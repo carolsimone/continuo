@@ -1,0 +1,121 @@
+{
+  "metadata": {
+    "name": "validate-rel-669e6eb5-table-check-finance-1a2b3c4d",
+    "namespace": "continuo-jobs",
+    "labels": {
+      "app": "dbt-job",
+      "continuo.dev/worker": "worker",
+      "mode": "table_check",
+      "node-id": "finance",
+      "project_name": "finance",
+      "release-id": "rel-669e6eb5",
+      "schema_name": "",
+      "table_name": ""
+    },
+    "annotations": {
+      "continuo-worker/attempt": "3f9c2a7e-attempt",
+      "continuo-worker/deadline-seconds": "2700",
+      "continuo-worker/intent": "1041",
+      "continuo-worker/start-timeout-seconds": "900",
+      "continuo-worker/stop-on-start-error": "true"
+    }
+  },
+  "spec": {
+    "activeDeadlineSeconds": 2700,
+    "backoffLimit": 0,
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "dbt-job",
+          "continuo.dev/worker": "worker",
+          "mode": "table_check",
+          "node-id": "finance",
+          "project_name": "finance",
+          "release-id": "rel-669e6eb5",
+          "schema_name": "",
+          "table_name": ""
+        }
+      },
+      "spec": {
+        "volumes": [
+          {
+            "name": "tmp-dbt-job",
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "dbt-job",
+            "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+            "command": [
+              "continuo-runtime",
+              "validation-op"
+            ],
+            "env": [
+              {
+                "name": "RELEASE_ID",
+                "value": "rel-669e6eb5"
+              },
+              {
+                "name": "NODE_ID",
+                "value": "finance"
+              },
+              {
+                "name": "PROJECT_NAME",
+                "value": "finance"
+              },
+              {
+                "name": "JOB_NAME",
+                "value": "validate-rel-669e6eb5-table-check-finance-1a2b3c4d"
+              },
+              {
+                "name": "VALIDATION_OP",
+                "value": "tables_exist"
+              },
+              {
+                "name": "TABLES",
+                "value": "[\"finance.fx_rates\",\"finance.fx_rates_latest\"]"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "tmp-dbt-job",
+                "mountPath": "/tmp"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        ],
+        "restartPolicy": "Never",
+        "terminationGracePeriodSeconds": 30,
+        "serviceAccountName": "continuo-job",
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        }
+      }
+    },
+    "ttlSecondsAfterFinished": 604800
+  },
+  "status": {}
+}

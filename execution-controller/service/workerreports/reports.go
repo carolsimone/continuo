@@ -443,7 +443,8 @@ func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
 // seed's dependents check found, from the result block of the
 // dependents-check init container (model.ReadDependentsCheck), and, when it
 // stopped the load, its reason and message, which win over the main
-// container's; and the keys of the log and the result block when the log was
+// container's; a table check's answer, from its main container's result block
+// (model.ReadTableAnswers); and the keys of the log and the result block when the log was
 // stored (Deliver) where this attempt's log goes.
 func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.AttemptFacts {
 	message, reason := model.ResultBlockFailure(rec.ResultBlock)
@@ -452,6 +453,9 @@ func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.
 	}
 	f := model.AttemptFacts{Reason: reason, LogMessage: reports.TruncateMessage(message, s.deps.ErrorMessageMaxLen),
 		NothingToDo: model.DbtFoundNothing(rec.LastLines, d.NodeType())}
+	if d.Mode() == model.ModeTableCheck {
+		f.Tables = model.ReadTableAnswers(rec.ResultBlock)
+	}
 	block := rec.InitResultBlock(model.DependentsCheckContainer)
 	if p := model.ReadDependentsCheck(block, d.DependentsCheck(), d.Mode() == model.ModeProduction); p != nil {
 		f.DependentsCheck = p.Findings

@@ -53,6 +53,8 @@ var legKinds = map[model.Mode]string{
 	model.ModeValidation: recipe.KindValidation,
 	model.ModeSeedBuild:  recipe.KindSeedBuild,
 	model.ModeCompile:    recipe.KindCompile,
+	// A table check runs the validation image, as a validation does.
+	model.ModeTableCheck: recipe.KindValidation,
 }
 
 // LegRecipe returns the recipe of the Job of one release check leg (a node's
@@ -98,6 +100,8 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	switch mode {
 	case model.ModeValidation:
 		plan, err = validationPod(params)
+	case model.ModeTableCheck:
+		plan, err = tableCheckPod(params)
 	case model.ModeSeedBuild:
 		plan, err = seedBuildPod(params,
 			b.commands.SeedBuildCommand(params.ProjectName, params.TableName, params.CandidateSchema),
@@ -187,6 +191,9 @@ type legParams struct {
 	// production table in an init container after every other one; the pod
 	// always runs it in report mode. Set only for a seed build.
 	DependentsCheck *seedreload.DependentsCheck
+	// Tables are the tables a table check asks production about, each
+	// "<schema>.<table>". Set only for a table check.
+	Tables []string
 }
 
 // laysFixCode reports whether p is a leg of a fix's release check that lays
@@ -208,8 +215,11 @@ func (p legParams) runsFixCode() bool { return p.ChangedByFix || p.laysFixCode()
 // project's login never reads another project's production tables. A node
 // that names no project takes the releasing project.
 func legParamsOf(mode model.Mode, spec deploy.ValidationJobSpec) (legParams, error) {
-	if mode == model.ModeCompile {
+	switch mode {
+	case model.ModeCompile:
 		return compileParamsOf(spec)
+	case model.ModeTableCheck:
+		return tableCheckParamsOf(spec), nil
 	}
 	nodeType, err := pkg_model.ParseNodeType(spec.NodeType)
 	if err != nil {
@@ -588,4 +598,54 @@ func overlayContainer() recipe.Container {
 		Mounts:  []recipe.Mount{sharedMount()},
 		Profile: recipe.ProfileNonroot,
 	}
+}
+
+// tableCheckParamsOf maps spec onto the params of a table check's Job. The
+// Job asks about one project's tables, so it runs with that project's own
+// login, whatever project the release check releases: a login sees only the
+// tables it may use. It builds no node, so it names no node type.
+func tableCheckParamsOf(spec deploy.ValidationJobSpec) legParams {
+	return legParams{
+		JobName:     spec.JobName,
+		ReleaseID:   spec.ReleaseID,
+		NodeID:      spec.NodeID,
+		ProjectName: spec.ProjectName,
+		Project:     spec.ProjectName,
+		Fix:         spec.Fix,
+		Tables:      spec.Tables,
+	}
+}
+
+// tableCheckPod is the pod of a table check's Job: the validation image's
+// tables_exist op, which answers which of TABLES production holds, with the
+// project's warehouse login. It reads and writes no file and names no
+// candidate schema.
+func tableCheckPod(p legParams) (legPlan, error) {
+	if len(p.Tables) == 0 {
+		return legPlan{}, fmt.Errorf("%w: the table check of project %s names no table", events.ErrPermanent, p.ProjectName)
+	}
+	image, err := validationImage("the table check of project " + p.ProjectName)
+	if err != nil {
+		return legPlan{}, err
+	}
+	tables, err := json.Marshal(p.Tables)
+	if err != nil {
+		return legPlan{}, fmt.Errorf("encode the tables of project %s: %w", p.ProjectName, err)
+	}
+	main := recipe.Container{
+		Name:    "dbt-job",
+		Image:   image,
+		Command: model.ValidationCommand("", ""),
+		Env: []recipe.EnvVar{
+			{Name: "RELEASE_ID", Value: p.ReleaseID},
+			{Name: "NODE_ID", Value: p.NodeID},
+			{Name: "PROJECT_NAME", Value: p.ProjectName},
+			{Name: "JOB_NAME", Value: p.JobName},
+			{Name: "VALIDATION_OP", Value: tablesExistOp},
+			{Name: "TABLES", Value: string(tables)},
+		},
+		Roles:   []recipe.Role{warehouseRole},
+		Profile: recipe.ProfileNonroot,
+	}
+	return legPlan{pod: onlyPod(main)}, nil
 }

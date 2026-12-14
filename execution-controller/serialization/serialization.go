@@ -126,6 +126,8 @@ type ValidationDeployTaskDTO struct {
 	// DependentsCheck is stored in the shape the request carried it, so a
 	// seed-build Job created after a restart runs the same dependents check.
 	DependentsCheck *pkgevents.DependentsCheck `json:"dependents_check,omitempty"`
+	// Tables are a table check's tables; omitted for every other leg.
+	Tables []string `json:"tables,omitempty"`
 }
 
 // ValidationDeployTaskFromDomain maps a domain command to its DTO.
@@ -154,6 +156,7 @@ func ValidationDeployTaskFromDomain(c command.ValidationDeployTask) ValidationDe
 		ParseCandidateS3URI:  c.ParseCandidateS3URI,
 		SourceOverlayURI:     c.SourceOverlayURI,
 		DependentsCheck:      pkgevents.DependentsCheckOf(c.DependentsCheck),
+		Tables:               c.Tables,
 	}
 }
 
@@ -183,6 +186,7 @@ func (d ValidationDeployTaskDTO) ToDomain() command.ValidationDeployTask {
 		ParseCandidateS3URI:  d.ParseCandidateS3URI,
 		SourceOverlayURI:     d.SourceOverlayURI,
 		DependentsCheck:      d.DependentsCheck.ToDomain(),
+		Tables:               d.Tables,
 	}
 }
 

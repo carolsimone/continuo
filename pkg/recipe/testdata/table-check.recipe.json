@@ -1,0 +1,71 @@
+{
+  "version": 2,
+  "job": {
+    "name": "validate-rel-669e6eb5-table-check-finance-1a2b3c4d",
+    "kind": "validation",
+    "labels": {
+      "app": "dbt-job",
+      "mode": "table_check",
+      "node-id": "finance",
+      "project_name": "finance",
+      "release-id": "rel-669e6eb5",
+      "schema_name": "",
+      "table_name": ""
+    },
+    "start_timeout_seconds": 900,
+    "deadline_seconds": 2700,
+    "stop_on_start_error": true,
+    "project": "finance"
+  },
+  "scratch": [
+    "tmp-dbt-job"
+  ],
+  "containers": [
+    {
+      "name": "dbt-job",
+      "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+      "command": [
+        "continuo-runtime",
+        "validation-op"
+      ],
+      "env": [
+        {
+          "name": "RELEASE_ID",
+          "value": "rel-669e6eb5"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "finance"
+        },
+        {
+          "name": "PROJECT_NAME",
+          "value": "finance"
+        },
+        {
+          "name": "JOB_NAME",
+          "value": "validate-rel-669e6eb5-table-check-finance-1a2b3c4d"
+        },
+        {
+          "name": "VALIDATION_OP",
+          "value": "tables_exist"
+        },
+        {
+          "name": "TABLES",
+          "value": "[\"finance.fx_rates\",\"finance.fx_rates_latest\"]"
+        }
+      ],
+      "roles": [
+        {
+          "name": "warehouse"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "tmp-dbt-job",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    }
+  ]
+}

@@ -101,7 +101,7 @@ func TestHandleParsedManifest_OK_TransitionsToValidating(t *testing.T) {
 		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
 		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}},
 	}
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -140,7 +140,7 @@ func TestHandleParsedManifest_OK_StoresCodeBundleURI(t *testing.T) {
 		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
 		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:     "rA",
 		Status:        "ok",
 		TopologyRef:   putTopology(t, deps, "rA", topo),
@@ -163,7 +163,7 @@ func TestHandleParsedManifest_Bootstrap_StoresCodeBundleURI(t *testing.T) {
 	topo := release.Topology{
 		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:     "rBoot",
 		Status:        "ok",
 		TopologyRef:   putTopology(t, deps, "rBoot", topo),
@@ -189,7 +189,7 @@ func TestHandleParsedManifest_StoresTheContractBundleAndTheLibraryVersion(t *tes
 	t.Run("validating", func(t *testing.T) {
 		deps, store := seedToParsing(t, "rC", map[string]string{"svc-a": "sha-a"})
 		ref := release.ContractBundleRef{URI: fmt.Sprintf(bundle.URI, "rC"), SHA256: bundle.SHA256}
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rC", Status: "ok", TopologyRef: putTopology(t, deps, "rC", topo),
 			ContractBundle: ref, ContinuoContracts: "0.2.0",
 		}))
@@ -204,7 +204,7 @@ func TestHandleParsedManifest_StoresTheContractBundleAndTheLibraryVersion(t *tes
 	t.Run("bootstrap", func(t *testing.T) {
 		deps, store := seedToParsingBootstrap(t, "rCB", map[string]string{"svc-a": "sha-a"})
 		ref := release.ContractBundleRef{URI: fmt.Sprintf(bundle.URI, "rCB"), SHA256: bundle.SHA256}
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rCB", Status: "ok", TopologyRef: putTopology(t, deps, "rCB", topo),
 			ContractBundle: ref, ContinuoContracts: "0.2.0",
 		}))
@@ -218,7 +218,7 @@ func TestHandleParsedManifest_StoresTheContractBundleAndTheLibraryVersion(t *tes
 
 	t.Run("a release parsed without a bundle holds none", func(t *testing.T) {
 		deps, store := seedToParsing(t, "rCN", map[string]string{"svc-a": "sha-a"})
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rCN", Status: "ok", TopologyRef: putTopology(t, deps, "rCN", topo),
 		}))
 
@@ -235,7 +235,7 @@ func TestHandleParsedManifest_StoresTheContractBundleAndTheLibraryVersion(t *tes
 func TestHandleParsedManifest_ARejectedParseStoresTheLibraryVersion(t *testing.T) {
 	t.Run("a failed parse", func(t *testing.T) {
 		deps, store := seedToParsing(t, "rF", map[string]string{"svc-a": "sha-a"})
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rF", Status: "failed", FailureKind: pkg_model.ParseFailureKindInvalidContract, Detail: "1 contract is invalid",
 			ContinuoContracts: "0.2.0",
 		}))
@@ -249,7 +249,7 @@ func TestHandleParsedManifest_ARejectedParseStoresTheLibraryVersion(t *testing.T
 
 	t.Run("an ok result whose topology cannot be read", func(t *testing.T) {
 		deps, store := seedToParsing(t, "rU", map[string]string{"svc-a": "sha-a"})
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rU", Status: "ok", ContinuoContracts: "0.2.0",
 		}))
 
@@ -272,7 +272,7 @@ func TestHandleParsedManifest_RecordsTheParseTimings(t *testing.T) {
 
 	t.Run("validating", func(t *testing.T) {
 		deps, store := seedToParsing(t, "rT", map[string]string{"svc-a": "sha-a"})
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rT", Status: "ok", TopologyRef: putTopology(t, deps, "rT", topo), ParseTimings: timings,
 		}))
 
@@ -286,7 +286,7 @@ func TestHandleParsedManifest_RecordsTheParseTimings(t *testing.T) {
 
 	t.Run("bootstrap", func(t *testing.T) {
 		deps, store := seedToParsingBootstrap(t, "rTB", map[string]string{"svc-a": "sha-a"})
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rTB", Status: "ok", TopologyRef: putTopology(t, deps, "rTB", topo), ParseTimings: timings,
 		}))
 
@@ -298,7 +298,7 @@ func TestHandleParsedManifest_RecordsTheParseTimings(t *testing.T) {
 
 	t.Run("a failed parse keeps the durations and has no count", func(t *testing.T) {
 		deps, store := seedToParsing(t, "rTF", map[string]string{"svc-a": "sha-a"})
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rTF", Status: "failed", FailureKind: pkg_model.ParseFailureKindInvalidSQL, Detail: "1 node failed to parse: a.b",
 			ParseTimings: release.NewParseTimings(310, 45, nil),
 		}))
@@ -313,7 +313,7 @@ func TestHandleParsedManifest_RecordsTheParseTimings(t *testing.T) {
 
 	t.Run("an ok result whose topology cannot be read", func(t *testing.T) {
 		deps, store := seedToParsing(t, "rTU", map[string]string{"svc-a": "sha-a"})
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rTU", Status: "ok", ParseTimings: timings,
 		}))
 
@@ -325,7 +325,7 @@ func TestHandleParsedManifest_RecordsTheParseTimings(t *testing.T) {
 
 	t.Run("a result that reports none leaves the check with none", func(t *testing.T) {
 		deps, store := seedToParsing(t, "rTN", map[string]string{"svc-a": "sha-a"})
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rTN", Status: "ok", TopologyRef: putTopology(t, deps, "rTN", topo),
 		}))
 
@@ -341,7 +341,7 @@ func TestHandleParsedManifest_Failed_RecordsTheParsingStageDuration(t *testing.T
 	deps.Telemetry = spy
 	deps.Clock.(*fakeClock).t = time.Unix(109, 0).UTC()
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rP",
 		Status:      "failed",
 		FailureKind: pkg_model.ParseFailureKindInvalidSQL,
@@ -358,7 +358,7 @@ func TestHandleParsedManifest_Failed_RecordsTheParsingStageDuration(t *testing.T
 func TestHandleParsedManifest_Failed_InvalidSQL_RejectsWithParseStage(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"svc-a": "sha-a"})
 
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "failed",
 		FailureKind: pkg_model.ParseFailureKindInvalidSQL,
@@ -418,7 +418,7 @@ func TestHandleParsedManifest_Failed_ReasonPerKind(t *testing.T) {
 	require.Len(t, cases, len(pkg_model.ParseFailureKinds()), "every contract kind needs a reason")
 	for kind, want := range cases {
 		deps, store := seedToParsing(t, "r-"+string(kind), map[string]string{"svc-a": "sha-a"})
-		err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "r-" + string(kind), Status: "failed", FailureKind: kind, Detail: "d",
 		})
 		require.NoError(t, err)
@@ -453,7 +453,7 @@ func TestHandleParsedManifest_Failed_HealableKindWithoutNodesWarns(t *testing.T)
 		var logBuf bytes.Buffer
 		deps.Logger = slog.New(slog.NewTextHandler(&logBuf, nil))
 
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID: releaseID, Status: "failed", FailureKind: kind, Detail: "d",
 		}))
 
@@ -488,14 +488,14 @@ func TestReleaseRejected_NeverCarriesErrorClass(t *testing.T) {
 	}{
 		{"parse failure", func(t *testing.T) *fakeStore {
 			deps, store := seedToParsing(t, "rX", map[string]string{"svc-a": "sha-a"})
-			require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+			require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 				ReleaseID: "rX", Status: "failed", FailureKind: pkg_model.ParseFailureKindInternal, Detail: "boom",
 			}))
 			return store
 		}},
 		{"duplicate_table", func(t *testing.T) *fakeStore {
 			deps, store := seedToParsing(t, "rA", map[string]string{"marketing": "sha-m"})
-			require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+			require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 				ReleaseID:     "rA",
 				Status:        "ok",
 				CodeBundleURI: "s3://continuo/code-bundles/rA/bundle.json",
@@ -505,7 +505,7 @@ func TestReleaseRejected_NeverCarriesErrorClass(t *testing.T) {
 		}},
 		{"unbuildable_cross_project_upstream", func(t *testing.T) *fakeStore {
 			deps, store := seedToParsing(t, "rA", map[string]string{"svc-a": "sha-a"})
-			require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+			require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 				ReleaseID:   "rA",
 				Status:      "ok",
 				TopologyRef: putTopology(t, deps, "rA", unbuildableUpstreamTopology()),
@@ -567,7 +567,7 @@ func seedToParsingFixWithOverlay(t *testing.T, releaseID string, imageTags map[s
 func TestHandleParsedManifest_Failed_Fix_NoReleaseRejected_FinishedEmitted(t *testing.T) {
 	deps, store := seedToParsingFix(t, "rVerify", map[string]string{"svc-a": "sha-a"})
 
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rVerify",
 		Status:      "failed",
 		FailureKind: pkg_model.ParseFailureKindInvalidSQL,
@@ -606,7 +606,7 @@ func TestHandleParsedManifest_OK_ValidationRequestedCarriesPerNodeFields(t *test
 		{UniqueID: "a", ProjectName: "svc-a", NodeType: "dbt-model", SchemaName: "schema_a", TableName: "table_a", ImageTag: "sha-a"},
 		{UniqueID: "b", ProjectName: "svc-a", NodeType: "dbt-seed", SchemaName: "schema_b", TableName: "table_b", UpstreamUniqueIDs: []string{"a"}, ImageTag: "sha-a"},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -671,7 +671,7 @@ func TestHandleParsedManifest_OK_DerivesChangedSetFromContentHashDiff(t *testing
 		{UniqueID: "c", ProjectName: "svc-a", ContentHash: "h_c"},
 		{UniqueID: "d", ProjectName: "svc-a", ContentHash: "h_d", UpstreamUniqueIDs: []string{"c"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -718,7 +718,7 @@ func TestHandleParsedManifest_UnknownExternalUpstreamIsNotValidated(t *testing.T
 		{UniqueID: "a.m", SchemaName: "a", TableName: "m", ResolvedRelationID: "a.m", ProjectName: "svc-a", NodeType: "dbt-model",
 			ContentHash: "h2", UpstreamUniqueIDs: []string{"raw.external_probe"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -762,7 +762,7 @@ func TestHandleParsedManifest_ATableANodeStartsBuildingIsValidated(t *testing.T)
 		{UniqueID: "a.m", SchemaName: "a", TableName: "m", ResolvedRelationID: "a.m", ProjectName: "svc-a", NodeType: "dbt-model",
 			ContentHash: "h1", UpstreamUniqueIDs: []string{"raw.x"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -796,7 +796,7 @@ func TestHandleParsedManifest_UnknownExternalNodeAloneIsNothingToValidate(t *tes
 
 	reader.UpstreamUniqueIDs = []string{"raw.external_probe"}
 	topo := release.Topology{unknownExternalProbeNode(), reader}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -832,7 +832,7 @@ func TestHandleParsedManifest_UnknownExternalNodeIsNotADuplicateOfABuiltTable(t 
 		{UniqueID: "a.m", SchemaName: "a", TableName: "m", ResolvedRelationID: "raw.external_probe", ProjectName: "svc-a", NodeType: "dbt-model",
 			ContentHash: "h", UpstreamUniqueIDs: []string{}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -882,7 +882,7 @@ func TestHandleParsedManifest_OK_ChangedNodePullsDownstream(t *testing.T) {
 		{UniqueID: "a", ProjectName: "svc-a", ContentHash: "h_a2"},
 		{UniqueID: "b", ProjectName: "svc-a", ContentHash: "h_b", UpstreamUniqueIDs: []string{"a"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -905,7 +905,7 @@ func TestHandleParsedManifest_OK_BootstrapValidatesAllNodes(t *testing.T) {
 		{UniqueID: "b", ProjectName: "svc-a", ContentHash: "h_b", UpstreamUniqueIDs: []string{"a"}},
 		{UniqueID: "c", ProjectName: "svc-a", ContentHash: "h_c"},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -932,7 +932,7 @@ func TestHandleParsedManifest_OK_NothingToValidate_PromotesDirectly(t *testing.T
 		{UniqueID: "a", ProjectName: "svc-a", ContentHash: "h_a"},
 		{UniqueID: "b", ProjectName: "svc-a", ContentHash: "h_b", UpstreamUniqueIDs: []string{"a"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:     "rA",
 		Status:        "ok",
 		TopologyRef:   putTopology(t, deps, "rA", topo),
@@ -993,7 +993,7 @@ func TestHandleParsedManifest_OK_NothingToValidate_Fix(t *testing.T) {
 		deps, store := seedToParsingFix(t, "rVerify", map[string]string{"svc-a": "sha-a"})
 		seedProd(t, deps, store, "prev", unchangedTopo(), time.Unix(50, 0).UTC())
 
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID:   "rVerify",
 			Status:      "ok",
 			TopologyRef: putTopology(t, deps, "rVerify", unchangedTopo()),
@@ -1023,7 +1023,7 @@ func TestHandleParsedManifest_OK_NothingToValidate_Fix(t *testing.T) {
 		deps, store := seedToParsingFix(t, "rVerify", map[string]string{"svc-a": "sha-a"})
 		seedProd(t, deps, store, "prev", unchangedTopo(), time.Unix(50, 0).UTC())
 
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID:   "rVerify",
 			Status:      "ok",
 			TopologyRef: putTopology(t, deps, "rVerify", release.Topology{}),
@@ -1052,7 +1052,7 @@ func TestHandleParsedManifest_OK_NothingToValidate_Fix(t *testing.T) {
 		deps, store := seedToParsing(t, "rA", map[string]string{"svc-a": "sha-a"})
 		seedProd(t, deps, store, "prev", unchangedTopo(), time.Unix(50, 0).UTC())
 
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID:   "rA",
 			Status:      "ok",
 			TopologyRef: putTopology(t, deps, "rA", unchangedTopo()),
@@ -1087,7 +1087,7 @@ func unbuildableUpstreamTopology() release.Topology {
 func TestHandleParseOK_RejectsUnbuildableCrossProjectUpstream(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"svc-a": "sha-a"})
 
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", unbuildableUpstreamTopology()),
@@ -1137,7 +1137,7 @@ func TestHandleParseOK_RejectsUnbuildableUpstreamOnDownstreamNode(t *testing.T) 
 		{UniqueID: "c1", ProjectName: "svc-a", ContentHash: "h_c1_new"},
 		{UniqueID: "c2", ProjectName: "svc-a", ContentHash: "h_c2", UpstreamUniqueIDs: []string{"c1", "ghost_upstream"}},
 	}
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -1174,7 +1174,7 @@ func TestHandleParseOK_CrossProjectUpstreamInCandidatePromotes(t *testing.T) {
 		{UniqueID: "b_up", ProjectName: "svc-b", ContentHash: "h_b"},
 		{UniqueID: "a2", ProjectName: "svc-a", ContentHash: "h_a2", UpstreamUniqueIDs: []string{"b_up"}},
 	}
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -1221,7 +1221,7 @@ func TestHandleParseOK_DerivesCandidateArtifactURIPerNode(t *testing.T) {
 			ManifestUniqueID: "model.svc_a.a1", ManifestReleaseID: "rA"},
 		{UniqueID: "a2", ProjectName: "svc-a", NodeType: "python-node", ContentHash: "h_a2", ImageTag: "sha-a", UpstreamUniqueIDs: []string{"a1"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA", Status: "ok", TopologyRef: putTopology(t, deps, "rA", topo),
 	}))
 
@@ -1254,7 +1254,7 @@ func TestHandleParsedManifest_OK_TestCountSurvivesFromTheArtifact(t *testing.T) 
 		{UniqueID: "a", ProjectName: "svc-a", TestCount: 3, ImageTag: "sha-a"},
 		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}, TestCount: 0, ImageTag: "sha-a"},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA", Status: "ok", TopologyRef: putTopology(t, deps, "rA", topo),
 	}))
 
@@ -1279,7 +1279,7 @@ func TestHandleParseOK_EmitsUpstreamNodeIDs_NoDeferURI(t *testing.T) {
 		{UniqueID: "a1", ProjectName: "svc-a", ContentHash: "h_a1", UpstreamUniqueIDs: []string{}},
 		{UniqueID: "a2", ProjectName: "svc-a", ContentHash: "h_a2", UpstreamUniqueIDs: []string{"a1"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),
@@ -1320,7 +1320,7 @@ func TestHandleParseOK_EmitsUpstreamNodeIDs_NoDeferURI(t *testing.T) {
 func TestHandleParseOK_UnknownRelease_DropsWithoutPanic(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "does-not-exist",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "does-not-exist", release.Topology{
@@ -1355,7 +1355,7 @@ func TestHandleParsedManifest_ImageTagsComeFromTheArtifact(t *testing.T) {
 		{UniqueID: "a", ProjectName: "svc-a", NodeType: "dbt-model", UpstreamUniqueIDs: []string{}, ContentHash: "h_a", ImageTag: "tag-alpha"},
 		{UniqueID: "b", ProjectName: "svc-b", NodeType: "dbt-model", UpstreamUniqueIDs: []string{"a"}, ContentHash: "h_b_new", ImageTag: "tag-beta"},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA", Status: "ok", TopologyRef: putTopology(t, deps, "rA", topo),
 	}))
 
@@ -1372,7 +1372,7 @@ func TestHandleParsedManifest_Bootstrap_PromotesWithoutValidation(t *testing.T) 
 		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
 		{UniqueID: "b", ProjectName: "svc-b", UpstreamUniqueIDs: []string{"a"}}, // cross-project upstream — bootstrap bypasses all guards
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:     "rBoot",
 		Status:        "ok",
 		TopologyRef:   putTopology(t, deps, "rBoot", topo),
@@ -1450,7 +1450,7 @@ func TestHandleParsedManifest_AssignsPerNodeValidationOp(t *testing.T) {
 			UpstreamUniqueIDs: []string{"csv.core.rates"}},
 	}
 
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rel-op-1", Status: "ok", TopologyRef: putTopology(t, deps, "rel-op-1", topo),
 	})
 	require.NoError(t, err)
@@ -1536,7 +1536,7 @@ func TestHandleParsedManifest_DbtTestGetsCheckBinds(t *testing.T) {
 			UpstreamUniqueIDs: []string{"svc.m", "svc.u"}},
 	}
 
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rel-test-op-1", Status: "ok", TopologyRef: putTopology(t, deps, "rel-test-op-1", topo),
 	})
 	require.NoError(t, err)
@@ -1571,7 +1571,7 @@ func TestHandleParsedManifest_NewSeedRoutesToSeedBuild(t *testing.T) {
 			UpstreamUniqueIDs: []string{"seed.core.fx"}},
 	}
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rel-seed-1", Status: "ok", TopologyRef: putTopology(t, deps, "rel-seed-1", topo),
 	}))
 
@@ -1613,7 +1613,7 @@ func TestHandleParsedManifest_SeedBuildRequestedCarriesSourceOverlay(t *testing.
 			UpstreamUniqueIDs: []string{"seed.core.fx"}},
 	}
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "verify-rel-seed-1", Status: "ok", TopologyRef: putTopology(t, deps, "verify-rel-seed-1", topo),
 	}))
 
@@ -1634,7 +1634,7 @@ func TestHandleParsedManifest_SeedBuildRequestedOmitsAbsentSourceOverlay(t *test
 		{UniqueID: "seed.core.fx", ProjectName: "core", NodeType: "dbt-seed", SchemaName: "analytics", TableName: "fx", ContentHash: "hash-fx-NEW"},
 	}
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rel-seed-nooverlay", Status: "ok", TopologyRef: putTopology(t, deps, "rel-seed-nooverlay", topo),
 	}))
 
@@ -1655,7 +1655,7 @@ func TestHandleParsedManifest_NoNewSeedsGoesStraightToValidation(t *testing.T) {
 	topo := release.Topology{
 		{UniqueID: "model.a", ProjectName: "svc-a", NodeType: "dbt-model", SchemaName: "sc", TableName: "a", ContentHash: "h-new"},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rel-noseed-1", Status: "ok", TopologyRef: putTopology(t, deps, "rel-noseed-1", topo),
 	}))
 
@@ -1687,7 +1687,7 @@ func duplicateOrdersTopology() release.Topology {
 func TestHandleParsedManifest_DuplicateTableRejects(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"marketing": "sha-m"})
 
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:     "rA",
 		Status:        "ok",
 		CodeBundleURI: "s3://continuo/code-bundles/rA/bundle.json",
@@ -1729,7 +1729,7 @@ func TestHandleParsedManifest_DuplicateTableRejects(t *testing.T) {
 func TestHandleParsedManifest_DuplicateTable_Fix_NoReleaseRejected_FinishedEmitted(t *testing.T) {
 	deps, store := seedToParsingFix(t, "rVerify", map[string]string{"marketing": "sha-m"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rVerify",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rVerify", duplicateOrdersTopology()),
@@ -1751,7 +1751,7 @@ func TestHandleParsedManifest_DuplicateTable_Fix_NoReleaseRejected_FinishedEmitt
 func TestHandleParsedManifest_DuplicateTablePayloadNamesTargetAndOther(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"marketing": "sha-m"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
@@ -1784,7 +1784,7 @@ func TestHandleParsedManifest_DuplicateTablePayloadNamesTargetAndOther(t *testin
 func TestHandleParsedManifest_DuplicateTablePayloadSameProjectCarriesBothFilePaths(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"marketing": "sha-m"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
@@ -1813,7 +1813,7 @@ func TestHandleParsedManifest_DuplicateTablePayloadSameProjectCarriesBothFilePat
 func TestHandleParsedManifest_DuplicateTableRejectsBootstrap(t *testing.T) {
 	deps, store := seedToParsingBootstrap(t, "rBoot", map[string]string{"finance": "sha-f"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rBoot",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rBoot", release.Topology{
@@ -1843,7 +1843,7 @@ func TestHandleParsedManifest_DuplicateTablePinsNothingToValidateShortCircuit(t 
 		{UniqueID: "analytics.orders", ProjectName: "finance", OriginalFilePath: "models/orders.sql", ContentHash: "h1"},
 	}, time.Unix(50, 0).UTC())
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
@@ -1867,7 +1867,7 @@ func TestHandleParsedManifest_DuplicateTablePinsNothingToValidateShortCircuit(t 
 func TestHandleParsedManifest_DuplicateTableThreeWayEmitsNoPerNodeEntry(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"marketing": "sha-m"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
@@ -1901,7 +1901,7 @@ func TestHandleParsedManifest_DuplicateTableThreeWayEmitsNoPerNodeEntry(t *testi
 func TestHandleParsedManifest_DuplicateTableMixedTwoAndThreeWayEmitsOnlyTheTwoWayPerNodeEntry(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"marketing": "sha-m"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
@@ -1936,7 +1936,7 @@ func TestHandleParsedManifest_DuplicateTableMixedTwoAndThreeWayEmitsOnlyTheTwoWa
 func TestHandleParsedManifest_DuplicateTableIdentityCollisionRejectsWithNoPerNodeEntry(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"marketing": "sha-m"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
@@ -1973,7 +1973,7 @@ func TestHandleParsedManifest_DuplicateTableIdentityCollisionRejectsWithNoPerNod
 func TestHandleParsedManifest_DuplicateTablePayloadCarriesRelationID(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"marketing": "sha-m"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
@@ -2001,7 +2001,7 @@ func TestHandleParsedManifest_DuplicateTablePayloadCarriesRelationID(t *testing.
 func TestHandleParsedManifest_DuplicateTableRelationAndIdentityBothNamedOnlyRelationGetsPerNode(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"marketing": "sha-m"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
@@ -2046,7 +2046,7 @@ func TestHandleParsedManifest_DuplicateTableRelationAndIdentityBothNamedOnlyRela
 func TestHandleParsedManifest_DistinctRelationsPassTheGate(t *testing.T) {
 	deps, store := seedToParsing(t, "rOK", map[string]string{"marketing": "sha-m"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rOK",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rOK", release.Topology{
@@ -2172,7 +2172,7 @@ func TestHandleParsedManifest_OK_FixBaselinesOnVerifiedCandidate(t *testing.T) {
 	seedRejectedOriginal(store, "orig", "service-2", verifyRejectedCandidate(), []string{verifyEID, verifyGID})
 	seedReleaseInParsing(store, "verify2", "service-2", true, "orig")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "verify2",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "verify2", verifyParsedTopo()),
@@ -2200,7 +2200,7 @@ func TestHandleParsedManifest_OK_CandidateDiffsAgainstProdOnly(t *testing.T) {
 	seedProd(t, deps, store, "prev", verifyProdTopo(), time.Unix(50, 0).UTC())
 	seedReleaseInParsing(store, "prodrel", "service-2", false, "")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "prodrel",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "prodrel", verifyParsedTopo()),
@@ -2225,7 +2225,7 @@ func TestHandleParsedManifest_OK_FixWithoutVerifiesDiffsAgainstProdOnly(t *testi
 	seedProd(t, deps, store, "prev", verifyProdTopo(), time.Unix(50, 0).UTC())
 	seedReleaseInParsing(store, "verifynv", "service-2", true, "")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "verifynv",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "verifynv", verifyParsedTopo()),
@@ -2252,7 +2252,7 @@ func TestHandleParsedManifest_OK_FixFallsBackWhenVerifiedReleaseUnreadable(t *te
 	// "missing" is never seeded, so ReleaseCheckRepo().Get returns (nil, nil).
 	seedReleaseInParsing(store, "verifymiss", "service-2", true, "missing")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "verifymiss",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "verifymiss", verifyParsedTopo()),
@@ -2278,7 +2278,7 @@ func TestHandleParsedManifest_OK_FixFallsBackWhenVerifiedCandidateEmpty(t *testi
 	seedRejectedOriginal(store, "origempty", "service-2", nil, nil) // no candidate topology
 	seedReleaseInParsing(store, "verifyempty", "service-2", true, "origempty")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "verifyempty",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "verifyempty", verifyParsedTopo()),
@@ -2311,7 +2311,7 @@ func TestHandleParsedManifest_OK_FixRestoringProductionAfterCompileRejectionPass
 	seedRejectedOriginal(store, "origcompile", "core", nil, nil) // rejected at compile: no candidate topology
 	seedReleaseInParsing(store, "verifyfix", "core", true, "origcompile")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "verifyfix",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "verifyfix", prod), // the fix restored the model to its promoted content
@@ -2376,7 +2376,7 @@ func TestHandleParsedManifest_OK_FixBaselinePrefersNewerProdOverRejectedCandidat
 	seedRejectedOriginal(store, "origpromoted", "service-2", rejectedCandidate, []string{verifyEID, verifyGID})
 	seedReleaseInParsing(store, "verifypromoted", "service-2", true, "origpromoted")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "verifypromoted",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "verifypromoted", parsed),
@@ -2443,7 +2443,7 @@ func TestHandleParsedManifest_OK_FixExcludesEstablishedSiblingModification(t *te
 	seedRejectedOriginal(store, "origestab", "service-2", rejectedCandidate, []string{verifyEID, verifySID})
 	seedReleaseInParsing(store, "verifyestab", "service-2", true, "origestab")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "verifyestab",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "verifyestab", parsed),
@@ -2493,7 +2493,7 @@ func TestHandleParsedManifest_OK_FixRebuildsTheRejectedReleasesValidatedChange(t
 	seedRejectedOriginal(store, "origok", "service-2", rejected, []string{verifyDID})
 	seedReleaseInParsing(store, "verifyok", "service-3", true, "origok")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "verifyok",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "verifyok", parsed),
@@ -2561,7 +2561,7 @@ func TestHandleParsedManifest_OK_FixLeavesTheRejectedReleasesSkippedNodeAlone(t 
 	seedRejectedOriginal(store, "origskip", "service-2", rejected, []string{verifyEID, verifyXID, verifyKID})
 	seedReleaseInParsing(store, "verifyskip", "service-2", true, "origskip")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "verifyskip",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "verifyskip", parsed),
@@ -2619,7 +2619,7 @@ func TestHandleParsedManifest_OK_FixDoesNotDragASiblingInThroughAContextRebuild(
 	seedRejectedOriginal(store, "origconn", "service-2", rejected, []string{verifyFixID, verifySibID})
 	seedReleaseInParsing(store, "verifyconn", "service-3", true, "origconn")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "verifyconn",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "verifyconn", parsed),
@@ -2657,7 +2657,7 @@ func TestHandleParsedManifest_OK_FixDoesNotDragASiblingInThroughAContextRebuild(
 func TestHandleParsedManifest_MissingArtifactRejectsAsInternalError(t *testing.T) {
 	deps, store := seedToParsing(t, "rMiss", map[string]string{"svc-a": "sha-a"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rMiss", Status: "ok",
 		TopologyRef: release.TopologyRef{URI: "s3://continuo/tenants/default/topologies/rMiss/topology.json.gz", SHA256: "abc", NodeCount: 2},
 	}))
@@ -2676,7 +2676,7 @@ func TestHandleParsedManifest_CorruptArtifactRejectsAsInternalError(t *testing.T
 	ref := putTopology(t, deps, "rBad", release.Topology{{UniqueID: "a", ProjectName: "svc-a", ImageTag: "sha-a"}})
 	ref.SHA256 = "0000"
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rBad", Status: "ok", TopologyRef: ref,
 	}))
 
@@ -2689,7 +2689,7 @@ func TestHandleParsedManifest_CorruptArtifactRejectsAsInternalError(t *testing.T
 func TestHandleParsedManifest_ResultNamingNoArtifactRejects(t *testing.T) {
 	deps, store := seedToParsing(t, "rNone", map[string]string{"svc-a": "sha-a"})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rNone", Status: "ok",
 	}))
 
@@ -2707,7 +2707,7 @@ func TestHandleParsedManifest_UnreachableArtifactStoreLeavesTheCheckParsing(t *t
 	store.topologies.failLoad(ref.URI, storeOutage{})
 	before := len(store.OutboxEntries())
 
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rDown", Status: "ok", TopologyRef: ref,
 	})
 	require.Error(t, err)
@@ -2728,7 +2728,7 @@ func TestHandleParsedManifest_OK_ZeroNodeArtifactIsAReference(t *testing.T) {
 	ref := putTopology(t, deps, "rEmpty", release.Topology{})
 	require.Equal(t, 0, ref.NodeCount)
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rEmpty", Status: "ok", TopologyRef: ref,
 	}))
 
@@ -2742,7 +2742,7 @@ func TestHandleParsedManifest_OK_RecordsTheTopologyRef(t *testing.T) {
 	deps, store := seedToParsing(t, "rRef", map[string]string{"svc-a": "sha-a"})
 	ref := putTopology(t, deps, "rRef", release.Topology{{UniqueID: "a", ProjectName: "svc-a", ImageTag: "sha-a", UpstreamUniqueIDs: []string{}}})
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rRef", Status: "ok", TopologyRef: ref,
 	}))
 
@@ -2765,7 +2765,7 @@ func TestHandleParsedManifest_OK_FixFallsBackWhenTheVerifiedArtifactIsUnreadable
 	store.topologies.failLoad(orig.CandidateTopologyRef().URI, fmt.Errorf("%w: tampered", ports.ErrTopologyArtifactCorrupt))
 	seedReleaseInParsing(store, "verifycorrupt", "service-2", true, "origcorrupt")
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "verifycorrupt", Status: "ok", TopologyRef: putTopology(t, deps, "verifycorrupt", verifyParsedTopo()),
 	}))
 
@@ -2788,7 +2788,7 @@ func TestHandleParsedManifest_OK_FixWaitsForAnUnreachableArtifactStore(t *testin
 	store.topologies.failLoad(orig.CandidateTopologyRef().URI, storeOutage{})
 	seedReleaseInParsing(store, "verifydown", "service-2", true, "origdown")
 
-	err = handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err = parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "verifydown", Status: "ok", TopologyRef: putTopology(t, deps, "verifydown", verifyParsedTopo()),
 	})
 	require.Error(t, err)
@@ -2810,7 +2810,7 @@ func TestHandleParsedManifest_DiffReadsTheProductionArtifact(t *testing.T) {
 		{UniqueID: "a", ProjectName: "svc-a", ContentHash: "h", UpstreamUniqueIDs: []string{}},
 		{UniqueID: "b", ProjectName: "svc-a", ContentHash: "new", UpstreamUniqueIDs: []string{"a"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA", Status: "ok", TopologyRef: putTopology(t, deps, "rA", topo),
 	}))
 
@@ -2827,7 +2827,7 @@ func TestHandleParsedManifest_ProdWithoutArtifactIsAnError(t *testing.T) {
 	store.SeedLiveRelease(release.RehydrateLiveRelease("rLegacy", release.TopologyRef{}, 0, time.Unix(50, 0).UTC()))
 
 	topo := release.Topology{{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}}}
-	err := handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	err := parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA", Status: "ok", TopologyRef: putTopology(t, deps, "rA", topo),
 	})
 	require.Error(t, err)
@@ -2838,7 +2838,7 @@ func TestHandleParsedManifest_Rebaseline_PromotesWithBothFlags(t *testing.T) {
 	deps, store := seedToParsingBootstrap(t, "rRebase", map[string]string{"svc-a": "sha-a"},
 		func(in *handlers.ReceiveCandidateInput) { in.Rebaseline = true })
 	topo := release.Topology{{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}}}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rRebase", Status: "ok", TopologyRef: putTopology(t, deps, "rRebase", topo),
 		CodeBundleURI: "s3://continuo/code-bundles/rRebase/bundle.json",
 	}))
@@ -2875,7 +2875,7 @@ func TestHandleParsedManifest_StoresTheNoticesOfEachDroppingSeed(t *testing.T) {
 	candidate, prod := fxReleaseTopologies()
 	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rel-notice", Status: "ok", TopologyRef: putTopology(t, deps, "rel-notice", candidate),
 	}))
 
@@ -2902,7 +2902,7 @@ func TestEmitSeedBuildRequested_CarriesAReportDependentsCheckForEachNoticedSeed(
 	prod = append(prod, prodZones)
 	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rel-dependents-check", Status: "ok", TopologyRef: putTopology(t, deps, "rel-dependents-check", candidate),
 	}))
 
@@ -2923,7 +2923,7 @@ func TestHandleParsedManifest_ABootstrapStoresNoticesToo(t *testing.T) {
 	candidate, prod := fxReleaseTopologies()
 	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rel-boot-notice", Status: "ok", TopologyRef: putTopology(t, deps, "rel-boot-notice", candidate),
 	}))
 
@@ -2940,7 +2940,7 @@ func TestHandleParsedManifest_ABootstrapOnAnEmptyProductionHasNoNotice(t *testin
 	deps, store := seedToParsingBootstrap(t, "rel-boot-empty", map[string]string{"finance": "sha-f"})
 	candidate, _ := fxReleaseTopologies()
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rel-boot-empty", Status: "ok", TopologyRef: putTopology(t, deps, "rel-boot-empty", candidate),
 	}))
 
@@ -2958,7 +2958,7 @@ func TestHandleParsedManifest_ARebaselineStoresNoNotices(t *testing.T) {
 	candidate, prod := fxReleaseTopologies()
 	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rel-rebase-notice", Status: "ok", TopologyRef: putTopology(t, deps, "rel-rebase-notice", candidate),
 	}))
 
@@ -3002,7 +3002,7 @@ func TestHandleParsedManifest_LegRequestsNameTheReleasingProjectAndTheFixMark(t 
 			if c.fix {
 				deps, store = seedToParsingFixWithOverlay(t, id, map[string]string{"core": "sha-core"}, "s3://continuo/core/"+id+"/source-overlay.tar.gz")
 			}
-			require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+			require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 				ReleaseID: id, Status: "ok", TopologyRef: putTopology(t, deps, id, c.topo),
 			}))
 			var payload map[string]any
@@ -3041,7 +3041,7 @@ func TestHandleParseOK_PlansOnlyTheTablesARebuiltNodeReads(t *testing.T) {
 	candidate := append(release.Topology{}, prod...)
 	candidate[3].ContentHash = "h4-comment-changed"
 
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", candidate),
@@ -3104,7 +3104,7 @@ func TestHandleParseOK_AProductionShapeNodesMissingUpstreamDoesNotReject(t *test
 		{UniqueID: "up", ProjectName: "svc-b", ContentHash: "h_up", UpstreamUniqueIDs: []string{"ghost_upstream"}},
 		{UniqueID: "m", ProjectName: "svc-a", ContentHash: "h_m_new", UpstreamUniqueIDs: []string{"up"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rA",
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, "rA", topo),

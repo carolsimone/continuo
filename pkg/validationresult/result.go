@@ -84,7 +84,7 @@ func Parse(raw []byte) (*Result, error) {
 }
 
 // The values of a warehouse-read block's op field, which are the VALIDATION_OP
-// values of the two runs that print one.
+// values of the runs that print one.
 const (
 	// OpDependentsCheck is the block of the check that lists what depends on a
 	// seed's table before the seed loads.
@@ -92,6 +92,9 @@ const (
 	// OpDropDependents is the block of the op that drops, after a seed's load
 	// on a late_binding engine, the objects an operator acknowledged.
 	OpDropDependents = "drop_dependents"
+	// OpTablesExist is the block of the op that answers which of a list of
+	// tables the warehouse holds, as the pod's login sees them.
+	OpTablesExist = "tables_exist"
 )
 
 // ReasonDropFailed is the reason of a drop_dependents block in which at least
@@ -183,4 +186,33 @@ func scanBlock[T any](raw []byte, accept func(*T) bool) (*T, bool) {
 		start += next + 1
 	}
 	return nil, false
+}
+
+// TablesExistRead is the result block of tables_exist: a Result plus, when the
+// op ran to its end, the answer for each table it was asked about, in the
+// order asked. A block whose status is error lists no table.
+type TablesExistRead struct {
+	Result
+	// Op is OpTablesExist.
+	Op     string        `json:"op"`
+	Tables []TableAnswer `json:"tables"`
+}
+
+// TableAnswer is whether the warehouse holds one table.
+type TableAnswer struct {
+	Schema  string `json:"schema"`
+	Name    string `json:"name"`
+	Present bool   `json:"present"`
+}
+
+// ParseTablesExist decodes the tables_exist block in raw with the scan Parse
+// uses, and accepts the first candidate that Parse would accept and whose op
+// is OpTablesExist. An error is returned when there is none.
+func ParseTablesExist(raw []byte) (*TablesExistRead, error) {
+	if p, ok := scanBlock(raw, func(p *TablesExistRead) bool {
+		return p.SchemaVersion == SchemaVersion && supportedRunStatuses[p.Status] && p.Op == OpTablesExist
+	}); ok {
+		return p, nil
+	}
+	return nil, fmt.Errorf("no tables_exist JSON object found in %d bytes", len(raw))
 }

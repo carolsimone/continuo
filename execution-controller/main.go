@@ -266,6 +266,7 @@ func main() {
 	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
 	schemaDrop := redis.NewSchemaDrop(uowFactory, handlers.NewSchemaTeardownHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB)))
 	compileReqHandler := handlers.NewCompileRequestedHandler(logger)
+	tableCheckReqHandler := handlers.NewTableCheckRequestedHandler(logger)
 
 	newConsumer := func(stream, group string, binding pkgredis.MessageHandler) *pkgredis.StreamConsumer {
 		c := pkgredis.NewStreamConsumer(redisClient, stream, group, binding, logger)
@@ -281,6 +282,8 @@ func main() {
 		redis.NewValidationRequestedBinding(uowFactory, validationReqHandler, logger))
 	seedBuildReqConsumer := newConsumer(streams.SeedBuildRequestedV1, streams.ExecutionControllerSeedBuildRequested,
 		redis.NewSeedBuildRequestedBinding(uowFactory, seedBuildReqHandler, logger))
+	tableCheckReqConsumer := newConsumer(streams.TableCheckRequestedV1, streams.ExecutionControllerTableCheckRequested,
+		redis.NewTableCheckRequestedBinding(uowFactory, tableCheckReqHandler, logger))
 	compileReqConsumer := newConsumer(streams.CompileRequestedV1, streams.ExecutionControllerCompileRequested,
 		redis.NewCompileRequestedBinding(uowFactory, compileReqHandler, logger))
 	validationResultTeardownConsumer := newConsumer(streams.ValidationResultV1, streams.ExecutionControllerValidationResultTeardown,
@@ -601,6 +604,7 @@ func main() {
 	runConsumer("validation_requested", validationReqConsumer)
 	runConsumer("seed_build_requested", seedBuildReqConsumer)
 	runConsumer("compile_requested", compileReqConsumer)
+	runConsumer("table_check_requested", tableCheckReqConsumer)
 	runConsumer("validation_result_teardown", validationResultTeardownConsumer)
 	runConsumer("release_check_finished_teardown", releaseCheckFinishedTeardownConsumer)
 	runConsumer("release_promoted_teardown", releasePromotedTeardownConsumer)

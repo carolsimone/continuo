@@ -1284,3 +1284,39 @@ func TestReleaseCheckRepository_StoresAndReadsTheNotices(t *testing.T) {
 	assert.Equal(t, "stops", got.Notices()[0].Prediction)
 	assert.Equal(t, []release.OutsideObject{{Object: "bi.fx_rates_report", Kind: "view", Owner: "bi"}}, got.Notices()[0].Warehouse.OutsideContinuo)
 }
+
+// A check waits in checking_tables while its table check runs, and keeps the
+// table check's answer: NULL before any answer, an empty array when production
+// holds every table asked about, and the node ids production lacks otherwise.
+func TestReleaseCheckRepository_KeepsTheTableCheckAndItsAnswer(t *testing.T) {
+	db := openTestDB(t)
+	repo := postgres.NewReleaseCheckRepository(db, nil)
+	ctx := context.Background()
+
+	r := releasecheck.NewCandidate("rTC", "core", release.Image{Tag: "img:1"}, false, false, "acme/demo", "cafebabe",
+		release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	require.NoError(t, r.TransitionToParsing(time.Unix(101, 0).UTC()))
+	require.NoError(t, r.TransitionToCheckingTables(release.TopologyRef{URI: "s3://b/topology.json.gz", SHA256: "ab", NodeCount: 3}, time.Unix(102, 0).UTC()))
+	require.NoError(t, repo.Save(ctx, r))
+
+	got, err := repo.Get(ctx, "rTC")
+	require.NoError(t, err)
+	assert.Equal(t, releasecheck.StatusCheckingTables, got.Status())
+	assert.Nil(t, got.MissingProductionTables(), "no answer yet is NULL")
+	active, err := repo.Active(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, active, "a check in checking_tables holds the queue")
+	assert.Equal(t, "rTC", active.ID())
+
+	got.RecordMissingProductionTables(nil)
+	require.NoError(t, repo.Save(ctx, got))
+	reloaded, err := repo.Get(ctx, "rTC")
+	require.NoError(t, err)
+	assert.Equal(t, []string{}, reloaded.MissingProductionTables(), "nothing missing stays an empty answer")
+
+	reloaded.RecordMissingProductionTables([]string{"finance.table_b", "finance.table_a"})
+	require.NoError(t, repo.Save(ctx, reloaded))
+	again, err := repo.Get(ctx, "rTC")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"finance.table_a", "finance.table_b"}, again.MissingProductionTables())
+}

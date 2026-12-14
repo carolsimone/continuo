@@ -99,6 +99,16 @@ var goldenLegs = []struct {
 		s.SourceOverlayURI, s.Fix = goldenFixOverlay, true
 		return s
 	}},
+	// A project's table check asks which of its tables production holds, with
+	// the project's own login; it builds nothing and reads no file.
+	{"table-check", model.ModeTableCheck, func(t *testing.T) deploy.ValidationJobSpec {
+		goldenDbtRun(t)
+		return deploy.ValidationJobSpec{
+			JobName: "validate-rel-669e6eb5-table-check-finance-1a2b3c4d", ReleaseID: goldenLegRelease, NodeID: "finance",
+			ProjectName: "finance", ReleaseProject: "sales",
+			Tables: []string{"finance.fx_rates", "finance.fx_rates_latest"},
+		}
+	}},
 	{"compile", model.ModeCompile, goldenCompile},
 	{"compile-fix", model.ModeCompile, func(t *testing.T) deploy.ValidationJobSpec {
 		s := goldenCompile(t)
@@ -133,6 +143,7 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 		"validation-python-csv": {model.CandidateInput: {
 			Location: "s3://continuo-artifacts/candidate-sql/rel-669e6eb5/fx_csv.json"}},
 		"validation-from-prod": nil,
+		"table-check":          nil,
 		"seed-build": {model.ParseCacheInput: {
 			Location: "s3://continuo-artifacts/sales/rel-669e6eb5/partial_parse.candidate.msgpack"}},
 		"seed-build-fix": {
@@ -296,7 +307,7 @@ func TestALegsJobCarriesItsLabelsAndTimeLimits(t *testing.T) {
 			assert.Equal(t, "dbt-job", job.Labels["app"])
 			assert.Equal(t, string(c.mode), job.Labels["mode"])
 			assert.Equal(t, goldenLegRelease, job.Labels["release-id"])
-			assert.Equal(t, "sales", job.Labels["project_name"])
+			assert.Equal(t, c.spec(t).ProjectName, job.Labels["project_name"], "the project whose node or tables the Job is for")
 			assertLabelsAreKubernetesLabels(t, job.Labels, c.name)
 			assert.NotContains(t, job.Labels, recipe.WorkerLabel, "the worker sets its own label")
 			assert.Equal(t, uint32(15*60), job.StartTimeoutSeconds)
@@ -378,5 +389,31 @@ func TestLegRecipeRefusesARequestWhoseJobCannotRun(t *testing.T) {
 			_, err := goldenBuilder().LegRecipe(c.mode, spec)
 			require.ErrorIs(t, err, pkgevents.ErrPermanent)
 		})
+	}
+}
+
+// A table check's Job runs the validation image's tables_exist op with the
+// login of the project whose tables it asks about, never the releasing
+// project's, and the tables as one JSON list.
+func TestATableChecksJobAsksWithItsProjectsLogin(t *testing.T) {
+	for _, c := range goldenLegs {
+		if c.name != "table-check" {
+			continue
+		}
+		plan, err := goldenBuilder().LegRecipe(c.mode, c.spec(t))
+		require.NoError(t, err)
+		assert.Equal(t, "finance", plan.Recipe.Job.Project)
+		assert.Equal(t, recipe.KindValidation, plan.Recipe.Job.Kind)
+		require.Len(t, plan.Recipe.Containers, 1)
+		main := plan.Recipe.Containers[0]
+		env := map[string]string{}
+		for _, e := range main.Env {
+			env[e.Name] = e.Value
+		}
+		assert.Equal(t, "tables_exist", env["VALIDATION_OP"])
+		assert.Equal(t, `["finance.fx_rates","finance.fx_rates_latest"]`, env["TABLES"])
+		assert.Equal(t, "finance", env["NODE_ID"])
+		assert.NotContains(t, env, "DBT_TARGET_SCHEMA", "a table check names no candidate schema")
+		assert.Equal(t, []recipe.Role{warehouseRole}, main.Roles)
 	}
 }
