@@ -77,9 +77,9 @@ assert "the chart names an image by the digest recorded for the tag it renders" 
 : > "$tmp/out"; render --set global.imageTag=v1.0.0; rc=$?
 assert "an image a Job runs at another tag than the recorded one fails the render, naming global.imageTag" \
   "[ $rc -ne 0 ] && grep -q 'global.imageTag=\"v1.0.0\"' \"$tmp/out\" && grep -q 'continuo-dbt:v1.0.0 by tag alone' \"$tmp/out\""
-: > "$tmp/out"; render --set global.imageTag=v9.9.9 --set validation.imageTag=v0.18.2; rc=$?
+: > "$tmp/out"; render --set global.imageTag=v9.9.9 --set validation.imageTag=v9.0.0; rc=$?
 assert "a validation image at another tag than the recorded one fails the render, naming validation.imageTag" \
-  "[ $rc -ne 0 ] && grep -q 'validation.imageTag=\"v0.18.2\"' \"$tmp/out\" && grep -q 'continuo-python-runtime-postgres:v0.18.2 by tag alone' \"$tmp/out\""
+  "[ $rc -ne 0 ] && grep -q 'validation.imageTag=\"v9.0.0\"' \"$tmp/out\" && grep -q 'continuo-python-runtime-postgres:v9.0.0 by tag alone' \"$tmp/out\""
 
 render --set global.imageTag=v9.9.9 --set global.imageRegistry=registry.acme.com
 assert "a copy of the image in another registry keeps the digest" \
