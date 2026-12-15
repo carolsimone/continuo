@@ -36,20 +36,30 @@ const CONTROL_SEQUENCE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 // chunk that ends inside one leaves the rest of it to the next chunk.
 const UNFINISHED = /^\x1b(\[[0-?]*[ -/]*)?$/;
 
-// MAX_HELD is the longest unfinished sequence a viewer holds back for the next
-// chunk; a longer one is no colour code, and shows as text.
-const MAX_HELD = 32;
+// MAX_SEQUENCE is the longest control sequence a viewer drops, ESC and final
+// byte included: a longer one is no colour code, and shows as text. The same
+// bound decides what a viewer holds back, so a sequence shows the same
+// wherever the chunks split it.
+const MAX_SEQUENCE = 128;
 
-// withoutControls splits text into what a viewer shows, every whole control
-// sequence dropped, and the unfinished sequence it ends with, held back until
-// the next chunk completes it.
+// dropped is a control sequence as a viewer shows it: nothing, or the
+// sequence itself when it is longer than MAX_SEQUENCE.
+function dropped(sequence: string): string {
+  return sequence.length <= MAX_SEQUENCE ? '' : sequence;
+}
+
+// withoutControls splits text into what a viewer shows, every control
+// sequence of at most MAX_SEQUENCE characters dropped, and the unfinished
+// sequence it ends with, held back until the next chunk completes it when it
+// can still end within MAX_SEQUENCE.
 function withoutControls(text: string): { shown: string; held: string } {
   const esc = text.lastIndexOf('\x1b');
-  if (esc >= 0 && text.length - esc <= MAX_HELD && UNFINISHED.test(text.slice(esc))) {
-    return { shown: text.slice(0, esc).replace(CONTROL_SEQUENCE, ''), held: text.slice(esc) };
+  if (esc >= 0 && text.length - esc < MAX_SEQUENCE && UNFINISHED.test(text.slice(esc))) {
+    return { shown: text.slice(0, esc).replace(CONTROL_SEQUENCE, dropped), held: text.slice(esc) };
   }
-  return { shown: text.replace(CONTROL_SEQUENCE, ''), held: '' };
+  return { shown: text.replace(CONTROL_SEQUENCE, dropped), held: '' };
 }
+
 
 function bytesOf(base64: string): Uint8Array {
   const raw = atob(base64);

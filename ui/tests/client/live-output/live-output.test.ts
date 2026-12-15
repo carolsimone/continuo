@@ -87,11 +87,25 @@ describe('LiveOutput', () => {
     expect(out.containers[0].text).toBe('list[0m] and \x1b(B and \x1b[é\n');
   });
 
-  it('shows an unfinished code that no next chunk completes once it is too long to be one', () => {
-    const out = new LiveOutput();
-    const long = '\x1b[' + '1;'.repeat(20);
-    out.apply(printed('1-1', 0, long));
-    expect(out.containers[0].text).toBe(long);
+  it('drops a long colour code two chunks split, wherever the split falls', () => {
+    const line = 'ok \x1b[0;1;3;4;38;2;255;255;255;48;2;255;255;255mdone\n';
+    for (let at = 1; at < line.length; at++) {
+      const out = new LiveOutput();
+      out.apply(printed('1-1', 0, line.slice(0, at)));
+      out.apply(printed('1-2', at, line.slice(at)));
+      expect(out.containers[0].text, `split at ${at}`).toBe('ok done\n');
+    }
+  });
+
+  it('shows a sequence too long to be a colour code as text, whole or split', () => {
+    const sequence = '\x1b[' + '1;'.repeat(70) + 'm';
+    const line = `a ${sequence} b\n`;
+    for (let at = 0; at < line.length; at++) {
+      const out = new LiveOutput();
+      if (at > 0) out.apply(printed('1-1', 0, line.slice(0, at)));
+      out.apply(printed('1-2', at, line.slice(at)));
+      expect(out.containers[0].text, `split at ${at}`).toBe(line);
+    }
   });
 
   it('does not join the start of a code to the output after a gap', () => {
