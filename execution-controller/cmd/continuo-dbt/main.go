@@ -60,8 +60,9 @@
 //	              created the table rather than inserting into it; the seed
 //	              load macro requires its mark on every seed dbt loaded.
 //	archive       --compiled-code removes an archive an earlier run left at FILE
-//	              before COMMAND runs, so a failed run leaves none, and once
-//	              COMMAND succeeded writes the compiled code of every node of the
+//	              before any other step, so a failed run leaves none (a FILE
+//	              that is no regular file is refused), and once COMMAND
+//	              succeeded writes the compiled code of every node of the
 //	              manifest --manifest names (the one dbt wrote) into one tar
 //	              archive, FILE: one member per node with compiled code, named
 //	              <unique_id>.sql, or <unique_id>.py for a Python model, holding
@@ -76,8 +77,9 @@
 // Exit status: 0 when every step succeeded; COMMAND's own status when it failed
 // (128 plus the signal's number when a signal ended it, 127 when it cannot be
 // started); 3 when a macros step or a check refused, or when the archive cannot
-// be written (the manifest cannot be read, names a node whose unique_id cannot
-// name a file, or the archive cannot be written: compiled_code_unwritten), with
+// be written (an earlier one at FILE cannot be removed, the manifest cannot be
+// read, names a node whose unique_id cannot name a file, or the archive cannot
+// be written: compiled_code_unwritten), with
 // "<failure_reason>: <message>" written to the container's termination message
 // (CONTINUO_DBT_TERMINATION_LOG, default /dev/termination-log); 2 when it does
 // not understand its arguments, with that said on the termination message; 1
@@ -175,6 +177,11 @@ func run(argv []string) int {
 // relay, and returns the command's exit status, or the error of the step that
 // stopped it.
 func runSteps(opts options, relay *signalRelay) (int, error) {
+	if opts.compiledCode != "" {
+		if err := removeEarlierArchive(opts.compiledCode); err != nil {
+			return 0, err
+		}
+	}
 	if opts.workdirSet && !filepath.IsAbs(opts.workdir) {
 		return 0, fmt.Errorf("the workdir %s is not an absolute path", opts.workdir)
 	}
@@ -224,11 +231,6 @@ func runSteps(opts options, relay *signalRelay) (int, error) {
 	}
 	if relation != "" {
 		env = withEnv(env, "CONTINUO_FULL_REFRESH_RELATION", relation)
-	}
-	if opts.compiledCode != "" {
-		if err := removeEarlierArchive(opts.compiledCode); err != nil {
-			return 0, err
-		}
 	}
 	if status := relay.run(opts.command, projectCopy, env); status != 0 {
 		if seedLoad {

@@ -233,6 +233,27 @@ func TestRun_AFailedCompileLeavesNoArchive(t *testing.T) {
 	assert.NoFileExists(t, archive, "a compile whose archive could not be written leaves no earlier one")
 }
 
+// An earlier archive is removed before any other step, so a run whose copy
+// of the project fails leaves none either; a place the program cannot
+// remove, such as a folder, is refused before the command runs.
+func TestRun_TheEarlierArchiveGoesBeforeAnyStep(t *testing.T) {
+	b := newBox(t)
+	manifest, archive := b.fixture(t)
+	require.NoError(t, os.WriteFile(archive, []byte("an earlier archive"), 0o600))
+	code, _, out := b.run(t, append([]string{"--overlay=" + filepath.Join(b.root, "no-such-overlay")}, archiveOptions(manifest, archive)...),
+		compileCommand)
+	assert.NotEqual(t, 0, code, out)
+	assert.NoFileExists(t, archive, "a run whose overlay step failed leaves no earlier archive")
+
+	require.NoError(t, os.MkdirAll(filepath.Join(archive, "inside"), 0o750))
+	code, msg, out := b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand)
+	assert.Equal(t, 3, code, out)
+	assert.True(t, strings.HasPrefix(msg, "compiled_code_unwritten: "), msg)
+	assert.Contains(t, msg, "is no file")
+	assert.NoFileExists(t, filepath.Join(b.out, "cwd"), "the command never ran")
+	assert.DirExists(t, archive, "a folder is never removed")
+}
+
 // With a workdir, as the compile container of a fix's compile runs it, the
 // command runs in the copy and the archive is written from the manifest
 // --manifest names once it succeeded.

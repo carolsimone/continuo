@@ -28,11 +28,21 @@ type compiledFile struct {
 }
 
 // removeEarlierArchive removes the archive at archivePath that an earlier run
-// wrote, before the command runs, so the file at archivePath is only ever the
-// archive of the manifest the last command wrote: a run whose command or
-// archive step fails leaves none.
+// wrote, before any step, so the file at archivePath is only ever the archive
+// of the manifest the last command wrote: a run that fails at any step leaves
+// none. A place that holds anything but a regular file is refused, and so is
+// a file it cannot remove.
 func removeEarlierArchive(archivePath string) error {
-	if err := os.Remove(archivePath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	info, err := os.Lstat(archivePath)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return refusal{compiledCodeUnwritten, fmt.Sprintf("cannot read the place of the compiled code archive %s: %v", archivePath, err)}
+	case !info.Mode().IsRegular():
+		return refusal{compiledCodeUnwritten, fmt.Sprintf("the place of the compiled code archive %s is no file", archivePath)}
+	}
+	if err := os.Remove(archivePath); err != nil {
 		return refusal{compiledCodeUnwritten, fmt.Sprintf("cannot remove the earlier compiled code archive %s: %v", archivePath, err)}
 	}
 	return nil
@@ -63,8 +73,8 @@ func writeCompiledCode(manifestPath, archivePath string) error {
 // dbt writes to the node's file under its target path's compiled/ folder. A
 // node without compiled code (a seed), or that is no object, has none. It
 // fails on a manifest that is no JSON object (null included), whose nodes are
-// no object, or
-// that names a node whose unique_id cannot name a file (usableUniqueID).
+// no object, or that names a node whose unique_id cannot name a file
+// (usableUniqueID).
 func compiledFiles(manifest []byte) ([]compiledFile, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(manifest, &doc); err != nil {

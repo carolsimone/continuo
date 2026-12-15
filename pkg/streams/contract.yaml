@@ -1078,4 +1078,4 @@ vocabularies:
       - value: compiled_code_unwritten
         const: CompiledCodeUnwritten
         class: infra
-        description: dbt compiled the release's project, and continuo-dbt, in the compile Job's compile container, could not write the compiled code archive from the manifest dbt wrote (the manifest cannot be read, names a node whose unique_id cannot name a file, or the archive cannot be written); continuo's own failure, which release-controller rejects as artifact_upload_failed.
+        description: continuo-dbt, in the compile Job's compile container, could not write the compiled code archive (an earlier archive at its place cannot be removed before dbt runs, or, once dbt compiled the release's project, the manifest dbt wrote cannot be read or names a node whose unique_id cannot name a file, or the archive cannot be written); continuo's own failure, which release-controller rejects as artifact_upload_failed.
