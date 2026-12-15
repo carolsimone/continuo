@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const password = "S3cr3t!pa ss/word"
+const password = "S3cr3t!pa ss/word" //nolint:gosec // G101: a made-up value the tests mask, no credential
 
 func newTestMasker(t *testing.T, values []string, patterns ...string) *masker {
 	t.Helper()
@@ -126,7 +126,7 @@ func TestTheSecretsAreReadFromEveryRoleFolderAsKubernetesLaysThemOut(t *testing.
 	} {
 		dir := filepath.Join(root, role)
 		stamped := filepath.Join(dir, "..2026_12_16_10_00_00.000000001")
-		require.NoError(t, os.MkdirAll(stamped, 0o755))
+		require.NoError(t, os.MkdirAll(stamped, 0o750))
 		require.NoError(t, os.Symlink(filepath.Base(stamped), filepath.Join(dir, "..data")))
 		for key, value := range keys {
 			require.NoError(t, os.WriteFile(filepath.Join(stamped, key), []byte(value), 0o600))

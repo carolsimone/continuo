@@ -37,19 +37,19 @@ func TestMain(m *testing.M) {
 		binDir = filepath.Join(dir, "bin")
 		secretsDir = filepath.Join(dir, "secrets")
 		maskBinary = filepath.Join(binDir, "mask")
-		if err := os.MkdirAll(filepath.Join(secretsDir, "warehouse"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(secretsDir, "warehouse"), 0o750); err != nil {
 			panic(err)
 		}
 		if err := os.WriteFile(filepath.Join(secretsDir, "warehouse", "POSTGRES_PASSWORD"), []byte(secret), 0o600); err != nil {
 			panic(err)
 		}
-		build := exec.Command("go", "build", "-o", maskBinary, "-ldflags", "-X main.secretsRoot="+secretsDir, ".")
+		build := exec.Command("go", "build", "-o", maskBinary, "-ldflags", "-X main.secretsRoot="+secretsDir, ".") //nolint:gosec // G204: the test builds the program into its own temporary folder
 		build.Stderr = os.Stderr
 		if err := build.Run(); err != nil {
 			panic(err)
 		}
 		// mask install copies the continuo-dbt that lies beside it.
-		if err := os.WriteFile(filepath.Join(binDir, "continuo-dbt"), []byte("continuo-dbt program"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(binDir, "continuo-dbt"), []byte("continuo-dbt program"), 0o700); err != nil { //nolint:gosec // G306: a program mask install copies, runnable as the real one is
 			panic(err)
 		}
 		return m.Run()
@@ -60,7 +60,7 @@ func TestMain(m *testing.M) {
 // its exit status.
 func runMask(t *testing.T, stdin string, env []string, args ...string) (string, string, int) {
 	t.Helper()
-	cmd := exec.Command(maskBinary, args...)
+	cmd := exec.Command(maskBinary, args...) //nolint:gosec // G204: the program the test built, with the test's own arguments
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
@@ -165,10 +165,10 @@ func TestInstallCopiesMaskAndContinuoDbtReadOnlyAndRunnable(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o555), info.Mode().Perm(), name)
 	}
-	copied, err := os.ReadFile(filepath.Join(dest, "continuo-dbt"))
+	copied, err := os.ReadFile(filepath.Join(dest, "continuo-dbt")) //nolint:gosec // G304: the copy mask install wrote into the test's folder
 	require.NoError(t, err)
 	assert.Equal(t, "continuo-dbt program", string(copied))
-	out, err := exec.Command(filepath.Join(dest, "mask"), "--", "echo", secret).Output()
+	out, err := exec.Command(filepath.Join(dest, "mask"), "--", "echo", secret).Output() //nolint:gosec // G204: the copy mask install wrote into the test's folder
 	require.NoError(t, err)
 	assert.Equal(t, "[MASKED]\n", string(out), "the copy masks as the program does")
 }

@@ -107,7 +107,7 @@ func TestEachRolesSecretIsMountedReadOnlyWhereMaskReadsIt(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []corev1.Volume{
-		{Name: recipe.SecretVolumePrefix + "0", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+		{Name: recipe.SecretVolumePrefix + "0", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{ //nolint:gosec // G101: the name of a Secret, never a value
 			SecretName: "continuo-api-fx", DefaultMode: &readable}}},
 		{Name: recipe.SecretVolumePrefix + "1", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 			SecretName: "warehouse-sales", DefaultMode: &readable}}},
