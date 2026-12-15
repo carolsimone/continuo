@@ -122,7 +122,8 @@ type anthropicUsage struct {
 // anthropicEvent is one event of the answer's stream: the fields of every
 // event type the adapter reads, each set only on its own type. The nested
 // objects are values, not pointers, so decoding an event allocates only its
-// strings; a null stop_details or category decodes as empty.
+// strings; a null stop_details or category decodes as empty. Usage is a
+// pointer, since only a message_delta that carries it changes the tokens.
 type anthropicEvent struct {
 	Type    string `json:"type"`
 	Message struct {
@@ -142,7 +143,7 @@ type anthropicEvent struct {
 			Category string `json:"category"`
 		} `json:"stop_details"`
 	} `json:"delta"`
-	Usage anthropicUsage `json:"usage"`
+	Usage *anthropicUsage `json:"usage"`
 	Error struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
@@ -288,13 +289,18 @@ func readAnswer(r io.Reader, toolName string) (anthropicAnswer, error) {
 			}
 		case "message_delta":
 			a.stopReason, a.category = ev.Delta.StopReason, ev.Delta.StopDetails.Category
-			a.usage.OutputTokens = ev.Usage.OutputTokens
-			if ev.Usage.InputTokens > 0 {
-				a.usage.InputTokens = ev.Usage.InputTokens
+			if ev.Usage != nil {
+				a.usage.OutputTokens = ev.Usage.OutputTokens
+				if ev.Usage.InputTokens > 0 {
+					a.usage.InputTokens = ev.Usage.InputTokens
+				}
 			}
 		case "message_stop":
 			return a, nil
 		case "error":
+			if ev.Error.Type == "" {
+				return a, errors.New("error event")
+			}
 			return a, fmt.Errorf("error event: %s: %s", ev.Error.Type, ev.Error.Message)
 		}
 	}

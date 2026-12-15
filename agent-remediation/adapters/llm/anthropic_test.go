@@ -238,6 +238,13 @@ func TestAnthropic_AnErrorEventFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "overloaded_error: Overloaded")
 }
 
+// An error event with no body fails the call and says it was an error event.
+func TestAnErrorEventWithNoBodyFails(t *testing.T) {
+	_, err := proposeFrom(t, newStreamServer(t, []byte("event: error\ndata: {\"type\": \"error\"}\n\n")))
+	require.Error(t, err)
+	assert.Equal(t, "anthropic: read the answer: error event", err.Error())
+}
+
 // A non-2xx answer fails with its status and body.
 func TestAnthropic_NonOKStatus(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

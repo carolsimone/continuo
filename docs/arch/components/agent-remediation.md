@@ -986,7 +986,8 @@ A stream that ends before `message_stop`, one that carries an `error` event (suc
 
 The Anthropic adapter reads how the answer ended before it reads the content:
 
-- `tool_use` with a call of the request's tool: the fix (a call in an answer that ended any other way is not one, and is a `ports.AnswerError` with the stop reason `end_turn` and the detail `the answer ended with <stop_reason> before its <tool> call was complete`), a `ProposeResult` whose `StopReason` is `tool_use` and `RefusalCategory` is `none`.
+- `tool_use` with a call of the request's tool: the fix, a `ProposeResult` whose `StopReason` is `tool_use` and `RefusalCategory` is `none`.
+  A call in an answer that ended any other way is no fix: it is a `ports.AnswerError` with the stop reason `end_turn` and the detail `the answer ended with <stop_reason> before its <tool> call was complete`.
 - `refusal`, before any output or in the middle of the stream: a **Model refusal**, a result (not an error) whose `StopReason` is `refusal` and `RefusalCategory` the provider's `stop_details.category` (`none` when it is null), with no field of a fix; any partial content is thrown away.
   The response cache keeps it like any answer, so a step that runs again after a lost commit replays it instead of asking the model again, and the runner hands the cluster over with `model_refused` (see "Stage order").
 - `max_tokens`: a `ports.AnswerError` with the stop reason `max_tokens` and the detail `the answer reached the limit of 64000 tokens before its <tool> call was complete`.
