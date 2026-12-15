@@ -55,6 +55,10 @@ func recipeKinds(t *testing.T) map[string]recipe.Recipe {
 	for _, op := range pkg_model.ValidationOps() {
 		p := validationParams()
 		p.ValidationOp = string(op)
+		if op == pkg_model.ValidationOpCheckSeed {
+			p.NodeType = pkg_model.NodeTypeDbtSeed
+			p.CandidateArtifactURI = "s3://continuo-artifacts/seed-checks/rel123/service-1/seed.service_1.orders.json"
+		}
 		r, err = validationRecipe(p)
 		add("validation "+string(op), r, err)
 	}

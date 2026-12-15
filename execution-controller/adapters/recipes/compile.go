@@ -10,6 +10,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
 	"github.com/carolsimone/continuo/pkg/compileleg"
 	"github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
@@ -49,6 +50,8 @@ const (
 	compileExtrasOut        = sharedDir + "/" + compileExtrasName
 	compiledCodeArchiveName = "compiled-code.tar"
 	compiledCodeArchive     = sharedDir + "/" + compiledCodeArchiveName
+	seedChecksArchiveName   = "seed-checks.tar"
+	seedChecksArchive       = sharedDir + "/" + seedChecksArchiveName
 )
 
 // parseTargetScratch is the scratch folder of dbt's target path for both
@@ -80,8 +83,10 @@ func dbtLogPath(container string) string { return dbtTargetDir + "/" + container
 //   - "compile-extras": the team image's Python runs the script against the
 //     manifest dbt wrote and the project the compile command names (its
 //     --project-dir, else the working directory), writing
-//     /shared/compile-extras.json; it reads files only and carries no
-//     warehouse login;
+//     /shared/compile-extras.json and, in one archive,
+//     /shared/seed-checks.tar, the check file of each seed (its CSV text,
+//     delimiter and declared column types) a release check's seed check
+//     reads; it reads files only and carries no warehouse login;
 //   - when p.CandidateSchema is set, the parse-export leg, for prod and then
 //     for candidate (with DBT_TARGET_SCHEMA=<candidate schema>): "parse-<ctx>"
 //     runs parseArgv with the same login and
@@ -113,8 +118,11 @@ func dbtLogPath(container string) string { return dbtTargetDir + "/" + container
 // manifest (model.ManifestOutput) at p.ManifestS3URI, the archive
 // (model.CompiledCodeOutput) as one object per member in the compiled/ folder
 // beside the manifest, the compile extras (model.CompileExtrasOutput) beside
-// the manifest and, when the parse-export leg ran and its request names
-// where, each context's parse cache (model.ParseCacheProdOutput,
+// the manifest, the seed checks archive (model.SeedChecksOutput) as one object
+// per member in the release's seed checks folder of the project
+// (compileleg.SeedChecksFolder, which the release check's teardown deletes)
+// and, when the parse-export leg ran and its request names where, each
+// context's parse cache (model.ParseCacheProdOutput,
 // model.ParseCacheCandidateOutput).
 //
 // dbt and the compile extras script create their files with the container
@@ -134,6 +142,10 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 		return legPlan{}, err
 	}
 	compiledCodeFolder, err := besideManifest(p.ManifestS3URI, artifacts.CompiledFolder+"/")
+	if err != nil {
+		return legPlan{}, err
+	}
+	bucket, err := manifestBucket(p.ManifestS3URI)
 	if err != nil {
 		return legPlan{}, err
 	}
@@ -162,7 +174,8 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 			"--project-dir", extrasProjectDir(compileArgv),
 			"--project", p.ProjectName,
 			"--release-id", p.ReleaseID,
-			"--out", compileExtrasOut},
+			"--out", compileExtrasOut,
+			"--seed-checks-out", seedChecksArchive},
 		Mounts: []recipe.Mount{sharedMount(), scratchMount(compileTargetScratch, compileTargetDir, true)},
 	})
 	b.plan.output(recipe.File{ID: model.ManifestOutput, Scratch: compileTargetScratch, Name: manifestName,
@@ -174,6 +187,9 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 	b.plan.output(recipe.File{ID: model.CompileExtrasOutput, Scratch: sharedScratch, Name: compileExtrasName,
 		StampName: artifacts.CompileExtrasStampName(p.ProjectName, p.ReleaseID)},
 		workerconn.FilePlace{Location: extrasURI})
+	b.plan.output(recipe.File{ID: model.SeedChecksOutput, Scratch: sharedScratch, Name: seedChecksArchiveName,
+		StampName: artifacts.SeedChecksStampName(p.ProjectName, p.ReleaseID), Archive: true},
+		workerconn.FilePlace{Location: compileleg.SeedChecksFolder(bucket, p.ReleaseID, p.ProjectName), Folder: true})
 
 	if p.CandidateSchema != "" {
 		for _, ctx := range []struct {
@@ -354,6 +370,20 @@ func extrasProjectDir(compileArgv []string) string {
 
 // compileManifestSegment ends the URI of a release's manifest.
 const compileManifestSegment = "/" + manifestName
+
+// manifestBucket is the bucket of manifestURI, s3://<bucket>/...: the bucket
+// every file of the release is kept in. A URI that names no bucket is a
+// permanent error.
+func manifestBucket(manifestURI string) (string, error) {
+	ref, err := objectstore.ParseRef(manifestURI)
+	if err != nil {
+		return "", fmt.Errorf("%w: compile manifest URI: %v", events.ErrPermanent, err)
+	}
+	if ref.Bucket == "" {
+		return "", fmt.Errorf("%w: compile manifest URI %q names no bucket", events.ErrPermanent, manifestURI)
+	}
+	return ref.Bucket, nil
+}
 
 // besideManifest returns the S3 URI of name in the folder of the manifest
 // manifestURI names. A URI that does not end in /manifest.json is a permanent

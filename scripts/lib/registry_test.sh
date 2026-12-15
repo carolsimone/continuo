@@ -291,13 +291,13 @@ uname(){ echo "aarch64"; }
 
 # --- push_job_images ------------------------------------------------------
 
-runtime=ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0
+runtime=ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0
 reset_stubs
 echo "stale line" >"$RECORD"
 push_job_images "$RECORD" service-1:t1 service-2:t2 >/dev/null 2>&1; rc=$?
 assert "push_job_images succeeds" "[ $rc -eq 0 ]"
 assert "the validation image is pulled before it is pushed" "called 'docker pull ${runtime}'"
-for src in service-1:t1 service-2:t2 continuo-dbt:latest s3-sidecar:latest "$runtime"; do
+for src in service-1:t1 service-2:t2 service-1:seed-defects service-1:seed-own-load continuo-dbt:latest s3-sidecar:latest "$runtime"; do
   assert "${src} is pushed under its own name" "called 'docker push localhost:5001/${src}'"
   assert "${src} is recorded" "grep -q '^${src} localhost:5001/${src} localhost:5001/' '$RECORD'"
 done
@@ -307,7 +307,7 @@ for src in continuo-e2e-py-probe:latest continuo-e2e-py-probe:mismatch continuo-
   assert "${src} is recorded under its content tag" \
     "grep -q '^${src} localhost:5001/${repo}:${id:0:12} localhost:5001/${repo}@sha256:' '$RECORD'"
 done
-assert "the record holds one line per image after its header" "[ \"\$(grep -vc '^#' '$RECORD')\" -eq 8 ]"
+assert "the record holds one line per image after its header" "[ \"\$(grep -vc '^#' '$RECORD')\" -eq 10 ]"
 assert "the record replaces the earlier one" "! grep -q 'stale line' '$RECORD'"
 assert "the record's header names its columns" "grep -q '^# <source image> <image by tag> <image by digest>$' '$RECORD'"
 

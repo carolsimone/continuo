@@ -97,9 +97,9 @@ func TestTaskRecipe_NamesNoParseCacheWithoutABucket(t *testing.T) {
 
 // A seed build names the release's candidate parse cache as an optional
 // input, which the worker stages into the dbt container's target folder
-// before every container, one copy for every seed build of the release; no
-// container of the pod holds storage keys, and the team container's command
-// and env are those of a pod without the parse cache.
+// before every container, one copy for every seed build of the release, which
+// continuo-dbt's copy of the project takes along; no container of the pod
+// holds storage keys.
 func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 	t.Setenv("S3_BUCKET", "continuo")
 	t.Setenv("DOCKERHUB_USERNAME", "")
@@ -110,11 +110,11 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 	p.ProjectName = "service-1"
 	command := []string{"dbt", "seed", "--select", p.TableName}
 
-	plan, err := seedBuildPod(p, command, "/project/target/partial_parse.msgpack")
+	plan, err := seedBuildPod(p, command, "/project/target/partial_parse.msgpack", "postgres")
 	require.NoError(t, err)
 	r := plan.pod.recipe()
 
-	assert.Empty(t, initsOf(r))
+	assert.Equal(t, []string{"continuo-dbt-setup"}, containerNames(initsOf(r)))
 	assert.Equal(t, []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
 		CacheKey:  "parse-cache/service-1/candidate/rel123",
 		StampName: recipe.StampName{Release: "rel123", Path: "service-1/partial_parse.candidate.msgpack"}}}, plan.inputs)
@@ -125,8 +125,8 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 			"team container must not receive S3/AWS env var %s", name)
 	}
 	assert.Equal(t, wantLogin(), main.Roles, "the project's login, and no storage keys")
-	assertDbtScratch(t, r)
-	assert.Equal(t, command, main.Command)
+	assertSeedBuildScratch(t, r)
+	assert.Equal(t, append([]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--"}, command...), main.Command)
 	assert.Equal(t, []recipe.EnvVar{
 		{Name: "RELEASE_ID", Value: p.ReleaseID},
 		{Name: "NODE_ID", Value: p.NodeID},
@@ -135,22 +135,34 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 		{Name: "TABLE_NAME", Value: p.TableName},
 		{Name: "JOB_NAME", Value: p.JobName},
 		{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
-		{Name: "DBT_TARGET_PATH", Value: "/project/target"},
+		{Name: "DBT_TARGET_PATH", Value: "/work/project/target"},
 		{Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
 	}, main.Env)
 	assert.Equal(t, wantLogin(), main.Roles, "the dbt container names the project's login")
+}
+
+// assertSeedBuildScratch fails unless r's dbt container, a seed build's, has
+// its scratch folders, and only those besides its /tmp: the parse cache at the
+// project's target directory, which continuo-dbt's copy takes along, its log
+// folder, the workdir continuo-dbt copies the project into, and the folder
+// the setup step copies continuo-dbt into.
+func assertSeedBuildScratch(t *testing.T, r recipe.Recipe) {
+	t.Helper()
+	assert.Equal(t, []string{"parse-cache", "dbt-logs", "workdir-dbt-job", "continuo-bin"}, scratchNames(r))
+	assert.Equal(t, []string{"parse-cache /project/target", "dbt-logs /dbt-logs", "workdir-dbt-job /work",
+		"continuo-bin /continuo-bin ro"}, mountsOf(r.Main()))
 }
 
 // Without a bucket a seed build names no parse cache and keeps its scratch
 // folders.
 func TestSeedBuildPod_NamesNoParseCacheWithoutABucket(t *testing.T) {
 	t.Setenv("S3_BUCKET", "")
-	plan, err := seedBuildPod(validationParams(), []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack")
+	plan, err := seedBuildPod(validationParams(), []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack", "postgres")
 	require.NoError(t, err)
 	r := plan.pod.recipe()
-	assert.Empty(t, initsOf(r))
+	assert.Equal(t, []string{"continuo-dbt-setup"}, containerNames(initsOf(r)))
 	assert.Empty(t, plan.inputs)
-	assertDbtScratch(t, r)
+	assertSeedBuildScratch(t, r)
 }
 
 // The compile's parse containers and the dbt containers of a task and a seed

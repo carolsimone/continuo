@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"github.com/carolsimone/continuo/pkg/compileleg"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/topologyartifact"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
@@ -11,14 +12,24 @@ import (
 // reads the compiled SQL its project's compile Job stored (CompiledCodeKey,
 // from the node's manifest id and the release whose compile wrote its
 // manifest); the validation pod points its upstreams at the candidate schema
-// itself. A Python node reads the validation spec topology-controller writes
-// under a key derived from the check id and the node
-// (topologyartifact.CandidateObjectKey). A seed, an unknown-external node and a
-// dbt node whose topology names no manifest id or manifest release get "".
+// itself. A seed's check reads the seed check file this release check's
+// compile copied (compileleg.SeedCheckURI), which exists only for a seed read
+// from the manifest that compile wrote: a seed of a project the check did not
+// compile gets "", and its check confirms only that its table holds no row. A
+// Python node reads the validation spec topology-controller writes under a key
+// derived from the check id and the node (topologyartifact.CandidateObjectKey).
+// An unknown-external node and a dbt node whose topology names no manifest id
+// or manifest release get "".
 func candidateArtifactURI(bucket, releaseID string, n release.Node) string {
 	t := pkg_model.NodeType(n.NodeType)
-	if !t.IsValid() || t == pkg_model.NodeTypeDbtSeed || t.IsExternal() {
+	if !t.IsValid() || t.IsExternal() {
 		return ""
+	}
+	if t == pkg_model.NodeTypeDbtSeed {
+		if n.ManifestUniqueID == "" || n.ManifestReleaseID != releaseID {
+			return ""
+		}
+		return compileleg.SeedCheckURI(bucket, releaseID, n.ProjectName, n.ManifestUniqueID)
 	}
 	if t.Runtime() == pkg_model.NodeRuntimeDbt {
 		if n.ManifestUniqueID == "" || n.ManifestReleaseID == "" {

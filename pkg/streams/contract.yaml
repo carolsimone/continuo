@@ -413,6 +413,9 @@ vocabularies:
       - value: check_binds
         const: CheckBinds
         description: a dbt test built from its own candidate code; the runner EXPLAINs its compiled SQL against the candidate schema and creates nothing.
+      - value: check_seed
+        const: CheckSeed
+        description: a changed dbt seed, whose candidate table the seed-build leg created with no rows; the runner confirms the table holds no row and checks each value of the seed's CSV against its declared type and its table's type, and writes nothing.
       - value: build_from_prod
         const: BuildFromProd
         description: an unchanged upstream of a node built from candidate code; the runner builds it as an empty table with its production table's columns and types (its production shape) in the candidate schema and copies no rows. A failure points at that production table, which a run of the node settles, not a code change.

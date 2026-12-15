@@ -30,6 +30,11 @@ type SeedBuildRequestedHandler struct {
 // NewSeedBuildRequestedHandler constructs the handler. schemas writes the
 // schema Job that creates the release's candidate schema; intents tells every
 // instance of the worker's new intent once the transaction commits.
+
+// seedBuildJobPrefix starts the node part of a seed build's Job name, which
+// keeps it apart from the Job name of the seed's check in the validation leg.
+const seedBuildJobPrefix = "seed-build-"
+
 func NewSeedBuildRequestedHandler(logger *slog.Logger, schemas CandidateSchemas, intents ports.IntentNotifier) *SeedBuildRequestedHandler {
 	return &SeedBuildRequestedHandler{logger: logger, schemas: schemas, intents: intents}
 }
@@ -53,18 +58,22 @@ func (h *SeedBuildRequestedHandler) Handle(
 	}
 	for _, s := range evt.Seeds {
 		cmd := command.ValidationDeployTask{
-			TenantID:         evt.TenantID,
-			ReleaseID:        evt.ReleaseID,
-			NodeID:           s.NodeID,
-			ProjectName:      s.ProjectName,
-			ReleaseProject:   project,
-			Fix:              evt.Fix,
-			SchemaName:       s.SchemaName,
-			TableName:        s.TableName,
-			NodeType:         string(s.NodeType),
-			ImageTag:         s.ImageTag,
-			ImageDigest:      s.ImageDigest,
-			JobName:          BuildValidationJobName(evt.ReleaseID, s.NodeID),
+			TenantID:       evt.TenantID,
+			ReleaseID:      evt.ReleaseID,
+			NodeID:         s.NodeID,
+			ProjectName:    s.ProjectName,
+			ReleaseProject: project,
+			Fix:            evt.Fix,
+			SchemaName:     s.SchemaName,
+			TableName:      s.TableName,
+			NodeType:       string(s.NodeType),
+			ImageTag:       s.ImageTag,
+			ImageDigest:    s.ImageDigest,
+			// The seed's check in the validation leg is a Job of the same
+			// release and node, named BuildValidationJobName(release, node),
+			// so the seed build names its Job apart: the worker refuses a
+			// Job whose name another attempt holds.
+			JobName:          BuildValidationJobName(evt.ReleaseID, seedBuildJobPrefix+s.NodeID),
 			CandidateSchema:  evt.CandidateSchema,
 			ChangedByFix:     s.ChangedByFix,
 			SourceOverlayURI: overlayOf(s, evt.SourceOverlayURI),

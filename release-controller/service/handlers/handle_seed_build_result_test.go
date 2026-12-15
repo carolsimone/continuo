@@ -137,10 +137,39 @@ func nodeUniqueIDs(nodes []map[string]any) []string {
 
 // --- tests ---
 
-func TestHandleSeedBuildResult_OKEmitsValidationRequestedExcludingBuiltSeeds(t *testing.T) {
+// compiledHere marks every dbt node of topo as read from the manifest the
+// release check's own compile wrote (releaseID), as the parse sets it for the
+// nodes of the project the check compiles, giving each a manifest id.
+func compiledHere(topo release.Topology, releaseID string) release.Topology {
+	out := make(release.Topology, len(topo))
+	for i, n := range topo {
+		n.ManifestUniqueID = n.UniqueID
+		n.ManifestReleaseID = releaseID
+		out[i] = n
+	}
+	return out
+}
+
+// nodeByID returns the node of a decoded validation request named id.
+func nodeByID(t *testing.T, nodes []map[string]any, id string) map[string]any {
+	t.Helper()
+	for _, n := range nodes {
+		if n["unique_id"] == id {
+			return n
+		}
+	}
+	require.Failf(t, "node not in the validation request", "%s", id)
+	return nil
+}
+
+// A seed the seed-build leg built stays in the validation leg as its seed
+// check (check_seed): its Job confirms the candidate table holds no row and
+// checks the seed's values against their types, reading the seed check file
+// the check's compile copied, and the nodes below the seed wait for it.
+func TestHandleSeedBuildResult_OKKeepsEachBuiltSeedInTheValidationLegAsItsSeedCheck(t *testing.T) {
 	deps, store := newTestDeps(t)
 	releaseID := "rel-seed-ok"
-	putSeedBuildingRelease(t, store, deps, releaseID, topoSeedPlusModel())
+	putSeedBuildingRelease(t, store, deps, releaseID, compiledHere(topoSeedPlusModel(), releaseID))
 
 	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
 		ReleaseID: releaseID, Status: "ok",
@@ -152,9 +181,33 @@ func TestHandleSeedBuildResult_OKEmitsValidationRequestedExcludingBuiltSeeds(t *
 	entry := lastOutbox(t, store)
 	assert.Equal(t, streams.ValidationRequestedV1, entry.StreamName)
 	nodes := decodeValidationNodes(t, entry)
-	ids := nodeUniqueIDs(nodes)
-	assert.Contains(t, ids, "model.fin.report", "model still in the validation set")
-	assert.NotContains(t, ids, "seed.core.fx", "built seed excluded from validation set")
+	assert.ElementsMatch(t, []string{"seed.core.fx", "model.fin.report"}, nodeUniqueIDs(nodes))
+
+	seed := nodeByID(t, nodes, "seed.core.fx")
+	assert.Equal(t, "check_seed", seed["validation_op"])
+	assert.Equal(t, "s3://continuo/seed-checks/rel-seed-ok/svc-fin/seed.core.fx.json", seed["candidate_artifact_uri"])
+	assert.Empty(t, seed["upstream_node_ids"])
+
+	model := nodeByID(t, nodes, "model.fin.report")
+	assert.Equal(t, "build_from_sql", model["validation_op"])
+	assert.Equal(t, []any{"seed.core.fx"}, model["upstream_node_ids"], "the model below the seed waits for its check")
+}
+
+// A seed whose manifest another release's compile wrote (a seed of another
+// project, built because production lacks its table) has no seed check file
+// in this check: its check confirms only that its table holds no row.
+func TestHandleSeedBuildResult_ASeedThisChecksCompileDidNotCopyIsCheckedForRowsOnly(t *testing.T) {
+	deps, store := newTestDeps(t)
+	releaseID := "rel-seed-elsewhere"
+	putSeedBuildingRelease(t, store, deps, releaseID, compiledHere(topoSeedPlusModel(), "rel-live-finance"))
+
+	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
+		ReleaseID: releaseID, Status: "ok",
+	}))
+
+	seed := nodeByID(t, decodeValidationNodes(t, lastOutbox(t, store)), "seed.core.fx")
+	assert.Equal(t, "check_seed", seed["validation_op"])
+	assert.Equal(t, "", seed["candidate_artifact_uri"])
 }
 
 func TestHandleSeedBuildResult_OKValidationPayloadCarriesExpectedFields(t *testing.T) {
@@ -174,7 +227,7 @@ func TestHandleSeedBuildResult_OKValidationPayloadCarriesExpectedFields(t *testi
 	assert.Equal(t, releaseID, payload["release_id"])
 	assert.Equal(t, "validation", payload["mode"])
 
-	// node_ids_in_order must not contain the seed
+	// node_ids_in_order holds the seed's check and the model.
 	rawIDs, ok := payload["node_ids_in_order"].([]any)
 	require.True(t, ok, "node_ids_in_order must be an array")
 	var idsInOrder []string
@@ -184,7 +237,7 @@ func TestHandleSeedBuildResult_OKValidationPayloadCarriesExpectedFields(t *testi
 		}
 	}
 	assert.Contains(t, idsInOrder, "model.fin.report")
-	assert.NotContains(t, idsInOrder, "seed.core.fx")
+	assert.Contains(t, idsInOrder, "seed.core.fx")
 }
 
 func TestHandleSeedBuildResult_KeepsEachNodesDuration(t *testing.T) {
@@ -375,16 +428,15 @@ func TestHandleSeedBuildResult_OKThenValidationCompletePromotes(t *testing.T) {
 		ReleaseID: releaseID, Status: "ok",
 	}))
 
-	// The persisted validation set must exclude the built seed so the barrier's
-	// expected set matches execution-controller's per-node emissions.
+	// The persisted validation set keeps the built seed, whose check is a
+	// node of the validation leg like the model, so the barrier's expected
+	// set matches execution-controller's per-node emissions.
 	r := mustGetRelease(t, store, releaseID)
 	require.Equal(t, releasecheck.StatusValidating, r.Status())
-	assert.Equal(t, []string{"model.fin.report"}, r.ValidationNodeIDs(),
-		"persisted validation set must drop the just-built seed")
+	assert.Equal(t, []string{"model.fin.report", "seed.core.fx"}, r.ValidationNodeIDs())
 
-	// execution-controller validates only the non-seed model and emits one per-node result;
-	// the seed gets no validation event.
 	seedValidationNodes(t, deps, releaseID, []handlers.NodeResult{
+		{NodeID: "seed.core.fx", Status: "ok"},
 		{NodeID: "model.fin.report", Status: "ok"},
 	})
 
@@ -408,50 +460,27 @@ func TestHandleSeedBuildResult_UnknownReleaseDropped(t *testing.T) {
 	assert.Equal(t, 0, outboxCount(t, store))
 }
 
-// TestHandleSeedBuildResult_EmptyAfterExclusionPromotesDirect covers the edge
-// case where the ONLY change in the release was a new/changed seed, so after
-// excluding the just-built seeds from the validation set, no nodes remain to
-// validate. The handler must promote directly (mirror the nothing-to-validate
-// path) rather than emit an empty validation.requested.
-func TestHandleSeedBuildResult_EmptyAfterExclusionPromotesDirect(t *testing.T) {
+// A release whose only change is a seed checks that seed: its validation leg
+// is the seed's check alone, and nothing promotes before it passes.
+func TestHandleSeedBuildResult_ASeedOnlyReleaseChecksItsSeed(t *testing.T) {
 	deps, store := newTestDeps(t)
 	releaseID := "rel-seed-only"
-	putSeedBuildingRelease(t, store, deps, releaseID, topoSeedOnly())
+	putSeedBuildingRelease(t, store, deps, releaseID, compiledHere(topoSeedOnly(), releaseID))
 
 	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
 		ReleaseID: releaseID, Status: "ok",
 	}))
 
 	r := mustGetRelease(t, store, releaseID)
-	assert.Equal(t, releasecheck.StatusPromoted, r.Status(), "seed-only release promotes directly after seed build")
-
-	// No validation.requested must be emitted; release.promoted:v1 is written.
+	assert.Equal(t, releasecheck.StatusValidating, r.Status())
+	entry := lastOutbox(t, store)
+	require.Equal(t, streams.ValidationRequestedV1, entry.StreamName)
+	nodes := decodeValidationNodes(t, entry)
+	assert.Equal(t, []string{"seed.core.fx"}, nodeUniqueIDs(nodes))
+	assert.Equal(t, "check_seed", nodes[0]["validation_op"])
 	for _, e := range store.OutboxEntries() {
-		assert.NotEqual(t, streams.ValidationRequestedV1, e.StreamName)
+		assert.NotEqual(t, streams.ReleasePromotedV1, e.StreamName)
 	}
-	assert.NotNil(t, findEntry(t, store, streams.ReleasePromotedV1))
-	assert.Equal(t, "promoted", outcomeOf(t, findEntry(t, store, streams.ReleaseCheckFinishedV1)))
-
-	// Verify the live release was updated
-	live := store.GetLiveRelease()
-	assert.Equal(t, releaseID, live.ReleaseID())
-}
-
-func TestHandleSeedBuildResult_EmptyAfterExclusionPromotePayloadCarriesCandidateSchema(t *testing.T) {
-	deps, store := newTestDeps(t)
-	releaseID := "rel-seed-only-schema"
-	putSeedBuildingRelease(t, store, deps, releaseID, topoSeedOnly())
-
-	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
-		ReleaseID: releaseID, Status: "ok",
-	}))
-
-	entry := findEntry(t, store, streams.ReleasePromotedV1)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
-	assert.Equal(t, "_candidate_rel_seed_only_schema", payload["candidate_schema"],
-		"release.promoted:v1 on seed-only path must carry candidate_schema so execution-controller can tear down the schema")
 }
 
 // topoSeedsWithFilePath returns a topology with two dbt-seeds that each carry
@@ -565,10 +594,16 @@ func TestHandleSeedBuildResult_Fix_SeedOnlyOK_PassesNoReleaseEvents_FinishedEmit
 	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
 		ReleaseID: releaseID, Status: "ok",
 	}))
+	require.Equal(t, releasecheck.StatusValidating, mustGetRelease(t, store, releaseID).Status(),
+		"a fix's release check checks its built seed")
+	seedValidationNodes(t, deps, releaseID, []handlers.NodeResult{{NodeID: "seed.core.fx", Status: "ok"}})
+	require.NoError(t, handlers.HandleValidationResult(ctx(t), deps, handlers.HandleValidationResultInput{
+		ReleaseID: releaseID, AggregateStatus: "ok",
+	}))
 
 	r := mustGetRelease(t, store, releaseID)
 	assert.Equal(t, releasecheck.StatusPassed, r.Status(),
-		"a fix's release check with nothing left to validate after the built seed passes rather than promotes")
+		"a fix's release check whose seed check passes passes rather than promotes")
 	assert.Equal(t, 0, store.LiveReleaseUpsertCalls(), "a fix's release check never writes the live release")
 	assert.Nil(t, store.GetProductionPointer("svc-fin"), "a fix's release check never writes a production pointer")
 
@@ -606,9 +641,9 @@ func TestHandleSeedBuildResult_OKValidationRequestNamesTheProjectAndMarksTheNode
 			assert.Equal(t, "svc-fin", payload["project"], releaseID)
 			assert.Equal(t, fix, payload["fix"], releaseID)
 			nodes := decodeValidationNodes(t, entry)
-			require.Len(t, nodes, 1, releaseID)
-			assert.Equal(t, "model.fin.report", nodes[0]["unique_id"])
-			assert.Equal(t, fix, nodes[0]["changed_by_fix"] == true, releaseID)
+			require.Len(t, nodes, 2, releaseID)
+			assert.Equal(t, fix, nodeByID(t, nodes, "model.fin.report")["changed_by_fix"] == true, releaseID)
+			assert.Equal(t, fix, nodeByID(t, nodes, "seed.core.fx")["changed_by_fix"] == true, releaseID)
 		})
 	}
 }
@@ -745,7 +780,8 @@ func TestHandleSeedBuildResult_ANodeBuiltFromItsProductionShapeWaitsForNothing(t
 	}
 	assert.Equal(t, map[string]planned{
 		"model.core.up":    {"build_from_prod", nil, [][2]string{}},
-		"model.fin.report": {"build_from_sql", []string{"model.core.up"}, [][2]string{{"schema_core", "up"}, {"schema_fin", "fx"}}},
-	}, got, "the built seed leaves the leg; model.core.top is not built")
-	assert.Equal(t, []string{"model.core.up", "model.fin.report"}, mustGetRelease(t, store, releaseID).ValidationNodeIDs())
+		"seed.core.fx":     {"check_seed", nil, [][2]string{}},
+		"model.fin.report": {"build_from_sql", []string{"model.core.up", "seed.core.fx"}, [][2]string{{"schema_core", "up"}, {"schema_fin", "fx"}}},
+	}, got, "the built seed is checked in the leg; model.core.top is not built")
+	assert.Equal(t, []string{"model.core.up", "model.fin.report", "seed.core.fx"}, mustGetRelease(t, store, releaseID).ValidationNodeIDs())
 }

@@ -198,7 +198,7 @@ func TestAddMacros_RefusesAProjectDefiningASeedMaterializationForTrino(t *testin
 	writeFiles(t, project, map[string]string{"dbt_project.yml": "name: finance\n",
 		"macros/loads/seed.sql": "{% materialization seed, adapter='trino' %}{% endmaterialization %}\n"})
 
-	err := addMacros(project, project, false, true)
+	err := addMacros(project, project, macroSet{seedLoad: true})
 	var refused refusal
 	require.True(t, errors.As(err, &refused), "%v", err)
 	assert.Equal(t, refusal{seedLoadMacroConflict, "the project already defines a seed materialization for the trino" +
@@ -208,12 +208,12 @@ func TestAddMacros_RefusesAProjectDefiningASeedMaterializationForTrino(t *testin
 	helper := t.TempDir()
 	writeFiles(t, helper, map[string]string{"dbt_project.yml": "name: finance\n",
 		"macros/cast.sql": "{% macro continuo_trino_seed_load_cast(column, type) %}{% endmacro %}\n"})
-	require.True(t, errors.As(addMacros(helper, helper, false, true), &refused))
+	require.True(t, errors.As(addMacros(helper, helper, macroSet{seedLoad: true}), &refused))
 	assert.True(t, strings.HasPrefix(refused.message, "the project already defines a macro named continuo_trino_seed_load_cast"+
 		" (macros/cast.sql)"), refused.message)
 
 	writeFiles(t, project, map[string]string{"macros/fr.sql": "{% macro should_full_refresh() %}{% endmacro %}\n"})
-	require.True(t, errors.As(addMacros(project, project, true, true), &refused))
+	require.True(t, errors.As(addMacros(project, project, macroSet{fullRefresh: true, seedLoad: true}), &refused))
 	assert.Equal(t, macroConflict, refused.reason)
 }
 
@@ -225,7 +225,7 @@ func TestAddMacros_WritesBothMacros(t *testing.T) {
 	writeFiles(t, project, map[string]string{"dbt_project.yml": "name: finance\n",
 		"macros/continuo_seed_load.sql": "-- the team's own\n", "macros/seed.sql": "{% materialization seed, default %}{% endmaterialization %}\n"})
 
-	require.NoError(t, addMacros(project, project, true, true))
+	require.NoError(t, addMacros(project, project, macroSet{fullRefresh: true, seedLoad: true}))
 
 	assert.Contains(t, readFile(t, filepath.Join(project, "macros", "continuo_full_refresh.sql")), "macro should_full_refresh()")
 	assert.Equal(t, "-- the team's own\n", readFile(t, filepath.Join(project, "macros", "continuo_seed_load.sql")))

@@ -40,6 +40,12 @@ func TestCandidateSQL_DeclinesWithNoMessage(t *testing.T) {
 	}{
 		{"a python node", func(f *remediation.Failure) { f.Target.NodeType = "python-node" }, &fakeEvidence{}, 0},
 		{"a python-csv node", func(f *remediation.Failure) { f.Target.NodeType = "python-csv" }, &fakeEvidence{}, 0},
+		{"a dbt seed", func(f *remediation.Failure) {
+			f.Target.NodeType = "dbt-seed"
+			f.Target.CandidateArtifactURI = "s3://continuo/seed-checks/rel-1/shop/seed.shop.countries.json"
+		}, &fakeEvidence{bodies: map[string]string{
+			"s3://continuo/seed-checks/rel-1/shop/seed.shop.countries.json": `{"version":1,"csv":"code\nDE\n"}`,
+		}}, 0},
 		{"no candidate artifact", func(f *remediation.Failure) { f.Target.CandidateArtifactURI = "" }, &fakeEvidence{}, 0},
 		{"an unreadable artifact", nil, &fakeEvidence{bodies: map[string]string{}}, 1},
 	}

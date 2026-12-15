@@ -200,7 +200,7 @@ services:
       # tests/e2e/provision-k8s-test-env.sh wrote them into .env
       # (registry_compose_env), and by tag when neither has run (the worker
       # then refuses every Job that runs one of them, image_without_digest).
-      - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0}
+      - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0}
       - S3_SIDECAR_IMAGE=${S3_SIDECAR_IMAGE_BY_DIGEST:-localhost:5001/s3-sidecar:latest}
       # The image a dbt Job's continuo-dbt-setup init container copies
       # continuo-dbt from.
@@ -669,7 +669,7 @@ services:
       # written into .env (registry_compose_env), as execution-controller
       # names them.
       - CONTINUO_DBT_IMAGE=${CONTINUO_DBT_IMAGE_BY_DIGEST:-localhost:5001/continuo-dbt:latest}
-      - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0}
+      - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0}
       # Every image a Job runs here lies in the local registry.
       - WORKER_ALLOWED_IMAGES=localhost:5001
       # Each local project's secret roles, which scripts/setup.sh writes into
@@ -1164,6 +1164,48 @@ services:
       - UV_LINK_MODE=copy
     volumes:
       - ./tests/trino-seed-load:/tests:ro
+    command: ["uv", "run", "--frozen", "--no-cache", "pytest", "-v", "-p", "no:cacheprovider"]
+
+  # The DuckLake continuo-dbt's empty seed load is tested against
+  # (tests/duckdb-seed-load): Postgres 18 holds the lake's catalog, and each
+  # test keeps the lake's data in a folder of its own. Only the
+  # duckdb-seed-load profile starts it, once continuo-dbt:latest is built:
+  #
+  #   docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt .
+  #   docker compose --profile duckdb-seed-load run --rm --build duckdb-seed-load-tests
+  #   docker compose --profile duckdb-seed-load rm -sf seed-load-ducklake-catalog
+  seed-load-ducklake-catalog:
+    image: postgres:18
+    profiles: ["duckdb-seed-load"]
+    # The lake's catalog lives in the server's default database, postgres.
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Runs tests/duckdb-seed-load with the dbt-duckdb its lock file pins, over
+  # continuo-dbt, copied from continuo-dbt:latest
+  # (tests/duckdb-seed-load/Dockerfile).
+  duckdb-seed-load-tests:
+    build:
+      context: ./tests/duckdb-seed-load
+    image: continuo-duckdb-seed-load-tests:latest
+    profiles: ["duckdb-seed-load"]
+    depends_on:
+      seed-load-ducklake-catalog:
+        condition: service_healthy
+    working_dir: /tests
+    environment:
+      - CATALOG_HOST=seed-load-ducklake-catalog
+      - CONTINUO_DBT=/usr/local/bin/continuo-dbt
+      - UV_PROJECT_ENVIRONMENT=/venv
+      - UV_LINK_MODE=copy
+    volumes:
+      - ./tests/duckdb-seed-load:/tests:ro
     command: ["uv", "run", "--frozen", "--no-cache", "pytest", "-v", "-p", "no:cacheprovider"]
 
 volumes:

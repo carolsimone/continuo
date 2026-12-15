@@ -69,6 +69,8 @@ dbt/
                              #   the continuo-dbt image) with a fake dbt: the copy, the overlay,
                              #   the full refresh macro, exit codes and the termination message
     test_full_refresh_macro.py # continuo-dbt's full refresh against a real dbt and Postgres
+    test_empty_seed_load.py  # continuo-dbt's empty seed load (a release check's seed build)
+                             #   against a real dbt and Postgres: production's types, no row
 ```
 
 ## dbt_upload CLI

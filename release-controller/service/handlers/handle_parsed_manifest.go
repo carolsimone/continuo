@@ -260,10 +260,10 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	// bootstrap branch, because the candidate topology recorded at this
 	// point feeds every later route to promoteToProduction: the bootstrap
 	// branch below, the nothing-to-validate short-circuit later in this
-	// function, the seed-build leg's own nothing-to-validate-after-built-seeds
-	// short-circuit (handle_seed_build_result.go), and the normal
-	// post-validation promotion (handle_validation_result.go). One check
-	// here covers all four.
+	// function, and the normal post-validation promotion
+	// (handle_validation_result.go); the seed-build leg never promotes, since
+	// the validation leg checks every seed it built. One check here covers
+	// all three.
 	if claims := release.DuplicateClaims(topo); len(claims) > 0 {
 		return rejectDuplicateTable(ctx, d, u, r, in.ReleaseID, claims, now)
 	}
@@ -373,10 +373,11 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 // check), whose duration it reports.
 //
 // New or changed seeds of the plan, and seeds production lacks, are built
-// into the candidate schema (real data, the team's image) before validation,
-// so the models that read them validate against their structure: the check
-// goes to the seed-build leg, and validation.requested is emitted later, on
-// seed.build.completed. Any other plan goes straight to validation.
+// into the candidate schema (the team's image, with no rows) before
+// validation, so the models that read them validate against their structure:
+// the check goes to the seed-build leg, and validation.requested, which checks
+// each built seed (check_seed), is emitted later, on seed.build.completed. Any
+// other plan goes straight to validation.
 func requestCandidateBuild(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check,
 	ref release.TopologyRef, topo release.Topology, plan release.ValidationPlan, changedByFix map[string]bool,
 	dependentsChecks map[string]*seedreload.DependentsCheck, ended releasecheck.Status, now time.Time) error {
@@ -544,10 +545,11 @@ func nodesTheFixChanged(r *releasecheck.Check, scope []string) map[string]bool {
 	return out
 }
 
-// newChangedSeedIDs returns the validation-set node IDs that are dbt-seeds in the
-// changed-closure (new or content-changed). These cannot be checked by the
-// adapter (no compiled SQL) and cannot be built from production (their structure may have changed) — they are
-// built into the candidate schema by the seed-build leg. Sorted for determinism.
+// newChangedSeedIDs returns the validation-set node IDs that are dbt-seeds the
+// check rebuilds (new or content-changed, a fix's context rebuild, or one
+// production has no table for). Each has no compiled SQL and cannot be built
+// from production, so the seed-build leg creates its candidate table, with no
+// rows, and the validation leg checks it (check_seed). Sorted for determinism.
 func newChangedSeedIDs(topo release.Topology, validationIDs []string, rebuiltFromCandidate map[string]bool) []string {
 	inSet := make(map[string]bool, len(validationIDs))
 	for _, id := range validationIDs {

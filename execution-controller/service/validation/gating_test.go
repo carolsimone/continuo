@@ -501,3 +501,45 @@ func (r *chainDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*mode
 func (r *chainDepRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.Deployment, bool, error) {
 	return nil, false, nil
 }
+
+// A failed node's per-node row carries what its Job said of the failure (the
+// runtime's result block, such as a seed check's refusal), so the release
+// shows why; a node that passed carries none.
+func TestSettleNodeTerminal_AFailedNodesRowCarriesItsFailureMessage(t *testing.T) {
+	const refusal = "seed finance.fx_rates: a value does not fit its column's type: column code, line 3: 'EURO' is 4 characters long, longer than varchar(3) allows"
+	failed := validationNode(t, "rel-1", "seed.fx", model.StatusRunning)
+	failed.Observe(model.AttemptFacts{LogMessage: refusal})
+	require.NoError(t, failed.RecordOutcome("failed", "", "", "", time.Now()))
+	passed := validationNode(t, "rel-1", "node.ok", model.StatusRunning)
+	passed.Observe(model.AttemptFacts{LogMessage: "a message of a passing Job"})
+	require.NoError(t, passed.RecordOutcome("ok", "", "", "", time.Now()))
+
+	for node, want := range map[string]any{"seed.fx": refusal, "node.ok": nil} {
+		log := &callLog{}
+		outboxRepo := &captureOutbox{}
+		require.NoError(t, validation.SettleNodeTerminal(context.Background(), newChainDepRepo(log, failed, passed), outboxRepo,
+			&orderedAggRepo{won: true, log: log}, validation.DedupNamespace, "rel-1", node, map[string]string{"seed.fx": "failed", "node.ok": "ok"}[node], time.Now()))
+		var p map[string]any
+		require.NotEmpty(t, outboxRepo.all, node)
+		require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.all[0]), &p), "the settled node's row comes first")
+		assert.Equal(t, want, p["detail"], node)
+	}
+}
+
+// A node whose Job failed before its runtime printed anything, such as at the
+// worker's stage-in step, carries what the worker said of the failure.
+func TestSettleNodeTerminal_ANodeThatFailedBeforeItsRuntimeCarriesTheWorkersMessage(t *testing.T) {
+	const missing = "candidate_object_missing: the node's compiled SQL or validation spec is not stored where its release says"
+	failed := validationNode(t, "rel-1", "seed.fx", model.StatusRunning)
+	failed.Observe(model.AttemptFacts{Message: missing})
+	require.NoError(t, failed.RecordOutcome("failed", "", "", "", time.Now()))
+
+	log := &callLog{}
+	outboxRepo := &captureOutbox{}
+	require.NoError(t, validation.SettleNodeTerminal(context.Background(), newChainDepRepo(log, failed), outboxRepo,
+		&orderedAggRepo{won: true, log: log}, validation.DedupNamespace, "rel-1", "seed.fx", "failed", time.Now()))
+	var p map[string]any
+	require.NotEmpty(t, outboxRepo.all)
+	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.all[0]), &p))
+	assert.Equal(t, missing, p["detail"])
+}

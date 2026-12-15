@@ -44,8 +44,8 @@ type ValidationNode struct {
 	CandidateTables [][2]string
 	// ValidationOp selects the runner operation for this node, a value of the
 	// validation_op vocabulary (pkg/domain/model.ValidationOp):
-	// build_from_sql, build_from_columns, check_binds or build_from_prod; an
-	// empty op runs build_from_sql. ProdSchema is the source schema for
+	// build_from_sql, build_from_columns, check_binds, check_seed or
+	// build_from_prod; an empty op runs build_from_sql. ProdSchema is the source schema for
 	// build_from_prod (empty otherwise). Set per node by release-controller
 	// from the changed-closure membership.
 	ValidationOp string

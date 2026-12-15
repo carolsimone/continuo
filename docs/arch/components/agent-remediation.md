@@ -41,8 +41,8 @@ At every start, before the remediation worker runs and the consumer reads, it fa
 **Runtime**: Go component.
 HTTP `/healthz` on port 8092. gRPC `RemediationFixes` server on port 50054.
 Depends on Postgres (`continuo_agent_remediation`), Redis, S3, catalog gRPC endpoint (five narrow read RPCs — `GetNodeLocation`, `GetUpstreamChanges`, `GetNodeVersions`, `GetPrecedents`, `GetNodeDataContract` — behind one `GraphClient`, port 50052), release-controller's HTTP API (submitting the release checks of fixes and polling their phase), and GitHub, exclusively via read-only GETs against the Contents API (source file/directory reads), the repository tarball endpoint (whole-tree fetch for the python types), and the Pulls API (PR status polling for the outcome reconciler, and by-branch PR lookup for its opening sweep).
-The component image also carries the `continuo-runtime` CLI, from the `continuo-python-runtime` 0.19.0 PyPI package, which the packaging adapter runs as a subprocess (`continuo-runtime pack --project <project>`) to pack a corrected ODCS contract directory into an `odcs-bundle.json`.
-Both Dockerfiles pin that version, and `scripts/check-agent-remediation-runtime-pin.sh` holds it equal to the version of the validation image (`v0.19.0`), so the packager checks contracts as topology-controller does and writes the bundle, with its `project` field, and the hash parts the release check reads.
+The component image also carries the `continuo-runtime` CLI, from the `continuo-python-runtime` 0.20.0 PyPI package, which the packaging adapter runs as a subprocess (`continuo-runtime pack --project <project>`) to pack a corrected ODCS contract directory into an `odcs-bundle.json`.
+Both Dockerfiles pin that version, and `scripts/check-agent-remediation-runtime-pin.sh` holds it equal to the version of the validation image (`v0.20.0`), so the packager checks contracts as topology-controller does and writes the bundle, with its `project` field, and the hash parts the release check reads.
 The image also carries `remediation-check`, which checks an install's flow, type and fixture files and lists the steps they may name (see "Conformance"); both Dockerfiles build it from `cmd/remediation-check`.
 
 ## Owned Storage
@@ -901,7 +901,7 @@ The model of the compile and parse types names the shown file it corrects (`targ
 **`dbt-validation`.**
 A validation failure carries the node's candidate SQL, and the type uses two calls in its first draft.
 `candidate_sql` reads that SQL from the object `candidate_artifact_uri` names: dbt's own compiled SQL of the node, as its project's compile Job stored it (`<project>/<manifest_release_id>/compiled/<manifest_unique_id>.sql`), with production schema names, since the validation pod points its upstream tables at the candidate schema itself.
-It declines a python node, a failure with no candidate artifact and one whose artifact cannot be read.
+It declines a python node, a dbt seed (whose candidate artifact is its seed check file, not SQL), a failure with no candidate artifact and one whose artifact cannot be read.
 `code_bundle_source` resolves the node's real source: the release's code bundle first (keyed by `unique_id`, no path mapping needed), then the repository at the trigger's commit on a permanent bundle miss; a read error that is neither a 404 nor over the cap is the step's error, which the runner retries.
 It declines a source that is not a dbt model, a file over the cap and a node whose source, file path, project or the project's repository path is unknown, since the mapping is needed to record the file's repository path on the fix, not only to read it.
 `own_change_diff` diffs that source against the version that runs now, `changed_ancestor_diffs` diffs the three nearest changed ancestors against their promoted versions, and `upstream_changes` adds catalog's recent upstream history.

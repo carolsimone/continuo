@@ -86,7 +86,8 @@ func TestCompilePod_TheCompileExtrasRunWithoutTheWarehouseLogin(t *testing.T) {
 	assert.Equal(t, "carolsimone/core:abc123", extras.Image)
 	assert.Equal(t, []string{"python3", "/shared/compile_extras.py",
 		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
-		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}, extras.Command)
+		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json",
+		"--seed-checks-out", "/shared/seed-checks.tar"}, extras.Command)
 	assert.Empty(t, extras.Roles, "the compile extras read files only and get no warehouse login")
 	assert.Empty(t, extras.Env)
 	assert.Equal(t, []string{"shared /shared", "compile-target /compile-target ro"}, mountsOf(extras))
@@ -138,7 +139,7 @@ func TestCompilePod_TheOutputsContainerWritesTheCompiledCodeArchive(t *testing.T
 		ids = append(ids, f.ID+" "+f.Scratch+"/"+f.Name)
 	}
 	assert.Equal(t, []string{"manifest compile-target/manifest.json", "compiled-code shared/compiled-code.tar",
-		"compile-extras shared/compile-extras.json"}, ids)
+		"compile-extras shared/compile-extras.json", "seed-checks shared/seed-checks.tar"}, ids)
 	assert.Empty(t, plan.inputs)
 }
 
@@ -260,7 +261,8 @@ func TestCompilePod_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *testing.T
 		containerNamed(t, spec, "compile").Command)
 	assert.Equal(t, slices.Concat(stage, []string{"python3", "/shared/compile_extras.py",
 		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
-		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}),
+		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json",
+		"--seed-checks-out", "/shared/seed-checks.tar"}),
 		containerNamed(t, spec, "compile-extras").Command,
 		"the extras read the seeds of the copy, with the overlay laid over it")
 	for _, name := range []string{"parse-prod", "parse-prod-rehearsal", "parse-candidate", "parse-candidate-rehearsal"} {
@@ -299,6 +301,19 @@ func TestCompilePod_RefusesAManifestURIThatNamesNoManifest(t *testing.T) {
 	p.ManifestS3URI = "s3://continuo/core/rel-1/contract.yaml"
 	_, err := compilePod(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	require.ErrorIs(t, err, events.ErrPermanent)
+}
+
+// The seed check files are kept in the bucket of the release's manifest, so a
+// manifest URI that names no bucket gives them no place, and no recipe is
+// written.
+func TestCompilePod_RefusesAManifestURIThatNamesNoBucket(t *testing.T) {
+	for _, uri := range []string{"core/rel-1/manifest.json", "s3:///core/rel-1/manifest.json"} {
+		p := compileParams()
+		p.ManifestS3URI = uri
+		_, err := compilePod(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+		require.ErrorIs(t, err, events.ErrPermanent, uri)
+		assert.Contains(t, err.Error(), "names no bucket", uri)
+	}
 }
 
 // release-controller tells why a compile leg failed from the name of the first

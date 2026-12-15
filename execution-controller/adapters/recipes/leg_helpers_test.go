@@ -20,7 +20,7 @@ func legPlanOf(b *Builder, kind string, p legParams) (legPlan, error) {
 	switch kind {
 	case seedBuildLeg:
 		return seedBuildPod(p, b.commands.SeedBuildCommand(p.ProjectName, p.TableName, p.CandidateSchema),
-			b.commands.PartialParsePath(p.ProjectName))
+			b.commands.PartialParsePath(p.ProjectName), b.engine)
 	case compileLeg:
 		return compilePod(p, b.commands.CompileCommand(p.ProjectName), b.commands.ParseCommand(p.ProjectName))
 	default:

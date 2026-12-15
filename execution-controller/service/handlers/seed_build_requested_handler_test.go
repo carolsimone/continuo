@@ -62,6 +62,10 @@ func TestSeedBuildRequestedHandler_EnqueuesOneSeedBuildDeploymentPerSeed(t *test
 	assert.Equal(t, "sha-seed1", cmd.ImageTag)
 	assert.Equal(t, "_candidate_rel_seed_2026", cmd.CandidateSchema)
 	assert.NotEmpty(t, cmd.JobName, "handler must populate JobName via BuildValidationJobName")
+	// The seed's check in the validation leg is a Job of the same release and
+	// node, so the seed build's Job has a name of its own: the worker refuses
+	// a Job whose name another attempt holds.
+	assert.NotEqual(t, handlers.BuildValidationJobName("rel-seed-2026", "seed.shop.country_codes"), cmd.JobName)
 	// Seed-build tasks have no SQL URI, upstreams, validation op, or prod schema.
 	assert.Empty(t, cmd.CandidateArtifactURI)
 	assert.Empty(t, cmd.UpstreamNodeIDs)

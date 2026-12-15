@@ -1,0 +1,15 @@
+[project]
+name = "duckdb-seed-load-tests"
+version = "0.1.0"
+description = "Runs continuo-dbt's empty seed load with dbt-duckdb against a real DuckLake"
+requires-python = "==3.12.*"
+dependencies = [
+    # The dbt-duckdb the empty seed load was checked against; continuo does not
+    # pin a team's dbt-duckdb, so the empty seed load relies on what dbt
+    # provides to a load_csv_rows macro.
+    "dbt-duckdb==1.12.0",
+    "pytest>=8.0.0",
+]
+
+[tool.uv]
+package = false

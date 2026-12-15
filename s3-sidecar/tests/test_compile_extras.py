@@ -1,5 +1,6 @@
 import ast
 import hashlib
+import io
 import json
 import pathlib
 
@@ -118,6 +119,16 @@ def test_a_root_project_seed_with_a_package_name_is_read_from_the_project_dir(tm
     assert doc["seeds"]["seed.pkg.shared"]["header"] == ["root_col"]
 
 
+def test_a_package_seeds_check_file_is_read_from_the_installed_package(tmp_path):
+    manifest = _project_with_package_seed(tmp_path)
+    archive = compile_extras.SeedChecksArchive(str(tmp_path / "seed-checks.tar"))
+    compile_extras.build_extras(manifest, str(tmp_path), "core", "rel-1", archive)
+    archive.close()
+    members = _members(tmp_path / "seed-checks.tar")
+    assert list(members) == ["seed.pkg.shared.json"]
+    assert members["seed.pkg.shared.json"]["csv"] == "pkg_col\n2\n"
+
+
 def test_a_missing_package_seed_fails_naming_the_path(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
     manifest = _project_with_package_seed(tmp_path)
@@ -200,3 +211,190 @@ def test_main_names_a_manifest_the_compile_did_not_write(tmp_path, monkeypatch, 
                               "--project", "core", "--release-id", "rel-1", "--out", str(tmp_path / "x.json")])
     assert rc == 1
     assert f"there is no manifest at {missing}: the compile command wrote it elsewhere or not at all" in caplog.text
+
+
+def _run_main(tmp_path, monkeypatch, *extra):
+    monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
+    (tmp_path / "m.json").write_text(json.dumps(_manifest(tmp_path, b"\xef\xbb\xbfid;name\n1;EURO\n", delimiter=";")))
+    return compile_extras.main(["--manifest", str(tmp_path / "m.json"), "--project-dir", str(tmp_path),
+                                "--project", "core", "--release-id", "rel-1", "--out", str(tmp_path / "x.json"), *extra])
+
+
+def test_main_writes_each_seeds_check_file_into_the_seed_checks_archive(tmp_path, monkeypatch):
+    import tarfile
+
+    archive = tmp_path / "seed-checks.tar"
+    assert _run_main(tmp_path, monkeypatch, "--seed-checks-out", str(archive)) == 0
+
+    with tarfile.open(archive) as tf:
+        members = tf.getmembers()
+        assert [m.name for m in members] == ["seed.core.seed_users.json"]
+        assert members[0].mode == 0o644 and members[0].mtime == 0
+        doc = json.loads(tf.extractfile(members[0]).read())
+    assert doc == {"version": 1, "csv": "\ufeffid;name\n1;EURO\n", "delimiter": ";", "column_types": {"id": "integer"}}
+    assert archive.stat().st_mode & 0o777 == 0o644
+
+
+def test_the_seed_checks_archive_is_the_same_for_the_same_project(tmp_path, monkeypatch):
+    first, second = tmp_path / "a.tar", tmp_path / "b.tar"
+    assert _run_main(tmp_path, monkeypatch, "--seed-checks-out", str(first)) == 0
+    argv = ["--manifest", str(tmp_path / "m.json"), "--project-dir", str(tmp_path), "--project", "core",
+            "--release-id", "rel-1", "--out", str(tmp_path / "y.json"), "--seed-checks-out", str(second)]
+    assert compile_extras.main(argv) == 0
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_without_the_option_no_seed_checks_archive_is_written(tmp_path, monkeypatch):
+    assert _run_main(tmp_path, monkeypatch) == 0
+    assert not list(tmp_path.glob("*.tar"))
+
+
+def test_a_seed_whose_id_cannot_name_a_file_fails_the_seed_checks_archive(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
+    manifest = _manifest(tmp_path)
+    manifest["nodes"] = {"seed.core/../x": manifest["nodes"]["seed.core.seed_users"]}
+    (tmp_path / "m.json").write_text(json.dumps(manifest))
+    rc = compile_extras.main(["--manifest", str(tmp_path / "m.json"), "--project-dir", str(tmp_path),
+                              "--project", "core", "--release-id", "rel-1", "--out", str(tmp_path / "x.json"),
+                              "--seed-checks-out", str(tmp_path / "s.tar")])
+    assert rc == 1 and not (tmp_path / "s.tar").exists()
+    assert "cannot name a file" in caplog.text
+
+
+def _seeds_project(tmp_path, seeds, column_types=None, delimiter=None):
+    """A project whose seeds/<name>.csv hold seeds' bytes, and its manifest at tmp_path/m.json."""
+    (tmp_path / "dbt_project.yml").write_text("name: core\n")
+    (tmp_path / "seeds").mkdir()
+    nodes = {}
+    for name, body in seeds.items():
+        (tmp_path / "seeds" / f"{name}.csv").write_bytes(body)
+        config = {"column_types": column_types or {}}
+        if delimiter:
+            config["delimiter"] = delimiter
+        nodes[f"seed.core.{name}"] = {"resource_type": "seed", "original_file_path": f"seeds/{name}.csv",
+                                      "root_path": str(tmp_path), "config": config}
+    (tmp_path / "m.json").write_text(json.dumps({"metadata": {}, "nodes": nodes}))
+
+
+def _main_with_archive(tmp_path, monkeypatch):
+    monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
+    archive = tmp_path / "seed-checks.tar"
+    rc = compile_extras.main(["--manifest", str(tmp_path / "m.json"), "--project-dir", str(tmp_path),
+                              "--project", "core", "--release-id", "rel-1", "--out", str(tmp_path / "x.json"),
+                              "--seed-checks-out", str(archive)])
+    return rc, archive
+
+
+def _members(archive):
+    import tarfile
+
+    with tarfile.open(archive) as tf:
+        return {m.name: json.loads(tf.extractfile(m).read()) for m in tf.getmembers()}
+
+
+def test_the_seed_checks_archive_holds_one_seed_in_memory_at_a_time(tmp_path, monkeypatch):
+    import tracemalloc
+
+    seed = b"id,label\n" + b"".join(b"%d,%s\n" % (i, b"x" * 40) for i in range(25_000))
+    _seeds_project(tmp_path, {f"s{n:02d}": seed for n in range(16)})
+    tracemalloc.start()
+    try:
+        rc, _ = _main_with_archive(tmp_path, monkeypatch)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert rc == 0
+    # Each seed is about 1.1 MiB; one seed's raw bytes, text and JSON take a few
+    # MiB at once, while all sixteen seeds' check files would take far more.
+    assert peak < 8 * len(seed), f"peak {peak} bytes for sixteen seeds of {len(seed)} bytes"
+
+
+def test_a_seed_whose_check_file_is_too_large_keeps_only_its_header(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(compile_extras, "SEED_CHECK_FILE_MAX_BYTES", 200)
+    _seeds_project(tmp_path, {"big": b"id;label\n" + b"1;" + b"x" * 300 + b"\n", "small": b"id;label\n1;a\n"},
+                   column_types={"label": "varchar(3)"}, delimiter=";")
+
+    rc, archive = _main_with_archive(tmp_path, monkeypatch)
+
+    assert rc == 0, "a seed too large to copy never fails the compile"
+    members = _members(archive)
+    assert members["seed.core.small.json"]["csv"] == "id;label\n1;a\n"
+    big = members["seed.core.big.json"]
+    assert big["csv"] == "id;label\n", "the check finds no value to check, and confirms only that the table is empty"
+    assert big["delimiter"] == ";" and big["column_types"] == {"label": "varchar(3)"}
+    assert "more than the 200 bytes" in big["values_left_out"]
+    assert "seed.core.big" in caplog.text and "values are not checked" in caplog.text
+
+
+def test_the_seeds_past_the_archives_limit_keep_only_their_header(tmp_path, monkeypatch):
+    seed = b"id\n" + b"1\n" * 2_000
+    monkeypatch.setattr(compile_extras, "SEED_CHECKS_ARCHIVE_MAX_BYTES", 30_000)
+    _seeds_project(tmp_path, {"a": seed, "b": seed, "c": seed, "d": seed})
+
+    rc, archive = _main_with_archive(tmp_path, monkeypatch)
+
+    assert rc == 0
+    assert archive.stat().st_size <= 30_000
+    members = _members(archive)
+    assert len(members) == 4, "every seed has a check file"
+    whole = [name for name, doc in members.items() if "values_left_out" not in doc]
+    assert "seed.core.a.json" in whole, "the first seed in name order is copied whole"
+    assert 0 < len(whole) < len(members), "a seed that does not fit keeps only its header"
+    assert all(members[name]["csv"] == "id\n" for name in members if name not in whole)
+
+
+def test_the_seeds_that_keep_only_their_header_never_take_the_archive_past_its_limit(tmp_path, monkeypatch):
+    # A seed that fits the archive alone, then seeds with wide headers: the room
+    # their header-only files would need is kept free before any seed is copied whole.
+    monkeypatch.setattr(compile_extras, "SEED_CHECKS_ARCHIVE_MAX_BYTES", 60_000)
+    wide = ",".join(f"column_{i:02d}" for i in range(50)).encode() + b"\n"
+    seeds = {"a": b"id\n" + b"1\n" * 9_000}
+    seeds.update({f"w{n}": wide + b",".join([b"1"] * 50) * 40 + b"\n" for n in range(10)})
+    _seeds_project(tmp_path, seeds)
+
+    rc, archive = _main_with_archive(tmp_path, monkeypatch)
+
+    assert rc == 0
+    assert archive.stat().st_size <= 60_000
+    members = _members(archive)
+    assert len(members) == 11, "every seed has a check file"
+    assert "values_left_out" in members["seed.core.a.json"], "a seed that leaves no room for the later headers"
+    assert any("values_left_out" not in doc for doc in members.values())
+
+
+def test_seeds_whose_headers_alone_pass_the_archives_limit_fail_the_compile(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(compile_extras, "SEED_CHECKS_ARCHIVE_MAX_BYTES", 20_000)
+    wide = ",".join(f"column_{i:03d}" for i in range(200)).encode() + b"\n"
+    _seeds_project(tmp_path, {f"w{n:02d}": wide for n in range(20)})
+
+    rc, archive = _main_with_archive(tmp_path, monkeypatch)
+
+    assert rc == 1
+    assert not archive.exists(), "no partial archive is left"
+    assert "the headers of the project's 20 seeds alone" in caplog.text
+
+
+def test_a_write_that_fails_leaves_no_archive_and_one_logged_line(tmp_path, monkeypatch, caplog):
+    # A full disk is the edge case no real file here can reach: the archive's
+    # file is a real buffered file whose disk refuses every write with ENOSPC,
+    # so each flush fails, the one close makes included.
+    import builtins
+    import errno
+
+    class FullDisk(io.FileIO):
+        def write(self, data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    def opener(path, mode="r", *args, **kwargs):
+        if str(path).endswith("seed-checks.tar") and "w" in mode:
+            return io.BufferedWriter(FullDisk(path, "wb"))
+        return builtins.open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(compile_extras, "open", opener, raising=False)
+    _seeds_project(tmp_path, {"a": b"id\n" + b"1\n" * 20_000})
+
+    rc, archive = _main_with_archive(tmp_path, monkeypatch)
+
+    assert rc == 1
+    assert not archive.exists()
+    assert "No space left on device" in caplog.text

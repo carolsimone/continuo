@@ -35,10 +35,10 @@ type HandleSeedBuildResultInput struct {
 }
 
 // HandleSeedBuildResult advances a SeedBuilding release. On success it emits
-// validation.requested:v1 (the full closure minus the just-built seeds, which now
-// live in the candidate schema). On failure it rejects the release.
-// If excluding the built seeds leaves an empty validation set, the release is
-// promoted directly (mirror of the nothing-to-validate path in handleParseOK).
+// validation.requested:v1 for the check's whole validation set: each seed the
+// leg built is checked there (check_seed), since its candidate table holds no
+// rows, and the nodes below it build from that empty table. On failure it
+// rejects the release.
 func HandleSeedBuildResult(ctx context.Context, d *Deps, in HandleSeedBuildResultInput) error {
 	u := d.NewUoW()
 	if err := u.Begin(ctx); err != nil {
@@ -47,10 +47,8 @@ func HandleSeedBuildResult(ctx context.Context, d *Deps, in HandleSeedBuildResul
 	defer u.Rollback() //nolint:errcheck
 
 	// Get, not Load: the seed-build leg has a single writer of this row, so no
-	// check-row FOR UPDATE is needed. Holding no check-row lock also means the
-	// nothing-to-validate short-circuit below can take the release-queue advisory
-	// lock inside promoteToProduction without inverting any advisory↔check-row
-	// order — only one of the two locks is ever held here.
+	// check-row FOR UPDATE is needed. The leg never promotes, so it takes no
+	// release-queue advisory lock either.
 	r, err := u.ReleaseCheckRepo().Get(ctx, in.ReleaseID)
 	if err != nil {
 		return fmt.Errorf("get release: %w", err)
@@ -187,13 +185,13 @@ func handleSeedBuildOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releas
 	if err != nil {
 		return err
 	}
-	allIDs := r.ValidationNodeIDs()
+	validationIDs := r.ValidationNodeIDs()
 
-	// Plan the check again to identify the just-built seeds and exclude them
-	// from the validation leg (they are already in the candidate schema).
-	// validationPlanFor derives it as the parse leg did, so a
-	// fix's release check identifies the same built seeds and assigns the same
-	// per-node build strategy here as it did when it requested the seed build.
+	// Plan the check again: validationPlanFor derives it as the parse leg did,
+	// so a fix's release check assigns the same per-node build strategy and
+	// login here as it did when it requested the seed build. Each seed the
+	// seed-build leg built stays in the validation leg as its seed check
+	// (check_seed), and the nodes below it wait for that check.
 	prod, err := liveReleaseTopology(ctx, d, u)
 	if err != nil {
 		return err
@@ -202,46 +200,12 @@ func handleSeedBuildOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releas
 	if err != nil {
 		return err
 	}
-	builtSeeds := make(map[string]bool)
-	for _, id := range newChangedSeedIDs(topo, allIDs, plan.Rebuilt) {
-		builtSeeds[id] = true
-	}
 
-	// Filter the recorded validation IDs to exclude the just-built seeds. This
-	// same filtered set is both persisted onto the release (below) and sent to
-	// the validation leg, keeping the release's stored validation node set equal
-	// to exactly the nodes execution-controller validates and emits per-node results for.
-	validationIDs := make([]string, 0, len(allIDs))
-	for _, id := range allIDs {
-		if !builtSeeds[id] {
-			validationIDs = append(validationIDs, id)
-		}
-	}
-
-	// Advance to Validating and narrow the persisted validation set to the
-	// filtered IDs. Done before the empty-set promote short-circuit, which needs
-	// the status already Validating.
-	if err := r.TransitionFromSeedBuilding(validationIDs, now); err != nil {
+	if err := r.TransitionFromSeedBuilding(now); err != nil {
 		return fmt.Errorf("transition from seed building: %w", err)
 	}
 	if err := u.ReleaseCheckRepo().Save(ctx, r); err != nil {
 		return fmt.Errorf("save release: %w", err)
-	}
-
-	// Edge case: excluding the built seeds leaves nothing to validate (the release
-	// was a seed-only change with no downstream models). Promote directly, mirroring
-	// the nothing-to-validate short-circuit in handleParseOK.
-	if len(validationIDs) == 0 {
-		if err := concludeValidated(ctx, d, u, r, now); err != nil {
-			return err
-		}
-		if err := u.Commit(); err != nil {
-			return fmt.Errorf("commit: %w", err)
-		}
-		d.Telemetry.ReleaseSeedBuildCompleted(ctx, in.ReleaseID, true, r.StageDuration(releasecheck.StatusSeedBuilding))
-		d.Telemetry.ReleaseValidationCompleted(ctx, in.ReleaseID, true, 0, 0, r.StageDuration(releasecheck.StatusValidating))
-		recordTerminalTelemetry(ctx, d, r, len(topo))
-		return nil
 	}
 
 	inSet := make(map[string]bool, len(validationIDs))

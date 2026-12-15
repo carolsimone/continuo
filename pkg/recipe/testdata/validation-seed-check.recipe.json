@@ -1,0 +1,104 @@
+{
+  "version": 2,
+  "job": {
+    "name": "validate-sales-fx-rates-669e6eb5",
+    "kind": "validation",
+    "labels": {
+      "app": "dbt-job",
+      "mode": "validation",
+      "node-id": "sales.analytics.fx_rates",
+      "project_name": "sales",
+      "release-id": "rel-669e6eb5",
+      "schema_name": "analytics",
+      "table_name": "fx_rates"
+    },
+    "start_timeout_seconds": 900,
+    "deadline_seconds": 2700,
+    "stop_on_start_error": true,
+    "project": "sales"
+  },
+  "scratch": [
+    "candidate",
+    "tmp-dbt-job"
+  ],
+  "containers": [
+    {
+      "name": "dbt-job",
+      "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+      "command": [
+        "continuo-runtime",
+        "validation-op"
+      ],
+      "env": [
+        {
+          "name": "RELEASE_ID",
+          "value": "rel-669e6eb5"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "sales.analytics.fx_rates"
+        },
+        {
+          "name": "PROJECT_NAME",
+          "value": "sales"
+        },
+        {
+          "name": "SCHEMA",
+          "value": "analytics"
+        },
+        {
+          "name": "TABLE_NAME",
+          "value": "fx_rates"
+        },
+        {
+          "name": "JOB_NAME",
+          "value": "validate-sales-fx-rates-669e6eb5"
+        },
+        {
+          "name": "DBT_TARGET_SCHEMA",
+          "value": "_candidate_e2e_rel_669e6eb5"
+        },
+        {
+          "name": "VALIDATION_OP",
+          "value": "check_seed"
+        },
+        {
+          "name": "PROD_SCHEMA",
+          "value": ""
+        },
+        {
+          "name": "SEED_CHECK_PATH",
+          "value": "/candidate/seed.json"
+        }
+      ],
+      "roles": [
+        {
+          "name": "warehouse"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "candidate",
+          "path": "/candidate",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-dbt-job",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "candidate",
+      "scratch": "candidate",
+      "name": "seed.json",
+      "stamp_name": {
+        "release": "rel-669e6eb5",
+        "path": "sales/seed-checks/seed.sales.fx_rates.json"
+      }
+    }
+  ]
+}

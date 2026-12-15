@@ -385,6 +385,24 @@ func TestAWelcomeWithNoResultIsNoAcceptance(t *testing.T) {
 	assert.Nil(t, m.Heartbeat)
 }
 
+// execution-controller refuses a certificate by ending the control stream
+// UNAUTHENTICATED, which can reach the worker before its first message is
+// sent: gRPC then answers that Send with io.EOF alone. The Send still says the
+// certificate was refused, so the worker registers again instead of showing
+// the same certificate.
+func TestASendToAStreamThatRefusedTheCertificateSaysSo(t *testing.T) {
+	f := startFakeEC(t)
+	f.unauthenticated = 1
+	stream, _ := openStream(t, f)
+	hello := protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}
+
+	var err error
+	require.Eventually(t, func() bool { err = stream.Send(hello); return err != nil }, 10*time.Second, 10*time.Millisecond,
+		"the stream execution-controller ended refuses a Send at last")
+
+	assert.ErrorIs(t, err, ports.ErrCertificateRefused)
+}
+
 // openStream registers a worker with the fake and opens a control stream
 // with the certificate it got.
 func openStream(t *testing.T, f *fakeEC) (ports.Stream, []byte) {

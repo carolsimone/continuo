@@ -6,7 +6,8 @@
 // plain command, never through a shell:
 //
 //	continuo-dbt --workdir=DIR [--overlay=DIR [--delete-list=FILE]]
-//	             [--full-refresh=RELATION [--project-dir=DIR]] -- COMMAND [ARG...]
+//	             [--full-refresh=RELATION] [--seed-load=trino] [--empty-seed=ENGINE]
+//	             [--project-dir=DIR] -- COMMAND [ARG...]
 //
 // execution-controller writes each option as --option=value, so a value that
 // starts with "-" stays a value; --option value is read too, and an option
@@ -33,6 +34,17 @@
 //	              left. COMMAND gets the relation in
 //	              CONTINUO_FULL_REFRESH_RELATION, which the macro reads, and
 //	              DBT_WRITE_JSON=true.
+//	seed load     --seed-load adds continuo's seed load macro, a seed
+//	              materialization for Trino that replaces the seed's table in
+//	              one commit and never drops it, the same way.
+//	empty seed    --empty-seed, which only a release check's seed build gets,
+//	              makes the seed command load no row: on Trino it adds the seed
+//	              load macro, on Postgres and DuckDB the engine's
+//	              load_csv_rows macro, which inserts none (it stops when the
+//	              project already defines that macro), and COMMAND gets
+//	              CONTINUO_SEED_LOAD_ROWS=none, which both read. Every other
+//	              run removes CONTINUO_SEED_LOAD_ROWS from COMMAND's
+//	              environment.
 //	command       runs COMMAND in the copy, with PWD naming the copy, passing
 //	              SIGTERM and SIGINT on to it. A COMMAND named without a folder
 //	              is found in PATH as the copy sees it: a relative folder of
@@ -40,11 +52,12 @@
 //	check         --full-refresh then reads dbt's run_results.json (in
 //	              DBT_TARGET_PATH, else the project's target directory) and
 //	              requires the seed's result to report CREATE: dbt dropped and
-//	              created the table rather than inserting into it.
+//	              created the table rather than inserting into it; the seed
+//	              load macro requires its mark on every seed dbt loaded.
 //
 // Exit status: 0 when every step succeeded; COMMAND's own status when it failed
 // (128 plus the signal's number when a signal ended it, 127 when it cannot be
-// started); 3 when the full refresh step or the check refused, with
+// started); 3 when a macros step or a check refused, with
 // "<failure_reason>: <message>" written to the container's termination message
 // (CONTINUO_DBT_TERMINATION_LOG, default /dev/termination-log); 2 when it does
 // not understand its arguments, with that said on the termination message; 1
@@ -124,7 +137,7 @@ func run(argv []string) int {
 		return usageExit
 	}
 	status, err := runSteps(opts, relay)
-	err = asSeedLoadRefusal(err, opts.seedLoad != "" || opts.fullRefresh != "")
+	err = asSeedLoadRefusal(err, opts.seedLoad != "" || opts.fullRefresh != "" || opts.emptySeed != "")
 	var refused refusal
 	switch {
 	case errors.As(err, &refused):
@@ -168,9 +181,18 @@ func runSteps(opts options, relay *signalRelay) (int, error) {
 	}
 	// PWD names the copy, as a shell's cd would set it, for a command that
 	// finds its project through PWD.
-	env := withEnv(os.Environ(), "PWD", projectCopy)
-	project, relation, seedLoad := projectCopy, strings.ToLower(opts.fullRefresh), opts.seedLoad != ""
-	if relation != "" || seedLoad {
+	env := withoutEnv(withEnv(os.Environ(), "PWD", projectCopy), seedLoadRowsVar)
+	project, relation := projectCopy, strings.ToLower(opts.fullRefresh)
+	// An empty seed load on Trino is the seed load macro's no-rows mode; on
+	// any other engine it is the empty seed load's load_csv_rows macro.
+	emptySeed := opts.emptySeed != ""
+	emptyByMacro, _ := emptySeedByMacro(opts.emptySeed)
+	seedLoad := opts.seedLoad != "" || (emptySeed && emptyByMacro)
+	loadCsvRowsEngine := ""
+	if emptySeed && !emptyByMacro {
+		loadCsvRowsEngine = opts.emptySeed
+	}
+	if relation != "" || seedLoad || loadCsvRowsEngine != "" {
 		// dbt loads the project --project-dir names, else the one the image's
 		// DBT_PROJECT_DIR names, which then points at its place in the copy.
 		declared := ""
@@ -183,10 +205,13 @@ func runSteps(opts options, relay *signalRelay) (int, error) {
 		if declared != "" {
 			env = withEnv(env, "DBT_PROJECT_DIR", project)
 		}
-		if err := addMacros(project, projectCopy, relation != "", seedLoad); err != nil {
+		if err := addMacros(project, projectCopy, macroSet{fullRefresh: relation != "", seedLoad: seedLoad, loadCsvRowsEngine: loadCsvRowsEngine}); err != nil {
 			return 0, err
 		}
 		env = withEnv(env, "DBT_WRITE_JSON", "true")
+	}
+	if emptySeed {
+		env = withEnv(env, seedLoadRowsVar, "none")
 	}
 	if relation != "" {
 		env = withEnv(env, "CONTINUO_FULL_REFRESH_RELATION", relation)

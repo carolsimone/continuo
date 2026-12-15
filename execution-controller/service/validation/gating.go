@@ -8,6 +8,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/google/uuid"
@@ -49,8 +50,16 @@ func SettleNodeTerminal(
 	if took, ok := settled.RunDuration(); ok {
 		settledMS = took.Milliseconds()
 	}
+	// A failed node's detail is what its Job said of the failure: its log's
+	// message, else what the worker said, such as a node file the stage-in
+	// step found no object for. The log's message is cut to its length when
+	// recorded; the worker's message is short.
+	var detail string
+	if settled.Outcome() == "failed" {
+		detail = reports.FailureMessage(settled.Facts(), 0)
+	}
 	if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
-		perNodeResultPayload(releaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), settledMS)); err != nil {
+		perNodeResultPayload(releaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), settledMS, detail)); err != nil {
 		return err
 	}
 	// Nodes this failure skipped never run through SettleNodeTerminal on their own,
@@ -62,7 +71,7 @@ func SettleNodeTerminal(
 	// has status != "ok", so it counts as failing).
 	for _, skippedID := range skipped {
 		if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
-			perNodeResultPayload(releaseID, skippedID, "skipped", "", "", 0)); err != nil {
+			perNodeResultPayload(releaseID, skippedID, "skipped", "", "", 0, "")); err != nil {
 			return err
 		}
 	}

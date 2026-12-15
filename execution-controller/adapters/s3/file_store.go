@@ -23,7 +23,8 @@ type FileObjects interface {
 }
 
 // The bounds of WriteFolder: a member larger than maxMemberBytes makes the
-// archive invalid (a node's compiled code is far smaller); at most
+// archive invalid (a node's compiled code is far smaller, and the compile's
+// extras script keeps each seed check file under it); at most
 // memberWriters members of one archive are stored at once, so a project of
 // thousands of nodes is stored within the worker's wait for its outputs; and
 // the members of every archive being stored hold at most heldMemberBytes in

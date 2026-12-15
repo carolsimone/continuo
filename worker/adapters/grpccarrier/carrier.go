@@ -16,9 +16,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
@@ -298,6 +300,9 @@ type stream struct {
 	s      workerv1.WorkerConnection_AttemptsClient
 	conn   *grpc.ClientConn
 	cancel context.CancelFunc
+	// received is set once Recv has been called: from then on only Recv reads
+	// the stream, since gRPC lets one goroutine at a time receive on it.
+	received atomic.Bool
 }
 
 func (s *stream) Send(m protocol.Outgoing) error {
@@ -328,7 +333,17 @@ func (s *stream) Send(m protocol.Outgoing) error {
 	default:
 		return errors.New("an empty message")
 	}
-	return classify(s.s.Send(out))
+	err := s.s.Send(out)
+	// gRPC answers a Send to a stream execution-controller already ended with
+	// io.EOF alone, and keeps why it ended, such as a refused certificate, for
+	// the next receive. Before anything receives on the stream (the worker's
+	// Hello), that receive is this one's to make, so the Send says why.
+	if errors.Is(err, io.EOF) && !s.received.Load() {
+		if _, recvErr := s.s.Recv(); recvErr != nil && !errors.Is(recvErr, io.EOF) {
+			err = recvErr
+		}
+	}
+	return classify(err)
 }
 
 // checksToProto is c as the protocol carries it: the clock offset unset
@@ -342,6 +357,7 @@ func checksToProto(c protocol.CheckResults) *workerv1.CheckResults {
 }
 
 func (s *stream) Recv() (protocol.Incoming, error) {
+	s.received.Store(true)
 	m, err := s.s.Recv()
 	if err != nil {
 		return protocol.Incoming{}, classify(err)

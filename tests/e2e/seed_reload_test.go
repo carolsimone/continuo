@@ -195,6 +195,12 @@ func TestSeedReload_RebuildsTheViewAndStopsOnAViewContinuoDoesNotOwn(t *testing.
 	// The release check's seed build of the changed seed ran through the
 	// worker, as every leg does.
 	assertJobRanOnTheWorker(t, ctx, "mode=seed_build,release-id="+releaseID)
+	// The changed seed stayed in the validation leg as its seed check, which
+	// found its candidate table empty and every value fitting its column, so
+	// the release passed.
+	checks := stageResults(getReleaseJSON(t, clients, releaseID), "validation")
+	require.Contains(t, checks, seedReconcileNodeKey, "the changed seed is checked in the validation leg")
+	assert.Equal(t, "ok", checks[seedReconcileNodeKey]["status"], "the seed's check passes")
 	var runs []uuid.UUID
 	pollUntil(t, ctx, 2*time.Minute, 2*time.Second, func() (bool, error) {
 		runs = promoteSeedRuns(t, ctx, clients, releaseID)

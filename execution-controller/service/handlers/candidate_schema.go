@@ -47,25 +47,34 @@ func notifyAfterCommit(u uow.UnitOfWork, intents ports.IntentNotifier, logger *s
 	u.AfterCommit(func() { workerintents.Notify(intents, logger, id, workerconn.IntentKindRun) })
 }
 
-// SchemaTeardownHandler drops a release check's candidate schema once the
-// check no longer needs it: it writes the first try of the schema Job that
-// drops it, handed to the worker, in the caller's transaction, so nothing
-// waits for the drop. A failed drop is tried again later (workerjobs).
+// SchemaTeardownHandler tears a release check down once the check no longer
+// needs its candidate schema: it deletes the check's seed check files, which
+// hold seed rows and live only while the check runs, and writes the first try
+// of the schema Job that drops the candidate schema, handed to the worker, in
+// the caller's transaction, so nothing waits for the drop. A failed drop is
+// tried again later (workerjobs); a failed delete is returned, so the
+// teardown message is delivered again.
 type SchemaTeardownHandler struct {
-	logger  *slog.Logger
-	schemas CandidateSchemas
-	intents ports.IntentNotifier
+	logger     *slog.Logger
+	schemas    CandidateSchemas
+	intents    ports.IntentNotifier
+	seedChecks ports.SeedCheckFiles
 }
 
 // NewSchemaTeardownHandler constructs the handler.
-func NewSchemaTeardownHandler(logger *slog.Logger, schemas CandidateSchemas, intents ports.IntentNotifier) *SchemaTeardownHandler {
-	return &SchemaTeardownHandler{logger: logger, schemas: schemas, intents: intents}
+func NewSchemaTeardownHandler(logger *slog.Logger, schemas CandidateSchemas, intents ports.IntentNotifier,
+	seedChecks ports.SeedCheckFiles) *SchemaTeardownHandler {
+	return &SchemaTeardownHandler{logger: logger, schemas: schemas, intents: intents, seedChecks: seedChecks}
 }
 
-// Handle writes the drop of schema, the candidate schema of releaseID, in u's
+// Handle deletes the seed check files of releaseID, then writes the drop of
+// schema, the candidate schema of releaseID, in u's
 // transaction, and tells every instance of the worker's new intent once it
 // commits.
 func (h *SchemaTeardownHandler) Handle(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) error {
+	if err := h.seedChecks.DeleteRelease(ctx, releaseID); err != nil {
+		return err
+	}
 	handed, err := h.schemas.DropSchema(ctx, u, releaseID, schema)
 	if err != nil {
 		return err
