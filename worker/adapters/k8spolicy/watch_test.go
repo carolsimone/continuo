@@ -27,7 +27,7 @@ func TestWatchFailsNamingTheRoleWhenTheConfigMapCannotBeListed(t *testing.T) {
 	})
 	w := New(client, "continuo", "continuo-worker-policy", slog.New(slog.DiscardHandler))
 	w.listWait = 200 * time.Millisecond
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	err := w.Watch(ctx)
 	require.Error(t, err)

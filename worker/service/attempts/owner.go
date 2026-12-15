@@ -246,7 +246,7 @@ var _ ports.Attempts = (*Owner)(nil)
 type noPolicy struct{}
 
 func (noPolicy) Current() (policy.File, error) {
-	return policy.File{}, errors.New("the worker was given no policy file")
+	return policy.File{}, &ports.PolicyError{Source: "none given to the worker", Err: errors.New("the worker was given no policy file")}
 }
 
 func (noPolicy) Changed() <-chan struct{} { return nil }

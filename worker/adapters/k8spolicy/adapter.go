@@ -35,8 +35,8 @@ const Key = "policy.yaml"
 // refuses, most likely for a Role that does not allow it.
 const listWait = time.Minute
 
-// noFile is what the worker logs while it has no policy file.
-const noFile = "The worker has no policy file; it refuses every Run as not ready until it has one"
+// noFileMessage is what the worker logs while it has no policy file.
+const noFileMessage = "The worker has no policy file; it refuses every Run as not ready until it has one"
 
 // fileYAML is the policy file as YAML writes it.
 type fileYAML struct {
@@ -133,7 +133,7 @@ func (w *Watcher) Watch(ctx context.Context) error {
 			w.name, w.namespace, w.listWait)
 	}
 	if _, err := w.Current(); err != nil {
-		w.logger.Warn(noFile, "problem", err.Error())
+		w.logger.Warn(noFileMessage, "problem", err.Error())
 	}
 	return nil
 }
@@ -150,7 +150,7 @@ func (w *Watcher) read(obj any) {
 	w.mu.Unlock()
 	switch {
 	case err != nil:
-		w.logger.Warn(noFile, "problem", err.Error())
+		w.logger.Warn(noFileMessage, "problem", err.Error())
 	case !had:
 		w.logger.Info("The worker read its policy file; it takes Runs again", "config_map", w.name)
 	default:
@@ -167,24 +167,21 @@ func (w *Watcher) read(obj any) {
 // cannot read.
 func (w *Watcher) fileOf(cm *corev1.ConfigMap) (policy.File, error) {
 	if cm == nil {
-		return policy.File{}, &ports.PolicyError{Source: w.source()}
+		return policy.File{}, &ports.PolicyError{Source: source(w.name)}
 	}
 	data, ok := cm.Data[Key]
 	if !ok {
-		return policy.File{}, &ports.PolicyError{Source: w.source(), Err: fmt.Errorf("the ConfigMap has no key %s", Key)}
+		return policy.File{}, &ports.PolicyError{Source: source(w.name), Err: fmt.Errorf("the ConfigMap has no key %s", Key)}
 	}
 	file, err := Parse([]byte(data))
 	if err != nil {
-		return policy.File{}, &ports.PolicyError{Source: w.source(), Err: err}
+		return policy.File{}, &ports.PolicyError{Source: source(w.name), Err: err}
 	}
 	return file, nil
 }
 
-// source says where the watcher reads the file from, as a PolicyError names
-// it.
-func (w *Watcher) source() string { return source(w.name) }
-
-// source is where the file of the ConfigMap of the name is read from.
+// source is where the file of the ConfigMap of the name is read from, as a
+// PolicyError names it.
 func source(name string) string { return "ConfigMap " + name + ", key " + Key }
 
 // Current returns the file as last read, or a *ports.PolicyError that says

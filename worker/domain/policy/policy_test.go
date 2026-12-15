@@ -11,11 +11,11 @@ import (
 
 const salesImage = "registry.acme.com/sales@sha256:4be1000000000000000000000000000000000000000000000000000000000000"
 
-// designExample is an example policy file: the team image and the Python
+// examplePolicy is an example policy file: the team image and the Python
 // image get the warehouse login for their own commands, continuo's
 // validation runtime for its op, and the verify login goes to every dbt command
 // and the runtime's op.
-func designExample() map[string][]policy.Entry {
+func examplePolicy() map[string][]policy.Entry {
 	return map[string][]policy.Entry{
 		"warehouse": {
 			{Image: "registry.acme.com/sales", Commands: [][]string{{"dbt", "run"}, {"dbt", "test"}, {"dbt", "build"}, {"dbt", "seed"}}},
@@ -29,8 +29,8 @@ func designExample() map[string][]policy.Entry {
 	}
 }
 
-func TestTheDesignsExampleFileReads(t *testing.T) {
-	f, err := policy.New(designExample())
+func TestAnExampleFileReads(t *testing.T) {
+	f, err := policy.New(examplePolicy())
 	require.NoError(t, err)
 	assert.Equal(t, policy.Allowed, f.Allows(pkgmodel.SecretRoleWarehouse, salesImage, []string{"dbt", "run", "--select", "x"}))
 	assert.Equal(t, policy.Allowed, f.Allows(pkgmodel.SecretRoleWarehouseVerify, salesImage, []string{"dbt", "run-operation", "x"}))

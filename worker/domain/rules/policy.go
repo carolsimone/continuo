@@ -48,10 +48,11 @@ func (rs Rules) Policy(r recipe.Recipe, f policy.File) (Refusal, bool) {
 }
 
 // wrappers are the paths at which c runs continuo-dbt as a wrapper: the path
-// each of r's copy steps installs it at, when c mounts the scratch folder the
-// copy step writes it into where the copy step mounts that folder, and no
-// other container of r writes that folder, in any Job, one that runs a fix's
-// code included, so the program at that path is the one the copy step wrote.
+// each of r's copy steps installs it at, when the deepest folder mounted over
+// that path, in the copy step and in c alike, is the same scratch folder at
+// the same mount path, which the copy step writes, and no other container of
+// r writes that folder, in any Job, one that runs a fix's code included, so
+// the program at that path is the one the copy step wrote.
 func (rs Rules) wrappers(r recipe.Recipe, c recipe.Container) []string {
 	var out []string
 	for _, step := range r.Containers {
@@ -59,19 +60,35 @@ func (rs Rules) wrappers(r recipe.Recipe, c recipe.Container) []string {
 		if !ok {
 			continue
 		}
-		for _, m := range step.Mounts {
-			reads := slices.ContainsFunc(c.Mounts, func(cm recipe.Mount) bool { return cm.Scratch == m.Scratch && cm.Path == m.Path })
-			if m.ReadOnly || !reads || !strings.HasPrefix(installed, strings.TrimSuffix(m.Path, "/")+"/") {
-				continue
-			}
-			if !slices.ContainsFunc(r.Containers, func(other recipe.Container) bool {
-				return other.Name != step.Name && writes(other, m.Scratch)
-			}) {
-				out = append(out, installed)
-			}
+		written, ok := deepestMount(step.Mounts, installed)
+		if !ok || written.ReadOnly {
+			continue
+		}
+		read, ok := deepestMount(c.Mounts, installed)
+		if !ok || read.Scratch != written.Scratch || read.Path != written.Path {
+			continue
+		}
+		if !slices.ContainsFunc(r.Containers, func(other recipe.Container) bool {
+			return other.Name != step.Name && writes(other, written.Scratch)
+		}) {
+			out = append(out, installed)
 		}
 	}
 	return out
+}
+
+// deepestMount returns the mount of mounts whose path holds path most
+// closely, the folder the file at path lies in, and false when none holds it.
+func deepestMount(mounts []recipe.Mount, path string) (recipe.Mount, bool) {
+	var deepest recipe.Mount
+	found := false
+	for _, m := range mounts {
+		dir := strings.TrimSuffix(m.Path, "/")
+		if strings.HasPrefix(path, dir+"/") && (!found || len(dir) > len(strings.TrimSuffix(deepest.Path, "/"))) {
+			deepest, found = m, true
+		}
+	}
+	return deepest, found
 }
 
 // repository is the repository of image, as the refusal names it: the

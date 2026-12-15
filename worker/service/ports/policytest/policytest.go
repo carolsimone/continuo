@@ -32,13 +32,12 @@ func NewFake(source string) *Fake {
 // Hold makes file the file Current returns.
 func (f *Fake) Hold(file policy.File) { f.set(file, nil) }
 
-// Missing makes the ConfigMap missing.
+// Missing makes the file missing.
 func (f *Fake) Missing() {
 	f.set(policy.File{}, &ports.PolicyError{Source: f.source})
 }
 
-// Unreadable makes the ConfigMap hold a file that cannot be read, for the
-// reason err.
+// Unreadable makes the file one that cannot be read, for the reason err.
 func (f *Fake) Unreadable(err error) {
 	f.set(policy.File{}, &ports.PolicyError{Source: f.source, Err: err})
 }
