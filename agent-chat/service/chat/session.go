@@ -486,10 +486,8 @@ func (s *Session) storeCutOffAnswer(ctx context.Context, result *ports.TurnResul
 		if !s.storeAnswer(ctx, result) {
 			return
 		}
-		for _, call := range calls {
-			if !s.storeToolResult(ctx, call.ID, ports.ToolResult{Output: cutOffOutput, IsError: true}) {
-				return
-			}
+		if !s.storeNotRun(ctx, calls, cutOffOutput) {
+			return
 		}
 	}
 	s.sink.Final(result.Text())
@@ -513,12 +511,21 @@ func (s *Session) runToolCalls(turnCtx context.Context, calls []ports.ToolCall) 
 			return false
 		}
 		if turnCtx.Err() != nil {
-			for _, rest := range calls[i+1:] {
-				if !s.storeToolResult(ctx, rest.ID, ports.ToolResult{Output: interruptedOutput, IsError: true}) {
-					return false
-				}
+			if s.storeNotRun(ctx, calls[i+1:], interruptedOutput) {
+				s.sink.Final("")
 			}
-			s.sink.Final("")
+			return false
+		}
+	}
+	return true
+}
+
+// storeNotRun stores, for each of calls, an error result with output saying
+// the call did not run. It reports false, after an error event, when a row
+// cannot be stored.
+func (s *Session) storeNotRun(ctx context.Context, calls []ports.ToolCall, output string) bool {
+	for _, call := range calls {
+		if !s.storeToolResult(ctx, call.ID, ports.ToolResult{Output: output, IsError: true}) {
 			return false
 		}
 	}

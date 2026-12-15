@@ -99,7 +99,7 @@ How an answer ends decides what the session stores:
   A refusal is never retried on another model (the decision record `/Users/simonecarolini/github/arch/continuo/adr/2026-12-15-a-model-refusal-is-handed-over-not-retried-on-another-model.md` gives the reasons).
 - `max_tokens`: the answer is stored as it came, except the blocks the limit cut short, which the adapter leaves out: a tool call whose input is incomplete and a thinking block whose signature never came.
   Each tool call of a cut-off answer is stored with an error result saying it did not run, and none runs, since the model stopped before it could act on their results.
-  An answer left with no text and no tool call, only thinking, stores no row.
+  An answer left with no text and no tool call, only thinking, stores no row, so no assistant message of the thread holds thinking alone.
   The answer is sent as `final`, and a `cut_off` notice follows it.
 
 A notice is a line continuo writes into the thread for the operator: a `notice` row with its code (`model_refusal` or `cut_off`) and its Markdown text (`domain.NewNotice`), sent to the client live (`notice` ServerEvent) and in a replayed history, and never sent to the model.
@@ -205,7 +205,7 @@ independent timer.
 | Type | Payload | Meaning |
 |---|---|---|
 | `thread` | `thread_id` | Thread UUID, emitted immediately after session creation or resume |
-| `history` | `messages` | Prior conversation messages on thread resume: each user and assistant message (`role`, `text`), tool call (`role: tool`, `command`) and notice (`role: notice`, `code`, `text`), the messages of refused turns included; tool results and thinking rows are not replayed |
+| `history` | `messages` | Prior conversation messages on thread resume: each user and assistant message (`role`, `text`), tool call (`role: tool`, `command`) and notice (`role: notice`, `code`, `text`), the messages of refused turns included; tool results and thinking rows are not replayed, so a tool call that did not run (its turn was interrupted or its answer cut off) is replayed like one that ran |
 | `tool` | `command` | Human-readable CLI command string for an upcoming tool execution |
 | `text` | `text` | Streaming assistant text delta for the current turn |
 | `final` | `text` | Complete assistant response; marks the turn as done |
