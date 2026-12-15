@@ -53,7 +53,7 @@ func ParseCacheCandidateURI(bucket, project, releaseID string) string {
 // The stamp names of the files a compile Job produces that the worker stamps,
 // all but the compile extras, which a container without a secret role writes.
 // The worker stamps each file under its name as it stages it out, and the
-// recipes that read a file name it by it, so a file of another project,
+// recipes that read a file name it by that name, so a file of another project,
 // release or path never matches: each path starts with the project, and the
 // parse cache of an image, which every release of that image shares, belongs
 // to no release.

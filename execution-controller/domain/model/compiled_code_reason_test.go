@@ -62,16 +62,17 @@ func TestOnlyACompileKeepsTheReasonItsCompileContainerNamed(t *testing.T) {
 	assert.Equal(t, unwrittenArchive, validation.Facts().Message)
 }
 
-// Only the compile container names compiled_code_unwritten: a compile whose
-// compile-extras or parse container wrote it, running the team's code, keeps
-// the container's message without the reason, so its failure stays the
-// project's own.
+// Only the compile container names compiled_code_unwritten, where
+// continuo-dbt writes the compiled code archive: a compile whose
+// compile-extras or parse container wrote it keeps the container's message
+// without the reason, so its failure is classified by its exit code.
 func TestACompileKeepsTheReasonOnlyFromItsCompileContainer(t *testing.T) {
 	for _, name := range []string{"compile-extras", "parse-prod"} {
-		rec := compileRecord(unwrittenArchive)
-		rec.Containers[2] = model.ContainerEnd{Name: "compile", Init: true, Terminated: true}
-		rec.Containers = append(rec.Containers[:3], model.ContainerEnd{Name: name, Init: true, Terminated: true, ExitCode: 3,
-			Message: unwrittenArchive}, model.ContainerEnd{Name: "parse-candidate-check"})
+		rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:c2", Containers: []model.ContainerEnd{
+			{Name: "continuo-dbt-setup", Init: true, Terminated: true},
+			{Name: "compile", Init: true, Terminated: true},
+			{Name: name, Init: true, Terminated: true, ExitCode: 3, Message: unwrittenArchive},
+			{Name: "parse-candidate-check"}}}
 		d := model.NewCompileDeployment(compileCmd(), nil, time.Now())
 		require.NoError(t, d.Reserve())
 		require.NoError(t, handToWorker(d, time.Now()))
@@ -79,6 +80,7 @@ func TestACompileKeepsTheReasonOnlyFromItsCompileContainer(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, name, d.Facts().FailedContainer)
 		assert.Empty(t, d.Facts().Reason, name)
+		assert.Equal(t, unwrittenArchive, d.Facts().Message, "%s: the container's own message stays", name)
 		assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason, name)
 	}
 }

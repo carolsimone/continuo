@@ -133,8 +133,14 @@ func TestCompilePod_TheExtrasReadTheProjectTheCompileCommandNames(t *testing.T) 
 // name no stamp name. The plan names no parse cache without a candidate
 // schema, and no container of its own copies the files out.
 func TestCompilePod_OnlyTheCompileContainerWritesWhatTheWorkerStamps(t *testing.T) {
-	for name, p := range map[string]legParams{"without a fix": compileParams(), "a fix's compile": withOverlay(compileParams())} {
-		plan, err := compilePod(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+	for name, c := range map[string]struct {
+		params legParams
+		inputs []string
+	}{
+		"without a fix":   {compileParams(), nil},
+		"a fix's compile": {withOverlay(compileParams()), []string{"overlay"}},
+	} {
+		plan, err := compilePod(c.params, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 		require.NoError(t, err, name)
 		ids := []string{}
 		for _, f := range plan.outputs {
@@ -155,9 +161,11 @@ func TestCompilePod_OnlyTheCompileContainerWritesWhatTheWorkerStamps(t *testing.
 		}
 		assert.Equal(t, []string{"compile"}, writers, name)
 		assert.NotContains(t, containerNames(plan.pod.recipe().Containers), "outputs", name)
-		if name == "without a fix" {
-			assert.Empty(t, plan.inputs, "a compile without a fix stages nothing in")
+		var inputs []string
+		for _, f := range plan.inputs {
+			inputs = append(inputs, f.ID)
 		}
+		assert.Equal(t, c.inputs, inputs, "%s: only a fix's overlay is staged in", name)
 	}
 }
 

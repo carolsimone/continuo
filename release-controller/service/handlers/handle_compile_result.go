@@ -34,11 +34,10 @@ type HandleCompileResultInput struct {
 // compile Job an earlier version created before the upgrade,
 // compileleg.IsFileStep) and continuo-dbt's archive step in the compile
 // container (compiled_code_unwritten, counted only from that container) are
-// continuo's own steps — their
-// failures must never be presented as dbt SQL errors, or the remediation
-// agent is misled into proposing a model fix for a problem no model change
-// can solve. A compile container that named no reason failed on the project's
-// own code: compile_failed.
+// continuo's own steps — their failures must never be presented as dbt SQL
+// errors, or the remediation agent is misled into proposing a model fix for a
+// problem no model change can solve. A compile container that named no reason
+// failed on the project's own code: compile_failed.
 //
 // The compile leg enqueues exactly one compile Deployment per release (one
 // node, named for the project), and that pod's initContainers run

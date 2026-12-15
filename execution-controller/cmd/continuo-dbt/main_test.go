@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -75,8 +76,7 @@ func (b box) startWith(t *testing.T, options []string, command []string, env ...
 	t.Helper()
 	self, err := os.Executable()
 	require.NoError(t, err)
-	argv := append(append(append([]string{}, options...), "--"), command...)
-	cmd := exec.Command(self, argv...) //nolint:gosec // G204: the test binary, run as the program under test
+	cmd := exec.Command(self, slices.Concat(options, []string{"--"}, command)...) //nolint:gosec // G204: the test binary, run as the program under test
 	cmd.Dir = b.project
 	cmd.Env = append(os.Environ(), runAsProgram+"=1", "PATH="+b.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FAKE_OUT="+b.out, "CONTINUO_DBT_TERMINATION_LOG="+b.termination, "DBT_TARGET_PATH=")

@@ -133,7 +133,7 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 		"an output with a cache key": func(r *recipe.Recipe) {
 			r.Outputs = []recipe.File{{ID: "m", Scratch: "dbt-logs", Name: "m.json", CacheKey: "k", StampName: recipe.StampName{Path: "m.json"}}}
 		},
-		"a cache key that is too long": func(r *recipe.Recipe) { r.Inputs[0].CacheKey = strings.Repeat("k", recipe.MaxCacheKeyBytes+1) },
+		"a cache key that is too long":  func(r *recipe.Recipe) { r.Inputs[0].CacheKey = strings.Repeat("k", recipe.MaxCacheKeyBytes+1) },
 		"an input marked as an archive": func(r *recipe.Recipe) { r.Inputs[0].Archive = true },
 		"a stamp release with no path": func(r *recipe.Recipe) {
 			r.Inputs[0].StampName = recipe.StampName{Release: "rel-1"}

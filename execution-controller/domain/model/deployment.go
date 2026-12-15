@@ -549,8 +549,8 @@ func (d *Deployment) AwaitingResult() bool {
 // production attempt marked for the seed load macro, seed_load_refused
 // (loadRefusedReasons) for either, and compiled_code_unwritten
 // (compiledCodeReasons) only for a compile whose compile container named it,
-// where continuo-dbt runs; otherwise the container's own message stays,
-// without the reason.
+// where continuo-dbt writes the compiled code archive; otherwise the
+// container's own message stays, without the reason.
 func (d *Deployment) Observe(f AttemptFacts) bool {
 	production := d.mode == ModeProduction
 	for _, step := range []struct {

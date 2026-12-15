@@ -243,8 +243,8 @@ func TestHandleCompileResult_CompiledCodeUnwritten_RejectsAsArtifactUploadFailed
 }
 
 // compiled_code_unwritten counts only from the compile container, where
-// continuo-dbt names it: another container that names it ran the team's code,
-// so its failure stays compile_failed.
+// continuo-dbt writes the compiled code archive: a failure of another container
+// that names it stays compile_failed.
 func TestHandleCompileResult_CompiledCodeUnwrittenFromAnotherContainerIsCompileFailed(t *testing.T) {
 	d, fakes := newTestDeps(t)
 	releaseID := "rel-unwritten-elsewhere"

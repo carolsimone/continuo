@@ -30,7 +30,7 @@ func compileJob() recipe.Recipe {
 					{Scratch: "continuo-bin", Path: "/continuo-bin", ReadOnly: true}},
 				Profile: recipe.ProfileBase},
 			{Name: "compile-extras", Image: teamImage, Command: []string{"python3", "/shared/compile_extras.py"},
-				Mounts: []recipe.Mount{{Scratch: "shared", Path: "/shared"}, {Scratch: "compile-target", Path: "/compile-target", ReadOnly: true}},
+				Mounts:  []recipe.Mount{{Scratch: "shared", Path: "/shared"}, {Scratch: "compile-target", Path: "/compile-target", ReadOnly: true}},
 				Profile: recipe.ProfileBase},
 		},
 		Outputs: []recipe.File{
