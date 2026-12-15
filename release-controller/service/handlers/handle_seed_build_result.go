@@ -47,10 +47,8 @@ func HandleSeedBuildResult(ctx context.Context, d *Deps, in HandleSeedBuildResul
 	defer u.Rollback() //nolint:errcheck
 
 	// Get, not Load: the seed-build leg has a single writer of this row, so no
-	// check-row FOR UPDATE is needed. Holding no check-row lock also means the
-	// nothing-to-validate short-circuit below can take the release-queue advisory
-	// lock inside promoteToProduction without inverting any advisory↔check-row
-	// order — only one of the two locks is ever held here.
+	// check-row FOR UPDATE is needed. The leg never promotes, so it takes no
+	// release-queue advisory lock either.
 	r, err := u.ReleaseCheckRepo().Get(ctx, in.ReleaseID)
 	if err != nil {
 		return fmt.Errorf("get release: %w", err)

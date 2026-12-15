@@ -376,7 +376,10 @@ const compileManifestSegment = "/" + manifestName
 // permanent error.
 func manifestBucket(manifestURI string) (string, error) {
 	ref, err := objectstore.ParseRef(manifestURI)
-	if err != nil || ref.Bucket == "" {
+	if err != nil {
+		return "", fmt.Errorf("%w: compile manifest URI: %v", events.ErrPermanent, err)
+	}
+	if ref.Bucket == "" {
 		return "", fmt.Errorf("%w: compile manifest URI %q names no bucket", events.ErrPermanent, manifestURI)
 	}
 	return ref.Bucket, nil

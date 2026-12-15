@@ -113,9 +113,10 @@ func overlayCommand(work string, command []string) []string {
 // targetPath is dbt's target directory in the copy under work of the project
 // whose resolved partial_parse.msgpack path is partialParsePath: the copy
 // holds the staged parse cache there, and dbt writes its run results there
-// whatever the image sets, unless the seed command names its own
-// --target-path, which macroCommandProjectDir refuses wherever continuo-dbt
-// reads the run results.
+// whatever the image sets, since a seed command that names its own
+// --target-path stops execution-controller at start-up (commandcfg), and
+// macroCommandProjectDir refuses one wherever continuo-dbt reads the run
+// results.
 func targetPath(work, partialParsePath string) string {
 	return work + path.Dir(partialParsePath)
 }

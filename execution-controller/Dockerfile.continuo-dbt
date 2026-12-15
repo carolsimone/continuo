@@ -30,8 +30,9 @@ COPY worker/go.mod worker/go.sum ./worker/
 # Download dependencies into an image layer keyed on the go.mod files.
 RUN go mod download
 
-# The program imports only pkg/domain/model, so only its own folder and that
-# package are copied: the image rebuilds only when either changes.
+# The program imports only pkg/domain/model and pkg/warehouse, so only its own
+# folder and those packages are copied: the image rebuilds only when one of
+# them changes.
 COPY pkg/domain/model/ ./pkg/domain/model/
 COPY pkg/warehouse/ ./pkg/warehouse/
 COPY execution-controller/cmd/continuo-dbt/ ./execution-controller/cmd/continuo-dbt/

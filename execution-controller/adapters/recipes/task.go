@@ -324,6 +324,7 @@ func seedCommandProjectDir(params taskParams, command []string, macros seedMacro
 // --no-write-json or --target-path that sends them where it cannot read them.
 func macroCommandProjectDir(jobName, what string, command []string, macros seedMacros) (string, error) {
 	projectDir, _ := commandProjectDir(command)
+	readsRunResults := macros.readsRunResults()
 	switch cleaned := path.Clean(projectDir); {
 	case path.IsAbs(projectDir):
 		return "", fmt.Errorf("%w: job %s %s, and its seed command names --project-dir %s, "+
@@ -333,11 +334,11 @@ func macroCommandProjectDir(jobName, what string, command []string, macros seedM
 		return "", fmt.Errorf("%w: job %s %s, and its seed command names --project-dir %s, "+
 			"outside the image's working directory, which is the only directory copied with continuo's macros; give the seed command a --project-dir inside it or none",
 			events.ErrPermanent, jobName, what, projectDir)
-	case macros.readsRunResults() && commandNamesFlag(command, "--no-write-json"):
+	case readsRunResults && commandNamesFlag(command, "--no-write-json"):
 		return "", fmt.Errorf("%w: job %s %s, and its seed command names --no-write-json, "+
 			"so dbt would write no run results to check how the load ended; remove --no-write-json from the seed command",
 			events.ErrPermanent, jobName, what)
-	case macros.readsRunResults() && commandNamesFlag(command, "--target-path"):
+	case readsRunResults && commandNamesFlag(command, "--target-path"):
 		return "", fmt.Errorf("%w: job %s %s, and its seed command names --target-path, "+
 			"which sends dbt's run results where continuo-dbt cannot read them to check how the load ended; remove --target-path from the seed command",
 			events.ErrPermanent, jobName, what)

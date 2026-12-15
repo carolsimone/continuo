@@ -70,26 +70,21 @@ func TestSeedBuildPod_TheEmptySeedLoadFollowsTheSeedCommandsProjectDir(t *testin
 }
 
 // On Trino the empty seed load is the seed load macro's no-rows mode, whose
-// run results continuo-dbt reads, so a seed command that sends them elsewhere
-// is refused before any Job, for good. On Postgres and DuckDB continuo-dbt
-// reads no run results after the empty seed load, so such a command runs.
+// run results continuo-dbt reads, so a seed command that writes none
+// (--no-write-json) is refused before any Job, for good. On Postgres and
+// DuckDB continuo-dbt reads no run results after the empty seed load, so such
+// a command runs. (A seed command that names --target-path stops
+// execution-controller at start-up, so it reaches no recipe on any engine.)
 func TestSeedBuildPod_OnlyTheSeedLoadMacroNeedsTheRunResults(t *testing.T) {
 	t.Setenv("S3_BUCKET", "")
-	commands := [][]string{
-		{"dbt", "seed", "--target-path", "out"},
-		{"dbt", "seed", "--no-write-json"},
-	}
-	for _, command := range commands {
-		_, err := seedBuildPod(seedBuildParams(), command, "/project/target/partial_parse.msgpack", "trino")
-		require.ErrorIs(t, err, events.ErrPermanent, command)
-	}
+	command := []string{"dbt", "seed", "--no-write-json"}
+	_, err := seedBuildPod(seedBuildParams(), command, "/project/target/partial_parse.msgpack", "trino")
+	require.ErrorIs(t, err, events.ErrPermanent)
 	for _, engine := range []string{"postgres", "duckdb"} {
-		for _, command := range commands {
-			plan, err := seedBuildPod(seedBuildParams(), command, "/project/target/partial_parse.msgpack", engine)
-			require.NoError(t, err, "%s: %v", engine, command)
-			assert.Equal(t, append([]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=" + engine, "--"}, command...),
-				plan.pod.main.Command)
-		}
+		plan, err := seedBuildPod(seedBuildParams(), command, "/project/target/partial_parse.msgpack", engine)
+		require.NoError(t, err, engine)
+		assert.Equal(t, append([]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=" + engine, "--"}, command...),
+			plan.pod.main.Command)
 	}
 }
 

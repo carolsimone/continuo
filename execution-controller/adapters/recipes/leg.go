@@ -508,9 +508,11 @@ func onlyPod(main recipe.Container) pod {
 // image first. A seed-build command continuo-dbt cannot add its macro to (an
 // absolute or climbing --project-dir) is refused for good, and on Trino,
 // whose empty seed load is the seed load macro whose run results continuo-dbt
-// checks, so is one that names --target-path or --no-write-json
-// (macroCommandProjectDir). The validation leg's seed check confirms the
-// table holds no row whatever the team's dbt does.
+// checks, so is one that names --no-write-json (macroCommandProjectDir); a
+// seed-build command that names --target-path never reaches a recipe, since
+// execution-controller refuses to start on one (commandcfg). The validation
+// leg's seed check confirms the table holds no row whatever the team's dbt
+// does.
 //
 // When p.SourceOverlayURI is non-empty (a seed a fix's release check
 // changed), the worker stages the fix's overlay, the required input
