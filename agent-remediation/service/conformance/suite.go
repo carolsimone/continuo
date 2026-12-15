@@ -622,8 +622,8 @@ func (e *expectation) refusedByTheModel(files flow.Set, first remediation.Cluste
 	e.that(first.Draft == drafts, "cluster %d was refused in draft %d, want %d", first.Cluster, first.Draft, drafts)
 	switch typ.Match.Cluster {
 	case flow.ClusterSharedUpstream:
-		e.that(first.Outcome == nil || first.Outcome.Code == model.HandoverReasonModelRefused,
-			"cluster %d ended with %+v, want no outcome or the code %q", first.Cluster, first.Outcome, model.HandoverReasonModelRefused)
+		e.that(first.Outcome != nil && first.Outcome.Code == model.HandoverReasonModelRefused,
+			"cluster %d ended with %+v, want the code %q as the cause of its fall back", first.Cluster, first.Outcome, model.HandoverReasonModelRefused)
 		e.membersRanTheirTypes(files, first)
 	case flow.ClusterCrossProject:
 		if as := e.fixRows(fix.StatusSkipped); len(as) == 1 {

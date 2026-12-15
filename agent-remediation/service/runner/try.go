@@ -241,7 +241,7 @@ func settledNodes(run tryRun) map[string]settledNode {
 		return out
 	}
 	for _, c := range run.snap.Clusters {
-		if c.Outcome == nil || fallBackCause(c) || !settledCode(c.Outcome.Code) {
+		if c.MembersOutcome() == nil || !settledCode(c.Outcome.Code) {
 			continue
 		}
 		for _, m := range c.Members {
@@ -251,14 +251,6 @@ func settledNodes(run tryRun) map[string]settledNode {
 		}
 	}
 	return out
-}
-
-// fallBackCause reports whether c is a shared-upstream cluster that fell back
-// and keeps the cause of its fall back as its outcome (a Model refusal). The
-// cause belongs to the upstream target alone: each member is the target of a
-// cluster of its own, so no member takes it.
-func fallBackCause(c remediation.Cluster) bool {
-	return c.Kind == flow.ClusterSharedUpstream && c.Status == remediation.ClusterFellBack && c.Outcome != nil
 }
 
 // refusedUpstreams is the upstream targets the model provider refused, by
@@ -272,7 +264,8 @@ func refusedUpstreams(run tryRun) map[string]fix.NodeOutcome {
 		return out
 	}
 	for _, c := range run.snap.Clusters {
-		if fallBackCause(c) && c.Outcome.Code == pkg_model.HandoverReasonModelRefused {
+		if c.Kind == flow.ClusterSharedUpstream && c.Status == remediation.ClusterFellBack &&
+			c.Outcome != nil && c.Outcome.Code == pkg_model.HandoverReasonModelRefused {
 			out[c.TargetNodeID] = *c.Outcome
 		}
 	}
@@ -798,7 +791,7 @@ func generatingFix(id uuid.UUID, t remediation.Trigger, try int, now time.Time, 
 	nodeIDs := t.NodeIDs()
 	outcomes := outcomesFor(nodeIDs, fix.NodeOutcome{Status: fix.StatusGenerating})
 	for _, c := range clusters {
-		if c.Outcome == nil || fallBackCause(c) {
+		if c.MembersOutcome() == nil {
 			continue
 		}
 		for _, m := range c.Members {

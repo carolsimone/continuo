@@ -509,7 +509,7 @@ func (r *Runner) writeArtifacts(ctx context.Context, d remediation.Draft) (remed
 // drafts_spent when pre-flight refused every draft, which leaves
 // them to be grouped again in the next try. A shared-upstream cluster whose
 // request the model provider refused keeps o, the cause of its fall back,
-// which no member takes (fallBackCause), so later tries do not ask about its
+// which no member takes (remediation.Cluster.MembersOutcome), so later tries do not ask about its
 // target again (refusedUpstreams).
 func (r *Runner) settle(run tryRun, c *remediation.Cluster, o fix.NodeOutcome) ([]remediation.Cluster, error) {
 	switch c.Kind {
