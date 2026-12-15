@@ -460,9 +460,12 @@ func stagedValidationPod(main recipe.Container, p legParams, pathEnv, name strin
 const seedCheckFileName = "seed.json"
 
 // seedCheckPod is the plan of a seed's check: the worker stages
-// p.CandidateArtifactURI, the seed's check file (compileleg.SeedCheckURI) as
-// the release's compile stamped it, the required input model.CandidateInput,
-// in the candidate folder, and the runtime reads it at SEED_CHECK_PATH. A seed
+// p.CandidateArtifactURI, the seed's check file (compileleg.SeedCheckURI),
+// the required input model.CandidateInput, in the candidate folder, and the
+// runtime reads it at SEED_CHECK_PATH. The input names no stamp: the
+// compile-extras container, which carries no role, wrote the file, and
+// continuo's runtime reads it only as data. A p.CandidateArtifactURI of
+// another shape is a permanent error. A seed
 // of a project the release check did not compile has no check file (an empty
 // CandidateArtifactURI): its pod stages nothing, and the runtime only
 // confirms its table holds no row.
@@ -470,16 +473,14 @@ func seedCheckPod(main recipe.Container, p legParams) (legPlan, error) {
 	if p.CandidateArtifactURI == "" {
 		return legPlan{pod: onlyPod(main)}, nil
 	}
-	stamp, err := artifacts.SeedCheckStampName(p.CandidateArtifactURI)
-	if err != nil {
+	if _, err := compileleg.ParseSeedCheckURI(p.CandidateArtifactURI); err != nil {
 		return legPlan{}, fmt.Errorf("%w: node %s: %w", events.ErrPermanent, p.NodeID, err)
 	}
 	main.Env = append(main.Env, recipe.EnvVar{Name: "SEED_CHECK_PATH", Value: path.Join(candidateDir, seedCheckFileName)})
 	main.Mounts = append(main.Mounts, recipe.Mount{Scratch: candidateScratch, Path: candidateDir, ReadOnly: true})
 	plan := legPlan{pod: pod{scratch: []string{candidateScratch}, main: main}}
 	withTmps(&plan.pod)
-	plan.input(recipe.File{ID: model.CandidateInput, Scratch: candidateScratch, Name: seedCheckFileName, StampName: stamp},
-		p.CandidateArtifactURI)
+	plan.input(recipe.File{ID: model.CandidateInput, Scratch: candidateScratch, Name: seedCheckFileName}, p.CandidateArtifactURI)
 	return plan, nil
 }
 

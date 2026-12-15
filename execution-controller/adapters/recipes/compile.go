@@ -42,17 +42,22 @@ const (
 // container copies the extras script out of continuo's s3-sidecar image into
 // the shared folder, the compile-extras container runs it with the team
 // image's own Python, the one that runs dbt, which writes its output beside
-// it, and the outputs container writes each node's compiled code into one
-// archive there.
+// it, and continuo-dbt, in the compile container, writes each node's
+// compiled code into one archive beside the manifest, in compile-target.
 const (
 	compileExtrasScript     = sharedDir + "/compile_extras.py"
 	compileExtrasName       = "compile-extras.json"
 	compileExtrasOut        = sharedDir + "/" + compileExtrasName
 	compiledCodeArchiveName = "compiled-code.tar"
-	compiledCodeArchive     = sharedDir + "/" + compiledCodeArchiveName
+	compiledCodeArchive     = compileTargetDir + "/" + compiledCodeArchiveName
 	seedChecksArchiveName   = "seed-checks.tar"
 	seedChecksArchive       = sharedDir + "/" + seedChecksArchiveName
 )
+
+// archiveOptions are continuo-dbt's options that make the compile container
+// write the compiled code archive from the manifest once dbt compiled the
+// project.
+var archiveOptions = []string{"--manifest=" + compileManifest, "--compiled-code=" + compiledCodeArchive}
 
 // parseTargetScratch is the scratch folder of dbt's target path for both
 // parses of ctx, and parseTargetPath where it is mounted: the rehearsal reads
@@ -77,9 +82,14 @@ func dbtLogPath(container string) string { return dbtTargetDir + "/" + container
 //     and writes the paths the fix removes to /shared/overlay-delete-paths;
 //   - "extras-script": the s3-sidecar image copies /compile_extras.py into
 //     /shared;
-//   - "compile": the team image runs compileArgv with the project's login (its
-//     verify login in a fix's release check, loginRole) and
-//     DBT_TARGET_PATH=/compile-target;
+//   - "compile": the team image runs compileArgv through continuo-dbt with the
+//     project's login (its verify login in a fix's release check, loginRole)
+//     and DBT_TARGET_PATH=/compile-target, in the image's own project (no
+//     --workdir, nothing copied) unless the pod lays a fix's overlay; once dbt
+//     compiled the project, continuo-dbt writes each node's compiled code into
+//     one archive beside the manifest, /compile-target/compiled-code.tar
+//     (--manifest, --compiled-code), so only the container with the login
+//     writes what the worker stamps;
 //   - "compile-extras": the team image's Python runs the script against the
 //     manifest dbt wrote and the project the compile command names (its
 //     --project-dir, else the working directory), writing
@@ -103,19 +113,18 @@ func dbtLogPath(container string) string { return dbtTargetDir + "/" + container
 // filesystem (the base profile).
 //
 // Under a fix's overlay each team-image container runs its command through
-// continuo-dbt (overlayCommand), in a workdir scratch folder of its own: the
+// continuo-dbt (overlayOptions), in a workdir scratch folder of its own: the
 // program copies the project there, lays the overlay over the copy and
 // removes the paths the fix removes, so every container works on the source
-// the fix proposes, never writing into the image's own project directory. The
-// pod then gets the continuo-dbt-setup init container first (withContinuoDbt),
-// which copies the program from continuo's own image, and each team-image
-// container runs it from continuo-bin.
+// the fix proposes, never writing into the image's own project directory.
+// Every pod gets the continuo-dbt-setup init container first
+// (withContinuoDbt), which copies the program from continuo's own image, and
+// each team-image container that runs it does so from continuo-bin. The last
+// of these containers is the pod's main container.
 //
-// The main container "outputs" (the s3-sidecar image, no storage keys) reads
-// the manifest and writes each node's compiled code into one archive,
-// /shared/compiled-code.tar. The worker stages out the plan's outputs once
-// every container succeeded, each where execution-controller keeps it: the
-// manifest (model.ManifestOutput) at p.ManifestS3URI, the archive
+// The worker stages out the plan's outputs once every container succeeded,
+// each where execution-controller keeps it: the manifest
+// (model.ManifestOutput) at p.ManifestS3URI, the archive
 // (model.CompiledCodeOutput) as one object per member in the compiled/ folder
 // beside the manifest, the compile extras (model.CompileExtrasOutput) beside
 // the manifest, the seed checks archive (model.SeedChecksOutput) as one object
@@ -123,11 +132,15 @@ func dbtLogPath(container string) string { return dbtTargetDir + "/" + container
 // (compileleg.SeedChecksFolder, which the release check's teardown deletes)
 // and, when the parse-export leg ran and its request names where, each
 // context's parse cache (model.ParseCacheProdOutput,
-// model.ParseCacheCandidateOutput).
+// model.ParseCacheCandidateOutput). The worker stamps every output but the
+// compile extras and the seed checks, which the compile-extras container
+// writes with no role, so they name no stamp name: the worker stamps only
+// what it or a container with a secret role wrote (stamp_refused).
 //
-// dbt and the compile extras script create their files with the container
-// runtime's umask (0022), so the outputs and check containers and the
-// stage-out step, which run as another user, can read them.
+// dbt, continuo-dbt and the compile extras script create their files with the
+// container runtime's umask (0022), and continuo-dbt writes the archive
+// readable by every user, so the check containers and the stage-out step,
+// which run as another user, can read them.
 func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 	if p.ImageTag == "" {
 		return legPlan{}, fmt.Errorf("%w: image_tag missing from compile job params for project %s",
@@ -166,7 +179,8 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 		Command: []string{"cp", "/compile_extras.py", compileExtrasScript},
 		Mounts:  []recipe.Mount{sharedMount()},
 	})
-	b.dbt(compileleg.CompileContainer, argvTarget{argv: compileArgv, scratch: compileTargetScratch, dir: compileTargetDir})
+	b.dbt(compileleg.CompileContainer, argvTarget{argv: compileArgv, scratch: compileTargetScratch, dir: compileTargetDir,
+		steps: archiveOptions})
 	b.team(recipe.Container{
 		Name: compileleg.ExtrasContainer,
 		Command: []string{"python3", compileExtrasScript,
@@ -181,14 +195,12 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 	b.plan.output(recipe.File{ID: model.ManifestOutput, Scratch: compileTargetScratch, Name: manifestName,
 		StampName: artifacts.ManifestStampName(p.ProjectName, p.ReleaseID)},
 		workerconn.FilePlace{Location: p.ManifestS3URI})
-	b.plan.output(recipe.File{ID: model.CompiledCodeOutput, Scratch: sharedScratch, Name: compiledCodeArchiveName,
+	b.plan.output(recipe.File{ID: model.CompiledCodeOutput, Scratch: compileTargetScratch, Name: compiledCodeArchiveName,
 		StampName: artifacts.CompiledCodeStampName(p.ProjectName, p.ReleaseID), Archive: true},
 		workerconn.FilePlace{Location: compiledCodeFolder, Folder: true})
-	b.plan.output(recipe.File{ID: model.CompileExtrasOutput, Scratch: sharedScratch, Name: compileExtrasName,
-		StampName: artifacts.CompileExtrasStampName(p.ProjectName, p.ReleaseID)},
+	b.plan.output(recipe.File{ID: model.CompileExtrasOutput, Scratch: sharedScratch, Name: compileExtrasName},
 		workerconn.FilePlace{Location: extrasURI})
-	b.plan.output(recipe.File{ID: model.SeedChecksOutput, Scratch: sharedScratch, Name: seedChecksArchiveName,
-		StampName: artifacts.SeedChecksStampName(p.ProjectName, p.ReleaseID), Archive: true},
+	b.plan.output(recipe.File{ID: model.SeedChecksOutput, Scratch: sharedScratch, Name: seedChecksArchiveName, Archive: true},
 		workerconn.FilePlace{Location: compileleg.SeedChecksFolder(bucket, p.ReleaseID, p.ProjectName), Folder: true})
 
 	if p.CandidateSchema != "" {
@@ -213,21 +225,9 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 		}
 	}
 
-	if b.staged {
-		withContinuoDbt(&b.plan.pod, b.teamContainers...)
-	}
-
-	b.plan.pod.main = recipe.Container{
-		Name:    compileleg.OutputsContainer,
-		Image:   s3SidecarImage(),
-		Command: []string{"python", "/compiled_code.py"},
-		Env: []recipe.EnvVar{
-			{Name: "COMPILE_MANIFEST_PATH", Value: compileManifest},
-			{Name: "COMPILED_CODE_ARCHIVE", Value: compiledCodeArchive},
-		},
-		Mounts:  []recipe.Mount{sharedMount(), scratchMount(compileTargetScratch, compileTargetDir, true)},
-		Profile: recipe.ProfileNonroot,
-	}
+	last := len(b.plan.pod.inits) - 1
+	b.plan.pod.main, b.plan.pod.inits = b.plan.pod.inits[last], b.plan.pod.inits[:last]
+	withContinuoDbt(&b.plan.pod, b.continuoDbtContainers...)
 	withTmps(&b.plan.pod)
 	return b.plan, nil
 }
@@ -257,20 +257,22 @@ type compilePodBuilder struct {
 	// staged is true for a fix's release check: each team-image container
 	// works on a copy of the project with the fix's overlay laid over it.
 	staged bool
-	// teamContainers are the names of the team-image containers added so far.
-	teamContainers []string
+	// continuoDbtContainers are the names of the team-image containers added
+	// so far that run their command through continuo-dbt.
+	continuoDbtContainers []string
 }
 
 // argvTarget is what one dbt container of the compile pod runs, argv, the
-// scratch folder, mounted at dir, that is its target path, and the
-// environment values that come before DBT_TARGET_PATH (env) and after it
-// (after).
+// scratch folder, mounted at dir, that is its target path, the environment
+// values that come before DBT_TARGET_PATH (env) and after it (after), and the
+// options of continuo-dbt's own steps it runs argv through (steps).
 type argvTarget struct {
 	argv    []string
 	scratch string
 	dir     string
 	env     []recipe.EnvVar
 	after   []recipe.EnvVar
+	steps   []string
 }
 
 // sidecar adds c as an init container of continuo's s3-sidecar image.
@@ -280,15 +282,17 @@ func (b *compilePodBuilder) sidecar(c recipe.Container) {
 	b.plan.pod.inits = append(b.plan.pod.inits, c)
 }
 
-// team adds c as an init container of the team image. When the pod is staged,
-// c runs its command through continuo-dbt in a workdir of its own, reading the
-// overlay from the shared folder (read-only, unless c already mounts it).
-func (b *compilePodBuilder) team(c recipe.Container) {
+// team adds c as an init container of the team image. c runs its command
+// through continuo-dbt when the pod is staged or steps names options of
+// continuo-dbt's own steps: in a staged pod in a workdir of its own, reading
+// the overlay from the shared folder (read-only, unless c already mounts it),
+// and with steps after the overlay's options.
+func (b *compilePodBuilder) team(c recipe.Container, steps ...string) {
 	c.Image = b.teamImage
 	c.Profile = recipe.ProfileBase
-	b.teamContainers = append(b.teamContainers, c.Name)
+	var options []string
 	if b.staged {
-		c.Command = overlayCommand(overlayWorkDir, c.Command)
+		options = overlayOptions(overlayWorkDir)
 		if !mountsScratch(c, sharedScratch) {
 			shared := sharedMount()
 			shared.ReadOnly = true
@@ -297,13 +301,18 @@ func (b *compilePodBuilder) team(c recipe.Container) {
 		c.Mounts = append(c.Mounts, workdirMount(c.Name))
 		b.plan.pod.scratch = append(b.plan.pod.scratch, workdirScratch(c.Name))
 	}
+	if options = append(options, steps...); len(options) > 0 {
+		c.Command = continuoDbtCommand(options, c.Command)
+		b.continuoDbtContainers = append(b.continuoDbtContainers, c.Name)
+	}
 	b.plan.pod.inits = append(b.plan.pod.inits, c)
 }
 
-// dbt adds a team-image container named name that runs t.argv with the
-// project's login (b.login) and t's environment, writing only into scratch folders: its
-// target path, the folder t.scratch mounted at t.dir (DBT_TARGET_PATH), and
-// its log path (DBT_LOG_PATH, a folder of its own, dbtLogPath).
+// dbt adds a team-image container named name that runs t.argv, through
+// continuo-dbt's t.steps when it names any, with the project's login (b.login)
+// and t's environment, writing only into scratch folders: its target path,
+// the folder t.scratch mounted at t.dir (DBT_TARGET_PATH), and its log path
+// (DBT_LOG_PATH, a folder of its own, dbtLogPath).
 func (b *compilePodBuilder) dbt(name string, t argvTarget) {
 	env := slices.Concat(t.env, []recipe.EnvVar{{Name: "DBT_TARGET_PATH", Value: t.dir}}, t.after,
 		[]recipe.EnvVar{{Name: "DBT_LOG_PATH", Value: dbtLogPath(name)}})
@@ -313,7 +322,7 @@ func (b *compilePodBuilder) dbt(name string, t argvTarget) {
 		Env:     env,
 		Roles:   []recipe.Role{b.login},
 		Mounts:  []recipe.Mount{scratchMount(t.scratch, t.dir, false), dbtTargetMount(false)},
-	})
+	}, t.steps...)
 }
 
 // parseExport adds the three containers of the parse-export leg in ctx: the

@@ -26,14 +26,18 @@ type HandleCompileResultInput struct {
 
 // compileRejection derives the reject reason and the operator/remediation-facing
 // detail from the per-node failed_container attribution, read against the
-// container names pkg/compileleg declares for the compile Job. The containers
-// of the parse-export leg (the export, the rehearsal and the check of each
-// context) and the steps that move the Job's files (the worker's stage-in and
-// stage-out, the outputs container, and the upload container of a compile Job
-// an earlier version created before the upgrade, compileleg.IsFileStep) are
-// continuo's own steps — their failures must never be presented as dbt SQL errors, or the
-// remediation agent is misled into proposing a model fix for a problem no
-// model change can solve.
+// container names pkg/compileleg declares for the compile Job, and the
+// failure_reason the failed container named. The containers of the
+// parse-export leg (the export, the rehearsal and the check of each context),
+// the steps that move the Job's files (the worker's stage-in and stage-out,
+// the copy of continuo-dbt into the pod, and the upload container of a
+// compile Job an earlier version created before the upgrade,
+// compileleg.IsFileStep) and continuo-dbt's archive step in the compile
+// container (compiled_code_unwritten, counted only from that container) are
+// continuo's own steps — their failures must never be presented as dbt SQL
+// errors, or the remediation agent is misled into proposing a model fix for a
+// problem no model change can solve. A compile container that named no reason
+// failed on the project's own code: compile_failed.
 //
 // The compile leg enqueues exactly one compile Deployment per release (one
 // node, named for the project), and that pod's initContainers run
@@ -51,7 +55,10 @@ func compileRejection(perNode []NodeResult) (reason pkg_model.RejectReason, deta
 				"the project re-parses under run-pod conditions — typically an env_var() read at parse time whose value differs between compile and run pods, or partial parse disabled in the project (flags: partial_parse: false / --no-partial-parse); this is not a SQL error"
 		case compileleg.IsFileStep(n.FailedContainer):
 			return pkg_model.RejectReasonArtifactUploadFailed,
-				"continuo could not move the compile Job's files (the worker's stage-in or stage-out step, or the outputs or upload container); no change to the dbt project will fix this"
+				"continuo could not move the compile Job's files (the worker's stage-in or stage-out step, the copy of continuo-dbt into the pod, or the upload container); no change to the dbt project will fix this"
+		case n.FailedContainer == compileleg.CompileContainer && n.FailureReason == pkg_model.FailureReasonCompiledCodeUnwritten:
+			return pkg_model.RejectReasonArtifactUploadFailed,
+				"dbt compiled the project, and continuo-dbt could not write the compiled code archive from its manifest; no change to the dbt project will fix this"
 		}
 	}
 	return pkg_model.RejectReasonCompileFailed, ""

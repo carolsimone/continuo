@@ -9,9 +9,10 @@
 // once the attempt ended. Each worker caps how many transfers to and from
 // execution-controller run at once.
 //
-// The service also keeps the worker's stamps (domain/stamp): it stamps every
+// The service also keeps the worker's stamps (domain/stamp): it stamps each
 // output it hands to execution-controller under the name the recipe gives it,
-// an archive member by member, and serves an input whose link names a stamp
+// an archive member by member, hands over one the recipe names no stamp name
+// for with no stamp, and serves an input whose link names a stamp
 // only once the whole input matched the stamp execution-controller keeps
 // beside it, before the pod reads a byte of it.
 package files
@@ -592,7 +593,8 @@ func (s *Service) Release(att string) error { return s.spool.Release(att) }
 // Store hands execution-controller every output of the attempt that the
 // stage-out step staged out, with the stamps the worker made of it (under the
 // output's stamp name, or, for an archive, of each member under
-// recipe.StampName.Member of its name), each tried again with a growing wait
+// recipe.StampName.Member of its name; none for an output that names no stamp
+// name), each tried again with a growing wait
 // until it is stored, refused, or ctx ends, and returns what became of each
 // output, in the order of outputs: stored with its location, or missing with
 // why (an output the worker cannot stamp is never handed over); an optional
@@ -663,8 +665,12 @@ func (s *Service) storeOne(ctx context.Context, att string, out recipe.File, sai
 
 // stampOutput returns the stamps of the output out held for att: one of the
 // whole file under out's stamp name, or, for an archive, one of each regular
-// member under that name's Member of the member's name.
+// member under that name's Member of the member's name; none for an output
+// that names no stamp name.
 func (s *Service) stampOutput(att string, out recipe.File) ([]stamp.Made, error) {
+	if !out.StampName.Named() {
+		return nil, nil
+	}
 	stamper, ok := s.stamps.Stamper()
 	if !ok {
 		return nil, errors.New("the worker holds no stamp key it can use, so it cannot stamp it")

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -63,13 +64,20 @@ func newBox(t *testing.T) box {
 
 func (b box) copyOf() string { return filepath.Join(b.work, b.project) }
 
-// start starts continuo-dbt in the image's project with options, -- and command.
+// start starts continuo-dbt in the image's project with --workdir, options,
+// -- and command.
 func (b box) start(t *testing.T, options []string, command []string, env ...string) *exec.Cmd {
+	t.Helper()
+	return b.startWith(t, append([]string{"--workdir=" + b.work}, options...), command, env...)
+}
+
+// startWith starts continuo-dbt in the image's project with exactly options,
+// -- and command.
+func (b box) startWith(t *testing.T, options []string, command []string, env ...string) *exec.Cmd {
 	t.Helper()
 	self, err := os.Executable()
 	require.NoError(t, err)
-	argv := append(append([]string{"--workdir=" + b.work}, options...), "--")
-	cmd := exec.Command(self, append(argv, command...)...) //nolint:gosec // G204: the test binary, run as the program under test
+	cmd := exec.Command(self, slices.Concat(options, []string{"--"}, command)...) //nolint:gosec // G204: the test binary, run as the program under test
 	cmd.Dir = b.project
 	cmd.Env = append(os.Environ(), runAsProgram+"=1", "PATH="+b.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FAKE_OUT="+b.out, "CONTINUO_DBT_TERMINATION_LOG="+b.termination, "DBT_TARGET_PATH=")
@@ -77,10 +85,9 @@ func (b box) start(t *testing.T, options []string, command []string, env ...stri
 	return cmd
 }
 
-// run runs continuo-dbt to its end: its exit status, termination message and output.
-func (b box) run(t *testing.T, options []string, command []string, env ...string) (int, string, string) {
+// finish waits for cmd to end: its exit status, termination message and output.
+func (b box) finish(t *testing.T, cmd *exec.Cmd) (int, string, string) {
 	t.Helper()
-	cmd := b.start(t, options, command, env...)
 	out, err := cmd.CombinedOutput()
 	code := 0
 	var exit *exec.ExitError
@@ -91,6 +98,12 @@ func (b box) run(t *testing.T, options []string, command []string, env ...string
 	}
 	msg, _ := os.ReadFile(b.termination)
 	return code, string(msg), string(out)
+}
+
+// run runs continuo-dbt to its end: its exit status, termination message and output.
+func (b box) run(t *testing.T, options []string, command []string, env ...string) (int, string, string) {
+	t.Helper()
+	return b.finish(t, b.start(t, options, command, env...))
 }
 
 var seedCommand = []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}

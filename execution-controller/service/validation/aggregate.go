@@ -262,6 +262,9 @@ func emitAggregate(
 		}
 		if fc := r.FailedContainer(); fc != "" { // omitempty: only the compile leg ever sets this
 			node["failed_container"] = fc
+			if reason := r.Facts().Reason; model.NamedByContainer(reason) { // omitempty: only when the failed container named why
+				node["failure_reason"] = string(reason)
+			}
 		}
 		if f := pkgevents.DependentsCheckFindingsOf(r.Facts().DependentsCheck); f != nil { // omitempty: only a seed whose pod ran a dependents check
 			node["dependents_check"] = f

@@ -202,6 +202,7 @@ func TestWhichInputsMustMatchTheirStamp(t *testing.T) {
 		"seed-build":                 {"parse-cache"},
 		"validation-dbt":             {"candidate"},
 		"validation-python-csv":      nil,
+		"validation-seed-check":      nil,
 		"validation-from-prod":       nil,
 		"seed-build-fix":             nil,
 		"compile-fix":                nil,

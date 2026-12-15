@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
@@ -211,6 +212,54 @@ func TestHandleCompileResult_StageOutFailure_RejectsAsArtifactUploadFailed(t *te
 	assert.Contains(t, detail, "no change to the dbt project will fix this")
 }
 
+// A compile whose compile container named compiled_code_unwritten compiled
+// the project, and continuo-dbt could not write the compiled code archive:
+// continuo's own failure, rejected as artifact_upload_failed, which starts no
+// remediation, since no change to the team's code fixes it.
+func TestHandleCompileResult_CompiledCodeUnwritten_RejectsAsArtifactUploadFailed(t *testing.T) {
+	d, fakes := newTestDeps(t)
+	releaseID := "rel-unwritten"
+	putCompilingRelease(t, fakes, d, releaseID)
+
+	in := handlers.HandleCompileResultInput{
+		ReleaseID: releaseID,
+		Status:    "failed",
+		PerNode: []handlers.NodeResult{{NodeID: "core", Status: "failed", FailedContainer: "compile",
+			FailureReason: pkg_model.FailureReasonCompiledCodeUnwritten}},
+	}
+	require.NoError(t, handlers.HandleCompileResult(ctx(t), d, in))
+
+	r := mustGetRelease(t, fakes, releaseID)
+	assert.Equal(t, releasecheck.StatusRejected, r.Status())
+	assert.Equal(t, "artifact_upload_failed", r.FailReason())
+	assert.False(t, pkg_model.RejectReason(r.FailReason()).Healable(), "no remediation tries to change the team's code")
+
+	e := findEntry(t, fakes, streams.ReleaseRejectedV1)
+	p := decodeJSON(t, e.Payload)
+	assert.Equal(t, "artifact_upload_failed", p["reason"])
+	detail, _ := p["error_detail"].(string)
+	assert.Contains(t, detail, "compiled code archive")
+	assert.Contains(t, detail, "no change to the dbt project will fix this")
+}
+
+// compiled_code_unwritten counts only from the compile container, where
+// continuo-dbt writes the compiled code archive: a failure of another container
+// that names it stays compile_failed.
+func TestHandleCompileResult_CompiledCodeUnwrittenFromAnotherContainerIsCompileFailed(t *testing.T) {
+	d, fakes := newTestDeps(t)
+	releaseID := "rel-unwritten-elsewhere"
+	putCompilingRelease(t, fakes, d, releaseID)
+
+	require.NoError(t, handlers.HandleCompileResult(ctx(t), d, handlers.HandleCompileResultInput{
+		ReleaseID: releaseID,
+		Status:    "failed",
+		PerNode: []handlers.NodeResult{{NodeID: "core", Status: "failed", FailedContainer: "compile-extras",
+			FailureReason: pkg_model.FailureReasonCompiledCodeUnwritten}},
+	}))
+
+	assert.Equal(t, "compile_failed", mustGetRelease(t, fakes, releaseID).FailReason())
+}
+
 // TestHandleCompileResult_NoFailedContainer_RejectsAsCompileFailedUnchanged
 // verifies that a compile failure with no failed_container (or "compile")
 // keeps the plain compile_failed reason and passes through the producer's
@@ -264,7 +313,7 @@ func TestHandleCompileResult_MixedPerNode_PinsFirstMatchDeterminism(t *testing.T
 		Status:    "failed",
 		PerNode: []handlers.NodeResult{
 			{NodeID: "core", Status: "failed", FailedContainer: "parse-candidate"},
-			{NodeID: "core", Status: "failed", FailedContainer: "outputs"},
+			{NodeID: "core", Status: "failed", FailedContainer: "stage-out"},
 		},
 		ErrorDetail: "some dbt compile detail that should be overridden",
 	}

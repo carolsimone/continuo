@@ -275,7 +275,7 @@ The one report a worker sends when an attempt has ended, saying in plain words h
 _Avoid_: result, final status, outcome
 
 **Stamp**:
-A short code a worker computes from a file its cluster produced, with a key only the worker holds. It covers the file's bytes, the worker's tenant and the file's stamp name. If anyone changes the file, the stamp no longer matches.
+A short code a worker computes from a file that the worker itself, or a container with a secret role, wrote in its cluster. It uses a key only the worker holds. It covers the file's bytes, the worker's tenant and the file's stamp name. If anyone changes the file, the stamp no longer matches.
 _Avoid_: seal (an exit record is sealed), signature, checksum, hash
 
 **Stamp name**:

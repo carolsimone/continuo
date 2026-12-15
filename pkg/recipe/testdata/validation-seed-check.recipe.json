@@ -94,11 +94,7 @@
     {
       "id": "candidate",
       "scratch": "candidate",
-      "name": "seed.json",
-      "stamp_name": {
-        "release": "rel-669e6eb5",
-        "path": "sales/seed-checks/seed.sales.fx_rates.json"
-      }
+      "name": "seed.json"
     }
   ]
 }

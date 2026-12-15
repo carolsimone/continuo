@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/carolsimone/continuo/pkg/warehouse"
@@ -73,7 +74,7 @@ func withSeedMacros(p *pod, command []string, projectDir string, macros seedMacr
 // value. continuo-dbt copies the project directory (the image's working
 // directory) to the same absolute path under work, lays a fix's overlay over
 // the copy and removes the paths its delete list names (macros.overlay, as
-// overlayCommand does), adds the macros to the project dbt loads (projectDir,
+// overlayOptions does), adds the macros to the project dbt loads (projectDir,
 // the relative --project-dir command names, or the copy itself) and runs
 // command in the copy. With the empty seed load it runs command with
 // CONTINUO_SEED_LOAD_ROWS=none. It then checks dbt's run results when
@@ -99,15 +100,20 @@ func seedMacrosCommand(work string, command []string, projectDir string, macros 
 	return append(append(argv, "--"), command...)
 }
 
-// overlayCommand is the team container's command of a compile that lays a
-// fix's overlay over the project, with work as the workdir:
-// continuo-dbt copies the project directory to the same absolute path under
-// work, lays the files the overlay initContainer laid out in overlayDir over
-// the copy, removes from the copy each path overlayDeleteList names (when the
-// overlay initContainer wrote it), and runs command in the copy.
-func overlayCommand(work string, command []string) []string {
-	argv := []string{continuoDbtPath, "--workdir=" + work, "--overlay=" + overlayDir, "--delete-list=" + overlayDeleteList, "--"}
-	return append(argv, command...)
+// overlayOptions are continuo-dbt's options that lay a fix's overlay over the
+// project, with work as the workdir: continuo-dbt copies the project directory
+// to the same absolute path under work, lays the files the overlay
+// initContainer laid out in overlayDir over the copy, removes from the copy
+// each path overlayDeleteList names (when the overlay initContainer wrote it),
+// and runs the command in the copy.
+func overlayOptions(work string) []string {
+	return []string{"--workdir=" + work, "--overlay=" + overlayDir, "--delete-list=" + overlayDeleteList}
+}
+
+// continuoDbtCommand is command run through continuo-dbt with options, each
+// written --option=value.
+func continuoDbtCommand(options, command []string) []string {
+	return slices.Concat([]string{continuoDbtPath}, options, []string{"--"}, command)
 }
 
 // targetPath is dbt's target directory in the copy under work of the project

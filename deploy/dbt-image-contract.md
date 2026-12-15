@@ -177,11 +177,14 @@ the release check).
 Your image never receives S3 credentials. The compile Job runs your `compile`
 and `parse` commands as they are, as plain commands, with dbt's target path
 set to a scratch folder of the pod (`DBT_TARGET_PATH=/compile-target`, and
-`/parse-prod-target` or `/parse-candidate-target` for the parse cache).
-continuo's worker stages out what dbt wrote there, and a continuo-owned
-container in the same Job, which holds no storage keys either, writes each
-node's compiled code into one archive the worker stages out with it: the
-manifest is stored at `s3://<bucket>/<project>/<release-id>/manifest.json`, and each node's compiled
+`/parse-prod-target` or `/parse-candidate-target` for the parse cache). The
+`compile` command runs through continuo-dbt, continuo's own program, which a
+first container of continuo's image copies into the pod: once dbt compiled
+your project, in your image's own project directory, it writes each node's
+compiled code into one archive beside the manifest. Your image needs nothing
+for it but a user named by number. continuo's worker stages out what was
+written there: the manifest is stored at
+`s3://<bucket>/<project>/<release-id>/manifest.json`, and each node's compiled
 code beside it under `compiled/<unique_id>.sql`. The parse command runs twice,
 the second time with dbt's whole debug log in one file (`DBT_LOG_PATH`,
 `DBT_LOG_LEVEL_FILE=debug`, `DBT_LOG_FILE_MAX_BYTES=0`), which a continuo
@@ -197,8 +200,8 @@ target directory, where a run pod finds the parse cache.
 
 After `dbt compile`, the compile Job runs continuo's `compile_extras.py` with
 your image's `python3`, in a container of your image of its own that gets no
-warehouse login, and the sidecar uploads the `compile-extras.json` it writes
-beside `manifest.json`. The file carries the inputs a node's code fingerprint
+warehouse login, and the worker stages the `compile-extras.json` it writes
+out beside `manifest.json`. The file carries the inputs a node's code fingerprint
 needs and the manifest lacks: raw seed bytes and headers, the `flags:` block
 and library versions. The script also writes one seed check file per seed
 (its CSV text, delimiter and declared column types), which the release

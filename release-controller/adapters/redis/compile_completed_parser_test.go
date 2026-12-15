@@ -3,6 +3,7 @@ package redis
 import (
 	"testing"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	goredis "github.com/redis/go-redis/v9"
 )
 
@@ -25,7 +26,8 @@ func TestDecodeCompileCompletedPerNode(t *testing.T) {
 						"dbt_log_uri":      "s3://c.log",
 						"run_results_uri":  "s3://c.json",
 						"duration_ms":      120,
-						"failed_container": "parse-prod"
+						"failed_container": "parse-prod",
+						"failure_reason":   "compiled_code_unwritten"
 					}
 				]
 			}`,
@@ -68,6 +70,9 @@ func TestDecodeCompileCompletedPerNode(t *testing.T) {
 	}
 	if node.FailedContainer != "parse-prod" {
 		t.Errorf("PerNode[0].FailedContainer: want %q got %q", "parse-prod", node.FailedContainer)
+	}
+	if node.FailureReason != pkgmodel.FailureReasonCompiledCodeUnwritten {
+		t.Errorf("PerNode[0].FailureReason: want %q got %q", pkgmodel.FailureReasonCompiledCodeUnwritten, node.FailureReason)
 	}
 }
 

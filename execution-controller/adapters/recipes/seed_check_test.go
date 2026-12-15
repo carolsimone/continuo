@@ -111,7 +111,9 @@ func TestNoRecipeButTheSeedBuildLoadsASeedWithNoRows(t *testing.T) {
 
 // The compile's extras step writes every seed's check file into one archive,
 // which the worker stages out member by member into the release's seed checks
-// folder, stamped like every compile output.
+// folder with no stamp: the compile-extras container, which writes it, carries
+// no role, and the worker stamps only what it or a container with a role
+// wrote.
 func TestCompilePod_TheCompileExtrasWriteTheSeedCheckFiles(t *testing.T) {
 	plan, err := compilePod(compileParams(), []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	require.NoError(t, err)
@@ -120,8 +122,7 @@ func TestCompilePod_TheCompileExtrasWriteTheSeedCheckFiles(t *testing.T) {
 	assert.Equal(t, []string{"--seed-checks-out", "/shared/seed-checks.tar"}, extras.Command[len(extras.Command)-2:])
 	i := slices.IndexFunc(plan.outputs, func(f recipe.File) bool { return f.ID == model.SeedChecksOutput })
 	require.GreaterOrEqual(t, i, 0, "the seed checks archive is an output")
-	assert.Equal(t, recipe.File{ID: model.SeedChecksOutput, Scratch: "shared", Name: "seed-checks.tar",
-		StampName: recipe.StampName{Release: "rel-1", Path: "core/seed-checks"}, Archive: true}, plan.outputs[i])
+	assert.Equal(t, recipe.File{ID: model.SeedChecksOutput, Scratch: "shared", Name: "seed-checks.tar", Archive: true}, plan.outputs[i])
 	assert.Equal(t, workerconn.FilePlace{Location: "s3://continuo/seed-checks/rel-1/core/", Output: true, Folder: true},
 		plan.files[model.SeedChecksOutput])
 }
@@ -139,9 +140,10 @@ func checkSeedParams() legParams {
 	}
 }
 
-// A seed's check stages the seed's check file, under the stamp the compile
-// gave it, and the runtime reads it at SEED_CHECK_PATH; it runs with the
-// seed's project's own login, which owns its candidate table.
+// A seed's check stages the seed's check file, which names no stamp since a
+// container with no role wrote it, and continuo's runtime reads it at
+// SEED_CHECK_PATH only as data; it runs with the seed's project's own login,
+// which owns its candidate table.
 func TestValidationPod_ASeedsCheckStagesItsSeedCheckFile(t *testing.T) {
 	plan, err := validationPod(checkSeedParams())
 	require.NoError(t, err)
@@ -150,8 +152,7 @@ func TestValidationPod_ASeedsCheckStagesItsSeedCheckFile(t *testing.T) {
 	assert.Equal(t, "check_seed", envOf(main, "VALIDATION_OP"))
 	assert.Equal(t, "/candidate/seed.json", envOf(main, "SEED_CHECK_PATH"))
 	assert.Equal(t, wantLogin(), main.Roles)
-	assert.Equal(t, []recipe.File{{ID: model.CandidateInput, Scratch: "candidate", Name: "seed.json",
-		StampName: recipe.StampName{Release: "rel-1", Path: "core/seed-checks"}.Member("seed.core.fx.json")}}, plan.inputs)
+	assert.Equal(t, []recipe.File{{ID: model.CandidateInput, Scratch: "candidate", Name: "seed.json"}}, plan.inputs)
 	assert.Equal(t, "s3://continuo/seed-checks/rel-1/core/seed.core.fx.json", plan.files[model.CandidateInput].Location)
 }
 

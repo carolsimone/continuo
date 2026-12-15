@@ -141,9 +141,11 @@ type File struct {
 	// one download. It names no storage address. Empty on an output.
 	CacheKey string
 	// StampName is the name the worker stamps an output under, and the name an
-	// input's stamp must have been made under. Every output names one; an
-	// input that names none is a file continuo's side wrote, never one a Job
-	// produced.
+	// input's stamp must have been made under. An output that names none is
+	// handed over with no stamp, so no container with a secret role can read
+	// it as stamped; the worker refuses a recipe that names one for an output
+	// a container without a secret role writes (stamp_refused). An input that
+	// names none is a file no Job of the cluster stamped.
 	StampName StampName
 	// Archive marks an output that is a tar archive: the worker stamps each
 	// of its members under StampName.Member of the member's name, and
@@ -217,8 +219,10 @@ type Job struct {
 	// resolves by itself, such as an image that cannot be pulled.
 	StopOnStartError bool
 	// Fix marks a Job of a fix's release check that lays the fix's code, which
-	// no person has reviewed, over the project: the worker's stamp and
-	// shared-folder rules do not apply to it.
+	// no person has reviewed, over the project: the worker's rules on the files
+	// a container with a secret role reads (the stamps of its inputs and the
+	// shared folders) do not apply to it, and its rule on the outputs it
+	// stamps (stamp_refused) does.
 	Fix bool
 }
 
@@ -373,10 +377,7 @@ func (r Recipe) checkFiles(scratch map[string]bool) []error {
 			case len(f.CacheKey) > MaxCacheKeyBytes:
 				problems = append(problems, fmt.Errorf("file %q has a cache key longer than %d bytes", f.ID, MaxCacheKeyBytes))
 			}
-			switch {
-			case list.output && !f.StampName.Named():
-				problems = append(problems, fmt.Errorf("output %q names no stamp, and the worker stamps every output", f.ID))
-			case !list.output && f.Archive:
+			if !list.output && f.Archive {
 				problems = append(problems, fmt.Errorf("input %q is marked as an archive, which only an output is", f.ID))
 			}
 			problems = append(problems, f.StampName.check(f.ID)...)

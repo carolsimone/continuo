@@ -63,7 +63,7 @@
             "env": [
               {
                 "name": "CONTINUO_STAGE_FILES",
-                "value": "[{\"file\":\"candidate\",\"url\":\"http://worker-files.continuo:8098/files/MzI6dmFsaWRhdGUtc2FsZXMtZngtcmF0ZXMtNjY5ZTZlYjUxNjozZjljMmE3ZS1hdHRlbXB0OTpjYW5kaWRhdGU1OmZhbHNlMDoxMDoxNzk2ODEzMTAwNDp0cnVlMTI6cmVsLTY2OWU2ZWI1NDI6c2FsZXMvc2VlZC1jaGVja3Mvc2VlZC5zYWxlcy5meF9yYXRlcy5qc29u.vh35_v-c5SaCLB4zzjVNtnAL98uZNjw8FeHkU9IBkdw\",\"path\":\"/stage/candidate/seed.json\"}]"
+                "value": "[{\"file\":\"candidate\",\"url\":\"http://worker-files.continuo:8098/files/MzI6dmFsaWRhdGUtc2FsZXMtZngtcmF0ZXMtNjY5ZTZlYjUxNjozZjljMmE3ZS1hdHRlbXB0OTpjYW5kaWRhdGU1OmZhbHNlMDoxMDoxNzk2ODEzMTAwNTpmYWxzZTA6MDo.9BXx65N-uvVc24hvzIgGjn5gn71BH_ArT9npVcqMbXk\",\"path\":\"/stage/candidate/seed.json\"}]"
               }
             ],
             "resources": {},

@@ -229,7 +229,7 @@ func TestARecordTellsWhetherTheParseCacheWasStaged(t *testing.T) {
 func stagedOut(files ...model.FileEnd) model.ExitRecord {
 	at := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
 	return model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, JobSucceeded: true, Files: files, Containers: []model.ContainerEnd{
-		{Name: "outputs", Init: true, Terminated: true, StartedAt: &at, FinishedAt: &at},
+		{Name: "compile-extras", Init: true, Terminated: true, StartedAt: &at, FinishedAt: &at},
 		{Name: "stage-out", Terminated: true, StartedAt: &at, FinishedAt: &at},
 	}}
 }

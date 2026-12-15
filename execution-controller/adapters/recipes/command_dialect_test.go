@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -97,9 +98,10 @@ func TestSeedBuildPod_UsesSeedBuildTemplate_AndKeepsEnv(t *testing.T) {
 		"DBT_TARGET_SCHEMA stays injected even with a seed_build template")
 }
 
-// The compile container runs the project's own compile command as it is: no
-// shell reads it, so a manifest path with a space needs no quoting, and dbt
-// writes the manifest into the scratch folder whatever manifest_path says.
+// The compile container runs the project's own compile command as it is,
+// through continuo-dbt: no shell reads it, so a manifest path with a space
+// needs no quoting, and dbt writes the manifest into the scratch folder
+// whatever manifest_path says, where continuo-dbt reads it.
 func TestCompilePod_RunsTheProjectsCompileCommand(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "")
 	b := newDialectTestBuilder(t, customNameDialectYAML)
@@ -108,9 +110,10 @@ func TestCompilePod_RunsTheProjectsCompileCommand(t *testing.T) {
 		ImageTag: "v1", ManifestS3URI: "s3://b/customname/rel1/manifest.json",
 	})
 	compile := containerNamed(t, spec, "compile")
-	assert.Equal(t, []string{"customname-dbt", "compile", "--profiles-dir", "/project"}, compile.Command)
+	assert.Equal(t, slices.Concat([]string{"/continuo-bin/continuo-dbt"}, archiveSteps,
+		[]string{"--", "customname-dbt", "compile", "--profiles-dir", "/project"}), compile.Command)
 	assert.Equal(t, "/compile-target", envOf(compile, "DBT_TARGET_PATH"))
-	assert.Equal(t, "/compile-target/manifest.json", envOf(containerNamed(t, spec, "outputs"), "COMPILE_MANIFEST_PATH"))
+	assert.Contains(t, compile.Command, "--manifest=/compile-target/manifest.json")
 }
 
 func TestTaskRecipe_TestOperation_RunsDbtTest(t *testing.T) {
@@ -128,7 +131,9 @@ func TestCompilePod_DefaultsToThePlainDbtCompile(t *testing.T) {
 		JobName: "j5", ReleaseID: "rel1", NodeID: "svc", ProjectName: "svc",
 		ImageTag: "v1", ManifestS3URI: "s3://b/svc/rel1/manifest.json",
 	})
-	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, containerNamed(t, spec, "compile").Command)
+	command := containerNamed(t, spec, "compile").Command
+	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, command[slices.Index(command, "--")+1:],
+		"continuo-dbt runs the plain dbt compile")
 }
 
 func TestTaskRecipe_FullRefresh_UsesProjectTemplate(t *testing.T) {

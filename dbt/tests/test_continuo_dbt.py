@@ -5,11 +5,13 @@ continuo-dbt is continuo's own static program (execution-controller/cmd/continuo
 shipped in continuo's continuo-dbt image: a setup init container copies it into
 the pod, and execution-controller runs it as the one plain command of a team
 container: the full refresh of a seed whose +full_refresh: false keeps its
-table, every load of a seed on Trino (the seed load), and the seed build and
-the compile Job of a fix's release check, which lay the fix's overlay over the
-project. test_full_refresh_macro.py runs the full refresh against a real dbt
-and Postgres, and tests/trino-seed-load runs the seed load against a real dbt
-and Trino.
+table, every load of a seed on Trino (the seed load), the seed build and the
+compile Job of a fix's release check, which lay the fix's overlay over the
+project, and the compile container of every compile Job, which writes the
+compiled code archive once dbt compiled the project.
+test_full_refresh_macro.py runs the full refresh against a real dbt and
+Postgres, tests/trino-seed-load runs the seed load against a real dbt and
+Trino, and the archive tests below run a real dbt compile.
 
 The tests run the continuo-dbt on PATH (the dbt-compile-and-load image copies
 it from the continuo-dbt image to /usr/local/bin/continuo-dbt), or the file
@@ -23,6 +25,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import tarfile
 import time
 
 import pytest
@@ -70,9 +73,10 @@ def write(root, files):
         (root / name).write_text(body)
 
 
-def start(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur"), env=None):
-    """Starts continuo-dbt in the image's project with options, then -- and command."""
-    argv = [PROGRAM, "--workdir=" + str(box["work"]), *options, "--", *command]
+def start(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur"), env=None, workdir=True):
+    """Starts continuo-dbt in the image's project with options, then -- and
+    command, and --workdir first unless workdir is False."""
+    argv = [PROGRAM, *(["--workdir=" + str(box["work"])] if workdir else []), *options, "--", *command]
     full_env = dict(os.environ, PATH=str(box["bin"]) + os.pathsep + os.environ["PATH"], FAKE_OUT=str(box["out"]),
                     CONTINUO_DBT_TERMINATION_LOG=str(box["termination"]))
     full_env.pop("DBT_TARGET_PATH", None)
@@ -81,9 +85,9 @@ def start(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur")
                             stderr=subprocess.STDOUT, text=True)
 
 
-def run(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur"), env=None):
+def run(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur"), env=None, workdir=True):
     """Runs continuo-dbt to its end: (exit status, termination message, output)."""
-    p = start(box, options, command, env)
+    p = start(box, options, command, env, workdir)
     output, _ = p.communicate(timeout=60)
     msg = box["termination"].read_text() if box["termination"].exists() else ""
     return p.returncode, msg, output
@@ -728,6 +732,61 @@ def test_no_command_after_the_separator_is_a_usage_error(box):
 
     assert code == USAGE_EXIT, out
     assert msg.startswith("continuo-dbt does not understand its arguments ("), msg
+
+
+def test_without_a_workdir_the_command_runs_in_the_project_and_nothing_is_copied(box):
+    code, msg, out = run(box, [], command=("dbt", "compile"), workdir=False)
+
+    assert code == 0, out
+    assert msg == ""
+    assert (box["out"] / "cwd").read_text().strip() == str(box["project"])
+    assert not box["work"].exists()
+
+
+@pytest.mark.parametrize("options", [["--overlay=/shared/overlay"], ["--full-refresh=analytics.fx"], ["--seed-load=trino"]],
+                         ids=["an overlay", "a full refresh", "a seed load"])
+def test_a_step_that_writes_into_the_project_needs_a_workdir(box, options):
+    code, msg, out = run(box, options, workdir=False)
+
+    assert code == USAGE_EXIT, out
+    assert "without --workdir" in msg
+    assert not ran(box)
+
+
+# ── the compiled code archive ────────────────────────────────────────────────
+
+
+@pytest.mark.integration
+def test_the_compile_container_writes_each_nodes_compiled_code_as_dbt_wrote_it(tmp_path):
+    """The compile Job's compile container as it runs: continuo-dbt, with no
+    --workdir, runs `dbt compile` in the image's project with its target path in
+    DBT_TARGET_PATH, then writes the archive of the manifest dbt wrote. Every
+    model of the project is a member <unique_id>.sql, each holding exactly the
+    file dbt wrote for the node under the target's compiled/ folder, and a seed
+    has none."""
+    assert PROGRAM and os.path.isfile(PROGRAM), "continuo-dbt is not on PATH and CONTINUO_DBT names no file"
+    project_dir = "/app/projects/service-1"
+    target = tmp_path / "compile-target"
+    archive = target / "compiled-code.tar"
+    compiled = subprocess.run(
+        [PROGRAM, "--manifest=" + str(target / "manifest.json"), "--compiled-code=" + str(archive),
+         "--", "dbt", "compile", "--profiles-dir", "."],
+        cwd=project_dir, capture_output=True, text=True,
+        env={**os.environ, "DBT_TARGET_PATH": str(target), "CONTINUO_DBT_TERMINATION_LOG": str(tmp_path / "termination-log")},
+    )
+    assert compiled.returncode == 0, f"continuo-dbt failed:\n{compiled.stdout}\n{compiled.stderr}"
+    manifest = json.loads((target / "manifest.json").read_text())
+
+    with tarfile.open(archive, mode="r:") as tf:
+        members = {m.name: tf.extractfile(m).read() for m in tf.getmembers()}
+    models = {uid: node for uid, node in manifest["nodes"].items() if node["resource_type"] == "model"}
+    assert models, "service-1 has no model to compile"
+    for uid, node in models.items():
+        assert uid + ".sql" in members, f"no compiled code member for {uid}"
+        dbt_wrote = (target / "compiled" / node["package_name"] / node["original_file_path"]).read_bytes()
+        assert members[uid + ".sql"] == dbt_wrote, f"the member of {uid} differs from the file dbt wrote for it"
+    assert not [n for n in members if n.startswith("seed.")], "a seed has no compiled code"
+    assert stat.S_IMODE(os.stat(archive).st_mode) == 0o644, "the stage-out step reads it as another user"
 
 
 def test_the_program_is_executable_by_everyone():

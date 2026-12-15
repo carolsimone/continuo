@@ -208,7 +208,11 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 	}
 	compiled := files(plans["compile"].Recipe.Outputs)
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/manifest.json"}, compiled[model.ManifestOutput].StampName)
-	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compile-extras.json"}, compiled[model.CompileExtrasOutput].StampName)
+	assert.False(t, compiled[model.CompileExtrasOutput].StampName.Named(),
+		"the compile extras, which a container with no role writes, are handed over with no stamp")
+	assert.False(t, compiled[model.SeedChecksOutput].StampName.Named(),
+		"the seed checks, which a container with no role writes, are handed over with no stamp")
+	assert.True(t, compiled[model.SeedChecksOutput].Archive, "the seed checks are kept member by member")
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compiled"}, compiled[model.CompiledCodeOutput].StampName)
 	assert.True(t, compiled[model.CompiledCodeOutput].Archive, "the compiled code is stamped member by member")
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/partial_parse.candidate.msgpack"},
@@ -227,6 +231,8 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 
 	assert.False(t, files(plans["validation-python-csv"].Recipe.Inputs)[model.CandidateInput].StampName.Named(),
 		"a Python node's spec is written on continuo's side")
+	assert.False(t, files(plans["validation-seed-check"].Recipe.Inputs)[model.CandidateInput].StampName.Named(),
+		"a seed's check file, which a container with no role wrote, continuo's runtime reads only as data")
 	assert.False(t, files(plans["seed-build-fix"].Recipe.Inputs)[model.OverlayInput].StampName.Named(),
 		"a fix's overlay is written on continuo's side")
 }

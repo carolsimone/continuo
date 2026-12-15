@@ -29,14 +29,17 @@ const (
 	// ExtrasScriptContainer copies the compile extras script out of
 	// continuo's s3-sidecar image.
 	ExtrasScriptContainer = "extras-script"
-	// CompileContainer runs the project's compile command.
+	// CompileContainer runs the project's compile command through
+	// continuo-dbt, which then writes each node's compiled code into the
+	// archive the worker stages out with the Job's other outputs.
 	CompileContainer = "compile"
 	// ExtrasContainer writes the compile extras: what the manifest does not
 	// carry about the project's seeds and its dbt install.
 	ExtrasContainer = "compile-extras"
-	// OutputsContainer writes each node's compiled code into the archive the
-	// worker stages out with the Job's other outputs.
-	OutputsContainer = "outputs"
+	// ContinuoDbtSetupContainer copies continuo's continuo-dbt program into the
+	// pod, first, for the compile container and, in a fix's release check,
+	// every team-image container, which run their commands through it.
+	ContinuoDbtSetupContainer = "continuo-dbt-setup"
 	// StageInContainer and StageOutContainer are the worker's own steps of the
 	// pod: the first stages a fix's overlay in, the second stages every output
 	// out.
@@ -49,12 +52,12 @@ const (
 )
 
 // IsFileStep reports whether name is a step that moves the compile Job's
-// files, continuo's own: the worker's stage-in or stage-out, the outputs
-// container, or the upload container. Its failure says nothing about the
-// project.
+// files, continuo's own: the worker's stage-in or stage-out, the copy of
+// continuo-dbt into the pod, or the upload container. Its failure says nothing
+// about the project.
 func IsFileStep(name string) bool {
 	switch name {
-	case OutputsContainer, StageInContainer, StageOutContainer, UploadContainer:
+	case StageInContainer, StageOutContainer, ContinuoDbtSetupContainer, UploadContainer:
 		return true
 	}
 	return false

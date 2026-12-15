@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/carolsimone/continuo/pkg/compileleg"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
@@ -51,11 +50,13 @@ func ParseCacheCandidateURI(bucket, project, releaseID string) string {
 	return "s3://" + bucket + "/" + project + "/" + releaseID + "/partial_parse.candidate.msgpack"
 }
 
-// The stamp names of the files a compile Job produces, which the worker
-// stamps each file under as it stages it out and the recipes that read a
-// file name it by, so a file of another project, release or path never
-// matches: each path starts with the project, and the parse cache of an
-// image, which every release of that image shares, belongs to no release.
+// The stamp names of the files a compile Job produces that the worker stamps,
+// all but the compile extras, which a container without a secret role writes.
+// The worker stamps each file under its name as it stages it out, and the
+// recipes that read a file name it by that name, so a file of another project,
+// release or path never matches: each path starts with the project, and the
+// parse cache of an image, which every release of that image shares, belongs
+// to no release.
 
 // ParseCacheProdStampName is the stamp name of the prod-context parse cache of
 // project's image (ParseCacheProdURI).
@@ -73,12 +74,6 @@ func ParseCacheCandidateStampName(project, releaseID string) recipe.StampName {
 // (ManifestURI).
 func ManifestStampName(project, releaseID string) recipe.StampName {
 	return recipe.StampName{Release: releaseID, Path: project + "/manifest.json"}
-}
-
-// CompileExtrasStampName is the stamp name of the compile extras of project's
-// release.
-func CompileExtrasStampName(project, releaseID string) recipe.StampName {
-	return recipe.StampName{Release: releaseID, Path: project + "/compile-extras.json"}
 }
 
 // CompiledFolder is the folder of a release's compiled code, beside its
@@ -108,29 +103,6 @@ func CompiledSQLStampName(uri string) (recipe.StampName, error) {
 		return recipe.StampName{}, fmt.Errorf("%q is no place of a node's compiled SQL, s3://<bucket>/<project>/<release_id>/%s/<file>", uri, CompiledFolder)
 	}
 	return CompiledCodeStampName(parts[1], parts[2]).Member(parts[4]), nil
-}
-
-// seedChecksFolderName is the last part of the stamp path of a project's seed
-// checks archive, whose members are the seed check files.
-const seedChecksFolderName = "seed-checks"
-
-// SeedChecksStampName is the stamp name of the seed checks archive of
-// project's release, each seed's check file a member of it: the worker stamps
-// the member <seed unique id>.json under SeedChecksStampName(...).Member of
-// that name, which the seed's check names it by.
-func SeedChecksStampName(project, releaseID string) recipe.StampName {
-	return recipe.StampName{Release: releaseID, Path: project + "/" + seedChecksFolderName}
-}
-
-// SeedCheckStampName is the stamp name of the seed check file stored at uri
-// (compileleg.SeedCheckURI): the member of its name in the seed checks archive
-// of its project's release. A uri of another shape is an error.
-func SeedCheckStampName(uri string) (recipe.StampName, error) {
-	file, err := compileleg.ParseSeedCheckURI(uri)
-	if err != nil {
-		return recipe.StampName{}, err
-	}
-	return SeedChecksStampName(file.Project, file.ReleaseID).Member(file.FileName), nil
 }
 
 // ManifestURI is the canonical S3 URI of a release's compiled manifest.json,

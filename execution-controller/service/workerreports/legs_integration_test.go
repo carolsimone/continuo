@@ -160,7 +160,7 @@ func TestExit_AFailedCompileNamesItsFailedContainer(t *testing.T) {
 		Containers: []model.ContainerEnd{
 			{Name: "extras-script", Init: true, Terminated: true, StartedAt: &start, FinishedAt: &start},
 			{Name: "compile", Init: true, Terminated: true, ExitCode: 2, StartedAt: &start, FinishedAt: &start},
-			{Name: "outputs", Init: true},
+			{Name: "compile-extras"},
 			{Name: recipe.StageOutContainer},
 		},
 		Files: []model.FileEnd{{File: model.ManifestOutput, Output: true, State: pkgmodel.WorkerFileStateMissing,
@@ -184,7 +184,7 @@ func TestExit_ACompileWhoseOutputWasNotStoredFailsAtTheStageOutStep(t *testing.T
 	rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:" + uuid.NewString(), JobSucceeded: true,
 		Containers: []model.ContainerEnd{
 			{Name: "compile", Init: true, Terminated: true, StartedAt: &start, FinishedAt: &start},
-			{Name: "outputs", Init: true, Terminated: true, StartedAt: &start, FinishedAt: &start},
+			{Name: "compile-extras", Init: true, Terminated: true, StartedAt: &start, FinishedAt: &start},
 			{Name: recipe.StageOutContainer, Terminated: true, StartedAt: &start, FinishedAt: &start},
 		},
 		Files: []model.FileEnd{

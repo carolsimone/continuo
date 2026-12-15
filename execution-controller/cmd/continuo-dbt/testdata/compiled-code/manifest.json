@@ -1,0 +1,40 @@
+{
+  "metadata": {
+    "dbt_version": "1.10.0"
+  },
+  "nodes": {
+    "model.svc.orders": {
+      "resource_type": "model",
+      "language": "sql",
+      "compiled_code": "select o.order_id from \"analytics\".\"stg_orders\" o\n"
+    },
+    "test.svc.not_null_orders_order_id.5c1e2a": {
+      "resource_type": "test",
+      "language": "sql",
+      "compiled_code": "select * from \"analytics\".\"orders\" where order_id is null"
+    },
+    "model.svc.scores": {
+      "resource_type": "model",
+      "language": "python",
+      "compiled_code": "def model(dbt, session):\n    return session.table('x')\n"
+    },
+    "snapshot.svc.orders_snapshot": {
+      "resource_type": "snapshot",
+      "language": "sql",
+      "compiled_code": "select * from \"analytics\".\"orders\""
+    },
+    "seed.svc.fx_rates": {
+      "resource_type": "seed"
+    },
+    "model.svc.never_compiled": {
+      "resource_type": "model",
+      "language": "sql",
+      "compiled_code": ""
+    },
+    "operation.svc.svc-on-run-end-0": {
+      "resource_type": "operation",
+      "language": "sql",
+      "compiled_code": null
+    }
+  }
+}

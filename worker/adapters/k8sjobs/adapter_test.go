@@ -104,7 +104,7 @@ func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
 	r := readGoldenRecipe(t, "dbt-run")
 	r.Scratch = append(r.Scratch, "out")
 	r.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", StampName: recipe.StampName{Release: "rel-1", Path: "sales/manifest.json"}},
-		{ID: "extras", Scratch: "out", Name: "extras.json", Optional: true, StampName: recipe.StampName{Release: "rel-1", Path: "sales/extras.json"}}}
+		{ID: "extras", Scratch: "out", Name: "extras.json", Optional: true}}
 	require.NoError(t, r.Check())
 
 	job := k8sjobs.JobOf(settings, r, "a-1", 7, goldenNow)
@@ -125,7 +125,7 @@ func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
 	assert.Contains(t, out.Env[0].Value, `{"file":"manifest","url":"`+goldenFileURL+`/files/`+token+`","path":"/stage/out/manifest.json"}`)
 	assert.Contains(t, out.Env[0].Value, `"path":"/stage/out/extras.json","optional":true}`)
 	assert.Equal(t, `[{"id":"manifest","stamp_name":{"release":"rel-1","path":"sales/manifest.json"}},`+
-		`{"id":"extras","optional":true,"stamp_name":{"release":"rel-1","path":"sales/extras.json"}}]`, job.Annotations["continuo-worker/outputs"])
+		`{"id":"extras","optional":true}]`, job.Annotations["continuo-worker/outputs"], "an output that names no stamp name is noted with none")
 }
 
 // The link of an input a container with a Secret reads names the stamp the
@@ -153,20 +153,21 @@ func TestTheLinkOfAnInputASecretContainerReadsNamesItsStamp(t *testing.T) {
 }
 
 // A restarted worker reads back from the Job's notes each input, whether it is
-// optional, and each output with its stamp name and whether it is an archive.
+// optional, and each output with its stamp name, when it names one, and
+// whether it is an archive.
 func TestTheNotesOfAJobsFilesAreReadBack(t *testing.T) {
 	settings := goldenSettings(t)
 	r := readGoldenRecipe(t, "dbt-run")
 	r.Scratch = append(r.Scratch, "out")
 	out := recipe.File{ID: "compiled-code", Scratch: "out", Name: "compiled-code.tar", Archive: true,
 		StampName: recipe.StampName{Release: "rel-1", Path: "sales/compiled"}}
-	r.Outputs = []recipe.File{out}
+	r.Outputs = []recipe.File{out, {ID: "compile-extras", Scratch: "out", Name: "compile-extras.json"}}
 	jobs, _ := newJobs(t, k8sjobs.JobOf(settings, r, "a-1", 7, goldenNow))
 	held, err := jobs.List(context.Background())
 	require.NoError(t, err)
 	require.Len(t, held, 1)
 	assert.Equal(t, []recipe.File{{ID: "parse-cache", Optional: true}}, held[0].Inputs)
-	assert.Equal(t, []recipe.File{{ID: "compiled-code", Archive: true, StampName: out.StampName}}, held[0].Outputs)
+	assert.Equal(t, []recipe.File{{ID: "compiled-code", Archive: true, StampName: out.StampName}, {ID: "compile-extras"}}, held[0].Outputs)
 }
 
 // In the pod of a recipe with outputs, the recipe's main container, the last
