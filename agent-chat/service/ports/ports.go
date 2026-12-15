@@ -73,6 +73,11 @@ type ToolCall struct {
 	Args map[string]string
 }
 
+// ToolCallOf is the tool call a stored tool_call row holds.
+func ToolCallOf(c domain.ToolCallContent) ToolCall {
+	return ToolCall{ID: c.CallID, Name: c.Tool, Args: c.Args}
+}
+
 // ToolResult is what the model sees back. IsError covers both validation
 // rejections and non-zero CLI exits (the CLIError JSON travels in Output).
 type ToolResult struct {
@@ -162,7 +167,7 @@ func (r *TurnResult) ToolCalls() []ToolCall {
 	var out []ToolCall
 	for _, c := range r.Blocks {
 		if tc, ok := c.(domain.ToolCallContent); ok {
-			out = append(out, ToolCall{ID: tc.CallID, Name: tc.Tool, Args: tc.Args})
+			out = append(out, ToolCallOf(tc))
 		}
 	}
 	return out

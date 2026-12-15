@@ -256,6 +256,10 @@ const maxResponseTokens = 16000
 // result.
 const interruptedOutput = `{"error":"the user interrupted the turn before this call ran; it did not run"}`
 
+// cutOffOutput is the result stored for a tool call of an answer that reached
+// its token limit: the call never runs.
+const cutOffOutput = `{"error":"the answer reached its length limit before this call could run; it did not run"}`
+
 // Run is the main event loop. It must be started in a goroutine by the
 // caller. It runs until either the provided ctx is cancelled or Close() is
 // called — whichever comes first.
@@ -419,17 +423,11 @@ func (s *Session) driveTurn(pending []ports.ToolCall) {
 			s.refuseTurn(ctx, allMsgs, result.RefusalCategory)
 			return
 		case ports.StopMaxTokens:
-			// The answer stopped before the model could act on any tool result,
-			// so its tool calls are not stored or run.
-			if !s.storeAnswer(ctx, result, false) {
-				return
-			}
-			s.sink.Final(result.Text())
-			s.addNotice(ctx, domain.NoticeCutOff)
+			s.storeCutOffAnswer(ctx, result)
 			return
 		}
 
-		if !s.storeAnswer(ctx, result, true) {
+		if !s.storeAnswer(ctx, result) {
 			return
 		}
 
@@ -450,10 +448,10 @@ func (s *Session) driveTurn(pending []ports.ToolCall) {
 
 // storeAnswer stores each block of the answer as its own row, in the answer's
 // order: a thinking row per thinking block, an assistant row per text block
-// that holds text, and, when withCalls, a tool_call row per tool call. A
-// thinking block is stored even when its text is empty. It reports false, after
-// an error event, when a row cannot be stored.
-func (s *Session) storeAnswer(ctx context.Context, result *ports.TurnResult, withCalls bool) bool {
+// that holds text, and a tool_call row per tool call. A thinking block is
+// stored even when its text is empty. It reports false, after an error event,
+// when a row cannot be stored.
+func (s *Session) storeAnswer(ctx context.Context, result *ports.TurnResult) bool {
 	for _, block := range result.Blocks {
 		var role domain.Role
 		switch b := block.(type) {
@@ -465,9 +463,6 @@ func (s *Session) storeAnswer(ctx context.Context, result *ports.TurnResult, wit
 			}
 			role = domain.RoleAssistant
 		case domain.ToolCallContent:
-			if !withCalls {
-				continue
-			}
 			role = domain.RoleToolCall
 		default:
 			continue
@@ -478,6 +473,27 @@ func (s *Session) storeAnswer(ctx context.Context, result *ports.TurnResult, wit
 		}
 	}
 	return true
+}
+
+// storeCutOffAnswer ends a turn whose answer reached its token limit. The
+// answer is stored as it came, its tool calls each with a result saying they
+// did not run (the model stopped before it could act on their results), and
+// is sent as the turn's final, followed by a cut_off notice. An answer that
+// holds no text and no tool call, only thinking, stores no row.
+func (s *Session) storeCutOffAnswer(ctx context.Context, result *ports.TurnResult) {
+	calls := result.ToolCalls()
+	if result.Text() != "" || len(calls) > 0 {
+		if !s.storeAnswer(ctx, result) {
+			return
+		}
+		for _, call := range calls {
+			if !s.storeToolResult(ctx, call.ID, ports.ToolResult{Output: cutOffOutput, IsError: true}) {
+				return
+			}
+		}
+	}
+	s.sink.Final(result.Text())
+	s.addNotice(ctx, domain.NoticeCutOff)
 }
 
 // runToolCalls runs the calls of one answer in order and stores each result.
@@ -726,7 +742,7 @@ func (s *Session) danglingToolCalls() []ports.ToolCall {
 	var out []ports.ToolCall
 	for _, m := range msgs[start:] {
 		if cc, ok := m.Content.(domain.ToolCallContent); ok && !resolved[cc.CallID] {
-			out = append(out, ports.ToolCall{ID: cc.CallID, Name: cc.Tool, Args: cc.Args})
+			out = append(out, ports.ToolCallOf(cc))
 		}
 	}
 	return out

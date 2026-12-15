@@ -209,6 +209,17 @@ func TestStreamTurn_ACutOffAnswerLeavesOutItsIncompleteToolCall(t *testing.T) {
 	}, res.Blocks)
 }
 
+// A thinking block the token limit cut off before its signature arrived is
+// left out: without a signature the API cannot read it back.
+func TestStreamTurn_ACutOffAnswerLeavesOutAThinkingBlockWithNoSignature(t *testing.T) {
+	r := newReplay(t, "cut_off_in_thinking")
+	res, _, err := r.turn(t)
+	require.NoError(t, err)
+
+	assert.Equal(t, ports.StopMaxTokens, res.StopReason)
+	assert.Empty(t, res.Blocks)
+}
+
 // An error event in the stream fails the call, and so does a stream that
 // ends before message_stop: neither answer is complete.
 func TestStreamTurn_AStreamThatFailsOrEndsEarlyIsAnError(t *testing.T) {

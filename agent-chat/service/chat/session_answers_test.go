@@ -222,8 +222,9 @@ func TestSession_ACutOffAnswerIsStoredWithACutOffNotice(t *testing.T) {
 	assert.Equal(t, "claude-opus-5-5/max_tokens/none", metrics.snapshot()[0])
 }
 
-// A cut-off answer's tool calls are not run: the answer stopped before the
-// model could act on their results.
+// A cut-off answer's tool calls are stored as they came, each with a result
+// saying it did not run: the answer stopped before the model could act on
+// their results.
 func TestSession_ACutOffAnswerRunsNoToolCall(t *testing.T) {
 	cut := answer("Checking", statusCall("c1"))
 	cut.StopReason = ports.StopMaxTokens
@@ -236,7 +237,28 @@ func TestSession_ACutOffAnswerRunsNoToolCall(t *testing.T) {
 	waitFor(t, sink, "notice:cut_off")
 
 	assert.Empty(t, exec.calls)
-	assert.Equal(t, []row{user("how is daily?"), said("Checking"), noticed(domain.NoticeCutOff)}, rows(t, repo, s.ThreadID()))
+	assert.Equal(t, []row{
+		user("how is daily?"), said("Checking"), called("c1"),
+		{Role: domain.RoleToolResult, Content: domain.ToolResultContent{CallID: "c1", Output: cutOffOutput, IsError: true}},
+		noticed(domain.NoticeCutOff),
+	}, rows(t, repo, s.ThreadID()))
+}
+
+// A cut-off answer that holds no text and no tool call, only thinking, stores
+// nothing but its notice.
+func TestSession_ACutOffAnswerOfOnlyThinkingStoresOnlyItsNotice(t *testing.T) {
+	cut := &ports.TurnResult{
+		Blocks:     []domain.Content{domain.ThinkingContent{Signature: "sig-1"}},
+		StopReason: ports.StopMaxTokens, RefusalCategory: ports.RefusalNone, Model: "claude-opus-5-5",
+	}
+	provider := &scriptedProvider{results: []*ports.TurnResult{cut}}
+	repo := repositorytest.NewFakeThreadRepository()
+	s, sink := answerSession(t, repo, provider, &fakeExecutor{}, nil, "", nil)
+
+	s.Enqueue("think hard")
+	waitFor(t, sink, "notice:cut_off")
+
+	assert.Equal(t, []row{user("think hard"), noticed(domain.NoticeCutOff)}, rows(t, repo, s.ThreadID()))
 }
 
 func indexOf(events []string, want string) int {

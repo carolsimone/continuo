@@ -79,4 +79,4 @@ jobs:
             echo "::error::the repository secret ANTHROPIC_API_KEY is not set"
             exit 1
           fi
-          go test ./adapters/anthropic/ -run '^TestStreamTurn_Live' -count 1 -v
+          go test ./adapters/anthropic/ -run '^TestStreamTurn_Live_' -count 1 -v

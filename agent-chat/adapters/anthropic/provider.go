@@ -336,6 +336,11 @@ func (p *Provider) parseStream(r io.Reader, onDelta func(text string)) (*ports.T
 				// The tool call the token limit cut off: it cannot run.
 				continue
 			}
+			if th, ok := c.(domain.ThinkingContent); ok && th.Signature == "" {
+				// The thinking block the token limit cut off before its
+				// signature: the API cannot read it back.
+				continue
+			}
 			result.Blocks = append(result.Blocks, c)
 		}
 		return &result, nil

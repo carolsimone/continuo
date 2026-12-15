@@ -97,7 +97,10 @@ How an answer ends decides what the session stores:
   It then stores a `model_refusal` notice and sends it to the client, which ends the turn; the client replaces the refused answer's text it already showed with the notice.
   The operator's next message is answered normally.
   A refusal is never retried on another model (the decision record `/Users/simonecarolini/github/arch/continuo/adr/2026-12-15-a-model-refusal-is-handed-over-not-retried-on-another-model.md` gives the reasons).
-- `max_tokens`: the answer's text and thinking blocks are stored as they came (the adapter leaves out a tool call the limit cut short, and the session stores and runs no tool call of a cut-off answer, since the model never saw their results), the answer is sent as `final`, and a `cut_off` notice follows it.
+- `max_tokens`: the answer is stored as it came, except the blocks the limit cut short, which the adapter leaves out: a tool call whose input is incomplete and a thinking block whose signature never came.
+  Each tool call of a cut-off answer is stored with an error result saying it did not run, and none runs, since the model stopped before it could act on their results.
+  An answer left with no text and no tool call, only thinking, stores no row.
+  The answer is sent as `final`, and a `cut_off` notice follows it.
 
 A notice is a line continuo writes into the thread for the operator: a `notice` row with its code (`model_refusal` or `cut_off`) and its Markdown text (`domain.NewNotice`), sent to the client live (`notice` ServerEvent) and in a replayed history, and never sent to the model.
 

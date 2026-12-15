@@ -17,7 +17,7 @@ import (
 // They are skipped unless ANTHROPIC_API_KEY is set; the llm-live CI check runs
 // them for every supported model. Run them with:
 //
-//	cd agent-chat && ANTHROPIC_API_KEY=... ANTHROPIC_MODEL=claude-opus-5-5 go test ./adapters/anthropic/ -run '^TestStreamTurn_Live' -count 1 -v
+//	cd agent-chat && ANTHROPIC_API_KEY=... ANTHROPIC_MODEL=claude-opus-5-5 go test ./adapters/anthropic/ -run '^TestStreamTurn_Live_' -count 1 -v
 
 // liveProvider returns the adapter for the live API, skipping the test when
 // no key is set.
@@ -110,7 +110,7 @@ const liveSchedules = `{"schedules":["daily_orders","daily_refunds","fx_rates"]}
 
 // The history of a tool round trip carries the thinking blocks of the answer
 // that called the tool, unchanged and in place, and the API accepts it.
-func TestStreamTurn_LiveToolRoundTripSendsThinkingBack(t *testing.T) {
+func TestStreamTurn_Live_ToolRoundTripSendsThinkingBack(t *testing.T) {
 	p, model := liveProvider(t)
 	history := []domain.Message{{Role: domain.RoleUser, Content: domain.TextContent{Text: liveQuestion}}}
 
@@ -127,7 +127,7 @@ func TestStreamTurn_LiveToolRoundTripSendsThinkingBack(t *testing.T) {
 // the later turn's thinking blocks stay, is accepted: the API drops the
 // thinking blocks whose earlier history changed instead of refusing the
 // request.
-func TestStreamTurn_LiveCutHistoryIsAccepted(t *testing.T) {
+func TestStreamTurn_Live_CutHistoryIsAccepted(t *testing.T) {
 	p, model := liveProvider(t)
 	opening := []domain.Message{{Role: domain.RoleUser, Content: domain.TextContent{Text: "Which schedules are there? Read them with the tool."}}}
 	listed := liveTurn(t, p, opening)
@@ -148,7 +148,7 @@ func TestStreamTurn_LiveCutHistoryIsAccepted(t *testing.T) {
 
 // A follow-up turn whose history holds a no-argument tool_use block and its
 // result is accepted: the block's input is sent as an empty object.
-func TestStreamTurn_LiveEmptyToolArgsRoundTrip(t *testing.T) {
+func TestStreamTurn_Live_EmptyToolArgsRoundTrip(t *testing.T) {
 	p, _ := liveProvider(t)
 	res := liveTurn(t, p, []domain.Message{
 		{Role: domain.RoleUser, Content: domain.TextContent{Text: "List the schedules."}},
