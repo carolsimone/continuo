@@ -475,6 +475,20 @@ func TestReleaseStopsTheFollowersAfterItsWait(t *testing.T) {
 	assert.Equal(t, "one\n", sender.output("a-1", "dbt-job"))
 }
 
+// A read that arrives while a released attempt's followers still finish
+// starts no follower for a container it shows start.
+func TestAReadDuringTheReleaseWaitStartsNothing(t *testing.T) {
+	logs, sender := newFakeLogs(), newFakeSender()
+	s := newService(logs, sender)
+	logs.write("job-1-a", "dbt-job", "one\n")
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	s.Release("a-1")
+	s.Seen(t.Context(), "a-1", podWith([]attempt.Container{started("compile")}, started("dbt-job")))
+	time.Sleep(50 * time.Millisecond)
+	assert.Zero(t, sender.callCount("a-1", "compile"))
+}
+
 // A read the owner hands over after it released the attempt (one it took
 // before the release) starts no follower.
 func TestAReadAfterTheReleaseStartsNothing(t *testing.T) {

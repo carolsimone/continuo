@@ -2104,7 +2104,7 @@ sequenceDiagram
   EC->>R: XREAD after the cursor, waiting up to 1 s
   EC-->>UI: accepted, connection, container_started, printed, container_ended (each entry with its cursor)
   UI-->>B: JSON frames
-  Note over EC: once the attempt's last report ended and its containers' ends are in (or 5 s passed)
+  Note over EC: once the attempt's last report ended and its containers' ends are in (or 20 s passed), one more read
   EC-->>UI: ended(status), then the call ends
   UI-->>B: ended, then the socket closes
 ```

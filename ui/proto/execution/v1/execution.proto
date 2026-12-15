@@ -23,7 +23,7 @@ service WorkerQuery {
   // the worker sends it. Beside the entries it sends, whenever they change,
   // whether the worker accepted the attempt's Run and whether the worker's
   // connection is up. Once the attempt ended and the buffer holds the end of
-  // every container that started (or 5 seconds passed), it sends
+  // every container that started (or 20 seconds passed), it sends
   // AttemptEnded and ends the call. It answers NOT_FOUND for an attempt it
   // holds no production attempt for, and INVALID_ARGUMENT for a task id that
   // is no id or a cursor that is no entry id.

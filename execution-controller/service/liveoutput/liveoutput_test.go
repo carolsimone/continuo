@@ -282,6 +282,48 @@ func TestAResumedWatchWaitsForTheEndOfAContainerStartedBeforeItsCursor(t *testin
 	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, events[len(events)-1].Ended)
 }
 
+// lateBuffer is the contract-held fake buffer, whose Running first runs
+// arrive: the worker's last pieces landing between the watch's last read
+// and its question which containers run.
+type lateBuffer struct {
+	*fakes.FakeLiveOutputBuffer
+	once   sync.Once
+	arrive func()
+}
+
+func (b *lateBuffer) Running(ctx context.Context, attempt uuid.UUID) ([]string, error) {
+	b.once.Do(b.arrive)
+	return b.FakeLiveOutputBuffer.Running(ctx, attempt)
+}
+
+// The last pieces that land after the watch's last read and before it asks
+// which containers run are still sent, before the attempt's end.
+func TestAWatchSendsThePiecesThatLandJustBeforeItEnds(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	_, _, err := r.svc.Open(ctx, worker, r.attempt.ID, "dbt-job", time.Now())
+	require.NoError(t, err)
+	r.attempt.Status = pkgmodel.AttemptStatusSucceeded
+	r.attempts.Set(r.attempt)
+	late := &lateBuffer{FakeLiveOutputBuffer: r.buffer, arrive: func() {
+		_ = r.buffer.Append(ctx, r.attempt.ID, r.printed(0, "last line\n"))
+		_ = r.buffer.Append(ctx, r.attempt.ID, model.OutputPiece{Container: "dbt-job", Kind: model.OutputEnded})
+	}}
+	r.svc = liveoutput.New(liveoutput.Config{Poll: 20 * time.Millisecond, ReadWait: 10 * time.Millisecond, Drain: 200 * time.Millisecond},
+		late, r.attempts, slog.New(slog.DiscardHandler))
+	w := watch(t, r, "")
+	select {
+	case err := <-w.done:
+		require.NoError(t, err)
+	case <-time.After(wait):
+		t.Fatal("the watch did not end")
+	}
+	assert.Equal(t, "last line\n", w.printed())
+	events := w.seen()
+	assert.Equal(t, model.OutputEnded, events[len(events)-2].Entry.Kind)
+	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, events[len(events)-1].Ended)
+}
+
 // An attempt whose container never sends its end still ends the watch once
 // the drain time passed.
 func TestAWatchEndsAfterTheDrainTime(t *testing.T) {

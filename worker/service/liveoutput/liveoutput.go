@@ -223,13 +223,14 @@ func closed(c chan struct{}) bool {
 var errGiveUp = errors.New("nothing more can be sent")
 
 // position is where a follower stands in its container's log: the open log
-// stream, how many bytes of the log it has read, and the chunk it read and
-// has not sent yet, at its position.
+// stream, how many bytes of the log it has read, the chunk it read and has
+// not sent yet, at its position, and how many chunks it has sent in all.
 type position struct {
 	log       io.ReadCloser
 	read      uint64
 	pending   []byte
 	pendingAt uint64
+	sent      uint64
 }
 
 // follow sends fl's container's output on Output calls until its end is
@@ -256,13 +257,15 @@ func (s *Service) follow(ctx context.Context, fl *follower) {
 				call.Close()
 				return
 			}
-			sentBefore := pos.read
+			sentBefore := pos.sent
 			err = s.send(ctx, fl, call, opened.StoredUpTo, &pos)
 			call.Close()
 			if err == nil || errors.Is(err, errGiveUp) {
 				return
 			}
-			if pos.read > sentBefore {
+			if pos.sent > sentBefore {
+				// The call carried output before it broke: the next one
+				// waits the shortest time again.
 				wait = s.cfg.RetryWait
 			}
 		}
@@ -299,6 +302,7 @@ func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall,
 			pos.pending, pos.pendingAt = rest, at
 			return err
 		}
+		pos.sent++
 	case pos.log != nil && storedUpTo < pos.read:
 		_ = pos.log.Close()
 		pos.log = nil
@@ -327,6 +331,7 @@ func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall,
 				return err
 			}
 			pos.pending = nil
+			pos.sent++
 		}
 		if readErr == nil {
 			continue

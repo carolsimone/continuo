@@ -44,7 +44,9 @@ type Config struct {
 	// ReadWait is how long one read of the buffer waits for a new entry.
 	ReadWait time.Duration
 	// Drain is how long a watch of an attempt that ended waits for the ends
-	// of the containers that started before it sends the attempt's end.
+	// of the containers that started before it sends the attempt's end:
+	// longer than the worker waits before it opens a broken Output call
+	// again (15 seconds at most).
 	Drain time.Duration
 }
 
@@ -56,7 +58,7 @@ func (c Config) withDefaults() Config {
 		c.ReadWait = time.Second
 	}
 	if c.Drain <= 0 {
-		c.Drain = 5 * time.Second
+		c.Drain = 20 * time.Second
 	}
 	return c
 }
@@ -183,6 +185,17 @@ func (s *Service) Watch(ctx context.Context, taskID uuid.UUID, attempt int, afte
 			return err
 		}
 		if len(running) == 0 || time.Since(w.endedSeen) >= s.cfg.Drain {
+			// The last pieces can land between the read above and the
+			// question which containers run: one more read sends them.
+			last, err := s.buffer.Read(ctx, a.ID, w.cursor, 0)
+			if err != nil {
+				return err
+			}
+			for _, e := range last {
+				if err := send(model.WatchEvent{Entry: &e}); err != nil {
+					return err
+				}
+			}
 			return send(model.WatchEvent{Ended: a.Status})
 		}
 	}
