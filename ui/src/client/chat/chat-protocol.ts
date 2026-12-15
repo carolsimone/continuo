@@ -7,5 +7,5 @@ export type ServerMessage =
   | { type: 'confirm_request'; actionId: string; summary: string }
   | { type: 'error'; code: string; message: string }
   // A notice is a line continuo writes into the thread: shown and kept, never
-  // sent to the model. It ends its turn.
+  // sent to the model. It comes at the end of its turn.
   | { type: 'notice'; code: string; text: string };

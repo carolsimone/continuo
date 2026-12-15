@@ -34,10 +34,10 @@ type EventSink interface {
 	ConfirmRequest(actionID uuid.UUID, summary string)
 	// Error is emitted for terminal turn errors (rate_limited, iteration_limit, etc.).
 	Error(code, message string)
-	// Notice is emitted when continuo writes a notice into the thread. A notice
-	// ends its turn: a model_refusal notice replaces the refused answer's text
-	// the person was shown, and a cut_off notice follows the Final of the answer
-	// it is about.
+	// Notice is emitted when continuo writes a notice into the thread, at the
+	// end of its turn: a model_refusal notice replaces the refused answer's
+	// text the person was shown and is followed by an empty Final, and a
+	// cut_off notice follows the Final of the answer it is about.
 	Notice(n domain.NoticeContent)
 }
 
@@ -544,15 +544,17 @@ func (s *Session) storeToolResult(ctx context.Context, callID string, r ports.To
 }
 
 // refuseTurn ends a turn the model provider refused: it stores none of the
-// refused answer, marks every row of the turn (from the person's question on)
-// as refused, so the rows stay visible and are left out of every later
-// request, and writes a model_refusal notice. msgs is the thread as the
-// refused request read it.
+// refused answer, marks every row of the turn the refused request read (from
+// the person's question to the request's last row) as refused, so the rows
+// stay visible and are left out of every later request, and writes a
+// model_refusal notice, followed by an empty final for a client that does not
+// know notices. msgs is the thread as the refused request read it, so a row
+// another connection appended meanwhile is not marked.
 func (s *Session) refuseTurn(ctx context.Context, msgs []domain.Message, category string) {
 	s.deps.Logger.Info("model refusal", "thread_id", s.threadID.String(), "category", category)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == domain.RoleUser {
-			if err := s.deps.Repo.MarkRefused(ctx, s.threadID, msgs[i].Seq); err != nil {
+			if err := s.deps.Repo.MarkRefused(ctx, s.threadID, msgs[i].Seq, msgs[len(msgs)-1].Seq); err != nil {
 				s.sink.Error("internal", fmt.Sprintf("mark refused turn: %v", err))
 				return
 			}
@@ -560,6 +562,7 @@ func (s *Session) refuseTurn(ctx context.Context, msgs []domain.Message, categor
 		}
 	}
 	s.addNotice(ctx, domain.NoticeModelRefusal)
+	s.sink.Final("")
 }
 
 // addNotice stores the notice of code in the thread and shows it.

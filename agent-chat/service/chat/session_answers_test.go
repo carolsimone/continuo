@@ -168,7 +168,9 @@ func TestSession_ARefusalStoresANoticeAndLeavesTheTurnOutOfLaterRequests(t *test
 	}, rows(t, repo, s.ThreadID()))
 	require.Len(t, provider.calls, 3)
 	assert.Equal(t, []row{user("hi"), said("Hello."), user("another question")}, sent(provider.calls[2].Messages))
-	assert.NotContains(t, sink.snapshot(), "final:Here is how ", "a refused turn ends with its notice, not a final answer")
+	assert.NotContains(t, sink.snapshot(), "final:Here is how ", "a refused turn sends no answer text")
+	events := sink.snapshot()
+	assert.Equal(t, indexOf(events, "notice:model_refusal")+1, indexOf(events, "final:"), "an empty final follows the notice, so a client that does not know notices ends the turn: %v", events)
 	assert.Equal(t, []string{
 		"claude-opus-5-5/end_turn/none", "claude-opus-5-5/refusal/cyber", "claude-opus-5-5/end_turn/none",
 	}, metrics.snapshot())
@@ -196,6 +198,36 @@ func TestSession_ARefusalAfterAToolCallMarksTheWholeTurn(t *testing.T) {
 	}, rows(t, repo, s.ThreadID()))
 	assert.Equal(t, []row{user("next")}, sent(provider.calls[2].Messages))
 	assert.Len(t, exec.calls, 1, "the tool call that ran before the refusal is not run again")
+}
+
+// appendingProvider appends a question to the thread while its request is
+// in flight, as a second connection to the thread would, then refuses.
+type appendingProvider struct {
+	repo     *repositorytest.FakeThreadRepository
+	threadID func() uuid.UUID
+}
+
+func (p *appendingProvider) StreamTurn(ctx context.Context, _ ports.TurnRequest, _ func(string)) (*ports.TurnResult, error) {
+	if _, err := p.repo.AppendMessage(ctx, p.threadID(), domain.RoleUser, domain.TextContent{Text: "from another tab"}); err != nil {
+		return nil, err
+	}
+	return refusal("cyber"), nil
+}
+
+// A refusal marks only the rows the refused request read: a question another
+// connection appended while the request was in flight stays unmarked.
+func TestSession_ARefusalMarksOnlyTheRowsTheRefusedRequestRead(t *testing.T) {
+	repo := repositorytest.NewFakeThreadRepository()
+	var s *Session
+	provider := &appendingProvider{repo: repo, threadID: func() uuid.UUID { return s.ThreadID() }}
+	s, sink := answerSession(t, repo, provider, &fakeExecutor{}, nil, "", nil)
+
+	s.Enqueue("a refused question")
+	waitFor(t, sink, "notice:model_refusal")
+
+	assert.Equal(t, []row{
+		refused(user("a refused question")), user("from another tab"), noticed(domain.NoticeModelRefusal),
+	}, rows(t, repo, s.ThreadID()))
 }
 
 // A cut-off answer is stored as it came, followed by a cut_off notice shown

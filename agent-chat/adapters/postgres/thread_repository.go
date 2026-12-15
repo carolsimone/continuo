@@ -144,11 +144,12 @@ func (r *ThreadRepository) ListMessages(ctx context.Context, threadID uuid.UUID)
 	return out, nil
 }
 
-// MarkRefused marks the thread's rows from fromSeq on as rows of a refused turn.
-func (r *ThreadRepository) MarkRefused(ctx context.Context, threadID uuid.UUID, fromSeq int) error {
-	const q = `UPDATE messages SET refused = true WHERE thread_id = $1 AND seq >= $2`
-	if _, err := r.db.ExecContext(ctx, q, threadID, fromSeq); err != nil {
-		return fmt.Errorf("mark refused rows of thread %s from seq %d: %w", threadID, fromSeq, err)
+// MarkRefused marks the thread's rows from fromSeq to toSeq as rows of a
+// refused turn.
+func (r *ThreadRepository) MarkRefused(ctx context.Context, threadID uuid.UUID, fromSeq, toSeq int) error {
+	const q = `UPDATE messages SET refused = true WHERE thread_id = $1 AND seq BETWEEN $2 AND $3`
+	if _, err := r.db.ExecContext(ctx, q, threadID, fromSeq, toSeq); err != nil {
+		return fmt.Errorf("mark refused rows of thread %s from seq %d to %d: %w", threadID, fromSeq, toSeq, err)
 	}
 	return nil
 }

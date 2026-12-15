@@ -59,6 +59,30 @@ describe('notices', () => {
     expect(s.streaming).toBe(false);
   });
 
+  it('replaces the refused answer even when the person queued another question after it', () => {
+    let s = appendUserText(initialChatState, 'a refused question');
+    s = applyServerMessage(s, { type: 'text', text: 'Here is how ' });
+    s = appendUserText(s, 'a queued question');
+    s = applyServerMessage(s, { type: 'notice', code: 'model_refusal', text: refusalText });
+    expect(s.items).toEqual([
+      { kind: 'user', text: 'a refused question' },
+      { kind: 'notice', code: 'model_refusal', text: refusalText },
+      { kind: 'user', text: 'a queued question' },
+    ]);
+  });
+
+  it('ignores the empty final that follows a refusal notice', () => {
+    let s = appendUserText(initialChatState, 'q');
+    s = applyServerMessage(s, { type: 'text', text: 'Here is how ' });
+    s = applyServerMessage(s, { type: 'notice', code: 'model_refusal', text: refusalText });
+    s = applyServerMessage(s, { type: 'final', text: '' });
+    expect(s.items).toEqual([
+      { kind: 'user', text: 'q' },
+      { kind: 'notice', code: 'model_refusal', text: refusalText },
+    ]);
+    expect(s.streaming).toBe(false);
+  });
+
   it('keeps the text of an earlier step of a refused turn', () => {
     let s = appendUserText(initialChatState, 'q');
     s = applyServerMessage(s, { type: 'text', text: 'Looking' });

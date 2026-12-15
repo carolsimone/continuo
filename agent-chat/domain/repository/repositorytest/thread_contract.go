@@ -87,7 +87,7 @@ func RunThreadContract(t *testing.T, newStore func(t *testing.T) repository.Thre
 		assert.Empty(t, got)
 	})
 
-	t.Run("a refused turn marks its rows from the given seq on, in its own thread", func(t *testing.T) {
+	t.Run("a refused turn marks its rows between the given seqs, in its own thread", func(t *testing.T) {
 		repo, ctx := newStore(t), context.Background()
 		th, err := repo.CreateThread(ctx, "alice")
 		require.NoError(t, err)
@@ -102,12 +102,15 @@ func RunThreadContract(t *testing.T, newStore func(t *testing.T) repository.Thre
 		require.NoError(t, err)
 		_, err = repo.AppendMessage(ctx, th.ID, domain.RoleToolCall, domain.ToolCallContent{CallID: "c1", Tool: "t", Args: map[string]string{}})
 		require.NoError(t, err)
-		_, err = repo.AppendMessage(ctx, th.ID, domain.RoleToolResult, domain.ToolResultContent{CallID: "c1", Output: "ok"})
-		require.NoError(t, err)
 		_, err = repo.AppendMessage(ctx, other.ID, domain.RoleUser, domain.TextContent{Text: "elsewhere"})
 		require.NoError(t, err)
 
-		require.NoError(t, repo.MarkRefused(ctx, th.ID, question.Seq))
+		result, err := repo.AppendMessage(ctx, th.ID, domain.RoleToolResult, domain.ToolResultContent{CallID: "c1", Output: "ok"})
+		require.NoError(t, err)
+		_, err = repo.AppendMessage(ctx, th.ID, domain.RoleUser, domain.TextContent{Text: "written by another connection"})
+		require.NoError(t, err)
+
+		require.NoError(t, repo.MarkRefused(ctx, th.ID, question.Seq, result.Seq))
 		_, err = repo.AppendMessage(ctx, th.ID, domain.RoleNotice, domain.NewNotice(domain.NoticeModelRefusal))
 		require.NoError(t, err)
 
@@ -117,7 +120,7 @@ func RunThreadContract(t *testing.T, newStore func(t *testing.T) repository.Thre
 		for _, m := range got {
 			refused = append(refused, m.Refused)
 		}
-		assert.Equal(t, []bool{false, false, true, true, true, false}, refused)
+		assert.Equal(t, []bool{false, false, true, true, true, false, false}, refused)
 
 		others, err := repo.ListMessages(ctx, other.ID)
 		require.NoError(t, err)

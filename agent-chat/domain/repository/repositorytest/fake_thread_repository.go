@@ -79,13 +79,13 @@ func (f *FakeThreadRepository) ListMessages(_ context.Context, threadID uuid.UUI
 	return append([]domain.Message{}, f.msgs[threadID]...), nil
 }
 
-// MarkRefused marks the thread's rows from fromSeq on as rows of a refused
-// turn.
-func (f *FakeThreadRepository) MarkRefused(_ context.Context, threadID uuid.UUID, fromSeq int) error {
+// MarkRefused marks the thread's rows from fromSeq to toSeq as rows of a
+// refused turn.
+func (f *FakeThreadRepository) MarkRefused(_ context.Context, threadID uuid.UUID, fromSeq, toSeq int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := range f.msgs[threadID] {
-		if f.msgs[threadID][i].Seq >= fromSeq {
+		if seq := f.msgs[threadID][i].Seq; seq >= fromSeq && seq <= toSeq {
 			f.msgs[threadID][i].Refused = true
 		}
 	}

@@ -70,16 +70,25 @@ export function applyServerMessage(state: ChatState, msg: ServerMessage): ChatSt
       return { ...state, streaming: false, items };
     }
     case 'notice': {
-      // A notice ends its turn. A model_refusal notice takes the place of the
-      // refused answer's half-written text; any other notice follows the
-      // answer it is about.
+      // A notice comes at the end of its turn. A model_refusal notice takes
+      // the place of the refused answer's half-written text, which may sit
+      // before a question the person queued meanwhile; any other notice
+      // follows the answer it is about.
       const items = [...state.items];
-      const last = items[items.length - 1];
-      if (last && last.kind === 'assistant' && !last.done) {
-        if (msg.code === 'model_refusal') items.pop();
-        else items[items.length - 1] = { ...last, done: true };
+      const notice: ChatItem = { kind: 'notice', code: msg.code, text: msg.text };
+      // The open answer is the last item, or the last one before the questions
+      // queued after it; text before a tool line belongs to an earlier answer.
+      let open = items.length - 1;
+      while (open >= 0 && items[open].kind === 'user') open--;
+      const last = items[open];
+      if (!last || last.kind !== 'assistant' || last.done) open = -1;
+      const answer = open >= 0 ? items[open] : undefined;
+      if (msg.code === 'model_refusal' && answer) {
+        items[open] = notice;
+      } else {
+        if (answer && answer.kind === 'assistant') items[open] = { ...answer, done: true };
+        items.push(notice);
       }
-      items.push({ kind: 'notice', code: msg.code, text: msg.text });
       return { ...state, streaming: false, items };
     }
     case 'confirm_request':

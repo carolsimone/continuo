@@ -890,9 +890,10 @@ func (x *ConfirmRequest) GetSummary() string {
 }
 
 // Notice is a line continuo writes into the thread for the person: shown and
-// kept, never sent to the model. It ends its turn. A model_refusal notice
-// replaces the text of the refused answer the person was shown; a cut_off
-// notice follows the Final of the answer it is about.
+// kept, never sent to the model. It comes at the end of its turn. A
+// model_refusal notice replaces the text of the refused answer the person was
+// shown and is followed by an empty Final; a cut_off notice follows the Final
+// of the answer it is about.
 type Notice struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"` // model_refusal | cut_off

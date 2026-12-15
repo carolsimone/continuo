@@ -93,8 +93,8 @@ How an answer ends decides what the session stores:
 
 - `tool_use` or `end_turn`: every block, then the tool calls run (when there are any) or the answer is the turn's `final`.
 - `refusal`, before any output or in the middle of the answer (a Model refusal): no block of that answer is stored and nothing is retried.
-  The session marks every row of the turn the refusal ends, from the operator's question on (`ThreadRepository.MarkRefused`), so the question and any thinking row, tool call and tool result before the refusal stay visible and are left out of every later request.
-  It then stores a `model_refusal` notice and sends it to the client, which ends the turn; the client replaces the refused answer's text it already showed with the notice.
+  The session marks every row of the turn the refused request read, from the operator's question to that request's last row (`ThreadRepository.MarkRefused`), so the question and any thinking row, tool call and tool result before the refusal stay visible and are left out of every later request, while a row another connection to the thread appended meanwhile is not marked.
+  It then stores a `model_refusal` notice, sends it to the client, and ends the turn with an empty `final`, which a client that does not know notices takes as the end of the turn; the client replaces the refused answer's text it already showed with the notice, even when the operator queued another question after it.
   The operator's next message is answered normally.
   A refusal is never retried on another model (the decision record `/Users/simonecarolini/github/arch/continuo/adr/2026-12-15-a-model-refusal-is-handed-over-not-retried-on-another-model.md` gives the reasons).
 - `max_tokens`: the answer is stored as it came, except the blocks the limit cut short, which the adapter leaves out: a tool call whose input is incomplete and a thinking block whose signature never came.
@@ -211,7 +211,7 @@ independent timer.
 | `final` | `text` | Complete assistant response; marks the turn as done |
 | `confirm_request` | `action_id`, `summary` | Mutating tool pending human confirmation |
 | `error` | `code`, `message` | Agent or execution error |
-| `notice` | `code`, `text` | A notice continuo wrote into the thread (`model_refusal` or `cut_off`), which ends the turn: a `model_refusal` notice takes the place of the refused answer's text, a `cut_off` notice follows the `final` of the answer it is about |
+| `notice` | `code`, `text` | A notice continuo wrote into the thread (`model_refusal` or `cut_off`), at the end of its turn: a `model_refusal` notice takes the place of the refused answer's text and is followed by an empty `final`, a `cut_off` notice follows the `final` of the answer it is about |
 
 ### Metrics endpoint
 

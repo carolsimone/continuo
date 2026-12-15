@@ -61,9 +61,10 @@ message ConfirmRequest {
   string summary = 2;                    // human-readable, e.g. "Start a manual run of schedule \"daily\" now?"
 }
 // Notice is a line continuo writes into the thread for the person: shown and
-// kept, never sent to the model. It ends its turn. A model_refusal notice
-// replaces the text of the refused answer the person was shown; a cut_off
-// notice follows the Final of the answer it is about.
+// kept, never sent to the model. It comes at the end of its turn. A
+// model_refusal notice replaces the text of the refused answer the person was
+// shown and is followed by an empty Final; a cut_off notice follows the Final
+// of the answer it is about.
 message Notice {
   string code = 1;                       // model_refusal | cut_off
   string text = 2;                       // the text the person reads (Markdown)
