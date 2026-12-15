@@ -559,7 +559,9 @@ stream:
   `worker_offline`, `infra`, or as stopped when a stop was asked for),
   `clock_off` (the worker's clock is more than 10 seconds off the database's,
   read as `worker_not_ready`, `infra`, or as stopped when a stop was asked
-  for), `image_without_digest` (an image of the recipe is named by no
+  for), `not_ready` (the worker has no policy file that reads, read as
+  `worker_not_ready`, `infra`, or as stopped when a stop was asked for),
+  `image_without_digest` (an image of the recipe is named by no
   sha256 digest), `image_not_allowed` (an image of the recipe lies under none
   of the repositories the worker's settings allow), `deadline_over_cap` (the
   recipe's deadline is over the worker's maximum), `unknown_secret_role` (a
@@ -573,7 +575,9 @@ stream:
   scratch folder that container reads, outside a Job that runs a fix's
   code, read as `recipe_refused`) and `stamp_refused` (the recipe names a
   stamp name for an output whose scratch folder a container without a secret
-  role writes, in any Job, read as `recipe_refused`).
+  role writes, in any Job, read as `recipe_refused`) and `policy_refused` (a
+  container that carries a secret role breaks the customer's policy file,
+  read as `recipe_refused`).
   It travels as `refusal` on the `Exit` message whose ending is
   `refused`.
 - **`worker_file_state`** (`model.WorkerFileState`) — what became of one file an attempt's recipe names: for an input the worker stages into the pod, `staged`, `absent` (the store holds no file where execution-controller keeps it: the Job runs without an optional input and does not start without a required one), `refused` (the worker refused it because it does not match its stamp, `stamp_mismatch`: the Job runs without an optional one and does not start without a required one) or `failed` (the worker or execution-controller could not be reached in time, or the file could not be written); for an output it stages out of the pod, `stored` (execution-controller stored it where it keeps it) or `missing` (the containers did not write it, the stage-out step did not run, or storing it took longer than the wait).
@@ -600,7 +604,9 @@ role of a recipe's container (`pkg/recipe`, `pkg/proto/worker/v1`), and the
 worker maps it to a Secret for the recipe's project (`WORKER_SECRET_ROLES`;
 see `components/worker.md`, "Secret roles").
 `TestTheChartsSecretRolesAreTheVocabularysRoles` (`worker/config`) holds the
-roles the chart's `worker.secretRoles` schema accepts to it.
+roles the chart's `worker.secretRoles` schema accepts to it, and
+`TestTheChartsPolicySchemaIsTheWorkers` the roles its `worker.policy` schema
+accepts.
 
 One vocabulary names why execution-controller withdrew a worker intent before
 it was sent, so it never reaches the worker: `intent_withdrawal_reason`

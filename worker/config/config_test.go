@@ -13,7 +13,7 @@ import (
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/worker/config"
-	"github.com/carolsimone/continuo/worker/domain/rules"
+	"github.com/carolsimone/continuo/worker/domain/imageref"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,6 +35,7 @@ func setRequired(t *testing.T) {
 	t.Setenv("CONTINUO_IMAGES", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0@sha256:9d07")
 	t.Setenv("WORKER_ALLOWED_IMAGES", "ghcr.io/carolsimone,acme")
 	t.Setenv("WORKER_SECRET_ROLES", "")
+	t.Setenv("WORKER_POLICY_CONFIGMAP", "continuo-worker-policy")
 	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS"} {
 		t.Setenv(key, "")
 	}
@@ -482,7 +483,7 @@ func TestTheProxyPatternMatchesTheChart(t *testing.T) {
 
 // The chart's values.schema.json accepts a worker.recipes.allowedImages entry
 // exactly when the worker accepts it as a WORKER_ALLOWED_IMAGES entry
-// (rules.ValidRepository), and the chart checks the two repositories it adds
+// (imageref.ValidRepository), and the chart checks the two repositories it adds
 // itself (continuo's own and the team image prefix) with the same pattern, so
 // no install renders a value that stops the worker at startup. The examples follow each branch of both checks: a host
 // alone, with a port and with a path; a Docker Hub namespace alone, where a
@@ -509,7 +510,7 @@ func TestTheChartAcceptsExactlyTheAllowedImagesTheWorkerAccepts(t *testing.T) {
 		"ghcr.io/acme@sha256:9d07", "ghcr.io/ac me", "ghcr.io/acme?x", "ghcr.io/acme#x", "", "/", "docker.io/library",
 		"index.docker.io/library", "ghcr.io:/acme", "ghcr.io:0/acme", "ghcr.io:65536/acme",
 	} {
-		assert.Equal(t, rules.ValidRepository(entry), chart.MatchString(entry), "%q", entry)
+		assert.Equal(t, imageref.ValidRepository(entry), chart.MatchString(entry), "%q", entry)
 	}
 }
 
@@ -608,4 +609,19 @@ func TestANodesLongestTimeoutIsTheTaskTimeoutTheDeadlineCapCounts(t *testing.T) 
 	minutes, err := strconv.Atoi(strings.ReplaceAll(string(m[1]), "_", ""))
 	require.NoError(t, err)
 	assert.Equal(t, pkgconfig.MaxTaskTimeout, time.Duration(minutes)*time.Minute)
+}
+
+// The worker reads the customer's policy file from the ConfigMap
+// WORKER_POLICY_CONFIGMAP names, a setting every install sets: with none it
+// stops at startup, naming the variable.
+func TestLoad_TheNameOfThePolicyConfigMapIsRequired(t *testing.T) {
+	setRequired(t)
+	v := &pkgconfig.Validator{}
+	assert.Equal(t, "continuo-worker-policy", config.Load(v).PolicyConfigMap)
+	assert.Empty(t, v.Missing())
+
+	t.Setenv("WORKER_POLICY_CONFIGMAP", "")
+	v = &pkgconfig.Validator{}
+	config.Load(v)
+	assert.Contains(t, v.Missing(), "WORKER_POLICY_CONFIGMAP")
 }

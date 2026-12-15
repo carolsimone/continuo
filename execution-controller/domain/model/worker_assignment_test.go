@@ -415,3 +415,41 @@ func TestAStoppedAttemptOfAnOfflineWorkerEndsStoppedWithANote(t *testing.T) {
 func TestTheLongestStartTimeoutIsTheLongestTheSettingAccepts(t *testing.T) {
 	assert.Equal(t, pkgconfig.MaxJobStartTimeout, model.LongestStartTimeout)
 }
+
+// A Run the worker refused because it was not ready (not_ready: its policy
+// file was missing or could not be read) ran no Job: the attempt fails
+// worker_not_ready, an infrastructure failure run-controller retries, with
+// the worker's text, or ends stopped when a stop was asked for.
+func TestARunRefusedAsNotReadyFailsWorkerNotReady(t *testing.T) {
+	text := "refused (not_ready): the worker is not ready: its policy file (ConfigMap continuo-worker-policy) is missing"
+	off := assigned(t)
+	_, err := off.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalNotReady,
+		PlatformText: text, Digest: "sha256:not-ready"})
+	require.NoError(t, err)
+	v := model.Classify(off.Facts())
+	assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonWorkerNotReady}, v)
+	assert.Equal(t, pkgmodel.FailureClassInfra, v.Reason.Class())
+	assert.Equal(t, text, off.Facts().Message)
+
+	asked := assigned(t)
+	err = asked.Stop(time.Now())
+	require.NoError(t, err)
+	_, err = asked.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalNotReady,
+		Digest: "sha256:not-ready-stopped"})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(asked.Facts()))
+}
+
+// A recipe that breaks the customer's policy file (policy_refused) fails
+// recipe_refused, an invalid failure no retry can fix, with the worker's text.
+func TestARunRefusedByThePolicyFileFailsRecipeRefused(t *testing.T) {
+	text := "refused (policy_refused): role warehouse may not go to registry.acme.com/tools"
+	a := assigned(t)
+	_, err := a.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalPolicyRefused,
+		PlatformText: text, Digest: "sha256:policy"})
+	require.NoError(t, err)
+	v := model.Classify(a.Facts())
+	assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonRecipeRefused}, v)
+	assert.Equal(t, pkgmodel.FailureClassInvalid, v.Reason.Class())
+	assert.Equal(t, text, a.Facts().Message)
+}

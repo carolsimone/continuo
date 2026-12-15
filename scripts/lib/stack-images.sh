@@ -197,9 +197,10 @@ stack_pull_one() {
 # pull of <image>. It reads docker's error with <image>, its repository and
 # its tag taken out, so a name such as ui-timeout-fix or ui-run-512 matches no
 # kind.
-#   - transient: an unexpected status code, a reset connection, a timeout or a
-#     5xx status line (such as "503 Service Unavailable"), which a later try
-#     can get past. An unexpected status code is transient even when its
+#   - transient: an unexpected status code, a reset connection, a connection
+#     the registry closed mid-request (an error that ends in ": EOF"), a
+#     timeout or a 5xx status line (such as "503 Service Unavailable"), which
+#     a later try can get past. An unexpected status code is transient even when its
 #     answer says not found.
 #   - missing: manifest unknown, or containerd's "failed to resolve reference
 #     ...: not found": the registry does not hold the image.
@@ -210,7 +211,7 @@ stack_pull_error_kind() {
   msg="${msg//"$image"/}"
   msg="${msg//"${image%:*}"/}"
   msg="${msg//"${image##*:}"/}"
-  if grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded' <<<"$msg" ||
+  if grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded|: (unexpected )?EOF$' <<<"$msg" ||
     grep -qE '(^|[^0-9])5[0-9]{2} [A-Z][a-z]' <<<"$msg"; then
     echo transient
   elif grep -qiE 'manifest unknown|failed to resolve reference.*: not found' <<<"$msg"; then

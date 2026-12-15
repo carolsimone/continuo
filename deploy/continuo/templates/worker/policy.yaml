@@ -1,0 +1,18 @@
+{{- if eq (include "continuo.worker.enabled" .) "true" }}
+# The customer's policy file (worker.policy): for each secret role, the image
+# repositories that may receive it and the commands each may run. The worker
+# watches this ConfigMap by name and applies a change within seconds, with no
+# restart; while it is missing, or holds a file that cannot be read, the
+# worker refuses every Run as not ready.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "continuo.worker.policyConfigMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "continuo.labels" . | nindent 4 }}
+    app.kubernetes.io/name: worker
+data:
+  policy.yaml: |
+    {{- include "continuo.worker.policy" . | nindent 4 }}
+{{- end }}

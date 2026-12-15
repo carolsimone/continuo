@@ -650,6 +650,12 @@ vocabularies:
       - value: unknown_secret_role
         const: UnknownSecretRole
         description: a container of the recipe names a secret role the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the recipe's project, or an api_secret Secret its project may not use, so the worker creates no Job.
+      - value: policy_refused
+        const: PolicyRefused
+        description: a container of the recipe that carries a secret role breaks the customer's policy file (the ConfigMap WORKER_POLICY_CONFIGMAP names) - the file names no such role, lists neither the container's image nor its command for it, or the container runs its image's own command - so the worker creates no Job.
+      - value: not_ready
+        const: NotReady
+        description: the worker is not ready to take work - its policy file is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
 
   - name: secret_role
     const: SecretRole
@@ -965,7 +971,7 @@ vocabularies:
       - value: worker_not_ready
         const: WorkerNotReady
         class: infra
-        description: the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
+        description: the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock, or its policy file was missing or could not be read), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
       - value: control_plane_unavailable
         const: ControlPlaneUnavailable
         class: infra

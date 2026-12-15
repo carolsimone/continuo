@@ -37,8 +37,8 @@ export const WORKER_LEAVE_REASONS: readonly WorkerLeaveReason[] = ['shutdown', '
 export type WorkerEnding = 'none' | 'killed_by_signal' | 'out_of_memory' | 'evicted' | 'node_lost' | 'vanished' | 'launch_failed' | 'image_pull_failed' | 'invalid_image' | 'missing_config' | 'image_user' | 'create_failed' | 'start_timeout' | 'deadline_exceeded' | 'name_taken' | 'refused' | 'stopped' | 'unknown_attempt';
 export const WORKER_ENDINGS: readonly WorkerEnding[] = ['none', 'killed_by_signal', 'out_of_memory', 'evicted', 'node_lost', 'vanished', 'launch_failed', 'image_pull_failed', 'invalid_image', 'missing_config', 'image_user', 'create_failed', 'start_timeout', 'deadline_exceeded', 'name_taken', 'refused', 'stopped', 'unknown_attempt'];
 
-export type WorkerRefusal = 'recipe_unsupported' | 'run_fenced' | 'start_by_passed' | 'clock_off' | 'stamp_mismatch' | 'image_without_digest' | 'image_not_allowed' | 'deadline_over_cap' | 'folder_refused' | 'stamp_refused' | 'unknown_secret_role';
-export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 'run_fenced', 'start_by_passed', 'clock_off', 'stamp_mismatch', 'image_without_digest', 'image_not_allowed', 'deadline_over_cap', 'folder_refused', 'stamp_refused', 'unknown_secret_role'];
+export type WorkerRefusal = 'recipe_unsupported' | 'run_fenced' | 'start_by_passed' | 'clock_off' | 'stamp_mismatch' | 'image_without_digest' | 'image_not_allowed' | 'deadline_over_cap' | 'folder_refused' | 'stamp_refused' | 'unknown_secret_role' | 'policy_refused' | 'not_ready';
+export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 'run_fenced', 'start_by_passed', 'clock_off', 'stamp_mismatch', 'image_without_digest', 'image_not_allowed', 'deadline_over_cap', 'folder_refused', 'stamp_refused', 'unknown_secret_role', 'policy_refused', 'not_ready'];
 
 export type SecretRole = 'warehouse' | 'warehouse_verify' | 'csv_source' | 'api_secret';
 export const SECRET_ROLES: readonly SecretRole[] = ['warehouse', 'warehouse_verify', 'csv_source', 'api_secret'];

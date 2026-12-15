@@ -717,6 +717,42 @@ worker:
   #         values: {S3_ENDPOINT_URL: "https://s3.eu-central-1.amazonaws.com", AWS_DEFAULT_REGION: eu-central-1}
   #       api_secret: [continuo-api-fx]
   secretRoles: {}
+  # The customer's policy file: the second set of rules the worker checks every
+  # recipe against, which continuo's side cannot change. For each secret role,
+  # it lists the image repositories that may receive the role (written as
+  # recipes.allowedImages writes one; an image passes when its repository is
+  # that one or lies below it) and the commands each may run, each the words a
+  # command starts with: [dbt, run] allows `dbt run --select fct_orders`, not
+  # `dbt run-operation`. The worker checks the command after continuo's
+  # wrapper continuo-dbt, which it reads past its "--". It is an allow list: a
+  # role the file does not name goes to no container, and a container that
+  # carries a role runs one plain command, never its image's own. A recipe
+  # that breaks it is refused before any Job (policy_refused): its attempt
+  # fails recipe_refused, naming the role, the image and the command. The
+  # chart writes it into the ConfigMap <fullname>-worker-policy, which the
+  # worker watches by name: a change applies within seconds, with no restart,
+  # and while the ConfigMap is missing, or holds a file that cannot be read,
+  # the worker refuses every Run as not ready (worker_not_ready, retried),
+  # naming the problem. Left null, it is the starting file: each role goes to
+  # every repository the worker allows images from (continuo's own, the team
+  # image prefix and recipes.allowedImages) with the commands continuo's own
+  # recipes run for it (files/worker-policy.yaml), and follows the commands a
+  # new continuo version adds. Set, it is written as it is, whole, with no
+  # default merged in, and a recipe that runs a command a new version adds is
+  # refused until the file lists it: the CHANGELOG lists the commands each
+  # version adds. An install whose dbt-commands file renames dbt lists its
+  # commands here. Example:
+  #   policy:
+  #     roles:
+  #       warehouse:
+  #         - image: registry.acme.com/sales
+  #           commands: [[dbt, run], [dbt, test], [dbt, build], [dbt, seed]]
+  #         - image: ghcr.io/carolsimone/continuo-python-runtime-postgres
+  #           commands: [[continuo-runtime, validation-op]]
+  #       warehouse_verify:
+  #         - image: registry.acme.com/sales
+  #           commands: [[dbt, compile], [dbt, parse], [dbt, seed]]
+  policy: null
   # The forward proxy the worker's connection to execution-controller goes
   # through. The worker tunnels through it with CONNECT, unopened, and trusts
   # only the worker certificate authority: a proxy that inspects the traffic

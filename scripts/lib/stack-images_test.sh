@@ -170,6 +170,12 @@ assert "the message names the image, its three tries and docker's last error" "g
 assert "the message does not blame an expired image" "! grep -q 'expire' '$tmp/out'"
 assert "a pull that fails three times tags nothing" "! grep -q '^tag' '$tmp/log'"
 
+# The connection to the registry closed in the middle of a blob's request, as
+# ghcr did in a CI run: docker's error ends in EOF, which a later try gets past.
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" \
+  'STUB_ERROR=failed to copy: httpReadSeeker: failed open: failed to do request: Get "https://ghcr.io/v2/acme/ci-images/blobs/sha256:5e5ddba2af43741065824e47707b9fb2d5c9ffe57c70fbf2a17575df131135f3": EOF'
+assert "a pull whose connection closed (EOF) is tried three times" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 3 ]"
+
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" \
   "STUB_ERROR=Error response from daemon: failed to resolve reference \"$ui\": $ui: not found"
 assert "an image the registry answers not found for fails on its first try" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 1 ] && ! grep -q '^sleep' '$tmp/log'"

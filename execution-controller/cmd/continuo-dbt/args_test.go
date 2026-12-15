@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,4 +99,31 @@ func TestParseArgs_RefusesWhatItDoesNotUnderstand(t *testing.T) {
 		var usage usageError
 		assert.True(t, errors.As(err, &usage), "%s: %v", name, err)
 	}
+}
+
+// The worker reads the command continuo-dbt runs with recipe.WrappedCommand,
+// to check it against the customer's policy file, and continuo-dbt finds its
+// command the same way, so the two can never read different commands from one
+// argument list.
+func TestParseArgs_FindsTheCommandTheWorkerChecks(t *testing.T) {
+	for _, argv := range [][]string{
+		{"--", "dbt", "run"},
+		{"--workdir=/work", "--", "dbt", "seed", "--select", "fx"},
+		{"--workdir", "/work", "--full-refresh", "analytics.fx", "--", "dbt", "seed", "--select", "fx"},
+		{"--workdir=/work", "--empty-seed=postgres", "--", "dbt", "seed", "--", "x"},
+		{"--manifest=/t/m.json", "--compiled-code=/t/c.tar", "--", "dbt", "compile", "--profiles-dir", "/project"},
+		{"--workdir=/work", "--overlay=/o", "--delete-list=/d", "--", "--", "dbt"},
+	} {
+		got, err := parseArgs(argv)
+		require.NoError(t, err, "%v", argv)
+		_, command, ok := recipe.WrappedCommand(argv)
+		require.True(t, ok, "%v", argv)
+		assert.Equal(t, got.command, command, "%v", argv)
+	}
+
+	// An argument list with no separator names no command, for either.
+	_, err := parseArgs([]string{"--workdir=/work", "dbt", "run"})
+	require.Error(t, err)
+	_, _, ok := recipe.WrappedCommand([]string{"--workdir=/work", "dbt", "run"})
+	assert.False(t, ok)
 }

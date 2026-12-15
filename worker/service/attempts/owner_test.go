@@ -17,11 +17,13 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/policytest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -449,8 +451,26 @@ type rig struct {
 	files *fakeFiles
 	// record is the owner's local record (WithRecord).
 	record *logLines
+	// policy is the customer's policy file the owner reads (WithPolicy),
+	// which starts as testPolicy.
+	policy *policytest.Fake
 	// stop stops the owner, as the worker's stop does.
 	stop context.CancelFunc
+}
+
+// testPolicy is the customer's policy file of these tests: the logins and
+// the CSV source go to the team image prefix acme and continuo's own
+// repositories, to run dbt and continuo-runtime.
+func testPolicy() policy.File {
+	entries := []policy.Entry{
+		{Image: "acme", Commands: [][]string{{"dbt"}, {"continuo-runtime"}}},
+		{Image: "ghcr.io/carolsimone", Commands: [][]string{{"dbt"}, {"continuo-runtime"}}},
+	}
+	f, err := policy.New(map[string][]policy.Entry{"warehouse": entries, "warehouse_verify": entries, "csv_source": entries})
+	if err != nil {
+		panic(err)
+	}
+	return f
 }
 
 // testRules are the worker's rules as the chart sets them for these tests'
@@ -517,7 +537,8 @@ func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config, opts ...attemp
 }
 
 // startWithOutputs is startWith with the owner handing outputs over through
-// outputs. The owner follows testRules unless opts set other rules, and
+// outputs. The owner follows testRules and reads the rig's policy file,
+// holding testPolicy, unless opts set others, and
 // writes its local record, as JSON, to the rig's record. Once the test ends,
 // it fails if a line of the record went to the owner's own log instead.
 func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs ports.Outputs, opts ...attempts.Option) rig {
@@ -543,15 +564,16 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 	if cfg.CreateTries > 0 {
 		base.CreateTries = cfg.CreateTries
 	}
+	file := holdingTestPolicy()
 	logs, record := &logLines{}, &logLines{}
 	o := attempts.New(base, jobs, slog.New(slog.NewJSONHandler(logs, nil)), append([]attempts.Option{
-		attempts.WithRules(testRules), attempts.WithRecord(slog.New(slog.NewJSONHandler(record, nil)))}, opts...)...)
+		attempts.WithRules(testRules), attempts.WithPolicy(file), attempts.WithRecord(slog.New(slog.NewJSONHandler(record, nil)))}, opts...)...)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	t.Cleanup(func() { assert.Empty(t, logs.events(), "every line with an event is the local record's") })
 	require.NoError(t, o.Restore(ctx))
 	go o.Run(ctx, files, outputs)
-	return rig{owner: o, jobs: jobs, files: files, record: record, stop: cancel}
+	return rig{owner: o, jobs: jobs, files: files, record: record, policy: file, stop: cancel}
 }
 
 func run(number uint64, att, name string) protocol.Intent {
@@ -559,7 +581,8 @@ func run(number uint64, att, name string) protocol.Intent {
 		Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: name, Kind: recipe.KindTask, Project: "sales",
 			Labels: map[string]string{"app": "dbt-job"}, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},
 			Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@" + teamDigest, Profile: recipe.ProfileBase,
-				Roles: []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}}}}}}}
+				Command: []string{"dbt", "run"},
+				Roles:   []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}}}}}}}
 }
 
 // next returns the next message the owner hands the connector.
@@ -1023,4 +1046,11 @@ func TestAFailedInitContainersBlockIsNotTheRecordsBlock(t *testing.T) {
 	assert.Empty(t, rec.ResultBlock)
 	assert.Equal(t, block, rec.Containers[0].ResultBlock)
 	assert.Contains(t, r.files.logs["a-1"], "checking", "the failed init container's log is the attempt's")
+}
+
+// holdingTestPolicy is a policy port that holds testPolicy.
+func holdingTestPolicy() *policytest.Fake {
+	file := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
+	file.Hold(testPolicy())
+	return file
 }

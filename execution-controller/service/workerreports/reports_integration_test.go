@@ -989,3 +989,38 @@ func TestExit_ARefusalIsCountedByItsRuleOnceAndFailsRecipeRefused(t *testing.T) 
 		})
 	}
 }
+
+// A recipe the customer's policy file refuses (policy_refused) fails its
+// attempt recipe_refused, which run-controller never retries; a Run the
+// worker refused because it had no policy file (not_ready) fails it
+// worker_not_ready, an infrastructure failure run-controller retries, and
+// the task.status.updated:v1 row says so, with the worker's text.
+func TestExit_APolicyRefusalAndANotReadyWorkerFailWithTheirReasons(t *testing.T) {
+	for _, c := range []struct {
+		refusal pkgmodel.WorkerRefusal
+		text    string
+		reason  pkgmodel.FailureReason
+		class   pkgmodel.FailureClass
+	}{
+		{pkgmodel.WorkerRefusalPolicyRefused, "refused (policy_refused): role warehouse may not go to registry.acme.com/tools: container dbt-job runs `dbt run` in it",
+			pkgmodel.FailureReasonRecipeRefused, pkgmodel.FailureClassInvalid},
+		{pkgmodel.WorkerRefusalNotReady, "worker not ready, check policy_file failed: the policy file (ConfigMap continuo-worker-policy, key policy.yaml) is missing",
+			pkgmodel.FailureReasonWorkerNotReady, pkgmodel.FailureClassInfra},
+	} {
+		t.Run(string(c.refusal), func(t *testing.T) {
+			f := newFixture(t)
+			d := f.handed(t)
+			rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: c.refusal,
+				PlatformText: c.text, Digest: "sha256:" + string(c.refusal), Intent: 7, DoneUpTo: 7}
+
+			require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+
+			reports := f.reports(t)
+			require.Len(t, reports, 1)
+			assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+			assert.Equal(t, string(c.reason), reports[0].FailureReason)
+			assert.Equal(t, string(c.class), reports[0].FailureClass)
+			assert.Equal(t, c.text, reports[0].ErrorMessage)
+		})
+	}
+}

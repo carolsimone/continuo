@@ -3,6 +3,8 @@ package main
 import (
 	"regexp"
 	"strings"
+
+	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
 // options are the program's arguments: the options before the first "--", and
@@ -46,19 +48,12 @@ func (o *options) fields() map[string]*string {
 // an option: an option a newer continuo adds must never be taken for a
 // shortening of one this program knows.
 func parseArgs(argv []string) (options, error) {
-	split := -1
-	for i, a := range argv {
-		if a == "--" {
-			split = i
-			break
-		}
-	}
-	if split < 0 {
+	opts, command, ok := recipe.WrappedCommand(argv)
+	if !ok {
 		return options{}, usageError{"no -- before the command"}
 	}
 	var o options
 	fields := o.fields()
-	opts := argv[:split]
 	for i := 0; i < len(opts); i++ {
 		name, value, inline := strings.Cut(opts[i], "=")
 		field, known := fields[name]
@@ -76,7 +71,7 @@ func parseArgs(argv []string) (options, error) {
 		*field = value
 		o.workdirSet = o.workdirSet || field == &o.workdir
 	}
-	o.command = argv[split+1:]
+	o.command = command
 	switch {
 	case len(o.command) == 0:
 		return options{}, usageError{"no command after --"}
