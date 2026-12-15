@@ -4,11 +4,11 @@ import logging
 import os
 import shutil
 import subprocess
-import sys
 import tarfile
 
 import boto3
 
+from dbt_upload.compile import COMPILED_CODE_ARCHIVE
 from dbt_upload.paths import build_dir
 
 logger = logging.getLogger(__name__)
@@ -83,43 +83,19 @@ def upload_manifest(
     return True
 
 
-# The compile Job's outputs step (s3-sidecar's compiled_code.py), which the
-# image copies from the s3-sidecar image. It writes each node's compiled code
-# into one archive, one member per node named as a compile Job's object is.
-COMPILED_CODE_SCRIPT = "/compiled_code.py"
-
-# How long the outputs step may run for one project.
-COMPILED_CODE_TIMEOUT_SECONDS = 600
-
-
 def upload_compiled_code(s3_client, project_dir: str, bucket: str, release_id: str) -> bool:
-    """Store each node's compiled code of the project's filtered manifest at
+    """Store each node's compiled code at
     <project>/<release_id>/compiled/<unique_id>.sql (.py for a Python model),
-    beside its manifest, where a compile Job's outputs are stored: the compile
-    Job's own outputs step writes the archive, and each member is stored as an
-    object of its own, as execution-controller stores it. A validation Job
-    reads a node's compiled SQL from there, so a release built on this
-    baseline can validate a node of this project. Returns True on success.
+    beside its manifest, where a compile Job's outputs are stored: each member
+    of the archive continuo-dbt wrote in the project's build directory when it
+    compiled the project (compile_project), as the compile Job's compile
+    container writes it, is stored as an object of its own, as
+    execution-controller stores it. A validation Job reads a node's compiled
+    SQL from there, so a release built on this baseline can validate a node of
+    this project. Returns True on success.
     """
     project_name = os.path.basename(project_dir)
-    archive = os.path.join(build_dir(project_dir), "compiled-code.tar")
-    env = {
-        **os.environ,
-        "COMPILE_MANIFEST_PATH": os.path.join(build_dir(project_dir), "manifest.json"),
-        "COMPILED_CODE_ARCHIVE": archive,
-    }
-    try:
-        result = subprocess.run(
-            [sys.executable, COMPILED_CODE_SCRIPT], env=env, capture_output=True, text=True,
-            timeout=COMPILED_CODE_TIMEOUT_SECONDS, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        logger.error("Writing the compiled code of %s failed: %s", project_name, exc)
-        return False
-    if result.returncode != 0:
-        logger.error("Writing the compiled code of %s failed (exit %d): %s",
-                     project_name, result.returncode, (result.stderr or "").strip())
-        return False
+    archive = os.path.join(build_dir(project_dir), COMPILED_CODE_ARCHIVE)
     prefix = f"{project_name}/{release_id}/compiled/"
     try:
         with tarfile.open(archive, mode="r:") as tf:

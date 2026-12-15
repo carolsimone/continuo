@@ -179,11 +179,14 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 // ending execution-controller does not know leaves the reason to the exit
 // code. The parse cache's state is read from the record's files
 // (parseCacheFacts), and so are a required input the worker's stage-in step
-// did not stage and an output the worker did not store (fileFacts). A main container that failed naming one of fullRefreshReasons,
-// seedLoadMacroReasons or loadRefusedReasons on its termination message (the
-// container's message) decides the attempt's reason, as continuo-dbt names
-// why it refused a seed's load; Deployment.Observe keeps that reason only for
-// an attempt whose dispatch runs that step.
+// did not stage and an output the worker did not store (fileFacts). A main
+// container that failed naming one of fullRefreshReasons, seedLoadMacroReasons
+// or loadRefusedReasons on its termination message (the container's message)
+// decides the attempt's reason, as continuo-dbt names why it refused a seed's
+// load, and so does the first init container that failed naming one of
+// compiledCodeReasons, as continuo-dbt in a compile's compile container names
+// why it could not write the compiled code archive; Deployment.Observe keeps
+// that reason only for an attempt that runs that step.
 func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 	f := AttemptFacts{JobSucceeded: r.JobSucceeded, WorkerStop: WorkerStopOwnEnd}
 	r.parseCacheFacts(&f)
@@ -220,6 +223,10 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 			f.FailedContainer = c.Name
 			if main == nil || !main.Terminated {
 				c.endFacts(&f)
+				named, ok := namedReason(c.Message, compiledCodeReasons)
+				if ok && f.Reason == "" && f.WorkerStop != WorkerStopStopped {
+					f.Reason, f.Message = named, c.Message
+				}
 			}
 		}
 	}

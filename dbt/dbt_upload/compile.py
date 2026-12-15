@@ -33,8 +33,18 @@ def _copy_project(src: str, dst: str) -> None:
                     ignore=lambda d, names: _DBT_OUTPUT_DIRS & set(names) if d == src else set())
 
 
+# continuo-dbt, continuo's own program, which the compile Job's compile
+# container runs `dbt compile` through: once dbt compiled the project, it
+# writes each node's compiled code into one archive from the manifest.
+CONTINUO_DBT = "continuo-dbt"
+
+# The compiled code archive continuo-dbt writes beside the manifest.
+COMPILED_CODE_ARCHIVE = "compiled-code.tar"
+
+
 def compile_project(project_dir: str, base_project_dir: str = BASE_PROJECT_DIR) -> bool:
-    """Run `dbt compile` for project_dir as the project's image compiles it.
+    """Run `dbt compile` for project_dir as the project's image compiles it,
+    through continuo-dbt as the compile Job's compile container runs it.
     Returns True on success.
 
     dbt runs in staged-project under the project's build directory: a copy of
@@ -42,7 +52,8 @@ def compile_project(project_dir: str, base_project_dir: str = BASE_PROJECT_DIR) 
     replaces a base file of the same path), so the manifest holds the same
     root-project macros the compile Job's manifest holds. dbt writes its output
     into the build directory and nothing into project_dir, which may be
-    read-only. A missing base_project_dir fails the project: the manifest would
+    read-only, and continuo-dbt then writes the archive of each node's compiled
+    code there too (COMPILED_CODE_ARCHIVE), which upload_compiled_code stores. A missing base_project_dir fails the project: the manifest would
     lack the base image's macros, and every content_hash computed from it would
     differ from a release's.
     """
@@ -60,7 +71,9 @@ def compile_project(project_dir: str, base_project_dir: str = BASE_PROJECT_DIR) 
     _copy_project(base_project_dir, staged_dir)
     _copy_project(project_dir, staged_dir)
     result = subprocess.run(
-        ["dbt", "compile", "--profiles-dir", ".", "--target-path", target_dir],
+        [CONTINUO_DBT, "--manifest=" + os.path.join(target_dir, "manifest.json"),
+         "--compiled-code=" + os.path.join(target_dir, COMPILED_CODE_ARCHIVE),
+         "--", "dbt", "compile", "--profiles-dir", ".", "--target-path", target_dir],
         cwd=staged_dir,
         capture_output=True,
         text=True,

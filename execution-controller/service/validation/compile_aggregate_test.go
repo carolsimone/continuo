@@ -2,12 +2,14 @@ package validation_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -108,6 +110,48 @@ func TestSettleCompileNode_FailedWithContainer_IncludesFailedContainer(t *testin
 	require.NoError(t, err)
 	require.NotNil(t, outboxRepo.last)
 	assert.Contains(t, string(outboxRepo.last.Payload), `"failed_container":"parse-prod"`)
+}
+
+// A compile whose compile container named why it failed on its termination
+// message carries that reason beside the failed container in its per_node
+// entry, which release-controller reads to tell continuo's own failure from
+// the project's; a failure whose container named no reason carries none.
+func TestSettleCompileNode_CarriesTheReasonTheFailedContainerNamed(t *testing.T) {
+	for msg, want := range map[string]map[string]any{
+		"compiled_code_unwritten: cannot write the compiled code archive /compile-target/compiled-code.tar: disk full": {
+			"failed_container": "compile", "failure_reason": "compiled_code_unwritten"},
+		"Compilation Error in model fct_orders": {"failed_container": "compile"},
+	} {
+		cmd := command.ValidationDeployTask{TenantID: legTenant, ReleaseID: "rel", NodeID: "compile.svc", JobName: "compile-compile.svc", ImageTag: "t"}
+		dep := model.NewCompileDeployment(cmd, nil, time.Now())
+		require.NoError(t, dep.Reserve())
+		require.NoError(t, handToWorker(dep, time.Now()))
+		_, err := dep.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:c1", Containers: []model.ContainerEnd{
+			{Name: "continuo-dbt-setup", Init: true, Terminated: true},
+			{Name: "compile", Init: true, Terminated: true, ExitCode: 3, Message: msg},
+			{Name: "compile-extras"}}})
+		require.NoError(t, err)
+		require.NoError(t, dep.RecordOutcome("failed", "", "", dep.Facts().FailedContainer, time.Now()))
+		outboxRepo := &captureOutbox{}
+
+		err = validation.SettleCompileNodeTerminal(context.Background(), &fakeDepRepo{results: []*model.Deployment{dep}}, outboxRepo,
+			&fakeAggRepo{won: true}, "rel", "compile.svc", "failed", time.Now())
+
+		require.NoError(t, err)
+		require.NotNil(t, outboxRepo.last)
+		var event struct {
+			Payload struct {
+				PerNode []map[string]any `json:"per_node"`
+			} `json:"payload"`
+		}
+		require.NoError(t, json.Unmarshal(outboxRepo.last.Payload, &event))
+		require.Len(t, event.Payload.PerNode, 1)
+		node := event.Payload.PerNode[0]
+		assert.Equal(t, want["failed_container"], node["failed_container"], msg)
+		assert.Equal(t, want["failure_reason"], node["failure_reason"], msg)
+		_, carries := node["failure_reason"]
+		assert.Equal(t, want["failure_reason"] != nil, carries, "%s: a failure whose container named no reason carries none", msg)
+	}
 }
 
 // TestSettleCompileNode_AllOk_OmitsFailedContainer verifies a successful

@@ -15,14 +15,27 @@ func TestParseArgs_ReadsEachOptionInBothForms(t *testing.T) {
 	} {
 		got, err := parseArgs(argv)
 		require.NoError(t, err, "%v", argv)
-		assert.Equal(t, options{workdir: "/work", overlay: "/shared/overlay", deleteList: "/shared/del",
+		assert.Equal(t, options{workdir: "/work", workdirSet: true, overlay: "/shared/overlay", deleteList: "/shared/del",
 			command: []string{"dbt", "seed"}}, got, "%v", argv)
 	}
 
 	got, err := parseArgs([]string{"--workdir=/work", "--full-refresh=Analytics.Fx", "--project-dir=-dbt", "--", "dbt", "seed", "--select", "fx"})
 	require.NoError(t, err)
-	assert.Equal(t, options{workdir: "/work", fullRefresh: "Analytics.Fx", projectDir: "-dbt",
+	assert.Equal(t, options{workdir: "/work", workdirSet: true, fullRefresh: "Analytics.Fx", projectDir: "-dbt",
 		command: []string{"dbt", "seed", "--select", "fx"}}, got, "a value that starts with - stays a value")
+}
+
+// The archive's options are read as every other option, and --workdir may be
+// left out: the command then runs where the program starts.
+func TestParseArgs_ReadsTheArchiveOptionsWithOrWithoutAWorkdir(t *testing.T) {
+	got, err := parseArgs([]string{"--manifest=/t/manifest.json", "--compiled-code", "/t/compiled-code.tar", "--", "dbt", "compile"})
+	require.NoError(t, err)
+	assert.Equal(t, options{manifest: "/t/manifest.json", compiledCode: "/t/compiled-code.tar", command: []string{"dbt", "compile"}}, got)
+
+	got, err = parseArgs([]string{"--workdir=/work", "--overlay=/o", "--manifest=/t/m.json", "--compiled-code=/t/c.tar", "--", "dbt", "compile"})
+	require.NoError(t, err)
+	assert.Equal(t, options{workdir: "/work", workdirSet: true, overlay: "/o", manifest: "/t/m.json", compiledCode: "/t/c.tar",
+		command: []string{"dbt", "compile"}}, got)
 }
 
 // --workdir given with no value is a workdir that is not an absolute path,
@@ -31,6 +44,7 @@ func TestParseArgs_AnEmptyWorkdirIsGiven(t *testing.T) {
 	got, err := parseArgs([]string{"--workdir=", "--", "dbt"})
 	require.NoError(t, err)
 	assert.Equal(t, "", got.workdir)
+	assert.True(t, got.workdirSet)
 }
 
 // In the --option value form, a word that looks like an option is not taken
@@ -71,7 +85,11 @@ func TestParseArgs_RefusesWhatItDoesNotUnderstand(t *testing.T) {
 		"unknown option":                       {"--workdir=/work", "--a-step-of-a-newer-continuo", "--", "dbt"},
 		"option without its value":             {"--workdir=/work", "--full-refresh", "--", "dbt"},
 		"an abbreviation of an option":         {"--workdir=/work", "--full=analytics.fx", "--", "dbt"},
-		"no workdir":                           {"--overlay=/o", "--", "dbt"},
+		"an overlay without a workdir":         {"--overlay=/o", "--", "dbt"},
+		"a full refresh without a workdir":     {"--full-refresh=analytics.fx", "--", "dbt"},
+		"a seed load without a workdir":        {"--seed-load=trino", "--", "dbt"},
+		"a manifest without an archive":        {"--manifest=/t/manifest.json", "--", "dbt"},
+		"an archive without a manifest":        {"--compiled-code=/t/compiled-code.tar", "--", "dbt"},
 		"a delete list without an overlay":     {"--workdir=/work", "--delete-list=/d", "--", "dbt"},
 		"a project dir without a full refresh": {"--workdir=/work", "--project-dir=dbt", "--", "dbt"},
 		"a word that is no option":             {"--workdir=/work", "stray", "--", "dbt"},

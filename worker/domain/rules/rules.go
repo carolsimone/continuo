@@ -28,6 +28,13 @@
 //     container, outside a Job that runs a fix's code; otherwise a container whose
 //     command nothing checks could write a file the container with the login
 //     then runs. A recipe that breaks it is refused with folder_refused.
+//   - Stamped outputs: the worker stamps only a file that it, or a container
+//     with a secret role, wrote. A recipe that names a stamp name for an
+//     output whose scratch folder a container writes that carries no secret
+//     role and is none of the worker's own steps is refused with
+//     stamp_refused, in every Job, one that runs a fix's code included: the
+//     stamp would vouch for a file a command nothing checks may have written,
+//     which a container with the login in another Job then reads as matching.
 package rules
 
 import (
@@ -67,9 +74,9 @@ type Rules struct {
 // every image is named by a sha256 digest (image_without_digest), every image
 // lies under an allowed repository (image_not_allowed), the Job's deadline is
 // at most MaxDeadlineSeconds (deadline_over_cap), every role of a container
-// maps to a Secret for the Job's project (unknown_secret_role), and the
-// shared folders (Folders). The zero Rules allow no image, no deadline and no
-// role.
+// maps to a Secret for the Job's project (unknown_secret_role), the shared
+// folders (Folders) and the stamped outputs (Stamps). The zero Rules allow no
+// image, no deadline and no role.
 func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 	for _, c := range r.Containers {
 		if _, digest, _ := strings.Cut(c.Image, "@"); !sha256Digest.MatchString(digest) {
@@ -103,7 +110,10 @@ func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 			}
 		}
 	}
-	return rs.Folders(r)
+	if refusal, refused := rs.Folders(r); refused {
+		return refusal, true
+	}
+	return rs.Stamps(r)
 }
 
 // allowed reports whether the image lies under one of AllowedImages; an image
@@ -153,6 +163,27 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 						"container %s writes the folder %s, which container %s reads with the role %s",
 						writer.Name, m.Scratch, reader.Name, missing)}, true
 				}
+			}
+		}
+	}
+	return Refusal{}, false
+}
+
+// Stamps returns the refusal of r, and true, when r names a stamp name for an
+// output whose scratch folder a container writes that carries no secret role
+// and is not one of the worker's own steps, in any Job, one that runs a fix's
+// code included: stamp_refused, naming the first such container, in the order
+// of r's containers, the folder and the output.
+func (rs Rules) Stamps(r recipe.Recipe) (Refusal, bool) {
+	for _, writer := range r.Containers {
+		if len(writer.Roles) > 0 || rs.copyStep(writer) {
+			continue
+		}
+		for _, out := range r.Outputs {
+			if out.StampName.Named() && writes(writer, out.Scratch) {
+				return Refusal{Rule: pkgmodel.WorkerRefusalStampRefused, Text: fmt.Sprintf(
+					"container %s writes the folder %s, which holds the output %s the recipe asks to stamp, and it carries no secret role",
+					writer.Name, out.Scratch, out.ID)}, true
 			}
 		}
 	}

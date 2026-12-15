@@ -62,14 +62,23 @@ func TestSeedBuildPod_AFixsSeedBuildGetsContinuoDbtFromContinuosImage(t *testing
 	assertNoContinuoDbtSetup(t, plain)
 }
 
-func TestCompilePod_AFixsCompileGetsContinuoDbtFromContinuosImage(t *testing.T) {
+// Every compile gets continuo-dbt from continuo's image: the compile
+// container writes the compiled code archive through it, and in a fix's
+// compile every team-image container works on a copy of the project through
+// it. No other container mounts the program.
+func TestCompilePod_EveryCompileGetsContinuoDbtFromContinuosImage(t *testing.T) {
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v1.2.3")
 	r := compileRecipeOf(t, withOverlay(withParseLeg(compileParams())))
 	assertContinuoDbtSetup(t, r, "compile", "compile-extras", "parse-prod", "parse-prod-rehearsal",
 		"parse-candidate", "parse-candidate-rehearsal")
-	for _, name := range []string{"overlay", "extras-script", "parse-prod-check", "parse-candidate-check", "outputs"} {
+	for _, name := range []string{"overlay", "extras-script", "parse-prod-check", "parse-candidate-check"} {
 		assert.NotContains(t, mountsOf(containerNamed(t, r, name)), "continuo-bin /continuo-bin ro", name)
 	}
 
-	assertNoContinuoDbtSetup(t, compileRecipeOf(t, withParseLeg(compileParams())))
+	r = compileRecipeOf(t, withParseLeg(compileParams()))
+	assertContinuoDbtSetup(t, r, "compile")
+	for _, name := range []string{"extras-script", "compile-extras", "parse-prod", "parse-prod-rehearsal", "parse-prod-check",
+		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"} {
+		assert.NotContains(t, mountsOf(containerNamed(t, r, name)), "continuo-bin /continuo-bin ro", name)
+	}
 }

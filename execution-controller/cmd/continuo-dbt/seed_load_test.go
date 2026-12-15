@@ -17,7 +17,7 @@ import (
 func TestParseArgs_ReadsTheSeedLoadOfTrinoOnly(t *testing.T) {
 	got, err := parseArgs([]string{"--workdir=/work", "--seed-load=trino", "--project-dir=dbt", "--", "dbt", "seed"})
 	require.NoError(t, err)
-	assert.Equal(t, options{workdir: "/work", seedLoad: "trino", projectDir: "dbt", command: []string{"dbt", "seed"}}, got)
+	assert.Equal(t, options{workdir: "/work", workdirSet: true, seedLoad: "trino", projectDir: "dbt", command: []string{"dbt", "seed"}}, got)
 
 	for _, argv := range [][]string{
 		{"--workdir=/work", "--seed-load=duckdb", "--", "dbt", "seed"},

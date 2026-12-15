@@ -76,7 +76,7 @@ const (
 	RejectReasonCompileFailed RejectReason = "compile_failed"
 	// RejectReasonParseRehearsalFailed — a container of the compile pod's parse-export leg failed (the export, the rehearsal or the check of a context), so the project does not re-parse under run-pod conditions; not a SQL error.
 	RejectReasonParseRehearsalFailed RejectReason = "parse_rehearsal_failed"
-	// RejectReasonArtifactUploadFailed — the compile pod could not receive or publish its files (the worker's stage-in or stage-out step, the outputs container that writes the compiled code archive, or the upload container of a compile Job an earlier version created before the upgrade, failed); continuo's own failure, which no change to the dbt project fixes.
+	// RejectReasonArtifactUploadFailed — the compile pod could not receive or publish its files (the worker's stage-in or stage-out step or the copy of continuo-dbt into the pod failed, continuo-dbt in the compile container could not write the compiled code archive (compiled_code_unwritten), or the upload container of a compile Job an earlier version created before the upgrade failed); continuo's own failure, which no change to the dbt project fixes.
 	RejectReasonArtifactUploadFailed RejectReason = "artifact_upload_failed"
 	// RejectReasonInvalidSQL — topology-controller's parser could not read a node's compiled SQL.
 	RejectReasonInvalidSQL RejectReason = "invalid_sql"
@@ -680,6 +680,8 @@ const (
 	WorkerRefusalDeadlineOverCap WorkerRefusal = "deadline_over_cap"
 	// WorkerRefusalFolderRefused — a container that does not carry every secret role of a container with a role writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
 	WorkerRefusalFolderRefused WorkerRefusal = "folder_refused"
+	// WorkerRefusalStampRefused — the recipe names a stamp name for an output whose scratch folder a container writes that carries no secret role and is not one of the worker's own steps, in any Job, one that runs a fix's code included; the worker stamps only a file that it, or a container with a secret role, wrote, so it creates no Job.
+	WorkerRefusalStampRefused WorkerRefusal = "stamp_refused"
 	// WorkerRefusalUnknownSecretRole — a container of the recipe names a secret role the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the recipe's project, or an api_secret Secret its project may not use, so the worker creates no Job.
 	WorkerRefusalUnknownSecretRole WorkerRefusal = "unknown_secret_role"
 )
@@ -696,6 +698,7 @@ func WorkerRefusals() []WorkerRefusal {
 		WorkerRefusalImageNotAllowed,
 		WorkerRefusalDeadlineOverCap,
 		WorkerRefusalFolderRefused,
+		WorkerRefusalStampRefused,
 		WorkerRefusalUnknownSecretRole,
 	}
 }
@@ -720,6 +723,8 @@ func (v WorkerRefusal) IsValid() bool {
 	case WorkerRefusalDeadlineOverCap:
 		return true
 	case WorkerRefusalFolderRefused:
+		return true
+	case WorkerRefusalStampRefused:
 		return true
 	case WorkerRefusalUnknownSecretRole:
 		return true
@@ -1290,7 +1295,7 @@ const (
 	FailureClassTask FailureClass = "task"
 	// FailureClassResource — the pod ran out of a node resource; it was killed for memory or evicted.
 	FailureClassResource FailureClass = "resource"
-	// FailureClassInfra — the attempt was lost to the platform; its node, its Job or its record is gone, Kubernetes refused its Job, or the dependents check could not reach the warehouse.
+	// FailureClassInfra — the attempt was lost to the platform; its node, its Job or its record is gone, Kubernetes refused its Job, the dependents check could not reach the warehouse, or continuo-dbt could not write a compile's compiled code archive.
 	FailureClassInfra FailureClass = "infra"
 	// FailureClassStart — the pod could not start its containers (an image pull, a missing Secret or ConfigMap, a container the runtime could not create).
 	FailureClassStart FailureClass = "start"
@@ -1407,6 +1412,8 @@ const (
 	FailureReasonFullRefreshUndefined FailureReason = "full_refresh_undefined"
 	// FailureReasonWarehouseUnreachable — the dependents check could not connect to the warehouse; nothing was dropped.
 	FailureReasonWarehouseUnreachable FailureReason = "warehouse_unreachable"
+	// FailureReasonCompiledCodeUnwritten — dbt compiled the release's project, and continuo-dbt, in the compile Job's compile container, could not write the compiled code archive from the manifest dbt wrote (the manifest cannot be read, names a node whose unique_id cannot name a file, or the archive cannot be written); continuo's own failure, which release-controller rejects as artifact_upload_failed.
+	FailureReasonCompiledCodeUnwritten FailureReason = "compiled_code_unwritten"
 )
 
 // FailureReasons returns every value in contract.yaml declaration order.
@@ -1447,6 +1454,7 @@ func FailureReasons() []FailureReason {
 		FailureReasonSeedFullRefreshUndefined,
 		FailureReasonFullRefreshUndefined,
 		FailureReasonWarehouseUnreachable,
+		FailureReasonCompiledCodeUnwritten,
 	}
 }
 
@@ -1522,6 +1530,8 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonFullRefreshUndefined:
 		return true
 	case FailureReasonWarehouseUnreachable:
+		return true
+	case FailureReasonCompiledCodeUnwritten:
 		return true
 	}
 	return false
@@ -1599,6 +1609,8 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonFullRefreshUndefined:
 		return FailureClassInvalid
 	case FailureReasonWarehouseUnreachable:
+		return FailureClassInfra
+	case FailureReasonCompiledCodeUnwritten:
 		return FailureClassInfra
 	}
 	return ""

@@ -4,6 +4,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/carolsimone/continuo/pkg/compileleg"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
@@ -19,7 +20,7 @@ const (
 	continuoDbtDir            = "/continuo-bin"
 	continuoDbtPath           = continuoDbtDir + "/continuo-dbt"
 	continuoDbtInImage        = "/continuo-dbt"
-	continuoDbtSetupContainer = "continuo-dbt-setup"
+	continuoDbtSetupContainer = compileleg.ContinuoDbtSetupContainer
 )
 
 // withContinuoDbt makes continuo-dbt reach p: it adds the setup init

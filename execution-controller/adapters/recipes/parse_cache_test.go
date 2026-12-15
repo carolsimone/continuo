@@ -181,9 +181,8 @@ func TestTheLoginIsTheSameInEveryDbtContainer(t *testing.T) {
 	for _, name := range []string{"compile", "parse-prod", "parse-prod-rehearsal", "parse-candidate", "parse-candidate-rehearsal"} {
 		containers["compile initContainer "+name] = containerNamed(t, compile, name)
 	}
-	// The compile extras, the parse checks and the outputs container run no dbt
-	// and name no login.
-	for _, name := range []string{"extras-script", "compile-extras", "parse-prod-check", "parse-candidate-check", "outputs"} {
+	// The compile extras and the parse checks run no dbt and name no login.
+	for _, name := range []string{"extras-script", "compile-extras", "parse-prod-check", "parse-candidate-check"} {
 		assert.Empty(t, containerNamed(t, compile, name).Roles, name)
 	}
 	for label, c := range containers {

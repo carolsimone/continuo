@@ -1,6 +1,7 @@
 package redis
 
 import (
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/release-controller/service/handlers"
 )
@@ -20,6 +21,10 @@ type stageNodeResultDTO struct {
 	// that failed first, one of the names pkg/compileleg declares. Empty for
 	// successes and for non-compile legs.
 	FailedContainer string `json:"failed_container,omitempty"`
+
+	// FailureReason is the failure_reason the failed container named on its
+	// termination message, sent only when it named one.
+	FailureReason string `json:"failure_reason,omitempty"`
 
 	// DependentsCheck is what the dependents check of a seed found in the warehouse,
 	// sent on the seed-build leg's entry of a seed that asked for one.
@@ -43,6 +48,7 @@ func stageNodeResultsToInput(in []stageNodeResultDTO) []handlers.NodeResult {
 			RunResultsURI:   n.RunResultsURI,
 			DurationMS:      n.DurationMS,
 			FailedContainer: n.FailedContainer,
+			FailureReason:   pkgmodel.FailureReason(n.FailureReason),
 			DependentsCheck: n.DependentsCheck.ToDomain(),
 		}
 	}

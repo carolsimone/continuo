@@ -216,6 +216,28 @@ func TestEveryOutputIsHandedOverWithItsStamps(t *testing.T) {
 	assert.Contains(t, ends[0].Detail, "tar")
 }
 
+// An output whose recipe names no stamp name is handed over with no stamp,
+// so a container with a secret role that stages it in later is refused it:
+// the worker vouches only for what it stamped.
+func TestAnOutputThatNamesNoStampNameIsHandedOverWithNoStamp(t *testing.T) {
+	f := newFixture(t, files.Config{})
+	extras := []byte(`{"seeds": {}}`)
+	require.NoError(t, f.spool.Hold("c-1", "compile-extras", bytes.NewReader(extras), 1<<20))
+
+	ends := f.svc.Store(context.Background(), "c-1", []recipe.File{{ID: "compile-extras"}}, nil)
+	require.Len(t, ends, 1)
+	require.Equal(t, pkgmodel.WorkerFileStateStored, ends[0].State, ends[0].Detail)
+	assert.Empty(t, f.store.stampsOf("c-1", "compile-extras"))
+
+	var kept string
+	for _, made := range f.store.stampsOf("c-1", "compile-extras") {
+		kept = made.Stamp
+	}
+	f.store.stamped("candidate", extras, "v1", kept)
+	_, err := f.svc.OpenInput(context.Background(), f.stampedCompiledSQL(jobX), podX)
+	require.ErrorIs(t, err, ports.ErrStampMismatch, "no stamp is kept beside it")
+}
+
 // A worker that holds no stamp key it can use serves no input that must match its
 // stamp and hands over no output it cannot stamp.
 func TestAWorkerWithoutAStampKeyChecksAndStampsNothing(t *testing.T) {

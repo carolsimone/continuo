@@ -57,6 +57,14 @@ func TestARecipeOfOneMainContainerIsFollowable(t *testing.T) {
 	require.NoError(t, compile().Check(), "a fix's compile whose outputs, an archive among them, are each stamped")
 }
 
+// An output may name no stamp name: the worker hands it over with no stamp,
+// as a file no container with a secret role may read as stamped.
+func TestAnOutputThatNamesNoStampNameIsFollowable(t *testing.T) {
+	r := compile()
+	r.Outputs = append(r.Outputs, recipe.File{ID: "compile-extras", Scratch: "dbt-logs", Name: "compile-extras.json"})
+	require.NoError(t, r.Check())
+}
+
 // A member of an archive is stamped under the archive's stamp name, with the
 // member's name after its path: the name a validation's recipe gives the
 // node's compiled SQL that the compile's archive held.
@@ -126,9 +134,6 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 			r.Outputs = []recipe.File{{ID: "m", Scratch: "dbt-logs", Name: "m.json", CacheKey: "k", StampName: recipe.StampName{Path: "m.json"}}}
 		},
 		"a cache key that is too long": func(r *recipe.Recipe) { r.Inputs[0].CacheKey = strings.Repeat("k", recipe.MaxCacheKeyBytes+1) },
-		"an output that names no stamp": func(r *recipe.Recipe) {
-			r.Outputs = []recipe.File{{ID: "m", Scratch: "dbt-logs", Name: "m.json"}}
-		},
 		"an input marked as an archive": func(r *recipe.Recipe) { r.Inputs[0].Archive = true },
 		"a stamp release with no path": func(r *recipe.Recipe) {
 			r.Inputs[0].StampName = recipe.StampName{Release: "rel-1"}

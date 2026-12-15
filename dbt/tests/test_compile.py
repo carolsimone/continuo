@@ -58,8 +58,10 @@ class TestCompileProject:
         assert seen["cwd"] == str(build_root / "service-1" / "staged-project")
         assert seen["files"] == ["dbt_project.yml", "macros/generate_schema_name.sql", "models/table_a.sql"]
         assert seen["argv"] == [
-            "dbt", "compile", "--profiles-dir", ".", "--target-path", str(build_root / "service-1"),
-        ]
+            "continuo-dbt", "--manifest=" + str(build_root / "service-1" / "manifest.json"),
+            "--compiled-code=" + str(build_root / "service-1" / "compiled-code.tar"),
+            "--", "dbt", "compile", "--profiles-dir", ".", "--target-path", str(build_root / "service-1"),
+        ], "dbt compiles through continuo-dbt, which writes the compiled code archive beside the manifest"
         assert os.path.isdir(seen["cwd"])
 
     @patch("dbt_upload.compile.subprocess.run")

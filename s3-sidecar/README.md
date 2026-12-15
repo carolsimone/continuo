@@ -1,17 +1,17 @@
 # s3-sidecar
 One sentence per line, so git merges edits to different sentences.
 
-`s3-sidecar` is continuo's own image for the steps of a Job's pod that are not dbt: it holds four Python scripts, no dbt, and no third-party package.
+`s3-sidecar` is continuo's own image for the steps of a Job's pod that are not dbt: it holds three Python scripts, no dbt, and no third-party package.
 Despite its name it reaches no object store: the worker stages each file a step reads into the pod and stages out each file it writes, so no step holds storage keys.
 execution-controller names the image in the recipes it writes (`S3_SIDECAR_IMAGE`, see `execution-controller/adapters/recipes/pod.go`), and the worker runs it.
 
 ## Scripts
 
-Each script is copied to the image's root and runs as one plain command of a container.
+Each script is copied to the image's root and runs as one plain command of a container; the image has no default command.
+The compile Job's compiled code archive is written by continuo-dbt in the `compile` container (`execution-controller/cmd/continuo-dbt`), not by this image.
 
 | Script | Where it runs | What it does |
 |---|---|---|
-| `compiled_code.py` | the compile Job's `outputs` container | Reads the manifest dbt wrote (`COMPILE_MANIFEST_PATH`) and writes every node's compiled code into one tar archive (`COMPILED_CODE_ARCHIVE`), the same bytes for the same manifest. It is the image's default command. |
 | `compile_extras.py` | copied into `/shared` by the compile Job's `extras-script` container, then run by the team image's own Python | Writes `compile-extras.json`: each seed's file hash, header and column types, the project's flags and the installed dbt versions. It needs PyYAML, which dbt brings. |
 | `overlay_unpacker.py` | the `overlay` init container of a fix's compile and seed-build Jobs | Extracts a fix's overlay archive (`OVERLAY_ARCHIVE`) into `OVERLAY_DEST`, refusing unsafe member names, and writes the paths the fix removes to `OVERLAY_DELETE_LIST`. |
 | `parse_rehearsal_check.py` | the compile Job's `parse-<context>-check` init containers | Reads the parse rehearsal's dbt log and fails the pod (exit 42, 43 or 45) when the exported parse cache could not be used. `dbt/tests/test_parse_rehearsal.py` pins its markers against a real dbt. |

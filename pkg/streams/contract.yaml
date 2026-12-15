@@ -332,7 +332,7 @@ vocabularies:
       - value: artifact_upload_failed
         const: ArtifactUploadFailed
         healable: false
-        description: the compile pod could not receive or publish its files (the worker's stage-in or stage-out step, the outputs container that writes the compiled code archive, or the upload container of a compile Job an earlier version created before the upgrade, failed); continuo's own failure, which no change to the dbt project fixes.
+        description: the compile pod could not receive or publish its files (the worker's stage-in or stage-out step or the copy of continuo-dbt into the pod failed, continuo-dbt in the compile container could not write the compiled code archive (compiled_code_unwritten), or the upload container of a compile Job an earlier version created before the upgrade failed); continuo's own failure, which no change to the dbt project fixes.
       - value: invalid_sql
         const: InvalidSQL
         healable: true
@@ -638,6 +638,9 @@ vocabularies:
       - value: folder_refused
         const: FolderRefused
         description: a container that does not carry every secret role of a container with a role writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
+      - value: stamp_refused
+        const: StampRefused
+        description: the recipe names a stamp name for an output whose scratch folder a container writes that carries no secret role and is not one of the worker's own steps, in any Job, one that runs a fix's code included; the worker stamps only a file that it, or a container with a secret role, wrote, so it creates no Job.
       - value: unknown_secret_role
         const: UnknownSecretRole
         description: a container of the recipe names a secret role the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the recipe's project, or an api_secret Secret its project may not use, so the worker creates no Job.
@@ -910,7 +913,7 @@ vocabularies:
         description: the pod ran out of a node resource; it was killed for memory or evicted.
       - value: infra
         const: Infra
-        description: the attempt was lost to the platform; its node, its Job or its record is gone, Kubernetes refused its Job, or the dependents check could not reach the warehouse.
+        description: the attempt was lost to the platform; its node, its Job or its record is gone, Kubernetes refused its Job, the dependents check could not reach the warehouse, or continuo-dbt could not write a compile's compiled code archive.
       - value: start
         const: Start
         description: the pod could not start its containers (an image pull, a missing Secret or ConfigMap, a container the runtime could not create).
@@ -1069,3 +1072,7 @@ vocabularies:
         const: WarehouseUnreachable
         class: infra
         description: the dependents check could not connect to the warehouse; nothing was dropped.
+      - value: compiled_code_unwritten
+        const: CompiledCodeUnwritten
+        class: infra
+        description: dbt compiled the release's project, and continuo-dbt, in the compile Job's compile container, could not write the compiled code archive from the manifest dbt wrote (the manifest cannot be read, names a node whose unique_id cannot name a file, or the archive cannot be written); continuo's own failure, which release-controller rejects as artifact_upload_failed.

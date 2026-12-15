@@ -381,7 +381,8 @@ While maintenance mode is on, the queue advance activates only the release check
 This section applies to `dbt` releases only: a Python release never emits `compile.requested:v1` (see the `POST /releases` and Manifest-set assembly sections above), so it never produces this event either.
 ```
 status=failed:
-  decode per_node (one entry per compile unit; node_id = project name)
+  decode per_node (one entry per compile unit; node_id = project name; failure_reason, when the
+    failed container named one, typed as model.FailureReason)
   RecordStageResults("compile", per_node results)
   reason = "recipe_refused" (not healable) when the event says recipe_refused (the worker refused the
            compile's recipe before its Job ran), with the event's error_detail as the detail; else
@@ -389,17 +390,22 @@ status=failed:
      any entry's failed_container is a parse-export container (compileleg.IsParseContainer:
        parse-<ctx>, parse-<ctx>-rehearsal, parse-<ctx>-check) → "parse_rehearsal_failed"
      any entry's failed_container is a step that moves the pod's files (compileleg.IsFileStep:
-       the worker's "stage-in" and "stage-out", "outputs", and "upload" of a compile Job
-       an earlier version created before the upgrade) → "artifact_upload_failed"
-     otherwise (failed_container empty, "compile", "compile-extras", "overlay" or "extras-script") → "compile_failed"
-  detail = the fixed sentence of compileRejection (parse-* / file steps), else the event's error_detail,
+       the worker's "stage-in" and "stage-out", "continuo-dbt-setup" (the copy of
+       continuo-dbt into the pod), and "upload" of a compile Job an earlier
+       version created before the upgrade) → "artifact_upload_failed"
+     any entry's failure_reason is "compiled_code_unwritten" (continuo-dbt, in the "compile"
+       container, could not write the compiled code archive) → "artifact_upload_failed"
+     otherwise (failed_container empty, "compile" with no reason, "compile-extras", "overlay"
+       or "extras-script") → "compile_failed"
+  detail = the fixed sentence of compileRejection (parse-* / file steps / compiled_code_unwritten),
+           else the event's error_detail,
            else SummarizeCompileFailure(failing nodes) = "dbt compile failed for: <project> and <project>"
   Reject(reason, detail, failing_nodes=[node_id of failed entries])
   emit release.rejected:v1 {release_id, stage="compile", reason, error_detail=detail, failing_nodes,
        per_node[{node_id, status, dbt_log_uri, run_results_uri}], repo, commit_sha,
        code_bundle_uri=""} (empty: no parse has happened yet)
        (stage stays "compile" for all three reasons; the failed_container
-        attribution is what discriminates parse_rehearsal_failed and
+        attribution and its failure_reason are what discriminate parse_rehearsal_failed and
         artifact_upload_failed — continuo-internal, never a model defect — from
         compile_failed. remediation excludes both from heal evidence: a
         rehearsal-gate miss is a project *property*, not something a model

@@ -545,19 +545,22 @@ func (d *Deployment) AwaitingResult() bool {
 // reports whether it added anything. A full refresh reason (fullRefreshReasons)
 // counts only for a production attempt whose dispatch overrides the seed's full
 // refresh setting, a seed load macro reason (seedLoadMacroReasons) only for a
-// production attempt marked for the seed load macro, and seed_load_refused
-// (loadRefusedReasons) for either; otherwise the container's own message
-// stays, without the reason.
+// production attempt marked for the seed load macro, seed_load_refused
+// (loadRefusedReasons) for either, and compiled_code_unwritten
+// (compiledCodeReasons) only for a compile; otherwise the container's own
+// message stays, without the reason.
 func (d *Deployment) Observe(f AttemptFacts) bool {
+	production := d.mode == ModeProduction
 	for _, step := range []struct {
 		reasons []pkgmodel.FailureReason
 		runs    bool
 	}{
-		{fullRefreshReasons, d.command.OverridesFullRefreshSetting},
-		{seedLoadMacroReasons, d.command.SeedLoadMacro},
-		{loadRefusedReasons, d.command.SeedLoadMacro || d.command.OverridesFullRefreshSetting},
+		{fullRefreshReasons, production && d.command.OverridesFullRefreshSetting},
+		{seedLoadMacroReasons, production && d.command.SeedLoadMacro},
+		{loadRefusedReasons, production && (d.command.SeedLoadMacro || d.command.OverridesFullRefreshSetting)},
+		{compiledCodeReasons, d.mode == ModeCompile},
 	} {
-		if slices.Contains(step.reasons, f.Reason) && (d.mode != ModeProduction || !step.runs) {
+		if slices.Contains(step.reasons, f.Reason) && !step.runs {
 			f.Reason = ""
 		}
 	}

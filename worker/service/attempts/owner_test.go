@@ -993,7 +993,7 @@ func TestAnAttemptWhoseInitContainerFailedDeliversThatContainersLog(t *testing.T
 			{Name: "extras-script", StartedAt: &at, Terminated: true, FinishedAt: &at},
 			{Name: "compile", StartedAt: &at, Terminated: true, ExitCode: 2, FinishedAt: &at},
 		},
-		Main: attempt.Container{Name: "outputs"}}}}
+		Main: attempt.Container{Name: "compile-extras"}}}}
 	r.jobs.setInitLog("job-1", "extras-script", "copied the compile extras script")
 	r.jobs.setInitLog("job-1", "compile", "Compilation Error in model fct_orders\n  column x does not exist")
 	r.jobs.set("job-1", failed, "")

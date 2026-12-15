@@ -250,13 +250,16 @@ func encodeInputs(inputs []recipe.File) string {
 }
 
 // encodeOutputs is the Job's note of the recipe's outputs: each one's id,
-// whether it is optional, the name it is stamped under and whether it is an
-// archive.
+// whether it is optional, the name it is stamped under, when it names one,
+// and whether it is an archive.
 func encodeOutputs(outputs []recipe.File) string {
 	notes := make([]fileNote, 0, len(outputs))
 	for _, f := range outputs {
-		notes = append(notes, fileNote{ID: f.ID, Optional: f.Optional, Archive: f.Archive,
-			StampName: &stampNote{Release: f.StampName.Release, Path: f.StampName.Path}})
+		note := fileNote{ID: f.ID, Optional: f.Optional, Archive: f.Archive}
+		if f.StampName.Named() {
+			note.StampName = &stampNote{Release: f.StampName.Release, Path: f.StampName.Path}
+		}
+		notes = append(notes, note)
 	}
 	return encodeNotes(notes)
 }

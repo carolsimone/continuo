@@ -44,30 +44,39 @@ func compileRecipeOf(t *testing.T, p legParams) recipe.Recipe {
 	return r
 }
 
-// The compile container runs the project's compile command as its one plain
-// command, with the warehouse login, and dbt writes the manifest straight into
-// the compile-target scratch folder and its log into dbt-target, the only
-// volumes the container mounts.
-func TestCompilePod_TheCompileContainerRunsTheCompileCommandAsItIs(t *testing.T) {
+// archiveSteps are the options of continuo-dbt that make the compile
+// container write the compiled code archive beside the manifest.
+var archiveSteps = []string{"--manifest=/compile-target/manifest.json", "--compiled-code=/compile-target/compiled-code.tar"}
+
+// The compile container runs the project's compile command through
+// continuo-dbt, with no --workdir, in the image's own project, as one plain
+// command, with the warehouse login: dbt writes the manifest straight into the
+// compile-target scratch folder and its log into dbt-target, and continuo-dbt
+// then writes the compiled code archive beside the manifest. The worker's
+// copy of continuo-dbt runs first, and the last step, the compile extras, is
+// the pod's main container.
+func TestCompilePod_TheCompileContainerRunsTheCompileCommandThroughContinuoDbt(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	c := testBuilder()
 	p := compileParams()
 	spec := legRecipeOf(t, c, compileLeg, p)
 
-	assert.Equal(t, []string{"extras-script", "compile", "compile-extras"}, containerNames(initsOf(spec)))
-	assert.Equal(t, "outputs", spec.Main().Name)
-	assert.Equal(t, []string{"shared", "dbt-target", "compile-target"}, scratchNames(spec))
+	assert.Equal(t, []string{"continuo-dbt-setup", "extras-script", "compile"}, containerNames(initsOf(spec)))
+	assert.Equal(t, "compile-extras", spec.Main().Name)
+	assert.Equal(t, []string{"shared", "dbt-target", "compile-target", "continuo-bin"}, scratchNames(spec))
 
 	compile := containerNamed(t, spec, "compile")
 	assert.Equal(t, "carolsimone/core:abc123", compile.Image)
-	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, compile.Command)
+	assert.Equal(t, slices.Concat([]string{"/continuo-bin/continuo-dbt"}, archiveSteps,
+		[]string{"--", "dbt", "compile", "--profiles-dir", "/project"}), compile.Command,
+		"without a fix nothing is copied: dbt compiles the image's own project")
 	assert.Equal(t, []recipe.EnvVar{
 		{Name: "DBT_TARGET_PATH", Value: "/compile-target"},
 		{Name: "DBT_LOG_PATH", Value: "/dbt-target/compile-log"},
 	}, compile.Env, "dbt writes its target and its log only into scratch folders")
 	assert.Equal(t, wantLogin(), compile.Roles)
-	assert.Equal(t, []string{"compile-target /compile-target", "dbt-target /dbt-target"}, mountsOf(compile),
-		"without an overlay the compile container reads nothing another container wrote")
+	assert.Equal(t, []string{"compile-target /compile-target", "dbt-target /dbt-target", "continuo-bin /continuo-bin ro"}, mountsOf(compile),
+		"without an overlay the compile container reads nothing another container wrote but the worker's copy of continuo-dbt")
 }
 
 // The compile extras run in a team-image container of their own, after the
@@ -117,28 +126,38 @@ func TestCompilePod_TheExtrasReadTheProjectTheCompileCommandNames(t *testing.T) 
 	}
 }
 
-// The outputs container, with no storage keys, reads the manifest from the
-// compile's scratch folder and writes each node's compiled code into one
-// archive in the shared folder; the plan names the manifest, the archive and
-// the compile extras as the outputs the worker stages out, and no parse cache
-// without a candidate schema.
-func TestCompilePod_TheOutputsContainerWritesTheCompiledCodeArchive(t *testing.T) {
+// The compiled code archive lies beside the manifest in compile-target, which
+// only the compile container writes, so the worker stamps both, and no
+// container of the pod writes the archive but the one with the login. The
+// compile extras, which the compile-extras container writes with no role,
+// name no stamp name. The plan names no parse cache without a candidate
+// schema, and no container of its own copies the files out.
+func TestCompilePod_OnlyTheCompileContainerWritesWhatTheWorkerStamps(t *testing.T) {
+	for name, p := range map[string]legParams{"without a fix": compileParams(), "a fix's compile": withOverlay(compileParams())} {
+		plan, err := compilePod(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+		require.NoError(t, err, name)
+		ids := []string{}
+		for _, f := range plan.outputs {
+			ids = append(ids, f.ID+" "+f.Scratch+"/"+f.Name)
+		}
+		assert.Equal(t, []string{"manifest compile-target/manifest.json", "compiled-code compile-target/compiled-code.tar",
+			"compile-extras shared/compile-extras.json"}, ids, name)
+		stamped := map[string]bool{}
+		for _, f := range plan.outputs {
+			stamped[f.ID] = f.StampName.Named()
+		}
+		assert.Equal(t, map[string]bool{"manifest": true, "compiled-code": true, "compile-extras": false}, stamped, name)
+		var writers []string
+		for _, c := range plan.pod.recipe().Containers {
+			if slices.ContainsFunc(c.Mounts, func(m recipe.Mount) bool { return m.Scratch == "compile-target" && !m.ReadOnly }) {
+				writers = append(writers, c.Name)
+			}
+		}
+		assert.Equal(t, []string{"compile"}, writers, name)
+		assert.NotContains(t, containerNames(plan.pod.recipe().Containers), "outputs", name)
+	}
 	plan, err := compilePod(compileParams(), []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	require.NoError(t, err)
-	outputs := containerNamed(t, plan.pod.recipe(), "outputs")
-	assert.Equal(t, []string{"python", "/compiled_code.py"}, outputs.Command)
-	assert.Equal(t, []recipe.EnvVar{
-		{Name: "COMPILE_MANIFEST_PATH", Value: "/compile-target/manifest.json"},
-		{Name: "COMPILED_CODE_ARCHIVE", Value: "/shared/compiled-code.tar"},
-	}, outputs.Env)
-	assert.Equal(t, []string{"shared /shared", "compile-target /compile-target ro"}, mountsOf(outputs))
-	assert.Empty(t, outputs.Roles, "the outputs container names no role")
-	ids := []string{}
-	for _, f := range plan.outputs {
-		ids = append(ids, f.ID+" "+f.Scratch+"/"+f.Name)
-	}
-	assert.Equal(t, []string{"manifest compile-target/manifest.json", "compiled-code shared/compiled-code.tar",
-		"compile-extras shared/compile-extras.json"}, ids)
 	assert.Empty(t, plan.inputs)
 }
 
@@ -149,7 +168,7 @@ func TestCompilePod_RespectsS3SidecarImageEnv(t *testing.T) {
 	p := withParseLeg(compileParams())
 	spec := legRecipeOf(t, c, compileLeg, p)
 	// env override used verbatim, NOT DOCKERHUB_USERNAME-prefixed
-	for _, name := range []string{"extras-script", "parse-prod-check", "parse-candidate-check", "outputs"} {
+	for _, name := range []string{"extras-script", "parse-prod-check", "parse-candidate-check"} {
 		assert.Equal(t, "ghcr.io/acme/s3-sidecar:v2", containerNamed(t, spec, name).Image, name)
 	}
 }
@@ -170,10 +189,11 @@ func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testi
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	spec := compileRecipeOf(t, withParseLeg(compileParams()))
 
-	assert.Equal(t, []string{"extras-script", "compile", "compile-extras",
+	assert.Equal(t, []string{"continuo-dbt-setup", "extras-script", "compile", "compile-extras",
 		"parse-prod", "parse-prod-rehearsal", "parse-prod-check",
-		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"}, containerNames(initsOf(spec)))
-	assert.Equal(t, []string{"shared", "dbt-target", "compile-target", "parse-prod-target", "parse-candidate-target"}, scratchNames(spec))
+		"parse-candidate", "parse-candidate-rehearsal"}, containerNames(initsOf(spec)))
+	assert.Equal(t, "parse-candidate-check", spec.Main().Name, "the last step is the pod's main container")
+	assert.Equal(t, []string{"shared", "dbt-target", "compile-target", "parse-prod-target", "parse-candidate-target", "continuo-bin"}, scratchNames(spec))
 
 	schema := []recipe.EnvVar{{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_rel_1"}}
 	for _, ctx := range []struct {
@@ -241,7 +261,8 @@ func TestCompilePod_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *testing.T
 	team := []string{"compile", "compile-extras", "parse-prod", "parse-prod-rehearsal", "parse-candidate", "parse-candidate-rehearsal"}
 	assert.Equal(t, []string{"continuo-dbt-setup", "overlay", "extras-script", "compile", "compile-extras",
 		"parse-prod", "parse-prod-rehearsal", "parse-prod-check",
-		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"}, containerNames(initsOf(spec)))
+		"parse-candidate", "parse-candidate-rehearsal"}, containerNames(initsOf(spec)))
+	assert.Equal(t, "parse-candidate-check", spec.Main().Name)
 	wantVolumes := []string{"shared", "dbt-target", "compile-target", "workdir-compile", "workdir-compile-extras",
 		"parse-prod-target", "workdir-parse-prod", "workdir-parse-prod-rehearsal",
 		"parse-candidate-target", "workdir-parse-candidate", "workdir-parse-candidate-rehearsal", "continuo-bin"}
@@ -256,8 +277,8 @@ func TestCompilePod_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *testing.T
 	assert.Equal(t, []string{"shared /shared"}, mountsOf(overlay))
 
 	stage := []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay", "--delete-list=/shared/overlay-delete-paths", "--"}
-	assert.Equal(t, slices.Concat(stage, []string{"dbt", "compile", "--profiles-dir", "/project"}),
-		containerNamed(t, spec, "compile").Command)
+	assert.Equal(t, slices.Concat(stage[:len(stage)-1], archiveSteps, []string{"--", "dbt", "compile", "--profiles-dir", "/project"}),
+		containerNamed(t, spec, "compile").Command, "the compile container writes the archive from the manifest of the fixed project")
 	assert.Equal(t, slices.Concat(stage, []string{"python3", "/shared/compile_extras.py",
 		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
 		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}),
@@ -310,6 +331,7 @@ func TestCompilePod_NamesItsContainersAsReleaseControllerReadsThem(t *testing.T)
 		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"}
 	for _, c := range spec.Containers {
 		assert.Equal(t, slices.Contains(parseExport, c.Name), compileleg.IsParseContainer(c.Name), c.Name)
+		assert.Equal(t, c.Name == "continuo-dbt-setup", compileleg.IsFileStep(c.Name),
+			"%s: only continuo's own steps move the compile Job's files: the worker's stage steps and the copy of continuo-dbt", c.Name)
 	}
-	assert.Equal(t, compileleg.OutputsContainer, spec.Main().Name)
 }

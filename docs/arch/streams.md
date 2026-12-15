@@ -319,7 +319,7 @@ The vocabularies that carry a failure or the status of an attempt are:
   says why an attempt failed — `exit_code` (`task`); `oom_killed`, `evicted`
   (`resource`); `node_lost`, `job_missing`, `worker_offline`, `worker_not_ready`,
   `control_plane_unavailable`, `attempt_lost`, `create_failed`,
-  `warehouse_unreachable` (`infra`); `image_pull`, `invalid_image`,
+  `warehouse_unreachable`, `compiled_code_unwritten` (`infra`); `image_pull`, `invalid_image`,
   `missing_config`, `create_container` (`start`); `start_timeout`,
   `deadline_exceeded` (`timeout`); `dbt_nothing_to_do`, `invalid_node_type`,
   `malformed_dispatch`, `job_name_collision`, `recipe_refused`, `image_contract_mismatch`,
@@ -566,7 +566,9 @@ stream:
   `invalid`, an optional one is left out) and `folder_refused` (a container
   that does not carry every secret role of a container with a role writes a
   scratch folder that container reads, outside a Job that runs a fix's
-  code, read as `recipe_refused`).
+  code, read as `recipe_refused`) and `stamp_refused` (the recipe names a
+  stamp name for an output whose scratch folder a container without a secret
+  role writes, in any Job, read as `recipe_refused`).
   It travels as `refusal` on the `Exit` message whose ending is
   `refused`.
 - **`worker_file_state`** (`model.WorkerFileState`) — what became of one file an attempt's recipe names: for an input the worker stages into the pod, `staged`, `absent` (the store holds no file where execution-controller keeps it: the Job runs without an optional input and does not start without a required one), `refused` (the worker refused it because it does not match its stamp, `stamp_mismatch`: the Job runs without an optional one and does not start without a required one) or `failed` (the worker or execution-controller could not be reached in time, or the file could not be written); for an output it stages out of the pod, `stored` (execution-controller stored it where it keeps it) or `missing` (the containers did not write it, the stage-out step did not run, or storing it took longer than the wait).
@@ -1328,6 +1330,11 @@ the lowest id as `error_detail`, such as
 warehouse_verify, which the worker's settings (WORKER_SECRET_ROLES) map to no
 Secret for the project sales`; release-controller rejects the release
 `recipe_refused`, which is not healable, with that sentence in its detail.
+A `compile.completed:v1` node entry names the container that failed first as
+`failed_container` and, when that container named why on its termination
+message, the reason as `failure_reason`: `compiled_code_unwritten`, continuo-dbt
+in the `compile` container could not write the compiled code archive, which
+release-controller rejects `artifact_upload_failed`, not healable.
 
 **`task.dispatch:v1`** — dispatches one attempt of one task, from `run-controller` to
 execution-controller (group `execution-controller-task-dispatch`).

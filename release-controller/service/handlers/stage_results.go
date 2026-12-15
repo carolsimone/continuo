@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
@@ -24,6 +25,11 @@ type NodeResult struct {
 	// that failed first, one of the names pkg/compileleg declares. Empty
 	// for successes and for non-compile legs.
 	FailedContainer string
+
+	// FailureReason is why FailedContainer failed, when it named a reason on
+	// its termination message (compiled_code_unwritten from the compile
+	// container); empty otherwise.
+	FailureReason pkg_model.FailureReason
 
 	// DependentsCheck is what the seed's report dependents check found in the warehouse.
 	// Nil for any node whose result carries no findings.

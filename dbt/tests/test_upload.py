@@ -11,10 +11,10 @@ and skipped by default. Run them inside the dbt-compile-and-load container:
     -e POSTGRES_PASSWORD=continuo \
     dbt-compile-and-load uv run --with pytest pytest tests/test_upload.py -v -m integration
 """
+import io
 import json
 import os
 import subprocess
-import sys
 import tarfile
 import uuid
 
@@ -509,39 +509,6 @@ def test_all_valid_projects_upload_canonical(s3):
 
 
 @pytest.mark.integration
-def test_the_compile_jobs_outputs_step_writes_each_nodes_compiled_code(tmp_path):
-    """The compile Job's steps as its containers run them: `dbt compile` as a
-    plain command with its target path in DBT_TARGET_PATH, then the DEPLOYED
-    /compiled_code.py, which writes the archive the worker stages out. Every
-    model of the project is a member <unique_id>.sql, and each member holds
-    exactly the file dbt wrote for the node under the target's compiled/
-    folder."""
-    project_dir = os.path.join(PROJECTS_DIR, "service-1")
-    target = tmp_path / "compile-target"
-    compiled = subprocess.run(
-        ["dbt", "compile", "--profiles-dir", "."],
-        cwd=project_dir, capture_output=True, text=True, env={**os.environ, "DBT_TARGET_PATH": str(target)},
-    )
-    assert compiled.returncode == 0, f"dbt compile failed:\n{compiled.stdout}\n{compiled.stderr}"
-    manifest = json.loads((target / "manifest.json").read_text())
-
-    archive = tmp_path / "compiled-code.tar"
-    env = {**os.environ, "COMPILE_MANIFEST_PATH": str(target / "manifest.json"), "COMPILED_CODE_ARCHIVE": str(archive)}
-    written = subprocess.run([sys.executable, "/compiled_code.py"], capture_output=True, text=True, env=env)
-    assert written.returncode == 0, f"compiled_code failed:\n{written.stderr}"
-
-    with tarfile.open(archive, mode="r:") as tf:
-        members = {m.name: tf.extractfile(m).read() for m in tf.getmembers()}
-    models = {uid: node for uid, node in manifest["nodes"].items() if node["resource_type"] == "model"}
-    assert models, "service-1 has no model to compile"
-    for uid, node in models.items():
-        assert uid + ".sql" in members, f"no compiled code member for {uid}"
-        dbt_wrote = (target / "compiled" / node["package_name"] / node["original_file_path"]).read_bytes()
-        assert members[uid + ".sql"] == dbt_wrote, f"the member of {uid} differs from the file dbt wrote for it"
-    assert not [n for n in members if n.startswith("seed.")], "a seed has no compiled code"
-
-
-@pytest.mark.integration
 def test_load_uploads_compile_extras_beside_the_manifest(s3, request):
     """`load` compiles a project and uploads its compile-extras.json, written by
     /compile_extras.py with the Python that runs dbt, beside its manifest."""
@@ -583,22 +550,30 @@ def compiled_release(s3, request):
     return release_id, prefix
 
 
+def _archive(path, members):
+    """Write members, by name, as the tar archive at path, as continuo-dbt
+    writes the compiled code archive."""
+    with tarfile.open(path, mode="w:") as tf:
+        for name, body in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tf.addfile(info, io.BytesIO(body))
+
+
 @pytest.mark.integration
 def test_upload_compiled_code_stores_each_nodes_compiled_code_beside_the_manifest(s3, build_root, compiled_release):
-    """A baseline release stores each node's compiled code where a compile
-    Job's outputs are stored, <project>/<release>/compiled/, through the
-    DEPLOYED /compiled_code.py, the compile Job's own outputs step, so a
-    validation Job of a later release can read a production node's compiled
-    SQL."""
+    """A baseline release stores each member of the compiled code archive
+    continuo-dbt wrote when it compiled the project where a compile Job's
+    outputs are stored, <project>/<release>/compiled/, so a validation Job of a
+    later release can read a production node's compiled SQL."""
     from dbt_upload import upload
 
     release_id, prefix = compiled_release
     (build_root / "service-1").mkdir(parents=True)
-    (build_root / "service-1" / "manifest.json").write_text(json.dumps({"nodes": {
-        "model.svc.orders": {"resource_type": "model", "language": "sql", "compiled_code": "select 1"},
-        "model.svc.scores": {"resource_type": "model", "language": "python",
-                             "compiled_code": "def model(dbt, session): ..."},
-    }}))
+    _archive(build_root / "service-1" / "compiled-code.tar", {
+        "model.svc.orders.sql": b"select 1",
+        "model.svc.scores.py": b"def model(dbt, session): ...",
+    })
 
     assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id) is True
 
@@ -609,17 +584,18 @@ def test_upload_compiled_code_stores_each_nodes_compiled_code_beside_the_manifes
 
 
 @pytest.mark.integration
-def test_upload_compiled_code_fails_when_the_outputs_step_fails(s3, build_root, compiled_release, caplog):
-    """A manifest the outputs step cannot read fails the upload with the
-    step's own message, and nothing is stored."""
+def test_upload_compiled_code_fails_when_the_compile_wrote_no_archive(s3, build_root, compiled_release, caplog):
+    """A project whose compile wrote no archive, or one that is no tar archive,
+    fails the upload, and nothing is stored."""
     from dbt_upload import upload
 
     release_id, prefix = compiled_release
     (build_root / "service-1").mkdir(parents=True)
-    (build_root / "service-1" / "manifest.json").write_text("not json")
-
     assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id) is False
-    assert "exit 5" in caplog.text
+
+    (build_root / "service-1" / "compiled-code.tar").write_text("not a tar archive")
+    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id) is False
+    assert "Storing the compiled code of service-1 failed" in caplog.text
     assert _stored_under(s3, prefix) == {}
 
 
@@ -631,9 +607,7 @@ def test_upload_compiled_code_fails_when_a_member_cannot_be_stored(s3, build_roo
 
     release_id, _ = compiled_release
     (build_root / "service-1").mkdir(parents=True)
-    (build_root / "service-1" / "manifest.json").write_text(json.dumps({"nodes": {
-        "model.svc.orders": {"resource_type": "model", "language": "sql", "compiled_code": "select 1"},
-    }}))
+    _archive(build_root / "service-1" / "compiled-code.tar", {"model.svc.orders.sql": b"select 1"})
 
     assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), f"no-such-bucket-{uuid.uuid4().hex[:8]}",
                                        release_id) is False

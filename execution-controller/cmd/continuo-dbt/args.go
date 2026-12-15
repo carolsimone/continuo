@@ -8,13 +8,17 @@ import (
 // options are the program's arguments: the options before the first "--", and
 // the command after it.
 type options struct {
-	workdir     string
-	overlay     string
-	deleteList  string
-	fullRefresh string
-	seedLoad    string
-	projectDir  string
-	command     []string
+	workdir string
+	// workdirSet is true when --workdir is given, with a value or with none.
+	workdirSet   bool
+	overlay      string
+	deleteList   string
+	fullRefresh  string
+	seedLoad     string
+	projectDir   string
+	manifest     string
+	compiledCode string
+	command      []string
 }
 
 // fields maps each option the program knows to the field of o it sets.
@@ -22,6 +26,7 @@ func (o *options) fields() map[string]*string {
 	return map[string]*string{
 		"--workdir": &o.workdir, "--overlay": &o.overlay, "--delete-list": &o.deleteList,
 		"--full-refresh": &o.fullRefresh, "--seed-load": &o.seedLoad, "--project-dir": &o.projectDir,
+		"--manifest": &o.manifest, "--compiled-code": &o.compiledCode,
 	}
 }
 
@@ -32,9 +37,11 @@ func (o *options) fields() map[string]*string {
 // abbreviation of a known one, an option without its value, a bare word) and
 // an empty command are a usageError, as are --delete-list without --overlay,
 // --project-dir without --full-refresh or --seed-load, a --seed-load engine
-// other than seedLoadEngine and no --workdir. No abbreviation is
-// read as an option: an option a newer continuo adds must never be taken for
-// a shortening of one this program knows.
+// other than seedLoadEngine, --overlay, --full-refresh or --seed-load without
+// --workdir (each writes into the project, and only the copy --workdir makes
+// may be written), and --manifest or --compiled-code without the other. No
+// abbreviation is read as an option: an option a newer continuo adds must
+// never be taken for a shortening of one this program knows.
 func parseArgs(argv []string) (options, error) {
 	split := -1
 	for i, a := range argv {
@@ -49,7 +56,6 @@ func parseArgs(argv []string) (options, error) {
 	var o options
 	fields := o.fields()
 	opts := argv[:split]
-	workdirGiven := false
 	for i := 0; i < len(opts); i++ {
 		name, value, inline := strings.Cut(opts[i], "=")
 		field, known := fields[name]
@@ -65,12 +71,10 @@ func parseArgs(argv []string) (options, error) {
 			i++
 		}
 		*field = value
-		workdirGiven = workdirGiven || field == &o.workdir
+		o.workdirSet = o.workdirSet || field == &o.workdir
 	}
 	o.command = argv[split+1:]
 	switch {
-	case !workdirGiven:
-		return options{}, usageError{"--workdir is required"}
 	case len(o.command) == 0:
 		return options{}, usageError{"no command after --"}
 	case o.deleteList != "" && o.overlay == "":
@@ -79,6 +83,10 @@ func parseArgs(argv []string) (options, error) {
 		return options{}, usageError{"--project-dir without --full-refresh or --seed-load"}
 	case o.seedLoad != "" && o.seedLoad != seedLoadEngine:
 		return options{}, usageError{"--seed-load names an engine this continuo-dbt has no seed load for: " + o.seedLoad}
+	case !o.workdirSet && (o.overlay != "" || o.fullRefresh != "" || o.seedLoad != ""):
+		return options{}, usageError{"--overlay, --full-refresh and --seed-load write into the project, which is never changed without --workdir"}
+	case (o.manifest == "") != (o.compiledCode == ""):
+		return options{}, usageError{"--manifest and --compiled-code go together"}
 	}
 	return o, nil
 }

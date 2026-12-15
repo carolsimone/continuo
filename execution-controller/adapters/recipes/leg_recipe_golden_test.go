@@ -202,7 +202,8 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 	}
 	compiled := files(plans["compile"].Recipe.Outputs)
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/manifest.json"}, compiled[model.ManifestOutput].StampName)
-	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compile-extras.json"}, compiled[model.CompileExtrasOutput].StampName)
+	assert.False(t, compiled[model.CompileExtrasOutput].StampName.Named(),
+		"the compile extras, which a container with no role writes, are handed over with no stamp")
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compiled"}, compiled[model.CompiledCodeOutput].StampName)
 	assert.True(t, compiled[model.CompiledCodeOutput].Archive, "the compiled code is stamped member by member")
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/partial_parse.candidate.msgpack"},

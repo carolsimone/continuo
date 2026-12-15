@@ -39,8 +39,7 @@
     "tmp-parse-prod-check",
     "tmp-parse-candidate",
     "tmp-parse-candidate-rehearsal",
-    "tmp-parse-candidate-check",
-    "tmp-outputs"
+    "tmp-parse-candidate-check"
   ],
   "containers": [
     {
@@ -128,6 +127,8 @@
         "--workdir=/work",
         "--overlay=/shared/overlay",
         "--delete-list=/shared/overlay-delete-paths",
+        "--manifest=/compile-target/manifest.json",
+        "--compiled-code=/compile-target/compiled-code.tar",
         "--",
         "dbt",
         "compile",
@@ -526,7 +527,6 @@
     },
     {
       "name": "parse-candidate-check",
-      "init": true,
       "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
       "command": [
         "python",
@@ -563,40 +563,6 @@
         }
       ],
       "profile": "nonroot"
-    },
-    {
-      "name": "outputs",
-      "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
-      "command": [
-        "python",
-        "/compiled_code.py"
-      ],
-      "env": [
-        {
-          "name": "COMPILE_MANIFEST_PATH",
-          "value": "/compile-target/manifest.json"
-        },
-        {
-          "name": "COMPILED_CODE_ARCHIVE",
-          "value": "/shared/compiled-code.tar"
-        }
-      ],
-      "mounts": [
-        {
-          "scratch": "shared",
-          "path": "/shared"
-        },
-        {
-          "scratch": "compile-target",
-          "path": "/compile-target",
-          "read_only": true
-        },
-        {
-          "scratch": "tmp-outputs",
-          "path": "/tmp"
-        }
-      ],
-      "profile": "nonroot"
     }
   ],
   "inputs": [
@@ -619,7 +585,7 @@
     },
     {
       "id": "compiled-code",
-      "scratch": "shared",
+      "scratch": "compile-target",
       "name": "compiled-code.tar",
       "stamp_name": {
         "release": "rel-669e6eb5",
@@ -630,11 +596,7 @@
     {
       "id": "compile-extras",
       "scratch": "shared",
-      "name": "compile-extras.json",
-      "stamp_name": {
-        "release": "rel-669e6eb5",
-        "path": "sales/compile-extras.json"
-      }
+      "name": "compile-extras.json"
     },
     {
       "id": "parse-cache-candidate",

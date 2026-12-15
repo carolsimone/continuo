@@ -12,7 +12,7 @@ func TestIsParseContainer_TellsTheParseExportLegFromTheRestOfTheJob(t *testing.T
 			}
 		}
 	}
-	for _, name := range []string{OverlayContainer, ExtrasScriptContainer, CompileContainer, ExtrasContainer, OutputsContainer,
+	for _, name := range []string{OverlayContainer, ExtrasScriptContainer, CompileContainer, ExtrasContainer,
 		StageInContainer, StageOutContainer, ""} {
 		if IsParseContainer(name) {
 			t.Errorf("%q is not a container of the parse-export leg", name)
@@ -36,11 +36,12 @@ func TestTheContainerNamesOfEachContext(t *testing.T) {
 }
 
 // The steps that move the compile Job's files, continuo's own (the worker's
-// stage-in and stage-out, the outputs container, and the upload container of
-// a compile Job an earlier version created before the upgrade), read as
-// such, and no container that runs the project does.
+// stage-in and stage-out, the copy of continuo-dbt into the pod, and the
+// upload container of a compile Job an earlier version created before the
+// upgrade), read as such, and no container that runs the project does, the
+// compile container that writes the compiled code archive included.
 func TestIsFileStep_TellsContinuosFileStepsFromTheProjectsContainers(t *testing.T) {
-	for _, name := range []string{OutputsContainer, StageInContainer, StageOutContainer, UploadContainer} {
+	for _, name := range []string{StageInContainer, StageOutContainer, ContinuoDbtSetupContainer, UploadContainer} {
 		if !IsFileStep(name) {
 			t.Errorf("%s moves the compile Job's files", name)
 		}

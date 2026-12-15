@@ -543,7 +543,7 @@ to discard a backup it cancels or that fails. topology-controller's reads on
 | `candidate-sql/` (`candidate-sql/<release>/candidate_<node>.json`, a Python node's validation spec) | topology-controller | `s3:PutObject` |
 | | execution-controller (a validation's input, which the worker stages in), agent-remediation | `s3:GetObject` |
 | | release-controller | `s3:DeleteObject`, `s3:ListBucket` |
-| `<project>/<release>/compiled/` (each dbt node's compiled code) | execution-controller (the compile Job's outputs, which the worker stages out) | `s3:PutObject` |
+| `<project>/<release>/compiled/` (each dbt node's compiled code) | execution-controller (the compile Job's compiled code archive, which the worker stages out) | `s3:PutObject` |
 | | execution-controller (a validation's input, which the worker stages in), agent-remediation | `s3:GetObject`, `s3:ListBucket` |
 | `tenants/<tenant>/backups/catalog/` (the backups) | catalog | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, `s3:AbortMultipartUpload` |
 | `tenants/<tenant>/contracts/live/` (the live contracts folder, `<unique id>.odcs.yaml` and `_index.json`) | catalog | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` |
