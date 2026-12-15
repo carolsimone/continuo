@@ -417,6 +417,43 @@ func TestSession_AResumedApprovalRunsTheAnswersRemainingCalls(t *testing.T) {
 		[]domain.Role{got[0].Role, got[1].Role, got[2].Role, got[3].Role, got[4].Role, got[5].Role})
 }
 
+// A refusal in a turn resumed after a reconnect marks the suspended turn's
+// rows, from its question on, and the result stored on resume.
+func TestSession_ARefusalInAResumedTurnMarksTheWholeTurn(t *testing.T) {
+	repo := repositorytest.NewFakeThreadRepository()
+	ctx := context.Background()
+	thread, err := repo.CreateThread(ctx, "alice")
+	require.NoError(t, err)
+	_, err = repo.AppendMessage(ctx, thread.ID, domain.RoleUser, domain.TextContent{Text: "earlier"})
+	require.NoError(t, err)
+	_, err = repo.AppendMessage(ctx, thread.ID, domain.RoleAssistant, domain.TextContent{Text: "done"})
+	require.NoError(t, err)
+	_, err = repo.AppendMessage(ctx, thread.ID, domain.RoleUser, domain.TextContent{Text: "run daily"})
+	require.NoError(t, err)
+	_, err = repo.AppendMessage(ctx, thread.ID, domain.RoleToolCall, domain.ToolCallContent{CallID: "c1", Tool: "schedule_run", Args: map[string]string{"schedule-name": "daily"}})
+	require.NoError(t, err)
+	action := &domain.PendingAction{
+		ID: uuid.New(), ThreadID: thread.ID, Tool: "schedule_run", Args: map[string]string{"schedule-name": "daily"},
+		Summary: "Run `continuo schedule run daily`?", Status: domain.ActionPending,
+		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(5 * time.Minute),
+	}
+	require.NoError(t, repo.CreatePendingAction(ctx, action))
+
+	provider := &scriptedProvider{results: []*ports.TurnResult{refusal("cyber")}}
+	s, sink := answerSession(t, repo, provider, &fakeExecutor{}, map[string]ports.ToolDef{"schedule_run": scheduleRunDef}, thread.ID.String(), nil)
+	waitFor(t, sink, "confirm:Run `continuo schedule run daily`?")
+	s.Confirm(action.ID, true)
+	waitFor(t, sink, "notice:model_refusal")
+
+	got := rows(t, repo, thread.ID)
+	require.Len(t, got, 6)
+	var marks []bool
+	for _, r := range got {
+		marks = append(marks, r.Refused)
+	}
+	assert.Equal(t, []bool{false, false, true, true, true, false}, marks)
+}
+
 // A notice is never in a request, and a resumed thread replays its notices
 // to the person.
 func TestSession_NoticesAreReplayedButNeverSent(t *testing.T) {
