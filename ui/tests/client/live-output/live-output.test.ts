@@ -59,6 +59,48 @@ describe('LiveOutput', () => {
     expect(out.containers[0].cut).toBe(true);
   });
 
+  it("shows dbt's coloured lines without their colour codes", () => {
+    const out = new LiveOutput();
+    out.apply(
+      printed(
+        '1-1',
+        0,
+        '\x1b[0m20:53:07  Running with dbt=1.12.0-b1\n\x1b[0m20:53:08  \x1b[32mCompleted successfully\x1b[0m\n',
+      ),
+    );
+    expect(out.containers[0].text).toBe('20:53:07  Running with dbt=1.12.0-b1\n20:53:08  Completed successfully\n');
+  });
+
+  it('drops a colour code two chunks split, wherever the split falls', () => {
+    const line = 'ok \x1b[1;32mdone\x1b[0m\n';
+    for (let at = 1; at < line.length; at++) {
+      const out = new LiveOutput();
+      out.apply(printed('1-1', 0, line.slice(0, at)));
+      out.apply(printed('1-2', at, line.slice(at)));
+      expect(out.containers[0].text, `split at ${at}`).toBe('ok done\n');
+    }
+  });
+
+  it('keeps text that only looks like a colour code', () => {
+    const out = new LiveOutput();
+    out.apply(printed('1-1', 0, 'list[0m] and \x1b(B and \x1b[é\n'));
+    expect(out.containers[0].text).toBe('list[0m] and \x1b(B and \x1b[é\n');
+  });
+
+  it('shows an unfinished code that no next chunk completes once it is too long to be one', () => {
+    const out = new LiveOutput();
+    const long = '\x1b[' + '1;'.repeat(20);
+    out.apply(printed('1-1', 0, long));
+    expect(out.containers[0].text).toBe(long);
+  });
+
+  it('does not join the start of a code to the output after a gap', () => {
+    const out = new LiveOutput();
+    out.apply(printed('1-1', 0, 'before\n\x1b[3'));
+    out.apply(printed('1-2', 100, '2m after\n'));
+    expect(out.containers[0].text).toBe('before\n… output cut …\n2m after\n');
+  });
+
   it('holds the acceptance, the worker connection and the end', () => {
     const out = new LiveOutput();
     out.apply({ type: 'accepted', at: '2026-12-15T10:00:00.000Z' });

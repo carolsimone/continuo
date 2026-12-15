@@ -29,6 +29,7 @@ The steps of one attempt, from its launch in execution-controller to the report 
 - `domain/attempt` holds the worker's word and text to that table, and the table holds `execution-controller/domain/model` to the same reason and message from the worker's exit record (`ExitRecord.Facts`, `TestTheWorkersWordGivesTheTablesFailureReasonAndMessage`).
 - One state is left out of that table: a pod that succeeded on its own whose Job the Job controller then marked `DeadlineExceeded`, which the worker reads as `none` (`attempt.Observation.Ending`, tested in `domain/attempt`), since the pod finished its work.
 - A missing or invalid setting stops it at startup, naming the variable, and the log never repeats a proxy setting it refused.
+- A Role that does not let it list and watch its Jobs and their pods, or its policy ConfigMap, stops it at startup within a minute, naming the grants the Role must give.
 - It reads its Jobs and their pods from its watch's copy (`ports.Jobs.Observe`), so following them sends the API server no request, and reads them live (`ports.Jobs.ObserveLive`) only where the copy cannot answer and before a step that cannot be undone: the choice to end an attempt by deleting its Job, a Delete tried again after a note or a Delete that failed or after a restart, sealing an exit record, a Stop's choice between ending an attempt and keeping its result, and the end of a Stop's wait.
 
 ## What execution-controller counts on

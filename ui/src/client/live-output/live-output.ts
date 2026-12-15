@@ -26,6 +26,30 @@ const GAP = '… output cut …\n';
 // keeps: the newest, whole lines.
 const DEFAULT_MAX_CHARS = 1_000_000;
 
+// CONTROL is a terminal control sequence (ECMA-48 CSI): ESC [, then parameter
+// bytes, intermediate bytes and one final byte. dbt colours its lines with
+// them (ESC [ 0 m, ESC [ 32 m); the viewer drops them, colours and all.
+const CONTROL = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+
+// UNFINISHED is the start of a control sequence with no final byte yet: a
+// chunk that ends inside one leaves the rest of it to the next chunk.
+const UNFINISHED = /^\x1b(\[[0-?]*[ -/]*)?$/;
+
+// MAX_HELD is the longest unfinished sequence a viewer holds back for the next
+// chunk; a longer one is no colour code, and shows as text.
+const MAX_HELD = 32;
+
+// withoutControls splits text into what a viewer shows, every whole control
+// sequence dropped, and the unfinished sequence it ends with, held back until
+// the next chunk completes it.
+function withoutControls(text: string): { shown: string; held: string } {
+  const esc = text.lastIndexOf('\x1b');
+  if (esc >= 0 && text.length - esc <= MAX_HELD && UNFINISHED.test(text.slice(esc))) {
+    return { shown: text.slice(0, esc).replace(CONTROL, ''), held: text.slice(esc) };
+  }
+  return { shown: text.replace(CONTROL, ''), held: '' };
+}
+
 function bytesOf(base64: string): Uint8Array {
   const raw = atob(base64);
   const out = new Uint8Array(raw.length);
@@ -45,6 +69,9 @@ export class LiveOutput {
   ended: AttemptStatus | null = null;
   cursor = '';
   private decoders = new Map<string, TextDecoder>();
+  // held is, per container, the unfinished control sequence its last chunk
+  // ended with.
+  private held = new Map<string, string>();
 
   constructor(private readonly maxChars = DEFAULT_MAX_CHARS) {}
 
@@ -91,7 +118,9 @@ export class LiveOutput {
       this.decoders.set(name, decoder);
     }
     if (offset > c.next) {
-      // The bytes between were dropped from the live buffer.
+      // The bytes between were dropped from the live buffer, the rest of a
+      // held control sequence with them.
+      this.held.delete(name);
       const rest = decoder.decode();
       if (c.text === '' && rest === '') {
         c.cut = true;
@@ -102,7 +131,9 @@ export class LiveOutput {
       bytes = bytes.slice(c.next - offset);
       offset = c.next;
     }
-    c.text += decoder.decode(bytes, { stream: true });
+    const { shown, held } = withoutControls((this.held.get(name) ?? '') + decoder.decode(bytes, { stream: true }));
+    this.held.set(name, held);
+    c.text += shown;
     c.next = offset + bytes.length;
     if (c.text.length > this.maxChars) {
       let kept = c.text.slice(-this.maxChars);
