@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -306,7 +307,10 @@ func TestAWatchSendsThePiecesThatLandJustBeforeItEnds(t *testing.T) {
 	r.attempt.Status = pkgmodel.AttemptStatusSucceeded
 	r.attempts.Set(r.attempt)
 	late := &lateBuffer{FakeLiveOutputBuffer: r.buffer, arrive: func() {
-		_ = r.buffer.Append(ctx, r.attempt.ID, r.printed(0, "last line\n"))
+		for i := range 300 {
+			_ = r.buffer.Append(ctx, r.attempt.ID, r.printed(uint64(i), "x"))
+		}
+		_ = r.buffer.Append(ctx, r.attempt.ID, r.printed(300, "last line\n"))
 		_ = r.buffer.Append(ctx, r.attempt.ID, model.OutputPiece{Container: "dbt-job", Kind: model.OutputEnded})
 	}}
 	r.svc = liveoutput.New(liveoutput.Config{Poll: 20 * time.Millisecond, ReadWait: 10 * time.Millisecond, Drain: 200 * time.Millisecond},
@@ -318,7 +322,7 @@ func TestAWatchSendsThePiecesThatLandJustBeforeItEnds(t *testing.T) {
 	case <-time.After(wait):
 		t.Fatal("the watch did not end")
 	}
-	assert.Equal(t, "last line\n", w.printed())
+	assert.Equal(t, strings.Repeat("x", 300)+"last line\n", w.printed(), "more pieces than one read returns")
 	events := w.seen()
 	assert.Equal(t, model.OutputEnded, events[len(events)-2].Entry.Kind)
 	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, events[len(events)-1].Ended)

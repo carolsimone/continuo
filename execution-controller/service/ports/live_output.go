@@ -27,7 +27,7 @@ type LiveOutputBuffer interface {
 	// the buffer holds and whose end it does not.
 	Running(ctx context.Context, attempt uuid.UUID) ([]string, error)
 	// Read returns, in order, the entries of the attempt after the cursor
-	// after (from the first, when after is empty), at most a few hundred.
+	// after (from the first, when after is empty), at most 256.
 	// When there is none, it waits up to wait for one, and returns none
 	// when none came. A cursor that is no entry's form is ErrInvalidCursor.
 	Read(ctx context.Context, attempt uuid.UUID, after string, wait time.Duration) ([]model.OutputEntry, error)

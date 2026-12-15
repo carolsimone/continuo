@@ -139,6 +139,19 @@ func RunLiveOutputBufferContract(t *testing.T, newBuffer func(t *testing.T, maxB
 		assert.Equal(t, uint64(12), held.UpTo, "dropping old bytes does not move what it holds up to")
 	})
 
+	t.Run("a read returns at most 256 entries, and the next read the rest", func(t *testing.T) {
+		b, attempt := newBuffer(t, 1<<20), uuid.New()
+		for i := range 300 {
+			require.NoError(t, b.Append(ctx, attempt, printed(uint64(i), "x")))
+		}
+		first, err := b.Read(ctx, attempt, "", 0)
+		require.NoError(t, err)
+		require.Len(t, first, 256)
+		rest, err := b.Read(ctx, attempt, first[255].Cursor, 0)
+		require.NoError(t, err)
+		assert.Len(t, rest, 44)
+	})
+
 	t.Run("a read with nothing new waits for the next piece", func(t *testing.T) {
 		b, attempt := newBuffer(t, 1<<20), uuid.New()
 		require.NoError(t, b.Append(ctx, attempt, printed(0, "one\n")))

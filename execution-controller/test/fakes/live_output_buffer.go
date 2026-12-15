@@ -132,7 +132,7 @@ func (b *FakeLiveOutputBuffer) Read(ctx context.Context, attempt uuid.UUID, afte
 		var out []model.OutputEntry
 		for _, e := range b.output(attempt).entries {
 			_, s, _ := strings.Cut(e.Cursor, "-")
-			if n, _ := strconv.ParseUint(s, 10, 64); n > seq {
+			if n, _ := strconv.ParseUint(s, 10, 64); n > seq && len(out) < 256 {
 				out = append(out, e)
 			}
 		}
