@@ -74,6 +74,20 @@ func (r ProposeResult) Refused() bool {
 	return r.StopReason == StopRefusal
 }
 
+// Ending is how the answer ended, its stop reason and its refusal category,
+// with the defaults of a result that names none: an answer with no stop
+// reason is a fix (StopToolUse), and one with no category names RefusalNone.
+func (r ProposeResult) Ending() (stopReason, category string) {
+	stopReason, category = r.StopReason, r.RefusalCategory
+	if stopReason == "" {
+		stopReason = StopToolUse
+	}
+	if category == "" {
+		category = RefusalNone
+	}
+	return stopReason, category
+}
+
 // AnswerError is the error of a model call the model answered without a fix:
 // the answer ended with StopReason, StopEndTurn when it did not call the
 // request's tool or StopMaxTokens when it was cut off at the token limit. It
@@ -84,6 +98,12 @@ type AnswerError struct {
 	Model      string
 	Usage      TokenUsage
 	Detail     string
+}
+
+// Answer is the answer the error stands for, as the port gives an answer: its
+// model, tokens and stop reason, and no field of a fix.
+func (e *AnswerError) Answer() ProposeResult {
+	return ProposeResult{Model: e.Model, Usage: e.Usage, StopReason: e.StopReason, RefusalCategory: RefusalNone}
 }
 
 func (e *AnswerError) Error() string {

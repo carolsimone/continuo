@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,7 +86,9 @@ func TestAnthropic_RequestOffersAStrictToolAndStreams(t *testing.T) {
 	assert.Equal(t, float64(64000), body["max_tokens"])
 	assert.Equal(t, true, body["stream"])
 	assert.Equal(t, map[string]any{"type": "auto"}, body["tool_choice"])
-	assert.Equal(t, map[string]any{"type": "adaptive"}, body["thinking"])
+	// The thinking summary streams while the model thinks, so a long think
+	// keeps sending data within the idle limit.
+	assert.Equal(t, map[string]any{"type": "adaptive", "display": "summarized"}, body["thinking"])
 	assert.Equal(t, map[string]any{"effort": "high"}, body["output_config"])
 	assert.Equal(t, "You are a data engineering assistant.", body["system"])
 	assert.Equal(t, []any{map[string]any{"role": "user", "content": "Fix the failed model."}}, body["messages"])
@@ -204,6 +207,18 @@ func TestAnthropic_AnAnswerWithNoFixIsAnAnswerError(t *testing.T) {
 			}, *ae)
 		})
 	}
+}
+
+// A complete call of the tool in an answer that did not end with tool_use is
+// no fix: only an answer that ended with its tool call holds a whole one.
+func TestAnthropic_AToolCallIsAFixOnlyWhenTheAnswerEndedWithIt(t *testing.T) {
+	stream := strings.Replace(string(toolCallStream("propose_fix",
+		`{"proposed_sql": "select 1", "rationale": "r", "confidence": "high"}`)), `"stop_reason":"tool_use"`, `"stop_reason":"pause_turn"`, 1)
+	_, err := proposeFrom(t, newStreamServer(t, []byte(stream)))
+	var ae *ports.AnswerError
+	require.ErrorAs(t, err, &ae)
+	assert.Equal(t, ports.StopEndTurn, ae.StopReason)
+	assert.Equal(t, "the answer ended with pause_turn before its propose_fix call was complete", ae.Detail)
 }
 
 // A stream that breaks before message_stop is thrown away: the call fails,

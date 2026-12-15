@@ -424,7 +424,8 @@ The OpenAI providers (`openai`, `openai-compatible`) force the tool and make one
 plain request, `max_tokens` 16000, bounded by 120 seconds.
 The Anthropic provider supports the current Claude models (Haiku 5.5, Sonnet 5.5,
 Opus 5.5 and Fable 5.2), which refuse a forced tool: it offers a `strict` tool with
-`tool_choice` `auto`, asks for adaptive thinking at effort `high`, allows
+`tool_choice` `auto`, asks for adaptive thinking at effort `high` with its summary
+streamed, allows
 `max_tokens` 64000 and streams the answer, stopping a request that sends no data
 for 60 seconds.
 A Model refusal (`stop_reason` `refusal`) hands the cluster over with

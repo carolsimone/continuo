@@ -164,9 +164,8 @@ func nodeTypes(clusters []remediation.Cluster) map[string]string {
 
 // answerCounter returns the function a step's model handle calls with each
 // answer the model gave, which counts its tokens and the answer for a cluster
-// of the type typ: by its model, how it ended and its refusal category. An
-// answer that names no stop reason is a fix, and one that names no category
-// names none.
+// of the type typ: by its model, how it ended and its refusal category
+// (ports.ProposeResult.Ending).
 func (r *Runner) answerCounter(run tryRun, typ string) func(ports.ProposeResult) {
 	tenant, flow := run.snap.Remediation.TenantID, run.snap.Remediation.Flow
 	return func(res ports.ProposeResult) {
@@ -176,13 +175,7 @@ func (r *Runner) answerCounter(run tryRun, typ string) func(ports.ProposeResult)
 		if res.Usage.Output > 0 {
 			r.metrics.Tokens(tenant, flow, typ, ports.TokensOut, res.Usage.Output)
 		}
-		stop, category := res.StopReason, res.RefusalCategory
-		if stop == "" {
-			stop = ports.StopToolUse
-		}
-		if category == "" {
-			category = ports.RefusalNone
-		}
+		stop, category := res.Ending()
 		r.metrics.Answer(tenant, flow, typ, res.Model, stop, category)
 	}
 }

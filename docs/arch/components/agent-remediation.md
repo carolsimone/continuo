@@ -977,15 +977,16 @@ The OpenAI adapters (`openai`, `openai-compatible`) force the tool (`tool_choice
 
 The Anthropic adapter works on the current Claude models, `claude-haiku-5-5` (the chart's default), `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-fable-5-2`, with one request shape for all of them; an install on an older model sets `llm.model` to one of these.
 These models refuse a forced tool with HTTP 400, so the request sends `tool_choice: {type: "auto"}` and marks the tool `strict`, with a schema that closes every object in it (`additionalProperties: false`, `closedSchema`), so the call's fields always match the schema.
-It asks for adaptive thinking (`thinking: {type: "adaptive"}`) at effort `high` (`output_config: {effort: "high"}`), both fixed in code, allows `max_tokens` 64000, the model's thinking included, and streams the answer (`stream: true`).
+It asks for adaptive thinking with its summary shown (`thinking: {type: "adaptive", display: "summarized"}`) at effort `high` (`output_config: {effort: "high"}`), all fixed in code, allows `max_tokens` 64000, the model's thinking included, and streams the answer (`stream: true`).
 The adapter reads the server-sent events and joins the answer in memory at `message_stop`: the answering model and tokens (`message_start`, `message_delta`), how the answer ended (`message_delta`'s `stop_reason` and `stop_details.category`), and the pieces of the input of the request's tool call (`input_json_delta`); thinking and text blocks are read past.
+The thinking summary is asked for so the stream sends data while the model thinks: with the thinking hidden, a thinking block sends nothing between its start and its end, and a long think would trip the idle limit; thinking is billed the same whatever is shown.
 Nothing is stored per piece: the journal stores the request and the complete answer in the prompt step's row.
 No limit bounds the whole Anthropic request: it is stopped when no data comes for 60 seconds, from the request to its headers and then between two reads of the stream, and the step's limit (10 minutes, `runner.DefaultStepTimeout`) bounds it otherwise, so a big model at a high effort can answer for minutes.
 A stream that ends before `message_stop`, one that carries an `error` event (such as `overloaded_error`) and one stopped by the idle limit fail the call, and nothing of the answer is kept.
 
 The Anthropic adapter reads how the answer ended before it reads the content:
 
-- `tool_use` with a call of the request's tool: the fix, a `ProposeResult` whose `StopReason` is `tool_use` and `RefusalCategory` is `none`.
+- `tool_use` with a call of the request's tool: the fix (a call in an answer that ended any other way is not one, and is a `ports.AnswerError` with the stop reason `end_turn` and the detail `the answer ended with <stop_reason> before its <tool> call was complete`), a `ProposeResult` whose `StopReason` is `tool_use` and `RefusalCategory` is `none`.
 - `refusal`, before any output or in the middle of the stream: a **Model refusal**, a result (not an error) whose `StopReason` is `refusal` and `RefusalCategory` the provider's `stop_details.category` (`none` when it is null), with no field of a fix; any partial content is thrown away.
   The response cache keeps it like any answer, so a step that runs again after a lost commit replays it instead of asking the model again, and the runner hands the cluster over with `model_refused` (see "Stage order").
 - `max_tokens`: a `ports.AnswerError` with the stop reason `max_tokens` and the detail `the answer reached the limit of 64000 tokens before its <tool> call was complete`.

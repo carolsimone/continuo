@@ -76,8 +76,9 @@ type ContextOutput struct {
 
 // ErrModelRefused is the error a Model returns for a Model refusal: the model
 // provider declined to answer the request, for its own safety reasons. A
-// prompt step returns it, wrapped or not, and the runner hands the cluster
-// over with model_refused.
+// prompt step stops at it. The runner reads the refusal from the Model it gave
+// the step, whatever the step returns, and hands the cluster over with
+// model_refused.
 var ErrModelRefused = errors.New("the model provider refused the request")
 
 // Model is the handle the runner gives a prompt step for its model call. It

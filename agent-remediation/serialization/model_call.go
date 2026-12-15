@@ -88,7 +88,7 @@ func toolParams(wire []ToolParamWire) []prompt.ToolParam {
 
 // AnswerWire is a model answer as a journal row stores it, with the call's
 // model, token usage and cache flag, and how the answer ended: StopReason and
-// RefusalCategory, which a row written before they were stored leaves empty.
+// RefusalCategory, each empty when the row holds none.
 type AnswerWire struct {
 	ProposedSQL            string     `json:"proposed_sql,omitempty"`
 	ProposedContent        string     `json:"proposed_content,omitempty"`

@@ -560,8 +560,8 @@ func (r *Runner) memberClusters(run tryRun, c remediation.Cluster) []remediation
 // model_refused and the refusal's category in the reason.
 func modelRefused(res ports.ProposeResult) fix.NodeOutcome {
 	category := "no refusal category"
-	if res.RefusalCategory != "" && res.RefusalCategory != ports.RefusalNone {
-		category = "refusal category: " + res.RefusalCategory
+	if _, named := res.Ending(); named != ports.RefusalNone {
+		category = "refusal category: " + named
 	}
 	return fix.NodeOutcome{
 		Status: fix.StatusSkipped,

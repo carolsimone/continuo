@@ -77,7 +77,7 @@ func (m *model) Propose(ctx context.Context, req prompt.ProposeRequest) (ports.P
 			m.tokensIn += ae.Usage.Input
 			m.tokensOut += ae.Usage.Output
 			if m.count != nil {
-				m.count(ports.ProposeResult{Model: ae.Model, Usage: ae.Usage, StopReason: ae.StopReason, RefusalCategory: ports.RefusalNone})
+				m.count(ae.Answer())
 			}
 		}
 		return ports.ProposeResult{}, err

@@ -100,9 +100,12 @@ type anthropicToolChoice struct {
 	Type string `json:"type"`
 }
 
-// anthropicThinking is the request's thinking setting.
+// anthropicThinking is the request's thinking setting. Display summarized
+// streams a summary of the thinking while the model thinks, so a long think
+// keeps sending data within the idle limit; the adapter reads past it.
 type anthropicThinking struct {
-	Type string `json:"type"`
+	Type    string `json:"type"`
+	Display string `json:"display"`
 }
 
 // anthropicOutputConfig is the request's effort level.
@@ -117,28 +120,30 @@ type anthropicUsage struct {
 }
 
 // anthropicEvent is one event of the answer's stream: the fields of every
-// event type the adapter reads, each set only on its own type.
+// event type the adapter reads, each set only on its own type. The nested
+// objects are values, not pointers, so decoding an event allocates only its
+// strings; a null stop_details or category decodes as empty.
 type anthropicEvent struct {
 	Type    string `json:"type"`
-	Message *struct {
+	Message struct {
 		Model string         `json:"model"`
 		Usage anthropicUsage `json:"usage"`
 	} `json:"message"`
 	Index        int `json:"index"`
-	ContentBlock *struct {
+	ContentBlock struct {
 		Type string `json:"type"`
 		Name string `json:"name"`
 	} `json:"content_block"`
-	Delta *struct {
+	Delta struct {
 		Type        string `json:"type"`
 		PartialJSON string `json:"partial_json"`
 		StopReason  string `json:"stop_reason"`
-		StopDetails *struct {
-			Category *string `json:"category"`
+		StopDetails struct {
+			Category string `json:"category"`
 		} `json:"stop_details"`
 	} `json:"delta"`
-	Usage *anthropicUsage `json:"usage"`
-	Error *struct {
+	Usage anthropicUsage `json:"usage"`
+	Error struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
 	} `json:"error"`
@@ -245,7 +250,7 @@ func (p *anthropicProvider) buildRequest(req ports.ProposeRequest) ([]byte, erro
 			},
 		},
 		ToolChoice:   anthropicToolChoice{Type: "auto"},
-		Thinking:     anthropicThinking{Type: "adaptive"},
+		Thinking:     anthropicThinking{Type: "adaptive", Display: "summarized"},
 		OutputConfig: anthropicOutputConfig{Effort: anthropicEffort},
 	}
 
@@ -260,48 +265,37 @@ func readAnswer(r io.Reader, toolName string) (anthropicAnswer, error) {
 	toolIndex := -1
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), maxEventBytes)
+	var ev anthropicEvent
 	for sc.Scan() {
 		data, ok := bytes.CutPrefix(sc.Bytes(), []byte("data:"))
 		if !ok {
 			continue
 		}
-		var ev anthropicEvent
+		ev = anthropicEvent{}
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return a, fmt.Errorf("decode event: %w", err)
 		}
 		switch ev.Type {
 		case "message_start":
-			if ev.Message != nil {
-				a.model, a.usage = ev.Message.Model, ev.Message.Usage
-			}
+			a.model, a.usage = ev.Message.Model, ev.Message.Usage
 		case "content_block_start":
-			if ev.ContentBlock != nil && ev.ContentBlock.Type == "tool_use" && ev.ContentBlock.Name == toolName && toolIndex < 0 {
+			if ev.ContentBlock.Type == "tool_use" && ev.ContentBlock.Name == toolName && toolIndex < 0 {
 				toolIndex, a.toolCalled = ev.Index, true
 			}
 		case "content_block_delta":
-			if ev.Index == toolIndex && ev.Delta != nil && ev.Delta.Type == "input_json_delta" {
+			if ev.Index == toolIndex && ev.Delta.Type == "input_json_delta" {
 				a.toolInput = append(a.toolInput, ev.Delta.PartialJSON...)
 			}
 		case "message_delta":
-			if ev.Delta != nil {
-				a.stopReason = ev.Delta.StopReason
-				if d := ev.Delta.StopDetails; d != nil && d.Category != nil {
-					a.category = *d.Category
-				}
-			}
-			if ev.Usage != nil {
-				a.usage.OutputTokens = ev.Usage.OutputTokens
-				if ev.Usage.InputTokens > 0 {
-					a.usage.InputTokens = ev.Usage.InputTokens
-				}
+			a.stopReason, a.category = ev.Delta.StopReason, ev.Delta.StopDetails.Category
+			a.usage.OutputTokens = ev.Usage.OutputTokens
+			if ev.Usage.InputTokens > 0 {
+				a.usage.InputTokens = ev.Usage.InputTokens
 			}
 		case "message_stop":
 			return a, nil
 		case "error":
-			if ev.Error != nil {
-				return a, fmt.Errorf("error event: %s: %s", ev.Error.Type, ev.Error.Message)
-			}
-			return a, errors.New("error event")
+			return a, fmt.Errorf("error event: %s: %s", ev.Error.Type, ev.Error.Message)
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -311,7 +305,9 @@ func readAnswer(r io.Reader, toolName string) (anthropicAnswer, error) {
 }
 
 // result is the answer as the port gives it: a Model refusal, the fix of a
-// call of toolName, or an AnswerError for an answer with neither.
+// call of toolName in an answer that ended with tool_use, or an AnswerError
+// for an answer with neither, labelled max_tokens when it was cut off at the
+// token limit and end_turn otherwise.
 func (p *anthropicProvider) result(a anthropicAnswer, toolName string) (ports.ProposeResult, error) {
 	model := a.model
 	if model == "" {
@@ -334,6 +330,11 @@ func (p *anthropicProvider) result(a anthropicAnswer, toolName string) (ports.Pr
 		return ports.ProposeResult{}, fmt.Errorf("anthropic: %w", &ports.AnswerError{
 			StopReason: ports.StopEndTurn, Model: model, Usage: usage,
 			Detail: fmt.Sprintf("the answer ended with %s without calling %s", a.stopReason, toolName),
+		})
+	case a.stopReason != ports.StopToolUse:
+		return ports.ProposeResult{}, fmt.Errorf("anthropic: %w", &ports.AnswerError{
+			StopReason: ports.StopEndTurn, Model: model, Usage: usage,
+			Detail: fmt.Sprintf("the answer ended with %s before its %s call was complete", a.stopReason, toolName),
 		})
 	}
 	var in anthropicToolInput
