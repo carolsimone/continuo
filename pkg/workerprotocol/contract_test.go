@@ -35,6 +35,7 @@ var contractDigests = map[uint32]string{
 	9:  "sha256:02915433e1cc828b18fdba7f44cb5aadb5faf8402f0410a59ae3abde01dd2fa2",
 	10: "sha256:cff22f319c672d5c8a2a48b79d64ff47f0693d3411451838a6e0d94213eda80f",
 	11: "sha256:0a039c1417cbc0a66446008f73f792ead99ca3314618f402966380250f6a8714",
+	12: "sha256:6976588596d12447daaca29dd6935ad6cb59d493d4213eb4e4cc18c454d411a3",
 }
 
 // A change to the worker protocol's messages or service comes with a new

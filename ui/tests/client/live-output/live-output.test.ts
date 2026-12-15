@@ -1,0 +1,73 @@
+import { describe, it, expect } from 'vitest';
+import { LiveOutput, type OutputFrame } from '../../../src/client/live-output/live-output';
+
+function printed(cursor: string, offset: number, bytes: Uint8Array | string, container = 'dbt-job'): OutputFrame {
+  const raw = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes;
+  return { type: 'printed', cursor, container, offset, data: btoa(String.fromCharCode(...raw)) };
+}
+
+describe('LiveOutput', () => {
+  it('joins the chunks of a container into its text, and keeps the last cursor', () => {
+    const out = new LiveOutput();
+    out.apply({ type: 'container_started', cursor: '1-1', container: 'dbt-job', at: '2026-12-15T10:00:00.000Z' });
+    out.apply(printed('1-2', 0, 'Running with dbt\n1 of 2 ST'));
+    out.apply(printed('1-3', 26, 'ART sql table model\n'));
+    expect(out.containers).toHaveLength(1);
+    expect(out.containers[0]).toMatchObject({ name: 'dbt-job', startedAt: '2026-12-15T10:00:00.000Z', cut: false });
+    expect(out.containers[0].text).toBe('Running with dbt\n1 of 2 START sql table model\n');
+    expect(out.cursor).toBe('1-3');
+  });
+
+  it('joins a character whose bytes two chunks split', () => {
+    const out = new LiveOutput();
+    const bytes = new TextEncoder().encode('Zürich\n');
+    out.apply(printed('1-1', 0, bytes.slice(0, 2)));
+    out.apply(printed('1-2', 2, bytes.slice(2)));
+    expect(out.containers[0].text).toBe('Zürich\n');
+  });
+
+  it('keeps each container apart, in the order they started, with how each ended', () => {
+    const out = new LiveOutput();
+    out.apply({ type: 'container_started', cursor: '1-1', container: 'compile', at: null });
+    out.apply(printed('1-2', 0, 'compiling\n', 'compile'));
+    out.apply({ type: 'container_ended', cursor: '1-3', container: 'compile', exit_code: 0, reason: 'Completed', at: null });
+    out.apply({ type: 'container_started', cursor: '1-4', container: 'dbt-job', at: null });
+    out.apply(printed('1-5', 0, 'running\n'));
+    expect(out.containers.map((c) => [c.name, c.text, c.ended?.exitCode])).toEqual([
+      ['compile', 'compiling\n', 0],
+      ['dbt-job', 'running\n', undefined],
+    ]);
+    expect(out.containers[0].ended).toEqual({ exitCode: 0, reason: 'Completed', at: null });
+  });
+
+  it('marks output the buffer no longer held, and drops bytes it holds already', () => {
+    const out = new LiveOutput();
+    out.apply(printed('1-1', 100, 'late line\n'));
+    expect(out.containers[0].cut).toBe(true);
+    expect(out.containers[0].text).toBe('late line\n');
+    out.apply(printed('1-2', 200, 'after a gap\n'));
+    expect(out.containers[0].text).toBe('late line\n… output cut …\nafter a gap\n');
+    out.apply(printed('1-3', 206, 'a gap\nmore\n'));
+    expect(out.containers[0].text).toBe('late line\n… output cut …\nafter a gap\nmore\n');
+  });
+
+  it('keeps only the newest characters of a long output', () => {
+    const out = new LiveOutput(12);
+    out.apply(printed('1-1', 0, 'aaaaaaaa\n'));
+    out.apply(printed('1-2', 9, 'bbbbbbbb\n'));
+    expect(out.containers[0].text).toBe('bbbbbbbb\n');
+    expect(out.containers[0].cut).toBe(true);
+  });
+
+  it('holds the acceptance, the worker connection and the end', () => {
+    const out = new LiveOutput();
+    out.apply({ type: 'accepted', at: '2026-12-15T10:00:00.000Z' });
+    out.apply({ type: 'connection', worker_id: 'w1', up: false, down_since: '2026-12-15T10:05:00.000Z' });
+    expect(out.accepted).toBe('2026-12-15T10:00:00.000Z');
+    expect(out.connection).toEqual({ workerId: 'w1', up: false, downSince: '2026-12-15T10:05:00.000Z' });
+    out.apply({ type: 'connection', worker_id: 'w1', up: true, down_since: null });
+    expect(out.connection?.up).toBe(true);
+    out.apply({ type: 'ended', status: 'failed' });
+    expect(out.ended).toBe('failed');
+  });
+});

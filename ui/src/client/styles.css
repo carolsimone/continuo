@@ -2239,3 +2239,12 @@ a.release-author:hover { text-decoration: underline; }
   font-weight: 600;
   font-size: 15px;
 }
+
+/* Live output panel (LiveOutputPanel): a running attempt's output, one
+   .log-block per container, under a row with the container's name, start
+   and end. See "Live output" in the design guideline. */
+.live-output { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; }
+.live-output__head { display: flex; align-items: center; gap: 10px; }
+.live-output__container-head { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.live-output__text { margin-top: 4px; max-height: 320px; }
+.live-output__cut { color: #94a3b8; }

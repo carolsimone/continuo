@@ -13,7 +13,9 @@ import { normalizePemPrivateKey } from './github/private-key';
 import { githubWebBaseUrl } from './github/web-base';
 import { createApp } from './app';
 import { assertS3Config } from './clients/s3';
-import { attachChatWebSocket } from './ws/chat';
+import { chatRoute } from './ws/chat';
+import { attemptOutputRoute } from './ws/attempt-output';
+import { attachWebSockets, type WsRoute } from './ws/upgrade';
 import { loadAuthConfig, loadPublicUrl } from './auth/config';
 import { buildAuth } from './auth';
 import { loadCiAuthConfig } from './auth/ci-config';
@@ -102,14 +104,12 @@ async function main() {
   }
 
   const server = http.createServer(app);
+  const wsRoutes: WsRoute[] = [attemptOutputRoute({ watchOutput: executionClient.watchOutput })];
   if (CHAT_BRIDGE_ENABLED) {
-    attachChatWebSocket(server, {
-      agentClient: createAgentClient(AGENT_CHAT_GRPC_ADDR),
-      authenticate: auth.authenticateWs,
-      allowedOrigin: auth.publicOrigin,
-    });
+    wsRoutes.push(chatRoute({ agentClient: createAgentClient(AGENT_CHAT_GRPC_ADDR) }));
     console.log('Chat bridge enabled at /ws/chat (operator-only)');
   }
+  attachWebSockets(server, { routes: wsRoutes, authenticate: auth.authenticateWs, allowedOrigin: auth.publicOrigin });
   server.listen(PORT, () => {
     console.log(`continuo UI running on http://localhost:${PORT} (auth mode: ${authConfig.mode})`);
   });

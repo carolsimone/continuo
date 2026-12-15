@@ -57,6 +57,20 @@ service WorkerConnection {
   // shares the connection of the control stream, and HTTP/2 gives each call
   // its own flow control, so a large file never holds back an intent.
   rpc Fetch(FetchRequest) returns (stream FetchChunk);
+
+  // Output carries what one container of a running attempt prints, as it
+  // prints it, for the people who watch the attempt live. The worker's first
+  // message names the attempt and the container and says when the container
+  // started; execution-controller answers once, with how many bytes of the
+  // container's output it holds already, whether it holds the container's
+  // end, or why it refuses the call. Every later message carries the next
+  // bytes from that position on, each with its byte position in the
+  // container's output, and the last says how the container ended. Once the
+  // worker closes its side, execution-controller ends the call when it has
+  // stored every message. It shares the connection of the control stream,
+  // and HTTP/2 gives each call its own flow control, so a flood of output
+  // never holds back an intent.
+  rpc Output(stream OutputChunk) returns (stream OutputAnswer);
 }
 
 message RegisterRequest {
@@ -601,6 +615,47 @@ message FileStored {
   // Why execution-controller refused the file, for a person; empty when it
   // took it.
   string refused = 2;
+}
+
+// OutputChunk is one message of an Output call.
+message OutputChunk {
+  // The attempt and the container whose output the call carries, and when
+  // the container started running; set on the first message only.
+  string attempt = 1;
+  string container = 2;
+  google.protobuf.Timestamp started_at = 3;
+  // The byte position of data's first byte in the container's output,
+  // counted from 0.
+  uint64 offset = 4;
+  // The next bytes the container printed, at most
+  // workerprotocol.OutputChunkBytes; empty on the first message and on the
+  // end.
+  bytes data = 5;
+  // Set on the last message, once the container ended and all it printed
+  // was sent.
+  OutputEnd end = 6;
+}
+
+// OutputEnd says how a container whose output an Output call carried ended.
+message OutputEnd {
+  int32 exit_code = 1;
+  // Kubernetes's reason for the end, such as Completed, Error or OOMKilled.
+  string reason = 2;
+  google.protobuf.Timestamp finished_at = 3;
+}
+
+// OutputAnswer is execution-controller's one answer to the first message of
+// an Output call.
+message OutputAnswer {
+  // How many bytes of the container's output execution-controller holds
+  // already: the worker sends from this position on.
+  uint64 stored_up_to = 1;
+  // True when execution-controller holds the container's end already, so the
+  // worker has nothing left to send.
+  bool ended = 2;
+  // Why execution-controller refuses the call, for a person (the attempt is
+  // not the worker's); empty when it takes it.
+  string refused = 3;
 }
 
 // Leave tells the worker to close the control stream and connect again after

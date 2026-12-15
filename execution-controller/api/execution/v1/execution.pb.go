@@ -283,6 +283,583 @@ func (x *Worker) GetRenewedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+type WatchOutputRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	TaskId string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// The attempt's number, counted from 0.
+	Attempt int32 `protobuf:"varint,2,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// The cursor of the last entry the caller holds; empty for the whole
+	// buffer. A caller that reconnects passes the last cursor it received, so it
+	// neither misses nor repeats an entry.
+	After         string `protobuf:"bytes,3,opt,name=after,proto3" json:"after,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchOutputRequest) Reset() {
+	*x = WatchOutputRequest{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchOutputRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchOutputRequest) ProtoMessage() {}
+
+func (x *WatchOutputRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchOutputRequest.ProtoReflect.Descriptor instead.
+func (*WatchOutputRequest) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *WatchOutputRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *WatchOutputRequest) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *WatchOutputRequest) GetAfter() string {
+	if x != nil {
+		return x.After
+	}
+	return ""
+}
+
+// OutputEvent is one event of a WatchOutput call. printed, container_started
+// and container_ended are the live buffer's entries, each with its cursor;
+// accepted, connection and ended say how the attempt and its worker stand.
+type OutputEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*OutputEvent_Printed
+	//	*OutputEvent_ContainerStarted
+	//	*OutputEvent_ContainerEnded
+	//	*OutputEvent_Accepted
+	//	*OutputEvent_Connection
+	//	*OutputEvent_Ended
+	Event         isOutputEvent_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OutputEvent) Reset() {
+	*x = OutputEvent{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OutputEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OutputEvent) ProtoMessage() {}
+
+func (x *OutputEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OutputEvent.ProtoReflect.Descriptor instead.
+func (*OutputEvent) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *OutputEvent) GetEvent() isOutputEvent_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *OutputEvent) GetPrinted() *OutputPrinted {
+	if x != nil {
+		if x, ok := x.Event.(*OutputEvent_Printed); ok {
+			return x.Printed
+		}
+	}
+	return nil
+}
+
+func (x *OutputEvent) GetContainerStarted() *ContainerStarted {
+	if x != nil {
+		if x, ok := x.Event.(*OutputEvent_ContainerStarted); ok {
+			return x.ContainerStarted
+		}
+	}
+	return nil
+}
+
+func (x *OutputEvent) GetContainerEnded() *ContainerEnded {
+	if x != nil {
+		if x, ok := x.Event.(*OutputEvent_ContainerEnded); ok {
+			return x.ContainerEnded
+		}
+	}
+	return nil
+}
+
+func (x *OutputEvent) GetAccepted() *AttemptAccepted {
+	if x != nil {
+		if x, ok := x.Event.(*OutputEvent_Accepted); ok {
+			return x.Accepted
+		}
+	}
+	return nil
+}
+
+func (x *OutputEvent) GetConnection() *WorkerConnectionState {
+	if x != nil {
+		if x, ok := x.Event.(*OutputEvent_Connection); ok {
+			return x.Connection
+		}
+	}
+	return nil
+}
+
+func (x *OutputEvent) GetEnded() *AttemptEnded {
+	if x != nil {
+		if x, ok := x.Event.(*OutputEvent_Ended); ok {
+			return x.Ended
+		}
+	}
+	return nil
+}
+
+type isOutputEvent_Event interface {
+	isOutputEvent_Event()
+}
+
+type OutputEvent_Printed struct {
+	Printed *OutputPrinted `protobuf:"bytes,1,opt,name=printed,proto3,oneof"`
+}
+
+type OutputEvent_ContainerStarted struct {
+	ContainerStarted *ContainerStarted `protobuf:"bytes,2,opt,name=container_started,json=containerStarted,proto3,oneof"`
+}
+
+type OutputEvent_ContainerEnded struct {
+	ContainerEnded *ContainerEnded `protobuf:"bytes,3,opt,name=container_ended,json=containerEnded,proto3,oneof"`
+}
+
+type OutputEvent_Accepted struct {
+	Accepted *AttemptAccepted `protobuf:"bytes,4,opt,name=accepted,proto3,oneof"`
+}
+
+type OutputEvent_Connection struct {
+	Connection *WorkerConnectionState `protobuf:"bytes,5,opt,name=connection,proto3,oneof"`
+}
+
+type OutputEvent_Ended struct {
+	Ended *AttemptEnded `protobuf:"bytes,6,opt,name=ended,proto3,oneof"`
+}
+
+func (*OutputEvent_Printed) isOutputEvent_Event() {}
+
+func (*OutputEvent_ContainerStarted) isOutputEvent_Event() {}
+
+func (*OutputEvent_ContainerEnded) isOutputEvent_Event() {}
+
+func (*OutputEvent_Accepted) isOutputEvent_Event() {}
+
+func (*OutputEvent_Connection) isOutputEvent_Event() {}
+
+func (*OutputEvent_Ended) isOutputEvent_Event() {}
+
+// OutputPrinted is bytes a container printed. offset is the position of the
+// first byte in the container's output: when it is past the end of what the
+// caller holds of the container, the bytes between were removed from the
+// buffer, which keeps only the attempt's latest output.
+type OutputPrinted struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cursor        string                 `protobuf:"bytes,1,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Container     string                 `protobuf:"bytes,2,opt,name=container,proto3" json:"container,omitempty"`
+	Offset        uint64                 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	Data          []byte                 `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OutputPrinted) Reset() {
+	*x = OutputPrinted{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OutputPrinted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OutputPrinted) ProtoMessage() {}
+
+func (x *OutputPrinted) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OutputPrinted.ProtoReflect.Descriptor instead.
+func (*OutputPrinted) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *OutputPrinted) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *OutputPrinted) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *OutputPrinted) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *OutputPrinted) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type ContainerStarted struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cursor        string                 `protobuf:"bytes,1,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Container     string                 `protobuf:"bytes,2,opt,name=container,proto3" json:"container,omitempty"`
+	At            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=at,proto3" json:"at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContainerStarted) Reset() {
+	*x = ContainerStarted{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContainerStarted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContainerStarted) ProtoMessage() {}
+
+func (x *ContainerStarted) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContainerStarted.ProtoReflect.Descriptor instead.
+func (*ContainerStarted) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ContainerStarted) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *ContainerStarted) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *ContainerStarted) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+type ContainerEnded struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Cursor    string                 `protobuf:"bytes,1,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Container string                 `protobuf:"bytes,2,opt,name=container,proto3" json:"container,omitempty"`
+	ExitCode  int32                  `protobuf:"varint,3,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	// Kubernetes's reason for the end, such as Completed, Error or OOMKilled.
+	Reason        string                 `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	At            *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContainerEnded) Reset() {
+	*x = ContainerEnded{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContainerEnded) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContainerEnded) ProtoMessage() {}
+
+func (x *ContainerEnded) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContainerEnded.ProtoReflect.Descriptor instead.
+func (*ContainerEnded) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ContainerEnded) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *ContainerEnded) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *ContainerEnded) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
+func (x *ContainerEnded) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *ContainerEnded) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+// AttemptAccepted says the worker accepted the attempt's Run, and when.
+type AttemptAccepted struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	At            *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttemptAccepted) Reset() {
+	*x = AttemptAccepted{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttemptAccepted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttemptAccepted) ProtoMessage() {}
+
+func (x *AttemptAccepted) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttemptAccepted.ProtoReflect.Descriptor instead.
+func (*AttemptAccepted) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *AttemptAccepted) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+// WorkerConnectionState says whether the connection of the worker that runs
+// the attempt holds a valid lease.
+type WorkerConnectionState struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	WorkerId string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	Up       bool                   `protobuf:"varint,2,opt,name=up,proto3" json:"up,omitempty"`
+	// When the last connection was seen to close; unset while it is up, and
+	// unset when no instance saw it close.
+	DownSince     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=down_since,json=downSince,proto3" json:"down_since,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkerConnectionState) Reset() {
+	*x = WorkerConnectionState{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkerConnectionState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkerConnectionState) ProtoMessage() {}
+
+func (x *WorkerConnectionState) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkerConnectionState.ProtoReflect.Descriptor instead.
+func (*WorkerConnectionState) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *WorkerConnectionState) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *WorkerConnectionState) GetUp() bool {
+	if x != nil {
+		return x.Up
+	}
+	return false
+}
+
+func (x *WorkerConnectionState) GetDownSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.DownSince
+	}
+	return nil
+}
+
+// AttemptEnded is the last event of a WatchOutput call: the attempt's status,
+// a value of the attempt_status vocabulary (succeeded, failed or stopped).
+type AttemptEnded struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        string                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttemptEnded) Reset() {
+	*x = AttemptEnded{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttemptEnded) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttemptEnded) ProtoMessage() {}
+
+func (x *AttemptEnded) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttemptEnded.ProtoReflect.Descriptor instead.
+func (*AttemptEnded) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AttemptEnded) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
 var File_proto_execution_v1_execution_proto protoreflect.FileDescriptor
 
 const file_proto_execution_v1_execution_proto_rawDesc = "" +
@@ -308,9 +885,48 @@ const file_proto_execution_v1_execution_proto_rawDesc = "" +
 	"\ffailed_check\x18\f \x01(\tR\vfailedCheck\x12\x1c\n" +
 	"\ttakeovers\x18\r \x01(\x04R\ttakeovers\x129\n" +
 	"\n" +
-	"renewed_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\trenewedAt2a\n" +
+	"renewed_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\trenewedAt\"]\n" +
+	"\x12WatchOutputRequest\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x18\n" +
+	"\aattempt\x18\x02 \x01(\x05R\aattempt\x12\x14\n" +
+	"\x05after\x18\x03 \x01(\tR\x05after\"\x9f\x03\n" +
+	"\vOutputEvent\x127\n" +
+	"\aprinted\x18\x01 \x01(\v2\x1b.execution.v1.OutputPrintedH\x00R\aprinted\x12M\n" +
+	"\x11container_started\x18\x02 \x01(\v2\x1e.execution.v1.ContainerStartedH\x00R\x10containerStarted\x12G\n" +
+	"\x0fcontainer_ended\x18\x03 \x01(\v2\x1c.execution.v1.ContainerEndedH\x00R\x0econtainerEnded\x12;\n" +
+	"\baccepted\x18\x04 \x01(\v2\x1d.execution.v1.AttemptAcceptedH\x00R\baccepted\x12E\n" +
+	"\n" +
+	"connection\x18\x05 \x01(\v2#.execution.v1.WorkerConnectionStateH\x00R\n" +
+	"connection\x122\n" +
+	"\x05ended\x18\x06 \x01(\v2\x1a.execution.v1.AttemptEndedH\x00R\x05endedB\a\n" +
+	"\x05event\"q\n" +
+	"\rOutputPrinted\x12\x16\n" +
+	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12\x1c\n" +
+	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x04R\x06offset\x12\x12\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\"t\n" +
+	"\x10ContainerStarted\x12\x16\n" +
+	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12\x1c\n" +
+	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x12*\n" +
+	"\x02at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\xa7\x01\n" +
+	"\x0eContainerEnded\x12\x16\n" +
+	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12\x1c\n" +
+	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x12\x1b\n" +
+	"\texit_code\x18\x03 \x01(\x05R\bexitCode\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12*\n" +
+	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"=\n" +
+	"\x0fAttemptAccepted\x12*\n" +
+	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\x7f\n" +
+	"\x15WorkerConnectionState\x12\x1b\n" +
+	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x0e\n" +
+	"\x02up\x18\x02 \x01(\bR\x02up\x129\n" +
+	"\n" +
+	"down_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tdownSince\"&\n" +
+	"\fAttemptEnded\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status2\xaf\x01\n" +
 	"\vWorkerQuery\x12R\n" +
-	"\vListWorkers\x12 .execution.v1.ListWorkersRequest\x1a!.execution.v1.ListWorkersResponseBSZQgithub.com/carolsimone/continuo/execution-controller/api/execution/v1;executionv1b\x06proto3"
+	"\vListWorkers\x12 .execution.v1.ListWorkersRequest\x1a!.execution.v1.ListWorkersResponse\x12L\n" +
+	"\vWatchOutput\x12 .execution.v1.WatchOutputRequest\x1a\x19.execution.v1.OutputEvent0\x01BSZQgithub.com/carolsimone/continuo/execution-controller/api/execution/v1;executionv1b\x06proto3"
 
 var (
 	file_proto_execution_v1_execution_proto_rawDescOnce sync.Once
@@ -324,26 +940,46 @@ func file_proto_execution_v1_execution_proto_rawDescGZIP() []byte {
 	return file_proto_execution_v1_execution_proto_rawDescData
 }
 
-var file_proto_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_proto_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_proto_execution_v1_execution_proto_goTypes = []any{
 	(*ListWorkersRequest)(nil),    // 0: execution.v1.ListWorkersRequest
 	(*ListWorkersResponse)(nil),   // 1: execution.v1.ListWorkersResponse
 	(*Worker)(nil),                // 2: execution.v1.Worker
-	(*timestamppb.Timestamp)(nil), // 3: google.protobuf.Timestamp
+	(*WatchOutputRequest)(nil),    // 3: execution.v1.WatchOutputRequest
+	(*OutputEvent)(nil),           // 4: execution.v1.OutputEvent
+	(*OutputPrinted)(nil),         // 5: execution.v1.OutputPrinted
+	(*ContainerStarted)(nil),      // 6: execution.v1.ContainerStarted
+	(*ContainerEnded)(nil),        // 7: execution.v1.ContainerEnded
+	(*AttemptAccepted)(nil),       // 8: execution.v1.AttemptAccepted
+	(*WorkerConnectionState)(nil), // 9: execution.v1.WorkerConnectionState
+	(*AttemptEnded)(nil),          // 10: execution.v1.AttemptEnded
+	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
 }
 var file_proto_execution_v1_execution_proto_depIdxs = []int32{
-	2, // 0: execution.v1.ListWorkersResponse.workers:type_name -> execution.v1.Worker
-	3, // 1: execution.v1.ListWorkersResponse.read_at:type_name -> google.protobuf.Timestamp
-	3, // 2: execution.v1.Worker.connected_since:type_name -> google.protobuf.Timestamp
-	3, // 3: execution.v1.Worker.disconnected_since:type_name -> google.protobuf.Timestamp
-	3, // 4: execution.v1.Worker.renewed_at:type_name -> google.protobuf.Timestamp
-	0, // 5: execution.v1.WorkerQuery.ListWorkers:input_type -> execution.v1.ListWorkersRequest
-	1, // 6: execution.v1.WorkerQuery.ListWorkers:output_type -> execution.v1.ListWorkersResponse
-	6, // [6:7] is the sub-list for method output_type
-	5, // [5:6] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	2,  // 0: execution.v1.ListWorkersResponse.workers:type_name -> execution.v1.Worker
+	11, // 1: execution.v1.ListWorkersResponse.read_at:type_name -> google.protobuf.Timestamp
+	11, // 2: execution.v1.Worker.connected_since:type_name -> google.protobuf.Timestamp
+	11, // 3: execution.v1.Worker.disconnected_since:type_name -> google.protobuf.Timestamp
+	11, // 4: execution.v1.Worker.renewed_at:type_name -> google.protobuf.Timestamp
+	5,  // 5: execution.v1.OutputEvent.printed:type_name -> execution.v1.OutputPrinted
+	6,  // 6: execution.v1.OutputEvent.container_started:type_name -> execution.v1.ContainerStarted
+	7,  // 7: execution.v1.OutputEvent.container_ended:type_name -> execution.v1.ContainerEnded
+	8,  // 8: execution.v1.OutputEvent.accepted:type_name -> execution.v1.AttemptAccepted
+	9,  // 9: execution.v1.OutputEvent.connection:type_name -> execution.v1.WorkerConnectionState
+	10, // 10: execution.v1.OutputEvent.ended:type_name -> execution.v1.AttemptEnded
+	11, // 11: execution.v1.ContainerStarted.at:type_name -> google.protobuf.Timestamp
+	11, // 12: execution.v1.ContainerEnded.at:type_name -> google.protobuf.Timestamp
+	11, // 13: execution.v1.AttemptAccepted.at:type_name -> google.protobuf.Timestamp
+	11, // 14: execution.v1.WorkerConnectionState.down_since:type_name -> google.protobuf.Timestamp
+	0,  // 15: execution.v1.WorkerQuery.ListWorkers:input_type -> execution.v1.ListWorkersRequest
+	3,  // 16: execution.v1.WorkerQuery.WatchOutput:input_type -> execution.v1.WatchOutputRequest
+	1,  // 17: execution.v1.WorkerQuery.ListWorkers:output_type -> execution.v1.ListWorkersResponse
+	4,  // 18: execution.v1.WorkerQuery.WatchOutput:output_type -> execution.v1.OutputEvent
+	17, // [17:19] is the sub-list for method output_type
+	15, // [15:17] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_proto_execution_v1_execution_proto_init() }
@@ -351,13 +987,21 @@ func file_proto_execution_v1_execution_proto_init() {
 	if File_proto_execution_v1_execution_proto != nil {
 		return
 	}
+	file_proto_execution_v1_execution_proto_msgTypes[4].OneofWrappers = []any{
+		(*OutputEvent_Printed)(nil),
+		(*OutputEvent_ContainerStarted)(nil),
+		(*OutputEvent_ContainerEnded)(nil),
+		(*OutputEvent_Accepted)(nil),
+		(*OutputEvent_Connection)(nil),
+		(*OutputEvent_Ended)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_execution_v1_execution_proto_rawDesc), len(file_proto_execution_v1_execution_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -52,7 +52,7 @@ func benchRun(b *testing.B, shape func(*recipe.Recipe), done func(protocol.Outgo
 	if err := o.Restore(ctx); err != nil {
 		b.Fatal(err)
 	}
-	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil)
+	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil, nil)
 	b.ResetTimer()
 	for i := range b.N {
 		intent := run(uint64(i+1), fmt.Sprintf("a-%d", i), "")

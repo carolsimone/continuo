@@ -16,10 +16,33 @@ const packageDefinition = protoLoader.loadSync(PROTO_PATH, {
 
 const proto = grpc.loadPackageDefinition(packageDefinition) as any;
 
+// WatchOutputRequest names a production attempt by its task and number, and
+// the cursor of the last live output entry the caller holds ('' for all).
+export interface WatchOutputRequest {
+  task_id: string;
+  attempt: number;
+  after: string;
+}
+
+// OutputWatch is one WatchOutput call: its events arrive as 'data', and it
+// ends with 'end' or 'error'.
+export interface OutputWatch {
+  cancel(): void;
+  // pause stops reading the call's events and resume reads on; while it is
+  // paused, HTTP/2's flow control holds the events back in the sender.
+  pause(): void;
+  resume(): void;
+  on(event: 'data', cb: (ev: any) => void): void;
+  on(event: 'error', cb: (err: Error) => void): void;
+  on(event: 'end', cb: () => void): void;
+}
+
 // ExecutionClient reads execution-controller's internal port: its
-// WorkerQuery service, which lists each worker's connection.
+// WorkerQuery service, which lists each worker's connection and serves the
+// live output of the attempts that run.
 export interface ExecutionClient {
   listWorkers: (request: Record<string, never>) => Promise<any>;
+  watchOutput: (request: WatchOutputRequest) => OutputWatch;
 }
 
 // LIST_WORKERS_DEADLINE_MS bounds one ListWorkers call: shorter than the
@@ -36,5 +59,8 @@ export function createExecutionClient(address: string, deadlineMs = LIST_WORKERS
           err ? reject(err) : resolve(res)
         )
       ),
+    // A watch has no deadline: it lasts while the attempt runs and the
+    // viewer stays.
+    watchOutput: (request) => stub.watchOutput(request) as OutputWatch,
   };
 }

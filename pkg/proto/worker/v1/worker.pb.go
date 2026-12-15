@@ -3181,6 +3181,230 @@ func (x *FileStored) GetRefused() string {
 	return ""
 }
 
+// OutputChunk is one message of an Output call.
+type OutputChunk struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The attempt and the container whose output the call carries, and when
+	// the container started running; set on the first message only.
+	Attempt   string                 `protobuf:"bytes,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Container string                 `protobuf:"bytes,2,opt,name=container,proto3" json:"container,omitempty"`
+	StartedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	// The byte position of data's first byte in the container's output,
+	// counted from 0.
+	Offset uint64 `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
+	// The next bytes the container printed, at most
+	// workerprotocol.OutputChunkBytes; empty on the first message and on the
+	// end.
+	Data []byte `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
+	// Set on the last message, once the container ended and all it printed
+	// was sent.
+	End           *OutputEnd `protobuf:"bytes,6,opt,name=end,proto3" json:"end,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OutputChunk) Reset() {
+	*x = OutputChunk{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OutputChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OutputChunk) ProtoMessage() {}
+
+func (x *OutputChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OutputChunk.ProtoReflect.Descriptor instead.
+func (*OutputChunk) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *OutputChunk) GetAttempt() string {
+	if x != nil {
+		return x.Attempt
+	}
+	return ""
+}
+
+func (x *OutputChunk) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *OutputChunk) GetStartedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedAt
+	}
+	return nil
+}
+
+func (x *OutputChunk) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *OutputChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *OutputChunk) GetEnd() *OutputEnd {
+	if x != nil {
+		return x.End
+	}
+	return nil
+}
+
+// OutputEnd says how a container whose output an Output call carried ended.
+type OutputEnd struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	ExitCode int32                  `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	// Kubernetes's reason for the end, such as Completed, Error or OOMKilled.
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	FinishedAt    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OutputEnd) Reset() {
+	*x = OutputEnd{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OutputEnd) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OutputEnd) ProtoMessage() {}
+
+func (x *OutputEnd) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OutputEnd.ProtoReflect.Descriptor instead.
+func (*OutputEnd) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *OutputEnd) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
+func (x *OutputEnd) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *OutputEnd) GetFinishedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FinishedAt
+	}
+	return nil
+}
+
+// OutputAnswer is execution-controller's one answer to the first message of
+// an Output call.
+type OutputAnswer struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// How many bytes of the container's output execution-controller holds
+	// already: the worker sends from this position on.
+	StoredUpTo uint64 `protobuf:"varint,1,opt,name=stored_up_to,json=storedUpTo,proto3" json:"stored_up_to,omitempty"`
+	// True when execution-controller holds the container's end already, so the
+	// worker has nothing left to send.
+	Ended bool `protobuf:"varint,2,opt,name=ended,proto3" json:"ended,omitempty"`
+	// Why execution-controller refuses the call, for a person (the attempt is
+	// not the worker's); empty when it takes it.
+	Refused       string `protobuf:"bytes,3,opt,name=refused,proto3" json:"refused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OutputAnswer) Reset() {
+	*x = OutputAnswer{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OutputAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OutputAnswer) ProtoMessage() {}
+
+func (x *OutputAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OutputAnswer.ProtoReflect.Descriptor instead.
+func (*OutputAnswer) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *OutputAnswer) GetStoredUpTo() uint64 {
+	if x != nil {
+		return x.StoredUpTo
+	}
+	return 0
+}
+
+func (x *OutputAnswer) GetEnded() bool {
+	if x != nil {
+		return x.Ended
+	}
+	return false
+}
+
+func (x *OutputAnswer) GetRefused() string {
+	if x != nil {
+		return x.Refused
+	}
+	return ""
+}
+
 // Leave tells the worker to close the control stream and connect again after
 // reconnect_after: the execution-controller instance is shutting down, or the
 // connection reached its maximum age.
@@ -3197,7 +3421,7 @@ type Leave struct {
 
 func (x *Leave) Reset() {
 	*x = Leave{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[38]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3209,7 +3433,7 @@ func (x *Leave) String() string {
 func (*Leave) ProtoMessage() {}
 
 func (x *Leave) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[38]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3222,7 +3446,7 @@ func (x *Leave) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Leave.ProtoReflect.Descriptor instead.
 func (*Leave) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{38}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *Leave) GetReconnectAfter() *durationpb.Duration {
@@ -3252,7 +3476,7 @@ type CertificateRequest struct {
 
 func (x *CertificateRequest) Reset() {
 	*x = CertificateRequest{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[39]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3264,7 +3488,7 @@ func (x *CertificateRequest) String() string {
 func (*CertificateRequest) ProtoMessage() {}
 
 func (x *CertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[39]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3277,7 +3501,7 @@ func (x *CertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertificateRequest.ProtoReflect.Descriptor instead.
 func (*CertificateRequest) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{39}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *CertificateRequest) GetCertificateRequest() []byte {
@@ -3301,7 +3525,7 @@ type Certificate struct {
 
 func (x *Certificate) Reset() {
 	*x = Certificate{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[40]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3313,7 +3537,7 @@ func (x *Certificate) String() string {
 func (*Certificate) ProtoMessage() {}
 
 func (x *Certificate) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[40]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3326,7 +3550,7 @@ func (x *Certificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Certificate.ProtoReflect.Descriptor instead.
 func (*Certificate) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{40}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *Certificate) GetResult() isCertificate_Result {
@@ -3610,7 +3834,25 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\n" +
 	"FileStored\x12\x1a\n" +
 	"\blocation\x18\x01 \x01(\tR\blocation\x12\x18\n" +
-	"\arefused\x18\x02 \x01(\tR\arefused\"c\n" +
+	"\arefused\x18\x02 \x01(\tR\arefused\"\xd4\x01\n" +
+	"\vOutputChunk\x12\x18\n" +
+	"\aattempt\x18\x01 \x01(\tR\aattempt\x12\x1c\n" +
+	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x129\n" +
+	"\n" +
+	"started_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12\x16\n" +
+	"\x06offset\x18\x04 \x01(\x04R\x06offset\x12\x12\n" +
+	"\x04data\x18\x05 \x01(\fR\x04data\x12&\n" +
+	"\x03end\x18\x06 \x01(\v2\x14.worker.v1.OutputEndR\x03end\"}\n" +
+	"\tOutputEnd\x12\x1b\n" +
+	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12;\n" +
+	"\vfinished_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"finishedAt\"`\n" +
+	"\fOutputAnswer\x12 \n" +
+	"\fstored_up_to\x18\x01 \x01(\x04R\n" +
+	"storedUpTo\x12\x14\n" +
+	"\x05ended\x18\x02 \x01(\bR\x05ended\x12\x18\n" +
+	"\arefused\x18\x03 \x01(\tR\arefused\"c\n" +
 	"\x05Leave\x12B\n" +
 	"\x0freconnect_after\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x0ereconnectAfter\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"E\n" +
@@ -3619,12 +3861,13 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\vCertificate\x12/\n" +
 	"\x06issued\x18\x01 \x01(\v2\x15.worker.v1.RegisteredH\x00R\x06issued\x12.\n" +
 	"\arefusal\x18\x02 \x01(\v2\x12.worker.v1.RefusalH\x00R\arefusalB\b\n" +
-	"\x06result2\x88\x02\n" +
+	"\x06result2\xc7\x02\n" +
 	"\x10WorkerConnection\x12C\n" +
 	"\bRegister\x12\x1a.worker.v1.RegisterRequest\x1a\x1b.worker.v1.RegisterResponse\x12:\n" +
 	"\bAttempts\x12\x15.worker.v1.FromWorker\x1a\x13.worker.v1.ToWorker(\x010\x01\x128\n" +
 	"\aDeliver\x12\x14.worker.v1.FileChunk\x1a\x15.worker.v1.FileStored(\x01\x129\n" +
-	"\x05Fetch\x12\x17.worker.v1.FetchRequest\x1a\x15.worker.v1.FetchChunk0\x01B>Z<github.com/carolsimone/continuo/pkg/proto/worker/v1;workerv1b\x06proto3"
+	"\x05Fetch\x12\x17.worker.v1.FetchRequest\x1a\x15.worker.v1.FetchChunk0\x01\x12=\n" +
+	"\x06Output\x12\x16.worker.v1.OutputChunk\x1a\x17.worker.v1.OutputAnswer(\x010\x01B>Z<github.com/carolsimone/continuo/pkg/proto/worker/v1;workerv1b\x06proto3"
 
 var (
 	file_proto_worker_v1_worker_proto_rawDescOnce sync.Once
@@ -3638,7 +3881,7 @@ func file_proto_worker_v1_worker_proto_rawDescGZIP() []byte {
 	return file_proto_worker_v1_worker_proto_rawDescData
 }
 
-var file_proto_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
+var file_proto_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
 var file_proto_worker_v1_worker_proto_goTypes = []any{
 	(*RegisterRequest)(nil),       // 0: worker.v1.RegisterRequest
 	(*RegisterResponse)(nil),      // 1: worker.v1.RegisterResponse
@@ -3678,77 +3921,85 @@ var file_proto_worker_v1_worker_proto_goTypes = []any{
 	(*FetchChunk)(nil),            // 35: worker.v1.FetchChunk
 	(*FetchHeader)(nil),           // 36: worker.v1.FetchHeader
 	(*FileStored)(nil),            // 37: worker.v1.FileStored
-	(*Leave)(nil),                 // 38: worker.v1.Leave
-	(*CertificateRequest)(nil),    // 39: worker.v1.CertificateRequest
-	(*Certificate)(nil),           // 40: worker.v1.Certificate
-	nil,                           // 41: worker.v1.AdoptableJob.LabelsEntry
-	nil,                           // 42: worker.v1.RecipeJob.LabelsEntry
-	(*timestamppb.Timestamp)(nil), // 43: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 44: google.protobuf.Duration
+	(*OutputChunk)(nil),           // 38: worker.v1.OutputChunk
+	(*OutputEnd)(nil),             // 39: worker.v1.OutputEnd
+	(*OutputAnswer)(nil),          // 40: worker.v1.OutputAnswer
+	(*Leave)(nil),                 // 41: worker.v1.Leave
+	(*CertificateRequest)(nil),    // 42: worker.v1.CertificateRequest
+	(*Certificate)(nil),           // 43: worker.v1.Certificate
+	nil,                           // 44: worker.v1.AdoptableJob.LabelsEntry
+	nil,                           // 45: worker.v1.RecipeJob.LabelsEntry
+	(*timestamppb.Timestamp)(nil), // 46: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 47: google.protobuf.Duration
 }
 var file_proto_worker_v1_worker_proto_depIdxs = []int32{
 	2,  // 0: worker.v1.RegisterResponse.registered:type_name -> worker.v1.Registered
 	3,  // 1: worker.v1.RegisterResponse.refusal:type_name -> worker.v1.Refusal
-	43, // 2: worker.v1.Registered.not_after:type_name -> google.protobuf.Timestamp
+	46, // 2: worker.v1.Registered.not_after:type_name -> google.protobuf.Timestamp
 	6,  // 3: worker.v1.FromWorker.hello:type_name -> worker.v1.Hello
 	24, // 4: worker.v1.FromWorker.progress:type_name -> worker.v1.Progress
 	25, // 5: worker.v1.FromWorker.snapshot_done:type_name -> worker.v1.SnapshotDone
 	27, // 6: worker.v1.FromWorker.exit:type_name -> worker.v1.Exit
 	10, // 7: worker.v1.FromWorker.heartbeat:type_name -> worker.v1.Heartbeat
-	39, // 8: worker.v1.FromWorker.renew:type_name -> worker.v1.CertificateRequest
+	42, // 8: worker.v1.FromWorker.renew:type_name -> worker.v1.CertificateRequest
 	7,  // 9: worker.v1.FromWorker.checks:type_name -> worker.v1.CheckResults
 	8,  // 10: worker.v1.ToWorker.welcome:type_name -> worker.v1.Welcome
 	11, // 11: worker.v1.ToWorker.intent:type_name -> worker.v1.Intent
 	31, // 12: worker.v1.ToWorker.exit_stored:type_name -> worker.v1.ExitStored
 	10, // 13: worker.v1.ToWorker.heartbeat:type_name -> worker.v1.Heartbeat
-	40, // 14: worker.v1.ToWorker.certificate:type_name -> worker.v1.Certificate
-	38, // 15: worker.v1.ToWorker.leave:type_name -> worker.v1.Leave
+	43, // 14: worker.v1.ToWorker.certificate:type_name -> worker.v1.Certificate
+	41, // 15: worker.v1.ToWorker.leave:type_name -> worker.v1.Leave
 	7,  // 16: worker.v1.Hello.checks:type_name -> worker.v1.CheckResults
-	44, // 17: worker.v1.CheckResults.clock_offset:type_name -> google.protobuf.Duration
+	47, // 17: worker.v1.CheckResults.clock_offset:type_name -> google.protobuf.Duration
 	9,  // 18: worker.v1.Welcome.accepted:type_name -> worker.v1.Accepted
 	3,  // 19: worker.v1.Welcome.refusal:type_name -> worker.v1.Refusal
-	43, // 20: worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	46, // 20: worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
 	16, // 21: worker.v1.Intent.run:type_name -> worker.v1.Run
 	12, // 22: worker.v1.Intent.stop:type_name -> worker.v1.Stop
 	13, // 23: worker.v1.Intent.stop_run:type_name -> worker.v1.StopRun
 	14, // 24: worker.v1.Intent.claim:type_name -> worker.v1.Claim
 	15, // 25: worker.v1.Claim.adoptable_job:type_name -> worker.v1.AdoptableJob
-	41, // 26: worker.v1.AdoptableJob.labels:type_name -> worker.v1.AdoptableJob.LabelsEntry
-	43, // 27: worker.v1.Run.start_by:type_name -> google.protobuf.Timestamp
+	44, // 26: worker.v1.AdoptableJob.labels:type_name -> worker.v1.AdoptableJob.LabelsEntry
+	46, // 27: worker.v1.Run.start_by:type_name -> google.protobuf.Timestamp
 	17, // 28: worker.v1.Run.recipe:type_name -> worker.v1.Recipe
 	19, // 29: worker.v1.Recipe.job:type_name -> worker.v1.RecipeJob
 	20, // 30: worker.v1.Recipe.containers:type_name -> worker.v1.RecipeContainer
 	18, // 31: worker.v1.Recipe.inputs:type_name -> worker.v1.RecipeFile
 	18, // 32: worker.v1.Recipe.outputs:type_name -> worker.v1.RecipeFile
-	42, // 33: worker.v1.RecipeJob.labels:type_name -> worker.v1.RecipeJob.LabelsEntry
+	45, // 33: worker.v1.RecipeJob.labels:type_name -> worker.v1.RecipeJob.LabelsEntry
 	22, // 34: worker.v1.RecipeContainer.env:type_name -> worker.v1.EnvVar
 	23, // 35: worker.v1.RecipeContainer.mounts:type_name -> worker.v1.Mount
 	21, // 36: worker.v1.RecipeContainer.roles:type_name -> worker.v1.RecipeRole
 	26, // 37: worker.v1.Progress.running:type_name -> worker.v1.ContainerRunning
-	43, // 38: worker.v1.ContainerRunning.since:type_name -> google.protobuf.Timestamp
+	46, // 38: worker.v1.ContainerRunning.since:type_name -> google.protobuf.Timestamp
 	29, // 39: worker.v1.Exit.containers:type_name -> worker.v1.ContainerEnd
 	30, // 40: worker.v1.Exit.output:type_name -> worker.v1.OutputTotal
 	28, // 41: worker.v1.Exit.files:type_name -> worker.v1.FileEnd
-	43, // 42: worker.v1.ContainerEnd.started_at:type_name -> google.protobuf.Timestamp
-	43, // 43: worker.v1.ContainerEnd.finished_at:type_name -> google.protobuf.Timestamp
+	46, // 42: worker.v1.ContainerEnd.started_at:type_name -> google.protobuf.Timestamp
+	46, // 43: worker.v1.ContainerEnd.finished_at:type_name -> google.protobuf.Timestamp
 	33, // 44: worker.v1.FileChunk.stamps:type_name -> worker.v1.FileStamp
 	36, // 45: worker.v1.FetchChunk.header:type_name -> worker.v1.FetchHeader
-	44, // 46: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
-	2,  // 47: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
-	3,  // 48: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
-	0,  // 49: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
-	4,  // 50: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
-	32, // 51: worker.v1.WorkerConnection.Deliver:input_type -> worker.v1.FileChunk
-	34, // 52: worker.v1.WorkerConnection.Fetch:input_type -> worker.v1.FetchRequest
-	1,  // 53: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
-	5,  // 54: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
-	37, // 55: worker.v1.WorkerConnection.Deliver:output_type -> worker.v1.FileStored
-	35, // 56: worker.v1.WorkerConnection.Fetch:output_type -> worker.v1.FetchChunk
-	53, // [53:57] is the sub-list for method output_type
-	49, // [49:53] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	46, // 46: worker.v1.OutputChunk.started_at:type_name -> google.protobuf.Timestamp
+	39, // 47: worker.v1.OutputChunk.end:type_name -> worker.v1.OutputEnd
+	46, // 48: worker.v1.OutputEnd.finished_at:type_name -> google.protobuf.Timestamp
+	47, // 49: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
+	2,  // 50: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
+	3,  // 51: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
+	0,  // 52: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
+	4,  // 53: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
+	32, // 54: worker.v1.WorkerConnection.Deliver:input_type -> worker.v1.FileChunk
+	34, // 55: worker.v1.WorkerConnection.Fetch:input_type -> worker.v1.FetchRequest
+	38, // 56: worker.v1.WorkerConnection.Output:input_type -> worker.v1.OutputChunk
+	1,  // 57: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
+	5,  // 58: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
+	37, // 59: worker.v1.WorkerConnection.Deliver:output_type -> worker.v1.FileStored
+	35, // 60: worker.v1.WorkerConnection.Fetch:output_type -> worker.v1.FetchChunk
+	40, // 61: worker.v1.WorkerConnection.Output:output_type -> worker.v1.OutputAnswer
+	57, // [57:62] is the sub-list for method output_type
+	52, // [52:57] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_proto_worker_v1_worker_proto_init() }
@@ -3791,7 +4042,7 @@ func file_proto_worker_v1_worker_proto_init() {
 		(*FetchChunk_Header)(nil),
 		(*FetchChunk_Data)(nil),
 	}
-	file_proto_worker_v1_worker_proto_msgTypes[40].OneofWrappers = []any{
+	file_proto_worker_v1_worker_proto_msgTypes[43].OneofWrappers = []any{
 		(*Certificate_Issued)(nil),
 		(*Certificate_Refusal)(nil),
 	}
@@ -3801,7 +4052,7 @@ func file_proto_worker_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_worker_v1_worker_proto_rawDesc), len(file_proto_worker_v1_worker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   43,
+			NumMessages:   46,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

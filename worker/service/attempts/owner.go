@@ -121,6 +121,9 @@ type Owner struct {
 	record *slog.Logger
 	// refusals counts every Run the owner refuses, by its rule.
 	refusals ports.Refusals
+	// live follows what the containers of the held attempts print, for the
+	// people who watch an attempt live.
+	live ports.LiveOutput
 
 	intents chan protocol.Intent
 	out     chan protocol.Outgoing
@@ -231,7 +234,7 @@ func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals 
 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
-	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{},
+	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, live: noLiveOutput{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
 	for _, opt := range opts {
@@ -241,6 +244,12 @@ func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owne
 }
 
 var _ ports.Attempts = (*Owner)(nil)
+
+// noLiveOutput is the live output of an owner given none: it sends nothing.
+type noLiveOutput struct{}
+
+func (noLiveOutput) Seen(context.Context, string, attempt.Observation) {}
+func (noLiveOutput) Release(string)                                    {}
 
 // noPolicy is the policy port of an owner given none: it holds no file.
 type noPolicy struct{}
@@ -281,11 +290,16 @@ func (o *Owner) Restore(ctx context.Context) error {
 }
 
 // Run acts on intents, follows the held attempts, delivers their logs
-// through logs and hands their outputs over through outputs, sends again
-// the records that wait to be stored and deletes the Jobs whose window
-// passed, until ctx ends. With nil outputs an attempt's outputs are missing.
-func (o *Owner) Run(ctx context.Context, logs ports.Logs, outputs ports.Outputs) {
+// through logs and hands their outputs over through outputs, hands live every
+// read of a held attempt's Job and releases the attempt in it once its exit
+// record is sealed, sends again the records that wait to be stored and
+// deletes the Jobs whose window passed, until ctx ends. With nil outputs an
+// attempt's outputs are missing; with nil live no live output is sent.
+func (o *Owner) Run(ctx context.Context, logs ports.Logs, outputs ports.Outputs, live ports.LiveOutput) {
 	o.logs, o.outputs = logs, outputs
+	if live != nil {
+		o.live = live
+	}
 	go o.actOnIntents(ctx)
 	check := time.NewTicker(o.cfg.Check)
 	defer check.Stop()
@@ -798,6 +812,7 @@ func (o *Owner) check(ctx context.Context, name string) {
 		h.seenStarted = true
 		o.mu.Unlock()
 	}
+	o.live.Seen(ctx, h.attempt, obs)
 	if since, started := obs.MainRunningSince(); started {
 		o.reportRunning(h, mainName(obs), since)
 	}
@@ -1035,6 +1050,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	delete(o.held, h.name)
 	o.unstored[h.attempt] = &unstored{record: rec, job: job}
 	o.mu.Unlock()
+	o.live.Release(h.attempt)
 	o.logger.Info("Attempt ended", "job_name", h.name, "attempt", h.attempt, "ending", ending, "digest", rec.Digest)
 	o.emit(protocol.Outgoing{Exit: &rec})
 }

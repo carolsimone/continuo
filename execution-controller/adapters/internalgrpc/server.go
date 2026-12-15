@@ -13,6 +13,7 @@ import (
 
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/keepalive"
@@ -38,18 +39,36 @@ type Server struct {
 	grpcServer *grpc.Server
 	listener   net.Listener
 	workers    repository.WorkerStatusReader
+	output     *liveoutput.Service
 	logger     *slog.Logger
+	// stopping ends once Shutdown starts, and with it every watch the port
+	// serves, so a shutdown does not wait for watches to end on their own.
+	stopping context.Context
+	stop     context.CancelFunc
+}
+
+// Option changes how NewServer builds a Server.
+type Option func(*Server)
+
+// WithLiveOutput makes the port serve watches of the attempts' live output
+// (WatchOutput) through live. Without it WatchOutput is UNIMPLEMENTED.
+func WithLiveOutput(live *liveoutput.Service) Option {
+	return func(s *Server) { s.output = live }
 }
 
 // NewServer listens on the TCP address addr (":50058"; port 0 picks a free
 // one) and returns a server ready to Start that reads the workers through
 // workers.
-func NewServer(addr string, workers repository.WorkerStatusReader, logger *slog.Logger) (*Server, error) {
+func NewServer(addr string, workers repository.WorkerStatusReader, logger *slog.Logger, opts ...Option) (*Server, error) {
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listen on the internal port: %w", err)
 	}
 	s := &Server{listener: lis, workers: workers, logger: logger}
+	s.stopping, s.stop = context.WithCancel(context.Background())
+	for _, o := range opts {
+		o(s)
+	}
 	s.grpcServer = grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxMessageBytes),
 		grpc.MaxSendMsgSize(maxMessageBytes),
@@ -72,10 +91,11 @@ func (s *Server) Start() error {
 	return nil
 }
 
-// Shutdown stops taking calls and waits for the calls in flight, until ctx
-// ends.
+// Shutdown ends every watch, stops taking calls and waits for the calls in
+// flight, until ctx ends.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.logger.Info("Shutting down the internal port")
+	s.stop()
 	done := make(chan struct{})
 	go func() {
 		s.grpcServer.GracefulStop()

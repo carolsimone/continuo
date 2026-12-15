@@ -8,6 +8,7 @@ import { useSingleNodeRun } from './useSingleNodeRun';
 import type { NodeOutage, NodeRun, NodeRunsResponse, NodeDetailFrom, NodesResponse } from './types';
 import { kindLabel, computeNodeStats, dormantTitle, formatDuration, formatRelative, formatTimeout } from './node-helpers';
 import { isTerminalStatus, taskPillClass, taskStatusTitle } from './detail-page-helpers';
+import LiveOutputPanel from './live-output/LiveOutputPanel';
 import NodeTypeIcon from './NodeTypeIcon';
 import RunSourcePickerDialog from './RunSourcePickerDialog';
 import FullRefreshConfirmDialog from './FullRefreshConfirmDialog';
@@ -511,6 +512,9 @@ export default function NodeDetailPage() {
                 {stats.lastRunAt && <> {' · '}last {formatRelative(stats.lastRunAt)}</>}
               </div>
             </div>
+            {runs.length > 0 && !isTerminalStatus(runs[0].task_status as RunStatus) && (
+              <LiveOutputPanel key={`${runs[0].task_id}/${runs[0].attempt}`} taskId={runs[0].task_id} attempt={runs[0].attempt} />
+            )}
             {runs.length === 0 ? (
               <p className="empty">No runs yet on this node.</p>
             ) : (

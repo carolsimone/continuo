@@ -20,6 +20,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/pki"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
@@ -93,6 +94,7 @@ type Server struct {
 	sessions   *workerconn.Sessions
 	reports    *workerreports.Service
 	files      *workerfiles.Service
+	output     *liveoutput.Service
 	logger     *slog.Logger
 	pacing     Pacing
 

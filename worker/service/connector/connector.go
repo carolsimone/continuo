@@ -621,6 +621,16 @@ func (c *Connector) DeliverOutput(ctx context.Context, attemptID, file string, b
 	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindOutput, file, body, stamps)
 }
 
+// OpenOutput opens the Output call of one container of an attempt on the
+// open connection; with none open it fails, to be tried again.
+func (c *Connector) OpenOutput(ctx context.Context, attemptID, container string, startedAt time.Time) (ports.OutputCall, ports.OutputOpened, error) {
+	stream, err := c.open()
+	if err != nil {
+		return nil, ports.OutputOpened{}, err
+	}
+	return stream.Output(ctx, attemptID, container, startedAt)
+}
+
 // open returns the open control stream, whose connection carries the file
 // streams.
 func (c *Connector) open() (ports.Stream, error) {

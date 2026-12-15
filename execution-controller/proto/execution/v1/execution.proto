@@ -16,6 +16,18 @@ service WorkerQuery {
   // removed (a removed worker is cut off on purpose), ordered by tenant and
   // worker id.
   rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
+
+  // WatchOutput sends the live output of one production attempt, found by its
+  // task and attempt number: first every entry the live buffer holds after
+  // the cursor `after` (all of them when it is empty), then each new entry as
+  // the worker sends it. Beside the entries it sends, whenever they change,
+  // whether the worker accepted the attempt's Run and whether the worker's
+  // connection is up. Once the attempt ended and the buffer holds the end of
+  // every container that started (or 20 seconds passed), it sends
+  // AttemptEnded and ends the call. It answers NOT_FOUND for an attempt it
+  // holds no production attempt for, and INVALID_ARGUMENT for a task id that
+  // is no id or a cursor that is no entry id.
+  rpc WatchOutput(WatchOutputRequest) returns (stream OutputEvent);
 }
 
 message ListWorkersRequest {}
@@ -65,4 +77,75 @@ message Worker {
   uint64 takeovers = 13;
   // When the worker's lease was last taken or renewed.
   google.protobuf.Timestamp renewed_at = 14;
+}
+
+message WatchOutputRequest {
+  string task_id = 1;
+  // The attempt's number, counted from 0.
+  int32 attempt = 2;
+  // The cursor of the last entry the caller holds; empty for the whole
+  // buffer. A caller that reconnects passes the last cursor it received, so it
+  // neither misses nor repeats an entry.
+  string after = 3;
+}
+
+// OutputEvent is one event of a WatchOutput call. printed, container_started
+// and container_ended are the live buffer's entries, each with its cursor;
+// accepted, connection and ended say how the attempt and its worker stand.
+message OutputEvent {
+  oneof event {
+    OutputPrinted printed = 1;
+    ContainerStarted container_started = 2;
+    ContainerEnded container_ended = 3;
+    AttemptAccepted accepted = 4;
+    WorkerConnectionState connection = 5;
+    AttemptEnded ended = 6;
+  }
+}
+
+// OutputPrinted is bytes a container printed. offset is the position of the
+// first byte in the container's output: when it is past the end of what the
+// caller holds of the container, the bytes between were removed from the
+// buffer, which keeps only the attempt's latest output.
+message OutputPrinted {
+  string cursor = 1;
+  string container = 2;
+  uint64 offset = 3;
+  bytes data = 4;
+}
+
+message ContainerStarted {
+  string cursor = 1;
+  string container = 2;
+  google.protobuf.Timestamp at = 3;
+}
+
+message ContainerEnded {
+  string cursor = 1;
+  string container = 2;
+  int32 exit_code = 3;
+  // Kubernetes's reason for the end, such as Completed, Error or OOMKilled.
+  string reason = 4;
+  google.protobuf.Timestamp at = 5;
+}
+
+// AttemptAccepted says the worker accepted the attempt's Run, and when.
+message AttemptAccepted {
+  google.protobuf.Timestamp at = 1;
+}
+
+// WorkerConnectionState says whether the connection of the worker that runs
+// the attempt holds a valid lease.
+message WorkerConnectionState {
+  string worker_id = 1;
+  bool up = 2;
+  // When the last connection was seen to close; unset while it is up, and
+  // unset when no instance saw it close.
+  google.protobuf.Timestamp down_since = 3;
+}
+
+// AttemptEnded is the last event of a WatchOutput call: the attempt's status,
+// a value of the attempt_status vocabulary (succeeded, failed or stopped).
+message AttemptEnded {
+  string status = 1;
 }
