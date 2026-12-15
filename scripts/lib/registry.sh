@@ -36,6 +36,10 @@ PY_MISMATCH_IMAGE="continuo-e2e-py-probe:mismatch"
 # built on continuo-dbt): the named-user e2e test posts its recorded reference
 # as a python node's image_tag and expects every attempt to fail image_user.
 NAMED_USER_IMAGE="continuo-e2e-named-user:latest"
+# The seed check e2e fixture images (tests/e2e/fixtures/seed-check), service-1
+# images whose seeds a release check's seed check refuses, which
+# push_job_images pushes under their own names, like the dbt project images.
+SEED_CHECK_IMAGES="service-1:seed-defects service-1:seed-own-load"
 # continuo's own images a Job runs, which push_job_images pushes as they are
 # tagged locally (docker-bake.hcl builds them; scripts/check-stack-images.sh
 # holds these names to it).
@@ -267,8 +271,8 @@ registry_push(){
 }
 
 # push_job_images pushes every image a Job of the e2e runs in kind and writes
-# the record file that tests and CI read: the given dbt project images,
-# continuo's own images (continuo-dbt, s3-sidecar and the validation image,
+# the record file that tests and CI read: the given dbt project images, the
+# seed check fixture images, continuo's own images (continuo-dbt, s3-sidecar and the validation image,
 # which is pulled first) and the python fixture images (py-probe's two
 # targets and the named-user image). The fixture images
 # get a tag of their content, because execution-controller starts a python
@@ -286,8 +290,8 @@ push_job_images(){
     log_error "push_job_images: could not write ${tmp}"; rm -f "$tmp"; return 1; }
   docker pull "$VALIDATION_IMAGE_REF" || {
     log_error "push_job_images: could not pull ${VALIDATION_IMAGE_REF}"; rm -f "$tmp"; return 1; }
-  # shellcheck disable=SC2086 # CONTINUO_JOB_IMAGES is a list of image names.
-  for image in "$@" $CONTINUO_JOB_IMAGES "$VALIDATION_IMAGE_REF"; do
+  # shellcheck disable=SC2086 # CONTINUO_JOB_IMAGES and SEED_CHECK_IMAGES are lists of image names.
+  for image in "$@" $SEED_CHECK_IMAGES $CONTINUO_JOB_IMAGES "$VALIDATION_IMAGE_REF"; do
     registry_push "$tmp" "$image" || { rm -f "$tmp"; return 1; }
   done
   for source in "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE"; do

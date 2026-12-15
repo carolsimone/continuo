@@ -901,7 +901,7 @@ The model of the compile and parse types names the shown file it corrects (`targ
 **`dbt-validation`.**
 A validation failure carries the node's candidate SQL, and the type uses two calls in its first draft.
 `candidate_sql` reads that SQL from the object `candidate_artifact_uri` names: dbt's own compiled SQL of the node, as its project's compile Job stored it (`<project>/<manifest_release_id>/compiled/<manifest_unique_id>.sql`), with production schema names, since the validation pod points its upstream tables at the candidate schema itself.
-It declines a python node, a failure with no candidate artifact and one whose artifact cannot be read.
+It declines a python node, a dbt seed (whose candidate artifact is its seed check file, not SQL), a failure with no candidate artifact and one whose artifact cannot be read.
 `code_bundle_source` resolves the node's real source: the release's code bundle first (keyed by `unique_id`, no path mapping needed), then the repository at the trigger's commit on a permanent bundle miss; a read error that is neither a 404 nor over the cap is the step's error, which the runner retries.
 It declines a source that is not a dbt model, a file over the cap and a node whose source, file path, project or the project's repository path is unknown, since the mapping is needed to record the file's repository path on the fix, not only to read it.
 `own_change_diff` diffs that source against the version that runs now, `changed_ancestor_diffs` diffs the three nearest changed ancestors against their promoted versions, and `upstream_changes` adds catalog's recent upstream history.

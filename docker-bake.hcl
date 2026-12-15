@@ -82,6 +82,8 @@ group "provision" {
     "e2e-py-probe",
     "e2e-py-mismatch",
     "e2e-named-user",
+    "e2e-seed-defects",
+    "e2e-seed-own-load",
     "dbt-service-1",
     "dbt-service-2",
     "dbt-service-3",
@@ -115,6 +117,8 @@ group "e2e" {
     "e2e-named-user",
     "e2e-py-probe",
     "e2e-py-mismatch",
+    "e2e-seed-defects",
+    "e2e-seed-own-load",
     "dbt-service-1",
     "dbt-service-2",
     "dbt-service-3",
@@ -341,6 +345,29 @@ target "e2e-py-mismatch" {
   tags       = tags("e2e-py-mismatch", "continuo-e2e-py-probe:mismatch")
   cache-from = cache_from("e2e-py-mismatch")
   cache-to   = cache_to("e2e-py-mismatch")
+}
+
+# The seed check e2e fixture: service-1's project with seeds a release check's
+# seed check judges, built on service-1's image. The Dockerfile has two
+# targets, one image each, which the e2e releases as service-1.
+target "e2e-seed-defects" {
+  inherits   = ["_run-label"]
+  context    = "tests/e2e/fixtures/seed-check"
+  contexts   = { project = "target:dbt-service-1" }
+  target     = "defects"
+  tags       = tags("e2e-seed-defects", "service-1:seed-defects")
+  cache-from = cache_from("e2e-seed-defects")
+  cache-to   = cache_to("e2e-seed-defects")
+}
+
+target "e2e-seed-own-load" {
+  inherits   = ["_run-label"]
+  context    = "tests/e2e/fixtures/seed-check"
+  contexts   = { project = "target:dbt-service-1" }
+  target     = "own-load"
+  tags       = tags("e2e-seed-own-load", "service-1:seed-own-load")
+  cache-from = cache_from("e2e-seed-own-load")
+  cache-to   = cache_to("e2e-seed-own-load")
 }
 
 # The dbt project images, which scripts/setup.sh pushes to the local registry

@@ -1,8 +1,9 @@
-package handlers_test
+package s3_test
 
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,6 +17,9 @@ import (
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/objectstoretest"
 )
+
+// The release check's teardown (handlers.SchemaTeardownHandler) over this
+// adapter and the object store fake.
 
 // handedToNoWorker is a CandidateSchemas whose schema Jobs no worker is handed
 // yet, so the teardown notifies none; the drop itself is workerjobs' and
@@ -60,7 +64,7 @@ func seededMemory(t *testing.T) *objectstoretest.Memory {
 // release.
 func TestSchemaTeardown_DeletesTheReleasesSeedCheckFiles(t *testing.T) {
 	mem := seededMemory(t)
-	h := handlers.NewSchemaTeardownHandler(discardLogger(), handedToNoWorker{}, nil, s3adapter.NewSeedCheckFiles(mem))
+	h := handlers.NewSchemaTeardownHandler(slog.New(slog.DiscardHandler), handedToNoWorker{}, nil, s3adapter.NewSeedCheckFiles(mem))
 
 	require.NoError(t, h.Handle(context.Background(), nil, "rel-1", "_candidate_rel_1"))
 
@@ -72,7 +76,7 @@ func TestSchemaTeardown_DeletesTheReleasesSeedCheckFiles(t *testing.T) {
 func TestSchemaTeardown_ADeleteThatFailsIsReturned(t *testing.T) {
 	mem := seededMemory(t)
 	mem.FailDeletePrefix("seed-checks/rel-1/", errors.New("store down"))
-	h := handlers.NewSchemaTeardownHandler(discardLogger(), handedToNoWorker{}, nil, s3adapter.NewSeedCheckFiles(mem))
+	h := handlers.NewSchemaTeardownHandler(slog.New(slog.DiscardHandler), handedToNoWorker{}, nil, s3adapter.NewSeedCheckFiles(mem))
 
 	err := h.Handle(context.Background(), nil, "rel-1", "_candidate_rel_1")
 

@@ -16,18 +16,20 @@ import (
 // Every node type — dbt model, snapshot, seed, test, and python model — runs
 // the same entrypoint; it dispatches on the VALIDATION_OP env var, one of the
 // validation_op vocabulary (build_from_sql | build_from_columns | check_binds |
-// build_from_prod) or a candidate-schema op (ensure_schema | drop_schema):
+// check_seed | build_from_prod) or a candidate-schema op (ensure_schema |
+// drop_schema):
 // build_from_sql reads the node's compiled SQL from the staged file
 // CANDIDATE_SQL_PATH, points each upstream CANDIDATE_TABLES lists at the
 // candidate schema and runs CREATE TABLE <candidate>.<table> AS (<sql>) WITH NO
 // DATA; build_from_columns (python nodes) reads the staged validation spec
 // (CANDIDATE_SPEC_PATH) and creates the empty typed table from its declared
 // output columns; check_binds (dbt tests) reads the compiled SQL the same way
-// and only EXPLAINs it against the candidate schema; build_from_prod builds an empty table
-// shaped like the production table; ensure_schema and drop_schema create and drop the
-// candidate schema itself. Seeds need no distinct command here: they are pre-built
-// (new/changed) or built from prod (unchanged) by the release-controller,
-// never validated via dbt.
+// and only EXPLAINs it against the candidate schema; check_seed (a seed the
+// seed-build leg built with no rows) confirms the seed's candidate table holds
+// no row and checks the seed's values, read from the staged seed check file
+// (SEED_CHECK_PATH); build_from_prod builds an empty table shaped like the
+// production table; ensure_schema and drop_schema create and drop the
+// candidate schema itself.
 func ValidationCommand(nt pkg_model.NodeType, tableName string) []string {
 	return []string{"continuo-runtime", "validation-op"}
 }

@@ -118,15 +118,29 @@ needs neither the program nor a Python of continuo's. These containers run it:
   a seed whose `+full_refresh` is false). It adds continuo's seed load macro, a
   `seed` materialization for the `trino` adapter, to a copy of your project,
   runs your `seed` command there and checks that the macro loaded the seed;
-- the seed build and every team-image container of the compile Job of a fix's
-  release check:
+- every seed build of a release check:
+  `/continuo-bin/continuo-dbt --workdir=/work --empty-seed=<engine> -- <your seed_build command>`
+  (with `--overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths`
+  too for a seed a fix changed). It adds continuo's empty seed load to a copy
+  of your project (on Postgres and DuckDB a `postgres__load_csv_rows` or
+  `duckdb__load_csv_rows` macro that inserts no row, on Trino the seed load
+  macro) and runs your `seed_build` command there with
+  `CONTINUO_SEED_LOAD_ROWS=none`, so your dbt creates the seed's table in the
+  candidate schema with the types your production load gives it and no row.
+  Your project must not define that `load_csv_rows` macro itself, and your
+  `seed_build` command must name no `--target-path`, no `--no-write-json` and
+  no `--project-dir` that is absolute or leaves the image's working folder. The
+  seed's check then confirms the table holds no row, so a seed `post-hook`
+  that inserts rows rejects the release;
+- every team-image container of the compile Job of a fix's release check:
   `/continuo-bin/continuo-dbt --workdir=/work --overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths -- <your command>`.
   It lays the fix's files over a copy of your project and runs your
-  `seed_build`, `compile` or `parse` command, or the compile extras script,
-  there.
+  `compile` or `parse` command, or the compile extras script, there.
 
 It starts your command in that copy as your container's own process, so the
 command runs as your image would run it: your `dbt`, your Python, your user.
+It removes `CONTINUO_SEED_LOAD_ROWS` from the environment of every other
+command, so a value your image sets never empties a production load.
 
 ## Environment your container receives
 
@@ -185,7 +199,9 @@ your image's `python3`, in a container of your image of its own that gets no
 warehouse login, and the sidecar uploads the `compile-extras.json` it writes
 beside `manifest.json`. The file carries the inputs a node's code fingerprint
 needs and the manifest lacks: raw seed bytes and headers, the `flags:` block
-and library versions. So:
+and library versions. The script also writes one seed check file per seed
+(its CSV text, delimiter and declared column types), which the release
+check's seed check reads and continuo deletes when the check ends. So:
 
 - `python3` must be on the image's `PATH`, and must be the Python that runs
   dbt, so that it imports the same dbt packages your project uses. An image

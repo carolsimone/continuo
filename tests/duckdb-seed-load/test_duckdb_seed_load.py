@@ -33,7 +33,7 @@ DATA_PATH = "/tmp/ducklake-data/"
 
 def _catalog():
     host = os.getenv("CATALOG_HOST", "localhost")
-    return f"ducklake:postgres:dbname=ducklake host={host} user=postgres password=postgres"
+    return f"ducklake:postgres:dbname=postgres host={host} user=postgres password=postgres"
 
 
 PROJECT = {

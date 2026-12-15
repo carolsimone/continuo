@@ -40,8 +40,16 @@ _Avoid_: overlay, patch, hook
 The dbt seed materialization continuo-dbt adds, for every task that loads a seed on Trino, to a copy of the seed's project, so the load replaces the seed's table in one commit and never drops it.
 _Avoid_: Trino patch, seed hack, replace hook
 
+**Empty seed load**:
+What continuo-dbt adds to a copy of a seed's project for a release check's seed build alone, so the team's own dbt creates the seed's table in the candidate schema with the types a production load gives it and inserts no row: on Postgres and DuckDB a `load_csv_rows` macro of the engine that inserts nothing, on Trino the seed load macro with no rows.
+_Avoid_: dry seed load, `dbt seed --empty` (dbt's own option, which types columns differently)
+
+**Seed check**:
+A changed seed's validation Job in a release check: it confirms that the seed's candidate table, which the empty seed load created, holds no row, and checks each value of the seed's CSV against its column's type, writing nothing.
+_Avoid_: seed validation, CSV lint
+
 **continuo-dbt**:
-continuo's own program, in continuo's `continuo-dbt` image, that runs one dbt command of a project's image in a copy of its project, as the container's one plain command: it lays a fix's overlay over the copy, or adds the full refresh macro or the seed load macro and checks dbt's run results. A setup init container copies it into the pod, so a project's image holds none of it.
+continuo's own program, in continuo's `continuo-dbt` image, that runs one dbt command of a project's image in a copy of its project, as the container's one plain command: it lays a fix's overlay over the copy, or adds the full refresh macro, the seed load macro or the empty seed load and checks dbt's run results. A setup init container copies it into the pod, so a project's image holds none of it.
 _Avoid_: helper, wrapper, entrypoint script
 
 **Relation**:

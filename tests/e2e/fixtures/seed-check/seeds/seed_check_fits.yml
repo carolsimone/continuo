@@ -1,0 +1,12 @@
+version: 2
+
+# A seed whose values fit its declared types: its check passes.
+seeds:
+  - name: seed_check_fits
+    config:
+      column_types:
+        code: varchar(3)
+        rate: numeric(10,4)
+    columns:
+      - name: code
+      - name: rate

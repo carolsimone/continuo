@@ -1177,12 +1177,12 @@ services:
   seed-load-ducklake-catalog:
     image: postgres:18
     profiles: ["duckdb-seed-load"]
+    # The lake's catalog lives in the server's default database, postgres.
     environment:
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=postgres
-      - POSTGRES_DB=ducklake
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d ducklake"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
       interval: 2s
       timeout: 2s
       retries: 30
