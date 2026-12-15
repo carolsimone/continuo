@@ -45,6 +45,65 @@ describe('chat-state reducer', () => {
   });
 });
 
+describe('notices', () => {
+  const refusalText = '**Model refusal:** the model provider declined to answer this request for its own safety reasons. Rephrase the request, or ask an operator.';
+
+  it('replaces the half-written answer with a model_refusal notice and ends the turn', () => {
+    let s = appendUserText(initialChatState, 'a refused question');
+    s = applyServerMessage(s, { type: 'text', text: 'Here is how ' });
+    s = applyServerMessage(s, { type: 'notice', code: 'model_refusal', text: refusalText });
+    expect(s.items).toEqual([
+      { kind: 'user', text: 'a refused question' },
+      { kind: 'notice', code: 'model_refusal', text: refusalText },
+    ]);
+    expect(s.streaming).toBe(false);
+  });
+
+  it('keeps the text of an earlier step of a refused turn', () => {
+    let s = appendUserText(initialChatState, 'q');
+    s = applyServerMessage(s, { type: 'text', text: 'Looking' });
+    s = applyServerMessage(s, { type: 'tool', command: 'continuo schedule list' });
+    s = applyServerMessage(s, { type: 'notice', code: 'model_refusal', text: refusalText });
+    expect(s.items).toEqual([
+      { kind: 'user', text: 'q' },
+      { kind: 'assistant', text: 'Looking', done: false },
+      { kind: 'tool', command: 'continuo schedule list' },
+      { kind: 'notice', code: 'model_refusal', text: refusalText },
+    ]);
+  });
+
+  it('shows a cut_off notice after the answer it is about', () => {
+    let s = appendUserText(initialChatState, 'list everything');
+    s = applyServerMessage(s, { type: 'text', text: 'a, b' });
+    s = applyServerMessage(s, { type: 'final', text: 'a, b' });
+    s = applyServerMessage(s, { type: 'notice', code: 'cut_off', text: '**Cut off:** stops here.' });
+    expect(s.items).toEqual([
+      { kind: 'user', text: 'list everything' },
+      { kind: 'assistant', text: 'a, b', done: true },
+      { kind: 'notice', code: 'cut_off', text: '**Cut off:** stops here.' },
+    ]);
+    expect(s.streaming).toBe(false);
+  });
+
+  it('shows the notices of a reloaded thread where they happened', () => {
+    const s = applyServerMessage(initialChatState, {
+      type: 'history',
+      messages: [
+        { role: 'user', text: 'a refused question' },
+        { role: 'notice', code: 'model_refusal', text: refusalText },
+        { role: 'user', text: 'next' },
+        { role: 'assistant', text: 'Sure.' },
+      ],
+    });
+    expect(s.items).toEqual([
+      { kind: 'user', text: 'a refused question' },
+      { kind: 'notice', code: 'model_refusal', text: refusalText },
+      { kind: 'user', text: 'next' },
+      { kind: 'assistant', text: 'Sure.', done: true },
+    ]);
+  });
+});
+
 describe('confirm flow state', () => {
   it('appends a confirm item and blocks input while pending', () => {
     const s = applyServerMessage(initialChatState, {

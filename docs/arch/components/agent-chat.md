@@ -10,7 +10,8 @@ Browsers never connect to it directly; `ui` relays each operator's `/ws/chat` We
 It provides:
 - a persistent conversation interface: each operator message drives one turn of the LLM tool-use loop
 - tool execution via the bundled `continuo` CLI binary (read-only tools run immediately; mutating tools require explicit operator confirmation before execution)
-- conversation persistence: threads, messages, and pending tool confirmations are stored in the `continuo_agent_chat` Postgres database
+- conversation persistence: threads, messages (the model's thinking blocks and continuo's notices among them), and pending tool confirmations are stored in the `continuo_agent_chat` Postgres database
+- a notice, shown to the operator, for every answer the model provider refused (a Model refusal) or cut off at its token limit
 - a background retention job that deletes threads idle past a configurable period and optionally archives each thread to S3 before deletion
 
 **Runtime**: Go (port 50053 gRPC, port 8091 health).
@@ -57,11 +58,13 @@ agent-chat holds no direct connections to those components and imports none of t
 
 One user message starts a turn.
 A turn is a loop of up to `CHAT_MAX_ITERATIONS` provider calls; each call is a fresh, stateless `POST /v1/messages` carrying the system prompt, the thread windowed to `CHAT_WINDOW_TOKENS` (newest messages kept) and the whole tool catalog.
+The thread a request carries leaves out every notice and every row of a refused turn before it is windowed (`requestHistory`).
 The model answers with text, which ends the turn, or with tool calls, which agent-chat executes and appends to the thread before calling the provider again.
+Each call lets the answer use 16,000 tokens (`maxResponseTokens`), the model's thinking included, for every provider type.
 
 The Anthropic adapter places two prompt-cache breakpoints on every request.
 The system prompt is sent as a single text block with `cache_control: ephemeral`; tools render before system in the API's prefix order, so that one marker caches the tool catalog and the system prompt together, which are identical on every call.
-The second marker sits on the last content block of the last message; each iteration moves it forward, earlier markers stay valid read points, and the provider reads the whole prior thread from cache and processes only the newly appended tail.
+The second marker sits on the last content block of the last message that is not a thinking block, which the API does not let carry one; each iteration moves it forward, earlier markers stay valid read points, and the provider reads the whole prior thread from cache and processes only the newly appended tail.
 Both markers are explicit; agent-chat does not use the API's top-level automatic caching.
 A prefix caches only above the model's minimum (4,096 tokens on `claude-haiku-4-5`, lower on newer models); the catalog plus system prompt exceeds it.
 
@@ -73,6 +76,37 @@ A later call's cache write is what the turn appended, such as a tool result.
 The check runs before a provider call starts, never on what the last call produced: the tool calls of the iteration that crossed the budget are still executed and persisted, and a final answer that crossed it is still delivered as `final`; only the next provider call is refused, with a `token_budget` error event.
 Each provider call logs one `provider turn` line with the four usage counters, the cumulative `turn_spend` and the number of tool calls, which is where a zero `cache_read_input_tokens` across iterations shows a prefix that is changing between calls.
 
+### Model answers
+
+With `LLM_PROVIDER=anthropic`, agent-chat supports the current Claude models: `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-fable-5-2`.
+Every request asks for adaptive thinking, `thinking: {type: "adaptive", block_binding: {prefix_mismatch_behavior: "drop_block"}}` under the beta header `anthropic-beta: thinking-binding-controls-2026-08-01`, and for effort `medium` (`output_config: {effort: "medium"}`); the effort and the token limit are fixed in code, so a change of model does not change how hard the chat thinks.
+The current models think before they answer and return each thinking block (empty text unless the provider returns a summary, and an encrypted `signature`) among the answer's other blocks, and the API reads a thinking block only when the history before it is the one it was written after.
+The Anthropic adapter's stream reader returns the answer's blocks in the order they came (`ports.TurnResult.Blocks`: text, thinking and tool calls), how the answer ended (`StopReason`: `tool_use`, `end_turn`, `max_tokens` or `refusal`, every other ending as `end_turn`), the refusal category (`none` when there is none) and the model that answered.
+An `error` event and a stream that ends before `message_stop` fail the call; such an answer is never stored.
+The session stores each block as its own row of the thread, in the answer's order: a `thinking` row per thinking block (kept even when its text is empty), an `assistant` row per text block that holds text and a `tool_call` row per tool call.
+It runs the answer's tool calls after storing all of them, and stores their results in call order, so the adapter, which merges adjacent rows of one role into one message, sends every answer back as the API returned it, followed by one user message with all its tool results.
+A thinking row is never shown to the operator.
+
+When the window leaves out a thread's oldest turns, or a refused turn is left out, the history before a later thinking block changes; `drop_block` makes the API drop such a block from the request instead of rejecting the request, so a long thread keeps working on every model.
+
+How an answer ends decides what the session stores:
+
+- `tool_use` or `end_turn`: every block, then the tool calls run (when there are any) or the answer is the turn's `final`.
+- `refusal`, before any output or in the middle of the answer (a Model refusal): no block of that answer is stored and nothing is retried.
+  The session marks every row of the turn the refusal ends, from the operator's question on (`ThreadRepository.MarkRefused`), so the question and any thinking row, tool call and tool result before the refusal stay visible and are left out of every later request.
+  It then stores a `model_refusal` notice and sends it to the client, which ends the turn; the client replaces the refused answer's text it already showed with the notice.
+  The operator's next message is answered normally.
+  A refusal is never retried on another model (the decision record `/Users/simonecarolini/github/arch/continuo/adr/2026-12-15-a-model-refusal-is-handed-over-not-retried-on-another-model.md` gives the reasons).
+- `max_tokens`: the answer's text and thinking blocks are stored as they came (the adapter leaves out a tool call the limit cut short, and the session stores and runs no tool call of a cut-off answer, since the model never saw their results), the answer is sent as `final`, and a `cut_off` notice follows it.
+
+A notice is a line continuo writes into the thread for the operator: a `notice` row with its code (`model_refusal` or `cut_off`) and its Markdown text (`domain.NewNotice`), sent to the client live (`notice` ServerEvent) and in a replayed history, and never sent to the model.
+
+When the operator interrupts a turn while its tool calls run, each call of the answer that did not run gets an error result saying it did not run, so every stored tool call keeps a result.
+
+The OpenAI adapters send no thinking setting, leave a `thinking` row out of the request, and report `tool_use` for an answer that calls a tool and `end_turn` for every other answer.
+
+`continuo_chat_model_answers_total` counts every answer the session receives, by `model`, `stop_reason` and `category`, through the `ports.ChatMetrics` port, implemented by the Prometheus adapter `adapters/metrics` (see Metrics endpoint).
+
 ## Owned Storage
 
 Postgres database `continuo_agent_chat`:
@@ -80,7 +114,7 @@ Postgres database `continuo_agent_chat`:
 | Table | Contents |
 |---|---|
 | `threads` | One row per conversation thread: `id` (UUID PK), `user_id`, `created_at`, `updated_at` |
-| `messages` | Full turn history: `id` (UUID PK), `thread_id` FK, `seq`, role (`user` / `assistant` / `tool_call` / `tool_result`), `content` (JSONB), `created_at` |
+| `messages` | Full turn history: `id` (UUID PK), `thread_id` FK, `seq`, role (`user` / `assistant` / `tool_call` / `tool_result` / `thinking` / `notice`), `content` (JSONB: a thinking row holds `thinking` and `signature`, a notice row `code` and `text`), `refused` (true for a row of a turn a Model refusal ended), `created_at` |
 | `pending_actions` | Tool calls awaiting human confirmation: `id` (UUID PK), `thread_id` FK, `tool`, `args` (JSONB), `summary`, `status` (`pending` / `approved` / `denied` / `expired`), `created_at`, `expires_at` |
 
 The component opens `continuo_agent_chat` through `pkg/db.Connect` (`POSTGRES_DB` is required).
@@ -90,7 +124,7 @@ Connections live 30 minutes and idle ones 5 minutes.
 The component has no outbox relay, so it holds no `LISTEN` connection.
 
 The retention job runs on a configurable interval and deletes threads whose `updated_at` is older than `RETENTION_DAYS`.
-When `RETENTION_ARCHIVE_S3=true`, each thread is written to S3 at `chat-archive/<user_id>/<thread_id>.json` before deletion.
+When `RETENTION_ARCHIVE_S3=true`, each thread is written to S3 at `chat-archive/<user_id>/<thread_id>.json` before deletion, every message with its role, content and `Refused` mark.
 
 ## Inbound Interfaces
 
@@ -168,17 +202,19 @@ independent timer.
 | Type | Payload | Meaning |
 |---|---|---|
 | `thread` | `thread_id` | Thread UUID, emitted immediately after session creation or resume |
-| `history` | `messages` | Prior conversation messages on thread resume |
+| `history` | `messages` | Prior conversation messages on thread resume: each user and assistant message (`role`, `text`), tool call (`role: tool`, `command`) and notice (`role: notice`, `code`, `text`), the messages of refused turns included; tool results and thinking rows are not replayed |
 | `tool` | `command` | Human-readable CLI command string for an upcoming tool execution |
 | `text` | `text` | Streaming assistant text delta for the current turn |
 | `final` | `text` | Complete assistant response; marks the turn as done |
 | `confirm_request` | `action_id`, `summary` | Mutating tool pending human confirmation |
 | `error` | `code`, `message` | Agent or execution error |
+| `notice` | `code`, `text` | A notice continuo wrote into the thread (`model_refusal` or `cut_off`), which ends the turn: a `model_refusal` notice takes the place of the refused answer's text, a `cut_off` notice follows the `final` of the answer it is about |
 
 ### Metrics endpoint
 
 `agent-chat` serves Prometheus metrics at `GET /metrics` on `METRICS_PORT` (default `9464`), a listener of its own that is bound during startup; the component refuses to start when the port is taken.
-It runs no stream consumer groups and no outbox, so it emits only `go_sql_*` for its Postgres pool, plus the Go runtime and process collectors.
+It runs no stream consumer groups and no outbox, so it emits `go_sql_*` for its Postgres pool, the Go runtime and process collectors, and `continuo_chat_model_answers_total`, which counts each model answer by `model`, `stop_reason` and `category`.
+The counter has no `tenant` label: agent-chat has no notion of a tenant, and each install serves one.
 Every series carries `component=agent-chat`.
 See `docs/arch/metrics.md` for the labels and chart values.
 
@@ -255,7 +291,7 @@ They send no request id: the CLI sends none for a schedule edit, whatever `CONTI
 |---|---|---|
 | `LLM_PROVIDER` | required | `anthropic`, `openai`, or `openai-compatible` |
 | `LLM_API_KEY` | optional | API key for the LLM provider. When unset, the component still boots and serves gRPC; chat sessions fail at LLM-call time until a key is supplied (a startup warning is logged). |
-| `LLM_MODEL` | required | Model identifier (e.g. `claude-opus-4-5`, `gpt-4o`) |
+| `LLM_MODEL` | required | Model identifier (e.g. `claude-opus-5-5`, `gpt-4o`); with `anthropic`, one of the current Claude models (see Model answers) |
 | `LLM_BASE_URL` | optional; required for `openai-compatible` | Server root the provider's requests go to (`http(s)://host[:port][/prefix]`, no `user:password@`, `?query`, `#fragment` or trailing `/v1`). Empty means the provider's public address. |
 | `POSTGRES_HOST` | required | Postgres host |
 | `POSTGRES_PORT` | `5432` | Postgres port; the component refuses to start on a value that is not a port number from 1 to 65535 |
@@ -318,8 +354,8 @@ All system reads happen through the `continuo` CLI subprocess, which uses only t
 - The gRPC `AgentChat.Chat` stream is held open for the duration of a WebSocket connection.
   If the stream is interrupted, `ui` reconnects and the client resumes the thread; on reconnect the agent replays the stored message history.
 - A pending tool confirmation can be resumed across a reconnect, but is never executed off a stale confirmation.
-  When the stream drops while awaiting approval, the `pending_actions` row is left `pending` (not expired) and the tool call is persisted without a result.
-  On thread resume, if a still-`pending` action whose `ConfirmTTL` window has not passed exists, agent-chat re-emits its `confirm_request`; an approval arriving outside an in-flight turn then runs the tool, persists the result, and continues the turn, while a denial records the refusal.
+  When the stream drops while awaiting approval, the `pending_actions` row is left `pending` (not expired), and that tool call and the answer's later ones stay persisted without a result.
+  On thread resume, if a still-`pending` action whose `ConfirmTTL` window has not passed exists, agent-chat re-emits its `confirm_request`; an approval arriving outside an in-flight turn then runs the tool, persists the result, runs the answer's later tool calls that have no result yet (asking again for a mutating one), and continues the turn, while a denial records the refusal and continues the same way.
   The mutating tool still runs only on a fresh, live, explicit approval — the resume just re-offers the confirmation instead of forcing the user to re-ask.
   An in-session interrupt (as opposed to a disconnect) still resolves the action as `expired`, and once the `ConfirmTTL` window passes a disconnected action is no longer resumable.
 - Missing `LLM_PROVIDER`, `LLM_MODEL`, `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER` or `POSTGRES_PASSWORD` (and an invalid `DB_MAX_OPEN_CONNS` or `DB_MAX_IDLE_CONNS`) cause the process to exit before accepting any traffic (`pkg/config.Validator`).

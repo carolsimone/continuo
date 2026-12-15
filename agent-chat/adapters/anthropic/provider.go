@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
+	"github.com/carolsimone/continuo/agent-chat/domain"
 	"github.com/carolsimone/continuo/agent-chat/service/ports"
 )
 
@@ -18,7 +20,12 @@ var _ ports.LLMProvider = (*Provider)(nil)
 
 const (
 	anthropicVersion = "2023-06-01"
-	sseDataPrefix    = "data: "
+	// thinkingBindingBeta is the beta that lets a request set
+	// thinking.block_binding.
+	thinkingBindingBeta = "thinking-binding-controls-2026-08-01"
+	// chatEffort is the effort level every request asks for.
+	chatEffort    = "medium"
+	sseDataPrefix = "data: "
 	// scannerBufSize is the maximum SSE line size (1 MB handles large tool inputs).
 	scannerBufSize = 1 << 20
 )
@@ -42,16 +49,42 @@ func NewProvider(baseURL, apiKey, model string, client *http.Client) *Provider {
 
 // requestBody is the JSON body sent to POST /v1/messages.
 type requestBody struct {
-	Model     string            `json:"model"`
-	MaxTokens int               `json:"max_tokens"`
-	Stream    bool              `json:"stream"`
-	System    []wireSystemBlock `json:"system,omitempty"`
-	Messages  []wireMessage     `json:"messages"`
-	Tools     []wireTool        `json:"tools,omitempty"`
+	Model        string            `json:"model"`
+	MaxTokens    int               `json:"max_tokens"`
+	Stream       bool              `json:"stream"`
+	System       []wireSystemBlock `json:"system,omitempty"`
+	Messages     []wireMessage     `json:"messages"`
+	Tools        []wireTool        `json:"tools,omitempty"`
+	Thinking     wireThinking      `json:"thinking"`
+	OutputConfig wireOutputConfig  `json:"output_config"`
 }
 
-// StreamTurn sends the request to Anthropic, streams the SSE response, calls onDelta for
-// each text fragment, and returns the complete TurnResult when the stream ends.
+// wireThinking is the request's thinking setting: adaptive thinking, whose
+// blocks the API drops from a request, instead of rejecting the request, when
+// the history before a block changed since the block was written. A thread
+// whose oldest turns the window leaves out, or whose refused turns are left
+// out, changes that history.
+type wireThinking struct {
+	Type         string           `json:"type"`
+	BlockBinding wireBlockBinding `json:"block_binding"`
+}
+
+// wireBlockBinding says what the API does with a thinking block whose earlier
+// history changed.
+type wireBlockBinding struct {
+	PrefixMismatchBehavior string `json:"prefix_mismatch_behavior"`
+}
+
+// wireOutputConfig is the request's effort level.
+type wireOutputConfig struct {
+	Effort string `json:"effort"`
+}
+
+// StreamTurn sends the request to Anthropic, streams the SSE response, calls
+// onDelta for each text fragment, and returns the complete TurnResult when the
+// stream reaches message_stop. A Model refusal and a cut-off answer are
+// results; an error event and a stream that ends before message_stop are
+// errors.
 func (p *Provider) StreamTurn(ctx context.Context, req ports.TurnRequest, onDelta func(text string)) (*ports.TurnResult, error) {
 	wireMsgs, err := toWireMessages(req.Messages)
 	if err != nil {
@@ -60,12 +93,14 @@ func (p *Provider) StreamTurn(ctx context.Context, req ports.TurnRequest, onDelt
 	markConversationBreakpoint(wireMsgs)
 
 	body := requestBody{
-		Model:     p.model,
-		MaxTokens: req.MaxTokens,
-		Stream:    true,
-		System:    toWireSystem(req.System),
-		Messages:  wireMsgs,
-		Tools:     toWireTools(req.Tools),
+		Model:        p.model,
+		MaxTokens:    req.MaxTokens,
+		Stream:       true,
+		System:       toWireSystem(req.System),
+		Messages:     wireMsgs,
+		Tools:        toWireTools(req.Tools),
+		Thinking:     wireThinking{Type: "adaptive", BlockBinding: wireBlockBinding{PrefixMismatchBehavior: "drop_block"}},
+		OutputConfig: wireOutputConfig{Effort: chatEffort},
 	}
 
 	encoded, err := json.Marshal(body)
@@ -82,6 +117,7 @@ func (p *Provider) StreamTurn(ctx context.Context, req ports.TurnRequest, onDelt
 	httpReq.Header.Set("content-type", "application/json")
 	httpReq.Header.Set("x-api-key", p.apiKey)
 	httpReq.Header.Set("anthropic-version", anthropicVersion)
+	httpReq.Header.Set("anthropic-beta", thinkingBindingBeta)
 
 	resp, err := p.client.Do(httpReq) //nolint:gosec // G704: see NewRequestWithContext above; same trusted URL.
 	if err != nil {
@@ -97,20 +133,27 @@ func (p *Provider) StreamTurn(ctx context.Context, req ports.TurnRequest, onDelt
 	return p.parseStream(resp.Body, onDelta)
 }
 
-// sseEvent is one parsed event from the stream.
+// sseEvent is one parsed event from the stream: the fields of every event
+// type the adapter reads, each set only on its own type.
 type sseEvent struct {
 	Type string `json:"type"`
 	// message_start fields
 	Message *struct {
+		Model string      `json:"model"`
 		Usage *tokenUsage `json:"usage"`
 	} `json:"message,omitempty"`
 	// content_block_start fields
 	Index        int           `json:"index"`
 	ContentBlock *contentBlock `json:"content_block,omitempty"`
-	// content_block_delta fields
+	// content_block_delta and message_delta fields
 	Delta *delta `json:"delta,omitempty"`
 	// message_delta fields
 	Usage *tokenUsage `json:"usage,omitempty"`
+	// error fields
+	Error *struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
 }
 
 type tokenUsage struct {
@@ -121,45 +164,73 @@ type tokenUsage struct {
 }
 
 type contentBlock struct {
-	Type string `json:"type"`
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	Type     string `json:"type"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Text     string `json:"text"`
+	Thinking string `json:"thinking"`
 }
 
 type delta struct {
 	Type        string `json:"type"`
 	Text        string `json:"text"`
+	Thinking    string `json:"thinking"`
+	Signature   string `json:"signature"`
 	PartialJSON string `json:"partial_json"`
 	StopReason  string `json:"stop_reason"`
+	StopDetails *struct {
+		Category string `json:"category"`
+	} `json:"stop_details"`
 }
 
-// toolState tracks accumulated state for a single in-progress tool_use block.
-type toolState struct {
-	id          string
-	name        string
-	partialJSON string
+// blockState is one content block of the answer as its events arrive.
+type blockState struct {
+	kind      string // text, thinking or tool_use; any other kind is skipped
+	text      strings.Builder
+	signature strings.Builder
+	id        string
+	name      string
+	input     strings.Builder
 }
 
-// parseStream reads SSE events from r and builds the TurnResult.
+// content is the block as the port gives it. A tool call whose input does not
+// parse is an error.
+func (b *blockState) content() (domain.Content, error) {
+	switch b.kind {
+	case "text":
+		return domain.TextContent{Text: b.text.String()}, nil
+	case "thinking":
+		return domain.ThinkingContent{Thinking: b.text.String(), Signature: b.signature.String()}, nil
+	default:
+		args, err := parseToolArgs(b.input.String())
+		if err != nil {
+			return nil, fmt.Errorf("parse tool args for %s: %w", b.name, err)
+		}
+		return domain.ToolCallContent{CallID: b.id, Tool: b.name, Args: args}, nil
+	}
+}
+
+// parseStream reads SSE events from r up to message_stop and builds the
+// TurnResult. Text, thinking and tool_use blocks are kept in the order they
+// start; a block of any other kind is skipped.
 func (p *Provider) parseStream(r io.Reader, onDelta func(text string)) (*ports.TurnResult, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, scannerBufSize), scannerBufSize)
 
 	var (
-		result  ports.TurnResult
-		textBuf strings.Builder
-		tools   = make(map[int]*toolState) // keyed by content block index
+		result   = ports.TurnResult{Model: p.model}
+		blocks   []*blockState
+		byIndex  = make(map[int]*blockState)
+		category string
+		stopped  bool
 	)
 
-	for scanner.Scan() {
+	for !stopped && scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, sseDataPrefix) {
 			continue
 		}
 		raw := strings.TrimPrefix(line, sseDataPrefix)
-		if raw == "[DONE]" {
-			break
-		}
 
 		var ev sseEvent
 		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
@@ -170,64 +241,125 @@ func (p *Provider) parseStream(r io.Reader, onDelta func(text string)) (*ports.T
 
 		switch ev.Type {
 		case "message_start":
-			if ev.Message != nil && ev.Message.Usage != nil {
-				result.Usage.InputTokens = ev.Message.Usage.InputTokens
-				result.Usage.CacheReadInputTokens = ev.Message.Usage.CacheReadInputTokens
-				result.Usage.CacheCreationInputTokens = ev.Message.Usage.CacheCreationInputTokens
-				// output_tokens in message_start is typically 1 (prefill); the
-				// authoritative count comes from message_delta.
-			}
-
-		case "content_block_start":
-			if ev.ContentBlock != nil && ev.ContentBlock.Type == "tool_use" {
-				tools[ev.Index] = &toolState{
-					id:   ev.ContentBlock.ID,
-					name: ev.ContentBlock.Name,
+			if ev.Message != nil {
+				if ev.Message.Model != "" {
+					result.Model = ev.Message.Model
+				}
+				if ev.Message.Usage != nil {
+					result.Usage.InputTokens = ev.Message.Usage.InputTokens
+					result.Usage.CacheReadInputTokens = ev.Message.Usage.CacheReadInputTokens
+					result.Usage.CacheCreationInputTokens = ev.Message.Usage.CacheCreationInputTokens
+					// output_tokens in message_start is typically 1 (prefill); the
+					// authoritative count comes from message_delta.
 				}
 			}
 
+		case "content_block_start":
+			if ev.ContentBlock == nil {
+				continue
+			}
+			b := &blockState{kind: ev.ContentBlock.Type, id: ev.ContentBlock.ID, name: ev.ContentBlock.Name}
+			switch b.kind {
+			case "text":
+				b.text.WriteString(ev.ContentBlock.Text)
+				if ev.ContentBlock.Text != "" {
+					onDelta(ev.ContentBlock.Text)
+				}
+			case "thinking":
+				b.text.WriteString(ev.ContentBlock.Thinking)
+			case "tool_use":
+			default:
+				continue
+			}
+			blocks = append(blocks, b)
+			byIndex[ev.Index] = b
+
 		case "content_block_delta":
-			if ev.Delta == nil {
+			b, ok := byIndex[ev.Index]
+			if !ok || ev.Delta == nil {
 				continue
 			}
 			switch ev.Delta.Type {
 			case "text_delta":
-				textBuf.WriteString(ev.Delta.Text)
+				b.text.WriteString(ev.Delta.Text)
 				onDelta(ev.Delta.Text)
+			case "thinking_delta":
+				b.text.WriteString(ev.Delta.Thinking)
+			case "signature_delta":
+				b.signature.WriteString(ev.Delta.Signature)
 			case "input_json_delta":
-				if ts, ok := tools[ev.Index]; ok {
-					ts.partialJSON += ev.Delta.PartialJSON
-				}
-			}
-
-		case "content_block_stop":
-			// Finalise a tool_use block: parse accumulated JSON into map[string]string.
-			if ts, ok := tools[ev.Index]; ok {
-				args, err := parseToolArgs(ts.partialJSON)
-				if err != nil {
-					return nil, fmt.Errorf("anthropic: parse tool args for %s: %w", ts.name, err)
-				}
-				result.ToolCalls = append(result.ToolCalls, ports.ToolCall{
-					ID:   ts.id,
-					Name: ts.name,
-					Args: args,
-				})
-				delete(tools, ev.Index)
+				b.input.WriteString(ev.Delta.PartialJSON)
 			}
 
 		case "message_delta":
+			if ev.Delta != nil {
+				result.StopReason = stopReason(ev.Delta.StopReason)
+				if ev.Delta.StopDetails != nil {
+					category = ev.Delta.StopDetails.Category
+				}
+			}
 			if ev.Usage != nil {
 				result.Usage.OutputTokens = ev.Usage.OutputTokens
 			}
+
+		case "message_stop":
+			stopped = true
+
+		case "error":
+			if ev.Error == nil {
+				return nil, errors.New("anthropic: error event")
+			}
+			return nil, fmt.Errorf("anthropic: error event: %s: %s", ev.Error.Type, ev.Error.Message)
 		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("anthropic: reading stream: %w", err)
 	}
+	if !stopped {
+		return nil, errors.New("anthropic: the stream ended before message_stop")
+	}
 
-	result.Text = textBuf.String()
+	switch result.StopReason {
+	case ports.StopRefusal:
+		// A Model refusal withdraws the whole answer: none of its blocks is kept.
+		result.RefusalCategory = category
+		if result.RefusalCategory == "" {
+			result.RefusalCategory = ports.RefusalNone
+		}
+		return &result, nil
+	case ports.StopMaxTokens:
+		result.RefusalCategory = ports.RefusalNone
+		for _, b := range blocks {
+			c, err := b.content()
+			if err != nil {
+				// The tool call the token limit cut off: it cannot run.
+				continue
+			}
+			result.Blocks = append(result.Blocks, c)
+		}
+		return &result, nil
+	}
+	result.RefusalCategory = ports.RefusalNone
+	for _, b := range blocks {
+		c, err := b.content()
+		if err != nil {
+			return nil, fmt.Errorf("anthropic: %w", err)
+		}
+		result.Blocks = append(result.Blocks, c)
+	}
 	return &result, nil
+}
+
+// stopReason maps the API's stop_reason to the port's: tool_use, max_tokens
+// and refusal as they are, every other ending as end_turn.
+func stopReason(s string) ports.StopReason {
+	switch r := ports.StopReason(s); r {
+	case ports.StopToolUse, ports.StopMaxTokens, ports.StopRefusal:
+		return r
+	default:
+		return ports.StopEndTurn
+	}
 }
 
 // parseToolArgs unmarshals accumulated partial JSON into map[string]string.

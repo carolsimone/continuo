@@ -115,7 +115,7 @@ func (r *ThreadRepository) AppendMessage(ctx context.Context, threadID uuid.UUID
 
 // ListMessages returns all messages in the thread ordered by seq ascending.
 func (r *ThreadRepository) ListMessages(ctx context.Context, threadID uuid.UUID) ([]domain.Message, error) {
-	const q = `SELECT id, thread_id, seq, role, content, created_at FROM messages WHERE thread_id = $1 ORDER BY seq`
+	const q = `SELECT id, thread_id, seq, role, content, refused, created_at FROM messages WHERE thread_id = $1 ORDER BY seq`
 	rows, err := r.db.QueryContext(ctx, q, threadID)
 	if err != nil {
 		return nil, fmt.Errorf("list messages for thread %s: %w", threadID, err)
@@ -127,7 +127,7 @@ func (r *ThreadRepository) ListMessages(ctx context.Context, threadID uuid.UUID)
 		var m domain.Message
 		var role string
 		var content []byte
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.Seq, &role, &content, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.Seq, &role, &content, &m.Refused, &m.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan message: %w", err)
 		}
 		m.Role = domain.Role(role)
@@ -142,6 +142,15 @@ func (r *ThreadRepository) ListMessages(ctx context.Context, threadID uuid.UUID)
 		return nil, fmt.Errorf("iterate messages for thread %s: %w", threadID, err)
 	}
 	return out, nil
+}
+
+// MarkRefused marks the thread's rows from fromSeq on as rows of a refused turn.
+func (r *ThreadRepository) MarkRefused(ctx context.Context, threadID uuid.UUID, fromSeq int) error {
+	const q = `UPDATE messages SET refused = true WHERE thread_id = $1 AND seq >= $2`
+	if _, err := r.db.ExecContext(ctx, q, threadID, fromSeq); err != nil {
+		return fmt.Errorf("mark refused rows of thread %s from seq %d: %w", threadID, fromSeq, err)
+	}
+	return nil
 }
 
 // CreatePendingAction inserts a PendingAction, marshaling Args to JSONB.

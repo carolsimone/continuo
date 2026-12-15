@@ -161,6 +161,7 @@ var declaredLabelSets = []labelSet{
 	{"continuo_views_missing", "state", "run-controller/domain/seeds/outage.go", "OutageState"},
 	{"continuo_remediation_classified_total", "decision", "remediation/domain/failure/evidence.go", "Decision"},
 	{"continuo_remediation_system_failures_total", "reason", "agent-remediation/service/runner/stuck.go", "stuckKind"},
+	{"continuo_chat_model_answers_total", "stop_reason", "agent-chat/service/ports/ports.go", "StopReason"},
 }
 
 // typedConstants returns the non-empty string constants of typeName that the

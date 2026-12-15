@@ -27,6 +27,10 @@ func Encode(c domain.Content) ([]byte, error) {
 		return json.Marshal(ToolCallContentFromDomain(v))
 	case domain.ToolResultContent:
 		return json.Marshal(ToolResultContentFromDomain(v))
+	case domain.ThinkingContent:
+		return json.Marshal(ThinkingContentFromDomain(v))
+	case domain.NoticeContent:
+		return json.Marshal(NoticeContentFromDomain(v))
 	default:
 		return nil, fmt.Errorf("serialization: cannot encode content of type %T", c)
 	}
@@ -51,6 +55,18 @@ func Decode(role domain.Role, data []byte) (domain.Content, error) {
 		return dto.ToDomain(), nil
 	case domain.RoleToolResult:
 		var dto ToolResultContentDTO
+		if err := json.Unmarshal(data, &dto); err != nil {
+			return nil, fmt.Errorf("serialization: decode %s content: %w", role, err)
+		}
+		return dto.ToDomain(), nil
+	case domain.RoleThinking:
+		var dto ThinkingContentDTO
+		if err := json.Unmarshal(data, &dto); err != nil {
+			return nil, fmt.Errorf("serialization: decode %s content: %w", role, err)
+		}
+		return dto.ToDomain(), nil
+	case domain.RoleNotice:
+		var dto NoticeContentDTO
 		if err := json.Unmarshal(data, &dto); err != nil {
 			return nil, fmt.Errorf("serialization: decode %s content: %w", role, err)
 		}
@@ -101,4 +117,35 @@ func ToolResultContentFromDomain(c domain.ToolResultContent) ToolResultContentDT
 // ToDomain maps a decoded DTO back to the domain content.
 func (d ToolResultContentDTO) ToDomain() domain.ToolResultContent {
 	return domain.ToolResultContent(d)
+}
+
+// ThinkingContentDTO is the JSON shape of a thinking block's content: its text
+// and the provider's signature, both kept exactly as the provider sent them.
+type ThinkingContentDTO struct {
+	Thinking  string `json:"thinking"`
+	Signature string `json:"signature"`
+}
+
+// ThinkingContentFromDomain maps the domain content to its DTO.
+func ThinkingContentFromDomain(c domain.ThinkingContent) ThinkingContentDTO {
+	return ThinkingContentDTO(c)
+}
+
+// ToDomain maps a decoded DTO back to the domain content.
+func (d ThinkingContentDTO) ToDomain() domain.ThinkingContent { return domain.ThinkingContent(d) }
+
+// NoticeContentDTO is the JSON shape of a notice's content.
+type NoticeContentDTO struct {
+	Code string `json:"code"`
+	Text string `json:"text"`
+}
+
+// NoticeContentFromDomain maps the domain content to its DTO.
+func NoticeContentFromDomain(c domain.NoticeContent) NoticeContentDTO {
+	return NoticeContentDTO{Code: string(c.Code), Text: c.Text}
+}
+
+// ToDomain maps a decoded DTO back to the domain content.
+func (d NoticeContentDTO) ToDomain() domain.NoticeContent {
+	return domain.NoticeContent{Code: domain.NoticeCode(d.Code), Text: d.Text}
 }

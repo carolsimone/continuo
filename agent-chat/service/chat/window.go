@@ -24,9 +24,24 @@ func contentSize(c domain.Content) int {
 		return n
 	case domain.ToolResultContent:
 		return len(v.CallID) + len(v.Output)
+	case domain.ThinkingContent:
+		return len(v.Thinking) + len(v.Signature)
 	default:
 		return 0
 	}
+}
+
+// requestHistory returns the rows of msgs the model is sent: every row but a
+// notice and a row of a refused turn.
+func requestHistory(msgs []domain.Message) []domain.Message {
+	out := make([]domain.Message, 0, len(msgs))
+	for _, m := range msgs {
+		if m.Refused || m.Role == domain.RoleNotice {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // window returns the most recent messages whose estimated tokens fit budget.
@@ -36,7 +51,7 @@ func contentSize(c domain.Content) int {
 //
 // Algorithm:
 //  1. Compute start from the tail (greedy token fit).
-//  2. Advance start past any leading non-user messages (RoleToolCall, RoleToolResult, RoleAssistant).
+//  2. Advance start past any leading non-user messages (RoleToolCall, RoleToolResult, RoleAssistant, RoleThinking).
 //  3. If no user message exists in the budgeted range, fall back to the last
 //     RoleUser message in the whole slice.
 //  4. If the slice contains no user message at all, return the last message

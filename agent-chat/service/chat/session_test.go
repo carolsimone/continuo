@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/agent-chat/domain"
-	"github.com/carolsimone/continuo/agent-chat/domain/repository"
+	"github.com/carolsimone/continuo/agent-chat/domain/repository/repositorytest"
 	"github.com/carolsimone/continuo/agent-chat/service/ports"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -21,101 +21,64 @@ type allowAllLimiter struct{}
 
 func (allowAllLimiter) Allow(context.Context, string) (bool, error) { return true, nil }
 
-type fakeRepo struct {
-	mu      sync.Mutex
-	threads map[uuid.UUID]*domain.Thread
-	msgs    map[uuid.UUID][]domain.Message
-	actions map[uuid.UUID]*domain.PendingAction
-}
-
-func newFakeRepo() *fakeRepo {
-	return &fakeRepo{threads: map[uuid.UUID]*domain.Thread{}, msgs: map[uuid.UUID][]domain.Message{}, actions: map[uuid.UUID]*domain.PendingAction{}}
-}
-func (f *fakeRepo) CreateThread(_ context.Context, userID string) (*domain.Thread, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t := &domain.Thread{ID: uuid.New(), UserID: userID}
-	f.threads[t.ID] = t
-	return t, nil
-}
-func (f *fakeRepo) GetThread(_ context.Context, id uuid.UUID, userID string) (*domain.Thread, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t, ok := f.threads[id]
-	if !ok || t.UserID != userID {
-		return nil, fmt.Errorf("not found")
-	}
-	return t, nil
-}
-func (f *fakeRepo) AppendMessage(_ context.Context, threadID uuid.UUID, role domain.Role, content domain.Content) (*domain.Message, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	m := domain.Message{ID: uuid.New(), ThreadID: threadID, Seq: len(f.msgs[threadID]) + 1, Role: role, Content: content}
-	f.msgs[threadID] = append(f.msgs[threadID], m)
-	return &m, nil
-}
-func (f *fakeRepo) ListMessages(_ context.Context, threadID uuid.UUID) ([]domain.Message, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]domain.Message{}, f.msgs[threadID]...), nil
-}
-func (f *fakeRepo) CreatePendingAction(_ context.Context, a *domain.PendingAction) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.actions[a.ID] = a
-	return nil
-}
-func (f *fakeRepo) ResolvePendingAction(_ context.Context, id uuid.UUID, s domain.ActionStatus) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	a, ok := f.actions[id]
-	if !ok {
-		return fmt.Errorf("not found")
-	}
-	return a.Resolve(s)
-}
-func (f *fakeRepo) GetPendingAction(_ context.Context, threadID uuid.UUID) (*domain.PendingAction, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := time.Now()
-	var latest *domain.PendingAction
-	for _, a := range f.actions {
-		if a.ThreadID != threadID || a.Status != domain.ActionPending || !a.ExpiresAt.After(now) {
-			continue
-		}
-		if latest == nil || a.CreatedAt.After(latest.CreatedAt) {
-			latest = a
-		}
-	}
-	if latest == nil {
-		return nil, repository.ErrNotFound
-	}
-	return latest, nil
-}
-func (f *fakeRepo) ListIdleThreads(context.Context, time.Time, int) ([]domain.Thread, error) {
-	return nil, nil
-}
-func (f *fakeRepo) DeleteThread(context.Context, uuid.UUID) error { return nil }
-
+// scriptedProvider answers each call with the next of its results, streaming
+// the answer's text blocks, or the deltas given for that call when there are
+// any (a refused answer streams text it keeps no block of).
 type scriptedProvider struct {
 	mu      sync.Mutex
 	results []*ports.TurnResult
+	deltas  map[int][]string
 	calls   []ports.TurnRequest
 }
 
 func (p *scriptedProvider) StreamTurn(_ context.Context, req ports.TurnRequest, onDelta func(string)) (*ports.TurnResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	call := len(p.calls)
 	p.calls = append(p.calls, req)
 	if len(p.results) == 0 {
 		return nil, fmt.Errorf("provider script exhausted")
 	}
 	r := p.results[0]
 	p.results = p.results[1:]
-	if r.Text != "" {
-		onDelta(r.Text)
+	if d, ok := p.deltas[call]; ok {
+		for _, t := range d {
+			onDelta(t)
+		}
+		return r, nil
 	}
+	streamText(r, onDelta)
 	return r, nil
+}
+
+// streamText streams each text block of r.
+func streamText(r *ports.TurnResult, onDelta func(string)) {
+	for _, b := range r.Blocks {
+		if t, ok := b.(domain.TextContent); ok && t.Text != "" {
+			onDelta(t.Text)
+		}
+	}
+}
+
+// answer is a scripted answer of claude-opus-5-5: its text block when text is
+// not empty, then a block per tool call, ending with tool_use when it calls a
+// tool and end_turn otherwise.
+func answer(text string, calls ...ports.ToolCall) *ports.TurnResult {
+	r := &ports.TurnResult{StopReason: ports.StopEndTurn, RefusalCategory: ports.RefusalNone, Model: "claude-opus-5-5"}
+	if text != "" {
+		r.Blocks = append(r.Blocks, domain.TextContent{Text: text})
+	}
+	for _, c := range calls {
+		r.Blocks = append(r.Blocks, domain.ToolCallContent{CallID: c.ID, Tool: c.Name, Args: c.Args})
+		r.StopReason = ports.StopToolUse
+	}
+	return r
+}
+
+// withUsage sets the usage of r.
+func withUsage(r *ports.TurnResult, u ports.Usage) *ports.TurnResult {
+	r.Usage = u
+	return r
 }
 
 type fakeExecutor struct {
@@ -159,6 +122,9 @@ func (s *recordingSink) Tool(cmd string)          { s.add("tool:" + cmd) }
 func (s *recordingSink) Text(t string)            { s.add("text:" + t) }
 func (s *recordingSink) Final(t string)           { s.add("final:" + t) }
 func (s *recordingSink) Error(code, _ string)     { s.add("error:" + code) }
+func (s *recordingSink) Notice(n domain.NoticeContent) {
+	s.add("notice:" + string(n.Code))
+}
 func (s *recordingSink) ConfirmRequest(id uuid.UUID, sum string) {
 	s.add("confirm:" + sum)
 	s.confirmIDs <- id
@@ -183,15 +149,15 @@ func waitFor(t *testing.T, sink *recordingSink, want string) {
 	t.Fatalf("event %q never emitted; got %v", want, sink.snapshot())
 }
 
-func newTestSession(t *testing.T, provider *scriptedProvider, exec *fakeExecutor, defs map[string]ports.ToolDef) (*Session, *recordingSink, *fakeRepo) {
-	repo := newFakeRepo()
+func newTestSession(t *testing.T, provider *scriptedProvider, exec *fakeExecutor, defs map[string]ports.ToolDef) (*Session, *recordingSink, *repositorytest.FakeThreadRepository) {
+	repo := repositorytest.NewFakeThreadRepository()
 	s, sink := startSession(t, repo, provider, exec, defs, "", 50*time.Millisecond)
 	return s, sink, repo
 }
 
 // startSession builds and runs a session over the given repo, resuming threadID
 // when non-empty, with the given confirmation TTL.
-func startSession(t *testing.T, repo *fakeRepo, provider *scriptedProvider, exec *fakeExecutor, defs map[string]ports.ToolDef, threadID string, ttl time.Duration) (*Session, *recordingSink) {
+func startSession(t *testing.T, repo *repositorytest.FakeThreadRepository, provider *scriptedProvider, exec *fakeExecutor, defs map[string]ports.ToolDef, threadID string, ttl time.Duration) (*Session, *recordingSink) {
 	sink := newSink()
 	s, err := NewSession(context.Background(), Deps{
 		Provider: provider, Catalog: &fakeCatalog{defs: defs}, Executor: exec, Repo: repo,
@@ -212,7 +178,7 @@ func startSession(t *testing.T, repo *fakeRepo, provider *scriptedProvider, exec
 // mutating tool call awaiting approval — a user message, the persisted tool call
 // with no result, and a still-pending (non-expired) pending_actions row. This is
 // the exact state left behind when a client disconnects mid-confirmation.
-func seedDanglingConfirm(t *testing.T, repo *fakeRepo) (threadID uuid.UUID, actionID uuid.UUID) {
+func seedDanglingConfirm(t *testing.T, repo *repositorytest.FakeThreadRepository) (threadID uuid.UUID, actionID uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
 	thread, err := repo.CreateThread(ctx, "alice")
@@ -241,8 +207,8 @@ var scheduleRunDef = ports.ToolDef{
 
 func TestSession_ReadToolLoopEndsInFinal(t *testing.T) {
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{ToolCalls: []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}}},
-		{Text: "All good."},
+		answer("", []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}}...),
+		answer("All good."),
 	}}
 	exec := &fakeExecutor{}
 	s, sink, repo := newTestSession(t, provider, exec, map[string]ports.ToolDef{"schedule_status": statusDef})
@@ -262,8 +228,8 @@ func TestSession_ReadToolLoopEndsInFinal(t *testing.T) {
 
 func TestSession_MutatingToolWaitsForApproval(t *testing.T) {
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{ToolCalls: []ports.ToolCall{{ID: "c1", Name: "schedule_run", Args: map[string]string{"schedule-name": "daily"}}}},
-		{Text: "Started."},
+		answer("", []ports.ToolCall{{ID: "c1", Name: "schedule_run", Args: map[string]string{"schedule-name": "daily"}}}...),
+		answer("Started."),
 	}}
 	exec := &fakeExecutor{}
 	s, sink, _ := newTestSession(t, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef})
@@ -278,8 +244,8 @@ func TestSession_MutatingToolWaitsForApproval(t *testing.T) {
 
 func TestSession_DenialFeedsRefusalToModel(t *testing.T) {
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{ToolCalls: []ports.ToolCall{{ID: "c1", Name: "schedule_run", Args: map[string]string{"schedule-name": "daily"}}}},
-		{Text: "Understood, not starting it."},
+		answer("", []ports.ToolCall{{ID: "c1", Name: "schedule_run", Args: map[string]string{"schedule-name": "daily"}}}...),
+		answer("Understood, not starting it."),
 	}}
 	exec := &fakeExecutor{}
 	s, sink, _ := newTestSession(t, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef})
@@ -293,8 +259,8 @@ func TestSession_DenialFeedsRefusalToModel(t *testing.T) {
 
 func TestSession_ConfirmExpiryCountsAsDenial(t *testing.T) {
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{ToolCalls: []ports.ToolCall{{ID: "c1", Name: "schedule_run", Args: map[string]string{"schedule-name": "daily"}}}},
-		{Text: "Request expired."},
+		answer("", []ports.ToolCall{{ID: "c1", Name: "schedule_run", Args: map[string]string{"schedule-name": "daily"}}}...),
+		answer("Request expired."),
 	}}
 	exec := &fakeExecutor{}
 	s, sink, _ := newTestSession(t, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef})
@@ -306,7 +272,7 @@ func TestSession_ConfirmExpiryCountsAsDenial(t *testing.T) {
 }
 
 func TestSession_IterationCapEmitsError(t *testing.T) {
-	loop := &ports.TurnResult{ToolCalls: []ports.ToolCall{{ID: "c", Name: "schedule_status", Args: map[string]string{"schedule-name": "d"}}}}
+	loop := answer("", []ports.ToolCall{{ID: "c", Name: "schedule_status", Args: map[string]string{"schedule-name": "d"}}}...)
 	provider := &scriptedProvider{results: []*ports.TurnResult{loop, loop, loop, loop, loop, loop}}
 	s, sink, _ := newTestSession(t, provider, &fakeExecutor{}, map[string]ports.ToolDef{"schedule_status": statusDef})
 
@@ -316,7 +282,7 @@ func TestSession_IterationCapEmitsError(t *testing.T) {
 }
 
 func TestSession_QueuedMessagesAnswerInOrder(t *testing.T) {
-	provider := &scriptedProvider{results: []*ports.TurnResult{{Text: "first"}, {Text: "second"}}}
+	provider := &scriptedProvider{results: []*ports.TurnResult{answer("first"), answer("second")}}
 	s, sink, _ := newTestSession(t, provider, &fakeExecutor{}, nil)
 
 	s.Enqueue("q1")
@@ -362,9 +328,7 @@ func (p *partialThenErrorProvider) StreamTurn(_ context.Context, req ports.TurnR
 	}
 	r := p.results[0]
 	p.results = p.results[1:]
-	if r.Text != "" {
-		onDelta(r.Text)
-	}
+	streamText(r, onDelta)
 	return r, nil
 }
 
@@ -373,9 +337,9 @@ func TestSession_NoRetryAfterPartialStream(t *testing.T) {
 	// delta was already emitted, the session must NOT retry (which would
 	// duplicate "partial") and must emit an error event instead.
 	provider := &partialThenErrorProvider{
-		results: []*ports.TurnResult{{Text: "should not appear"}},
+		results: []*ports.TurnResult{answer("should not appear")},
 	}
-	repo := newFakeRepo()
+	repo := repositorytest.NewFakeThreadRepository()
 	sink := newSink()
 	s, err := NewSession(context.Background(), Deps{
 		Provider: provider, Catalog: &fakeCatalog{defs: nil}, Executor: &fakeExecutor{}, Repo: repo,
@@ -419,7 +383,7 @@ func TestSession_RunStopsOnContextCancel(t *testing.T) {
 	// Run(ctx) must return when the provided ctx is cancelled, not just when
 	// Close() is called. This prevents goroutine leaks per connection.
 	provider := &scriptedProvider{}
-	repo := newFakeRepo()
+	repo := repositorytest.NewFakeThreadRepository()
 	sink := newSink()
 	s, err := NewSession(context.Background(), Deps{
 		Provider: provider, Catalog: &fakeCatalog{defs: nil}, Executor: &fakeExecutor{}, Repo: repo,
@@ -472,7 +436,7 @@ func TestSession_InterruptCancelsInFlightTurn(t *testing.T) {
 	// cancel the turn context, causing the provider to return, and the session
 	// must emit a final:"" (empty final) event.
 	provider := &blockingProvider{inFlight: make(chan struct{})}
-	repo := newFakeRepo()
+	repo := repositorytest.NewFakeThreadRepository()
 	sink := newSink()
 	s, err := NewSession(context.Background(), Deps{
 		Provider: provider, Catalog: &fakeCatalog{defs: nil}, Executor: &fakeExecutor{}, Repo: repo,
@@ -502,10 +466,10 @@ func TestSession_InterruptCancelsInFlightTurn(t *testing.T) {
 }
 
 func TestSession_ResumeApprovalRunsToolAndContinues(t *testing.T) {
-	repo := newFakeRepo()
+	repo := repositorytest.NewFakeThreadRepository()
 	threadID, actionID := seedDanglingConfirm(t, repo)
 	// On continuation (after the tool runs) the provider produces the final text.
-	provider := &scriptedProvider{results: []*ports.TurnResult{{Text: "Started."}}}
+	provider := &scriptedProvider{results: []*ports.TurnResult{answer("Started.")}}
 	exec := &fakeExecutor{}
 	s, sink := startSession(t, repo, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef}, threadID.String(), 5*time.Minute)
 
@@ -521,7 +485,7 @@ func TestSession_ResumeApprovalRunsToolAndContinues(t *testing.T) {
 	require.Len(t, exec.calls, 1)
 	assert.Equal(t, "schedule_run", exec.calls[0].Name)
 
-	assert.Equal(t, domain.ActionApproved, repo.actions[actionID].Status)
+	assert.Equal(t, domain.ActionApproved, repo.Action(actionID).Status)
 
 	// A tool result for the dangling call (c1) must now be persisted.
 	msgs, _ := repo.ListMessages(context.Background(), threadID)
@@ -540,9 +504,9 @@ func TestSession_ResumeApprovalRunsToolAndContinues(t *testing.T) {
 }
 
 func TestSession_ResumeDenialRecordsRefusalAndContinues(t *testing.T) {
-	repo := newFakeRepo()
+	repo := repositorytest.NewFakeThreadRepository()
 	threadID, actionID := seedDanglingConfirm(t, repo)
-	provider := &scriptedProvider{results: []*ports.TurnResult{{Text: "Understood, not starting it."}}}
+	provider := &scriptedProvider{results: []*ports.TurnResult{answer("Understood, not starting it.")}}
 	exec := &fakeExecutor{}
 	s, sink := startSession(t, repo, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef}, threadID.String(), 5*time.Minute)
 
@@ -552,13 +516,13 @@ func TestSession_ResumeDenialRecordsRefusalAndContinues(t *testing.T) {
 	s.Confirm(id, false)
 	waitFor(t, sink, "final:Understood, not starting it.")
 	assert.Empty(t, exec.calls, "a denied tool must not run on resume")
-	assert.Equal(t, domain.ActionDenied, repo.actions[actionID].Status)
+	assert.Equal(t, domain.ActionDenied, repo.Action(actionID).Status)
 }
 
 func TestSession_DisconnectLeavesPendingActionResumable(t *testing.T) {
-	repo := newFakeRepo()
+	repo := repositorytest.NewFakeThreadRepository()
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{ToolCalls: []ports.ToolCall{{ID: "c1", Name: "schedule_run", Args: map[string]string{"schedule-name": "daily"}}}},
+		answer("", []ports.ToolCall{{ID: "c1", Name: "schedule_run", Args: map[string]string{"schedule-name": "daily"}}}...),
 	}}
 	exec := &fakeExecutor{}
 	// Long TTL so the confirmation does not time out before the disconnect.
@@ -572,8 +536,7 @@ func TestSession_DisconnectLeavesPendingActionResumable(t *testing.T) {
 
 	// The action stays pending (resumable), not expired/denied; the tool did not
 	// run; and the tool call is left without a result so a resume can complete it.
-	require.NotNil(t, repo.actions[actionID])
-	assert.Equal(t, domain.ActionPending, repo.actions[actionID].Status)
+	assert.Equal(t, domain.ActionPending, repo.Action(actionID).Status)
 	assert.Empty(t, exec.calls)
 	msgs, _ := repo.ListMessages(context.Background(), s.ThreadID())
 	var calls, results int

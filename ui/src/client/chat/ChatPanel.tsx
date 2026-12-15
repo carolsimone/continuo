@@ -64,6 +64,16 @@ export default function ChatPanel({ items, connected, pendingConfirm, streaming,
               </div>
             );
           }
+          if (item.kind === 'notice') {
+            return (
+              <div key={i} className="info-strip info-strip--warning chat-notice" role="note" data-code={item.code}>
+                <span className="info-strip__icon">ⓘ</span>
+                <div className="chat-notice__text">
+                  <ReactMarkdown>{item.text}</ReactMarkdown>
+                </div>
+              </div>
+            );
+          }
           if (item.kind === 'confirm') {
             return (
               <div key={i} className="chat-confirm">

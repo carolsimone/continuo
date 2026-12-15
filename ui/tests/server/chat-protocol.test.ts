@@ -63,6 +63,27 @@ describe('fromServerEvent', () => {
     });
   });
 
+  it('maps a notice event to its ws frame', () => {
+    expect(fromServerEvent({ event: 'notice', notice: { code: 'model_refusal', text: '**Model refusal:** declined.' } })).toEqual({
+      type: 'notice',
+      code: 'model_refusal',
+      text: '**Model refusal:** declined.',
+    });
+    expect(fromServerEvent({ event: 'notice', notice: {} })).toEqual({ type: 'notice', code: '', text: '' });
+  });
+
+  it('carries the code and text of a notice in a history event', () => {
+    expect(
+      fromServerEvent({
+        event: 'history',
+        history: { messages: [{ role: 'user', text: 'q' }, { role: 'notice', code: 'cut_off', text: '**Cut off:** stops here.' }] },
+      }),
+    ).toEqual({
+      type: 'history',
+      messages: [{ role: 'user', text: 'q' }, { role: 'notice', code: 'cut_off', text: '**Cut off:** stops here.' }],
+    });
+  });
+
   it('dispatches on the oneof discriminator, not field presence', () => {
     // A malformed event carrying two field blobs must resolve by its discriminator.
     // Field-presence dispatch would have returned the wrong (thread) variant.

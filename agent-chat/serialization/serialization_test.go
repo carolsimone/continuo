@@ -12,6 +12,8 @@ const (
 	goldenText       = `{"text":"hi"}`
 	goldenToolCall   = `{"call_id":"c1","tool":"run_sql","args":{"query":"select 1"}}`
 	goldenToolResult = `{"call_id":"c1","output":"ok","is_error":false}`
+	goldenThinking   = `{"thinking":"","signature":"c2ln"}`
+	goldenNotice     = `{"code":"model_refusal","text":"refused"}`
 )
 
 func TestTextContentRoundTrip(t *testing.T) {
@@ -70,6 +72,8 @@ func TestEncodeGoldenBytes(t *testing.T) {
 		{"text", domain.TextContent{Text: "hi"}, goldenText},
 		{"tool_call", domain.ToolCallContent{CallID: "c1", Tool: "run_sql", Args: map[string]string{"query": "select 1"}}, goldenToolCall},
 		{"tool_result", domain.ToolResultContent{CallID: "c1", Output: "ok", IsError: false}, goldenToolResult},
+		{"thinking", domain.ThinkingContent{Thinking: "", Signature: "c2ln"}, goldenThinking},
+		{"notice", domain.NoticeContent{Code: domain.NoticeModelRefusal, Text: "refused"}, goldenNotice},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -95,6 +99,9 @@ func TestDecodeByRoleRoundTrip(t *testing.T) {
 		{domain.RoleAssistant, domain.TextContent{Text: "hi"}},
 		{domain.RoleToolCall, domain.ToolCallContent{CallID: "c1", Tool: "run_sql", Args: map[string]string{"query": "select 1"}}},
 		{domain.RoleToolResult, domain.ToolResultContent{CallID: "c1", Output: "ok", IsError: true}},
+		{domain.RoleThinking, domain.ThinkingContent{Thinking: "", Signature: "c2ln"}},
+		{domain.RoleThinking, domain.ThinkingContent{Thinking: "a summary", Signature: "c2ln"}},
+		{domain.RoleNotice, domain.NoticeContent{Code: domain.NoticeCutOff, Text: "cut off"}},
 	}
 	for _, c := range cases {
 		t.Run(string(c.role), func(t *testing.T) {

@@ -2,16 +2,15 @@ package grpcserver_test
 
 import (
 	"context"
-	"fmt"
 	"net"
-	"sync"
 	"testing"
 	"time"
+
+	"github.com/carolsimone/continuo/agent-chat/domain/repository/repositorytest"
 
 	"github.com/carolsimone/continuo/agent-chat/adapters/grpcserver"
 	"github.com/carolsimone/continuo/agent-chat/adapters/ratelimit"
 	"github.com/carolsimone/continuo/agent-chat/domain"
-	"github.com/carolsimone/continuo/agent-chat/domain/repository"
 	agentchatv1 "github.com/carolsimone/continuo/agent-chat/proto/agentchat/v1"
 	"github.com/carolsimone/continuo/agent-chat/service/chat"
 	"github.com/carolsimone/continuo/agent-chat/service/ports"
@@ -25,61 +24,12 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
-type fakeRepo struct {
-	mu      sync.Mutex
-	threads map[uuid.UUID]*domain.Thread
-	msgs    map[uuid.UUID][]domain.Message
-}
-
-func newFakeRepo() *fakeRepo {
-	return &fakeRepo{threads: map[uuid.UUID]*domain.Thread{}, msgs: map[uuid.UUID][]domain.Message{}}
-}
-func (f *fakeRepo) CreateThread(_ context.Context, userID string) (*domain.Thread, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t := &domain.Thread{ID: uuid.New(), UserID: userID}
-	f.threads[t.ID] = t
-	return t, nil
-}
-func (f *fakeRepo) GetThread(_ context.Context, id uuid.UUID, userID string) (*domain.Thread, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t, ok := f.threads[id]
-	if !ok || t.UserID != userID {
-		return nil, fmt.Errorf("not found")
-	}
-	return t, nil
-}
-func (f *fakeRepo) AppendMessage(_ context.Context, threadID uuid.UUID, role domain.Role, content domain.Content) (*domain.Message, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	m := domain.Message{ID: uuid.New(), ThreadID: threadID, Seq: len(f.msgs[threadID]) + 1, Role: role, Content: content}
-	f.msgs[threadID] = append(f.msgs[threadID], m)
-	return &m, nil
-}
-func (f *fakeRepo) ListMessages(_ context.Context, threadID uuid.UUID) ([]domain.Message, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]domain.Message{}, f.msgs[threadID]...), nil
-}
-func (f *fakeRepo) CreatePendingAction(context.Context, *domain.PendingAction) error { return nil }
-func (f *fakeRepo) ResolvePendingAction(context.Context, uuid.UUID, domain.ActionStatus) error {
-	return nil
-}
-func (f *fakeRepo) GetPendingAction(context.Context, uuid.UUID) (*domain.PendingAction, error) {
-	return nil, repository.ErrNotFound
-}
-func (f *fakeRepo) ListIdleThreads(context.Context, time.Time, int) ([]domain.Thread, error) {
-	return nil, nil
-}
-func (f *fakeRepo) DeleteThread(context.Context, uuid.UUID) error { return nil }
-
 type fakeProvider struct{}
 
 func (fakeProvider) StreamTurn(_ context.Context, _ ports.TurnRequest, onDelta func(string)) (*ports.TurnResult, error) {
 	onDelta("All ")
 	onDelta("good.")
-	return &ports.TurnResult{Text: "All good."}, nil
+	return &ports.TurnResult{Blocks: []domain.Content{domain.TextContent{Text: "All good."}}, StopReason: ports.StopEndTurn, RefusalCategory: ports.RefusalNone}, nil
 }
 
 type emptyCatalog struct{}
@@ -98,11 +48,15 @@ func dialServer(t *testing.T) agentchatv1.AgentChatClient {
 }
 
 func dialServerWithCap(t *testing.T, maxSessions int) agentchatv1.AgentChatClient {
+	return dialServerFor(t, fakeProvider{}, repositorytest.NewFakeThreadRepository(), maxSessions)
+}
+
+func dialServerFor(t *testing.T, provider ports.LLMProvider, repo *repositorytest.FakeThreadRepository, maxSessions int) agentchatv1.AgentChatClient {
 	lis := bufconn.Listen(1024 * 1024)
 	srv := grpc.NewServer()
 	deps := chat.Deps{
-		Provider: fakeProvider{}, Catalog: emptyCatalog{}, Executor: noopExecutor{},
-		Repo: newFakeRepo(), Limiter: ratelimit.NewMemory(100),
+		Provider: provider, Catalog: emptyCatalog{}, Executor: noopExecutor{},
+		Repo: repo, Limiter: ratelimit.NewMemory(100),
 		Cfg: chat.Config{SystemPrompt: "s", MaxIterations: 3, MaxTurnTokens: 100000, WindowTokens: 100000, ConfirmTTL: time.Second, CLIName: "continuo"},
 	}
 	agentchatv1.RegisterAgentChatServer(srv, grpcserver.NewServer(deps, nil, maxSessions))
@@ -191,4 +145,71 @@ func TestChat_RejectsBeyondConcurrentSessionCap(t *testing.T) {
 		ev, err := s3.Recv()
 		return err == nil && ev.GetThread().GetThreadId() != ""
 	}, 2*time.Second, 20*time.Millisecond)
+}
+
+type refusingProvider struct{}
+
+func (refusingProvider) StreamTurn(_ context.Context, _ ports.TurnRequest, onDelta func(string)) (*ports.TurnResult, error) {
+	onDelta("Here is how ")
+	return &ports.TurnResult{StopReason: ports.StopRefusal, RefusalCategory: "cyber", Model: "claude-opus-5-5"}, nil
+}
+
+// A Model refusal reaches the client as a model_refusal notice with its text.
+func TestChat_ARefusalSendsAModelRefusalNotice(t *testing.T) {
+	client := dialServerFor(t, refusingProvider{}, repositorytest.NewFakeThreadRepository(), 0)
+	stream, err := client.Chat(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(&agentchatv1.ClientEvent{Event: &agentchatv1.ClientEvent_Open{Open: &agentchatv1.Open{UserId: "alice"}}}))
+	_, err = stream.Recv()
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(&agentchatv1.ClientEvent{Event: &agentchatv1.ClientEvent_UserMessage{UserMessage: &agentchatv1.UserMessage{Text: "hi"}}}))
+
+	for {
+		ev, err := stream.Recv()
+		require.NoError(t, err)
+		require.Nil(t, ev.GetFinal(), "a refused turn ends with its notice")
+		if n := ev.GetNotice(); n != nil {
+			assert.Equal(t, "model_refusal", n.GetCode())
+			assert.Equal(t, domain.NewNotice(domain.NoticeModelRefusal).Text, n.GetText())
+			return
+		}
+	}
+}
+
+// A resumed thread's history carries its notices where they happened, and
+// never a thinking row.
+func TestChat_HistoryReplaysNoticesAndNoThinkingRow(t *testing.T) {
+	repo := repositorytest.NewFakeThreadRepository()
+	ctx := context.Background()
+	th, err := repo.CreateThread(ctx, "alice")
+	require.NoError(t, err)
+	for _, m := range []struct {
+		role    domain.Role
+		content domain.Content
+	}{
+		{domain.RoleUser, domain.TextContent{Text: "list"}},
+		{domain.RoleThinking, domain.ThinkingContent{Signature: "sig"}},
+		{domain.RoleAssistant, domain.TextContent{Text: "a, b"}},
+		{domain.RoleNotice, domain.NewNotice(domain.NoticeCutOff)},
+	} {
+		_, err := repo.AppendMessage(ctx, th.ID, m.role, m.content)
+		require.NoError(t, err)
+	}
+
+	client := dialServerFor(t, fakeProvider{}, repo, 0)
+	stream, err := client.Chat(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(&agentchatv1.ClientEvent{Event: &agentchatv1.ClientEvent_Open{Open: &agentchatv1.Open{UserId: "alice", ThreadId: th.ID.String()}}}))
+	_, err = stream.Recv() // thread
+	require.NoError(t, err)
+	ev, err := stream.Recv()
+	require.NoError(t, err)
+
+	got := ev.GetHistory().GetMessages()
+	require.Len(t, got, 3)
+	assert.Equal(t, "user", got[0].GetRole())
+	assert.Equal(t, "assistant", got[1].GetRole())
+	assert.Equal(t, "notice", got[2].GetRole())
+	assert.Equal(t, "cut_off", got[2].GetCode())
+	assert.Equal(t, domain.NewNotice(domain.NoticeCutOff).Text, got[2].GetText())
 }

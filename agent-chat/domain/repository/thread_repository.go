@@ -19,10 +19,12 @@ type ThreadRepository interface {
 	// GetThread returns the thread only if it belongs to userID (ownership check).
 	GetThread(ctx context.Context, id uuid.UUID, userID string) (*domain.Thread, error)
 	// AppendMessage assigns the next seq and bumps the thread's updated_at. The
-	// content variant must match role (TextContent for user/assistant,
-	// ToolCallContent for tool_call, ToolResultContent for tool_result).
+	// content variant must match role (domain.ValidContentForRole).
 	AppendMessage(ctx context.Context, threadID uuid.UUID, role domain.Role, content domain.Content) (*domain.Message, error)
 	ListMessages(ctx context.Context, threadID uuid.UUID) ([]domain.Message, error)
+	// MarkRefused marks every row of the thread whose seq is fromSeq or later
+	// as a row of a turn a Model refusal ended (domain.Message.Refused).
+	MarkRefused(ctx context.Context, threadID uuid.UUID, fromSeq int) error
 	CreatePendingAction(ctx context.Context, a *domain.PendingAction) error
 	ResolvePendingAction(ctx context.Context, id uuid.UUID, status domain.ActionStatus) error
 	// GetPendingAction returns the most recent still-pending, non-expired action

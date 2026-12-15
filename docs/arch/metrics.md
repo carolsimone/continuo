@@ -124,6 +124,7 @@ Where a label's values are a closed list, this table and the one in `deploy/OBSE
 | `continuo_remediation_stage_seconds` | histogram | `tenant`, `flow`, `type`, `stage` (`context`, `propose`, `preflight`, `cross_cluster`, `gate`, `output`) | `agent-remediation` |
 | `continuo_remediation_model_tokens_total` | counter | `tenant`, `flow`, `type`, `direction` (`in`, `out`) | `agent-remediation` |
 | `continuo_remediation_model_answers_total` | counter | `tenant`, `flow`, `type`, `model`, `stop_reason` (`tool_use`, `end_turn`, `max_tokens`, `refusal`), `category` (`none` or the provider's refusal category, such as `cyber` or `bio`) | `agent-remediation` |
+| `continuo_chat_model_answers_total` | counter | `model`, `stop_reason` (`tool_use`, `end_turn`, `max_tokens`, `refusal`), `category` (`none` or the provider's refusal category, such as `cyber` or `bio`) | `agent-chat` |
 | `continuo_remediation_classified_total` | counter | `decision` (`emit`, `drop`), `reason` (`infra`, `parse`, `logic`, `test`, `unknown`) | `remediation` |
 | `go_sql_*` (open, in-use, idle connections, wait count and duration, closed-by-limit counters) | gauge / counter | `db_name` | every component that keeps a Postgres database (not `catalog` or `egress-proxy`) |
 | `go_*`, `process_*` | Go runtime and process collectors | none beyond `component` | every Go component |
@@ -182,6 +183,7 @@ Label meanings:
 | `stage` on `continuo_remediation_stage_seconds` | The kind of step a committed step was: `context`, `propose` (the prompt step), `preflight`, `cross_cluster`, `gate` or `output`. |
 | `direction` on `continuo_remediation_model_tokens_total` | `in` (tokens of the request) or `out` (tokens of the answer). |
 | `model`, `stop_reason` and `category` on `continuo_remediation_model_answers_total` | The model that answered a call, as the provider names it; how its answer ended: `tool_use` (a call of the request's tool, the fix), `end_turn` (an answer that did not call the tool), `max_tokens` (an answer cut off at the token limit) or `refusal` (a Model refusal); and the refusal category the provider gave, such as `cyber` or `bio`, or `none` for every answer that is no refusal and for a refusal that names none. The OpenAI adapters report `tool_use` for every answer they parse. |
+| `model`, `stop_reason` and `category` on `continuo_chat_model_answers_total` | The model that answered the chat, as the provider names it; how its answer ended: `tool_use` (an answer that calls a tool), `end_turn` (a complete answer), `max_tokens` (an answer cut off at its token limit, which the chat follows with a cut-off notice) or `refusal` (a Model refusal, which the chat answers with a notice); and the refusal category the provider gave, such as `cyber` or `bio`, or `none` for every answer that is no refusal and for a refusal that names none. The OpenAI adapters report `tool_use` or `end_turn` for every answer they parse. The series carries no `tenant` label: agent-chat has no notion of a tenant, and each install serves one, so its counts are per install. |
 | `decision` and `reason` on `continuo_remediation_classified_total` | The classifier's decision for a failing node: `emit` (a change to the release's source can fix it) or `drop` (none can, so the trigger carries it marked unfixable), and the family of the rule that matched: `infra`, `parse`, `logic`, `test` or `unknown`. |
 | `kind` on `continuo_catalog_backup_records` | `node` or `relationship`: the records of that kind in the last backup the pod stored. |
 
@@ -302,7 +304,8 @@ A process nobody scrapes therefore performs no metrics I/O.
 - **In `topology-controller`**, the consumer reports through `ConsumerObserver` (`adapters/redis/consumer.py`) and the release handler through `ReleaseObserverPort` (`service/ports.py`), both implemented by `TopologyMetrics` and both defaulting to no-ops.
   Nothing is read at scrape time: a scrape renders the values the observers have set.
 
-`agent-chat` runs no stream consumer groups and no outbox, so it exposes only `go_sql_*`, `go_*` and `process_*`.
+`agent-chat` runs no stream consumer groups and no outbox, so besides `go_sql_*`, `go_*` and `process_*` it exposes only `continuo_chat_model_answers_total`, which counts each model answer of the chat when it ends, through the `ports.ChatMetrics` port its session calls and the Prometheus adapter `adapters/metrics`.
+A series exists once its first answer is counted.
 `catalog` keeps no Postgres and no outbox, so it exposes the consumer series, its backup series and `go_*` and `process_*`, and no `go_sql_*`.
 
 `run-controller`'s `continuo_views_missing` is read inside a scrape too: one count of `view_outages` by state, bounded by its own 2-second timeout; a failed read leaves the series out of that scrape.

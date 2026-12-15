@@ -57,11 +57,11 @@ func TestStreamTurn_TextAndToolCall(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"Check", "ing."}, deltas)
-	assert.Equal(t, "Checking.", res.Text)
-	require.Len(t, res.ToolCalls, 1)
-	assert.Equal(t, "toolu_1", res.ToolCalls[0].ID)
-	assert.Equal(t, "schedule_status", res.ToolCalls[0].Name)
-	assert.Equal(t, map[string]string{"schedule-name": "daily"}, res.ToolCalls[0].Args)
+	assert.Equal(t, "Checking.", res.Text())
+	require.Len(t, res.ToolCalls(), 1)
+	assert.Equal(t, "toolu_1", res.ToolCalls()[0].ID)
+	assert.Equal(t, "schedule_status", res.ToolCalls()[0].Name)
+	assert.Equal(t, map[string]string{"schedule-name": "daily"}, res.ToolCalls()[0].Args)
 	assert.Equal(t, 42, res.Usage.InputTokens)
 	assert.Equal(t, 17, res.Usage.OutputTokens)
 

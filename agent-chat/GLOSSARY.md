@@ -23,3 +23,11 @@ _Avoid_: write call, action
 **Pending action**:
 A mutating tool call waiting for the person to approve or deny it. Left alone too long, it expires.
 _Avoid_: approval request, confirmation
+
+**Model refusal**:
+The model provider declining to answer a request, for its own safety reasons. The chat shows a notice and leaves the refused turn out of later requests.
+_Avoid_: error, rejection
+
+**Notice**:
+A line continuo writes into a thread for the person: shown and kept, never sent to the model.
+_Avoid_: system message, alert

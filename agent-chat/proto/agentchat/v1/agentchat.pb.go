@@ -382,6 +382,7 @@ type ServerEvent struct {
 	//	*ServerEvent_Final
 	//	*ServerEvent_ConfirmRequest
 	//	*ServerEvent_Error
+	//	*ServerEvent_Notice
 	Event         isServerEvent_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -487,6 +488,15 @@ func (x *ServerEvent) GetError() *Error {
 	return nil
 }
 
+func (x *ServerEvent) GetNotice() *Notice {
+	if x != nil {
+		if x, ok := x.Event.(*ServerEvent_Notice); ok {
+			return x.Notice
+		}
+	}
+	return nil
+}
+
 type isServerEvent_Event interface {
 	isServerEvent_Event()
 }
@@ -519,6 +529,10 @@ type ServerEvent_Error struct {
 	Error *Error `protobuf:"bytes,7,opt,name=error,proto3,oneof"`
 }
 
+type ServerEvent_Notice struct {
+	Notice *Notice `protobuf:"bytes,8,opt,name=notice,proto3,oneof"`
+}
+
 func (*ServerEvent_Thread) isServerEvent_Event() {}
 
 func (*ServerEvent_History) isServerEvent_Event() {}
@@ -532,6 +546,8 @@ func (*ServerEvent_Final) isServerEvent_Event() {}
 func (*ServerEvent_ConfirmRequest) isServerEvent_Event() {}
 
 func (*ServerEvent_Error) isServerEvent_Event() {}
+
+func (*ServerEvent_Notice) isServerEvent_Event() {}
 
 type Thread struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -579,9 +595,10 @@ func (x *Thread) GetThreadId() string {
 
 type HistoryMessage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Role          string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`       // user | assistant | tool
-	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`       // user/assistant text
+	Role          string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`       // user | assistant | tool | notice
+	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`       // user/assistant text, or the notice's text
 	Command       string                 `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"` // tool: the rendered argv string
+	Code          string                 `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`       // notice: model_refusal | cut_off
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -633,6 +650,13 @@ func (x *HistoryMessage) GetText() string {
 func (x *HistoryMessage) GetCommand() string {
 	if x != nil {
 		return x.Command
+	}
+	return ""
+}
+
+func (x *HistoryMessage) GetCode() string {
+	if x != nil {
+		return x.Code
 	}
 	return ""
 }
@@ -865,6 +889,62 @@ func (x *ConfirmRequest) GetSummary() string {
 	return ""
 }
 
+// Notice is a line continuo writes into the thread for the person: shown and
+// kept, never sent to the model. It ends its turn. A model_refusal notice
+// replaces the text of the refused answer the person was shown; a cut_off
+// notice follows the Final of the answer it is about.
+type Notice struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"` // model_refusal | cut_off
+	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"` // the text the person reads (Markdown)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Notice) Reset() {
+	*x = Notice{}
+	mi := &file_proto_agentchat_v1_agentchat_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Notice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Notice) ProtoMessage() {}
+
+func (x *Notice) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_agentchat_v1_agentchat_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Notice.ProtoReflect.Descriptor instead.
+func (*Notice) Descriptor() ([]byte, []int) {
+	return file_proto_agentchat_v1_agentchat_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *Notice) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *Notice) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
 type Error struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"` // provider_unavailable | rate_limited | iteration_limit | token_budget | agent_failed
@@ -875,7 +955,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_proto_agentchat_v1_agentchat_proto_msgTypes[14]
+	mi := &file_proto_agentchat_v1_agentchat_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -887,7 +967,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_agentchat_v1_agentchat_proto_msgTypes[14]
+	mi := &file_proto_agentchat_v1_agentchat_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -900,7 +980,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_proto_agentchat_v1_agentchat_proto_rawDescGZIP(), []int{14}
+	return file_proto_agentchat_v1_agentchat_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Error) GetCode() string {
@@ -938,7 +1018,7 @@ const file_proto_agentchat_v1_agentchat_proto_rawDesc = "" +
 	"\x0fConfirmResponse\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x1a\n" +
 	"\bapproved\x18\x02 \x01(\bR\bapproved\"\v\n" +
-	"\tInterrupt\"\xf0\x02\n" +
+	"\tInterrupt\"\xa0\x03\n" +
 	"\vServerEvent\x12.\n" +
 	"\x06thread\x18\x01 \x01(\v2\x14.agentchat.v1.ThreadH\x00R\x06thread\x121\n" +
 	"\ahistory\x18\x02 \x01(\v2\x15.agentchat.v1.HistoryH\x00R\ahistory\x12(\n" +
@@ -946,14 +1026,16 @@ const file_proto_agentchat_v1_agentchat_proto_rawDesc = "" +
 	"\x04text\x18\x04 \x01(\v2\x12.agentchat.v1.TextH\x00R\x04text\x12+\n" +
 	"\x05final\x18\x05 \x01(\v2\x13.agentchat.v1.FinalH\x00R\x05final\x12G\n" +
 	"\x0fconfirm_request\x18\x06 \x01(\v2\x1c.agentchat.v1.ConfirmRequestH\x00R\x0econfirmRequest\x12+\n" +
-	"\x05error\x18\a \x01(\v2\x13.agentchat.v1.ErrorH\x00R\x05errorB\a\n" +
+	"\x05error\x18\a \x01(\v2\x13.agentchat.v1.ErrorH\x00R\x05error\x12.\n" +
+	"\x06notice\x18\b \x01(\v2\x14.agentchat.v1.NoticeH\x00R\x06noticeB\a\n" +
 	"\x05event\"%\n" +
 	"\x06Thread\x12\x1b\n" +
-	"\tthread_id\x18\x01 \x01(\tR\bthreadId\"R\n" +
+	"\tthread_id\x18\x01 \x01(\tR\bthreadId\"f\n" +
 	"\x0eHistoryMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x18\n" +
-	"\acommand\x18\x03 \x01(\tR\acommand\"C\n" +
+	"\acommand\x18\x03 \x01(\tR\acommand\x12\x12\n" +
+	"\x04code\x18\x04 \x01(\tR\x04code\"C\n" +
 	"\aHistory\x128\n" +
 	"\bmessages\x18\x01 \x03(\v2\x1c.agentchat.v1.HistoryMessageR\bmessages\" \n" +
 	"\x04Tool\x12\x18\n" +
@@ -964,7 +1046,10 @@ const file_proto_agentchat_v1_agentchat_proto_rawDesc = "" +
 	"\x04text\x18\x01 \x01(\tR\x04text\"G\n" +
 	"\x0eConfirmRequest\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x18\n" +
-	"\asummary\x18\x02 \x01(\tR\asummary\"5\n" +
+	"\asummary\x18\x02 \x01(\tR\asummary\"0\n" +
+	"\x06Notice\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"5\n" +
 	"\x05Error\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage2M\n" +
@@ -983,7 +1068,7 @@ func file_proto_agentchat_v1_agentchat_proto_rawDescGZIP() []byte {
 	return file_proto_agentchat_v1_agentchat_proto_rawDescData
 }
 
-var file_proto_agentchat_v1_agentchat_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_proto_agentchat_v1_agentchat_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_proto_agentchat_v1_agentchat_proto_goTypes = []any{
 	(*ClientEvent)(nil),     // 0: agentchat.v1.ClientEvent
 	(*Open)(nil),            // 1: agentchat.v1.Open
@@ -999,7 +1084,8 @@ var file_proto_agentchat_v1_agentchat_proto_goTypes = []any{
 	(*Text)(nil),            // 11: agentchat.v1.Text
 	(*Final)(nil),           // 12: agentchat.v1.Final
 	(*ConfirmRequest)(nil),  // 13: agentchat.v1.ConfirmRequest
-	(*Error)(nil),           // 14: agentchat.v1.Error
+	(*Notice)(nil),          // 14: agentchat.v1.Notice
+	(*Error)(nil),           // 15: agentchat.v1.Error
 }
 var file_proto_agentchat_v1_agentchat_proto_depIdxs = []int32{
 	1,  // 0: agentchat.v1.ClientEvent.open:type_name -> agentchat.v1.Open
@@ -1013,15 +1099,16 @@ var file_proto_agentchat_v1_agentchat_proto_depIdxs = []int32{
 	11, // 8: agentchat.v1.ServerEvent.text:type_name -> agentchat.v1.Text
 	12, // 9: agentchat.v1.ServerEvent.final:type_name -> agentchat.v1.Final
 	13, // 10: agentchat.v1.ServerEvent.confirm_request:type_name -> agentchat.v1.ConfirmRequest
-	14, // 11: agentchat.v1.ServerEvent.error:type_name -> agentchat.v1.Error
-	8,  // 12: agentchat.v1.History.messages:type_name -> agentchat.v1.HistoryMessage
-	0,  // 13: agentchat.v1.AgentChat.Chat:input_type -> agentchat.v1.ClientEvent
-	6,  // 14: agentchat.v1.AgentChat.Chat:output_type -> agentchat.v1.ServerEvent
-	14, // [14:15] is the sub-list for method output_type
-	13, // [13:14] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	15, // 11: agentchat.v1.ServerEvent.error:type_name -> agentchat.v1.Error
+	14, // 12: agentchat.v1.ServerEvent.notice:type_name -> agentchat.v1.Notice
+	8,  // 13: agentchat.v1.History.messages:type_name -> agentchat.v1.HistoryMessage
+	0,  // 14: agentchat.v1.AgentChat.Chat:input_type -> agentchat.v1.ClientEvent
+	6,  // 15: agentchat.v1.AgentChat.Chat:output_type -> agentchat.v1.ServerEvent
+	15, // [15:16] is the sub-list for method output_type
+	14, // [14:15] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_proto_agentchat_v1_agentchat_proto_init() }
@@ -1044,6 +1131,7 @@ func file_proto_agentchat_v1_agentchat_proto_init() {
 		(*ServerEvent_Final)(nil),
 		(*ServerEvent_ConfirmRequest)(nil),
 		(*ServerEvent_Error)(nil),
+		(*ServerEvent_Notice)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1051,7 +1139,7 @@ func file_proto_agentchat_v1_agentchat_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_agentchat_v1_agentchat_proto_rawDesc), len(file_proto_agentchat_v1_agentchat_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

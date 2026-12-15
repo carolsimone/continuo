@@ -1,11 +1,14 @@
 export type ServerMessage =
   | { type: 'thread'; threadId: string }
-  | { type: 'history'; messages: { role: string; text?: string; command?: string }[] }
+  | { type: 'history'; messages: { role: string; text?: string; command?: string; code?: string }[] }
   | { type: 'tool'; command: string }
   | { type: 'text'; text: string }
   | { type: 'final'; text: string }
   | { type: 'confirm_request'; actionId: string; summary: string }
-  | { type: 'error'; code: string; message: string };
+  | { type: 'error'; code: string; message: string }
+  // A notice is a line continuo writes into the thread: shown and kept, never
+  // sent to the model. It ends its turn.
+  | { type: 'notice'; code: string; text: string };
 
 export type ClientMessage =
   | { type: 'user_message'; text: string }
@@ -50,6 +53,7 @@ export function fromServerEvent(ev: any): ServerMessage | null {
         role: m.role,
         ...(m.text != null ? { text: m.text ?? '' } : {}),
         ...(m.command != null ? { command: m.command ?? '' } : {}),
+        ...(m.code ? { code: m.code } : {}),
       }));
       return { type: 'history', messages };
     }
@@ -63,6 +67,8 @@ export function fromServerEvent(ev: any): ServerMessage | null {
       return { type: 'confirm_request', actionId: ev.confirm_request.action_id ?? '', summary: ev.confirm_request.summary ?? '' };
     case 'error':
       return { type: 'error', code: ev.error.code, message: ev.error.message };
+    case 'notice':
+      return { type: 'notice', code: ev.notice.code ?? '', text: ev.notice.text ?? '' };
     default:
       // An absent oneof (event === undefined) is a no-op; a set-but-unhandled
       // variant means agentchat.proto added a ServerEvent the relay does not map

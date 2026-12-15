@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/carolsimone/continuo/agent-chat/domain"
 	"github.com/carolsimone/continuo/agent-chat/service/ports"
 )
 
@@ -152,13 +153,14 @@ type accumulatedToolCall struct {
 	arguments string
 }
 
-// parseStream reads SSE events from r, calls onDelta for text fragments, and builds TurnResult.
+// parseStream reads SSE events from r, calls onDelta for text fragments, and
+// builds TurnResult: the answer's text, then its tool calls by index.
 func (p *Provider) parseStream(r io.Reader, onDelta func(text string)) (*ports.TurnResult, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, scannerBufSize), scannerBufSize)
 
 	var (
-		result  ports.TurnResult
+		result  = ports.TurnResult{Model: p.model, RefusalCategory: ports.RefusalNone}
 		textBuf strings.Builder
 		// toolsByIndex accumulates partial tool call state keyed by the stream's index field.
 		toolsByIndex = make(map[int]*accumulatedToolCall)
@@ -218,7 +220,9 @@ func (p *Provider) parseStream(r io.Reader, onDelta func(text string)) (*ports.T
 		return nil, fmt.Errorf("openai: reading stream: %w", err)
 	}
 
-	result.Text = textBuf.String()
+	if textBuf.Len() > 0 {
+		result.Blocks = append(result.Blocks, domain.TextContent{Text: textBuf.String()})
+	}
 
 	// Build final tool calls sorted by index so ordering is deterministic.
 	if len(toolsByIndex) > 0 {
@@ -234,14 +238,16 @@ func (p *Provider) parseStream(r io.Reader, onDelta func(text string)) (*ports.T
 			if err != nil {
 				return nil, fmt.Errorf("openai: parse tool args for %s: %w", acc.name, err)
 			}
-			result.ToolCalls = append(result.ToolCalls, ports.ToolCall{
-				ID:   acc.id,
-				Name: acc.name,
-				Args: args,
-			})
+			result.Blocks = append(result.Blocks, domain.ToolCallContent{CallID: acc.id, Tool: acc.name, Args: args})
 		}
 	}
 
+	// The adapter reports tool_use for an answer that calls a tool and end_turn
+	// for every other answer.
+	result.StopReason = ports.StopEndTurn
+	if len(toolsByIndex) > 0 {
+		result.StopReason = ports.StopToolUse
+	}
 	return &result, nil
 }
 

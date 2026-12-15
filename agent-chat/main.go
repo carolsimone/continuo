@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/agent-chat/adapters/grpcserver"
 	agenthttp "github.com/carolsimone/continuo/agent-chat/adapters/http"
 	"github.com/carolsimone/continuo/agent-chat/adapters/llmprovider"
+	chatmetrics "github.com/carolsimone/continuo/agent-chat/adapters/metrics"
 	"github.com/carolsimone/continuo/agent-chat/adapters/postgres"
 	"github.com/carolsimone/continuo/agent-chat/adapters/ratelimit"
 	"github.com/carolsimone/continuo/agent-chat/adapters/s3"
@@ -229,6 +230,7 @@ func main() {
 		Executor: executor,
 		Repo:     repo,
 		Limiter:  limiter,
+		Metrics:  chatmetrics.NewChatMetrics(metricsReg),
 		Logger:   logger,
 		Cfg: chat.Config{
 			SystemPrompt:  cfg.SystemPrompt,

@@ -4,6 +4,8 @@
 ^run-controller/service/uow/fake\.go: 
 ^run-controller/service/uow/fake_schedules\.go: (NewFakeScheduleRepository|FakeScheduleRepository\.[A-Za-z]+|copyRow)$
 ^run-controller/domain/repository/repositorytest/schedule_contract\.go: RunScheduleContract$
+^agent-chat/domain/repository/repositorytest/fake_thread_repository\.go: (NewFakeThreadRepository|FakeThreadRepository\.[A-Za-z]+)$
+^agent-chat/domain/repository/repositorytest/thread_contract\.go: RunThreadContract$
 # Accessors and constructors kept only for tests.
 ^agent-chat/service/chat/session\.go: Session\.ThreadID$
 ^agent-remediation/service/fixes/reconciler\.go: Reconciler\.Degraded$

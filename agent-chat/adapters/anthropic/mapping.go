@@ -13,12 +13,18 @@ type wireMessage struct {
 	Content []wireBlock `json:"content"`
 }
 
-// wireBlock is one content block inside a message (text, tool_use, or tool_result).
+// wireBlock is one content block inside a message (text, thinking, tool_use,
+// or tool_result).
 type wireBlock struct {
 	Type string `json:"type"`
 	Text string `json:"text,omitempty"`
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name,omitempty"`
+	// Thinking and Signature are a thinking block's text and signature, sent
+	// back as the API returned them. Thinking is a pointer so that a thinking
+	// block's empty text is still sent as "".
+	Thinking  *string `json:"thinking,omitempty"`
+	Signature string  `json:"signature,omitempty"`
+	ID        string  `json:"id,omitempty"`
+	Name      string  `json:"name,omitempty"`
 	// Input is typed as any (not map[string]any) so that a tool_use block with
 	// no arguments still serializes its Anthropic-required "input" field as an
 	// empty object. With omitempty, encoding/json drops an empty map but keeps a
@@ -67,7 +73,8 @@ func toWireSystem(system string) []wireSystemBlock {
 }
 
 // markConversationBreakpoint places the second cache breakpoint on the last
-// content block of the last message. Each iteration of a turn appends to the
+// content block of the last message that is not a thinking block, which the
+// API does not let carry one. Each iteration of a turn appends to the
 // thread and moves this marker forward; the previous marker's prefix stays a
 // valid read point, so the provider reads the whole prior thread from cache
 // and processes only the newly appended tail. A thread with no messages gets
@@ -77,10 +84,12 @@ func markConversationBreakpoint(msgs []wireMessage) {
 		return
 	}
 	last := &msgs[len(msgs)-1]
-	if len(last.Content) == 0 {
-		return
+	for i := len(last.Content) - 1; i >= 0; i-- {
+		if last.Content[i].Type != "thinking" {
+			last.Content[i].CacheControl = ephemeralCache()
+			return
+		}
 	}
-	last.Content[len(last.Content)-1].CacheControl = ephemeralCache()
 }
 
 // wireTool is the Anthropic API representation of a tool definition.
@@ -151,6 +160,14 @@ func toWireBlock(msg domain.Message) (wireBlock, string, error) {
 			return wireBlock{}, "", fmt.Errorf("assistant message content is %T, want TextContent", msg.Content)
 		}
 		return wireBlock{Type: "text", Text: c.Text}, "assistant", nil
+
+	case domain.RoleThinking:
+		c, ok := msg.Content.(domain.ThinkingContent)
+		if !ok {
+			return wireBlock{}, "", fmt.Errorf("thinking message content is %T, want ThinkingContent", msg.Content)
+		}
+		thinking := c.Thinking
+		return wireBlock{Type: "thinking", Thinking: &thinking, Signature: c.Signature}, "assistant", nil
 
 	case domain.RoleToolCall:
 		c, ok := msg.Content.(domain.ToolCallContent)
