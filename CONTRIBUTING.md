@@ -78,8 +78,8 @@ and dbt.
 The Go tests run on the host. `make test-go` covers every component and `make test-go
 COMPONENT=pkg` one of them. Both first run `make test-deps-up`, which starts Postgres,
 Neo4j and Redis, rebuilds the one-shot jobs that migrate them and create the Redis
-streams, and runs those jobs. On macOS every Go command `make` runs, and `scripts/lint-go.sh` and
-`scripts/check-dead-go.sh`, builds without cgo (`CGO_ENABLED=0`, as every image does), so a
+streams, and runs those jobs. On macOS every Go command `make` runs, and `scripts/lint-go.sh`,
+`scripts/check-dead-go.sh` and `scripts/check-go-build.sh`, builds without cgo (`CGO_ENABLED=0`, as every image does), so a
 C toolchain that cannot link does not stop them; set `CGO_ENABLED` yourself to override it.
 On macOS `make` also sets `TESTCONTAINERS_RYUK_DISABLED=true`, because the testcontainers
 reaper (Ryuk) dies as it starts under colima; set the variable yourself to override it.
