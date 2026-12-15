@@ -23,6 +23,7 @@ const (
 	WorkerConnection_Attempts_FullMethodName = "/worker.v1.WorkerConnection/Attempts"
 	WorkerConnection_Deliver_FullMethodName  = "/worker.v1.WorkerConnection/Deliver"
 	WorkerConnection_Fetch_FullMethodName    = "/worker.v1.WorkerConnection/Fetch"
+	WorkerConnection_Output_FullMethodName   = "/worker.v1.WorkerConnection/Output"
 )
 
 // WorkerConnectionClient is the client API for WorkerConnection service.
@@ -76,6 +77,19 @@ type WorkerConnectionClient interface {
 	// shares the connection of the control stream, and HTTP/2 gives each call
 	// its own flow control, so a large file never holds back an intent.
 	Fetch(ctx context.Context, in *FetchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FetchChunk], error)
+	// Output carries what one container of a running attempt prints, as it
+	// prints it, for the people who watch the attempt live. The worker's first
+	// message names the attempt and the container and says when the container
+	// started; execution-controller answers once, with how many bytes of the
+	// container's output it holds already, whether it holds the container's
+	// end, or why it refuses the call. Every later message carries the next
+	// bytes from that position on, each with its byte position in the
+	// container's output, and the last says how the container ended. Once the
+	// worker closes its side, execution-controller ends the call when it has
+	// stored every message. It shares the connection of the control stream,
+	// and HTTP/2 gives each call its own flow control, so a flood of output
+	// never holds back an intent.
+	Output(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[OutputChunk, OutputAnswer], error)
 }
 
 type workerConnectionClient struct {
@@ -141,6 +155,19 @@ func (c *workerConnectionClient) Fetch(ctx context.Context, in *FetchRequest, op
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerConnection_FetchClient = grpc.ServerStreamingClient[FetchChunk]
 
+func (c *workerConnectionClient) Output(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[OutputChunk, OutputAnswer], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &WorkerConnection_ServiceDesc.Streams[3], WorkerConnection_Output_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[OutputChunk, OutputAnswer]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerConnection_OutputClient = grpc.BidiStreamingClient[OutputChunk, OutputAnswer]
+
 // WorkerConnectionServer is the server API for WorkerConnection service.
 // All implementations must embed UnimplementedWorkerConnectionServer
 // for forward compatibility.
@@ -192,6 +219,19 @@ type WorkerConnectionServer interface {
 	// shares the connection of the control stream, and HTTP/2 gives each call
 	// its own flow control, so a large file never holds back an intent.
 	Fetch(*FetchRequest, grpc.ServerStreamingServer[FetchChunk]) error
+	// Output carries what one container of a running attempt prints, as it
+	// prints it, for the people who watch the attempt live. The worker's first
+	// message names the attempt and the container and says when the container
+	// started; execution-controller answers once, with how many bytes of the
+	// container's output it holds already, whether it holds the container's
+	// end, or why it refuses the call. Every later message carries the next
+	// bytes from that position on, each with its byte position in the
+	// container's output, and the last says how the container ended. Once the
+	// worker closes its side, execution-controller ends the call when it has
+	// stored every message. It shares the connection of the control stream,
+	// and HTTP/2 gives each call its own flow control, so a flood of output
+	// never holds back an intent.
+	Output(grpc.BidiStreamingServer[OutputChunk, OutputAnswer]) error
 	mustEmbedUnimplementedWorkerConnectionServer()
 }
 
@@ -213,6 +253,9 @@ func (UnimplementedWorkerConnectionServer) Deliver(grpc.ClientStreamingServer[Fi
 }
 func (UnimplementedWorkerConnectionServer) Fetch(*FetchRequest, grpc.ServerStreamingServer[FetchChunk]) error {
 	return status.Error(codes.Unimplemented, "method Fetch not implemented")
+}
+func (UnimplementedWorkerConnectionServer) Output(grpc.BidiStreamingServer[OutputChunk, OutputAnswer]) error {
+	return status.Error(codes.Unimplemented, "method Output not implemented")
 }
 func (UnimplementedWorkerConnectionServer) mustEmbedUnimplementedWorkerConnectionServer() {}
 func (UnimplementedWorkerConnectionServer) testEmbeddedByValue()                          {}
@@ -278,6 +321,13 @@ func _WorkerConnection_Fetch_Handler(srv interface{}, stream grpc.ServerStream) 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerConnection_FetchServer = grpc.ServerStreamingServer[FetchChunk]
 
+func _WorkerConnection_Output_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(WorkerConnectionServer).Output(&grpc.GenericServerStream[OutputChunk, OutputAnswer]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerConnection_OutputServer = grpc.BidiStreamingServer[OutputChunk, OutputAnswer]
+
 // WorkerConnection_ServiceDesc is the grpc.ServiceDesc for WorkerConnection service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -306,6 +356,12 @@ var WorkerConnection_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "Fetch",
 			Handler:       _WorkerConnection_Fetch_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "Output",
+			Handler:       _WorkerConnection_Output_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "proto/worker/v1/worker.proto",

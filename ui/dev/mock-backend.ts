@@ -378,10 +378,49 @@ function catalogHandlers(state: MockState): Record<string, Handler> {
 
 // Every method of the service: the handler given for it, or one that logs the
 // call and answers UNIMPLEMENTED.
+// MOCK_OUTPUT_LINES is what every mocked attempt prints, a line every
+// MOCK_OUTPUT_EVERY_MS, again and again: dbt's run of one model.
+const MOCK_OUTPUT_LINES = [
+  'Running with dbt=1.9.4',
+  'Found 46 models, 12 seeds, 88 data tests',
+  'Concurrency: 1 threads (target=\'prod\')',
+  '1 of 1 START sql table model analytics.fct_orders ............ [RUN]',
+  '1 of 1 OK created sql table model analytics.fct_orders ....... [SELECT 1204 in 0.84s]',
+  'Finished running 1 table model in 0 hours 0 minutes and 1.92 seconds (1.92s).',
+];
+const MOCK_OUTPUT_EVERY_MS = 700;
+
+// watchOutput serves a WatchOutput call: the attempt's acceptance, its
+// worker's connection, its container's start, then one printed line every
+// MOCK_OUTPUT_EVERY_MS until the caller leaves, each entry with the cursor
+// 0-<n>, and from after the cursor the call names.
+function watchOutput(call: grpc.ServerWritableStream<any, any>) {
+  const accepted = timestamp(new Date());
+  call.write({ accepted: { at: accepted } });
+  call.write({ connection: { worker_id: 'analytics', up: true } });
+  const after = /^0-(\d+)$/.exec(call.request.after ?? '');
+  let n = after ? Number(after[1]) : 0;
+  let offset = 0;
+  const lineAt = (i: number) => `${MOCK_OUTPUT_LINES[(i - 2) % MOCK_OUTPUT_LINES.length]}\n`;
+  for (let i = 2; i <= n; i++) offset += Buffer.byteLength(lineAt(i));
+  if (n === 0) {
+    n = 1;
+    call.write({ container_started: { cursor: '0-1', container: 'dbt-job', at: accepted } });
+  }
+  const timer = setInterval(() => {
+    n += 1;
+    const line = Buffer.from(lineAt(n));
+    call.write({ printed: { cursor: `0-${n}`, container: 'dbt-job', offset: String(offset), data: line } });
+    offset += line.length;
+  }, MOCK_OUTPUT_EVERY_MS);
+  call.on('cancelled', () => clearInterval(timer));
+}
+
 // WorkerQuery answers the workers of the mock state, read at the moment the
-// state was built.
+// state was built, and serves every attempt's live output.
 function workerQueryHandlers(state: MockState): Record<string, Handler> {
   return {
+    WatchOutput: watchOutput as unknown as Handler,
     ListWorkers: (_call, callback) => callback(null, {
       read_at: timestamp(state.builtAt),
       workers: state.workers.map((w) => ({

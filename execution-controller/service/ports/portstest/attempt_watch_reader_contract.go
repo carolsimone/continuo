@@ -1,0 +1,78 @@
+package portstest
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+)
+
+// WatchedAttempts is a ports.AttemptWatchReader with a way to set what it
+// reads: Put makes a the production attempt number of task, with its
+// worker's lease as a says.
+type WatchedAttempts interface {
+	ports.AttemptWatchReader
+	Put(t *testing.T, taskID uuid.UUID, attempt int, a model.WatchedAttempt)
+}
+
+// RunAttemptWatchReaderContract holds the reader newReader builds to the
+// behaviour every ports.AttemptWatchReader shares. Each test gets a reader
+// of its own, holding no attempt, from newReader.
+func RunAttemptWatchReaderContract(t *testing.T, newReader func(t *testing.T) WatchedAttempts) {
+	t.Helper()
+	ctx := context.Background()
+	accepted := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	down := accepted.Add(5 * time.Minute)
+	normalize := func(a model.WatchedAttempt) model.WatchedAttempt {
+		for _, ts := range []**time.Time{&a.AcceptedAt, &a.WorkerDownSince} {
+			if *ts != nil {
+				u := (*ts).UTC()
+				*ts = &u
+			}
+		}
+		return a
+	}
+
+	t.Run("a production attempt is found by its task and number, and by its id", func(t *testing.T) {
+		r, taskID := newReader(t), uuid.New()
+		want := model.WatchedAttempt{ID: uuid.New(), TenantID: "acme", WorkerID: "w1", AcceptedAt: &accepted,
+			Status: pkgmodel.AttemptStatusRunning, WorkerUp: true}
+		r.Put(t, taskID, 1, want)
+		got, found, err := r.ProductionAttempt(ctx, taskID, 1)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, want, normalize(got))
+		byID, found, err := r.Attempt(ctx, want.ID)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, want, normalize(byID))
+	})
+
+	t.Run("a worker that is down says since when", func(t *testing.T) {
+		r, taskID := newReader(t), uuid.New()
+		want := model.WatchedAttempt{ID: uuid.New(), TenantID: "acme", WorkerID: "w1", Status: pkgmodel.AttemptStatusFailed,
+			WorkerDownSince: &down}
+		r.Put(t, taskID, 0, want)
+		got, _, err := r.ProductionAttempt(ctx, taskID, 0)
+		require.NoError(t, err)
+		assert.Equal(t, want, normalize(got))
+	})
+
+	t.Run("an attempt it does not hold is not found", func(t *testing.T) {
+		r, taskID := newReader(t), uuid.New()
+		r.Put(t, taskID, 0, model.WatchedAttempt{ID: uuid.New(), TenantID: "acme"})
+		_, found, err := r.ProductionAttempt(ctx, taskID, 1)
+		require.NoError(t, err)
+		assert.False(t, found)
+		_, found, err = r.Attempt(ctx, uuid.New())
+		require.NoError(t, err)
+		assert.False(t, found)
+	})
+}

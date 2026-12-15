@@ -47,6 +47,7 @@ import (
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/files"
+	"github.com/carolsimone/continuo/worker/service/liveoutput"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -209,7 +210,8 @@ func main() {
 		}
 	}()
 	lifecycleManager.RegisterShutdownHandler(fileServer.Shutdown)
-	lifecycleManager.Go(func() { owner.Run(ctx, fileService, fileService) })
+	live := liveoutput.New(liveoutput.Config{}, jobs, conn, logger)
+	lifecycleManager.Go(func() { owner.Run(ctx, fileService, fileService, live) })
 
 	liveReg.RegisterWorker("connector")
 	lifecycleManager.Go(func() {

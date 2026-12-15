@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	WorkerQuery_ListWorkers_FullMethodName = "/execution.v1.WorkerQuery/ListWorkers"
+	WorkerQuery_WatchOutput_FullMethodName = "/execution.v1.WorkerQuery/WatchOutput"
 )
 
 // WorkerQueryClient is the client API for WorkerQuery service.
@@ -36,6 +37,17 @@ type WorkerQueryClient interface {
 	// removed (a removed worker is cut off on purpose), ordered by tenant and
 	// worker id.
 	ListWorkers(ctx context.Context, in *ListWorkersRequest, opts ...grpc.CallOption) (*ListWorkersResponse, error)
+	// WatchOutput sends the live output of one production attempt, found by its
+	// task and attempt number: first every entry the live buffer holds after
+	// the cursor `after` (all of them when it is empty), then each new entry as
+	// the worker sends it. Beside the entries it sends, whenever they change,
+	// whether the worker accepted the attempt's Run and whether the worker's
+	// connection is up. Once the attempt ended and the buffer holds the end of
+	// every container that started (or 5 seconds passed), it sends
+	// AttemptEnded and ends the call. It answers NOT_FOUND for an attempt it
+	// holds no production attempt for, and INVALID_ARGUMENT for a task id that
+	// is no id or a cursor that is no entry id.
+	WatchOutput(ctx context.Context, in *WatchOutputRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[OutputEvent], error)
 }
 
 type workerQueryClient struct {
@@ -56,6 +68,25 @@ func (c *workerQueryClient) ListWorkers(ctx context.Context, in *ListWorkersRequ
 	return out, nil
 }
 
+func (c *workerQueryClient) WatchOutput(ctx context.Context, in *WatchOutputRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[OutputEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &WorkerQuery_ServiceDesc.Streams[0], WorkerQuery_WatchOutput_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchOutputRequest, OutputEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerQuery_WatchOutputClient = grpc.ServerStreamingClient[OutputEvent]
+
 // WorkerQueryServer is the server API for WorkerQuery service.
 // All implementations must embed UnimplementedWorkerQueryServer
 // for forward compatibility.
@@ -70,6 +101,17 @@ type WorkerQueryServer interface {
 	// removed (a removed worker is cut off on purpose), ordered by tenant and
 	// worker id.
 	ListWorkers(context.Context, *ListWorkersRequest) (*ListWorkersResponse, error)
+	// WatchOutput sends the live output of one production attempt, found by its
+	// task and attempt number: first every entry the live buffer holds after
+	// the cursor `after` (all of them when it is empty), then each new entry as
+	// the worker sends it. Beside the entries it sends, whenever they change,
+	// whether the worker accepted the attempt's Run and whether the worker's
+	// connection is up. Once the attempt ended and the buffer holds the end of
+	// every container that started (or 5 seconds passed), it sends
+	// AttemptEnded and ends the call. It answers NOT_FOUND for an attempt it
+	// holds no production attempt for, and INVALID_ARGUMENT for a task id that
+	// is no id or a cursor that is no entry id.
+	WatchOutput(*WatchOutputRequest, grpc.ServerStreamingServer[OutputEvent]) error
 	mustEmbedUnimplementedWorkerQueryServer()
 }
 
@@ -82,6 +124,9 @@ type UnimplementedWorkerQueryServer struct{}
 
 func (UnimplementedWorkerQueryServer) ListWorkers(context.Context, *ListWorkersRequest) (*ListWorkersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListWorkers not implemented")
+}
+func (UnimplementedWorkerQueryServer) WatchOutput(*WatchOutputRequest, grpc.ServerStreamingServer[OutputEvent]) error {
+	return status.Error(codes.Unimplemented, "method WatchOutput not implemented")
 }
 func (UnimplementedWorkerQueryServer) mustEmbedUnimplementedWorkerQueryServer() {}
 func (UnimplementedWorkerQueryServer) testEmbeddedByValue()                     {}
@@ -122,6 +167,17 @@ func _WorkerQuery_ListWorkers_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkerQuery_WatchOutput_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchOutputRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(WorkerQueryServer).WatchOutput(m, &grpc.GenericServerStream[WatchOutputRequest, OutputEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerQuery_WatchOutputServer = grpc.ServerStreamingServer[OutputEvent]
+
 // WorkerQuery_ServiceDesc is the grpc.ServiceDesc for WorkerQuery service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -134,6 +190,12 @@ var WorkerQuery_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _WorkerQuery_ListWorkers_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchOutput",
+			Handler:       _WorkerQuery_WatchOutput_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "proto/execution/v1/execution.proto",
 }

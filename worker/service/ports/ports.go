@@ -93,6 +93,9 @@ type Stream interface {
 	// Fetch asks execution-controller for one input of an attempt on the
 	// stream's connection (Files.Fetch).
 	Fetch(ctx context.Context, attempt, file, have string) (Fetched, error)
+	// Output opens the Output call of one container of an attempt on the
+	// stream's connection (OutputSender.OpenOutput).
+	Output(ctx context.Context, attempt, container string, startedAt time.Time) (OutputCall, OutputOpened, error)
 }
 
 // IdentityStore keeps the worker's key and certificate, so a restarted worker

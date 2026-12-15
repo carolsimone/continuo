@@ -33,6 +33,53 @@ describe('createExecutionClient', () => {
       server.forceShutdown();
     }
   });
+
+  // A watch reaches the live output route as the route reads it: each event
+  // with the name of its set field in `event`, offsets as strings, data as
+  // bytes; the call has no deadline.
+  it('streams a WatchOutput call with its request, and cancels it', async () => {
+    const PROTO_DIR = path.join(process.cwd(), 'proto');
+    const def = protoLoader.loadSync(path.join(PROTO_DIR, 'execution/v1/execution.proto'), {
+      keepCase: true, longs: String, enums: String, defaults: true, oneofs: true, includeDirs: [PROTO_DIR],
+    });
+    const pkg = grpc.loadPackageDefinition(def) as any;
+    const server = new grpc.Server();
+    let received: any;
+    let cancelled = false;
+    server.addService(pkg.execution.v1.WorkerQuery.service, {
+      listWorkers: () => {},
+      watchOutput: (call: any) => {
+        received = call.request;
+        call.on('cancelled', () => (cancelled = true));
+        call.write({ printed: { cursor: '1-2', container: 'dbt-job', offset: 17, data: Buffer.from('1 of 1 OK\n') } });
+        call.write({ ended: { status: 'succeeded' } });
+      },
+    });
+    const port = await new Promise<number>((resolve, reject) =>
+      server.bindAsync('127.0.0.1:0', grpc.ServerCredentials.createInsecure(), (err, p) => (err ? reject(err) : resolve(p))),
+    );
+    try {
+      const watch = createExecutionClient(`127.0.0.1:${port}`).watchOutput({ task_id: 't-1', attempt: 2, after: '1-1' });
+      const events: any[] = [];
+      await new Promise<void>((resolve) =>
+        watch.on('data', (ev) => {
+          events.push(ev);
+          if (events.length === 2) resolve();
+        }),
+      );
+      watch.on('error', () => {});
+      expect(received).toEqual({ task_id: 't-1', attempt: 2, after: '1-1' });
+      expect(events[0].event).toBe('printed');
+      expect(events[0].printed).toMatchObject({ cursor: '1-2', container: 'dbt-job', offset: '17' });
+      expect(Buffer.from(events[0].printed.data).toString()).toBe('1 of 1 OK\n');
+      expect(events[1]).toMatchObject({ event: 'ended', ended: { status: 'succeeded' } });
+      watch.cancel();
+      for (let i = 0; i < 100 && !cancelled; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(cancelled).toBe(true);
+    } finally {
+      server.forceShutdown();
+    }
+  });
 });
 
 // The ui loads execution.proto at runtime with the options the client uses, so

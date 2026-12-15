@@ -2,6 +2,7 @@ package k8sjobs_test
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // These tests read client-go's fake clientset. A pod's log is a kubelet's
@@ -94,6 +96,26 @@ func TestReadLogReadsTheNamedContainer(t *testing.T) {
 	none, _, err := jobs.ReadLog(context.Background(), "job-2", "dbt-job")
 	require.NoError(t, err)
 	assert.Empty(t, none, "a Job with no pod has no log")
+}
+
+// FollowLog asks for the named container's log of the pod, followed as it
+// grows, and hands over the stream.
+func TestFollowLogFollowsTheNamedContainer(t *testing.T) {
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-1-x", Namespace: "continuo-jobs", Labels: map[string]string{"job-name": "job-1"}},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "dbt-job"}}}}
+	jobs, cs := newJobs(t, pod)
+	cs.ClearActions()
+	log, err := jobs.FollowLog(context.Background(), "job-1-x", "dbt-job")
+	require.NoError(t, err)
+	data, err := io.ReadAll(log)
+	require.NoError(t, err)
+	require.NoError(t, log.Close())
+	assert.Equal(t, "fake logs", string(data))
+
+	require.Len(t, cs.Actions(), 1)
+	got := cs.Actions()[0].(k8stesting.GenericAction)
+	assert.Equal(t, "log", got.GetSubresource())
+	assert.Equal(t, &corev1.PodLogOptions{Container: "dbt-job", Follow: true}, got.GetValue())
 }
 
 // A recipe with outputs runs every container of its own as an init

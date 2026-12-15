@@ -269,6 +269,11 @@ redis_access:
   - component: agent-remediation
     keys: ["llmcache:"]
     commands: [get, set]
+  - component: execution-controller
+    # The live buffer of running attempts' output: a stream and a hash per
+    # attempt (adapters/redis.LiveOutputBuffer), written by one Lua script.
+    keys: ["attempt-output:"]
+    commands: [eval, evalsha, xadd, xread, xrange, xdel, hget, hmget, hset, hsetnx, hincrby, pexpire]
   - component: dead-letter-controller
     all_streams: true
     commands: [xrange, xtrim, xlen, del, info, xinfo|groups, xpending]

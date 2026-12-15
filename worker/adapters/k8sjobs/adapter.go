@@ -630,3 +630,18 @@ func (r recordJSON) toDomain() attempt.Record {
 	}
 	return out
 }
+
+// FollowLog opens the log of the container of the pod and follows it as it
+// grows: the stream ends once the container exited. A pod or container that
+// is gone is ports.ErrLogGone.
+func (j *Jobs) FollowLog(ctx context.Context, pod, container string) (io.ReadCloser, error) {
+	stream, err := j.clientset.CoreV1().Pods(j.settings.Namespace).GetLogs(pod,
+		&corev1.PodLogOptions{Container: container, Follow: true}).Stream(ctx)
+	if k8serrors.IsNotFound(err) {
+		return nil, fmt.Errorf("follow the log of container %s of pod %s: %w: %v", container, pod, ports.ErrLogGone, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("follow the log of container %s of pod %s: %w", container, pod, err)
+	}
+	return stream, nil
+}

@@ -27,6 +27,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/dependentsdrop"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
+	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
@@ -73,6 +74,13 @@ const earlierAttemptsInterval = 30 * time.Second
 // third or less of its certificate's validity is left; a connection already
 // open stays open past the certificate's expiry.
 const workerCertificateLifetime = 24 * time.Hour
+
+// The live buffer keeps the latest 2 MiB of a running attempt's printed
+// output, for an hour after the attempt's last piece.
+const (
+	liveOutputMaxBytes = 2 << 20
+	liveOutputTTL      = time.Hour
+)
 
 // dbPool bounds the Postgres pool when DB_MAX_OPEN_CONNS / DB_MAX_IDLE_CONNS
 // are unset: two connections per stream consumer (a handler's transaction and
@@ -481,8 +489,16 @@ func main() {
 	// and only execution-controller knows where each one is stored.
 	workerFiles := workerfiles.New(workerfiles.Deps{NewUoW: uowFactory, Store: s3adapter.NewFileStore(objectStore), Logger: logger})
 	workerRegistrar := workerconn.NewRegistrar(workerPort.Token, workerPort.Authority, workerConnections, workerCertificateLifetime)
+	// The live buffer has a Redis client of its own: a watch's read waits on
+	// its connection for the next entry, which must never hold a connection
+	// the stream consumers and the outbox need.
+	liveRedis := pkgredis.NewClient(cfg.Redis)
+	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return liveRedis.Close() })
+	liveOutput := liveoutput.New(liveoutput.Config{},
+		redis.NewLiveOutputBuffer(liveRedis, liveOutputMaxBytes, liveOutputTTL), postgres.NewAttemptWatchReader(pgDB), logger)
 	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions,
-		workergrpc.DefaultPacing(), logger, workergrpc.WithReports(workerReports), workergrpc.WithFiles(workerFiles))
+		workergrpc.DefaultPacing(), logger, workergrpc.WithReports(workerReports), workergrpc.WithFiles(workerFiles),
+		workergrpc.WithLiveOutput(liveOutput))
 	if err != nil {
 		logger.Error("Failed to open the worker port", "port", cfg.WorkerGRPCPort, "error", err)
 		os.Exit(1)
@@ -580,7 +596,8 @@ func main() {
 	// holds shows as offline on all of them. The ui reads the same rows
 	// through the internal port.
 	ecmetrics.NewWorkerCollector(metricsReg, workerConnections)
-	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger)
+	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger,
+		internalgrpc.WithLiveOutput(liveOutput))
 	if err != nil {
 		logger.Error("Failed to open the internal port", "port", cfg.InternalGRPCPort, "error", err)
 		os.Exit(1)

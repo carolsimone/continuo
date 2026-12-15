@@ -81,6 +81,29 @@ describe('the mock of the ui API', () => {
     expect(res.body.workers[0].held_by_instance).toBe('execution-controller-0');
   });
 
+  it('serves a running attempt\'s live output: its start, then a line at a time, from a cursor too', async () => {
+    const client = createExecutionClient(`localhost:${backend.ports.execution}`);
+    const read = (after: string, count: number) =>
+      new Promise<any[]>((resolve) => {
+        const events: any[] = [];
+        const watch = client.watchOutput({ task_id: 't-1', attempt: 0, after });
+        watch.on('error', () => {});
+        watch.on('data', (ev) => {
+          events.push(ev);
+          if (events.length === count) {
+            watch.cancel();
+            resolve(events);
+          }
+        });
+      });
+    const first = await read('', 5);
+    expect(first.map((e) => e.event)).toEqual(['accepted', 'connection', 'container_started', 'printed', 'printed']);
+    expect(Buffer.from(first[3].printed.data).toString()).toBe('Running with dbt=1.9.4\n');
+    expect(first[4].printed.offset).toBe(String(Buffer.byteLength('Running with dbt=1.9.4\n')));
+    const again = await read(first[3].printed.cursor, 3);
+    expect(again[2].printed).toMatchObject({ cursor: first[4].printed.cursor, offset: first[4].printed.offset });
+  });
+
   it('serves a schedule graph in the execution order of its fixture', async () => {
     const res = await request(app).get('/api/schedules/crm/graph');
     expect(res.status).toBe(200);

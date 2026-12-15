@@ -238,7 +238,7 @@ Every message holds its whole meaning in its own fields: a refusal is a `Refusal
   A request it does not take is answered `token_refused`, `worker_id_invalid`, `worker_removed` or `certificate_request_invalid`.
 - **`Attempts`** is the control stream.
   The tenant and the worker are the certificate's.
-  The first message must be Hello (else `hello_expected`), naming the certificate's worker (else `worker_mismatch`) and listing protocol 11, the current version (else `protocol_unsupported`, and the worker is assigned no attempt).
+  The first message must be Hello (else `hello_expected`), naming the certificate's worker (else `worker_mismatch`) and listing protocol 12, the current version (else `protocol_unsupported`, and the worker is assigned no attempt).
   Protocol 11 (`pkg/workerprotocol.ProtocolVersion`) carries the Run, Stop, StopRun and Claim intents, a Claim naming the Job an execution-controller of an earlier version created for the attempt (`AdoptableJob`: its name and labels), which the worker adopts, recipes of format version 2, whose Job names its project and whose containers name secret roles, not Secrets, and that name the files the worker stages with the stamp name of each and whether a Job runs a fix's code, Progress, Exit with each init container's result block and what became of each file, ExitStored, `Deliver` of the attempt's log (the main container's, or the failed init container's when the main container never started) and of each output with the stamps the worker made of it, `Fetch` with the stamp kept beside each input, and the worker's snapshot.
   A worker that speaks only an older version is refused, since it lacks part of that.
   Protocol 1 acts on no intent, and protocol 2 sends no snapshot.

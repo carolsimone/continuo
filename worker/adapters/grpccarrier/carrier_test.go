@@ -40,7 +40,7 @@ import (
 // authority and welcomes every worker that shows a certificate.
 type fakeEC struct {
 	workerv1.UnimplementedWorkerConnectionServer
-	t      *testing.T
+	t      testing.TB
 	ca     *x509.Certificate
 	caKey  *ecdsa.PrivateKey
 	caPEM  []byte
@@ -72,10 +72,12 @@ type fakeEC struct {
 	// data.
 	fetchable map[string][]byte
 	fetchGate chan struct{}
+	// outputs are the Output calls the fake took (output_test.go).
+	outputs fakeOutputs
 }
 
 // startFakeEC starts a fakeEC; each tune changes its TLS settings.
-func startFakeEC(t *testing.T, tune ...func(*tls.Config)) *fakeEC {
+func startFakeEC(t testing.TB, tune ...func(*tls.Config)) *fakeEC {
 	t.Helper()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -405,7 +407,7 @@ func TestASendToAStreamThatRefusedTheCertificateSaysSo(t *testing.T) {
 
 // openStream registers a worker with the fake and opens a control stream
 // with the certificate it got.
-func openStream(t *testing.T, f *fakeEC) (ports.Stream, []byte) {
+func openStream(t testing.TB, f *fakeEC) (ports.Stream, []byte) {
 	t.Helper()
 	carrier := grpccarrier.New(f.addr, "execution-controller", "")
 	key, err := identity.NewKey()

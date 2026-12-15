@@ -4,7 +4,8 @@ import type { AddressInfo } from 'net';
 import { EventEmitter } from 'events';
 import WebSocket from 'ws';
 import { status as grpcStatus } from '@grpc/grpc-js';
-import { attachChatWebSocket } from '../../src/server/ws/chat';
+import { chatRoute, type ChatWsOptions } from '../../src/server/ws/chat';
+import { attachWebSockets, type UpgradeOptions } from '../../src/server/ws/upgrade';
 import type { AuthUser } from '../../src/server/auth/types';
 
 class FakeStream extends EventEmitter {
@@ -27,6 +28,12 @@ function connected(ws: WebSocket): Promise<void> {
 }
 function nextMessage(ws: WebSocket): Promise<any> {
   return new Promise((res) => ws.once('message', (d) => res(JSON.parse(d.toString()))));
+}
+
+// attachChatWebSocket serves the chat route alone on server, as the ui's
+// server does beside its other WebSocket paths.
+function attachChatWebSocket(server: Server, opts: ChatWsOptions & Omit<UpgradeOptions, 'routes'>): void {
+  attachWebSockets(server, { authenticate: opts.authenticate, allowedOrigin: opts.allowedOrigin, routes: [chatRoute(opts)] });
 }
 
 let server: Server | undefined;

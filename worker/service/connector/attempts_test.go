@@ -13,6 +13,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/connector"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -122,6 +123,28 @@ func TestTheConnectorDeliversALogOnItsConnection(t *testing.T) {
 		return err == nil && location == "logs/a-1.log"
 	}, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, "Running with dbt", s.delivered("a-1"))
+}
+
+// A container's output goes on an Output call of the open connection; with
+// none open, opening the call fails, to be tried again.
+func TestTheConnectorOpensOutputCallsOnItsConnection(t *testing.T) {
+	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4)}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithAttempts(att))
+	_, _, err := h.conn.OpenOutput(context.Background(), "a-1", "dbt-job", time.Now())
+	assert.Error(t, err, "no connection is open")
+
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+	var call ports.OutputCall
+	require.Eventually(t, func() bool {
+		call, _, err = h.conn.OpenOutput(context.Background(), "a-1", "dbt-job", time.Now())
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, call.Send(0, []byte("Running with dbt")))
+	assert.Equal(t, "Running with dbt", s.delivered("a-1/dbt-job"))
 }
 
 // The first messages the worker sends after Welcome are its snapshot, ending

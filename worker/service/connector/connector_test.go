@@ -94,6 +94,30 @@ func (s *fakeStream) Fetch(context.Context, string, string, string) (ports.Fetch
 	return ports.Fetched{Absent: true}, nil
 }
 
+// Output opens a call that keeps what it is sent as the output of the
+// attempt's container, answering that nothing is held yet.
+func (s *fakeStream) Output(_ context.Context, attempt, container string, _ time.Time) (ports.OutputCall, ports.OutputOpened, error) {
+	return &fakeOutputCall{s: s, key: attempt + "/" + container}, ports.OutputOpened{}, nil
+}
+
+type fakeOutputCall struct {
+	s   *fakeStream
+	key string
+}
+
+func (c *fakeOutputCall) Send(_ uint64, data []byte) error {
+	c.s.filesMu.Lock()
+	defer c.s.filesMu.Unlock()
+	if c.s.files == nil {
+		c.s.files = map[string]string{}
+	}
+	c.s.files[c.key] += string(data)
+	return nil
+}
+
+func (c *fakeOutputCall) End(protocol.OutputEnd) error { return nil }
+func (c *fakeOutputCall) Close()                       {}
+
 func (s *fakeStream) delivered(attempt string) string {
 	s.filesMu.Lock()
 	defer s.filesMu.Unlock()

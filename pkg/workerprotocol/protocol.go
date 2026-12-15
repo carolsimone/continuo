@@ -39,15 +39,16 @@ import (
 // and checks no input's stamp, so a file changed in storage would reach a
 // container that holds the warehouse login), version 9 (which adopts no
 // Job an execution-controller of an earlier version created, so such an
-// attempt would end attempt_lost while its pod still runs) or version 10
+// attempt would end attempt_lost while its pod still runs), version 10
 // (which reads Secrets by name in a recipe, so a recipe that names secret
-// roles would run its containers with no login). A change to
+// roles would run its containers with no login) or version 11 (which sends
+// no live output, so a running attempt's page would show none). A change to
 // the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 11
+const ProtocolVersion uint32 = 12
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.
@@ -129,6 +130,12 @@ const MaxOutputBytes = 1 << 30
 
 // FileChunkBytes is how many bytes of a file one FileChunk carries at most.
 const FileChunkBytes = 1 << 20
+
+// OutputChunkBytes is how many bytes of a container's output one OutputChunk
+// carries at most. The worker sends what it read as soon as it read it, so a
+// quiet container's line goes alone and a loud container's output goes in
+// chunks of this size.
+const OutputChunkBytes = 16 << 10
 
 // StampChunkBytes is how many bytes of stamps, the members' names and their
 // stamps together, one FileChunk carries at most. An output's stamps cross in

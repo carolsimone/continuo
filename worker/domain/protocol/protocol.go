@@ -193,3 +193,11 @@ type Registered struct {
 	TenantID    string
 	NotAfter    time.Time
 }
+
+// OutputEnd says how a container whose output the worker sent live ended:
+// its exit code, Kubernetes's reason (Completed, Error, OOMKilled…) and when.
+type OutputEnd struct {
+	ExitCode   int32
+	Reason     string
+	FinishedAt time.Time
+}

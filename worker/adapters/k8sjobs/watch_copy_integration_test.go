@@ -17,6 +17,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/carolsimone/continuo/worker/service/ports/jobstest"
 	"github.com/carolsimone/continuo/worker/service/ports/policytest"
 	"github.com/stretchr/testify/assert"
@@ -199,7 +200,7 @@ func owning(t *testing.T, f workerFixture) *attempts.Owner {
 	owner := attempts.New(attempts.Config{Check: time.Hour}, f.jobs, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		attempts.WithRules(goldenSettings(t).Rules), attempts.WithPolicy(allowingPolicy(t, goldenSettings(t).Rules.AllowedImages)))
 	require.NoError(t, owner.Restore(ctx))
-	go owner.Run(ctx, noLogStore{}, nil)
+	go owner.Run(ctx, noLogStore{}, nil, nil)
 	return owner
 }
 
@@ -337,4 +338,14 @@ func allowingPolicy(t *testing.T, repos []string) *policytest.Fake {
 	fake := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
 	fake.Hold(file)
 	return fake
+}
+
+// The log of a pod that is gone is ErrLogGone, so a follower stops; the
+// worker's Role lets it follow a log.
+func TestFollowingTheLogOfAGonePodIsErrLogGone(t *testing.T) {
+	f := watching(t)
+	f.requests.reset()
+	_, err := f.jobs.FollowLog(context.Background(), "job-gone-a", "dbt-job")
+	require.ErrorIs(t, err, ports.ErrLogGone)
+	assert.Equal(t, []string{"/api/v1/namespaces/" + f.settings.Namespace + "/pods/job-gone-a/log"}, f.requests.paths())
 }

@@ -454,6 +454,8 @@ type rig struct {
 	// policy is the customer's policy file the owner reads (WithPolicy),
 	// which starts as testPolicy.
 	policy *policytest.Fake
+	// live is what the owner hands the live output (owner_live_output_test.go).
+	live *fakeLiveOutput
 	// stop stops the owner, as the worker's stop does.
 	stop context.CancelFunc
 }
@@ -572,8 +574,9 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 	t.Cleanup(cancel)
 	t.Cleanup(func() { assert.Empty(t, logs.events(), "every line with an event is the local record's") })
 	require.NoError(t, o.Restore(ctx))
-	go o.Run(ctx, files, outputs)
-	return rig{owner: o, jobs: jobs, files: files, record: record, policy: file, stop: cancel}
+	live := newFakeLiveOutput()
+	go o.Run(ctx, files, outputs, live)
+	return rig{owner: o, jobs: jobs, files: files, record: record, policy: file, live: live, stop: cancel}
 }
 
 func run(number uint64, att, name string) protocol.Intent {
