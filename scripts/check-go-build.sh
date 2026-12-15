@@ -4,21 +4,25 @@
 # `go vet` and golangci-lint load a package together with its _test.go files,
 # so a non-test file that uses a name only a _test.go file declares passes both
 # and the package builds only under `go test`. govulncheck and `go build` load
-# packages without their tests and fail with `undefined: <name>`, which
-# surfaced as a failed CI job after a push. This guard runs `go build ./...`
-# (which never reads a _test.go file) in every module, so the gap fails
-# `make guards` before the push.
+# packages without their tests and fail with `undefined: <name>`. This guard
+# runs `go build ./...` (which never reads a _test.go file) in every module, so
+# the gap fails `make guards` before a push.
 #
 # Every tracked go.mod is a module: the list is read from git, so a new module
-# is checked without an edit here. A module that go.work lists builds with the
+# is checked once it is added to git, with no edit here. A module that go.work lists builds with the
 # workspace, as the components do; any other module (cli, the e2e stubs,
 # tools/golangci-lint) builds on its own with GOWORK=off.
 set -uo pipefail
 
 REPO_ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-# Every image builds without cgo, so a host whose C linker cannot link does not
-# fail the guard; a CGO_ENABLED the caller sets wins (the Makefile exports 0).
-export CGO_ENABLED="${CGO_ENABLED:-0}"
+# On macOS the packages build without cgo, the way every image builds its
+# binaries (CGO_ENABLED=0 in each Dockerfile), so a host whose C toolchain
+# cannot link still checks. Elsewhere cgo stays as the host has it, the
+# Makefile's rule too. A CGO_ENABLED the caller sets always wins. HOST_OS is the
+# host's kernel name; a test sets it to check both cases.
+if [ "${HOST_OS:-$(uname -s)}" = Darwin ]; then
+  export CGO_ENABLED="${CGO_ENABLED-0}"
+fi
 cd "$REPO_ROOT" || exit 1
 
 # The directories go.work lists, one per line, in the form ls-files prints

@@ -41,7 +41,8 @@ track "$tmp/leak"
 if out="$(run_guard "$tmp/leak" 2>&1)"; then
   echo "FAIL: a non-test file that uses a name only a _test.go file declares must fail"; exit 1
 fi
-case "$out" in *"svc"*"use.go"*) ;; *) echo "FAIL: the failure must name the module svc and use.go; got: $out"; exit 1 ;; esac
+case "$out" in *"module 'svc'"*) ;; *) echo "FAIL: the failure must name the module svc; got: $out"; exit 1 ;; esac
+case "$out" in *"use.go:"*) ;; *) echo "FAIL: the failure must name the file use.go; got: $out"; exit 1 ;; esac
 case "$out" in *"undefined: helper"*) ;; *) echo "FAIL: the failure must print the compiler's error; got: $out"; exit 1 ;; esac
 
 # 2. The same module with the type in a non-test file: pass.
@@ -84,8 +85,35 @@ run_guard "$tmp/work" >/dev/null || { echo "FAIL: a workspace member must build 
 new_repo "$tmp/none"
 printf 'x\n' > "$tmp/none/README.md"
 track "$tmp/none"
-if run_guard "$tmp/none" >/dev/null 2>&1; then
+if out="$(run_guard "$tmp/none" 2>&1)"; then
   echo "FAIL: a repository with no go.mod must fail"; exit 1
+fi
+case "$out" in *"no tracked go.mod found"*) ;; *) echo "FAIL: the failure must say no go.mod was found; got: $out"; exit 1 ;; esac
+
+# 6. The cgo rule: on macOS the build runs without cgo unless the caller sets
+# CGO_ENABLED; elsewhere it leaves the host's default. The module builds only
+# with cgo on (its one definition sits behind the cgo build tag, with no C in
+# it, so no C toolchain is needed).
+new_repo "$tmp/cgo"
+add_module "$tmp/cgo" svc svc
+printf 'package main\n\nvar _ = mode()\n' > "$tmp/cgo/svc/use.go"
+printf '//go:build cgo\n\npackage main\n\nfunc mode() string { return "cgo" }\n' > "$tmp/cgo/svc/cgo.go"
+track "$tmp/cgo"
+host_default="$(env -u CGO_ENABLED go env CGO_ENABLED)"
+if HOST_OS=Darwin env -u CGO_ENABLED bash "$here/check-go-build.sh" "$tmp/cgo" >/dev/null 2>&1; then
+  echo "FAIL: on macOS the guard must build without cgo"; exit 1
+fi
+HOST_OS=Darwin CGO_ENABLED=1 bash "$here/check-go-build.sh" "$tmp/cgo" >/dev/null 2>&1 || { echo "FAIL: a CGO_ENABLED the caller sets must win on macOS"; exit 1; }
+if HOST_OS=Linux env -u CGO_ENABLED bash "$here/check-go-build.sh" "$tmp/cgo" >/dev/null 2>&1; then
+  linux_result=built
+else
+  linux_result=failed
+fi
+if [ "$host_default" = 1 ] && [ "$linux_result" != built ]; then
+  echo "FAIL: off macOS the guard must leave cgo as the host has it (on)"; exit 1
+fi
+if [ "$host_default" != 1 ] && [ "$linux_result" != failed ]; then
+  echo "FAIL: off macOS the guard must leave cgo as the host has it (off)"; exit 1
 fi
 
 echo "check-go-build_test: ok"
