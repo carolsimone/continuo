@@ -79,6 +79,10 @@ shipped in those.
 - When continuo-dbt adds a macro (an operator's full refresh of a `+full_refresh: false` seed, every seed load on Trino), a `DBT_PROJECT_DIR` the team's image sets inside its working directory is pointed at its place in the copy, so dbt loads the copy that holds the macro; one outside the working directory or naming no directory, an unreadable `dbt_project.yml` and a `macro-paths` entry outside the working directory or written as Jinja stop continuo-dbt before dbt runs, failing the task `seed_load_refused`, never retried. Every continuo-dbt run, a fix's seed build and compile included, stops before it copies anything when the image's working directory holds the workdir (a working directory of `/`): as `seed_load_refused` when it adds a macro, as a plain failure otherwise.
 - During a rolling upgrade on Trino, a seed task an execution-controller of the previous version accepted and that still waits for Job capacity is loaded with dbt-trino's own load, which drops the table: the mark that gives a Job the seed load macro is set when a dispatch is accepted. Upgrade while no Trino seed task is queued, or expect those loads to drop their tables once.
 
+### Fixed
+
+- A worker whose certificate execution-controller refuses registers again even when the refusal reaches it before its Hello is sent: gRPC answered that Send with `io.EOF` alone, which the worker took for a broken stream and reconnected with the same certificate. No values change.
+
 ### Security
 
 - Service and CLI images are built with Go 1.27.5, every Go module requires Go 1.26.12, and `golang.org/x/net` moves to v0.64.0: they fix GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-7039 and GO-2026-7037 in `net/http`, `net/http/httputil` and `mime/multipart`, and the advisories of `golang.org/x/net` v0.63.0, which the blocking Go vulnerability check reaches in every module. No values change. PATCH.
