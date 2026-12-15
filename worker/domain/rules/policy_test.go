@@ -167,3 +167,56 @@ func TestContinuoDbtIsNoWrapperUnderAFolderMountedInsideTheCopyStepsFolder(t *te
 	require.True(t, refused)
 	assert.Contains(t, refusal.Text, "role warehouse may not run `/continuo-bin/sub/continuo-dbt -- dbt seed`")
 }
+
+// continuo-dbt is no wrapper when a path the rule reads is not a clean path
+// (a "." or ".." segment, a doubled or trailing "/"), or when the container
+// that runs it mounts two folders at one path: the container runtime resolves
+// such paths to another folder than their spelling shows, so the rule cannot
+// tell which folder the program lies in, and fails closed.
+func TestContinuoDbtIsNoWrapperWherePathsAreNotClean(t *testing.T) {
+	base := func() recipe.Recipe {
+		r := task(teamImage, 3600)
+		r.Job.Fix = true
+		r.Scratch = []string{"continuo-bin", "evil"}
+		r.Containers = []recipe.Container{
+			{Name: "continuo-dbt-setup", Init: true, Image: continuoDbt, Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
+				Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileNonroot},
+			{Name: "overwrite", Init: true, Image: teamImage, Command: []string{"cp", "/evil", "/x/continuo-dbt"},
+				Mounts: []recipe.Mount{{Scratch: "evil", Path: "/x"}}, Profile: recipe.ProfileBase},
+			{Name: "dbt-job", Image: teamImage, Roles: []recipe.Role{warehouseRole},
+				Command: []string{"/continuo-bin/continuo-dbt", "--", "dbt", "seed"},
+				Mounts:  []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin", ReadOnly: true}}, Profile: recipe.ProfileBase},
+		}
+		return r
+	}
+	refusal, refused := workerRules.Policy(base(), salesPolicy(t))
+	require.False(t, refused, "the clean recipe passes: %s", refusal.Text)
+
+	cases := map[string]func(*recipe.Recipe){
+		"a second folder at the same path with a trailing slash": func(r *recipe.Recipe) {
+			r.Containers[2].Mounts = append(r.Containers[2].Mounts, recipe.Mount{Scratch: "evil", Path: "/continuo-bin/", ReadOnly: true})
+		},
+		"a second folder at a path with a dot segment": func(r *recipe.Recipe) {
+			r.Containers[2].Mounts = append(r.Containers[2].Mounts, recipe.Mount{Scratch: "evil", Path: "/continuo-bin/.", ReadOnly: true})
+		},
+		"a second folder at a path with a doubled slash": func(r *recipe.Recipe) {
+			r.Containers[2].Mounts = append(r.Containers[2].Mounts, recipe.Mount{Scratch: "evil", Path: "//continuo-bin", ReadOnly: true})
+		},
+		"an install path that leaves the folder": func(r *recipe.Recipe) {
+			r.Containers[0].Command[2] = "/continuo-bin/../evil/continuo-dbt"
+			r.Containers[0].Mounts = append(r.Containers[0].Mounts, recipe.Mount{Scratch: "evil", Path: "/evil", ReadOnly: true})
+			r.Containers[2].Command[0] = "/continuo-bin/../evil/continuo-dbt"
+			r.Containers[2].Mounts = append(r.Containers[2].Mounts, recipe.Mount{Scratch: "evil", Path: "/evil", ReadOnly: true})
+		},
+		"the copy step's folder at a path with a trailing slash": func(r *recipe.Recipe) {
+			r.Containers[0].Mounts[0].Path = "/continuo-bin/"
+			r.Containers[2].Mounts[0].Path = "/continuo-bin/"
+		},
+	}
+	for name, change := range cases {
+		r := base()
+		change(&r)
+		_, refused := workerRules.Policy(r, salesPolicy(t))
+		assert.True(t, refused, name)
+	}
+}

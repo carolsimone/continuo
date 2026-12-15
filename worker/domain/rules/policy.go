@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -48,7 +49,8 @@ func (rs Rules) Policy(r recipe.Recipe, f policy.File) (Refusal, bool) {
 }
 
 // wrappers are the paths at which c runs continuo-dbt as a wrapper: the path
-// each of r's copy steps installs it at, when the deepest folder mounted over
+// each of r's copy steps installs it at, a clean path, when the mounts of the
+// copy step and of c are clean (cleanMounts), the deepest folder mounted over
 // that path, in the copy step and in c alike, is the same scratch folder at
 // the same mount path, which the copy step writes, and no other container of
 // r writes that folder, in any Job, one that runs a fix's code included, so
@@ -57,7 +59,7 @@ func (rs Rules) wrappers(r recipe.Recipe, c recipe.Container) []string {
 	var out []string
 	for _, step := range r.Containers {
 		installed, ok := rs.installPath(step)
-		if !ok {
+		if !ok || !cleanMounts(step) || !cleanMounts(c) || path.Clean(installed) != installed {
 			continue
 		}
 		written, ok := deepestMount(step.Mounts, installed)
@@ -77,14 +79,28 @@ func (rs Rules) wrappers(r recipe.Recipe, c recipe.Container) []string {
 	return out
 }
 
+// cleanMounts reports whether every mount path of c is a clean path
+// (path.Clean leaves it as it is: no "." or ".." segment, no doubled or
+// trailing "/") and no two of them are one path, so each path names the one
+// folder the container runtime mounts there.
+func cleanMounts(c recipe.Container) bool {
+	seen := map[string]bool{}
+	for _, m := range c.Mounts {
+		if path.Clean(m.Path) != m.Path || seen[m.Path] {
+			return false
+		}
+		seen[m.Path] = true
+	}
+	return true
+}
+
 // deepestMount returns the mount of mounts whose path holds path most
 // closely, the folder the file at path lies in, and false when none holds it.
-func deepestMount(mounts []recipe.Mount, path string) (recipe.Mount, bool) {
+func deepestMount(mounts []recipe.Mount, file string) (recipe.Mount, bool) {
 	var deepest recipe.Mount
 	found := false
 	for _, m := range mounts {
-		dir := strings.TrimSuffix(m.Path, "/")
-		if strings.HasPrefix(path, dir+"/") && (!found || len(dir) > len(strings.TrimSuffix(deepest.Path, "/"))) {
+		if strings.HasPrefix(file, m.Path+"/") && (!found || len(m.Path) > len(deepest.Path)) {
 			deepest, found = m, true
 		}
 	}
