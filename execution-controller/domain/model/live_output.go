@@ -1,8 +1,6 @@
 package model
 
 import (
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -119,23 +117,4 @@ type WatchEvent struct {
 	Connection *WorkerConnectionState
 	// Ended is the attempt's status once it ended: the watch's last event.
 	Ended pkgmodel.AttemptStatus
-}
-
-// ValidOutputCursor reports whether cursor has the form of a live buffer
-// entry's cursor: two whole numbers that fit 64 bits, joined by '-' (the
-// form of a Redis stream entry id).
-func ValidOutputCursor(cursor string) bool {
-	ms, seq, ok := strings.Cut(cursor, "-")
-	if !ok {
-		return false
-	}
-	for _, part := range []string{ms, seq} {
-		if part == "" || strings.Trim(part, "0123456789") != "" {
-			return false
-		}
-		if _, err := strconv.ParseUint(part, 10, 64); err != nil {
-			return false
-		}
-	}
-	return true
 }

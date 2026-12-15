@@ -3,44 +3,38 @@ import type { IncomingMessage } from 'http';
 import { status as grpcStatus } from '@grpc/grpc-js';
 import type { OutputWatch, WatchOutputRequest } from '../clients/execution-client';
 import type { WsRoute } from './upgrade';
+import { toISO } from '../routes/timestamp';
+import type { OutputFrame } from './output-frame';
 
 export interface AttemptOutputOptions {
   // Opens a WatchOutput call of execution-controller's internal port; the
   // call is cancelled when the socket closes.
   watchOutput: (request: WatchOutputRequest) => OutputWatch;
+  // How many bytes of frames may wait to be written to one socket before
+  // the route stops reading its watch; MAX_PENDING_BYTES by default.
+  maxPendingBytes?: number;
 }
 
-// A frame of the live output socket. Times are ISO 8601, null when unset;
-// printed data is base64, since a chunk can end inside a character.
-export type OutputFrame =
-  | { type: 'accepted'; at: string | null }
-  | { type: 'connection'; worker_id: string; up: boolean; down_since: string | null }
-  | { type: 'container_started'; cursor: string; container: string; at: string | null }
-  | { type: 'printed'; cursor: string; container: string; offset: number; data: string }
-  | { type: 'container_ended'; cursor: string; container: string; exit_code: number; reason: string; at: string | null }
-  | { type: 'ended'; status: string }
-  | { type: 'error'; code: 'not_found' | 'invalid' | 'unavailable'; message: string };
-
-function iso(ts: { seconds?: string | number; nanos?: number } | null | undefined): string | null {
-  if (!ts) return null;
-  return new Date(Number(ts.seconds ?? 0) * 1000 + Math.floor((ts.nanos ?? 0) / 1e6)).toISOString();
-}
+// MAX_PENDING_BYTES bounds what one slow browser holds in the ui server:
+// past it the route stops reading the watch, so HTTP/2's flow control holds
+// the output back in execution-controller, which waits to send it.
+const MAX_PENDING_BYTES = 1 << 20;
 
 // toFrame is the frame of one WatchOutput event, as @grpc/proto-loader reads
 // it (oneofs: the set field's name in `event`; longs as strings).
 function toFrame(ev: any): OutputFrame | null {
   switch (ev?.event) {
     case 'accepted':
-      return { type: 'accepted', at: iso(ev.accepted?.at) };
+      return { type: 'accepted', at: toISO(ev.accepted?.at) };
     case 'connection':
       return {
         type: 'connection',
         worker_id: ev.connection.worker_id,
         up: Boolean(ev.connection.up),
-        down_since: iso(ev.connection.down_since),
+        down_since: toISO(ev.connection.down_since),
       };
     case 'container_started':
-      return { type: 'container_started', cursor: ev.container_started.cursor, container: ev.container_started.container, at: iso(ev.container_started.at) };
+      return { type: 'container_started', cursor: ev.container_started.cursor, container: ev.container_started.container, at: toISO(ev.container_started.at) };
     case 'printed':
       return {
         type: 'printed',
@@ -56,7 +50,7 @@ function toFrame(ev: any): OutputFrame | null {
         container: ev.container_ended.container,
         exit_code: ev.container_ended.exit_code,
         reason: ev.container_ended.reason,
-        at: iso(ev.container_ended.at),
+        at: toISO(ev.container_ended.at),
       };
     case 'ended':
       return { type: 'ended', status: ev.ended.status };
@@ -93,9 +87,29 @@ export function attemptOutputRoute(opts: AttemptOutputOptions): WsRoute {
       ws.close();
       return;
     }
+    // pending counts the bytes of frames handed to the socket and not yet
+    // written; past the limit the route stops reading the watch until they
+    // are written.
+    const limit = opts.maxPendingBytes ?? MAX_PENDING_BYTES;
+    let pending = 0;
+    let paused = false;
     watch.on('data', (ev) => {
       const frame = toFrame(ev);
-      if (frame) send(ws, frame);
+      if (!frame) return;
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const text = JSON.stringify(frame);
+      pending += text.length;
+      ws.send(text, () => {
+        pending -= text.length;
+        if (paused && pending <= limit) {
+          paused = false;
+          watch.resume();
+        }
+      });
+      if (!paused && pending > limit) {
+        paused = true;
+        watch.pause();
+      }
     });
     watch.on('error', (err: any) => {
       // CANCELLED is the call this socket cancelled when it closed.

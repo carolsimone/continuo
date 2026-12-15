@@ -12,8 +12,10 @@ import (
 )
 
 // fakeLiveOutput keeps, by attempt, the last read the owner handed it and
-// whether the owner released the attempt. Its real counterpart,
-// liveoutput.Service, has its own tests over fakes of the log and of
+// whether the owner released the attempt: what the owner tells the live
+// output is the owner's output, which the tests check. Its real
+// counterpart, liveoutput.Service, is a use case with no dependency a test
+// cannot run, tested on its own over fakes of the log and of
 // execution-controller.
 type fakeLiveOutput struct {
 	mu       sync.Mutex

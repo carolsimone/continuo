@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { formatDate } from '../detail-page-helpers';
+import { attemptPillClass, formatDate } from '../detail-page-helpers';
 import { useAttemptOutput } from './useAttemptOutput';
 import type { ContainerOutput } from './live-output';
 
@@ -59,7 +59,7 @@ export default function LiveOutputPanel({ taskId, attempt }: { taskId: string; a
         <span className="section-header__title">Live output</span>
         {output.accepted && <span className="nodes-ts">accepted {formatDate(output.accepted)}</span>}
         {output.ended && (
-          <span className={`pill-sm pill-sm--${output.ended === 'succeeded' ? 'succeeded' : 'failed'}`}>{output.ended}</span>
+          <span className={`pill-sm ${attemptPillClass(output.ended)}`}>{output.ended}</span>
         )}
       </div>
       {conn && !conn.up && !output.ended && (

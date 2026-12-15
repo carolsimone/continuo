@@ -304,11 +304,11 @@ The worker sends what each container of an attempt prints while it prints it, so
    Once the log ends and a read shows the container ended, the follower sends the end (exit code, Kubernetes's reason, when), closes its side and waits until `execution-controller` stored every message.
    A log that ends while no read shows the container ended is opened again after 5 seconds (`liveoutput.Config.EndWait`), past the bytes read; a log whose pod or container is gone ends the follower, with the end sent when a read showed it.
 4. **Breaks.**
-   A call that breaks (a dropped connection, no connection open, `execution-controller` unavailable) is opened again after 1 second, doubling to 15 seconds; the follower keeps the chunk it could not send and the log open, and sends from the position the new call's answer gives.
+   A call that breaks (a dropped connection, no connection open, `execution-controller` unavailable) is opened again after 1 second, doubling to 15 seconds, and the follower sends from the position the new call's answer gives: the rest of the chunk it could not send when that position lies inside it, else, when the position lies behind what it read (a `Send` returns once gRPC queued the chunk, so the chunks queued when the connection broke are lost), it opens the log again and reads past that position.
    A worker that started again follows each running container from its log's first byte and skips what `execution-controller` holds; a log Kubernetes rotated since starts later than its first byte, so its skipped bytes are not the ones sent, and the output up to the position held is missed.
    A call `execution-controller` refuses (an attempt not the worker's) is not opened again.
 5. **Release.**
-   Once the attempt's exit record is sealed, the owner releases it (`ports.LiveOutput.Release`), and its followers stop.
+   Once the attempt's exit record is sealed, the owner releases it (`ports.LiveOutput.Release`): no follower starts any more, a read taken before the release included (a released attempt is remembered for 10 minutes), and the followers it has go on sending what their containers printed and their ends for a minute at most (`liveoutput.Config.ReleaseWait`), then stop.
 
 The live output is for viewers only: the attempt's log the worker delivers at its end does not depend on it.
 

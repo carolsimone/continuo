@@ -3,6 +3,7 @@ package fakes
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,14 +101,30 @@ func (b *FakeLiveOutputBuffer) Append(_ context.Context, attempt uuid.UUID, p mo
 	return nil
 }
 
+func (b *FakeLiveOutputBuffer) Running(_ context.Context, attempt uuid.UUID) ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	o := b.output(attempt)
+	var out []string
+	for c := range o.started {
+		if !o.held[c].Ended {
+			out = append(out, c)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func (b *FakeLiveOutputBuffer) Read(ctx context.Context, attempt uuid.UUID, after string, wait time.Duration) ([]model.OutputEntry, error) {
 	var seq uint64
 	if after != "" {
-		if !model.ValidOutputCursor(after) {
+		ms, s, ok := strings.Cut(after, "-")
+		_, msErr := strconv.ParseUint(ms, 10, 64)
+		n, seqErr := strconv.ParseUint(s, 10, 64)
+		if !ok || msErr != nil || seqErr != nil || strings.Trim(ms+s, "0123456789") != "" {
 			return nil, ports.ErrInvalidCursor
 		}
-		_, s, _ := strings.Cut(after, "-")
-		seq, _ = strconv.ParseUint(s, 10, 64)
+		seq = n
 	}
 	deadline := time.After(wait)
 	for {

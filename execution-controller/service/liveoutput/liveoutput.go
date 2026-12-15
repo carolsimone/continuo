@@ -120,14 +120,12 @@ func (s *Service) Take(ctx context.Context, attempt uuid.UUID, piece model.Outpu
 // the first, when it is empty), then each new entry as it comes; the
 // worker's acceptance once, and the worker's connection whenever it changes,
 // from a read of the attempt every Poll. Once the attempt ended, it sends
-// what is left of its output, waiting until every container it saw start
-// ended or Drain passed, then the attempt's status, and returns nil. It
-// returns ErrAttemptNotFound for an attempt it holds no production attempt
-// for, and send's error when send fails.
+// what is left of its output, waiting until the buffer holds the end of
+// every container whose start it holds, or Drain passed, then the attempt's
+// status, and returns nil. It returns ErrAttemptNotFound for an attempt it
+// holds no production attempt for, ErrMalformed for a cursor that is no
+// entry's, and send's error when send fails.
 func (s *Service) Watch(ctx context.Context, taskID uuid.UUID, attempt int, after string, send func(model.WatchEvent) error) error {
-	if after != "" && !model.ValidOutputCursor(after) {
-		return fmt.Errorf("%w: the cursor %q", ErrMalformed, after)
-	}
 	a, found, err := s.attempts.ProductionAttempt(ctx, taskID, attempt)
 	if err != nil {
 		return err
@@ -135,27 +133,28 @@ func (s *Service) Watch(ctx context.Context, taskID uuid.UUID, attempt int, afte
 	if !found {
 		return fmt.Errorf("%w: attempt %d of task %s", ErrAttemptNotFound, attempt, taskID)
 	}
-	w := watch{cursor: after, running: map[string]bool{}}
-	if err := w.state(a, send); err != nil {
-		return err
-	}
+	w := watch{cursor: after}
 	polled := time.Now()
-	for {
+	for first := true; ; first = false {
 		entries, err := s.buffer.Read(ctx, a.ID, w.cursor, s.cfg.ReadWait)
+		if errors.Is(err, ports.ErrInvalidCursor) {
+			return fmt.Errorf("%w: the cursor %q: %w", ErrMalformed, w.cursor, err)
+		}
 		if err != nil {
 			return err
+		}
+		if first {
+			// Sent once the first read checked the cursor, so a watch
+			// from a cursor of no entry's form sends nothing.
+			if err := w.state(a, send); err != nil {
+				return err
+			}
 		}
 		for _, e := range entries {
 			if err := send(model.WatchEvent{Entry: &e}); err != nil {
 				return err
 			}
 			w.cursor = e.Cursor
-			switch e.Kind {
-			case model.OutputStarted:
-				w.running[e.Container] = true
-			case model.OutputEnded:
-				delete(w.running, e.Container)
-			}
 		}
 		if time.Since(polled) >= s.cfg.Poll {
 			polled = time.Now()
@@ -176,18 +175,24 @@ func (s *Service) Watch(ctx context.Context, taskID uuid.UUID, attempt int, afte
 		if w.endedSeen.IsZero() {
 			w.endedSeen = time.Now()
 		}
-		if len(entries) == 0 && (len(w.running) == 0 || time.Since(w.endedSeen) >= s.cfg.Drain) {
+		if len(entries) > 0 {
+			continue
+		}
+		running, err := s.buffer.Running(ctx, a.ID)
+		if err != nil {
+			return err
+		}
+		if len(running) == 0 || time.Since(w.endedSeen) >= s.cfg.Drain {
 			return send(model.WatchEvent{Ended: a.Status})
 		}
 	}
 }
 
-// watch is where one watch stands: the cursor of the last entry it sent, the
-// containers it saw start and not end, whether it sent the acceptance, the
-// connection state it sent last, and when it first read the attempt ended.
+// watch is where one watch stands: the cursor of the last entry it sent,
+// whether it sent the acceptance, the connection state it sent last, and when
+// it first read the attempt ended.
 type watch struct {
 	cursor    string
-	running   map[string]bool
 	accepted  bool
 	sentConn  *model.WorkerConnectionState
 	endedSeen time.Time

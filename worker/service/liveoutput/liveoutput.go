@@ -42,6 +42,9 @@ type Config struct {
 	// EndWait is how long a follower whose followed log ended waits for a read
 	// that shows its container ended before it opens the log again.
 	EndWait time.Duration
+	// ReleaseWait is how long the followers of a released attempt may go on
+	// sending what their containers printed before they are stopped.
+	ReleaseWait time.Duration
 }
 
 func (c Config) withDefaults() Config {
@@ -53,6 +56,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.EndWait <= 0 {
 		c.EndWait = 5 * time.Second
+	}
+	if c.ReleaseWait <= 0 {
+		c.ReleaseWait = time.Minute
 	}
 	return c
 }
@@ -67,7 +73,16 @@ type Service struct {
 
 	mu       sync.Mutex
 	attempts map[string]*followed
+	// released are the attempts released and no longer followed, with when,
+	// so a read taken before the release starts no follower; each is kept
+	// for releasedKeep.
+	released map[string]time.Time
 }
+
+// releasedKeep is how long a released attempt is remembered after its
+// followers stopped: far longer than a read the owner took before the
+// release takes to arrive.
+const releasedKeep = 10 * time.Minute
 
 var _ ports.LiveOutput = (*Service)(nil)
 
@@ -77,6 +92,11 @@ type followed struct {
 	cancel context.CancelFunc
 	// containers are the attempt's followers, by pod and container.
 	containers map[string]*follower
+	// running counts the followers that have not returned.
+	running sync.WaitGroup
+	// released is true once the owner released the attempt: no follower
+	// starts any more.
+	released bool
 }
 
 // follower is one container of an attempt the service follows.
@@ -91,7 +111,8 @@ type follower struct {
 
 // New returns a Service that follows logs with logs and sends on sender.
 func New(cfg Config, logs ports.LogFollower, sender ports.OutputSender, logger *slog.Logger) *Service {
-	return &Service{cfg: cfg.withDefaults(), logs: logs, sender: sender, logger: logger, attempts: map[string]*followed{}}
+	return &Service{cfg: cfg.withDefaults(), logs: logs, sender: sender, logger: logger, attempts: map[string]*followed{},
+		released: map[string]time.Time{}}
 }
 
 // Seen starts a follower for each container of the recipe obs shows started
@@ -101,7 +122,13 @@ func New(cfg Config, logs ports.LogFollower, sender ports.OutputSender, logger *
 func (s *Service) Seen(ctx context.Context, attemptID string, obs attempt.Observation) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, gone := s.released[attemptID]; gone {
+		return
+	}
 	f := s.attempts[attemptID]
+	if f != nil && f.released {
+		return
+	}
 	if f == nil {
 		fctx, cancel := context.WithCancel(ctx)
 		f = &followed{ctx: fctx, cancel: cancel, containers: map[string]*follower{}}
@@ -120,7 +147,11 @@ func (s *Service) Seen(ctx context.Context, attemptID string, obs attempt.Observ
 				}
 				fl = &follower{attempt: attemptID, pod: p.Name, container: c.Name, startedAt: *c.StartedAt, ended: make(chan struct{})}
 				f.containers[key] = fl
-				go s.follow(f.ctx, fl)
+				f.running.Add(1)
+				go func() {
+					defer f.running.Done()
+					s.follow(f.ctx, fl)
+				}()
 			}
 			if c.Terminated && !closed(fl.ended) {
 				fl.end = protocol.OutputEnd{ExitCode: c.ExitCode, Reason: c.Reason}
@@ -133,14 +164,50 @@ func (s *Service) Seen(ctx context.Context, attemptID string, obs attempt.Observ
 	}
 }
 
-// Release stops the followers of the attempt.
+// Release starts no follower of the attempt any more, and lets the ones it
+// has send what their containers printed, and their ends, for ReleaseWait at
+// most, then stops them.
 func (s *Service) Release(attemptID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if f := s.attempts[attemptID]; f != nil {
-		f.cancel()
-		delete(s.attempts, attemptID)
+	f := s.attempts[attemptID]
+	if f == nil {
+		s.forget(attemptID)
+		return
 	}
+	if f.released {
+		return
+	}
+	f.released = true
+	go func() {
+		done := make(chan struct{})
+		go func() {
+			f.running.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(s.cfg.ReleaseWait):
+		}
+		f.cancel()
+		<-done
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.attempts, attemptID)
+		s.forget(attemptID)
+	}()
+}
+
+// forget remembers the attempt as released, and drops those released more
+// than releasedKeep ago. The caller holds s.mu.
+func (s *Service) forget(attemptID string) {
+	now := time.Now()
+	for id, at := range s.released {
+		if now.Sub(at) > releasedKeep {
+			delete(s.released, id)
+		}
+	}
+	s.released[attemptID] = now
 }
 
 func closed(c chan struct{}) bool {
@@ -214,37 +281,35 @@ func (s *Service) follow(ctx context.Context, fl *follower) {
 }
 
 // send sends fl's output on call from storedUpTo, the position
-// execution-controller holds, until the container's end: it drops what of the
-// held chunk execution-controller holds, sends the rest, then sends each
-// chunk it reads from the log. A followed log that ends before a read shows the
-// container ended, or that breaks, is opened again at the position read.
+// execution-controller holds, until the container's end. When storedUpTo lies
+// inside the chunk the last call could not send, it sends the rest of that
+// chunk; when it lies anywhere else behind what the follower read (chunks a
+// dropped connection lost after gRPC queued them), it reads the log again
+// from storedUpTo; when it lies ahead (an earlier worker process sent more),
+// it skips to it. Then it sends each chunk it reads from the log. A followed
+// log that ends before a read shows the container ended, or that breaks, is
+// opened again at the position read.
 func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall, storedUpTo uint64, pos *position) error {
-	if pos.pending != nil {
-		if end := pos.pendingAt + uint64(len(pos.pending)); storedUpTo >= end {
-			pos.pending = nil
-		} else if storedUpTo > pos.pendingAt {
-			pos.pending = pos.pending[storedUpTo-pos.pendingAt:]
-			pos.pendingAt = storedUpTo
-		}
-	}
-	sentTo := storedUpTo
-	if pos.pending != nil {
-		if err := call.Send(pos.pendingAt, pos.pending); err != nil {
+	pending := pos.pending
+	pos.pending = nil
+	switch {
+	case pending != nil && storedUpTo >= pos.pendingAt && storedUpTo < pos.pendingAt+uint64(len(pending)):
+		rest, at := pending[storedUpTo-pos.pendingAt:], storedUpTo
+		if err := call.Send(at, rest); err != nil {
+			pos.pending, pos.pendingAt = rest, at
 			return err
 		}
-		sentTo = pos.pendingAt + uint64(len(pos.pending))
-		pos.pending = nil
-	}
-	if pos.log != nil && pos.read < storedUpTo {
-		// execution-controller holds bytes this follower has not read: a
-		// follower of an earlier worker process sent them.
+	case pos.log != nil && storedUpTo < pos.read:
+		_ = pos.log.Close()
+		pos.log = nil
+	case pos.log != nil && storedUpTo > pos.read:
 		if err := skip(pos, storedUpTo); err != nil {
 			_ = pos.log.Close()
 			pos.log = nil
 		}
 	}
 	if pos.log == nil {
-		if err := s.open(ctx, fl, pos, sentTo); err != nil {
+		if err := s.open(ctx, fl, pos, storedUpTo); err != nil {
 			return s.endOrGiveUp(fl, call, err)
 		}
 	}

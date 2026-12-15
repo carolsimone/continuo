@@ -157,8 +157,14 @@ type fakeSender struct {
 	ends     map[string]protocol.OutputEnd
 	received map[string][]chunk
 	calls    map[string]int
+	// gaps counts, by container, the chunks that came past what was held.
+	gaps map[string]int
 	// failSends is how many Sends fail, as a dropped connection does.
 	failSends int
+	// loseSends is how many Sends succeed but never arrive, as the chunks
+	// gRPC queued when the connection broke: a Send returns once its chunk
+	// is queued, so the break shows only on a later call.
+	loseSends int
 	refuse    string
 }
 
@@ -169,7 +175,7 @@ type chunk struct {
 
 func newFakeSender() *fakeSender {
 	return &fakeSender{held: map[string][]byte{}, ends: map[string]protocol.OutputEnd{},
-		received: map[string][]chunk{}, calls: map[string]int{}}
+		received: map[string][]chunk{}, calls: map[string]int{}, gaps: map[string]int{}}
 }
 
 func (s *fakeSender) OpenOutput(_ context.Context, att, container string, _ time.Time) (ports.OutputCall, ports.OutputOpened, error) {
@@ -220,6 +226,10 @@ var errDropped = errors.New("the connection dropped")
 func (c *fakeCall) Send(offset uint64, data []byte) error {
 	c.s.mu.Lock()
 	defer c.s.mu.Unlock()
+	if c.s.loseSends > 0 {
+		c.s.loseSends--
+		return nil
+	}
 	if c.broken || c.s.failSends > 0 {
 		c.s.failSends--
 		c.broken = true
@@ -227,7 +237,12 @@ func (c *fakeCall) Send(offset uint64, data []byte) error {
 	}
 	c.s.received[c.key] = append(c.s.received[c.key], chunk{offset: offset, data: string(data)})
 	held := c.s.held[c.key]
-	if end := offset + uint64(len(data)); end > uint64(len(held)) && offset <= uint64(len(held)) {
+	switch end := offset + uint64(len(data)); {
+	case offset > uint64(len(held)):
+		// The live buffer takes bytes past a gap and holds the gap for good.
+		c.s.gaps[c.key]++
+		c.s.held[c.key] = append(append(held, make([]byte, offset-uint64(len(held)))...), data...)
+	case end > uint64(len(held)):
 		c.s.held[c.key] = append(held, data[uint64(len(held))-offset:]...)
 	}
 	return nil
@@ -246,7 +261,8 @@ func (c *fakeCall) End(end protocol.OutputEnd) error {
 func (c *fakeCall) Close() {}
 
 func newService(logs *fakeLogs, sender *fakeSender) *liveoutput.Service {
-	return liveoutput.New(liveoutput.Config{RetryWait: time.Millisecond, RetryMaxWait: 5 * time.Millisecond, EndWait: 50 * time.Millisecond},
+	return liveoutput.New(liveoutput.Config{RetryWait: time.Millisecond, RetryMaxWait: 5 * time.Millisecond, EndWait: 50 * time.Millisecond,
+		ReleaseWait: 100 * time.Millisecond},
 		logs, sender, slog.New(slog.DiscardHandler))
 }
 
@@ -340,6 +356,35 @@ func TestAChunkASendDroppedIsSentAgainOnTheNextCall(t *testing.T) {
 	}
 }
 
+// Chunks a dropped connection lost after their Send returned (gRPC had
+// queued them) are sent again: the next call's answer is behind what the
+// follower read, so it reads the log again from there, and no byte is
+// missing from what execution-controller holds.
+func TestChunksADroppedConnectionLostAreSentAgain(t *testing.T) {
+	logs, sender := newFakeLogs(), newFakeSender()
+	s := newService(logs, sender)
+	logs.write("job-1-a", "dbt-job", "one\n")
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+
+	sender.mu.Lock()
+	sender.loseSends, sender.failSends = 1, 1
+	sender.mu.Unlock()
+	logs.write("job-1-a", "dbt-job", "two\n")
+	require.Eventually(t, func() bool { return len(sender.chunks("a-1", "dbt-job")) == 1 }, wait, time.Millisecond)
+	time.Sleep(20 * time.Millisecond) // "two" is lost on its way
+	logs.write("job-1-a", "dbt-job", "three\n")
+	require.Eventually(t, func() bool { return len(sender.output("a-1", "dbt-job")) >= len("one\ntwo\nthree\n") }, wait, time.Millisecond)
+	assert.Equal(t, "one\ntwo\nthree\n", sender.output("a-1", "dbt-job"))
+	full := "one\ntwo\nthree\n"
+	for _, c := range sender.chunks("a-1", "dbt-job") {
+		assert.Equal(t, full[c.offset:c.offset+uint64(len(c.data))], c.data, "a chunk carries the bytes of its position")
+	}
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	assert.Zero(t, sender.gaps["a-1/dbt-job"], "no chunk came past what was held")
+}
+
 // A worker that follows a container execution-controller already holds
 // output of (it started again) sends from the position execution-controller
 // holds, so nothing is sent twice.
@@ -396,9 +441,27 @@ func TestAContainerWhoseEndIsHeldIsNotSentAgain(t *testing.T) {
 	assert.Zero(t, logs.opens("job-1-a", "dbt-job"))
 }
 
-// Releasing an attempt stops its followers: what its containers print next is
-// not sent, and a read that shows the attempt again starts none.
-func TestReleaseStopsTheFollowers(t *testing.T) {
+// A follower still behind when its attempt is released sends the rest of
+// its container's output and its end: the owner releases an attempt as soon
+// as its exit record is sealed, which can be before a loud container's last
+// chunks were sent.
+func TestAReleasedAttemptsFollowersFinishWhatTheyRead(t *testing.T) {
+	logs, sender := newFakeLogs(), newFakeSender()
+	s := newService(logs, sender)
+	logs.write("job-1-a", "dbt-job", "one\ntwo\n")
+	logs.close("job-1-a", "dbt-job")
+	sender.mu.Lock()
+	sender.failSends = 3 // the follower falls behind
+	sender.mu.Unlock()
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
+	s.Release("a-1")
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, "one\ntwo\n", sender.output("a-1", "dbt-job"))
+}
+
+// A released attempt's followers stop once the release wait passed: what
+// their containers print after it is not sent.
+func TestReleaseStopsTheFollowersAfterItsWait(t *testing.T) {
 	logs, sender := newFakeLogs(), newFakeSender()
 	s := newService(logs, sender)
 	logs.write("job-1-a", "dbt-job", "one\n")
@@ -406,9 +469,23 @@ func TestReleaseStopsTheFollowers(t *testing.T) {
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
 
 	s.Release("a-1")
+	time.Sleep(200 * time.Millisecond)
 	logs.write("job-1-a", "dbt-job", "two\n")
 	time.Sleep(50 * time.Millisecond)
 	assert.Equal(t, "one\n", sender.output("a-1", "dbt-job"))
+}
+
+// A read the owner hands over after it released the attempt (one it took
+// before the release) starts no follower.
+func TestAReadAfterTheReleaseStartsNothing(t *testing.T) {
+	logs, sender := newFakeLogs(), newFakeSender()
+	s := newService(logs, sender)
+	s.Release("a-1")
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	time.Sleep(300 * time.Millisecond)
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	time.Sleep(50 * time.Millisecond)
+	assert.Zero(t, sender.callCount("a-1", "dbt-job"))
 }
 
 // A container whose log is gone (its pod was deleted) and whose end no read

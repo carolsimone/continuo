@@ -23,6 +23,9 @@ type LiveOutputBuffer interface {
 	// of the container: a piece it holds whole is dropped, and one that
 	// starts inside what it holds is cut to its new bytes.
 	Append(ctx context.Context, attempt uuid.UUID, piece model.OutputPiece) error
+	// Running names, in name order, the containers of the attempt whose start
+	// the buffer holds and whose end it does not.
+	Running(ctx context.Context, attempt uuid.UUID) ([]string, error)
 	// Read returns, in order, the entries of the attempt after the cursor
 	// after (from the first, when after is empty), at most a few hundred.
 	// When there is none, it waits up to wait for one, and returns none

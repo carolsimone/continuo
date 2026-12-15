@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -142,10 +144,56 @@ func (b *LiveOutputBuffer) Append(ctx context.Context, attempt uuid.UUID, p mode
 	return nil
 }
 
+func (b *LiveOutputBuffer) Running(ctx context.Context, attempt uuid.UUID) ([]string, error) {
+	_, held := liveOutputKeys(attempt)
+	fields, err := b.client.HKeys(ctx, held).Result()
+	if err != nil {
+		return nil, fmt.Errorf("read which containers of attempt %s run: %w", attempt, err)
+	}
+	return running(fields), nil
+}
+
+// running names, in name order, the containers the hash's fields hold a
+// start ("s:<container>") and no end ("e:<container>") of.
+func running(fields []string) []string {
+	ended := map[string]bool{}
+	for _, f := range fields {
+		if c, ok := strings.CutPrefix(f, "e:"); ok {
+			ended[c] = true
+		}
+	}
+	var out []string
+	for _, f := range fields {
+		if c, ok := strings.CutPrefix(f, "s:"); ok && !ended[c] {
+			out = append(out, c)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// validCursor reports whether cursor has the form of a stream entry id: two
+// whole numbers that fit 64 bits, joined by '-'.
+func validCursor(cursor string) bool {
+	ms, seq, ok := strings.Cut(cursor, "-")
+	if !ok {
+		return false
+	}
+	for _, part := range []string{ms, seq} {
+		if part == "" || strings.Trim(part, "0123456789") != "" {
+			return false
+		}
+		if _, err := strconv.ParseUint(part, 10, 64); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *LiveOutputBuffer) Read(ctx context.Context, attempt uuid.UUID, after string, wait time.Duration) ([]model.OutputEntry, error) {
 	if after == "" {
 		after = "0-0"
-	} else if !model.ValidOutputCursor(after) {
+	} else if !validCursor(after) {
 		return nil, ports.ErrInvalidCursor
 	}
 	stream, _ := liveOutputKeys(attempt)

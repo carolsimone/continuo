@@ -1,5 +1,6 @@
 import { Fragment, useRef, useState, type MutableRefObject } from 'react';
 import type { Task, TaskAttempt, GraphEdge, DependentsCheck } from './types';
+import type { AttemptStatus } from '../server/generated/vocabulary.gen';
 import type { ProjectGroup } from './NodesPanel';
 import { intraProjectOrder } from './run-graph-helpers';
 import { UNKNOWN_PROJECT_ACCENT } from './project-helpers';
@@ -282,7 +283,7 @@ function LogLink({ attempt, label }: { attempt: TaskAttempt; label: string }) {
 
 // LIVE_ATTEMPT_STATUSES are the statuses of an attempt that has not ended,
 // whose output its row shows live.
-const LIVE_ATTEMPT_STATUSES = new Set<string>(['dispatched', 'queued', 'running']);
+const LIVE_ATTEMPT_STATUSES = new Set<AttemptStatus>(['dispatched', 'queued', 'running']);
 
 // AttemptRows lists every attempt of one task, in attempt order, inside the
 // task row's expansion block.

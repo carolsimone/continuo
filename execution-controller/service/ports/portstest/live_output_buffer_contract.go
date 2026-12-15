@@ -113,6 +113,21 @@ func RunLiveOutputBufferContract(t *testing.T, newBuffer func(t *testing.T, maxB
 		assert.Equal(t, model.OutputHeld{}, none)
 	})
 
+	t.Run("it says which containers started and have not ended", func(t *testing.T) {
+		b, attempt := newBuffer(t, 1<<20), uuid.New()
+		running, err := b.Running(ctx, attempt)
+		require.NoError(t, err)
+		assert.Empty(t, running)
+		for _, c := range []string{"compile", "dbt-job"} {
+			require.NoError(t, b.Append(ctx, attempt, model.OutputPiece{Container: c, Kind: model.OutputStarted, At: at}))
+		}
+		require.NoError(t, b.Append(ctx, attempt, model.OutputPiece{Container: "compile", Kind: model.OutputEnded, At: at}))
+		require.NoError(t, b.Append(ctx, attempt, model.OutputPiece{Container: "seed-check", Kind: model.OutputEnded, At: at}))
+		running, err = b.Running(ctx, attempt)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"dbt-job"}, running, "a container whose end came without its start is not running")
+	})
+
 	t.Run("over its limit it drops the oldest bytes and keeps the newest", func(t *testing.T) {
 		b, attempt := newBuffer(t, 10), uuid.New()
 		require.NoError(t, b.Append(ctx, attempt, printed(0, "aaaa")))

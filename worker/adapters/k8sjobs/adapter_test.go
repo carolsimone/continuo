@@ -99,7 +99,11 @@ func TestReadLogReadsTheNamedContainer(t *testing.T) {
 }
 
 // FollowLog asks for the named container's log of the pod, followed as it
-// grows, and hands over the stream.
+// grows, and hands over the stream. The test reads the request the fake
+// clientset recorded, since the request's options are what the adapter
+// decides and no state shows them: the fake answers every log read with the
+// same text, and the real API server of the integration tests has no kubelet
+// to serve a log.
 func TestFollowLogFollowsTheNamedContainer(t *testing.T) {
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-1-x", Namespace: "continuo-jobs", Labels: map[string]string{"job-name": "job-1"}},
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "dbt-job"}}}}

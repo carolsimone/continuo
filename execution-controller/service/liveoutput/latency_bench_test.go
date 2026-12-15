@@ -33,8 +33,8 @@ import (
 // the attempts are read from memory, since a watch reads them only every
 // two seconds. Each chunk carries the time it was taken; a watch measures
 // how long it took to reach it. One operation is one whole round; it reports
-// the p50, p95 and p99 of that time over every chunk the watches received
-// (the issue's budget: p95 under 1 second).
+// the p50, p95 and p99 of that time over every chunk the watches received.
+// The budget of the worker benchmark's loud tasks is a p95 under 1 second.
 //
 // Run from execution-controller, with `make test-deps-up` running and the
 // Redis address `make test-go` passes (`make -n test-go

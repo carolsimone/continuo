@@ -1,13 +1,9 @@
-// A frame of the live output socket (/ws/attempt-output), as the ui server
-// sends it: times are ISO 8601 or null, printed data is base64.
-export type OutputFrame =
-  | { type: 'accepted'; at: string | null }
-  | { type: 'connection'; worker_id: string; up: boolean; down_since: string | null }
-  | { type: 'container_started'; cursor: string; container: string; at: string | null }
-  | { type: 'printed'; cursor: string; container: string; offset: number; data: string }
-  | { type: 'container_ended'; cursor: string; container: string; exit_code: number; reason: string; at: string | null }
-  | { type: 'ended'; status: string }
-  | { type: 'error'; code: 'not_found' | 'invalid' | 'unavailable'; message: string };
+// The frames of the live output socket (/ws/attempt-output), as the ui server
+// sends them.
+import type { OutputFrame } from '../../server/ws/output-frame';
+import type { AttemptStatus } from '../../server/generated/vocabulary.gen';
+
+export type { OutputFrame };
 
 // ContainerOutput is what a viewer holds of one container of the attempt.
 export interface ContainerOutput {
@@ -46,7 +42,7 @@ export class LiveOutput {
   containers: ContainerOutput[] = [];
   accepted: string | null = null;
   connection: { workerId: string; up: boolean; downSince: string | null } | null = null;
-  ended: string | null = null;
+  ended: AttemptStatus | null = null;
   cursor = '';
   private decoders = new Map<string, TextDecoder>();
 

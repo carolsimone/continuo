@@ -28,6 +28,10 @@ export interface WatchOutputRequest {
 // ends with 'end' or 'error'.
 export interface OutputWatch {
   cancel(): void;
+  // pause stops reading the call's events and resume reads on; while it is
+  // paused, HTTP/2's flow control holds the events back in the sender.
+  pause(): void;
+  resume(): void;
   on(event: 'data', cb: (ev: any) => void): void;
   on(event: 'error', cb: (err: Error) => void): void;
   on(event: 'end', cb: () => void): void;

@@ -253,6 +253,35 @@ func TestAWatchEndsWithTheAttemptsStatus(t *testing.T) {
 	assert.Equal(t, pkgmodel.AttemptStatusFailed, last.Ended)
 }
 
+// A watch that starts from a cursor after the attempt ended still waits for
+// the end of a container that started before the cursor, which the buffer
+// says is running, and sends it before the attempt's end.
+func TestAResumedWatchWaitsForTheEndOfAContainerStartedBeforeItsCursor(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	_, _, err := r.svc.Open(ctx, worker, r.attempt.ID, "dbt-job", time.Now())
+	require.NoError(t, err)
+	require.NoError(t, r.svc.Take(ctx, r.attempt.ID, r.printed(0, "one\n")))
+	entries, err := r.buffer.Read(ctx, r.attempt.ID, "", 0)
+	require.NoError(t, err)
+	r.attempt.Status = pkgmodel.AttemptStatusSucceeded
+	r.attempts.Set(r.attempt)
+
+	w := watch(t, r, entries[len(entries)-1].Cursor)
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, r.svc.Take(ctx, r.attempt.ID, model.OutputPiece{Container: "dbt-job", Kind: model.OutputEnded}))
+	select {
+	case err := <-w.done:
+		require.NoError(t, err)
+	case <-time.After(wait):
+		t.Fatal("the watch did not end")
+	}
+	events := w.seen()
+	require.GreaterOrEqual(t, len(events), 2)
+	assert.Equal(t, model.OutputEnded, events[len(events)-2].Entry.Kind, "the container's end, before the attempt's")
+	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, events[len(events)-1].Ended)
+}
+
 // An attempt whose container never sends its end still ends the watch once
 // the drain time passed.
 func TestAWatchEndsAfterTheDrainTime(t *testing.T) {

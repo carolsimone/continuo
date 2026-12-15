@@ -13,8 +13,17 @@ import type { AuthUser } from '../../src/server/auth/types';
 // port: the test emits its events, and it records whether it was cancelled.
 class FakeWatch extends EventEmitter {
   cancelled = false;
+  // pauses and resumes count the times the route paused and resumed reading.
+  pauses = 0;
+  resumes = 0;
   cancel() {
     this.cancelled = true;
+  }
+  pause() {
+    this.pauses += 1;
+  }
+  resume() {
+    this.resumes += 1;
   }
 }
 
@@ -150,6 +159,24 @@ describe('live output WebSocket', () => {
       expect(got[0]).toMatchObject({ type: 'error', code: 'invalid' });
     }
     expect(requests).toEqual([]);
+  });
+
+  it('stops reading the watch while frames wait to be written to the socket, and reads on once they are', async () => {
+    const watch = new FakeWatch();
+    server = createServer();
+    attachWebSockets(server, {
+      authenticate: async () => viewer,
+      routes: [attemptOutputRoute({ watchOutput: () => watch as any, maxPendingBytes: 10 })],
+    });
+    const port = await new Promise<number>((r) => server!.listen(0, () => r((server!.address() as AddressInfo).port)));
+    const ws = open(port, `task=${TASK}&attempt=0`);
+    const got = frames(ws);
+    await new Promise((r) => ws.on('open', r));
+    watch.emit('data', { event: 'ended', ended: { status: 'succeeded' } });
+    expect(watch.pauses).toBe(1);
+    await until(() => watch.resumes === 1);
+    await until(() => got.length === 1);
+    ws.close();
   });
 
   it('keeps the chat beside it, and closes an upgrade to any other path', async () => {
