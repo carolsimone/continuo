@@ -507,12 +507,18 @@ func (r *Runner) writeArtifacts(ctx context.Context, d remediation.Draft) (remed
 // them. The code says why the upstream fix failed: declined when a step or the
 // draft declined it, which settles the members for good, and
 // drafts_spent when pre-flight refused every draft, which leaves
-// them to be grouped again in the next try.
+// them to be grouped again in the next try. A shared-upstream cluster whose
+// request the model provider refused keeps o, the cause of its fall back,
+// which no member takes (fallBackCause), so later tries do not ask about its
+// target again (refusedUpstreams).
 func (r *Runner) settle(run tryRun, c *remediation.Cluster, o fix.NodeOutcome) ([]remediation.Cluster, error) {
 	switch c.Kind {
 	case flow.ClusterSharedUpstream:
 		if err := moveCluster(c, remediation.ClusterFellBack); err != nil {
 			return nil, err
+		}
+		if o.Code == pkg_model.HandoverReasonModelRefused {
+			c.Outcome = &o
 		}
 		r.logger.Info("shared-upstream fix unavailable; each member falls back to its own source",
 			"release", run.trigger.ReleaseID, "target", c.TargetNodeID, "members", c.Members, "reason", o.Reason)

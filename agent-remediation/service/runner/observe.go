@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/agent-remediation/domain/fix"
+	"github.com/carolsimone/continuo/agent-remediation/domain/flow"
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
 	"github.com/carolsimone/continuo/agent-remediation/service/ports"
 	"github.com/carolsimone/continuo/agent-remediation/service/uow"
@@ -97,9 +98,13 @@ func (run tryRun) countTries(checked string) {
 // try. A cluster with no type was never worked, whatever it was handed over
 // with. A cluster that fell back ends with the code that made it fall back, when
 // it carries one: a cross-project cluster, whose members get no cluster of their
-// own. A shared-upstream cluster that fell back carries none.
+// own. A shared-upstream cluster that fell back counts nothing, whatever cause
+// it keeps: its members count their own result.
 func clusterResult(c remediation.Cluster, checked string) (string, bool) {
 	if c.TypeName == "" {
+		return "", false
+	}
+	if c.Kind == flow.ClusterSharedUpstream && c.Status == remediation.ClusterFellBack {
 		return "", false
 	}
 	switch c.Status {

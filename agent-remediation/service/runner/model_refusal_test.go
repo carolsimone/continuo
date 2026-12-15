@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/agent-remediation/domain/fix"
+	"github.com/carolsimone/continuo/agent-remediation/domain/flow"
 	"github.com/carolsimone/continuo/agent-remediation/domain/prompt"
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
 	"github.com/carolsimone/continuo/agent-remediation/serialization"
@@ -144,4 +145,68 @@ func TestRunner_ARefusalIsReplayedFromTheCache(t *testing.T) {
 
 	assert.Equal(t, 1, h.llm.calls())
 	assert.Equal(t, &refusedOutcome, h.cluster(id, 1, 1).Outcome)
+}
+
+// A refused shared-upstream cluster falls back to its members, which are
+// worked on their own, and keeps the refusal as the cause of its fall back,
+// which no member takes. A later try opens the upstream cluster already fallen
+// back, with the refusal, and works its members on their own again, so the
+// upstream request is never sent again.
+func TestRunner_ARefusedSharedUpstreamIsNotAskedAgainInALaterTry(t *testing.T) {
+	h := newHarness(t, withTries(3))
+	h.source.files["services/core/models/base.sql"] = "select 1"
+	h.bundle.nodes = map[string]ports.CandidateSource{"model.core.base": {RawCode: "select 1", Runtime: ports.RuntimeDbt}}
+	h.llm.answer = func(req prompt.ProposeRequest) ports.ProposeResult {
+		if strings.HasPrefix(req.User, "Upstream node:") {
+			return refusal(req)
+		}
+		return fixAnswer(req)
+	}
+	ancestor := remediation.ChangedAncestor{NodeID: "model.core.base", FilePath: "models/base.sql", Project: "core", Depth: 1}
+	a, b := compileNode("svc-a"), compileNode("svc-b")
+	a.ErrorSignature, b.ErrorSignature = "sig-shared", "sig-shared"
+	a.ChangedAncestors = []remediation.ChangedAncestor{ancestor}
+	b.ChangedAncestors = []remediation.ChangedAncestor{ancestor}
+	id := h.accept(trigger("compile", a, b))
+	upstreamRequests := func() int {
+		n := 0
+		for _, r := range h.llm.all() {
+			if strings.HasPrefix(r.User, "Upstream node:") {
+				n++
+			}
+		}
+		return n
+	}
+
+	require.NoError(t, h.runner.Drive(ctx, id))
+
+	upstream := h.clusterFor(id, 1, "model.core.base")
+	assert.Equal(t, remediation.ClusterFellBack, upstream.Status)
+	require.NotNil(t, upstream.Outcome, "the refusal is the cause of the fall back")
+	assert.Equal(t, model.HandoverReasonModelRefused, upstream.Outcome.Code)
+	assert.Equal(t, map[string]fix.NodeOutcome{
+		"svc-a": {Status: fix.StatusVerifying},
+		"svc-b": {Status: fix.StatusVerifying},
+	}, h.fixRow(1).Fix.NodeOutcomes, "no member takes the refusal")
+	require.Equal(t, 1, upstreamRequests())
+
+	for try := 2; try <= 3; try++ {
+		h.failGate(id, "svc-a")
+		require.NoError(t, h.drive(id))
+
+		carried := h.clusterFor(id, try, "model.core.base")
+		assert.Equal(t, remediation.ClusterFellBack, carried.Status, "try %d", try)
+		assert.Equal(t, upstream.Outcome, carried.Outcome, "try %d", try)
+		assert.Empty(t, h.stepRows(id, try, carried.Cluster), "try %d runs no step of the refused cluster", try)
+		for _, m := range []string{"svc-a", "svc-b"} {
+			c := h.clusterFor(id, try, m)
+			assert.Equal(t, flow.ClusterSingle, c.Kind, "try %d", try)
+			assert.Equal(t, remediation.ClusterChecked, c.Status, "try %d", try)
+		}
+		assert.Equal(t, map[string]fix.NodeOutcome{
+			"svc-a": {Status: fix.StatusVerifying},
+			"svc-b": {Status: fix.StatusVerifying},
+		}, h.fixRow(try).Fix.NodeOutcomes, "try %d", try)
+		assert.Equal(t, 1, upstreamRequests(), "try %d does not ask about the refused upstream", try)
+	}
 }

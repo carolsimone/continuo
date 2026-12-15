@@ -364,6 +364,8 @@ A step declines through its `Declined` flag, never through its text.
 A decline ends the cluster, and so does a refused draft in the cluster's last draft.
 A **Model refusal** ends it too: when the model provider refuses a request of the prompt step, in any draft, the model handle keeps the refusal and answers the step `step.ErrModelRefused`, and the runner records the step `done`, with the refused call as its last call (the row's answer carries `stop_reason` `refusal` and its `refusal_category`), and settles the cluster as a decline settles it, with the code `model_refused` and the reason `the model provider refused the request for a fix of this node (refusal category: <category>)` (`no refusal category` when the provider named none).
 The request is not sent again, on that model or another (the decision record "A model refusal is handed over, not retried on another model", 2026-12-15, gives the reasons), and the try's other clusters go on.
+A refused shared-upstream cluster falls back to its members as a decline makes it, and keeps the refusal as its outcome, the cause of its fall back, which no member takes (`fallBackCause`: node outcomes, the fix row and the settled nodes skip it, and it counts no try result).
+Each later try of the remediation opens a cluster of that upstream target already `fell_back` with the refusal, which runs no step, and its members as clusters of their own (`refusedUpstreams`), so no request about the refused target is sent again.
 A draft that passes pre-flight with no edit ends it too, as a decline: its members are `failed` with the code `declined` and the reason `the fix could not be applied to version-controlled source, so there is nothing to verify`.
 The try's drafts then run through the rest of the flow:
 
