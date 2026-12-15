@@ -202,7 +202,11 @@ beside `manifest.json`. The file carries the inputs a node's code fingerprint
 needs and the manifest lacks: raw seed bytes and headers, the `flags:` block
 and library versions. The script also writes one seed check file per seed
 (its CSV text, delimiter and declared column types), which the release
-check's seed check reads and continuo deletes when the check ends. So:
+check's seed check reads and continuo deletes when the check ends. A seed
+whose check file would hold more than 64 MiB, or that would take the
+project's seed check files past 1 GiB in all, gets a file with only its CSV
+header: its release check then confirms that its candidate table is empty
+but checks none of its values, and the compile log names it. So:
 
 - `python3` must be on the image's `PATH`, and must be the Python that runs
   dbt, so that it imports the same dbt packages your project uses. An image

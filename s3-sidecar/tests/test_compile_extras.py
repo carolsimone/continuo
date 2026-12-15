@@ -120,10 +120,12 @@ def test_a_root_project_seed_with_a_package_name_is_read_from_the_project_dir(tm
 
 def test_a_package_seeds_check_file_is_read_from_the_installed_package(tmp_path):
     manifest = _project_with_package_seed(tmp_path)
-    seed_checks = {}
-    compile_extras.build_extras(manifest, str(tmp_path), "core", "rel-1", seed_checks)
-    assert list(seed_checks) == ["seed.pkg.shared.json"]
-    assert json.loads(seed_checks["seed.pkg.shared.json"])["csv"] == "pkg_col\n2\n"
+    archive = compile_extras.SeedChecksArchive(str(tmp_path / "seed-checks.tar"))
+    compile_extras.build_extras(manifest, str(tmp_path), "core", "rel-1", archive)
+    archive.close()
+    members = _members(tmp_path / "seed-checks.tar")
+    assert list(members) == ["seed.pkg.shared.json"]
+    assert members["seed.pkg.shared.json"]["csv"] == "pkg_col\n2\n"
 
 
 def test_a_missing_package_seed_fails_naming_the_path(tmp_path, monkeypatch, caplog):
@@ -256,3 +258,84 @@ def test_a_seed_whose_id_cannot_name_a_file_fails_the_seed_checks_archive(tmp_pa
                               "--seed-checks-out", str(tmp_path / "s.tar")])
     assert rc == 1 and not (tmp_path / "s.tar").exists()
     assert "cannot name a file" in caplog.text
+
+
+def _seeds_project(tmp_path, seeds, column_types=None, delimiter=None):
+    """A project whose seeds/<name>.csv hold seeds' bytes, and its manifest at tmp_path/m.json."""
+    (tmp_path / "dbt_project.yml").write_text("name: core\n")
+    (tmp_path / "seeds").mkdir()
+    nodes = {}
+    for name, body in seeds.items():
+        (tmp_path / "seeds" / f"{name}.csv").write_bytes(body)
+        config = {"column_types": column_types or {}}
+        if delimiter:
+            config["delimiter"] = delimiter
+        nodes[f"seed.core.{name}"] = {"resource_type": "seed", "original_file_path": f"seeds/{name}.csv",
+                                      "root_path": str(tmp_path), "config": config}
+    (tmp_path / "m.json").write_text(json.dumps({"metadata": {}, "nodes": nodes}))
+
+
+def _main_with_archive(tmp_path, monkeypatch):
+    monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
+    archive = tmp_path / "seed-checks.tar"
+    rc = compile_extras.main(["--manifest", str(tmp_path / "m.json"), "--project-dir", str(tmp_path),
+                              "--project", "core", "--release-id", "rel-1", "--out", str(tmp_path / "x.json"),
+                              "--seed-checks-out", str(archive)])
+    return rc, archive
+
+
+def _members(archive):
+    import tarfile
+
+    with tarfile.open(archive) as tf:
+        return {m.name: json.loads(tf.extractfile(m).read()) for m in tf.getmembers()}
+
+
+def test_the_seed_checks_archive_holds_one_seed_in_memory_at_a_time(tmp_path, monkeypatch):
+    import tracemalloc
+
+    seed = b"id,label\n" + b"".join(b"%d,%s\n" % (i, b"x" * 40) for i in range(25_000))
+    _seeds_project(tmp_path, {f"s{n:02d}": seed for n in range(16)})
+    tracemalloc.start()
+    try:
+        rc, _ = _main_with_archive(tmp_path, monkeypatch)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert rc == 0
+    # Each seed is about 1.1 MiB; one seed's raw bytes, text and JSON take a few
+    # MiB at once, while all sixteen seeds' check files would take far more.
+    assert peak < 8 * len(seed), f"peak {peak} bytes for sixteen seeds of {len(seed)} bytes"
+
+
+def test_a_seed_whose_check_file_is_too_large_keeps_only_its_header(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(compile_extras, "SEED_CHECK_FILE_MAX_BYTES", 200)
+    _seeds_project(tmp_path, {"big": b"id;label\n" + b"1;" + b"x" * 300 + b"\n", "small": b"id;label\n1;a\n"},
+                   column_types={"label": "varchar(3)"}, delimiter=";")
+
+    rc, archive = _main_with_archive(tmp_path, monkeypatch)
+
+    assert rc == 0, "a seed too large to copy never fails the compile"
+    members = _members(archive)
+    assert members["seed.core.small.json"]["csv"] == "id;label\n1;a\n"
+    big = members["seed.core.big.json"]
+    assert big["csv"] == "id;label\n", "the check finds no value to check, and confirms only that the table is empty"
+    assert big["delimiter"] == ";" and big["column_types"] == {"label": "varchar(3)"}
+    assert "more than the 200 bytes" in big["values_left_out"]
+    assert "seed.core.big" in caplog.text and "values are not checked" in caplog.text
+
+
+def test_the_seeds_past_the_archives_limit_keep_only_their_header(tmp_path, monkeypatch):
+    seed = b"id\n" + b"1\n" * 2_000
+    monkeypatch.setattr(compile_extras, "SEED_CHECKS_ARCHIVE_MAX_BYTES", 30_000)
+    _seeds_project(tmp_path, {"a": seed, "b": seed, "c": seed, "d": seed})
+
+    rc, archive = _main_with_archive(tmp_path, monkeypatch)
+
+    assert rc == 0
+    assert archive.stat().st_size <= 30_000
+    members = _members(archive)
+    whole = [name for name, doc in members.items() if "values_left_out" not in doc]
+    assert whole and whole == sorted(members)[:len(whole)], "the seeds are copied in name order until the limit"
+    assert all(members[name]["csv"] == "id\n" for name in members if name not in whole)
+    assert len(whole) < len(members)

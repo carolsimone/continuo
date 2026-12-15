@@ -20,9 +20,17 @@ the check builds the seed's table with no rows:
 
     {"version": 1, "csv": str, "delimiter": str, "column_types": {str: str}}
 
-The archive is the same for the same project: its members are sorted by name and
-carry no time, owner or mode of the pod. Each seed file is read once for both
-outputs.
+The archive is the same for the same project: its members are written in name
+order and carry no time, owner or mode of the pod. Each seed file is read once for
+both outputs, and each member is written as soon as it is built, so the script
+holds one seed in memory at a time.
+
+A seed check file must fit what execution-controller stores of one archive member
+(SEED_CHECK_FILE_MAX_BYTES) and the archive what the worker hands over of one
+output (SEED_CHECKS_ARCHIVE_MAX_BYTES). A seed whose file would pass either limit
+gets a file that holds only its CSV header, and a "values_left_out" key saying
+why; a warning names it. Its check then confirms only that its candidate table
+is empty, and the compile goes on.
 
 Usage: compile_extras.py --manifest PATH --project-dir DIR --project NAME
                          --release-id ID --out PATH [--seed-checks-out PATH]
@@ -50,6 +58,14 @@ logger = logging.getLogger("compile_extras")
 
 SCHEMA_VERSION = 1
 SEED_CHECK_VERSION = 1
+
+# The largest seed check file: execution-controller refuses an archive member
+# larger than this (maxMemberBytes in execution-controller/adapters/s3/file_store.go).
+SEED_CHECK_FILE_MAX_BYTES = 64 << 20
+# The largest seed checks archive: the worker refuses an output larger than
+# 1 GiB (workerprotocol.MaxOutputBytes); 1 MiB of it stays free for the files
+# that keep only their header.
+SEED_CHECKS_ARCHIVE_MAX_BYTES = (1 << 30) - (1 << 20)
 
 
 class UnusableSeedId(ValueError):
@@ -111,18 +127,94 @@ def seed_check_file(raw: bytes, delimiter: str, column_types: dict) -> bytes:
     return json.dumps(doc, sort_keys=True).encode("utf-8")
 
 
+def header_only_check_file(raw: bytes, delimiter: str, column_types: dict, why: str) -> bytes:
+    """A seed's check file that holds only its CSV header, with why its values are left out."""
+    buf = io.StringIO()
+    csv.writer(buf, delimiter=delimiter, lineterminator="\n").writerow(seed_header(raw, delimiter))
+    doc = {"version": SEED_CHECK_VERSION, "csv": buf.getvalue(), "delimiter": delimiter,
+           "column_types": column_types, "values_left_out": why}
+    return json.dumps(doc, sort_keys=True).encode("utf-8")
+
+
+def _blocks(n: int) -> int:
+    """n bytes rounded up to whole 512-byte tar blocks."""
+    return -(-n // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+
+
+class SeedChecksArchive:
+    """The seed checks archive at path, written one member at a time.
+
+    add writes a seed's check file at once; the caller adds the seeds in member
+    name order. close finishes the archive, readable by every user; abort
+    removes what was written.
+    """
+
+    def __init__(self, path: str):
+        self.path = path
+        self._out = open(path, "wb")
+        self._tar = tarfile.open(fileobj=self._out, mode="w:", format=tarfile.PAX_FORMAT)
+
+    def add(self, unique_id: str, raw: bytes, delimiter: str, column_types: dict) -> None:
+        """Write the check file of the seed unique_id, or one that holds only its header when
+        the whole file would pass SEED_CHECK_FILE_MAX_BYTES or the archive
+        SEED_CHECKS_ARCHIVE_MAX_BYTES. A unique_id that cannot name a file raises UnusableSeedId."""
+        if not _usable_file_name(unique_id):
+            raise UnusableSeedId(f"the manifest names a seed {unique_id!r} whose unique_id cannot name a file")
+        name = unique_id + ".json"
+        body = seed_check_file(raw, delimiter, column_types)
+        why = ""
+        if len(body) > SEED_CHECK_FILE_MAX_BYTES:
+            why = (f"the seed's check file would hold {len(body)} bytes, more than the "
+                   f"{SEED_CHECK_FILE_MAX_BYTES} bytes a file of the seed checks archive may hold")
+        elif self._size_with(name, len(body)) > SEED_CHECKS_ARCHIVE_MAX_BYTES:
+            why = (f"the project's seed checks archive would pass the {SEED_CHECKS_ARCHIVE_MAX_BYTES} "
+                   "bytes it may hold")
+        if why:
+            logger.warning("seed %s: its values are not checked in a release check: %s; its check confirms "
+                           "only that its candidate table is empty", unique_id, why)
+            body = header_only_check_file(raw, delimiter, column_types, why)
+        info = tarfile.TarInfo(name)
+        info.size, info.mode, info.mtime = len(body), 0o644, 0
+        self._tar.addfile(info, io.BytesIO(body))
+
+    def _size_with(self, name: str, size: int) -> int:
+        """The archive's size once it holds one more member of size bytes named name: what is
+        written, the member's headers (a PAX header with the name, and the member's own) and
+        body, the end markers, and the padding of the last record."""
+        headers = 3 * tarfile.BLOCKSIZE + _blocks(len(name.encode("utf-8")))
+        return self._out.tell() + headers + _blocks(size) + 2 * tarfile.BLOCKSIZE + tarfile.RECORDSIZE
+
+    def close(self) -> None:
+        self._tar.close()
+        self._out.close()
+        os.chmod(self.path, 0o644)
+
+    def abort(self) -> None:
+        try:
+            self._tar.close()
+        except (OSError, tarfile.TarError):
+            pass
+        self._out.close()
+        try:
+            os.remove(self.path)
+        except FileNotFoundError:
+            pass
+
+
 def build_extras(manifest: dict, project_dir: str, project_name: str, release_id: str,
-                 seed_checks: "dict | None" = None) -> dict:
+                 seed_checks: SeedChecksArchive | None = None) -> dict:
     """The compile-extras document for a parsed manifest and its dbt project directory.
 
-    When seed_checks is a dict, each seed's check file goes into it too, by its
-    member name; a seed whose unique_id cannot name a file raises UnusableSeedId.
+    The seeds are read in the name order of their check files. When seed_checks is
+    an archive, each seed's check file is written into it too, as soon as the seed
+    is read; a seed whose unique_id cannot name a file raises UnusableSeedId.
     """
     with open(os.path.join(project_dir, "dbt_project.yml"), "rb") as f:
         project = yaml.safe_load(f) or {}
 
     seeds = {}
-    for unique_id, node in (manifest.get("nodes") or {}).items():
+    nodes = (manifest.get("nodes") or {}).items()
+    for unique_id, node in sorted(nodes, key=lambda item: item[0] + ".json"):
         if node.get("resource_type") != "seed":
             continue
         path = os.path.join(_seed_root(node, project, project_dir), node["original_file_path"])
@@ -137,9 +229,7 @@ def build_extras(manifest: dict, project_dir: str, project_name: str, release_id
             "column_types": column_types,
         }
         if seed_checks is not None:
-            if not _usable_file_name(unique_id):
-                raise UnusableSeedId(f"the manifest names a seed {unique_id!r} whose unique_id cannot name a file")
-            seed_checks[unique_id + ".json"] = seed_check_file(raw, delimiter, column_types)
+            seed_checks.add(unique_id, raw, delimiter, column_types)
 
     adapter_type = (manifest.get("metadata") or {}).get("adapter_type") or ""
     return {
@@ -150,18 +240,6 @@ def build_extras(manifest: dict, project_dir: str, project_name: str, release_id
         "project_flags": dict(project.get("flags") or {}),
         "packages": installed_packages(adapter_type),
     }
-
-
-def write_archive(path: str, files: dict) -> None:
-    """Write files, member name to bytes, as the tar archive at path: sorted, no time, owner or
-    pod mode, readable by every user."""
-    with open(path, "wb") as out, tarfile.open(fileobj=out, mode="w:", format=tarfile.PAX_FORMAT) as tf:
-        for name in sorted(files):
-            body = files[name]
-            info = tarfile.TarInfo(name)
-            info.size, info.mode, info.mtime = len(body), 0o644, 0
-            tf.addfile(info, io.BytesIO(body))
-    os.chmod(path, 0o644)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -188,15 +266,21 @@ def main(argv: list[str] | None = None) -> int:
     if not os.path.isfile(args.manifest):
         logger.error("there is no manifest at %s: the compile command wrote it elsewhere or not at all", args.manifest)
         return 1
+    seed_checks = None
     try:
         with open(args.manifest, "rb") as f:
             manifest = json.load(f)
-        seed_checks = {} if args.seed_checks_out else None
+        if args.seed_checks_out:
+            seed_checks = SeedChecksArchive(args.seed_checks_out)
         doc = build_extras(manifest, args.project_dir, args.project, args.release_id, seed_checks)
+        if seed_checks is not None:
+            seed_checks.close()
     except UnusableSeedId as exc:
+        _abort(seed_checks)
         logger.error("%s", exc)
         return 1
-    except (OSError, ValueError, KeyError, TypeError, csv.Error, yaml.YAMLError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, csv.Error, yaml.YAMLError, tarfile.TarError) as exc:
+        _abort(seed_checks)
         logger.error("cannot build the compile extras from %s: %s: %s", args.manifest, type(exc).__name__, exc)
         return 1
     try:
@@ -207,13 +291,13 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         logger.error("cannot write %s: %s", args.out, exc)
         return 1
-    if seed_checks is not None:
-        try:
-            write_archive(args.seed_checks_out, seed_checks)
-        except OSError as exc:
-            logger.error("cannot write the seed checks archive %s: %s", args.seed_checks_out, exc)
-            return 1
     return 0
+
+
+def _abort(seed_checks: SeedChecksArchive | None) -> None:
+    """Remove the seed checks archive a failed run began, so no partial archive is left."""
+    if seed_checks is not None:
+        seed_checks.abort()
 
 
 if __name__ == "__main__":
