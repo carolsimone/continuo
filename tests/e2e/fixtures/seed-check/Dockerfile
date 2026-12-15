@@ -9,9 +9,14 @@
 #             validation_failed by the last two seeds' checks.
 #   own-load  seed_check_fits and the project's own postgres__load_csv_rows:
 #             continuo-dbt refuses the seed build before dbt runs.
+#
+# Each stage restates service-1's user, which it inherits, so Dockerfile
+# scanners that read only this file see that it does not run as root.
 FROM project AS defects
 COPY seeds/ ./seeds/
+USER 1000:1000
 
 FROM project AS own-load
 COPY seeds/seed_check_fits.csv seeds/seed_check_fits.yml ./seeds/
 COPY macros/ ./macros/
+USER 1000:1000
