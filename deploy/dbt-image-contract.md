@@ -37,6 +37,12 @@ is plain dbt — e.g. `dbt run --select <node>`. You can also override these
 commands with your own — say, a CLI that wraps dbt inside an internal tool — so a
 non-standard dbt container runs under continuo without change.
 
+The worker runs a command with the project's login only when the customer's
+policy file (`worker.policy`) lists it for the project's image: the chart's
+starting file lists the commands of its own `dbt-commands.yaml`, so a file of
+your own whose commands start with other words lists them there too, or the
+Job is refused with `policy_refused`, naming the command.
+
 The contract is **fail-closed**: an override block must define all eight
 operations (`run`, `seed`, `snapshot`, `seed_build`, `test`, `build`,
 `compile`, `parse`) or execution-controller refuses to boot. `{{ node }}` and

@@ -1,0 +1,122 @@
+package rules_test
+
+import (
+	"testing"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/domain/policy"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// salesPolicy gives the warehouse role to the team image acme/sales, to run
+// dbt run and dbt seed, and names no other role.
+func salesPolicy(t *testing.T) policy.File {
+	t.Helper()
+	f, err := policy.New(map[string][]policy.Entry{"warehouse": {
+		{Image: "acme/sales", Commands: [][]string{{"dbt", "run"}, {"dbt", "seed"}}},
+	}})
+	require.NoError(t, err)
+	return f
+}
+
+// withCommand is the one-container task with its container's image, roles
+// and command replaced.
+func withCommand(image string, roles []recipe.Role, command ...string) recipe.Recipe {
+	r := task(image, 3600)
+	r.Containers[0].Roles = roles
+	r.Containers[0].Command = command
+	return r
+}
+
+// A container that carries a role must pass the policy file: a role the file
+// does not name, an image it does not list for the role and a command it
+// does not list are each refused with policy_refused, the text naming the
+// role, the image's repository, the container and the command.
+func TestAContainerWithARoleThatTheFileDoesNotAllowIsRefused(t *testing.T) {
+	tools := "registry.acme.com/tools@" + digest
+	for _, c := range []struct {
+		name string
+		r    recipe.Recipe
+		text string
+	}{
+		{"an image the file does not list", withCommand(tools, []recipe.Role{warehouseRole}, "dbt", "run", "--select", "x"),
+			"role warehouse may not go to registry.acme.com/tools: container dbt-job runs `dbt run --select x` in it"},
+		{"a command the file does not list", withCommand(teamImage, []recipe.Role{warehouseRole}, "dbt", "run-operation", "grant"),
+			"role warehouse may not run `dbt run-operation grant` in docker.io/acme/sales: container dbt-job"},
+		{"a role the file does not name", withCommand(teamImage, []recipe.Role{csvSourceRole}, "dbt", "run"),
+			"role csv_source may not go to docker.io/acme/sales: container dbt-job runs `dbt run` in it"},
+		{"the second role of a container", withCommand(teamImage, []recipe.Role{warehouseRole, csvSourceRole}, "dbt", "run"),
+			"role csv_source may not go to docker.io/acme/sales: container dbt-job runs `dbt run` in it"},
+		{"the image's own command", withCommand(teamImage, []recipe.Role{warehouseRole}),
+			"role warehouse may not go to container dbt-job, which runs no command the policy file can check, in docker.io/acme/sales"},
+	} {
+		refusal, refused := workerRules.Policy(c.r, salesPolicy(t))
+		require.True(t, refused, c.name)
+		assert.Equal(t, pkgmodel.WorkerRefusalPolicyRefused, refusal.Rule, c.name)
+		assert.Equal(t, c.text, refusal.Text, c.name)
+	}
+}
+
+// A container with no role is not checked, whatever it runs; one whose role
+// and command the file lists passes.
+func TestWhatTheFileAllowsPasses(t *testing.T) {
+	for _, r := range []recipe.Recipe{
+		withCommand(teamImage, []recipe.Role{warehouseRole}, "dbt", "run", "--select", "fct_orders"),
+		withCommand(teamImage, nil, "sh", "-c", "anything"),
+		withCommand(teamImage, nil),
+	} {
+		refusal, refused := workerRules.Policy(r, salesPolicy(t))
+		assert.False(t, refused, refusal.Text)
+	}
+}
+
+// The first container that breaks the file, in the order of the recipe's
+// containers, names the refusal.
+func TestTheFirstContainerThatBreaksTheFileNamesTheRefusal(t *testing.T) {
+	r := withCommand(teamImage, []recipe.Role{warehouseRole}, "dbt", "test")
+	second := r.Containers[0]
+	second.Name, second.Command = "second", []string{"dbt", "build"}
+	r.Containers = append(r.Containers, second)
+	refusal, refused := workerRules.Policy(r, salesPolicy(t))
+	require.True(t, refused)
+	assert.Equal(t, "role warehouse may not run `dbt test` in docker.io/acme/sales: container dbt-job", refusal.Text)
+}
+
+// continuo-dbt is a wrapper only at the path its copy step installs it, in a
+// container that reads the folder the copy step writes, where the copy step
+// mounts it: there the worker checks the command after continuo-dbt's
+// "--". Anywhere else the path is the command, which the file does not list.
+func TestContinuoDbtIsAWrapperOnlyWhereItsCopyStepPutsIt(t *testing.T) {
+	seed := func() recipe.Recipe {
+		r := task(teamImage, 3600)
+		r.Scratch = []string{"continuo-bin", "other"}
+		r.Containers = []recipe.Container{
+			{Name: "continuo-dbt-setup", Init: true, Image: continuoDbt, Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
+				Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileNonroot},
+			{Name: "dbt-job", Image: teamImage, Roles: []recipe.Role{warehouseRole},
+				Command: []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.fx", "--", "dbt", "seed", "--select", "fx"},
+				Mounts:  []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin", ReadOnly: true}}, Profile: recipe.ProfileBase},
+		}
+		return r
+	}
+	refusal, refused := workerRules.Policy(seed(), salesPolicy(t))
+	assert.False(t, refused, refusal.Text)
+
+	notCopied := seed()
+	notCopied.Containers = notCopied.Containers[1:]
+	otherFolder := seed()
+	otherFolder.Containers[1].Mounts = []recipe.Mount{{Scratch: "other", Path: "/continuo-bin", ReadOnly: true}}
+	otherPath := seed()
+	otherPath.Containers[1].Mounts = []recipe.Mount{{Scratch: "continuo-bin", Path: "/bin", ReadOnly: true}}
+	otherPath.Containers[1].Command[0] = "/bin/continuo-dbt"
+	notTheCopyStep := seed()
+	notTheCopyStep.Containers[0].Image = sidecarImage
+	for name, r := range map[string]recipe.Recipe{"no copy step": notCopied, "another folder": otherFolder,
+		"another mount path": otherPath, "a copy by another image": notTheCopyStep} {
+		refusal, refused := workerRules.Policy(r, salesPolicy(t))
+		require.True(t, refused, name)
+		assert.Contains(t, refusal.Text, "role warehouse may not run `"+r.Containers[len(r.Containers)-1].Command[0], name)
+	}
+}

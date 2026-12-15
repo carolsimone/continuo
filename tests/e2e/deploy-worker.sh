@@ -111,6 +111,14 @@ kubectl apply -f job-service-account.yaml || {
     exit 1
 }
 
+# The customer's policy file the worker reads (WORKER_POLICY_CONFIGMAP): the
+# chart's starting file for e2e's registry, plus e2e's own dbt commands.
+log_info "Applying the worker's policy file..."
+kubectl apply -f worker-policy.yaml || {
+    log_error "Failed to apply the worker's policy file"
+    exit 1
+}
+
 # The worker, which connects to execution-controller's worker port through
 # worker-proxy at the docker bridge's gateway.
 log_info "Deploying the worker..."

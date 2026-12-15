@@ -1,6 +1,7 @@
 # The worker, as the chart installs it: one replica, the Recreate strategy,
-# and a ServiceAccount whose Role reaches its two Secrets, by name, and the
-# Jobs it runs attempts in, their pods and the pods' logs.
+# and a ServiceAccount whose Role reaches its two Secrets and its policy
+# ConfigMap (worker-policy.yaml), each by name, and the Jobs it runs attempts
+# in, their pods and the pods' logs.
 # scripts/worker-pki.sh creates the Secrets. Its connection to the compose
 # execution-controller tunnels through the forward proxy worker-proxy, a
 # compose service whose tunnelling port is published on the docker bridge's
@@ -43,6 +44,12 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
+  # The customer's policy file (worker-policy.yaml), read and watched by
+  # name.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["continuo-worker-policy"]
+    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -161,6 +168,10 @@ spec:
             # from warehouse-logins.sh.
             - name: WORKER_SECRET_ROLES
               value: '${WORKER_SECRET_ROLES}'
+            # The ConfigMap of the customer's policy file (worker-policy.yaml),
+            # which the worker watches by name.
+            - name: WORKER_POLICY_CONFIGMAP
+              value: "continuo-worker-policy"
           readinessProbe:
             httpGet:
               path: /ready
@@ -189,6 +200,9 @@ metadata:
   name: worker
   namespace: default
 spec:
+  # A worker that is not ready takes no new Run, while the Jobs already
+  # running still hand it their files.
+  publishNotReadyAddresses: true
   selector:
     app: worker
   ports:

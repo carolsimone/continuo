@@ -1,0 +1,65 @@
+package connector_test
+
+import (
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/carolsimone/continuo/worker/domain/policy"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/service/connector"
+	"github.com/carolsimone/continuo/worker/service/ports/policytest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// While the worker has no policy file, it reports itself not ready, naming
+// the check policy_file, in its Hello and as soon as the file goes missing;
+// once the file reads again it reports itself ready, with no heartbeat
+// needed, and it reports each change once.
+func TestAMissingPolicyFileMakesTheWorkerNotReady(t *testing.T) {
+	file := policytest.NewFake("continuo-worker-policy", "policy.yaml")
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithPolicy(file))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	hello := recvHello(t, s)
+	assert.False(t, hello.Ready, "a worker with no policy file says it is not ready in its Hello")
+	assert.Equal(t, "policy_file", hello.FailedCheck)
+
+	read, err := policy.New(nil)
+	require.NoError(t, err)
+	file.Hold(read)
+	c := nextChecks(t, s, 5*time.Second)
+	require.NotNil(t, c, "the file that reads again is reported")
+	assert.True(t, c.Ready)
+	assert.Empty(t, c.FailedCheck)
+
+	file.Unreadable(assert.AnError)
+	c = nextChecks(t, s, 5*time.Second)
+	require.NotNil(t, c, "the file that cannot be read is reported")
+	assert.False(t, c.Ready)
+	assert.Equal(t, "policy_file", c.FailedCheck)
+
+	file.Missing()
+	assert.Nil(t, nextChecks(t, s, 200*time.Millisecond), "a change that leaves the checks as they were is not reported again")
+}
+
+// A missing policy file is named before a clock that is off: the worker
+// reports one failed check, and the policy file is the one it cannot work
+// without whatever the clock says.
+func TestAMissingPolicyFileIsNamedBeforeAClockOff(t *testing.T) {
+	file := policytest.NewFake("continuo-worker-policy", "policy.yaml")
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithPolicy(file))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-15 * time.Second)}}
+	c := nextChecks(t, s, 5*time.Second)
+	require.NotNil(t, c)
+	assert.False(t, c.Ready)
+	assert.Equal(t, "policy_file", c.FailedCheck)
+	assert.InDelta(t, 15.0, c.ClockOffset.Seconds(), 0.2, "the clock offset is reported beside it")
+}

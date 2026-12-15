@@ -32,6 +32,10 @@ _Avoid_: hydration, file sync, sidecar
 The worker's rule that a scratch folder a container with a secret role reads is written only by containers that carry every one of its secret roles, or by the worker's own steps. The worker refuses a recipe that breaks it, outside a Job that runs a fix's code, with `folder_refused`, before any Job exists. It is one of the worker's rules, beside the rule that a container with a secret role reads only a file that matches its stamp, the rule that a recipe asks for a stamp only on an output that the worker or containers with a secret role write (refused with `stamp_refused`, in every Job), and the rules on a recipe's images, deadline and secret roles.
 _Avoid_: folder policy, mount rule, policy file (the tenant's own list)
 
+**Policy file**:
+The customer's own list, in a ConfigMap of its cluster that continuo's side cannot change, of the image repositories that may receive each secret role and the commands each may run there. It is an allow list: a role it does not name goes to no container. The worker checks every container that carries a role against it, reading the command past continuo's wrappers, and refuses a recipe that breaks it with `policy_refused`; without a file that reads, the worker is not ready and refuses every Run with `not_ready`.
+_Avoid_: allow list file, customer rules, policy (alone: the network policy and the admission policy are other things)
+
 **Local record**:
 The lines the worker writes in its own log, in its own cluster, for every recipe it receives (its digest, its project, and each container's image, secret roles and command) and every decision it takes on one: accepted, refused with its rule, sent again and answered as before, Job created, Job not created, Job creation cut by the worker's stop, Job found when the worker starts, Job deleted. A company's own security tools read them to check what ran without asking continuo.
 _Avoid_: audit log (the ui's audit lines are another thing), journal, trail

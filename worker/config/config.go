@@ -13,6 +13,7 @@ import (
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	"github.com/carolsimone/continuo/worker/domain/imageref"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"golang.org/x/net/http/httpproxy"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -153,6 +154,10 @@ type Config struct {
 	// (WORKER_MAX_DEADLINE_SECONDS) and each project's secret roles
 	// (WORKER_SECRET_ROLES, see secretRoles).
 	Rules rules.Rules
+	// PolicyConfigMap is the ConfigMap, in Namespace, that holds the
+	// customer's policy file (WORKER_POLICY_CONFIGMAP), which the worker
+	// watches by name.
+	PolicyConfigMap string
 	// ScratchSizeLimitBytes is how many bytes each scratch folder of a Job
 	// may hold (WORKER_SCRATCH_SIZE_LIMIT, a Kubernetes quantity such as
 	// 10Gi): the size limit of its emptyDir.
@@ -196,6 +201,7 @@ func Load(v *pkgconfig.Validator) Config {
 		Rules: rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), ContinuoImages: continuoImages(v),
 			AllowedImages: allowedImages(v), MaxDeadlineSeconds: deadlineCap(v), SecretRoles: secretRoles(v)},
 		ScratchSizeLimitBytes: scratchSizeLimit(v),
+		PolicyConfigMap:       v.Require("WORKER_POLICY_CONFIGMAP"),
 	}
 }
 
@@ -216,11 +222,11 @@ func deadlineCap(v *pkgconfig.Validator) uint32 {
 
 // allowedImages reads WORKER_ALLOWED_IMAGES, required: the repositories a
 // recipe's images may come from, separated by commas, each a registry host, a
-// host and a path, or a Docker Hub namespace (rules.ValidRepository).
+// host and a path, or a Docker Hub namespace (imageref.ValidRepository).
 func allowedImages(v *pkgconfig.Validator) []string {
 	entries := commaList("WORKER_ALLOWED_IMAGES")
 	for _, entry := range entries {
-		if !rules.ValidRepository(entry) {
+		if !imageref.ValidRepository(entry) {
 			v.Add(fmt.Sprintf("WORKER_ALLOWED_IMAGES (invalid entry %q: expected a registry host, a host and a path, or a Docker Hub namespace, with no scheme, tag or digest)", entry))
 			return nil
 		}

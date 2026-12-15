@@ -26,6 +26,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/clock"
+	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/service/ports"
@@ -114,6 +115,8 @@ type Owner struct {
 	clock *clock.Gauge
 	// rules are the worker's rules a Run's recipe must keep.
 	rules rules.Rules
+	// policy is the customer's policy file every Run's recipe must also pass.
+	policy ports.Policy
 	// record writes the local record (local_record.go); logger by default.
 	record *slog.Logger
 	// refusals counts every Run the owner refuses, by its rule.
@@ -210,6 +213,13 @@ func WithClock(gauge *clock.Gauge) Option { return func(o *Owner) { o.clock = ga
 // such Run.
 func WithRules(r rules.Rules) Option { return func(o *Owner) { o.rules = r } }
 
+// WithPolicy checks the recipe of every Run that WithRules checks against the
+// customer's policy file p holds (rules.Rules.Policy): one that breaks it is
+// refused with policy_refused, and while p holds no file every such Run is
+// refused with not_ready. Without it the owner holds no policy file, so it
+// refuses every such Run not_ready.
+func WithPolicy(p ports.Policy) Option { return func(o *Owner) { o.policy = p } }
+
 // WithRecord writes the local record (local_record.go), the line of every
 // recipe received and every decision taken on one, with l, each line at its
 // own level, from Info to Error. Without it the owner writes the record with
@@ -221,7 +231,7 @@ func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals 
 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
-	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{},
+	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
 	for _, opt := range opts {
@@ -231,6 +241,15 @@ func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owne
 }
 
 var _ ports.Attempts = (*Owner)(nil)
+
+// noPolicy is the policy port of an owner given none: it holds no file.
+type noPolicy struct{}
+
+func (noPolicy) Current() (policy.File, error) {
+	return policy.File{}, errors.New("the worker was given no policy file")
+}
+
+func (noPolicy) Changed() <-chan struct{} { return nil }
 
 // noRefusals counts nothing.
 type noRefusals struct{}
@@ -464,6 +483,13 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 			Refusal: pkgmodel.WorkerRefusalClockOff, PlatformText: clock.Refusal(reading)})
 		return
 	}
+	file, missing := o.policy.Current()
+	if missing != nil {
+		recordLog.Warn("Refusing a Run while the worker has no policy file", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalNotReady, "problem", missing.Error())
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: "worker not ready, check " + ports.PolicyCheck + " failed: " + missing.Error()})
+		return
+	}
 	if now := o.now(); !run.StartBy.IsZero() && now.After(run.StartBy) {
 		recordLog.Warn("Refusing a Run that arrived after its start-by time", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalStartByPassed,
 			"start_by", run.StartBy, "late_by", now.Sub(run.StartBy))
@@ -483,6 +509,12 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// other.
 	if refusal, refused := o.rules.Check(run.Recipe); refused {
 		recordLog.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+			Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
+		return
+	}
+	if refusal, refused := o.rules.Policy(run.Recipe, file); refused {
+		recordLog.Warn("Refusing a recipe that breaks the customer's policy file", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
 		return

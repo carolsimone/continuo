@@ -44,6 +44,7 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/domain/imageref"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
 )
 
@@ -79,7 +80,7 @@ type Rules struct {
 // image, no deadline and no role.
 func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 	for _, c := range r.Containers {
-		if _, digest, _ := strings.Cut(c.Image, "@"); !sha256Digest.MatchString(digest) {
+		if _, digest, _ := strings.Cut(c.Image, "@"); !imageref.SHA256Digest.MatchString(digest) {
 			return Refusal{Rule: pkgmodel.WorkerRefusalImageWithoutDigest, Text: fmt.Sprintf(
 				"container %s runs the image %s, which names no sha256 digest", c.Name, c.Image)}, true
 		}
@@ -119,13 +120,13 @@ func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 // allowed reports whether the image lies under one of AllowedImages; an image
 // or an entry that does not follow the reference grammar matches nothing.
 func (rs Rules) allowed(image string) bool {
-	ref, ok := parseImage(image)
+	ref, ok := imageref.Parse(image)
 	if !ok {
 		return false
 	}
 	return slices.ContainsFunc(rs.AllowedImages, func(entry string) bool {
-		repo, ok := parseRepository(entry)
-		return ok && ref.under(repo)
+		repo, ok := imageref.ParseRepository(entry)
+		return ok && ref.Under(repo)
 	})
 }
 

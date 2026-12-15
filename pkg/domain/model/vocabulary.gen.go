@@ -689,6 +689,10 @@ const (
 	WorkerRefusalStampRefused WorkerRefusal = "stamp_refused"
 	// WorkerRefusalUnknownSecretRole — a container of the recipe names a secret role the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the recipe's project, or an api_secret Secret its project may not use, so the worker creates no Job.
 	WorkerRefusalUnknownSecretRole WorkerRefusal = "unknown_secret_role"
+	// WorkerRefusalPolicyRefused — a container of the recipe that carries a secret role breaks the customer's policy file (the ConfigMap WORKER_POLICY_CONFIGMAP names) - the file names no such role, lists neither the container's image nor its command for it, or the container runs its image's own command - so the worker creates no Job.
+	WorkerRefusalPolicyRefused WorkerRefusal = "policy_refused"
+	// WorkerRefusalNotReady — the worker is not ready to take work - its policy file is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
+	WorkerRefusalNotReady WorkerRefusal = "not_ready"
 )
 
 // WorkerRefusals returns every value in contract.yaml declaration order.
@@ -705,6 +709,8 @@ func WorkerRefusals() []WorkerRefusal {
 		WorkerRefusalFolderRefused,
 		WorkerRefusalStampRefused,
 		WorkerRefusalUnknownSecretRole,
+		WorkerRefusalPolicyRefused,
+		WorkerRefusalNotReady,
 	}
 }
 
@@ -732,6 +738,10 @@ func (v WorkerRefusal) IsValid() bool {
 	case WorkerRefusalStampRefused:
 		return true
 	case WorkerRefusalUnknownSecretRole:
+		return true
+	case WorkerRefusalPolicyRefused:
+		return true
+	case WorkerRefusalNotReady:
 		return true
 	}
 	return false
@@ -1359,7 +1369,7 @@ const (
 	FailureReasonJobMissing FailureReason = "job_missing"
 	// FailureReasonWorkerOffline — the worker could not take the attempt's Run in time - it had no connection at the Run's start-by time, it did not answer the Run sent to it within 30 seconds of its start-by time, or the Run reached it after its start-by time - so no Job of it starts late; run-controller retries it like any infrastructure failure.
 	FailureReasonWorkerOffline FailureReason = "worker_offline"
-	// FailureReasonWorkerNotReady — the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
+	// FailureReasonWorkerNotReady — the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock, or its policy file was missing or could not be read), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
 	FailureReasonWorkerNotReady FailureReason = "worker_not_ready"
 	// FailureReasonControlPlaneUnavailable — continuo's control plane could not deliver the attempt's Run within 30 seconds of its start-by time (the worker was connected but no execution-controller instance sent the Run, the instance holding the worker's connection stopped without closing it, or execution-controller or Postgres was down when the Run was due); run-controller retries it without counting it against the task's retry budget.
 	FailureReasonControlPlaneUnavailable FailureReason = "control_plane_unavailable"

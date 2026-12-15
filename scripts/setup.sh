@@ -244,6 +244,13 @@ kubectl apply -f tests/e2e/k8s/job-service-account.yaml || {
   echo "Error: failed to create the Job ServiceAccount"; exit 1
 }
 
+# The customer's policy file the worker reads (WORKER_POLICY_CONFIGMAP), the
+# compose worker with its kubeconfig and the e2e worker in the cluster alike.
+echo "Creating the worker's policy file..."
+kubectl apply -f tests/e2e/k8s/worker-policy.yaml || {
+  echo "Error: failed to create the worker's policy file"; exit 1
+}
+
 # Resolve the API server address reachable from inside docker containers
 KUBE_IP=$(docker exec ${CLUSTER_NAME}-control-plane kubectl get endpoints kubernetes -n default -o jsonpath='{.subsets[0].addresses[0].ip}')
 KUBE_PORT=$(docker exec ${CLUSTER_NAME}-control-plane kubectl get endpoints kubernetes -n default -o jsonpath='{.subsets[0].ports[0].port}')

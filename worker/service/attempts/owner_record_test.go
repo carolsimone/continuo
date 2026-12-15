@@ -402,7 +402,7 @@ func TestTheLocalRecordKeepsEveryLineWhenTheOwnersLogIsAtErrorLevel(t *testing.T
 	o := attempts.New(attempts.Config{Check: time.Hour, Resend: time.Hour, JobTTL: time.Hour, Cleanup: time.Hour,
 		CreateBackoff: time.Millisecond, StoreWait: time.Second, StopPoll: time.Millisecond, StopWarn: time.Hour}, newFakeJobs(),
 		slog.New(slog.NewJSONHandler(ops, &slog.HandlerOptions{Level: slog.LevelError})),
-		attempts.WithRules(testRules), attempts.WithRecord(slog.New(slog.NewJSONHandler(record, nil))))
+		attempts.WithRules(testRules), attempts.WithPolicy(holdingTestPolicy()), attempts.WithRecord(slog.New(slog.NewJSONHandler(record, nil))))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	require.NoError(t, o.Restore(ctx))

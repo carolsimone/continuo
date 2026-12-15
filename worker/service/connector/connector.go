@@ -77,6 +77,9 @@ type Connector struct {
 	// last heartbeat, on this connection or an earlier one; the attempt owner
 	// reads it too (WithClock).
 	clock *clock.Gauge
+	// policy is the customer's policy file, whose absence makes the worker
+	// not ready; nil when the connector was given none.
+	policy ports.Policy
 	// stamps holds the stamper of the worker's stamp key and tenant, set
 	// whenever the connector loads or makes the worker's identity; the files
 	// service reads it (WithStamps).
@@ -107,6 +110,11 @@ func WithAttempts(a ports.Attempts) Option { return func(c *Connector) { c.attem
 // owner reads before it acts on a Run. Without it the connector keeps a gauge
 // of its own.
 func WithClock(gauge *clock.Gauge) Option { return func(c *Connector) { c.clock = gauge } }
+
+// WithPolicy reports the worker not ready, naming the check
+// ports.PolicyCheck, while p holds no policy file, in Hello and as soon as p
+// changes.
+func WithPolicy(p ports.Policy) Option { return func(c *Connector) { c.policy = p } }
 
 // WithStamps sets ring to the stamper of the worker's stamp key, for the
 // tenant its certificate names, whenever the connector loads the worker's
@@ -390,7 +398,7 @@ func (c *Connector) useStamps(id identity.Identity) {
 func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identity.Identity) (bool, error) {
 	doneUpTo := c.attempts.DoneUpTo()
 	// told is the check results this connection was last told, Hello's first.
-	told := checksOf(c.clock.Read())
+	told := c.checks(c.clock.Read())
 	if err := stream.Send(protocol.Outgoing{Hello: &protocol.Hello{
 		WorkerID: c.cfg.WorkerID, Version: c.cfg.Version,
 		ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}, RecipeVersions: []uint32{workerprotocol.RecipeVersion},
@@ -535,6 +543,10 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 				return true, leftError{reason: m.Leave.Reason, after: m.Leave.ReconnectAfter}
 			case m.Certificate != nil:
 				c.takeCertificate(ctx, &renew, *m.Certificate)
+			}
+		case <-c.policyChanged():
+			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
+				told = now
 			}
 		case m := <-c.attempts.Out():
 			if !queue(m) {
@@ -701,7 +713,31 @@ func (c *Connector) noteClock(dbTime time.Time) protocol.CheckResults {
 		c.logger.Info("The worker's clock is back within the limit of execution-controller's database clock; it takes Runs again",
 			"offset", now.Offset.String(), "clock", now.String())
 	}
-	return checksOf(now)
+	return c.checks(now)
+}
+
+// checks is the worker's check results while its clock reads r and its
+// policy file is as the policy port holds it: not ready, naming
+// ports.PolicyCheck, while it holds no file, else as the clock says
+// (checksOf).
+func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
+	checks := checksOf(r)
+	if c.policy == nil {
+		return checks
+	}
+	if _, err := c.policy.Current(); err != nil {
+		checks.Ready, checks.FailedCheck = false, ports.PolicyCheck
+	}
+	return checks
+}
+
+// policyChanged receives a value after the policy file changes; with no
+// policy port it never does.
+func (c *Connector) policyChanged() <-chan struct{} {
+	if c.policy == nil {
+		return nil
+	}
+	return c.policy.Changed()
 }
 
 // checksOf is the worker's check results while its clock reads r: not ready,

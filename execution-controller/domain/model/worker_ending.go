@@ -132,13 +132,15 @@ var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 }
 
 // refusalReasons are the refusals that stand for a failure reason of their
-// own: the worker could not take the Run in time (start_by_passed) or could
-// not judge its start-by time (clock_off), so no Job of it ran and a retry
-// can pass. Every other refusal is a rule the recipe breaks, recipe_refused,
+// own: the worker could not take the Run in time (start_by_passed), could not
+// judge its start-by time (clock_off) or was not ready (not_ready: its policy
+// file was missing or could not be read), so no Job of it ran and a retry can
+// pass. Every other refusal is a rule the recipe breaks, recipe_refused,
 // which a retry cannot fix.
 var refusalReasons = map[pkgmodel.WorkerRefusal]pkgmodel.FailureReason{
 	pkgmodel.WorkerRefusalStartByPassed: pkgmodel.FailureReasonWorkerOffline,
 	pkgmodel.WorkerRefusalClockOff:      pkgmodel.FailureReasonWorkerNotReady,
+	pkgmodel.WorkerRefusalNotReady:      pkgmodel.FailureReasonWorkerNotReady,
 }
 
 // classifiedEndings are the worker's endings that stand for a failure reason

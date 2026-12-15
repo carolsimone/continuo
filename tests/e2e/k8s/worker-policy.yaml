@@ -1,0 +1,69 @@
+# The customer's policy file of the worker the e2e suite runs: the chart's
+# starting file (deploy/continuo/files/worker-policy.yaml) rendered for e2e's
+# registry, localhost:5001, where every image of the suite lies, plus the
+# commands of e2e's own dbt-commands file (config/dbt-commands.yaml, whose
+# service-1 runs dbt as customname-dbt), as an install whose dbt-commands file
+# renames dbt lists them. TestTheE2EPolicyFileIsTheStartingFilePlusE2EsDbtCommands
+# in worker/config holds it to both. The worker watches it by name
+# (WORKER_POLICY_CONFIGMAP); tests/e2e/deploy-worker.sh and
+# provision-k8s-test-env.sh apply it, and
+# TestE2E_Worker_ThePolicyFileDecidesWhatARoleRuns replaces, deletes and
+# restores it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: continuo-worker-policy
+  namespace: default
+data:
+  policy.yaml: |
+    roles:
+      warehouse:
+        - image: localhost:5001
+          commands:
+            - [dbt, run]
+            - [dbt, test]
+            - [dbt, build]
+            - [dbt, seed]
+            - [dbt, snapshot]
+            - [dbt, compile]
+            - [dbt, parse]
+            - [customname-dbt, run-model]
+            - [customname-dbt, load-seed]
+            - [customname-dbt, capture-snapshot]
+            - [customname-dbt, test-model]
+            - [customname-dbt, build-model]
+            - [customname-dbt, rebuild-model]
+            - [customname-dbt, reload-seed]
+            - [customname-dbt, parse-project]
+            - [customname-dbt, compile-project]
+            - [continuo-runtime, run]
+            - [continuo-runtime, validation-op]
+            - [customname-dbt, run]
+            - [customname-dbt, seed]
+            - [customname-dbt, snapshot]
+            - [customname-dbt, test]
+            - [customname-dbt, build]
+            - [customname-dbt, parse]
+            - [customname-dbt, compile]
+      warehouse_verify:
+        - image: localhost:5001
+          commands:
+            - [dbt, compile]
+            - [dbt, parse]
+            - [dbt, seed]
+            - [customname-dbt, compile-project]
+            - [customname-dbt, parse-project]
+            - [customname-dbt, load-seed]
+            - [continuo-runtime, validation-op]
+            - [customname-dbt, compile]
+            - [customname-dbt, parse]
+            - [customname-dbt, seed]
+      csv_source:
+        - image: localhost:5001
+          commands:
+            - [continuo-runtime, run]
+            - [continuo-runtime, validation-op]
+      api_secret:
+        - image: localhost:5001
+          commands:
+            - [continuo-runtime, run]
