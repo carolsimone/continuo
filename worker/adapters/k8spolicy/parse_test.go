@@ -64,6 +64,11 @@ func TestAFileThatDoesNotFollowTheFormatIsUnreadable(t *testing.T) {
 		{"a role named twice", "roles:\n  warehouse: []\n  warehouse: []", "already defined"},
 		{"two documents", "roles: {}\n---\nroles: {}", "more than one document"},
 		{"a fault of the domain", "roles:\n  warehouse:\n    - image: acme/sales", "role warehouse, entry 1 (acme/sales): no commands"},
+		{"a null word", "roles:\n  warehouse:\n    - image: acme/sales\n      commands: [[dbt, null]]", "a word that is no string"},
+		{"a null command", "roles:\n  warehouse:\n    - image: acme/sales\n      commands: [[dbt, run], null]", "a command that is no list of words"},
+		{"a number for a word", "roles:\n  warehouse:\n    - image: acme/sales\n      commands: [[dbt, 1]]", "a word that is no string"},
+		{"a null image", "roles:\n  warehouse:\n    - image: null\n      commands: [[dbt]]", "no image"},
+		{"a null entry", "roles:\n  warehouse:\n    - null", "role warehouse, entry 1: an entry that is no mapping"},
 	} {
 		_, err := k8spolicy.Parse([]byte(c.file))
 		require.Error(t, err, c.name)

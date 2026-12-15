@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -40,13 +41,37 @@ const noFileMessage = "The worker has no policy file; it refuses every Run as no
 
 // fileYAML is the policy file as YAML writes it.
 type fileYAML struct {
-	Roles *map[string][]entryYAML `yaml:"roles"`
+	Roles *map[string][]*entryYAML `yaml:"roles"`
 }
 
-// entryYAML is one entry of a role.
+// entryYAML is one entry of a role. Its commands are read node by node
+// (words), since decoding them into strings would drop a null word and turn
+// a number into a word.
 type entryYAML struct {
-	Image    string     `yaml:"image"`
-	Commands [][]string `yaml:"commands"`
+	Image    string      `yaml:"image"`
+	Commands []yaml.Node `yaml:"commands"`
+}
+
+// words reads the commands of an entry: each a list of words, each word a
+// string. A null, a number or any other value where a word or a command
+// belongs makes the file unreadable, as an empty word does, so no word the
+// operator wrote is silently left out of a command.
+func (e entryYAML) words() ([][]string, error) {
+	out := make([][]string, 0, len(e.Commands))
+	for i, command := range e.Commands {
+		if command.Kind != yaml.SequenceNode {
+			return nil, fmt.Errorf("image %s: command %d is a command that is no list of words", e.Image, i+1)
+		}
+		words := make([]string, 0, len(command.Content))
+		for _, word := range command.Content {
+			if word.Kind != yaml.ScalarNode || word.ShortTag() != "!!str" {
+				return nil, fmt.Errorf("image %s: command %d has a word that is no string (line %d)", e.Image, i+1, word.Line)
+			}
+			words = append(words, word.Value)
+		}
+		out = append(out, words)
+	}
+	return out, nil
 }
 
 // Parse reads a policy file: one YAML document whose only key, roles, maps
@@ -70,11 +95,23 @@ func Parse(data []byte) (policy.File, error) {
 	if f.Roles == nil {
 		return policy.File{}, errors.New("the file has no roles")
 	}
+	names := make([]string, 0, len(*f.Roles))
+	for role := range *f.Roles {
+		names = append(names, role)
+	}
+	slices.Sort(names)
 	roles := make(map[string][]policy.Entry, len(*f.Roles))
-	for role, entries := range *f.Roles {
+	for _, role := range names {
 		roles[role] = []policy.Entry{}
-		for _, e := range entries {
-			roles[role] = append(roles[role], policy.Entry{Image: e.Image, Commands: e.Commands})
+		for i, e := range (*f.Roles)[role] {
+			if e == nil {
+				return policy.File{}, fmt.Errorf("role %s, entry %d: an entry that is no mapping", role, i+1)
+			}
+			commands, err := e.words()
+			if err != nil {
+				return policy.File{}, fmt.Errorf("role %s, %w", role, err)
+			}
+			roles[role] = append(roles[role], policy.Entry{Image: e.Image, Commands: commands})
 		}
 	}
 	return policy.New(roles)
@@ -105,8 +142,9 @@ func New(client kubernetes.Interface, namespace, name string, logger *slog.Logge
 		err: &ports.PolicyError{Source: source(name)}}
 }
 
-// Watch lists and watches the ConfigMap until ctx ends, and returns once the
-// first list has been read, so Current answers from then on. It fails when
+// Watch lists and watches the ConfigMap until ctx ends, and returns once its
+// handler has read the first list, so Current answers with its file from
+// then on. It fails when
 // ctx ends first, or when the first list is not read within listWait,
 // naming the grants the worker's Role must give.
 func (w *Watcher) Watch(ctx context.Context) error {
@@ -115,17 +153,20 @@ func (w *Watcher) Watch(ctx context.Context) error {
 			o.FieldSelector = fields.OneTermEqualSelector("metadata.name", w.name).String()
 		}))
 	informer := factory.Core().V1().ConfigMaps().Informer()
-	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+	handled, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    func(obj any) { w.read(obj) },
 		UpdateFunc: func(_, obj any) { w.read(obj) },
 		DeleteFunc: func(any) { w.read(nil) },
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("watch the policy ConfigMap %s: %w", w.name, err)
 	}
 	factory.Start(ctx.Done())
 	listed, cancel := context.WithTimeout(ctx, w.listWait)
 	defer cancel()
-	if !cache.WaitForCacheSync(listed.Done(), informer.HasSynced) {
+	// The handler's own HasSynced, not the informer's: it is true once the
+	// handler has read the first list, so Current answers with its file.
+	if !cache.WaitForCacheSync(listed.Done(), handled.HasSynced) {
 		if ctx.Err() != nil {
 			return fmt.Errorf("the policy ConfigMap %s was never listed: %w", w.name, ctx.Err())
 		}

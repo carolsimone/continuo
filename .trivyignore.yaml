@@ -54,3 +54,10 @@ misconfigurations:
       # bind-mounts the working tree and the uv-managed virtualenv/cache into
       # /app; runs as root for the same host-ownership reason.
       - "topology-controller/Dockerfile.dev"
+  - id: AVD-KSV-0109 # KSV109: ConfigMap stores secrets
+    paths:
+      # The worker's policy file the e2e suite applies: its keys are the
+      # secret roles' names (api_secret among them), each followed by image
+      # repositories and command words, never a secret's value. The worker
+      # reads the Secrets of those roles by name, from WORKER_SECRET_ROLES.
+      - "tests/e2e/k8s/worker-policy.yaml"
