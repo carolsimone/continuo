@@ -417,8 +417,8 @@ func TestATableChecksJobAsksWithItsProjectsLogin(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "sales", plan.Recipe.Job.Project, "the owner's project, not the releasing project core")
 		assert.Equal(t, recipe.KindValidation, plan.Recipe.Job.Kind)
-		require.Len(t, plan.Recipe.Containers, 1)
-		main := plan.Recipe.Containers[0]
+		assert.Equal(t, []string{recipe.MaskSetupContainer, "dbt-job"}, containerNames(plan.Recipe.Containers))
+		main := plan.Recipe.Main()
 		env := map[string]string{}
 		for _, e := range main.Env {
 			env[e.Name] = e.Value

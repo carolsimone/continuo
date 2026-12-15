@@ -5,6 +5,7 @@ import (
 
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,8 +29,8 @@ func TestDbtTaskPod_CommandPerNodeType(t *testing.T) {
 		}
 		r, err := dbtTaskRecipe(params, tt.nodeType.Command(tt.tableName), "/project/target/partial_parse.msgpack")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"dbt-job"}, containerNames(r.Containers))
-		assert.Equal(t, tt.wantCommand, r.Main().Command,
+		assert.Equal(t, []string{recipe.MaskSetupContainer, "dbt-job"}, containerNames(r.Containers))
+		assert.Equal(t, maskedCommand(tt.wantCommand...), r.Main().Command,
 			"NodeType %q should produce command %v", tt.nodeType, tt.wantCommand)
 	}
 }

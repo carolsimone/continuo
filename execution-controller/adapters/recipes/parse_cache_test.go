@@ -11,10 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A dbt task's pod is its dbt container alone, whether or not the install
-// keeps parse caches: the container runs the command as it is, with exactly
-// the task's environment and the paths of its scratch folders, the warehouse
-// Secret and no storage keys, since the worker stages the parse cache.
+// A dbt task's pod is the mask-setup step and its dbt container, whether or
+// not the install keeps parse caches: the container runs the command as it
+// is, under mask, with exactly the task's environment and the paths of its
+// scratch folders, the warehouse Secret and no storage keys, since the worker
+// stages the parse cache.
 func TestDbtTaskPod_TheDbtContainerRunsTheCommandWithItsEnvAndScratchFolders(t *testing.T) {
 	for _, bucket := range []string{"continuo", ""} {
 		t.Run("S3_BUCKET="+bucket, func(t *testing.T) {
@@ -33,10 +34,11 @@ func TestDbtTaskPod_TheDbtContainerRunsTheCommandWithItsEnvAndScratchFolders(t *
 			r, err := dbtTaskRecipe(params, command, "/project/target/partial_parse.msgpack")
 			require.NoError(t, err)
 
-			assert.Equal(t, []string{"dbt-job"}, containerNames(r.Containers), "no init container")
+			assert.Equal(t, []string{recipe.MaskSetupContainer, "dbt-job"}, containerNames(r.Containers),
+				"the only init container copies mask into the pod")
 			assertDbtScratch(t, r)
 			main := r.Main()
-			assert.Equal(t, command, main.Command)
+			assert.Equal(t, maskedCommand(command...), main.Command)
 			assert.Equal(t, []recipe.EnvVar{
 				{Name: "TASK_ID", Value: params.TaskID},
 				{Name: "TASK_ATTEMPT", Value: "0"},
@@ -57,11 +59,12 @@ func TestDbtTaskPod_TheDbtContainerRunsTheCommandWithItsEnvAndScratchFolders(t *
 // assertDbtScratch fails unless r's dbt container has its scratch folders,
 // and only those besides its /tmp: the parse-cache scratch folder at the
 // project's target directory, where dbt writes its target and reads the parse
-// cache, and the dbt-logs scratch folder at /dbt-logs.
+// cache, the dbt-logs scratch folder at /dbt-logs, and the folder the setup
+// step copies mask into.
 func assertDbtScratch(t *testing.T, r recipe.Recipe) {
 	t.Helper()
-	assert.Equal(t, []string{"parse-cache", "dbt-logs"}, scratchNames(r))
-	assert.Equal(t, []string{"parse-cache /project/target", "dbt-logs /dbt-logs"}, mountsOf(r.Main()))
+	assert.Equal(t, []string{"parse-cache", "dbt-logs", "continuo-bin"}, scratchNames(r))
+	assert.Equal(t, []string{"parse-cache /project/target", "dbt-logs /dbt-logs", "continuo-bin /continuo-bin ro"}, mountsOf(r.Main()))
 }
 
 // A run of an image named by digest reads the parse cache the compile leg
@@ -114,7 +117,7 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 	require.NoError(t, err)
 	r := plan.pod.recipe()
 
-	assert.Equal(t, []string{"continuo-dbt-setup"}, containerNames(initsOf(r)))
+	assert.Equal(t, []string{recipe.MaskSetupContainer}, containerNames(initsOf(r)))
 	assert.Equal(t, []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
 		CacheKey:  "parse-cache/service-1/candidate/rel123",
 		StampName: recipe.StampName{Release: "rel123", Path: "service-1/partial_parse.candidate.msgpack"}}}, plan.inputs)
@@ -126,7 +129,7 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 	}
 	assert.Equal(t, wantLogin(), main.Roles, "the project's login, and no storage keys")
 	assertSeedBuildScratch(t, r)
-	assert.Equal(t, append([]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--"}, command...), main.Command)
+	assert.Equal(t, maskedCommand(append([]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--"}, command...)...), main.Command)
 	assert.Equal(t, []recipe.EnvVar{
 		{Name: "RELEASE_ID", Value: p.ReleaseID},
 		{Name: "NODE_ID", Value: p.NodeID},
@@ -145,7 +148,7 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 // its scratch folders, and only those besides its /tmp: the parse cache at the
 // project's target directory, which continuo-dbt's copy takes along, its log
 // folder, the workdir continuo-dbt copies the project into, and the folder
-// the setup step copies continuo-dbt into.
+// the setup step copies mask and continuo-dbt into.
 func assertSeedBuildScratch(t *testing.T, r recipe.Recipe) {
 	t.Helper()
 	assert.Equal(t, []string{"parse-cache", "dbt-logs", "workdir-dbt-job", "continuo-bin"}, scratchNames(r))
@@ -160,7 +163,7 @@ func TestSeedBuildPod_NamesNoParseCacheWithoutABucket(t *testing.T) {
 	plan, err := seedBuildPod(validationParams(), []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack", "postgres")
 	require.NoError(t, err)
 	r := plan.pod.recipe()
-	assert.Equal(t, []string{"continuo-dbt-setup"}, containerNames(initsOf(r)))
+	assert.Equal(t, []string{recipe.MaskSetupContainer}, containerNames(initsOf(r)))
 	assert.Empty(t, plan.inputs)
 	assertSeedBuildScratch(t, r)
 }

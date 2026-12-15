@@ -1,9 +1,10 @@
 // Command continuo-dbt runs one dbt command of a team's dbt image, in the
 // image's own project or in a copy of it. It is a static program in continuo's
-// own image, never in the team's: a setup init container of that image runs
-// `continuo-dbt install /continuo-bin/continuo-dbt`, which copies the program
-// into the pod's shared continuo-bin folder, and the team container runs it
-// from there as its one plain command, never through a shell:
+// own image, never in the team's: the mask-setup init container of that image
+// runs `/mask install /continuo-bin`, which copies mask (cmd/mask) and the
+// program into the pod's shared continuo-bin folder, and the team container
+// runs it from there, under mask, as its one plain command, never through a
+// shell:
 //
 //	continuo-dbt [--workdir=DIR [--overlay=DIR [--delete-list=FILE]]
 //	             [--full-refresh=RELATION] [--seed-load=trino] [--empty-seed=ENGINE]
@@ -85,21 +86,18 @@
 // not understand its arguments, with that said on the termination message; 1
 // when another step failed. The reasons are values of continuo's
 // failure_reason vocabulary, which execution-controller reads back.
-//
-// `continuo-dbt install PATH` copies the program to PATH, readable and runnable
-// by every user, and exits 0, or 2 when it is not given exactly one path, or 1
-// when the copy fails.
 package main
 
 import (
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
+	"github.com/carolsimone/continuo/execution-controller/cmd/internal/child"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 )
 
@@ -148,10 +146,7 @@ func main() {
 // run is the program on argv, without the program's own name, and returns its
 // exit status.
 func run(argv []string) int {
-	if len(argv) > 0 && argv[0] == "install" {
-		return install(argv[1:])
-	}
-	relay := relaySignals()
+	relay := child.RelaySignals(syscall.SIGTERM, syscall.SIGINT)
 	opts, err := parseArgs(argv)
 	if err != nil {
 		writeTerminationMessage(err.Error())
@@ -176,7 +171,7 @@ func run(argv []string) int {
 // runSteps takes the program's steps for opts, running the command through
 // relay, and returns the command's exit status, or the error of the step that
 // stopped it.
-func runSteps(opts options, relay *signalRelay) (int, error) {
+func runSteps(opts options, relay *child.Relay) (int, error) {
 	if opts.compiledCode != "" {
 		if err := removeEarlierArchive(opts.compiledCode); err != nil {
 			return 0, err
@@ -232,7 +227,7 @@ func runSteps(opts options, relay *signalRelay) (int, error) {
 	if relation != "" {
 		env = withEnv(env, "CONTINUO_FULL_REFRESH_RELATION", relation)
 	}
-	if status := relay.run(opts.command, projectCopy, env); status != 0 {
+	if status := runCommand(relay, opts.command, projectCopy, env); status != 0 {
 		if seedLoad {
 			if err := explainFailedSeedLoad(project); err != nil {
 				return 0, err
@@ -293,47 +288,4 @@ func writeTerminationMessage(message string) {
 	if err := os.WriteFile(path, []byte(message), 0o644); err != nil { //nolint:gosec // G306: Kubernetes reads the termination message as another user
 		logger.Error("cannot write the termination message", "error", err)
 	}
-}
-
-// install copies the running program to the one path args names, readable and
-// runnable by every user.
-func install(args []string) int {
-	if len(args) != 1 {
-		logger.Error("continuo-dbt install takes one path", "args", args)
-		return usageExit
-	}
-	if err := installTo(args[0]); err != nil {
-		logger.Error("cannot install continuo-dbt", "path", args[0], "error", err)
-		return failedExit
-	}
-	return 0
-}
-
-func installTo(dest string) error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	src, err := os.Open(self) //nolint:gosec // G304: the running program itself
-	if err != nil {
-		return err
-	}
-	defer func() { _ = src.Close() }()
-	tmp := dest + ".partial"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755) //nolint:gosec // G302,G304: the program must be runnable by the team container's user
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, src); err != nil {
-		_ = out.Close()
-		return err
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-	// The umask may have taken bits away: the team container runs as another user.
-	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // G302: the program must be runnable by the team container's user
-		return err
-	}
-	return os.Rename(tmp, dest) //nolint:gosec // G703: dest is the path execution-controller's setup container names
 }

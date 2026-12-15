@@ -1365,6 +1365,16 @@ done
 # plus runs.taskTimeoutHours, 87300 seconds by default), and a team image prefix
 # or a repository of continuo's own images the worker cannot allow, fail the
 # install too. Each case is "<value>|<what the error says>".
+# worker.maskPatterns reaches the worker as the JSON list WORKER_MASK_PATTERNS:
+# none by default, and the patterns as set.
+mask_env() {
+  helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "$@" \
+    | uv run --project scripts python -c 'import sys,yaml; d=[d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"]=="Deployment" and d["metadata"]["name"]=="worker"][0]; print([e.get("value","") for e in d["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"]=="WORKER_MASK_PATTERNS"][0])'
+}
+got=$(mask_env)
+[ "$got" = '[]' ] || { echo "FAIL: worker.maskPatterns must reach the worker as an empty list by default, got: ${got}"; exit 1; }
+got=$(mask_env --set 'worker.maskPatterns={tok-[0-9a-f]+,acct=[0-9]+}')
+[ "$got" = '["tok-[0-9a-f]+","acct=[0-9]+"]' ] || { echo "FAIL: worker.maskPatterns must reach the worker as set, got: ${got}"; exit 1; }
 for bad in 'worker.recipes.scratchSizeLimit=63Mi|outside 64Mi to 1Ti' 'worker.recipes.scratchSizeLimit=1048577Mi|outside 64Mi to 1Ti' \
   'worker.recipes.scratchSizeLimit=1025Gi|outside 64Mi to 1Ti' 'worker.recipes.scratchSizeLimit=2Ti|outside 64Mi to 1Ti' \
   'worker.recipes.scratchSizeLimit=02000Gi|scratchSizeLimit' \

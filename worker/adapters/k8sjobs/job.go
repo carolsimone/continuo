@@ -49,6 +49,10 @@ type Settings struct {
 	// emptyDir (WORKER_SCRATCH_SIZE_LIMIT): Kubernetes evicts a pod whose
 	// folder outgrows it.
 	ScratchSizeLimitBytes int64
+	// MaskPatterns are the extra patterns mask masks in the output of each
+	// container with a secret role (WORKER_MASK_PATTERNS), Go regular
+	// expressions; none sets no value.
+	MaskPatterns []string
 }
 
 // Steps is how the worker's stage-in and stage-out steps run in a Job's pod:
@@ -172,11 +176,15 @@ func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) cor
 	if len(r.Inputs) > 0 {
 		spec.InitContainers = append(spec.InitContainers, stepContainer(s, r, attempt, expires, false))
 	}
+	secrets := secretVolumes(r, s.Rules.SecretRoles)
+	spec.Volumes = append(spec.Volumes, secrets.volumes...)
 	for _, c := range r.Containers {
+		out := container(c, s.Rules.SecretRoles, r.Job.Project)
+		withSecrets(&out, c, secrets, s.MaskPatterns)
 		if c.Init || len(r.Outputs) > 0 {
-			spec.InitContainers = append(spec.InitContainers, container(c, s.Rules.SecretRoles, r.Job.Project))
+			spec.InitContainers = append(spec.InitContainers, out)
 		} else {
-			spec.Containers = append(spec.Containers, container(c, s.Rules.SecretRoles, r.Job.Project))
+			spec.Containers = append(spec.Containers, out)
 		}
 	}
 	if len(r.Outputs) > 0 {
@@ -325,6 +333,74 @@ func container(c recipe.Container, roles secretroles.Map, project string) corev1
 		out.VolumeMounts = append(out.VolumeMounts, corev1.VolumeMount{Name: m.Scratch, MountPath: m.Path, ReadOnly: m.ReadOnly})
 	}
 	return out
+}
+
+// secretMounts are the volumes through which a pod's containers read their
+// roles' Secrets as files, and which volume each role of the recipe's project
+// is mounted from.
+type secretMounts struct {
+	volumes []corev1.Volume
+	byRole  map[recipe.Role]string
+}
+
+// secretVolumes are the Secret volumes of r's pod: one for each Secret, with
+// the keys its mapping names, of a role a container of r carries, named
+// recipe.SecretVolumePrefix and a number in the order the roles first appear,
+// readable by every user and mounted read-only. A role mapped without keys
+// gives the whole Secret, one mapped with keys only those keys; a plain value
+// of a mapping is no Secret and has no volume. Two containers, or two roles,
+// with one Secret and the same keys share its volume. The worker writes only
+// the Secret's name and never reads a value: mask reads the files, inside the
+// pod.
+func secretVolumes(r recipe.Recipe, roles secretroles.Map) secretMounts {
+	out := secretMounts{byRole: map[recipe.Role]string{}}
+	seen := map[string]string{}
+	readable := int32(0o444)
+	for _, c := range r.Containers {
+		for _, role := range c.Roles {
+			if _, done := out.byRole[role]; done {
+				continue
+			}
+			mapping, ok := roles.Find(r.Job.Project, role)
+			if !ok {
+				continue
+			}
+			source := corev1.SecretVolumeSource{SecretName: mapping.Secret, DefaultMode: &readable}
+			for _, k := range mapping.Keys {
+				source.Items = append(source.Items, corev1.KeyToPath{Key: k.Key, Path: k.Key})
+			}
+			id := mapping.Secret
+			for _, item := range source.Items {
+				id += "\x00" + item.Key
+			}
+			name, shared := seen[id]
+			if !shared {
+				name = recipe.SecretVolumePrefix + strconv.Itoa(len(out.volumes))
+				seen[id] = name
+				out.volumes = append(out.volumes, corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{Secret: &source}})
+			}
+			out.byRole[role] = name
+		}
+	}
+	return out
+}
+
+// withSecrets mounts, in out, the Secret of each role of c, read-only, where
+// mask reads it (recipe.Role.SecretsFolder), and, when c carries a role and
+// patterns are set, sets the extra masking patterns mask reads
+// (recipe.MaskPatternsEnv), as a JSON list, after every other value. A
+// container without a role gets neither.
+func withSecrets(out *corev1.Container, c recipe.Container, secrets secretMounts, patterns []string) {
+	for _, role := range c.Roles {
+		if name, ok := secrets.byRole[role]; ok {
+			out.VolumeMounts = append(out.VolumeMounts, corev1.VolumeMount{Name: name, MountPath: role.SecretsFolder(), ReadOnly: true})
+		}
+	}
+	if len(c.Roles) > 0 && len(patterns) > 0 {
+		// A list of strings always marshals.
+		raw, _ := json.Marshal(patterns)
+		out.Env = append(out.Env, corev1.EnvVar{Name: recipe.MaskPatternsEnv, Value: string(raw)})
+	}
 }
 
 // securityContext is a container's security context for profile: Kubernetes'

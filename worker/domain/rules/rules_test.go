@@ -29,6 +29,26 @@ var (
 	csvSourceRole = recipe.Role{Name: pkgmodel.SecretRoleCSVSource}
 )
 
+// maskSetup is the mask-setup step of a recipe: continuo's continuo-dbt
+// image copying mask and continuo-dbt into the continuo-bin folder.
+func maskSetup() recipe.Container {
+	return recipe.Container{Name: recipe.MaskSetupContainer, Init: true, Image: continuoDbt, Command: []string{"/mask", "install", "/continuo-bin"},
+		Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileNonroot}
+}
+
+// goldenNames are the names of every golden recipe of pkg/recipe/testdata.
+func goldenNames(t *testing.T) []string {
+	t.Helper()
+	paths, err := filepath.Glob(goldenDir + "*.recipe.json")
+	require.NoError(t, err)
+	require.NotEmpty(t, paths)
+	names := make([]string, 0, len(paths))
+	for _, p := range paths {
+		names = append(names, strings.TrimSuffix(filepath.Base(p), ".recipe.json"))
+	}
+	return names
+}
+
 // golden reads the golden recipe of the name from pkg/recipe/testdata.
 func golden(t *testing.T, name string) recipe.Recipe {
 	t.Helper()
@@ -80,9 +100,8 @@ func dbtTask() recipe.Recipe {
 		Job:     recipe.Job{Name: "prod-sales-fct-orders", Kind: recipe.KindTask, Project: project, StartTimeoutSeconds: 900, DeadlineSeconds: 3600},
 		Scratch: []string{"parse-cache", "work", "continuo-bin"},
 		Containers: []recipe.Container{
-			{Name: "continuo-dbt-setup", Init: true, Image: continuoDbt, Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
-				Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileNonroot},
-			{Name: "dbt-job", Image: teamImage, Command: []string{"/continuo-bin/continuo-dbt", "--", "dbt", "run"}, Roles: []recipe.Role{warehouseRole},
+			maskSetup(),
+			{Name: "dbt-job", Image: teamImage, Command: []string{"/continuo-bin/mask", "--", "/continuo-bin/continuo-dbt", "--", "dbt", "run"}, Roles: []recipe.Role{warehouseRole},
 				Mounts: []recipe.Mount{{Scratch: "parse-cache", Path: "/app/target"}, {Scratch: "work", Path: "/work"},
 					{Scratch: "continuo-bin", Path: "/continuo-bin", ReadOnly: true}},
 				Profile: recipe.ProfileBase},
@@ -223,7 +242,7 @@ func TestAFileAContainerOfTheTeamReadsMustMatchItsStampEvenBesideContinuosImage(
 	assert.Equal(t, []string{"candidate"}, keys(workerRules.Stamped(r)))
 
 	r = golden(t, "validation-python-csv")
-	r.Containers[0].Image = teamImage
+	r.Containers[len(r.Containers)-1].Image = teamImage
 	assert.Equal(t, []string{"candidate"}, keys(workerRules.Stamped(r)), "the runtime's command in a team's image is the team's code")
 
 	r = golden(t, "validation-dbt")

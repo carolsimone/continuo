@@ -45,17 +45,16 @@ func TestTheRecipeOfEachWorkerJobIsItsGoldenRecipe(t *testing.T) {
 	}
 }
 
-// A schema Job runs one plain command of the validation image, the op on the
-// candidate schema, with the project's login and nothing else: no storage
+// A schema Job runs one plain command of the validation image, under mask,
+// the op on the candidate schema, with the project's login and nothing else: no storage
 // keys, no SQL, no table. A dependents drop runs the drop op on the objects, under
 // the 55 seconds its seed load waits for it.
 func TestAWorkerJobRunsItsOpWithTheProjectsLoginAlone(t *testing.T) {
 	create, err := goldenBuilder().WorkerJobRecipe(model.ModeSchemaCreate, goldenWorkerJobs[0].job)
 	require.NoError(t, err)
-	require.Len(t, create.Containers, 1)
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "schema-job"}, containerNames(create.Containers))
 	c := create.Main()
-	assert.Equal(t, "schema-job", c.Name)
-	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, c.Command)
+	assert.Equal(t, maskedCommand("continuo-runtime", "validation-op"), c.Command)
 	assert.Equal(t, []recipe.Role{ownLogin}, c.Roles)
 	assert.ElementsMatch(t, []recipe.EnvVar{{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_e2e_rel_669e6eb5"},
 		{Name: "VALIDATION_OP", Value: "ensure_schema"}}, c.Env)

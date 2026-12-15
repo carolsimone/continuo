@@ -149,7 +149,8 @@ func TestTheJobOfEachGoldenRecipeIsItsGoldenJob(t *testing.T) {
 // worker's fixed rules: a Job in the worker's namespace that Kubernetes never
 // retries, a pod with no host network, process or IPC namespace, no host port
 // and no Kubernetes token, whose only volumes are empty scratch folders with
-// the worker's size limit, and whose every container runs under Kubernetes'
+// the worker's size limit and the Secrets of its roles, read-only, and whose
+// every container runs under Kubernetes'
 // Restricted settings (no privilege, no escalation, every capability dropped,
 // the RuntimeDefault seccomp profile, a user other than root) in the working
 // folder its image names.
@@ -165,6 +166,16 @@ func TestEveryGoldenRecipesJobKeepsTheWorkersFixedRules(t *testing.T) {
 		require.NotNil(t, spec.AutomountServiceAccountToken, name)
 		assert.False(t, *spec.AutomountServiceAccountToken, name)
 		for _, v := range spec.Volumes {
+			if v.Secret != nil {
+				require.NotNil(t, v.Secret.DefaultMode, "%s: volume %s", name, v.Name)
+				assert.Equal(t, int32(0o444), *v.Secret.DefaultMode, "%s: volume %s", name, v.Name)
+				for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
+					for _, m := range c.VolumeMounts {
+						assert.False(t, m.Name == v.Name && !m.ReadOnly, "%s: container %s mounts %s writable", name, c.Name, v.Name)
+					}
+				}
+				continue
+			}
 			require.NotNil(t, v.EmptyDir, "%s: volume %s", name, v.Name)
 			require.NotNil(t, v.EmptyDir.SizeLimit, "%s: volume %s", name, v.Name)
 			assert.Equal(t, int64(10<<30), v.EmptyDir.SizeLimit.Value(), "%s: volume %s", name, v.Name)

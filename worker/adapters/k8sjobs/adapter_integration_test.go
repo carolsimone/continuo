@@ -29,7 +29,9 @@ import (
 // folder and stage step of each kind of dbt task, each Python kind, each
 // release check leg, each schema Job and the dependents drop passes the API
 // server's validation, and the Job it keeps references the Secret of each
-// secret role its project maps, whole or by key, with the role's plain values.
+// secret role its project maps, whole or by key, with the role's plain values,
+// and mounts that Secret read-only where mask reads it, with the worker's
+// extra masking patterns, in each container that carries the role.
 func TestTheAPIServerAcceptsTheJobOfEachGoldenRecipe(t *testing.T) {
 	for _, name := range goldenCases(t) {
 		t.Run(name, func(t *testing.T) {
@@ -42,7 +44,59 @@ func TestTheAPIServerAcceptsTheJobOfEachGoldenRecipe(t *testing.T) {
 			got, err := admin.BatchV1().Jobs(s.Namespace).Get(context.Background(), r.Job.Name, metav1.GetOptions{})
 			require.NoError(t, err)
 			assertRoleSecrets(t, r, got)
+			assertRoleSecretMounts(t, r, got, s.MaskPatterns)
 		})
+	}
+}
+
+// assertRoleSecretMounts checks that each container of job that carries a
+// role mounts, read-only at the role's folder under recipe.SecretsRoot, a
+// volume of the Secret goldenSecretRoles maps the role to, holding only the
+// mapped keys when the mapping names keys, and gets the extra masking
+// patterns; a container without a role mounts no Secret and gets none.
+func assertRoleSecretMounts(t *testing.T, r recipe.Recipe, job *batchv1.Job, patterns []string) {
+	t.Helper()
+	spec := job.Spec.Template.Spec
+	volumes := map[string]corev1.Volume{}
+	for _, v := range spec.Volumes {
+		volumes[v.Name] = v
+	}
+	byName := map[string]corev1.Container{}
+	for _, c := range append(append([]corev1.Container{}, spec.InitContainers...), spec.Containers...) {
+		byName[c.Name] = c
+	}
+	for _, c := range r.Containers {
+		got := byName[c.Name]
+		mounts := map[string]corev1.VolumeMount{}
+		for _, m := range got.VolumeMounts {
+			if v, ok := volumes[m.Name]; ok && v.Secret != nil {
+				mounts[m.MountPath] = m
+			}
+		}
+		require.Len(t, mounts, len(c.Roles), "container %s mounts one Secret per role", c.Name)
+		for _, role := range c.Roles {
+			m, ok := mounts[role.SecretsFolder()]
+			require.True(t, ok, "container %s mounts the Secret of %s at %s", c.Name, role, role.SecretsFolder())
+			assert.True(t, m.ReadOnly, "container %s mounts the Secret of %s read-only", c.Name, role)
+			mapping, ok := goldenSecretRoles.Find(r.Job.Project, role)
+			require.True(t, ok)
+			source := volumes[m.Name].Secret
+			assert.Equal(t, mapping.Secret, source.SecretName, "container %s, role %s", c.Name, role)
+			keys := []string{}
+			for _, item := range source.Items {
+				keys = append(keys, item.Key)
+			}
+			want := []string{}
+			for _, k := range mapping.Keys {
+				want = append(want, k.Key)
+			}
+			assert.Equal(t, want, keys, "container %s, role %s: only the mapped keys", c.Name, role)
+		}
+		hasPatterns := false
+		for _, e := range got.Env {
+			hasPatterns = hasPatterns || e.Name == recipe.MaskPatternsEnv
+		}
+		assert.Equal(t, len(c.Roles) > 0 && len(patterns) > 0, hasPatterns, "container %s and the extra masking patterns", c.Name)
 	}
 }
 

@@ -286,27 +286,3 @@ func TestRun_ARelativeWorkdirFails(t *testing.T) {
 	assert.Equal(t, 1, exit.ExitCode())
 	assert.Contains(t, string(out), "the workdir work is not an absolute path")
 }
-
-// install copies the program to a path, readable and runnable by every user,
-// so a setup init container of continuo's image hands it to the team's
-// container in one plain command.
-func TestRun_InstallCopiesTheProgramRunnableByEveryUser(t *testing.T) {
-	dest := filepath.Join(t.TempDir(), "continuo-bin", "continuo-dbt")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0o750))
-
-	assert.Equal(t, 0, run([]string{"install", dest}))
-
-	self, err := os.Executable()
-	require.NoError(t, err)
-	want, err := os.ReadFile(self) //nolint:gosec // G304: the test binary itself
-	require.NoError(t, err)
-	got, err := os.ReadFile(dest) //nolint:gosec // G304: the file the test just installed
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
-	assert.Equal(t, os.FileMode(0o755), modeOf(t, dest))
-}
-
-func TestRun_InstallNeedsExactlyOnePath(t *testing.T) {
-	assert.Equal(t, 2, run([]string{"install"}))
-	assert.Equal(t, 2, run([]string{"install", "/a", "/b"}))
-}

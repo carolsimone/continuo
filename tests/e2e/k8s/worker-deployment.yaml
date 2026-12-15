@@ -151,8 +151,9 @@ spec:
               value: "/worker-files"
             # continuo's own images the worker's rules know, as
             # execution-controller names them in its recipes (its service in
-            # docker-compose.yml): continuo-dbt's, whose
-            # install step is the worker's own copy of the program, and the
+            # docker-compose.yml): continuo-dbt's, whose mask-setup step
+            # (`/mask install`) is the worker's own copy of mask and
+            # continuo-dbt, and the
             # validation runtime's, which reads a file continuo's side wrote
             # only as data. Each is written by tag for people to read; the
             # scripts that apply this manifest name it by the digest setup
@@ -168,6 +169,11 @@ spec:
             # from warehouse-logins.sh.
             - name: WORKER_SECRET_ROLES
               value: '${WORKER_SECRET_ROLES}'
+            # The extra patterns mask masks in the output of each container
+            # with a secret role: the marker the e2e model ftable_print_secret
+            # prints (mask_test.go).
+            - name: WORKER_MASK_PATTERNS
+              value: '["e2e-mask-marker-[0-9]+"]'
             # The ConfigMap of the customer's policy file (worker-policy.yaml),
             # which the worker watches by name.
             - name: WORKER_POLICY_CONFIGMAP

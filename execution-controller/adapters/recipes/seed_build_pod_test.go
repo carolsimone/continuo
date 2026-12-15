@@ -24,8 +24,8 @@ func TestSeedBuildPod_TeamImageDbtSeedIntoCandidate(t *testing.T) {
 	}
 	ctr := legRecipeOf(t, c, seedBuildLeg, p).Main()
 	assert.Equal(t, "carolsimone/core:abc123", ctr.Image) // team image, not dbt-base
-	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--",
-		"dbt", "seed", "--select", "fx"}, ctr.Command)
+	assert.Equal(t, maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--",
+		"dbt", "seed", "--select", "fx"), ctr.Command)
 	assert.Equal(t, "_candidate_r", envOf(ctr, "DBT_TARGET_SCHEMA"))
 }
 
@@ -67,8 +67,8 @@ func TestSeedBuildPod_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 	require.NoError(t, err)
 	spec := plan.pod.recipe()
 
-	require.Equal(t, []string{"continuo-dbt-setup", "overlay"}, containerNames(initsOf(spec)),
-		"the setup step copies continuo-dbt from continuo's image, then the overlay is laid out")
+	require.Equal(t, []string{recipe.MaskSetupContainer, "overlay"}, containerNames(initsOf(spec)),
+		"the setup step copies mask and continuo-dbt from continuo's image, then the overlay is laid out")
 	assert.Equal(t, []recipe.File{{ID: "overlay", Scratch: "shared", Name: "overlay.tar.gz", CacheKey: "overlay/core/verify-rel-1-core-a1"}},
 		plan.inputs, "the worker stages the overlay, required, into the shared folder, one copy for every Job of the release")
 	assert.Equal(t, p.SourceOverlayURI, plan.files["overlay"].Location)
@@ -84,9 +84,9 @@ func TestSeedBuildPod_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 	assert.Len(t, overlay.Env, 3, "the overlay container holds no storage keys")
 
 	team := spec.Main()
-	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
-		"--delete-list=/shared/overlay-delete-paths", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"}, team.Command,
-		"one plain command: continuo-dbt runs the seed command against a copy that holds the overlay, never against the image's own project dir")
+	assert.Equal(t, maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
+		"--delete-list=/shared/overlay-delete-paths", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"), team.Command,
+		"one plain command: continuo-dbt, under mask, runs the seed command against a copy that holds the overlay, never against the image's own project dir")
 
 	assert.Contains(t, mountsOf(team), "shared /shared", "the team container must see /shared to read the overlay")
 	assert.Contains(t, mountsOf(team), "workdir-dbt-job /work", "the team container needs a writable workdir to stage into")
@@ -104,7 +104,7 @@ func TestSeedBuildPod_OverlayAndParseCacheCoexist(t *testing.T) {
 	require.NoError(t, err)
 	spec := plan.pod.recipe()
 
-	assert.Equal(t, []string{"continuo-dbt-setup", "overlay"}, containerNames(initsOf(spec)))
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "overlay"}, containerNames(initsOf(spec)))
 	ids := []string{}
 	for _, f := range plan.inputs {
 		ids = append(ids, f.ID)
@@ -120,15 +120,15 @@ func TestSeedBuildPod_OverlayAndParseCacheCoexist(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, mountNames)
-	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
-		"--delete-list=/shared/overlay-delete-paths", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"}, spec.Main().Command)
+	assert.Equal(t, maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
+		"--delete-list=/shared/overlay-delete-paths", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"), spec.Main().Command)
 	assert.Equal(t, "/work/project/target", envOf(spec.Main(), "DBT_TARGET_PATH"),
 		"dbt writes its target into continuo-dbt's copy of the project, which holds the staged parse cache")
 }
 
 // A seed build of a release without a fix's source overlay: the setup step
-// copies continuo-dbt, and the dbt container runs the seed command through it
-// with the empty seed load, with the project's login and its scratch folders
+// copies mask and continuo-dbt, and the dbt container runs the seed command
+// through continuo-dbt, under mask, with the empty seed load, with the project's login and its scratch folders
 // for its target, its log, the workdir, the program and its temporary files.
 // A fix's overlay is additive, never a rewrite of it.
 func TestSeedBuildPod_NoOverlayIsTheOrdinarySeedBuild(t *testing.T) {
@@ -146,15 +146,15 @@ func TestSeedBuildPod_NoOverlayIsTheOrdinarySeedBuild(t *testing.T) {
 
 	assert.Equal(t, recipe.Recipe{
 		Version: recipe.Version,
-		Scratch: []string{"parse-cache", "dbt-logs", "workdir-dbt-job", "continuo-bin", "tmp-continuo-dbt-setup", "tmp-dbt-job"},
+		Scratch: []string{"parse-cache", "dbt-logs", "workdir-dbt-job", "continuo-bin", "tmp-mask-setup", "tmp-dbt-job"},
 		Containers: []recipe.Container{{
-			Name: "continuo-dbt-setup", Init: true, Image: "ghcr.io/carolsimone/continuo-dbt:v1",
-			Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
-			Mounts:  []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}, {Scratch: "tmp-continuo-dbt-setup", Path: "/tmp"}},
+			Name: recipe.MaskSetupContainer, Init: true, Image: "ghcr.io/carolsimone/continuo-dbt:v1",
+			Command: []string{"/mask", "install", "/continuo-bin"},
+			Mounts:  []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}, {Scratch: "tmp-mask-setup", Path: "/tmp"}},
 			Profile: recipe.ProfileNonroot,
 		}, {
 			Name: "dbt-job", Image: "carolsimone/core:abc123",
-			Command: []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"},
+			Command: maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"),
 			Env: []recipe.EnvVar{
 				{Name: "RELEASE_ID", Value: "rel-1"}, {Name: "NODE_ID", Value: "seed.core.fx"},
 				{Name: "PROJECT_NAME", Value: "core"}, {Name: "SCHEMA", Value: "analytics"},
@@ -191,7 +191,7 @@ func TestSeedBuildPod_RunsAReportDependentsCheckAgainstProduction(t *testing.T) 
 	inits := initsOf(spec)
 	pre := inits[len(inits)-1]
 	assert.Equal(t, model.DependentsCheckContainer, pre.Name)
-	assert.Equal(t, []string{"continuo-dbt-setup", model.DependentsCheckContainer}, containerNames(inits),
+	assert.Equal(t, []string{recipe.MaskSetupContainer, model.DependentsCheckContainer}, containerNames(inits),
 		"the worker, not an init container, stages the parse cache")
 	assert.Subset(t, pre.Env, []recipe.EnvVar{
 		{Name: "VALIDATION_OP", Value: "dependents_check"},
@@ -207,7 +207,7 @@ func TestSeedBuildPod_RunsAReportDependentsCheckAgainstProduction(t *testing.T) 
 
 // The seed-build leg runs its dependents check in report mode, whatever the
 // request says, and the runner exits 0 there by itself, so the container runs
-// it as its one plain command.
+// it as its one plain command, under mask.
 func TestSeedBuildPod_RunsTheDependentsCheckInReportModeAsAPlainCommand(t *testing.T) {
 	setDependentsCheckEnv(t)
 	p := seedBuildParams()
@@ -216,7 +216,7 @@ func TestSeedBuildPod_RunsTheDependentsCheckInReportModeAsAPlainCommand(t *testi
 	require.NoError(t, err)
 	inits := initsOf(spec)
 	pre := inits[len(inits)-1]
-	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, pre.Command)
+	assert.Equal(t, maskedCommand("continuo-runtime", "validation-op"), pre.Command)
 	assert.Contains(t, pre.Env, recipe.EnvVar{Name: "DEPENDENTS_CHECK_MODE", Value: "report"})
 	assert.Equal(t, seedreload.CheckMode, p.DependentsCheck.Mode, "the request's own dependents check is left as it was")
 }
@@ -229,7 +229,7 @@ func TestSeedBuildPod_TheDependentsCheckRunsAfterEveryOtherInitContainer(t *test
 	p.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.LateBinding, Relation: "analytics.fx"}
 	spec, err := seedBuildRecipe(p, []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"continuo-dbt-setup", "overlay", model.DependentsCheckContainer}, containerNames(initsOf(spec)))
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "overlay", model.DependentsCheckContainer}, containerNames(initsOf(spec)))
 
 	spec, err = seedBuildRecipe(seedOverlayParams(), []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)

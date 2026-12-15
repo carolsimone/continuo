@@ -139,7 +139,7 @@ func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
 	for _, c := range spec.InitContainers {
 		names = append(names, c.Name)
 	}
-	assert.Equal(t, []string{"stage-in", "dbt-job"}, names, "the recipe's main container runs as the last init container")
+	assert.Equal(t, []string{"stage-in", "mask-setup", "dbt-job"}, names, "the recipe's main container runs as the last init container")
 	require.Len(t, spec.Containers, 1)
 	out := spec.Containers[0]
 	assert.Equal(t, "stage-out", out.Name)

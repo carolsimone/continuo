@@ -33,6 +33,11 @@ var workerRuleBreaks = []struct {
 	{model.WorkerRefusalDeadlineOverCap,
 		`jsonb_set(recipe, '{job,deadline_seconds}', '612001')`,
 		"refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)"},
+	// The dbt container's command without its first two words, the mask
+	// wrapper and its separator: it would print a secret unmasked.
+	{model.WorkerRefusalMaskMissing,
+		`jsonb_set(recipe, '{containers,-1,command}', (recipe #> '{containers,-1,command}') - 0 - 0)`,
+		"refused (mask_missing): container dbt-job carries the role warehouse and does not run its command under mask"},
 }
 
 // workerRecordLine is one line of the worker's local record.

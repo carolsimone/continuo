@@ -90,11 +90,12 @@ func TestEveryGoldenRecipePassesTheStartingPolicyFile(t *testing.T) {
 	}
 }
 
-// continuoDbtOf is the image of r's copy step of continuo-dbt, the image the
-// chart names CONTINUO_DBT_IMAGE, or "" when r has none.
+// continuoDbtOf is the image of r's mask-setup step, which copies mask and
+// continuo-dbt into the pod, the image the chart names CONTINUO_DBT_IMAGE, or
+// "" when r has none.
 func continuoDbtOf(r recipe.Recipe) string {
 	for _, c := range r.Containers {
-		if len(c.Command) == 3 && c.Command[0] == "/continuo-dbt" && c.Command[1] == "install" {
+		if c.Name == recipe.MaskSetupContainer {
 			return c.Image
 		}
 	}

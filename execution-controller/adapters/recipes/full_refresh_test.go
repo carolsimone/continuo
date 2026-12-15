@@ -34,9 +34,10 @@ func overridingSeedParams() taskParams {
 func teamEnv(c recipe.Container) map[string]string { return envMap(c.Env) }
 
 // The team container of a load that overrides the seed's full refresh setting
-// runs one plain command, continuo-dbt from continuo's own image, which copies the
-// project into the workdir, adds its full refresh macro for the seed's relation,
-// runs the team's own seed command there and checks that dbt created the table.
+// runs one plain command, continuo-dbt from continuo's own image under mask,
+// which copies the project into the workdir, adds its full refresh macro for
+// the seed's relation, runs the team's own seed command there and checks that
+// dbt created the table.
 // The dependents check still runs last before it, and the recipe carries no
 // macro and no script.
 func TestDbtTaskPod_ALoadThatOverridesTheFullRefreshSettingRunsContinuoDbt(t *testing.T) {
@@ -48,8 +49,8 @@ func TestDbtTaskPod_ALoadThatOverridesTheFullRefreshSettingRunsContinuoDbt(t *te
 	inits := initsOf(r)
 	assert.Equal(t, model.DependentsCheckContainer, inits[len(inits)-1].Name)
 	team := r.Main()
-	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur", "--",
-		"customname-dbt", "seed", "--select", "seed_fx_rates_eur"}, team.Command)
+	assert.Equal(t, maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur", "--",
+		"customname-dbt", "seed", "--select", "seed_fx_rates_eur"), team.Command)
 
 	env := teamEnv(team)
 	assert.Equal(t, "/work/project/target", env["DBT_TARGET_PATH"], "dbt writes its run results where continuo-dbt reads them")
@@ -72,20 +73,20 @@ func TestDbtTaskPod_TheOverrideNamesTheSeedCommandsProjectDir(t *testing.T) {
 	seedCmd := []string{"dbt", "seed", "--project-dir=dbt", "--select", "seed_fx_rates_eur"}
 	r, err := dbtTaskRecipe(overridingSeedParams(), seedCmd, "/project/dbt/target/partial_parse.msgpack")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur",
-		"--project-dir=dbt", "--", "dbt", "seed", "--project-dir=dbt", "--select", "seed_fx_rates_eur"}, r.Main().Command)
+	assert.Equal(t, maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur",
+		"--project-dir=dbt", "--", "dbt", "seed", "--project-dir=dbt", "--select", "seed_fx_rates_eur"), r.Main().Command)
 }
 
-// A seed's load that overrides nothing runs the team's command as it is, with
-// dbt's target in the project's own target folder, the scratch folder that
-// holds the parse cache, rather than in a copy of the project.
+// A seed's load that overrides nothing runs the team's command as it is, under
+// mask, with dbt's target in the project's own target folder, the scratch
+// folder that holds the parse cache, rather than in a copy of the project.
 func TestDbtTaskPod_ALoadThatOverridesNothingRunsTheCommandAsItIs(t *testing.T) {
 	setDependentsCheckEnv(t)
 	p := overridingSeedParams()
 	p.OverridesFullRefreshSetting = false
 	r, err := dbtTaskRecipe(p, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, r.Main().Command)
+	assert.Equal(t, maskedCommand("dbt", "seed", "--select", "seed_fx_rates_eur"), r.Main().Command)
 	assert.Equal(t, "/project/target", teamEnv(r.Main())["DBT_TARGET_PATH"])
 }
 
@@ -101,7 +102,7 @@ func TestTaskRecipe_TheOverrideOfTheFullRefreshSettingReachesItsRecipe(t *testin
 	require.NoError(t, err)
 
 	team := plan.Recipe.Main()
-	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.fx_rates_eur"}, team.Command[:3],
+	assert.Equal(t, maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.fx_rates_eur"), team.Command[:5],
 		"the dependents check's relation, which an alias makes differ from the table name")
 }
 

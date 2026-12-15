@@ -1,0 +1,159 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const password = "S3cr3t!pa ss/word"
+
+func newTestMasker(t *testing.T, values []string, patterns ...string) *masker {
+	t.Helper()
+	var compiled []*regexp.Regexp
+	for _, p := range patterns {
+		compiled = append(compiled, regexp.MustCompile(p))
+	}
+	return newMasker(values, compiled)
+}
+
+func TestTheMaskerReplacesAValueAndItsEncodedForms(t *testing.T) {
+	m := newTestMasker(t, []string{password})
+	for name, form := range map[string]string{
+		"as it is":          password,
+		"Base64":            base64.StdEncoding.EncodeToString([]byte(password)),
+		"Base64 unpadded":   base64.RawStdEncoding.EncodeToString([]byte(password)),
+		"URL Base64":        base64.URLEncoding.EncodeToString([]byte(password)),
+		"URL Base64 no pad": base64.RawURLEncoding.EncodeToString([]byte(password)),
+		"query escaped":     url.QueryEscape(password),
+		"path escaped":      url.PathEscape(password),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := m.mask("connecting with " + form + " to the warehouse")
+			assert.Equal(t, "connecting with [MASKED] to the warehouse", got)
+		})
+	}
+}
+
+func TestTheMaskerFindsAValueInsideALongerBase64Text(t *testing.T) {
+	m := newTestMasker(t, []string{password})
+	for _, prefix := range []string{"user:", "a user:", "the user:"} {
+		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
+			blob := enc.EncodeToString([]byte(prefix + password + "@db.acme.internal"))
+			got := m.mask("Authorization: Basic " + blob)
+			assert.Contains(t, got, "[MASKED]", "prefix %q", prefix)
+			// No run of the value's encoding is left that decodes back to the value.
+			assert.NotContains(t, got, enc.EncodeToString([]byte(password))[:8], "prefix %q", prefix)
+		}
+	}
+}
+
+func TestTheMaskerLeavesAValueShorterThanEightCharactersAlone(t *testing.T) {
+	m := newTestMasker(t, []string{"5432", "postgres", "1234567"})
+	assert.Equal(t, "host db:5432, user [MASKED], pin 1234567", m.mask("host db:5432, user postgres, pin 1234567"))
+}
+
+func TestTheMaskerMasksAPasswordThatHoldsTheUserNameWhole(t *testing.T) {
+	m := newTestMasker(t, []string{"continuo_wh_service_1", "local-continuo_wh_service_1"})
+	assert.Equal(t, "login [MASKED] with [MASKED]", m.mask("login continuo_wh_service_1 with local-continuo_wh_service_1"))
+}
+
+func TestTheMaskerMasksAValueWithAndWithoutItsTrailingNewline(t *testing.T) {
+	m := newTestMasker(t, []string{password + "\n"})
+	assert.Equal(t, "a [MASKED] b", m.mask("a "+password+" b"))
+	assert.Equal(t, "a [MASKED]b", m.mask("a "+password+"\nb"))
+}
+
+func TestTheMaskerMasksEveryMatchOfAnExtraPattern(t *testing.T) {
+	m := newTestMasker(t, nil, `tok-[0-9a-f]{6}`)
+	assert.Equal(t, "first [MASKED], then [MASKED].", m.mask("first tok-12ab3f, then tok-ffffff."))
+}
+
+func TestAWriterMasksASecretSplitAcrossTwoWrites(t *testing.T) {
+	var out bytes.Buffer
+	w := newMaskingWriter(&out, newTestMasker(t, []string{password}), 1<<16)
+	line := "dbt connects with " + password + "\n"
+	cut := strings.Index(line, password) + 4
+	_, err := w.Write([]byte(line[:cut]))
+	require.NoError(t, err)
+	_, err = w.Write([]byte(line[cut:]))
+	require.NoError(t, err)
+	require.NoError(t, w.Flush())
+	assert.Equal(t, "dbt connects with [MASKED]\n", out.String())
+}
+
+func TestAWriterWritesEachLineOnceItEnds(t *testing.T) {
+	var out bytes.Buffer
+	w := newMaskingWriter(&out, newTestMasker(t, []string{password}), 1<<16)
+	_, err := w.Write([]byte("one\ntwo " + password + "\nthree"))
+	require.NoError(t, err)
+	assert.Equal(t, "one\ntwo [MASKED]\n", out.String(), "a line with no newline yet waits")
+	require.NoError(t, w.Flush())
+	assert.Equal(t, "one\ntwo [MASKED]\nthree", out.String(), "the last line is written at the end")
+}
+
+func TestAWriterCutsALongLineWithoutCuttingASecret(t *testing.T) {
+	const limit = 64
+	for offset := 0; offset < limit+len(password); offset++ {
+		var out bytes.Buffer
+		w := newMaskingWriter(&out, newTestMasker(t, []string{password}), limit)
+		text := strings.Repeat("x", offset) + password + strings.Repeat("y", 3*limit)
+		for i := 0; i < len(text); i += 7 {
+			_, err := w.Write([]byte(text[i:min(i+7, len(text))]))
+			require.NoError(t, err)
+		}
+		require.NoError(t, w.Flush())
+		want := strings.Repeat("x", offset) + "[MASKED]" + strings.Repeat("y", 3*limit)
+		require.Equal(t, want, out.String(), "the secret at offset %d", offset)
+	}
+}
+
+func TestTheSecretsAreReadFromEveryRoleFolderAsKubernetesLaysThemOut(t *testing.T) {
+	root := t.TempDir()
+	// Kubernetes writes a Secret volume as a timestamped folder, a ..data link
+	// to it and one link per key into ..data.
+	for role, keys := range map[string]map[string]string{
+		"warehouse":                     {"POSTGRES_PASSWORD": "pg-password-1", "POSTGRES_PORT": "5432"},
+		"api_secret/continuo-api-probe": {"API_TOKEN": "api-token-123"},
+	} {
+		dir := filepath.Join(root, role)
+		stamped := filepath.Join(dir, "..2026_12_16_10_00_00.000000001")
+		require.NoError(t, os.MkdirAll(stamped, 0o755))
+		require.NoError(t, os.Symlink(filepath.Base(stamped), filepath.Join(dir, "..data")))
+		for key, value := range keys {
+			require.NoError(t, os.WriteFile(filepath.Join(stamped, key), []byte(value), 0o600))
+			require.NoError(t, os.Symlink(filepath.Join("..data", key), filepath.Join(dir, key)))
+		}
+	}
+	values, err := readSecretValues(root)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"pg-password-1", "5432", "api-token-123"}, values)
+}
+
+func TestAMissingSecretsFolderIsAnError(t *testing.T) {
+	_, err := readSecretValues(filepath.Join(t.TempDir(), "absent"))
+	require.Error(t, err)
+}
+
+func TestTheExtraPatternsAreAJSONListOfRegularExpressions(t *testing.T) {
+	got, err := parsePatterns(`["tok-[0-9]+", "key=\\w+"]`)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	_, err = parsePatterns(`["x*"]`)
+	require.Error(t, err, "a pattern that matches an empty text")
+	none, err := parsePatterns("")
+	require.NoError(t, err)
+	assert.Empty(t, none)
+	_, err = parsePatterns(`["("]`)
+	require.Error(t, err)
+	_, err = parsePatterns(`not json`)
+	require.Error(t, err)
+}

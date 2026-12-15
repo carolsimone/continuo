@@ -71,7 +71,7 @@ func TestTaskRecipe_UsesProjectDialect(t *testing.T) {
 	b := newDialectTestBuilder(t, customNameDialectYAML)
 	plan, err := b.TaskRecipe(dialectTask("customname", "orders", pkg_model.NodeTypeDbtModel, pkg_model.OperationRun))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"customname-dbt", "run", "--select", "orders"}, plan.Recipe.Main().Command)
+	assert.Equal(t, maskedCommand("customname-dbt", "run", "--select", "orders"), plan.Recipe.Main().Command)
 }
 
 func TestTaskRecipe_UnknownProjectUsesBuiltin(t *testing.T) {
@@ -79,7 +79,7 @@ func TestTaskRecipe_UnknownProjectUsesBuiltin(t *testing.T) {
 	b := newDialectTestBuilder(t, customNameDialectYAML)
 	plan, err := b.TaskRecipe(dialectTask("service-1", "orders", pkg_model.NodeTypeDbtModel, pkg_model.OperationRun))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"dbt", "run", "--select", "orders"}, plan.Recipe.Main().Command)
+	assert.Equal(t, maskedCommand("dbt", "run", "--select", "orders"), plan.Recipe.Main().Command)
 }
 
 func TestSeedBuildPod_UsesSeedBuildTemplate_AndKeepsEnv(t *testing.T) {
@@ -91,15 +91,15 @@ func TestSeedBuildPod_UsesSeedBuildTemplate_AndKeepsEnv(t *testing.T) {
 		CandidateSchema: "_candidate_rel1",
 	}).Main()
 	assert.Equal(t,
-		[]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--",
-			"customname-dbt", "seed", "--select", "fx", "--schema", "_candidate_rel1"},
+		maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--",
+			"customname-dbt", "seed", "--select", "fx", "--schema", "_candidate_rel1"),
 		main.Command, "continuo-dbt runs the project's own seed_build command with no rows")
 	assert.Equal(t, "_candidate_rel1", envOf(main, "DBT_TARGET_SCHEMA"),
 		"DBT_TARGET_SCHEMA stays injected even with a seed_build template")
 }
 
 // The compile container runs the project's own compile command as it is,
-// through continuo-dbt: no shell reads it, so a manifest path with a space
+// through continuo-dbt under mask: no shell reads it, so a manifest path with a space
 // needs no quoting, and dbt writes the manifest into the scratch folder
 // whatever manifest_path says, where continuo-dbt reads it.
 func TestCompilePod_RunsTheProjectsCompileCommand(t *testing.T) {
@@ -110,7 +110,7 @@ func TestCompilePod_RunsTheProjectsCompileCommand(t *testing.T) {
 		ImageTag: "v1", ManifestS3URI: "s3://b/customname/rel1/manifest.json",
 	})
 	compile := containerNamed(t, spec, "compile")
-	assert.Equal(t, slices.Concat([]string{"/continuo-bin/continuo-dbt"}, archiveSteps,
+	assert.Equal(t, slices.Concat(maskedCommand("/continuo-bin/continuo-dbt"), archiveSteps,
 		[]string{"--", "customname-dbt", "compile", "--profiles-dir", "/project"}), compile.Command)
 	assert.Equal(t, "/compile-target", envOf(compile, "DBT_TARGET_PATH"))
 	assert.Contains(t, compile.Command, "--manifest=/compile-target/manifest.json")
@@ -121,7 +121,7 @@ func TestTaskRecipe_TestOperation_RunsDbtTest(t *testing.T) {
 	b := newDialectTestBuilder(t, "")
 	plan, err := b.TaskRecipe(dialectTask("service-1", "orders", pkg_model.NodeTypeDbtModel, pkg_model.OperationTest))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"dbt", "test", "--select", "orders"}, plan.Recipe.Main().Command)
+	assert.Equal(t, maskedCommand("dbt", "test", "--select", "orders"), plan.Recipe.Main().Command)
 }
 
 func TestCompilePod_DefaultsToThePlainDbtCompile(t *testing.T) {
@@ -132,6 +132,8 @@ func TestCompilePod_DefaultsToThePlainDbtCompile(t *testing.T) {
 		ImageTag: "v1", ManifestS3URI: "s3://b/svc/rel1/manifest.json",
 	})
 	command := containerNamed(t, spec, "compile").Command
+	// Past mask's separator, then past continuo-dbt's.
+	command = command[slices.Index(command, "--")+1:]
 	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, command[slices.Index(command, "--")+1:],
 		"continuo-dbt runs the plain dbt compile")
 }
@@ -141,7 +143,7 @@ func TestTaskRecipe_FullRefresh_UsesProjectTemplate(t *testing.T) {
 	b := newDialectTestBuilder(t, "")
 	plan, err := b.TaskRecipe(dialectTask("service-1", "orders", pkg_model.NodeTypeDbtModel, pkg_model.OperationFullRefresh))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"dbt", "run", "--full-refresh", "--select", "orders"}, plan.Recipe.Main().Command)
+	assert.Equal(t, maskedCommand("dbt", "run", "--full-refresh", "--select", "orders"), plan.Recipe.Main().Command)
 }
 
 // A seed full refresh against a block that has no seed_full_refresh —

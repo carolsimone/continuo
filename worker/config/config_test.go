@@ -36,7 +36,7 @@ func setRequired(t *testing.T) {
 	t.Setenv("WORKER_ALLOWED_IMAGES", "ghcr.io/carolsimone,acme")
 	t.Setenv("WORKER_SECRET_ROLES", "")
 	t.Setenv("WORKER_POLICY_CONFIGMAP", "continuo-worker-policy")
-	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS"} {
+	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS", "WORKER_MASK_PATTERNS"} {
 		t.Setenv(key, "")
 	}
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
@@ -624,4 +624,40 @@ func TestLoad_TheNameOfThePolicyConfigMapIsRequired(t *testing.T) {
 	v = &pkgconfig.Validator{}
 	config.Load(v)
 	assert.Contains(t, v.Missing(), "WORKER_POLICY_CONFIGMAP")
+}
+
+// WORKER_MASK_PATTERNS is a JSON list of Go regular expressions, the extra
+// patterns mask masks in each container with a role; unset or an empty list
+// sets none.
+func TestLoad_ReadsTheExtraMaskingPatterns(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WORKER_MASK_PATTERNS", `["tok-[0-9a-f]{32}", "acct=\\d+"]`)
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	require.Empty(t, v.Missing())
+	assert.Equal(t, []string{"tok-[0-9a-f]{32}", `acct=\d+`}, cfg.MaskPatterns)
+
+	for _, unset := range []string{"", "[]"} {
+		setRequired(t)
+		t.Setenv("WORKER_MASK_PATTERNS", unset)
+		v = &pkgconfig.Validator{}
+		cfg = config.Load(v)
+		require.Empty(t, v.Missing())
+		assert.Empty(t, cfg.MaskPatterns, "%q sets no pattern", unset)
+	}
+}
+
+// A pattern mask could not honour stops the worker at start-up, naming the
+// setting: one that does not compile, one that matches an empty text (it
+// would mask between every two characters), or a value that is no JSON list
+// of texts.
+func TestLoad_RefusesMaskingPatternsMaskCannotHonour(t *testing.T) {
+	for _, bad := range []string{`["("]`, `["x*"]`, `tok-1`, `[1]`} {
+		setRequired(t)
+		t.Setenv("WORKER_MASK_PATTERNS", bad)
+		v := &pkgconfig.Validator{}
+		config.Load(v)
+		require.Len(t, v.Missing(), 1, bad)
+		assert.Contains(t, v.Missing()[0], "WORKER_MASK_PATTERNS", bad)
+	}
 }

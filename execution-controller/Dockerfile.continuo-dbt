@@ -1,7 +1,9 @@
-# continuo-dbt: the static program a team container of a dbt Job runs as its
-# one plain command (execution-controller/cmd/continuo-dbt). The image holds
-# the program alone; the Job's continuo-dbt-setup init container runs
-# `/continuo-dbt install /continuo-bin/continuo-dbt`, which copies it into the
+# continuo-dbt: continuo's two static programs that run inside a team's Job
+# container, mask (execution-controller/cmd/mask), which masks every secret
+# value in a command's output, and continuo-dbt
+# (execution-controller/cmd/continuo-dbt), which a dbt container runs as its one
+# plain command. The image holds the two programs alone; the Job's mask-setup
+# init container runs `/mask install /continuo-bin`, which copies both into the
 # pod, so a team's own image needs nothing of continuo's.
 ARG BASE_IMAGE=ghcr.io/carolsimone/continuo-base:v1
 FROM --platform=$BUILDPLATFORM ${BASE_IMAGE} AS builder
@@ -30,26 +32,32 @@ COPY worker/go.mod worker/go.sum ./worker/
 # Download dependencies into an image layer keyed on the go.mod files.
 RUN go mod download
 
-# The program imports only pkg/domain/model, pkg/recipe and pkg/warehouse, so
-# only its own folder and those packages are copied: the image rebuilds only
-# when one of them changes (TestTheImageCopiesEveryPackageOfPkgTheProgramImports
-# in cmd/continuo-dbt fails on an import this list misses).
+# The programs import only pkg/domain/model, pkg/recipe, pkg/warehouse and
+# cmd/internal/child, so only their own folders and those packages are copied:
+# the image rebuilds only when one of them changes
+# (TestTheImageCopiesEveryPackageOfPkgTheProgramImports in cmd/continuo-dbt and
+# TestTheImageBuildsMaskWithEveryPackageItImports in cmd/mask fail on an import
+# this list misses).
 COPY pkg/domain/model/ ./pkg/domain/model/
 COPY pkg/recipe/ ./pkg/recipe/
 COPY pkg/warehouse/ ./pkg/warehouse/
+COPY execution-controller/cmd/internal/child/ ./execution-controller/cmd/internal/child/
 COPY execution-controller/cmd/continuo-dbt/ ./execution-controller/cmd/continuo-dbt/
+COPY execution-controller/cmd/mask/ ./execution-controller/cmd/mask/
 
-# A static binary, for the team container's architecture, that needs nothing
-# from the image it runs in.
+# Static binaries, for the team container's architecture, that need nothing
+# from the image they run in.
 WORKDIR /app/execution-controller
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /app/bin/continuo-dbt ./cmd/continuo-dbt
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /app/bin/continuo-dbt ./cmd/continuo-dbt && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /app/bin/mask ./cmd/mask
 
 FROM scratch
 
 COPY --from=builder --chmod=755 /app/bin/continuo-dbt /continuo-dbt
+COPY --from=builder --chmod=755 /app/bin/mask /mask
 
-# The setup step only copies the program out: run unprivileged.
+# The setup step only copies the programs out: run unprivileged.
 USER 65532:65532
 
 ENTRYPOINT ["/continuo-dbt"]

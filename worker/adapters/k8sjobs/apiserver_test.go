@@ -52,7 +52,7 @@ func newWorkerFixture(t testing.TB) workerFixture {
 	t.Helper()
 	settings := k8sjobs.Settings{Namespace: apiservertest.Namespace("worker"), WorkerID: "worker",
 		JobServiceAccount: "continuo-job", JobTTL: 30 * time.Minute, Steps: goldenSettings(t).Steps, ScratchSizeLimitBytes: 10 << 30,
-		Rules: rules.Rules{SecretRoles: goldenSecretRoles}}
+		Rules: rules.Rules{SecretRoles: goldenSecretRoles}, MaskPatterns: []string{`tok-[0-9a-f]{32}`}}
 	requests := &requestLog{}
 	cfg := apiservertest.WorkerConfig(t, settings.Namespace, nil, []string{settings.JobServiceAccount}, requests.recording)
 	worker, err := kubernetes.NewForConfig(cfg)

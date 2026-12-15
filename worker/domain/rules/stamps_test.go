@@ -22,9 +22,8 @@ func compileJob() recipe.Recipe {
 		Job:     recipe.Job{Name: "compile-sales-rel-1", Kind: recipe.KindCompile, Project: project, StartTimeoutSeconds: 900, DeadlineSeconds: 3600},
 		Scratch: []string{"compile-target", "shared", "continuo-bin"},
 		Containers: []recipe.Container{
-			{Name: "continuo-dbt-setup", Init: true, Image: continuoDbt, Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
-				Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileNonroot},
-			{Name: "compile", Init: true, Image: teamImage, Command: []string{"/continuo-bin/continuo-dbt", "--", "dbt", "compile"},
+			maskSetup(),
+			{Name: "compile", Init: true, Image: teamImage, Command: []string{"/continuo-bin/mask", "--", "/continuo-bin/continuo-dbt", "--", "dbt", "compile"},
 				Roles: []recipe.Role{warehouseRole},
 				Mounts: []recipe.Mount{{Scratch: "compile-target", Path: "/compile-target"},
 					{Scratch: "continuo-bin", Path: "/continuo-bin", ReadOnly: true}},

@@ -475,11 +475,15 @@ func testPolicy() policy.File {
 	return f
 }
 
+// continuoDbtImage is the tests' continuo-dbt image, whose mask-setup step
+// copies mask into the pod.
+const continuoDbtImage = "ghcr.io/carolsimone/continuo-dbt@" + teamDigest
+
 // testRules are the worker's rules as the chart sets them for these tests'
 // images: the team image prefix acme and continuo's own repositories, the
-// longest deadline continuo writes, and the project sales's own login and CSV
-// source, with no verify login.
-var testRules = rules.Rules{AllowedImages: []string{"acme", "ghcr.io/carolsimone"}, MaxDeadlineSeconds: 612000,
+// tests' continuo-dbt image, the longest deadline continuo writes, and the
+// project sales's own login and CSV source, with no verify login.
+var testRules = rules.Rules{ContinuoDbt: continuoDbtImage, AllowedImages: []string{"acme", "ghcr.io/carolsimone"}, MaxDeadlineSeconds: 612000,
 	SecretRoles: secretroles.Map{"sales": {Roles: map[pkgmodel.SecretRole]secretroles.Mapping{
 		pkgmodel.SecretRoleWarehouse: {Secret: "warehouse-sales"},
 		pkgmodel.SecretRoleCSVSource: {Secret: "job-s3", Keys: []secretroles.Key{{Env: "AWS_ACCESS_KEY_ID", Key: "access-key-id"}}},
@@ -583,10 +587,18 @@ func run(number uint64, att, name string) protocol.Intent {
 	return protocol.Intent{Number: number, Epoch: 1, Run: &protocol.Run{Attempt: att, StartBy: time.Now().Add(time.Minute),
 		Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: name, Kind: recipe.KindTask, Project: "sales",
 			Labels: map[string]string{"app": "dbt-job"}, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},
-			Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@" + teamDigest, Profile: recipe.ProfileBase,
-				Command: []string{"dbt", "run"},
-				Roles:   []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}}}}}}}
+			Scratch: []string{"continuo-bin"},
+			Containers: []recipe.Container{
+				{Name: recipe.MaskSetupContainer, Init: true, Image: continuoDbtImage, Profile: recipe.ProfileNonroot,
+					Command: []string{"/mask", "install", "/continuo-bin"}, Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}},
+				{Name: "dbt-job", Image: "acme/sales@" + teamDigest, Profile: recipe.ProfileBase,
+					Command: []string{"/continuo-bin/mask", "--", "dbt", "run"},
+					Roles:   []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}},
+					Mounts:  []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin", ReadOnly: true}}}}}}}
 }
+
+// mainOf is r's main container, its last.
+func mainOf(r *recipe.Recipe) *recipe.Container { return &r.Containers[len(r.Containers)-1] }
 
 // next returns the next message the owner hands the connector.
 func (r rig) next(t *testing.T) protocol.Outgoing {
@@ -882,7 +894,7 @@ func TestARefusalNeverStoredIsRefusedAgain(t *testing.T) {
 func TestTheRecordSaysWhatBecameOfEachInput(t *testing.T) {
 	r := start(t, newFakeJobs())
 	in := run(1, "a-1", "job-1")
-	in.Run.Recipe.Scratch = []string{"parse-cache"}
+	in.Run.Recipe.Scratch = append(in.Run.Recipe.Scratch, "parse-cache")
 	in.Run.Recipe.Inputs = []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true}}
 	require.NoError(t, r.owner.Take(context.Background(), in))
 	r.next(t)
@@ -922,7 +934,7 @@ func TestTheRecordWaitsForTheOutputsAndSaysWhatBecameOfThem(t *testing.T) {
 			stored := &fakeOutputs{}
 			r := startWithOutputs(t, newFakeJobs(), attempts.Config{}, stored)
 			in := run(1, "a-1", "job-1")
-			in.Run.Recipe.Scratch = []string{"out"}
+			in.Run.Recipe.Scratch = append(in.Run.Recipe.Scratch, "out")
 			in.Run.Recipe.Outputs = outputs
 			require.NoError(t, r.owner.Take(context.Background(), in))
 			r.next(t)
@@ -967,7 +979,7 @@ func TestOutputsAreReleasedOnlyOnceTheRecordIsSealed(t *testing.T) {
 	jobs := newFakeJobs()
 	r := startWithOutputs(t, jobs, attempts.Config{}, stored)
 	in := run(1, "a-1", "job-1")
-	in.Run.Recipe.Scratch = []string{"out"}
+	in.Run.Recipe.Scratch = append(in.Run.Recipe.Scratch, "out")
 	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", StampName: recipe.StampName{Release: "rel-1", Path: "sales/manifest.json"}}}
 	require.NoError(t, r.owner.Take(context.Background(), in))
 	r.next(t)
@@ -994,7 +1006,7 @@ func TestAFailingLogLeavesTheOutputsTheirTime(t *testing.T) {
 	r.files.failing = true
 	r.files.mu.Unlock()
 	in := run(1, "a-1", "job-1")
-	in.Run.Recipe.Scratch = []string{"out"}
+	in.Run.Recipe.Scratch = append(in.Run.Recipe.Scratch, "out")
 	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", StampName: recipe.StampName{Release: "rel-1", Path: "sales/manifest.json"}}}
 	require.NoError(t, r.owner.Take(context.Background(), in))
 	r.next(t)

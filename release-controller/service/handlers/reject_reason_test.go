@@ -45,7 +45,7 @@ func TestCompileRejectionReasonsAreDeclared(t *testing.T) {
 		"parse-candidate-rehearsal": pkg_model.RejectReasonParseRehearsalFailed,
 		"parse-candidate-check":     pkg_model.RejectReasonParseRehearsalFailed,
 		"stage-in":                  pkg_model.RejectReasonArtifactUploadFailed,
-		"continuo-dbt-setup":        pkg_model.RejectReasonArtifactUploadFailed,
+		"mask-setup":                pkg_model.RejectReasonArtifactUploadFailed,
 		"stage-out":                 pkg_model.RejectReasonArtifactUploadFailed,
 		"upload":                    pkg_model.RejectReasonArtifactUploadFailed,
 		"compile":                   pkg_model.RejectReasonCompileFailed,

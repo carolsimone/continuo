@@ -43,16 +43,16 @@ func TestARunThatBreaksARuleIsRefusedWithItsRule(t *testing.T) {
 		rule   pkgmodel.WorkerRefusal
 		text   string
 	}{
-		"an image by tag": {func(r *recipe.Recipe) { r.Containers[0].Image = "acme/sales:v1" }, pkgmodel.WorkerRefusalImageWithoutDigest,
+		"an image by tag": {func(r *recipe.Recipe) { mainOf(r).Image = "acme/sales:v1" }, pkgmodel.WorkerRefusalImageWithoutDigest,
 			"refused (image_without_digest): container dbt-job runs the image acme/sales:v1, which names no sha256 digest"},
-		"an image from another registry": {func(r *recipe.Recipe) { r.Containers[0].Image = "registry.evil.io/sales@" + teamDigest },
+		"an image from another registry": {func(r *recipe.Recipe) { mainOf(r).Image = "registry.evil.io/sales@" + teamDigest },
 			pkgmodel.WorkerRefusalImageNotAllowed, "refused (image_not_allowed): container dbt-job runs the image registry.evil.io/sales@" + teamDigest +
 				", which is under none of the repositories the worker allows (WORKER_ALLOWED_IMAGES)"},
 		"a deadline over the maximum": {func(r *recipe.Recipe) { r.Job.DeadlineSeconds = 612001 }, pkgmodel.WorkerRefusalDeadlineOverCap,
 			"refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)"},
 		"a fix's code with a verify login its project does not map": {func(r *recipe.Recipe) {
 			r.Job.Fix = true
-			r.Containers[0].Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouseVerify}}
+			mainOf(r).Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouseVerify}}
 		}, pkgmodel.WorkerRefusalUnknownSecretRole,
 			"refused (unknown_secret_role): container dbt-job names the role warehouse_verify, which the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the project sales"},
 	} {
@@ -84,8 +84,8 @@ func TestARunThatBreaksARuleIsRefusedWithItsRule(t *testing.T) {
 func TestTheLocalRecordHasALineForTheRecipeAndEachDecision(t *testing.T) {
 	r := start(t, newFakeJobs())
 	intent := run(7, "a-1", "job-1")
-	intent.Run.Recipe.Containers[0].Command = []string{"dbt", "run", "--select", "fct_orders"}
-	intent.Run.Recipe.Containers[0].Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}, {Name: pkgmodel.SecretRoleCSVSource}}
+	mainOf(&intent.Run.Recipe).Command = []string{"/continuo-bin/mask", "--", "dbt", "run", "--select", "fct_orders"}
+	mainOf(&intent.Run.Recipe).Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}, {Name: pkgmodel.SecretRoleCSVSource}}
 	require.NoError(t, r.owner.Take(context.Background(), intent))
 	require.NotNil(t, r.next(t).Progress)
 
@@ -100,9 +100,11 @@ func TestTheLocalRecordHasALineForTheRecipeAndEachDecision(t *testing.T) {
 	assert.Equal(t, "a-1", received["attempt"])
 	assert.Equal(t, "job-1", received["job_name"])
 	assert.Equal(t, "sales", received["project"])
-	assert.Equal(t, []any{map[string]any{"name": "dbt-job", "image": "acme/sales@" + teamDigest,
-		"roles": []any{"csv_source", "warehouse"}, "command": []any{"dbt", "run", "--select", "fct_orders"}}},
-		received["containers"])
+	assert.Equal(t, []any{
+		map[string]any{"name": "mask-setup", "image": continuoDbtImage, "roles": []any{}, "command": []any{"/mask", "install", "/continuo-bin"}},
+		map[string]any{"name": "dbt-job", "image": "acme/sales@" + teamDigest, "roles": []any{"csv_source", "warehouse"},
+			"command": []any{"/continuo-bin/mask", "--", "dbt", "run", "--select", "fct_orders"}},
+	}, received["containers"])
 	for _, e := range events[1:] {
 		assert.Equal(t, "a-1", e["attempt"])
 		assert.Equal(t, "job-1", e["job_name"])
@@ -245,7 +247,7 @@ func TestARunOfAnotherAttemptNamingAJobTheWorkerHoldsIsJudgedByTheRules(t *testi
 	r := startWith(t, jobs, attempts.Config{CreateTries: 1})
 
 	bad := run(2, "a-9", "job-1")
-	bad.Run.Recipe.Containers[0].Image = "evil.io/x:latest"
+	mainOf(&bad.Run.Recipe).Image = "evil.io/x:latest"
 	require.NoError(t, r.owner.Take(context.Background(), bad))
 	rec := r.nextExit(t)
 	assert.Equal(t, "a-9", rec.Attempt)
@@ -279,7 +281,7 @@ func TestARunOfTheAttemptWhoseJobIsGoneCreatesNoJob(t *testing.T) {
 	jobs.mu.Unlock()
 
 	again := run(2, "a-1", "job-1")
-	again.Run.Recipe.Containers[0].Image = "evil.io/x:latest"
+	mainOf(&again.Run.Recipe).Image = "evil.io/x:latest"
 	require.NoError(t, r.owner.Take(context.Background(), again))
 	m := r.next(t)
 	require.NotNil(t, m.Progress, "the Run of the attempt the worker follows is reported accepted")
@@ -410,7 +412,7 @@ func TestTheLocalRecordKeepsEveryLineWhenTheOwnersLogIsAtErrorLevel(t *testing.T
 
 	require.NoError(t, o.Take(ctx, run(1, "a-1", "job-1")))
 	bad := run(2, "a-2", "job-2")
-	bad.Run.Recipe.Containers[0].Image = "acme/sales:v1"
+	mainOf(&bad.Run.Recipe).Image = "acme/sales:v1"
 	require.NoError(t, o.Take(ctx, bad))
 	require.Eventually(t, func() bool { return len(record.events()) == 5 }, 5*time.Second, 10*time.Millisecond)
 

@@ -20,7 +20,7 @@ const unwrittenArchive = "compiled_code_unwritten: cannot write the compiled cod
 // never ran.
 func compileRecord(msg string) model.ExitRecord {
 	return model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:c1", Containers: []model.ContainerEnd{
-		{Name: "continuo-dbt-setup", Init: true, Terminated: true},
+		{Name: "mask-setup", Init: true, Terminated: true},
 		{Name: "extras-script", Init: true, Terminated: true},
 		{Name: "compile", Init: true, Terminated: true, ExitCode: 3, Reason: "Error", Message: msg},
 		{Name: "compile-extras"}}}
@@ -69,7 +69,7 @@ func TestOnlyACompileKeepsTheReasonItsCompileContainerNamed(t *testing.T) {
 func TestACompileKeepsTheReasonOnlyFromItsCompileContainer(t *testing.T) {
 	for _, name := range []string{"compile-extras", "parse-prod"} {
 		rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:c2", Containers: []model.ContainerEnd{
-			{Name: "continuo-dbt-setup", Init: true, Terminated: true},
+			{Name: "mask-setup", Init: true, Terminated: true},
 			{Name: "compile", Init: true, Terminated: true},
 			{Name: name, Init: true, Terminated: true, ExitCode: 3, Message: unwrittenArchive},
 			{Name: "parse-candidate-check"}}}

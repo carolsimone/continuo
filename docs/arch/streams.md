@@ -578,7 +578,10 @@ stream:
   scratch folder that container reads, outside a Job that runs a fix's
   code, read as `recipe_refused`) and `stamp_refused` (the recipe names a
   stamp name for an output whose scratch folder a container without a secret
-  role writes, in any Job, read as `recipe_refused`) and `policy_refused` (a
+  role writes, in any Job, read as `recipe_refused`) and `mask_missing` (a
+  container that carries a secret role does not run its command under the
+  `mask` the recipe's `mask-setup` step installed, in any Job, read as
+  `recipe_refused`) and `policy_refused` (a
   container that carries a secret role breaks the customer's policy file,
   read as `recipe_refused`).
   It travels as `refusal` on the `Exit` message whose ending is

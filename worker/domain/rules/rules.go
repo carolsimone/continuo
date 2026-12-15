@@ -23,8 +23,8 @@
 //     read a file the recipe names no stamp for (one continuo's side wrote,
 //     such as a Python node's spec) only as data.
 //   - Shared folders: a scratch folder a container with a secret reads is
-//     written only by the worker's own steps (stage-in, stage-out and the copy
-//     of continuo-dbt) or by containers that carry every secret of that
+//     written only by the worker's own steps (stage-in, stage-out and the
+//     mask-setup copy of mask and continuo-dbt) or by containers that carry every secret of that
 //     container, outside a Job that runs a fix's code; otherwise a container whose
 //     command nothing checks could write a file the container with the login
 //     then runs. A recipe that breaks it is refused with folder_refused.
@@ -35,10 +35,16 @@
 //     stamp_refused, in every Job, one that runs a fix's code included: the
 //     stamp would vouch for a file a command nothing checks may have written,
 //     which a container with the login in another Job then reads as matching.
+//   - Masking: a container with a secret runs its command under the mask the
+//     recipe's mask-setup step installed (`<folder>/mask -- <command>`), so a
+//     secret value it prints is masked before the line leaves the pod; any
+//     other recipe is refused with mask_missing, in every Job, one that runs a
+//     fix's code included.
 package rules
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -50,9 +56,10 @@ import (
 
 // Rules are the worker's rules, with the images of continuo's own it knows.
 type Rules struct {
-	// ContinuoDbt is continuo's continuo-dbt image (CONTINUO_DBT_IMAGE): a
-	// container of it that runs "/continuo-dbt install <path>" copies the
-	// program into the pod, one of the worker's own steps.
+	// ContinuoDbt is continuo's continuo-dbt image (CONTINUO_DBT_IMAGE),
+	// which holds mask and continuo-dbt: a container of it that runs
+	// "/mask install <folder>" (mask-setup) copies both into the pod, one of
+	// the worker's own steps.
 	ContinuoDbt string
 	// ContinuoImages lists continuo's own images that read a file continuo's side
 	// wrote only as data (CONTINUO_IMAGES).
@@ -76,8 +83,8 @@ type Rules struct {
 // lies under an allowed repository (image_not_allowed), the Job's deadline is
 // at most MaxDeadlineSeconds (deadline_over_cap), every role of a container
 // maps to a Secret for the Job's project (unknown_secret_role), the shared
-// folders (Folders) and the stamped outputs (Stamps). The zero Rules allow no
-// image, no deadline and no role.
+// folders (Folders), the stamped outputs (Stamps) and masking (Mask). The zero
+// Rules allow no image, no deadline and no role.
 func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 	for _, c := range r.Containers {
 		if _, digest, _ := strings.Cut(c.Image, "@"); !imageref.SHA256Digest.MatchString(digest) {
@@ -114,7 +121,34 @@ func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 	if refusal, refused := rs.Folders(r); refused {
 		return refusal, true
 	}
-	return rs.Stamps(r)
+	if refusal, refused := rs.Stamps(r); refused {
+		return refusal, true
+	}
+	return rs.Mask(r)
+}
+
+// Mask returns the refusal of r, and true, when a container that carries a
+// secret role does not run its command under mask: its command is not
+// `<program> -- <command>` with a command after the separator, where
+// <program> is a mask one of r's mask-setup steps installed and the
+// container reads from that step's folder (installed): mask_missing, naming
+// the first such container, in the order of r's containers, and its first
+// role. It applies in every Job, one that runs a fix's code included. A
+// container with no role is not checked.
+func (rs Rules) Mask(r recipe.Recipe) (Refusal, bool) {
+	for _, c := range r.Containers {
+		if len(c.Roles) == 0 {
+			continue
+		}
+		masked := len(c.Command) >= 3 && c.Command[1] == "--" && path.Base(c.Command[0]) == maskProgram &&
+			slices.Contains(rs.installed(r, c), c.Command[0])
+		if !masked {
+			return Refusal{Rule: pkgmodel.WorkerRefusalMaskMissing, Text: fmt.Sprintf(
+				"container %s carries the role %s and does not run its command under mask, as the %s step installs it",
+				c.Name, c.Roles[0], recipe.MaskSetupContainer)}, true
+		}
+	}
+	return Refusal{}, false
 }
 
 // allowed reports whether the image lies under one of AllowedImages; an image
@@ -218,20 +252,28 @@ func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	return out
 }
 
-// copyStep reports whether c is the worker's own step that copies
-// continuo-dbt into the pod: continuo's continuo-dbt image running its
-// install command, which writes nothing but the program itself.
+// The programs the mask-setup step installs, by their file names in its
+// folder.
+const (
+	maskProgram        = "mask"
+	continuoDbtProgram = "continuo-dbt"
+)
+
+// copyStep reports whether c is the worker's own step that copies mask and
+// continuo-dbt into the pod: continuo's continuo-dbt image running mask's
+// install command, which writes nothing but the two programs.
 func (rs Rules) copyStep(c recipe.Container) bool {
-	_, ok := rs.installPath(c)
+	_, ok := rs.installFolder(c)
 	return ok
 }
 
-// installPath returns the path at which c, when it is the worker's own copy
-// step of continuo-dbt ("/continuo-dbt install <path>" in continuo's
-// continuo-dbt image), installs the program, and whether it is.
-func (rs Rules) installPath(c recipe.Container) (string, bool) {
+// installFolder returns the folder into which c, when it is the worker's own
+// copy step (recipe.MaskSetupContainer: "/mask install <folder>" in
+// continuo's continuo-dbt image), installs mask and continuo-dbt, and whether
+// it is.
+func (rs Rules) installFolder(c recipe.Container) (string, bool) {
 	if rs.ContinuoDbt == "" || !sameImage(rs.ContinuoDbt, c.Image) ||
-		len(c.Command) != 3 || c.Command[0] != "/continuo-dbt" || c.Command[1] != "install" {
+		len(c.Command) != 3 || c.Command[0] != "/mask" || c.Command[1] != "install" {
 		return "", false
 	}
 	return c.Command[2], true

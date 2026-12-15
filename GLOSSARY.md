@@ -49,7 +49,7 @@ A changed seed's validation Job in a release check: it confirms that the seed's 
 _Avoid_: seed validation, CSV lint
 
 **continuo-dbt**:
-continuo's own program, in continuo's `continuo-dbt` image, that runs one dbt command of a project's image in a copy of its project, as the container's one plain command: it lays a fix's overlay over the copy, or adds the full refresh macro, the seed load macro or the empty seed load and checks dbt's run results. A setup init container copies it into the pod, so a project's image holds none of it.
+continuo's own program, in continuo's `continuo-dbt` image, that runs one dbt command of a project's image in a copy of its project, as the container's one plain command: it lays a fix's overlay over the copy, or adds the full refresh macro, the seed load macro or the empty seed load and checks dbt's run results. The `mask-setup` init container copies it into the pod, beside `mask`, so a project's image holds none of it.
 _Avoid_: helper, wrapper, entrypoint script
 
 **Relation**:
@@ -287,7 +287,7 @@ The lines a running attempt's containers print, shown to users as they are print
 _Avoid_: live log, log stream, tail
 
 **Masking**:
-Replacing each secret value in the lines a Job prints, inside the Job's own pod, before a line leaves it.
+Replacing each secret value in the lines a Job prints, inside the Job's own pod, before a line leaves it. continuo's `mask` program does it: every container that receives a secret runs its command under `mask`, which reads the values of that container's secrets and the extra patterns the tenant's worker settings give, and writes each match as `[MASKED]`. The worker refuses a recipe that runs a container with a secret role outside `mask`.
 _Avoid_: redaction (the markers continuo puts over credentials and email addresses in text it already holds), scrubbing, sanitising
 
 **Customer bucket**:

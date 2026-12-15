@@ -36,10 +36,10 @@ const (
 	// ExtrasContainer writes the compile extras: what the manifest does not
 	// carry about the project's seeds and its dbt install.
 	ExtrasContainer = "compile-extras"
-	// ContinuoDbtSetupContainer copies continuo's continuo-dbt program into the
-	// pod, first, for the compile container and, in a fix's release check,
-	// every team-image container, which run their commands through it.
-	ContinuoDbtSetupContainer = "continuo-dbt-setup"
+	// MaskSetupContainer copies continuo's mask and continuo-dbt programs
+	// into the pod, first, for every team-image container, which run their
+	// commands under mask and through continuo-dbt.
+	MaskSetupContainer = recipe.MaskSetupContainer
 	// StageInContainer and StageOutContainer are the worker's own steps of the
 	// pod: the first stages a fix's overlay in, the second stages every output
 	// out.
@@ -53,11 +53,11 @@ const (
 
 // IsFileStep reports whether name is a step that moves the compile Job's
 // files, continuo's own: the worker's stage-in or stage-out, the copy of
-// continuo-dbt into the pod, or the upload container. Its failure says nothing
+// mask and continuo-dbt into the pod, or the upload container. Its failure says nothing
 // about the project.
 func IsFileStep(name string) bool {
 	switch name {
-	case StageInContainer, StageOutContainer, ContinuoDbtSetupContainer, UploadContainer:
+	case StageInContainer, StageOutContainer, MaskSetupContainer, UploadContainer:
 		return true
 	}
 	return false

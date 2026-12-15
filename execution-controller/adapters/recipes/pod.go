@@ -65,7 +65,7 @@ const tmpDir = "/tmp"
 // root filesystem a /tmp of its own: the tmp-<container> scratch folder, which
 // no other container mounts, so a library that writes a temporary file works
 // and no container hands another one a file through it. Every builder calls it
-// last, once each container has its profile.
+// last, in finishPod, once each container has its profile.
 func withTmps(p *pod) {
 	for _, c := range p.containers() {
 		if !readOnlyRoot(c.Profile) {

@@ -18,7 +18,7 @@ import (
 )
 
 // A release check's seed build runs the team's seed command through
-// continuo-dbt with the empty seed load of the install's engine, so the seed's
+// continuo-dbt, under mask, with the empty seed load of the install's engine, so the seed's
 // candidate table gets production's types and no row, on every engine.
 func TestSeedBuildPod_LoadsTheSeedWithNoRowsOnEveryEngine(t *testing.T) {
 	t.Setenv("S3_BUCKET", "")
@@ -27,11 +27,11 @@ func TestSeedBuildPod_LoadsTheSeedWithNoRowsOnEveryEngine(t *testing.T) {
 		r := legRecipeOf(t, b, seedBuildLeg, seedBuildParams())
 
 		team := r.Main()
-		assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=" + engine,
-			"--", "dbt", "seed", "--select", "seed_fx_rates_eur"}, team.Command, engine)
+		assert.Equal(t, maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed="+engine,
+			"--", "dbt", "seed", "--select", "seed_fx_rates_eur"), team.Command, engine)
 		assert.Equal(t, "/work/project/target", envOf(team, "DBT_TARGET_PATH"), engine)
 		assert.Contains(t, mountsOf(team), "workdir-dbt-job /work", engine)
-		assert.Equal(t, []string{"continuo-dbt-setup"}, containerNames(initsOf(r)), engine)
+		assert.Equal(t, []string{recipe.MaskSetupContainer}, containerNames(initsOf(r)), engine)
 	}
 }
 
@@ -41,10 +41,10 @@ func TestSeedBuildPod_AFixsSeedBuildLaysTheOverlayAndLoadsNoRows(t *testing.T) {
 	t.Setenv("S3_BUCKET", "")
 	r := legRecipeOf(t, testBuilder(), seedBuildLeg, seedOverlayParams())
 
-	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
-		"--delete-list=/shared/overlay-delete-paths", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"},
+	assert.Equal(t, maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
+		"--delete-list=/shared/overlay-delete-paths", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"),
 		r.Main().Command)
-	assert.Equal(t, []string{"continuo-dbt-setup", "overlay"}, containerNames(initsOf(r)))
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "overlay"}, containerNames(initsOf(r)))
 }
 
 // continuo-dbt adds its macro to the project the seed command loads, so it
@@ -55,8 +55,8 @@ func TestSeedBuildPod_TheEmptySeedLoadFollowsTheSeedCommandsProjectDir(t *testin
 	plan, err := seedBuildPod(seedBuildParams(), []string{"dbt", "seed", "--project-dir", "dbt"},
 		"/project/dbt/target/partial_parse.msgpack", "duckdb")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=duckdb", "--project-dir=dbt",
-		"--", "dbt", "seed", "--project-dir", "dbt"}, plan.pod.main.Command)
+	assert.Equal(t, maskedCommand("/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=duckdb", "--project-dir=dbt",
+		"--", "dbt", "seed", "--project-dir", "dbt"), plan.pod.main.Command)
 
 	for _, engine := range warehouse.Engines() {
 		for _, command := range [][]string{
@@ -83,7 +83,7 @@ func TestSeedBuildPod_OnlyTheSeedLoadMacroNeedsTheRunResults(t *testing.T) {
 	for _, engine := range []string{"postgres", "duckdb"} {
 		plan, err := seedBuildPod(seedBuildParams(), command, "/project/target/partial_parse.msgpack", engine)
 		require.NoError(t, err, engine)
-		assert.Equal(t, append([]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=" + engine, "--"}, command...),
+		assert.Equal(t, maskedCommand(append([]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=" + engine, "--"}, command...)...),
 			plan.pod.main.Command)
 	}
 }

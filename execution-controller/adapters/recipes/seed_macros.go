@@ -47,7 +47,7 @@ func (m seedMacros) readsRunResults() bool {
 
 // withSeedMacros makes p's main container, the team container of a seed's
 // load or of a release check's seed build, run continuo-dbt, which the setup
-// step copies from continuo's image (withContinuoDbt), as its one plain
+// step copies from continuo's image (withMask), as its one plain
 // command around the team's own seed command (see seedMacrosCommand), in its
 // workdir scratch folder: with the full refresh macro dbt creates the seed's
 // table again (on Postgres it drops it), with the seed load macro the load
@@ -65,7 +65,6 @@ func withSeedMacros(p *pod, command []string, projectDir string, macros seedMacr
 	setEnv(c, "DBT_TARGET_PATH", targetPath(overlayWorkDir, partialParsePath))
 	p.scratch = append(p.scratch, workdirScratch(c.Name))
 	c.Mounts = append(c.Mounts, workdirMount(c.Name))
-	withContinuoDbt(p, c.Name)
 }
 
 // seedMacrosCommand is the team container's command of a seed's load or seed

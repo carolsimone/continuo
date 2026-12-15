@@ -29,7 +29,7 @@
     "workdir-parse-candidate",
     "workdir-parse-candidate-rehearsal",
     "continuo-bin",
-    "tmp-continuo-dbt-setup",
+    "tmp-mask-setup",
     "tmp-overlay",
     "tmp-extras-script",
     "tmp-compile",
@@ -43,13 +43,13 @@
   ],
   "containers": [
     {
-      "name": "continuo-dbt-setup",
+      "name": "mask-setup",
       "init": true,
       "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
       "command": [
-        "/continuo-dbt",
+        "/mask",
         "install",
-        "/continuo-bin/continuo-dbt"
+        "/continuo-bin"
       ],
       "mounts": [
         {
@@ -57,7 +57,7 @@
           "path": "/continuo-bin"
         },
         {
-          "scratch": "tmp-continuo-dbt-setup",
+          "scratch": "tmp-mask-setup",
           "path": "/tmp"
         }
       ],
@@ -123,6 +123,8 @@
       "init": true,
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "/continuo-bin/continuo-dbt",
         "--workdir=/work",
         "--overlay=/shared/overlay",
@@ -236,6 +238,8 @@
       "init": true,
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "/continuo-bin/continuo-dbt",
         "--workdir=/work",
         "--overlay=/shared/overlay",
@@ -294,6 +298,8 @@
       "init": true,
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "/continuo-bin/continuo-dbt",
         "--workdir=/work",
         "--overlay=/shared/overlay",
@@ -400,6 +406,8 @@
       "init": true,
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "/continuo-bin/continuo-dbt",
         "--workdir=/work",
         "--overlay=/shared/overlay",
@@ -462,6 +470,8 @@
       "init": true,
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "/continuo-bin/continuo-dbt",
         "--workdir=/work",
         "--overlay=/shared/overlay",

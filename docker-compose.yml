@@ -202,7 +202,7 @@ services:
       # then refuses every Job that runs one of them, image_without_digest).
       - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0}
       - S3_SIDECAR_IMAGE=${S3_SIDECAR_IMAGE_BY_DIGEST:-localhost:5001/s3-sidecar:latest}
-      # The image a dbt Job's continuo-dbt-setup init container copies
+      # The image a Job's mask-setup init container copies mask and
       # continuo-dbt from.
       - CONTINUO_DBT_IMAGE=${CONTINUO_DBT_IMAGE_BY_DIGEST:-localhost:5001/continuo-dbt:latest}
       # dbt command dialect (per-project command templates of the Jobs'
@@ -676,6 +676,10 @@ services:
       # .env from tests/e2e/warehouse-logins.sh; unset maps no role, so every
       # Job that reaches the warehouse is refused unknown_secret_role.
       - WORKER_SECRET_ROLES=${WORKER_SECRET_ROLES:-}
+      # The extra patterns mask masks in the output of each container with a
+      # secret role, a JSON list of Go regular expressions: the marker the e2e
+      # model ftable_print_secret prints.
+      - WORKER_MASK_PATTERNS=["e2e-mask-marker-[0-9]+"]
       # The ConfigMap of the customer's policy file, in kind's default
       # namespace, which scripts/setup.sh applies from
       # tests/e2e/k8s/worker-policy.yaml and the worker watches by name.

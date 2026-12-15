@@ -677,6 +677,17 @@ worker:
     # 1Ti; Kubernetes evicts a pod whose folder outgrows it, and the attempt
     # fails evicted, which run-controller retries (WORKER_SCRATCH_SIZE_LIMIT).
     scratchSizeLimit: 10Gi
+  # Extra patterns continuo's mask program masks in every line a container
+  # with a secret role prints, inside the Job's pod, beside the values of the
+  # Secrets that container receives (every value of 8 characters or more, and
+  # its Base64 and URL-encoded forms): Go regular expressions (RE2 syntax),
+  # each match of which becomes [MASKED] before the line leaves the pod, in
+  # the live output and in every stored log alike. Use them for secrets that
+  # reach a job other than through its role's Secret, such as a token an API
+  # answers with. Reaches the worker as WORKER_MASK_PATTERNS; a pattern that
+  # does not compile, or that matches an empty text, stops the worker at
+  # start-up, naming the setting.
+  maskPatterns: []
   # Each project's secret roles: the Secret the worker attaches, by name, for
   # each role a container of the project's Jobs names. A recipe names roles,
   # never a Secret, and the worker never reads a Secret. A container that names
