@@ -151,6 +151,8 @@ class WorkerRefusal(StrEnum):
     FOLDER_REFUSED = "folder_refused"
     STAMP_REFUSED = "stamp_refused"
     UNKNOWN_SECRET_ROLE = "unknown_secret_role"
+    POLICY_REFUSED = "policy_refused"
+    NOT_READY = "not_ready"
 
 
 class SecretRole(StrEnum):

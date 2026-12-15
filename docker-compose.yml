@@ -676,6 +676,10 @@ services:
       # .env from tests/e2e/warehouse-logins.sh; unset maps no role, so every
       # Job that reaches the warehouse is refused unknown_secret_role.
       - WORKER_SECRET_ROLES=${WORKER_SECRET_ROLES:-}
+      # The ConfigMap of the customer's policy file, in kind's default
+      # namespace, which scripts/setup.sh applies from
+      # tests/e2e/k8s/worker-policy.yaml and the worker watches by name.
+      - WORKER_POLICY_CONFIGMAP=continuo-worker-policy
     volumes:
       - ./worker:/app/worker
       - ./pkg:/app/pkg

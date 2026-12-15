@@ -108,6 +108,11 @@ spec:
             # by name, the worker attaches for each role a container names.
             - name: WORKER_SECRET_ROLES
               value: {{ $w.secretRoles | default dict | toJson | quote }}
+            # The ConfigMap the customer's policy file is in (worker.policy),
+            # which the worker watches by name: a change applies within
+            # seconds, with no restart.
+            - name: WORKER_POLICY_CONFIGMAP
+              value: {{ include "continuo.worker.policyConfigMapName" . | quote }}
             {{- with ($w.proxy | default dict) }}
             {{- if .httpsProxy }}
             # The forward proxy of the connection to execution-controller
@@ -159,7 +164,10 @@ spec:
           emptyDir:
             sizeLimit: {{ include "continuo.worker.fileDiskSizeLimit" . }}
 ---
-# The worker's file port, which the stage steps of its Jobs reach.
+# The worker's file port, which the stage steps of its Jobs reach. It sends
+# to the worker's pod while the pod is not ready too
+# (publishNotReadyAddresses): a worker that is not ready takes no new Run, but
+# the Jobs already running still hand it their files.
 apiVersion: v1
 kind: Service
 metadata:
@@ -170,6 +178,7 @@ metadata:
     app.kubernetes.io/name: worker
 spec:
   type: ClusterIP
+  publishNotReadyAddresses: true
   selector:
     {{- include "continuo.selectorLabels" (dict "root" . "name" "worker") | nindent 4 }}
   ports:
@@ -179,7 +188,8 @@ spec:
 ---
 # The worker's ServiceAccount. Its Role reaches exactly the worker's two
 # Secrets, by name: its identity Secret (get, update) and its registration
-# Secret (get), and no other Secret; and the Jobs it runs attempts in, their
+# Secret (get), and no other Secret; its policy ConfigMap (get, list, watch),
+# by name, and no other ConfigMap; and the Jobs it runs attempts in, their
 # pods and the pods' logs, in the release namespace.
 apiVersion: v1
 kind: ServiceAccount
@@ -224,6 +234,11 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
+  # The customer's policy file, which the worker reads and watches by name.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ include "continuo.worker.policyConfigMapName" . | quote }}]
+    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

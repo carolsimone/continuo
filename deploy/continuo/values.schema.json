@@ -588,6 +588,34 @@
             }
           }
         },
+        "policy": {
+          "type": ["object", "null"],
+          "description": "The customer's policy file, which the worker reads from the ConfigMap <fullname>-worker-policy: for each secret role, the image repositories that may receive it and the commands each may run, each the words a command starts with. An allow list: a role it does not name goes to no container. Null: the starting file, each role to every repository the worker allows images from with the commands continuo's own recipes run (files/worker-policy.yaml). Set: written as it is, whole.",
+          "additionalProperties": false,
+          "required": ["roles"],
+          "properties": {
+            "roles": {
+              "type": "object",
+              "propertyNames": {"enum": ["warehouse", "warehouse_verify", "csv_source", "api_secret"]},
+              "additionalProperties": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["image", "commands"],
+                  "properties": {
+                    "image": {"type": "string", "pattern": "^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+(?::[0-9]+)?|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?:[0-9]+|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*|[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*|[a-z0-9]+(?:(?:_|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+)/?$"},
+                    "commands": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "proxy": {
           "type": "object",
           "additionalProperties": false,

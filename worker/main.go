@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/pkg/lifecycle"
@@ -35,6 +36,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
 	"github.com/carolsimone/continuo/worker/adapters/http"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
+	"github.com/carolsimone/continuo/worker/adapters/k8spolicy"
 	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/adapters/stage"
@@ -45,6 +47,7 @@ import (
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/files"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -134,6 +137,19 @@ func main() {
 		logger.Error("Failed to watch the worker's Jobs", "error", err)
 		os.Exit(1)
 	}
+	// The customer's policy file: the worker watches its ConfigMap by name, so a
+	// change applies within seconds, with no restart. While it is missing, or
+	// holds a file that cannot be read, the owner refuses every Run not_ready,
+	// the connector reports the worker not ready, and /ready lists the check.
+	policies := k8spolicy.New(clientset, cfg.Namespace, cfg.PolicyConfigMap, logger)
+	if err := policies.Watch(ctx); err != nil {
+		logger.Error("Failed to watch the policy ConfigMap", "config_map", cfg.PolicyConfigMap, "error", err)
+		os.Exit(1)
+	}
+	liveReg.AddDependencyProbe(ports.PolicyCheck, time.Second, func(context.Context) error {
+		_, err := policies.Current()
+		return err
+	})
 	// The connector notes each heartbeat's clock offset on gauge, and the owner
 	// refuses every Run with clock_off while it is more than
 	// workerprotocol.ClockOffsetLimit off.
@@ -142,7 +158,7 @@ func main() {
 	// refused Runs and the files service's refused inputs alike.
 	observed := workermetrics.New(metricsReg)
 	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger, attempts.WithClock(gauge),
-		attempts.WithRules(cfg.Rules), attempts.WithRefusals(observed),
+		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithRefusals(observed),
 		// The local record is written whatever LOG_LEVEL says: a company's
 		// security tools read every line of it.
 		attempts.WithRecord(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))))
@@ -158,7 +174,7 @@ func main() {
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
 		connector.WithObserver(observed), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge),
-		connector.WithStamps(stamps))
+		connector.WithStamps(stamps), connector.WithPolicy(policies))
 	// The files the Jobs read and write move through the worker: the copies
 	// of the inputs that never change, and the outputs it holds until it hands
 	// them on, live in its file folder.

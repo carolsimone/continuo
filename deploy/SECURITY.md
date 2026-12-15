@@ -85,6 +85,11 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   a project with no mapping runs nothing that signs in. The logins, their
   Secrets and their grants are yours ([WAREHOUSE-LOGINS.md](WAREHOUSE-LOGINS.md));
   continuo builds one login Secret only for the bundled Postgres.
+- **The policy file** — `worker.policy` is your own list of the image
+  repositories that may receive each login and the commands each may run
+  there; the worker refuses any other recipe before it creates a Job. Narrow
+  the starting file to your images and commands; continuo's side cannot
+  change the ConfigMap in your cluster.
 - **Datastore hardening and backups** — bundled datastores are
   quickstart-grade (single instance, no backups); production datastores,
   their TLS, HA, and backup story are yours.

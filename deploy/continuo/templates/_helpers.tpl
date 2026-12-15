@@ -2621,6 +2621,37 @@ worker port.
 {{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-identity") -}}
 {{- end -}}
 
+{{/* The ConfigMap the worker reads the customer's policy file from
+     (WORKER_POLICY_CONFIGMAP), <fullname>-worker-policy. */}}
+{{- define "continuo.worker.policyConfigMapName" -}}
+{{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-policy") -}}
+{{- end -}}
+
+{{/* The customer's policy file (worker.policy), as YAML. An operator's file
+     is written as it is set, whole: Helm would merge a default map of roles
+     into it. Unset or null, it is the starting file: each role of
+     files/worker-policy.yaml goes to every repository of
+     WORKER_ALLOWED_IMAGES (continuo.worker.allowedImages), with the
+     commands that file lists for the role. */}}
+{{- define "continuo.worker.policy" -}}
+{{- $set := dig "policy" dict (.Values.worker | default dict) -}}
+{{- if $set -}}
+{{- toYaml $set -}}
+{{- else -}}
+{{- $start := .Files.Get "files/worker-policy.yaml" | fromYaml -}}
+{{- $repos := splitList "," (include "continuo.worker.allowedImages" .) -}}
+{{- $roles := dict -}}
+{{- range $role, $commands := $start.roles -}}
+{{- $entries := list -}}
+{{- range $repos -}}
+{{- $entries = append $entries (dict "image" . "commands" $commands) -}}
+{{- end -}}
+{{- $_ := set $roles $role $entries -}}
+{{- end -}}
+{{- toYaml (dict "roles" $roles) -}}
+{{- end -}}
+{{- end -}}
+
 {{/*
 <fullname>-<suffix>, with the fullname cut so the whole name fits 63
 characters and the suffix stays whole: the worker's Secrets keep distinct
@@ -2668,7 +2699,7 @@ such block still renders.
 
 {{/* The pattern a repository the worker allows must match: a registry host,
      a host and a path, or a Docker Hub namespace, the worker's own grammar
-     (worker/domain/rules.ValidRepository). values.schema.json holds the same
+     (worker/domain/imageref.ValidRepository). values.schema.json holds the same
      pattern for worker.recipes.allowedImages, and a test of the worker holds
      both to the worker's check. */}}
 {{- define "continuo.worker.repositoryPattern" -}}

@@ -1,0 +1,54 @@
+# The commands of the worker's starting policy file: for each secret role,
+# the commands continuo's own recipes run with it, each as the words a command
+# starts with. With worker.policy unset, the chart gives each role to every
+# repository the worker allows images from (WORKER_ALLOWED_IMAGES: continuo's
+# own, the team image prefix and worker.recipes.allowedImages), with these
+# commands, in the ConfigMap the worker reads its policy file from. A test of
+# the worker holds this file to what continuo's recipes run
+# (worker/config/policy_chart_test.go): every golden recipe of pkg/recipe and
+# every command of files/dbt-commands.yaml passes it, so a recipe that starts
+# to run a new command fails until it is listed here, and the CHANGELOG lists
+# what each version adds.
+roles:
+  # A project's own login: its dbt tasks and the compile of its release
+  # checks in the team image (plain dbt, and the customname-dbt commands the
+  # finance project of files/dbt-commands.yaml runs), its Python tasks in the
+  # project's Python image, and continuo's validation runtime: the
+  # validation, table check, seed check, schema and dependents Jobs.
+  warehouse:
+    - [dbt, run]
+    - [dbt, test]
+    - [dbt, build]
+    - [dbt, seed]
+    - [dbt, snapshot]
+    - [dbt, compile]
+    - [dbt, parse]
+    - [customname-dbt, run-model]
+    - [customname-dbt, load-seed]
+    - [customname-dbt, capture-snapshot]
+    - [customname-dbt, test-model]
+    - [customname-dbt, build-model]
+    - [customname-dbt, rebuild-model]
+    - [customname-dbt, reload-seed]
+    - [customname-dbt, parse-project]
+    - [customname-dbt, compile-project]
+    - [continuo-runtime, run]
+    - [continuo-runtime, validation-op]
+  # A project's verify login, which a fix's release check runs the code the
+  # fix changed with: its compile and parses, the load of a seed the fix
+  # changed, and the validation of a node the fix changed.
+  warehouse_verify:
+    - [dbt, compile]
+    - [dbt, parse]
+    - [dbt, seed]
+    - [customname-dbt, compile-project]
+    - [customname-dbt, parse-project]
+    - [customname-dbt, load-seed]
+    - [continuo-runtime, validation-op]
+  # The CSV source of a python-csv node: its task and its validation.
+  csv_source:
+    - [continuo-runtime, run]
+    - [continuo-runtime, validation-op]
+  # The API Secrets of a Python node: its task.
+  api_secret:
+    - [continuo-runtime, run]

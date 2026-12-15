@@ -46,7 +46,7 @@ func benchRun(b *testing.B, shape func(*recipe.Recipe), done func(protocol.Outgo
 	hour := time.Hour
 	o := attempts.New(attempts.Config{Check: hour, Resend: hour, JobTTL: hour, Cleanup: hour, CreateBackoff: time.Millisecond,
 		StoreWait: time.Second, StopPoll: time.Millisecond, StopWarn: hour}, newFakeJobs(),
-		slog.New(slog.NewTextHandler(io.Discard, nil)), attempts.WithRules(testRules))
+		slog.New(slog.NewTextHandler(io.Discard, nil)), attempts.WithRules(testRules), attempts.WithPolicy(holdingTestPolicy()))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	b.Cleanup(cancel)
 	if err := o.Restore(ctx); err != nil {

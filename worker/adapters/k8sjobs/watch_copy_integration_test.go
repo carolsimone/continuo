@@ -14,9 +14,11 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports/jobstest"
+	"github.com/carolsimone/continuo/worker/service/ports/policytest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -195,7 +197,7 @@ func owning(t *testing.T, f workerFixture) *attempts.Owner {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	owner := attempts.New(attempts.Config{Check: time.Hour}, f.jobs, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		attempts.WithRules(goldenSettings(t).Rules))
+		attempts.WithRules(goldenSettings(t).Rules), attempts.WithPolicy(allowingPolicy(t, goldenSettings(t).Rules.AllowedImages)))
 	require.NoError(t, owner.Restore(ctx))
 	go owner.Run(ctx, noLogStore{}, nil)
 	return owner
@@ -315,4 +317,24 @@ func TestAnAttemptTheWorkerEndsSendsTheseRequests(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, ended.Exit.Ending)
 	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 2, "list pods": 2, "patch jobs": 2, "delete jobs": 1},
 		f.requests.counted())
+}
+
+// allowingPolicy is a policy file that gives every role to every repository
+// of repos, to run dbt and continuo-runtime: the owner's policy check passes
+// the golden recipes, and these tests count the requests of the Job alone.
+func allowingPolicy(t *testing.T, repos []string) *policytest.Fake {
+	t.Helper()
+	var entries []policy.Entry
+	for _, repo := range repos {
+		entries = append(entries, policy.Entry{Image: repo, Commands: [][]string{{"dbt"}, {"continuo-runtime"}}})
+	}
+	roles := map[string][]policy.Entry{}
+	for _, role := range pkgmodel.SecretRoles() {
+		roles[string(role)] = entries
+	}
+	file, err := policy.New(roles)
+	require.NoError(t, err)
+	fake := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
+	fake.Hold(file)
+	return fake
 }

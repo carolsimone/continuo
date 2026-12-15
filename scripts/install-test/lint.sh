@@ -2460,6 +2460,33 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --skip-schema-val
   --set-json 'egress.directDestinations=[{"cidr":"0.0.0.0/0","ports":[443]}]' > /dev/null \
   || { echo "FAIL: with egress off, egress.directDestinations is not read and must render"; exit 1; }
 
+echo "--- worker policy file (worker.policy)"
+# Unset, the worker's policy ConfigMap holds the starting file: each role of
+# files/worker-policy.yaml goes to every repository of WORKER_ALLOWED_IMAGES,
+# recipes.allowedImages included. Set, the operator's file is written whole:
+# no role of the starting file is merged into it. A malformed file fails the
+# schema.
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set 'worker.recipes.allowedImages[0]=registry.acme.com' \
+  --show-only templates/worker/policy.yaml > "${tmp}/policy-default.yaml"
+for want in 'name: continuo-worker-policy' 'warehouse_verify:' 'csv_source:' 'api_secret:' 'image: registry.acme.com' \
+  'image: docker.io/library' '- validation-op' '- run-model'; do
+  grep -qF -- "$want" "${tmp}/policy-default.yaml" \
+    || { echo "FAIL: the starting policy file lacks '${want}':"; cat "${tmp}/policy-default.yaml"; exit 1; }
+done
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --show-only templates/worker/policy.yaml \
+  --set-json 'worker.policy={"roles":{"warehouse":[{"image":"registry.acme.com/sales","commands":[["dbt","run"]]}]}}' \
+  > "${tmp}/policy-set.yaml"
+grep -qF 'image: registry.acme.com/sales' "${tmp}/policy-set.yaml" \
+  || { echo "FAIL: the operator's policy file is not written:"; cat "${tmp}/policy-set.yaml"; exit 1; }
+if grep -qE 'warehouse_verify|csv_source|api_secret|validation-op' "${tmp}/policy-set.yaml"; then
+  echo "FAIL: the starting policy file was merged into the operator's:"; cat "${tmp}/policy-set.yaml"; exit 1
+fi
+refuse_render "invalid propertyName 'admin'" --set-json 'worker.policy={"roles":{"admin":[{"image":"acme","commands":[["dbt"]]}]}}'
+refuse_render '/worker/policy/roles/warehouse/0/commands/0' --set-json 'worker.policy={"roles":{"warehouse":[{"image":"acme","commands":[[]]}]}}'
+refuse_render '/worker/policy/roles/warehouse/0/image' --set-json 'worker.policy={"roles":{"warehouse":[{"image":"acme/sales:v1","commands":[["dbt"]]}]}}'
+refuse_render "missing property 'commands'" --set-json 'worker.policy={"roles":{"warehouse":[{"image":"acme"}]}}'
+refuse_render "/worker/policy': additional properties 'role' not allowed" --set-json 'worker.policy={"role":{}}'
+
 echo "--- bash -n (release scripts)"
 bash -n scripts/release/retag-images.sh
 
