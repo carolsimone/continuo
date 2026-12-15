@@ -231,7 +231,7 @@ func main() {
 	// The recipe of every Job the worker runs: a task's attempt runs up to
 	// the start timeout plus the task's own timeout, a release leg's up to
 	// the start timeout plus the install's task timeout.
-	recipeBuilder := recipes.New(cmdResolver, cfg.JobStartTimeout, cfg.TaskTimeout)
+	recipeBuilder := recipes.New(cmdResolver, cfg.JobStartTimeout, cfg.TaskTimeout, cfg.WarehouseEngine)
 
 	// The schema Jobs that create and drop a release check's candidate schema,
 	// and the dependents drop after a late-binding seed load, are tries the worker runs: each is
@@ -264,7 +264,8 @@ func main() {
 	runCancelledHandler := handlers.NewRunCancelledHandler(stopMetrics, logger, postgres.NewIntentNotifier(pgDB))
 	validationReqHandler := handlers.NewValidationRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
 	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
-	schemaDrop := redis.NewSchemaDrop(uowFactory, handlers.NewSchemaTeardownHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB)))
+	schemaDrop := redis.NewSchemaDrop(uowFactory, handlers.NewSchemaTeardownHandler(logger, workerJobs,
+		postgres.NewIntentNotifier(pgDB), s3adapter.NewSeedCheckFiles(objectStore)))
 	compileReqHandler := handlers.NewCompileRequestedHandler(logger)
 	tableCheckReqHandler := handlers.NewTableCheckRequestedHandler(logger)
 

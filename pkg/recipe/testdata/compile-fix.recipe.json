@@ -201,7 +201,9 @@
         "--release-id",
         "rel-669e6eb5",
         "--out",
-        "/shared/compile-extras.json"
+        "/shared/compile-extras.json",
+        "--seed-checks-out",
+        "/shared/seed-checks.tar"
       ],
       "mounts": [
         {
@@ -597,6 +599,12 @@
       "id": "compile-extras",
       "scratch": "shared",
       "name": "compile-extras.json"
+    },
+    {
+      "id": "seed-checks",
+      "scratch": "shared",
+      "name": "seed-checks.tar",
+      "archive": true
     },
     {
       "id": "parse-cache-candidate",

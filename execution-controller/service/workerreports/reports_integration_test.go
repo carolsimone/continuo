@@ -85,7 +85,7 @@ func newFixture(t testing.TB) *fixture {
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
 		Uploader: f.logs, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Outcomes: outcomes.NewRecorder(logger()), Logger: logger(),
-		Deadlines: recipes.New(commandcfg.Defaults(), 2*time.Minute, time.Minute), ErrorMessageMaxLen: 2000,
+		Deadlines: recipes.New(commandcfg.Defaults(), 2*time.Minute, time.Minute, "postgres"), ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
 		workerconn.Taking{Identity: acme, Instance: "ec-1"}, 45*time.Second)

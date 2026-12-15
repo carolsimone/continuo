@@ -95,7 +95,8 @@ func TestCompilePod_TheCompileExtrasRunWithoutTheWarehouseLogin(t *testing.T) {
 	assert.Equal(t, "carolsimone/core:abc123", extras.Image)
 	assert.Equal(t, []string{"python3", "/shared/compile_extras.py",
 		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
-		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}, extras.Command)
+		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json",
+		"--seed-checks-out", "/shared/seed-checks.tar"}, extras.Command)
 	assert.Empty(t, extras.Roles, "the compile extras read files only and get no warehouse login")
 	assert.Empty(t, extras.Env)
 	assert.Equal(t, []string{"shared /shared", "compile-target /compile-target ro"}, mountsOf(extras))
@@ -129,8 +130,8 @@ func TestCompilePod_TheExtrasReadTheProjectTheCompileCommandNames(t *testing.T) 
 // The compiled code archive lies beside the manifest in compile-target, which
 // only the compile container writes, so the worker stamps both, and no
 // container of the pod writes the archive but the one with the login. The
-// compile extras, which the compile-extras container writes with no role,
-// name no stamp name. The plan names no parse cache without a candidate
+// compile extras and the seed checks, which the compile-extras container
+// writes with no role, name no stamp name. The plan names no parse cache without a candidate
 // schema, and no container of its own copies the files out.
 func TestCompilePod_OnlyTheCompileContainerWritesWhatTheWorkerStamps(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -147,12 +148,12 @@ func TestCompilePod_OnlyTheCompileContainerWritesWhatTheWorkerStamps(t *testing.
 			ids = append(ids, f.ID+" "+f.Scratch+"/"+f.Name)
 		}
 		assert.Equal(t, []string{"manifest compile-target/manifest.json", "compiled-code compile-target/compiled-code.tar",
-			"compile-extras shared/compile-extras.json"}, ids, name)
+			"compile-extras shared/compile-extras.json", "seed-checks shared/seed-checks.tar"}, ids, name)
 		stamped := map[string]bool{}
 		for _, f := range plan.outputs {
 			stamped[f.ID] = f.StampName.Named()
 		}
-		assert.Equal(t, map[string]bool{"manifest": true, "compiled-code": true, "compile-extras": false}, stamped, name)
+		assert.Equal(t, map[string]bool{"manifest": true, "compiled-code": true, "compile-extras": false, "seed-checks": false}, stamped, name)
 		var writers []string
 		for _, c := range plan.pod.recipe().Containers {
 			if slices.ContainsFunc(c.Mounts, func(m recipe.Mount) bool { return m.Scratch == "compile-target" && !m.ReadOnly }) {
@@ -289,7 +290,8 @@ func TestCompilePod_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *testing.T
 		containerNamed(t, spec, "compile").Command, "the compile container writes the archive from the manifest of the fixed project")
 	assert.Equal(t, slices.Concat(stage, []string{"python3", "/shared/compile_extras.py",
 		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
-		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}),
+		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json",
+		"--seed-checks-out", "/shared/seed-checks.tar"}),
 		containerNamed(t, spec, "compile-extras").Command,
 		"the extras read the seeds of the copy, with the overlay laid over it")
 	for _, name := range []string{"parse-prod", "parse-prod-rehearsal", "parse-candidate", "parse-candidate-rehearsal"} {
@@ -328,6 +330,19 @@ func TestCompilePod_RefusesAManifestURIThatNamesNoManifest(t *testing.T) {
 	p.ManifestS3URI = "s3://continuo/core/rel-1/contract.yaml"
 	_, err := compilePod(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	require.ErrorIs(t, err, events.ErrPermanent)
+}
+
+// The seed check files are kept in the bucket of the release's manifest, so a
+// manifest URI that names no bucket gives them no place, and no recipe is
+// written.
+func TestCompilePod_RefusesAManifestURIThatNamesNoBucket(t *testing.T) {
+	for _, uri := range []string{"core/rel-1/manifest.json", "s3:///core/rel-1/manifest.json"} {
+		p := compileParams()
+		p.ManifestS3URI = uri
+		_, err := compilePod(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+		require.ErrorIs(t, err, events.ErrPermanent, uri)
+		assert.Contains(t, err.Error(), "names no bucket", uri)
+	}
 }
 
 // release-controller tells why a compile leg failed from the name of the first

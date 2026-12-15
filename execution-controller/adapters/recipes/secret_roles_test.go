@@ -182,9 +182,14 @@ func TestAFixsCodeRunsWithTheVerifyLogin(t *testing.T) {
 	assert.Equal(t, []recipe.Role{verifyLogin, csvSourceRole}, legRecipe(t, model.ModeValidation, csv).Main().Roles,
 		"a python-csv node the fix changed, reading its CSV source")
 
+	r = legRecipe(t, model.ModeValidation, changed(goldenSeedCheck(t)))
+	assert.Equal(t, "sales", r.Job.Project, "the check of a seed the fix changed")
+	assert.Equal(t, []recipe.Role{verifyLogin}, r.Main().Roles, "the check of a seed the fix changed")
+
 	fromProd := fix(ofFinance(goldenValidation(t)))
 	fromProd.ValidationOp, fromProd.ProdSchema, fromProd.CandidateArtifactURI, fromProd.CandidateTables = "build_from_prod", "analytics", "", nil
 	for name, spec := range map[string]deploy.ValidationJobSpec{
+		"the check of a seed the fix did not change":             fix(goldenSeedCheck(t)),
 		"a node of the releasing project below the fix's change": fix(goldenValidation(t)),
 		"a node of another project below the fix's change":       fix(ofFinance(goldenValidation(t))),
 		"another project's table copied from production":         fromProd,

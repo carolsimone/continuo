@@ -15,7 +15,7 @@
       "continuo-worker/deadline-seconds": "2700",
       "continuo-worker/inputs": "[{\"id\":\"overlay\"}]",
       "continuo-worker/intent": "1041",
-      "continuo-worker/outputs": "[{\"id\":\"manifest\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/manifest.json\"}},{\"id\":\"compiled-code\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/compiled\"},\"archive\":true},{\"id\":\"compile-extras\"},{\"id\":\"parse-cache-candidate\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/partial_parse.candidate.msgpack\"}}]",
+      "continuo-worker/outputs": "[{\"id\":\"manifest\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/manifest.json\"}},{\"id\":\"compiled-code\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/compiled\"},\"archive\":true},{\"id\":\"compile-extras\"},{\"id\":\"seed-checks\",\"archive\":true},{\"id\":\"parse-cache-candidate\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/partial_parse.candidate.msgpack\"}}]",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }
@@ -427,7 +427,9 @@
               "--release-id",
               "rel-669e6eb5",
               "--out",
-              "/shared/compile-extras.json"
+              "/shared/compile-extras.json",
+              "--seed-checks-out",
+              "/shared/seed-checks.tar"
             ],
             "resources": {},
             "volumeMounts": [
@@ -905,7 +907,7 @@
             "env": [
               {
                 "name": "CONTINUO_STAGE_FILES",
-                "value": "[{\"file\":\"manifest\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQ4Om1hbmlmZXN0NDp0cnVlMDoxMDoxNzk2ODEzMTAwNTpmYWxzZTA6MDo.4SomFaVoXTP7AR75GwCfF3kBA2-GBXVCcCvH4P2ddf4\",\"path\":\"/stage/compile-target/manifest.json\"},{\"file\":\"compiled-code\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxMzpjb21waWxlZC1jb2RlNDp0cnVlMDoxMDoxNzk2ODEzMTAwNTpmYWxzZTA6MDo.oiG3a1uq7fZ2yZHV9LxpxoIxQVVqEg5_1bQjUinj9Cs\",\"path\":\"/stage/compile-target/compiled-code.tar\"},{\"file\":\"compile-extras\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxNDpjb21waWxlLWV4dHJhczQ6dHJ1ZTA6MTA6MTc5NjgxMzEwMDU6ZmFsc2UwOjA6.UawnaY0BY5XW7giCM5VponmBu0pYpk39rpSSHOaPT_A\",\"path\":\"/stage/shared/compile-extras.json\"},{\"file\":\"parse-cache-candidate\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQyMTpwYXJzZS1jYWNoZS1jYW5kaWRhdGU0OnRydWUwOjEwOjE3OTY4MTMxMDA1OmZhbHNlMDowOg.jRMrrpNVI8kYHv4ll0-pTg3AJLdovGoN1uI5TQa7ytk\",\"path\":\"/stage/parse-candidate-target/partial_parse.msgpack\"}]"
+                "value": "[{\"file\":\"manifest\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQ4Om1hbmlmZXN0NDp0cnVlMDoxMDoxNzk2ODEzMTAwNTpmYWxzZTA6MDo.4SomFaVoXTP7AR75GwCfF3kBA2-GBXVCcCvH4P2ddf4\",\"path\":\"/stage/compile-target/manifest.json\"},{\"file\":\"compiled-code\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxMzpjb21waWxlZC1jb2RlNDp0cnVlMDoxMDoxNzk2ODEzMTAwNTpmYWxzZTA6MDo.oiG3a1uq7fZ2yZHV9LxpxoIxQVVqEg5_1bQjUinj9Cs\",\"path\":\"/stage/compile-target/compiled-code.tar\"},{\"file\":\"compile-extras\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxNDpjb21waWxlLWV4dHJhczQ6dHJ1ZTA6MTA6MTc5NjgxMzEwMDU6ZmFsc2UwOjA6.UawnaY0BY5XW7giCM5VponmBu0pYpk39rpSSHOaPT_A\",\"path\":\"/stage/shared/compile-extras.json\"},{\"file\":\"seed-checks\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxMTpzZWVkLWNoZWNrczQ6dHJ1ZTA6MTA6MTc5NjgxMzEwMDU6ZmFsc2UwOjA6.Y1cTB_MA0CYhisaXcxBlI2SBEDZcUsFQfNJk4tqmP9Y\",\"path\":\"/stage/shared/seed-checks.tar\"},{\"file\":\"parse-cache-candidate\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQyMTpwYXJzZS1jYWNoZS1jYW5kaWRhdGU0OnRydWUwOjEwOjE3OTY4MTMxMDA1OmZhbHNlMDowOg.jRMrrpNVI8kYHv4ll0-pTg3AJLdovGoN1uI5TQa7ytk\",\"path\":\"/stage/parse-candidate-target/partial_parse.msgpack\"}]"
               }
             ],
             "resources": {},

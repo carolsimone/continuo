@@ -66,10 +66,14 @@ func TestARelease_WithAnImageDigest_NamesItInEveryLegAndOnItsProductionPointer(t
 	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{ReleaseID: "rel-digest", Status: "ok"}))
 	validation := decodeLegRequest(t, findEntry(t, store, streams.ValidationRequestedV1).Payload)
 	assert.Equal(t, map[string]string{"svc-fin": finDigest}, validation.ImageDigests)
-	require.Len(t, validation.Nodes, 1)
-	assert.Equal(t, finDigest, validation.Nodes[0]["image_digest"])
+	require.Len(t, validation.Nodes, 2, "the model and the built seed's check")
+	for _, n := range validation.Nodes {
+		assert.Equal(t, finDigest, n["image_digest"], n["unique_id"])
+	}
 
-	seedValidationNodes(t, deps, "rel-digest", []handlers.NodeResult{{NodeID: "model.fin.report", Status: "ok"}})
+	seedValidationNodes(t, deps, "rel-digest", []handlers.NodeResult{
+		{NodeID: "seed.core.fx", Status: "ok"}, {NodeID: "model.fin.report", Status: "ok"},
+	})
 	require.NoError(t, handlers.HandleValidationResult(ctx(t), deps, handlers.HandleValidationResultInput{ReleaseID: "rel-digest", AggregateStatus: "ok"}))
 	pointer := store.GetProductionPointer("svc-fin")
 	require.NotNil(t, pointer)
@@ -90,6 +94,8 @@ func TestARelease_WithoutAnImageDigest_NamesNoneInItsLegs(t *testing.T) {
 	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{ReleaseID: "rel-tag", Status: "ok"}))
 	validation := decodeLegRequest(t, findEntry(t, store, streams.ValidationRequestedV1).Payload)
 	assert.Equal(t, map[string]string{}, validation.ImageDigests)
-	require.Len(t, validation.Nodes, 1)
-	assert.NotContains(t, validation.Nodes[0], "image_digest")
+	require.Len(t, validation.Nodes, 2, "the model and the built seed's check")
+	for _, n := range validation.Nodes {
+		assert.NotContains(t, n, "image_digest", n["unique_id"])
+	}
 }

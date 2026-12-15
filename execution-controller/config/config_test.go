@@ -340,3 +340,13 @@ func TestLoad_InternalPort(t *testing.T) {
 		assert.Contains(t, strings.Join(v.Missing(), " "), "INTERNAL_GRPC_PORT", bad)
 	}
 }
+
+// A release check's seed build loads its seed with the empty seed load of the
+// install's engine, postgres when WAREHOUSE_ENGINE is unset.
+func TestLoad_TheWarehouseEngineNamesTheSeedBuildsEmptySeedLoad(t *testing.T) {
+	for engine, want := range map[string]string{"": "postgres", "postgres": "postgres", "trino": "trino", "duckdb": "duckdb"} {
+		t.Setenv("WAREHOUSE_ENGINE", engine)
+		cfg := Load(&pkgconfig.Validator{})
+		assert.Equal(t, want, cfg.WarehouseEngine, engine)
+	}
+}

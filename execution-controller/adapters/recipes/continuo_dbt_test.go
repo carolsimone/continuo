@@ -49,7 +49,9 @@ func TestDbtTaskPod_ALoadThatOverridesTheFullRefreshSettingGetsContinuoDbtFromCo
 	assertNoContinuoDbtSetup(t, plain)
 }
 
-func TestSeedBuildPod_AFixsSeedBuildGetsContinuoDbtFromContinuosImage(t *testing.T) {
+// Every seed build runs continuo-dbt, a fix's and any other, for its empty
+// seed load.
+func TestSeedBuildPod_EverySeedBuildGetsContinuoDbtFromContinuosImage(t *testing.T) {
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v1.2.3")
 	r, err := seedBuildRecipe(seedOverlayParams(), []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
@@ -59,7 +61,7 @@ func TestSeedBuildPod_AFixsSeedBuildGetsContinuoDbtFromContinuosImage(t *testing
 	p.SourceOverlayURI = ""
 	plain, err := seedBuildRecipe(p, []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
-	assertNoContinuoDbtSetup(t, plain)
+	assertContinuoDbtSetup(t, plain, "dbt-job")
 }
 
 // Every compile gets continuo-dbt from continuo's image: the compile

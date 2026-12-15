@@ -92,6 +92,11 @@ type Config struct {
 	// keeps the table. An engine continuo does not support is recorded on the
 	// validator, so execution-controller refuses to start.
 	SeedLoadMacro bool
+
+	// WarehouseEngine is the install's warehouse engine (WAREHOUSE_ENGINE,
+	// postgres when unset), whose empty seed load a release check's seed build
+	// runs through continuo-dbt (--empty-seed): every supported engine has one.
+	WarehouseEngine string
 }
 
 // Load reads configuration from environment variables. v accumulates missing
@@ -133,7 +138,8 @@ func Load(v *pkgconfig.Validator) Config {
 		WorkerPKIDir:     pkgconfig.EnvOrDefault("WORKER_PKI_DIR", defaultWorkerPKIDir),
 		Version:          releaseVersion(v),
 
-		SeedLoadMacro: seedLoadMacro,
+		SeedLoadMacro:   seedLoadMacro,
+		WarehouseEngine: engine,
 	}
 }
 

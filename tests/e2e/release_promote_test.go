@@ -1049,9 +1049,16 @@ func waitForReleasePromoted(t *testing.T, ctx context.Context, clients *testClie
 		}
 		body, _ := io.ReadAll(resp.Body)
 		var r struct {
-			Status       string   `json:"status"`
-			RejectReason string   `json:"reject_reason"`
-			FailingNodes []string `json:"failing_nodes"`
+			Status         string   `json:"status"`
+			RejectReason   string   `json:"reject_reason"`
+			RejectDetail   string   `json:"reject_detail"`
+			FailingNodes   []string `json:"failing_nodes"`
+			PerNodeResults []struct {
+				Stage  string `json:"stage"`
+				NodeID string `json:"node_id"`
+				Status string `json:"status"`
+				Detail string `json:"detail"`
+			} `json:"per_node_results"`
 		}
 		if json.Unmarshal(body, &r) != nil {
 			return false, nil
@@ -1060,7 +1067,14 @@ func waitForReleasePromoted(t *testing.T, ctx context.Context, clients *testClie
 		case "promoted":
 			return true, nil
 		case "rejected":
-			t.Fatalf("release %s rejected: reason=%q failing_nodes=%v", releaseID, r.RejectReason, r.FailingNodes)
+			// Each node that did not pass, with what its Job said, so a
+			// rejection names its cause in the test's log.
+			for _, n := range r.PerNodeResults {
+				if n.Status != "ok" {
+					t.Logf("  %s %s: %s %s", n.Stage, n.NodeID, n.Status, n.Detail)
+				}
+			}
+			t.Fatalf("release %s rejected: reason=%q detail=%q failing_nodes=%v", releaseID, r.RejectReason, r.RejectDetail, r.FailingNodes)
 		}
 		return false, nil
 	}, fmt.Sprintf("timeout waiting for release %s to reach promoted", releaseID))

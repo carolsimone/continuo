@@ -1,0 +1,22 @@
+version: 2
+
+# seed_check_long holds EURO in a column it declares varchar(3), which its
+# check refuses; seed_check_hooked's post-hook inserts a row into the table its
+# seed build created with none, which its check refuses too. dbt renders the
+# Jinja of a properties file once when it parses the project, where `this`
+# is empty, so the hook writes `{{ this }}` escaped: the parse leaves it as
+# `{{ this }}`, which dbt renders again when it runs the hook.
+seeds:
+  - name: seed_check_long
+    config:
+      column_types:
+        code: varchar(3)
+        rate: numeric(10,4)
+    columns:
+      - name: code
+      - name: rate
+  - name: seed_check_hooked
+    config:
+      post-hook: "insert into {{ '{{' }} this {{ '}}' }} (id) values (1)"
+    columns:
+      - name: id

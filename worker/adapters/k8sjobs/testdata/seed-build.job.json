@@ -52,6 +52,24 @@
             }
           },
           {
+            "name": "workdir-dbt-job",
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
+          },
+          {
+            "name": "continuo-bin",
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
+          },
+          {
+            "name": "tmp-continuo-dbt-setup",
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
+          },
+          {
             "name": "tmp-dependents-check",
             "emptyDir": {
               "sizeLimit": "10Gi"
@@ -83,6 +101,41 @@
               {
                 "name": "parse-cache",
                 "mountPath": "/stage/parse-cache"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          },
+          {
+            "name": "continuo-dbt-setup",
+            "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
+            "command": [
+              "/continuo-dbt",
+              "install",
+              "/continuo-bin/continuo-dbt"
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "continuo-bin",
+                "mountPath": "/continuo-bin"
+              },
+              {
+                "name": "tmp-continuo-dbt-setup",
+                "mountPath": "/tmp"
               }
             ],
             "imagePullPolicy": "IfNotPresent",
@@ -178,6 +231,10 @@
             "name": "dbt-job",
             "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
             "command": [
+              "/continuo-bin/continuo-dbt",
+              "--workdir=/work",
+              "--empty-seed=postgres",
+              "--",
               "dbt",
               "seed",
               "--select",
@@ -221,7 +278,7 @@
               },
               {
                 "name": "DBT_TARGET_PATH",
-                "value": "/project/target"
+                "value": "/work/project/target"
               },
               {
                 "name": "DBT_LOG_PATH",
@@ -237,6 +294,15 @@
               {
                 "name": "dbt-logs",
                 "mountPath": "/dbt-logs"
+              },
+              {
+                "name": "workdir-dbt-job",
+                "mountPath": "/work"
+              },
+              {
+                "name": "continuo-bin",
+                "readOnly": true,
+                "mountPath": "/continuo-bin"
               },
               {
                 "name": "tmp-dbt-job",

@@ -31,7 +31,12 @@
          type> FROM <staging>. A value that is not a value of its column's
          type fails the statement, and the seed's table keeps its rows;
       4. it drops the staging table.
-    A load that fails leaves the staging table, which the next load replaces. -#}
+    A load that fails leaves the staging table, which the next load replaces.
+
+    A release check's seed build loads no row: continuo-dbt gives its seed
+    command CONTINUO_SEED_LOAD_ROWS=none, and removes it from every other
+    command. The load then inserts no value into the staging table, so step 3
+    creates the seed's table with every column cast to its type and no rows. -#}
 {% materialization seed, adapter='trino' %}
 
   {%- set identifier = model['alias'] -%}
@@ -44,6 +49,7 @@
 
   {%- set grant_config = config.get('grants') -%}
   {%- set agate_table = load_agate_table() -%}
+  {%- set no_rows = env_var('CONTINUO_SEED_LOAD_ROWS', '') == 'none' -%}
 
   {%- do store_result('agate_table', response='OK', agate_table=agate_table) -%}
 
@@ -79,10 +85,11 @@
   {%- endif -%}
 
   {% set sql = continuo_trino_seed_load(model, agate_table, target_relation, staging_relation,
-                                        table_types if exists_as_table and not full_refresh_mode else none) %}
+                                        table_types if exists_as_table and not full_refresh_mode else none,
+                                        no_rows) %}
 
   {% set code = 'CREATE' if full_refresh_mode or not exists_as_table else 'INSERT' %}
-  {% set rows_affected = (agate_table.rows | length) %}
+  {% set rows_affected = 0 if no_rows else (agate_table.rows | length) %}
 
   {#- The mark tells continuo-dbt that this macro made the load. -#}
   {% call noop_statement('main', code ~ ' ' ~ rows_affected ~ ' (continuo seed load)', code, rows_affected) %}
@@ -110,8 +117,9 @@
     kept_types, the table's columns and types by lower-case name (the CSV's
     columns are the same), the table keeps its columns, in its own order and
     with its own types; with none, the table gets the CSV's columns, in the
-    CSV's order, with dbt's types. -#}
-{% macro continuo_trino_seed_load(model, agate_table, target, staging, kept_types) %}
+    CSV's order, with dbt's types. With no_rows, no value goes into staging, so
+    the table gets its columns and no rows. -#}
+{% macro continuo_trino_seed_load(model, agate_table, target, staging, kept_types, no_rows) %}
   {%- set quote_seed_column = model['config'].get('quote_columns', None) -%}
   {%- set csv_columns = [] -%}
   {%- for col_name in agate_table.column_names -%}
@@ -158,7 +166,7 @@
   {%- do statements.append(create_staging) -%}
 
   {%- set cols_sql = get_seed_column_quoted_csv(model, agate_table.column_names) -%}
-  {%- for chunk in agate_table.rows | batch(get_batch_size()) -%}
+  {%- for chunk in ([] if no_rows else agate_table.rows) | batch(get_batch_size()) -%}
     {%- set insert -%}
       insert into {{ staging.render() }} ({{ cols_sql }}) values
       {% for row in chunk -%}

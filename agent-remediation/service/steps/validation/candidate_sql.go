@@ -41,7 +41,7 @@ func (*CandidateSQL) Meta() step.Meta {
 		Name: "candidate_sql",
 		Kind: step.KindContext,
 		Description: "Reads the compiled SQL of the failing dbt node, as its project's compile Job stored it, from the validation candidate artifact. " +
-			"Declines a python node, a failure with no candidate artifact and one whose artifact cannot be read.",
+			"Declines a python node, a dbt seed, a failure with no candidate artifact and one whose artifact cannot be read.",
 		Needs:    []remediation.EvidenceKey{remediation.KeyFailure},
 		Provides: []remediation.EvidenceKey{remediation.KeyCandidateSQL},
 	}
@@ -50,16 +50,25 @@ func (*CandidateSQL) Meta() step.Meta {
 // Gather fetches the candidate SQL the failure's target names. A python node is
 // declined before anything is read: its candidate artifact is a JSON validation
 // spec, not SQL, and its bundle entry is a contract entry, so neither a
-// diagnosis nor a source fix can be built from them. A failure with no
-// candidate artifact, or one whose object is gone for good, has no SQL to fix
-// and is declined too. Any other read error is transient and is returned so the
-// work is tried again.
+// diagnosis nor a source fix can be built from them. A dbt seed is declined
+// before anything is read too: its candidate artifact is the seed check file
+// (its csv and declared column types), not SQL. A failure with no candidate
+// artifact, or one whose object is gone for good, has no SQL to fix and is
+// declined too. Any other read error is transient and is returned so the work
+// is tried again.
 func (s *CandidateSQL) Gather(ctx context.Context, in step.ContextInput) (step.ContextOutput, error) {
 	n := in.Failure.Target
-	if pkg_model.NodeType(n.NodeType).IsPython() {
+	t := pkg_model.NodeType(n.NodeType)
+	if t.IsPython() {
 		s.logger.Info("validation fix: failing node is a python node; skipping — "+
 			"its candidate artifact is a validation spec and its bundle entry is a contract "+
 			"entry, neither of which is model source a fix can be proposed against",
+			"node", n.NodeID)
+		return step.ContextOutput{Declined: true}, nil
+	}
+	if t == pkg_model.NodeTypeDbtSeed {
+		s.logger.Info("validation fix: failing node is a dbt seed; skipping — "+
+			"its candidate artifact is its seed check file, not compiled SQL",
 			"node", n.NodeID)
 		return step.ContextOutput{Declined: true}, nil
 	}

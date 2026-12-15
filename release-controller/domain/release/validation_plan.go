@@ -83,8 +83,8 @@ func PlanValidation(topo Topology, scope, contextRebuilds, missing []string) Val
 // WaitsFor returns the nodes of inSet that nodeID's Job waits for before it
 // runs, sorted: a rebuilt node's upstreams in the leg, whose candidate tables
 // its code reads; nothing for a node built from its production shape, which
-// reads only its production table. inSet is the leg's node set: the plan's
-// nodes, less any seed the seed-build leg already built.
+// reads only its production table. inSet is the leg's node set, the plan's
+// nodes: a node below a built seed waits for the seed's check.
 func (p ValidationPlan) WaitsFor(topo Topology, nodeID string, inSet map[string]bool) []string {
 	if !p.Rebuilt[nodeID] {
 		return nil

@@ -92,6 +92,9 @@ var goldenLegs = []struct {
 		s.ValidationOp, s.ProdSchema, s.CandidateArtifactURI, s.CandidateTables = "build_from_prod", "analytics", "", nil
 		return s
 	}},
+	// A changed seed's check reads the seed's check file the release's compile
+	// copied, and confirms its candidate table is empty.
+	{"validation-seed-check", model.ModeValidation, goldenSeedCheck},
 	{"seed-build", model.ModeSeedBuild, goldenSeedBuild},
 	// A fix's seed build loads the seed the fix proposes, from a copy of the
 	// project with the fix's overlay laid over it.
@@ -144,7 +147,9 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 		"validation-python-csv": {model.CandidateInput: {
 			Location: "s3://continuo-artifacts/candidate-sql/rel-669e6eb5/fx_csv.json"}},
 		"validation-from-prod": nil,
-		"table-check":          nil,
+		"validation-seed-check": {model.CandidateInput: {
+			Location: "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"}},
+		"table-check": nil,
 		"seed-build": {model.ParseCacheInput: {
 			Location: "s3://continuo-artifacts/sales/rel-669e6eb5/partial_parse.candidate.msgpack"}},
 		"seed-build-fix": {
@@ -155,6 +160,7 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 			model.ManifestOutput:            {Location: goldenLegFolder + "/manifest.json", Output: true},
 			model.CompiledCodeOutput:        {Location: goldenLegFolder + "/compiled/", Output: true, Folder: true},
 			model.CompileExtrasOutput:       {Location: goldenLegFolder + "/compile-extras.json", Output: true},
+			model.SeedChecksOutput:          {Location: "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/", Output: true, Folder: true},
 			model.ParseCacheProdOutput:      {Location: goldenCompile(t).ParseProdS3URI, Output: true},
 			model.ParseCacheCandidateOutput: {Location: goldenLegFolder + "/partial_parse.candidate.msgpack", Output: true},
 		},
@@ -204,6 +210,9 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/manifest.json"}, compiled[model.ManifestOutput].StampName)
 	assert.False(t, compiled[model.CompileExtrasOutput].StampName.Named(),
 		"the compile extras, which a container with no role writes, are handed over with no stamp")
+	assert.False(t, compiled[model.SeedChecksOutput].StampName.Named(),
+		"the seed checks, which a container with no role writes, are handed over with no stamp")
+	assert.True(t, compiled[model.SeedChecksOutput].Archive, "the seed checks are kept member by member")
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compiled"}, compiled[model.CompiledCodeOutput].StampName)
 	assert.True(t, compiled[model.CompiledCodeOutput].Archive, "the compiled code is stamped member by member")
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/partial_parse.candidate.msgpack"},
@@ -222,6 +231,8 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 
 	assert.False(t, files(plans["validation-python-csv"].Recipe.Inputs)[model.CandidateInput].StampName.Named(),
 		"a Python node's spec is written on continuo's side")
+	assert.False(t, files(plans["validation-seed-check"].Recipe.Inputs)[model.CandidateInput].StampName.Named(),
+		"a seed's check file, which a container with no role wrote, continuo's runtime reads only as data")
 	assert.False(t, files(plans["seed-build-fix"].Recipe.Inputs)[model.OverlayInput].StampName.Named(),
 		"a fix's overlay is written on continuo's side")
 }
@@ -473,4 +484,15 @@ func TestAFixsUnchangedSeedReadsNoParseCacheTheFixsCompileWrote(t *testing.T) {
 	plan, err = goldenBuilder().LegRecipe(model.ModeSeedBuild, candidate)
 	require.NoError(t, err)
 	assert.Contains(t, plan.Files, model.ParseCacheInput, "a candidate release's seed reads its compile's parse cache")
+}
+
+// goldenSeedCheck is the golden validation spec of a changed seed's check: it
+// reads the seed's check file the release's compile copied, and confirms the
+// seed's candidate table is empty.
+func goldenSeedCheck(t *testing.T) deploy.ValidationJobSpec {
+	s := goldenValidation(t)
+	s.JobName, s.NodeID, s.TableName, s.NodeType = "validate-sales-fx-rates-669e6eb5", "sales.analytics.fx_rates", "fx_rates", "dbt-seed"
+	s.ValidationOp, s.CandidateTables = "check_seed", nil
+	s.CandidateArtifactURI = "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"
+	return s
 }

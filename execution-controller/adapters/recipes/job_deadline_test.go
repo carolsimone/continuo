@@ -50,7 +50,7 @@ func recipesOfEveryMode(t *testing.T, b *Builder) map[string]modeRecipe {
 // timeout, a schema Job's that plus 5 minutes, and a dependents drop's 30
 // seconds, which no setting moves.
 func TestJobDeadlineBound_IsTheDeadlineOfTheRecipeWrittenUnderTheLongestSettings(t *testing.T) {
-	longest := New(commandcfg.Defaults(), pkgconfig.MaxJobStartTimeout, pkgconfig.MaxTaskTimeout)
+	longest := New(commandcfg.Defaults(), pkgconfig.MaxJobStartTimeout, pkgconfig.MaxTaskTimeout, "postgres")
 	want := map[model.Mode]time.Duration{
 		model.ModeProduction: 3 * time.Hour, model.ModeValidation: 170 * time.Hour, model.ModeSeedBuild: 170 * time.Hour,
 		model.ModeCompile: 170 * time.Hour, model.ModeTableCheck: 170 * time.Hour, model.ModeSchemaCreate: 2*time.Hour + 5*time.Minute,

@@ -4,6 +4,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/carolsimone/continuo/pkg/warehouse"
 )
 
 // seedLoadEngine is the engine continuo-dbt's --seed-load names: its seed load
@@ -12,27 +14,51 @@ import (
 // (execution-controller's config).
 const seedLoadEngine = "trino"
 
-// seedMacros are the macros continuo-dbt adds to a copy of a seed's project for
-// one task: the full refresh macro for fullRefreshRelation (the seed's
-// <schema>.<table>, for a load that overrides the seed's +full_refresh: false)
-// and the seed load macro (seedLoad, every load of a seed on Trino).
+// seedMacros is what continuo-dbt adds to a copy of a seed's project before it
+// runs the seed's command: the full refresh macro for fullRefreshRelation (the
+// seed's <schema>.<table>, for a load that overrides the seed's
+// +full_refresh: false), the seed load macro (seedLoad, every load of a seed
+// on Trino), the empty seed load of emptySeedEngine (a release check's seed
+// build), and a fix's overlay, laid over the copy first (overlay).
 type seedMacros struct {
 	fullRefreshRelation string
 	seedLoad            bool
+	emptySeedEngine     string
+	overlay             bool
+}
+
+// readsRunResults reports whether continuo-dbt reads dbt's run results after
+// the seed's command: the full refresh macro's CREATE and the seed load
+// macro's mark, which the empty seed load on an engine whose loads run the
+// seed load macro (Trino) carries too. The empty seed load of any other
+// engine is a load_csv_rows macro whose run results nothing reads. An engine
+// pkg/warehouse does not support counts as reading them, so its command is
+// held to the stricter rules.
+func (m seedMacros) readsRunResults() bool {
+	if m.fullRefreshRelation != "" || m.seedLoad {
+		return true
+	}
+	if m.emptySeedEngine == "" {
+		return false
+	}
+	byMacro, err := warehouse.SeedLoadMacro(m.emptySeedEngine)
+	return err != nil || byMacro
 }
 
 // withSeedMacros makes p's main container, the team container of a seed's
-// load, run continuo-dbt, which the setup step copies from continuo's image
-// (withContinuoDbt), as its one plain command around the team's own seed
-// command (see seedMacrosCommand), in its workdir scratch folder: with the
-// full refresh macro dbt creates the seed's table again (on Postgres it drops
-// it), and with the seed load macro the load replaces the table in one
-// commit, never dropping it. continuo-dbt writes a refusal to the container's
-// termination message, at Kubernetes' default path (/dev/termination-log),
-// where the worker's exit record reads it. projectDir is the relative
-// --project-dir command names, empty when it names none; partialParsePath is
-// the project's resolved partial_parse.msgpack path, whose directory is the
-// project's target directory, where dbt writes run_results.json.
+// load or of a release check's seed build, run continuo-dbt, which the setup
+// step copies from continuo's image (withContinuoDbt), as its one plain
+// command around the team's own seed command (see seedMacrosCommand), in its
+// workdir scratch folder: with the full refresh macro dbt creates the seed's
+// table again (on Postgres it drops it), with the seed load macro the load
+// replaces the table in one commit, never dropping it, and with the empty
+// seed load dbt creates the seed's table with its types and no row.
+// continuo-dbt writes a refusal to the container's termination message, at
+// Kubernetes' default path (/dev/termination-log), where the worker's exit
+// record reads it. projectDir is the relative --project-dir command names,
+// empty when it names none; partialParsePath is the project's resolved
+// partial_parse.msgpack path, whose directory is the project's target
+// directory, where dbt writes run_results.json.
 func withSeedMacros(p *pod, command []string, projectDir string, macros seedMacros, partialParsePath string) {
 	c := &p.main
 	c.Command = seedMacrosCommand(overlayWorkDir, command, projectDir, macros)
@@ -42,33 +68,36 @@ func withSeedMacros(p *pod, command []string, projectDir string, macros seedMacr
 	withContinuoDbt(p, c.Name)
 }
 
-// seedMacrosCommand is the team container's command of a seed's load that
-// continuo-dbt adds macros to, with work as the workdir. Each option is
-// written --option=value, so a value that starts with "-" stays a value.
-// continuo-dbt copies the project directory (the image's working directory) to
-// the same absolute path under work, adds the macros to the project dbt loads
-// (projectDir, the relative --project-dir command names, or the copy itself),
-// runs command in the copy and checks dbt's run results: the seed load macro's
-// mark on every seed it loaded, and CREATE for the seed of a full refresh.
+// seedMacrosCommand is the team container's command of a seed's load or seed
+// build that continuo-dbt adds macros to, with work as the workdir. Each
+// option is written --option=value, so a value that starts with "-" stays a
+// value. continuo-dbt copies the project directory (the image's working
+// directory) to the same absolute path under work, lays a fix's overlay over
+// the copy and removes the paths its delete list names (macros.overlay, as
+// overlayOptions does), adds the macros to the project dbt loads (projectDir,
+// the relative --project-dir command names, or the copy itself) and runs
+// command in the copy. With the empty seed load it runs command with
+// CONTINUO_SEED_LOAD_ROWS=none. It then checks dbt's run results when
+// macros.readsRunResults: the seed load macro's mark on every seed it loaded,
+// and CREATE for the seed of a full refresh.
 func seedMacrosCommand(work string, command []string, projectDir string, macros seedMacros) []string {
 	argv := []string{continuoDbtPath, "--workdir=" + work}
+	if macros.overlay {
+		argv = append(argv, "--overlay="+overlayDir, "--delete-list="+overlayDeleteList)
+	}
 	if macros.fullRefreshRelation != "" {
 		argv = append(argv, "--full-refresh="+strings.ToLower(macros.fullRefreshRelation))
 	}
 	if macros.seedLoad {
 		argv = append(argv, "--seed-load="+seedLoadEngine)
 	}
+	if macros.emptySeedEngine != "" {
+		argv = append(argv, "--empty-seed="+macros.emptySeedEngine)
+	}
 	if projectDir != "" {
 		argv = append(argv, "--project-dir="+projectDir)
 	}
 	return append(append(argv, "--"), command...)
-}
-
-// overlayCommand is the team container's command of a compile or a seed build
-// that lays a fix's overlay over the project, with work as the workdir
-// (overlayOptions).
-func overlayCommand(work string, command []string) []string {
-	return continuoDbtCommand(overlayOptions(work), command)
 }
 
 // overlayOptions are continuo-dbt's options that lay a fix's overlay over the
@@ -88,11 +117,12 @@ func continuoDbtCommand(options, command []string) []string {
 }
 
 // targetPath is dbt's target directory in the copy under work of the project
-// whose resolved partial_parse.msgpack path is partialParsePath: the copy holds
-// the staged parse cache there, and dbt writes its run results there whatever
-// the image sets, since a seed command that names its own --target-path or
-// --no-write-json is refused before any recipe is written
-// (seedCommandProjectDir).
+// whose resolved partial_parse.msgpack path is partialParsePath: the copy
+// holds the staged parse cache there, and dbt writes its run results there
+// whatever the image sets, since a seed command that names its own
+// --target-path stops execution-controller at start-up (commandcfg), and
+// macroCommandProjectDir refuses one wherever continuo-dbt reads the run
+// results.
 func targetPath(work, partialParsePath string) string {
 	return work + path.Dir(partialParsePath)
 }

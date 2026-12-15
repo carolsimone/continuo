@@ -20,6 +20,10 @@ type NodeValidationResultInput struct {
 	// DurationMS is the time the node's Job ran. It is absent for a node that
 	// never started and for a skipped one.
 	DurationMS int64 `json:"duration_ms,omitempty"`
+	// Detail is what a failed node's Job said of the failure: the runtime's
+	// result block, such as a seed check's refusal naming the column, the CSV
+	// line and the value. Absent for a node that passed or was skipped.
+	Detail string `json:"detail,omitempty"`
 }
 
 // HandleNodeValidationResult upserts one node's outcome into the release's
@@ -68,6 +72,7 @@ func HandleNodeValidationResult(ctx context.Context, d *Deps, in NodeValidationR
 		RunResultsURI: in.RunResultsURI,
 		DurationMS:    in.DurationMS,
 		NodeType:      nodeType,
+		Detail:        in.Detail,
 	})
 	if err := u.ReleaseCheckRepo().Save(ctx, r); err != nil {
 		return fmt.Errorf("save release: %w", err)

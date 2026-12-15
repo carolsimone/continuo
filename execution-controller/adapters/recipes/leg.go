@@ -105,7 +105,7 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	case model.ModeSeedBuild:
 		plan, err = seedBuildPod(params,
 			b.commands.SeedBuildCommand(params.ProjectName, params.TableName, params.CandidateSchema),
-			b.commands.PartialParsePath(params.ProjectName))
+			b.commands.PartialParsePath(params.ProjectName), b.engine)
 	default:
 		plan, err = compilePod(params, b.commands.CompileCommand(params.ProjectName),
 			b.commands.ParseCommand(params.ProjectName))
@@ -381,6 +381,13 @@ func validationPod(p legParams) (legPlan, error) {
 		}
 		return stagedValidationPod(main, p, "CANDIDATE_SQL_PATH", candidateCompiledSQLName)
 
+	case pkg_model.ValidationOpCheckSeed:
+		// A seed whose table the seed-build leg created with no rows: the
+		// runtime confirms the table holds none and checks the seed's values
+		// against their types, reading the seed's check file, which the
+		// release check's compile copied (seedCheckPod).
+		return seedCheckPod(main, p)
+
 	case pkg_model.ValidationOpBuildFromColumns:
 		// Python nodes: the node's validation spec (declared reads and output
 		// columns) is staged in the candidate folder; the runtime points each
@@ -449,6 +456,34 @@ func stagedValidationPod(main recipe.Container, p legParams, pathEnv, name strin
 	return plan, nil
 }
 
+// seedCheckFileName is the name the worker stages a seed's check file under.
+const seedCheckFileName = "seed.json"
+
+// seedCheckPod is the plan of a seed's check: the worker stages
+// p.CandidateArtifactURI, the seed's check file (compileleg.SeedCheckURI),
+// the required input model.CandidateInput, in the candidate folder, and the
+// runtime reads it at SEED_CHECK_PATH. The input names no stamp: the
+// compile-extras container, which carries no role, wrote the file, and
+// continuo's runtime reads it only as data. A p.CandidateArtifactURI of
+// another shape is a permanent error. A seed
+// of a project the release check did not compile has no check file (an empty
+// CandidateArtifactURI): its pod stages nothing, and the runtime only
+// confirms its table holds no row.
+func seedCheckPod(main recipe.Container, p legParams) (legPlan, error) {
+	if p.CandidateArtifactURI == "" {
+		return legPlan{pod: onlyPod(main)}, nil
+	}
+	if _, err := compileleg.ParseSeedCheckURI(p.CandidateArtifactURI); err != nil {
+		return legPlan{}, fmt.Errorf("%w: node %s: %w", events.ErrPermanent, p.NodeID, err)
+	}
+	main.Env = append(main.Env, recipe.EnvVar{Name: "SEED_CHECK_PATH", Value: path.Join(candidateDir, seedCheckFileName)})
+	main.Mounts = append(main.Mounts, recipe.Mount{Scratch: candidateScratch, Path: candidateDir, ReadOnly: true})
+	plan := legPlan{pod: pod{scratch: []string{candidateScratch}, main: main}}
+	withTmps(&plan.pod)
+	plan.input(recipe.File{ID: model.CandidateInput, Scratch: candidateScratch, Name: seedCheckFileName}, p.CandidateArtifactURI)
+	return plan, nil
+}
+
 // onlyPod is the pod of one container, main, and its /tmp.
 func onlyPod(main recipe.Container) pod {
 	p := pod{main: main}
@@ -458,43 +493,62 @@ func onlyPod(main recipe.Container) pod {
 
 // seedBuildPod lays out the plan of a seed-build Job: the team image (the
 // release's, by digest when it named one) runs the project's seed-build
-// command with the project's login (its verify login in a fix's release
-// check) and DBT_TARGET_SCHEMA=<CandidateSchema>,
-// so the generate_schema_name macro materializes the seed into the candidate
-// schema. ImageTag must be non-empty: the team image must be explicitly
-// versioned.
+// command with the project's login (its verify login for a seed a fix's
+// release check changed) and DBT_TARGET_SCHEMA=<CandidateSchema>, so the
+// generate_schema_name macro materializes the seed into the candidate schema.
+// ImageTag must be non-empty: the team image must be explicitly versioned.
 //
-// When p.SourceOverlayURI is non-empty (a fix's release check), the worker
-// stages the fix's overlay, the required input model.OverlayInput, into the
-// shared folder, and the "overlay" initContainer (the s3-sidecar image, no
-// storage keys) lays the proposed files out in /shared/overlay and writes the
-// paths the fix removes, when it removes any, to /shared/overlay-delete-paths
-// (OVERLAY_DELETE_LIST); the pod gets a writable workdir scratch folder, and
-// the team container runs its command through continuo-dbt (overlayCommand),
-// as one plain command, so `dbt seed` loads the proposed CSV from a copy of
-// the project with the overlay laid over it and the listed paths removed,
-// rather than the checked-in one; the continuo-dbt-setup init container
-// (withContinuoDbt) copies the program from continuo's own image first.
+// The seed is built with no rows. The team container runs its command
+// through continuo-dbt (withSeedMacros), as one plain command, in a writable
+// workdir scratch folder: continuo-dbt copies the project there, adds the
+// empty seed load of engine (the install's warehouse engine) to the project
+// the command loads (its relative --project-dir, else the copy itself) and
+// gives the command CONTINUO_SEED_LOAD_ROWS=none, so dbt creates the seed's
+// table with production's types and inserts no row; the continuo-dbt-setup
+// init container (withContinuoDbt) copies the program from continuo's own
+// image first. A seed-build command continuo-dbt cannot add its macro to (an
+// absolute or climbing --project-dir) is refused for good, and on Trino,
+// whose empty seed load is the seed load macro whose run results continuo-dbt
+// checks, so is one that names --no-write-json (macroCommandProjectDir); a
+// seed-build command that names --target-path never reaches a recipe, since
+// execution-controller refuses to start on one (commandcfg). The validation
+// leg's seed check confirms the table holds no row whatever the team's dbt
+// does.
 //
-// The team container writes only into scratch folders (withDbtScratch): its
-// target folder at the directory of the project's partial_parse.msgpack
-// (partialParsePath), or, under an overlay, the target folder of
-// continuo-dbt's copy, and its log folder. When S3_BUCKET is set, the worker
-// stages the release's candidate parse cache, the optional input
-// model.ParseCacheInput, into the target folder before every container, so
-// dbt reuses it (under an overlay continuo-dbt's copy takes it along with the
-// rest of the project); one copy serves every seed build of the release on
-// the worker.
+// When p.SourceOverlayURI is non-empty (a seed a fix's release check
+// changed), the worker stages the fix's overlay, the required input
+// model.OverlayInput, into the shared folder, the "overlay" initContainer
+// (the s3-sidecar image, no storage keys) lays the proposed files out in
+// /shared/overlay and writes the paths the fix removes, when it removes any,
+// to /shared/overlay-delete-paths (OVERLAY_DELETE_LIST), and continuo-dbt
+// lays them over the copy and removes the listed paths, so the proposed CSV
+// is what dbt reads.
+//
+// The team container writes only into scratch folders (withDbtScratch): the
+// target folder of continuo-dbt's copy, at the copy of the directory of the
+// project's partial_parse.msgpack (partialParsePath), and its log folder.
+// When S3_BUCKET is set and the seed reads the candidate parse cache (any
+// seed of a candidate release, a seed a fix changed in a fix's release
+// check: readsCandidateParseCache), the worker stages the release's candidate
+// parse cache, the optional input model.ParseCacheInput, into the image's
+// target folder before every container, and continuo-dbt's copy takes it
+// along with the rest of the project, so dbt reuses it; one copy serves every
+// seed build of the release on the worker.
 //
 // When p.DependentsCheck is set, the "dependents-check" initContainer runs
 // last, against the seed's production relation, in report mode whatever mode
 // the request names: the leg's result never depends on the check's findings,
 // as the runner exits 0 in report mode by itself, and only a crash below the
 // runner fails the leg.
-func seedBuildPod(p legParams, command []string, partialParsePath string) (legPlan, error) {
+func seedBuildPod(p legParams, command []string, partialParsePath, engine string) (legPlan, error) {
 	if p.ImageTag == "" {
 		return legPlan{}, fmt.Errorf("%w: image_tag missing from seed-build job params for project %s",
 			events.ErrPermanent, p.ProjectName)
+	}
+	macros := seedMacros{emptySeedEngine: engine, overlay: p.laysFixCode()}
+	projectDir, err := macroCommandProjectDir(p.JobName, "builds its seed with no rows for a release check", command, macros)
+	if err != nil {
+		return legPlan{}, err
 	}
 
 	image, err := dbtTeamImage(p.ProjectName, p.ImageTag, p.ImageDigest)
@@ -523,22 +577,14 @@ func seedBuildPod(p legParams, command []string, partialParsePath string) (legPl
 	}
 	withDbtScratch(&plan.pod, partialParsePath)
 
+	team := &plan.pod.main
 	if p.laysFixCode() {
-		// A fix's release check: the overlay container lays the proposed files
-		// into /shared/overlay and writes the paths the fix removes to
-		// /shared/overlay-delete-paths, and continuo-dbt copies the project
-		// into the team container's workdir, lays the files over the copy,
-		// removes the listed paths from it, and seeds from there, so a
-		// proposed seed CSV is what gets loaded.
-		team := &plan.pod.main
 		plan.pod.inits = append(plan.pod.inits, overlayContainer())
-		plan.pod.scratch = append(plan.pod.scratch, sharedScratch, workdirScratch(team.Name))
-		team.Mounts = append(team.Mounts, sharedMount(), workdirMount(team.Name))
-		team.Command = overlayCommand(overlayWorkDir, command)
-		setEnv(team, "DBT_TARGET_PATH", targetPath(overlayWorkDir, partialParsePath))
-		withContinuoDbt(&plan.pod, team.Name)
+		plan.pod.scratch = append(plan.pod.scratch, sharedScratch)
+		team.Mounts = append(team.Mounts, sharedMount())
 		plan.input(overlayInput(p), p.SourceOverlayURI)
 	}
+	withSeedMacros(&plan.pod, command, projectDir, macros, partialParsePath)
 
 	// In a fix's release check the candidate parse cache was written by the
 	// fix's compile from the fix's code, so only a seed that runs the fix's

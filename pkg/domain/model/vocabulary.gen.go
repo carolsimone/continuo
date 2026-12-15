@@ -209,6 +209,8 @@ const (
 	ValidationOpBuildFromColumns ValidationOp = "build_from_columns"
 	// ValidationOpCheckBinds — a dbt test built from its own candidate code; the runner EXPLAINs its compiled SQL against the candidate schema and creates nothing.
 	ValidationOpCheckBinds ValidationOp = "check_binds"
+	// ValidationOpCheckSeed — a changed dbt seed, whose candidate table the seed-build leg created with no rows; the runner confirms the table holds no row and checks each value of the seed's CSV against its declared type and its table's type, and writes nothing.
+	ValidationOpCheckSeed ValidationOp = "check_seed"
 	// ValidationOpBuildFromProd — an unchanged upstream of a node built from candidate code; the runner builds it as an empty table with its production table's columns and types (its production shape) in the candidate schema and copies no rows. A failure points at that production table, which a run of the node settles, not a code change.
 	ValidationOpBuildFromProd ValidationOp = "build_from_prod"
 )
@@ -219,6 +221,7 @@ func ValidationOps() []ValidationOp {
 		ValidationOpBuildFromSQL,
 		ValidationOpBuildFromColumns,
 		ValidationOpCheckBinds,
+		ValidationOpCheckSeed,
 		ValidationOpBuildFromProd,
 	}
 }
@@ -231,6 +234,8 @@ func (v ValidationOp) IsValid() bool {
 	case ValidationOpBuildFromColumns:
 		return true
 	case ValidationOpCheckBinds:
+		return true
+	case ValidationOpCheckSeed:
 		return true
 	case ValidationOpBuildFromProd:
 		return true

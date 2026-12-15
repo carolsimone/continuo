@@ -299,6 +299,7 @@
               "--workdir=/work",
               "--overlay=/shared/overlay",
               "--delete-list=/shared/overlay-delete-paths",
+              "--empty-seed=postgres",
               "--",
               "dbt",
               "seed",

@@ -140,3 +140,20 @@ func TestHandleNodeValidationResult_UnknownReleaseDropsCleanly(t *testing.T) {
 	})
 	require.NoError(t, err)
 }
+
+// A failed node's result keeps what its Job said of the failure (the wire's
+// detail, such as a seed check's refusal), so the release shows why it failed.
+func TestHandleNodeValidationResult_KeepsAFailedNodesDetail(t *testing.T) {
+	deps, store := seedToValidating(t, "rA")
+	var in handlers.NodeValidationResultInput
+	require.NoError(t, json.Unmarshal([]byte(`{"kind":"node","release_id":"rA","stage":"validation","node_id":"a",`+
+		`"status":"failed","detail":"seed a: a value does not fit its column's type: column code, line 3: 'EURO' is 4 characters long, longer than varchar(3) allows"}`), &in))
+
+	require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, in))
+
+	r, err := store.GetRelease("rA")
+	require.NoError(t, err)
+	got := r.PerNodeResults()
+	require.Len(t, got, 1)
+	assert.Equal(t, "seed a: a value does not fit its column's type: column code, line 3: 'EURO' is 4 characters long, longer than varchar(3) allows", got[0].Detail)
+}

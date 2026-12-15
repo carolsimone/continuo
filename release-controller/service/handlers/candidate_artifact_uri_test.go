@@ -12,8 +12,10 @@ import (
 // project's manifest, named by the node's id in that manifest
 // (<project>/<manifest release>/compiled/<manifest unique id>.sql). A Python
 // node reads the validation spec topology-controller writes
-// (topologyartifact.CandidateObjectKey). A seed, an unknown-external node and a
-// dbt node whose topology does not say where its compiled SQL is have none.
+// (topologyartifact.CandidateObjectKey). A seed read from the manifest this
+// check's compile wrote reads the seed check file that compile copied; a seed
+// read from another release's manifest, an unknown-external node and a dbt
+// node whose topology does not say where its compiled SQL is have none.
 func TestCandidateArtifactURI_FollowsTheNodeType(t *testing.T) {
 	for _, tc := range []struct {
 		node release.Node
@@ -29,7 +31,9 @@ func TestCandidateArtifactURI_FollowsTheNodeType(t *testing.T) {
 		{release.Node{UniqueID: "svc.n", NodeType: "python-node", ProjectName: "svc"}, "s3://continuo/candidate-sql/r1/candidate_svc.n.json"},
 		{release.Node{UniqueID: "svc.n", NodeType: "python-csv", ProjectName: "svc"}, "s3://continuo/candidate-sql/r1/candidate_svc.n.json"},
 		{release.Node{UniqueID: "svc.n", NodeType: "python-api", ProjectName: "svc"}, "s3://continuo/candidate-sql/r1/candidate_svc.n.json"},
-		{release.Node{UniqueID: "svc.n", NodeType: "dbt-seed", ProjectName: "svc", ManifestUniqueID: "seed.svc.n", ManifestReleaseID: "r1"}, ""},
+		{release.Node{UniqueID: "svc.n", NodeType: "dbt-seed", ProjectName: "svc", ManifestUniqueID: "seed.svc.n", ManifestReleaseID: "r1"},
+			"s3://continuo/seed-checks/r1/svc/seed.svc.n.json"},
+		{release.Node{UniqueID: "svc.n", NodeType: "dbt-seed", ProjectName: "svc", ManifestUniqueID: "seed.svc.n", ManifestReleaseID: "rel-0"}, ""},
 		{release.Node{UniqueID: "raw.events", NodeType: "unknown-external"}, ""},
 	} {
 		got := candidateArtifactURI("continuo", "r1", tc.node)

@@ -15,6 +15,7 @@ type options struct {
 	deleteList   string
 	fullRefresh  string
 	seedLoad     string
+	emptySeed    string
 	projectDir   string
 	manifest     string
 	compiledCode string
@@ -25,8 +26,8 @@ type options struct {
 func (o *options) fields() map[string]*string {
 	return map[string]*string{
 		"--workdir": &o.workdir, "--overlay": &o.overlay, "--delete-list": &o.deleteList,
-		"--full-refresh": &o.fullRefresh, "--seed-load": &o.seedLoad, "--project-dir": &o.projectDir,
-		"--manifest": &o.manifest, "--compiled-code": &o.compiledCode,
+		"--full-refresh": &o.fullRefresh, "--seed-load": &o.seedLoad, "--empty-seed": &o.emptySeed,
+		"--project-dir": &o.projectDir, "--manifest": &o.manifest, "--compiled-code": &o.compiledCode,
 	}
 }
 
@@ -36,12 +37,14 @@ func (o *options) fields() map[string]*string {
 // no value is given, empty. Anything else before the first "--" (an unknown option, an
 // abbreviation of a known one, an option without its value, a bare word) and
 // an empty command are a usageError, as are --delete-list without --overlay,
-// --project-dir without --full-refresh or --seed-load, a --seed-load engine
-// other than seedLoadEngine, --overlay, --full-refresh or --seed-load without
-// --workdir (each writes into the project, and only the copy --workdir makes
-// may be written), and --manifest or --compiled-code without the other. No
-// abbreviation is read as an option: an option a newer continuo adds must
-// never be taken for a shortening of one this program knows.
+// --project-dir without --full-refresh, --seed-load or --empty-seed, a
+// --seed-load engine other than seedLoadEngine, an --empty-seed engine
+// pkg/warehouse does not support (emptySeedByMacro), --overlay,
+// --full-refresh, --seed-load or --empty-seed without --workdir (each writes
+// into the project, and only the copy --workdir makes may be written), and
+// --manifest or --compiled-code without the other. No abbreviation is read as
+// an option: an option a newer continuo adds must never be taken for a
+// shortening of one this program knows.
 func parseArgs(argv []string) (options, error) {
 	split := -1
 	for i, a := range argv {
@@ -79,14 +82,17 @@ func parseArgs(argv []string) (options, error) {
 		return options{}, usageError{"no command after --"}
 	case o.deleteList != "" && o.overlay == "":
 		return options{}, usageError{"--delete-list without --overlay"}
-	case o.projectDir != "" && o.fullRefresh == "" && o.seedLoad == "":
-		return options{}, usageError{"--project-dir without --full-refresh or --seed-load"}
+	case o.projectDir != "" && o.fullRefresh == "" && o.seedLoad == "" && o.emptySeed == "":
+		return options{}, usageError{"--project-dir without --full-refresh, --seed-load or --empty-seed"}
 	case o.seedLoad != "" && o.seedLoad != seedLoadEngine:
 		return options{}, usageError{"--seed-load names an engine this continuo-dbt has no seed load for: " + o.seedLoad}
-	case !o.workdirSet && (o.overlay != "" || o.fullRefresh != "" || o.seedLoad != ""):
-		return options{}, usageError{"--overlay, --full-refresh and --seed-load write into the project, which is never changed without --workdir"}
+	case !o.workdirSet && (o.overlay != "" || o.fullRefresh != "" || o.seedLoad != "" || o.emptySeed != ""):
+		return options{}, usageError{"--overlay, --full-refresh, --seed-load and --empty-seed write into the project, which is never changed without --workdir"}
 	case (o.manifest == "") != (o.compiledCode == ""):
 		return options{}, usageError{"--manifest and --compiled-code go together"}
+	}
+	if _, known := emptySeedByMacro(o.emptySeed); o.emptySeed != "" && !known {
+		return options{}, usageError{"--empty-seed names an engine this continuo-dbt has no empty seed load for: " + o.emptySeed}
 	}
 	return o, nil
 }

@@ -191,10 +191,10 @@ func TestTransitionToSeedBuilding_FromParsing(t *testing.T) {
 func TestTransitionFromSeedBuilding_ToValidating(t *testing.T) {
 	r := newParsingCandidate(t)
 	require.NoError(t, r.TransitionToSeedBuilding(release.TopologyRef{}, []string{"seed.core.fx", "model.fin.report"}, lifecycleT0))
-	require.NoError(t, r.TransitionFromSeedBuilding([]string{"model.fin.report"}, lifecycleT1))
+	require.NoError(t, r.TransitionFromSeedBuilding(lifecycleT1))
 	assert.Equal(t, releasecheck.StatusValidating, r.Status())
-	assert.Equal(t, []string{"model.fin.report"}, r.ValidationNodeIDs(),
-		"TransitionFromSeedBuilding narrows the persisted validation set to the filtered IDs")
+	assert.Equal(t, []string{"seed.core.fx", "model.fin.report"}, r.ValidationNodeIDs(),
+		"the validation leg checks the built seed too, so the set stays whole")
 }
 
 func TestTransitionToSeedBuilding_RejectsWrongSource(t *testing.T) {

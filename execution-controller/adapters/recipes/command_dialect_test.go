@@ -29,7 +29,7 @@ func newDialectTestBuilder(t *testing.T, yaml string) *Builder {
 	}
 	resolver, err := commandcfg.Load(path, logger)
 	require.NoError(t, err)
-	return New(resolver, 15*time.Minute, 30*time.Minute)
+	return New(resolver, 15*time.Minute, 30*time.Minute, "postgres")
 }
 
 // dialectTask is the dispatch of a run of the node table of project, with op.
@@ -91,8 +91,9 @@ func TestSeedBuildPod_UsesSeedBuildTemplate_AndKeepsEnv(t *testing.T) {
 		CandidateSchema: "_candidate_rel1",
 	}).Main()
 	assert.Equal(t,
-		[]string{"customname-dbt", "seed", "--select", "fx", "--schema", "_candidate_rel1"},
-		main.Command)
+		[]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--",
+			"customname-dbt", "seed", "--select", "fx", "--schema", "_candidate_rel1"},
+		main.Command, "continuo-dbt runs the project's own seed_build command with no rows")
 	assert.Equal(t, "_candidate_rel1", envOf(main, "DBT_TARGET_SCHEMA"),
 		"DBT_TARGET_SCHEMA stays injected even with a seed_build template")
 }

@@ -393,7 +393,11 @@ One vocabulary names how validation prepares a node of a candidate release:
   or snapshot built from its compiled SQL, its upstream tables pointed at the
   candidate schema), `build_from_columns` (a
   python node built from its validation spec), `check_binds` (a dbt test whose
-  compiled SQL is EXPLAINed against the candidate schema, building nothing)
+  compiled SQL is EXPLAINed against the candidate schema, building nothing),
+  `check_seed` (a changed dbt seed, whose candidate table the seed-build leg
+  created with no rows: the runner confirms the table holds no row and checks
+  each value of the seed's CSV against its declared type and its table's
+  type, writing nothing)
   and `build_from_prod` (an unchanged upstream built empty, with its production
   table's columns and types, copying no rows).
   release-controller names it per node on `validation.requested:v1` and
@@ -823,8 +827,11 @@ stages: for a dbt model, snapshot or test the compiled SQL its project's
 compile Job stored (`<project>/<manifest_release_id>/compiled/<manifest_unique_id>.sql`,
 as dbt wrote it, with production schema names; empty when the topology names
 neither field), for a python node its validation spec
-(`candidate-sql/<release_id>/candidate_<unique_id>.json`), empty for a dbt
-seed.
+(`candidate-sql/<release_id>/candidate_<unique_id>.json`), for a dbt seed
+the seed check file the release check's own compile Job wrote
+(`seed-checks/<release_id>/<project>/<manifest_unique_id>.json`: its CSV
+text, delimiter and declared column types), and empty for a seed of a
+project the check did not compile.
 `candidate_tables` (always present, `[]` when empty) lists, as
 `[schema, relation]` pairs sorted and listed once, the tables of the node's
 upstreams the release check builds in the candidate schema
@@ -972,8 +979,9 @@ Parse entries carry
 entry, so there is no log to point at.
 Validation entries
 additionally carry `candidate_artifact_uri` (the same URI `validation.requested:v1`
-named: a dbt node's compiled SQL as its project's compile Job stored it), `validation_op` (`build_from_sql`,
-`build_from_columns`, `check_binds`, or `build_from_prod` for an unchanged
+named: a dbt node's compiled SQL as its project's compile Job stored it, or
+a seed's seed check file), `validation_op` (`build_from_sql`,
+`build_from_columns`, `check_binds`, `check_seed`, or `build_from_prod` for an unchanged
 upstream built from its production table) plus the candidate topology's
 `node_type`, `file_path`, and `project` for that node; `stage` `validation`
 carries `validation_failed`, or `upstream_build_from_prod_failed` when every failed node
@@ -1312,6 +1320,17 @@ the findings when the seed's pod ran a dependents check, in the shape
 `task.status.updated:v1` carries them, and release-controller applies them to
 the seed's notice.
 The seeds of a fix's release check carry none.
+The seed-build Job creates each seed's candidate table with no rows, and the
+validation request that follows names each built seed with `validation_op`
+`check_seed`.
+
+A validation result's `kind=node` row (`{kind, release_id, stage, node_id,
+status, dbt_log_uri?, run_results_uri?, duration_ms?, detail?}`) of a node that
+failed carries `detail`, what the node's Job said of the failure (its result
+block's message, else its last lines), such as a seed check's refusal naming
+one CSV value, its column and its line; release-controller keeps it as the
+node's per-node result's `detail`.
+
 A seed-build result, and a validation result's `kind=complete` row, of a leg
 whose candidate schema execution-controller could not create carries
 `candidate_schema_not_created` (`true`) and the schema Job's message as

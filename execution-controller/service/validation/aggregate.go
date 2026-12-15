@@ -370,8 +370,10 @@ func aggregatePayload(mode model.Mode, releaseID string, perNode []map[string]an
 // are omitted when empty (omitempty parity with the aggregate event), and so is
 // duration_ms when it is 0: a node that never ran, or a skipped one, has no run
 // time to report, and a node whose measured run is under a millisecond has a
-// value that rounds down to 0.
-func perNodeResultPayload(releaseID, nodeID, status, dbtLogURI, runResultsURI string, durationMS int64) map[string]any {
+// value that rounds down to 0. detail, what a failed node's Job said of the
+// failure (its result block's message, such as a seed check's refusal), is
+// omitted when empty.
+func perNodeResultPayload(releaseID, nodeID, status, dbtLogURI, runResultsURI string, durationMS int64, detail string) map[string]any {
 	p := map[string]any{
 		"kind":       "node",
 		"release_id": releaseID,
@@ -387,6 +389,9 @@ func perNodeResultPayload(releaseID, nodeID, status, dbtLogURI, runResultsURI st
 	}
 	if durationMS > 0 {
 		p["duration_ms"] = durationMS
+	}
+	if detail != "" {
+		p["detail"] = detail
 	}
 	return p
 }
