@@ -300,3 +300,62 @@ func TestCheck_SetNoticesCopiesTheSlice(t *testing.T) {
 	assert.Equal(t, "stops", r.Notices()[0].Prediction)
 	assert.Equal(t, "reloads", in[0].Prediction)
 }
+
+// A parsed check that copies tables asks production about them first: it
+// records its topology, waits in checking_tables, keeps the tables production
+// lacks, and goes on to seed building or validating from there.
+func TestCheck_TheTableCheckRecordsTheTablesProductionLacks(t *testing.T) {
+	ref := release.TopologyRef{URI: "s3://continuo/tenants/default/topologies/rel-1/topology.json.gz", SHA256: "ab12", NodeCount: 3}
+	r := candidate(t)
+	require.NoError(t, r.TransitionToParsing(t0))
+	require.NoError(t, r.TransitionToCheckingTables(ref, t0.Add(time.Second)))
+	assert.Equal(t, releasecheck.StatusCheckingTables, r.Status())
+	assert.Equal(t, ref, r.CandidateTopologyRef())
+	assert.Nil(t, r.MissingProductionTables(), "no answer yet")
+	assert.False(t, releasecheck.StatusCheckingTables.IsTerminal())
+
+	r.RecordMissingProductionTables([]string{"finance.table_b", "finance.table_a"})
+	assert.Equal(t, []string{"finance.table_a", "finance.table_b"}, r.MissingProductionTables())
+
+	require.NoError(t, r.TransitionToValidating(ref, []string{"finance.table_b"}, t0.Add(3*time.Second)))
+	assert.Equal(t, 2*time.Second, r.StageDuration(releasecheck.StatusCheckingTables))
+}
+
+// The answer that production lacks nothing is kept as an empty list, apart
+// from a check that never asked.
+func TestCheck_AnAnswerOfNothingMissingIsKept(t *testing.T) {
+	r := candidate(t)
+	require.NoError(t, r.TransitionToParsing(t0))
+	require.NoError(t, r.TransitionToCheckingTables(release.TopologyRef{}, t0))
+	r.RecordMissingProductionTables(nil)
+	assert.NotNil(t, r.MissingProductionTables())
+	assert.Empty(t, r.MissingProductionTables())
+}
+
+func TestCheck_ATableCheckStartsOnlyFromParsing(t *testing.T) {
+	r := candidate(t)
+	assert.Error(t, r.TransitionToCheckingTables(release.TopologyRef{}, t0))
+	validating(t, r)
+	assert.Error(t, r.TransitionToCheckingTables(release.TopologyRef{}, t0))
+}
+
+func TestCheck_SeedBuildingFollowsATableCheck(t *testing.T) {
+	r := candidate(t)
+	require.NoError(t, r.TransitionToParsing(t0))
+	require.NoError(t, r.TransitionToCheckingTables(release.TopologyRef{}, t0))
+	require.NoError(t, r.TransitionToSeedBuilding(release.TopologyRef{}, []string{"s"}, t0))
+	assert.Equal(t, releasecheck.StatusSeedBuilding, r.Status())
+}
+
+func TestRehydrate_KeepsTheTablesProductionLacks(t *testing.T) {
+	r := releasecheck.Rehydrate(releasecheck.RehydrateInput{ID: "r1", Kind: releasecheck.KindCandidate, Status: releasecheck.StatusValidating, MissingProductionTables: []string{"finance.table_b"}})
+	assert.Equal(t, []string{"finance.table_b"}, r.MissingProductionTables())
+}
+
+func TestFail_EndsACheckWhoseTableCheckFailed(t *testing.T) {
+	r := candidate(t)
+	require.NoError(t, r.TransitionToParsing(t0))
+	require.NoError(t, r.TransitionToCheckingTables(release.TopologyRef{}, t0))
+	require.NoError(t, r.Fail("production_tables_not_checked", "detail", nil, t0))
+	assert.Equal(t, releasecheck.StatusRejected, r.Status())
+}

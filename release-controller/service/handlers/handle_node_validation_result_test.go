@@ -99,7 +99,7 @@ func TestHandleNodeValidationResult_StampsNodeTypeFromCandidateTopology(t *testi
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
 		ReleaseID: "rA", Status: "ok",
 	}))
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA", Status: "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
 			{UniqueID: "a", ProjectName: "svc-a", NodeType: "dbt-model", UpstreamUniqueIDs: []string{}},

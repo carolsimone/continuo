@@ -292,3 +292,27 @@ func TestDeployTaskDTO_RoundTripsTheSeedLoadMacro(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "seed_load_macro")
 }
+
+// A table check's tables are stored with its row and read back; every other
+// leg stores none, so its job_params keep their bytes.
+func TestValidationDeployTaskDTO_StoresATableChecksTables(t *testing.T) {
+	cmd := command.ValidationDeployTask{ReleaseID: "rel-1", NodeID: "finance", JobName: "j", Tables: []string{"finance.table_a"}}
+	out, err := json.Marshal(ValidationDeployTaskFromDomain(cmd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dto ValidationDeployTaskDTO
+	if err := json.Unmarshal(out, &dto); err != nil {
+		t.Fatal(err)
+	}
+	if got := dto.ToDomain(); !reflect.DeepEqual(got.Tables, cmd.Tables) {
+		t.Fatalf("tables = %v", got.Tables)
+	}
+	plain, err := json.Marshal(ValidationDeployTaskFromDomain(command.ValidationDeployTask{ReleaseID: "rel-1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), `"tables"`) {
+		t.Fatalf("a leg with no tables stores the key: %s", plain)
+	}
+}

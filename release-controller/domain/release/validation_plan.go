@@ -6,11 +6,15 @@ import "sort"
 // schema, and how it builds each one.
 //
 // NodeIDs lists every node the check builds, sorted by id. Rebuilt holds the
-// ones built from their own candidate code; every other node of NodeIDs is
-// built empty from its production shape (build_from_prod).
+// ones built from their own code; every other node of NodeIDs is built empty
+// from its production shape (build_from_prod). Missing holds the nodes of
+// Rebuilt built from their code only because production has no table for
+// them: they are upstreams of the check, not nodes the release changed or a
+// node below them.
 type ValidationPlan struct {
 	NodeIDs []string
 	Rebuilt map[string]bool
+	Missing map[string]bool
 }
 
 // PlanValidation plans a release check's candidate build:
@@ -18,13 +22,18 @@ type ValidationPlan struct {
 //   - Rebuilt: the nodes of scope and every node below them, and each of
 //     contextRebuilds that a rebuilt node reads directly, repeated upward.
 //   - Built from its production shape: each direct upstream of a rebuilt node
-//     that is not rebuilt itself. Such a build reads only the production
-//     table, so nothing above it is built.
+//     that is not rebuilt itself and that production holds. Such a build reads
+//     only the production table, so nothing above it is built.
+//   - Rebuilt because production lacks it: each direct upstream of a rebuilt
+//     node that missing names (the tables the table check found production
+//     has no table for) is rebuilt from its code too, and its own direct
+//     upstreams follow the same rule.
 //
 // An unknown-external node is never built: the nodes that read it read it
 // where it is. An upstream the topology lacks is left out too
-// (UnbuildableCrossProjectUpstreams names it).
-func PlanValidation(topo Topology, scope, contextRebuilds []string) ValidationPlan {
+// (UnbuildableCrossProjectUpstreams names it). A node of missing that no
+// rebuilt node reads is not built.
+func PlanValidation(topo Topology, scope, contextRebuilds, missing []string) ValidationPlan {
 	byID := topo.ByID()
 	buildable := func(id string) bool {
 		n, ok := byID[id]
@@ -35,33 +44,40 @@ func PlanValidation(topo Topology, scope, contextRebuilds []string) ValidationPl
 		rebuilt[id] = true
 	}
 
-	// A context rebuild a rebuilt node reads is rebuilt too, and so on upward.
+	// Each table a rebuilt node reads is in the plan. A context rebuild among
+	// them is rebuilt, and so is one production lacks; the tables either reads
+	// join the plan by the same rule, so the walk goes on upward from them.
 	isContext := make(map[string]bool, len(contextRebuilds))
 	for _, id := range contextRebuilds {
 		isContext[id] = true
 	}
+	isMissing := make(map[string]bool, len(missing))
+	for _, id := range missing {
+		isMissing[id] = true
+	}
+	lacked := make(map[string]bool)
+	inPlan := make(map[string]bool, len(rebuilt))
 	queue := sortedKeys(rebuilt)
 	for len(queue) > 0 {
 		id := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
-		for _, up := range byID[id].UpstreamUniqueIDs {
-			if isContext[up] && !rebuilt[up] && buildable(up) {
-				rebuilt[up] = true
-				queue = append(queue, up)
-			}
-		}
-	}
-
-	inPlan := make(map[string]bool, len(rebuilt))
-	for id := range rebuilt {
 		inPlan[id] = true
 		for _, up := range byID[id].UpstreamUniqueIDs {
-			if buildable(up) {
-				inPlan[up] = true
+			if !buildable(up) {
+				continue
 			}
+			inPlan[up] = true
+			if rebuilt[up] || (!isContext[up] && !isMissing[up]) {
+				continue
+			}
+			rebuilt[up] = true
+			if !isContext[up] {
+				lacked[up] = true
+			}
+			queue = append(queue, up)
 		}
 	}
-	return ValidationPlan{NodeIDs: sortedKeys(inPlan), Rebuilt: rebuilt}
+	return ValidationPlan{NodeIDs: sortedKeys(inPlan), Rebuilt: rebuilt, Missing: lacked}
 }
 
 // WaitsFor returns the nodes of inSet that nodeID's Job waits for before it

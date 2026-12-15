@@ -53,23 +53,21 @@ func (h *SeedBuildRequestedHandler) Handle(
 	}
 	for _, s := range evt.Seeds {
 		cmd := command.ValidationDeployTask{
-			TenantID:        evt.TenantID,
-			ReleaseID:       evt.ReleaseID,
-			NodeID:          s.NodeID,
-			ProjectName:     s.ProjectName,
-			ReleaseProject:  project,
-			Fix:             evt.Fix,
-			SchemaName:      s.SchemaName,
-			TableName:       s.TableName,
-			NodeType:        string(s.NodeType),
-			ImageTag:        s.ImageTag,
-			ImageDigest:     s.ImageDigest,
-			JobName:         BuildValidationJobName(evt.ReleaseID, s.NodeID),
-			CandidateSchema: evt.CandidateSchema,
-			// A fix's release check carries the overlay of proposed
-			// source files; the seed Job lays it over the
-			// checked-in project so `dbt seed` loads the proposed CSV.
-			SourceOverlayURI: evt.SourceOverlayURI,
+			TenantID:         evt.TenantID,
+			ReleaseID:        evt.ReleaseID,
+			NodeID:           s.NodeID,
+			ProjectName:      s.ProjectName,
+			ReleaseProject:   project,
+			Fix:              evt.Fix,
+			SchemaName:       s.SchemaName,
+			TableName:        s.TableName,
+			NodeType:         string(s.NodeType),
+			ImageTag:         s.ImageTag,
+			ImageDigest:      s.ImageDigest,
+			JobName:          BuildValidationJobName(evt.ReleaseID, s.NodeID),
+			CandidateSchema:  evt.CandidateSchema,
+			ChangedByFix:     s.ChangedByFix,
+			SourceOverlayURI: overlayOf(s, evt.SourceOverlayURI),
 			DependentsCheck:  s.DependentsCheck,
 			// Seed-build tasks have no SQL URI, upstreams, validation op, or prod schema.
 		}
@@ -91,4 +89,15 @@ func (h *SeedBuildRequestedHandler) Handle(
 	h.logger.Info("enqueued seed-build deployments",
 		"release_id", evt.ReleaseID, "seed_count", len(evt.Seeds))
 	return createCandidateSchema(ctx, u, h.schemas, h.intents, h.logger, evt.TenantID, project, evt.ReleaseID, evt.CandidateSchema, model.ModeSeedBuild)
+}
+
+// overlayOf is the overlay of proposed source files a seed's Job lays over
+// its project before `dbt seed` loads it: the fix's, for a seed the fix
+// changed, so its Job loads the proposed CSV; none for any other seed, whose
+// Job runs no fix's code.
+func overlayOf(s events.SeedBuildNode, overlay string) string {
+	if !s.ChangedByFix {
+		return ""
+	}
+	return overlay
 }

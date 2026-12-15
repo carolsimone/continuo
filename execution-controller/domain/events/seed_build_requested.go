@@ -24,6 +24,10 @@ type SeedBuildNode struct {
 	// production table it stands for, whose findings the leg's result
 	// returns; nil when the request asks for none.
 	DependentsCheck *seedreload.DependentsCheck
+	// ChangedByFix is true for a seed a fix's release check builds from the
+	// code the fix changed: only its Job lays the fix's overlay and runs with
+	// the releasing project's verify login.
+	ChangedByFix bool
 }
 
 // SeedBuildRequested is the parsed seed.build.requested:v1 stream payload — a

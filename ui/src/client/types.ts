@@ -306,7 +306,7 @@ export interface ReleaseAuthor {
 
 export interface ReleaseListItem {
   release_id: string;
-  status: string; // received|compiling|parsing|seed_building|validating|promoted|rejected|superseded
+  status: string; // received|compiling|parsing|checking_tables|seed_building|validating|promoted|rejected|superseded
   created_at: string;
   resolved_at: string | null;
   node_count: number;
@@ -647,7 +647,7 @@ export interface FixDTO {
 // release whose fix it judges.
 export interface ReleaseCheckDetail {
   check_id: string;
-  status: string; // received|compiling|parsing|seed_building|validating|passed|failed
+  status: string; // received|compiling|parsing|checking_tables|seed_building|validating|passed|failed
   changed_project: string;
   verifies_release_id: string;
   // round and try name the try whose fix the check judges.

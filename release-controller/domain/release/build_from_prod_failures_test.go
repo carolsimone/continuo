@@ -168,7 +168,7 @@ func TestDecideValidationRejection(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, DecideValidationRejection(tc.results, rebuilt, tc.failing, summary))
+			assert.Equal(t, tc.want, DecideValidationRejection(tc.results, rebuilt, nil, tc.failing, summary))
 		})
 	}
 }
@@ -190,9 +190,9 @@ func TestDecideValidationRejection_SortsWhateverTheInputOrder(t *testing.T) {
 		return out
 	}
 
-	forward := DecideValidationRejection(results, rebuilt, failing, "summary")
+	forward := DecideValidationRejection(results, rebuilt, nil, failing, "summary")
 	backward := DecideValidationRejection(
-		[]NodeOutcome{results[3], results[2], results[1], results[0]}, rebuilt, reversed(failing), "summary")
+		[]NodeOutcome{results[3], results[2], results[1], results[0]}, rebuilt, nil, reversed(failing), "summary")
 
 	want := ValidationRejection{
 		Reason:       pkg_model.RejectReasonValidationFailed,
@@ -202,4 +202,40 @@ func TestDecideValidationRejection_SortsWhateverTheInputOrder(t *testing.T) {
 	assert.Equal(t, want, forward)
 	assert.Equal(t, want, backward)
 	assert.Equal(t, []string{"m.y", "c.b", "m.x", "c.a"}, failing, "the caller's slice is left as it was")
+}
+
+// A node the check built from its code only because production has no table
+// for it is an unchanged upstream: its failure is not the release's code, so
+// it rejects like a failed build from production, with its own sentence.
+func TestDecideValidationRejection_AMissingUpstreamThatFailsIsNotTheReleasesCode(t *testing.T) {
+	rebuilt := map[string]bool{"m.s": true, "f.b": true, "f.c": true}
+	missing := map[string]bool{"f.b": true, "f.c": true}
+
+	onlyMissing := DecideValidationRejection(
+		[]NodeOutcome{{NodeID: "f.b", Status: "failed"}, {NodeID: "m.s", Status: NodeStatusSkipped}},
+		rebuilt, missing, []string{"f.b", "m.s"}, "summary")
+	assert.Equal(t, ValidationRejection{
+		Reason:       pkg_model.RejectReasonUpstreamBuildFromProdFailed,
+		Detail:       "Could not build f.b from its code, and production has no table for it. Run it, then release again.",
+		FailingNodes: []string{"f.b"},
+	}, onlyMissing)
+
+	withACopy := DecideValidationRejection(
+		[]NodeOutcome{{NodeID: "f.b", Status: "failed"}, {NodeID: "f.c", Status: "failed"}, {NodeID: "c.a", Status: "failed"}},
+		rebuilt, missing, []string{"f.b", "f.c", "c.a"}, "summary")
+	assert.Equal(t, ValidationRejection{
+		Reason: pkg_model.RejectReasonUpstreamBuildFromProdFailed,
+		Detail: "Could not build c.a from its production table. Run it, then release again. " +
+			"Could not build f.b, f.c from their code, and production has no tables for them. Run them, then release again.",
+		FailingNodes: []string{"c.a", "f.b", "f.c"},
+	}, withACopy)
+
+	withTheRelease := DecideValidationRejection(
+		[]NodeOutcome{{NodeID: "f.b", Status: "failed"}, {NodeID: "m.s", Status: "failed"}},
+		rebuilt, missing, []string{"f.b", "m.s"}, "summary")
+	assert.Equal(t, ValidationRejection{
+		Reason:       pkg_model.RejectReasonValidationFailed,
+		Detail:       "summary. Could not build f.b from its code, and production has no table for it. Run it, then release again.",
+		FailingNodes: []string{"m.s"},
+	}, withTheRelease)
 }

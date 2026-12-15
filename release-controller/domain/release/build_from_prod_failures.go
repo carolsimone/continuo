@@ -59,48 +59,65 @@ type ValidationRejection struct {
 // DecideValidationRejection decides how a failed validation rejects its
 // release. results holds every validation node's stored outcome, rebuilt the
 // nodes built from their own candidate code (every other validation node is
-// built empty from its production table), failing the nodes that did not
-// pass, skipped ones included, and summary the explanation of the failure
+// built empty from its production table), missing the nodes of rebuilt built
+// from their code only because production has no table for them
+// (ValidationPlan.Missing), failing the nodes that did not pass, skipped ones
+// included, and summary the explanation of the failure
 // (SummarizeValidationFailure).
 //
 // A node built from production that failed failed on its production table,
-// not on the release's code:
-//   - Only nodes built from production failed: the reason is
-//     upstream_build_from_prod_failed, the failing nodes are those nodes, and
-//     the detail asks the operator to run them (SummarizeBuildFromProdFailure).
-//   - A node built from its code failed too: the reason stays
-//     validation_failed, the failing nodes are every node of failing but the
-//     nodes built from production, and the detail is the summary followed by
-//     ". " and the sentence about the nodes built from production.
-//   - No node built from production failed: the reason is validation_failed,
-//     the failing nodes are failing, and the detail is the summary.
+// and a node of missing that failed failed on its own unchanged code; neither
+// failed on the release's code:
+//   - Only such nodes failed: the reason is upstream_build_from_prod_failed,
+//     the failing nodes are those nodes, and the detail asks the operator to
+//     run them (SummarizeUpstreamFailure).
+//   - A node built from the release's code failed too: the reason stays
+//     validation_failed, the failing nodes are every node of failing but
+//     those nodes, and the detail is the summary followed by ". " and the
+//     sentences about those nodes.
+//   - No such node failed: the reason is validation_failed, the failing nodes
+//     are failing, and the detail is the summary.
 //
 // The failing nodes come out sorted by id, whatever order failing is in.
-func DecideValidationRejection(results []NodeOutcome, rebuilt map[string]bool, failing []string, summary string) ValidationRejection {
-	built, fromProd := splitValidationFailures(results, rebuilt)
+func DecideValidationRejection(results []NodeOutcome, rebuilt, missing map[string]bool, failing []string, summary string) ValidationRejection {
+	fromCode := make(map[string]bool, len(rebuilt))
+	for id := range rebuilt {
+		if !missing[id] {
+			fromCode[id] = true
+		}
+	}
+	built, upstream := splitValidationFailures(results, fromCode)
+	var fromProd, lacking []string
+	for _, id := range upstream {
+		if missing[id] {
+			lacking = append(lacking, id)
+		} else {
+			fromProd = append(fromProd, id)
+		}
+	}
 	switch {
-	case len(fromProd) > 0 && len(built) == 0:
+	case len(upstream) > 0 && len(built) == 0:
 		return ValidationRejection{
 			Reason:       pkg_model.RejectReasonUpstreamBuildFromProdFailed,
-			Detail:       SummarizeBuildFromProdFailure(fromProd),
-			FailingNodes: fromProd,
+			Detail:       SummarizeUpstreamFailure(fromProd, lacking),
+			FailingNodes: upstream,
 		}
-	case len(fromProd) > 0:
-		isFromProd := make(map[string]bool, len(fromProd))
-		for _, id := range fromProd {
-			isFromProd[id] = true
+	case len(upstream) > 0:
+		isUpstream := make(map[string]bool, len(upstream))
+		for _, id := range upstream {
+			isUpstream[id] = true
 		}
-		var notFromProd []string
+		var notUpstream []string
 		for _, id := range failing {
-			if !isFromProd[id] {
-				notFromProd = append(notFromProd, id)
+			if !isUpstream[id] {
+				notUpstream = append(notUpstream, id)
 			}
 		}
-		sort.Strings(notFromProd)
+		sort.Strings(notUpstream)
 		return ValidationRejection{
 			Reason:       pkg_model.RejectReasonValidationFailed,
-			Detail:       summary + ". " + SummarizeBuildFromProdFailure(fromProd),
-			FailingNodes: notFromProd,
+			Detail:       summary + ". " + SummarizeUpstreamFailure(fromProd, lacking),
+			FailingNodes: notUpstream,
 		}
 	}
 	return ValidationRejection{

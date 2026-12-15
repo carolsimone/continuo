@@ -25,6 +25,9 @@ type Telemetry interface {
 	// ReleaseSeedBuildCompleted reports the end of the seed-build leg: ok is
 	// the leg's own result and took is the time the check spent building seeds.
 	ReleaseSeedBuildCompleted(ctx context.Context, releaseID string, ok bool, took time.Duration)
+	// ReleaseTableCheckCompleted reports the end of the table check: ok is the
+	// leg's own result and took is the time the check spent checking tables.
+	ReleaseTableCheckCompleted(ctx context.Context, releaseID string, ok bool, took time.Duration)
 	ReleasePromoted(ctx context.Context, releaseID string, nodeCount int)
 	ReleaseRejected(ctx context.Context, releaseID, reason string, failingNodes []string)
 	// FixFinished records the terminal outcome of a fix's release check
@@ -44,8 +47,9 @@ func (NoOpTelemetry) ReleaseParseCompleted(context.Context, string, bool, time.D
 func (NoOpTelemetry) ReleaseValidationRequested(context.Context, string, int)              {}
 func (NoOpTelemetry) ReleaseValidationCompleted(context.Context, string, bool, int, int, time.Duration) {
 }
-func (NoOpTelemetry) ReleaseSeedBuildRequested(context.Context, string, int)                 {}
-func (NoOpTelemetry) ReleaseSeedBuildCompleted(context.Context, string, bool, time.Duration) {}
-func (NoOpTelemetry) ReleasePromoted(context.Context, string, int)                           {}
-func (NoOpTelemetry) ReleaseRejected(context.Context, string, string, []string)              {}
-func (NoOpTelemetry) FixFinished(context.Context, string, string, int)                       {}
+func (NoOpTelemetry) ReleaseSeedBuildRequested(context.Context, string, int)                  {}
+func (NoOpTelemetry) ReleaseSeedBuildCompleted(context.Context, string, bool, time.Duration)  {}
+func (NoOpTelemetry) ReleaseTableCheckCompleted(context.Context, string, bool, time.Duration) {}
+func (NoOpTelemetry) ReleasePromoted(context.Context, string, int)                            {}
+func (NoOpTelemetry) ReleaseRejected(context.Context, string, string, []string)               {}
+func (NoOpTelemetry) FixFinished(context.Context, string, string, int)                        {}

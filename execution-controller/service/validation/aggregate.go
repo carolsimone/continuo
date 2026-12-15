@@ -39,6 +39,10 @@ const EventTypeSeedBuildCompleted = "seed_build_completed"
 // the compile.completed:v1 aggregate event.
 const EventTypeCompileCompleted = "compile_completed"
 
+// EventTypeTableCheckCompleted is the canonical outbox event_type string for
+// the table.check.completed:v1 aggregate event.
+const EventTypeTableCheckCompleted = "table_check_completed"
+
 // EventTypeValidationNodeResult is the outbox event_type for the per-node
 // validation projection row ("kind":"node") on the shared validation.result:v1
 // stream, emitted once per node as it settles. It feeds release-controller's
@@ -63,11 +67,17 @@ var SeedBuildDedupNamespace = uuid.MustParse("b7f3d1a8-6c20-4e9d-8a14-2f5e0c9b4a
 
 // CompileDedupNamespace is the compile leg's equivalent of DedupNamespace.
 // It MUST be distinct from both DedupNamespace (validation) and
-// SeedBuildDedupNamespace (seed-build) so the three legs of one release derive
+// SeedBuildDedupNamespace (seed-build) so the legs of one release derive
 // different outbox aggregate_ids (they share release_id); the consumer-side
-// dedup then treats the three legs' emissions independently.
+// dedup then treats the legs' emissions independently.
 // IMMUTABLE for the same reason as DedupNamespace.
 var CompileDedupNamespace = uuid.MustParse("c4e2a1f7-8b3d-4c9e-a0f1-5d8b2c7e4a91")
+
+// TableCheckDedupNamespace is the table check leg's equivalent of
+// DedupNamespace, distinct from every other leg's so the legs of one release
+// derive different outbox aggregate_ids. IMMUTABLE for the same reason as
+// DedupNamespace.
+var TableCheckDedupNamespace = uuid.MustParse("5b8e2c41-9d7a-4f3e-b6c0-8a1d2e4f6b93")
 
 // emitConfig parametrizes the shared aggregate-emit gate per leg. The validation
 // and seed-build legs share one machinery and one sentinel table, differing only
@@ -102,6 +112,16 @@ var compileEmit = emitConfig{
 	eventType:  EventTypeCompileCompleted,
 	namespace:  CompileDedupNamespace,
 	mode:       model.ModeCompile,
+}
+
+// tableCheckEmit is the table check leg's emitConfig. It emits
+// table.check.completed:v1 once every mode=table_check row of the release
+// settles.
+var tableCheckEmit = emitConfig{
+	streamName: streams.TableCheckCompletedV1,
+	eventType:  EventTypeTableCheckCompleted,
+	namespace:  TableCheckDedupNamespace,
+	mode:       model.ModeTableCheck,
 }
 
 // EmitValidationAggregateIfComplete emits validation.result:v1 (kind=complete)
@@ -249,6 +269,14 @@ func emitAggregate(
 		if took, ok := r.RunDuration(); ok { // omitempty: absent for a node whose Job never started
 			node["duration_ms"] = took.Milliseconds()
 		}
+		if cfg.mode == model.ModeTableCheck {
+			// A project's answer, table by table, and, for a Job that could not
+			// answer, its own message.
+			node["tables"] = tableAnswers(r.Facts().Tables)
+			if r.Outcome() != "ok" && r.Facts().LogMessage != "" {
+				node["error_detail"] = r.Facts().LogMessage
+			}
+		}
 		perNode = append(perNode, node)
 		if r.Outcome() != "ok" {
 			aggregate = "failed"
@@ -314,6 +342,9 @@ func emitAggregate(
 // otherwise the consumer decodes Status as "" and treats every compile (even a
 // successful one) as a failure, rejecting the release.
 func aggregatePayload(mode model.Mode, releaseID string, perNode []map[string]any, aggregate, candidateSchema string) map[string]any {
+	if mode == model.ModeTableCheck {
+		return map[string]any{"release_id": releaseID, "status": aggregate, "per_node": perNode}
+	}
 	if mode == model.ModeSeedBuild || mode == model.ModeCompile {
 		return map[string]any{
 			"release_id":       releaseID,
@@ -355,4 +386,36 @@ func perNodeResultPayload(releaseID, nodeID, status, dbtLogURI, runResultsURI st
 		p["duration_ms"] = durationMS
 	}
 	return p
+}
+
+// tableAnswers renders a table check Job's answer for its leg's result:
+// always an array, empty for a Job that printed none.
+func tableAnswers(in []model.TableAnswer) []pkgevents.TableAnswer {
+	out := make([]pkgevents.TableAnswer, len(in))
+	for i, t := range in {
+		out[i] = pkgevents.TableAnswer(t)
+	}
+	return out
+}
+
+// legResultEmits names the emit configuration of each release check leg, by its
+// mode (model.LegModes).
+var legResultEmits = map[model.Mode]emitConfig{
+	model.ModeValidation: validationEmit,
+	model.ModeSeedBuild:  seedBuildEmit,
+	model.ModeCompile:    compileEmit,
+	model.ModeTableCheck: tableCheckEmit,
+}
+
+// LegResultEventTypes lists the outbox event types of every leg's result, in
+// the order of model.LegModes, then the validation leg's per-node rows: the
+// rows the outbox publisher renders as leg results.
+func LegResultEventTypes() []string {
+	out := make([]string, 0, len(legResultEmits)+1)
+	for _, mode := range model.LegModes() {
+		if cfg, ok := legResultEmits[mode]; ok {
+			out = append(out, cfg.eventType)
+		}
+	}
+	return append(out, EventTypeValidationNodeResult)
 }

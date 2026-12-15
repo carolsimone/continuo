@@ -382,7 +382,7 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	// failed on its production table, not on the release's code, and the
 	// domain decides the reason, detail and failing nodes from that.
 	summary := release.SummarizeValidationFailure(len(r.ValidationNodeIDs()), notPassed, upstream)
-	rejection := release.DecideValidationRejection(outcomes, rebuilt, failing, summary)
+	rejection := release.DecideValidationRejection(outcomes, rebuilt, plan.Missing, failing, summary)
 	switch {
 	case in.RecipeRefused && in.CandidateSchemaNotCreated:
 		// No node ran: the worker refused the schema Job's recipe by a rule of

@@ -209,3 +209,28 @@ func TestWarehouseRead_DeclaresNoReasonOfItsOwn(t *testing.T) {
 		t.Fatalf("Reason = %q, want the embedded Result's", p.Reason)
 	}
 }
+
+// The block of tables_exist (continuo-python-runtime 0.19.0 and later) answers,
+// for each table asked about, whether the warehouse holds it.
+func TestParseTablesExist_ReadsTheAnswer(t *testing.T) {
+	raw := `{"schema_version":1,"status":"success","message":"1 of 2 tables are not there: finance.table_b","failures":0,"unique_id":"finance","op":"tables_exist","tables":[{"schema":"finance","name":"table_a","present":true},{"schema":"finance","name":"table_b","present":false}]}`
+	p, err := ParseTablesExist([]byte("stderr noise\n" + raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []TableAnswer{{Schema: "finance", Name: "table_a", Present: true}, {Schema: "finance", Name: "table_b", Present: false}}
+	if p.Op != OpTablesExist || p.Status != "success" || len(p.Tables) != 2 || p.Tables[0] != want[0] || p.Tables[1] != want[1] {
+		t.Fatalf("parsed = %+v", p)
+	}
+}
+
+// A block of any other op is no answer, and a failed lookup carries no table.
+func TestParseTablesExist_RefusesAnotherOp(t *testing.T) {
+	if _, err := ParseTablesExist([]byte(`{"schema_version":1,"status":"success","message":"","failures":0,"unique_id":"x","op":"dependents_check","checked":true}`)); err == nil {
+		t.Fatal("a dependents check block is no table answer")
+	}
+	p, err := ParseTablesExist([]byte(`{"schema_version":1,"status":"error","message":"warehouse_unreachable: refused","failures":1,"unique_id":"finance","reason":"warehouse_unreachable","op":"tables_exist","tables":[]}`))
+	if err != nil || p.Status != "error" || p.Reason != "warehouse_unreachable" || len(p.Tables) != 0 {
+		t.Fatalf("parsed = %+v, err = %v", p, err)
+	}
+}

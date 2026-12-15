@@ -31,7 +31,7 @@ func devChain() release.Topology {
 // node below it, builds only the table py_daily_kpis reads from its
 // production shape, and builds nothing of finance's.
 func TestPlanValidation_DevChainBuildsOnlyTheTablesTheRebuiltNodesRead(t *testing.T) {
-	plan := release.PlanValidation(devChain(), []string{"py.py_daily_kpis"}, nil)
+	plan := release.PlanValidation(devChain(), []string{"py.py_daily_kpis"}, nil, nil)
 
 	assert.Equal(t, []string{"core.daily_transactions", "core.dbt_daily_kpis", "py.py_daily_kpis"}, plan.NodeIDs)
 	assert.Equal(t, map[string]bool{"py.py_daily_kpis": true, "core.dbt_daily_kpis": true}, plan.Rebuilt)
@@ -58,7 +58,7 @@ func fixChain() release.Topology {
 // reads the shape the rejected release made, and its own upstreams are built
 // from their production shape.
 func TestPlanValidation_AContextRebuildOneStepUpIsRebuiltAndItsUpstreamsAreNot(t *testing.T) {
-	plan := release.PlanValidation(fixChain(), []string{"b.scope"}, []string{"a.near"})
+	plan := release.PlanValidation(fixChain(), []string{"b.scope"}, []string{"a.near"}, nil)
 
 	assert.Equal(t, []string{"a.mid", "a.near", "b.below", "b.scope", "b.side"}, plan.NodeIDs)
 	assert.Equal(t, map[string]bool{"a.near": true, "b.scope": true, "b.below": true}, plan.Rebuilt)
@@ -67,7 +67,7 @@ func TestPlanValidation_AContextRebuildOneStepUpIsRebuiltAndItsUpstreamsAreNot(t
 // A context rebuild two steps up is not built: the table between is built
 // from its production shape, which reads only production, so nothing reads it.
 func TestPlanValidation_AContextRebuildBehindAProductionShapeIsNotBuilt(t *testing.T) {
-	plan := release.PlanValidation(fixChain(), []string{"b.scope"}, []string{"a.far"})
+	plan := release.PlanValidation(fixChain(), []string{"b.scope"}, []string{"a.far"}, nil)
 
 	assert.Equal(t, []string{"a.near", "b.below", "b.scope", "b.side"}, plan.NodeIDs)
 	assert.Equal(t, map[string]bool{"b.scope": true, "b.below": true}, plan.Rebuilt)
@@ -76,7 +76,7 @@ func TestPlanValidation_AContextRebuildBehindAProductionShapeIsNotBuilt(t *testi
 // A context rebuild whose upstream is a context rebuild too rebuilds both,
 // and builds the table above the higher one from its production shape.
 func TestPlanValidation_AChainOfContextRebuildsIsRebuilt(t *testing.T) {
-	plan := release.PlanValidation(fixChain(), []string{"b.scope"}, []string{"a.far", "a.mid", "a.near"})
+	plan := release.PlanValidation(fixChain(), []string{"b.scope"}, []string{"a.far", "a.mid", "a.near"}, nil)
 
 	assert.Equal(t, []string{"a.far", "a.mid", "a.near", "a.top", "b.below", "b.scope", "b.side"}, plan.NodeIDs)
 	assert.Equal(t, map[string]bool{"a.far": true, "a.mid": true, "a.near": true, "b.scope": true, "b.below": true}, plan.Rebuilt)
@@ -96,7 +96,7 @@ func TestPlanValidation_ANodeBelowTheChangeReadsAThirdProjectsTable(t *testing.T
 		}
 	}
 
-	plan := release.PlanValidation(topo, []string{"py.py_daily_kpis"}, nil)
+	plan := release.PlanValidation(topo, []string{"py.py_daily_kpis"}, nil, nil)
 
 	assert.Equal(t, []string{"core.daily_transactions", "core.dbt_daily_kpis", "finance.seed_fees", "py.py_daily_kpis"}, plan.NodeIDs)
 	assert.False(t, plan.Rebuilt["finance.seed_fees"], "the finance seed is built from its production shape")
@@ -110,7 +110,7 @@ func TestPlanValidation_ATableOutsideContinuoIsNotBuilt(t *testing.T) {
 		planNode("a.m", "a", "raw.external_probe"),
 	}
 
-	plan := release.PlanValidation(topo, []string{"a.m"}, []string{"raw.external_probe"})
+	plan := release.PlanValidation(topo, []string{"a.m"}, []string{"raw.external_probe"}, nil)
 
 	assert.Equal(t, []string{"a.m"}, plan.NodeIDs)
 }
@@ -121,7 +121,7 @@ func TestPlanValidation_ATableOutsideContinuoIsNotBuilt(t *testing.T) {
 // reads only its production table.
 func TestPlanValidation_ANodeBuiltFromItsProductionShapeWaitsForNothing(t *testing.T) {
 	topo := fixChain()
-	plan := release.PlanValidation(topo, []string{"b.scope"}, []string{"a.near"})
+	plan := release.PlanValidation(topo, []string{"b.scope"}, []string{"a.near"}, nil)
 	inSet := map[string]bool{}
 	for _, id := range plan.NodeIDs {
 		inSet[id] = true

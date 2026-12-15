@@ -77,7 +77,7 @@ func putSeedBuildingRelease(t *testing.T, store *fakeStore, deps *handlers.Deps,
 		Status:    "ok",
 	}))
 
-	require.NoError(t, handlers.HandleParsedManifest(ctx(t), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(ctx(t), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:     releaseID,
 		Status:        "ok",
 		CodeBundleURI: "s3://continuo/code-bundles/" + releaseID + "/bundle.json",
@@ -513,7 +513,7 @@ func putSeedBuildingFix(t *testing.T, releaseID string, project string, topo rel
 	t.Helper()
 	deps, store := seedToParsingFix(t, releaseID, map[string]string{project: "img-" + project})
 
-	require.NoError(t, handlers.HandleParsedManifest(ctx(t), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(ctx(t), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: releaseID, Status: "ok", TopologyRef: putTopology(t, deps, releaseID, topo),
 	}))
 
@@ -621,7 +621,7 @@ func seedBuildingFxRelease(t *testing.T, releaseID string) (*handlers.Deps, *fak
 	deps, store := seedToParsing(t, releaseID, map[string]string{"finance": "sha-f"})
 	candidate, prod := fxReleaseTopologies()
 	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
-	require.NoError(t, handlers.HandleParsedManifest(ctx(t), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(ctx(t), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: releaseID, Status: "ok", TopologyRef: putTopology(t, deps, releaseID, candidate),
 	}))
 	r := mustGetRelease(t, store, releaseID)

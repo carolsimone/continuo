@@ -334,3 +334,17 @@ func TestSummarizeBuildFromProdFailure_NamesUpToTheCapAndCountsTheRest(t *testin
 		"Could not build raw.t001, raw.t002, raw.t003, raw.t004, raw.t005 and 295 more from their production tables. Run them, then release again.",
 		SummarizeBuildFromProdFailure(descendingIDs(300)))
 }
+
+// A failed table check names each project whose Job failed, with the Job's
+// own message when it gave one.
+func TestSummarizeTableCheckFailure(t *testing.T) {
+	assert.Equal(t,
+		"Could not learn which tables production holds: the table check of other (warehouse_unreachable: connection refused) failed.",
+		SummarizeTableCheckFailure([]FailedTableCheck{{Project: "other", Detail: "warehouse_unreachable: connection refused"}}))
+	assert.Equal(t,
+		"Could not learn which tables production holds: the table checks of finance (lookup_failed) and other failed.",
+		SummarizeTableCheckFailure([]FailedTableCheck{{Project: "other"}, {Project: "finance", Detail: "lookup_failed"}}))
+	assert.Equal(t,
+		"Could not learn which tables production holds: the table check failed.",
+		SummarizeTableCheckFailure(nil))
+}

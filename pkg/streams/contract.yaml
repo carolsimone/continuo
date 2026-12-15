@@ -105,6 +105,24 @@ streams:
         group: execution-controller-validation-result-teardown
         const: ExecutionControllerValidationResultTeardown
 
+  - name: table.check.requested:v1
+    const: TableCheckRequestedV1
+    description: release-controller asks, before it plans a release check's candidate build, which of the tables the check may build from their production shape production holds; execution-controller dispatches one table check Job per project that owns such a table, with that project's roles. Carries the event envelope, naming the tenant the leg runs for.
+    producers: [release-controller]
+    consumers:
+      - component: execution-controller
+        group: execution-controller-table-check-requested
+        const: ExecutionControllerTableCheckRequested
+
+  - name: table.check.completed:v1
+    const: TableCheckCompletedV1
+    description: aggregated table check result from execution-controller back to release-controller, with each project's answer (which of its tables production holds). Carries the event envelope, naming the tenant the leg runs for.
+    producers: [execution-controller]
+    consumers:
+      - component: release-controller
+        group: release-controller-table-check-completed
+        const: ReleaseControllerTableCheckCompleted
+
   - name: seed.build.requested:v1
     const: SeedBuildRequestedV1
     description: release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs, each with the roles of the seed's project (project_name), or the releasing project's verify role in a fix's release check. Carries the event envelope, naming the tenant the leg runs for.
@@ -362,7 +380,11 @@ vocabularies:
       - value: upstream_build_from_prod_failed
         const: UpstreamBuildFromProdFailed
         healable: false
-        description: the release check could not build an unchanged upstream from its production table; a run of that node, not a code change, settles it.
+        description: the release check could not build an unchanged upstream, from its production table or, when production has no table for it, from its own code; a run of that node, not a code change, settles it.
+      - value: production_tables_not_checked
+        const: ProductionTablesNotChecked
+        healable: false
+        description: the release check could not learn which of the tables it may build from their production shape production holds, so it could not plan its candidate build; the detail names each project whose table check Job failed, with the Job's message (an unreachable warehouse, a lookup the login may not make, an image that cannot be pulled), or that gave no answer for a table it was asked about, which no change to the release's code fixes.
       - value: candidate_schema_not_created
         const: CandidateSchemaNotCreated
         healable: false

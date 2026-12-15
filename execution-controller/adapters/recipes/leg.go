@@ -53,6 +53,8 @@ var legKinds = map[model.Mode]string{
 	model.ModeValidation: recipe.KindValidation,
 	model.ModeSeedBuild:  recipe.KindSeedBuild,
 	model.ModeCompile:    recipe.KindCompile,
+	// A table check runs the validation image, as a validation does.
+	model.ModeTableCheck: recipe.KindValidation,
 }
 
 // LegRecipe returns the recipe of the Job of one release check leg (a node's
@@ -67,9 +69,9 @@ var legKinds = map[model.Mode]string{
 // source's header through the csv_source role. The Job names the project
 // whose roles every container runs with (legParamsOf): a validation or seed
 // build names the project its node belongs to, whose own login builds the
-// node, and a compile, a node the fix changed or a seed build of a fix's
-// release check names the releasing project, whose verify login runs the
-// fix's code (loginRole). The Job
+// node, and in a fix's release check a compile, a node the fix changed or a
+// seed build of a seed the fix changed names the releasing project, whose
+// verify login runs the fix's code (loginRole). The Job
 // carries the labels of the leg (app=dbt-job, mode, release-id, node-id,
 // project_name, and schema_name and table_name for a node), its start timeout
 // is the Builder's and its deadline the start timeout plus the leg's timeout;
@@ -98,6 +100,8 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	switch mode {
 	case model.ModeValidation:
 		plan, err = validationPod(params)
+	case model.ModeTableCheck:
+		plan, err = tableCheckPod(params)
 	case model.ModeSeedBuild:
 		plan, err = seedBuildPod(params,
 			b.commands.SeedBuildCommand(params.ProjectName, params.TableName, params.CandidateSchema),
@@ -138,8 +142,8 @@ type legParams struct {
 	ProjectName string
 	Project     string
 	// Fix is true for a leg of a fix's release check, and ChangedByFix for a
-	// validation node the fix changed: the containers that run the fix's code
-	// run with the releasing project's verify login.
+	// validation node or a seed the fix changed: the containers that run the
+	// fix's code run with the releasing project's verify login.
 	Fix          bool
 	ChangedByFix bool
 	SchemaName   string
@@ -180,13 +184,16 @@ type legParams struct {
 
 	// SourceOverlayURI locates the source-overlay tarball a fix's release
 	// check lays over a staged copy of the team project before dbt runs. Set
-	// only for the compile and the seed builds of a fix's release check.
+	// only for the compile and the seed builds of the seeds a fix changed.
 	SourceOverlayURI string
 
 	// DependentsCheck is the check a seed-build pod runs against the seed's
 	// production table in an init container after every other one; the pod
 	// always runs it in report mode. Set only for a seed build.
 	DependentsCheck *seedreload.DependentsCheck
+	// Tables are the tables a table check asks production about, each
+	// "<schema>.<table>". Set only for a table check.
+	Tables []string
 }
 
 // laysFixCode reports whether p is a leg of a fix's release check that lays
@@ -194,9 +201,15 @@ type legParams struct {
 // compile or a seed build, not a validation.
 func (p legParams) laysFixCode() bool { return p.SourceOverlayURI != "" }
 
-// runsFixCode reports whether p's Job runs a fix's code: a validation of a
-// node the fix changed, or a leg that lays the fix's overlay.
+// runsFixCode reports whether p's Job runs a fix's code: a validation or seed
+// build of a node or seed the fix changed, or a leg that lays the fix's overlay.
 func (p legParams) runsFixCode() bool { return p.ChangedByFix || p.laysFixCode() }
+
+// readsCandidateParseCache reports whether p's seed build may read the
+// release's candidate parse cache: always outside a fix's release check, and
+// in one only when the Job runs the fix's code, since the fix's compile wrote
+// that cache from the fix's code.
+func (p legParams) readsCandidateParseCache() bool { return !p.Fix || p.runsFixCode() }
 
 // legParamsOf maps spec onto the params of a leg's Job. A validation's or
 // seed build's node type must be one the vocabulary declares; a compile,
@@ -208,8 +221,11 @@ func (p legParams) runsFixCode() bool { return p.ChangedByFix || p.laysFixCode()
 // project's login never reads another project's production tables. A node
 // that names no project takes the releasing project.
 func legParamsOf(mode model.Mode, spec deploy.ValidationJobSpec) (legParams, error) {
-	if mode == model.ModeCompile {
+	switch mode {
+	case model.ModeCompile:
 		return compileParamsOf(spec)
+	case model.ModeTableCheck:
+		return tableCheckParamsOf(spec), nil
 	}
 	nodeType, err := pkg_model.ParseNodeType(spec.NodeType)
 	if err != nil {
@@ -499,7 +515,10 @@ func seedBuildPod(p legParams, command []string, partialParsePath string) (legPl
 			{Name: "JOB_NAME", Value: p.JobName},
 			{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
 		},
-		Roles:   []recipe.Role{loginRole(p.Fix)},
+		// A seed the fix changed loads the fix's CSV with the releasing
+		// project's verify login; every other seed loads with its own
+		// project's login (legParamsOf).
+		Roles:   []recipe.Role{loginRole(p.runsFixCode())},
 		Profile: recipe.ProfileBase,
 	}
 	withDbtScratch(&plan.pod, partialParsePath)
@@ -521,7 +540,10 @@ func seedBuildPod(p legParams, command []string, partialParsePath string) (legPl
 		plan.input(overlayInput(p), p.SourceOverlayURI)
 	}
 
-	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
+	// In a fix's release check the candidate parse cache was written by the
+	// fix's compile from the fix's code, so only a seed that runs the fix's
+	// code reads it; any other seed of the check parses its project itself.
+	if bucket := os.Getenv("S3_BUCKET"); bucket != "" && p.readsCandidateParseCache() {
 		plan.input(recipe.File{ID: model.ParseCacheInput, Scratch: parseCacheScratch,
 			Name: path.Base(partialParsePath), Optional: true,
 			CacheKey:  "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,
@@ -588,4 +610,54 @@ func overlayContainer() recipe.Container {
 		Mounts:  []recipe.Mount{sharedMount()},
 		Profile: recipe.ProfileNonroot,
 	}
+}
+
+// tableCheckParamsOf maps spec onto the params of a table check's Job. The
+// Job asks about one project's tables, so it runs with that project's own
+// login, whatever project the release check releases: a login sees only the
+// tables it may use. It builds no node, so it names no node type.
+func tableCheckParamsOf(spec deploy.ValidationJobSpec) legParams {
+	return legParams{
+		JobName:     spec.JobName,
+		ReleaseID:   spec.ReleaseID,
+		NodeID:      spec.NodeID,
+		ProjectName: spec.ProjectName,
+		Project:     spec.ProjectName,
+		Fix:         spec.Fix,
+		Tables:      spec.Tables,
+	}
+}
+
+// tableCheckPod is the pod of a table check's Job: the validation image's
+// tables_exist op, which answers which of TABLES production holds, with the
+// project's warehouse login. It reads and writes no file and names no
+// candidate schema.
+func tableCheckPod(p legParams) (legPlan, error) {
+	if len(p.Tables) == 0 {
+		return legPlan{}, fmt.Errorf("%w: the table check of project %s names no table", events.ErrPermanent, p.ProjectName)
+	}
+	image, err := validationImage("the table check of project " + p.ProjectName)
+	if err != nil {
+		return legPlan{}, err
+	}
+	tables, err := json.Marshal(p.Tables)
+	if err != nil {
+		return legPlan{}, fmt.Errorf("encode the tables of project %s: %w", p.ProjectName, err)
+	}
+	main := recipe.Container{
+		Name:    "dbt-job",
+		Image:   image,
+		Command: model.ValidationCommand("", ""),
+		Env: []recipe.EnvVar{
+			{Name: "RELEASE_ID", Value: p.ReleaseID},
+			{Name: "NODE_ID", Value: p.NodeID},
+			{Name: "PROJECT_NAME", Value: p.ProjectName},
+			{Name: "JOB_NAME", Value: p.JobName},
+			{Name: "VALIDATION_OP", Value: tablesExistOp},
+			{Name: "TABLES", Value: string(tables)},
+		},
+		Roles:   []recipe.Role{warehouseRole},
+		Profile: recipe.ProfileNonroot,
+	}
+	return legPlan{pod: onlyPod(main)}, nil
 }

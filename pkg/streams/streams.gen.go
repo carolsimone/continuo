@@ -26,6 +26,10 @@ const (
 	ValidationRequestedV1 = "validation.requested:v1"
 	// ValidationResultV1 — Unified validation-leg stream from execution-controller. Carries per-node results (kind=node, one per node as it settles) and the terminal decision (kind=complete, emitted last). release-controller projects nodes and decides on complete; the decision reads aggregate_status, so it does not depend on delivery order. execution-controller drops the candidate schema on complete. Carries the event envelope, naming the tenant the leg runs for.
 	ValidationResultV1 = "validation.result:v1"
+	// TableCheckRequestedV1 — release-controller asks, before it plans a release check's candidate build, which of the tables the check may build from their production shape production holds; execution-controller dispatches one table check Job per project that owns such a table, with that project's roles. Carries the event envelope, naming the tenant the leg runs for.
+	TableCheckRequestedV1 = "table.check.requested:v1"
+	// TableCheckCompletedV1 — aggregated table check result from execution-controller back to release-controller, with each project's answer (which of its tables production holds). Carries the event envelope, naming the tenant the leg runs for.
+	TableCheckCompletedV1 = "table.check.completed:v1"
 	// SeedBuildRequestedV1 — release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs, each with the roles of the seed's project (project_name), or the releasing project's verify role in a fix's release check. Carries the event envelope, naming the tenant the leg runs for.
 	SeedBuildRequestedV1 = "seed.build.requested:v1"
 	// SeedBuildCompletedV1 — aggregated candidate seed-build result from execution-controller back to release-controller. Carries the event envelope, naming the tenant the leg runs for.
@@ -76,6 +80,10 @@ const (
 	ReleaseControllerValidationResult = "release-controller-validation-result"
 	// ExecutionControllerValidationResultTeardown — execution-controller consumer group on validation.result:v1.
 	ExecutionControllerValidationResultTeardown = "execution-controller-validation-result-teardown"
+	// ExecutionControllerTableCheckRequested — execution-controller consumer group on table.check.requested:v1.
+	ExecutionControllerTableCheckRequested = "execution-controller-table-check-requested"
+	// ReleaseControllerTableCheckCompleted — release-controller consumer group on table.check.completed:v1.
+	ReleaseControllerTableCheckCompleted = "release-controller-table-check-completed"
 	// ExecutionControllerSeedBuildRequested — execution-controller consumer group on seed.build.requested:v1.
 	ExecutionControllerSeedBuildRequested = "execution-controller-seed-build-requested"
 	// ReleaseControllerSeedBuildCompleted — release-controller consumer group on seed.build.completed:v1.
@@ -124,6 +132,8 @@ var All = []string{
 	ReleaseParsedV1,
 	ValidationRequestedV1,
 	ValidationResultV1,
+	TableCheckRequestedV1,
+	TableCheckCompletedV1,
 	SeedBuildRequestedV1,
 	SeedBuildCompletedV1,
 	CompileRequestedV1,
@@ -152,6 +162,8 @@ var Groups = map[string][]string{
 	ReleaseParsedV1:         {ReleaseControllerReleaseParsed},
 	ValidationRequestedV1:   {ExecutionControllerValidationRequested},
 	ValidationResultV1:      {ReleaseControllerValidationResult, ExecutionControllerValidationResultTeardown},
+	TableCheckRequestedV1:   {ExecutionControllerTableCheckRequested},
+	TableCheckCompletedV1:   {ReleaseControllerTableCheckCompleted},
 	SeedBuildRequestedV1:    {ExecutionControllerSeedBuildRequested},
 	SeedBuildCompletedV1:    {ReleaseControllerSeedBuildCompleted},
 	CompileRequestedV1:      {ExecutionControllerCompileRequested},

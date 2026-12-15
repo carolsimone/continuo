@@ -213,6 +213,8 @@ consumer groups (`component`: `group`).
 | `release.parsed:v1` | topology-controller | release-controller: `release-controller-release-parsed` |
 | `validation.requested:v1` | release-controller | execution-controller: `execution-controller-validation-requested` |
 | `validation.result:v1` | execution-controller | release-controller: `release-controller-validation-result`; execution-controller: `execution-controller-validation-result-teardown` |
+| `table.check.requested:v1` | release-controller | execution-controller: `execution-controller-table-check-requested` |
+| `table.check.completed:v1` | execution-controller | release-controller: `release-controller-table-check-completed` |
 | `seed.build.requested:v1` | release-controller | execution-controller: `execution-controller-seed-build-requested` |
 | `seed.build.completed:v1` | execution-controller | release-controller: `release-controller-seed-build-completed` |
 | `compile.requested:v1` | release-controller | execution-controller: `execution-controller-compile-requested` |
@@ -283,15 +285,16 @@ The vocabularies that carry a failure or the status of an attempt are:
   candidate release's or a fix's release check short of promotion.
   It travels as `reason`
   on `release.rejected:v1` and as the check's stored fail reason.
-  Of its seventeen
+  Of its eighteen
   values, six are healable — `compile_failed`, `seed_build_failed`, `validation_failed`,
   `duplicate_table`, `invalid_sql`, `unqualified_reference` — and those are
   exactly the rejections the remediation classifier turns into a heal trigger
   and that release-controller's retry endpoint accepts.
-  The other eleven —
+  The other twelve —
   `parse_rehearsal_failed`, `artifact_upload_failed`, `invalid_contract`, `invalid_artifact`,
   `internal_error`, `unbuildable_cross_project_upstream`,
   `nothing_to_validate`, `upgrade_interrupted`, `upstream_build_from_prod_failed`,
+  `production_tables_not_checked` (the table check could not learn which tables production holds, so the check could not plan its candidate build),
   `candidate_schema_not_created` (no node of the leg ran, since the warehouse refused the candidate schema),
   `recipe_refused` (the worker refused a Job of the leg by a rule of its own settings, such as a secret role the project does not map) — are refused as not healable, since a retry of one
   would spend a round for nothing, and remediation's binding drops a
@@ -831,10 +834,11 @@ See
 `docs/arch/components/release-controller.md` and
 `docs/arch/components/execution-controller.md`.
 
-**Release check legs** — the three leg requests (`compile.requested:v1`,
-`seed.build.requested:v1`, `validation.requested:v1`) and the three leg results
-(`compile.completed:v1`, `seed.build.completed:v1`, `validation.result:v1` of
-either kind) carry the shared event envelope as separate stream fields
+**Release check legs** — the four leg requests (`compile.requested:v1`,
+`table.check.requested:v1`, `seed.build.requested:v1`, `validation.requested:v1`)
+and the four leg results (`compile.completed:v1`, `table.check.completed:v1`,
+`seed.build.completed:v1`, `validation.result:v1` of either kind) carry the
+shared event envelope as separate stream fields
 (`event_id` the outbox row's id, `tenant_id`, `occurred_at` the row's
 `created_at`, `producer`, `schema_version` 1) beside the leg's JSON `payload`,
 rendered by `pkg/events.ReleaseLegFields` (`pkg/events/release_leg.go`).
@@ -868,16 +872,20 @@ permanent; `compile.requested:v1` names it as
 `project` too.
 Each node of the two carries `project_name`, the project it belongs to, whose
 own login builds or copies its table in the candidate schema.
-The three leg requests carry `fix`, `true` for a fix's release check, which
+The compile, seed-build and validation requests carry `fix`, `true` for a fix's release check, which
 makes the Jobs that run the fix's code sign in with the releasing project's
 `warehouse_verify` role (see `components/execution-controller.md`, "Secret
 roles"); a request without it is no fix's.
+`table.check.requested:v1` carries `project` and `fix` too, but its Jobs run
+no fix's code: each signs in with the `warehouse` role of the project whose
+tables it asks about.
 Each node of `validation.requested:v1` the fix changed carries
 `changed_by_fix: true`: its Job runs the fix's code with that verify role, and
 every other node's Job runs with the `warehouse` role of its `project_name`.
 A node without it is not changed by a fix.
-Both validation requests carry these fields: the parse leg's and the one a
-seed build's success sends.
+Each seed of `seed.build.requested:v1` the fix changed carries `changed_by_fix: true` too: only its Job lays the request's `source_overlay_uri` and loads with the releasing project's verify role, and every other seed (such as a seed of another project production lacks) loads with the `warehouse` role of its `project_name`.
+Every validation request carries these fields: the parse leg's, the one the
+table check's answer sends and the one a seed build's success sends.
 
 **`release.promoted:v1`** — emitted by release-controller when a topology
 becomes the live one: a candidate's promotion, or an announcement that moves no
@@ -947,12 +955,14 @@ failure of a fix's release check never rides this stream, whatever caused it —
 its only announcement is `release_check.finished:v1` (below).
 The payload always carries
 `release_id` and `reason`; every shape but `validation` also carries `error_detail`.
-Every reason but `unbuildable_cross_project_upstream`
+Every shape but `unbuildable_cross_project_upstream` and the table check's
 additionally carries `repo`, `commit_sha`, `code_bundle_uri`, `failing_nodes`, and `per_node[]`
 (each entry: `node_id`, `status`, `dbt_log_uri`, optional `run_results_uri`);
 `unbuildable_cross_project_upstream`'s payload is the narrower `{release_id, reason, error_detail}`
-alone.
-`stage` (`parse` | `compile` | `seed_build` | `validation`) travels on every one of those
+alone, and the table check's (`production_tables_not_checked`, or `recipe_refused`
+when the worker refused a table check Job's recipe) is `{release_id, stage,
+reason, error_detail, repo, commit_sha, code_bundle_uri}`, naming no node.
+`stage` (`parse` | `compile` | `table_check` | `seed_build` | `validation`) travels on every one of those
 but `duplicate_table`, which is otherwise full-shaped.
 Parse entries carry
 `kind`, `detail`, `file_path`, `project`, and `node_type` in place of
@@ -965,7 +975,8 @@ named: a dbt node's compiled SQL as its project's compile Job stored it), `valid
 upstream built from its production table) plus the candidate topology's
 `node_type`, `file_path`, and `project` for that node; `stage` `validation`
 carries `validation_failed`, or `upstream_build_from_prod_failed` when every failed node
-is built from production; seed_build entries carry
+is built from production or is a table production lacks that the check rebuilt
+from its own code; seed_build entries carry
 `file_path`/`project` from the same source, and the payload carries
 `candidate_schema`.
 Consumers must not assume `stage` is always `validation`
@@ -1029,7 +1040,8 @@ vocabulary's `healable` flag (`compile_failed`, `seed_build_failed`,
 `parse_rehearsal_failed`, `artifact_upload_failed`,
 `unbuildable_cross_project_upstream`, `nothing_to_validate`,
 `upgrade_interrupted`, `upstream_build_from_prod_failed`,
-`candidate_schema_not_created` and `recipe_refused`, is refused here as not healable), it has
+`production_tables_not_checked`, `candidate_schema_not_created` and
+`recipe_refused`, is refused here as not healable), it has
 a stored rejection payload at all (every reason's rejection handler stores
 one regardless of whether that reason later turns out to be healable), its round is below the cap
 (`MaxRounds = 3`), and agent-remediation's `ListFixes` reports
@@ -1256,6 +1268,32 @@ project}]` from that `:Fix` to each edit's `:Node`.
 See
 `docs/arch/components/agent-remediation.md` for the full payload shape.
 
+**`table.check.requested:v1`** and **`table.check.completed:v1`** — the table
+check of a release check, between release-controller and execution-controller,
+which runs after the parse when the check's plan builds a table from its
+production shape, and before the plan is fixed.
+The request's payload is `{release_id, project, fix, projects[{project_name,
+tables[{unique_id, schema_name, table_name}]}]}`: per project that owns a
+buildable table above the check's rebuilt nodes, which the plan does not
+rebuild (`release.TablesToCheck`), the tables that project's own `warehouse`
+login is asked about.
+execution-controller (group `execution-controller-table-check-requested`,
+deduplicated per release) writes one `table_check` row per project, whose Job
+runs the validation image's `tables_exist` op with that login.
+The result's payload is `{release_id, status, per_node[{node_id, status,
+dbt_log_uri?, run_results_uri?, duration_ms?, tables[{schema, name, present}],
+error_detail?}], recipe_refused?, error_detail?}`: one `per_node` entry per
+project, `node_id` the project, `tables` its Job's answer in the order asked
+(`[]` when the Job printed none), and, for an entry that is not `ok`, the Job's
+message as `error_detail`; it names no candidate schema.
+release-controller (group `release-controller-table-check-completed`) stores
+the tables production lacks on the check (`release_checks.missing_production_tables`)
+and plans from them, or rejects the release `production_tables_not_checked`
+(not healable), or `recipe_refused` when the result says the worker refused a
+Job's recipe.
+See `docs/arch/components/release-controller.md` ("The table check") and
+`docs/arch/components/execution-controller.md` ("The table check").
+
 **`seed.build.requested:v1`** and **`seed.build.completed:v1`** — the seed-build
 leg of a candidate release, between release-controller and execution-controller.
 Each `seeds` entry of `seed.build.requested:v1` is `{unique_id, project_name,
@@ -1278,8 +1316,9 @@ whose candidate schema execution-controller could not create carries
 `error_detail`, every node `skipped`; release-controller rejects it
 `candidate_schema_not_created`, or `recipe_refused` when the result also says
 `recipe_refused` (the worker refused the schema Job's recipe).
-A leg result (`compile.completed:v1`, `seed.build.completed:v1` or a
-validation result's `kind=complete` row) of a leg one of whose Jobs the
+A leg result (`compile.completed:v1`, `table.check.completed:v1`,
+`seed.build.completed:v1` or a validation result's `kind=complete` row) of a
+leg one of whose Jobs the
 worker refused (`recipe_refused`: a node's, or the schema Job that creates the
 candidate schema, which is then not tried again and the result also says
 `candidate_schema_not_created`) carries

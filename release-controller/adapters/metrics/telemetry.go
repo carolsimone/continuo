@@ -45,7 +45,7 @@ func NewTelemetry(reg *pkgmetrics.Registry) *Telemetry {
 		}, []string{"outcome", "reject_reason"}),
 		stageDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "continuo_release_stage_duration_seconds",
-			Help:    "Seconds a check spent in a release check stage (compiling, parsing, seed_building or validating), by the stage's own outcome: ok or failed.",
+			Help:    "Seconds a check spent in a release check stage (compiling, parsing, checking_tables, seed_building or validating), by the stage's own outcome: ok or failed.",
 			Buckets: []float64{0.1, 0.5, 1, 5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200},
 		}, []string{"stage", "outcome"}),
 	}
@@ -78,6 +78,11 @@ func (t *Telemetry) ReleaseParseCompleted(_ context.Context, _ string, ok bool, 
 // ReleaseSeedBuildCompleted observes the time the check spent building seeds.
 func (t *Telemetry) ReleaseSeedBuildCompleted(_ context.Context, _ string, ok bool, took time.Duration) {
 	t.observeStage(releasecheck.StatusSeedBuilding, ok, took)
+}
+
+// ReleaseTableCheckCompleted observes the time the check spent checking tables.
+func (t *Telemetry) ReleaseTableCheckCompleted(_ context.Context, _ string, ok bool, took time.Duration) {
+	t.observeStage(releasecheck.StatusCheckingTables, ok, took)
 }
 
 // ReleaseValidationCompleted observes the time the check spent validating. A

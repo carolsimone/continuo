@@ -1035,11 +1035,11 @@ helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --is-upgrad
 if grep -qF "$project_repos_note" "${tmp}/notes-upgrade-operator-project-map.txt"; then
   echo "FAIL: the upgrade notes carry the projectRepos note although agent-remediation mounts an operator-owned project map"; exit 1
 fi
-# An upgrading operator is told once that a validation image below v0.18.1 must
+# An upgrading operator is told once that a validation image below v0.19.0 must
 # be re-pinned; an installing one is told nothing.
-repin_note='A validation.imageTag below v0.18.1 fails the render'
+repin_note='A validation.imageTag below v0.19.0 fails the render'
 [ "$(grep -cF "$repin_note" "${tmp}/notes-upgrade.txt")" = 1 ] \
-  || { echo "FAIL: the upgrade notes do not say exactly once that a validation image below v0.18.1 must be re-pinned"; exit 1; }
+  || { echo "FAIL: the upgrade notes do not say exactly once that a validation image below v0.19.0 must be re-pinned"; exit 1; }
 if grep -qF "$repin_note" "${tmp}/notes-install.txt"; then
   echo "FAIL: the install notes carry the validation re-pin note"; exit 1
 fi
@@ -1400,9 +1400,9 @@ runtime_tag="$(default_runtime_tag "$CHART")"
 helm template continuo "$pinned" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 >/dev/null \
   || { echo "FAIL: a chart whose record names every Job image by digest must render"; exit 1; }
 helm template continuo "$pinned" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 \
-  --set "validation.imageTag=v0.19.0@sha256:$(printf '%064x' 99)" >/dev/null \
+  --set "validation.imageTag=v9.0.0@sha256:$(printf '%064x' 99)" >/dev/null \
   || { echo "FAIL: a validation.imageTag override that carries its digest must render"; exit 1; }
-for bad in 'validation.imageTag=v0.19.0|validation.imageTag' 'global.imageTag=v9.9.8|global.imageTag' 'global.imageRegistry=|global.imageRegistry'; do
+for bad in 'validation.imageTag=v9.0.0|validation.imageTag' 'global.imageTag=v9.9.8|global.imageTag' 'global.imageRegistry=|global.imageRegistry'; do
   value=${bad%%|*} want=${bad#*|}
   set_tag=(--set global.imageTag=v9.9.9)
   [ "${value%%=*}" = global.imageTag ] && set_tag=()
@@ -1929,8 +1929,9 @@ fi
 # fails the load now that the check runs as a plain command; below v0.18.0 it
 # reads neither the staged compiled SQL or spec nor the table list a
 # validation Job gives it; v0.18.0 runs CREATE SCHEMA with a project's verify
-# login, which Postgres refuses it even for a schema that is there.
-echo "--- validation: the image gate refuses a runner below v0.18.1"
+# login, which Postgres refuses it even for a schema that is there; below
+# v0.19.0 it knows no tables_exist, which a release check runs before it plans.
+echo "--- validation: the image gate refuses a runner below v0.19.0"
 for old in v0.5.0 v0.10.0 v0.11.0 v0.12.0 v0.13.1 v0.14.0; do
   refuse_render 'predates the dependents_check and build_from_prod ops' --set "validation.imageTag=${old}"
 done
@@ -1943,6 +1944,9 @@ done
 for old in v0.18.0 v0.18.0@sha256:0000000000000000000000000000000000000000000000000000000000000000; do
   refuse_render 'predates finding a candidate schema without creating it (added in v0.18.1)' --set "validation.imageTag=${old}"
 done
+for old in v0.18.1 v0.18.2 v0.18.1@sha256:0000000000000000000000000000000000000000000000000000000000000000; do
+  refuse_render 'predates the tables_exist op (added in v0.19.0)' --set "validation.imageTag=${old}"
+done
 # A v0.0.x tag is below every gate's floor too, so it is refused as well.
 refuse_render 'predates python-csv validation support' --set "validation.imageTag=v0.0.9"
 # Each engine of the chart's list runs its own continuo-python-runtime image and
@@ -1952,7 +1956,7 @@ refuse_render 'predates python-csv validation support' --set "validation.imageTa
 echo "--- validation.engine=duckdb renders the duckdb runtime image and WAREHOUSE_ENGINE"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set validation.engine=duckdb \
   --set validation.createWarehouseSecret=false > "${tmp}/duckdb.yaml"
-grep -qF 'value: "ghcr.io/carolsimone/continuo-python-runtime-duckdb:v0.18.1"' "${tmp}/duckdb.yaml" \
+grep -qF 'value: "ghcr.io/carolsimone/continuo-python-runtime-duckdb:v0.19.0"' "${tmp}/duckdb.yaml" \
   || { echo "FAIL: validation.engine=duckdb does not run the continuo-python-runtime-duckdb image at the default tag"; exit 1; }
 grep -qxF '  WAREHOUSE_ENGINE: "duckdb"' "${tmp}/duckdb.yaml" \
   || { echo "FAIL: validation.engine=duckdb does not publish WAREHOUSE_ENGINE \"duckdb\" on the shared ConfigMap"; exit 1; }
@@ -1970,7 +1974,7 @@ refuse_render 'components[name=execution-controller].secretEnv sets VALIDATION_I
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set-json 'components=[{"name":"execution-controller","enabled":true,"httpPort":8084,"env":{"VALIDATION_IMAGE":"__VALIDATION_IMAGE__"}}]' > /dev/null \
   || { echo "FAIL: VALIDATION_IMAGE=__VALIDATION_IMAGE__ must render"; exit 1; }
-for ok in v0.18.1 v0.18.1@sha256:0000000000000000000000000000000000000000000000000000000000000000 v0.18.2 v0.19.0 v1.0.0; do
+for ok in v0.19.0 v0.19.0@sha256:0000000000000000000000000000000000000000000000000000000000000000 v0.19.1 v0.20.0 v1.0.0; do
   helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "validation.imageTag=${ok}" > /dev/null \
     || { echo "FAIL: validation.imageTag=${ok} must render"; exit 1; }
 done

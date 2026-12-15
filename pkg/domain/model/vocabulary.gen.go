@@ -100,8 +100,10 @@ const (
 	RejectReasonValidationFailed RejectReason = "validation_failed"
 	// RejectReasonUpgradeInterrupted — the release check was in `parsing` when release-controller moved to topology artifacts; its parse result was published on a stream the new version no longer reads. Submit the release again.
 	RejectReasonUpgradeInterrupted RejectReason = "upgrade_interrupted"
-	// RejectReasonUpstreamBuildFromProdFailed — the release check could not build an unchanged upstream from its production table; a run of that node, not a code change, settles it.
+	// RejectReasonUpstreamBuildFromProdFailed — the release check could not build an unchanged upstream, from its production table or, when production has no table for it, from its own code; a run of that node, not a code change, settles it.
 	RejectReasonUpstreamBuildFromProdFailed RejectReason = "upstream_build_from_prod_failed"
+	// RejectReasonProductionTablesNotChecked — the release check could not learn which of the tables it may build from their production shape production holds, so it could not plan its candidate build; the detail names each project whose table check Job failed, with the Job's message (an unreachable warehouse, a lookup the login may not make, an image that cannot be pulled), or that gave no answer for a table it was asked about, which no change to the release's code fixes.
+	RejectReasonProductionTablesNotChecked RejectReason = "production_tables_not_checked"
 	// RejectReasonCandidateSchemaNotCreated — the release check could not create its candidate schema in the warehouse, so no node of the leg ran; the detail carries the schema Job's message (a missing right, an unreachable warehouse, an image that cannot be pulled), which no change to the release's code fixes.
 	RejectReasonCandidateSchemaNotCreated RejectReason = "candidate_schema_not_created"
 	// RejectReasonRecipeRefused — the worker refused the recipe of a Job of the release check before the Job ran, by a rule of its own settings (a secret role the project does not map, an image named by no digest or from a registry it does not allow, a deadline over its maximum, a file whose stamp does not match); the detail carries the worker's sentence, which names the rule, and the fix is a setting or a new release, not a change to the release's code.
@@ -126,6 +128,7 @@ func RejectReasons() []RejectReason {
 		RejectReasonValidationFailed,
 		RejectReasonUpgradeInterrupted,
 		RejectReasonUpstreamBuildFromProdFailed,
+		RejectReasonProductionTablesNotChecked,
 		RejectReasonCandidateSchemaNotCreated,
 		RejectReasonRecipeRefused,
 	}
@@ -163,6 +166,8 @@ func (v RejectReason) IsValid() bool {
 	case RejectReasonUpgradeInterrupted:
 		return true
 	case RejectReasonUpstreamBuildFromProdFailed:
+		return true
+	case RejectReasonProductionTablesNotChecked:
 		return true
 	case RejectReasonCandidateSchemaNotCreated:
 		return true

@@ -29,6 +29,7 @@ const (
 	ModeValidation     Mode = "validation"
 	ModeSeedBuild      Mode = "seed_build"
 	ModeCompile        Mode = "compile"
+	ModeTableCheck     Mode = "table_check"
 	ModeSchemaCreate   Mode = "schema_create"
 	ModeSchemaDrop     Mode = "schema_drop"
 	ModeDependentsDrop Mode = "dependents_drop"
@@ -45,15 +46,15 @@ func ModeStrings(ms []Mode) []string {
 }
 
 // IsLeg reports whether the mode is a release check leg's: validation, seed
-// build or compile.
+// build, compile or table check.
 func (m Mode) IsLeg() bool {
 	return slices.Contains(LegModes(), m)
 }
 
-// LegModes lists the modes of a release check's legs: validation, seed build
-// and compile.
+// LegModes lists the modes of a release check's legs: validation, seed build,
+// compile and table check.
 func LegModes() []Mode {
-	return []Mode{ModeValidation, ModeSeedBuild, ModeCompile}
+	return []Mode{ModeValidation, ModeSeedBuild, ModeCompile, ModeTableCheck}
 }
 
 // WorkerModes lists the modes whose deployments the worker runs: a task's
@@ -227,6 +228,24 @@ func NewCompileDeployment(cmd command.ValidationDeployTask, msgProcID *uuid.UUID
 	}
 }
 
+// NewTableCheckDeployment creates a table check deployment: one project's
+// question which of its tables production holds, asked before a release
+// check plans its candidate build. It is a root with no in-leg upstreams and
+// waits for no candidate schema, so it always starts pending. It reuses the
+// ValidationDeployTask command shape and the outcome columns.
+func NewTableCheckDeployment(cmd command.ValidationDeployTask, msgProcID *uuid.UUID, now time.Time) *Deployment {
+	return &Deployment{
+		id:                  uuid.New(),
+		messageProcessingID: msgProcID,
+		mode:                ModeTableCheck,
+		validationCmd:       cmd,
+		status:              StatusPending,
+		maxRetries:          defaultMaxRetries,
+		nextAttemptAt:       now,
+		createdAt:           now,
+	}
+}
+
 // Reconstitute rebuilds a production Deployment that has no recorded outcome
 // from persisted state.
 func Reconstitute(
@@ -350,6 +369,27 @@ func ReconstituteSeedBuild(
 	}
 }
 
+// ReconstituteTableCheck rebuilds a table-check-mode Deployment from
+// persisted state. It mirrors ReconstituteCompile but sets mode: ModeTableCheck.
+func ReconstituteTableCheck(
+	id uuid.UUID,
+	msgProcID *uuid.UUID,
+	cmd command.ValidationDeployTask,
+	status Status,
+	retryCount, maxRetries int,
+	nextAttemptAt, createdAt time.Time,
+	deployedAt *time.Time,
+	errorMessage *string,
+	outcome, dbtLogURI, runResultsURI, failedContainer string,
+	outcomeAt *time.Time,
+	facts AttemptFacts,
+) *Deployment {
+	d := ReconstituteCompile(id, msgProcID, cmd, status, retryCount, maxRetries, nextAttemptAt, createdAt,
+		deployedAt, errorMessage, outcome, dbtLogURI, runResultsURI, failedContainer, outcomeAt, facts)
+	d.mode = ModeTableCheck
+	return d
+}
+
 // ReconstituteCompile rebuilds a compile-mode Deployment from persisted state.
 // It mirrors ReconstituteSeedBuild but sets mode: ModeCompile.
 func ReconstituteCompile(
@@ -397,6 +437,14 @@ func (d *Deployment) IsDeployable() bool {
 			d.validationCmd.ReleaseID != "" &&
 			d.validationCmd.NodeType != "" &&
 			d.validationCmd.ImageTag != ""
+	}
+	if d.mode == ModeTableCheck {
+		// A table check builds no node and runs continuo's own image: it
+		// needs its identity and the tables it asks about.
+		return d.validationCmd.JobName != "" &&
+			d.validationCmd.NodeID != "" &&
+			d.validationCmd.ReleaseID != "" &&
+			len(d.validationCmd.Tables) > 0
 	}
 	if d.mode == ModeCompile {
 		// Compile jobs have no NodeType — they compile the full manifest for a
@@ -660,14 +708,14 @@ func (d *Deployment) setError(reason string) {
 }
 
 // RecordOutcome attaches the terminal outcome to a started (starting, running
-// or terminating) validation, seed-build, OR compile
-// deployment and releases its Job capacity — all three legs report a per-node terminal
+// or terminating) deployment of a release check leg (validation, seed build,
+// compile or table check) and releases its Job capacity — every leg reports a per-node terminal
 // status the same way: the worker's exit record ends the attempt, and
 // outcomes.Recorder records it here. Production deployments announce their result through a
 // different path (Finish) and are rejected. Only "ok" and "failed" are accepted.
 func (d *Deployment) RecordOutcome(outcome, logURI, runResultsURI, failedContainer string, now time.Time) error {
-	if d.mode != ModeValidation && d.mode != ModeSeedBuild && d.mode != ModeCompile {
-		return fmt.Errorf("RecordOutcome called on non-validation/seed-build/compile deployment %s", d.id)
+	if !d.mode.IsLeg() {
+		return fmt.Errorf("RecordOutcome called on deployment %s, which is no release check leg's", d.id)
 	}
 	if outcome != "ok" && outcome != "failed" {
 		return fmt.Errorf("invalid outcome %q", outcome)

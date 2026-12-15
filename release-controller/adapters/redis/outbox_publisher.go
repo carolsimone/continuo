@@ -89,7 +89,7 @@ func (p *releaseOutboxPublisher) Render(entry *pkgoutbox.Entry) (map[string]any,
 	switch entry.StreamName {
 	case streams.RoundRequestedV1:
 		return renderRoundRequested(entry)
-	case streams.CompileRequestedV1, streams.SeedBuildRequestedV1, streams.ValidationRequestedV1:
+	case streams.CompileRequestedV1, streams.TableCheckRequestedV1, streams.SeedBuildRequestedV1, streams.ValidationRequestedV1:
 		return renderLegRequest(entry)
 	}
 	return map[string]any{"payload": string(entry.Payload)}, nil

@@ -522,7 +522,7 @@ validation:
   # merging new chart defaults) falls back to a literal in _helpers.tpl's
   # `continuo.validation.image` that must be kept equal to the default below —
   # scripts/check-validation-image-pin.sh guards the two staying in sync.
-  imageTag: "v0.18.1"
+  imageTag: "v0.19.0"
   # POSTGRES-ONLY, bundled quickstart. When true (default) the chart builds the
   # warehouse Secret <release>-warehouse-validation for the bundled Postgres's
   # warehouse login, with the keys the POSTGRES runner and dbt profiles read:
@@ -760,8 +760,8 @@ worker:
 # invalid); taskMaxRetries is how many retries a task gets after its first
 # attempt (0 to 10), stamped on each task when its run is created. A task's
 # container may run for its node's declared timeout_minutes; a node that
-# declares none, and every validation, seed-build and compile Job, gets
-# taskTimeoutHours (1 to 168). Kubernetes stops a Job once the start timeout
+# declares none, and every validation, seed-build, compile and table check
+# Job, gets taskTimeoutHours (1 to 168). Kubernetes stops a Job once the start timeout
 # plus that time has passed since the Job started (its activeDeadlineSeconds),
 # and the attempt fails with deadline_exceeded. A value outside its range
 # fails the install, and run-controller and execution-controller refuse to
@@ -1234,7 +1234,7 @@ components:
       POSTGRES_DB: continuo_execution
       ERROR_MESSAGE_MAX_LENGTH: "4096"
       # The chart fills it from validation.engine and validation.imageTag, whose
-      # gate refuses a runner older than v0.18.1; any other value fails the render.
+      # gate refuses a runner older than v0.19.0; any other value fails the render.
       VALIDATION_IMAGE: __VALIDATION_IMAGE__
       S3_SIDECAR_IMAGE: __S3_SIDECAR_IMAGE__
       HTTP_PORT: "8084"

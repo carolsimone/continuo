@@ -225,7 +225,7 @@ func TestRender_RetryRowThatCannotBeRenderedIsPermanent(t *testing.T) {
 func TestRender_LegRequestRowCarriesTheDefaultTenant(t *testing.T) {
 	created := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	body := `{"release_id":"r1","mode":"validation"}`
-	for _, stream := range []string{streams.CompileRequestedV1, streams.SeedBuildRequestedV1, streams.ValidationRequestedV1} {
+	for _, stream := range []string{streams.CompileRequestedV1, streams.TableCheckRequestedV1, streams.SeedBuildRequestedV1, streams.ValidationRequestedV1} {
 		t.Run(stream, func(t *testing.T) {
 			entry := &pkgoutbox.Entry{ID: uuid.New(), EventType: "leg_requested", Payload: []byte(body), StreamName: stream, CreatedAt: created}
 			p := &releaseOutboxPublisher{}

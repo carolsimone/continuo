@@ -38,6 +38,7 @@ class RejectReason(StrEnum):
     VALIDATION_FAILED = "validation_failed"
     UPGRADE_INTERRUPTED = "upgrade_interrupted"
     UPSTREAM_BUILD_FROM_PROD_FAILED = "upstream_build_from_prod_failed"
+    PRODUCTION_TABLES_NOT_CHECKED = "production_tables_not_checked"
     CANDIDATE_SCHEMA_NOT_CREATED = "candidate_schema_not_created"
     RECIPE_REFUSED = "recipe_refused"
 

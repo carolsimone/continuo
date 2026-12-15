@@ -17,8 +17,8 @@ shows how to give it on Postgres, Trino and DuckDB.
 
 | Role | Which Jobs sign in with it | What its login needs |
 |---|---|---|
-| `warehouse` | The project's scheduled runs; the compile and the schema Jobs that create and drop the candidate schemas (`_candidate_<release>`) of the release checks it releases; each Job of any project's release check that builds or copies one of its tables; a seed's dependents check and drop | Write its own production tables; read the production tables of the projects its nodes refer to; create schemas whose name starts with `_candidate_`; create and read tables in every candidate schema |
-| `warehouse_verify` | In a fix's release check (agent remediation verifying its fix), the releasing project's containers that run the fix's code: the compile and parse containers, the seed build, and the validation of each node the fix changed | Read what its project's `warehouse` login reads (its own production tables and the projects it reads), since a fix's code reads them and Postgres checks read rights even to plan a query; create and read tables in every candidate schema. No write in any production schema |
+| `warehouse` | The project's scheduled runs; the compile and the schema Jobs that create and drop the candidate schemas (`_candidate_<release>`) of the release checks it releases; each Job of any project's release check that builds or copies one of its tables; the table check Job of any project's release check that asks which of its tables production holds; a seed's dependents check and drop | Write its own production tables; read the production tables of the projects its nodes refer to; look its own tables up in the warehouse's catalog; create schemas whose name starts with `_candidate_`; create and read tables in every candidate schema |
+| `warehouse_verify` | In a fix's release check (agent remediation verifying its fix), the releasing project's containers that run the fix's code: the compile and parse containers, the seed build of each seed the fix changed, and the validation of each node the fix changed | Read what its project's `warehouse` login reads (its own production tables and the projects it reads), since a fix's code reads them and Postgres checks read rights even to plan a query; create and read tables in every candidate schema. No write in any production schema |
 | `csv_source` | A `python-csv` node's run and validation, which read the node's CSV source themselves | Read the bucket that holds the CSV source |
 | `api_secret` | A `python-api` node whose contract names a `continuo-api-<name>` Secret (`secret_ref`) | Whatever the API needs; list the Secret under the project's `api_secret` |
 
@@ -30,10 +30,23 @@ finance's `table_a`:
    candidate schema, as an empty table of its columns and types.
 2. core's `warehouse` login builds `table_c` there, reading that copy.
 
+Before it builds anything, the release check asks which of the tables it may
+copy production holds (the table check): finance's `warehouse` login looks up
+`table_a` in the warehouse's catalog, and each project's login does the same
+for its own tables further up the chain, with the validation image's
+`tables_exist` op (v0.19.0 and later). A table
+production has never built, such as a model no run has reached yet, is then
+built from its own code by its owner's login instead of copied, and the tables
+it reads are copied or built by the same rule. A login looks up only its own
+project's tables, which an owner sees on Postgres; on Trino the access rules
+must let it see them, as the rules below do. A table check Job that fails (an
+unreachable warehouse, a lookup the login may not make) rejects the release
+`production_tables_not_checked`, naming the project and the Job's message.
+
 core's login never reads finance's production tables, so each login keeps the
 reads its own project's nodes need. The tables meet in the candidate schema,
 which every project's logins share: map the roles of every project whose
-tables a release check builds or copies, or its Jobs are refused
+tables a release check asks about, builds or copies, or its Jobs are refused
 `unknown_secret_role`. A candidate schema is dropped when the check ends.
 Its tables are empty, except a seed the release changed: the seed build loads
 every row of its CSV, so while the check runs, every project's logins can read
@@ -208,7 +221,10 @@ candidate schema with every login: Trino takes the first rule that matches.
 ```
 
 Every login reaches every project's candidate schemas, whose tables are always
-empty; in production each reads only what its project reads. Each Secret
+empty; in production each reads only what its project reads. Each project's
+`warehouse` login owns its own schema, so it sees its own tables in the
+catalog, which the table check needs, since it asks with that login which of
+them production holds. Each Secret
 holds the keys the Trino engine reads (`TRINO_HOST`, `TRINO_CATALOG` and the
 rest of `TRINO_*`).
 

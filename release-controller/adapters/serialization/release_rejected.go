@@ -176,6 +176,18 @@ type unbuildableUpstreamRejectedDTO struct {
 	ErrorDetail string `json:"error_detail"`
 }
 
+// tableCheckRejectedDTO is the release.rejected:v1 body of a table check that
+// could not answer. No node of the release failed, so it names none.
+type tableCheckRejectedDTO struct {
+	ReleaseID     string `json:"release_id"`
+	Stage         string `json:"stage"`
+	Reason        string `json:"reason"`
+	ErrorDetail   string `json:"error_detail"`
+	Repo          string `json:"repo"`
+	CommitSHA     string `json:"commit_sha"`
+	CodeBundleURI string `json:"code_bundle_uri"`
+}
+
 // Encode renders rej as the release.rejected:v1 body of its shape.
 func (ReleaseRejectedJSON) Encode(rej ports.ReleaseRejection) ([]byte, error) {
 	switch rej.Shape {
@@ -245,6 +257,16 @@ func (ReleaseRejectedJSON) Encode(rej ports.ReleaseRejection) ([]byte, error) {
 			ReleaseID:   rej.ReleaseID,
 			Reason:      string(rej.Reason),
 			ErrorDetail: rej.ErrorDetail,
+		})
+	case ports.RejectionShapeTableCheck:
+		return json.Marshal(tableCheckRejectedDTO{
+			ReleaseID:     rej.ReleaseID,
+			Stage:         string(ports.RejectionShapeTableCheck),
+			Reason:        string(rej.Reason),
+			ErrorDetail:   rej.ErrorDetail,
+			Repo:          rej.Repo,
+			CommitSHA:     rej.CommitSHA,
+			CodeBundleURI: rej.CodeBundleURI,
 		})
 	default:
 		return nil, fmt.Errorf("unknown release rejection shape %q", rej.Shape)

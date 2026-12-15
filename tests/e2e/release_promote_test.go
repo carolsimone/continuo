@@ -883,7 +883,7 @@ func parseManifestNodes(t *testing.T, ctx context.Context, project string, manif
 func resetReleaseControllerQueue(t *testing.T, ctx context.Context, clients *testClients) {
 	t.Helper()
 	_, err := clients.releaseDB.ExecContext(ctx,
-		`DELETE FROM release_checks WHERE status IN ('received','compiling','parsing','seed_building','validating')`)
+		`DELETE FROM release_checks WHERE status IN ('received','compiling','parsing','checking_tables','seed_building','validating')`)
 	require.NoError(t, err, "reset releases queue")
 	_, err = clients.releaseDB.ExecContext(ctx,
 		`DELETE FROM release_controller_outbox WHERE status = 'pending'`)

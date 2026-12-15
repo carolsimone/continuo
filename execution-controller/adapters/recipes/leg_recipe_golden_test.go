@@ -7,6 +7,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/seedreload"
@@ -96,8 +97,18 @@ var goldenLegs = []struct {
 	// project with the fix's overlay laid over it.
 	{"seed-build-fix", model.ModeSeedBuild, func(t *testing.T) deploy.ValidationJobSpec {
 		s := goldenSeedBuild(t)
-		s.SourceOverlayURI, s.Fix = goldenFixOverlay, true
+		s.SourceOverlayURI, s.Fix, s.ChangedByFix = goldenFixOverlay, true, true
 		return s
+	}},
+	// A project's table check asks which of its tables production holds, with
+	// the project's own login; it builds nothing and reads no file.
+	{"table-check", model.ModeTableCheck, func(t *testing.T) deploy.ValidationJobSpec {
+		goldenDbtRun(t)
+		return deploy.ValidationJobSpec{
+			JobName: "validate-rel-669e6eb5-table-check-sales-1a2b3c4d", ReleaseID: goldenLegRelease, NodeID: "sales",
+			ProjectName: "sales", ReleaseProject: "core",
+			Tables: []string{"analytics.fx_rates", "analytics.fx_rates_latest"},
+		}
 	}},
 	{"compile", model.ModeCompile, goldenCompile},
 	{"compile-fix", model.ModeCompile, func(t *testing.T) deploy.ValidationJobSpec {
@@ -133,6 +144,7 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 		"validation-python-csv": {model.CandidateInput: {
 			Location: "s3://continuo-artifacts/candidate-sql/rel-669e6eb5/fx_csv.json"}},
 		"validation-from-prod": nil,
+		"table-check":          nil,
 		"seed-build": {model.ParseCacheInput: {
 			Location: "s3://continuo-artifacts/sales/rel-669e6eb5/partial_parse.candidate.msgpack"}},
 		"seed-build-fix": {
@@ -296,7 +308,7 @@ func TestALegsJobCarriesItsLabelsAndTimeLimits(t *testing.T) {
 			assert.Equal(t, "dbt-job", job.Labels["app"])
 			assert.Equal(t, string(c.mode), job.Labels["mode"])
 			assert.Equal(t, goldenLegRelease, job.Labels["release-id"])
-			assert.Equal(t, "sales", job.Labels["project_name"])
+			assert.Equal(t, c.spec(t).ProjectName, job.Labels["project_name"], "the project whose node or tables the Job is for")
 			assertLabelsAreKubernetesLabels(t, job.Labels, c.name)
 			assert.NotContains(t, job.Labels, recipe.WorkerLabel, "the worker sets its own label")
 			assert.Equal(t, uint32(15*60), job.StartTimeoutSeconds)
@@ -379,4 +391,85 @@ func TestLegRecipeRefusesARequestWhoseJobCannotRun(t *testing.T) {
 			require.ErrorIs(t, err, pkgevents.ErrPermanent)
 		})
 	}
+}
+
+// A table check's Job runs the validation image's tables_exist op with the
+// login of the project whose tables it asks about, never the releasing
+// project's, and the tables as one JSON list.
+func TestATableChecksJobAsksWithItsProjectsLogin(t *testing.T) {
+	for _, c := range goldenLegs {
+		if c.name != "table-check" {
+			continue
+		}
+		plan, err := goldenBuilder().LegRecipe(c.mode, c.spec(t))
+		require.NoError(t, err)
+		assert.Equal(t, "sales", plan.Recipe.Job.Project, "the owner's project, not the releasing project core")
+		assert.Equal(t, recipe.KindValidation, plan.Recipe.Job.Kind)
+		require.Len(t, plan.Recipe.Containers, 1)
+		main := plan.Recipe.Containers[0]
+		env := map[string]string{}
+		for _, e := range main.Env {
+			env[e.Name] = e.Value
+		}
+		assert.Equal(t, "tables_exist", env["VALIDATION_OP"])
+		assert.Equal(t, `["analytics.fx_rates","analytics.fx_rates_latest"]`, env["TABLES"])
+		assert.Equal(t, "sales", env["NODE_ID"])
+		assert.NotContains(t, env, "DBT_TARGET_SCHEMA", "a table check names no candidate schema")
+		assert.Equal(t, []recipe.Role{warehouseRole}, main.Roles)
+	}
+}
+
+// In a fix's release check, a seed the fix did not change (a seed of another
+// project that production lacks) lays no overlay and runs no fix's code: its
+// Job signs in with its own project's warehouse login, as its production
+// load does. A seed the fix changed lays the overlay and signs in with the
+// releasing project's verify login.
+func TestAFixsSeedBuildRunsTheFixsLoginOnlyForASeedTheFixChanged(t *testing.T) {
+	other := goldenSeedBuild(t)
+	other.ProjectName, other.Fix = "finance", true
+	plan, err := goldenBuilder().LegRecipe(model.ModeSeedBuild, other)
+	require.NoError(t, err)
+	assert.Equal(t, "finance", plan.Recipe.Job.Project)
+	assert.False(t, plan.Recipe.Job.Fix)
+	for _, c := range plan.Recipe.Containers {
+		assert.NotContains(t, c.Roles, recipe.Role{Name: pkgmodel.SecretRoleWarehouseVerify}, "container %s", c.Name)
+	}
+
+	changed := goldenSeedBuild(t)
+	changed.Fix, changed.ChangedByFix, changed.SourceOverlayURI = true, true, goldenFixOverlay
+	plan, err = goldenBuilder().LegRecipe(model.ModeSeedBuild, changed)
+	require.NoError(t, err)
+	assert.Equal(t, "sales", plan.Recipe.Job.Project)
+	var verify bool
+	for _, c := range plan.Recipe.Containers {
+		verify = verify || slices.Contains(c.Roles, recipe.Role{Name: pkgmodel.SecretRoleWarehouseVerify})
+	}
+	assert.True(t, verify, "the seed the fix changed loads with the verify login")
+}
+
+// In a fix's release check the project's candidate parse cache was written
+// by the fix's compile, from the fix's code. A seed the fix did not change
+// runs with its project's warehouse login, so its Job never reads that cache
+// (dbt parses the project itself); a seed the fix changed reads it, with the
+// verify login.
+func TestAFixsUnchangedSeedReadsNoParseCacheTheFixsCompileWrote(t *testing.T) {
+	unchanged := goldenSeedBuild(t)
+	unchanged.Fix = true
+	plan, err := goldenBuilder().LegRecipe(model.ModeSeedBuild, unchanged)
+	require.NoError(t, err)
+	assert.NotContains(t, plan.Files, model.ParseCacheInput)
+	for _, in := range plan.Recipe.Inputs {
+		assert.NotEqual(t, model.ParseCacheInput, in.ID)
+	}
+
+	changed := goldenSeedBuild(t)
+	changed.Fix, changed.ChangedByFix, changed.SourceOverlayURI = true, true, goldenFixOverlay
+	plan, err = goldenBuilder().LegRecipe(model.ModeSeedBuild, changed)
+	require.NoError(t, err)
+	assert.Contains(t, plan.Files, model.ParseCacheInput)
+
+	candidate := goldenSeedBuild(t)
+	plan, err = goldenBuilder().LegRecipe(model.ModeSeedBuild, candidate)
+	require.NoError(t, err)
+	assert.Contains(t, plan.Files, model.ParseCacheInput, "a candidate release's seed reads its compile's parse cache")
 }

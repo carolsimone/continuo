@@ -59,7 +59,7 @@ type Config struct {
 	ShutdownGrace time.Duration
 
 	// TaskTimeout is TASK_TIMEOUT_SECONDS: how long the container of every
-	// validation, seed-build and compile Job may run. A task's own timeout
+	// validation, seed-build, compile and table check Job may run. A task's own timeout
 	// arrives on its dispatch.
 	TaskTimeout time.Duration
 

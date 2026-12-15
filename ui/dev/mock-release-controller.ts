@@ -13,7 +13,7 @@ const rfc3339 = (date: Date) => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 function release(state: MockState) {
   const received = new Date(state.builtAt.getTime() - 2 * DAY);
-  const stages = ['received', 'compiling', 'parsing', 'seed_building', 'validating', 'promoted'];
+  const stages = ['received', 'compiling', 'parsing', 'checking_tables', 'seed_building', 'validating', 'promoted'];
   const transitions = stages.map((to, i) => ({ to, at: rfc3339(new Date(received.getTime() + i * 40_000)) }));
   return {
     release_id: MOCK_RELEASE_ID,

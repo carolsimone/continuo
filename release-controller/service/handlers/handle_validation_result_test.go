@@ -55,7 +55,7 @@ func seedToValidating(t *testing.T, releaseID string) (*handlers.Deps, *fakeStor
 		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
 		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   releaseID,
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, releaseID, topo),
@@ -279,7 +279,7 @@ func seedToValidatingFix(t *testing.T, releaseID string) (*handlers.Deps, *fakeS
 		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
 		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   releaseID,
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, releaseID, topo),
@@ -493,7 +493,7 @@ func seedToValidatingPython(t *testing.T, releaseID string) (*handlers.Deps, *fa
 		{UniqueID: "a", ProjectName: "svc-py", UpstreamUniqueIDs: []string{}},
 		{UniqueID: "b", ProjectName: "svc-py", UpstreamUniqueIDs: []string{"a"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   releaseID,
 		Status:      "ok",
 		TopologyRef: putTopology(t, deps, releaseID, topo),
@@ -623,7 +623,7 @@ func seedToValidatingWithURIs(t *testing.T, releaseID string) (*handlers.Deps, *
 		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"},
 			NodeType: "python-node", OriginalFilePath: "python/b.py", ImageTag: "sha-a"},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:     releaseID,
 		Status:        "ok",
 		CodeBundleURI: "s3://continuo/code-bundles/" + releaseID + "/bundle.json",
@@ -811,7 +811,7 @@ func TestHandleValidationResult_Promote_StampsChangedAndProvenance(t *testing.T)
 	}))
 
 	// Candidate: a unchanged (hash "h"), b changed (hash "new").
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA",
 		Status:    "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
@@ -830,8 +830,8 @@ func TestHandleValidationResult_Promote_StampsChangedAndProvenance(t *testing.T)
 	}))
 
 	entries := outboxEntries(store)
-	require.Len(t, entries, 5) // CompileRequested + ReleaseRequested + ValidationRequested + ReleasePromoted + ReleaseCheckFinished
-	promotedEntry := entries[3]
+	require.Len(t, entries, 6) // CompileRequested + ReleaseRequested + TableCheckRequested + ValidationRequested + ReleasePromoted + ReleaseCheckFinished
+	promotedEntry := entries[4]
 
 	p := promotedEvent(t, promotedEntry)
 	assert.Equal(t, "acme/demo", p.Repo)
@@ -855,7 +855,7 @@ func TestHandleValidationResult_Promote_TestNeverChangedButKeptInLiveRelease(t *
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
 		ReleaseID: "rA", Status: "ok",
 	}))
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rA", Status: "ok",
 		TopologyRef: putTopology(t, deps, "rA", release.Topology{
 			{UniqueID: "a", ProjectName: "svc-a", NodeType: "dbt-model", UpstreamUniqueIDs: []string{}},
@@ -1036,7 +1036,7 @@ func TestHandleValidationResult_Promote_EmitsCodeBundleURIAndBootstrap(t *testin
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
 		ReleaseID: "rA", Status: "ok",
 	}))
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:     "rA",
 		Status:        "ok",
 		CodeBundleURI: "s3://continuo/code-bundles/rA/bundle.json",
@@ -1115,7 +1115,7 @@ func TestPromoteToProduction_LiveReleaseTakesTheArtifactTopology(t *testing.T) {
 		{UniqueID: "b", ProjectName: "svc-a", NodeType: "dbt-model", ContentHash: "h_b", ImageTag: "sha-a", UpstreamUniqueIDs: []string{"a"}},
 		{UniqueID: "test.b", ProjectName: "svc-a", NodeType: "dbt-test", ImageTag: "sha-a", UpstreamUniqueIDs: []string{"b"}},
 	}
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rArt", Status: "ok", TopologyRef: putTopology(t, deps, "rArt", topo),
 	}))
 	r, err := store.GetRelease("rArt")
@@ -1208,7 +1208,7 @@ func seedToValidatingAgainstProd(t *testing.T, releaseID string, prod, candidate
 	t.Helper()
 	deps, store := seedToParsing(t, releaseID, map[string]string{"core": "sha-core"})
 	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: releaseID, Status: "ok", TopologyRef: putTopology(t, deps, releaseID, candidate),
 	}))
 	r, err := store.GetRelease(releaseID)
@@ -1399,7 +1399,7 @@ func TestHandleValidationResult_SeedBuildLegLeavesTheBuiltSeedOutOfTheValidation
 	}
 	deps, store := seedToParsing(t, "rSeedFromProd", map[string]string{"core": "sha-core"})
 	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: "rSeedFromProd", Status: "ok", TopologyRef: putTopology(t, deps, "rSeedFromProd", candidate),
 	}))
 	require.NoError(t, handlers.HandleSeedBuildResult(context.Background(), deps, handlers.HandleSeedBuildResultInput{
@@ -1453,7 +1453,7 @@ func contextRebuildFix(t *testing.T, id string) (*handlers.Deps, *fakeStore) {
 	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
 	seedRejectedOriginal(store, "orig-"+id, "service-2", rejected, []string{b, c})
 	seedReleaseInParsing(store, id, "service-3", true, "orig-"+id)
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: id, Status: "ok", TopologyRef: putTopology(t, deps, id, parsed),
 	}))
 	r, err := store.GetRelease(id)

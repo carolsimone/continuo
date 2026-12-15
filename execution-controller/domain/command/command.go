@@ -98,8 +98,8 @@ type ValidationDeployTask struct {
 	ReleaseProject string
 	// Fix is true for a leg of a fix's release check, whose containers that
 	// run the fix's code run with the releasing project's verify login;
-	// ChangedByFix is true for a validation node the fix changed, whose Job
-	// runs the fix's code.
+	// ChangedByFix is true for a validation node or a seed the fix changed,
+	// whose Job runs the fix's code.
 	Fix          bool
 	ChangedByFix bool
 	SchemaName   string
@@ -137,6 +137,9 @@ type ValidationDeployTask struct {
 	// the seed's production table, ahead of dbt; nil for every other leg and
 	// for a seed whose request asks for none.
 	DependentsCheck *seedreload.DependentsCheck
+	// Tables are the tables a table check asks production about, each
+	// "<schema>.<table>"; empty for every other leg.
+	Tables []string
 }
 
 func (ValidationDeployTask) isCommand() {}
@@ -235,5 +238,6 @@ func (c ValidationDeployTask) ToValidationJobSpec() deploy.ValidationJobSpec {
 		ParseCandidateS3URI:  c.ParseCandidateS3URI,
 		SourceOverlayURI:     c.SourceOverlayURI,
 		DependentsCheck:      c.DependentsCheck,
+		Tables:               c.Tables,
 	}
 }

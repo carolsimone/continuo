@@ -53,7 +53,7 @@ func TestJobDeadlineBound_IsTheDeadlineOfTheRecipeWrittenUnderTheLongestSettings
 	longest := New(commandcfg.Defaults(), pkgconfig.MaxJobStartTimeout, pkgconfig.MaxTaskTimeout)
 	want := map[model.Mode]time.Duration{
 		model.ModeProduction: 3 * time.Hour, model.ModeValidation: 170 * time.Hour, model.ModeSeedBuild: 170 * time.Hour,
-		model.ModeCompile: 170 * time.Hour, model.ModeSchemaCreate: 2*time.Hour + 5*time.Minute,
+		model.ModeCompile: 170 * time.Hour, model.ModeTableCheck: 170 * time.Hour, model.ModeSchemaCreate: 2*time.Hour + 5*time.Minute,
 		model.ModeSchemaDrop: 2*time.Hour + 5*time.Minute, model.ModeDependentsDrop: 30 * time.Second,
 	}
 	shorter := goldenBuilder()

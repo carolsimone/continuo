@@ -90,8 +90,8 @@ type ValidationJobSpec struct {
 	ReleaseProject string
 	// Fix is true for a leg of a fix's release check: the containers that run
 	// the fix's code run with the releasing project's verify login.
-	// ChangedByFix is true for a validation node the fix changed, whose Job
-	// runs the fix's code.
+	// ChangedByFix is true for a validation node or a seed the fix changed,
+	// whose Job runs the fix's code.
 	Fix          bool
 	ChangedByFix bool
 	SchemaName   string
@@ -127,4 +127,7 @@ type ValidationJobSpec struct {
 	// DependentsCheck is the report-mode check a seed-build pod runs against the
 	// seed's production table before dbt; nil when the dispatch asks for none.
 	DependentsCheck *seedreload.DependentsCheck
+	// Tables are the tables a table check asks production about, each
+	// "<schema>.<table>"; empty for every other leg.
+	Tables []string
 }

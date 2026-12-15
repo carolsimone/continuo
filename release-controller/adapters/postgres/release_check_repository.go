@@ -54,9 +54,9 @@ const checkColumns = `check_id, check_kind, status, image_tags, changed_project,
 	candidate_topology_uri, candidate_topology_sha256, candidate_node_count,
 	rebaseline, notices,
 	candidate_contract_bundle_uri, candidate_contract_bundle_sha256, continuo_contracts,
-	parse_ms, contracts_ms, contracts_by_family, image_digests`
+	parse_ms, contracts_ms, contracts_by_family, image_digests, missing_production_tables`
 
-const activeStatuses = `('compiling','parsing','seed_building','validating')`
+const activeStatuses = `('compiling','parsing','checking_tables','seed_building','validating')`
 
 // terminalStatuses are the statuses that end a check of either kind.
 const terminalStatuses = `('promoted','rejected','superseded','passed','failed')`
@@ -99,6 +99,8 @@ type checkRow struct {
 	ParseMs           sql.NullInt64 `db:"parse_ms"`
 	ContractsMs       sql.NullInt64 `db:"contracts_ms"`
 	ContractsByFamily []byte        `db:"contracts_by_family"`
+
+	MissingProductionTables pq.StringArray `db:"missing_production_tables"`
 }
 
 func (r *ReleaseCheckRepository) getOne(ctx context.Context, where string, args ...any) (*releasecheck.Check, error) {
@@ -206,7 +208,7 @@ func (r *ReleaseCheckRepository) Save(ctx context.Context, check *releasecheck.C
 	// beforehand.
 	res, err := r.q.ExecContext(ctx,
 		`INSERT INTO release_checks (`+checkColumns+`)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35)
 		 ON CONFLICT (check_id) DO UPDATE SET
 		   status = EXCLUDED.status,
 		   image_tags = EXCLUDED.image_tags,
@@ -229,7 +231,8 @@ func (r *ReleaseCheckRepository) Save(ctx context.Context, check *releasecheck.C
 		   continuo_contracts = EXCLUDED.continuo_contracts,
 		   parse_ms = EXCLUDED.parse_ms,
 		   contracts_ms = EXCLUDED.contracts_ms,
-		   contracts_by_family = EXCLUDED.contracts_by_family
+		   contracts_by_family = EXCLUDED.contracts_by_family,
+		   missing_production_tables = EXCLUDED.missing_production_tables
 		 WHERE release_checks.check_kind = EXCLUDED.check_kind`,
 		args...)
 	if err != nil {
@@ -253,7 +256,7 @@ func (r *ReleaseCheckRepository) Create(ctx context.Context, check *releasecheck
 	}
 	res, err := r.q.ExecContext(ctx,
 		`INSERT INTO release_checks (`+checkColumns+`)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35)
 		 ON CONFLICT (check_id) DO NOTHING`,
 		args...)
 	if err != nil {
@@ -330,6 +333,8 @@ func encodeCheck(check *releasecheck.Check) ([]any, error) {
 		topologyURI, topologySHA256, nodeCount, check.IsRebaseline(), noticesJSON,
 		bundle.URI, bundle.SHA256, check.ContinuoContracts(),
 		parseMs, contractsMs, contractsByFamily, imageDigestsJSON,
+		// nil (no answer) is NULL, an empty answer the empty array.
+		pq.StringArray(check.MissingProductionTables()),
 	}, nil
 }
 
@@ -399,26 +404,27 @@ func rowToCheck(row checkRow) (*releasecheck.Check, error) {
 			URI:    row.CandidateContractBundleURI,
 			SHA256: row.CandidateContractBundleSHA256,
 		},
-		ContinuoContracts: row.ContinuoContracts,
-		ParseTimings:      timings,
-		ValidationNodeIDs: []string(row.ValidationNodeIDs),
-		PerNodeResults:    perNode,
-		FailReason:        row.FailReason.String,
-		FailDetail:        row.FailDetail,
-		FailingNodes:      []string(row.FailingNodes),
-		CodeBundleURI:     row.CodeBundleURI,
-		CreatedAt:         row.CreatedAt.Time,
-		Transitions:       transitions,
-		Notices:           notices,
-		Bootstrap:         row.Bootstrap,
-		Rebaseline:        row.Rebaseline,
-		Repo:              row.Repo,
-		CommitSHA:         row.CommitSHA,
-		Round:             row.Round,
-		RejectionPayload:  row.RejectionPayload,
-		VerifiesReleaseID: row.VerifiesReleaseID,
-		Try:               row.Try,
-		SourceOverlayURI:  row.SourceOverlayURI,
+		ContinuoContracts:       row.ContinuoContracts,
+		ParseTimings:            timings,
+		ValidationNodeIDs:       []string(row.ValidationNodeIDs),
+		MissingProductionTables: missingProductionTables(row.MissingProductionTables),
+		PerNodeResults:          perNode,
+		FailReason:              row.FailReason.String,
+		FailDetail:              row.FailDetail,
+		FailingNodes:            []string(row.FailingNodes),
+		CodeBundleURI:           row.CodeBundleURI,
+		CreatedAt:               row.CreatedAt.Time,
+		Transitions:             transitions,
+		Notices:                 notices,
+		Bootstrap:               row.Bootstrap,
+		Rebaseline:              row.Rebaseline,
+		Repo:                    row.Repo,
+		CommitSHA:               row.CommitSHA,
+		Round:                   row.Round,
+		RejectionPayload:        row.RejectionPayload,
+		VerifiesReleaseID:       row.VerifiesReleaseID,
+		Try:                     row.Try,
+		SourceOverlayURI:        row.SourceOverlayURI,
 	}), nil
 }
 
@@ -530,4 +536,13 @@ func (r *ReleaseCheckRepository) DeleteFinishedBefore(ctx context.Context, cutof
 		}
 	}
 	return len(pruned), nil
+}
+
+// missingProductionTables keeps the difference between NULL (no table check
+// answered) and the empty array (production holds every table asked about).
+func missingProductionTables(stored pq.StringArray) []string {
+	if stored == nil {
+		return nil
+	}
+	return append([]string{}, stored...)
 }

@@ -44,7 +44,7 @@ func releaseThroughSeedBuild(t *testing.T, releaseID, digest string) (*handlers.
 	for i := range topo {
 		topo[i].ImageDigest = digest
 	}
-	require.NoError(t, handlers.HandleParsedManifest(ctx(t), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(ctx(t), deps, handlers.HandleParsedManifestInput{
 		ReleaseID: releaseID, Status: "ok", TopologyRef: putTopology(t, deps, releaseID, topo),
 	}))
 	return deps, store

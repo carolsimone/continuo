@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
@@ -134,4 +135,16 @@ func storedRow(t *testing.T, report string) []byte {
 	stored, err := outbox.WrapTenant("default", []byte(report))
 	require.NoError(t, err)
 	return stored
+}
+
+// Every leg's result is publishable: a leg whose result the publisher did not
+// know would stay in the outbox, and its release check would wait forever.
+func TestRender_EveryLegResultIsPublishable(t *testing.T) {
+	types := validation.LegResultEventTypes()
+	require.Len(t, types, len(model.LegModes())+1, "one result per leg, and the validation leg's per-node rows")
+	p := NewOutboxPublisher(nil, nil)
+	for _, et := range types {
+		_, err := p.Render(&outbox.Entry{ID: uuid.New(), EventType: et, Payload: storedRow(t, `{"release_id":"r1","status":"ok"}`)})
+		require.NoError(t, err, "event type %s", et)
+	}
 }

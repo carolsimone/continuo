@@ -68,14 +68,29 @@ func SummarizeBuildFromProdFailure(fromProd []string) string {
 	if len(fromProd) == 0 {
 		return ""
 	}
-	ids := slices.Sorted(slices.Values(fromProd))
-	named := ids[:min(maxNamedNodes, len(ids))]
-	list := strings.Join(named, ", ")
-	if rest := len(ids) - len(named); rest > 0 {
-		list = andMore(list, rest)
-	}
+	n := len(fromProd)
 	return fmt.Sprintf("Could not build %s from %s. Run %s, then release again.",
-		list, plural(len(ids), "its production table", "their production tables"), plural(len(ids), "it", "them"))
+		nameIDs(fromProd), plural(n, "its production table", "their production tables"), plural(n, "it", "them"))
+}
+
+// SummarizeUpstreamFailure is the operator-facing explanation of the
+// unchanged upstreams the release check could not build: fromProd, which it
+// could not build from their production shape (SummarizeBuildFromProdFailure),
+// then lacking, which production has no table for and which it could not build
+// from their own code either. Each list names its first maxNamedNodes in id
+// order and counts the rest; running a node builds its production table, so
+// each sentence asks for that. It is empty when neither list holds a node.
+func SummarizeUpstreamFailure(fromProd, lacking []string) string {
+	var sentences []string
+	if s := SummarizeBuildFromProdFailure(fromProd); s != "" {
+		sentences = append(sentences, s)
+	}
+	if len(lacking) > 0 {
+		list, n := nameIDs(lacking), len(lacking)
+		sentences = append(sentences, fmt.Sprintf("Could not build %s from %s, and production has no %s for %s. Run %s, then release again.",
+			list, plural(n, "its code", "their code"), plural(n, "table", "tables"), plural(n, "it", "them"), plural(n, "it", "them")))
+	}
+	return strings.Join(sentences, " ")
 }
 
 // SummarizeSeedFailure is the operator-facing explanation of a seed-build
@@ -193,4 +208,50 @@ func nearestFirstExcept(ancestors []ChangedAncestor, except []FailedNode) []Fail
 		nodes[i] = FailedNode{NodeID: a.NodeID, Project: a.Project}
 	}
 	return nodes
+}
+
+// FailedTableCheck is one project whose table check gave no answer the plan
+// can use: its Job failed (Detail is the Job's own message, empty when it
+// gave none), or it ended ok without an answer for some tables
+// (UnansweredTableCheck).
+type FailedTableCheck struct {
+	Project string
+	Detail  string
+}
+
+// SummarizeTableCheckFailure is the operator-facing explanation of a table
+// check that could not answer: which projects' Jobs failed, in project order,
+// each with its Job's message.
+func SummarizeTableCheckFailure(failed []FailedTableCheck) string {
+	const lead = "Could not learn which tables production holds: "
+	if len(failed) == 0 {
+		return lead + "the table check failed."
+	}
+	sorted := slices.SortedFunc(slices.Values(failed), func(a, b FailedTableCheck) int { return strings.Compare(a.Project, b.Project) })
+	labels := make([]string, len(sorted))
+	for i, f := range sorted {
+		labels[i] = f.Project
+		if f.Detail != "" {
+			labels[i] += " (" + f.Detail + ")"
+		}
+	}
+	return fmt.Sprintf("%s%s of %s failed.", lead, plural(len(sorted), "the table check", "the table checks"), joinWithAnd(labels))
+}
+
+// nameIDs renders node ids in id order, the first maxNamedNodes by name and
+// the rest counted: "a, b, c, d, e and 7 more".
+func nameIDs(ids []string) string {
+	sorted := slices.Sorted(slices.Values(ids))
+	named := sorted[:min(maxNamedNodes, len(sorted))]
+	list := strings.Join(named, ", ")
+	if rest := len(sorted) - len(named); rest > 0 {
+		list = andMore(list, rest)
+	}
+	return list
+}
+
+// UnansweredTableCheck is a project whose table check Job ended ok but gave
+// no answer for tables, each "<schema>.<table>", that it was asked about.
+func UnansweredTableCheck(project string, tables []string) FailedTableCheck {
+	return FailedTableCheck{Project: project, Detail: "no answer for " + strings.Join(tables, ", ")}
 }

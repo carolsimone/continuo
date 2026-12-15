@@ -123,7 +123,7 @@ Every series also carries a `component` label.
 | `continuo_topology_contract_failures_total` | counter | `stage` (`generate`, `validate`, `normalise`, `hash`, `ontology`), `reason` (a `continuo-contracts` validation reason, `manifest_shape` or `seed_header`, or, on the stage `ontology`, the name of an ontology rule) | `topology-controller` |
 | `continuo_topology_validation_cache_total` | counter | `result` (`hit`, `miss`) | `topology-controller` |
 | `continuo_releases_total` | counter | `outcome` (`promoted`, `rejected`), `reject_reason` (`none` or a reject reason) | `release-controller` |
-| `continuo_release_stage_duration_seconds` | histogram | `stage` (`compiling`, `parsing`, `seed_building`, `validating`), `outcome` (`ok`, `failed`) | `release-controller` |
+| `continuo_release_stage_duration_seconds` | histogram | `stage` (`compiling`, `parsing`, `checking_tables`, `seed_building`, `validating`), `outcome` (`ok`, `failed`) | `release-controller` |
 | `continuo_remediation_tries_total` | counter | `flow`, `type`, `result` (`passed`, `gate_failed`, `checks_failed`, `drafts_spent`, `declined`, `check_rejected`) | `agent-remediation` |
 | `continuo_remediation_drafts_total` | counter | `flow`, `type`, `result` (`passed`, `revised`, `spent`) | `agent-remediation` |
 | `continuo_remediation_outcomes_total` | counter | `flow`, `type`, `outcome` (`fixed`, `handed_over`), `reason` | `agent-remediation` |
@@ -196,7 +196,7 @@ Dashes become underscores in Prometheus, so `run-id` becomes `label_run_id`.
 
 ### Failed Jobs that are expected
 
-Validation, seed-build and compile Jobs are all named `validate-*`. When one fails, it usually means the release was rejected, which continuo handles itself, so leave these Jobs out of your alerts.
+Validation, seed-build, compile and table check Jobs are all named `validate-*`. When one fails, it usually means the release was rejected, which continuo handles itself, so leave these Jobs out of your alerts.
 
 A failed Job stays on the cluster for `execution.jobTTLMinutes` (default 30). An alert on it can only fire during that time, so its wait must be shorter than this value.
 

@@ -318,3 +318,21 @@ func assertNoKey(t *testing.T, body, key string) {
 		t.Fatalf("key %q must not be present: %s", key, body)
 	}
 }
+
+// A table check that could not answer names no node: no node of the release
+// failed. Its stage is table_check.
+func TestEncodeTableCheckRejection(t *testing.T) {
+	got := encode(t, ports.ReleaseRejection{
+		Shape:         ports.RejectionShapeTableCheck,
+		ReleaseID:     "rel-8",
+		Reason:        pkg_model.RejectReasonProductionTablesNotChecked,
+		ErrorDetail:   "Could not learn which tables production holds: the table check of finance (warehouse_unreachable: connection refused) failed.",
+		FailingNodes:  []string{"finance"},
+		Repo:          "org/core",
+		CommitSHA:     "abc123",
+		CodeBundleURI: "s3://bundles/rel-8.tar.gz",
+	})
+	assertJSON(t, got, `{"release_id":"rel-8","stage":"table_check","reason":"production_tables_not_checked",`+
+		`"error_detail":"Could not learn which tables production holds: the table check of finance (warehouse_unreachable: connection refused) failed.",`+
+		`"repo":"org/core","commit_sha":"abc123","code_bundle_uri":"s3://bundles/rel-8.tar.gz"}`)
+}

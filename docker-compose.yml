@@ -181,7 +181,7 @@ services:
       # is the start timeout plus the node's own timeout), so it sets how long
       # they run; they read it from this container's environment.
       - JOB_START_TIMEOUT_SECONDS=60
-      # Validation, seed-build and compile Jobs run up to the chart's default
+      # Validation, seed-build, compile and table check Jobs run up to the chart's default
       # runs.taskTimeoutHours.
       - TASK_TIMEOUT_SECONDS=86400
       # The chart's validation.engine: on trino every seed task's pod gets the
@@ -200,7 +200,7 @@ services:
       # tests/e2e/provision-k8s-test-env.sh wrote them into .env
       # (registry_compose_env), and by tag when neither has run (the worker
       # then refuses every Job that runs one of them, image_without_digest).
-      - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.1}
+      - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0}
       - S3_SIDECAR_IMAGE=${S3_SIDECAR_IMAGE_BY_DIGEST:-localhost:5001/s3-sidecar:latest}
       # The image a dbt Job's continuo-dbt-setup init container copies
       # continuo-dbt from.
@@ -669,7 +669,7 @@ services:
       # written into .env (registry_compose_env), as execution-controller
       # names them.
       - CONTINUO_DBT_IMAGE=${CONTINUO_DBT_IMAGE_BY_DIGEST:-localhost:5001/continuo-dbt:latest}
-      - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.1}
+      - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0}
       # Every image a Job runs here lies in the local registry.
       - WORKER_ALLOWED_IMAGES=localhost:5001
       # Each local project's secret roles, which scripts/setup.sh writes into

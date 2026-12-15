@@ -88,7 +88,7 @@ func TestHandleParsedManifest_AParsingOntologyCheckIsRejectedWhileTheSwitchIsOff
 	require.Equal(t, releasecheck.StatusParsing, mustGetRelease(t, store, "rOnt").Status())
 
 	deps.OntologyEnabled = false
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:     "rOnt",
 		Status:        "ok",
 		TopologyRef:   putTopology(t, deps, "rOnt", topo),
@@ -109,7 +109,7 @@ func TestHandleParsedManifest_AParsingOntologyCheckWithAFailedResultIsRejectedWh
 	require.Equal(t, releasecheck.StatusParsing, mustGetRelease(t, store, "rOnt").Status())
 
 	deps.OntologyEnabled = false
-	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   "rOnt",
 		Status:      "failed",
 		FailureKind: pkg_model.ParseFailureKindInvalidContract,
@@ -149,7 +149,7 @@ func TestNodeKindChecksAreUnaffectedByTheOntologySwitchBeingOff(t *testing.T) {
 		require.Equal(t, releasecheck.StatusParsing, mustGetRelease(t, store, "rPy").Status())
 
 		topo := release.Topology{{UniqueID: "a", ProjectName: "svc-py", UpstreamUniqueIDs: []string{}}}
-		require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
+		require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 			ReleaseID:   "rPy",
 			Status:      "ok",
 			TopologyRef: putTopology(t, deps, "rPy", topo),

@@ -37,6 +37,9 @@ func legCommand(mode model.Mode) command.ValidationDeployTask {
 	case model.ModeCompile:
 		cmd.NodeID, cmd.SchemaName, cmd.TableName, cmd.NodeType = "sales", "", "", ""
 		cmd.ManifestS3URI = "s3://continuo/sales/" + release + "/manifest.json"
+	case model.ModeTableCheck:
+		cmd.NodeID, cmd.SchemaName, cmd.TableName, cmd.NodeType, cmd.ImageTag, cmd.CandidateSchema = "sales", "", "", "", "", ""
+		cmd.Tables = []string{"analytics.fct_orders", "analytics.dim_customers"}
 	}
 	return cmd
 }
@@ -55,6 +58,8 @@ func (f *fixture) handedLeg(t *testing.T, mode model.Mode, startBy time.Time) *m
 		d = model.NewValidationDeployment(cmd, nil, time.Now(), false)
 	case model.ModeSeedBuild:
 		d = model.NewSeedBuildDeployment(cmd, nil, time.Now())
+	case model.ModeTableCheck:
+		d = model.NewTableCheckDeployment(cmd, nil, time.Now())
 	default:
 		d = model.NewCompileDeployment(cmd, nil, time.Now())
 	}
@@ -76,6 +81,7 @@ func (f *fixture) legResultsOf(t *testing.T, mode model.Mode, release string) []
 		model.ModeValidation: {validation.EventTypeValidationNodeResult, validation.EventTypeValidationCompleted},
 		model.ModeSeedBuild:  {validation.EventTypeSeedBuildCompleted},
 		model.ModeCompile:    {validation.EventTypeCompileCompleted},
+		model.ModeTableCheck: {validation.EventTypeTableCheckCompleted},
 	}[mode]
 	var payloads [][]byte
 	require.NoError(t, f.db.Select(&payloads, `SELECT payload FROM execution_outbox WHERE event_type = ANY($1) ORDER BY created_at`,
@@ -335,4 +341,53 @@ func TestSnapshotDone_AnAcceptedLegTheSnapshotLeavesOutFails(t *testing.T) {
 	assert.Equal(t, pkgmodel.FailureReasonJobMissing, got.Facts().Reason)
 	assert.Equal(t, "failed", f.legAggregate(t, model.ModeSeedBuild, d.ReleaseID())["status"])
 	assert.Contains(t, f.stopIntents(t), d.ID())
+}
+
+// tablesExistBlock is the result block of a table check Job of sales that
+// found analytics.fct_orders and not analytics.dim_customers.
+const tablesExistBlock = `{"schema_version":1,"status":"success","message":"1 of 2 tables are not there: analytics.dim_customers","failures":0,` +
+	`"unique_id":"sales","op":"tables_exist","tables":[{"schema":"analytics","name":"fct_orders","present":true},` +
+	`{"schema":"analytics","name":"dim_customers","present":false}]}`
+
+// A table check Job's answer settles its leg: the leg's result names the
+// project's Job and carries its answer, table by table, for release-controller
+// to plan from.
+func TestExit_ATableCheckCarriesItsAnswer(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.handedLeg(t, model.ModeTableCheck, time.Now().Add(15*time.Minute))
+	rec := ended(0, "")
+	rec.ResultBlock = tablesExistBlock
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+	agg := f.legAggregate(t, model.ModeTableCheck, d.ReleaseID())
+	assert.Equal(t, "ok", agg["status"])
+	node := perNode(t, agg)
+	assert.Equal(t, "sales", node["node_id"])
+	raw, err := json.Marshal(node["tables"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"schema":"analytics","name":"fct_orders","present":true},{"schema":"analytics","name":"dim_customers","present":false}]`, string(raw))
+	assert.Empty(t, f.reports(t), "a leg reports nothing to run-controller")
+}
+
+// A table check Job that could not answer fails its leg, and the leg's result
+// carries the Job's own message, the only explanation release-controller can
+// give its operator.
+func TestExit_AFailedTableCheckCarriesItsMessage(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.handedLeg(t, model.ModeTableCheck, time.Now().Add(15*time.Minute))
+	rec := ended(1, "")
+	rec.ResultBlock = `{"schema_version":1,"status":"error","message":"warehouse_unreachable: connection refused","failures":1,` +
+		`"unique_id":"sales","reason":"warehouse_unreachable","op":"tables_exist","tables":[]}`
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+	agg := f.legAggregate(t, model.ModeTableCheck, d.ReleaseID())
+	assert.Equal(t, "failed", agg["status"])
+	node := perNode(t, agg)
+	assert.Equal(t, "failed", node["status"])
+	assert.Equal(t, "warehouse_unreachable: connection refused", node["error_detail"])
+	assert.Empty(t, node["tables"])
 }
