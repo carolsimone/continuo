@@ -105,6 +105,9 @@ func TestE2E_SeedCheck_RefusesAValueTooLongAndATableThatHoldsRows(t *testing.T) 
 	assert.ElementsMatch(t, []any{seedCheckLong, seedCheckHooked}, detail["failing_nodes"])
 
 	checks := stageResults(detail, "validation")
+	for id, r := range checks {
+		t.Logf("  validation %s: %v %v", id, r["status"], r["detail"])
+	}
 	require.Contains(t, checks, seedCheckFits, "every built seed is checked in the validation leg")
 	assert.Equal(t, "ok", checks[seedCheckFits]["status"], "a seed whose values fit passes, its table empty")
 	require.Contains(t, checks, seedCheckLong)
