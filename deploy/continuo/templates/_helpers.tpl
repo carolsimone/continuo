@@ -2629,7 +2629,7 @@ worker port.
 
 {{/* The customer's policy file (worker.policy), as YAML. An operator's file
      is written as it is set, whole: Helm would merge a default map of roles
-     into it. Unset, null or empty, it is the starting file: each role of
+     into it. Unset or null, it is the starting file: each role of
      files/worker-policy.yaml goes to every repository of
      WORKER_ALLOWED_IMAGES (continuo.worker.allowedImages), with the
      commands that file lists for the role. */}}

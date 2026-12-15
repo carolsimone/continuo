@@ -23,6 +23,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/epoch"
 	"github.com/carolsimone/continuo/worker/domain/identity"
+	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/reconnect"
 	"github.com/carolsimone/continuo/worker/domain/stamp"
@@ -78,7 +79,8 @@ type Connector struct {
 	// reads it too (WithClock).
 	clock *clock.Gauge
 	// policy is the customer's policy file, whose absence makes the worker
-	// not ready; nil when the connector was given none.
+	// not ready; noPolicy, which holds none, when the connector was given
+	// none.
 	policy ports.Policy
 	// stamps holds the stamper of the worker's stamp key and tenant, set
 	// whenever the connector loads or makes the worker's identity; the files
@@ -145,7 +147,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, status: noStatus{}, attempts: &noAttempts{out: make(chan protocol.Outgoing)},
+		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, attempts: &noAttempts{out: make(chan protocol.Outgoing)},
 		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}, stamps: &stamp.Keyring{}}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
@@ -544,7 +546,7 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			case m.Certificate != nil:
 				c.takeCertificate(ctx, &renew, *m.Certificate)
 			}
-		case <-c.policyChanged():
+		case <-c.policy.Changed():
 			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
 				told = now
 			}
@@ -722,23 +724,22 @@ func (c *Connector) noteClock(dbTime time.Time) protocol.CheckResults {
 // (checksOf).
 func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
 	checks := checksOf(r)
-	if c.policy == nil {
-		return checks
-	}
 	if _, err := c.policy.Current(); err != nil {
 		checks.Ready, checks.FailedCheck = false, ports.PolicyCheck
 	}
 	return checks
 }
 
-// policyChanged receives a value after the policy file changes; with no
-// policy port it never does.
-func (c *Connector) policyChanged() <-chan struct{} {
-	if c.policy == nil {
-		return nil
-	}
-	return c.policy.Changed()
+// noPolicy is the policy port of a connector given none: it holds no file,
+// so the worker reports itself not ready, as the attempt owner given none
+// refuses every Run.
+type noPolicy struct{}
+
+func (noPolicy) Current() (policy.File, error) {
+	return policy.File{}, errors.New("the worker was given no policy file")
 }
+
+func (noPolicy) Changed() <-chan struct{} { return nil }
 
 // checksOf is the worker's check results while its clock reads r: not ready,
 // naming the clock check, while the clock is off.

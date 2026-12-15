@@ -334,7 +334,7 @@ func allowingPolicy(t *testing.T, repos []string) *policytest.Fake {
 	}
 	file, err := policy.New(roles)
 	require.NoError(t, err)
-	fake := policytest.NewFake("continuo-worker-policy", "policy.yaml")
+	fake := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
 	fake.Hold(file)
 	return fake
 }

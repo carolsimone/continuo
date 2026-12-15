@@ -2017,7 +2017,7 @@ Step by step:
    The Stop was written before the retry's Run, so it is numbered first: the worker deletes the old attempt's Job and waits until no pod of it can run before it creates the retry's Job.
    A Stop of an attempt that never got a Job finds nothing, and the retry simply runs.
 
-- The worker never creates a Job after the Run's start-by time by its own clock (`start_by_passed`), and refuses every Run with `clock_off` (a Run sent again for an attempt it follows or sealed is answered as before) while its clock is more than 10 seconds off the database's, whose time execution-controller's heartbeats carry, the first right after Welcome.
+- The worker never creates a Job after the Run's start-by time by its own clock (`start_by_passed`), and refuses every Run with `clock_off` (a Run sent again for an attempt it follows or sealed is answered as before) while its clock is more than 10 seconds off the database's, and with `not_ready` while it has no policy file that reads, whose time execution-controller's heartbeats carry, the first right after Welcome.
   So the 30-second margin leaves at least 20 seconds for an answer to arrive, and the worker never starts a Job execution-controller has given up on.
 
 ## 21. An Upgrade Hands the Attempts an Earlier execution-controller Started to the Worker

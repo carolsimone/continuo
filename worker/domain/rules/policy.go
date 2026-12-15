@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
@@ -20,6 +21,9 @@ import (
 // own command or a wrapper with no command after its separator, is refused.
 // A container with no role is not checked.
 func (rs Rules) Policy(r recipe.Recipe, f policy.File) (Refusal, bool) {
+	refused := func(format string, args ...any) (Refusal, bool) {
+		return Refusal{Rule: pkgmodel.WorkerRefusalPolicyRefused, Text: fmt.Sprintf(format, args...)}, true
+	}
 	for _, c := range r.Containers {
 		if len(c.Roles) == 0 {
 			continue
@@ -28,18 +32,15 @@ func (rs Rules) Policy(r recipe.Recipe, f policy.File) (Refusal, bool) {
 		command, ok := policy.Command(c.Command, rs.wrappers(r, c))
 		for _, role := range c.Roles {
 			if !ok {
-				return Refusal{Rule: pkgmodel.WorkerRefusalPolicyRefused, Text: fmt.Sprintf(
-					"role %s may not go to container %s, which runs no command the policy file can check, in %s",
-					role.Name, c.Name, repo)}, true
+				return refused("role %s may not go to container %s, which runs no command the policy file can check, in %s",
+					role.Name, c.Name, repo)
 			}
 			switch f.Allows(role.Name, c.Image, command) {
 			case policy.Allowed:
 			case policy.CommandNotListed:
-				return Refusal{Rule: pkgmodel.WorkerRefusalPolicyRefused, Text: fmt.Sprintf(
-					"role %s may not run `%s` in %s: container %s", role.Name, strings.Join(command, " "), repo, c.Name)}, true
+				return refused("role %s may not run `%s` in %s: container %s", role.Name, strings.Join(command, " "), repo, c.Name)
 			default:
-				return Refusal{Rule: pkgmodel.WorkerRefusalPolicyRefused, Text: fmt.Sprintf(
-					"role %s may not go to %s: container %s runs `%s` in it", role.Name, repo, c.Name, strings.Join(command, " "))}, true
+				return refused("role %s may not go to %s: container %s runs `%s` in it", role.Name, repo, c.Name, strings.Join(command, " "))
 			}
 		}
 	}
@@ -48,23 +49,25 @@ func (rs Rules) Policy(r recipe.Recipe, f policy.File) (Refusal, bool) {
 
 // wrappers are the paths at which c runs continuo-dbt as a wrapper: the path
 // each of r's copy steps installs it at, when c mounts the scratch folder the
-// copy step writes it into where the copy step mounts that folder, so the
-// program at that path is the one the copy step wrote.
+// copy step writes it into where the copy step mounts that folder, and no
+// other container of r writes that folder, in any Job, one that runs a fix's
+// code included, so the program at that path is the one the copy step wrote.
 func (rs Rules) wrappers(r recipe.Recipe, c recipe.Container) []string {
 	var out []string
 	for _, step := range r.Containers {
-		if !rs.copyStep(step) {
+		installed, ok := rs.installPath(step)
+		if !ok {
 			continue
 		}
-		installed := step.Command[2]
 		for _, m := range step.Mounts {
-			if m.ReadOnly || !strings.HasPrefix(installed, strings.TrimSuffix(m.Path, "/")+"/") {
+			reads := slices.ContainsFunc(c.Mounts, func(cm recipe.Mount) bool { return cm.Scratch == m.Scratch && cm.Path == m.Path })
+			if m.ReadOnly || !reads || !strings.HasPrefix(installed, strings.TrimSuffix(m.Path, "/")+"/") {
 				continue
 			}
-			for _, cm := range c.Mounts {
-				if cm.Scratch == m.Scratch && cm.Path == m.Path {
-					out = append(out, installed)
-				}
+			if !slices.ContainsFunc(r.Containers, func(other recipe.Container) bool {
+				return other.Name != step.Name && writes(other, m.Scratch)
+			}) {
+				out = append(out, installed)
 			}
 		}
 	}

@@ -590,7 +590,7 @@
         },
         "policy": {
           "type": ["object", "null"],
-          "description": "The customer's policy file, which the worker reads from the ConfigMap <fullname>-worker-policy: for each secret role, the image repositories that may receive it and the commands each may run, each the words a command starts with. An allow list: a role it does not name goes to no container. Null or empty: the starting file, each role to every repository the worker allows images from with the commands continuo's own recipes run (files/worker-policy.yaml). Set: written as it is, whole.",
+          "description": "The customer's policy file, which the worker reads from the ConfigMap <fullname>-worker-policy: for each secret role, the image repositories that may receive it and the commands each may run, each the words a command starts with. An allow list: a role it does not name goes to no container. Null: the starting file, each role to every repository the worker allows images from with the commands continuo's own recipes run (files/worker-policy.yaml). Set: written as it is, whole.",
           "additionalProperties": false,
           "required": ["roles"],
           "properties": {

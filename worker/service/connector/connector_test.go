@@ -14,10 +14,12 @@ import (
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/identity"
+	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/policytest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -224,7 +226,13 @@ func newHarness(t *testing.T, store *memoryStore, needs func(identity.Identity) 
 func newHarnessLogging(t *testing.T, store *memoryStore, needs func(identity.Identity) (bool, string), logger *slog.Logger, opts ...connector.Option) *harness {
 	t.Helper()
 	h := &harness{carrier: &fakeCarrier{streams: make(chan *fakeStream, 10)}, store: store, delays: make(chan time.Duration, 100)}
+	// The worker holds a policy file that reads, unless opts give another.
+	file := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
+	read, err := policy.New(nil)
+	require.NoError(t, err)
+	file.Hold(read)
 	base := []connector.Option{
+		connector.WithPolicy(file),
 		connector.WithRandom(func() float64 { return 0 }),
 		connector.WithSleep(func(ctx context.Context, d time.Duration) error {
 			h.delays <- d

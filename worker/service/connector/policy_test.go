@@ -19,7 +19,7 @@ import (
 // once the file reads again it reports itself ready, with no heartbeat
 // needed, and it reports each change once.
 func TestAMissingPolicyFileMakesTheWorkerNotReady(t *testing.T) {
-	file := policytest.NewFake("continuo-worker-policy", "policy.yaml")
+	file := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithPolicy(file))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	h.carrier.streams <- s
@@ -50,7 +50,7 @@ func TestAMissingPolicyFileMakesTheWorkerNotReady(t *testing.T) {
 // reports one failed check, and the policy file is the one it cannot work
 // without whatever the clock says.
 func TestAMissingPolicyFileIsNamedBeforeAClockOff(t *testing.T) {
-	file := policytest.NewFake("continuo-worker-policy", "policy.yaml")
+	file := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithPolicy(file))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	h.carrier.streams <- s
@@ -62,4 +62,21 @@ func TestAMissingPolicyFileIsNamedBeforeAClockOff(t *testing.T) {
 	assert.False(t, c.Ready)
 	assert.Equal(t, "policy_file", c.FailedCheck)
 	assert.InDelta(t, 15.0, c.ClockOffset.Seconds(), 0.2, "the clock offset is reported beside it")
+}
+
+// A connector given no policy port holds no policy file: the worker says it
+// is not ready in its Hello, as the attempt owner given none refuses every
+// Run, so a worker wired without one never looks ready.
+func TestAConnectorGivenNoPolicyIsNotReady(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	h.conn = connector.New(connector.Config{WorkerID: "worker", Version: "0.27.0", JobCapacity: 8,
+		Heartbeat: 20 * time.Millisecond, Silence: 200 * time.Millisecond},
+		h.carrier, h.store, staticRegistration{}, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithRegistrationCheck(validUnlessEmpty), connector.WithRandom(func() float64 { return 0 }))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	hello := recvHello(t, s)
+	assert.False(t, hello.Ready)
+	assert.Equal(t, "policy_file", hello.FailedCheck)
 }

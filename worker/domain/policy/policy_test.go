@@ -11,7 +11,10 @@ import (
 
 const salesImage = "registry.acme.com/sales@sha256:4be1000000000000000000000000000000000000000000000000000000000000"
 
-// designExample is the example file of the worker design (section 8.3).
+// designExample is an example policy file: the team image and the Python
+// image get the warehouse login for their own commands, continuo's
+// validation runtime for its op, and the verify login goes to every dbt command
+// and the runtime's op.
 func designExample() map[string][]policy.Entry {
 	return map[string][]policy.Entry{
 		"warehouse": {
@@ -46,9 +49,9 @@ func TestAMalformedFileIsUnreadableNamingWhereItIsWrong(t *testing.T) {
 			"role admin is no secret role the worker knows"},
 		{"no image", map[string][]policy.Entry{"warehouse": {{Commands: dbt}}}, "role warehouse, entry 1: no image"},
 		{"an image with a digest", map[string][]policy.Entry{"warehouse": {{Image: "acme/sales@sha256:abc", Commands: dbt}}},
-			`role warehouse, entry 1: the image "acme/sales@sha256:abc" is not a repository`},
+			"role warehouse, entry 1 (acme/sales@sha256:abc): the image is not a repository"},
 		{"an image with a tag", map[string][]policy.Entry{"warehouse": {{Image: "ok", Commands: dbt}, {Image: "acme/sales:1", Commands: dbt}}},
-			`role warehouse, entry 2: the image "acme/sales:1" is not a repository`},
+			"role warehouse, entry 2 (acme/sales:1): the image is not a repository"},
 		{"no commands", map[string][]policy.Entry{"warehouse": {{Image: "acme/sales"}}}, "role warehouse, entry 1 (acme/sales): no commands"},
 		{"an empty command", map[string][]policy.Entry{"csv_source": {{Image: "acme/sales", Commands: [][]string{{"dbt", "run"}, {}}}}},
 			"role csv_source, entry 1 (acme/sales): command 2 is empty, which would allow every command"},

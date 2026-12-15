@@ -26,6 +26,6 @@ func (f fakeSource) Delete(testing.TB) { f.Missing() }
 
 func TestTheFakeKeepsTheContract(t *testing.T) {
 	policytest.RunContract(t, func(*testing.T) policytest.Source {
-		return fakeSource{policytest.NewFake("continuo-worker-policy", "policy.yaml")}
+		return fakeSource{policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")}
 	})
 }

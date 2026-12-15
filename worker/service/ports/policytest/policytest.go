@@ -12,19 +12,19 @@ import (
 
 // Fake is a ports.Policy whose file a test sets. It starts missing.
 type Fake struct {
-	configMap, key string
-	mu             sync.Mutex
-	file           policy.File
-	err            error
-	changed        chan struct{}
+	source  string
+	mu      sync.Mutex
+	file    policy.File
+	err     error
+	changed chan struct{}
 }
 
 var _ ports.Policy = (*Fake)(nil)
 
-// NewFake returns a Fake of the ConfigMap and key the errors name, holding
-// no file.
-func NewFake(configMap, key string) *Fake {
-	f := &Fake{configMap: configMap, key: key, changed: make(chan struct{}, 1)}
+// NewFake returns a Fake whose errors name source as where the file is read
+// from, holding no file.
+func NewFake(source string) *Fake {
+	f := &Fake{source: source, changed: make(chan struct{}, 1)}
 	f.Missing()
 	return f
 }
@@ -34,13 +34,13 @@ func (f *Fake) Hold(file policy.File) { f.set(file, nil) }
 
 // Missing makes the ConfigMap missing.
 func (f *Fake) Missing() {
-	f.set(policy.File{}, &ports.PolicyError{ConfigMap: f.configMap, Key: f.key})
+	f.set(policy.File{}, &ports.PolicyError{Source: f.source})
 }
 
 // Unreadable makes the ConfigMap hold a file that cannot be read, for the
 // reason err.
 func (f *Fake) Unreadable(err error) {
-	f.set(policy.File{}, &ports.PolicyError{ConfigMap: f.configMap, Key: f.key, Err: err})
+	f.set(policy.File{}, &ports.PolicyError{Source: f.source, Err: err})
 }
 
 func (f *Fake) set(file policy.File, err error) {

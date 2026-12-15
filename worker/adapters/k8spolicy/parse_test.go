@@ -12,7 +12,9 @@ import (
 
 const salesImage = "registry.acme.com/sales@sha256:4be1000000000000000000000000000000000000000000000000000000000000"
 
-// The example file of the worker design (section 8.3) reads.
+// A file that gives the warehouse login to a team image, a Python image and
+// continuo's validation runtime, each for its own commands, and the verify
+// login to every dbt command, reads, and allows what it lists.
 func TestTheDesignsExampleFileParses(t *testing.T) {
 	f, err := k8spolicy.Parse([]byte(`
 # ConfigMap continuo-worker-policy, kept by acme

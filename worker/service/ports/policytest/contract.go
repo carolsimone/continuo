@@ -26,7 +26,7 @@ type Source interface {
 }
 
 // changeWait is how long a change of the ConfigMap may take to reach
-// Current: within seconds, as the issue asks.
+// Current: within seconds, so a change applies with no restart.
 const changeWait = 10 * time.Second
 
 // image is an image of the repository the files of the contract name.

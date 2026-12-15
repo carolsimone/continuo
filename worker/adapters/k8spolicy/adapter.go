@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/service/ports"
@@ -28,6 +29,14 @@ import (
 
 // Key is the key of the ConfigMap that holds the policy file.
 const Key = "policy.yaml"
+
+// listWait is how long Watch waits for the first list of the ConfigMap: the
+// API server answers it in a moment, so a list still missing then is one it
+// refuses, most likely for a Role that does not allow it.
+const listWait = time.Minute
+
+// noFile is what the worker logs while it has no policy file.
+const noFile = "The worker has no policy file; it refuses every Run as not ready until it has one"
 
 // fileYAML is the policy file as YAML writes it.
 type fileYAML struct {
@@ -78,6 +87,9 @@ type Watcher struct {
 	name      string
 	logger    *slog.Logger
 
+	// listWait is how long Watch waits for the first list of the ConfigMap.
+	listWait time.Duration
+
 	mu      sync.Mutex
 	file    policy.File
 	err     error
@@ -89,13 +101,14 @@ var _ ports.Policy = (*Watcher)(nil)
 // New returns the watcher of the ConfigMap of the name in the namespace,
 // which holds no file until Watch has read it.
 func New(client kubernetes.Interface, namespace, name string, logger *slog.Logger) *Watcher {
-	return &Watcher{client: client, namespace: namespace, name: name, logger: logger, changed: make(chan struct{}, 1),
-		err: &ports.PolicyError{ConfigMap: name, Key: Key}}
+	return &Watcher{client: client, namespace: namespace, name: name, logger: logger, listWait: listWait, changed: make(chan struct{}, 1),
+		err: &ports.PolicyError{Source: source(name)}}
 }
 
 // Watch lists and watches the ConfigMap until ctx ends, and returns once the
-// first list has been read, so Current answers from then on; it fails when
-// ctx ends before that.
+// first list has been read, so Current answers from then on. It fails when
+// ctx ends first, or when the first list is not read within listWait,
+// naming the grants the worker's Role must give.
 func (w *Watcher) Watch(ctx context.Context) error {
 	factory := informers.NewSharedInformerFactoryWithOptions(w.client, 0, informers.WithNamespace(w.namespace),
 		informers.WithTweakListOptions(func(o *metav1.ListOptions) {
@@ -110,14 +123,17 @@ func (w *Watcher) Watch(ctx context.Context) error {
 		return fmt.Errorf("watch the policy ConfigMap %s: %w", w.name, err)
 	}
 	factory.Start(ctx.Done())
-	if !cache.WaitForCacheSync(ctx.Done(), informer.HasSynced) {
-		return fmt.Errorf("the policy ConfigMap %s was never listed: %w", w.name, ctx.Err())
+	listed, cancel := context.WithTimeout(ctx, w.listWait)
+	defer cancel()
+	if !cache.WaitForCacheSync(listed.Done(), informer.HasSynced) {
+		if ctx.Err() != nil {
+			return fmt.Errorf("the policy ConfigMap %s was never listed: %w", w.name, ctx.Err())
+		}
+		return fmt.Errorf("the policy ConfigMap %s in %s was not listed within %s: the worker's Role must allow get, list and watch on it",
+			w.name, w.namespace, w.listWait)
 	}
-	w.mu.Lock()
-	err := w.err
-	w.mu.Unlock()
-	if err != nil {
-		w.logger.Warn("The worker has no policy file; it refuses every Run as not ready until it has one", "problem", err.Error())
+	if _, err := w.Current(); err != nil {
+		w.logger.Warn(noFile, "problem", err.Error())
 	}
 	return nil
 }
@@ -134,7 +150,7 @@ func (w *Watcher) read(obj any) {
 	w.mu.Unlock()
 	switch {
 	case err != nil:
-		w.logger.Warn("The worker has no policy file; it refuses every Run as not ready until it has one", "problem", err.Error())
+		w.logger.Warn(noFile, "problem", err.Error())
 	case !had:
 		w.logger.Info("The worker read its policy file; it takes Runs again", "config_map", w.name)
 	default:
@@ -151,18 +167,25 @@ func (w *Watcher) read(obj any) {
 // cannot read.
 func (w *Watcher) fileOf(cm *corev1.ConfigMap) (policy.File, error) {
 	if cm == nil {
-		return policy.File{}, &ports.PolicyError{ConfigMap: w.name, Key: Key}
+		return policy.File{}, &ports.PolicyError{Source: w.source()}
 	}
 	data, ok := cm.Data[Key]
 	if !ok {
-		return policy.File{}, &ports.PolicyError{ConfigMap: w.name, Key: Key, Err: fmt.Errorf("the ConfigMap has no key %s", Key)}
+		return policy.File{}, &ports.PolicyError{Source: w.source(), Err: fmt.Errorf("the ConfigMap has no key %s", Key)}
 	}
 	file, err := Parse([]byte(data))
 	if err != nil {
-		return policy.File{}, &ports.PolicyError{ConfigMap: w.name, Key: Key, Err: err}
+		return policy.File{}, &ports.PolicyError{Source: w.source(), Err: err}
 	}
 	return file, nil
 }
+
+// source says where the watcher reads the file from, as a PolicyError names
+// it.
+func (w *Watcher) source() string { return source(w.name) }
+
+// source is where the file of the ConfigMap of the name is read from.
+func source(name string) string { return "ConfigMap " + name + ", key " + Key }
 
 // Current returns the file as last read, or a *ports.PolicyError that says
 // why the worker has none.

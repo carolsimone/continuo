@@ -301,7 +301,7 @@ func decidedEnding(ending pkgmodel.WorkerEnding) bool {
 // the worker (refused with run_fenced), or, when a stop was asked for, its Job
 // is gone (vanished), the worker holds nothing of it (unknown_attempt) or the
 // worker refused its Run for a refusal that stands for a failure reason of
-// its own (refusalReasons: start_by_passed, clock_off), which no rule of the
+// its own (refusalReasons: start_by_passed, clock_off, not_ready), which no rule of the
 // recipe caused, so no pod of it can run.
 func (r ExitRecord) stoppedByWorker(stopRequested bool) bool {
 	switch r.Ending {

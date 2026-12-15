@@ -181,7 +181,7 @@ func TestTheE2EPolicyFileIsTheStartingFilePlusE2EsDbtCommands(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(repositoryRoot, "tests", "e2e", "k8s", "worker-policy.yaml")) //nolint:gosec // G304: a fixed file of the repository
 	require.NoError(t, err)
 	var cm struct {
-		Kind     string            `yaml:"kind"`
+		Kind     string `yaml:"kind"`
 		Metadata struct{ Name string }
 		Data     map[string]string `yaml:"data"`
 	}

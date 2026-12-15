@@ -2,6 +2,7 @@ package attempts_test
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -107,4 +108,27 @@ func TestAChangeOfThePolicyFileAppliesToTheNextRun(t *testing.T) {
 	rec := r.nextExit(t)
 	assert.Equal(t, pkgmodel.WorkerRefusalPolicyRefused, rec.Refusal)
 	assert.False(t, jobs.holds("job-2"))
+}
+
+// An owner given no policy port holds no policy file, so it refuses every
+// Run not_ready and creates no Job: a worker wired without one fails closed.
+func TestAnOwnerGivenNoPolicyRefusesEveryRunNotReady(t *testing.T) {
+	jobs := newFakeJobs()
+	o := attempts.New(attempts.Config{Check: time.Hour, Resend: time.Hour, JobTTL: time.Hour, Cleanup: time.Hour,
+		CreateBackoff: time.Millisecond, StoreWait: time.Second, StopPoll: time.Millisecond, StopWarn: time.Hour}, jobs,
+		slog.New(slog.DiscardHandler), attempts.WithRules(testRules))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	require.NoError(t, o.Restore(ctx))
+	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil)
+	require.NoError(t, o.Take(ctx, run(1, "a-1", "job-1")))
+	select {
+	case m := <-o.Out():
+		require.NotNil(t, m.Exit)
+		assert.Equal(t, pkgmodel.WorkerRefusalNotReady, m.Exit.Refusal)
+		assert.Contains(t, m.Exit.PlatformText, "the worker was given no policy file")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the owner sent nothing")
+	}
+	assert.False(t, jobs.holds("job-1"))
 }

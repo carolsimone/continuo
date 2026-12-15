@@ -62,7 +62,11 @@ func New(roles map[string][]Entry) (File, error) {
 		for i, e := range roles[name] {
 			read, err := readEntry(e)
 			if err != nil {
-				return File{}, fmt.Errorf("role %s, entry %d%s", name, i+1, err)
+				where := fmt.Sprintf("role %s, entry %d", name, i+1)
+				if e.Image != "" {
+					where += " (" + e.Image + ")"
+				}
+				return File{}, fmt.Errorf("%s: %w", where, err)
 			}
 			f.roles[role] = append(f.roles[role], read)
 		}
@@ -70,25 +74,24 @@ func New(roles map[string][]Entry) (File, error) {
 	return f, nil
 }
 
-// readEntry reads e; its error starts where New's message goes on after the
-// entry's number.
+// readEntry reads e, or says what is wrong with it.
 func readEntry(e Entry) (entry, error) {
 	if e.Image == "" {
-		return entry{}, errors.New(": no image")
+		return entry{}, errors.New("no image")
 	}
 	repo, ok := imageref.ParseRepository(e.Image)
 	if !ok {
-		return entry{}, fmt.Errorf(": the image %q is not a repository: expected a registry host, a host and a path, or a Docker Hub namespace, with no tag or digest", e.Image)
+		return entry{}, errors.New("the image is not a repository: expected a registry host, a host and a path, or a Docker Hub namespace, with no tag or digest")
 	}
 	if len(e.Commands) == 0 {
-		return entry{}, fmt.Errorf(" (%s): no commands", e.Image)
+		return entry{}, errors.New("no commands")
 	}
 	for i, words := range e.Commands {
 		if len(words) == 0 {
-			return entry{}, fmt.Errorf(" (%s): command %d is empty, which would allow every command", e.Image, i+1)
+			return entry{}, fmt.Errorf("command %d is empty, which would allow every command", i+1)
 		}
 		if slices.Contains(words, "") {
-			return entry{}, fmt.Errorf(" (%s): command %d has an empty word", e.Image, i+1)
+			return entry{}, fmt.Errorf("command %d has an empty word", i+1)
 		}
 	}
 	return entry{repo: repo, commands: slices.Clone(e.Commands)}, nil

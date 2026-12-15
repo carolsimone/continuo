@@ -120,3 +120,26 @@ func TestContinuoDbtIsAWrapperOnlyWhereItsCopyStepPutsIt(t *testing.T) {
 		assert.Contains(t, refusal.Text, "role warehouse may not run `"+r.Containers[len(r.Containers)-1].Command[0], name)
 	}
 }
+
+// continuo-dbt is a wrapper only while the copy step is the one container
+// that writes its folder, in any Job, a fix's included: a Job that runs a
+// fix's code skips the shared-folder rule, so another container could
+// otherwise write its own program over the copy, and the container with the
+// role would run it under a command the file allows.
+func TestContinuoDbtIsNoWrapperWhenAnotherContainerWritesItsFolder(t *testing.T) {
+	r := task(teamImage, 3600)
+	r.Job.Fix = true
+	r.Scratch = []string{"continuo-bin"}
+	r.Containers = []recipe.Container{
+		{Name: "continuo-dbt-setup", Init: true, Image: continuoDbt, Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
+			Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileNonroot},
+		{Name: "overwrite", Init: true, Image: teamImage, Command: []string{"cp", "/evil", "/continuo-bin/continuo-dbt"},
+			Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileBase},
+		{Name: "dbt-job", Image: teamImage, Roles: []recipe.Role{warehouseRole},
+			Command: []string{"/continuo-bin/continuo-dbt", "--", "dbt", "seed"},
+			Mounts:  []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin", ReadOnly: true}}, Profile: recipe.ProfileBase},
+	}
+	refusal, refused := workerRules.Policy(r, salesPolicy(t))
+	require.True(t, refused)
+	assert.Equal(t, "role warehouse may not run `/continuo-bin/continuo-dbt -- dbt seed` in docker.io/acme/sales: container dbt-job", refusal.Text)
+}

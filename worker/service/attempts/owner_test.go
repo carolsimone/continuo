@@ -458,10 +458,6 @@ type rig struct {
 	stop context.CancelFunc
 }
 
-// testRules are the worker's rules as the chart sets them for these tests'
-// images: the team image prefix acme and continuo's own repositories, the
-// longest deadline continuo writes, and the project sales's own login and CSV
-// source, with no verify login.
 // testPolicy is the customer's policy file of these tests: the logins and
 // the CSV source go to the team image prefix acme and continuo's own
 // repositories, to run dbt and continuo-runtime.
@@ -477,6 +473,10 @@ func testPolicy() policy.File {
 	return f
 }
 
+// testRules are the worker's rules as the chart sets them for these tests'
+// images: the team image prefix acme and continuo's own repositories, the
+// longest deadline continuo writes, and the project sales's own login and CSV
+// source, with no verify login.
 var testRules = rules.Rules{AllowedImages: []string{"acme", "ghcr.io/carolsimone"}, MaxDeadlineSeconds: 612000,
 	SecretRoles: secretroles.Map{"sales": {Roles: map[pkgmodel.SecretRole]secretroles.Mapping{
 		pkgmodel.SecretRoleWarehouse: {Secret: "warehouse-sales"},
@@ -1050,7 +1050,7 @@ func TestAFailedInitContainersBlockIsNotTheRecordsBlock(t *testing.T) {
 
 // holdingTestPolicy is a policy port that holds testPolicy.
 func holdingTestPolicy() *policytest.Fake {
-	file := policytest.NewFake("continuo-worker-policy", "policy.yaml")
+	file := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
 	file.Hold(testPolicy())
 	return file
 }

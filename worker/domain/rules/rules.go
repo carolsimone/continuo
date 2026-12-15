@@ -222,8 +222,19 @@ func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 // continuo-dbt into the pod: continuo's continuo-dbt image running its
 // install command, which writes nothing but the program itself.
 func (rs Rules) copyStep(c recipe.Container) bool {
-	return rs.ContinuoDbt != "" && sameImage(rs.ContinuoDbt, c.Image) &&
-		len(c.Command) == 3 && c.Command[0] == "/continuo-dbt" && c.Command[1] == "install"
+	_, ok := rs.installPath(c)
+	return ok
+}
+
+// installPath returns the path at which c, when it is the worker's own copy
+// step of continuo-dbt ("/continuo-dbt install <path>" in continuo's
+// continuo-dbt image), installs the program, and whether it is.
+func (rs Rules) installPath(c recipe.Container) (string, bool) {
+	if rs.ContinuoDbt == "" || !sameImage(rs.ContinuoDbt, c.Image) ||
+		len(c.Command) != 3 || c.Command[0] != "/continuo-dbt" || c.Command[1] != "install" {
+		return "", false
+	}
+	return c.Command[2], true
 }
 
 // Roles are the roles c names (recipe.Role.String), sorted and each named
