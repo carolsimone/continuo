@@ -16,8 +16,9 @@ import (
 
 // The worker's forward proxy, the compose service worker-proxy
 // (tests/e2e/worker-proxy): its tunnelling port, which the worker Deployment
-// names in HTTPS_PROXY, its inspecting port, both published on the host, and
-// the authority that signs the certificates the inspecting port shows.
+// names in HTTPS_PROXY, its inspecting port, both published on the docker
+// bridge's gateway, and the authority that signs the certificates the
+// inspecting port shows.
 const (
 	workerTunnelPort     = 3128
 	workerInspectingPort = 3129

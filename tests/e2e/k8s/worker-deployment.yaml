@@ -3,10 +3,11 @@
 # Jobs it runs attempts in, their pods and the pods' logs.
 # scripts/worker-pki.sh creates the Secrets. Its connection to the compose
 # execution-controller tunnels through the forward proxy worker-proxy, a
-# compose service whose tunnelling port is published on the host, so every e2e
-# run proves the worker behind a proxy. tests/e2e/deploy-worker.sh and
-# provision-k8s-test-env.sh apply this file through envsubst, which writes the
-# docker bridge's gateway, where a pod reaches the host, as DOCKER_BRIDGE_IP.
+# compose service whose tunnelling port is published on the docker bridge's
+# gateway, so every e2e run proves the worker behind a proxy.
+# tests/e2e/deploy-worker.sh and provision-k8s-test-env.sh apply this file
+# through envsubst, which writes the docker bridge's gateway, where a pod
+# reaches the host, as DOCKER_BRIDGE_IP.
 # Its file port is on the Service worker, where the stage steps of its Jobs
 # read and write files.
 apiVersion: v1

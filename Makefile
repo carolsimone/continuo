@@ -483,6 +483,14 @@ test-topology:
 #   in the deploy workflow on main, which skips the deploy job. Its _test.sh
 #   runs it against throwaway repositories: a missing go.sum entry fails, and
 #   so does a standalone build context MODULES does not list.
+# - check-go-build: every Go module (each tracked go.mod, the go.work
+#   members with the workspace, the others with GOWORK=off) must pass
+#   `go build ./...`, which reads no _test.go file. go vet and golangci-lint load
+#   the test files, so a non-test file that uses a name only a _test.go file
+#   declares passes them and fails govulncheck in CI. The failure names the
+#   module and prints the compiler error. Its _test.sh runs it against
+#   throwaway repositories with the real go toolchain: such a file fails, the
+#   same module with the name in a non-test file passes.
 # - check-workflows: actionlint, pinned in the script and run with go run,
 #   finds nothing in .github/workflows (expressions, the needs graph, runner
 #   labels, action inputs, and each run: block through shellcheck when it is
@@ -701,6 +709,8 @@ guards:
 	bash scripts/check-dev-dockerfile-nonroot_test.sh
 	bash scripts/check-standalone-modules.sh
 	bash scripts/check-standalone-modules_test.sh
+	bash scripts/check-go-build.sh
+	bash scripts/check-go-build_test.sh
 	bash scripts/check-generated-streams.sh
 	bash scripts/check-workflows.sh
 	bash scripts/check-workflows_test.sh
