@@ -200,3 +200,51 @@ def test_main_names_a_manifest_the_compile_did_not_write(tmp_path, monkeypatch, 
                               "--project", "core", "--release-id", "rel-1", "--out", str(tmp_path / "x.json")])
     assert rc == 1
     assert f"there is no manifest at {missing}: the compile command wrote it elsewhere or not at all" in caplog.text
+
+
+def _run_main(tmp_path, monkeypatch, *extra):
+    monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
+    (tmp_path / "m.json").write_text(json.dumps(_manifest(tmp_path, b"\xef\xbb\xbfid;name\n1;EURO\n", delimiter=";")))
+    return compile_extras.main(["--manifest", str(tmp_path / "m.json"), "--project-dir", str(tmp_path),
+                                "--project", "core", "--release-id", "rel-1", "--out", str(tmp_path / "x.json"), *extra])
+
+
+def test_main_writes_each_seeds_check_file_into_the_seed_checks_archive(tmp_path, monkeypatch):
+    import tarfile
+
+    archive = tmp_path / "seed-checks.tar"
+    assert _run_main(tmp_path, monkeypatch, "--seed-checks-out", str(archive)) == 0
+
+    with tarfile.open(archive) as tf:
+        members = tf.getmembers()
+        assert [m.name for m in members] == ["seed.core.seed_users.json"]
+        assert members[0].mode == 0o644 and members[0].mtime == 0
+        doc = json.loads(tf.extractfile(members[0]).read())
+    assert doc == {"version": 1, "csv": "\ufeffid;name\n1;EURO\n", "delimiter": ";", "column_types": {"id": "integer"}}
+    assert archive.stat().st_mode & 0o777 == 0o644
+
+
+def test_the_seed_checks_archive_is_the_same_for_the_same_project(tmp_path, monkeypatch):
+    first, second = tmp_path / "a.tar", tmp_path / "b.tar"
+    assert _run_main(tmp_path, monkeypatch, "--seed-checks-out", str(first)) == 0
+    argv = ["--manifest", str(tmp_path / "m.json"), "--project-dir", str(tmp_path), "--project", "core",
+            "--release-id", "rel-1", "--out", str(tmp_path / "y.json"), "--seed-checks-out", str(second)]
+    assert compile_extras.main(argv) == 0
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_without_the_option_no_seed_checks_archive_is_written(tmp_path, monkeypatch):
+    assert _run_main(tmp_path, monkeypatch) == 0
+    assert not list(tmp_path.glob("*.tar"))
+
+
+def test_a_seed_whose_id_cannot_name_a_file_fails_the_seed_checks_archive(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
+    manifest = _manifest(tmp_path)
+    manifest["nodes"] = {"seed.core/../x": manifest["nodes"]["seed.core.seed_users"]}
+    (tmp_path / "m.json").write_text(json.dumps(manifest))
+    rc = compile_extras.main(["--manifest", str(tmp_path / "m.json"), "--project-dir", str(tmp_path),
+                              "--project", "core", "--release-id", "rel-1", "--out", str(tmp_path / "x.json"),
+                              "--seed-checks-out", str(tmp_path / "s.tar")])
+    assert rc == 1 and not (tmp_path / "s.tar").exists()
+    assert "cannot name a file" in caplog.text

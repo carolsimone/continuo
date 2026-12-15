@@ -312,24 +312,34 @@ func seedCommandProjectDir(params taskParams, command []string) (string, error) 
 	if params.OverridesFullRefreshSetting {
 		what = "overrides the seed's full refresh setting"
 	}
+	return macroCommandProjectDir(params.JobName, what, command)
+}
+
+// macroCommandProjectDir is the relative --project-dir of command, a seed
+// command continuo-dbt adds macros to for Job jobName, which does what (for
+// the refusal's words); "" when it names none. A --project-dir continuo-dbt
+// cannot copy with its macros (absolute, or climbing out of the image's
+// working directory), and a --no-write-json or --target-path that sends dbt's
+// run results where continuo-dbt cannot read them, are refused for good.
+func macroCommandProjectDir(jobName, what string, command []string) (string, error) {
 	projectDir, _ := commandProjectDir(command)
 	switch cleaned := path.Clean(projectDir); {
 	case path.IsAbs(projectDir):
 		return "", fmt.Errorf("%w: job %s %s, and its seed command names --project-dir %s, "+
 			"an absolute path the copy of the project that holds continuo's macros does not replace; give the seed command a relative --project-dir or none",
-			events.ErrPermanent, params.JobName, what, projectDir)
+			events.ErrPermanent, jobName, what, projectDir)
 	case cleaned == ".." || strings.HasPrefix(cleaned, "../"):
 		return "", fmt.Errorf("%w: job %s %s, and its seed command names --project-dir %s, "+
 			"outside the image's working directory, which is the only directory copied with continuo's macros; give the seed command a --project-dir inside it or none",
-			events.ErrPermanent, params.JobName, what, projectDir)
+			events.ErrPermanent, jobName, what, projectDir)
 	case commandNamesFlag(command, "--no-write-json"):
 		return "", fmt.Errorf("%w: job %s %s, and its seed command names --no-write-json, "+
 			"so dbt would write no run results to check how the load ended; remove --no-write-json from the seed command",
-			events.ErrPermanent, params.JobName, what)
+			events.ErrPermanent, jobName, what)
 	case commandNamesFlag(command, "--target-path"):
 		return "", fmt.Errorf("%w: job %s %s, and its seed command names --target-path, "+
 			"which sends dbt's run results where continuo-dbt cannot read them to check how the load ended; remove --target-path from the seed command",
-			events.ErrPermanent, params.JobName, what)
+			events.ErrPermanent, jobName, what)
 	}
 	return projectDir, nil
 }

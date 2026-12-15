@@ -86,7 +86,8 @@ func TestCompilePod_TheCompileExtrasRunWithoutTheWarehouseLogin(t *testing.T) {
 	assert.Equal(t, "carolsimone/core:abc123", extras.Image)
 	assert.Equal(t, []string{"python3", "/shared/compile_extras.py",
 		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
-		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}, extras.Command)
+		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json",
+		"--seed-checks-out", "/shared/seed-checks.tar"}, extras.Command)
 	assert.Empty(t, extras.Roles, "the compile extras read files only and get no warehouse login")
 	assert.Empty(t, extras.Env)
 	assert.Equal(t, []string{"shared /shared", "compile-target /compile-target ro"}, mountsOf(extras))
@@ -138,7 +139,7 @@ func TestCompilePod_TheOutputsContainerWritesTheCompiledCodeArchive(t *testing.T
 		ids = append(ids, f.ID+" "+f.Scratch+"/"+f.Name)
 	}
 	assert.Equal(t, []string{"manifest compile-target/manifest.json", "compiled-code shared/compiled-code.tar",
-		"compile-extras shared/compile-extras.json"}, ids)
+		"compile-extras shared/compile-extras.json", "seed-checks shared/seed-checks.tar"}, ids)
 	assert.Empty(t, plan.inputs)
 }
 
@@ -260,7 +261,8 @@ func TestCompilePod_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *testing.T
 		containerNamed(t, spec, "compile").Command)
 	assert.Equal(t, slices.Concat(stage, []string{"python3", "/shared/compile_extras.py",
 		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
-		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}),
+		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json",
+		"--seed-checks-out", "/shared/seed-checks.tar"}),
 		containerNamed(t, spec, "compile-extras").Command,
 		"the extras read the seeds of the copy, with the overlay laid over it")
 	for _, name := range []string{"parse-prod", "parse-prod-rehearsal", "parse-candidate", "parse-candidate-rehearsal"} {

@@ -247,7 +247,10 @@ func TestHandleTableCheckResult_AMissingSeedIsBuiltByTheSeedBuildLeg(t *testing.
 		ReleaseID: "rTC", Status: "ok", PerNode: []handlers.NodeResult{{NodeID: "finance.seed_fx", Status: "ok"}},
 	}))
 	byID := indexNodesByUniqueID(t, decodeValidationRequestedNodes(t, store))
-	assert.Len(t, byID, 2, "the built seed is in the candidate schema already")
+	assert.Len(t, byID, 3, "the built seed is checked in the validation leg")
+	assert.Equal(t, string(pkg_model.ValidationOpCheckSeed), byID["finance.seed_fx"]["validation_op"])
+	assert.Equal(t, "", byID["finance.seed_fx"]["candidate_artifact_uri"],
+		"a seed of a project this check did not compile has no seed check file: its check confirms only that its table is empty")
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromSQL), byID["finance.fx_rates_latest"]["validation_op"])
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromSQL), byID["core.daily"]["validation_op"])
 }

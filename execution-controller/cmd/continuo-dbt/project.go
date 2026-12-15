@@ -270,7 +270,18 @@ func removeListedPaths(deleteList, projectCopy string) error {
 	return nil
 }
 
-// withEnv is env with name set to value, replacing any value env holds.
+// withoutEnv is env without name.
+func withoutEnv(env []string, name string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, name+"=") {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// withEnv is env with name set to value, in place of any value it held.
 func withEnv(env []string, name, value string) []string {
 	out := make([]string, 0, len(env)+1)
 	for _, kv := range env {

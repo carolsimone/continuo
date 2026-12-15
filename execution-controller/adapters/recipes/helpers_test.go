@@ -21,7 +21,7 @@ import (
 // makes programDir, the folder builtProgram builds continuo-dbt into, and
 // removes it once the tests end.
 func TestMain(m *testing.M) {
-	os.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0")
+	os.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0")
 	dir, err := os.MkdirTemp("", "continuo-dbt-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -34,9 +34,9 @@ func TestMain(m *testing.M) {
 }
 
 // testBuilder is a Builder with the built-in dbt commands, a start timeout of
-// 15 minutes and a leg timeout of 30.
+// 15 minutes and a leg timeout of 30, on a Postgres warehouse.
 func testBuilder() *Builder {
-	return New(commandcfg.Defaults(), 15*time.Minute, 30*time.Minute)
+	return New(commandcfg.Defaults(), 15*time.Minute, 30*time.Minute, "postgres")
 }
 
 // The recipes the builders lay out, for the tests that read only the pod
@@ -58,7 +58,7 @@ func validationRecipe(p legParams) (recipe.Recipe, error) {
 }
 
 func seedBuildRecipe(p legParams, command []string, partialParsePath string) (recipe.Recipe, error) {
-	plan, err := seedBuildPod(p, command, partialParsePath)
+	plan, err := seedBuildPod(p, command, partialParsePath, "postgres")
 	return plan.pod.recipe(), err
 }
 

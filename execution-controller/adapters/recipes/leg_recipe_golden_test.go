@@ -92,6 +92,15 @@ var goldenLegs = []struct {
 		s.ValidationOp, s.ProdSchema, s.CandidateArtifactURI, s.CandidateTables = "build_from_prod", "analytics", "", nil
 		return s
 	}},
+	// A changed seed's check reads the seed's check file the release's compile
+	// copied, and confirms its candidate table is empty.
+	{"validation-seed-check", model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
+		s := goldenValidation(t)
+		s.JobName, s.NodeID, s.TableName, s.NodeType = "validate-sales-fx-rates-669e6eb5", "sales.analytics.fx_rates", "fx_rates", "dbt-seed"
+		s.ValidationOp, s.CandidateTables = "check_seed", nil
+		s.CandidateArtifactURI = "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"
+		return s
+	}},
 	{"seed-build", model.ModeSeedBuild, goldenSeedBuild},
 	// A fix's seed build loads the seed the fix proposes, from a copy of the
 	// project with the fix's overlay laid over it.
@@ -144,7 +153,9 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 		"validation-python-csv": {model.CandidateInput: {
 			Location: "s3://continuo-artifacts/candidate-sql/rel-669e6eb5/fx_csv.json"}},
 		"validation-from-prod": nil,
-		"table-check":          nil,
+		"validation-seed-check": {model.CandidateInput: {
+			Location: "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"}},
+		"table-check": nil,
 		"seed-build": {model.ParseCacheInput: {
 			Location: "s3://continuo-artifacts/sales/rel-669e6eb5/partial_parse.candidate.msgpack"}},
 		"seed-build-fix": {
@@ -155,6 +166,7 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 			model.ManifestOutput:            {Location: goldenLegFolder + "/manifest.json", Output: true},
 			model.CompiledCodeOutput:        {Location: goldenLegFolder + "/compiled/", Output: true, Folder: true},
 			model.CompileExtrasOutput:       {Location: goldenLegFolder + "/compile-extras.json", Output: true},
+			model.SeedChecksOutput:          {Location: "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/", Output: true, Folder: true},
 			model.ParseCacheProdOutput:      {Location: goldenCompile(t).ParseProdS3URI, Output: true},
 			model.ParseCacheCandidateOutput: {Location: goldenLegFolder + "/partial_parse.candidate.msgpack", Output: true},
 		},

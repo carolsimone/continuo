@@ -24,7 +24,8 @@ func TestSeedBuildPod_TeamImageDbtSeedIntoCandidate(t *testing.T) {
 	}
 	ctr := legRecipeOf(t, c, seedBuildLeg, p).Main()
 	assert.Equal(t, "carolsimone/core:abc123", ctr.Image) // team image, not dbt-base
-	assert.Equal(t, []string{"dbt", "seed", "--select", "fx"}, ctr.Command)
+	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--",
+		"dbt", "seed", "--select", "fx"}, ctr.Command)
 	assert.Equal(t, "_candidate_r", envOf(ctr, "DBT_TARGET_SCHEMA"))
 }
 
@@ -84,7 +85,7 @@ func TestSeedBuildPod_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 
 	team := spec.Main()
 	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
-		"--delete-list=/shared/overlay-delete-paths", "--", "dbt", "seed", "--select", "fx"}, team.Command,
+		"--delete-list=/shared/overlay-delete-paths", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"}, team.Command,
 		"one plain command: continuo-dbt runs the seed command against a copy that holds the overlay, never against the image's own project dir")
 
 	assert.Contains(t, mountsOf(team), "shared /shared", "the team container must see /shared to read the overlay")
@@ -99,7 +100,7 @@ func TestSeedBuildPod_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 func TestSeedBuildPod_OverlayAndParseCacheCoexist(t *testing.T) {
 	t.Setenv("S3_BUCKET", "continuo")
 	plan, err := seedBuildPod(seedOverlayParams(),
-		[]string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
+		[]string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack", "postgres")
 	require.NoError(t, err)
 	spec := plan.pod.recipe()
 
@@ -119,18 +120,20 @@ func TestSeedBuildPod_OverlayAndParseCacheCoexist(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, mountNames)
-	assert.Equal(t, overlayCommand("/work", []string{"dbt", "seed", "--select", "fx"}), spec.Main().Command)
+	assert.Equal(t, emptySeedCommand("/work", []string{"dbt", "seed", "--select", "fx"}, "", "postgres", true), spec.Main().Command)
 	assert.Equal(t, "/work/project/target", envOf(spec.Main(), "DBT_TARGET_PATH"),
 		"dbt writes its target into continuo-dbt's copy of the project, which holds the staged parse cache")
 }
 
-// A seed build of a release without a fix's source overlay is the ordinary
-// seed build, exactly: the dbt container with the project's login and its
-// scratch folders for its target, its log and its temporary files. A fix's
-// overlay is additive, never a rewrite of it.
+// A seed build of a release without a fix's source overlay: the setup step
+// copies continuo-dbt, and the dbt container runs the seed command through it
+// with the empty seed load, with the project's login and its scratch folders
+// for its target, its log, the workdir, the program and its temporary files.
+// A fix's overlay is additive, never a rewrite of it.
 func TestSeedBuildPod_NoOverlayIsTheOrdinarySeedBuild(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	t.Setenv("S3_BUCKET", "")
+	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v1")
 	p := legParams{
 		JobName: "seedbuild-fx", ReleaseID: "rel-1", NodeID: "seed.core.fx",
 		ProjectName: "core", SchemaName: "analytics", TableName: "fx",
@@ -142,18 +145,25 @@ func TestSeedBuildPod_NoOverlayIsTheOrdinarySeedBuild(t *testing.T) {
 
 	assert.Equal(t, recipe.Recipe{
 		Version: recipe.Version,
-		Scratch: []string{"parse-cache", "dbt-logs", "tmp-dbt-job"},
+		Scratch: []string{"parse-cache", "dbt-logs", "workdir-dbt-job", "continuo-bin", "tmp-continuo-dbt-setup", "tmp-dbt-job"},
 		Containers: []recipe.Container{{
-			Name: "dbt-job", Image: "carolsimone/core:abc123", Command: []string{"dbt", "seed", "--select", "fx"},
+			Name: "continuo-dbt-setup", Init: true, Image: "ghcr.io/carolsimone/continuo-dbt:v1",
+			Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
+			Mounts:  []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}, {Scratch: "tmp-continuo-dbt-setup", Path: "/tmp"}},
+			Profile: recipe.ProfileNonroot,
+		}, {
+			Name: "dbt-job", Image: "carolsimone/core:abc123",
+			Command: []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"},
 			Env: []recipe.EnvVar{
 				{Name: "RELEASE_ID", Value: "rel-1"}, {Name: "NODE_ID", Value: "seed.core.fx"},
 				{Name: "PROJECT_NAME", Value: "core"}, {Name: "SCHEMA", Value: "analytics"},
 				{Name: "TABLE_NAME", Value: "fx"}, {Name: "JOB_NAME", Value: "seedbuild-fx"},
 				{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_rel_1"},
-				{Name: "DBT_TARGET_PATH", Value: "/project/target"}, {Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
+				{Name: "DBT_TARGET_PATH", Value: "/work/project/target"}, {Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
 			},
 			Roles: []recipe.Role{ownLogin},
 			Mounts: []recipe.Mount{{Scratch: "parse-cache", Path: "/project/target"}, {Scratch: "dbt-logs", Path: "/dbt-logs"},
+				{Scratch: "workdir-dbt-job", Path: "/work"}, {Scratch: "continuo-bin", Path: "/continuo-bin", ReadOnly: true},
 				{Scratch: "tmp-dbt-job", Path: "/tmp"}},
 			Profile: recipe.ProfileBase,
 		}},
@@ -180,7 +190,8 @@ func TestSeedBuildPod_RunsAReportDependentsCheckAgainstProduction(t *testing.T) 
 	inits := initsOf(spec)
 	pre := inits[len(inits)-1]
 	assert.Equal(t, model.DependentsCheckContainer, pre.Name)
-	assert.Len(t, inits, 1, "the worker, not an init container, stages the parse cache")
+	assert.Equal(t, []string{"continuo-dbt-setup", model.DependentsCheckContainer}, containerNames(inits),
+		"the worker, not an init container, stages the parse cache")
 	assert.Subset(t, pre.Env, []recipe.EnvVar{
 		{Name: "VALIDATION_OP", Value: "dependents_check"},
 		{Name: "DEPENDENTS_CHECK_MODE", Value: "report"}, {Name: "DEPENDENTS_CHECK_ENGINE_FAMILY", Value: "schema_bound"},

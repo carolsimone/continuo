@@ -11,11 +11,12 @@ const (
 	// and the seed build lay over a copy of the project.
 	OverlayInput = "overlay"
 	// The outputs of a compile: the manifest dbt wrote, the archive of each
-	// node's compiled code, the compile extras and the parse cache exported in
-	// each context.
+	// node's compiled code, the compile extras, the archive of each seed's
+	// check file and the parse cache exported in each context.
 	ManifestOutput            = "manifest"
 	CompiledCodeOutput        = "compiled-code"
 	CompileExtrasOutput       = "compile-extras"
+	SeedChecksOutput          = "seed-checks"
 	ParseCacheProdOutput      = "parse-cache-prod"
 	ParseCacheCandidateOutput = "parse-cache-candidate"
 )

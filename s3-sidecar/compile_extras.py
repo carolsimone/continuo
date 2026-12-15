@@ -13,10 +13,21 @@ the installed dbt distributions. The output is deterministic JSON (sorted keys):
      "seeds": {<seed unique_id>: {"sha256": hex, "header": [str], "column_types": {str: str}}},
      "project_flags": {...}, "packages": {<distribution>: <version>}}
 
+With --seed-checks-out it also writes, as one tar archive, a seed check file for
+each seed, the member <seed unique_id>.json: the seed's CSV text, its delimiter
+and its configured column types, which a release check's seed check reads, since
+the check builds the seed's table with no rows:
+
+    {"version": 1, "csv": str, "delimiter": str, "column_types": {str: str}}
+
+The archive is the same for the same project: its members are sorted by name and
+carry no time, owner or mode of the pod. Each seed file is read once for both
+outputs.
+
 Usage: compile_extras.py --manifest PATH --project-dir DIR --project NAME
-                         --release-id ID --out PATH
-A relative DIR is read from the working directory. The output is readable by
-every user (mode 644), since the worker's stage-out step, which hands it to
+                         --release-id ID --out PATH [--seed-checks-out PATH]
+A relative DIR is read from the working directory. The outputs are readable by
+every user (mode 644), since the worker's stage-out step, which hands them to
 execution-controller, runs as another user than the team image.
 Exit status: 0 on success, 1 (with one logged line) otherwise.
 """
@@ -30,6 +41,7 @@ import json
 import logging
 import os
 import sys
+import tarfile
 from importlib import metadata
 
 import yaml
@@ -37,6 +49,11 @@ import yaml
 logger = logging.getLogger("compile_extras")
 
 SCHEMA_VERSION = 1
+SEED_CHECK_VERSION = 1
+
+
+class UnusableSeedId(ValueError):
+    """A seed's unique_id cannot name a file of the seed checks archive."""
 
 
 def _version(dist: str) -> str | None:
@@ -82,8 +99,25 @@ def _seed_root(node: dict, project: dict, project_dir: str) -> str:
     return project_dir
 
 
-def build_extras(manifest: dict, project_dir: str, project_name: str, release_id: str) -> dict:
-    """The compile-extras document for a parsed manifest and its dbt project directory."""
+def _usable_file_name(unique_id: str) -> bool:
+    """Whether unique_id can name a file: not empty, no "/" and no control character."""
+    return bool(unique_id) and "/" not in unique_id and all(ord(c) >= 32 for c in unique_id)
+
+
+def seed_check_file(raw: bytes, delimiter: str, column_types: dict) -> bytes:
+    """A seed's check file: its CSV text, delimiter and column types, as canonical JSON."""
+    doc = {"version": SEED_CHECK_VERSION, "csv": raw.decode("utf-8"), "delimiter": delimiter,
+           "column_types": column_types}
+    return json.dumps(doc, sort_keys=True).encode("utf-8")
+
+
+def build_extras(manifest: dict, project_dir: str, project_name: str, release_id: str,
+                 seed_checks: "dict | None" = None) -> dict:
+    """The compile-extras document for a parsed manifest and its dbt project directory.
+
+    When seed_checks is a dict, each seed's check file goes into it too, by its
+    member name; a seed whose unique_id cannot name a file raises UnusableSeedId.
+    """
     with open(os.path.join(project_dir, "dbt_project.yml"), "rb") as f:
         project = yaml.safe_load(f) or {}
 
@@ -95,11 +129,17 @@ def build_extras(manifest: dict, project_dir: str, project_name: str, release_id
         with open(path, "rb") as f:
             raw = f.read()
         config = node.get("config") or {}
+        delimiter = config.get("delimiter") or ","
+        column_types = dict(config.get("column_types") or {})
         seeds[unique_id] = {
             "sha256": hashlib.sha256(raw).hexdigest(),
-            "header": seed_header(raw, config.get("delimiter") or ","),
-            "column_types": dict(config.get("column_types") or {}),
+            "header": seed_header(raw, delimiter),
+            "column_types": column_types,
         }
+        if seed_checks is not None:
+            if not _usable_file_name(unique_id):
+                raise UnusableSeedId(f"the manifest names a seed {unique_id!r} whose unique_id cannot name a file")
+            seed_checks[unique_id + ".json"] = seed_check_file(raw, delimiter, column_types)
 
     adapter_type = (manifest.get("metadata") or {}).get("adapter_type") or ""
     return {
@@ -112,6 +152,18 @@ def build_extras(manifest: dict, project_dir: str, project_name: str, release_id
     }
 
 
+def write_archive(path: str, files: dict) -> None:
+    """Write files, member name to bytes, as the tar archive at path: sorted, no time, owner or
+    pod mode, readable by every user."""
+    with open(path, "wb") as out, tarfile.open(fileobj=out, mode="w:", format=tarfile.PAX_FORMAT) as tf:
+        for name in sorted(files):
+            body = files[name]
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(body), 0o644, 0
+            tf.addfile(info, io.BytesIO(body))
+    os.chmod(path, 0o644)
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(name)s: %(message)s")
     parser = argparse.ArgumentParser(description="Write compile-extras.json for a dbt compile.")
@@ -120,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", required=True, help="the project being compiled")
     parser.add_argument("--release-id", required=True, help="the release being compiled")
     parser.add_argument("--out", required=True, help="path of the compile-extras.json to write")
+    parser.add_argument("--seed-checks-out", help="path of the seed checks archive to write")
     args = parser.parse_args(argv)
 
     if _version("dbt-core") is None:
@@ -138,7 +191,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with open(args.manifest, "rb") as f:
             manifest = json.load(f)
-        doc = build_extras(manifest, args.project_dir, args.project, args.release_id)
+        seed_checks = {} if args.seed_checks_out else None
+        doc = build_extras(manifest, args.project_dir, args.project, args.release_id, seed_checks)
+    except UnusableSeedId as exc:
+        logger.error("%s", exc)
+        return 1
     except (OSError, ValueError, KeyError, TypeError, csv.Error, yaml.YAMLError) as exc:
         logger.error("cannot build the compile extras from %s: %s: %s", args.manifest, type(exc).__name__, exc)
         return 1
@@ -150,6 +207,12 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         logger.error("cannot write %s: %s", args.out, exc)
         return 1
+    if seed_checks is not None:
+        try:
+            write_archive(args.seed_checks_out, seed_checks)
+        except OSError as exc:
+            logger.error("cannot write the seed checks archive %s: %s", args.seed_checks_out, exc)
+            return 1
     return 0
 
 

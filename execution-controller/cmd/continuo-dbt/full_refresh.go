@@ -90,32 +90,45 @@ func (d definition) String() string {
 	return "a " + d.name + " materialization for the " + d.adapter + " adapter"
 }
 
-// addMacros adds continuo's full refresh macro (fullRefresh) and seed load
-// macro (seedLoad) to project, once each macro path is one dbt reads as
-// written inside projectCopy (checkedMacroPaths) and no project file defines
-// what a macro defines: it writes each macro into the project's first macro
-// path under a file name the project does not use, and removes the run
-// results a previous dbt command left, so the checks read only those of the
-// command the program runs.
-func addMacros(project, projectCopy string, fullRefresh, seedLoad bool) error {
+// macroSet is what addMacros adds: the full refresh macro, the seed load
+// macro, and the empty seed load of emptyRows, an engine whose seed
+// materialization is dbt's own ("" for none).
+type macroSet struct {
+	fullRefresh bool
+	seedLoad    bool
+	emptyRows   string
+}
+
+// addMacros adds the macros of set to project, once each macro path is one
+// dbt reads as written inside projectCopy (checkedMacroPaths) and no project
+// file defines what a macro defines: it writes each macro into the project's
+// first macro path under a file name the project does not use, and removes
+// the run results a previous dbt command left, so the checks read only those
+// of the command the program runs.
+func addMacros(project, projectCopy string, set macroSet) error {
 	paths, err := checkedMacroPaths(project, projectCopy)
 	if err != nil {
 		return err
 	}
-	if err := checkNoConflicts(project, paths, fullRefresh, seedLoad); err != nil {
+	if err := checkNoConflicts(project, paths, set); err != nil {
 		return err
 	}
 	dir := filepath.Join(project, paths[0])
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: a macro path dbt reads, made as a shell's mkdir makes it
 		return err
 	}
-	if fullRefresh {
+	if set.fullRefresh {
 		if err := writeMacro(dir, macroFileStem, fullRefreshMacro); err != nil {
 			return err
 		}
 	}
-	if seedLoad {
+	if set.seedLoad {
 		if err := writeMacro(dir, seedLoadMacroFileStem, trinoSeedLoadMacro); err != nil {
+			return err
+		}
+	}
+	if set.emptyRows != "" {
+		if err := writeMacro(dir, emptySeedMacroFileStem, emptySeedMacro(set.emptyRows)); err != nil {
 			return err
 		}
 	}
@@ -123,11 +136,12 @@ func addMacros(project, projectCopy string, fullRefresh, seedLoad bool) error {
 }
 
 // checkNoConflicts refuses a project file that defines what a macro continuo
-// adds defines: should_full_refresh for the full refresh macro, and a seed
+// adds defines: should_full_refresh for the full refresh macro, a seed
 // materialization for the trino adapter (which dbt would find twice in the
-// root project) or a macro of the same name for the seed load macro.
-func checkNoConflicts(project string, paths []string, fullRefresh, seedLoad bool) error {
-	if fullRefresh {
+// root project) or a macro of the same name for the seed load macro, and the
+// engine's load_csv_rows for the empty seed load.
+func checkNoConflicts(project string, paths []string, set macroSet) error {
+	if set.fullRefresh {
 		found, err := filesDefining(project, paths, map[definition]bool{shouldFullRefresh: true})
 		if err != nil {
 			return err
@@ -137,19 +151,38 @@ func checkNoConflicts(project string, paths []string, fullRefresh, seedLoad bool
 				"), so continuo cannot add its full refresh macro; remove that macro, or set +full_refresh: true on the seed"}
 		}
 	}
-	if !seedLoad {
-		return nil
+	if set.seedLoad {
+		if d, files, err := firstDefined(project, paths, trinoSeedLoadMacro); err != nil {
+			return err
+		} else if files != nil {
+			return refusal{seedLoadMacroConflict, "the project already defines " + d.String() + " (" + strings.Join(files, ", ") +
+				"), so continuo cannot add its seed load macro, which loads the seed without dropping its table; remove it" +
+				" from the project: continuo loads every seed on Trino with its own"}
+		}
 	}
-	found, err := filesDefining(project, paths, definitions([]byte(trinoSeedLoadMacro)))
-	if err != nil {
-		return err
+	if set.emptyRows != "" {
+		if d, files, err := firstDefined(project, paths, emptySeedMacro(set.emptyRows)); err != nil {
+			return err
+		} else if files != nil {
+			return refusal{seedLoadMacroConflict, "the project already defines " + d.String() + " (" + strings.Join(files, ", ") +
+				"), so continuo cannot add its empty seed load, which creates the seed's table in a release check with no" +
+				" rows; remove it from the project: a release check never loads a seed's rows"}
+		}
+	}
+	return nil
+}
+
+// firstDefined is the first, in a stable order, of what macro defines that a
+// file of the project's macro paths defines too, with those files; nil files
+// when the project defines none of it.
+func firstDefined(project string, paths []string, macro string) (definition, []string, error) {
+	found, err := filesDefining(project, paths, definitions([]byte(macro)))
+	if err != nil || len(found) == 0 {
+		return definition{}, nil, err
 	}
 	defined := make([]definition, 0, len(found))
 	for d := range found {
 		defined = append(defined, d)
-	}
-	if len(defined) == 0 {
-		return nil
 	}
 	sort.Slice(defined, func(i, j int) bool {
 		a, b := defined[i], defined[j]
@@ -161,10 +194,7 @@ func checkNoConflicts(project string, paths []string, fullRefresh, seedLoad bool
 		}
 		return a.adapter < b.adapter
 	})
-	d := defined[0]
-	return refusal{seedLoadMacroConflict, "the project already defines " + d.String() + " (" + strings.Join(found[d], ", ") +
-		"), so continuo cannot add its seed load macro, which loads the seed without dropping its table; remove it" +
-		" from the project: continuo loads every seed on Trino with its own"}
+	return defined[0], found[defined[0]], nil
 }
 
 // writeMacro writes macro into dir under the first file name of stem the

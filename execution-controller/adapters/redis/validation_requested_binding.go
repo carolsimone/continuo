@@ -54,8 +54,9 @@ func validationDedupKey(releaseID string) uuid.UUID {
 // The handler holds the release's nodes behind their gate and writes the
 // schema Job that creates the candidate schema in the same transaction, so no
 // transaction waits for the schema Job: once it succeeds the nodes queue, and
-// every validation Job (including a seed's, which runs `dbt seed --empty`)
-// finds the schema present, so no two parallel root Jobs race `CREATE SCHEMA`.
+// every validation Job (a seed's check included, which reads the table the
+// seed-build leg created) finds the schema present, so no two parallel root
+// Jobs race `CREATE SCHEMA`.
 func NewValidationRequestedBinding(
 	uowFactory func() uow.UnitOfWork,
 	handler *handlers.ValidationRequestedHandler,

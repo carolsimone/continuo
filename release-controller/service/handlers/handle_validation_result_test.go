@@ -1380,14 +1380,13 @@ func TestHandleValidationResult_OnlySkippedNodes_RejectsValidationFailed(t *test
 }
 
 // A release whose changed node also reads a new seed goes through the
-// seed-build leg, which builds the seed and drops it from the validation set.
-// This pins that narrowing of ValidationNodeIDs, and that a failed build from production is
-// still rejected upstream_build_from_prod_failed on the narrowed set. For a candidate
-// the validation set does not change which nodes count as built: it only
-// filters a fix's context rebuilds. The test that fails when the
+// seed-build leg, which builds the seed with no rows; the seed stays in the
+// validation set as its seed check (check_seed). This pins that the set keeps
+// it, and that a failed build from production beside a passing seed check is
+// still rejected upstream_build_from_prod_failed. The test that fails when the
 // validation-result leg reads the wrong set is
 // TestHandleValidationResult_Fix_AFailedContextRebuildIsBuilt.
-func TestHandleValidationResult_SeedBuildLegLeavesTheBuiltSeedOutOfTheValidationSet(t *testing.T) {
+func TestHandleValidationResult_ABuiltSeedStaysInTheValidationSetAsItsCheck(t *testing.T) {
 	prod, candidate := fromProdUpstreamTopologies(release.Node{
 		UniqueID: "seed.core.fx", ProjectName: "core", NodeType: "dbt-seed", SchemaName: "analytics", TableName: "fx",
 		OriginalFilePath: "seeds/fx.csv", ContentHash: "hash-fx",
@@ -1408,9 +1407,11 @@ func TestHandleValidationResult_SeedBuildLegLeavesTheBuiltSeedOutOfTheValidation
 	}))
 	r, err := store.GetRelease("rSeedFromProd")
 	require.NoError(t, err)
-	require.Equal(t, []string{"analytics.b", "analytics.s"}, r.ValidationNodeIDs(), "the built seed left the validation set")
+	require.Equal(t, []string{"analytics.b", "analytics.s", "seed.core.fx"}, r.ValidationNodeIDs(),
+		"the built seed is checked in the validation leg")
 
 	seedValidationNodes(t, deps, "rSeedFromProd", []handlers.NodeResult{
+		{NodeID: "seed.core.fx", Status: "ok"},
 		{NodeID: "analytics.b", Status: "failed"},
 		{NodeID: "analytics.s", Status: "skipped"},
 	})
@@ -1423,7 +1424,11 @@ func TestHandleValidationResult_SeedBuildLegLeavesTheBuiltSeedOutOfTheValidation
 	assert.Equal(t, string(pkg_model.RejectReasonUpstreamBuildFromProdFailed), r.FailReason())
 	assert.Equal(t, []string{"analytics.b"}, r.FailingNodes())
 	_, ops := decodeRejectedValidation(t, store)
-	assert.Equal(t, map[string]pkg_model.ValidationOp{"analytics.b": pkg_model.ValidationOpBuildFromProd, "analytics.s": pkg_model.ValidationOpBuildFromSQL}, ops)
+	assert.Equal(t, map[string]pkg_model.ValidationOp{
+		"analytics.b":  pkg_model.ValidationOpBuildFromProd,
+		"analytics.s":  pkg_model.ValidationOpBuildFromSQL,
+		"seed.core.fx": pkg_model.ValidationOpCheckSeed,
+	}, ops)
 }
 
 // contextRebuildFix seeds a fix's release check of service-3 and

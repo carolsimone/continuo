@@ -24,7 +24,7 @@ endif
 # scripts/check-validation-image-pin.sh reads the literal off this assignment
 # and asserts it agrees with every other pinned location, so keep the complete
 # ghcr ref on this line (a bare version string would be invisible to it).
-VALIDATION_IMAGE_POSTGRES := ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0
+VALIDATION_IMAGE_POSTGRES := ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0
 
 # Build base image (run once or when base changes)
 .PHONY: build-base

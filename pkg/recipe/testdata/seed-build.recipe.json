@@ -20,10 +20,34 @@
   "scratch": [
     "parse-cache",
     "dbt-logs",
+    "workdir-dbt-job",
+    "continuo-bin",
+    "tmp-continuo-dbt-setup",
     "tmp-dependents-check",
     "tmp-dbt-job"
   ],
   "containers": [
+    {
+      "name": "continuo-dbt-setup",
+      "init": true,
+      "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
+      "command": [
+        "/continuo-dbt",
+        "install",
+        "/continuo-bin/continuo-dbt"
+      ],
+      "mounts": [
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin"
+        },
+        {
+          "scratch": "tmp-continuo-dbt-setup",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
     {
       "name": "dependents-check",
       "init": true,
@@ -83,6 +107,10 @@
       "name": "dbt-job",
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/continuo-dbt",
+        "--workdir=/work",
+        "--empty-seed=postgres",
+        "--",
         "dbt",
         "seed",
         "--select",
@@ -119,7 +147,7 @@
         },
         {
           "name": "DBT_TARGET_PATH",
-          "value": "/project/target"
+          "value": "/work/project/target"
         },
         {
           "name": "DBT_LOG_PATH",
@@ -139,6 +167,15 @@
         {
           "scratch": "dbt-logs",
           "path": "/dbt-logs"
+        },
+        {
+          "scratch": "workdir-dbt-job",
+          "path": "/work"
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
         },
         {
           "scratch": "tmp-dbt-job",

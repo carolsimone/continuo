@@ -109,6 +109,30 @@ func CompiledSQLStampName(uri string) (recipe.StampName, error) {
 	return CompiledCodeStampName(parts[1], parts[2]).Member(parts[4]), nil
 }
 
+// seedChecksFolderName is the last part of the stamp path of a release's seed
+// check files.
+const seedChecksFolderName = "seed-checks"
+
+// SeedChecksStampName is the stamp name of the seed checks archive of
+// project's release, each seed's check file a member of it: the worker stamps
+// the member <seed unique id>.json under SeedChecksStampName(...).Member of
+// that name, which the seed's check names it by.
+func SeedChecksStampName(project, releaseID string) recipe.StampName {
+	return recipe.StampName{Release: releaseID, Path: project + "/" + seedChecksFolderName}
+}
+
+// SeedCheckStampName is the stamp name of the seed check file stored at uri,
+// s3://<bucket>/seed-checks/<release_id>/<project>/<member>
+// (compileleg.SeedCheckURI). A uri of another shape is an error.
+func SeedCheckStampName(uri string) (recipe.StampName, error) {
+	key, ok := strings.CutPrefix(uri, "s3://")
+	parts := strings.Split(key, "/")
+	if !ok || len(parts) != 5 || parts[1] != seedChecksFolderName || slices.Contains(parts, "") {
+		return recipe.StampName{}, fmt.Errorf("%q is no place of a seed check file, s3://<bucket>/%s/<release_id>/<project>/<file>", uri, seedChecksFolderName)
+	}
+	return SeedChecksStampName(parts[3], parts[2]).Member(parts[4]), nil
+}
+
 // ManifestURI is the canonical S3 URI of a release's compiled manifest.json,
 // stored by execution-controller from the compile Job's output the worker
 // stages out, and later fetched by topology-controller.

@@ -52,6 +52,7 @@ class ValidationOp(StrEnum):
     BUILD_FROM_SQL = "build_from_sql"
     BUILD_FROM_COLUMNS = "build_from_columns"
     CHECK_BINDS = "check_binds"
+    CHECK_SEED = "check_seed"
     BUILD_FROM_PROD = "build_from_prod"
 
 

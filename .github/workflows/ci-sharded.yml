@@ -283,8 +283,11 @@ jobs:
     # Loads seeds with continuo-dbt's seed load macro, through dbt-trino
     # 1.12.0, into a real Trino 476 with an Iceberg catalog and a memory
     # catalog (the trino-seed-load profile of docker-compose.yml, and
-    # tests/trino-seed-load). It needs only minio of the stack, so it runs on
-    # a runner of its own. It is skipped on a docs-only pull request.
+    # tests/trino-seed-load), and a release check's empty seed load through
+    # dbt-duckdb 1.12.0 into a DuckLake whose catalog is in Postgres 18 (the
+    # duckdb-seed-load profile, and tests/duckdb-seed-load). It needs only
+    # minio of the stack, so it runs on a runner of its own. It is skipped on
+    # a docs-only pull request.
     needs: changes
     if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
@@ -299,13 +302,18 @@ jobs:
       - name: Test the seed load macro against Trino
         run: docker compose --profile trino-seed-load run --rm --build seed-load-tests
 
+      - name: Test the empty seed load against DuckDB over DuckLake
+        run: docker compose --profile duckdb-seed-load run --rm --build duckdb-seed-load-tests
+
       - name: Trino logs
         if: failure()
         run: docker compose --profile trino-seed-load logs --tail 200 seed-load-trino seed-load-iceberg-rest
 
       - name: Tear down
         if: always()
-        run: docker compose --profile trino-seed-load down --remove-orphans --volumes
+        run: |
+          docker compose --profile trino-seed-load down --remove-orphans --volumes
+          docker compose --profile duckdb-seed-load down --remove-orphans --volumes
 
   images:
     # Builds every image of docker-bake.hcl's e2e group (the build services of

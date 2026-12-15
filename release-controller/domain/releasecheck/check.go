@@ -101,8 +101,10 @@ type NodeValidationResult struct {
 	NodeType string
 	// Detail is this leg's own diagnostic for this node. The parse leg carries
 	// the parser's error text, with the line and column it rejected, since no
-	// Job ran and so no log exists to point a reader at. Empty when the leg
-	// reports through a log instead.
+	// Job ran and so no log exists to point a reader at; a failed validation
+	// node carries what its Job said of the failure (the runtime's result
+	// block, such as a seed check's refusal). Empty otherwise: the leg reports
+	// through a log.
 	Detail string
 }
 
@@ -556,14 +558,13 @@ func (r *Check) TransitionToSeedBuilding(topology release.TopologyRef, validatio
 	return nil
 }
 
-// TransitionFromSeedBuilding advances a seed_building check to validating and
-// narrows the persisted validation set to the nodes actually sent to the
-// validation leg (the just-built seeds are excluded).
-func (r *Check) TransitionFromSeedBuilding(validationNodeIDs []string, now time.Time) error {
+// TransitionFromSeedBuilding advances a seed_building check to validating. Its
+// validation set stays whole: the validation leg checks each seed the
+// seed-build leg built (check_seed) beside the nodes below them.
+func (r *Check) TransitionFromSeedBuilding(now time.Time) error {
 	if r.status != StatusSeedBuilding {
 		return fmt.Errorf("cannot transition to validating from %s", r.status)
 	}
-	r.validationNodeIDs = validationNodeIDs
 	r.move(StatusValidating, now)
 	return nil
 }

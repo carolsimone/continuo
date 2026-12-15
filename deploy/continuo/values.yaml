@@ -522,7 +522,7 @@ validation:
   # merging new chart defaults) falls back to a literal in _helpers.tpl's
   # `continuo.validation.image` that must be kept equal to the default below —
   # scripts/check-validation-image-pin.sh guards the two staying in sync.
-  imageTag: "v0.19.0"
+  imageTag: "v0.20.0"
   # POSTGRES-ONLY, bundled quickstart. When true (default) the chart builds the
   # warehouse Secret <release>-warehouse-validation for the bundled Postgres's
   # warehouse login, with the keys the POSTGRES runner and dbt profiles read:
@@ -1234,7 +1234,7 @@ components:
       POSTGRES_DB: continuo_execution
       ERROR_MESSAGE_MAX_LENGTH: "4096"
       # The chart fills it from validation.engine and validation.imageTag, whose
-      # gate refuses a runner older than v0.19.0; any other value fails the render.
+      # gate refuses a runner older than v0.20.0; any other value fails the render.
       VALIDATION_IMAGE: __VALIDATION_IMAGE__
       S3_SIDECAR_IMAGE: __S3_SIDECAR_IMAGE__
       HTTP_PORT: "8084"

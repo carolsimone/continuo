@@ -30,6 +30,9 @@ type Builder struct {
 	// container may run.
 	startTimeout time.Duration
 	legTimeout   time.Duration
+	// emptySeed is the install's warehouse engine, whose empty seed load
+	// continuo-dbt runs in a release check's seed build (--empty-seed).
+	emptySeed string
 }
 
 var (
@@ -40,9 +43,11 @@ var (
 
 // New returns a Builder whose recipes run each project's dbt commands as
 // commands resolves them. A task's Job runs up to startTimeout plus the task's
-// own timeout, a release check leg's up to startTimeout plus legTimeout.
-func New(commands ports.CommandResolver, startTimeout, legTimeout time.Duration) *Builder {
-	return &Builder{commands: commands, startTimeout: startTimeout, legTimeout: legTimeout}
+// own timeout, a release check leg's up to startTimeout plus legTimeout. A
+// release check's seed build loads its seed with no rows the way of engine,
+// the install's warehouse engine.
+func New(commands ports.CommandResolver, startTimeout, legTimeout time.Duration, engine string) *Builder {
+	return &Builder{commands: commands, startTimeout: startTimeout, legTimeout: legTimeout, emptySeed: engine}
 }
 
 // jobDeadline is the deadline the recipe of a Job of mode carries, counted

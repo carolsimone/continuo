@@ -63,8 +63,28 @@ func seedMacrosCommand(work string, command []string, projectDir string, macros 
 	return append(append(argv, "--"), command...)
 }
 
-// overlayCommand is the team container's command of a compile or a seed build
-// that lays a fix's overlay over the project, with work as the workdir:
+// emptySeedCommand is the team container's command of a release check's seed
+// build, with work as the workdir: continuo-dbt copies the project directory
+// to the same absolute path under work, lays a fix's overlay over the copy
+// when overlay is true (as overlayCommand does), adds the empty seed load of
+// engine to the project dbt loads (projectDir, the relative --project-dir
+// command names, or the copy itself) and runs command there with
+// CONTINUO_SEED_LOAD_ROWS=none, so the seed's candidate table is created with
+// its types and no row.
+func emptySeedCommand(work string, command []string, projectDir, engine string, overlay bool) []string {
+	argv := []string{continuoDbtPath, "--workdir=" + work}
+	if overlay {
+		argv = append(argv, "--overlay="+overlayDir, "--delete-list="+overlayDeleteList)
+	}
+	argv = append(argv, "--empty-seed="+engine)
+	if projectDir != "" {
+		argv = append(argv, "--project-dir="+projectDir)
+	}
+	return append(append(argv, "--"), command...)
+}
+
+// overlayCommand is the team container's command of a compile that lays a
+// fix's overlay over the project, with work as the workdir:
 // continuo-dbt copies the project directory to the same absolute path under
 // work, lays the files the overlay initContainer laid out in overlayDir over
 // the copy, removes from the copy each path overlayDeleteList names (when the
