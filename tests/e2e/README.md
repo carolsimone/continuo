@@ -229,7 +229,20 @@ defaults to the commit and the time. With `STACK_PULL_REGISTRY` and
 `STACK_PULL_TAG` set, `setup.sh` pulls the `e2e` group instead of building;
 with `SKIP_IMAGE_BUILD=1` it uses the images already in the image store. In
 both cases it fails, naming each one, when an image of the `e2e` group is not
-in the image store. `tests/e2e/provision-k8s-test-env.sh` builds the images it
+in the image store. In pull mode, a pull that fails with a transient registry
+error (an unexpected status code, a reset connection, a timeout, a 5xx answer)
+is tried again after 5 s, then after 15 s. A pull that still fails, or that
+fails for another reason, fails `setup.sh`, naming each image, its tries and
+docker's last error. Docker's error is read with the image's reference, its
+repository and its tag left out, so a tag such as `ui-timeout-fix` matches no
+kind of error. When the registry
+does not hold an image (`manifest unknown`, or containerd's
+`failed to resolve reference …: not found`), the message adds that
+ci-sharded's images expire, so an expired one needs every job of its run
+re-run. When a pull
+could not run at all, it fails naming `xargs`' exit code; the error printed
+while pulling says why.
+`tests/e2e/provision-k8s-test-env.sh` builds the images it
 loads and pushes, the `provision` group of the same file. `scripts/check-stack-images.sh` (`make guards`) fails
 when `docker-bake.hcl` leaves out a service `docker-compose.yml` builds, tags
 one under another name than compose gives it, builds no image under a name
