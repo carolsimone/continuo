@@ -112,8 +112,9 @@ func TestE2E_SeedCheck_RefusesAValueTooLongAndATableThatHoldsRows(t *testing.T) 
 	assert.Equal(t, "ok", checks[seedCheckFits]["status"], "a seed whose values fit passes, its table empty")
 	require.Contains(t, checks, seedCheckLong)
 	assert.Equal(t, "failed", checks[seedCheckLong]["status"])
+	// The refusal names the column's type as the warehouse names it.
 	assert.Contains(t, checks[seedCheckLong]["detail"],
-		"column code, line 3: 'EURO' is 4 characters long, longer than varchar(3) allows")
+		"column code, line 3: 'EURO' is 4 characters long, longer than character varying(3) allows")
 	require.Contains(t, checks, seedCheckHooked)
 	assert.Equal(t, "failed", checks[seedCheckHooked]["status"])
 	assert.True(t, strings.Contains(checks[seedCheckHooked]["detail"].(string), "holds rows"),
