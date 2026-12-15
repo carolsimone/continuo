@@ -575,6 +575,7 @@ Each stream entry is one event between components. The entries are removed by de
 |---|---|---|---|---|
 | `continuo:uisession:<session id>` | A signed-in person's session: their user id, email address, name and role | Until 8 hours idle or 24 hours old (`AUTH_SESSION_IDLE_TTL`, `AUTH_SESSION_MAX_TTL`) | The UI | Redis expires it; signing out deletes it |
 | `continuo:llmcache:<key>` | The model's answer to one remediation request: the proposed content, the file it edits and its rationale | `LLM_CACHE_TTL` (default 1 hour) | agent-remediation | Redis expires it |
+| `continuo:attempt-output:{<attempt id>}`, and the same key followed by ":held" | What the containers of a running attempt print, as the worker sends it live: the same bytes as the container's log, so it holds whatever the job prints, SQL and data values included, with each container's start and end; the hash beside it says how far each container's output is held | The latest 2 MiB of an attempt's printed output, until 1 hour after its last piece | execution-controller, which serves it on its internal port to the UI, which shows it to any signed-in person | Redis expires both keys; the oldest entries go first once an attempt printed more than 2 MiB |
 | `continuo:agent-chat:ratelimit:<user id>` | The times of a person's recent chat messages, to limit how many they send | 1 minute | agent-chat | Redis expires it |
 
 ## Outside continuo's stores

@@ -982,6 +982,52 @@ Rules:
   tab shows the contract as YAML in `.log-block.contract-yaml`, which drops
   the margin, border and radius and scrolls past 480px.
 
+### Live output
+
+A running attempt's output, as its containers print it (`LiveOutputPanel`).
+It is the Log block's live form: open by default, with no toggle and no
+link-out, since the full log exists only once the attempt ended.
+
+```jsx
+<div className="live-output">
+  <div className="live-output__head">
+    <span className="section-header__title">Live output</span>
+    <span className="nodes-ts">accepted …</span>
+    {/* the attempt's end: a .pill-sm in its status colour */}
+  </div>
+  {/* the worker's connection down: an .info-strip--warning */}
+  <div className="live-output__container">
+    <div className="live-output__container-head">
+      <code>dbt-job</code><span className="nodes-ts">started …</span>
+      <span className="pill-sm pill-sm--running">running</span>
+    </div>
+    <pre className="log-block live-output__text">…</pre>
+  </div>
+</div>
+```
+
+```css
+.live-output { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; }
+.live-output__head { display: flex; align-items: center; gap: 10px; }
+.live-output__container-head { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.live-output__text { margin-top: 4px; max-height: 320px; }
+.live-output__cut { color: #94a3b8; }
+```
+
+Rules:
+
+- One `.log-block` per container, in the order the containers started,
+  under a row with its name in `<code>`, its start, and a pill: `running`
+  (`.pill-sm--running`), `exit 0` (`.pill-sm--succeeded`) or
+  `exit <n> · <reason>` (`.pill-sm--failed`).
+- The block keeps its newest line in view while the reader has not
+  scrolled up; scrolling up stops that until the reader is back at the end.
+- Output the buffer no longer held reads `… earlier output cut …` at the
+  top, or `… output cut …` where it was, in `.live-output__cut`.
+- The worker's connection down is an `.info-strip--warning`
+  (`Connection to worker <id> down since <time>`); waiting for the attempt
+  to start, or an attempt that printed nothing, is an `.info-strip--neutral`.
+
 ## Project accents and grouped rows
 
 The run detail page groups both of its panels by project. Two patterns

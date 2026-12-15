@@ -85,8 +85,11 @@ This covers the
 streams, the dead-letter streams (`continuo:consumer.dead_letter:v1`,
 `continuo:outbox.dead_letter:v1`) and the plain keys: the ui's login sessions
 (`continuo:uisession:<id>`), agent-chat's rate-limit windows
-(`continuo:agent-chat:ratelimit:<user>`) and agent-remediation's LLM response
-cache (`continuo:llmcache:<hash>`).
+(`continuo:agent-chat:ratelimit:<user>`), agent-remediation's LLM response
+cache (`continuo:llmcache:<hash>`) and execution-controller's live buffer of
+the running attempts' output (`continuo:attempt-output:{<attempt>}`, a stream
+of plain entries, read with `XREAD` by no consumer group, and its hash
+`…:held`, see `components/execution-controller.md`, "Live buffer").
 Consumer group names carry no prefix.
 The
 generator emits the prefix as `streams.KeyPrefix` (Go),

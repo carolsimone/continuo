@@ -39,7 +39,7 @@ type Config struct {
 	// after one failed; each failure in a row doubles it, up to RetryMaxWait.
 	RetryWait    time.Duration
 	RetryMaxWait time.Duration
-	// EndWait is how long a follower whose log stream ended waits for a read
+	// EndWait is how long a follower whose followed log ended waits for a read
 	// that shows its container ended before it opens the log again.
 	EndWait time.Duration
 }
@@ -216,7 +216,7 @@ func (s *Service) follow(ctx context.Context, fl *follower) {
 // send sends fl's output on call from storedUpTo, the position
 // execution-controller holds, until the container's end: it drops what of the
 // held chunk execution-controller holds, sends the rest, then sends each
-// chunk it reads from the log. A log stream that ends before a read shows the
+// chunk it reads from the log. A followed log that ends before a read shows the
 // container ended, or that breaks, is opened again at the position read.
 func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall, storedUpTo uint64, pos *position) error {
 	if pos.pending != nil {
@@ -316,13 +316,19 @@ func (s *Service) open(ctx context.Context, fl *follower, pos *position, at uint
 
 // skip reads pos's log up to the position at, dropping what it reads.
 func skip(pos *position, at uint64) error {
-	if pos.read >= at {
-		return nil
-	}
-	n, err := io.CopyN(io.Discard, pos.log, int64(at-pos.read))
-	pos.read += uint64(n)
-	if err != nil {
-		return fmt.Errorf("read past the output sent already: %w", err)
+	buf := make([]byte, workerprotocol.OutputChunkBytes)
+	for pos.read < at {
+		chunk := buf
+		if left := at - pos.read; left < uint64(len(chunk)) {
+			chunk = chunk[:left]
+		}
+		n, err := pos.log.Read(chunk)
+		if n > 0 {
+			pos.read += uint64(n)
+		}
+		if err != nil {
+			return fmt.Errorf("read past the output sent already: %w", err)
+		}
 	}
 	return nil
 }

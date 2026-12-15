@@ -98,9 +98,9 @@ func NewLiveOutputBuffer(client goredis.Cmdable, maxBytes int, ttl time.Duration
 	return &LiveOutputBuffer{client: client, maxBytes: maxBytes, ttl: ttl}
 }
 
-// liveOutputKeys are the attempt's stream and hash. The braces make both
-// keys of one attempt live in the same slot of a Redis cluster, which the
-// script needs.
+// liveOutputKeys are the attempt's stream and hash. The braces make a Redis
+// cluster hash both keys of one attempt alike, so they live on one node, as
+// the script needs.
 func liveOutputKeys(attempt uuid.UUID) (stream, held string) {
 	stream = pkgredis.Key(liveOutputPrefix + "{" + attempt.String() + "}")
 	return stream, stream + ":held"

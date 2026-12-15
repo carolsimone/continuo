@@ -2072,6 +2072,55 @@ Step by step:
 - execution-controller refuses a worker that speaks only an older protocol, whose Claim names no Job to adopt (`protocol_unsupported`, see "Worker port" in `components/execution-controller.md`), since such a worker would answer `unknown_attempt` while the Job's pod still runs.
 - A launch an earlier execution-controller had in progress when it stopped, whose Job it created and never recorded, left its row `reserved` with no worker: the upgrade's migration `V13` makes that row `starting`, or `terminating` with the stop recorded when its run was cancelled, so step 1 claims it, and the worker adopts the Job, or answers `unknown_attempt` when that launch created none.
 
+## 22. A Running Node's Output Reaches a Viewer
+
+While a node runs, the worker sends what each of its containers prints, and a person on the node's page or in the run's view sees each line within a second.
+The output passes through a Redis buffer that only viewers read; the attempt's log the worker delivers at its end does not depend on it.
+
+```mermaid
+sequenceDiagram
+  participant K as Kubernetes (the worker's cluster)
+  participant W as worker
+  participant EC as execution-controller (any instance)
+  participant R as Redis
+  participant PG as Postgres continuo_execution
+  participant UI as ui
+  participant B as browser
+
+  W->>K: follow the log of each started container of the recipe (pods/log, follow)
+  W->>EC: Output(attempt, container, started at)
+  EC->>PG: is the attempt the worker's? (deployments, no lock)
+  EC->>R: take the start (Lua script)
+  EC-->>W: OutputAnswer(stored up to, ended)
+  loop as the container prints
+    K-->>W: the next bytes of the log
+    W->>EC: OutputChunk(offset, data), at most 16 KiB
+    EC->>R: take the bytes past what the hash holds, keep the latest 2 MiB, expire in 1 h
+  end
+  W->>EC: OutputChunk(end: exit code, reason)
+  B->>UI: WebSocket /ws/attempt-output?task=…&attempt=…&after=<last cursor>
+  UI->>EC: WatchOutput(task, attempt, after) on the internal port
+  EC->>PG: the production attempt of (task, attempt), every 2 s with its worker's lease (no lock)
+  EC->>R: XREAD after the cursor, waiting up to 1 s
+  EC-->>UI: accepted, connection, container_started, printed, container_ended (each entry with its cursor)
+  UI-->>B: JSON frames
+  Note over EC: once the attempt's last report ended and its containers' ends are in (or 5 s passed)
+  EC-->>UI: ended(status), then the call ends
+  UI-->>B: ended, then the socket closes
+```
+
+Step by step:
+
+1. The worker follows each container of the recipe that started, init or main, but its own stage steps, and opens one `Output` call per container on its connection (`components/worker.md`, "Live output").
+2. execution-controller refuses an attempt that is not the worker's, takes the container's start into the live buffer and answers how many bytes of the container it holds, so a worker that opens a new call sends from there (`components/execution-controller.md`, "Worker port", Live output).
+3. Each chunk goes into the buffer once, at its byte position; the buffer keeps an attempt's latest 2 MiB of printed bytes, for an hour after its last piece (`components/execution-controller.md`, "Live buffer").
+4. A viewer's browser opens `/ws/attempt-output`, and the ui opens one `WatchOutput` call for it (`components/ui.md`, "WebSockets").
+5. The watch sends what the buffer holds after the viewer's cursor, then each new entry, with the worker's acceptance and its connection, and, once the attempt ended, its status.
+6. A viewer whose socket closes opens it again with the cursor of the last entry it took, so it neither misses nor repeats output.
+
+- The worker reads a container's log only as fast as it sends it, and each `Output` call has its own flow control on the worker's connection, so a flood of output never holds back an intent.
+- Any execution-controller instance takes a worker's output and serves a watch, since every instance reads the same Postgres and Redis.
+
 ## Why These Diagrams Are Not Enough On Their Own
 
 These diagrams show timing and ordering well, but they do not fully show:
