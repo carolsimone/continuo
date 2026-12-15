@@ -90,6 +90,24 @@ if out="$(run_guard "$tmp/none" 2>&1)"; then
 fi
 case "$out" in *"no tracked go.mod found"*) ;; *) echo "FAIL: the failure must say no go.mod was found; got: $out"; exit 1 ;; esac
 
+# 5b. A go.mod at the repository root is a module like any other: a broken root
+# module fails even when another module builds, and a root module alone is
+# found and passes.
+new_repo "$tmp/root"
+add_module "$tmp/root" . root
+add_module "$tmp/root" sub sub
+printf 'package main\n\nvar _ = helper{}\n' > "$tmp/root/use.go"
+printf 'package main\n\ntype helper struct{}\n' > "$tmp/root/helper_test.go"
+track "$tmp/root"
+if out="$(run_guard "$tmp/root" 2>&1)"; then
+  echo "FAIL: a broken root module must fail"; exit 1
+fi
+case "$out" in *"module '.'"*"use.go:"*) ;; *) echo "FAIL: the failure must name the root module and use.go; got: $out"; exit 1 ;; esac
+new_repo "$tmp/rootonly"
+add_module "$tmp/rootonly" . rootonly
+track "$tmp/rootonly"
+run_guard "$tmp/rootonly" >/dev/null || { echo "FAIL: a repository whose only module is at the root must pass"; exit 1; }
+
 # 6. The cgo rule: on macOS the build runs without cgo unless the caller sets
 # CGO_ENABLED; elsewhere it leaves the host's default. The module builds only
 # with cgo on (its one definition sits behind the cgo build tag, with no C in
@@ -99,7 +117,7 @@ add_module "$tmp/cgo" svc svc
 printf 'package main\n\nvar _ = mode()\n' > "$tmp/cgo/svc/use.go"
 printf '//go:build cgo\n\npackage main\n\nfunc mode() string { return "cgo" }\n' > "$tmp/cgo/svc/cgo.go"
 track "$tmp/cgo"
-host_default="$(env -u CGO_ENABLED go env CGO_ENABLED)"
+host_default="$(cd "$tmp/cgo/svc" && env -u CGO_ENABLED GOWORK=off go env CGO_ENABLED)"
 if HOST_OS=Darwin env -u CGO_ENABLED bash "$here/check-go-build.sh" "$tmp/cgo" >/dev/null 2>&1; then
   echo "FAIL: on macOS the guard must build without cgo"; exit 1
 fi

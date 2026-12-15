@@ -38,7 +38,7 @@ workspace_members() {
 }
 
 members="$(workspace_members)"
-modules="$(git ls-files -- '*go.mod' | awk -F/ '$NF == "go.mod"' | sed 's#/\{0,1\}go\.mod$##')"
+modules="$(git ls-files -- '*go.mod' | awk -F/ '$NF == "go.mod"' | while IFS= read -r f; do dirname "$f"; done)"
 
 if [ -z "$modules" ]; then
   echo "check-go-build: no tracked go.mod found under ${REPO_ROOT}" >&2
@@ -61,9 +61,8 @@ fail=0
 count=0
 for m in $modules; do
   count=$((count + 1))
-  dir="${m:-.}"
-  if ! out="$(build_module "$dir")"; then
-    echo "check-go-build: module '${dir}' does not build without its test files (go build ./...):" >&2
+  if ! out="$(build_module "$m")"; then
+    echo "check-go-build: module '${m}' does not build without its test files (go build ./...):" >&2
     echo "$out" | head -20 >&2
     echo "  A compile error that go vet and go test do not show usually means a non-test file uses a name only a _test.go file declares; move that declaration into a non-test file." >&2
     fail=1
