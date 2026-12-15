@@ -2,13 +2,15 @@ package llm
 
 import "github.com/carolsimone/continuo/agent-remediation/domain/prompt"
 
-// objectSchema is the JSON-Schema object describing a forced tool's
-// parameters. Anthropic calls it input_schema and OpenAI calls it parameters,
-// but the document itself is identical, so both adapters marshal this one type.
+// objectSchema is the JSON-Schema object describing a tool's parameters.
+// Anthropic calls it input_schema and OpenAI calls it parameters, but the
+// document itself is identical, so both adapters marshal this one type.
+// AdditionalProperties is set only on a closed schema (closedSchema).
 type objectSchema struct {
-	Type       string               `json:"type"`
-	Properties map[string]paramProp `json:"properties"`
-	Required   []string             `json:"required"`
+	Type                 string               `json:"type"`
+	Properties           map[string]paramProp `json:"properties"`
+	Required             []string             `json:"required"`
+	AdditionalProperties *bool                `json:"additionalProperties,omitempty"`
 }
 
 // paramProp is one property of a JSON-Schema object. Items is set only for an
@@ -53,4 +55,21 @@ func propertyNames(params []prompt.ToolParam) []string {
 		names = append(names, p.Name)
 	}
 	return names
+}
+
+// closedSchema is s with every object in it closed to the properties it
+// names (additionalProperties false), the form a strict tool's schema takes.
+func closedSchema(s objectSchema) objectSchema {
+	closed := false
+	s.AdditionalProperties = &closed
+	props := make(map[string]paramProp, len(s.Properties))
+	for name, prop := range s.Properties {
+		if prop.Items != nil {
+			items := closedSchema(*prop.Items)
+			prop.Items = &items
+		}
+		props[name] = prop
+	}
+	s.Properties = props
+	return s
 }

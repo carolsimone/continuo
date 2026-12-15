@@ -187,7 +187,9 @@ func (p *openaiProvider) buildRequest(req ports.ProposeRequest) ([]byte, error) 
 	return json.Marshal(wireReq)
 }
 
-// parseResponse reads the OpenAI chat-completions response and extracts the propose_fix arguments.
+// parseResponse reads the OpenAI chat-completions response and extracts the
+// propose_fix arguments. Every answer it parses is a fix, which ends with
+// StopToolUse.
 func (p *openaiProvider) parseResponse(r io.Reader) (ports.ProposeResult, error) {
 	var resp openaiResponse
 	if err := json.NewDecoder(r).Decode(&resp); err != nil {
@@ -219,6 +221,8 @@ func (p *openaiProvider) parseResponse(r io.Reader) (ports.ProposeResult, error)
 		SuspectedRootCauseNode: args.SuspectedRootCauseNode,
 		Model:                  p.model,
 		Usage:                  ports.TokenUsage{Input: resp.Usage.PromptTokens, Output: resp.Usage.CompletionTokens},
+		StopReason:             ports.StopToolUse,
+		RefusalCategory:        ports.RefusalNone,
 	}, nil
 }
 

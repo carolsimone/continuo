@@ -9,6 +9,7 @@ package step
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/carolsimone/continuo/agent-remediation/domain/fix"
@@ -73,7 +74,14 @@ type ContextOutput struct {
 	Decline  string
 }
 
-// Model is the handle the runner gives a prompt step for its model call.
+// ErrModelRefused is the error a Model returns for a Model refusal: the model
+// provider declined to answer the request, for its own safety reasons. A
+// prompt step returns it, wrapped or not, and the runner hands the cluster
+// over with model_refused.
+var ErrModelRefused = errors.New("the model provider refused the request")
+
+// Model is the handle the runner gives a prompt step for its model call. It
+// returns ErrModelRefused for a Model refusal.
 type Model interface {
 	Propose(ctx context.Context, req prompt.ProposeRequest) (ports.ProposeResult, error)
 }

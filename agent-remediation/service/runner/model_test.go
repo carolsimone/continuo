@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -55,26 +56,50 @@ func TestModel_RecordsTheLastRequestAndAnswer(t *testing.T) {
 	assert.Equal(t, ports.ProposeResult{Rationale: "two", Cached: true}, m.lastAnswer, "a replayed answer is recorded like any other")
 }
 
-// The tokens of a call count when it returns, and a call that fails or that the
-// response cache answers counts none.
-func TestModel_CountsTheTokensOfEachCallTheModelAnswered(t *testing.T) {
-	type tokens struct{ in, out int }
-	var counted []tokens
+// Each answer the model gave counts when its call returns, an AnswerError's
+// answer among them, and a call that fails otherwise or that the response
+// cache answers counts none.
+func TestModel_CountsEachAnswerTheModelGave(t *testing.T) {
+	var counted []ports.ProposeResult
+	cutOff := &ports.AnswerError{StopReason: ports.StopMaxTokens, Model: "m", Usage: ports.TokenUsage{Input: 5, Output: 9}}
 	p := &scriptedProvider{
 		answers: []ports.ProposeResult{
 			{Usage: ports.TokenUsage{Input: 100, Output: 20}},
 			{Usage: ports.TokenUsage{Input: 100, Output: 20}, Cached: true},
 			{Usage: ports.TokenUsage{Input: 7, Output: 3}},
 		},
-		errs: []error{nil, nil, errors.New("boom"), nil},
+		errs: []error{nil, nil, errors.New("boom"), fmt.Errorf("anthropic: %w", cutOff), nil},
 	}
-	m := newModel(p, uuid.New(), 1, 1, 1, promptlog.Failure{}, func(in, out int) { counted = append(counted, tokens{in, out}) })
+	m := newModel(p, uuid.New(), 1, 1, 1, promptlog.Failure{}, func(res ports.ProposeResult) { counted = append(counted, res) })
 
-	for range 4 {
+	for range 5 {
 		_, _ = m.Propose(context.Background(), prompt.ProposeRequest{User: "u"})
 	}
 
-	assert.Equal(t, []tokens{{100, 20}, {7, 3}}, counted, "the replayed answer and the failed call count none")
+	assert.Equal(t, []ports.ProposeResult{
+		{Usage: ports.TokenUsage{Input: 100, Output: 20}},
+		{Model: "m", Usage: ports.TokenUsage{Input: 5, Output: 9}, StopReason: ports.StopMaxTokens, RefusalCategory: ports.RefusalNone},
+		{Usage: ports.TokenUsage{Input: 7, Output: 3}},
+	}, counted, "the replayed answer and the failed call count none")
+	assert.Equal(t, 212, m.tokensIn, "every answer's tokens are the step's")
+	assert.Equal(t, 52, m.tokensOut)
+}
+
+// A Model refusal is recorded as the step's last call and its refusal, and
+// the step is told ErrModelRefused.
+func TestModel_ARefusalIsKeptAndTheStepToldSo(t *testing.T) {
+	refused := ports.ProposeResult{Model: "m", StopReason: ports.StopRefusal, RefusalCategory: "bio"}
+	m := newTestModel(&scriptedProvider{answers: []ports.ProposeResult{refused}})
+	req := prompt.ProposeRequest{User: "u"}
+
+	_, err := m.Propose(context.Background(), req)
+
+	require.ErrorIs(t, err, step.ErrModelRefused)
+	require.NotNil(t, m.refusal)
+	assert.Equal(t, refused, *m.refusal)
+	assert.Equal(t, req, m.lastRequest)
+	assert.Equal(t, refused, m.lastAnswer)
+	assert.Equal(t, 1, m.calls)
 }
 
 func TestModel_AFailedCallLeavesTheLastCallAsItWas(t *testing.T) {

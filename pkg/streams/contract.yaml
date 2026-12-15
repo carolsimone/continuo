@@ -451,6 +451,9 @@ vocabularies:
       - value: check_rejected
         const: CheckRejected
         description: the install asks a person to approve a fix's release check before it runs (agentRemediation.approveBeforeCheck), and a person rejected it, so the drafts never ran and the remediation ended.
+      - value: model_refused
+        const: ModelRefused
+        description: the model provider declined to answer the prompt for the node, for its own safety reasons (a Model refusal), so no draft came of it and the request is not sent again.
 
   - name: approver_source
     const: ApproverSource

@@ -335,7 +335,8 @@ The budget applies per release per round.
 |---|---|
 | independent cluster, `node_type` is `dbt-test`, or no type matches | members `skipped` with `no_type` when the try opens |
 | a context step declines (no source, no file path, no repository mapping, a file over the reader's cap) | cluster ends by its shape with `declined` |
-| step error (model, a non-404 read) | counted as a failure of the step and run again; five in a row end the remediation as a `system_failure` |
+| the model provider refuses the prompt step's request (a Model refusal), in any draft | cluster ends by its shape with `model_refused`, and the request is not sent again |
+| step error (model, a non-404 read, an answer cut off at the token limit or with no call of the tool) | counted as a failure of the step and run again; five in a row end the remediation as a `system_failure` |
 | cluster `shared_upstream` ended without a draft | **fallback**: each member becomes a cluster of its own |
 | cluster `cross_project_upstream` ended without a draft | members `skipped` ("change lives in project X; own-project fix cannot ship before it"), **no fallback** |
 | the last draft refused by pre-flight | members `failed`, `drafts_spent`, first finding as the reason |
@@ -417,9 +418,19 @@ showed it (section 15, "What reaches the model").
 
 ## 8. LLM calls and prompts
 
-All providers (`anthropic`, `openai`, `openai-compatible`) make a **single-shot,
-non-streaming, forced tool call**, `max_tokens` 16000
+Every provider makes **one request per call** that offers the prompt step's tool
 (`AR/adapters/llm/`).
+The OpenAI providers (`openai`, `openai-compatible`) force the tool and make one
+plain request, `max_tokens` 16000, bounded by 120 seconds.
+The Anthropic provider supports the current Claude models (Haiku 5.5, Sonnet 5.5,
+Opus 5.5 and Fable 5.2), which refuse a forced tool: it offers a `strict` tool with
+`tool_choice` `auto`, asks for adaptive thinking at effort `high`, allows
+`max_tokens` 64000 and streams the answer, stopping a request that sends no data
+for 60 seconds.
+A Model refusal (`stop_reason` `refusal`) hands the cluster over with
+`model_refused` and is not sent again; an answer cut off at the token limit or with
+no call of the tool fails the step, which runs again
+(`docs/arch/components/agent-remediation.md`, "LLM Integration").
 There is no tool-using loop; the model cannot read
 anything it was not handed.
 A Redis cache keyed `sha256(model|idempotencyKey|request)`
@@ -711,6 +722,7 @@ The full description is
 | try | otherwise | try `drafting`; each node settled for good is a cluster already handed over, and the rest is grouped into clusters as in section 5 |
 | cluster | target is a dbt test, or no listed type matches | handed over when the try opens, members `skipped` with `no_type` |
 | cluster | a context step, or the model, declines | the cluster ends by its shape with `declined` |
+| cluster | the model provider refuses the prompt step's request (a Model refusal) | the cluster ends by its shape with `model_refused`, and no request of it is sent again |
 | try | a checked draft, rebuilt from the journal before the cross-cluster checks and the gate, edits a file outside the edit scope (a draft checked by a runner of an earlier release) | flow-level check row `edit_out_of_scope`, the try fails as on a cross-cluster check's finding, members `unverifiable_edits` |
 | cluster | the draft changes, writes or moves away a file outside the edit scope (a CI file, a file that builds the project's image, a dependency list, a connection profile or a file under `.continuo/`; `dbt_project.yml` stays inside), whatever the type lists | pre-flight finding `edit_out_of_scope`, the pass's first, decided like any other finding of the pass |
 | cluster | the draft holds a placeholder the model was never shown, a placeholder for a value only a log held (in a file or a path), or a redaction marker its file did not hold | pre-flight finding `unknown_placeholder`, decided like any other finding of the pass |
@@ -838,12 +850,12 @@ The series are in
 Every node the runner leaves to a human carries a code of the `handover_reason` vocabulary
 on its outcome, beside its message: `classifier_infra` or `classifier_unhealable_parse` for a node the
 trigger marks unfixable (`skipped`, no model call, the failure's key error line as its message, cleaned of credentials and email addresses), `no_type`, `declined` (a step that gives no reason reads
-`step <name> declined the fix`), `drafts_spent`, `no_repository`, `unverifiable_edits`, and on
+`step <name> declined the fix`), `model_refused` (the model provider refused the prompt step's request), `drafts_spent`, `no_repository`, `unverifiable_edits`, and on
 the round's `handed_over` hand-over row, written once its tries are spent, `tries_spent` or `unverifiable_edits`, with the message `tried <n>
 times; the last try failed: <why>` (`tried 1 time` when n is 1).
 A cross-project cluster's members keep the code of what ended the
-upstream fix, `declined` or `drafts_spent`.
-A node settled with `declined`, `no_type` or a
+upstream fix, `declined`, `model_refused` or `drafts_spent`.
+A node settled with `declined`, `model_refused`, `no_type` or a
 classifier code is carried into every later try as a cluster already handed over and is never grouped
 again; a `drafts_spent` node is grouped again in the next try.
 A trigger whose every node is

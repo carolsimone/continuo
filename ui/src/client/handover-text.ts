@@ -16,4 +16,6 @@ export const HANDOVER_TEXT: Record<HandoverReason, string> = {
   no_repository: 'The release names no repository, so no fix can be opened.',
   unverifiable_edits: "The agent's edits could not be checked by a release. Fix it in the repository.",
   check_rejected: 'A person rejected the release check of the fix, so the fix never ran. Fix it in the repository.',
+  model_refused: 'Model refusal: the model provider declined to propose a fix for this node, for its own safety reasons. '
+    + 'Fix the node by hand, or set another model in llm.model and push the release again.',
 };

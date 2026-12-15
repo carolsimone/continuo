@@ -183,6 +183,8 @@ func sampleAnswer() ports.ProposeResult {
 		Model:                  "model-1",
 		Usage:                  ports.TokenUsage{Input: 100, Output: 20},
 		Cached:                 true,
+		StopReason:             ports.StopToolUse,
+		RefusalCategory:        ports.RefusalNone,
 	}
 }
 

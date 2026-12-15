@@ -61,6 +61,8 @@
     "model": "model-1",
     "input_tokens": 100,
     "output_tokens": 20,
-    "cached": true
+    "cached": true,
+    "stop_reason": "tool_use",
+    "refusal_category": "none"
   }
 }

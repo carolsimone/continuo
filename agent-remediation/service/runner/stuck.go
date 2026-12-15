@@ -89,7 +89,7 @@ func (e stuckEnder) endIfStuck(ctx context.Context, id uuid.UUID, owner string) 
 	if err := u.Commit(); err != nil {
 		return false, fmt.Errorf("commit: %w", err)
 	}
-	e.metrics.SystemFailure(rem.Flow, string(why.kind))
+	e.metrics.SystemFailure(rem.TenantID, rem.Flow, string(why.kind))
 	e.logger.Error("remediation ended as a system failure; its trigger is dead-lettered, and a redrive resumes it",
 		"remediation", id, "tenant", rem.TenantID, "release", rem.ReleaseID, "round", rem.Round,
 		"trigger_message_id", rem.TriggerMessageID, "reason", why.reason)

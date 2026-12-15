@@ -1,6 +1,6 @@
 // Package promptlog provides a logging decorator over the LLMProvider port that
 // records the full prompt agent-remediation sends to the model — the system
-// prompt, the user content, the forced tool, and (when the runner stamps it on
+// prompt, the user content, the tool it offers, and (when the runner stamps it on
 // the context) the failure it addresses. Nothing else captures this: the
 // caching decorator stores only the completion, and only the corrected source
 // and its diff are persisted as artifacts, so without this there is no record of
@@ -68,7 +68,7 @@ func New(provider ports.LLMProvider, logger *slog.Logger) *LoggingLLMProvider {
 	return &LoggingLLMProvider{provider: provider, logger: logger}
 }
 
-// Propose logs the full prompt — the forced tool, the system prompt, and the
+// Propose logs the full prompt — the tool, the system prompt, and the
 // user content, with the failure identity when the context carries it — then
 // delegates to the wrapped provider. The result and any error pass through
 // unchanged; logging never alters the call's outcome.

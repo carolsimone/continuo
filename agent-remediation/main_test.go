@@ -750,3 +750,17 @@ func TestMain_NoInstallFilesLoadsTheBuiltIns(t *testing.T) {
 	assert.Equal(t, want, got)
 	assert.Empty(t, buf.String())
 }
+
+// The Anthropic provider's client has no limit on the whole request, which
+// its idle limit and the step's limit bound instead, and the OpenAI providers'
+// client keeps the fixed request limit.
+func TestMain_LLMClientLimitsTheWholeRequestOnlyForOpenAI(t *testing.T) {
+	if got := llmHTTPClient("anthropic").Timeout; got != 0 {
+		t.Errorf("the anthropic client's timeout is %s, want none", got)
+	}
+	for _, p := range []string{"openai", "openai-compatible"} {
+		if got := llmHTTPClient(p).Timeout; got != llmClientTimeout {
+			t.Errorf("the %s client's timeout is %s, want %s", p, got, llmClientTimeout)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package runner_test
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -25,14 +26,17 @@ import (
 )
 
 // recordedMetrics keeps every sample the runner counts, each as a
-// slash-joined string of its labels, in the order it was counted.
+// slash-joined string of its labels but the tenant, in the order it was
+// counted, and the tenant of every sample.
 type recordedMetrics struct {
 	mu       sync.Mutex
+	tenants  map[string]int
 	tries    []string
 	drafts   []string
 	outcomes []string
 	failures []string
 	tokens   []string
+	answers  []string
 	stages   []string
 	// stageTime is the duration of each stage sample, by the same string.
 	stageTime map[string][]time.Duration
@@ -40,20 +44,33 @@ type recordedMetrics struct {
 
 var _ ports.RemediationMetrics = (*recordedMetrics)(nil)
 
-func (m *recordedMetrics) add(into *[]string, parts ...string) {
+func (m *recordedMetrics) add(tenant string, into *[]string, parts ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.tenants == nil {
+		m.tenants = map[string]int{}
+	}
+	m.tenants[tenant]++
 	*into = append(*into, strings.Join(parts, "/"))
 }
 
-func (m *recordedMetrics) Try(flow, typ, result string)   { m.add(&m.tries, flow, typ, result) }
-func (m *recordedMetrics) Draft(flow, typ, result string) { m.add(&m.drafts, flow, typ, result) }
-func (m *recordedMetrics) Outcome(flow, typ, outcome, reason string) {
-	m.add(&m.outcomes, flow, typ, outcome, reason)
+func (m *recordedMetrics) Try(tenant, flow, typ, result string) {
+	m.add(tenant, &m.tries, flow, typ, result)
 }
-func (m *recordedMetrics) SystemFailure(flow, reason string) { m.add(&m.failures, flow, reason) }
-func (m *recordedMetrics) Stage(flow, typ, stage string, d time.Duration) {
-	m.add(&m.stages, flow, typ, stage)
+func (m *recordedMetrics) Draft(tenant, flow, typ, result string) {
+	m.add(tenant, &m.drafts, flow, typ, result)
+}
+func (m *recordedMetrics) Outcome(tenant, flow, typ, outcome, reason string) {
+	m.add(tenant, &m.outcomes, flow, typ, outcome, reason)
+}
+func (m *recordedMetrics) SystemFailure(tenant, flow, reason string) {
+	m.add(tenant, &m.failures, flow, reason)
+}
+func (m *recordedMetrics) Answer(tenant, flow, typ, model, stopReason, category string) {
+	m.add(tenant, &m.answers, flow, typ, model, stopReason, category)
+}
+func (m *recordedMetrics) Stage(tenant, flow, typ, stage string, d time.Duration) {
+	m.add(tenant, &m.stages, flow, typ, stage)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.stageTime == nil {
@@ -62,8 +79,15 @@ func (m *recordedMetrics) Stage(flow, typ, stage string, d time.Duration) {
 	key := strings.Join([]string{flow, typ, stage}, "/")
 	m.stageTime[key] = append(m.stageTime[key], d)
 }
-func (m *recordedMetrics) Tokens(flow, typ, direction string, n int) {
-	m.add(&m.tokens, flow, typ, direction, fmt.Sprint(n))
+func (m *recordedMetrics) Tokens(tenant, flow, typ, direction string, n int) {
+	m.add(tenant, &m.tokens, flow, typ, direction, fmt.Sprint(n))
+}
+
+// gotTenants is how many samples each tenant carried.
+func (m *recordedMetrics) gotTenants() map[string]int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.tenants)
 }
 
 // snapshot returns a copy of one list of samples.
@@ -78,6 +102,7 @@ func (m *recordedMetrics) gotDrafts() []string   { return m.snapshot(&m.drafts) 
 func (m *recordedMetrics) gotOutcomes() []string { return m.snapshot(&m.outcomes) }
 func (m *recordedMetrics) gotFailures() []string { return m.snapshot(&m.failures) }
 func (m *recordedMetrics) gotTokens() []string   { return m.snapshot(&m.tokens) }
+func (m *recordedMetrics) gotAnswers() []string  { return m.snapshot(&m.answers) }
 func (m *recordedMetrics) gotStages() []string   { return m.snapshot(&m.stages) }
 
 // durations is the durations of the samples of one stage.
@@ -741,6 +766,96 @@ func TestRemediationMetrics_TypeLabelComesFromTheLoadedFiles(t *testing.T) {
 	assert.True(t, seen["dbt-compile"], "a cluster's steps are under its type")
 	assert.True(t, seen["none"], "a node no type matched is none")
 	assert.True(t, seen[""], "a step of the flow itself has no type")
-	assert.Contains(t, body, `continuo_remediation_outcomes_total{component="agent-remediation",flow="rejected-release",outcome="handed_over",reason="no_type",type="none"} 1`)
-	assert.Contains(t, body, `continuo_remediation_outcomes_total{component="agent-remediation",flow="rejected-release",outcome="fixed",reason="",type="dbt-compile"} 2`)
+	assert.Contains(t, body, `continuo_remediation_outcomes_total{component="agent-remediation",flow="rejected-release",outcome="handed_over",reason="no_type",tenant="default",type="none"} 1`)
+	assert.Contains(t, body, `continuo_remediation_outcomes_total{component="agent-remediation",flow="rejected-release",outcome="fixed",reason="",tenant="default",type="dbt-compile"} 2`)
+}
+
+// Every series carries the tenant the remediation records.
+func TestRunner_EverySampleCarriesTheTenant(t *testing.T) {
+	m := &recordedMetrics{}
+	h := newHarness(t, withMetrics(m), withTries(1))
+	trig := trigger("compile", compileNode("svc-a"))
+	trig.TenantID = "acme"
+	id := h.accept(trig)
+	require.NoError(t, h.runner.Drive(ctx, id))
+	h.failGate(id, "svc-a")
+
+	got := m.gotTenants()
+	assert.Equal(t, []string{"acme"}, slices.Collect(maps.Keys(got)))
+	assert.Positive(t, got["acme"])
+	assert.NotEmpty(t, m.gotTries())
+	assert.NotEmpty(t, m.gotOutcomes())
+	assert.NotEmpty(t, m.gotStages())
+	assert.NotEmpty(t, m.gotTokens())
+	assert.NotEmpty(t, m.gotAnswers())
+}
+
+// Each model call the model answered counts once, with the model, how the
+// answer ended and its refusal category: a fix as tool_use, a Model refusal
+// as refusal with its category, and an answer with no fix by its stop reason.
+// A refusal counts as the try result and the hand-over reason
+// model_refused.
+func TestRunner_CountsEachModelAnswerByHowItEnded(t *testing.T) {
+	t.Run("a fix and a refusal", func(t *testing.T) {
+		m := &recordedMetrics{}
+		h := newHarness(t, withMetrics(m), withTries(1))
+		h.llm.answer = func(req prompt.ProposeRequest) ports.ProposeResult {
+			if strings.Contains(req.User, "services/svc-a/") {
+				return refusal(req)
+			}
+			r := fixAnswer(req)
+			r.StopReason, r.RefusalCategory = ports.StopToolUse, ports.RefusalNone
+			return r
+		}
+		id := h.accept(trigger("compile", compileNode("svc-a"), compileNode("svc-b")))
+		require.NoError(t, h.runner.Drive(ctx, id))
+		h.failGate(id, "svc-b")
+
+		assert.ElementsMatch(t, []string{
+			sample("dbt-compile", "claude-test", "refusal", "cyber"),
+			sample("dbt-compile", "claude-test", "tool_use", "none"),
+		}, m.gotAnswers())
+		assert.Contains(t, m.gotTries(), sample("dbt-compile", "model_refused"))
+		assert.Contains(t, m.gotOutcomes(), sample("dbt-compile", "handed_over", "model_refused"))
+	})
+
+	t.Run("an answer that names no stop reason is a fix", func(t *testing.T) {
+		m := &recordedMetrics{}
+		h := newHarness(t, withMetrics(m))
+		id := h.accept(trigger("compile", compileNode("svc-a")))
+		require.NoError(t, h.runner.Drive(ctx, id))
+
+		assert.Equal(t, []string{sample("dbt-compile", "claude-test", "tool_use", "none")}, m.gotAnswers())
+	})
+
+	t.Run("an answer with no fix", func(t *testing.T) {
+		m := &recordedMetrics{}
+		h := newHarness(t, withMetrics(m))
+		h.llm.err = fmt.Errorf("anthropic: %w", &ports.AnswerError{
+			StopReason: ports.StopMaxTokens, Model: "claude-test", Usage: ports.TokenUsage{Input: 100, Output: 64000}, Detail: "cut off",
+		})
+		id := h.accept(trigger("compile", compileNode("svc-a")))
+		require.Error(t, h.runner.Drive(ctx, id), "the prompt step fails")
+
+		assert.Equal(t, []string{sample("dbt-compile", "claude-test", "max_tokens", "none")}, m.gotAnswers())
+		assert.ElementsMatch(t, []string{
+			sample("dbt-compile", "in", "100"), sample("dbt-compile", "out", "64000"),
+		}, m.gotTokens(), "the answer used its tokens")
+	})
+
+	t.Run("an answer the cache replays counts nothing", func(t *testing.T) {
+		m := &recordedMetrics{}
+		h := newHarness(t, withMetrics(m))
+		h.llm.onCall = func(n int) {
+			if n == 1 {
+				h.store.FailNextCommit()
+			}
+		}
+		id := h.accept(trigger("compile", compileNode("svc-a")))
+		require.Error(t, h.runner.Drive(ctx, id))
+		require.NoError(t, h.runner.Drive(ctx, id))
+
+		assert.Equal(t, 1, h.llm.calls())
+		assert.Len(t, m.gotAnswers(), 1)
+	})
 }

@@ -54,10 +54,23 @@ import (
 	pkgretention "github.com/carolsimone/continuo/pkg/retention"
 )
 
-// llmClientTimeout bounds a single LLM HTTP request, that is each model request
-// a runner step makes. Without it the LLM path uses http.DefaultClient, which
-// has NO timeout, so one hung request could block the worker's step forever.
+// llmClientTimeout bounds a single request of the OpenAI providers, that is
+// each model request a runner step makes through them.
 const llmClientTimeout = 120 * time.Second
+
+// llmHTTPClient is the HTTP client of the LLM provider named provider. The
+// Anthropic provider streams its answer, which can run for minutes on a big
+// model at a high effort, so its client sets no limit on the whole request:
+// the provider stops a request that sends no data for its idle limit, and the
+// step's limit (runner.DefaultStepTimeout) bounds it otherwise. The OpenAI
+// providers make one plain request, bounded by llmClientTimeout, so one hung
+// request cannot hold the worker's step to its limit.
+func llmHTTPClient(provider string) *http.Client {
+	if provider == "anthropic" {
+		return &http.Client{}
+	}
+	return &http.Client{Timeout: llmClientTimeout}
+}
 
 // consumerHandlerTimeout bounds each heal.triggered handler invocation
 // with a context deadline, so a genuinely-hung handler eventually returns
@@ -227,13 +240,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Bound the LLM HTTP client explicitly: passing nil would fall back to
-	// http.DefaultClient, which has NO request timeout, so a single hung LLM
-	// call could block the worker's step indefinitely (and, with the worker
-	// heartbeat feeding liveness, get the pod restarted underneath in-flight
-	// work). A per-request timeout keeps each call bounded.
 	llmProvider, err := llm.NewProvider(cfg.LLMProvider, cfg.LLMAPIKey, cfg.LLMModel, cfg.LLMBaseURL,
-		&http.Client{Timeout: llmClientTimeout})
+		llmHTTPClient(cfg.LLMProvider))
 	if err != nil {
 		logger.Error("llm provider init", "error", err)
 		os.Exit(1)

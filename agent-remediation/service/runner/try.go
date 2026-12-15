@@ -247,11 +247,12 @@ func settledNodes(run tryRun) map[string]settledNode {
 }
 
 // settledCode reports whether a node handed over with code is settled for good:
-// no later try of the remediation can reach it. A step declined it, no type
-// matches it, or the classifier marked it unfixable.
+// no later try of the remediation can reach it. A step declined it, the model
+// provider refused its request, no type matches it, or the classifier marked
+// it unfixable.
 func settledCode(code pkg_model.HandoverReason) bool {
 	switch code {
-	case pkg_model.HandoverReasonDeclined, pkg_model.HandoverReasonNoType,
+	case pkg_model.HandoverReasonDeclined, pkg_model.HandoverReasonModelRefused, pkg_model.HandoverReasonNoType,
 		pkg_model.HandoverReasonClassifierInfra, pkg_model.HandoverReasonClassifierUnhealableParse:
 		return true
 	}
