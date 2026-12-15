@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +25,17 @@ const compiledCodeUnwritten = pkgmodel.FailureReasonCompiledCodeUnwritten
 type compiledFile struct {
 	name string
 	body []byte
+}
+
+// removeEarlierArchive removes the archive at archivePath that an earlier run
+// wrote, before the command runs, so the file at archivePath is only ever the
+// archive of the manifest the last command wrote: a run whose command or
+// archive step fails leaves none.
+func removeEarlierArchive(archivePath string) error {
+	if err := os.Remove(archivePath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return refusal{compiledCodeUnwritten, fmt.Sprintf("cannot remove the earlier compiled code archive %s: %v", archivePath, err)}
+	}
+	return nil
 }
 
 // writeCompiledCode writes the compiled code of every node of the manifest at
@@ -49,12 +62,16 @@ func writeCompiledCode(manifestPath, archivePath string) error {
 // node whose language is python, holding the node's compiled_code, the text
 // dbt writes to the node's file under its target path's compiled/ folder. A
 // node without compiled code (a seed), or that is no object, has none. It
-// fails on a manifest that is no JSON object, whose nodes are no object, or
+// fails on a manifest that is no JSON object (null included), whose nodes are
+// no object, or
 // that names a node whose unique_id cannot name a file (usableUniqueID).
 func compiledFiles(manifest []byte) ([]compiledFile, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(manifest, &doc); err != nil {
 		return nil, fmt.Errorf("cannot read the compiled code of the manifest's nodes: %w", err)
+	}
+	if doc == nil {
+		return nil, errors.New("cannot read the compiled code of the manifest's nodes: the manifest is null")
 	}
 	var nodes map[string]json.RawMessage
 	if raw, ok := doc["nodes"]; ok {

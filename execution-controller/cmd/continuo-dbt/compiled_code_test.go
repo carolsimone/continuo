@@ -170,6 +170,8 @@ func TestRun_AnArchiveThatCannotBeWrittenIsCompiledCodeUnwritten(t *testing.T) {
 			says:    "cannot write the compiled code archive"},
 		"a manifest that cannot be read": {manifest: "",
 			says: "cannot read the manifest"},
+		"a manifest that is null": {manifest: `null`,
+			says: "cannot read the compiled code of the manifest's nodes"},
 		"a manifest that is no JSON": {manifest: `{not json`,
 			says: "cannot read the compiled code of the manifest's nodes"},
 		"nodes that are no object": {manifest: `{"nodes": ["model.svc.orders"]}`,
@@ -208,14 +210,27 @@ func TestRun_AnArchiveThatCannotBeWrittenIsCompiledCodeUnwritten(t *testing.T) {
 	}
 }
 
-// A compile that failed keeps dbt's exit status and writes no archive.
-func TestRun_AFailedCompileWritesNoArchive(t *testing.T) {
+// A compile that failed keeps dbt's exit status and leaves no archive, not
+// even one an earlier run wrote at the same place: an archive at FILE is
+// always of the manifest the last command wrote.
+func TestRun_AFailedCompileLeavesNoArchive(t *testing.T) {
 	b := newBox(t)
 	manifest, archive := b.fixture(t)
+	code, _, out := b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand)
+	require.Equal(t, 0, code, out)
+	require.FileExists(t, archive, "an earlier compile wrote its archive")
+
 	code, msg, out := b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand, "FAKE_EXIT=2")
 	assert.Equal(t, 2, code, out)
 	assert.Empty(t, msg)
-	assert.NoFileExists(t, archive)
+	assert.NoFileExists(t, archive, "the earlier archive is gone once the command ran again")
+
+	require.NoError(t, os.WriteFile(archive, []byte("an earlier archive"), 0o600))
+	require.NoError(t, os.WriteFile(manifest, []byte(`{not json`), 0o600))
+	code, msg, out = b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand)
+	assert.Equal(t, 3, code, out)
+	assert.True(t, strings.HasPrefix(msg, "compiled_code_unwritten: "), msg)
+	assert.NoFileExists(t, archive, "a compile whose archive could not be written leaves no earlier one")
 }
 
 // With a workdir, as the compile container of a fix's compile runs it, the

@@ -59,7 +59,9 @@
 //	              requires the seed's result to report CREATE: dbt dropped and
 //	              created the table rather than inserting into it; the seed
 //	              load macro requires its mark on every seed dbt loaded.
-//	archive       --compiled-code writes the compiled code of every node of the
+//	archive       --compiled-code removes an archive an earlier run left at FILE
+//	              before COMMAND runs, so a failed run leaves none, and once
+//	              COMMAND succeeded writes the compiled code of every node of the
 //	              manifest --manifest names (the one dbt wrote) into one tar
 //	              archive, FILE: one member per node with compiled code, named
 //	              <unique_id>.sql, or <unique_id>.py for a Python model, holding
@@ -222,6 +224,11 @@ func runSteps(opts options, relay *signalRelay) (int, error) {
 	}
 	if relation != "" {
 		env = withEnv(env, "CONTINUO_FULL_REFRESH_RELATION", relation)
+	}
+	if opts.compiledCode != "" {
+		if err := removeEarlierArchive(opts.compiledCode); err != nil {
+			return 0, err
+		}
 	}
 	if status := relay.run(opts.command, projectCopy, env); status != 0 {
 		if seedLoad {
