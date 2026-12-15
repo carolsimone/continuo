@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { settlesRequest, useActionRequestId, type ActionRequestId, type Observation } from './request-id';
 import type { NodeOperation } from '../server/shared/operation';
 
@@ -73,6 +73,17 @@ export function useSingleNodeRun({ project, schema, table }: NodeRef, { operatio
     shownNodeRef.current = shownNode;
   }, [shownNode]);
 
+  // The timers that return a started press to idle; the component clears them
+  // when it unmounts, so none updates it once it is gone.
+  const idleTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const timers = idleTimers.current;
+    return () => {
+      timers.forEach(clearTimeout);
+      timers.clear();
+    };
+  }, []);
+
   const shown = presses[shownNode];
   const runState: SingleNodeRunState = shown?.state ?? 'idle';
   const runError = shown?.error ?? null;
@@ -102,7 +113,11 @@ export function useSingleNodeRun({ project, schema, table }: NodeRef, { operatio
       if (res.ok) {
         settle('success', null);
         if (stillShown()) onStarted?.();
-        setTimeout(() => settle('idle', null), 3000);
+        const timer = setTimeout(() => {
+          idleTimers.current.delete(timer);
+          settle('idle', null);
+        }, 3000);
+        idleTimers.current.add(timer);
         return null;
       }
       const errBody = await res.json().catch(() => ({ error: REQUEST_FAILED }));

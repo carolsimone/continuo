@@ -63,6 +63,21 @@ describe('useSingleNodeRun — press state', () => {
   });
 });
 
+describe('useSingleNodeRun — unmount', () => {
+  // A started press returns to idle after 3 s; a component that unmounts
+  // before then leaves no timer that would update it once it is gone.
+  it('leaves no timer behind once the component unmounts', async () => {
+    mockFetch.mockImplementation(() => Promise.resolve(started()));
+    const { result, unmount } = renderOnTable('a');
+
+    await act(async () => { await result.current.postRun({}); });
+    expect(vi.getTimerCount()).toBe(1);
+
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe('useSingleNodeRun — request id', () => {
   // The request id each POST carried, in order.
   const sentIds = () => (mockFetch.mock.calls as unknown as [string, RequestInit][])
