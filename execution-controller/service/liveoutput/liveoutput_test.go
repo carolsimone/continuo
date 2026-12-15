@@ -328,6 +328,64 @@ func TestAWatchSendsThePiecesThatLandJustBeforeItEnds(t *testing.T) {
 	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, events[len(events)-1].Ended)
 }
 
+// afterRunningBuffer is the contract-held fake buffer, where arrive runs once,
+// at the first read after a Running answered: pieces that land between the
+// watch's question which containers run and its last read.
+type afterRunningBuffer struct {
+	*fakes.FakeLiveOutputBuffer
+	mu     sync.Mutex
+	asked  bool
+	once   sync.Once
+	arrive func()
+}
+
+func (b *afterRunningBuffer) Running(ctx context.Context, attempt uuid.UUID) ([]string, error) {
+	b.mu.Lock()
+	b.asked = true
+	b.mu.Unlock()
+	return b.FakeLiveOutputBuffer.Running(ctx, attempt)
+}
+
+func (b *afterRunningBuffer) Read(ctx context.Context, attempt uuid.UUID, after string, wait time.Duration) ([]model.OutputEntry, error) {
+	b.mu.Lock()
+	asked := b.asked
+	b.mu.Unlock()
+	if asked {
+		b.once.Do(b.arrive)
+	}
+	return b.FakeLiveOutputBuffer.Read(ctx, attempt, after, wait)
+}
+
+// A container whose start lands after the watch learned no container runs
+// (a worker that opens its Output call late) is waited for: its end is sent
+// before the attempt's.
+func TestAWatchWaitsForAContainerThatStartsWhileItEnds(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.attempt.Status = pkgmodel.AttemptStatusFailed
+	r.attempts.Set(r.attempt)
+	late := &afterRunningBuffer{FakeLiveOutputBuffer: r.buffer, arrive: func() {
+		_ = r.buffer.Append(ctx, r.attempt.ID, model.OutputPiece{Container: "compile", Kind: model.OutputStarted})
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			_ = r.buffer.Append(ctx, r.attempt.ID, model.OutputPiece{Container: "compile", Kind: model.OutputEnded, ExitCode: 2})
+		}()
+	}}
+	r.svc = liveoutput.New(liveoutput.Config{Poll: 20 * time.Millisecond, ReadWait: 10 * time.Millisecond, Drain: time.Second},
+		late, r.attempts, slog.New(slog.DiscardHandler))
+	w := watch(t, r, "")
+	select {
+	case err := <-w.done:
+		require.NoError(t, err)
+	case <-time.After(wait):
+		t.Fatal("the watch did not end")
+	}
+	events := w.seen()
+	require.GreaterOrEqual(t, len(events), 2)
+	assert.Equal(t, model.OutputEnded, events[len(events)-2].Entry.Kind, "the late container's end, before the attempt's")
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, events[len(events)-1].Ended)
+}
+
 // An attempt whose container never sends its end still ends the watch once
 // the drain time passed.
 func TestAWatchEndsAfterTheDrainTime(t *testing.T) {

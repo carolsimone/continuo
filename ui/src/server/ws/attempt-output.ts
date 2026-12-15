@@ -20,6 +20,9 @@ export interface AttemptOutputOptions {
 // the output back in execution-controller, which waits to send it.
 const MAX_PENDING_BYTES = 1 << 20;
 
+// MAX_ATTEMPT is the largest attempt number the request's int32 carries.
+const MAX_ATTEMPT = 2147483647;
+
 // toFrame is the frame of one WatchOutput event, as @grpc/proto-loader reads
 // it (oneofs: the set field's name in `event`; longs as strings).
 function toFrame(ev: any): OutputFrame | null {
@@ -73,8 +76,9 @@ export function attemptOutputRoute(opts: AttemptOutputOptions): WsRoute {
   wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const task = url.searchParams.get('task') ?? '';
-    const attempt = Number(url.searchParams.get('attempt') ?? '');
-    if (task === '' || !Number.isInteger(attempt) || attempt < 0) {
+    const raw = url.searchParams.get('attempt') ?? '';
+    const attempt = /^\d{1,10}$/.test(raw) ? Number(raw) : -1;
+    if (task === '' || attempt < 0 || attempt > MAX_ATTEMPT) {
       send(ws, { type: 'error', code: 'invalid', message: 'task and attempt (a whole number from 0) are required' });
       ws.close();
       return;

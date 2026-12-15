@@ -152,7 +152,16 @@ describe('live output WebSocket', () => {
 
   it('refuses a request with no task or a bad attempt number without asking execution-controller', async () => {
     const { port, requests } = await serve(viewer);
-    for (const query of ['attempt=0', `task=${TASK}&attempt=-1`, `task=${TASK}&attempt=x`]) {
+    for (const query of [
+      'attempt=0',
+      `task=${TASK}&attempt=-1`,
+      `task=${TASK}&attempt=x`,
+      `task=${TASK}`,
+      `task=${TASK}&attempt=`,
+      `task=${TASK}&attempt=%20`,
+      `task=${TASK}&attempt=1.5`,
+      `task=${TASK}&attempt=2147483648`,
+    ]) {
       const ws = open(port, query);
       const got = frames(ws);
       await new Promise((r) => ws.on('close', r));

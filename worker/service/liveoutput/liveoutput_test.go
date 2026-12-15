@@ -37,6 +37,9 @@ type fakeLog struct {
 	// that many bytes, while the container still runs.
 	cutAt int
 	gone  bool
+	// eofWithData makes a reader of the closed log return its last bytes
+	// and io.EOF from one Read, as a Go reader may.
+	eofWithData bool
 }
 
 func newFakeLogs() *fakeLogs {
@@ -126,6 +129,9 @@ func (r *fakeReader) Read(p []byte) (int, error) {
 			}
 			n := copy(p, r.log.data[r.pos:end])
 			r.pos += n
+			if r.log.eofWithData && r.log.closed && r.pos == len(r.log.data) {
+				return n, io.EOF
+			}
 			return n, nil
 		}
 		if r.log.closed {
@@ -383,6 +389,22 @@ func TestChunksADroppedConnectionLostAreSentAgain(t *testing.T) {
 	sender.mu.Lock()
 	defer sender.mu.Unlock()
 	assert.Zero(t, sender.gaps["a-1/dbt-job"], "no chunk came past what was held")
+}
+
+// A follower whose skip to the held position reads the log's last bytes
+// together with io.EOF still sends the container's end.
+func TestASkipThatEndsWithTheLogsLastBytesSendsTheEnd(t *testing.T) {
+	logs, sender := newFakeLogs(), newFakeSender()
+	sender.held["a-1/dbt-job"] = []byte("one\n")
+	s := newService(logs, sender)
+	logs.write("job-1-a", "dbt-job", "one\n")
+	logs.close("job-1-a", "dbt-job")
+	logs.mu.Lock()
+	logs.log("job-1-a", "dbt-job").eofWithData = true
+	logs.mu.Unlock()
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, 1, logs.opens("job-1-a", "dbt-job"), "the log is opened once")
 }
 
 // A worker that follows a container execution-controller already holds

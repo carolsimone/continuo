@@ -396,7 +396,9 @@ func skip(pos *position, at uint64) error {
 		if n > 0 {
 			pos.read += uint64(n)
 		}
-		if err != nil {
+		if err != nil && pos.read < at {
+			// A reader may return its last bytes with io.EOF: only a
+			// skip that stopped short of at failed.
 			return fmt.Errorf("read past the output sent already: %w", err)
 		}
 	}

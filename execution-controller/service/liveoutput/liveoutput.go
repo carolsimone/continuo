@@ -187,21 +187,28 @@ func (s *Service) Watch(ctx context.Context, taskID uuid.UUID, attempt int, afte
 		if len(running) == 0 || time.Since(w.endedSeen) >= s.cfg.Drain {
 			// The last pieces can land between the read above and the
 			// question which containers run: reading on, with no wait,
-			// until a read finds nothing sends them.
+			// until a read finds nothing sends them. A container that
+			// started among them (a worker that opened its call late) is
+			// waited for like the others, until the drain time passed.
+			started := false
 			for {
 				last, err := s.buffer.Read(ctx, a.ID, w.cursor, 0)
 				if err != nil {
 					return err
 				}
 				if len(last) == 0 {
-					return send(model.WatchEvent{Ended: a.Status})
+					break
 				}
 				for _, e := range last {
 					if err := send(model.WatchEvent{Entry: &e}); err != nil {
 						return err
 					}
 					w.cursor = e.Cursor
+					started = started || e.Kind == model.OutputStarted
 				}
+			}
+			if !started || time.Since(w.endedSeen) >= s.cfg.Drain {
+				return send(model.WatchEvent{Ended: a.Status})
 			}
 		}
 	}
