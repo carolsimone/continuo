@@ -304,4 +304,21 @@ describe('ChatPanel', () => {
     expect(screen.getByText('Model refusal:').tagName).toBe('STRONG');
     expect(container.querySelectorAll('.chat-msg--assistant')).toHaveLength(0);
   });
+
+  it('disables input while an answer streams', () => {
+    render(
+      <ChatPanel
+        items={[{ kind: 'user', text: 'q' }]}
+        connected
+        pendingConfirm={null}
+        streaming
+        onSend={() => {}}
+        onNewChat={() => {}}
+        onConfirm={noopConfirm}
+        onInterrupt={noopInterrupt}
+      />,
+    );
+    expect(screen.getByLabelText('Message')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
 });

@@ -230,6 +230,39 @@ func TestSession_ARefusalMarksOnlyTheRowsTheRefusedRequestRead(t *testing.T) {
 	}, rows(t, repo, s.ThreadID()))
 }
 
+// appendingExecutor appends a question to the thread while it runs a call, as
+// a second connection to the thread would.
+type appendingExecutor struct {
+	repo     *repositorytest.FakeThreadRepository
+	threadID func() uuid.UUID
+}
+
+func (e *appendingExecutor) Execute(ctx context.Context, _ string, _ uuid.UUID, _ ports.ToolCall) ports.ToolResult {
+	if _, err := e.repo.AppendMessage(ctx, e.threadID(), domain.RoleUser, domain.TextContent{Text: "from another tab"}); err != nil {
+		return ports.ToolResult{Output: err.Error(), IsError: true}
+	}
+	return ports.ToolResult{Output: `{"ok":true}`}
+}
+
+// A refusal marks the rows its turn wrote, from the turn's question on: a
+// question another connection appended in the middle of the turn stays
+// unmarked, and the turn's rows after it are marked.
+func TestSession_ARefusalMarksTheRowsItsTurnWroteAroundAnotherConnectionsQuestion(t *testing.T) {
+	repo := repositorytest.NewFakeThreadRepository()
+	var s *Session
+	exec := &appendingExecutor{repo: repo, threadID: func() uuid.UUID { return s.ThreadID() }}
+	provider := &scriptedProvider{results: []*ports.TurnResult{answer("", statusCall("c1")), refusal("cyber")}}
+	s, sink := answerSession(t, repo, provider, exec, map[string]ports.ToolDef{"schedule_status": statusDef}, "", nil)
+
+	s.Enqueue("a refused question")
+	waitFor(t, sink, "notice:model_refusal")
+
+	assert.Equal(t, []row{
+		refused(user("a refused question")), refused(called("c1")), user("from another tab"), refused(answered("c1")),
+		noticed(domain.NoticeModelRefusal),
+	}, rows(t, repo, s.ThreadID()))
+}
+
 // A cut-off answer is stored as it came, followed by a cut_off notice shown
 // after the answer; the notice is never sent to the model.
 func TestSession_ACutOffAnswerIsStoredWithACutOffNotice(t *testing.T) {

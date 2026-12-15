@@ -351,7 +351,8 @@ Incoming frames are validated before use: anything that is not valid JSON, or th
 | `notice` | `{ "code": string, "text": string }` | A notice agent-chat wrote into the thread (`model_refusal` or `cut_off`), at the end of its turn; an empty `final` follows a `model_refusal` notice |
 
 The chat panel shows a notice as an `.info-strip--warning` across the message column, apart from the model's answers, its text rendered as Markdown, live and in a reloaded thread's history alike.
-A `model_refusal` notice takes the place of the half-written answer text the panel was showing for the refused answer, also when the operator queued another question after it; any other notice follows the answer it is about.
+A `model_refusal` notice takes the place of the half-written answer text the panel was showing for the refused answer; any other notice follows the answer it is about.
+The panel's input is disabled while an answer streams, so a notice always follows its own turn's question.
 
 ### Scope and constraints
 

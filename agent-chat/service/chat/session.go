@@ -104,6 +104,12 @@ type Session struct {
 	// only from the Run goroutine, so it needs no lock.
 	resumed *domain.PendingAction
 
+	// turnRows are the seqs of the rows the current turn wrote: its question,
+	// and the answers' rows and tool results stored since. A Model refusal
+	// marks exactly these rows, so a row another connection to the thread
+	// wrote meanwhile is not marked. Accessed only from the Run goroutine.
+	turnRows []int
+
 	mu     sync.Mutex
 	closed bool
 }
@@ -286,7 +292,8 @@ func (s *Session) Run(ctx context.Context) {
 // runTurn persists the user message, then drives the provider→tool loop.
 func (s *Session) runTurn(text string) {
 	// Persist user message.
-	if _, err := s.deps.Repo.AppendMessage(s.ctx, s.threadID, domain.RoleUser, domain.TextContent{Text: text}); err != nil {
+	s.turnRows = nil
+	if err := s.appendTurnRow(s.ctx, domain.RoleUser, domain.TextContent{Text: text}); err != nil {
 		s.sink.Error("internal", fmt.Sprintf("persist user message: %v", err))
 		return
 	}
@@ -420,7 +427,7 @@ func (s *Session) driveTurn(pending []ports.ToolCall) {
 
 		switch result.StopReason {
 		case ports.StopRefusal:
-			s.refuseTurn(ctx, allMsgs, result.RefusalCategory)
+			s.refuseTurn(ctx, result.RefusalCategory)
 			return
 		case ports.StopMaxTokens:
 			s.storeCutOffAnswer(ctx, result)
@@ -467,7 +474,7 @@ func (s *Session) storeAnswer(ctx context.Context, result *ports.TurnResult) boo
 		default:
 			continue
 		}
-		if _, err := s.deps.Repo.AppendMessage(ctx, s.threadID, role, block); err != nil {
+		if err := s.appendTurnRow(ctx, role, block); err != nil {
 			s.sink.Error("internal", fmt.Sprintf("persist %s message: %v", role, err))
 			return false
 		}
@@ -520,6 +527,17 @@ func (s *Session) runToolCalls(turnCtx context.Context, calls []ports.ToolCall) 
 	return true
 }
 
+// appendTurnRow stores a row of the current turn and records its seq in
+// turnRows.
+func (s *Session) appendTurnRow(ctx context.Context, role domain.Role, content domain.Content) error {
+	m, err := s.deps.Repo.AppendMessage(ctx, s.threadID, role, content)
+	if err != nil {
+		return err
+	}
+	s.turnRows = append(s.turnRows, m.Seq)
+	return nil
+}
+
 // storeNotRun stores, for each of calls, an error result with output saying
 // the call did not run. It reports false, after an error event, when a row
 // cannot be stored.
@@ -536,7 +554,7 @@ func (s *Session) storeNotRun(ctx context.Context, calls []ports.ToolCall, outpu
 // after an error event, when the row cannot be stored.
 func (s *Session) storeToolResult(ctx context.Context, callID string, r ports.ToolResult) bool {
 	content := domain.ToolResultContent{CallID: callID, Output: r.Output, IsError: r.IsError}
-	if _, err := s.deps.Repo.AppendMessage(ctx, s.threadID, domain.RoleToolResult, content); err != nil {
+	if err := s.appendTurnRow(ctx, domain.RoleToolResult, content); err != nil {
 		s.sink.Error("internal", fmt.Sprintf("persist tool result: %v", err))
 		return false
 	}
@@ -544,35 +562,31 @@ func (s *Session) storeToolResult(ctx context.Context, callID string, r ports.To
 }
 
 // refuseTurn ends a turn the model provider refused: it stores none of the
-// refused answer, marks every row of the turn the refused request read (from
-// the person's question to the request's last row) as refused, so the rows
-// stay visible and are left out of every later request, and writes a
-// model_refusal notice, followed by an empty final for a client that does not
-// know notices. msgs is the thread as the refused request read it, so a row
-// another connection appended meanwhile is not marked.
-func (s *Session) refuseTurn(ctx context.Context, msgs []domain.Message, category string) {
+// refused answer, marks the rows the turn wrote (turnRows, from the person's
+// question on) as refused, so they stay visible and are left out of every
+// later request, and writes a model_refusal notice, followed by an empty
+// final for a client that does not know notices.
+func (s *Session) refuseTurn(ctx context.Context, category string) {
 	s.deps.Logger.Info("model refusal", "thread_id", s.threadID.String(), "category", category)
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == domain.RoleUser {
-			if err := s.deps.Repo.MarkRefused(ctx, s.threadID, msgs[i].Seq, msgs[len(msgs)-1].Seq); err != nil {
-				s.sink.Error("internal", fmt.Sprintf("mark refused turn: %v", err))
-				return
-			}
-			break
-		}
+	if err := s.deps.Repo.MarkRefused(ctx, s.threadID, s.turnRows); err != nil {
+		s.sink.Error("internal", fmt.Sprintf("mark refused turn: %v", err))
+		return
 	}
-	s.addNotice(ctx, domain.NoticeModelRefusal)
-	s.sink.Final("")
+	if s.addNotice(ctx, domain.NoticeModelRefusal) {
+		s.sink.Final("")
+	}
 }
 
-// addNotice stores the notice of code in the thread and shows it.
-func (s *Session) addNotice(ctx context.Context, code domain.NoticeCode) {
+// addNotice stores the notice of code in the thread and shows it. It reports
+// false, after an error event, when the notice cannot be stored.
+func (s *Session) addNotice(ctx context.Context, code domain.NoticeCode) bool {
 	n := domain.NewNotice(code)
 	if _, err := s.deps.Repo.AppendMessage(ctx, s.threadID, domain.RoleNotice, n); err != nil {
 		s.sink.Error("internal", fmt.Sprintf("persist notice: %v", err))
-		return
+		return false
 	}
 	s.sink.Notice(n)
+	return true
 }
 
 // executeWithConfirm runs one tool call, pausing for human approval when the
@@ -731,6 +745,7 @@ func (s *Session) handleResumedConfirm(reply confirmReply) {
 // danglingToolCalls returns the tool calls stored after the thread's last
 // user message that have no result, in order: the calls of the answer whose
 // confirmation was suspended on a prior connection, from the suspended one on.
+// It records the rows from that user message on as the resumed turn's rows.
 func (s *Session) danglingToolCalls() []ports.ToolCall {
 	msgs, err := s.deps.Repo.ListMessages(s.ctx, s.threadID)
 	if err != nil {
@@ -742,6 +757,10 @@ func (s *Session) danglingToolCalls() []ports.ToolCall {
 			start = i
 			break
 		}
+	}
+	s.turnRows = nil
+	for _, m := range msgs[start:] {
+		s.turnRows = append(s.turnRows, m.Seq)
 	}
 	resolved := map[string]bool{}
 	for _, m := range msgs[start:] {

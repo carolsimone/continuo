@@ -25,7 +25,9 @@ export default function ChatPanel({ items, connected, pendingConfirm, streaming,
     setDraft('');
   }
 
-  const inputDisabled = !connected || pendingConfirm !== null;
+  // The input waits while an answer streams, so a turn's notice always lands
+  // after its own question.
+  const inputDisabled = !connected || pendingConfirm !== null || streaming;
 
   return (
     <aside className="chat-panel" aria-label="Continuo assistant">

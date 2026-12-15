@@ -3,6 +3,7 @@ package repositorytest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -79,13 +80,12 @@ func (f *FakeThreadRepository) ListMessages(_ context.Context, threadID uuid.UUI
 	return append([]domain.Message{}, f.msgs[threadID]...), nil
 }
 
-// MarkRefused marks the thread's rows from fromSeq to toSeq as rows of a
-// refused turn.
-func (f *FakeThreadRepository) MarkRefused(_ context.Context, threadID uuid.UUID, fromSeq, toSeq int) error {
+// MarkRefused marks the thread's rows of seqs as rows of a refused turn.
+func (f *FakeThreadRepository) MarkRefused(_ context.Context, threadID uuid.UUID, seqs []int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := range f.msgs[threadID] {
-		if seq := f.msgs[threadID][i].Seq; seq >= fromSeq && seq <= toSeq {
+		if slices.Contains(seqs, f.msgs[threadID][i].Seq) {
 			f.msgs[threadID][i].Refused = true
 		}
 	}

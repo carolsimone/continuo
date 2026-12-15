@@ -13,6 +13,7 @@ import (
 	"github.com/carolsimone/continuo/agent-chat/serialization"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // ThreadRepository is a Postgres-backed implementation of repository.ThreadRepository.
@@ -144,12 +145,15 @@ func (r *ThreadRepository) ListMessages(ctx context.Context, threadID uuid.UUID)
 	return out, nil
 }
 
-// MarkRefused marks the thread's rows from fromSeq to toSeq as rows of a
-// refused turn.
-func (r *ThreadRepository) MarkRefused(ctx context.Context, threadID uuid.UUID, fromSeq, toSeq int) error {
-	const q = `UPDATE messages SET refused = true WHERE thread_id = $1 AND seq BETWEEN $2 AND $3`
-	if _, err := r.db.ExecContext(ctx, q, threadID, fromSeq, toSeq); err != nil {
-		return fmt.Errorf("mark refused rows of thread %s from seq %d to %d: %w", threadID, fromSeq, toSeq, err)
+// MarkRefused marks the thread's rows of seqs as rows of a refused turn.
+func (r *ThreadRepository) MarkRefused(ctx context.Context, threadID uuid.UUID, seqs []int) error {
+	wanted := make([]int64, len(seqs))
+	for i, seq := range seqs {
+		wanted[i] = int64(seq)
+	}
+	const q = `UPDATE messages SET refused = true WHERE thread_id = $1 AND seq = ANY($2)`
+	if _, err := r.db.ExecContext(ctx, q, threadID, pq.Array(wanted)); err != nil {
+		return fmt.Errorf("mark refused rows of thread %s: %w", threadID, err)
 	}
 	return nil
 }

@@ -71,22 +71,17 @@ export function applyServerMessage(state: ChatState, msg: ServerMessage): ChatSt
     }
     case 'notice': {
       // A notice comes at the end of its turn. A model_refusal notice takes
-      // the place of the refused answer's half-written text, which may sit
-      // before a question the person queued meanwhile; any other notice
-      // follows the answer it is about.
+      // the place of the refused answer's half-written text, the open answer
+      // that is the last item; any other notice follows the answer it is
+      // about. Text before a tool line belongs to an earlier answer and stays.
       const items = [...state.items];
       const notice: ChatItem = { kind: 'notice', code: msg.code, text: msg.text };
-      // The open answer is the last item, or the last one before the questions
-      // queued after it; text before a tool line belongs to an earlier answer.
-      let open = items.length - 1;
-      while (open >= 0 && items[open].kind === 'user') open--;
+      const open = items.length - 1;
       const last = items[open];
-      if (!last || last.kind !== 'assistant' || last.done) open = -1;
-      const answer = open >= 0 ? items[open] : undefined;
-      if (msg.code === 'model_refusal' && answer) {
-        items[open] = notice;
+      if (last && last.kind === 'assistant' && !last.done) {
+        if (msg.code === 'model_refusal') items[open] = notice;
+        else items.splice(open, 1, { ...last, done: true }, notice);
       } else {
-        if (answer && answer.kind === 'assistant') items[open] = { ...answer, done: true };
         items.push(notice);
       }
       return { ...state, streaming: false, items };

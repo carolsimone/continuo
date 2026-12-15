@@ -93,8 +93,9 @@ How an answer ends decides what the session stores:
 
 - `tool_use` or `end_turn`: every block, then the tool calls run (when there are any) or the answer is the turn's `final`.
 - `refusal`, before any output or in the middle of the answer (a Model refusal): no block of that answer is stored and nothing is retried.
-  The session marks every row of the turn the refused request read, from the operator's question to that request's last row (`ThreadRepository.MarkRefused`), so the question and any thinking row, tool call and tool result before the refusal stay visible and are left out of every later request, while a row another connection to the thread appended meanwhile is not marked.
-  It then stores a `model_refusal` notice, sends it to the client, and ends the turn with an empty `final`, which a client that does not know notices takes as the end of the turn; the client replaces the refused answer's text it already showed with the notice, even when the operator queued another question after it.
+  The session marks the rows the turn wrote, by their seqs (`ThreadRepository.MarkRefused`): the operator's question and any thinking row, tool call and tool result before the refusal, so they stay visible and are left out of every later request, while a row another connection to the thread wrote during the turn is not marked.
+  A turn resumed after a reconnect counts every row from the thread's last question on as its own.
+  It then stores a `model_refusal` notice, sends it to the client, and ends the turn with an empty `final`, which a client that does not know notices takes as the end of the turn; the client replaces the refused answer's text it already showed with the notice.
   The operator's next message is answered normally.
   A refusal is never retried on another model (the decision record `/Users/simonecarolini/github/arch/continuo/adr/2026-12-15-a-model-refusal-is-handed-over-not-retried-on-another-model.md` gives the reasons).
 - `max_tokens`: the answer is stored as it came, except the blocks the limit cut short, which the adapter leaves out: a tool call whose input is incomplete and a thinking block whose signature never came.

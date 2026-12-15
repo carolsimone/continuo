@@ -22,10 +22,9 @@ type ThreadRepository interface {
 	// content variant must match role (domain.ValidContentForRole).
 	AppendMessage(ctx context.Context, threadID uuid.UUID, role domain.Role, content domain.Content) (*domain.Message, error)
 	ListMessages(ctx context.Context, threadID uuid.UUID) ([]domain.Message, error)
-	// MarkRefused marks every row of the thread whose seq is from fromSeq to
-	// toSeq, both included, as a row of a turn a Model refusal ended
-	// (domain.Message.Refused).
-	MarkRefused(ctx context.Context, threadID uuid.UUID, fromSeq, toSeq int) error
+	// MarkRefused marks the rows of the thread whose seq is one of seqs as rows
+	// of a turn a Model refusal ended (domain.Message.Refused).
+	MarkRefused(ctx context.Context, threadID uuid.UUID, seqs []int) error
 	CreatePendingAction(ctx context.Context, a *domain.PendingAction) error
 	ResolvePendingAction(ctx context.Context, id uuid.UUID, status domain.ActionStatus) error
 	// GetPendingAction returns the most recent still-pending, non-expired action
