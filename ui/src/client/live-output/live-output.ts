@@ -42,9 +42,9 @@ const UNFINISHED = /^\x1b(\[[0-?]*[ -/]*)?$/;
 // wherever the chunks split it.
 const MAX_SEQUENCE = 128;
 
-// dropped is a control sequence as a viewer shows it: nothing, or the
+// asShown is a control sequence as a viewer shows it: nothing, or the
 // sequence itself when it is longer than MAX_SEQUENCE.
-function dropped(sequence: string): string {
+function asShown(sequence: string): string {
   return sequence.length <= MAX_SEQUENCE ? '' : sequence;
 }
 
@@ -55,11 +55,10 @@ function dropped(sequence: string): string {
 function withoutControls(text: string): { shown: string; held: string } {
   const esc = text.lastIndexOf('\x1b');
   if (esc >= 0 && text.length - esc < MAX_SEQUENCE && UNFINISHED.test(text.slice(esc))) {
-    return { shown: text.slice(0, esc).replace(CONTROL_SEQUENCE, dropped), held: text.slice(esc) };
+    return { shown: text.slice(0, esc).replace(CONTROL_SEQUENCE, asShown), held: text.slice(esc) };
   }
-  return { shown: text.replace(CONTROL_SEQUENCE, dropped), held: '' };
+  return { shown: text.replace(CONTROL_SEQUENCE, asShown), held: '' };
 }
-
 
 function bytesOf(base64: string): Uint8Array {
   const raw = atob(base64);

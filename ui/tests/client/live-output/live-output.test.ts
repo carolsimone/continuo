@@ -97,14 +97,20 @@ describe('LiveOutput', () => {
     }
   });
 
-  it('shows a sequence too long to be a colour code as text, whole or split', () => {
-    const sequence = '\x1b[' + '1;'.repeat(70) + 'm';
-    const line = `a ${sequence} b\n`;
-    for (let at = 0; at < line.length; at++) {
-      const out = new LiveOutput();
-      if (at > 0) out.apply(printed('1-1', 0, line.slice(0, at)));
-      out.apply(printed('1-2', at, line.slice(at)));
-      expect(out.containers[0].text, `split at ${at}`).toBe(line);
+  it('drops a sequence of up to 128 characters and shows a longer one as text, whole or split', () => {
+    // ESC [, n - 3 parameter bytes and the final byte m: n characters.
+    const sequenceOf = (n: number) => '\x1b[' + '1'.repeat(n - 3) + 'm';
+    for (const [length, shown] of [
+      [128, 'a  b\n'],
+      [129, `a ${sequenceOf(129)} b\n`],
+    ] as const) {
+      const line = `a ${sequenceOf(length)} b\n`;
+      for (let at = 0; at < line.length; at++) {
+        const out = new LiveOutput();
+        if (at > 0) out.apply(printed('1-1', 0, line.slice(0, at)));
+        out.apply(printed('1-2', at, line.slice(at)));
+        expect(out.containers[0].text, `${length} characters, split at ${at}`).toBe(shown);
+      }
     }
   });
 
