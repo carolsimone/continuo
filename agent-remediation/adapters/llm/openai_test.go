@@ -151,6 +151,9 @@ func TestOpenAI_ParseResponse(t *testing.T) {
 	assert.Equal(t, "medium", result.Confidence)
 	assert.Equal(t, "model.service_2.orders", result.SuspectedRootCauseNode)
 	assert.Equal(t, "gpt-4o", result.Model)
+	// Every answer the adapter parses is a fix, reported as tool_use.
+	assert.Equal(t, ports.StopToolUse, result.StopReason)
+	assert.Equal(t, ports.RefusalNone, result.RefusalCategory)
 }
 
 // TestOpenAI_ReadsTokenUsage verifies the adapter reports the response's

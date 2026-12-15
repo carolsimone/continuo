@@ -99,9 +99,10 @@ func draftsDigest(drafts []step.ClusterDraft) (string, error) {
 // nodeOutcomes is how the try ended for each failing node: verifying for the
 // members of a checked cluster, whose draft has an edit (a draft with no edit
 // is settled as a decline before it is checked), and the outcome a
-// handed-over or fallen-back cluster recorded for its members. A
-// shared-upstream cluster that fell back records none: each of its members is
-// the target of a cluster of its own.
+// handed-over or fallen-back cluster gives its members
+// (remediation.Cluster.MembersOutcome): a shared-upstream cluster that fell
+// back gives none, since each of its members is the target of a cluster of its
+// own.
 func nodeOutcomes(clusters []remediation.Cluster) map[string]fix.NodeOutcome {
 	out := map[string]fix.NodeOutcome{}
 	for _, c := range clusters {
@@ -109,8 +110,8 @@ func nodeOutcomes(clusters []remediation.Cluster) map[string]fix.NodeOutcome {
 		switch {
 		case c.Status == remediation.ClusterChecked:
 			o = fix.NodeOutcome{Status: fix.StatusVerifying}
-		case c.Outcome != nil:
-			o = *c.Outcome
+		case c.MembersOutcome() != nil:
+			o = *c.MembersOutcome()
 		default:
 			continue
 		}

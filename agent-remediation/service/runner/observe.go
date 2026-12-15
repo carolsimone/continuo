@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/agent-remediation/domain/fix"
+	"github.com/carolsimone/continuo/agent-remediation/domain/flow"
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
 	"github.com/carolsimone/continuo/agent-remediation/service/ports"
 	"github.com/carolsimone/continuo/agent-remediation/service/uow"
@@ -62,15 +63,15 @@ func (run tryRun) countStage(typ, stage string, row remediation.StepRun) {
 	if row.FinishedAt != nil {
 		d = max(0, row.FinishedAt.Sub(row.StartedAt))
 	}
-	flow := run.snap.Remediation.Flow
-	run.after.add(func(m ports.RemediationMetrics) { m.Stage(flow, typ, stage, d) })
+	tenant, flow := run.snap.Remediation.TenantID, run.snap.Remediation.Flow
+	run.after.add(func(m ports.RemediationMetrics) { m.Stage(tenant, flow, typ, stage, d) })
 }
 
 // countDraft collects the end of one pre-flight pass of a cluster of the type
 // typ.
 func (run tryRun) countDraft(typ, result string) {
-	flow := run.snap.Remediation.Flow
-	run.after.add(func(m ports.RemediationMetrics) { m.Draft(flow, typ, result) })
+	tenant, flow := run.snap.Remediation.TenantID, run.snap.Remediation.Flow
+	run.after.add(func(m ports.RemediationMetrics) { m.Draft(tenant, flow, typ, result) })
 }
 
 // countTries collects how each cluster the try worked ended, as the try ends.
@@ -79,7 +80,7 @@ func (run tryRun) countDraft(typ, result string) {
 // the try opened, which ran no step, count nothing. A shared-upstream cluster
 // that fell back counts nothing itself: its members count their own result.
 func (run tryRun) countTries(checked string) {
-	flow := run.snap.Remediation.Flow
+	tenant, flow := run.snap.Remediation.TenantID, run.snap.Remediation.Flow
 	for _, c := range run.snap.Clusters {
 		if !run.journal.worked(c.Cluster) {
 			continue
@@ -89,7 +90,7 @@ func (run tryRun) countTries(checked string) {
 			continue
 		}
 		typ := c.TypeName
-		run.after.add(func(m ports.RemediationMetrics) { m.Try(flow, typ, result) })
+		run.after.add(func(m ports.RemediationMetrics) { m.Try(tenant, flow, typ, result) })
 	}
 }
 
@@ -97,9 +98,13 @@ func (run tryRun) countTries(checked string) {
 // try. A cluster with no type was never worked, whatever it was handed over
 // with. A cluster that fell back ends with the code that made it fall back, when
 // it carries one: a cross-project cluster, whose members get no cluster of their
-// own. A shared-upstream cluster that fell back carries none.
+// own. A shared-upstream cluster that fell back counts nothing, whatever cause
+// it keeps: its members count their own result.
 func clusterResult(c remediation.Cluster, checked string) (string, bool) {
 	if c.TypeName == "" {
+		return "", false
+	}
+	if c.Kind == flow.ClusterSharedUpstream && c.Status == remediation.ClusterFellBack {
 		return "", false
 	}
 	switch c.Status {
@@ -114,6 +119,8 @@ func clusterResult(c remediation.Cluster, checked string) (string, bool) {
 			return ports.TryDeclined, true
 		case pkg_model.HandoverReasonDraftsSpent:
 			return ports.TryDraftsSpent, true
+		case pkg_model.HandoverReasonModelRefused:
+			return ports.TryModelRefused, true
 		}
 	}
 	return "", false
@@ -126,7 +133,7 @@ func clusterResult(c remediation.Cluster, checked string) (string, bool) {
 // counted: it is neither fixed nor left to a human, and the release can be
 // retried. A node is counted under the type of its cluster, or none.
 func (run tryRun) countOutcomes(outcomes map[string]fix.NodeOutcome) {
-	flow := run.snap.Remediation.Flow
+	tenant, flow := run.snap.Remediation.TenantID, run.snap.Remediation.Flow
 	types := nodeTypes(run.snap.Clusters)
 	for _, id := range sortedKeys(outcomes) {
 		o := outcomes[id]
@@ -143,7 +150,7 @@ func (run tryRun) countOutcomes(outcomes map[string]fix.NodeOutcome) {
 		if typ == "" {
 			typ = ports.TypeNone
 		}
-		run.after.add(func(m ports.RemediationMetrics) { m.Outcome(flow, typ, outcome, reason) })
+		run.after.add(func(m ports.RemediationMetrics) { m.Outcome(tenant, flow, typ, outcome, reason) })
 	}
 }
 
@@ -160,16 +167,20 @@ func nodeTypes(clusters []remediation.Cluster) map[string]string {
 	return out
 }
 
-// tokenCounter returns the function a step's model handle calls with the
-// tokens each answered model call used, which counts them for a cluster of the
-// type typ.
-func (r *Runner) tokenCounter(flow, typ string) func(in, out int) {
-	return func(in, out int) {
-		if in > 0 {
-			r.metrics.Tokens(flow, typ, ports.TokensIn, in)
+// answerCounter returns the function a step's model handle calls with each
+// answer the model gave, which counts its tokens and the answer for a cluster
+// of the type typ: by its model, how it ended and its refusal category
+// (ports.ProposeResult.Ending).
+func (r *Runner) answerCounter(run tryRun, typ string) func(ports.ProposeResult) {
+	tenant, flow := run.snap.Remediation.TenantID, run.snap.Remediation.Flow
+	return func(res ports.ProposeResult) {
+		if res.Usage.Input > 0 {
+			r.metrics.Tokens(tenant, flow, typ, ports.TokensIn, res.Usage.Input)
 		}
-		if out > 0 {
-			r.metrics.Tokens(flow, typ, ports.TokensOut, out)
+		if res.Usage.Output > 0 {
+			r.metrics.Tokens(tenant, flow, typ, ports.TokensOut, res.Usage.Output)
 		}
+		stop, category := res.Ending()
+		r.metrics.Answer(tenant, flow, typ, res.Model, stop, category)
 	}
 }

@@ -267,6 +267,8 @@ const (
 	HandoverReasonUnverifiableEdits HandoverReason = "unverifiable_edits"
 	// HandoverReasonCheckRejected — the install asks a person to approve a fix's release check before it runs (agentRemediation.approveBeforeCheck), and a person rejected it, so the drafts never ran and the remediation ended.
 	HandoverReasonCheckRejected HandoverReason = "check_rejected"
+	// HandoverReasonModelRefused — the model provider declined to answer the prompt for the node, for its own safety reasons (a Model refusal), so no draft came of it and the request is not sent again.
+	HandoverReasonModelRefused HandoverReason = "model_refused"
 )
 
 // HandoverReasons returns every value in contract.yaml declaration order.
@@ -281,6 +283,7 @@ func HandoverReasons() []HandoverReason {
 		HandoverReasonNoRepository,
 		HandoverReasonUnverifiableEdits,
 		HandoverReasonCheckRejected,
+		HandoverReasonModelRefused,
 	}
 }
 
@@ -304,6 +307,8 @@ func (v HandoverReason) IsValid() bool {
 	case HandoverReasonUnverifiableEdits:
 		return true
 	case HandoverReasonCheckRejected:
+		return true
+	case HandoverReasonModelRefused:
 		return true
 	}
 	return false

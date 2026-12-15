@@ -88,6 +88,10 @@ _Avoid_: split, retry
 The code saying why a node was left to a person, such as declined, no type matched or tries spent.
 _Avoid_: failure reason, give-up code
 
+**Model refusal**:
+The model provider declining to answer a request, for its own safety reasons. No draft comes of it, and the node is handed over.
+_Avoid_: declined (continuo's own decision, before any model call), rejection
+
 ### Install files
 
 **Fixture**:

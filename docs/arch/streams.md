@@ -422,8 +422,9 @@ Three vocabularies describe a remediation of a rejected release:
 - **`handover_reason`** (`model.HandoverReason`, `model.HandoverReasons()`) —
   why a failing node of a rejected release is left to a human instead of
   fixed: `tries_spent`, `drafts_spent`, `declined`, `no_type`,
-  `classifier_infra`, `classifier_unhealable_parse`, `no_repository` and
-  `unverifiable_edits`.
+  `classifier_infra`, `classifier_unhealable_parse`, `no_repository`,
+  `unverifiable_edits`, `check_rejected` and `model_refused` (the model
+  provider refused the request for a fix, a Model refusal).
   remediation marks a node no fix can reach with
   `classifier_infra` or `classifier_unhealable_parse`, as `unfixable.reason`
   on its `heal.triggered:v1` entry, and the decoder refuses any other

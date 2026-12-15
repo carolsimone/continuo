@@ -182,7 +182,10 @@ func (r *Runner) runContext(ctx context.Context, run tryRun, c remediation.Clust
 // holds it (previousDraft). The prompt row stores the request as sent and the
 // draft as the model's answer gave it, both holding placeholders. A decline
 // ends the cluster with its members declined; a draft moves it on to
-// pre-flight.
+// pre-flight. A Model refusal of any call the step makes, in any draft, ends
+// the step done, with the refused call as its last call, and settles the
+// cluster as a decline does, with the code model_refused (modelRefused): the
+// request is not sent again.
 func (r *Runner) runPrompt(ctx context.Context, run tryRun, c remediation.Cluster, plan clusterPlan, f remediation.Failure, ev remediation.Evidence) error {
 	ps := plan.prompt
 	row := r.newRow(run, c.Cluster, string(ps.name), string(step.KindPrompt), c.Draft, ps.revision)
@@ -209,10 +212,13 @@ func (r *Runner) runPrompt(ctx context.Context, run tryRun, c remediation.Cluste
 		ReleaseID: run.trigger.ReleaseID,
 		NodeID:    c.TargetNodeID,
 		Try:       run.snap.Try.Try,
-	}, r.tokenCounter(run.snap.Remediation.Flow, c.TypeName))
+	}, r.answerCounter(run, c.TypeName))
 	out, err := p.Propose(ctx, in, m)
 	row.Model, row.PromptVersion = m.lastModel, m.promptVersion
 	row.TokensIn, row.TokensOut, row.CacheHit = m.tokensIn, m.tokensOut, m.cacheHit()
+	if m.refusal != nil {
+		out, err = step.PromptOutput{}, nil
+	}
 	if err != nil {
 		return r.recordFailure(ctx, row, fmt.Errorf("step %s: %w", ps.name, err))
 	}
@@ -223,9 +229,12 @@ func (r *Runner) runPrompt(ctx context.Context, run tryRun, c remediation.Cluste
 
 	next := c
 	var added []remediation.Cluster
-	if out.Declined {
+	switch {
+	case m.refusal != nil:
+		added, err = r.settle(run, &next, modelRefused(*m.refusal))
+	case out.Declined:
 		added, err = r.settle(run, &next, declined(ps.name, out.Decline))
-	} else {
+	default:
 		if next.Status == remediation.ClusterGathering {
 			err = moveCluster(&next, remediation.ClusterProposing)
 		}
@@ -498,12 +507,18 @@ func (r *Runner) writeArtifacts(ctx context.Context, d remediation.Draft) (remed
 // them. The code says why the upstream fix failed: declined when a step or the
 // draft declined it, which settles the members for good, and
 // drafts_spent when pre-flight refused every draft, which leaves
-// them to be grouped again in the next try.
+// them to be grouped again in the next try. A shared-upstream cluster whose
+// request the model provider refused keeps o, the cause of its fall back,
+// which no member takes (remediation.Cluster.MembersOutcome), so later tries do not ask about its
+// target again (refusedUpstreams).
 func (r *Runner) settle(run tryRun, c *remediation.Cluster, o fix.NodeOutcome) ([]remediation.Cluster, error) {
 	switch c.Kind {
 	case flow.ClusterSharedUpstream:
 		if err := moveCluster(c, remediation.ClusterFellBack); err != nil {
 			return nil, err
+		}
+		if o.Code == pkg_model.HandoverReasonModelRefused {
+			c.Outcome = &o
 		}
 		r.logger.Info("shared-upstream fix unavailable; each member falls back to its own source",
 			"release", run.trigger.ReleaseID, "target", c.TargetNodeID, "members", c.Members, "reason", o.Reason)
@@ -544,6 +559,21 @@ func (r *Runner) memberClusters(run tryRun, c remediation.Cluster) []remediation
 			flow.ClusterSingle, m, []string{m}))
 	}
 	return out
+}
+
+// modelRefused is the outcome of the members of a cluster whose prompt step's
+// request the model provider refused (a Model refusal): skipped, with the code
+// model_refused and the refusal's category in the reason.
+func modelRefused(res ports.ProposeResult) fix.NodeOutcome {
+	category := "no refusal category"
+	if _, refusalCategory := res.Ending(); refusalCategory != ports.RefusalNone {
+		category = "refusal category: " + refusalCategory
+	}
+	return fix.NodeOutcome{
+		Status: fix.StatusSkipped,
+		Reason: fmt.Sprintf("the model provider refused the request for a fix of this node (%s)", category),
+		Code:   pkg_model.HandoverReasonModelRefused,
+	}
 }
 
 // declined is the outcome of the members of a cluster the step named declined,

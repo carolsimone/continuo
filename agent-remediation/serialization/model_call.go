@@ -20,7 +20,7 @@ type RequestWire struct {
 	ToolParams      []ToolParamWire `json:"tool_params,omitempty"`
 }
 
-// ToolParamWire is one parameter of a request's forced tool as a journal row
+// ToolParamWire is one parameter of a request's tool as a journal row
 // stores it. Items holds the properties of each element of an array parameter.
 type ToolParamWire struct {
 	Name        string          `json:"name"`
@@ -87,7 +87,8 @@ func toolParams(wire []ToolParamWire) []prompt.ToolParam {
 }
 
 // AnswerWire is a model answer as a journal row stores it, with the call's
-// model, token usage and cache flag.
+// model, token usage and cache flag, and how the answer ended: StopReason and
+// RefusalCategory, each empty when the row holds none.
 type AnswerWire struct {
 	ProposedSQL            string     `json:"proposed_sql,omitempty"`
 	ProposedContent        string     `json:"proposed_content,omitempty"`
@@ -100,6 +101,8 @@ type AnswerWire struct {
 	InputTokens            int        `json:"input_tokens,omitempty"`
 	OutputTokens           int        `json:"output_tokens,omitempty"`
 	Cached                 bool       `json:"cached,omitempty"`
+	StopReason             string     `json:"stop_reason,omitempty"`
+	RefusalCategory        string     `json:"refusal_category,omitempty"`
 }
 
 // FileWire is one file of a model answer as a journal row stores it.
@@ -121,6 +124,8 @@ func AnswerOf(res ports.ProposeResult) AnswerWire {
 		InputTokens:            res.Usage.Input,
 		OutputTokens:           res.Usage.Output,
 		Cached:                 res.Cached,
+		StopReason:             res.StopReason,
+		RefusalCategory:        res.RefusalCategory,
 	}
 	for _, f := range res.Files {
 		w.Files = append(w.Files, FileWire{Path: f.Path, Content: f.Content})
@@ -140,6 +145,8 @@ func (w AnswerWire) Answer() ports.ProposeResult {
 		Model:                  w.Model,
 		Usage:                  ports.TokenUsage{Input: w.InputTokens, Output: w.OutputTokens},
 		Cached:                 w.Cached,
+		StopReason:             w.StopReason,
+		RefusalCategory:        w.RefusalCategory,
 	}
 	for _, f := range w.Files {
 		res.Files = append(res.Files, ports.ProposedFile{Path: f.Path, Content: f.Content})

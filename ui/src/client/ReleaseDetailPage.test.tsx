@@ -270,6 +270,19 @@ describe('ReleaseDetailPage — hand-over reasons in the FIX cell', () => {
     expect(container.querySelector('.nodes-error-text')).toBeNull();
   });
 
+  it('tells the operator what to do about a Model refusal', async () => {
+    mockFetchFixes.mockResolvedValue([batched({
+      's.a': { status: 'skipped', reason: 'the model refused the request (category cyber)', code: 'model_refused' },
+    })]);
+    const { container } = renderPage(releaseOf('s.a'));
+    expect(await screen.findByText(
+      'Model refusal: the model provider declined to propose a fix for this node, for its own safety reasons. '
+      + 'Fix the node by hand, or set another model in llm.model and push the release again.',
+    )).toBeInTheDocument();
+    expect(container.querySelector('.nodes-error-short')?.textContent)
+      .toBe('the model refused the request (category cyber)');
+  });
+
   it('shows each coded node its own text and message in one batched try', async () => {
     mockFetchFixes.mockResolvedValue([batched({
       's.a': { status: 'failed', reason: 'first', code: 'declined' },

@@ -3,7 +3,7 @@ package prompt
 import "strings"
 
 // Revise builds the request that asks the model to correct its own answer: the
-// same system prompt and the same forced tool as req, and a user message that
+// same system prompt and the same tool as req, and a user message that
 // is req's user text followed by the answer the model gave (previousAnswerJSON)
 // and what the checks found wrong with it (findings, one line each). req is not
 // changed.

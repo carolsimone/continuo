@@ -182,8 +182,15 @@ func (r *Runner) startTry(ctx context.Context, u uow.UnitOfWork, run tryRun, num
 	for _, id := range sortedKeys(settled) {
 		clusters = append(clusters, r.settledCluster(rem, try, len(clusters)+1, id, settled[id]))
 	}
-	groups := groupClusters(open)
-	for _, g := range groups {
+	refused := refusedUpstreams(run)
+	for _, g := range groupClusters(open) {
+		if o, ok := refused[g.TargetNodeID]; ok && g.Kind == cluster.KindSharedUpstream {
+			clusters = append(clusters, r.refusedUpstreamCluster(rem, try, run.flow, t, len(clusters)+1, g, o))
+			for _, m := range g.Members {
+				clusters = append(clusters, r.newCluster(rem, try, run.flow, t, len(clusters)+1, flow.ClusterSingle, m, []string{m}))
+			}
+			continue
+		}
 		clusters = append(clusters, r.newCluster(rem, try, run.flow, t, len(clusters)+1, clusterKind(g.Kind), g.TargetNodeID, g.Members))
 	}
 	for _, c := range clusters {
@@ -234,7 +241,7 @@ func settledNodes(run tryRun) map[string]settledNode {
 		return out
 	}
 	for _, c := range run.snap.Clusters {
-		if c.Outcome == nil || !settledCode(c.Outcome.Code) {
+		if c.MembersOutcome() == nil || !settledCode(c.Outcome.Code) {
 			continue
 		}
 		for _, m := range c.Members {
@@ -246,12 +253,43 @@ func settledNodes(run tryRun) map[string]settledNode {
 	return out
 }
 
+// refusedUpstreams is the upstream targets the model provider refused, by
+// target, with the refusal: each shared-upstream cluster of the failed try
+// before that fell back on a Model refusal, whether its own request was
+// refused or it was opened already refused. Every later try keeps them, so no
+// request about them is sent again.
+func refusedUpstreams(run tryRun) map[string]fix.NodeOutcome {
+	out := map[string]fix.NodeOutcome{}
+	if run.snap.Try == nil || run.snap.Try.Status != remediation.TryFailed {
+		return out
+	}
+	for _, c := range run.snap.Clusters {
+		if c.Kind == flow.ClusterSharedUpstream && c.Status == remediation.ClusterFellBack &&
+			c.Outcome != nil && c.Outcome.Code == pkg_model.HandoverReasonModelRefused {
+			out[c.TargetNodeID] = *c.Outcome
+		}
+	}
+	return out
+}
+
+// refusedUpstreamCluster is cluster n of a try for the group g, whose upstream
+// target the model provider refused in an earlier try: a shared-upstream
+// cluster opened already fallen back, with the refusal o as its cause, which
+// runs no step. Its members follow it as clusters of their own.
+func (r *Runner) refusedUpstreamCluster(rem remediation.Remediation, try remediation.Try, fl flow.Flow, t remediation.Trigger,
+	n int, g cluster.Cluster, o fix.NodeOutcome) remediation.Cluster {
+	c := r.newCluster(rem, try, fl, t, n, flow.ClusterSharedUpstream, g.TargetNodeID, g.Members)
+	c.Status, c.Outcome = remediation.ClusterFellBack, &o
+	return c
+}
+
 // settledCode reports whether a node handed over with code is settled for good:
-// no later try of the remediation can reach it. A step declined it, no type
-// matches it, or the classifier marked it unfixable.
+// no later try of the remediation can reach it. A step declined it, the model
+// provider refused its request, no type matches it, or the classifier marked
+// it unfixable.
 func settledCode(code pkg_model.HandoverReason) bool {
 	switch code {
-	case pkg_model.HandoverReasonDeclined, pkg_model.HandoverReasonNoType,
+	case pkg_model.HandoverReasonDeclined, pkg_model.HandoverReasonModelRefused, pkg_model.HandoverReasonNoType,
 		pkg_model.HandoverReasonClassifierInfra, pkg_model.HandoverReasonClassifierUnhealableParse:
 		return true
 	}
@@ -753,7 +791,7 @@ func generatingFix(id uuid.UUID, t remediation.Trigger, try int, now time.Time, 
 	nodeIDs := t.NodeIDs()
 	outcomes := outcomesFor(nodeIDs, fix.NodeOutcome{Status: fix.StatusGenerating})
 	for _, c := range clusters {
-		if c.Outcome == nil {
+		if c.MembersOutcome() == nil {
 			continue
 		}
 		for _, m := range c.Members {

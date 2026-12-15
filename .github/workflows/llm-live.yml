@@ -1,0 +1,67 @@
+name: llm-live
+
+# Runs agent-remediation's Anthropic adapter against the real Anthropic API,
+# once per supported Claude model, so an API change or a model change shows up
+# before an install hits it. It runs on a pull request that changes an LLM
+# adapter of agent-remediation or agent-chat, and once a day, since a change
+# on Anthropic's side breaks the adapter with no change here.
+#
+# The repository secret ANTHROPIC_API_KEY is a key of the Anthropic Console
+# workspace continuo-ci, whose monthly spend limit is $20: a leaked key or a
+# runaway loop costs at most that. A pull request from a fork gets no secrets,
+# so its job is skipped instead of failing.
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - agent-remediation/adapters/llm/**
+      - agent-chat/adapters/anthropic/**
+      - agent-chat/adapters/openai/**
+      - .github/workflows/llm-live.yml
+  schedule:
+    # Daily, 05:30 UTC.
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: llm-live-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  anthropic:
+    name: Anthropic ${{ matrix.model }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The models agent-remediation supports: deploy/continuo/values.yaml
+        # (llm.model) lists the same four.
+        model:
+          - claude-haiku-5-5
+          - claude-sonnet-5-5
+          - claude-opus-5-5
+          - claude-fable-5-2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.work
+
+      - name: Run the adapter against the real API
+        working-directory: agent-remediation
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_MODEL: ${{ matrix.model }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::the repository secret ANTHROPIC_API_KEY is not set"
+            exit 1
+          fi
+          go test ./adapters/llm/ -run '^TestAnthropic_LiveAnswerIsAFix$' -count 1 -v

@@ -67,6 +67,7 @@ class HandoverReason(StrEnum):
     NO_REPOSITORY = "no_repository"
     UNVERIFIABLE_EDITS = "unverifiable_edits"
     CHECK_REJECTED = "check_rejected"
+    MODEL_REFUSED = "model_refused"
 
 
 class ApproverSource(StrEnum):

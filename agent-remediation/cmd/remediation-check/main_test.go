@@ -583,6 +583,7 @@ func TestFiles_AnInstallFlowThatDropsABuiltInTypeSkipsItsBuiltInFixture(t *testi
 			failed: []string{
 				"shared-upstream drafts_spent",
 				"shared-upstream declines_before_model",
+				"shared-upstream model_refuses",
 			},
 		},
 	} {

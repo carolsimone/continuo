@@ -75,8 +75,8 @@ func clusterRecord(c remediation.Cluster, rows []remediation.StepRun) (remediati
 		TargetNodeID: c.TargetNodeID,
 		Members:      append([]string(nil), c.Members...),
 	}
-	if c.Outcome != nil {
-		cr.Outcome = outcomeText(*c.Outcome)
+	if o := c.MembersOutcome(); o != nil {
+		cr.Outcome = outcomeText(*o)
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Draft < rows[j].Draft })
 	for _, row := range rows {

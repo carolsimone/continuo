@@ -60,7 +60,7 @@ func (r *Runner) workedClusters(ctx context.Context, repo repository.Remediation
 			return nil, fmt.Errorf("read back cluster %d: %w", c.Cluster, err)
 		}
 		out = append(out, step.ClusterDraft{Cluster: c, Evidence: ev})
-		if !run.journal.worked(c.Cluster) {
+		if !run.journal.worked(c.Cluster) && c.MembersOutcome() != nil {
 			carried = append(carried, c.Members...)
 		}
 	}

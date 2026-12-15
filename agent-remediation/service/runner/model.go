@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -24,14 +25,16 @@ const promptVersionLen = 12
 // commit is answered by the response cache, and the failure it was built for,
 // so the logged prompt names it. It sums what the calls report for the step's
 // journal row, and keeps the last request and the answer it got, which the row's
-// output stores for a later draft to revise. It reports the tokens of each call
-// the model itself answered to count, and none of an answer the response cache
-// replayed.
+// output stores for a later draft to revise. It reports each call the model
+// itself answered to count, a fix, a Model refusal or an answer with neither
+// (ports.AnswerError), and none that the response cache replayed. A Model
+// refusal is kept as refusal, and the step is told ErrModelRefused.
 type model struct {
 	llm     ports.LLMProvider
 	key     string
 	failure promptlog.Failure
-	count   func(in, out int)
+	count   func(answered ports.ProposeResult)
+	refusal *ports.ProposeResult
 
 	calls         int
 	cached        int
@@ -47,8 +50,9 @@ var _ step.Model = (*model)(nil)
 
 // newModel builds the handle of one prompt step run: the remediation's try,
 // cluster and draft name its idempotency key. count, which may be nil, is
-// called with the input and output tokens of each call the model answered.
-func newModel(llm ports.LLMProvider, id uuid.UUID, try, cluster, draft int, failure promptlog.Failure, count func(in, out int)) *model {
+// called with each answer the model gave, and with an AnswerError's model,
+// tokens and stop reason as an answer.
+func newModel(llm ports.LLMProvider, id uuid.UUID, try, cluster, draft int, failure promptlog.Failure, count func(answered ports.ProposeResult)) *model {
 	return &model{
 		llm:     llm,
 		key:     fmt.Sprintf("remediation:%s:try:%d:cluster:%d:draft:%d", id, try, cluster, draft),
@@ -60,19 +64,29 @@ func newModel(llm ports.LLMProvider, id uuid.UUID, try, cluster, draft int, fail
 // Propose calls the model and records the call: its tokens are added up, its
 // model id is kept as the last one, its request names the prompt version, and
 // the request and the answer are kept as the last call. A call that fails is not
-// recorded.
+// recorded, but an AnswerError's tokens are added up and counted, since the
+// model answered. A Model refusal is recorded like an answer and kept as the
+// step's refusal, and returns ErrModelRefused.
 func (m *model) Propose(ctx context.Context, req prompt.ProposeRequest) (ports.ProposeResult, error) {
 	ctx = llmcache.ContextWithIdempotencyKey(ctx, m.key)
 	ctx = promptlog.ContextWithFailure(ctx, m.failure)
 	res, err := m.llm.Propose(ctx, req)
 	if err != nil {
+		var ae *ports.AnswerError
+		if errors.As(err, &ae) {
+			m.tokensIn += ae.Usage.Input
+			m.tokensOut += ae.Usage.Output
+			if m.count != nil {
+				m.count(ae.Answer())
+			}
+		}
 		return ports.ProposeResult{}, err
 	}
 	m.calls++
 	if res.Cached {
 		m.cached++
 	} else if m.count != nil {
-		m.count(res.Usage.Input, res.Usage.Output)
+		m.count(res)
 	}
 	m.tokensIn += res.Usage.Input
 	m.tokensOut += res.Usage.Output
@@ -81,6 +95,10 @@ func (m *model) Propose(ctx context.Context, req prompt.ProposeRequest) (ports.P
 	}
 	m.promptVersion = promptVersion(req)
 	m.lastRequest, m.lastAnswer = req, res
+	if res.Refused() {
+		m.refusal = &res
+		return ports.ProposeResult{}, step.ErrModelRefused
+	}
 	return res, nil
 }
 

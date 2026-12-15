@@ -148,3 +148,27 @@ func TestTryRecordOf_AMovedFileIsShownAsARename(t *testing.T) {
 		Diff: "rename from models/table_b.sql\nrename to models/table_b_v2.sql\n",
 	}}, got.Clusters[0].Edits)
 }
+
+// A shared-upstream cluster that fell back on a Model refusal shows no
+// outcome: the refusal is the upstream target's, and each member is shown
+// with the cluster of its own.
+func TestTryRecordOf_AFallBackCauseIsNoMembersOutcome(t *testing.T) {
+	refused := &fix.NodeOutcome{Status: fix.StatusSkipped, Reason: "the model provider refused the request for a fix of this node (refusal category: cyber)", Code: model.HandoverReasonModelRefused}
+	snap := remediation.Snapshot{
+		Remediation: remediation.Remediation{ID: uuid.New(), Round: 1, CurrentTry: 1},
+		Try:         &remediation.Try{Try: 1, Status: remediation.TryFailed},
+		Clusters: []remediation.Cluster{
+			{Cluster: 1, Kind: flow.ClusterSharedUpstream, TargetNodeID: "model.base", Members: []string{"model.a"}, TypeName: "shared-upstream",
+				Status: remediation.ClusterFellBack, Draft: 1, Outcome: refused},
+			{Cluster: 2, Kind: flow.ClusterSingle, TargetNodeID: "model.a", Members: []string{"model.a"}, TypeName: "dbt-validation",
+				Status: remediation.ClusterChecked, Draft: 1},
+		},
+	}
+
+	rec, err := serialization.TryRecordOf(snap)
+
+	require.NoError(t, err)
+	require.Len(t, rec.Clusters, 2)
+	assert.Equal(t, "model.base", rec.Clusters[0].TargetNodeID)
+	assert.Empty(t, rec.Clusters[0].Outcome, "the refusal is no member's outcome")
+}

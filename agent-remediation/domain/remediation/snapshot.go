@@ -73,9 +73,23 @@ type Cluster struct {
 	// Draft is the number of the cluster's draft in its try, from 1: a
 	// revision raises it.
 	Draft int
-	// Outcome is the cluster's result once it is handed over or fell back.
+	// Outcome is the cluster's result once it is handed over or fell back:
+	// the outcome of its members, except on a shared-upstream cluster that
+	// fell back, where it is the cause of the fall back (see
+	// MembersOutcome).
 	Outcome   *fix.NodeOutcome
 	UpdatedAt time.Time
+}
+
+// MembersOutcome is the outcome the cluster gives its members, nil when it
+// gives none. A shared-upstream cluster that fell back gives none, whatever
+// cause of the fall back its Outcome keeps (a Model refusal): each of its
+// members is the target of a cluster of its own.
+func (c Cluster) MembersOutcome() *fix.NodeOutcome {
+	if c.Kind == flow.ClusterSharedUpstream && c.Status == ClusterFellBack {
+		return nil
+	}
+	return c.Outcome
 }
 
 // The journal rows a later try reads back from an earlier one, named as the

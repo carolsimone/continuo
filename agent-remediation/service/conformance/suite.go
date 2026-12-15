@@ -54,6 +54,14 @@ const (
 	// handed over as its drafts spent, with the first draft's calls and no
 	// more.
 	ModelDeclines Scenario = "model_declines"
+	// ModelRefuses: the model provider refuses the cluster's request (a
+	// Model refusal). A type that allows a revision refuses its revision,
+	// after pre-flight refused the first draft; a type of one draft refuses
+	// its first draft. The cluster is handed over with model_refused at once,
+	// with no call after the refusal, as a decline ends it: a single
+	// cluster's members are handed over, a cross-project cluster's members are
+	// skipped and a shared-upstream cluster's members each run their own type.
+	ModelRefuses Scenario = "model_refuses"
 	// Redelivery: the first draft is refused and its revision passes
 	// while the trigger is delivered three times and the worker restarts
 	// twice: once after the first draft's first model call, and once between
@@ -67,7 +75,7 @@ const (
 // TypeScenarios is every scenario a listed type runs through, in run order.
 func TypeScenarios() []Scenario {
 	return []Scenario{FirstDraftPasses, PreflightRevisionPasses, DraftsSpent, GateFailsNextTryLearns,
-		TriesSpent, DeclinesBeforeModel, ModelDeclines, Redelivery}
+		TriesSpent, DeclinesBeforeModel, ModelDeclines, ModelRefuses, Redelivery}
 }
 
 // everyTryFails is the script's failed tries when no release check
@@ -274,7 +282,19 @@ const (
 	passes   answerKind = "pass"
 	fails    answerKind = "fail"
 	declines answerKind = "decline"
+	// refuses is a draft whose first call the model provider refuses. No
+	// fixture holds its answer: every type is refused the same way.
+	refuses answerKind = "refuse"
 )
+
+// refusalCategory is the category of the Model refusal the scenario
+// model_refuses scripts.
+const refusalCategory = "cyber"
+
+// refusalAnswer is the model provider's refusal of a request.
+func refusalAnswer() ports.ProposeResult {
+	return ports.ProposeResult{Model: "scripted", StopReason: ports.StopRefusal, RefusalCategory: refusalCategory}
+}
 
 // draft is the answers of a draft that ends as k: the first draft's list of
 // kind k, and in a later draft the revision's list of kind k, or the first
@@ -288,6 +308,8 @@ func (a Answers) draft(first bool, k answerKind) []ports.ProposeResult {
 		firstDraft, revision = a.Fail, a.Revision.Fail
 	case declines:
 		firstDraft, revision = a.Decline, a.Revision.Decline
+	case refuses:
+		return []ports.ProposeResult{refusalAnswer()}
 	}
 	if first || len(revision) == 0 {
 		return firstDraft
@@ -369,6 +391,11 @@ func typeScript(f Fixture, typ flow.Type, tries int, sc Scenario) (typePlan, err
 		}
 	case ModelDeclines:
 		drafts = refusedThenPassed(typ, declines)
+	case ModelRefuses:
+		drafts = []answerKind{refuses}
+		if revises(typ) {
+			drafts = []answerKind{fails, refuses}
+		}
 	case GateFailsNextTryLearns:
 		drafts, repeat = []answerKind{passes}, min(2, tries)
 		plan.script.FailedTries = 1
@@ -534,6 +561,8 @@ func (sr *scenarioRun) expectType(files flow.Set, f Fixture, typ flow.Type, plan
 		e.nextTryShownGateErrors(first, plan.firstTryCalls, f.GateErrors)
 	case TriesSpent:
 		e.triesSpent(f, plan)
+	case ModelRefuses:
+		e.refusedByTheModel(files, first, typ, plan)
 	case DeclinesBeforeModel:
 		switch typ.Match.Cluster {
 		case flow.ClusterSharedUpstream:
@@ -575,6 +604,43 @@ func (e *expectation) refusedEveryDraft(files flow.Set, first remediation.Cluste
 		e.modelCalls(plan.firstTryCalls)
 	default:
 		e.singleHandedOver(first, typ, true)
+	}
+}
+
+// refusedByTheModel expects the model provider to have refused the first
+// cluster's request in its last scripted draft, with the plan's calls of one
+// try and no call after the refusal, and the cluster to have ended by its
+// shape, with the code model_refused: a shared-upstream cluster's members each
+// ran their own type, a cross-project cluster's members were skipped, and a
+// single cluster was handed over in the first try, with no release check.
+func (e *expectation) refusedByTheModel(files flow.Set, first remediation.Cluster, typ flow.Type, plan typePlan) {
+	e.clusterCalls(first, plan.firstTryCalls)
+	drafts := 1
+	if revises(typ) {
+		drafts = 2
+	}
+	e.that(first.Draft == drafts, "cluster %d was refused in draft %d, want %d", first.Cluster, first.Draft, drafts)
+	switch typ.Match.Cluster {
+	case flow.ClusterSharedUpstream:
+		e.that(first.Outcome != nil && first.Outcome.Code == model.HandoverReasonModelRefused,
+			"cluster %d ended with %+v, want the code %q as the cause of its fall back", first.Cluster, first.Outcome, model.HandoverReasonModelRefused)
+		e.membersRanTheirTypes(files, first)
+	case flow.ClusterCrossProject:
+		if as := e.fixRows(fix.StatusSkipped); len(as) == 1 {
+			e.membersSkipped(first, as[0], model.HandoverReasonModelRefused)
+		}
+		e.modelCalls(plan.firstTryCalls)
+	default:
+		code := model.HandoverReasonModelRefused
+		e.that(first.Status == remediation.ClusterHandedOver, "cluster %d is %s, not handed_over", first.Cluster, first.Status)
+		e.that(first.Outcome != nil && first.Outcome.Code == code, "cluster %d ended with %+v, want the code %q", first.Cluster, first.Outcome, code)
+		e.that(first.Outcome != nil && strings.Contains(first.Outcome.Reason, refusalCategory),
+			"cluster %d ended with %+v, want a reason that names the refusal category %q", first.Cluster, first.Outcome, refusalCategory)
+		if as := e.fixRows(fix.StatusSkipped); len(as) == 1 {
+			e.nodes(as[0], fix.StatusSkipped)
+			e.handedOverInFirstTry(as[0], codes(code, e.trigger.NodeIDs()...))
+		}
+		e.checks(0)
 	}
 }
 

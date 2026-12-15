@@ -82,7 +82,7 @@ type Evidence struct {
 	ReleaseAncestorsKnown  bool
 }
 
-// ToolParam is one parameter of the forced tool's JSON-Schema object.
+// ToolParam is one parameter of the request's tool's JSON-Schema object.
 type ToolParam struct {
 	Name        string
 	Type        string
