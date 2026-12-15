@@ -18,9 +18,9 @@ import (
 //
 //	cd execution-controller && go test ./cmd/continuo-dbt -run '^$' -bench BenchmarkCompiledCodeArchive -count 10 -benchmem
 func BenchmarkCompiledCodeArchive(b *testing.B) {
-	quiet := logger
+	saved := logger
 	logger = slog.New(slog.DiscardHandler)
-	b.Cleanup(func() { logger = quiet })
+	b.Cleanup(func() { logger = saved })
 	dir := os.Getenv("COMPILED_CODE_BENCH_DIR")
 	for _, n := range []int{1000, 10000} {
 		b.Run(fmt.Sprintf("nodes=%d", n), func(b *testing.B) {

@@ -53,9 +53,10 @@ def compile_project(project_dir: str, base_project_dir: str = BASE_PROJECT_DIR) 
     root-project macros the compile Job's manifest holds. dbt writes its output
     into the build directory and nothing into project_dir, which may be
     read-only, and continuo-dbt then writes the archive of each node's compiled
-    code there too (COMPILED_CODE_ARCHIVE), which upload_compiled_code stores. A missing base_project_dir fails the project: the manifest would
-    lack the base image's macros, and every content_hash computed from it would
-    differ from a release's.
+    code there too (COMPILED_CODE_ARCHIVE), which upload_compiled_code stores.
+    A missing base_project_dir fails the project: the manifest would lack the
+    base image's macros, and every content_hash computed from it would differ
+    from a release's.
     """
     name = os.path.basename(project_dir)
     if not os.path.isdir(base_project_dir):

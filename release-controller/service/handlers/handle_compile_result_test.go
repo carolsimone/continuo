@@ -242,6 +242,24 @@ func TestHandleCompileResult_CompiledCodeUnwritten_RejectsAsArtifactUploadFailed
 	assert.Contains(t, detail, "no change to the dbt project will fix this")
 }
 
+// compiled_code_unwritten counts only from the compile container, where
+// continuo-dbt names it: another container that names it ran the team's code,
+// so its failure stays compile_failed.
+func TestHandleCompileResult_CompiledCodeUnwrittenFromAnotherContainerIsCompileFailed(t *testing.T) {
+	d, fakes := newTestDeps(t)
+	releaseID := "rel-unwritten-elsewhere"
+	putCompilingRelease(t, fakes, d, releaseID)
+
+	require.NoError(t, handlers.HandleCompileResult(ctx(t), d, handlers.HandleCompileResultInput{
+		ReleaseID: releaseID,
+		Status:    "failed",
+		PerNode: []handlers.NodeResult{{NodeID: "core", Status: "failed", FailedContainer: "compile-extras",
+			FailureReason: pkg_model.FailureReasonCompiledCodeUnwritten}},
+	}))
+
+	assert.Equal(t, "compile_failed", mustGetRelease(t, fakes, releaseID).FailReason())
+}
+
 // TestHandleCompileResult_NoFailedContainer_RejectsAsCompileFailedUnchanged
 // verifies that a compile failure with no failed_container (or "compile")
 // keeps the plain compile_failed reason and passes through the producer's

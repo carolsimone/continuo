@@ -32,8 +32,9 @@ type HandleCompileResultInput struct {
 // the steps that move the Job's files (the worker's stage-in and stage-out,
 // the copy of continuo-dbt into the pod, and the upload container of a
 // compile Job an earlier version created before the upgrade,
-// compileleg.IsFileStep) and continuo-dbt's archive step in the
-// compile container (compiled_code_unwritten) are continuo's own steps — their
+// compileleg.IsFileStep) and continuo-dbt's archive step in the compile
+// container (compiled_code_unwritten, counted only from that container) are
+// continuo's own steps — their
 // failures must never be presented as dbt SQL errors, or the remediation
 // agent is misled into proposing a model fix for a problem no model change
 // can solve. A compile container that named no reason failed on the project's
@@ -56,7 +57,7 @@ func compileRejection(perNode []NodeResult) (reason pkg_model.RejectReason, deta
 		case compileleg.IsFileStep(n.FailedContainer):
 			return pkg_model.RejectReasonArtifactUploadFailed,
 				"continuo could not move the compile Job's files (the worker's stage-in or stage-out step, the copy of continuo-dbt into the pod, or the upload container); no change to the dbt project will fix this"
-		case n.FailureReason == pkg_model.FailureReasonCompiledCodeUnwritten:
+		case n.FailedContainer == compileleg.CompileContainer && n.FailureReason == pkg_model.FailureReasonCompiledCodeUnwritten:
 			return pkg_model.RejectReasonArtifactUploadFailed,
 				"dbt compiled the project, and continuo-dbt could not write the compiled code archive from its manifest; no change to the dbt project will fix this"
 		}

@@ -155,10 +155,10 @@ func TestCompilePod_OnlyTheCompileContainerWritesWhatTheWorkerStamps(t *testing.
 		}
 		assert.Equal(t, []string{"compile"}, writers, name)
 		assert.NotContains(t, containerNames(plan.pod.recipe().Containers), "outputs", name)
+		if name == "without a fix" {
+			assert.Empty(t, plan.inputs, "a compile without a fix stages nothing in")
+		}
 	}
-	plan, err := compilePod(compileParams(), []string{"dbt", "compile"}, []string{"dbt", "parse"})
-	require.NoError(t, err)
-	assert.Empty(t, plan.inputs)
 }
 
 func TestCompilePod_RespectsS3SidecarImageEnv(t *testing.T) {

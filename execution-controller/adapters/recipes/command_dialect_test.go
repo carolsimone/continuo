@@ -130,7 +130,9 @@ func TestCompilePod_DefaultsToThePlainDbtCompile(t *testing.T) {
 		JobName: "j5", ReleaseID: "rel1", NodeID: "svc", ProjectName: "svc",
 		ImageTag: "v1", ManifestS3URI: "s3://b/svc/rel1/manifest.json",
 	})
-	assert.Equal(t, []string{"--", "dbt", "compile", "--profiles-dir", "/project"}, containerNamed(t, spec, "compile").Command[3:])
+	command := containerNamed(t, spec, "compile").Command
+	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, command[slices.Index(command, "--")+1:],
+		"continuo-dbt runs the plain dbt compile")
 }
 
 func TestTaskRecipe_FullRefresh_UsesProjectTemplate(t *testing.T) {

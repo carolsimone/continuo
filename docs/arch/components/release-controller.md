@@ -393,8 +393,8 @@ status=failed:
        the worker's "stage-in" and "stage-out", "continuo-dbt-setup" (the copy of
        continuo-dbt into the pod), and "upload" of a compile Job an earlier
        version created before the upgrade) → "artifact_upload_failed"
-     any entry's failure_reason is "compiled_code_unwritten" (continuo-dbt, in the "compile"
-       container, could not write the compiled code archive) → "artifact_upload_failed"
+     any entry whose failed_container is "compile" has the failure_reason "compiled_code_unwritten"
+       (continuo-dbt could not write the compiled code archive) → "artifact_upload_failed"
      otherwise (failed_container empty, "compile" with no reason, "compile-extras", "overlay"
        or "extras-script") → "compile_failed"
   detail = the fixed sentence of compileRejection (parse-* / file steps / compiled_code_unwritten),

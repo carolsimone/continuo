@@ -71,12 +71,19 @@ func TestAStampOnAnOutputAContainerWithoutARoleWritesIsRefusedInAFixsJob(t *test
 	assert.Equal(t, pkgmodel.WorkerRefusalStampRefused, refusal.Rule)
 }
 
+// A stamped output passes when only containers with a role, or the worker's
+// own copy of continuo-dbt, write its folder, or when a container with no role
+// only reads it; an output that names no stamp passes whoever writes it.
 func TestTheWritersOfAStampedOutputsFolder(t *testing.T) {
 	for name, c := range map[string]struct {
 		recipe  func() recipe.Recipe
 		refused bool
 	}{
-		"only a container with a role writes it": {compileJob, false},
+		"only a container with a role writes it": {func() recipe.Recipe {
+			r := compileJob()
+			r.Outputs = r.Outputs[:1]
+			return r
+		}, false},
 		"only the worker's copy of continuo-dbt writes it": {func() recipe.Recipe {
 			r := compileJob()
 			r.Outputs = append(r.Outputs, recipe.File{ID: "program", Scratch: "continuo-bin", Name: "continuo-dbt",

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
+	"github.com/carolsimone/continuo/pkg/compileleg"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/google/uuid"
@@ -547,8 +548,9 @@ func (d *Deployment) AwaitingResult() bool {
 // refresh setting, a seed load macro reason (seedLoadMacroReasons) only for a
 // production attempt marked for the seed load macro, seed_load_refused
 // (loadRefusedReasons) for either, and compiled_code_unwritten
-// (compiledCodeReasons) only for a compile; otherwise the container's own
-// message stays, without the reason.
+// (compiledCodeReasons) only for a compile whose compile container named it,
+// where continuo-dbt runs; otherwise the container's own message stays,
+// without the reason.
 func (d *Deployment) Observe(f AttemptFacts) bool {
 	production := d.mode == ModeProduction
 	for _, step := range []struct {
@@ -558,7 +560,7 @@ func (d *Deployment) Observe(f AttemptFacts) bool {
 		{fullRefreshReasons, production && d.command.OverridesFullRefreshSetting},
 		{seedLoadMacroReasons, production && d.command.SeedLoadMacro},
 		{loadRefusedReasons, production && (d.command.SeedLoadMacro || d.command.OverridesFullRefreshSetting)},
-		{compiledCodeReasons, d.mode == ModeCompile},
+		{compiledCodeReasons, d.mode == ModeCompile && f.FailedContainer == compileleg.CompileContainer},
 	} {
 		if slices.Contains(step.reasons, f.Reason) && !step.runs {
 			f.Reason = ""

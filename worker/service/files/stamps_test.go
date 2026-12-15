@@ -217,8 +217,9 @@ func TestEveryOutputIsHandedOverWithItsStamps(t *testing.T) {
 }
 
 // An output whose recipe names no stamp name is handed over with no stamp,
-// so a container with a secret role that stages it in later is refused it:
-// the worker vouches only for what it stamped.
+// so a container with a secret role whose recipe names a stamp for that file
+// is refused it when it stages it in: the worker vouches only for what it
+// stamped.
 func TestAnOutputThatNamesNoStampNameIsHandedOverWithNoStamp(t *testing.T) {
 	f := newFixture(t, files.Config{})
 	extras := []byte(`{"seeds": {}}`)
@@ -227,14 +228,14 @@ func TestAnOutputThatNamesNoStampNameIsHandedOverWithNoStamp(t *testing.T) {
 	ends := f.svc.Store(context.Background(), "c-1", []recipe.File{{ID: "compile-extras"}}, nil)
 	require.Len(t, ends, 1)
 	require.Equal(t, pkgmodel.WorkerFileStateStored, ends[0].State, ends[0].Detail)
-	assert.Empty(t, f.store.stampsOf("c-1", "compile-extras"))
+	assert.Empty(t, f.store.stampsOf("c-1", "compile-extras"), "the worker made no stamp of it")
 
-	var kept string
-	for _, made := range f.store.stampsOf("c-1", "compile-extras") {
-		kept = made.Stamp
-	}
-	f.store.stamped("candidate", extras, "v1", kept)
-	_, err := f.svc.OpenInput(context.Background(), f.stampedCompiledSQL(jobX), podX)
+	// execution-controller keeps the file with no stamp beside it, and a later
+	// recipe names a stamp for it.
+	f.store.stamped("compile-extras", extras, "v1", "")
+	link := f.links.Token(filelink.Link{Job: jobX, Attempt: "attempt-" + jobX, File: "compile-extras", Expires: f.expiry,
+		Stamped: true, StampName: recipe.StampName{Release: "rel-42", Path: "sales/compile-extras.json"}})
+	_, err := f.svc.OpenInput(context.Background(), link, podX)
 	require.ErrorIs(t, err, ports.ErrStampMismatch, "no stamp is kept beside it")
 }
 

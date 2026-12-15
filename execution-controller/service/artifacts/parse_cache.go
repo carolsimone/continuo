@@ -50,12 +50,13 @@ func ParseCacheCandidateURI(bucket, project, releaseID string) string {
 	return "s3://" + bucket + "/" + project + "/" + releaseID + "/partial_parse.candidate.msgpack"
 }
 
-// The stamp names of the files a compile Job produces that the worker stamps
-// (all but the compile extras, which a container without a secret role
-// writes), which the worker stamps each file under as it stages it out and
-// the recipes that read a file name it by, so a file of another project, release or path never
-// matches: each path starts with the project, and the parse cache of an
-// image, which every release of that image shares, belongs to no release.
+// The stamp names of the files a compile Job produces that the worker stamps,
+// all but the compile extras, which a container without a secret role writes.
+// The worker stamps each file under its name as it stages it out, and the
+// recipes that read a file name it by it, so a file of another project,
+// release or path never matches: each path starts with the project, and the
+// parse cache of an image, which every release of that image shares, belongs
+// to no release.
 
 // ParseCacheProdStampName is the stamp name of the prod-context parse cache of
 // project's image (ParseCacheProdURI).

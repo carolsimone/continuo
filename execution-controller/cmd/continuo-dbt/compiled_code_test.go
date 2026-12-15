@@ -6,7 +6,6 @@ import (
 	"flag"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -36,35 +35,12 @@ func archiveOptions(manifest, archive string) []string {
 	return []string{"--manifest=" + manifest, "--compiled-code=" + archive}
 }
 
-// startWith starts continuo-dbt in the image's project with argv, -- and
-// command, and no option of its own.
-func (b box) startWith(t *testing.T, argv []string, command []string, env ...string) *exec.Cmd {
+// runWithoutWorkdir runs continuo-dbt with options and no --workdir to its
+// end, as the compile container of a compile Job without a fix runs it: its
+// exit status, termination message and output.
+func (b box) runWithoutWorkdir(t *testing.T, options []string, command []string, env ...string) (int, string, string) {
 	t.Helper()
-	self, err := os.Executable()
-	require.NoError(t, err)
-	cmd := exec.Command(self, append(append(argv, "--"), command...)...) //nolint:gosec // G204: the test binary, run as the program under test
-	cmd.Dir = b.project
-	cmd.Env = append(os.Environ(), runAsProgram+"=1", "PATH="+b.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"FAKE_OUT="+b.out, "CONTINUO_DBT_TERMINATION_LOG="+b.termination, "DBT_TARGET_PATH=")
-	cmd.Env = append(cmd.Env, env...)
-	return cmd
-}
-
-// runWithout runs continuo-dbt with no --workdir to its end, as the compile
-// container of a compile Job without a fix does: its exit status, termination
-// message and output.
-func (b box) runWithout(t *testing.T, options []string, command []string, env ...string) (int, string, string) {
-	t.Helper()
-	out, err := b.startWith(t, options, command, env...).CombinedOutput()
-	code := 0
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		code = exit.ExitCode()
-	} else {
-		require.NoError(t, err)
-	}
-	msg, _ := os.ReadFile(b.termination)
-	return code, string(msg), string(out)
+	return b.finish(t, b.startWith(t, options, command, env...))
 }
 
 // fixture copies the fixture manifest into the box and returns its path and
@@ -113,7 +89,7 @@ func TestRun_TheArchiveHoldsEachNodesCompiledCodeAsTheCompileJobWroteIt(t *testi
 	b := newBox(t)
 	manifest, archive := b.fixture(t)
 	if *updateArchive {
-		code, _, out := b.runWithout(t, archiveOptions(manifest, archive), compileCommand)
+		code, _, out := b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand)
 		require.Equal(t, 0, code, out)
 		written, err := os.ReadFile(archive) //nolint:gosec // G304: the archive the test wrote
 		require.NoError(t, err)
@@ -123,7 +99,7 @@ func TestRun_TheArchiveHoldsEachNodesCompiledCodeAsTheCompileJobWroteIt(t *testi
 	require.NoError(t, err)
 
 	for range 2 {
-		code, msg, out := b.runWithout(t, archiveOptions(manifest, archive), compileCommand)
+		code, msg, out := b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand)
 		require.Equal(t, 0, code, out)
 		assert.Empty(t, msg)
 		got, err := os.ReadFile(archive) //nolint:gosec // G304: the archive the test wrote
@@ -149,7 +125,7 @@ func TestRun_TheArchiveIsReadableByEveryUser(t *testing.T) {
 	old := syscall.Umask(0o077)
 	defer syscall.Umask(old)
 
-	code, _, out := b.runWithout(t, archiveOptions(manifest, archive), compileCommand)
+	code, _, out := b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand)
 
 	require.Equal(t, 0, code, out)
 	assert.Equal(t, os.FileMode(0o644), modeOf(t, archive))
@@ -166,7 +142,7 @@ func TestRun_TheArchiveKeepsTheTextOfEachNodeInUTF8(t *testing.T) {
 		"model.svc.café": {"resource_type": "model", "language": "sql", "compiled_code": "select 'é' as e"},
 		"seed.svc.fx": {"resource_type": "seed"}}}`), 0o600))
 
-	code, _, out := b.runWithout(t, archiveOptions(manifest, archive), compileCommand)
+	code, _, out := b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand)
 
 	require.Equal(t, 0, code, out)
 	names, texts := members(t, archive)
@@ -174,7 +150,7 @@ func TestRun_TheArchiveKeepsTheTextOfEachNodeInUTF8(t *testing.T) {
 	assert.Equal(t, "select 'é' as e", texts["model.svc.café.sql"])
 
 	require.NoError(t, os.WriteFile(manifest, []byte(`{"nodes": {"seed.svc.fx": {"resource_type": "seed"}}}`), 0o600))
-	code, _, out = b.runWithout(t, archiveOptions(manifest, archive), compileCommand)
+	code, _, out = b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand)
 	require.Equal(t, 0, code, out)
 	names, _ = members(t, archive)
 	assert.Empty(t, names)
@@ -219,7 +195,7 @@ func TestRun_AnArchiveThatCannotBeWrittenIsCompiledCodeUnwritten(t *testing.T) {
 				archive = c.archive(b)
 			}
 
-			code, msg, out := b.runWithout(t, archiveOptions(manifest, archive), compileCommand)
+			code, msg, out := b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand)
 
 			assert.Equal(t, 3, code, out)
 			assert.True(t, strings.HasPrefix(msg, "compiled_code_unwritten: "), msg)
@@ -236,7 +212,7 @@ func TestRun_AnArchiveThatCannotBeWrittenIsCompiledCodeUnwritten(t *testing.T) {
 func TestRun_AFailedCompileWritesNoArchive(t *testing.T) {
 	b := newBox(t)
 	manifest, archive := b.fixture(t)
-	code, msg, out := b.runWithout(t, archiveOptions(manifest, archive), compileCommand, "FAKE_EXIT=2")
+	code, msg, out := b.runWithoutWorkdir(t, archiveOptions(manifest, archive), compileCommand, "FAKE_EXIT=2")
 	assert.Equal(t, 2, code, out)
 	assert.Empty(t, msg)
 	assert.NoFileExists(t, archive)
@@ -259,7 +235,7 @@ func TestRun_TheArchiveIsWrittenAfterTheCommandRanInTheCopy(t *testing.T) {
 // the image's own project, and nothing is copied.
 func TestRun_WithoutAWorkdirTheCommandRunsWhereTheProgramStarts(t *testing.T) {
 	b := newBox(t)
-	code, msg, out := b.runWithout(t, nil, compileCommand, "PWD="+b.project)
+	code, msg, out := b.runWithoutWorkdir(t, nil, compileCommand, "PWD="+b.project)
 	require.Equal(t, 0, code, out)
 	assert.Empty(t, msg)
 	assert.Equal(t, b.project, strings.TrimSpace(readFile(t, filepath.Join(b.out, "cwd"))))
@@ -278,7 +254,7 @@ func TestRun_AStepThatWritesIntoTheProjectNeedsAWorkdir(t *testing.T) {
 		{"--seed-load=trino"},
 	} {
 		b := newBox(t)
-		code, msg, out := b.runWithout(t, options, seedCommand)
+		code, msg, out := b.runWithoutWorkdir(t, options, seedCommand)
 		assert.Equal(t, 2, code, "%v: %s", options, out)
 		assert.Contains(t, msg, "without --workdir", "%v", options)
 		assert.NoFileExists(t, filepath.Join(b.out, "cwd"), "%v: the command never ran", options)

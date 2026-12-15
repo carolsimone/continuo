@@ -212,7 +212,7 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 
 	last := len(b.plan.pod.inits) - 1
 	b.plan.pod.main, b.plan.pod.inits = b.plan.pod.inits[last], b.plan.pod.inits[:last]
-	withContinuoDbt(&b.plan.pod, b.continuoDbt...)
+	withContinuoDbt(&b.plan.pod, b.continuoDbtContainers...)
 	withTmps(&b.plan.pod)
 	return b.plan, nil
 }
@@ -242,9 +242,9 @@ type compilePodBuilder struct {
 	// staged is true for a fix's release check: each team-image container
 	// works on a copy of the project with the fix's overlay laid over it.
 	staged bool
-	// continuoDbt are the names of the team-image containers added so far
-	// that run their command through continuo-dbt.
-	continuoDbt []string
+	// continuoDbtContainers are the names of the team-image containers added
+	// so far that run their command through continuo-dbt.
+	continuoDbtContainers []string
 }
 
 // argvTarget is what one dbt container of the compile pod runs, argv, the
@@ -288,7 +288,7 @@ func (b *compilePodBuilder) team(c recipe.Container, steps ...string) {
 	}
 	if options = append(options, steps...); len(options) > 0 {
 		c.Command = continuoDbtCommand(options, c.Command)
-		b.continuoDbt = append(b.continuoDbt, c.Name)
+		b.continuoDbtContainers = append(b.continuoDbtContainers, c.Name)
 	}
 	b.plan.pod.inits = append(b.plan.pod.inits, c)
 }
