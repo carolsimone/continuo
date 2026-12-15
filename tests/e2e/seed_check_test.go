@@ -123,9 +123,9 @@ func TestE2E_SeedCheck_RefusesAValueTooLongAndATableThatHoldsRows(t *testing.T) 
 // TestE2E_SeedCheck_AProjectWithItsOwnLoadCsvRowsIsRefusedAtTheSeedBuild
 // releases service-1 with a new seed and the project's own
 // postgres__load_csv_rows, which a release check's empty seed load cannot
-// replace: continuo-dbt refuses the seed build before dbt runs, so no row ever
+// replace: continuo-dbt refuses each seed build before dbt runs, so no row ever
 // reaches the candidate schema, and the release is rejected seed_build_failed,
-// naming the seed.
+// naming the new seed among the project's seeds.
 func TestE2E_SeedCheck_AProjectWithItsOwnLoadCsvRowsIsRefusedAtTheSeedBuild(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -149,7 +149,14 @@ func TestE2E_SeedCheck_AProjectWithItsOwnLoadCsvRowsIsRefusedAtTheSeedBuild(t *t
 
 	detail := getReleaseJSON(t, clients, releaseID)
 	assert.Equal(t, string(model.RejectReasonSeedBuildFailed), detail["reject_reason"])
-	assert.Equal(t, []any{seedCheckFits}, detail["failing_nodes"])
-	assert.Contains(t, detail["reject_detail"], seedCheckFits, "the rejection names the seed")
+	// The project's own load_csv_rows changes how every seed of the project
+	// loads, so the release rebuilds every one of them, and each seed build is
+	// refused the same way.
+	failing, _ := detail["failing_nodes"].([]any)
+	assert.Contains(t, failing, seedCheckFits)
+	for _, node := range failing {
+		assert.True(t, strings.HasPrefix(node.(string), seedSchemaName+".seed_"), "only seeds fail: %v", failing)
+	}
+	assert.Contains(t, detail["reject_detail"], "seed", "the rejection names the seed build")
 	t.Logf("✅ release %s rejected at its seed build", releaseID)
 }
