@@ -26,10 +26,11 @@ const GAP = '… output cut …\n';
 // keeps: the newest, whole lines.
 const DEFAULT_MAX_CHARS = 1_000_000;
 
-// CONTROL is a terminal control sequence (ECMA-48 CSI): ESC [, then parameter
-// bytes, intermediate bytes and one final byte. dbt colours its lines with
-// them (ESC [ 0 m, ESC [ 32 m); the viewer drops them, colours and all.
-const CONTROL = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+// CONTROL_SEQUENCE is a terminal control sequence (ECMA-48 CSI): ESC [, then
+// parameter bytes, intermediate bytes and one final byte. dbt colours its
+// lines with them (ESC [ 0 m, ESC [ 32 m); the viewer drops them, colours and
+// all.
+const CONTROL_SEQUENCE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 
 // UNFINISHED is the start of a control sequence with no final byte yet: a
 // chunk that ends inside one leaves the rest of it to the next chunk.
@@ -45,9 +46,9 @@ const MAX_HELD = 32;
 function withoutControls(text: string): { shown: string; held: string } {
   const esc = text.lastIndexOf('\x1b');
   if (esc >= 0 && text.length - esc <= MAX_HELD && UNFINISHED.test(text.slice(esc))) {
-    return { shown: text.slice(0, esc).replace(CONTROL, ''), held: text.slice(esc) };
+    return { shown: text.slice(0, esc).replace(CONTROL_SEQUENCE, ''), held: text.slice(esc) };
   }
-  return { shown: text.replace(CONTROL, ''), held: '' };
+  return { shown: text.replace(CONTROL_SEQUENCE, ''), held: '' };
 }
 
 function bytesOf(base64: string): Uint8Array {
