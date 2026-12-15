@@ -1,5 +1,6 @@
 import ast
 import hashlib
+import io
 import json
 import pathlib
 
@@ -335,7 +336,65 @@ def test_the_seeds_past_the_archives_limit_keep_only_their_header(tmp_path, monk
     assert rc == 0
     assert archive.stat().st_size <= 30_000
     members = _members(archive)
+    assert len(members) == 4, "every seed has a check file"
     whole = [name for name, doc in members.items() if "values_left_out" not in doc]
-    assert whole and whole == sorted(members)[:len(whole)], "the seeds are copied in name order until the limit"
+    assert "seed.core.a.json" in whole, "the first seed in name order is copied whole"
+    assert 0 < len(whole) < len(members), "a seed that does not fit keeps only its header"
     assert all(members[name]["csv"] == "id\n" for name in members if name not in whole)
-    assert len(whole) < len(members)
+
+
+def test_the_seeds_that_keep_only_their_header_never_take_the_archive_past_its_limit(tmp_path, monkeypatch):
+    # A seed that fits the archive alone, then seeds with wide headers: the room
+    # their header-only files would need is kept free before any seed is copied whole.
+    monkeypatch.setattr(compile_extras, "SEED_CHECKS_ARCHIVE_MAX_BYTES", 60_000)
+    wide = ",".join(f"column_{i:02d}" for i in range(50)).encode() + b"\n"
+    seeds = {"a": b"id\n" + b"1\n" * 9_000}
+    seeds.update({f"w{n}": wide + b",".join([b"1"] * 50) * 40 + b"\n" for n in range(10)})
+    _seeds_project(tmp_path, seeds)
+
+    rc, archive = _main_with_archive(tmp_path, monkeypatch)
+
+    assert rc == 0
+    assert archive.stat().st_size <= 60_000
+    members = _members(archive)
+    assert len(members) == 11, "every seed has a check file"
+    assert "values_left_out" in members["seed.core.a.json"], "a seed that leaves no room for the later headers"
+    assert any("values_left_out" not in doc for doc in members.values())
+
+
+def test_seeds_whose_headers_alone_pass_the_archives_limit_fail_the_compile(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(compile_extras, "SEED_CHECKS_ARCHIVE_MAX_BYTES", 20_000)
+    wide = ",".join(f"column_{i:03d}" for i in range(200)).encode() + b"\n"
+    _seeds_project(tmp_path, {f"w{n:02d}": wide for n in range(20)})
+
+    rc, archive = _main_with_archive(tmp_path, monkeypatch)
+
+    assert rc == 1
+    assert not archive.exists(), "no partial archive is left"
+    assert "the headers of the project's 20 seeds alone" in caplog.text
+
+
+def test_a_write_that_fails_leaves_no_archive_and_one_logged_line(tmp_path, monkeypatch, caplog):
+    # A full disk is the edge case no real file here can reach: the archive's
+    # file is a real buffered file whose disk refuses every write with ENOSPC,
+    # so each flush fails, the one close makes included.
+    import builtins
+    import errno
+
+    class FullDisk(io.FileIO):
+        def write(self, data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    def opener(path, mode="r", *args, **kwargs):
+        if str(path).endswith("seed-checks.tar") and "w" in mode:
+            return io.BufferedWriter(FullDisk(path, "wb"))
+        return builtins.open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(compile_extras, "open", opener, raising=False)
+    _seeds_project(tmp_path, {"a": b"id\n" + b"1\n" * 20_000})
+
+    rc, archive = _main_with_archive(tmp_path, monkeypatch)
+
+    assert rc == 1
+    assert not archive.exists()
+    assert "No space left on device" in caplog.text

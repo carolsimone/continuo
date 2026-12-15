@@ -27,10 +27,13 @@ holds one seed in memory at a time.
 
 A seed check file must fit what execution-controller stores of one archive member
 (SEED_CHECK_FILE_MAX_BYTES) and the archive what the worker hands over of one
-output (SEED_CHECKS_ARCHIVE_MAX_BYTES). A seed whose file would pass either limit
-gets a file that holds only its CSV header, and a "values_left_out" key saying
-why; a warning names it. Its check then confirms only that its candidate table
-is empty, and the compile goes on.
+output (SEED_CHECKS_ARCHIVE_MAX_BYTES). Before it copies any seed, the script
+keeps room in the archive for a file of every seed that holds only its CSV
+header. A seed whose whole file would pass the first limit, or leave too little
+room for the later seeds' header files, gets a file that holds only its CSV
+header and a "values_left_out" key saying why; a warning names it. Its check
+then confirms only that its candidate table is empty, and the compile goes on.
+A project whose seeds' header files alone pass the archive's limit fails.
 
 Usage: compile_extras.py --manifest PATH --project-dir DIR --project NAME
                          --release-id ID --out PATH [--seed-checks-out PATH]
@@ -63,13 +66,16 @@ SEED_CHECK_VERSION = 1
 # larger than this (maxMemberBytes in execution-controller/adapters/s3/file_store.go).
 SEED_CHECK_FILE_MAX_BYTES = 64 << 20
 # The largest seed checks archive: the worker refuses an output larger than
-# 1 GiB (workerprotocol.MaxOutputBytes); 1 MiB of it stays free for the files
-# that keep only their header.
-SEED_CHECKS_ARCHIVE_MAX_BYTES = (1 << 30) - (1 << 20)
+# this (workerprotocol.MaxOutputBytes).
+SEED_CHECKS_ARCHIVE_MAX_BYTES = 1 << 30
 
 
 class UnusableSeedId(ValueError):
     """A seed's unique_id cannot name a file of the seed checks archive."""
+
+
+class SeedChecksDoNotFit(ValueError):
+    """The seed check files that hold only a header pass the archive's limit on their own."""
 
 
 def _version(dist: str) -> str | None:
@@ -127,13 +133,29 @@ def seed_check_file(raw: bytes, delimiter: str, column_types: dict) -> bytes:
     return json.dumps(doc, sort_keys=True).encode("utf-8")
 
 
-def header_only_check_file(raw: bytes, delimiter: str, column_types: dict, why: str) -> bytes:
-    """A seed's check file that holds only its CSV header, with why its values are left out."""
+def header_only_check_file(header: list, delimiter: str, column_types: dict, why: str) -> bytes:
+    """A seed's check file that holds only its CSV header row, with why its values are left out."""
     buf = io.StringIO()
-    csv.writer(buf, delimiter=delimiter, lineterminator="\n").writerow(seed_header(raw, delimiter))
+    csv.writer(buf, delimiter=delimiter, lineterminator="\n").writerow(header)
     doc = {"version": SEED_CHECK_VERSION, "csv": buf.getvalue(), "delimiter": delimiter,
            "column_types": column_types, "values_left_out": why}
     return json.dumps(doc, sort_keys=True).encode("utf-8")
+
+
+def _why_file_too_large() -> str:
+    return (f"the seed's check file would hold more than the {SEED_CHECK_FILE_MAX_BYTES} bytes a file of "
+            "the seed checks archive may hold")
+
+
+def _why_archive_too_large() -> str:
+    return (f"the project's seed checks archive would pass the {SEED_CHECKS_ARCHIVE_MAX_BYTES} bytes it may "
+            "hold")
+
+
+def _first_row(path: str, delimiter: str) -> list:
+    """The first CSV row of the seed file at path, read as seed_header reads it, without reading the rest."""
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return list(next(csv.reader(f, delimiter=delimiter), []))
 
 
 def _blocks(n: int) -> int:
@@ -141,48 +163,74 @@ def _blocks(n: int) -> int:
     return -(-n // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
 
 
+def _member_bytes(name: str, size: int) -> int:
+    """The most one member named name of size bytes takes in the archive: a PAX header
+    that carries its name, its own header, and its body in whole blocks."""
+    return 3 * tarfile.BLOCKSIZE + _blocks(len(name.encode("utf-8"))) + _blocks(size)
+
+
+# The most the archive's end takes: its two end markers and the padding of its last record.
+_ARCHIVE_END_BYTES = 2 * tarfile.BLOCKSIZE + tarfile.RECORDSIZE
+
+
 class SeedChecksArchive:
     """The seed checks archive at path, written one member at a time.
 
-    add writes a seed's check file at once; the caller adds the seeds in member
-    name order. close finishes the archive, readable by every user; abort
-    removes what was written.
+    reserve names every seed first, in member name order, and keeps room for a
+    file of each that holds only its header; add then writes the seeds' check
+    files in that order, each as soon as it is built. close finishes the
+    archive, readable by every user; abort removes what was written.
     """
 
     def __init__(self, path: str):
         self.path = path
         self._out = open(path, "wb")
         self._tar = tarfile.open(fileobj=self._out, mode="w:", format=tarfile.PAX_FORMAT)
+        self._header_files: dict = {}
+        self._reserved = 0
 
-    def add(self, unique_id: str, raw: bytes, delimiter: str, column_types: dict) -> None:
-        """Write the check file of the seed unique_id, or one that holds only its header when
-        the whole file would pass SEED_CHECK_FILE_MAX_BYTES or the archive
-        SEED_CHECKS_ARCHIVE_MAX_BYTES. A unique_id that cannot name a file raises UnusableSeedId."""
-        if not _usable_file_name(unique_id):
-            raise UnusableSeedId(f"the manifest names a seed {unique_id!r} whose unique_id cannot name a file")
+    def reserve(self, seeds: list) -> None:
+        """Keep room for a header-only check file of each seed, (unique_id, header, delimiter,
+        column_types) in member name order. A unique_id that cannot name a file raises
+        UnusableSeedId, and header files that alone pass SEED_CHECKS_ARCHIVE_MAX_BYTES raise
+        SeedChecksDoNotFit."""
+        for unique_id, header, delimiter, column_types in seeds:
+            if not _usable_file_name(unique_id):
+                raise UnusableSeedId(f"the manifest names a seed {unique_id!r} whose unique_id cannot name a file")
+            size = max(len(header_only_check_file(header, delimiter, column_types, why))
+                       for why in (_why_file_too_large(), _why_archive_too_large()))
+            self._header_files[unique_id] = _member_bytes(unique_id + ".json", size)
+        self._reserved = sum(self._header_files.values())
+        if self._out.tell() + self._reserved + _ARCHIVE_END_BYTES > SEED_CHECKS_ARCHIVE_MAX_BYTES:
+            raise SeedChecksDoNotFit(
+                f"the headers of the project's {len(seeds)} seeds alone take {self._reserved} bytes of the seed "
+                f"checks archive, which may hold {SEED_CHECKS_ARCHIVE_MAX_BYTES}")
+
+    def add(self, unique_id: str, raw: bytes, header: list, delimiter: str, column_types: dict) -> None:
+        """Write the check file of the seed unique_id, which reserve named, or one that holds only
+        its header when the whole file would pass SEED_CHECK_FILE_MAX_BYTES or leave too little
+        room in the archive for the header files of the seeds after it."""
         name = unique_id + ".json"
-        body = seed_check_file(raw, delimiter, column_types)
-        why = ""
-        if len(body) > SEED_CHECK_FILE_MAX_BYTES:
-            why = (f"the seed's check file would hold {len(body)} bytes, more than the "
-                   f"{SEED_CHECK_FILE_MAX_BYTES} bytes a file of the seed checks archive may hold")
-        elif self._size_with(name, len(body)) > SEED_CHECKS_ARCHIVE_MAX_BYTES:
-            why = (f"the project's seed checks archive would pass the {SEED_CHECKS_ARCHIVE_MAX_BYTES} "
-                   "bytes it may hold")
+        self._reserved -= self._header_files.pop(unique_id)
+        why, body = "", b""
+        # The file is never shorter than the seed's raw bytes, so a seed larger than
+        # the limit is never turned into JSON.
+        if len(raw) > SEED_CHECK_FILE_MAX_BYTES:
+            why = _why_file_too_large()
+        else:
+            body = seed_check_file(raw, delimiter, column_types)
+            if len(body) > SEED_CHECK_FILE_MAX_BYTES:
+                why = _why_file_too_large()
+            elif (self._out.tell() + _member_bytes(name, len(body)) + self._reserved + _ARCHIVE_END_BYTES
+                  > SEED_CHECKS_ARCHIVE_MAX_BYTES):
+                why = _why_archive_too_large()
         if why:
-            logger.warning("seed %s: its values are not checked in a release check: %s; its check confirms "
-                           "only that its candidate table is empty", unique_id, why)
-            body = header_only_check_file(raw, delimiter, column_types, why)
+            logger.warning("seed %s (%d bytes): its values are not checked in a release check: %s; its check "
+                           "confirms only that its candidate table is empty", unique_id, len(raw), why)
+            body = header_only_check_file(header, delimiter, column_types, why)
         info = tarfile.TarInfo(name)
         info.size, info.mode, info.mtime = len(body), 0o644, 0
         self._tar.addfile(info, io.BytesIO(body))
-
-    def _size_with(self, name: str, size: int) -> int:
-        """The archive's size once it holds one more member of size bytes named name: what is
-        written, the member's headers (a PAX header with the name, and the member's own) and
-        body, the end markers, and the padding of the last record."""
-        headers = 3 * tarfile.BLOCKSIZE + _blocks(len(name.encode("utf-8")))
-        return self._out.tell() + headers + _blocks(size) + 2 * tarfile.BLOCKSIZE + tarfile.RECORDSIZE
 
     def close(self) -> None:
         self._tar.close()
@@ -190,14 +238,14 @@ class SeedChecksArchive:
         os.chmod(self.path, 0o644)
 
     def abort(self) -> None:
-        try:
-            self._tar.close()
-        except (OSError, tarfile.TarError):
-            pass
-        self._out.close()
+        for close in (self._tar.close, self._out.close):
+            try:
+                close()
+            except (OSError, tarfile.TarError):
+                pass
         try:
             os.remove(self.path)
-        except FileNotFoundError:
+        except OSError:
             pass
 
 
@@ -206,30 +254,38 @@ def build_extras(manifest: dict, project_dir: str, project_name: str, release_id
     """The compile-extras document for a parsed manifest and its dbt project directory.
 
     The seeds are read in the name order of their check files. When seed_checks is
-    an archive, each seed's check file is written into it too, as soon as the seed
-    is read; a seed whose unique_id cannot name a file raises UnusableSeedId.
+    an archive, it first keeps room for every seed's header file, and each seed's
+    check file is then written into it as soon as the seed is read.
     """
     with open(os.path.join(project_dir, "dbt_project.yml"), "rb") as f:
         project = yaml.safe_load(f) or {}
 
-    seeds = {}
+    seed_files = []
     nodes = (manifest.get("nodes") or {}).items()
     for unique_id, node in sorted(nodes, key=lambda item: item[0] + ".json"):
         if node.get("resource_type") != "seed":
             continue
-        path = os.path.join(_seed_root(node, project, project_dir), node["original_file_path"])
+        config = node.get("config") or {}
+        seed_files.append((unique_id,
+                           os.path.join(_seed_root(node, project, project_dir), node["original_file_path"]),
+                           config.get("delimiter") or ",",
+                           dict(config.get("column_types") or {})))
+    if seed_checks is not None:
+        seed_checks.reserve([(unique_id, _first_row(path, delimiter), delimiter, column_types)
+                             for unique_id, path, delimiter, column_types in seed_files])
+
+    seeds = {}
+    for unique_id, path, delimiter, column_types in seed_files:
         with open(path, "rb") as f:
             raw = f.read()
-        config = node.get("config") or {}
-        delimiter = config.get("delimiter") or ","
-        column_types = dict(config.get("column_types") or {})
+        header = seed_header(raw, delimiter)
         seeds[unique_id] = {
             "sha256": hashlib.sha256(raw).hexdigest(),
-            "header": seed_header(raw, delimiter),
+            "header": header,
             "column_types": column_types,
         }
         if seed_checks is not None:
-            seed_checks.add(unique_id, raw, delimiter, column_types)
+            seed_checks.add(unique_id, raw, header, delimiter, column_types)
 
     adapter_type = (manifest.get("metadata") or {}).get("adapter_type") or ""
     return {
@@ -275,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
         doc = build_extras(manifest, args.project_dir, args.project, args.release_id, seed_checks)
         if seed_checks is not None:
             seed_checks.close()
-    except UnusableSeedId as exc:
+    except (UnusableSeedId, SeedChecksDoNotFit) as exc:
         _abort(seed_checks)
         logger.error("%s", exc)
         return 1

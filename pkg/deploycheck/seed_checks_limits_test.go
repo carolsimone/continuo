@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
@@ -47,13 +48,19 @@ func readFile(t *testing.T, path string) string {
 }
 
 // pythonConstant is the value of the module-level assignment NAME = <expr> in
-// a Python file, where expr is an integer expression Go reads the same way
-// (whole numbers, <<, -, +, * and parentheses).
+// a Python file, where expr is an integer expression of whole numbers, <<, -,
+// +, * and parentheses. Python orders << after - and +, and Go before them, so
+// an expression that mixes << with another operator must put each shift in
+// parentheses, which both read the same way.
 func pythonConstant(t *testing.T, source, name string) int64 {
 	t.Helper()
 	m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(name) + ` = ([0-9<>()+\-* ]+)$`).FindStringSubmatch(source)
 	if m == nil {
 		t.Fatalf("compile_extras.py assigns no %s an integer expression", name)
+	}
+	rest := regexp.MustCompile(`\(\s*\d+\s*<<\s*\d+\s*\)`).ReplaceAllString(m[1], "0")
+	if strings.Contains(rest, "<<") && strings.ContainsAny(rest, "+-*") {
+		t.Fatalf("compile_extras.py's %s = %s mixes << with another operator: put each shift in parentheses, since Python and Go order them differently", name, m[1])
 	}
 	return evalInt(t, name, m[1])
 }
