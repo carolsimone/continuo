@@ -128,10 +128,11 @@ needs neither the program nor a Python of continuo's. These containers run it:
   `CONTINUO_SEED_LOAD_ROWS=none`, so your dbt creates the seed's table in the
   candidate schema with the types your production load gives it and no row.
   Your project must not define that `load_csv_rows` macro itself, and your
-  `seed_build` command must name no `--target-path`, no `--no-write-json` and
-  no `--project-dir` that is absolute or leaves the image's working folder. The
-  seed's check then confirms the table holds no row, so a seed `post-hook`
-  that inserts rows rejects the release;
+  `seed_build` command must name no `--project-dir` that is absolute or leaves
+  the image's working folder and, on Trino, where continuo-dbt reads dbt's run
+  results after the load, no `--no-write-json`. The seed's check then confirms
+  the table holds no row, so a seed `post-hook` that inserts rows rejects the
+  release;
 - every team-image container of the compile Job of a fix's release check:
   `/continuo-bin/continuo-dbt --workdir=/work --overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths -- <your command>`.
   It lays the fix's files over a copy of your project and runs your

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/carolsimone/continuo/pkg/compileleg"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
@@ -109,8 +110,8 @@ func CompiledSQLStampName(uri string) (recipe.StampName, error) {
 	return CompiledCodeStampName(parts[1], parts[2]).Member(parts[4]), nil
 }
 
-// seedChecksFolderName is the last part of the stamp path of a release's seed
-// check files.
+// seedChecksFolderName is the last part of the stamp path of a project's seed
+// checks archive, whose members are the seed check files.
 const seedChecksFolderName = "seed-checks"
 
 // SeedChecksStampName is the stamp name of the seed checks archive of
@@ -121,16 +122,15 @@ func SeedChecksStampName(project, releaseID string) recipe.StampName {
 	return recipe.StampName{Release: releaseID, Path: project + "/" + seedChecksFolderName}
 }
 
-// SeedCheckStampName is the stamp name of the seed check file stored at uri,
-// s3://<bucket>/seed-checks/<release_id>/<project>/<member>
-// (compileleg.SeedCheckURI). A uri of another shape is an error.
+// SeedCheckStampName is the stamp name of the seed check file stored at uri
+// (compileleg.SeedCheckURI): the member of its name in the seed checks archive
+// of its project's release. A uri of another shape is an error.
 func SeedCheckStampName(uri string) (recipe.StampName, error) {
-	key, ok := strings.CutPrefix(uri, "s3://")
-	parts := strings.Split(key, "/")
-	if !ok || len(parts) != 5 || parts[1] != seedChecksFolderName || slices.Contains(parts, "") {
-		return recipe.StampName{}, fmt.Errorf("%q is no place of a seed check file, s3://<bucket>/%s/<release_id>/<project>/<file>", uri, seedChecksFolderName)
+	file, err := compileleg.ParseSeedCheckURI(uri)
+	if err != nil {
+		return recipe.StampName{}, err
 	}
-	return SeedChecksStampName(parts[3], parts[2]).Member(parts[4]), nil
+	return SeedChecksStampName(file.Project, file.ReleaseID).Member(file.FileName), nil
 }
 
 // ManifestURI is the canonical S3 URI of a release's compiled manifest.json,

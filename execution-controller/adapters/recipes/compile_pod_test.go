@@ -303,6 +303,19 @@ func TestCompilePod_RefusesAManifestURIThatNamesNoManifest(t *testing.T) {
 	require.ErrorIs(t, err, events.ErrPermanent)
 }
 
+// The seed check files are kept in the bucket of the release's manifest, so a
+// manifest URI that names no bucket gives them no place, and no recipe is
+// written.
+func TestCompilePod_RefusesAManifestURIThatNamesNoBucket(t *testing.T) {
+	for _, uri := range []string{"core/rel-1/manifest.json", "s3:///core/rel-1/manifest.json"} {
+		p := compileParams()
+		p.ManifestS3URI = uri
+		_, err := compilePod(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+		require.ErrorIs(t, err, events.ErrPermanent, uri)
+		assert.Contains(t, err.Error(), "names no bucket", uri)
+	}
+}
+
 // release-controller tells why a compile leg failed from the name of the first
 // container that failed: every container of the parse-export leg must read as
 // one (compileleg.IsParseContainer), and no other container may.

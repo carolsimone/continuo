@@ -120,7 +120,8 @@ func TestSeedBuildPod_OverlayAndParseCacheCoexist(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, mountNames)
-	assert.Equal(t, emptySeedCommand("/work", []string{"dbt", "seed", "--select", "fx"}, "", "postgres", true), spec.Main().Command)
+	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
+		"--delete-list=/shared/overlay-delete-paths", "--empty-seed=postgres", "--", "dbt", "seed", "--select", "fx"}, spec.Main().Command)
 	assert.Equal(t, "/work/project/target", envOf(spec.Main(), "DBT_TARGET_PATH"),
 		"dbt writes its target into continuo-dbt's copy of the project, which holds the staged parse cache")
 }

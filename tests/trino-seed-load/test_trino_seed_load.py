@@ -472,20 +472,66 @@ def test_a_seed_whose_alias_holds_an_apostrophe_loads_and_reloads(project):
                   f" AND table_name = 'fx''rates' AND column_name = 'id'") == [["integer"]], "the reload kept the types"
 
 
+# The seeds a release check's seed build is compared on, beside fx_rates: one
+# whose integers, decimals, text, booleans, dates and timestamps dbt types by
+# its guess, and one whose columns the seed declares.
+TYPED_SEEDS = {
+    "seeds/mixed.csv": "id,ratio,label,flag,day,at\n"
+                       "1,1.5,a,true,2024-01-31,2024-01-31 10:00:00\n"
+                       "2,2.25,b,false,2024-02-01,2024-02-01 11:30:00\n",
+    "seeds/declared.csv": "code,amount\nEUR,10.50\nUSD,3\n",
+}
+DECLARED_TYPES = """    declared:
+      +column_types:
+        code: varchar(3)
+        amount: decimal(10,2)
+"""
+
+
+def _with_typed_seeds(p):
+    """Adds TYPED_SEEDS to the fixture project, the declared seed's column
+    types in its dbt_project.yml."""
+    for name, body in TYPED_SEEDS.items():
+        (p["root"] / name).write_text(body)
+    project_yml = p["root"] / "dbt_project.yml"
+    project_yml.write_text(project_yml.read_text().replace("      +alias: fx_rates_eur\n",
+                                                           "      +alias: fx_rates_eur\n" + DECLARED_TYPES))
+
+
+def _in_schema(p, schema):
+    return dict(p, schema=schema, env=dict(p["env"], FIXTURE_SCHEMA=schema))
+
+
+def _count(p, table):
+    return _query(f"SELECT count(*) FROM iceberg.{p['schema']}.{table}")[0][0]
+
+
 def test_the_empty_seed_load_creates_the_table_with_the_types_of_a_full_load_and_no_row(project):
     # A release check's seed build: the seed load macro in its no-rows mode, in
-    # a schema of its own, beside the fixture's full load.
-    schema = "sl_" + uuid.uuid4().hex[:10]
-    empty = dict(project, schema=schema, env=dict(project["env"], FIXTURE_SCHEMA=schema))
+    # a schema of its own, beside a full load of the same seeds in another.
+    _with_typed_seeds(project)
+    full = _in_schema(project, "sl_" + uuid.uuid4().hex[:10])
+    empty = _in_schema(project, "sl_" + uuid.uuid4().hex[:10])
+    tables = (SEED, "mixed", "declared")
     try:
+        stopped, code, msg = _load(full)
+        assert stopped is None, f"the full load stopped at {stopped} ({code}): {msg}"
         stopped, code, msg = _load(empty, empty_seed=True)
-
         assert stopped is None, f"stopped at {stopped} ({code}): {msg}"
-        assert _types(empty) == _types(project)
-        assert _query(f"SELECT count(*) FROM iceberg.{schema}.{SEED}")[0][0] == 0
-        assert _tables(empty) == [SEED], "no staging table is left"
+
+        for table in tables:
+            assert _types(full, table), f"{table} has columns"
+            assert _types(empty, table) == _types(full, table), table
+            assert _count(full, table) == 2, table
+            assert _count(empty, table) == 0, table
+        # Iceberg keeps no length of a string, so the declared varchar(3) is a
+        # varchar in both tables, and a seed's check takes the length from the
+        # seed's declared type.
+        assert _types(empty, "declared") == {"code": "varchar", "amount": "decimal(10,2)"}
+        assert _tables(empty) == sorted(tables), "no staging table is left"
     finally:
-        _query(f"DROP SCHEMA IF EXISTS iceberg.{schema} CASCADE")
+        for schema in (full["schema"], empty["schema"]):
+            _query(f"DROP SCHEMA IF EXISTS iceberg.{schema} CASCADE")
 
 
 def test_without_the_empty_seed_load_a_load_takes_every_row_whatever_the_image_sets(project):

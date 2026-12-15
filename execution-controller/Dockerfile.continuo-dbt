@@ -33,6 +33,7 @@ RUN go mod download
 # The program imports only pkg/domain/model, so only its own folder and that
 # package are copied: the image rebuilds only when either changes.
 COPY pkg/domain/model/ ./pkg/domain/model/
+COPY pkg/warehouse/ ./pkg/warehouse/
 COPY execution-controller/cmd/continuo-dbt/ ./execution-controller/cmd/continuo-dbt/
 
 # A static binary, for the team container's architecture, that needs nothing

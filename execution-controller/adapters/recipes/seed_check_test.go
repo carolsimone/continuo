@@ -58,13 +58,38 @@ func TestSeedBuildPod_TheEmptySeedLoadFollowsTheSeedCommandsProjectDir(t *testin
 	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=duckdb", "--project-dir=dbt",
 		"--", "dbt", "seed", "--project-dir", "dbt"}, plan.pod.main.Command)
 
-	for _, command := range [][]string{
-		{"dbt", "seed", "--project-dir", "/elsewhere"},
-		{"dbt", "seed", "--project-dir=../up"},
+	for _, engine := range warehouse.Engines() {
+		for _, command := range [][]string{
+			{"dbt", "seed", "--project-dir", "/elsewhere"},
+			{"dbt", "seed", "--project-dir=../up"},
+		} {
+			_, err := seedBuildPod(seedBuildParams(), command, "/project/target/partial_parse.msgpack", engine)
+			require.ErrorIs(t, err, events.ErrPermanent, "%s: %v", engine, command)
+		}
+	}
+}
+
+// On Trino the empty seed load is the seed load macro's no-rows mode, whose
+// run results continuo-dbt reads, so a seed command that sends them elsewhere
+// is refused before any Job, for good. On Postgres and DuckDB continuo-dbt
+// reads no run results after the empty seed load, so such a command runs.
+func TestSeedBuildPod_OnlyTheSeedLoadMacroNeedsTheRunResults(t *testing.T) {
+	t.Setenv("S3_BUCKET", "")
+	commands := [][]string{
 		{"dbt", "seed", "--target-path", "out"},
-	} {
-		_, err := seedBuildPod(seedBuildParams(), command, "/project/target/partial_parse.msgpack", "duckdb")
+		{"dbt", "seed", "--no-write-json"},
+	}
+	for _, command := range commands {
+		_, err := seedBuildPod(seedBuildParams(), command, "/project/target/partial_parse.msgpack", "trino")
 		require.ErrorIs(t, err, events.ErrPermanent, command)
+	}
+	for _, engine := range []string{"postgres", "duckdb"} {
+		for _, command := range commands {
+			plan, err := seedBuildPod(seedBuildParams(), command, "/project/target/partial_parse.msgpack", engine)
+			require.NoError(t, err, "%s: %v", engine, command)
+			assert.Equal(t, append([]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=" + engine, "--"}, command...),
+				plan.pod.main.Command)
+		}
 	}
 }
 

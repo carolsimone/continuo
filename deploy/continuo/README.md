@@ -545,6 +545,7 @@ to discard a backup it cancels or that fails. topology-controller's reads on
 | | release-controller | `s3:DeleteObject`, `s3:ListBucket` |
 | `<project>/<release>/compiled/` (each dbt node's compiled code) | execution-controller (the compile Job's outputs, which the worker stages out) | `s3:PutObject` |
 | | execution-controller (a validation's input, which the worker stages in), agent-remediation | `s3:GetObject`, `s3:ListBucket` |
+| `seed-checks/` (`seed-checks/<release>/<project>/<seed>.json`, a copy of each seed of a release check's compile) | execution-controller (the compile Job's outputs and a seed check's input, which the worker stages out and in; the release check's teardown deletes them) | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` |
 | `tenants/<tenant>/backups/catalog/` (the backups) | catalog | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, `s3:AbortMultipartUpload` |
 | `tenants/<tenant>/contracts/live/` (the live contracts folder, `<unique id>.odcs.yaml` and `_index.json`) | catalog | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` |
 
@@ -579,6 +580,12 @@ compiled code of the node a validation runs from there, so the key needs
 `s3:GetObject` on `<project>/<release>/compiled/*`, and `s3:ListBucket` on
 those prefixes so a missing object reads as 404: the node then fails
 `candidate_object_missing`, which says to release the project again.
+Each compile also copies every seed of its project to
+`seed-checks/<release>/<project>/`, which a changed seed's check reads and the
+release check's teardown deletes, so the key needs `s3:PutObject`,
+`s3:GetObject` and `s3:DeleteObject` on `seed-checks/*` and `s3:ListBucket` on
+that prefix; without `s3:PutObject` every compile leg fails
+`artifact_upload_failed`.
 
 topology-controller also reads `<project>/<release>/compile-extras.json` beside
 each dbt manifest. With your own bucket, grant it `s3:GetObject` there and

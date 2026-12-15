@@ -118,6 +118,14 @@ def test_a_root_project_seed_with_a_package_name_is_read_from_the_project_dir(tm
     assert doc["seeds"]["seed.pkg.shared"]["header"] == ["root_col"]
 
 
+def test_a_package_seeds_check_file_is_read_from_the_installed_package(tmp_path):
+    manifest = _project_with_package_seed(tmp_path)
+    seed_checks = {}
+    compile_extras.build_extras(manifest, str(tmp_path), "core", "rel-1", seed_checks)
+    assert list(seed_checks) == ["seed.pkg.shared.json"]
+    assert json.loads(seed_checks["seed.pkg.shared.json"])["csv"] == "pkg_col\n2\n"
+
+
 def test_a_missing_package_seed_fails_naming_the_path(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
     manifest = _project_with_package_seed(tmp_path)

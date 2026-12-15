@@ -126,7 +126,7 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 	}
 	assert.Equal(t, wantLogin(), main.Roles, "the project's login, and no storage keys")
 	assertSeedBuildScratch(t, r)
-	assert.Equal(t, emptySeedCommand("/work", command, "", "postgres", false), main.Command)
+	assert.Equal(t, append([]string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--empty-seed=postgres", "--"}, command...), main.Command)
 	assert.Equal(t, []recipe.EnvVar{
 		{Name: "RELEASE_ID", Value: p.ReleaseID},
 		{Name: "NODE_ID", Value: p.NodeID},

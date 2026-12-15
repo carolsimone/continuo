@@ -27,13 +27,19 @@ func TestParseArgs_ReadsTheEmptySeedOfEachSupportedEngine(t *testing.T) {
 }
 
 // Every engine continuo supports loads a release check's seed with no rows,
-// so the seed-build leg's recipe can always ask for it.
+// so the seed-build leg's recipe can always ask for it, and an engine whose
+// empty seed load is the seed load macro's no-rows mode is the one engine the
+// seed load macro is written for.
 func TestEmptySeedLoad_CoversEverySupportedEngine(t *testing.T) {
-	var engines []string
-	for engine := range emptySeedEngines {
-		engines = append(engines, engine)
+	for _, engine := range warehouse.Engines() {
+		byMacro, known := emptySeedByMacro(engine)
+		assert.True(t, known, engine)
+		if byMacro {
+			assert.Equal(t, seedLoadEngine, engine)
+		}
 	}
-	assert.ElementsMatch(t, warehouse.Engines(), engines)
+	_, known := emptySeedByMacro("")
+	assert.False(t, known, "no engine named is no empty seed load")
 }
 
 func TestRun_TheEmptySeedLoadAddsTheEnginesMacroAndSwitchesItOnForTheCommandAlone(t *testing.T) {

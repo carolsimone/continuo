@@ -260,10 +260,10 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	// bootstrap branch, because the candidate topology recorded at this
 	// point feeds every later route to promoteToProduction: the bootstrap
 	// branch below, the nothing-to-validate short-circuit later in this
-	// function, the seed-build leg's own nothing-to-validate-after-built-seeds
-	// short-circuit (handle_seed_build_result.go), and the normal
-	// post-validation promotion (handle_validation_result.go). One check
-	// here covers all four.
+	// function, and the normal post-validation promotion
+	// (handle_validation_result.go); the seed-build leg never promotes, since
+	// the validation leg checks every seed it built. One check here covers
+	// all three.
 	if claims := release.DuplicateClaims(topo); len(claims) > 0 {
 		return rejectDuplicateTable(ctx, d, u, r, in.ReleaseID, claims, now)
 	}

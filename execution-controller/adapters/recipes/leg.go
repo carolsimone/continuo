@@ -105,7 +105,7 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	case model.ModeSeedBuild:
 		plan, err = seedBuildPod(params,
 			b.commands.SeedBuildCommand(params.ProjectName, params.TableName, params.CandidateSchema),
-			b.commands.PartialParsePath(params.ProjectName), b.emptySeed)
+			b.commands.PartialParsePath(params.ProjectName), b.engine)
 	default:
 		plan, err = compilePod(params, b.commands.CompileCommand(params.ProjectName),
 			b.commands.ParseCommand(params.ProjectName))
@@ -498,17 +498,19 @@ func onlyPod(main recipe.Container) pod {
 // ImageTag must be non-empty: the team image must be explicitly versioned.
 //
 // The seed is built with no rows. The team container runs its command
-// through continuo-dbt (emptySeedCommand), as one plain command, in a
-// writable workdir scratch folder: continuo-dbt copies the project there,
-// adds emptySeed's empty seed load (the install's engine) to the project the
-// command loads (its relative --project-dir, else the copy itself) and gives
-// the command CONTINUO_SEED_LOAD_ROWS=none, so dbt creates the seed's table
-// with production's types and inserts no row; the continuo-dbt-setup init
-// container (withContinuoDbt) copies the program from continuo's own image
-// first. A seed-build command continuo-dbt cannot add its macro to (an
-// absolute or climbing --project-dir, a --target-path or --no-write-json) is
-// refused for good (macroCommandProjectDir). The validation leg's seed check
-// confirms the table holds no row whatever the team's dbt does.
+// through continuo-dbt (withSeedMacros), as one plain command, in a writable
+// workdir scratch folder: continuo-dbt copies the project there, adds the
+// empty seed load of engine (the install's warehouse engine) to the project
+// the command loads (its relative --project-dir, else the copy itself) and
+// gives the command CONTINUO_SEED_LOAD_ROWS=none, so dbt creates the seed's
+// table with production's types and inserts no row; the continuo-dbt-setup
+// init container (withContinuoDbt) copies the program from continuo's own
+// image first. A seed-build command continuo-dbt cannot add its macro to (an
+// absolute or climbing --project-dir) is refused for good, and on Trino,
+// whose empty seed load is the seed load macro whose run results continuo-dbt
+// checks, so is one that names --target-path or --no-write-json
+// (macroCommandProjectDir). The validation leg's seed check confirms the
+// table holds no row whatever the team's dbt does.
 //
 // When p.SourceOverlayURI is non-empty (a seed a fix's release check
 // changed), the worker stages the fix's overlay, the required input
@@ -535,12 +537,13 @@ func onlyPod(main recipe.Container) pod {
 // the request names: the leg's result never depends on the check's findings,
 // as the runner exits 0 in report mode by itself, and only a crash below the
 // runner fails the leg.
-func seedBuildPod(p legParams, command []string, partialParsePath, emptySeed string) (legPlan, error) {
+func seedBuildPod(p legParams, command []string, partialParsePath, engine string) (legPlan, error) {
 	if p.ImageTag == "" {
 		return legPlan{}, fmt.Errorf("%w: image_tag missing from seed-build job params for project %s",
 			events.ErrPermanent, p.ProjectName)
 	}
-	projectDir, err := macroCommandProjectDir(p.JobName, "builds its seed with no rows for a release check", command)
+	macros := seedMacros{emptySeedEngine: engine, overlay: p.laysFixCode()}
+	projectDir, err := macroCommandProjectDir(p.JobName, "builds its seed with no rows for a release check", command, macros)
 	if err != nil {
 		return legPlan{}, err
 	}
@@ -578,11 +581,7 @@ func seedBuildPod(p legParams, command []string, partialParsePath, emptySeed str
 		team.Mounts = append(team.Mounts, sharedMount())
 		plan.input(overlayInput(p), p.SourceOverlayURI)
 	}
-	plan.pod.scratch = append(plan.pod.scratch, workdirScratch(team.Name))
-	team.Mounts = append(team.Mounts, workdirMount(team.Name))
-	team.Command = emptySeedCommand(overlayWorkDir, command, projectDir, emptySeed, p.laysFixCode())
-	setEnv(team, "DBT_TARGET_PATH", targetPath(overlayWorkDir, partialParsePath))
-	withContinuoDbt(&plan.pod, team.Name)
+	withSeedMacros(&plan.pod, command, projectDir, macros, partialParsePath)
 
 	// In a fix's release check the candidate parse cache was written by the
 	// fix's compile from the fix's code, so only a seed that runs the fix's

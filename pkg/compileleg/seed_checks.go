@@ -1,5 +1,11 @@
 package compileleg
 
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
 // The seed check files of a release check. The compile Job writes one per seed
 // of the project it compiles (the seed's CSV text, its delimiter and its
 // declared column types), which the worker stages out into one folder per
@@ -35,4 +41,25 @@ func SeedCheckURI(bucket, releaseID, project, manifestUniqueID string) string {
 // seed's id in its project's manifest, with .json.
 func SeedCheckFileName(manifestUniqueID string) string {
 	return manifestUniqueID + ".json"
+}
+
+// SeedCheckFile is the place of one seed check file in storage: the release
+// whose compile copied it, the seed's project and the file's name in that
+// project's folder (SeedCheckFileName).
+type SeedCheckFile struct {
+	ReleaseID string
+	Project   string
+	FileName  string
+}
+
+// ParseSeedCheckURI reads the place of the seed check file stored at uri,
+// s3://<bucket>/seed-checks/<release>/<project>/<file> (SeedCheckURI). A uri
+// of another shape, or with an empty part, is an error.
+func ParseSeedCheckURI(uri string) (SeedCheckFile, error) {
+	key, ok := strings.CutPrefix(uri, "s3://")
+	parts := strings.Split(key, "/")
+	if !ok || len(parts) != 5 || parts[1] != seedChecksRoot || slices.Contains(parts, "") {
+		return SeedCheckFile{}, fmt.Errorf("%q is no place of a seed check file, s3://<bucket>/%s/<release_id>/<project>/<file>", uri, seedChecksRoot)
+	}
+	return SeedCheckFile{ReleaseID: parts[2], Project: parts[3], FileName: parts[4]}, nil
 }

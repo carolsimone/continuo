@@ -10,6 +10,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
 	"github.com/carolsimone/continuo/pkg/compileleg"
 	"github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
@@ -370,20 +371,20 @@ func extrasProjectDir(compileArgv []string) string {
 // compileManifestSegment ends the URI of a release's manifest.
 const compileManifestSegment = "/" + manifestName
 
+// manifestBucket is the bucket of manifestURI, s3://<bucket>/...: the bucket
+// every file of the release is kept in. A URI that names no bucket is a
+// permanent error.
+func manifestBucket(manifestURI string) (string, error) {
+	ref, err := objectstore.ParseRef(manifestURI)
+	if err != nil || ref.Bucket == "" {
+		return "", fmt.Errorf("%w: compile manifest URI %q names no bucket", events.ErrPermanent, manifestURI)
+	}
+	return ref.Bucket, nil
+}
+
 // besideManifest returns the S3 URI of name in the folder of the manifest
 // manifestURI names. A URI that does not end in /manifest.json is a permanent
 // error, since nothing could be placed beside the manifest.
-// manifestBucket is the bucket of manifestURI, s3://<bucket>/...: the bucket
-// every file of the release is kept in.
-func manifestBucket(manifestURI string) (string, error) {
-	key, ok := strings.CutPrefix(manifestURI, "s3://")
-	bucket, _, found := strings.Cut(key, "/")
-	if !ok || !found || bucket == "" {
-		return "", fmt.Errorf("%w: compile manifest URI %q names no bucket", events.ErrPermanent, manifestURI)
-	}
-	return bucket, nil
-}
-
 func besideManifest(manifestURI, name string) (string, error) {
 	base, ok := strings.CutSuffix(manifestURI, compileManifestSegment)
 	if !ok {

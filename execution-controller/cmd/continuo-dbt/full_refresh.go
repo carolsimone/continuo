@@ -91,12 +91,13 @@ func (d definition) String() string {
 }
 
 // macroSet is what addMacros adds: the full refresh macro, the seed load
-// macro, and the empty seed load of emptyRows, an engine whose seed
-// materialization is dbt's own ("" for none).
+// macro, and the empty seed load of loadCsvRowsEngine, the
+// <engine>__load_csv_rows macro of an engine whose seed materialization is
+// dbt's own ("" for none).
 type macroSet struct {
-	fullRefresh bool
-	seedLoad    bool
-	emptyRows   string
+	fullRefresh       bool
+	seedLoad          bool
+	loadCsvRowsEngine string
 }
 
 // addMacros adds the macros of set to project, once each macro path is one
@@ -127,8 +128,8 @@ func addMacros(project, projectCopy string, set macroSet) error {
 			return err
 		}
 	}
-	if set.emptyRows != "" {
-		if err := writeMacro(dir, emptySeedMacroFileStem, emptySeedMacro(set.emptyRows)); err != nil {
+	if set.loadCsvRowsEngine != "" {
+		if err := writeMacro(dir, emptySeedMacroFileStem, emptySeedMacro(set.loadCsvRowsEngine)); err != nil {
 			return err
 		}
 	}
@@ -160,8 +161,8 @@ func checkNoConflicts(project string, paths []string, set macroSet) error {
 				" from the project: continuo loads every seed on Trino with its own"}
 		}
 	}
-	if set.emptyRows != "" {
-		if d, files, err := firstDefined(project, paths, emptySeedMacro(set.emptyRows)); err != nil {
+	if set.loadCsvRowsEngine != "" {
+		if d, files, err := firstDefined(project, paths, emptySeedMacro(set.loadCsvRowsEngine)); err != nil {
 			return err
 		} else if files != nil {
 			return refusal{seedLoadMacroConflict, "the project already defines " + d.String() + " (" + strings.Join(files, ", ") +

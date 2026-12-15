@@ -30,9 +30,9 @@ type Builder struct {
 	// container may run.
 	startTimeout time.Duration
 	legTimeout   time.Duration
-	// emptySeed is the install's warehouse engine, whose empty seed load
+	// engine is the install's warehouse engine, whose empty seed load
 	// continuo-dbt runs in a release check's seed build (--empty-seed).
-	emptySeed string
+	engine string
 }
 
 var (
@@ -47,7 +47,7 @@ var (
 // release check's seed build loads its seed with no rows the way of engine,
 // the install's warehouse engine.
 func New(commands ports.CommandResolver, startTimeout, legTimeout time.Duration, engine string) *Builder {
-	return &Builder{commands: commands, startTimeout: startTimeout, legTimeout: legTimeout, emptySeed: engine}
+	return &Builder{commands: commands, startTimeout: startTimeout, legTimeout: legTimeout, engine: engine}
 }
 
 // jobDeadline is the deadline the recipe of a Job of mode carries, counted

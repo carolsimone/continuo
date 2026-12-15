@@ -185,13 +185,14 @@ func runSteps(opts options, relay *signalRelay) (int, error) {
 	project, relation := projectCopy, strings.ToLower(opts.fullRefresh)
 	// An empty seed load on Trino is the seed load macro's no-rows mode; on
 	// any other engine it is the empty seed load's load_csv_rows macro.
-	byMacro, emptySeed := emptySeedEngines[opts.emptySeed]
-	seedLoad := opts.seedLoad != "" || (emptySeed && byMacro)
-	emptyRows := ""
-	if emptySeed && !byMacro {
-		emptyRows = opts.emptySeed
+	emptySeed := opts.emptySeed != ""
+	emptyByMacro, _ := emptySeedByMacro(opts.emptySeed)
+	seedLoad := opts.seedLoad != "" || (emptySeed && emptyByMacro)
+	loadCsvRowsEngine := ""
+	if emptySeed && !emptyByMacro {
+		loadCsvRowsEngine = opts.emptySeed
 	}
-	if relation != "" || seedLoad || emptyRows != "" {
+	if relation != "" || seedLoad || loadCsvRowsEngine != "" {
 		// dbt loads the project --project-dir names, else the one the image's
 		// DBT_PROJECT_DIR names, which then points at its place in the copy.
 		declared := ""
@@ -204,7 +205,7 @@ func runSteps(opts options, relay *signalRelay) (int, error) {
 		if declared != "" {
 			env = withEnv(env, "DBT_PROJECT_DIR", project)
 		}
-		if err := addMacros(project, projectCopy, macroSet{fullRefresh: relation != "", seedLoad: seedLoad, emptyRows: emptyRows}); err != nil {
+		if err := addMacros(project, projectCopy, macroSet{fullRefresh: relation != "", seedLoad: seedLoad, loadCsvRowsEngine: loadCsvRowsEngine}); err != nil {
 			return 0, err
 		}
 		env = withEnv(env, "DBT_WRITE_JSON", "true")

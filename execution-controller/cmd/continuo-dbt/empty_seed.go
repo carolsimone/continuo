@@ -2,7 +2,10 @@ package main
 
 import (
 	_ "embed"
+	"slices"
 	"strings"
+
+	"github.com/carolsimone/continuo/pkg/warehouse"
 )
 
 // emptySeedTemplate is the empty seed load for an engine whose seed
@@ -20,18 +23,22 @@ const emptySeedMacroFileStem = "continuo_empty_seed"
 // every other command, so a value the team's image sets never empties a load.
 const seedLoadRowsVar = "CONTINUO_SEED_LOAD_ROWS"
 
-// emptySeedEngines maps each engine --empty-seed knows to how the seed
-// command loads no row: true when continuo's own seed load macro does it in
-// its no-rows mode (trino), false when the empty seed load's load_csv_rows
-// macro does, under dbt's own seed materialization (postgres, duckdb).
-var emptySeedEngines = map[string]bool{
-	"postgres":     false,
-	"duckdb":       false,
-	seedLoadEngine: true,
+// emptySeedByMacro reports how --empty-seed=engine has the seed command load
+// no row: byMacro is true when continuo's own seed load macro does it in its
+// no-rows mode, on an engine whose every seed load runs that macro
+// (pkg/warehouse.SeedLoadMacro: trino), and false when the empty seed load's
+// load_csv_rows macro does, under dbt's own seed materialization (postgres,
+// duckdb). known is false for an engine pkg/warehouse does not support.
+func emptySeedByMacro(engine string) (byMacro, known bool) {
+	if !slices.Contains(warehouse.Engines(), engine) {
+		return false, false
+	}
+	byMacro, err := warehouse.SeedLoadMacro(engine)
+	return byMacro, err == nil
 }
 
-// emptySeedMacro is the empty seed load of engine, an engine of
-// emptySeedEngines whose value is false.
+// emptySeedMacro is the empty seed load of engine, a supported engine whose
+// seed materialization is dbt's own (emptySeedByMacro false).
 func emptySeedMacro(engine string) string {
 	return strings.ReplaceAll(emptySeedTemplate, "__ENGINE__", engine)
 }

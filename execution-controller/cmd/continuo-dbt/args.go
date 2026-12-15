@@ -34,8 +34,8 @@ func (o *options) fields() map[string]*string {
 // abbreviation of a known one, an option without its value, a bare word) and
 // an empty command are a usageError, as are --delete-list without --overlay,
 // --project-dir without --full-refresh, --seed-load or --empty-seed, a
-// --seed-load engine other than seedLoadEngine, an --empty-seed engine not in
-// emptySeedEngines and no --workdir. No abbreviation is
+// --seed-load engine other than seedLoadEngine, an --empty-seed engine
+// pkg/warehouse does not support (emptySeedByMacro) and no --workdir. No abbreviation is
 // read as an option: an option a newer continuo adds must never be taken for
 // a shortening of one this program knows.
 func parseArgs(argv []string) (options, error) {
@@ -83,7 +83,7 @@ func parseArgs(argv []string) (options, error) {
 	case o.seedLoad != "" && o.seedLoad != seedLoadEngine:
 		return options{}, usageError{"--seed-load names an engine this continuo-dbt has no seed load for: " + o.seedLoad}
 	}
-	if _, known := emptySeedEngines[o.emptySeed]; o.emptySeed != "" && !known {
+	if _, known := emptySeedByMacro(o.emptySeed); o.emptySeed != "" && !known {
 		return options{}, usageError{"--empty-seed names an engine this continuo-dbt has no empty seed load for: " + o.emptySeed}
 	}
 	return o, nil

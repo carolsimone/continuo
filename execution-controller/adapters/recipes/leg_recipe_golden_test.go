@@ -94,13 +94,7 @@ var goldenLegs = []struct {
 	}},
 	// A changed seed's check reads the seed's check file the release's compile
 	// copied, and confirms its candidate table is empty.
-	{"validation-seed-check", model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
-		s := goldenValidation(t)
-		s.JobName, s.NodeID, s.TableName, s.NodeType = "validate-sales-fx-rates-669e6eb5", "sales.analytics.fx_rates", "fx_rates", "dbt-seed"
-		s.ValidationOp, s.CandidateTables = "check_seed", nil
-		s.CandidateArtifactURI = "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"
-		return s
-	}},
+	{"validation-seed-check", model.ModeValidation, goldenSeedCheck},
 	{"seed-build", model.ModeSeedBuild, goldenSeedBuild},
 	// A fix's seed build loads the seed the fix proposes, from a copy of the
 	// project with the fix's overlay laid over it.
@@ -484,4 +478,15 @@ func TestAFixsUnchangedSeedReadsNoParseCacheTheFixsCompileWrote(t *testing.T) {
 	plan, err = goldenBuilder().LegRecipe(model.ModeSeedBuild, candidate)
 	require.NoError(t, err)
 	assert.Contains(t, plan.Files, model.ParseCacheInput, "a candidate release's seed reads its compile's parse cache")
+}
+
+// goldenSeedCheck is the golden validation spec of a changed seed's check: it
+// reads the seed's check file the release's compile copied, and confirms the
+// seed's candidate table is empty.
+func goldenSeedCheck(t *testing.T) deploy.ValidationJobSpec {
+	s := goldenValidation(t)
+	s.JobName, s.NodeID, s.TableName, s.NodeType = "validate-sales-fx-rates-669e6eb5", "sales.analytics.fx_rates", "fx_rates", "dbt-seed"
+	s.ValidationOp, s.CandidateTables = "check_seed", nil
+	s.CandidateArtifactURI = "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"
+	return s
 }
