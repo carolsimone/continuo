@@ -59,6 +59,53 @@ describe('LiveOutput', () => {
     expect(out.containers[0].cut).toBe(true);
   });
 
+  it('keeps the same newest lines of a long output wherever the chunks split it', () => {
+    const outputs = [
+      'aaaa\nbbbb\ncccc\n',
+      'aaaa\nbbbb\ncccc\ndd',
+      'a\nbb\nccc\ndddd\neeeee\nf\n',
+      'short\nthis line is longer than the bound\nend\n',
+      'Zürich\nGenève\nMünchen\nKöln\n',
+      'x \x1b[32mgreen\x1b[0m\nyyyy\nzz\n',
+    ];
+    const keptBy = (chunks: Uint8Array[]) => {
+      const out = new LiveOutput(10);
+      let offset = 0;
+      chunks.forEach((chunk, i) => {
+        out.apply(printed(`1-${i + 1}`, offset, chunk));
+        offset += chunk.length;
+      });
+      return { text: out.containers[0].text, cut: out.containers[0].cut };
+    };
+    for (const output of outputs) {
+      const bytes = new TextEncoder().encode(output);
+      const whole = keptBy([bytes]);
+      expect(whole.text.length, output).toBeLessThanOrEqual(10);
+      for (let i = 1; i < bytes.length; i++) {
+        expect(keptBy([bytes.slice(0, i), bytes.slice(i)]), `${JSON.stringify(output)} split at ${i}`).toEqual(whole);
+        for (let j = i + 1; j < bytes.length; j++) {
+          expect(
+            keptBy([bytes.slice(0, i), bytes.slice(i, j), bytes.slice(j)]),
+            `${JSON.stringify(output)} split at ${i} and ${j}`,
+          ).toEqual(whole);
+        }
+      }
+    }
+  });
+
+  it('keeps the newest whole lines that fit within the bound', () => {
+    const out = new LiveOutput(10);
+    out.apply(printed('1-1', 0, 'aaaa\nbbbb\ncccc\n'));
+    expect(out.containers[0].text).toBe('bbbb\ncccc\n');
+    expect(out.containers[0].cut).toBe(true);
+  });
+
+  it('keeps the end of a line longer than the bound', () => {
+    const out = new LiveOutput(10);
+    out.apply(printed('1-1', 0, 'aaaa\n0123456789abcdef\n'));
+    expect(out.containers[0].text).toBe('789abcdef\n');
+  });
+
   it("shows dbt's coloured lines without their colour codes", () => {
     const out = new LiveOutput();
     out.apply(
