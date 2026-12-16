@@ -62,6 +62,14 @@ func (f *FakeFailedLogObjects) FailDelete(t *testing.T, address string, err erro
 	f.fails[r] = err
 }
 
+// Validate reports whether address names an object, deleting nothing.
+func (f *FakeFailedLogObjects) Validate(address string) error {
+	if _, err := objectstore.ParseRef(address); err != nil {
+		return fmt.Errorf("%w: %w", ports.ErrInvalidObjectAddress, err)
+	}
+	return nil
+}
+
 // Delete deletes the object at address; a missing one is no error.
 func (f *FakeFailedLogObjects) Delete(_ context.Context, address string) error {
 	r, err := objectstore.ParseRef(address)

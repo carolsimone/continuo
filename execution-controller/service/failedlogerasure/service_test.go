@@ -142,7 +142,7 @@ func TestEraseTenant_ErasesEveryDeploymentOfTheTenantAndNoOther(t *testing.T) {
 	got, err := w.svc.EraseTenant(ctx, "acme", reason)
 
 	require.NoError(t, err)
-	assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 4, FailureMessages: 4}, got)
+	assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 4, FailureMessages: 4, DeploymentsErased: 4}, got)
 	for _, d := range acme {
 		assert.True(t, w.erased(t, d), "acme's deployment %s", d.ID())
 	}
@@ -168,7 +168,7 @@ func TestEraseTenant_ErasesEveryDeploymentWhateverThePageSize(t *testing.T) {
 		got, err := w.svc.EraseTenant(asAdmin(t), "acme", reason)
 
 		require.NoError(t, err, "page size %d", size)
-		assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 5, FailureMessages: 5}, got, "page size %d", size)
+		assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 5, FailureMessages: 5, DeploymentsErased: 5}, got, "page size %d", size)
 		for _, d := range acme {
 			assert.True(t, w.erased(t, d), "page size %d: deployment %s", size, d.ID())
 		}
@@ -215,7 +215,7 @@ func TestEraseTenant_ADryRunCountsAndChangesNothing(t *testing.T) {
 	got, err := w.svc.EraseTenant(asAdmin(t), "acme", failedlogerasure.Request{Reason: "ticket GDPR-12", DryRun: true})
 
 	require.NoError(t, err)
-	assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 1, FailureMessages: 1}, got)
+	assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 1, FailureMessages: 1, DeploymentsErased: 1}, got)
 	assert.True(t, w.whole(t, d))
 	assert.Empty(t, w.lines(t))
 
@@ -265,7 +265,7 @@ func TestEraseAttempts_ErasesOnlyTheNamedAttempts(t *testing.T) {
 	}, reason)
 
 	require.NoError(t, err)
-	assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 1, FailureMessages: 1}, got)
+	assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 1, FailureMessages: 1, DeploymentsErased: 1}, got)
 	assert.True(t, w.erased(t, named))
 	for _, d := range []*model.Deployment{earlier, other, globex} {
 		assert.True(t, w.whole(t, d), "deployment %s", d.ID())
@@ -306,7 +306,7 @@ func TestErasePrecedents_ErasesOnlyThatNodesLegsOfThatRelease(t *testing.T) {
 	}, reason)
 
 	require.NoError(t, err)
-	assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 2, FailureMessages: 2}, got)
+	assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 2, FailureMessages: 2, DeploymentsErased: 2}, got)
 	assert.True(t, w.erased(t, validation))
 	assert.True(t, w.erased(t, seedBuild))
 	for _, d := range []*model.Deployment{otherNode, otherRelease, attempt} {
@@ -339,7 +339,7 @@ func TestErase_AnAddressThatNamesNoObjectIsSkipped(t *testing.T) {
 	got, err := w.svc.EraseTenant(asAdmin(t), "acme", reason)
 
 	require.NoError(t, err)
-	assert.Equal(t, failedlogerasure.Result{FailureMessages: 1}, got)
+	assert.Equal(t, failedlogerasure.Result{FailureMessages: 1, DeploymentsErased: 1}, got)
 	held, _ := w.store.Get(d.ID())
 	assert.True(t, held.FailureText().Empty())
 }
@@ -413,7 +413,7 @@ func TestEraseAttempts_TheFirstAttemptIsNumberZero(t *testing.T) {
 	got, err := w.svc.EraseAttempts(asAdmin(t), []failedlogerasure.AttemptRef{{TaskID: d.Command().TaskID, Attempt: 0}}, reason)
 
 	require.NoError(t, err)
-	assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 1, FailureMessages: 1}, got)
+	assert.Equal(t, failedlogerasure.Result{FailedLogCopies: 1, FailureMessages: 1, DeploymentsErased: 1}, got)
 	assert.True(t, w.erased(t, d))
 }
 
@@ -472,4 +472,57 @@ func TestEraseTenant_AFailedReadPartWayIsLogged(t *testing.T) {
 	require.Len(t, lines, 1)
 	assert.Equal(t, float64(1), lines[0]["failed_log_copies"])
 	assert.Contains(t, lines[0]["stopped_by"], "database down")
+}
+
+// A dry run counts only the failed-log copies the call would delete: an
+// address that names no object counts in neither.
+func TestEraseTenant_ADryRunCountsTheCopiesTheCallDeletes(t *testing.T) {
+	w := newWorld(t, 0)
+	d := portstest.FailedLeg("acme", model.ModeValidation, "rel-7", "model.shop.fct_orders", model.StatusDone)
+	at := portstest.FailedLogErasureFixtureTime
+	broken := model.ReconstituteValidation(d.ID(), nil, d.ValidationCommand(), model.StatusDone, 0, 3, at, at, &at, nil,
+		"failed", "ftp://elsewhere/x.log", "", "", &at, model.AttemptFacts{LogMessage: "jane@example.com"})
+	w.store.Put(t, broken)
+
+	dry, err := w.svc.EraseTenant(asAdmin(t), "acme", failedlogerasure.Request{Reason: "ticket GDPR-12", DryRun: true})
+	require.NoError(t, err)
+	real, err := w.svc.EraseTenant(asAdmin(t), "acme", reason)
+	require.NoError(t, err)
+
+	assert.Equal(t, real, dry)
+}
+
+// A deployment that held only a result block address is still a deployment
+// the call changed, so the call logs its line.
+func TestEraseTenant_ADeploymentWithOnlyAResultBlockIsLogged(t *testing.T) {
+	w := newWorld(t, 0)
+	d := portstest.FailedLeg("acme", model.ModeValidation, "rel-7", "model.shop.fct_orders", model.StatusDone)
+	at := portstest.FailedLogErasureFixtureTime
+	onlyResults := model.ReconstituteValidation(d.ID(), nil, d.ValidationCommand(), model.StatusDone, 0, 3, at, at, &at, nil,
+		"failed", "", "run-results/task-executions/shop/public/orders/x.json", "", &at, model.AttemptFacts{})
+	w.put(t, onlyResults)
+
+	_, err := w.svc.EraseTenant(asAdmin(t), "acme", reason)
+
+	require.NoError(t, err)
+	held, _ := w.store.Get(d.ID())
+	require.True(t, held.FailureText().Empty())
+	require.Len(t, w.lines(t), 1, "the erasure changed a deployment")
+	assert.Equal(t, float64(1), w.lines(t)[0]["deployments_erased"])
+}
+
+// A call stopped after it deleted a deployment's failed-log copy reports
+// that copy, though the deployment's row was not saved.
+func TestEraseTenant_AStoppedCallReportsTheCopiesItDeleted(t *testing.T) {
+	w := newWorld(t, 0)
+	d := w.put(t, portstest.FailedAttempt("acme", uuid.New(), 0, model.StatusDone))
+	w.objects.FailDelete(t, d.Facts().RunResultsKey, errors.New("store down"))
+
+	got, err := w.svc.EraseTenant(asAdmin(t), "acme", reason)
+
+	require.Error(t, err)
+	assert.Equal(t, int64(1), got.FailedLogCopies, "the log was deleted before the call stopped")
+	assert.Zero(t, got.FailureMessages, "the row was not saved")
+	require.Len(t, w.lines(t), 1)
+	assert.Equal(t, float64(1), w.lines(t)[0]["failed_log_copies"])
 }

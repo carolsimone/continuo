@@ -49,4 +49,8 @@ type FailedLogObjects interface {
 	// delete can be sent again. An address that names no object wraps
 	// ErrInvalidObjectAddress; any other error is a store that failed.
 	Delete(ctx context.Context, address string) error
+	// Validate reports, without reading or deleting anything, whether address
+	// names an object Delete would delete: nil, or an error wrapping
+	// ErrInvalidObjectAddress for an address that names no object.
+	Validate(address string) error
 }

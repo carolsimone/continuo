@@ -22,6 +22,15 @@ func NewFailedLogObjects(objects objectstore.Deleter) *FailedLogObjects {
 	return &FailedLogObjects{objects: objects}
 }
 
+// Validate reports whether address names an object Delete would delete, a
+// bare key in the default bucket or an s3:// URI, and touches no object.
+func (f *FailedLogObjects) Validate(address string) error {
+	if _, err := objectstore.ParseRef(address); err != nil {
+		return fmt.Errorf("%w: %w", ports.ErrInvalidObjectAddress, err)
+	}
+	return nil
+}
+
 // Delete deletes the object address names: a bare key in the default bucket
 // or an s3:// URI. A missing object is not an error; an address that names
 // no object wraps ports.ErrInvalidObjectAddress.

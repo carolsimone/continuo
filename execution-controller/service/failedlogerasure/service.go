@@ -77,6 +77,9 @@ type Result struct {
 	FailedLogCopies int64
 	// FailureMessages counts the deployments that kept a failure message.
 	FailureMessages int64
+	// DeploymentsErased counts the deployments whose row lost its failure
+	// text, a failure message, a log address or a result block address.
+	DeploymentsErased int64
 }
 
 // Deps is what the service works with.
@@ -264,17 +267,16 @@ func (s *Service) erase(ctx context.Context, ds []*model.Deployment, dryRun bool
 		if text.Empty() {
 			continue
 		}
-		var n Result
-		if text.Message {
-			n.FailureMessages = 1
-		}
+		// A copy counts as soon as its delete succeeds, so a call that stops
+		// later in the deployment still reports it; the failure message and
+		// the deployment count once its row is saved.
 		for _, addr := range text.Logs {
 			deleted, err := s.deleteObject(ctx, d, addr, dryRun)
 			if err != nil {
 				return total, err
 			}
 			if deleted {
-				n.FailedLogCopies++
+				total.FailedLogCopies++
 			}
 		}
 		for _, addr := range text.ResultBlocks {
@@ -290,18 +292,21 @@ func (s *Service) erase(ctx context.Context, ds []*model.Deployment, dryRun bool
 				return total, err
 			}
 		}
-		total = add(total, n)
+		if text.Message {
+			total.FailureMessages++
+		}
+		total.DeploymentsErased++
 	}
 	return total, nil
 }
 
 // deleteObject deletes the object at addr, which deployment d names, and
-// reports whether it did; with dryRun it deletes nothing and reports true,
-// counting every address that is set. An address that names no
-// object is logged and skipped: the row loses it all the same.
+// reports whether it did; with dryRun it deletes nothing and reports whether
+// it would. An address that names no object is logged and skipped: the row
+// loses it all the same.
 func (s *Service) deleteObject(ctx context.Context, d *model.Deployment, addr string, dryRun bool) (bool, error) {
 	if dryRun {
-		return true, nil
+		return s.deps.Objects.Validate(addr) == nil, nil
 	}
 	err := s.deps.Objects.Delete(ctx, addr)
 	if errors.Is(err, ports.ErrInvalidObjectAddress) {
@@ -319,14 +324,14 @@ func (s *Service) deleteObject(ctx context.Context, d *model.Deployment, addr st
 // failed-log erasure stopped by stoppedBy logs what it erased before it stopped, and
 // the error.
 func (s *Service) logFailedLogErasure(ctx context.Context, tenant, kind string, named []string, req Request, r Result, stoppedBy error) {
-	if req.DryRun || (r.FailedLogCopies == 0 && r.FailureMessages == 0 && stoppedBy == nil) {
+	if req.DryRun || (r.FailedLogCopies == 0 && r.DeploymentsErased == 0 && stoppedBy == nil) {
 		return
 	}
 	if len(named) == 0 {
 		named = []string{kind + " " + tenant}
 	}
 	attrs := []any{"tenant_id", tenant, "named", named, "failed_log_copies", r.FailedLogCopies,
-		"failure_messages", r.FailureMessages, "failure_lines", 0, "reason", req.Reason, "user_id", identity.FromContext(ctx).UserID}
+		"failure_messages", r.FailureMessages, "failure_lines", 0, "deployments_erased", r.DeploymentsErased, "reason", req.Reason, "user_id", identity.FromContext(ctx).UserID}
 	if stoppedBy != nil {
 		attrs = append(attrs, "stopped_by", stoppedBy.Error())
 	}
@@ -358,5 +363,6 @@ func describe(d *model.Deployment) string {
 }
 
 func add(a, b Result) Result {
-	return Result{FailedLogCopies: a.FailedLogCopies + b.FailedLogCopies, FailureMessages: a.FailureMessages + b.FailureMessages}
+	return Result{FailedLogCopies: a.FailedLogCopies + b.FailedLogCopies, FailureMessages: a.FailureMessages + b.FailureMessages,
+		DeploymentsErased: a.DeploymentsErased + b.DeploymentsErased}
 }

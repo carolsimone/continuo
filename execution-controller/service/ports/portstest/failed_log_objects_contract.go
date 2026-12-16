@@ -53,4 +53,16 @@ func RunFailedLogObjectsContract(t *testing.T, newObjects func(t *testing.T) Sto
 			assert.ErrorIs(t, o.Delete(ctx, a), ports.ErrInvalidObjectAddress, a)
 		}
 	})
+
+	t.Run("Validate tells an address that names an object from one that names none, and deletes nothing", func(t *testing.T) {
+		o := newObjects(t)
+		o.Put(t, "logs/task-executions/kept.log")
+
+		assert.NoError(t, o.Validate("logs/task-executions/kept.log"))
+		assert.NoError(t, o.Validate("s3://other/logs/b.log"))
+		for _, a := range []string{"https://elsewhere/x.log", "/rooted.log", "", "s3://", "s3://bucket-only"} {
+			assert.ErrorIs(t, o.Validate(a), ports.ErrInvalidObjectAddress, a)
+		}
+		assert.True(t, o.Stored(t, "logs/task-executions/kept.log"))
+	})
 }
