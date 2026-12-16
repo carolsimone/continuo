@@ -66,6 +66,7 @@ describe('LiveOutput', () => {
       'a\nbb\nccc\ndddd\neeeee\nf\n',
       'short\nthis line is longer than the bound\nend\n',
       'Zürich\nGenève\nMünchen\nKöln\n',
+      'x \x1b[32mgreen\x1b[0m\nyyyy\nzz\n',
     ];
     const keptBy = (chunks: Uint8Array[]) => {
       const out = new LiveOutput(10);

@@ -25,6 +25,10 @@ import (
 // pattern becomes.
 const Replacement = "[MASKED]"
 
+// LineLimit is the longest piece of a line mask holds back in its Writer
+// before it writes it.
+const LineLimit = 64 << 10
+
 // minValueLength is the length below which a secret value is left alone:
 // a port, a short word or a number of a Secret would otherwise be masked in
 // every line that holds it.

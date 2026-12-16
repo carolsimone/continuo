@@ -37,7 +37,7 @@ func TestTheMaskerReplacesAValueAndItsEncodedForms(t *testing.T) {
 		"path escaped":      url.PathEscape(password),
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := m.Mask("connecting with "+form+" to the warehouse")
+			got := m.Mask("connecting with " + form + " to the warehouse")
 			assert.Equal(t, "connecting with [MASKED] to the warehouse", got)
 		})
 	}
@@ -48,7 +48,7 @@ func TestTheMaskerFindsAValueInsideALongerBase64Text(t *testing.T) {
 	for _, prefix := range []string{"user:", "a user:", "the user:"} {
 		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
 			blob := enc.EncodeToString([]byte(prefix + password + "@db.acme.internal"))
-			got := m.Mask("Authorization: Basic "+blob)
+			got := m.Mask("Authorization: Basic " + blob)
 			assert.Contains(t, got, "[MASKED]", "prefix %q", prefix)
 			// No run of the value's encoding is left that decodes back to the value.
 			assert.NotContains(t, got, enc.EncodeToString([]byte(password))[:8], "prefix %q", prefix)

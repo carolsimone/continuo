@@ -61,10 +61,6 @@ const (
 // build sets it otherwise (-ldflags -X).
 var secretsRoot = recipe.SecretsRoot
 
-// lineLimit is the longest piece of a line mask holds back before it writes
-// it.
-const lineLimit = 64 << 10
-
 // outputWait is how long mask waits, once its command ended, for a process
 // the command started that still holds its output.
 const outputWait = 2 * time.Second
@@ -105,8 +101,8 @@ func run(argv []string) int {
 		return failedExit
 	}
 	m := masking.New(values, patterns)
-	stdout := masking.NewWriter(os.Stdout, m, lineLimit)
-	stderr := masking.NewWriter(os.Stderr, m, lineLimit)
+	stdout := masking.NewWriter(os.Stdout, m, masking.LineLimit)
+	stderr := masking.NewWriter(os.Stderr, m, masking.LineLimit)
 	cmd := exec.Command(command[0], command[1:]...) //nolint:gosec // G204: the container's own command, which the worker's policy file checked
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 	cmd.WaitDelay = outputWait

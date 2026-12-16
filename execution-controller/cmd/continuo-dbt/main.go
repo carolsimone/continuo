@@ -309,7 +309,7 @@ func writeTerminationMessage(reason pkgmodel.FailureReason, message string) {
 		message = m.Mask(message)
 	}
 	if reason != "" {
-		message = string(reason) + ": " + message
+		message = refusal{reason, message}.Error()
 	}
 	path := os.Getenv("CONTINUO_DBT_TERMINATION_LOG")
 	if path == "" {
@@ -321,9 +321,9 @@ func writeTerminationMessage(reason pkgmodel.FailureReason, message string) {
 }
 
 // terminationMasker is the masker of the values of every Secret mounted under
-// secretsRoot and of the extra patterns of CONTINUO_MASK_PATTERNS. A container
-// with no secret role has no Secrets folder, and its masker holds the
-// patterns alone.
+// secretsRoot and of the extra patterns of CONTINUO_MASK_PATTERNS. With no
+// Secrets folder it holds no value: a container with no secret role gets
+// neither the folder nor the patterns, and its masker changes nothing.
 func terminationMasker() (*masking.Masker, error) {
 	var values []string
 	if _, err := os.Stat(secretsRoot); err == nil {

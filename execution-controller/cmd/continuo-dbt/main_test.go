@@ -281,9 +281,9 @@ func TestRun_ASeedLoadRefusalIsMaskedOnTheTerminationMessage(t *testing.T) {
 	assert.Equal(t, "seed_load_refused: the row 3 holds [MASKED] and [MASKED] for loader", msg)
 }
 
-// A container with no secret role has no Secrets folder: its refusal is
-// masked with the extra patterns alone.
-func TestRun_ARefusalInAPodWithoutSecretsIsMaskedWithThePatterns(t *testing.T) {
+// With no Secrets folder there is no value to mask, and the refusal is
+// written with only the extra patterns masked.
+func TestRun_ARefusalWithoutASecretsFolderIsMaskedWithThePatterns(t *testing.T) {
 	b := newBox(t)
 	code, msg, out := b.run(t, []string{"--seed-load=trino"}, seedCommand,
 		"FAKE_SCRIPT="+fakeDbtRefusingTheLoad("the row 3 holds tok-12ab3f"), "FAKE_EXIT=1",

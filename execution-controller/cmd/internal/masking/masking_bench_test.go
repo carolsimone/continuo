@@ -9,9 +9,10 @@ import (
 )
 
 // BenchmarkMaskOutput writes 10 MB of dbt-like output (table rows and log
-// lines) through a Writer, with mask's line limit of 64 KiB, holding the five values of a warehouse
-// Secret and one extra pattern ("masked"), and through a plain copy, what a
-// container's output costs without mask ("plain"). Run it with:
+// lines) through a Writer, with mask's line limit (LineLimit), holding the
+// five values of a warehouse Secret and one extra pattern ("masked"), and
+// through a plain copy, what a container's output costs without mask
+// ("plain"). Run it with:
 //
 //	cd execution-controller && go test ./cmd/internal/masking -run '^$' -bench BenchmarkMaskOutput -count 10 -benchmem
 func BenchmarkMaskOutput(b *testing.B) {
@@ -38,7 +39,7 @@ func BenchmarkMaskOutput(b *testing.B) {
 	b.Run("masked", func(b *testing.B) {
 		b.SetBytes(int64(len(output)))
 		for b.Loop() {
-			w := NewWriter(io.Discard, m, 64<<10)
+			w := NewWriter(io.Discard, m, LineLimit)
 			for i := 0; i < len(output); i += chunk {
 				_, _ = w.Write(output[i:min(i+chunk, len(output))])
 			}
