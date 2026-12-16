@@ -21,6 +21,9 @@ import (
 const (
 	logReadRequestsKey = "log-read:requests"
 	logReadPrefix      = "log-read:"
+	// logReadClosedSuffix names, after a read's stream key, the key Close
+	// sets, so a writer of the read stops.
+	logReadClosedSuffix = ":closed"
 )
 
 // Bounds of the relay: the requests stream keeps about the last
@@ -39,7 +42,9 @@ const (
 // end, holds the reads asked for, and each read's stream
 // continuo:log-read:{<request>} holds the pieces of its log that the reader
 // has not taken yet: the reader deletes each piece it takes, and the stream
-// expires two minutes after its last piece.
+// expires two minutes after its last piece. Close deletes the stream and sets
+// continuo:log-read:{<request>}:closed for two minutes, so a writer of the
+// read stops.
 type LogReadRelay struct {
 	client goredis.Cmdable
 	logger *slog.Logger
@@ -127,13 +132,26 @@ func logReadOf(m goredis.XMessage) (workerconn.LogRead, error) {
 
 func (r *LogReadRelay) Write(ctx context.Context, request string, piece workerconn.LogPiece) error {
 	key := logReadKey(request)
+	var lagging time.Time
 	for {
+		closed, err := r.client.Exists(ctx, key+logReadClosedSuffix).Result()
+		if err != nil {
+			return fmt.Errorf("read whether the log read %s is closed: %w", request, err)
+		}
+		if closed > 0 {
+			return ports.ErrLogReadClosed
+		}
 		n, err := r.client.XLen(ctx, key).Result()
 		if err != nil {
 			return fmt.Errorf("read how far the log read %s lags: %w", request, err)
 		}
 		if n < ports.LogReadWindow {
 			break
+		}
+		if lagging.IsZero() {
+			lagging = time.Now()
+		} else if time.Since(lagging) > ports.LogReadStall {
+			return ports.ErrLogReadStalled
 		}
 		if !sleep(ctx, logReadPoll) {
 			return ctx.Err()
@@ -194,7 +212,11 @@ func (r *LogReadRelay) Read(ctx context.Context, request, after string, wait tim
 }
 
 func (r *LogReadRelay) Close(ctx context.Context, request string) error {
-	if err := r.client.Del(ctx, logReadKey(request)).Err(); err != nil {
+	key := logReadKey(request)
+	if err := r.client.Set(ctx, key+logReadClosedSuffix, "1", logReadTTL).Err(); err != nil {
+		return fmt.Errorf("close the log read %s: %w", request, err)
+	}
+	if err := r.client.Del(ctx, key).Err(); err != nil {
 		return fmt.Errorf("forget the log read %s: %w", request, err)
 	}
 	return nil

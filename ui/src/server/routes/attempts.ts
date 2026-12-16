@@ -65,37 +65,52 @@ export function createAttemptsRouter(readLog?: (req: ReadLogRequest) => LogRead)
       return res.status(503).type('text/plain').send('this ui reads no logs from the customer\'s bucket');
     }
     const call = readLog({ task_id: req.params.taskId, attempt });
+    // The status goes with the log's first byte or its end, so a worker that
+    // does not answer, or cannot send the log, still gets its own status: the
+    // header alone says only where the log is.
     let complete = true;
     let started = false;
+    let answered = false;
+    const start = () => {
+      if (!started) {
+        started = true;
+        res.status(200).type('text/plain');
+      }
+    };
     res.on('close', () => call.cancel());
     call.on('data', (m: any) => {
+      if (answered) return;
       if (m.header) {
         const h = m.header;
         if (!h.worker_up) {
+          answered = true;
           res.status(409).type('text/plain').send(
             `The worker ${h.worker_id} is offline, so continuo cannot read this log now.\n` +
             `The full log lies in your bucket at ${h.location}\n`);
-          started = true;
           return;
         }
         complete = h.complete;
-        res.status(200).type('text/plain');
-        started = true;
         return;
       }
-      if (m.data && m.data.length > 0) res.write(m.data);
+      if (m.data && m.data.length > 0) {
+        start();
+        res.write(m.data);
+      }
     });
     call.on('error', (err: any) => {
-      if (err?.code === grpc.status.CANCELLED) return;
+      if (answered || err?.code === grpc.status.CANCELLED) return;
+      answered = true;
       const reason = grpcDetails(err) || 'execution-controller cannot read the log now';
       if (!started) {
         res.status(readLogStatus(err?.code)).type('text/plain').send(reason + '\n');
         return;
       }
-      if (!res.writableEnded) res.end(`\n[continuo] the log stopped here: ${reason}\n`);
+      res.end(`\n[continuo] the log stopped here: ${reason}\n`);
     });
     call.on('end', () => {
-      if (res.writableEnded) return;
+      if (answered) return;
+      answered = true;
+      start();
       if (!complete) {
         res.write('\n[continuo] the copy of this log in your bucket is not complete: the worker could not write all of it there.\n');
       }

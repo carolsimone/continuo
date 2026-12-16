@@ -63,14 +63,6 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// Connections are the worker connections this instance holds
-// (workerconn.Sessions).
-type Connections interface {
-	// ReadLog hands r to the connection this instance holds of r's worker,
-	// to send; false when it holds none.
-	ReadLog(r workerconn.LogRead) bool
-}
-
 // Header is the first event of a read: the worker that runs the attempt,
 // whether its connection is up, and where the customer's bucket holds the
 // log, with whether that copy is complete.
@@ -92,7 +84,7 @@ type Service struct {
 	cfg      Config
 	relay    ports.LogReadRelay
 	attempts ports.AttemptWatchReader
-	conns    Connections
+	conns    ports.LogReadConnections
 	logger   *slog.Logger
 
 	mu sync.Mutex
@@ -108,7 +100,7 @@ type sentRead struct {
 
 // New returns a Service over the relay, the attempts and the connections
 // this instance holds.
-func New(cfg Config, relay ports.LogReadRelay, attempts ports.AttemptWatchReader, conns Connections, logger *slog.Logger) *Service {
+func New(cfg Config, relay ports.LogReadRelay, attempts ports.AttemptWatchReader, conns ports.LogReadConnections, logger *slog.Logger) *Service {
 	return &Service{cfg: cfg.withDefaults(), relay: relay, attempts: attempts, conns: conns, logger: logger, sent: map[string]sentRead{}}
 }
 

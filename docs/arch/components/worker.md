@@ -144,7 +144,7 @@ A missing or invalid value stops it at startup, naming the variable.
    Each time it loads or registers its identity, the connector sets the stamp keyring the files service reads (`stamp.Keyring`) to the stamper of that key for the tenant the certificate names, after a registration and after a restart alike; an identity whose tenant cannot be read empties the keyring, logged, so the worker stamps and checks nothing until it holds one it can use.
    A refused registration is logged with its reason and counts as a failed connection.
 2. **Hello.**
-   It opens `Attempts` showing its certificate and sends Hello: its id, version, protocol and recipe versions, Job capacity, its "done up to" (the `Ledger`'s: the higher of the number it acted on and the one it was last welcomed with, held below a Run whose record waits to be stored; 0 for a new process), its readiness (not ready, naming the failed check `policy_file`, while it has no policy file that reads, else naming `clock` while the clock offset it measured on an earlier connection is more than 10 seconds off; ready otherwise) and the clock offset it measured on an earlier connection of the process (none on its first).
+   It opens `Attempts` showing its certificate and sends Hello: its id, version, protocol and recipe versions, Job capacity, its "done up to" (the `Ledger`'s: the higher of the number it acted on and the one it was last welcomed with, held below a Run whose record waits to be stored; 0 for a new process), its readiness (not ready, naming the failed check `policy_file`, while it has no policy file that reads, else naming `clock` while the clock offset it measured on an earlier connection is more than 10 seconds off, else naming `log_bucket` while the customer's bucket cannot be written (see "Logs"); ready otherwise) and the clock offset it measured on an earlier connection of the process (none on its first).
    Hello lists no attempts.
 3. **Welcome.**
    It waits up to 45 seconds for Welcome.
@@ -205,6 +205,7 @@ The attempt owner (`service/attempts.Owner`) runs every attempt from its Run int
    A Run whose recipe's `run-id` label names a run a StopRun stopped (see StopRun) is refused with `refused` and `run_fenced`, and creates no Job.
    While the worker's clock is more than 10 seconds off the database's, every other Run is refused with `clock_off` and creates no Job, its platform text naming the offset (`worker not ready: its clock is 15s ahead of continuo's database clock, more than 10s off`), since it cannot judge a start-by time.
    While the worker has no policy file that reads, every other Run is refused with `not_ready` and creates no Job, its platform text naming the check and the problem (`worker not ready, check policy_file failed: the policy file (ConfigMap continuo-worker-policy, key policy.yaml) is missing`).
+   While the customer's bucket cannot be written, every other Run is refused the same way, naming the check `log_bucket` and the problem (see "Logs").
    A Run that arrives after its start-by time, by the worker's own clock, is refused with `start_by_passed` and creates no Job: no Run that reaches it after its start-by time starts a Job, which execution-controller's offline settle counts on, and which lets execution-controller fail a Run still unanswered 30 seconds after its start-by time without the worker starting it later.
    Creating the Job of an attempt it does not follow yet obeys the same bound: no creation try starts after the start-by time, and the Run is then refused with `start_by_passed`, unless an earlier failed try left a Job of the attempt in Kubernetes, which the worker adopts.
    A try has no time limit of its own, so a Job may still be created some time after the start-by time.
@@ -356,6 +357,7 @@ continuo keeps only a failed attempt's log, cut (`attempt.FailedCopy`), and a su
    At startup, and every minute while it fails, the worker writes the small object `<prefix>/.continuo-check` into the bucket and deletes it (`ports.LogBucket.Check`), within 30 seconds.
    While it fails, or since a write the bucket refused, the worker is not ready: the attempt owner refuses every Run that is not sent again with `not_ready` (`worker not ready, check log_bucket failed: <problem>`, which names the bucket and the store's error), the connector reports readiness false with the failed check `log_bucket` (the policy file and the clock are named before it), and `/ready` lists `log_bucket`.
    Running Jobs go on, their logs kept on the disk.
+   The disk is the worker pod's file folder, an emptyDir: a worker whose container restarts finds its disk copies again, but a new pod (an upgrade, a moved pod) starts with none, so a log only the disk held is lost with the old pod, and its record already says the bucket's copy is not complete.
 
 ## Secret roles
 

@@ -4,7 +4,6 @@ package workergrpc_test
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -18,6 +17,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
+	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
@@ -35,10 +35,10 @@ func TestAReadLogReachesTheWorkerAndItsAnswerTheReader(t *testing.T) {
 	t.Cleanup(cleanup)
 	quiet := slog.New(slog.DiscardHandler)
 	relay, attempts := fakes.NewFakeLogReadRelay(), fakes.NewFakeAttemptWatchReader()
-	answers := &lateAnswers{}
-	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0", nil, []workergrpc.Option{workergrpc.WithLogReads(answers)})
-	reads := logreads.New(logreads.Config{AnswerWait: 5 * time.Second}, relay, attempts, h.sessions, quiet)
-	answers.reads = reads
+	conns := &lateSessions{}
+	reads := logreads.New(logreads.Config{AnswerWait: 5 * time.Second}, relay, attempts, conns, quiet)
+	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0", nil, []workergrpc.Option{workergrpc.WithLogReads(reads)})
+	conns.sessions = h.sessions
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = relay.Requests(ctx, reads.Take) }()
@@ -103,10 +103,8 @@ func TestAReadLogReachesTheWorkerAndItsAnswerTheReader(t *testing.T) {
 	assert.Contains(t, <-answered, "is no read execution-controller asked worker worker for")
 }
 
-// lateAnswers passes the worker's answers to the reads service, which the
-// test builds once the server's sessions exist.
-type lateAnswers struct{ reads *logreads.Service }
+// lateSessions hands a read to the server's sessions, which the server the
+// reads service is given to builds.
+type lateSessions struct{ sessions *workerconn.Sessions }
 
-func (l *lateAnswers) Answer(ctx context.Context, worker domain.Identity, request, problem string, body io.Reader) (string, error) {
-	return l.reads.Answer(ctx, worker, request, problem, body)
-}
+func (l *lateSessions) ReadLog(r domain.LogRead) bool { return l.sessions.ReadLog(r) }

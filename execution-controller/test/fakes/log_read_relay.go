@@ -10,7 +10,9 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 )
 
-// FakeLogReadRelay is the relay in memory, for one process; its real
+// FakeLogReadRelay is the relay in memory, for one process; it holds a
+// writer back while the reader lags with no bound (ports.LogReadStall is the
+// Redis relay's alone); its real
 // counterpart is the Redis relay (adapters/redis.LogReadRelay), which runs
 // the same contract against the Redis of the local stack.
 type FakeLogReadRelay struct {
@@ -19,6 +21,7 @@ type FakeLogReadRelay struct {
 	listeners map[int]func(workerconn.LogRead)
 	next      int
 	reads     map[string][]workerconn.LogPiece
+	closed    map[string]bool
 	cursor    int
 }
 
@@ -26,7 +29,8 @@ var _ ports.LogReadRelay = (*FakeLogReadRelay)(nil)
 
 // NewFakeLogReadRelay returns an empty relay.
 func NewFakeLogReadRelay() *FakeLogReadRelay {
-	f := &FakeLogReadRelay{listeners: map[int]func(workerconn.LogRead){}, reads: map[string][]workerconn.LogPiece{}}
+	f := &FakeLogReadRelay{listeners: map[int]func(workerconn.LogRead){}, reads: map[string][]workerconn.LogPiece{},
+		closed: map[string]bool{}}
 	f.changed = sync.NewCond(&f.mu)
 	return f
 }
@@ -80,8 +84,11 @@ func (f *FakeLogReadRelay) waitFor(ctx context.Context, ok func() bool) error {
 func (f *FakeLogReadRelay) Write(ctx context.Context, request string, piece workerconn.LogPiece) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.waitFor(ctx, func() bool { return len(f.reads[request]) < ports.LogReadWindow }); err != nil {
+	if err := f.waitFor(ctx, func() bool { return f.closed[request] || len(f.reads[request]) < ports.LogReadWindow }); err != nil {
 		return err
+	}
+	if f.closed[request] {
+		return ports.ErrLogReadClosed
 	}
 	f.cursor++
 	piece.Cursor = fmt.Sprintf("%d-0", f.cursor)
@@ -113,6 +120,7 @@ func (f *FakeLogReadRelay) Close(_ context.Context, request string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.reads, request)
+	f.closed[request] = true
 	f.changed.Broadcast()
 	return nil
 }

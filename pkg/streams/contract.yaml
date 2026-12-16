@@ -276,7 +276,7 @@ redis_access:
     # reads of attempts' full logs every instance reads, and a stream per
     # read that carries the log's pieces to the instance that asked.
     keys: ["attempt-output:", "log-read:"]
-    commands: [eval, evalsha, xadd, xread, xrange, xrevrange, xdel, xlen, del, hget, hmget, hkeys, hset, hsetnx, hincrby, pexpire]
+    commands: [eval, evalsha, xadd, xread, xrange, xrevrange, xdel, xlen, del, set, exists, hget, hmget, hkeys, hset, hsetnx, hincrby, pexpire]
   - component: dead-letter-controller
     all_streams: true
     commands: [xrange, xtrim, xlen, del, info, xinfo|groups, xpending]

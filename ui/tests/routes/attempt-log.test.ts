@@ -38,6 +38,13 @@ const header = (workerUp: boolean, complete = true) => ({
 });
 
 describe('GET /api/attempts/:taskId/:attempt/log', () => {
+  it('answers an empty log with 200', async () => {
+    const f = fakeRead([header(true)]);
+    const res = await request(app(f.readLog)).get('/api/attempts/task-1/0/log');
+    expect(res.status).toBe(200);
+    expect(res.text).toBe('');
+  });
+
   it('sends the log the worker reads from the customer bucket', async () => {
     const f = fakeRead([header(true), { data: Buffer.from('line one\n') }, { data: Buffer.from('line two\n') }]);
     const res = await request(app(f.readLog)).get('/api/attempts/task-1/2/log');
@@ -66,11 +73,19 @@ describe('GET /api/attempts/:taskId/:attempt/log', () => {
   it.each([
     [grpc.status.NOT_FOUND, 404],
     [grpc.status.FAILED_PRECONDITION, 404],
+  ])('answers gRPC code %i, which comes before any header, as HTTP %i with the reason', async (code, http) => {
+    const f = fakeRead([], { code, details: 'the reason' });
+    const res = await request(app(f.readLog)).get('/api/attempts/task-1/0/log');
+    expect(res.status).toBe(http);
+    expect(res.text).toContain('the reason');
+  });
+
+  it.each([
     [grpc.status.DEADLINE_EXCEEDED, 504],
     [grpc.status.ABORTED, 502],
     [grpc.status.UNAVAILABLE, 503],
-  ])('answers gRPC code %i as HTTP %i with the reason', async (code, http) => {
-    const f = fakeRead([], { code, details: 'the reason' });
+  ])('answers gRPC code %i, which comes after the header, as HTTP %i with the reason', async (code, http) => {
+    const f = fakeRead([header(true)], { code, details: 'the reason' });
     const res = await request(app(f.readLog)).get('/api/attempts/task-1/0/log');
     expect(res.status).toBe(http);
     expect(res.text).toContain('the reason');

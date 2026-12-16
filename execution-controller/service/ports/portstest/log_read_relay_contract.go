@@ -96,6 +96,30 @@ func RunLogReadRelayContract(t *testing.T, newRelay func(t *testing.T) ports.Log
 		require.Len(t, got, ports.LogReadWindow, "the Write that waited added nothing")
 		require.NoError(t, relay.Write(ctx, request, workerconn.LogPiece{Data: []byte("after the read\n")}))
 	})
+	t.Run("a closed read takes no more pieces", func(t *testing.T) {
+		relay := newRelay(t)
+		request := uuid.NewString()
+		require.NoError(t, relay.Write(ctx, request, workerconn.LogPiece{Data: []byte("one\n")}))
+		require.NoError(t, relay.Close(ctx, request))
+		assert.ErrorIs(t, relay.Write(ctx, request, workerconn.LogPiece{Data: []byte("two\n")}), ports.ErrLogReadClosed)
+	})
+	t.Run("a writer held back by a closed read stops", func(t *testing.T) {
+		relay := newRelay(t)
+		request := uuid.NewString()
+		for i := range ports.LogReadWindow {
+			require.NoError(t, relay.Write(ctx, request, workerconn.LogPiece{Data: fmt.Appendf(nil, "%d\n", i)}))
+		}
+		done := make(chan error, 1)
+		go func() { done <- relay.Write(ctx, request, workerconn.LogPiece{Data: []byte("held back\n")}) }()
+		time.Sleep(100 * time.Millisecond)
+		require.NoError(t, relay.Close(ctx, request))
+		select {
+		case err := <-done:
+			assert.ErrorIs(t, err, ports.ErrLogReadClosed)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the held back Write did not stop once the read closed")
+		}
+	})
 	t.Run("a closed read holds nothing", func(t *testing.T) {
 		relay := newRelay(t)
 		request := uuid.NewString()

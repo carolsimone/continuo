@@ -17,6 +17,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 )
@@ -200,3 +201,28 @@ func TestAnAnswerThatBreaksEndsTheRead(t *testing.T) {
 type failing struct{}
 
 func (failing) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+
+// A reader who leaves closes the read: the worker's answer stops at once
+// with ErrLogReadClosed, so the worker's Deliver ends and the worker can answer another read.
+func TestAReaderWhoLeavesStopsTheWorkersAnswer(t *testing.T) {
+	r := newRig(t)
+	answered := make(chan error, 1)
+	r.worker(t, func(read workerconn.LogRead) {
+		_, err := r.svc.Answer(context.Background(), acme, read.Request, "", strings.NewReader(strings.Repeat("x", 20<<20)))
+		answered <- err
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	err := r.svc.Read(ctx, r.taskID, 0, func(e logreads.Event) error {
+		if e.Data != nil {
+			cancel()
+		}
+		return nil
+	})
+	require.Error(t, err)
+	select {
+	case err := <-answered:
+		assert.ErrorIs(t, err, ports.ErrLogReadClosed)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker's answer did not stop once the reader left")
+	}
+}

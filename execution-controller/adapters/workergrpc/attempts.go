@@ -12,6 +12,8 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/logreads"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
@@ -35,15 +37,10 @@ func WithReports(reports *workerreports.Service) Option {
 	return func(s *Server) { s.reports = reports }
 }
 
-// LogAnswers takes a worker's answers to the reads of logs this instance sent
-// it (logreads.Service.Answer).
-type LogAnswers interface {
-	Answer(ctx context.Context, worker domain.Identity, request, problem string, body io.Reader) (refused string, err error)
-}
-
-// WithLogReads passes each Deliver of kind read_log to answers. Without it
-// such a Deliver is refused.
-func WithLogReads(answers LogAnswers) Option { return func(s *Server) { s.answers = answers } }
+// WithLogReads passes each Deliver of kind read_log to reads, which takes a
+// worker's answer to a read of a log this instance sent it. Without it such a
+// Deliver is refused.
+func WithLogReads(reads *logreads.Service) Option { return func(s *Server) { s.answers = reads } }
 
 // WithFiles makes the worker port serve the workers' files through files:
 // the inputs their Jobs read (Fetch) and the outputs they write (Deliver).
@@ -275,6 +272,8 @@ func (s *Server) deliverReadLog(stream workerv1.WorkerConnection_DeliverServer, 
 	switch {
 	case refused != "":
 		return refuse(refused)
+	case errors.Is(err, ports.ErrLogReadClosed), errors.Is(err, ports.ErrLogReadStalled):
+		return refuse("nobody reads the log any more: " + err.Error())
 	case err != nil:
 		log.Warn("Passing on a log a worker sent failed", "request", clip(first.GetFile()), "error", refusal(err.Error()))
 		return status.Error(codes.Unavailable, "execution-controller could not pass the log on")

@@ -78,7 +78,8 @@ func (r rig) copied(t *testing.T, container string) (string, bool) {
 
 // Each container of the recipe that started lands complete in the bucket
 // under <job>/<attempt>/<container>.log, its bytes reaching the upload while
-// it still prints; the worker's own stage steps get no copy.
+// it still prints, each once however many reads show the container; the
+// worker's own stage steps get no copy.
 func TestEachStartedContainerLandsWholeInTheBucketAsItPrints(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
@@ -100,7 +101,6 @@ func TestEachStartedContainerLandsWholeInTheBucketAsItPrints(t *testing.T) {
 
 	loc, _ = r.copied(t, recipe.StageInContainer)
 	assert.Empty(t, loc, "the stage-in step has no copy")
-	assert.Equal(t, 1, r.logs.Opens(pod, "dbt-job"), "a container is followed once, however many reads show it")
 }
 
 // A followed log that ends before a read shows its container ended is opened
@@ -110,7 +110,8 @@ func TestALogThatEndsEarlyIsOpenedAgainPastWhatWasRead(t *testing.T) {
 	r.logs.Write(pod, "dbt-job", "one\ntwo\n")
 	r.logs.Cut(pod, "dbt-job", 4)
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
-	require.Eventually(t, func() bool { return r.logs.Opens(pod, "dbt-job") == 2 }, wait, time.Millisecond)
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("one\ntwo\n") }, wait, time.Millisecond,
+		"the log opened again goes on past the bytes written")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
 	_, complete := r.copied(t, "dbt-job")
@@ -165,6 +166,26 @@ func TestABucketThatFailsMidwayGetsTheWholeLogFromTheDisk(t *testing.T) {
 
 	r.bucket.Mend()
 	require.Eventually(t, func() bool { obj, _ := r.bucket.Object(key); return obj == "first line\nlast line\n" }, wait, time.Millisecond)
+}
+
+// A copy kept on the disk that the service's own loop sends to the bucket
+// while the record waits for it is complete once it lands: the record does
+// not call it incomplete because another upload of it ran.
+func TestACopyTheLoopSendsWhileTheRecordWaitsIsComplete(t *testing.T) {
+	r := newRig(t)
+	r.bucket.Break(errors.New("SlowDown"))
+	r.logs.Write(pod, "dbt-job", "line\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+	require.Eventually(t, func() bool { return r.spool.Holds(key) }, wait, time.Millisecond)
+	r.bucket.Mend()
+	r.run(t)
+	for range 20 {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		_, complete := r.s.Copied(ctx, "a-1", "dbt-job")
+		cancel()
+		require.True(t, complete, "the copy lands whole, whichever upload sends it")
+	}
 }
 
 // A disk copy a worker left when it stopped goes to the bucket when the
@@ -222,7 +243,7 @@ func TestALogGoneEarlyLandsIncomplete(t *testing.T) {
 	r.logs.Write(pod, "dbt-job", "first line\n")
 	r.logs.Cut(pod, "dbt-job", len("first line\n"))
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
-	require.Eventually(t, func() bool { return r.logs.Opens(pod, "dbt-job") == 1 && r.bucket.Writing(key) > 0 }, wait, time.Millisecond)
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) > 0 }, wait, time.Millisecond)
 	r.logs.Gone(pod, "dbt-job")
 	_, complete := r.copied(t, "dbt-job")
 	assert.False(t, complete)

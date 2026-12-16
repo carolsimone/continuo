@@ -12,7 +12,7 @@ export interface LoggedAttempt {
 // bucket; null for an attempt that has not ended, whose output its live panel
 // shows.
 export function attemptLogHref(a: LoggedAttempt, ended: boolean): string | null {
-  if (a.log_s3_key) return `/api/attempts/${a.task_id}/logs?key=${encodeURIComponent(a.log_s3_key)}`;
+  if (a.log_s3_key) return `/api/attempts/${encodeURIComponent(a.task_id)}/logs?key=${encodeURIComponent(a.log_s3_key)}`;
   if (!ended) return null;
   return `/api/attempts/${encodeURIComponent(a.task_id)}/${a.attempt}/log`;
 }

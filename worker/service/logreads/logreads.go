@@ -65,10 +65,14 @@ func (s *Service) open(ctx context.Context, location string) (io.ReadCloser, str
 	if !ok {
 		return nil, fmt.Sprintf("the log %q does not lie under the worker's log prefix", location)
 	}
-	if r, err := s.spool.Open(key); err == nil {
+	r, err := s.spool.Open(key)
+	switch {
+	case err == nil:
 		return r, ""
+	case !errors.Is(err, ports.ErrLogNotFound):
+		return nil, fmt.Sprintf("cannot read the worker's disk copy of %s: %v", location, err)
 	}
-	r, err := s.bucket.Read(ctx, key)
+	r, err = s.bucket.Read(ctx, key)
 	switch {
 	case errors.Is(err, ports.ErrLogNotFound):
 		return nil, "the customer's bucket holds no log at " + location

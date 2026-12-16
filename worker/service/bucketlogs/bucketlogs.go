@@ -77,8 +77,10 @@ type Service struct {
 	// released are the attempts released, with when, so a read taken before
 	// the release starts no copy; each is kept for releasedKeep.
 	released map[string]time.Time
-	// onDisk are the keys whose complete disk copy waits for the bucket.
-	onDisk map[string]bool
+	// onDisk are the keys whose complete disk copy waits for the bucket, and
+	// uploading those an upload sends to the bucket now.
+	onDisk    map[string]bool
+	uploading map[string]bool
 	// problem is why the bucket check fails, nil while it passes;
 	// failedAt is when it last failed.
 	problem  error
@@ -108,17 +110,18 @@ type copyOf struct {
 	// ended is closed once a read showed the container ended.
 	ended chan struct{}
 	// done is closed once the copy is in the bucket, on the disk, or lost;
-	// whole and inBucket then say how.
+	// whole, inBucket and spooled then say how.
 	done     chan struct{}
 	whole    bool
 	inBucket bool
+	spooled  bool
 }
 
 // New returns a Service that follows logs with logs and writes them into
 // bucket, keeping them on spool while bucket refuses writes.
 func New(cfg Config, logs ports.LogFollower, bucket ports.LogBucket, spool ports.LogSpool, logger *slog.Logger) *Service {
 	return &Service{cfg: cfg.withDefaults(), logs: logs, bucket: bucket, spool: spool, logger: logger,
-		attempts: map[string]*copies{}, released: map[string]time.Time{}, onDisk: map[string]bool{},
+		attempts: map[string]*copies{}, released: map[string]time.Time{}, onDisk: map[string]bool{}, uploading: map[string]bool{},
 		changed: make(chan struct{}, 1), wake: make(chan struct{}, 1)}
 }
 
@@ -168,7 +171,8 @@ func (s *Service) Seen(ctx context.Context, attemptID, job string, obs attempt.O
 }
 
 // Copied implements ports.LogCopies: it waits until the copy is done or ctx
-// ends. A copy that waits on the disk is tried once more before it answers.
+// ends. A copy that waits on the disk is sent once more, or, while the
+// service's own loop sends it, waited for, before it answers.
 func (s *Service) Copied(ctx context.Context, attemptID, container string) (string, bool) {
 	s.mu.Lock()
 	var cp *copyOf
@@ -188,10 +192,29 @@ func (s *Service) Copied(ctx context.Context, attemptID, container string) (stri
 	if cp.inBucket {
 		return location, cp.whole
 	}
-	if err := s.upload(ctx, cp.key); err != nil {
+	if !cp.spooled {
 		return location, false
 	}
-	return location, cp.whole
+	for {
+		err := s.upload(ctx, cp.key)
+		if err == nil {
+			return location, cp.whole
+		}
+		if !errors.Is(err, errTaken) {
+			return location, false
+		}
+		s.mu.Lock()
+		landed := !s.onDisk[cp.key] && !s.uploading[cp.key]
+		s.mu.Unlock()
+		if landed {
+			return location, cp.whole
+		}
+		select {
+		case <-ctx.Done():
+			return location, false
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // Release starts no copy of the attempt any more and forgets it once its
@@ -339,15 +362,19 @@ func (s *Service) upload(ctx context.Context, key string) error {
 		return errTaken
 	}
 	delete(s.onDisk, key)
+	s.uploading[key] = true
 	s.mu.Unlock()
 	err := s.uploadFile(ctx, key)
+	s.mu.Lock()
+	delete(s.uploading, key)
+	if err != nil && !errors.Is(err, ports.ErrLogNotFound) {
+		s.onDisk[key] = true
+	}
+	s.mu.Unlock()
 	if errors.Is(err, ports.ErrLogNotFound) {
 		return nil
 	}
 	if err != nil {
-		s.mu.Lock()
-		s.onDisk[key] = true
-		s.mu.Unlock()
 		if ctx.Err() == nil {
 			s.setProblem(err)
 		}
@@ -435,7 +462,7 @@ func (s *Service) toDisk(ctx context.Context, cp *copyOf) {
 			"location", s.bucket.Location(cp.key), "error", err)
 		return
 	}
-	cp.whole = whole
+	cp.whole, cp.spooled = whole, true
 	s.mu.Lock()
 	s.onDisk[cp.key] = true
 	s.mu.Unlock()
