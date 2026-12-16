@@ -546,10 +546,10 @@ validation:
 # maxConcurrentJobs is the Job capacity of the whole install, across every
 # execution-controller replica and every tenant, and further work waits in
 # execution-controller's queue. A dependents drop holds Job capacity while it
-# runs without waiting for it: it runs once its seed load's Job has ended,
-# while the load still holds its own. Must be a whole number of at least 1:
-# anything else fails the install, and execution-controller refuses to start
-# on it.
+# runs without waiting for it: it runs once its seed load's Job has ended, in
+# the load's place, which no longer counts. Must be a whole number of at
+# least 1: anything else fails the install, and execution-controller refuses
+# to start on it.
 execution:
   maxConcurrentJobs: 50
   # Each tenant's Job share: the most Jobs one tenant may run at once, by

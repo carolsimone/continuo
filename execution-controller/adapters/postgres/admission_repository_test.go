@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
@@ -439,4 +440,42 @@ func TestAdmission_ReserveNext_KeepsEachTenantsOwnOrder(t *testing.T) {
 	// rows are older. globex: its candidate row alternates with its oldest
 	// production row.
 	assert.ElementsMatch(t, []uuid.UUID{a1, b1, g1, c1}, ids)
+}
+
+// When one row fits, the row that has waited longest goes first, whichever
+// lane it is in: a claim that frees one place at a time never leaves a
+// production row waiting behind candidate rows that keep coming due.
+func TestAdmission_ReserveNext_TheRowWaitingLongestGoesFirstWhenOneFits(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	now := time.Now()
+	production := seedProduction(t, db, uuid.New(), now.Add(-10*time.Minute))
+	seedCandidate(t, db, "rel-busy", now.Add(-5*time.Minute))
+	seedCandidate(t, db, "rel-busy", now.Add(-4*time.Minute))
+
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 1, anyRoom)
+
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{production}, ids)
+}
+
+// A seed load whose dependents drop holds Job capacity is not counted: its
+// Job has ended, and the drop runs in its place.
+func TestAdmission_HeldByTenant_CountsASeedLoadAndItsDropAsOneJob(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	load := seedProductionOf(t, db, "acme", uuid.New(), time.Now())
+	setStatus(t, db, load, "running", 0)
+	drop, err := model.NewWorkerJob(model.ModeDependentsDrop, command.WorkerJob{TenantID: "acme", Project: "shop",
+		DropFor: load.String(), Schema: "public", Table: "regions", Objects: []string{"public.v_regions"}, Try: 1}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, postgres.NewDeploymentsRepository(db, testLogger()).Add(ctx, drop))
+	setStatus(t, db, drop.ID(), "starting", 0)
+	setStatus(t, db, seedProductionOf(t, db, "acme", uuid.New(), time.Now()), "running", 0)
+
+	held, err := postgres.NewAdmissionRepository(db, testLogger()).HeldByTenant(ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"acme": 2}, held, "the drop and the other running attempt")
 }

@@ -371,6 +371,9 @@ func TestLoad_TenantJobShares(t *testing.T) {
 		{"an empty tenant", `{"":3}`, nil, true},
 		{"no JSON object", `acme=3`, nil, true},
 		{"a list", `[3]`, nil, true},
+		{"a closing brace too many", `{"acme":2}}`, nil, true},
+		{"a closing bracket after the object", `{"acme":2}]`, nil, true},
+		{"two objects", `{"acme":2} {"globex":3}`, nil, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

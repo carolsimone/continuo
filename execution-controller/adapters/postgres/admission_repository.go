@@ -52,8 +52,16 @@ func (r *admissionRepository) HeldByTenant(ctx context.Context) (map[string]int,
 		Tenant string `db:"tenant_id"`
 		Held   int    `db:"held"`
 	}
-	if err := r.exec.SelectContext(ctx, &rows,
-		`SELECT tenant_id, count(*) AS held FROM deployments WHERE status = ANY($1) GROUP BY tenant_id`, inFlight()); err != nil {
+	// A seed load whose dependents drop holds Job capacity is left out: its Job
+	// has ended, and the drop runs in its place.
+	if err := r.exec.SelectContext(ctx, &rows, `
+		SELECT d.tenant_id, count(*) AS held
+		FROM deployments d
+		WHERE d.status = ANY($1)
+		  AND NOT EXISTS (SELECT 1 FROM deployments dd
+		                  WHERE dd.mode = $2 AND dd.status = ANY($1)
+		                    AND dd.job_params->>'drop_for' = d.id::text)
+		GROUP BY d.tenant_id`, inFlight(), string(model.ModeDependentsDrop)); err != nil {
 		return nil, fmt.Errorf("count the deployments each tenant holds: %w", err)
 	}
 	held := make(map[string]int, len(rows))
@@ -91,8 +99,9 @@ func (r *admissionRepository) WorkerOffers(ctx context.Context) (map[string]int,
 // first. grp_turn numbers each row within its run (production, by run_id) or
 // release (candidates, by release_id). lane_turn interleaves the runs or
 // releases of one lane by those turns. tenant_turn alternates the two lanes,
-// so a lane with many queued rows cannot starve the other, and one large run
-// or release cannot starve the rest of its lane. The pick then keeps no more
+// the row due first going first within a turn, so a lane with many queued
+// rows cannot starve the other, even when one row fits at a time, and one
+// large run or release cannot starve the rest of its lane. The pick then keeps no more
 // of a tenant's rows than its room ($6 by tenant of $4, $7 for a tenant $4
 // does not name) and serves tenants in turn: a row ranks the Jobs its tenant
 // holds ($5) plus its tenant_turn, the lowest rank first and, on a tie, the
@@ -121,7 +130,7 @@ const reserveNextQuery = `
 		FROM turns
 	), tenants AS (
 		SELECT id, tenant_id, next_attempt_at,
-		       row_number() OVER (PARTITION BY tenant_id ORDER BY lane_turn, lane) AS tenant_turn
+		       row_number() OVER (PARTITION BY tenant_id ORDER BY lane_turn, next_attempt_at, id) AS tenant_turn
 		FROM lanes
 	), picked AS (
 		SELECT t.id

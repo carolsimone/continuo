@@ -452,7 +452,7 @@ The launch makes no call to the worker and waits for none, so it commits whether
 10. **A schema Job's or a dependents drop's try** (`service/workerjobs`, `model.WorkerJobModes`).
     Each try is a deployment of its own with a Job name of its own (see `WorkerJobRecipe` in "Recipes"), so the worker never adopts an earlier try's Job, and it is written in the transaction that decides it.
     A schema Job's try, a validation or seed-build request's schema create (`workerjobs.Service.CreateSchema`, `job_params.gates` naming the leg whose rows wait for it), a teardown's schema drop (`DropSchema`) or a later try, is written `pending` and handed to the tenant's worker once the dispatcher claims it (`Launch`), within the tenant's Job capacity like any attempt.
-    A seed load's dependents drop (`Drop`, `job_params.drop_for`, see "Dependents check") is handed to the seed load's worker in the transaction that writes it, waiting for no claim: it runs once its seed load's Job ended, while the load's row keeps its Job capacity until the drop answers, so it takes the load's place and adds no Job.
+    A seed load's dependents drop (`Drop`, `job_params.drop_for`, see "Dependents check") is handed to the seed load's worker in the transaction that writes it, waiting for no claim: it runs once its seed load's Job ended, in the load's place, and while it holds Job capacity the load's row, which waits for its answer, is not counted (`AdmissionRepository.HeldByTenant`).
     Each try names the project whose `warehouse` role it runs with in `job_params.project`: a schema create the request's releasing project, a schema drop the project of the release's schema create or legs, or, for rows written before they named it, the project its compile compiled (`DeploymentRepository.CandidateSchemaOwner`; a release none of whose rows remain is dropped by no Job), and a dependents drop its seed load's project.
     A tenant with no registered worker, and a try whose recipe cannot be written, count as a failed try; a recipe refused for good (`events.ErrPermanent`: no validation image, no project, a schema that is no candidate schema) leaves no try to follow.
     A schema Job's try is settled by its exit record, a Job the worker's snapshot leaves out, an unanswered Run (`FailUnansweredRuns`) or a worker that stays offline (`SettleStopsOfOfflineWorkers`) (`workerjobs.Service.Settle`), reporting nothing to `run-controller`: a created schema opens its leg's gate (`validation.OpenSchemaGate`), and a failed try is followed by the next one, which waits `pending` until it is due and the dispatcher claims it; a dependents drop's try settles its seed load instead (see "Dependents check").
@@ -1117,7 +1117,7 @@ Every cancel of a run stamps its fence again, so a run `run-controller` still se
 ### Deployment state machine
 
 A `deployments` row moves through the states below.
-Exactly `reserved`, `starting`, `running` and `terminating` hold Job capacity; a row in any other state holds none.
+Exactly `reserved`, `starting`, `running` and `terminating` hold Job capacity, but for a seed load whose dependents drop holds it in its place; a row in any other state holds none.
 `domain/model/status.go` declares the states, the in-flight set and the allowed moves, and `TestExecutionSchemaMatchesContract` pins the migration's `CHECK` constraint and the in-flight index to them.
 
 | State | Meaning | Holds Job capacity |
@@ -1248,7 +1248,7 @@ A claim that fills a whole batch repeats immediately, so a burst of due rows dra
 **Fair order.**
 Within one tenant, rows are ranked in two lanes: `production` rows, and candidate rows (`validation`, `seed_build`, `compile`, `table_check`, and a schema Job's try).
 Within the production lane the runs (grouped by `run_id`) take turns, one row each, earliest due first; within the candidate lane the releases (grouped by `release_id`) take turns the same way.
-The two lanes then alternate, so neither a long production backlog nor a large release starves the other lane, and one large run or release cannot starve the other runs or releases of its lane.
+The two lanes then alternate, the row due first going first within a turn, so neither a long production backlog nor a large release starves the other lane, even when one row fits at a time, and one large run or release cannot starve the other runs or releases of its lane.
 Tenants then take turns by the Jobs each holds: a tenant's k-th row in its own order ranks the Jobs the tenant holds plus k, the lowest rank goes first, and a tie goes to the row due first (`reserveNextQuery`).
 So a tenant that holds fewer Jobs is served first: when acme queues 500 attempts and globex 5 under a Job capacity of 50, one claim reserves globex's 5 beside 45 of acme's, and when acme already holds all 50, each place an ended Job frees goes to globex until its 5 run.
 
@@ -1259,8 +1259,8 @@ Its Job share is the share `TENANT_JOB_SHARES` names for it (the chart's `execut
 A claim reserves no row of a tenant past its room, its Job capacity less the rows it holds, so no claim takes a tenant past its Job capacity, and a share lowered below what a tenant holds admits nothing of it until enough of its Jobs end.
 The counts read `deployments` and `worker_connections` under the claim's lock, so they hold across every execution-controller replica and are exact the moment a claim commits.
 The component and the chart both refuse a `MAX_CONCURRENT_JOBS` or a Job share below 1.
-A dependents drop is reserved and handed to the worker in the transaction that writes it, without waiting for a claim, and holds Job capacity until it ends: it runs once its seed load's Job has ended, while the load's row keeps its own Job capacity until the drop answers, so it adds no running Job.
-While a drop runs, the counts hold both its row and its seed load's, one more than the Jobs that run, so they may pass a tenant's Job capacity or `MAX_CONCURRENT_JOBS` by the drops that run, while the Jobs that run never do, and the tenant's room and the headroom then stay at 0.
+A dependents drop is reserved and handed to the worker in the transaction that writes it, without waiting for a claim, and holds Job capacity until it ends: it runs once its seed load's Job has ended, in the load's place.
+While the drop holds Job capacity, the counts leave out its seed load's row, which waits for the drop's answer (`AdmissionRepository.HeldByTenant`), so the load and its drop count as one Job, the one that runs.
 Every other row, a schema Job's first try included, waits `pending` for a claim.
 
 **Wake.**

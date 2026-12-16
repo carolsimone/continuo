@@ -165,8 +165,8 @@ func (s *Service) start(ctx context.Context, st Store, mode model.Mode, job comm
 
 // reserve stores the new try d and reserves it, as the dispatcher's claim
 // would, so it is handed over at once: a dependents drop waits for no claim,
-// since it runs in the place of its seed load, which keeps its Job capacity
-// until the drop answers.
+// since it runs in the place of its seed load, whose row the claim does not
+// count while the drop holds Job capacity.
 func (s *Service) reserve(ctx context.Context, st Store, d *model.Deployment) error {
 	if err := st.Deployments.Add(ctx, d); err != nil {
 		return err
