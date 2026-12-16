@@ -70,12 +70,8 @@ func (r rig) firstRun(t *testing.T) {
 }
 
 func (r rig) result(c model.WorkerCheck) checks.Result {
-	for _, res := range r.s.Board().Results() {
-		if res.Check == c {
-			return res
-		}
-	}
-	return checks.Result{}
+	res, _ := r.s.Board().Result(c)
+	return res
 }
 
 func TestEveryCheckRunsAtStartAndTheWorkerTakesWorkOnceEachPassed(t *testing.T) {
@@ -181,8 +177,8 @@ func TestACreatorThatCannotBuildLeavesTheOtherLoginsToTheReach(t *testing.T) {
 	r.run(t)
 	r.firstRun(t)
 	warehouse := r.result(model.WorkerCheckWarehouse)
-	assert.Equal(t, "the login of crm (warehouse) cannot build a table in the worker's candidate schema _candidate_worker_w: permission denied for database warehouse",
-		warehouse.Problem)
+	assert.Equal(t, "the login of crm (warehouse) cannot build a table in the worker's candidate schema _candidate_worker_w: permission denied for database warehouse; "+
+		"whether the logins share the candidate schemas is not checked until the login of crm (warehouse) builds the first table", warehouse.Problem)
 	for _, ran := range r.jobs.Ran() {
 		if strings.HasPrefix(ran.Job.Kind, "warehouse-") && ran.Job.Kind != "warehouse-create" && ran.Job.Kind != "warehouse-drop" {
 			assert.NotEqual(t, "read", ran.Main().Name, "with no table built, %s only reaches", ran.Job.Kind)

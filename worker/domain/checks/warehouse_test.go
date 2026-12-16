@@ -144,7 +144,8 @@ func TestALoginThatCannotReachTheWarehouseIsNamedWithTheWarehousesWords(t *testi
 	create.Containers = append(create.Containers, ended("reach", 1, "INFO starting\n"+resultBlock))
 	problem := p.WarehouseProblem(create, []checks.JobOutcome{
 		ok(recipe.MaskSetupContainer, "reach"), ok(recipe.MaskSetupContainer, "reach")}, ok(recipe.MaskSetupContainer, "drop"))
-	assert.Equal(t, `the login of crm (warehouse) cannot reach the warehouse: cannot connect to the warehouse (engine 'postgres'): password authentication failed for user "continuo_wh_crm"`, problem)
+	assert.Equal(t, `the login of crm (warehouse) cannot reach the warehouse: cannot connect to the warehouse (engine 'postgres'): password authentication failed for user "continuo_wh_crm"; `+
+		"whether the logins share the candidate schemas is not checked until the login of crm (warehouse) builds the first table", problem)
 	assert.False(t, p.Created(create))
 }
 

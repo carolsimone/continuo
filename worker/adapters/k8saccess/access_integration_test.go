@@ -78,17 +78,20 @@ func (n *namespace) Quota(t testing.TB, name string, hard, used map[string]int64
 	require.NoError(t, err)
 }
 
-func (n *namespace) OwnJob(t testing.TB) {
+func (n *namespace) OwnJob(t testing.TB, check bool) {
 	t.Helper()
 	ctx := context.Background()
-	labels := map[string]string{recipe.WorkerLabel: "worker"}
+	labels, name := map[string]string{recipe.WorkerLabel: "worker"}, "own"
+	if check {
+		labels, name = map[string]string{checks.JobLabel: "worker"}, "own-check"
+	}
 	noToken := false
 	spec := corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, ServiceAccountName: "continuo-job", AutomountServiceAccountToken: &noToken,
 		Containers: []corev1.Container{{Name: "main", Image: "busybox"}}}
-	_, err := n.admin.BatchV1().Jobs(n.ns).Create(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "own", Labels: labels},
+	_, err := n.admin.BatchV1().Jobs(n.ns).Create(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
 		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: spec}}}, metav1.CreateOptions{})
 	require.NoError(t, err)
-	pod, err := n.admin.CoreV1().Pods(n.ns).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "own-x", Labels: labels}, Spec: spec},
+	pod, err := n.admin.CoreV1().Pods(n.ns).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name + "-x", Labels: labels}, Spec: spec},
 		metav1.CreateOptions{})
 	require.NoError(t, err)
 	started := metav1.NewTime(time.Now())

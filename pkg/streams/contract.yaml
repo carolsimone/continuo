@@ -678,8 +678,9 @@ vocabularies:
       it. Declaration order is the order the worker lists its checks in, and
       the first failed one in this order is the check a not_ready refusal names.
       kubernetes_permissions, images, warehouse and quota are start-up checks:
-      each keeps the worker from taking work until it has passed once since the
-      worker started, and a later failure is reported without stopping work.
+      they keep the worker from taking work until every one of them has passed
+      at once since the worker started, and a later failure is reported without
+      stopping work.
       log_bucket, policy_file and clock keep the worker from taking work
       whenever they fail.
     values:

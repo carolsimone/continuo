@@ -1,5 +1,5 @@
 import type { WireOperation } from '../server/shared/operation';
-import type { ApproverSource, AttemptStatus, DependentsDropOutcome, HandoverReason, RunStatus, TaskStatus } from '../server/generated/vocabulary.gen';
+import type { ApproverSource, AttemptStatus, DependentsDropOutcome, HandoverReason, RunStatus, TaskStatus, WorkerCheck } from '../server/generated/vocabulary.gen';
 
 // ScheduleSummary is one schedule name: its cron when it has one, how many
 // models of the live release carry its tag, and its last run.
@@ -744,7 +744,7 @@ export interface RebasePreview {
 // until it ran, and for the policy file and the clock, which the worker
 // watches rather than runs), and running is true while it runs again.
 export interface WorkerCheckDTO {
-  check: string;
+  check: WorkerCheck;
   passed: boolean;
   problem: string;
   checked_at: string | null;

@@ -25,16 +25,17 @@ type Namespace interface {
 	// Quota creates the ResourceQuota name with the limits hard, of which
 	// Kubernetes counts used, by resource ("pods", "count/jobs.batch").
 	Quota(t testing.TB, name string, hard, used map[string]int64)
-	// OwnJob creates a Job of the worker, with its running pod.
-	OwnJob(t testing.TB)
+	// OwnJob creates a Job of the worker, with its running pod: one of an
+	// attempt, or, with check true, a check Job.
+	OwnJob(t testing.TB, check bool)
 }
 
 // RunContract holds the namespace newNamespace builds, with no ResourceQuota
 // and no Job, to the behaviour every ports.KubernetesAccess shares: every
 // access the worker needs is allowed under the chart's Role and one it does
 // not give is not; every limit on pods and Jobs of every ResourceQuota is
-// read with its use, and the worker's own Jobs and pods are counted as its
-// own.
+// read with its use, and the worker's own Jobs and pods, its check Jobs'
+// included, are counted as its own.
 func RunContract(t *testing.T, newNamespace func(t *testing.T) Namespace) {
 	ctx := context.Background()
 	t.Run("what the chart's Role gives is allowed, and nothing more", func(t *testing.T) {
@@ -62,14 +63,15 @@ func RunContract(t *testing.T, newNamespace func(t *testing.T) Namespace) {
 	})
 	t.Run("every limit on pods and Jobs is read with its use and the worker's own share", func(t *testing.T) {
 		n := newNamespace(t)
-		n.OwnJob(t)
+		n.OwnJob(t, false)
+		n.OwnJob(t, true)
 		n.Quota(t, "team", map[string]int64{"pods": 10, "count/jobs.batch": 20, "requests.cpu": 4},
 			map[string]int64{"pods": 3, "count/jobs.batch": 2})
 		quotas, err := n.Quotas(ctx)
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []checks.Quota{
-			{Name: "team", Resource: "pods", Hard: 10, Used: 3, Own: 1},
-			{Name: "team", Resource: "count/jobs.batch", Hard: 20, Used: 2, Own: 1},
+			{Name: "team", Resource: "pods", Hard: 10, Used: 3, Own: 2},
+			{Name: "team", Resource: "count/jobs.batch", Hard: 20, Used: 2, Own: 2},
 		}, quotas, "a limit on CPU is no count of pods or Jobs")
 	})
 }
@@ -158,7 +160,7 @@ func (f *Fake) Quota(_ testing.TB, name string, hard, used map[string]int64) {
 }
 
 // OwnJob implements Namespace.
-func (f *Fake) OwnJob(testing.TB) {
+func (f *Fake) OwnJob(testing.TB, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ownJobs++

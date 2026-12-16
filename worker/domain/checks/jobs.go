@@ -19,6 +19,11 @@ import (
 // every Job of the worker (the Job ServiceAccount, the Restricted settings,
 // each container with a secret role under mask).
 
+// JobLabel marks a check Job, and its pod, with the id of the worker that
+// runs it. A check Job carries no recipe.WorkerLabel, so the watch of the
+// worker's Jobs, and the attempt owner, never see one.
+const JobLabel = "continuo.dev/worker-check"
+
 // Check Jobs' time limits: how long a check Job's pod may take to start a
 // container, and how long the Job may run, both from its creation.
 const (
@@ -86,17 +91,17 @@ func failure(c ContainerOutcome) string {
 	case c.ExitCode == 0:
 		return ""
 	}
-	said := said(c.Message)
+	said := messageOf(c.Message)
 	if said == "" {
 		return fmt.Sprintf("its container %s exited %d", c.Name, c.ExitCode)
 	}
 	return fmt.Sprintf("its container %s exited %d: %s", c.Name, c.ExitCode, bounded(said, maxDetailBytes))
 }
 
-// said is what a container's termination message says: the message of the
-// result block it printed (pkg/validationresult), else its last line that is
-// not empty.
-func said(message string) string {
+// messageOf is what a container's termination message says: the message of
+// the result block it printed (pkg/validationresult), else its last line that
+// is not empty.
+func messageOf(message string) string {
 	clean, block := validationresult.Split(message)
 	if block != "" {
 		if r, err := validationresult.Parse([]byte(block)); err == nil && r.Message != "" {

@@ -22,6 +22,13 @@ import (
 // NotCheckedYet is the problem of a check that has not run yet.
 const NotCheckedYet = "not checked yet"
 
+// Result returns the last result of check c on the board, and false when the
+// board holds no such check.
+func (b Board) Result(c model.WorkerCheck) (Result, bool) {
+	r, ok := b.results[c]
+	return r, ok
+}
+
 // Result is the last result of one check.
 type Result struct {
 	Check model.WorkerCheck

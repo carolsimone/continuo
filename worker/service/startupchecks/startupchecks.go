@@ -169,11 +169,7 @@ func (s *Service) end(c model.WorkerCheck, problem string) {
 	var was checks.Result
 	var proven, nowProven bool
 	s.update(func(b *checks.Board) {
-		for _, res := range b.Results() {
-			if res.Check == c {
-				was = res
-			}
-		}
+		was, _ = b.Result(c)
 		proven = b.Proven()
 		b.End(r)
 		nowProven = b.Proven()

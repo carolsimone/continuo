@@ -848,9 +848,12 @@ func (passingCheck) RunAgain()                {}
 // is no check to report.
 type noStartUpChecks struct{}
 
+// ranAlready is closed: a first run that is over.
+var ranAlready = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
 func (noStartUpChecks) Board() checks.Board       { return checks.ProvenBoard() }
 func (noStartUpChecks) Changed() <-chan struct{}  { return nil }
-func (noStartUpChecks) FirstRun() <-chan struct{} { return nil }
+func (noStartUpChecks) FirstRun() <-chan struct{} { return ranAlready }
 func (noStartUpChecks) RunAgain()                 {}
 
 // noPolicy is the policy port of a connector given none: it holds no file,

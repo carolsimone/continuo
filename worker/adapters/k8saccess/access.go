@@ -14,7 +14,6 @@ import (
 	"github.com/carolsimone/continuo/worker/service/ports"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -58,9 +57,9 @@ var countedResources = map[corev1.ResourceName]bool{"pods": true, "count/pods": 
 // Quotas implements ports.KubernetesAccess: every limit on pods and Jobs of
 // the namespace's ResourceQuotas, ordered by quota and resource, with
 // Kubernetes' count of its use (none yet for a quota Kubernetes has not
-// counted), and the worker's own share: its Jobs (recipe.WorkerLabel) and
-// their pods that are not finished, which Kubernetes counts against a pods
-// quota.
+// counted), and the worker's own share: its Jobs, those of its attempts
+// (recipe.WorkerLabel) and its check Jobs (checks.JobLabel), and their
+// pods that are not finished, which Kubernetes counts against a pods quota.
 func (a *Access) Quotas(ctx context.Context) ([]checks.Quota, error) {
 	quotas, err := a.clientset.CoreV1().ResourceQuotas(a.namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -73,12 +72,12 @@ func (a *Access) Quotas(ctx context.Context) ([]checks.Quota, error) {
 				continue
 			}
 			used := q.Status.Used[name]
-			out = append(out, checks.Quota{Name: q.Name, Resource: string(name), Hard: value(hard), Used: value(used)})
+			out = append(out, checks.Quota{Name: q.Name, Resource: string(name), Hard: hard.Value(), Used: used.Value()})
 		}
 		if len(q.Status.Hard) == 0 {
 			for name, hard := range q.Spec.Hard {
 				if countedResources[name] {
-					out = append(out, checks.Quota{Name: q.Name, Resource: string(name), Hard: value(hard)})
+					out = append(out, checks.Quota{Name: q.Name, Resource: string(name), Hard: hard.Value()})
 				}
 			}
 		}
@@ -89,29 +88,29 @@ func (a *Access) Quotas(ctx context.Context) ([]checks.Quota, error) {
 	slices.SortFunc(out, func(x, y checks.Quota) int {
 		return cmp.Or(cmp.Compare(x.Name, y.Name), cmp.Compare(x.Resource, y.Resource))
 	})
-	own := metav1.ListOptions{LabelSelector: recipe.WorkerLabel + "=" + a.workerID}
-	jobs, err := a.clientset.BatchV1().Jobs(a.namespace).List(ctx, own)
-	if err != nil {
-		return nil, fmt.Errorf("list the worker's Jobs: %w", err)
-	}
-	pods, err := a.clientset.CoreV1().Pods(a.namespace).List(ctx, own)
-	if err != nil {
-		return nil, fmt.Errorf("list the worker's pods: %w", err)
-	}
-	ownPods := int64(0)
-	for _, p := range pods.Items {
-		if p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed {
-			ownPods++
+	ownJobs, ownPods := int64(0), int64(0)
+	for _, label := range []string{recipe.WorkerLabel, checks.JobLabel} {
+		own := metav1.ListOptions{LabelSelector: label + "=" + a.workerID}
+		jobs, err := a.clientset.BatchV1().Jobs(a.namespace).List(ctx, own)
+		if err != nil {
+			return nil, fmt.Errorf("list the worker's Jobs: %w", err)
+		}
+		pods, err := a.clientset.CoreV1().Pods(a.namespace).List(ctx, own)
+		if err != nil {
+			return nil, fmt.Errorf("list the worker's pods: %w", err)
+		}
+		ownJobs += int64(len(jobs.Items))
+		for _, p := range pods.Items {
+			if p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed {
+				ownPods++
+			}
 		}
 	}
 	for i := range out {
 		out[i].Own = ownPods
 		if out[i].Resource == "count/jobs.batch" {
-			out[i].Own = int64(len(jobs.Items))
+			out[i].Own = ownJobs
 		}
 	}
 	return out, nil
 }
-
-// value is a quota quantity as a count.
-func value(q resource.Quantity) int64 { return q.Value() }

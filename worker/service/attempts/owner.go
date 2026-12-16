@@ -468,12 +468,7 @@ func (o *Owner) emit(m protocol.Outgoing) {
 }
 
 func (o *Owner) actOnIntents(ctx context.Context) {
-	for _, in := range o.holdUntilChecked(ctx) {
-		if ctx.Err() != nil {
-			return
-		}
-		o.act(ctx, in)
-	}
+	o.holdUntilChecked(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -491,46 +486,79 @@ func (o *Owner) actOnIntents(ctx context.Context) {
 }
 
 // holdUntilChecked takes the intents that arrive until the first run of the
-// worker's start-up checks ended, and returns them, in the order taken, to be
-// acted on then: a Run that arrives while a worker that just started checks
-// its setup waits for the checks' results instead of being refused not_ready.
-// It holds them at most Config.FirstChecksWait, and stops StartByMargin
-// before the earliest start-by time of a Run it holds, so that Run is
-// answered in time, refused not_ready naming the check that has not ended if
-// the checks have not. Taking them keeps the queue free, so the connector
-// never waits on it. It returns none once ctx ended.
-func (o *Owner) holdUntilChecked(ctx context.Context) []protocol.Intent {
+// worker's start-up checks ended, then acts on them, in the order taken: a Run
+// that arrives while a worker that just started checks its setup waits for
+// the checks' results instead of being refused not_ready. It holds them at
+// most Config.FirstChecksWait. A Run held whose start-by time comes within
+// StartByMargin is answered before it: the owner acts on that Run and every
+// intent taken before it, in number order, refusing the Run not_ready, naming
+// the check that has not ended, while the checks still run, and holds the
+// rest. Taking them keeps the queue free, so the connector never waits on it.
+// It acts on nothing once ctx ended.
+func (o *Owner) holdUntilChecked(ctx context.Context) {
 	first := o.startUp.FirstRun()
 	select {
 	case <-first:
-		return nil
+		return
 	default:
 	}
 	o.logger.Info("Holding intents until the first run of the start-up checks ends", "at_most", o.cfg.FirstChecksWait.String())
 	until := o.now().Add(o.cfg.FirstChecksWait)
 	var held []protocol.Intent
+	actOn := func(intents []protocol.Intent) {
+		for _, in := range intents {
+			if ctx.Err() != nil {
+				return
+			}
+			o.act(ctx, in)
+		}
+	}
 	for {
-		timer := time.NewTimer(max(until.Sub(o.now()), 0))
+		urgent, answerBy := o.mostUrgentRun(held)
+		wait := until
+		if urgent >= 0 && answerBy.Before(wait) {
+			wait = answerBy
+		}
+		timer := time.NewTimer(max(wait.Sub(o.now()), 0))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil
+			return
 		case <-first:
 			timer.Stop()
-			return held
+			actOn(held)
+			return
 		case <-timer.C:
+			if urgent >= 0 && wait.Equal(answerBy) {
+				o.logger.Info("A held Run's start-by time comes; acting on it and the intents before it", "number", held[urgent].Number)
+				actOn(held[:urgent+1])
+				held = held[urgent+1:]
+				continue
+			}
 			o.logger.Warn("The first run of the start-up checks has not ended; acting on the intents held", "held", len(held))
-			return held
+			actOn(held)
+			return
 		case in := <-o.intents:
 			timer.Stop()
 			held = append(held, in)
-			if in.Run != nil && !in.Run.StartBy.IsZero() {
-				if answerBy := in.Run.StartBy.Add(-o.cfg.StartByMargin); answerBy.Before(until) {
-					until = answerBy
-				}
-			}
 		}
 	}
+}
+
+// mostUrgentRun returns the position in held of the Run whose start-by time
+// comes first, and the time by which it must be answered (StartByMargin before
+// its start-by time); -1 when held holds no Run with a start-by time.
+func (o *Owner) mostUrgentRun(held []protocol.Intent) (int, time.Time) {
+	at, by := -1, time.Time{}
+	for i, in := range held {
+		if in.Run == nil || in.Run.StartBy.IsZero() {
+			continue
+		}
+		if answerBy := in.Run.StartBy.Add(-o.cfg.StartByMargin); at < 0 || answerBy.Before(by) {
+			at, by = i, answerBy
+		}
+	}
+	return at, by
 }
 
 // act acts on one intent, unless the worker acted on it already.
@@ -612,21 +640,14 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		return
 	}
 	file, missing := o.policy.Current()
+	policyFile := checks.Pass(pkgmodel.WorkerCheckPolicyFile, time.Time{})
 	if missing != nil {
-		recordLog.Warn("Refusing a Run while the worker has no policy file", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalNotReady, "problem", missing.Error())
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
-			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(checks.Fail(pkgmodel.WorkerCheckPolicyFile, missing.Error(), o.now()))})
-		return
+		policyFile = checks.Fail(pkgmodel.WorkerCheckPolicyFile, missing.Error(), time.Time{})
 	}
-	if bucket := o.bucket.Result(); !bucket.Passed {
-		recordLog.Warn("Refusing a Run while the customer's bucket cannot be written", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalNotReady,
-			"check", string(bucket.Check), "problem", bucket.Problem)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
-			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(bucket)})
-		return
-	}
-	if report := checks.Judge(o.startUp.Board()); !report.Ready {
-		recordLog.Warn("Refusing a Run while a start-up check keeps the worker from taking work", "event", eventRecipeRefused,
+	// The connector reports the same judgement (checks.Judge), so the check a
+	// refusal names is the worker's reported failed check.
+	if report := checks.Judge(o.startUp.Board(), o.bucket.Result(), policyFile); !report.Ready {
+		recordLog.Warn("Refusing a Run while one of the worker's checks keeps it from taking work", "event", eventRecipeRefused,
 			"rule", pkgmodel.WorkerRefusalNotReady, "check", string(report.Blocker.Check), "problem", report.Blocker.Problem)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(report.Blocker)})

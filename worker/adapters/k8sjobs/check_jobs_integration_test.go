@@ -80,7 +80,7 @@ func (c *checkCluster) Leave(t testing.TB, name string) {
 // foreground keeps its deletion timestamp and stays listed.
 func (c *checkCluster) Left(t testing.TB) []string {
 	t.Helper()
-	jobs, err := c.admin.BatchV1().Jobs(c.settings.Namespace).List(context.Background(), metav1.ListOptions{LabelSelector: k8sjobs.CheckLabel + "=worker"})
+	jobs, err := c.admin.BatchV1().Jobs(c.settings.Namespace).List(context.Background(), metav1.ListOptions{LabelSelector: checks.JobLabel + "=worker"})
 	require.NoError(t, err)
 	var out []string
 	for _, j := range jobs.Items {
@@ -96,7 +96,7 @@ func (c *checkCluster) Left(t testing.TB) []string {
 func (c *checkCluster) kubelet(ctx context.Context) {
 	handled := map[string]bool{}
 	for ctx.Err() == nil {
-		jobs, err := c.admin.BatchV1().Jobs(c.settings.Namespace).List(ctx, metav1.ListOptions{LabelSelector: k8sjobs.CheckLabel + "=worker"})
+		jobs, err := c.admin.BatchV1().Jobs(c.settings.Namespace).List(ctx, metav1.ListOptions{LabelSelector: checks.JobLabel + "=worker"})
 		if err == nil {
 			for _, j := range jobs.Items {
 				if handled[j.Name] || j.Labels["continuo.dev/kubelet-skips"] == "true" {

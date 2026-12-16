@@ -17,11 +17,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// CheckLabel marks a check Job, and its pod, with the id of the worker that
-// runs it. A check Job carries no recipe.WorkerLabel, so the watch of the
-// worker's Jobs, and the attempt owner, never see one.
-const CheckLabel = "continuo.dev/worker-check"
-
 // checkJobLabel names the check Job on its pod, so the adapter lists the
 // pod of one check Job by its own label, whether or not a Job controller
 // added its own.
@@ -45,7 +40,7 @@ var _ ports.CheckJobs = (*Jobs)(nil)
 // worker runs (podSpec), each container leaving the end of its log as its
 // termination message when it fails, which mask masked in the pod.
 func CheckJobOf(s Settings, r recipe.Recipe, name string, now time.Time) *batchv1.Job {
-	labels := map[string]string{CheckLabel: s.WorkerID, checkJobLabel: name, "app": "dbt-job", "continuo.dev/check": r.Job.Kind}
+	labels := map[string]string{checks.JobLabel: s.WorkerID, checkJobLabel: name, "app": "dbt-job", "continuo.dev/check": r.Job.Kind}
 	backoffLimit, ttl, deadline := int32(0), checkJobTTL, int64(r.Job.DeadlineSeconds)
 	spec := podSpec(s, r, "", now.Add(time.Duration(r.Job.DeadlineSeconds)*time.Second))
 	for i := range spec.InitContainers {
@@ -124,7 +119,7 @@ func (j *Jobs) RunCheckJob(ctx context.Context, r recipe.Recipe) (checks.JobOutc
 // DeleteCheckJobs implements ports.CheckJobs: it lists the check Jobs of the
 // worker by its check label and deletes each, in the foreground.
 func (j *Jobs) DeleteCheckJobs(ctx context.Context) error {
-	jobs, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).List(ctx, metav1.ListOptions{LabelSelector: CheckLabel + "=" + j.settings.WorkerID})
+	jobs, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).List(ctx, metav1.ListOptions{LabelSelector: checks.JobLabel + "=" + j.settings.WorkerID})
 	if err != nil {
 		return fmt.Errorf("list the worker's check Jobs: %w", err)
 	}

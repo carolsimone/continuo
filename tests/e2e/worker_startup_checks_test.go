@@ -132,11 +132,20 @@ func TestE2E_Worker_StartUpChecksHoldWorkUntilTheyPass(t *testing.T) {
 	out, err := kubectlOut(ctx, "delete", "pod", "-l", "app=worker", "--wait=true")
 	require.NoError(t, err, out)
 	var warehouse storedCheck
+	var reported map[string]storedCheck
 	pollUntilDescribed(t, ctx, 5*time.Minute, 2*time.Second, func() (bool, error) {
 		ready, failed, checks, err := workerReport(ctx, clients)
-		warehouse = checks[string(model.WorkerCheckWarehouse)]
-		return err == nil && !ready && failed == string(model.WorkerCheckWarehouse) && warehouse.CheckedAt != nil && !warehouse.Running, err
-	}, func() string { return fmt.Sprintf("the restarted worker never reported its warehouse check failed: %+v", warehouse) })
+		if err != nil {
+			return false, err
+		}
+		reported, warehouse = checks, checks[string(model.WorkerCheckWarehouse)]
+		for _, c := range []model.WorkerCheck{model.WorkerCheckKubernetesPermissions, model.WorkerCheckImages, model.WorkerCheckQuota} {
+			if r := checks[string(c)]; r.CheckedAt == nil || r.Running {
+				return false, nil
+			}
+		}
+		return !ready && failed == string(model.WorkerCheckWarehouse) && warehouse.CheckedAt != nil && !warehouse.Running, nil
+	}, func() string { return fmt.Sprintf("the restarted worker never reported its first run of checks, the warehouse's failed: %+v", reported) })
 	for _, want := range []string{
 		"the login of " + checksLockedProject + " (warehouse) cannot reach the warehouse", "password authentication failed",
 		"the login of " + checksUnsharedProject + " (warehouse_verify) cannot build a table in candidate schema _candidate_worker_worker",
@@ -145,10 +154,8 @@ func TestE2E_Worker_StartUpChecksHoldWorkUntilTheyPass(t *testing.T) {
 		require.Contains(t, warehouse.Problem, want, "the warehouse check names each broken login and why")
 	}
 	require.NotContains(t, warehouse.Problem, "local-", "no password reaches continuo")
-	_, _, checks, err := workerReport(ctx, clients)
-	require.NoError(t, err)
 	for _, c := range []model.WorkerCheck{model.WorkerCheckKubernetesPermissions, model.WorkerCheckImages, model.WorkerCheckQuota} {
-		require.True(t, checks[string(c)].Passed, "%s passes: %+v", c, checks[string(c)])
+		require.True(t, reported[string(c)].Passed, "%s passes: %+v", c, reported[string(c)])
 	}
 	pods := workerPods(t, ctx)
 	require.Len(t, pods, 1)

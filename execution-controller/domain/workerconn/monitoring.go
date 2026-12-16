@@ -42,20 +42,6 @@ type CheckResult struct {
 	Running bool
 }
 
-// CheckValue is the value continuo_worker_check exports for the check c of
-// a worker: 1 when its last result passed, 0 when it failed or has not run.
-// A check the worker did not report has no value.
-func (r CheckReport) CheckValue(c model.WorkerCheck) (float64, bool) {
-	for _, res := range r.Checks {
-		if res.Check == c {
-			if res.Passed {
-				return 1, true
-			}
-			return 0, true
-		}
-	}
-	return 0, false
-}
 
 // DisconnectReason is why a worker's connection ended, as the
 // execution-controller instance that held it saw it.

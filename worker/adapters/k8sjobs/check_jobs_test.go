@@ -26,7 +26,7 @@ func TestACheckJobIsTheWorkersOwnAndRunsUnderMask(t *testing.T) {
 		ContinuoDbt: "d@sha256:2", Validation: "v@sha256:3"}}, checks.Logins(goldenSecretRoles))
 	require.True(t, plan.Shared, "the golden roles map several logins")
 	job := k8sjobs.CheckJobOf(settings, plan.CreateJob(), "worker-check-0123456789", time.Now())
-	assert.Equal(t, "worker", job.Labels[k8sjobs.CheckLabel])
+	assert.Equal(t, "worker", job.Labels[checks.JobLabel])
 	assert.Equal(t, "dbt-job", job.Spec.Template.Labels["app"])
 	assert.NotContains(t, job.Labels, recipe.WorkerLabel)
 	assert.Equal(t, int32(0), *job.Spec.BackoffLimit)

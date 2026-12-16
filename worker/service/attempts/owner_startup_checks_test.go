@@ -47,7 +47,11 @@ func TestARunIsRefusedNotReadyWhileAStartUpCheckFails(t *testing.T) {
 		return checkjobstest.Behaviour{}
 	})
 	checksSvc := startUpChecks(t, jobs, 50*time.Millisecond)
-	<-checksSvc.FirstRun()
+	select {
+	case <-checksSvc.FirstRun():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first run of the checks never ended")
+	}
 	r := startWith(t, newFakeJobs(), attempts.Config{}, attempts.WithStartUpChecks(checksSvc))
 
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
@@ -55,7 +59,7 @@ func TestARunIsRefusedNotReadyWhileAStartUpCheckFails(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
 	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
 	assert.Equal(t, "worker not ready, check images failed: cannot pull or start v@sha256:3: ErrImagePull: unauthorized", rec.PlatformText)
-	assert.Zero(t, r.jobs.creates)
+	assert.False(t, r.jobs.holds("job-1"), "a refused Run leaves no Job")
 
 	jobs.Answer(func(recipe.Recipe) checkjobstest.Behaviour { return checkjobstest.Behaviour{} })
 	require.Eventually(t, func() bool { return checksSvc.Board().Proven() }, 5*time.Second, 5*time.Millisecond,
@@ -86,7 +90,8 @@ func TestIntentsWaitForTheFirstRunOfTheChecks(t *testing.T) {
 	require.NotNil(t, first.Progress)
 	require.NotNil(t, second.Progress)
 	assert.Equal(t, []uint64{1, 2}, []uint64{first.Progress.AcceptedIntent, second.Progress.AcceptedIntent})
-	assert.Equal(t, 2, r.jobs.creates)
+	assert.True(t, r.jobs.holds("job-1"))
+	assert.True(t, r.jobs.holds("job-2"))
 }
 
 // The owner holds the intents at most FirstChecksWait: a first run that
@@ -106,9 +111,10 @@ func TestIntentsWaitForTheFirstRunAtMostItsWait(t *testing.T) {
 }
 
 // A Run held while the first run of the checks goes on is answered before
-// its start-by time: the hold ends StartByMargin before it, and the Run is
-// refused not_ready, naming the check that has not ended, rather than
-// refused start_by_passed once its time passed.
+// its start-by time: StartByMargin before it, the owner acts on it and the
+// intents before it, refusing it not_ready, naming the check that has not
+// ended, rather than refused start_by_passed once its time passed; a Run with
+// a later start-by time stays held and is taken once the checks passed.
 func TestAHeldRunIsAnsweredBeforeItsStartByTime(t *testing.T) {
 	jobs := checkjobstest.NewFake()
 	release := jobs.Hold()
@@ -119,10 +125,22 @@ func TestAHeldRunIsAnsweredBeforeItsStartByTime(t *testing.T) {
 
 	in := run(1, "a-1", "job-1")
 	in.Run.StartBy = time.Now().Add(400 * time.Millisecond)
+	later := run(2, "a-2", "job-2")
+	later.Run.StartBy = time.Now().Add(time.Hour)
 	start := time.Now()
 	require.NoError(t, r.owner.Take(context.Background(), in))
+	require.NoError(t, r.owner.Take(context.Background(), later))
 	rec := r.nextExit(t)
-	assert.Less(t, time.Since(start), 2*time.Second, "the hold of an hour ended at the Run's start-by time")
+	assert.Less(t, time.Since(start), 2*time.Second, "the hold of an hour ended for the Run whose start-by time came")
+	assert.Equal(t, "a-1", rec.Attempt)
 	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
 	assert.Equal(t, "worker not ready, check images has not run to its end yet", rec.PlatformText)
+
+	r.nothingFor(t, 200*time.Millisecond)
+	assert.False(t, r.jobs.holds("job-2"), "the Run with a later start-by time is still held")
+	release()
+	p := r.next(t)
+	require.NotNil(t, p.Progress)
+	assert.Equal(t, uint64(2), p.Progress.AcceptedIntent, "once the checks passed, the held Run is taken")
+	assert.True(t, r.jobs.holds("job-2"))
 }

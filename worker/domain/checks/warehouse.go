@@ -179,6 +179,14 @@ func PlanWarehouse(w Warehouse, logins []Login) WarehousePlan {
 // check Job each (LoginJob).
 func (p WarehousePlan) Logins() int { return len(p.others) }
 
+// The validation runtime's ops the warehouse check runs beside
+// build_from_sql (model.ValidationOpBuildFromSQL): its reach and the drop of
+// a candidate schema.
+const (
+	opWarehouseCheck = "warehouse_check"
+	opDropSchema     = "drop_schema"
+)
+
 // The containers of the warehouse check's Jobs.
 const (
 	stepReach       = "reach"
@@ -194,8 +202,8 @@ const (
 func (p WarehousePlan) CreateJob() recipe.Recipe {
 	r := p.loginJob("warehouse-create", p.creator)
 	r.Containers = append(r.Containers, p.checkSQL(),
-		p.op(stepReach, p.creator, true, "warehouse_check"),
-		p.op(stepDropEarlier, p.creator, true, "drop_schema", recipe.EnvVar{Name: "DBT_TARGET_SCHEMA", Value: p.w.Schema()}),
+		p.op(stepReach, p.creator, true, opWarehouseCheck),
+		p.op(stepDropEarlier, p.creator, true, opDropSchema, recipe.EnvVar{Name: "DBT_TARGET_SCHEMA", Value: p.w.Schema()}),
 		p.build(stepCreate, p.creator, CheckTable, CreateSQLFile))
 	return withScratch(r)
 }
@@ -207,11 +215,11 @@ func (p WarehousePlan) LoginJob(i int, read bool) recipe.Recipe {
 	l := p.others[i]
 	r := p.loginJob(fmt.Sprintf("warehouse-%d", i), l)
 	if !read {
-		r.Containers = append(r.Containers, p.op(stepReach, l, false, "warehouse_check"))
+		r.Containers = append(r.Containers, p.op(stepReach, l, false, opWarehouseCheck))
 		return withScratch(r)
 	}
 	r.Containers = append(r.Containers, p.checkSQL(),
-		p.op(stepReach, l, true, "warehouse_check"),
+		p.op(stepReach, l, true, opWarehouseCheck),
 		p.build(stepRead, l, fmt.Sprintf("%s_%d", CheckTable, i+1), ReadSQLFile))
 	return withScratch(r)
 }
@@ -220,7 +228,7 @@ func (p WarehousePlan) LoginJob(i int, read bool) recipe.Recipe {
 // candidate schema, after every login's Job ended.
 func (p WarehousePlan) DropJob() recipe.Recipe {
 	r := p.loginJob("warehouse-drop", p.creator)
-	r.Containers = append(r.Containers, p.op(stepDrop, p.creator, false, "drop_schema",
+	r.Containers = append(r.Containers, p.op(stepDrop, p.creator, false, opDropSchema,
 		recipe.EnvVar{Name: "DBT_TARGET_SCHEMA", Value: p.w.Schema()}))
 	return withScratch(r)
 }
@@ -254,7 +262,7 @@ func (p WarehousePlan) op(name string, l Login, init bool, op string, env ...rec
 // build is the main container named name that builds table, empty, in the
 // worker's candidate schema from the SQL of file, with login l.
 func (p WarehousePlan) build(name string, l Login, table, file string) recipe.Container {
-	c := p.op(name, l, false, "build_from_sql",
+	c := p.op(name, l, false, string(model.ValidationOpBuildFromSQL),
 		recipe.EnvVar{Name: "DBT_TARGET_SCHEMA", Value: p.w.Schema()},
 		recipe.EnvVar{Name: "TABLE_NAME", Value: table},
 		recipe.EnvVar{Name: "CANDIDATE_SQL_PATH", Value: checkSQLPath + "/" + file},
@@ -284,6 +292,9 @@ func (p WarehousePlan) WarehouseProblem(create JobOutcome, logins []JobOutcome, 
 			stepCreate:      "cannot build a table in the worker's candidate schema " + schema,
 		}); s != "" {
 			problems = append(problems, s)
+		}
+		if !p.Created(create) {
+			problems = append(problems, "whether the logins share the candidate schemas is not checked until "+p.creator.String()+" builds the first table")
 		}
 	}
 	for i, o := range logins {
@@ -337,7 +348,7 @@ func (p WarehousePlan) stepsProblem(l Login, o JobOutcome, steps []string, what 
 		if step == stepReach {
 			did = "cannot reach the warehouse"
 		}
-		if msg := said(c.Message); msg != "" {
+		if msg := messageOf(c.Message); msg != "" {
 			return l.String() + " " + did + ": " + bounded(msg, maxDetailBytes)
 		}
 		return fmt.Sprintf("%s %s (its container %s exited %d)", l.String(), did, step, c.ExitCode)
