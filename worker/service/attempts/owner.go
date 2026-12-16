@@ -1040,7 +1040,17 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 		ending, refusal, text = pkgmodel.WorkerEndingRefused, pkgmodel.WorkerRefusalStampMismatch,
 			rules.Refusal{Rule: pkgmodel.WorkerRefusalStampMismatch, Text: detail}.Sentence()
 	}
-	block, last := attempt.Printed(log)
+	// continuo's copy of a failed attempt's log is cut once, and its result
+	// block and last lines are read from the copy: cutting runs of rows is
+	// the costly part of the end of a failed attempt, and the copy holds the
+	// same block and, a run already cut, the same last lines.
+	failed := attempt.Record{Ending: ending, Containers: ends}.Failed()
+	failedCopy, printed := "", log
+	if failed {
+		failedCopy = attempt.FailedCopy(log)
+		printed = failedCopy
+	}
+	block, last := attempt.Printed(printed)
 	if logContainer != mainName(obs) {
 		// The record's result block is the main container's own; a failed
 		// init container's block travels on its end.
@@ -1049,7 +1059,6 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	// continuo's copy of a failed attempt's log, the outputs and the
 	// customer's copy of the log are waited for side by side within one
 	// StoreWait, so one that cannot be stored leaves the others their time.
-	failed := attempt.Record{Ending: ending, Containers: ends}.Failed()
 	storeCtx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)
 	defer cancel()
 	var location, customerLog string
@@ -1058,7 +1067,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	go func() {
 		defer close(delivered)
 		if failed {
-			location = o.deliver(storeCtx, h, attempt.FailedCopy(log))
+			location = o.deliver(storeCtx, h, failedCopy)
 		}
 	}()
 	go func() {

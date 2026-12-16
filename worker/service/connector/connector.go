@@ -632,11 +632,8 @@ const maxReads = 4
 // back the control stream: with the log reads, or, when it has none or
 // maxReads are answered already, with why it sends nothing.
 func (c *Connector) read(ctx context.Context, r protocol.ReadLog) {
-	problem := ""
-	switch {
-	case c.reads == nil:
-		problem = "this worker reads no logs"
-	default:
+	problem := "this worker reads no logs"
+	if c.reads != nil {
 		select {
 		case c.readSlots <- struct{}{}:
 			go func() {

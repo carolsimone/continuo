@@ -116,3 +116,16 @@ func TestTheCustomersCopyIsPartOfTheDigest(t *testing.T) {
 	moved.CustomerLog = "s3://acme-logs/continuo/job-1/a-1/other.log"
 	assert.NotEqual(t, sealed.Digest, moved.Sealed().Digest)
 }
+
+// The worker reads a failed attempt's result block and last lines from
+// continuo's copy of its log, which it cuts once: they are the log's own.
+func TestTheFailedCopyGivesTheLogsOwnResultBlockAndLastLines(t *testing.T) {
+	rows := tableRows(10000)
+	log := strings.Join(append(append([]string{"Running node fct_customers"}, rows...),
+		validationresult.SentinelBegin, `{"status": "error", "message": "boom"}`, validationresult.SentinelEnd,
+		"Failure in test not_null_customers_email: Got 10000 results"), "\n")
+	block, last := attempt.Printed(log)
+	copyBlock, copyLast := attempt.Printed(attempt.FailedCopy(log))
+	assert.Equal(t, block, copyBlock)
+	assert.Equal(t, last, copyLast)
+}

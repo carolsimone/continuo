@@ -92,21 +92,24 @@ func (s *Spool) Remove(key string) error {
 	return nil
 }
 
-// Complete implements ports.LogSpool.
+// Complete implements ports.LogSpool. It walks the folder through an
+// os.Root, so a link in it cannot lead the removal of a .partial file out of
+// the folder.
 func (s *Spool) Complete() ([]string, error) {
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return nil, fmt.Errorf("open the log spool folder %s: %w", s.dir, err)
+	}
+	defer func() { _ = root.Close() }()
 	var keys []string
-	err := filepath.WalkDir(s.dir, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
 		if strings.HasSuffix(p, partial) {
-			return os.Remove(p)
+			return root.Remove(p)
 		}
-		rel, err := filepath.Rel(s.dir, p)
-		if err != nil {
-			return err
-		}
-		keys = append(keys, filepath.ToSlash(rel))
+		keys = append(keys, p)
 		return nil
 	})
 	if err != nil {

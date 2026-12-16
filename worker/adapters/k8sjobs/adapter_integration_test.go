@@ -405,10 +405,10 @@ func TestAJobWithOutputsAndARecordWithFilesSurviveTheAPIServer(t *testing.T) {
 
 	rec := attempt.Record{Attempt: "a-1", Intent: 1041, Ending: pkgmodel.WorkerEndingNone,
 		CustomerLog: "s3://acme-logs/continuo-logs/" + r.Job.Name + "/a-1/dbt-job.log", CustomerLogComplete: true, Files: []attempt.FileEnd{
-		{File: "parse-cache", State: pkgmodel.WorkerFileStateStaged},
-		{File: "manifest", Output: true, State: pkgmodel.WorkerFileStateStored, Location: "s3://continuo/sales/r42/manifest.json"},
-		{File: "extras", Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "the stage-out step did not hand it to the worker"},
-	}}.Sealed()
+			{File: "parse-cache", State: pkgmodel.WorkerFileStateStaged},
+			{File: "manifest", Output: true, State: pkgmodel.WorkerFileStateStored, Location: "s3://continuo/sales/r42/manifest.json"},
+			{File: "extras", Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "the stage-out step did not hand it to the worker"},
+		}}.Sealed()
 	require.NoError(t, jobs.Seal(ctx, r.Job.Name, rec))
 
 	held, err := jobs.List(ctx)
