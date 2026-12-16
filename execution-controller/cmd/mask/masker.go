@@ -144,12 +144,10 @@ func (m *masker) spans(s string, lead int) []span {
 }
 
 // mask returns s with every part needles cover replaced, a run of parts that
-// overlap or touch as one, then every match of every pattern.
-func (m *masker) mask(s string) string { return m.maskFrom(s, 0) }
-
-// maskFrom is mask of s whose first lead bytes are known to be secret: the
-// rest of a secret whose start an earlier piece held.
-func (m *masker) maskFrom(s string, lead int) string {
+// overlap or touch as one, then every match of every pattern. The first lead
+// bytes of s are known to be secret: the rest of a secret whose start an
+// earlier piece held.
+func (m *masker) mask(s string, lead int) string {
 	if sp := m.spans(s, lead); len(sp) > 0 {
 		var b strings.Builder
 		b.Grow(len(s))
@@ -253,7 +251,7 @@ func (w *maskingWriter) Flush() error {
 
 // emit masks and writes the first n bytes it holds.
 func (w *maskingWriter) emit(n int) error {
-	_, err := io.WriteString(w.out, w.masker.maskFrom(string(w.buf[:n]), min(w.lead, n)))
+	_, err := io.WriteString(w.out, w.masker.mask(string(w.buf[:n]), min(w.lead, n)))
 	w.drop(n)
 	return err
 }

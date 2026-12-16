@@ -37,7 +37,7 @@ func TestTheMaskerReplacesAValueAndItsEncodedForms(t *testing.T) {
 		"path escaped":      url.PathEscape(password),
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := m.mask("connecting with " + form + " to the warehouse")
+			got := m.mask("connecting with "+form+" to the warehouse", 0)
 			assert.Equal(t, "connecting with [MASKED] to the warehouse", got)
 		})
 	}
@@ -48,7 +48,7 @@ func TestTheMaskerFindsAValueInsideALongerBase64Text(t *testing.T) {
 	for _, prefix := range []string{"user:", "a user:", "the user:"} {
 		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
 			blob := enc.EncodeToString([]byte(prefix + password + "@db.acme.internal"))
-			got := m.mask("Authorization: Basic " + blob)
+			got := m.mask("Authorization: Basic "+blob, 0)
 			assert.Contains(t, got, "[MASKED]", "prefix %q", prefix)
 			// No run of the value's encoding is left that decodes back to the value.
 			assert.NotContains(t, got, enc.EncodeToString([]byte(password))[:8], "prefix %q", prefix)
@@ -58,23 +58,23 @@ func TestTheMaskerFindsAValueInsideALongerBase64Text(t *testing.T) {
 
 func TestTheMaskerLeavesAValueShorterThanEightCharactersAlone(t *testing.T) {
 	m := newTestMasker(t, []string{"5432", "postgres", "1234567"})
-	assert.Equal(t, "host db:5432, user [MASKED], pin 1234567", m.mask("host db:5432, user postgres, pin 1234567"))
+	assert.Equal(t, "host db:5432, user [MASKED], pin 1234567", m.mask("host db:5432, user postgres, pin 1234567", 0))
 }
 
 func TestTheMaskerMasksAPasswordThatHoldsTheUserNameWhole(t *testing.T) {
 	m := newTestMasker(t, []string{"continuo_wh_service_1", "local-continuo_wh_service_1"})
-	assert.Equal(t, "login [MASKED] with [MASKED]", m.mask("login continuo_wh_service_1 with local-continuo_wh_service_1"))
+	assert.Equal(t, "login [MASKED] with [MASKED]", m.mask("login continuo_wh_service_1 with local-continuo_wh_service_1", 0))
 }
 
 func TestTheMaskerMasksAValueWithAndWithoutItsTrailingNewline(t *testing.T) {
 	m := newTestMasker(t, []string{password + "\n"})
-	assert.Equal(t, "a [MASKED] b", m.mask("a "+password+" b"))
-	assert.Equal(t, "a [MASKED]b", m.mask("a "+password+"\nb"))
+	assert.Equal(t, "a [MASKED] b", m.mask("a "+password+" b", 0))
+	assert.Equal(t, "a [MASKED]b", m.mask("a "+password+"\nb", 0))
 }
 
 func TestTheMaskerMasksEveryMatchOfAnExtraPattern(t *testing.T) {
 	m := newTestMasker(t, nil, `tok-[0-9a-f]{6}`)
-	assert.Equal(t, "first [MASKED], then [MASKED].", m.mask("first tok-12ab3f, then tok-ffffff."))
+	assert.Equal(t, "first [MASKED], then [MASKED].", m.mask("first tok-12ab3f, then tok-ffffff.", 0))
 }
 
 func TestAWriterMasksASecretSplitAcrossTwoWrites(t *testing.T) {
@@ -147,14 +147,14 @@ func TestAMissingSecretsFolderIsAnError(t *testing.T) {
 // either covers becomes one [MASKED], and no tail of the later one is left.
 func TestTheMaskerMasksOverlappingSecretsWhole(t *testing.T) {
 	m := newTestMasker(t, []string{"12345678", "5678ABCDEFGH"})
-	assert.Equal(t, "x [MASKED] y", m.mask("x 12345678ABCDEFGH y"))
+	assert.Equal(t, "x [MASKED] y", m.mask("x 12345678ABCDEFGH y", 0))
 }
 
-// A secret of several lines, such as a private key, is masked line by line,
+// A secret of several lines, such as a private key (a made-up block here), is masked line by line,
 // since each line leaves the pod on its own, and so is its JSON-escaped form,
 // which a program that prints JSON writes on one line.
 func TestTheMaskerMasksEachLineOfAMultiLineSecretAndItsJSONForm(t *testing.T) {
-	key := "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nk9w0BAQEFAASCBKcwggSjAgEAAoIBAQ\n-----END PRIVATE KEY-----\n"
+	key := "-----BEGIN TEST BLOCK-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nk9w0BAQEFAASCBKcwggSjAgEAAoIBAQ\n-----END TEST BLOCK-----\n"
 	m := newTestMasker(t, []string{key})
 	var out bytes.Buffer
 	w := newMaskingWriter(&out, m, 1<<16)
@@ -163,9 +163,9 @@ func TestTheMaskerMasksEachLineOfAMultiLineSecretAndItsJSONForm(t *testing.T) {
 	require.NoError(t, w.Flush())
 	assert.Equal(t, "key:\n[MASKED]\n[MASKED]\n[MASKED]\n[MASKED]\n", out.String())
 
-	quoted := `{"private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nk9w0BAQEFAASCBKcwggSjAgEAAoIBAQ\n-----END PRIVATE KEY-----\n"}`
-	assert.Equal(t, `{"private_key": "[MASKED]"}`, m.mask(quoted))
-	assert.Equal(t, `{"password": "[MASKED]"}`, newTestMasker(t, []string{`pa"ss\word1`}).mask(`{"password": "pa\"ss\\word1"}`))
+	quoted := `{"private_key": "-----BEGIN TEST BLOCK-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nk9w0BAQEFAASCBKcwggSjAgEAAoIBAQ\n-----END TEST BLOCK-----\n"}`
+	assert.Equal(t, `{"private_key": "[MASKED]"}`, m.mask(quoted, 0))
+	assert.Equal(t, `{"password": "[MASKED]"}`, newTestMasker(t, []string{`pa"ss\word1`}).mask(`{"password": "pa\"ss\\word1"}`, 0))
 }
 
 // A line with no line break that secrets cover end to end is still written
