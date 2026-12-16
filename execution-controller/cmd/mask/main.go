@@ -12,8 +12,10 @@
 // the worker mounted, read-only, under /continuo/secrets (one folder per
 // role), and the extra patterns of CONTINUO_MASK_PATTERNS, a JSON list of Go
 // regular expressions the worker sets from its own settings. It masks each
-// value of at least 8 characters, its Base64 and URL-encoded forms, and every
-// match of an extra pattern, as [MASKED], in every line COMMAND writes to its
+// value of at least 8 characters, each line of 8 characters or more of a
+// value of several lines, their Base64, URL-encoded and JSON-escaped forms,
+// and every match of an extra pattern on the text as printed, as [MASKED],
+// matches that overlap or touch as one, in every line COMMAND writes to its
 // standard output and its standard error, each kept on its own stream. A line
 // is written once its line break arrives, or in pieces past 64 KiB; an extra
 // pattern is matched within each piece. The worker reads no Secret: mask does,

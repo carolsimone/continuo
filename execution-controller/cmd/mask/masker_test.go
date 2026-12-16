@@ -206,3 +206,14 @@ func TestAWriterCutAtACoveredStartLeaksNoTailOfALaterSecret(t *testing.T) {
 		})
 	}
 }
+
+// An extra pattern is matched on the text as printed, not on the text with
+// the secret values already masked: a match that holds a secret value is
+// masked whole, and so is a run where a value's match and a pattern's
+// overlap.
+func TestAPatternMatchThatHoldsASecretIsMaskedWhole(t *testing.T) {
+	m := newTestMasker(t, []string{"abcdefgh"}, `abcdefgh-[0-9]+`)
+	assert.Equal(t, "id [MASKED] done", m.mask("id abcdefgh-123456 done", 0))
+	m = newTestMasker(t, nil, `tok-[a-z]+`, `[a-z]+-42`)
+	assert.Equal(t, "x [MASKED] y", m.mask("x tok-abc-42 y", 0))
+}

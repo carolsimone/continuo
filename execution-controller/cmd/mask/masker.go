@@ -109,13 +109,19 @@ func base64Core(enc *base64.Encoding, value string, offset int) string {
 // span is the part of a text from start up to end.
 type span struct{ start, end int }
 
-// spans are the parts of s that needles cover: every place each needle
-// occurs, overlapping places included, and the first lead bytes, which the
-// caller knows to be secret, joined where they overlap or touch, in order.
+// spans are the parts of s that are secret: every place each needle occurs,
+// overlapping places included, every match of each extra pattern in s as
+// printed, and the first lead bytes, which the caller knows to be secret,
+// joined where they overlap or touch, in order.
 func (m *masker) spans(s string, lead int) []span {
 	var found []span
 	if lead > 0 {
 		found = append(found, span{0, lead})
+	}
+	for _, p := range m.patterns {
+		for _, loc := range p.FindAllStringIndex(s, -1) {
+			found = append(found, span{loc[0], loc[1]})
+		}
 	}
 	for _, n := range m.needles {
 		for from := 0; from+len(n) <= len(s); {
@@ -143,27 +149,24 @@ func (m *masker) spans(s string, lead int) []span {
 	return joined
 }
 
-// mask returns s with every part needles cover replaced, a run of parts that
-// overlap or touch as one, then every match of every pattern. The first lead
-// bytes of s are known to be secret: the rest of a secret whose start an
-// earlier piece held.
+// mask returns s with every secret part (spans) replaced, a run of parts
+// that overlap or touch as one. The first lead bytes of s are known to be
+// secret: the rest of a secret whose start an earlier piece held.
 func (m *masker) mask(s string, lead int) string {
-	if sp := m.spans(s, lead); len(sp) > 0 {
-		var b strings.Builder
-		b.Grow(len(s))
-		at := 0
-		for _, p := range sp {
-			b.WriteString(s[at:p.start])
-			b.WriteString(replacement)
-			at = p.end
-		}
-		b.WriteString(s[at:])
-		s = b.String()
+	sp := m.spans(s, lead)
+	if len(sp) == 0 {
+		return s
 	}
-	for _, p := range m.patterns {
-		s = p.ReplaceAllLiteralString(s, replacement)
+	var b strings.Builder
+	b.Grow(len(s))
+	at := 0
+	for _, p := range sp {
+		b.WriteString(s[at:p.start])
+		b.WriteString(replacement)
+		at = p.end
 	}
-	return s
+	b.WriteString(s[at:])
+	return b.String()
 }
 
 // longestNeedle is the length of the longest needle, 0 when there is none.

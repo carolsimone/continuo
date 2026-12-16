@@ -64,8 +64,9 @@ models:
     ftable_deadline_down:
       +tags: ["e2e-deadline"]
     # ftable_print_secret prints the warehouse password its container
-    # receives and fails, so tests/e2e/mask_test.go can check that every copy
-    # of the attempt's output shows [MASKED] in its place.
+    # receives on `dbt run` alone, and fails, so tests/e2e/mask_test.go can
+    # check that every copy of the attempt's output shows [MASKED] in its
+    # place.
     ftable_print_secret:
       +tags: ["e2e-mask"]
     # seed_table_1_view is a view over seed_table_1 on a schedule of its own,

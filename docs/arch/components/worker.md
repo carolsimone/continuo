@@ -345,11 +345,11 @@ The worker reads no Secret: `mask` does, inside the pod.
    The Secret still reaches the container as environment values too (see "Attempts"), since every dbt profile reads them there.
    A recipe cannot name a scratch folder `continuo-secret-…` or mount a folder at or under `/continuo/secrets` (`recipe_unsupported`), so it cannot hide a Secret from `mask`.
 3. **What it masks.**
-   `mask` reads the value of every key file under `/continuo/secrets`, skipping Kubernetes's hidden entries, and masks each value of at least 8 characters, with and without a trailing line break, and each line of a value of several lines (a private key leaves the pod one line at a time), as it is, in its Base64 forms (the standard and URL alphabets, padded and not, and the part that stays the same inside a longer Base64 text at each of the three byte offsets), in its URL-encoded forms and in its JSON-escaped form.
+   `mask` reads the value of every key file under `/continuo/secrets`, skipping Kubernetes's hidden entries, and masks each value of at least 8 characters, with and without a trailing line break, and each line of 8 characters or more of a value of several lines (a private key leaves the pod one line at a time; a shorter line, such as the `{` of a JSON key file, is left as it is, or every brace would be masked), as it is, in its Base64 forms (the standard and URL alphabets, padded and not, and the part that stays the same inside a longer Base64 text at each of the three byte offsets), in its URL-encoded forms and in its JSON-escaped form.
    Matches that overlap or touch are masked as one, so no part of either value is left.
    A value shorter than 8 characters, such as a port, is left as it is.
    It also masks every match of the extra patterns `CONTINUO_MASK_PATTERNS` names, which the worker sets in each container with a role from `WORKER_MASK_PATTERNS` (a JSON list of Go regular expressions, `worker.maskPatterns` in the chart), after the container's own values; a recipe cannot set that value itself (`recipe_unsupported`).
-   Every match becomes `[MASKED]`.
+   Every match becomes `[MASKED]`; a pattern is matched on the text as printed, and a pattern's match and a value's that overlap or touch are masked as one.
    It masks each line of the command's standard output and standard error, each kept on its own stream, once its line break arrives; a line past 64 KiB is written in pieces, each cut where no secret value crosses it, and an extra pattern is matched within each piece.
    When secret values cover the held line from its start past the cut, `mask` writes that part as `[MASKED]` and treats the rest of the run as secret in the next piece, so no byte of a value leaves unmasked whatever arrives next.
 4. **What passes through.**
