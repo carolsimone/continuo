@@ -784,6 +784,33 @@ worker:
     # the worker reaches without the proxy, comma-separated. The worker always
     # reaches its own cluster's Kubernetes API directly.
     noProxy: ""
+  # The customer's bucket: the worker writes the full log of every container
+  # its Jobs run there, already masked, as the container prints it, and reads
+  # a log from there when someone opens one continuo keeps no copy of (a
+  # succeeded attempt's). continuo itself keeps only a failed attempt's log,
+  # with long runs of printed rows cut to their first 5 rows. While the bucket
+  # cannot be written, the worker keeps the log on its own disk (the file
+  # folder, worker.files.diskSizeLimit), is not ready and takes no new Run,
+  # naming the problem; it checks the bucket again every minute. Set a
+  # lifecycle rule on the bucket that ends incomplete multipart uploads: a
+  # worker that stops while it writes a log leaves one.
+  logBucket:
+    # The bucket's name (WORKER_LOG_BUCKET). Empty: the install's own bucket
+    # (s3.bucket, or the bundled MinIO's), with its endpoint, region and keys.
+    bucket: ""
+    # The folder of the logs in the bucket (WORKER_LOG_PREFIX): each log lies
+    # at <prefix>/<job>/<attempt>/<container>.log.
+    prefix: continuo-logs
+    # With bucket set: the endpoint of an S3-compatible store (S3_ENDPOINT_URL),
+    # empty for AWS S3, and the bucket's region (AWS_DEFAULT_REGION), empty for
+    # us-east-1.
+    endpointUrl: ""
+    region: ""
+    # With bucket set: a Secret in the release's namespace with the keys
+    # access-key-id and secret-access-key, which the worker signs with. Empty:
+    # the cloud SDK's default credential chain, such as the worker pod's own
+    # cloud identity (IRSA on EKS). Install-time only: it names a Secret.
+    existingSecret: ""
   # The worker PKI: the worker certificate authority, execution-controller's
   # certificate for the worker port and the standing registration token. Empty:
   # the chart generates them once (the certificate names execution-controller's

@@ -37,8 +37,15 @@ type Record struct {
 	Containers   []ContainerEnd
 	// Output is how many bytes of output the main container wrote.
 	Output []OutputTotal
-	// LogLocation is where execution-controller stored the attempt's log.
+	// LogLocation is where execution-controller stored its copy of the
+	// attempt's log (FailedCopy), which the worker hands over only for an
+	// attempt that failed (Failed); empty when none was stored.
 	LogLocation string
+	// CustomerLog is the address of the attempt's full log in the customer's
+	// bucket, empty when no container of the attempt started, and
+	// CustomerLogComplete whether that copy is complete there.
+	CustomerLog         string
+	CustomerLogComplete bool
 	// ResultBlock and LastLines are what Printed returns for the main
 	// container's log.
 	ResultBlock  string
@@ -257,7 +264,7 @@ func (r Record) Sealed() Record {
 	// A hash never fails a write.
 	field := func(v any) { _, _ = fmt.Fprintf(h, "%q\x00", fmt.Sprint(v)) }
 	for _, v := range []any{workerprotocol.ExitVersion, r.Attempt, r.Intent, r.DoneUpTo, r.Ending, r.Refusal, r.PlatformText,
-		r.LogLocation, r.ResultBlock, r.LastLines, r.JobSucceeded} {
+		r.LogLocation, r.ResultBlock, r.LastLines, r.JobSucceeded, r.CustomerLog, r.CustomerLogComplete} {
 		field(v)
 	}
 	for _, c := range r.Containers {

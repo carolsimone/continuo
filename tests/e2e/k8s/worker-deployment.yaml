@@ -178,6 +178,29 @@ spec:
             # which the worker watches by name.
             - name: WORKER_POLICY_CONFIGMAP
               value: "continuo-worker-policy"
+            # The customer's bucket the worker writes every full log into:
+            # the compose MinIO's bucket continuo-worker-logs (minio-init
+            # creates it), reached at MinIO's port published on the docker
+            # bridge's gateway, signed with the MinIO keys of
+            # job-s3-secret.yaml.
+            - name: WORKER_LOG_BUCKET
+              value: "continuo-worker-logs"
+            - name: WORKER_LOG_PREFIX
+              value: "continuo-logs"
+            - name: S3_ENDPOINT_URL
+              value: "http://${DOCKER_BRIDGE_IP}:9000"
+            - name: AWS_DEFAULT_REGION
+              value: "us-east-1"
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: continuo-job-s3
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: continuo-job-s3
+                  key: AWS_SECRET_ACCESS_KEY
           readinessProbe:
             httpGet:
               path: /ready

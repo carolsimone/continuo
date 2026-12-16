@@ -98,6 +98,8 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 					Mounts: []*workerv1.Mount{{Scratch: "parse-cache", Path: "/project/target", ReadOnly: true}}, Profile: "base"}}},
 		}}}}},
 		{Protocol: 1, Body: &workerv1.ToWorker_ExitStored{ExitStored: &workerv1.ExitStored{Attempt: "a-6", Digest: "sha256:6"}}},
+		{Protocol: 1, Body: &workerv1.ToWorker_ReadLog{ReadLog: &workerv1.ReadLog{Request: "r-1", Attempt: "a-5",
+			Location: "s3://acme-logs/continuo-logs/job-5/a-5/dbt-job.log"}}},
 	}
 	stream, _ := openStream(t, f)
 	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
@@ -111,11 +113,16 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	stored, err := stream.Recv()
 	require.NoError(t, err)
 	assert.Equal(t, &protocol.ExitStored{Attempt: "a-6", Digest: "sha256:6"}, stored.ExitStored)
+	read, err := stream.Recv()
+	require.NoError(t, err)
+	assert.Equal(t, &protocol.ReadLog{Request: "r-1", Attempt: "a-5", Location: "s3://acme-logs/continuo-logs/job-5/a-5/dbt-job.log"},
+		read.ReadLog)
 
 	at := time.Date(2026, 12, 6, 10, 4, 51, 0, time.UTC)
 	rec := attempt.Record{Attempt: "a-7", Intent: 7, DoneUpTo: 7, Ending: pkgmodel.WorkerEndingRefused,
 		Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: "text", LogLocation: "logs/x", ResultBlock: "{}",
-		LastLines: "last", JobSucceeded: true, Digest: "sha256:d",
+		LastLines: "last", JobSucceeded: true, Digest: "sha256:d", CustomerLog: "s3://acme-logs/continuo-logs/job-1/a-7/dbt-job.log",
+		CustomerLogComplete: true,
 		Containers: []attempt.ContainerEnd{{Name: "dbt-job", Init: true, Terminated: true, ExitCode: 3, Reason: "Error", Message: "m", StartedAt: &at, FinishedAt: &at,
 			ResultBlock: `{"op": "dependents_check"}`}},
 		Output: []attempt.OutputTotal{{Container: "dbt-job", Bytes: 9, Complete: true}}}
@@ -139,6 +146,8 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	assert.Equal(t, []string{"a-7", "sha256:d", "refused", "recipe_unsupported", "text", "logs/x", "{}", "last"},
 		[]string{e.GetAttempt(), e.GetDigest(), e.GetEnding(), e.GetRefusal(), e.GetPlatformText(), e.GetLogLocation(), e.GetResultBlock(), e.GetLastLines()})
 	assert.True(t, e.GetJobSucceeded())
+	assert.Equal(t, "s3://acme-logs/continuo-logs/job-1/a-7/dbt-job.log", e.GetCustomerLog())
+	assert.True(t, e.GetCustomerLogComplete())
 	assert.Equal(t, []uint64{7, 7}, []uint64{e.GetIntent(), e.GetDoneUpTo()})
 	require.Len(t, e.GetContainers(), 1)
 	c := e.GetContainers()[0]
@@ -158,6 +167,21 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	require.Len(t, f.delivered, 2, "two chunks")
 	assert.Equal(t, "log", f.delivered[0].GetKind())
 	assert.Empty(t, f.delivered[1].GetAttempt(), "only the first chunk names the attempt")
+	f.delivered = nil
+	f.mu.Unlock()
+
+	refused, err = stream.AnswerRead(t.Context(), "a-5", "r-1", strings.NewReader("the whole log"), "")
+	require.NoError(t, err)
+	assert.Empty(t, refused)
+	refused, err = stream.AnswerRead(t.Context(), "a-5", "r-2", strings.NewReader("ignored"), "the customer's bucket holds no log")
+	require.NoError(t, err)
+	assert.Empty(t, refused)
+	f.mu.Lock()
+	require.Len(t, f.delivered, 2, "one chunk for each answer")
+	assert.Equal(t, []string{"read_log", "a-5", "r-1", "the whole log", ""},
+		[]string{f.delivered[0].GetKind(), f.delivered[0].GetAttempt(), f.delivered[0].GetFile(), string(f.delivered[0].GetData()), f.delivered[0].GetProblem()})
+	assert.Equal(t, []string{"read_log", "r-2", "", "the customer's bucket holds no log"},
+		[]string{f.delivered[1].GetKind(), f.delivered[1].GetFile(), string(f.delivered[1].GetData()), f.delivered[1].GetProblem()})
 }
 
 // A Stop and a Claim reach the worker with their attempt, a Claim with the

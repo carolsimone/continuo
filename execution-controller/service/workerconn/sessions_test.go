@@ -483,3 +483,24 @@ func TestSessions_RecordTheHelloTheReasonAndTheReports(t *testing.T) {
 		"each ended connection counts its disconnect, whether or not it still held the lease")
 	assert.Equal(t, leaseRow{}.heldBy, repo.row(acme).heldBy, "the newer connection's close released the lease")
 }
+
+// A read of a log goes to the connection this instance holds of the read's
+// worker, and to no other; a worker this instance holds no connection of is
+// answered false.
+func TestReadLog_GoesToTheConnectionOfTheReadsWorker(t *testing.T) {
+	s := newSessions(newLeases())
+	conn, _, err := s.Open(context.Background(), acme, helloOf(acme), "10.0.0.7:4000")
+	require.NoError(t, err)
+	read := domain.LogRead{Request: "r-1", Worker: acme, Location: "s3://acme-logs/continuo-logs/job-1/a-1/dbt-job.log"}
+
+	assert.True(t, s.ReadLog(read))
+	select {
+	case got := <-conn.Reads():
+		assert.Equal(t, read, got)
+	default:
+		t.Fatal("the connection holds the read")
+	}
+	assert.False(t, s.ReadLog(domain.LogRead{Request: "r-2", Worker: globex}), "no connection of globex's worker")
+	require.NoError(t, s.Close(context.Background(), conn, domain.DisconnectWorkerClosed))
+	assert.False(t, s.ReadLog(read), "a closed connection takes no read")
+}

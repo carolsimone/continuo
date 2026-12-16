@@ -474,6 +474,22 @@ func TestStoreLog_StoresTheLogUnderTheAttemptsKeys(t *testing.T) {
 	assert.Equal(t, model.RunResultsKey(d), facts.RunResultsKey)
 }
 
+// A succeeded attempt's record carries no log of continuo's: its facts keep
+// no log key, and they keep where the customer's bucket holds the full log
+// and whether that copy is complete, for a person who opens the log.
+func TestExit_KeepsWhereTheCustomersBucketHoldsTheLog(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	rec := ended(0, "")
+	rec.CustomerLog = "s3://acme-logs/continuo-logs/job-1/" + d.ID().String() + "/dbt-job.log"
+	rec.CustomerLogComplete = true
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+	facts := f.load(t, d.ID()).Facts()
+	assert.Empty(t, facts.LogKey, "continuo keeps no log of a succeeded attempt")
+	assert.Equal(t, rec.CustomerLog, facts.CustomerLog)
+	assert.True(t, facts.CustomerLogComplete)
+}
+
 // accepted records that the worker created the attempt's Job.
 func (f *fixture) accepted(t *testing.T, d *model.Deployment) {
 	t.Helper()

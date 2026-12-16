@@ -3,7 +3,6 @@ package liveoutput_test
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"sync"
 	"testing"
@@ -14,141 +13,10 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/liveoutput"
 	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/logfollowertest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// fakeLogs plays Kubernetes's container logs. Each log grows as a test
-// writes to it; FollowLog returns a reader from its first byte that blocks
-// for more until the log is closed, as kubelet's follow does. The real
-// adapter (k8sjobs) cannot run in a test: the API-server harness has no
-// kubelet to serve a log.
-type fakeLogs struct {
-	mu      sync.Mutex
-	changed *sync.Cond
-	logs    map[string]*fakeLog
-	opened  map[string]int
-}
-
-type fakeLog struct {
-	data   []byte
-	closed bool
-	// cutAt, when set, ends the next reader with io.EOF once it has read
-	// that many bytes, while the container still runs.
-	cutAt int
-	gone  bool
-	// eofWithData makes a reader of the closed log return its last bytes
-	// and io.EOF from one Read, as a Go reader may.
-	eofWithData bool
-}
-
-func newFakeLogs() *fakeLogs {
-	l := &fakeLogs{logs: map[string]*fakeLog{}, opened: map[string]int{}}
-	l.changed = sync.NewCond(&l.mu)
-	return l
-}
-
-func (l *fakeLogs) log(pod, container string) *fakeLog {
-	key := pod + "/" + container
-	if l.logs[key] == nil {
-		l.logs[key] = &fakeLog{}
-	}
-	return l.logs[key]
-}
-
-func (l *fakeLogs) write(pod, container, s string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	lg := l.log(pod, container)
-	lg.data = append(lg.data, s...)
-	l.changed.Broadcast()
-}
-
-func (l *fakeLogs) close(pod, container string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.log(pod, container).closed = true
-	l.changed.Broadcast()
-}
-
-func (l *fakeLogs) cut(pod, container string, at int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.log(pod, container).cutAt = at
-}
-
-func (l *fakeLogs) opens(pod, container string) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.opened[pod+"/"+container]
-}
-
-func (l *fakeLogs) FollowLog(ctx context.Context, pod, container string) (io.ReadCloser, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	lg := l.log(pod, container)
-	if lg.gone {
-		return nil, ports.ErrLogGone
-	}
-	l.opened[pod+"/"+container]++
-	r := &fakeReader{logs: l, log: lg, cutAt: lg.cutAt}
-	lg.cutAt = 0
-	stop := context.AfterFunc(ctx, func() {
-		l.mu.Lock()
-		r.done = true
-		l.changed.Broadcast()
-		l.mu.Unlock()
-	})
-	r.stop = stop
-	return r, nil
-}
-
-type fakeReader struct {
-	logs  *fakeLogs
-	log   *fakeLog
-	pos   int
-	cutAt int
-	done  bool
-	stop  func() bool
-}
-
-func (r *fakeReader) Read(p []byte) (int, error) {
-	r.logs.mu.Lock()
-	defer r.logs.mu.Unlock()
-	for {
-		if r.done {
-			return 0, context.Canceled
-		}
-		if r.cutAt > 0 && r.pos >= r.cutAt {
-			return 0, io.EOF
-		}
-		if r.pos < len(r.log.data) {
-			end := len(r.log.data)
-			if r.cutAt > 0 && end > r.cutAt {
-				end = r.cutAt
-			}
-			n := copy(p, r.log.data[r.pos:end])
-			r.pos += n
-			if r.log.eofWithData && r.log.closed && r.pos == len(r.log.data) {
-				return n, io.EOF
-			}
-			return n, nil
-		}
-		if r.log.closed {
-			return 0, io.EOF
-		}
-		r.logs.changed.Wait()
-	}
-}
-
-func (r *fakeReader) Close() error {
-	r.stop()
-	r.logs.mu.Lock()
-	r.done = true
-	r.logs.changed.Broadcast()
-	r.logs.mu.Unlock()
-	return nil
-}
 
 // fakeSender plays execution-controller's side of the Output calls: it keeps
 // each container's output as the live buffer does, by byte position, so a
@@ -266,7 +134,7 @@ func (c *fakeCall) End(end protocol.OutputEnd) error {
 
 func (c *fakeCall) Close() {}
 
-func newService(logs *fakeLogs, sender *fakeSender) *liveoutput.Service {
+func newService(logs *logfollowertest.Fake, sender *fakeSender) *liveoutput.Service {
 	return liveoutput.New(liveoutput.Config{RetryWait: time.Millisecond, RetryMaxWait: 5 * time.Millisecond, EndWait: 50 * time.Millisecond,
 		ReleaseWait: 100 * time.Millisecond},
 		logs, sender, slog.New(slog.DiscardHandler))
@@ -294,24 +162,24 @@ const wait = 5 * time.Second
 // its bytes reach execution-controller at consecutive positions, and its end
 // carries its exit code. The worker's own stage-in step is not followed.
 func TestAStartedContainerIsFollowedOnceUntilItsEnd(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	s := newService(logs, sender)
 	ctx := t.Context()
-	logs.write("job-1-a", "dbt-job", "first line\n")
+	logs.Write("job-1-a", "dbt-job", "first line\n")
 	running := podWith([]attempt.Container{ended(recipe.StageInContainer, 0, "Completed")}, started("dbt-job"))
 	s.Seen(ctx, "a-1", running)
 	s.Seen(ctx, "a-1", running)
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "first line\n" }, wait, time.Millisecond)
-	logs.write("job-1-a", "dbt-job", "second line\n")
+	logs.Write("job-1-a", "dbt-job", "second line\n")
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "first line\nsecond line\n" }, wait, time.Millisecond)
 
-	logs.close("job-1-a", "dbt-job")
+	logs.Close("job-1-a", "dbt-job")
 	s.Seen(ctx, "a-1", podWith(nil, ended("dbt-job", 3, "Error")))
 	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
 	end, _ := sender.end("a-1", "dbt-job")
 	assert.Equal(t, protocol.OutputEnd{ExitCode: 3, Reason: "Error", FinishedAt: time.Date(2026, 12, 15, 10, 1, 0, 0, time.UTC)}, end)
 
-	assert.Equal(t, 1, logs.opens("job-1-a", "dbt-job"), "one follower for the container")
+	assert.Equal(t, 1, logs.Opens("job-1-a", "dbt-job"), "one follower for the container")
 	assert.Equal(t, 1, sender.callCount("a-1", "dbt-job"))
 	assert.Zero(t, sender.callCount("a-1", recipe.StageInContainer), "the stage-in step is the worker's own")
 	var at uint64
@@ -324,11 +192,11 @@ func TestAStartedContainerIsFollowedOnceUntilItsEnd(t *testing.T) {
 // Each init container of the recipe is followed as it starts, beside the
 // main container.
 func TestEveryContainerOfTheRecipeIsFollowed(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	s := newService(logs, sender)
-	logs.write("job-1-a", "compile", "compiling\n")
-	logs.close("job-1-a", "compile")
-	logs.write("job-1-a", "dbt-job", "running\n")
+	logs.Write("job-1-a", "compile", "compiling\n")
+	logs.Close("job-1-a", "compile")
+	logs.Write("job-1-a", "dbt-job", "running\n")
 	s.Seen(t.Context(), "a-1", podWith([]attempt.Container{ended("compile", 0, "Completed")}, started("dbt-job")))
 	require.Eventually(t, func() bool {
 		_, compiled := sender.end("a-1", "compile")
@@ -340,22 +208,22 @@ func TestEveryContainerOfTheRecipeIsFollowed(t *testing.T) {
 // again from the position execution-controller holds: every byte arrives at
 // its own position, none is skipped.
 func TestAChunkASendDroppedIsSentAgainOnTheNextCall(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	s := newService(logs, sender)
-	logs.write("job-1-a", "dbt-job", "one\n")
+	logs.Write("job-1-a", "dbt-job", "one\n")
 	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
 
 	sender.mu.Lock()
 	sender.failSends = 1
 	sender.mu.Unlock()
-	logs.write("job-1-a", "dbt-job", "two\n")
+	logs.Write("job-1-a", "dbt-job", "two\n")
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\ntwo\n" }, wait, time.Millisecond)
-	logs.write("job-1-a", "dbt-job", "three\n")
+	logs.Write("job-1-a", "dbt-job", "three\n")
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\ntwo\nthree\n" }, wait, time.Millisecond)
 
 	assert.Equal(t, 2, sender.callCount("a-1", "dbt-job"), "a new call after the drop")
-	assert.Equal(t, 1, logs.opens("job-1-a", "dbt-job"), "the log stays open across the drop")
+	assert.Equal(t, 1, logs.Opens("job-1-a", "dbt-job"), "the log stays open across the drop")
 	full := "one\ntwo\nthree\n"
 	for _, c := range sender.chunks("a-1", "dbt-job") {
 		assert.Equal(t, full[c.offset:c.offset+uint64(len(c.data))], c.data, "a chunk carries the bytes of its position")
@@ -367,19 +235,19 @@ func TestAChunkASendDroppedIsSentAgainOnTheNextCall(t *testing.T) {
 // follower read, so it reads the log again from there, and no byte is
 // missing from what execution-controller holds.
 func TestChunksADroppedConnectionLostAreSentAgain(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	s := newService(logs, sender)
-	logs.write("job-1-a", "dbt-job", "one\n")
+	logs.Write("job-1-a", "dbt-job", "one\n")
 	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
 
 	sender.mu.Lock()
 	sender.loseSends, sender.failSends = 1, 1
 	sender.mu.Unlock()
-	logs.write("job-1-a", "dbt-job", "two\n")
+	logs.Write("job-1-a", "dbt-job", "two\n")
 	require.Eventually(t, func() bool { return len(sender.chunks("a-1", "dbt-job")) == 1 }, wait, time.Millisecond)
 	time.Sleep(20 * time.Millisecond) // "two" is lost on its way
-	logs.write("job-1-a", "dbt-job", "three\n")
+	logs.Write("job-1-a", "dbt-job", "three\n")
 	require.Eventually(t, func() bool { return len(sender.output("a-1", "dbt-job")) >= len("one\ntwo\nthree\n") }, wait, time.Millisecond)
 	assert.Equal(t, "one\ntwo\nthree\n", sender.output("a-1", "dbt-job"))
 	full := "one\ntwo\nthree\n"
@@ -394,27 +262,25 @@ func TestChunksADroppedConnectionLostAreSentAgain(t *testing.T) {
 // A follower whose skip to the held position reads the log's last bytes
 // together with io.EOF still sends the container's end.
 func TestASkipThatEndsWithTheLogsLastBytesSendsTheEnd(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	sender.held["a-1/dbt-job"] = []byte("one\n")
 	s := newService(logs, sender)
-	logs.write("job-1-a", "dbt-job", "one\n")
-	logs.close("job-1-a", "dbt-job")
-	logs.mu.Lock()
-	logs.log("job-1-a", "dbt-job").eofWithData = true
-	logs.mu.Unlock()
+	logs.Write("job-1-a", "dbt-job", "one\n")
+	logs.Close("job-1-a", "dbt-job")
+	logs.EOFWithData("job-1-a", "dbt-job")
 	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
 	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
-	assert.Equal(t, 1, logs.opens("job-1-a", "dbt-job"), "the log is opened once")
+	assert.Equal(t, 1, logs.Opens("job-1-a", "dbt-job"), "the log is opened once")
 }
 
 // A worker that follows a container execution-controller already holds
 // output of (it started again) sends from the position execution-controller
 // holds, so nothing is sent twice.
 func TestAFollowerStartsWhereExecutionControllerStands(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	sender.held["a-1/dbt-job"] = []byte("one\n")
 	s := newService(logs, sender)
-	logs.write("job-1-a", "dbt-job", "one\ntwo\n")
+	logs.Write("job-1-a", "dbt-job", "one\ntwo\n")
 	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\ntwo\n" }, wait, time.Millisecond)
 	assert.Equal(t, []chunk{{offset: 4, data: "two\n"}}, sender.chunks("a-1", "dbt-job"))
@@ -423,24 +289,24 @@ func TestAFollowerStartsWhereExecutionControllerStands(t *testing.T) {
 // A follow stream that ends while the container still runs is opened again,
 // and the bytes already sent are skipped.
 func TestALogThatEndsBeforeItsContainerIsOpenedAgain(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	s := newService(logs, sender)
-	logs.write("job-1-a", "dbt-job", "abc")
-	logs.cut("job-1-a", "dbt-job", 3)
+	logs.Write("job-1-a", "dbt-job", "abc")
+	logs.Cut("job-1-a", "dbt-job", 3)
 	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "abc" }, wait, time.Millisecond)
-	logs.write("job-1-a", "dbt-job", "def")
+	logs.Write("job-1-a", "dbt-job", "def")
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "abcdef" }, wait, time.Millisecond)
-	assert.Equal(t, 2, logs.opens("job-1-a", "dbt-job"))
+	assert.Equal(t, 2, logs.Opens("job-1-a", "dbt-job"))
 	assert.Equal(t, []chunk{{offset: 0, data: "abc"}, {offset: 3, data: "def"}}, sender.chunks("a-1", "dbt-job"))
 }
 
 // A refused call is not opened again.
 func TestARefusedCallIsNotOpenedAgain(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	sender.refuse = "attempt a-1 is not an attempt of worker w"
 	s := newService(logs, sender)
-	logs.write("job-1-a", "dbt-job", "one\n")
+	logs.Write("job-1-a", "dbt-job", "one\n")
 	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
 	require.Eventually(t, func() bool { return sender.callCount("a-1", "dbt-job") == 1 }, wait, time.Millisecond)
 	time.Sleep(50 * time.Millisecond)
@@ -450,17 +316,17 @@ func TestARefusedCallIsNotOpenedAgain(t *testing.T) {
 
 // A container execution-controller holds the end of is not followed again.
 func TestAContainerWhoseEndIsHeldIsNotSentAgain(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	sender.held["a-1/dbt-job"] = []byte("one\n")
 	sender.ends["a-1/dbt-job"] = protocol.OutputEnd{}
 	s := newService(logs, sender)
-	logs.write("job-1-a", "dbt-job", "one\n")
-	logs.close("job-1-a", "dbt-job")
+	logs.Write("job-1-a", "dbt-job", "one\n")
+	logs.Close("job-1-a", "dbt-job")
 	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
 	require.Eventually(t, func() bool { return sender.callCount("a-1", "dbt-job") == 1 }, wait, time.Millisecond)
 	time.Sleep(50 * time.Millisecond)
 	assert.Empty(t, sender.chunks("a-1", "dbt-job"))
-	assert.Zero(t, logs.opens("job-1-a", "dbt-job"))
+	assert.Zero(t, logs.Opens("job-1-a", "dbt-job"))
 }
 
 // A follower still behind when its attempt is released sends the rest of
@@ -468,10 +334,10 @@ func TestAContainerWhoseEndIsHeldIsNotSentAgain(t *testing.T) {
 // as its exit record is sealed, which can be before a loud container's last
 // chunks were sent.
 func TestAReleasedAttemptsFollowersFinishWhatTheyRead(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	s := newService(logs, sender)
-	logs.write("job-1-a", "dbt-job", "one\ntwo\n")
-	logs.close("job-1-a", "dbt-job")
+	logs.Write("job-1-a", "dbt-job", "one\ntwo\n")
+	logs.Close("job-1-a", "dbt-job")
 	sender.mu.Lock()
 	sender.failSends = 3 // the follower falls behind
 	sender.mu.Unlock()
@@ -484,15 +350,15 @@ func TestAReleasedAttemptsFollowersFinishWhatTheyRead(t *testing.T) {
 // A released attempt's followers stop once the release wait passed: what
 // their containers print after it is not sent.
 func TestReleaseStopsTheFollowersAfterItsWait(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	s := newService(logs, sender)
-	logs.write("job-1-a", "dbt-job", "one\n")
+	logs.Write("job-1-a", "dbt-job", "one\n")
 	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
 
 	s.Release("a-1")
 	time.Sleep(200 * time.Millisecond)
-	logs.write("job-1-a", "dbt-job", "two\n")
+	logs.Write("job-1-a", "dbt-job", "two\n")
 	time.Sleep(50 * time.Millisecond)
 	assert.Equal(t, "one\n", sender.output("a-1", "dbt-job"))
 }
@@ -500,9 +366,9 @@ func TestReleaseStopsTheFollowersAfterItsWait(t *testing.T) {
 // A read that arrives while a released attempt's followers still finish
 // starts no follower for a container it shows start.
 func TestAReadDuringTheReleaseWaitStartsNothing(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	s := newService(logs, sender)
-	logs.write("job-1-a", "dbt-job", "one\n")
+	logs.Write("job-1-a", "dbt-job", "one\n")
 	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
 	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
 	s.Release("a-1")
@@ -514,7 +380,7 @@ func TestAReadDuringTheReleaseWaitStartsNothing(t *testing.T) {
 // A read the owner hands over after it released the attempt (one it took
 // before the release) starts no follower.
 func TestAReadAfterTheReleaseStartsNothing(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
+	logs, sender := logfollowertest.New(), newFakeSender()
 	s := newService(logs, sender)
 	s.Release("a-1")
 	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
@@ -527,10 +393,8 @@ func TestAReadAfterTheReleaseStartsNothing(t *testing.T) {
 // A container whose log is gone (its pod was deleted) and whose end no read
 // showed is given up, not retried for ever.
 func TestAGoneLogIsGivenUp(t *testing.T) {
-	logs, sender := newFakeLogs(), newFakeSender()
-	logs.mu.Lock()
-	logs.log("job-1-a", "dbt-job").gone = true
-	logs.mu.Unlock()
+	logs, sender := logfollowertest.New(), newFakeSender()
+	logs.Gone("job-1-a", "dbt-job")
 	s := newService(logs, sender)
 	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
 	require.Eventually(t, func() bool { return sender.callCount("a-1", "dbt-job") >= 1 }, wait, time.Millisecond)

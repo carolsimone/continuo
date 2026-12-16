@@ -39,6 +39,13 @@ type AttemptFacts struct {
 	LogKey        string
 	RunResultsKey string
 	LogMessage    string
+	// CustomerLog is where the customer's bucket holds the attempt's full
+	// log (s3://<bucket>/<key>), as the worker's exit record named it, and
+	// CustomerLogComplete whether that copy is complete there. A person who
+	// opens a log continuo keeps no copy of reads it through the worker
+	// (ReadLog).
+	CustomerLog         string
+	CustomerLogComplete bool
 	// ParseCache and ParseCacheReason are what the parse-cache init container
 	// reported.
 	ParseCache       string
@@ -103,6 +110,7 @@ func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
 		{&f.LogKey, next.LogKey},
 		{&f.RunResultsKey, next.RunResultsKey},
 		{&f.LogMessage, next.LogMessage},
+		{&f.CustomerLog, next.CustomerLog},
 		{&f.ParseCache, next.ParseCache},
 		{&f.ParseCacheReason, next.ParseCacheReason},
 	} {
@@ -127,6 +135,9 @@ func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
 	}
 	if !f.JobSucceeded && next.JobSucceeded {
 		f.JobSucceeded, changed = true, true
+	}
+	if !f.CustomerLogComplete && next.CustomerLogComplete {
+		f.CustomerLogComplete, changed = true, true
 	}
 	if !f.NothingToDo && next.NothingToDo {
 		f.NothingToDo, changed = true, true

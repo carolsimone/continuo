@@ -12,26 +12,28 @@ import (
 // deployments.facts JSONB column. Every field is omitted while unknown;
 // failure_class is written from failure_reason and ignored on reading.
 type AttemptFactsDTO struct {
-	StartedAt         *time.Time                         `json:"started_at,omitempty"`
-	FinishedAt        *time.Time                         `json:"finished_at,omitempty"`
-	ExitCode          *int32                             `json:"exit_code,omitempty"`
-	FailedContainer   string                             `json:"failed_container,omitempty"`
-	TerminationReason string                             `json:"termination_reason,omitempty"`
-	JobSucceeded      bool                               `json:"job_succeeded,omitempty"`
-	Message           string                             `json:"message,omitempty"`
-	NothingToDo       bool                               `json:"nothing_to_do,omitempty"`
-	LogKey            string                             `json:"log_s3_key,omitempty"`
-	RunResultsKey     string                             `json:"run_results_uri,omitempty"`
-	LogMessage        string                             `json:"log_message,omitempty"`
-	ParseCache        string                             `json:"parse_cache,omitempty"`
-	ParseCacheReason  string                             `json:"parse_cache_reason,omitempty"`
-	DependentsCheck   *pkgevents.DependentsCheckFindings `json:"dependents_check,omitempty"`
-	Tables            []pkgevents.TableAnswer            `json:"tables,omitempty"`
-	StopRequestedAt   *time.Time                         `json:"stop_requested_at,omitempty"`
-	FailureClass      string                             `json:"failure_class,omitempty"`
-	FailureReason     string                             `json:"failure_reason,omitempty"`
-	EndingReason      string                             `json:"ending_reason,omitempty"`
-	WorkerStop        string                             `json:"worker_stop,omitempty"`
+	StartedAt           *time.Time                         `json:"started_at,omitempty"`
+	FinishedAt          *time.Time                         `json:"finished_at,omitempty"`
+	ExitCode            *int32                             `json:"exit_code,omitempty"`
+	FailedContainer     string                             `json:"failed_container,omitempty"`
+	TerminationReason   string                             `json:"termination_reason,omitempty"`
+	JobSucceeded        bool                               `json:"job_succeeded,omitempty"`
+	Message             string                             `json:"message,omitempty"`
+	NothingToDo         bool                               `json:"nothing_to_do,omitempty"`
+	LogKey              string                             `json:"log_s3_key,omitempty"`
+	RunResultsKey       string                             `json:"run_results_uri,omitempty"`
+	LogMessage          string                             `json:"log_message,omitempty"`
+	CustomerLog         string                             `json:"customer_log,omitempty"`
+	CustomerLogComplete bool                               `json:"customer_log_complete,omitempty"`
+	ParseCache          string                             `json:"parse_cache,omitempty"`
+	ParseCacheReason    string                             `json:"parse_cache_reason,omitempty"`
+	DependentsCheck     *pkgevents.DependentsCheckFindings `json:"dependents_check,omitempty"`
+	Tables              []pkgevents.TableAnswer            `json:"tables,omitempty"`
+	StopRequestedAt     *time.Time                         `json:"stop_requested_at,omitempty"`
+	FailureClass        string                             `json:"failure_class,omitempty"`
+	FailureReason       string                             `json:"failure_reason,omitempty"`
+	EndingReason        string                             `json:"ending_reason,omitempty"`
+	WorkerStop          string                             `json:"worker_stop,omitempty"`
 }
 
 // AttemptFactsFromDomain maps attempt facts to their DTO.
@@ -42,6 +44,7 @@ func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 		JobSucceeded:      f.JobSucceeded,
 		Message:           f.Message, NothingToDo: f.NothingToDo,
 		LogKey: f.LogKey, RunResultsKey: f.RunResultsKey, LogMessage: f.LogMessage,
+		CustomerLog: f.CustomerLog, CustomerLogComplete: f.CustomerLogComplete,
 		ParseCache: f.ParseCache, ParseCacheReason: f.ParseCacheReason,
 		DependentsCheck: pkgevents.DependentsCheckFindingsOf(f.DependentsCheck),
 		Tables:          tableAnswersOf(f.Tables),
@@ -59,6 +62,7 @@ func (d AttemptFactsDTO) ToDomain() model.AttemptFacts {
 		JobSucceeded:      d.JobSucceeded,
 		Message:           d.Message, NothingToDo: d.NothingToDo,
 		LogKey: d.LogKey, RunResultsKey: d.RunResultsKey, LogMessage: d.LogMessage,
+		CustomerLog: d.CustomerLog, CustomerLogComplete: d.CustomerLogComplete,
 		ParseCache: d.ParseCache, ParseCacheReason: d.ParseCacheReason,
 		DependentsCheck: d.DependentsCheck.ToDomain(),
 		Tables:          tableAnswersFrom(d.Tables),

@@ -581,7 +581,11 @@ type recordJSON struct {
 	LastLines    string          `json:"last_lines,omitempty"`
 	JobSucceeded bool            `json:"job_succeeded,omitempty"`
 	Files        []fileJSON      `json:"files,omitempty"`
-	Digest       string          `json:"digest"`
+	// CustomerLog is where the attempt's full log lies in the customer's
+	// bucket, and CustomerLogComplete whether that copy is complete there.
+	CustomerLog         string `json:"customer_log,omitempty"`
+	CustomerLogComplete bool   `json:"customer_log_complete,omitempty"`
+	Digest              string `json:"digest"`
 }
 
 type containerJSON struct {
@@ -615,7 +619,8 @@ type outputJSON struct {
 func recordToJSON(r attempt.Record) recordJSON {
 	out := recordJSON{Version: 1, Attempt: r.Attempt, Intent: r.Intent, DoneUpTo: r.DoneUpTo, Ending: string(r.Ending),
 		Refusal: string(r.Refusal), PlatformText: r.PlatformText, LogLocation: r.LogLocation, ResultBlock: r.ResultBlock,
-		LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest}
+		LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest, CustomerLog: r.CustomerLog,
+		CustomerLogComplete: r.CustomerLogComplete}
 	for _, c := range r.Containers {
 		out.Containers = append(out.Containers, containerJSON(c))
 	}
@@ -631,7 +636,8 @@ func recordToJSON(r attempt.Record) recordJSON {
 func (r recordJSON) toDomain() attempt.Record {
 	out := attempt.Record{Attempt: r.Attempt, Intent: r.Intent, DoneUpTo: r.DoneUpTo, Ending: pkgmodel.WorkerEnding(r.Ending),
 		Refusal: pkgmodel.WorkerRefusal(r.Refusal), PlatformText: r.PlatformText, LogLocation: r.LogLocation,
-		ResultBlock: r.ResultBlock, LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest}
+		ResultBlock: r.ResultBlock, LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest,
+		CustomerLog: r.CustomerLog, CustomerLogComplete: r.CustomerLogComplete}
 	for _, c := range r.Containers {
 		out.Containers = append(out.Containers, attempt.ContainerEnd(c))
 	}

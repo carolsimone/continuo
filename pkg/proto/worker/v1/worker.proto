@@ -143,7 +143,25 @@ message ToWorker {
     Heartbeat heartbeat = 6;
     Certificate certificate = 7;
     Leave leave = 8;
+    // Send the full log of one attempt, which lies in the customer's bucket,
+    // with Deliver (kind read_log), for a person who opens it.
+    ReadLog read_log = 9;
   }
+}
+
+// ReadLog asks the worker for the full log of one attempt: the copy it wrote
+// into the customer's bucket, which the attempt's exit record names
+// (customer_log). The worker answers with one Deliver of kind read_log whose
+// file is the request's id: the log's bytes, or on its first chunk the
+// problem that keeps it from sending them. Nothing of it is stored.
+message ReadLog {
+  // The id of the read, which the Deliver that answers it names as its file.
+  string request = 1;
+  // The attempt whose log is read.
+  string attempt = 2;
+  // The address of the log, as the exit record's customer_log gave it; the
+  // worker reads only an address under its own bucket and prefix.
+  string location = 3;
 }
 
 // Hello is the worker's first message on the control stream. It lists no
@@ -463,10 +481,11 @@ message Exit {
   repeated ContainerEnd containers = 7;
   // How many bytes of output each container wrote.
   repeated OutputTotal output = 8;
-  // Where execution-controller stored the attempt's log (Deliver's answer),
-  // empty when no log was stored. The attempt's log is the recipe's main
-  // container's, or, when it never started, the log of the init container
-  // whose failure kept it from starting.
+  // Where execution-controller stored its copy of the attempt's log
+  // (Deliver's answer), empty when no copy was stored: the worker hands one
+  // over only for an attempt that failed. The attempt's log is the recipe's
+  // main container's, or, when it never started, the log of the init
+  // container whose failure kept it from starting.
   string log_location = 9;
   // The text the recipe's main container printed between the result block
   // markers (pkg/validationresult), empty when it printed none or never ran.
@@ -487,6 +506,13 @@ message Exit {
   // stage-in step reported on, and every output but an optional one the
   // containers did not write.
   repeated FileEnd files = 15;
+  // The address of the attempt's full log in the customer's bucket
+  // (s3://<bucket>/<key>), which the worker wrote as the container printed
+  // it; empty when no container of the attempt started.
+  string customer_log = 16;
+  // True once that copy is complete in the bucket; false while the worker
+  // still holds some of it on its own disk, or lost some of it.
+  bool customer_log_complete = 17;
 }
 
 // FileEnd says what became of one file an attempt's recipe names.
@@ -542,19 +568,24 @@ message ExitStored {
 message FileChunk {
   // The attempt the file belongs to, set on the first chunk.
   string attempt = 1;
-  // The kind of file, set on the first chunk: log, the attempt's log
-  // (pkg/workerprotocol.FileKindLog), or output, an output the attempt's
-  // recipe names (pkg/workerprotocol.FileKindOutput).
+  // The kind of file, set on the first chunk: log, continuo's copy of a
+  // failed attempt's log (pkg/workerprotocol.FileKindLog), output, an output
+  // the attempt's recipe names (pkg/workerprotocol.FileKindOutput), or
+  // read_log, the full log a ReadLog asked for
+  // (pkg/workerprotocol.FileKindReadLog).
   string kind = 2;
   bytes data = 3;
   // The id the attempt's recipe gives the output, set on the first chunk of
-  // an output.
+  // an output; the request's id, on the first chunk of a read_log.
   string file = 4;
   // The stamps the worker made of an output, set on the chunks before the
   // first that carries data, at most workerprotocol.StampChunkBytes of names
   // and stamps on each: one with no member for a plain file, one per member
   // for an archive.
   repeated FileStamp stamps = 5;
+  // Why the worker cannot send the log a ReadLog asked for, set on the only
+  // chunk of a read_log that sends none of it.
+  string problem = 6;
 }
 
 // FileStamp is the stamp of an output, or of one member of an output that is

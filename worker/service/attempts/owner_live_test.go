@@ -324,7 +324,8 @@ func TestTheRecordIsBuiltFromALiveRead(t *testing.T) {
 	require.Len(t, rec.Containers, 1, "the record carries the pod's container")
 	assert.Equal(t, "dbt-job", rec.Containers[0].Name)
 	assert.True(t, rec.Containers[0].Terminated)
-	assert.Equal(t, "1 of 1 OK created sql table model analytics.fct_orders", r.files.logs["a-1"])
+	assert.Equal(t, "1 of 1 OK created sql table model analytics.fct_orders", rec.LastLines, "the log the live read names is read")
+	assert.NotContains(t, r.files.logs, "a-1", "a succeeded attempt's log goes to no one but the customer's bucket")
 	assert.Equal(t, pkgmodel.WorkerEndingNone, rec.Ending)
 }
 

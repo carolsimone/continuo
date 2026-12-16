@@ -21,6 +21,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/pki"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
+	"github.com/carolsimone/continuo/execution-controller/service/logreads"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
@@ -94,9 +95,11 @@ type Server struct {
 	sessions   *workerconn.Sessions
 	reports    *workerreports.Service
 	files      *workerfiles.Service
-	output     *liveoutput.Service
-	logger     *slog.Logger
-	pacing     Pacing
+	// answers takes the workers' answers to the reads of logs.
+	answers *logreads.Service
+	output  *liveoutput.Service
+	logger  *slog.Logger
+	pacing  Pacing
 
 	stopping chan struct{}
 	stopOnce sync.Once
@@ -557,6 +560,11 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 				log.Debug("A connection that lost the worker's lease takes no report; the worker sends it again on its newer connection")
 			default:
 				log.Warn("Worker sent a message this protocol does not expect now", "message", fmt.Sprintf("%T", m.GetBody()))
+			}
+		case r := <-conn.Reads():
+			if !lost() && !queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_ReadLog{
+				ReadLog: &workerv1.ReadLog{Request: r.Request, Attempt: r.Attempt.String(), Location: r.Location}}}) {
+				return endedFor(domain.DisconnectStoppedReading)
 			}
 		case done := <-exits.done:
 			exits.finished(done.attempt)
