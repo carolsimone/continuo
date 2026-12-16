@@ -65,6 +65,16 @@ func RunAttemptWatchReaderContract(t *testing.T, newReader func(t *testing.T) Wa
 		assert.Equal(t, want, normalize(got))
 	})
 
+	t.Run("an attempt that ended says where the customer's bucket holds its log", func(t *testing.T) {
+		r, taskID := newReader(t), uuid.New()
+		want := model.WatchedAttempt{ID: uuid.New(), TenantID: "acme", WorkerID: "w1", Status: pkgmodel.AttemptStatusSucceeded,
+			WorkerUp: true, CustomerLog: "s3://acme-logs/continuo-logs/job-1/a-1/dbt-job.log", CustomerLogComplete: true}
+		r.Put(t, taskID, 0, want)
+		got, _, err := r.ProductionAttempt(ctx, taskID, 0)
+		require.NoError(t, err)
+		assert.Equal(t, want, normalize(got))
+	})
+
 	t.Run("an attempt it does not hold is not found", func(t *testing.T) {
 		r, taskID := newReader(t), uuid.New()
 		r.Put(t, taskID, 0, model.WatchedAttempt{ID: uuid.New(), TenantID: "acme"})

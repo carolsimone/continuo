@@ -34,7 +34,9 @@ const watchedColumns = `
 	SELECT d.id, d.tenant_id, COALESCE(d.worker_id, '') AS worker_id, d.deployed_at,
 	       COALESCE(d.last_report ->> 'status', '') AS status,
 	       COALESCE(wc.held_by_instance IS NOT NULL AND wc.valid_until > now(), false) AS worker_up,
-	       wc.disconnected_since
+	       wc.disconnected_since,
+	       COALESCE(d.facts ->> 'customer_log', '') AS customer_log,
+	       COALESCE((d.facts ->> 'customer_log_complete')::boolean, false) AS customer_log_complete
 	FROM deployments d
 	LEFT JOIN worker_connections wc ON wc.tenant_id = d.tenant_id AND wc.worker_id = d.worker_id`
 
@@ -46,6 +48,8 @@ type watchedRow struct {
 	Status            string     `db:"status"`
 	WorkerUp          bool       `db:"worker_up"`
 	DisconnectedSince *time.Time `db:"disconnected_since"`
+	CustomerLog       string     `db:"customer_log"`
+	CustomerLogDone   bool       `db:"customer_log_complete"`
 }
 
 func (r *AttemptWatchReader) ProductionAttempt(ctx context.Context, taskID uuid.UUID, attempt int) (model.WatchedAttempt, bool, error) {
@@ -67,7 +71,8 @@ func (r *AttemptWatchReader) read(ctx context.Context, query string, args ...any
 		return model.WatchedAttempt{}, false, fmt.Errorf("read the watched attempt: %w", err)
 	}
 	a := model.WatchedAttempt{ID: row.ID, TenantID: row.TenantID, WorkerID: row.WorkerID, AcceptedAt: row.DeployedAt,
-		Status: pkgmodel.AttemptStatus(row.Status), WorkerUp: row.WorkerUp}
+		Status: pkgmodel.AttemptStatus(row.Status), WorkerUp: row.WorkerUp, CustomerLog: row.CustomerLog,
+		CustomerLogComplete: row.CustomerLogDone}
 	if !row.WorkerUp {
 		a.WorkerDownSince = row.DisconnectedSince
 	}

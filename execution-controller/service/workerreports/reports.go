@@ -463,6 +463,7 @@ func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.
 			f.Reason, f.LogMessage = p.Reason, reports.TruncateMessage(p.Message, s.deps.ErrorMessageMaxLen)
 		}
 	}
+	f.CustomerLog, f.CustomerLogComplete = rec.CustomerLog, rec.CustomerLogComplete
 	if rec.LogLocation != "" && rec.LogLocation == model.LogKey(d) {
 		f.LogKey = rec.LogLocation
 		if rec.ResultBlock != "" {

@@ -35,6 +35,16 @@ func WithReports(reports *workerreports.Service) Option {
 	return func(s *Server) { s.reports = reports }
 }
 
+// LogAnswers takes a worker's answers to the reads of logs this instance sent
+// it (logreads.Service.Answer).
+type LogAnswers interface {
+	Answer(ctx context.Context, worker domain.Identity, request, problem string, body io.Reader) (refused string, err error)
+}
+
+// WithLogReads passes each Deliver of kind read_log to answers. Without it
+// such a Deliver is refused.
+func WithLogReads(answers LogAnswers) Option { return func(s *Server) { s.answers = answers } }
+
 // WithFiles makes the worker port serve the workers' files through files:
 // the inputs their Jobs read (Fetch) and the outputs they write (Deliver).
 // Without it the port refuses both.
@@ -214,6 +224,8 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 		return s.deliverLog(stream, log, id, attempt, first, refuse)
 	case workerprotocol.FileKindOutput:
 		return s.deliverOutput(stream, log, id, attempt, first, refuse)
+	case workerprotocol.FileKindReadLog:
+		return s.deliverReadLog(stream, log, id, first, refuse)
 	}
 	return refuse(fmt.Sprintf("execution-controller takes no file of kind %q", clip(first.GetKind())))
 }
@@ -248,6 +260,27 @@ func (s *Server) deliverLog(stream workerv1.WorkerConnection_DeliverServer, log 
 	}
 	log.Info("Log stored", "attempt", attempt, "bytes", len(data), "location", location)
 	return stream.SendAndClose(&workerv1.FileStored{Location: location})
+}
+
+// deliverReadLog passes the worker's answer to a read of a log, as its chunks
+// arrive, to the reads service, which takes it only for a read this instance
+// sent that worker; nothing of it is stored.
+func (s *Server) deliverReadLog(stream workerv1.WorkerConnection_DeliverServer, log *slog.Logger, id domain.Identity,
+	first *workerv1.FileChunk, refuse func(string) error) error {
+	if s.answers == nil {
+		return refuse("this worker port reads no logs")
+	}
+	body := &chunkReader{stream: stream, pending: first.GetData(), done: false}
+	refused, err := s.answers.Answer(stream.Context(), id, first.GetFile(), first.GetProblem(), body)
+	switch {
+	case refused != "":
+		return refuse(refused)
+	case err != nil:
+		log.Warn("Passing on a log a worker sent failed", "request", clip(first.GetFile()), "error", refusal(err.Error()))
+		return status.Error(codes.Unavailable, "execution-controller could not pass the log on")
+	}
+	log.Info("Log passed on", "request", clip(first.GetFile()), "bytes", body.read)
+	return stream.SendAndClose(&workerv1.FileStored{})
 }
 
 // clippedBytes is how much of a name a worker sent the worker port quotes in
@@ -482,6 +515,7 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 		Ending: pkgmodel.WorkerEnding(e.GetEnding()), Refusal: pkgmodel.WorkerRefusal(e.GetRefusal()),
 		PlatformText: e.GetPlatformText(), ResultBlock: e.GetResultBlock(), LastLines: e.GetLastLines(),
 		JobSucceeded: e.GetJobSucceeded(), LogLocation: e.GetLogLocation(), Digest: e.GetDigest(),
+		CustomerLog: e.GetCustomerLog(), CustomerLogComplete: e.GetCustomerLogComplete(),
 		Intent: e.GetIntent(), DoneUpTo: e.GetDoneUpTo(),
 	}
 	for _, c := range e.GetContainers() {

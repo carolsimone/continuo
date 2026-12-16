@@ -272,8 +272,11 @@ redis_access:
   - component: execution-controller
     # The live buffer of running attempts' output: a stream and a hash per
     # attempt (adapters/redis.LiveOutputBuffer), written by one Lua script.
-    keys: ["attempt-output:"]
-    commands: [eval, evalsha, xadd, xread, xrange, xdel, hget, hmget, hkeys, hset, hsetnx, hincrby, pexpire]
+    # The log read relay (adapters/redis.LogReadRelay): the stream of the
+    # reads of attempts' full logs every instance reads, and a stream per
+    # read that carries the log's pieces to the instance that asked.
+    keys: ["attempt-output:", "log-read:"]
+    commands: [eval, evalsha, xadd, xread, xrange, xrevrange, xdel, xlen, del, hget, hmget, hkeys, hset, hsetnx, hincrby, pexpire]
   - component: dead-letter-controller
     all_streams: true
     commands: [xrange, xtrim, xlen, del, info, xinfo|groups, xpending]

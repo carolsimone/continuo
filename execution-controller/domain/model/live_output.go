@@ -72,6 +72,11 @@ type WatchedAttempt struct {
 	// holds it, and when no instance saw it close).
 	WorkerUp        bool
 	WorkerDownSince *time.Time
+	// CustomerLog is where the customer's bucket holds the attempt's full
+	// log, as its exit record named it (empty before one did), and
+	// CustomerLogComplete whether that copy is complete.
+	CustomerLog         string
+	CustomerLogComplete bool
 }
 
 // Ended reports whether the attempt ended: its last report is succeeded,

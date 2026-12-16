@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -111,9 +112,13 @@ func (r seededReader) Put(t *testing.T, taskID uuid.UUID, attempt int, a model.W
 	if a.Status != "" {
 		status = `{"status": "` + string(a.Status) + `"}`
 	}
-	_, err := r.db.Exec(`INSERT INTO deployments (id, task_id, run_id, job_params, next_attempt_at, tenant_id, worker_id, deployed_at, last_report)
-		VALUES ($1, $2, $3, jsonb_build_object('attempt', $4::int, 'job_name', 'dbt-orders'), now(), $5, $6, $7, $8)`,
-		a.ID, taskID, uuid.New(), attempt, a.TenantID, worker, a.AcceptedAt, status)
+	var facts any
+	if a.CustomerLog != "" {
+		facts = fmt.Sprintf(`{"customer_log": %q, "customer_log_complete": %t}`, a.CustomerLog, a.CustomerLogComplete)
+	}
+	_, err := r.db.Exec(`INSERT INTO deployments (id, task_id, run_id, job_params, next_attempt_at, tenant_id, worker_id, deployed_at, last_report, facts)
+		VALUES ($1, $2, $3, jsonb_build_object('attempt', $4::int, 'job_name', 'dbt-orders'), now(), $5, $6, $7, $8, $9)`,
+		a.ID, taskID, uuid.New(), attempt, a.TenantID, worker, a.AcceptedAt, status, facts)
 	require.NoError(t, err)
 	if a.WorkerID == "" {
 		return

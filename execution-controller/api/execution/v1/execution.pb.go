@@ -860,6 +860,215 @@ func (x *AttemptEnded) GetStatus() string {
 	return ""
 }
 
+type ReadLogRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	TaskId string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// The attempt's number, counted from 0.
+	Attempt       int32 `protobuf:"varint,2,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadLogRequest) Reset() {
+	*x = ReadLogRequest{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadLogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadLogRequest) ProtoMessage() {}
+
+func (x *ReadLogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadLogRequest.ProtoReflect.Descriptor instead.
+func (*ReadLogRequest) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ReadLogRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *ReadLogRequest) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+// ReadLogResponse is one message of a ReadLog call: the header first, then
+// the log's bytes.
+type ReadLogResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Part:
+	//
+	//	*ReadLogResponse_Header
+	//	*ReadLogResponse_Data
+	Part          isReadLogResponse_Part `protobuf_oneof:"part"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadLogResponse) Reset() {
+	*x = ReadLogResponse{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadLogResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadLogResponse) ProtoMessage() {}
+
+func (x *ReadLogResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadLogResponse.ProtoReflect.Descriptor instead.
+func (*ReadLogResponse) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ReadLogResponse) GetPart() isReadLogResponse_Part {
+	if x != nil {
+		return x.Part
+	}
+	return nil
+}
+
+func (x *ReadLogResponse) GetHeader() *ReadLogHeader {
+	if x != nil {
+		if x, ok := x.Part.(*ReadLogResponse_Header); ok {
+			return x.Header
+		}
+	}
+	return nil
+}
+
+func (x *ReadLogResponse) GetData() []byte {
+	if x != nil {
+		if x, ok := x.Part.(*ReadLogResponse_Data); ok {
+			return x.Data
+		}
+	}
+	return nil
+}
+
+type isReadLogResponse_Part interface {
+	isReadLogResponse_Part()
+}
+
+type ReadLogResponse_Header struct {
+	Header *ReadLogHeader `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
+}
+
+type ReadLogResponse_Data struct {
+	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
+}
+
+func (*ReadLogResponse_Header) isReadLogResponse_Part() {}
+
+func (*ReadLogResponse_Data) isReadLogResponse_Part() {}
+
+// ReadLogHeader says which worker holds the log and where: the address of the
+// log in the customer's bucket (s3://<bucket>/<key>), whether that copy is
+// complete, and whether the worker's connection is up; while it is down, the
+// log cannot be read through continuo.
+type ReadLogHeader struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkerId      string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	WorkerUp      bool                   `protobuf:"varint,2,opt,name=worker_up,json=workerUp,proto3" json:"worker_up,omitempty"`
+	Location      string                 `protobuf:"bytes,3,opt,name=location,proto3" json:"location,omitempty"`
+	Complete      bool                   `protobuf:"varint,4,opt,name=complete,proto3" json:"complete,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadLogHeader) Reset() {
+	*x = ReadLogHeader{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadLogHeader) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadLogHeader) ProtoMessage() {}
+
+func (x *ReadLogHeader) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadLogHeader.ProtoReflect.Descriptor instead.
+func (*ReadLogHeader) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ReadLogHeader) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *ReadLogHeader) GetWorkerUp() bool {
+	if x != nil {
+		return x.WorkerUp
+	}
+	return false
+}
+
+func (x *ReadLogHeader) GetLocation() string {
+	if x != nil {
+		return x.Location
+	}
+	return ""
+}
+
+func (x *ReadLogHeader) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
+}
+
 var File_proto_execution_v1_execution_proto protoreflect.FileDescriptor
 
 const file_proto_execution_v1_execution_proto_rawDesc = "" +
@@ -923,10 +1132,23 @@ const file_proto_execution_v1_execution_proto_rawDesc = "" +
 	"\n" +
 	"down_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tdownSince\"&\n" +
 	"\fAttemptEnded\x12\x16\n" +
-	"\x06status\x18\x01 \x01(\tR\x06status2\xaf\x01\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\"C\n" +
+	"\x0eReadLogRequest\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x18\n" +
+	"\aattempt\x18\x02 \x01(\x05R\aattempt\"f\n" +
+	"\x0fReadLogResponse\x125\n" +
+	"\x06header\x18\x01 \x01(\v2\x1b.execution.v1.ReadLogHeaderH\x00R\x06header\x12\x14\n" +
+	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\x06\n" +
+	"\x04part\"\x81\x01\n" +
+	"\rReadLogHeader\x12\x1b\n" +
+	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1b\n" +
+	"\tworker_up\x18\x02 \x01(\bR\bworkerUp\x12\x1a\n" +
+	"\blocation\x18\x03 \x01(\tR\blocation\x12\x1a\n" +
+	"\bcomplete\x18\x04 \x01(\bR\bcomplete2\xf9\x01\n" +
 	"\vWorkerQuery\x12R\n" +
 	"\vListWorkers\x12 .execution.v1.ListWorkersRequest\x1a!.execution.v1.ListWorkersResponse\x12L\n" +
-	"\vWatchOutput\x12 .execution.v1.WatchOutputRequest\x1a\x19.execution.v1.OutputEvent0\x01BSZQgithub.com/carolsimone/continuo/execution-controller/api/execution/v1;executionv1b\x06proto3"
+	"\vWatchOutput\x12 .execution.v1.WatchOutputRequest\x1a\x19.execution.v1.OutputEvent0\x01\x12H\n" +
+	"\aReadLog\x12\x1c.execution.v1.ReadLogRequest\x1a\x1d.execution.v1.ReadLogResponse0\x01BSZQgithub.com/carolsimone/continuo/execution-controller/api/execution/v1;executionv1b\x06proto3"
 
 var (
 	file_proto_execution_v1_execution_proto_rawDescOnce sync.Once
@@ -940,7 +1162,7 @@ func file_proto_execution_v1_execution_proto_rawDescGZIP() []byte {
 	return file_proto_execution_v1_execution_proto_rawDescData
 }
 
-var file_proto_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_proto_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_proto_execution_v1_execution_proto_goTypes = []any{
 	(*ListWorkersRequest)(nil),    // 0: execution.v1.ListWorkersRequest
 	(*ListWorkersResponse)(nil),   // 1: execution.v1.ListWorkersResponse
@@ -953,33 +1175,39 @@ var file_proto_execution_v1_execution_proto_goTypes = []any{
 	(*AttemptAccepted)(nil),       // 8: execution.v1.AttemptAccepted
 	(*WorkerConnectionState)(nil), // 9: execution.v1.WorkerConnectionState
 	(*AttemptEnded)(nil),          // 10: execution.v1.AttemptEnded
-	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
+	(*ReadLogRequest)(nil),        // 11: execution.v1.ReadLogRequest
+	(*ReadLogResponse)(nil),       // 12: execution.v1.ReadLogResponse
+	(*ReadLogHeader)(nil),         // 13: execution.v1.ReadLogHeader
+	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
 }
 var file_proto_execution_v1_execution_proto_depIdxs = []int32{
 	2,  // 0: execution.v1.ListWorkersResponse.workers:type_name -> execution.v1.Worker
-	11, // 1: execution.v1.ListWorkersResponse.read_at:type_name -> google.protobuf.Timestamp
-	11, // 2: execution.v1.Worker.connected_since:type_name -> google.protobuf.Timestamp
-	11, // 3: execution.v1.Worker.disconnected_since:type_name -> google.protobuf.Timestamp
-	11, // 4: execution.v1.Worker.renewed_at:type_name -> google.protobuf.Timestamp
+	14, // 1: execution.v1.ListWorkersResponse.read_at:type_name -> google.protobuf.Timestamp
+	14, // 2: execution.v1.Worker.connected_since:type_name -> google.protobuf.Timestamp
+	14, // 3: execution.v1.Worker.disconnected_since:type_name -> google.protobuf.Timestamp
+	14, // 4: execution.v1.Worker.renewed_at:type_name -> google.protobuf.Timestamp
 	5,  // 5: execution.v1.OutputEvent.printed:type_name -> execution.v1.OutputPrinted
 	6,  // 6: execution.v1.OutputEvent.container_started:type_name -> execution.v1.ContainerStarted
 	7,  // 7: execution.v1.OutputEvent.container_ended:type_name -> execution.v1.ContainerEnded
 	8,  // 8: execution.v1.OutputEvent.accepted:type_name -> execution.v1.AttemptAccepted
 	9,  // 9: execution.v1.OutputEvent.connection:type_name -> execution.v1.WorkerConnectionState
 	10, // 10: execution.v1.OutputEvent.ended:type_name -> execution.v1.AttemptEnded
-	11, // 11: execution.v1.ContainerStarted.at:type_name -> google.protobuf.Timestamp
-	11, // 12: execution.v1.ContainerEnded.at:type_name -> google.protobuf.Timestamp
-	11, // 13: execution.v1.AttemptAccepted.at:type_name -> google.protobuf.Timestamp
-	11, // 14: execution.v1.WorkerConnectionState.down_since:type_name -> google.protobuf.Timestamp
-	0,  // 15: execution.v1.WorkerQuery.ListWorkers:input_type -> execution.v1.ListWorkersRequest
-	3,  // 16: execution.v1.WorkerQuery.WatchOutput:input_type -> execution.v1.WatchOutputRequest
-	1,  // 17: execution.v1.WorkerQuery.ListWorkers:output_type -> execution.v1.ListWorkersResponse
-	4,  // 18: execution.v1.WorkerQuery.WatchOutput:output_type -> execution.v1.OutputEvent
-	17, // [17:19] is the sub-list for method output_type
-	15, // [15:17] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	14, // 11: execution.v1.ContainerStarted.at:type_name -> google.protobuf.Timestamp
+	14, // 12: execution.v1.ContainerEnded.at:type_name -> google.protobuf.Timestamp
+	14, // 13: execution.v1.AttemptAccepted.at:type_name -> google.protobuf.Timestamp
+	14, // 14: execution.v1.WorkerConnectionState.down_since:type_name -> google.protobuf.Timestamp
+	13, // 15: execution.v1.ReadLogResponse.header:type_name -> execution.v1.ReadLogHeader
+	0,  // 16: execution.v1.WorkerQuery.ListWorkers:input_type -> execution.v1.ListWorkersRequest
+	3,  // 17: execution.v1.WorkerQuery.WatchOutput:input_type -> execution.v1.WatchOutputRequest
+	11, // 18: execution.v1.WorkerQuery.ReadLog:input_type -> execution.v1.ReadLogRequest
+	1,  // 19: execution.v1.WorkerQuery.ListWorkers:output_type -> execution.v1.ListWorkersResponse
+	4,  // 20: execution.v1.WorkerQuery.WatchOutput:output_type -> execution.v1.OutputEvent
+	12, // 21: execution.v1.WorkerQuery.ReadLog:output_type -> execution.v1.ReadLogResponse
+	19, // [19:22] is the sub-list for method output_type
+	16, // [16:19] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_proto_execution_v1_execution_proto_init() }
@@ -995,13 +1223,17 @@ func file_proto_execution_v1_execution_proto_init() {
 		(*OutputEvent_Connection)(nil),
 		(*OutputEvent_Ended)(nil),
 	}
+	file_proto_execution_v1_execution_proto_msgTypes[12].OneofWrappers = []any{
+		(*ReadLogResponse_Header)(nil),
+		(*ReadLogResponse_Data)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_execution_v1_execution_proto_rawDesc), len(file_proto_execution_v1_execution_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
