@@ -42,7 +42,7 @@ type Config struct {
 	// RecheckEvery is how often every check runs again once the worker has
 	// been ready. Default 4 hours.
 	RecheckEvery time.Duration
-	// JobsAtOnce is how many check Jobs run at once. Default 4.
+	// JobsAtOnce is how many check Jobs run at once. Default 8.
 	JobsAtOnce int
 	// CallTimeout bounds the Kubernetes calls of the permissions and quota
 	// checks. Default 30 seconds.
@@ -57,7 +57,7 @@ func (c Config) withDefaults() Config {
 		c.RecheckEvery = 4 * time.Hour
 	}
 	if c.JobsAtOnce <= 0 {
-		c.JobsAtOnce = 4
+		c.JobsAtOnce = 8
 	}
 	if c.CallTimeout <= 0 {
 		c.CallTimeout = 30 * time.Second

@@ -137,9 +137,11 @@ kubectl rollout restart deployment/worker -n default || {
 }
 
 # `rollout status` returns once the new pod is Ready and the old one is gone,
-# so no test reads a worker pod that is stopping.
-log_info "Waiting for the worker's rollout to complete (timeout: 120s)..."
-kubectl rollout status deployment/worker -n default --timeout=120s || {
+# so no test reads a worker pod that is stopping. A worker pod is Ready once
+# every start-up check has passed: its first run starts check Jobs (the images,
+# and one per warehouse login of every project), so the wait allows for them.
+log_info "Waiting for the worker's rollout to complete (timeout: 300s)..."
+kubectl rollout status deployment/worker -n default --timeout=300s || {
     log_error "worker rollout did not complete"
     kubectl logs -l app=worker -n default --tail=50 || true
     exit 1

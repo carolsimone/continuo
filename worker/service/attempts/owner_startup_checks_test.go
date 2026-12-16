@@ -104,3 +104,25 @@ func TestIntentsWaitForTheFirstRunAtMostItsWait(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
 	assert.Equal(t, "worker not ready, check images has not run to its end yet", rec.PlatformText)
 }
+
+// A Run held while the first run of the checks goes on is answered before
+// its start-by time: the hold ends StartByMargin before it, and the Run is
+// refused not_ready, naming the check that has not ended, rather than
+// refused start_by_passed once its time passed.
+func TestAHeldRunIsAnsweredBeforeItsStartByTime(t *testing.T) {
+	jobs := checkjobstest.NewFake()
+	release := jobs.Hold()
+	t.Cleanup(release)
+	checksSvc := startUpChecks(t, jobs, time.Hour)
+	r := startWith(t, newFakeJobs(), attempts.Config{FirstChecksWait: time.Hour, StartByMargin: 100 * time.Millisecond},
+		attempts.WithStartUpChecks(checksSvc))
+
+	in := run(1, "a-1", "job-1")
+	in.Run.StartBy = time.Now().Add(400 * time.Millisecond)
+	start := time.Now()
+	require.NoError(t, r.owner.Take(context.Background(), in))
+	rec := r.nextExit(t)
+	assert.Less(t, time.Since(start), 2*time.Second, "the hold of an hour ended at the Run's start-by time")
+	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
+	assert.Equal(t, "worker not ready, check images has not run to its end yet", rec.PlatformText)
+}

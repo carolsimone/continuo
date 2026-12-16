@@ -2225,10 +2225,13 @@ a.release-author:hover { text-decoration: underline; }
 }
 .seg-toggle button.on { background: #4f46e5; color: #fff; }
 
-/* ---- Worker card: one worker on the workers page. Its id, tenant and
-   connection pill, a line of connection facts, a line of details, then a
-   warning strip for a clock too far off or a takeover. Quiet when connected;
-   a disconnected worker carries the red rail of a failed schedule card. ---- */
+/* ---- Worker card: one worker on the workers page. Its id, tenant,
+   connection pill and, while connected, its readiness pill; a line of
+   connection facts, a line of details; a warning strip when a check keeps it
+   from work or failed again; the table of its checks; the button that runs
+   them again; then a warning strip for a clock too far off or a takeover.
+   Quiet when connected; a disconnected worker carries the red rail of a
+   failed schedule card. ---- */
 .worker-card {
   gap: 8px;
   padding: 14px 16px;
@@ -2247,6 +2250,9 @@ a.release-author:hover { text-decoration: underline; }
   font-weight: 600;
   font-size: 15px;
 }
+.worker-card__actions { display: flex; align-items: center; gap: 8px; }
+.worker-checks .nodes-error-short { max-width: 420px; }
+.worker-checks .nodes-error-full { max-width: 560px; }
 
 /* Live output panel (LiveOutputPanel): a running attempt's output, one
    .log-block per container, under a row with the container's name, start

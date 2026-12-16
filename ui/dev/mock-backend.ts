@@ -417,10 +417,21 @@ function watchOutput(call: grpc.ServerWritableStream<any, any>) {
 }
 
 // WorkerQuery answers the workers of the mock state, read at the moment the
-// state was built, and serves every attempt's live output.
+// state was built, runs a worker's checks again (each check it ran ends now,
+// with its last result), and serves every attempt's live output.
 function workerQueryHandlers(state: MockState): Record<string, Handler> {
   return {
     WatchOutput: watchOutput as unknown as Handler,
+    RunWorkerChecks: (call, callback) => {
+      const w = state.workers.find((x) => x.tenantId === call.request.tenant_id && x.workerId === call.request.worker_id);
+      if (!w) {
+        callback({ code: grpc.status.NOT_FOUND, details: `no worker ${call.request.worker_id} of tenant ${call.request.tenant_id}` });
+        return;
+      }
+      const now = new Date();
+      for (const c of w.checks) if (c.checkedAt) c.checkedAt = now;
+      callback(null, {});
+    },
     ListWorkers: (_call, callback) => callback(null, {
       read_at: timestamp(state.builtAt),
       workers: state.workers.map((w) => ({
@@ -434,10 +445,11 @@ function workerQueryHandlers(state: MockState): Record<string, Handler> {
         clock_offset_seconds: w.clockOffsetSeconds ?? 0,
         clock_offset_known: w.clockOffsetSeconds !== null,
         held_by_instance: w.heldByInstance,
-        ready: w.connected,
-        failed_check: '',
+        ready: w.ready,
+        failed_check: w.failedCheck,
         takeovers: String(w.takeovers),
         renewed_at: timestamp(w.renewedAt),
+        checks: w.checks.map((c) => ({ check: c.check, passed: c.passed, problem: c.problem, checked_at: c.checkedAt ? timestamp(c.checkedAt) : null, running: false })),
       })),
     }),
   };

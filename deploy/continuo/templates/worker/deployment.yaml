@@ -101,6 +101,13 @@ spec:
             # data, so it may receive one no worker stamped.
             - name: CONTINUO_IMAGES
               value: {{ include "continuo.validation.image" . | quote }}
+            # The validation runtime the start-up checks run in their check
+            # Jobs: the images check pulls it, and the warehouse check signs
+            # in with it with each project's warehouse logins. The worker reads
+            # the engine they check, WAREHOUSE_ENGINE, from the shared
+            # ConfigMap (validation.engine).
+            - name: VALIDATION_IMAGE
+              value: {{ include "continuo.validation.image" . | quote }}
             # The worker's rules for recipes (worker.recipes): the repositories
             # their images may come from, continuo's own and the team image
             # prefix first, the longest deadline and the size of each scratch

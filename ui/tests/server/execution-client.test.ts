@@ -113,4 +113,15 @@ describe('proto wire: execution.proto', () => {
     expect(decoded.workers[0].disconnected_since).toBeNull();
     expect(decoded.read_at.seconds).toBe('1780000060');
   });
+
+  it("carries each check's last result, and RunWorkerChecks with the worker it names", () => {
+    const list = (packageDefinition as Record<string, any>)['execution.v1.WorkerQuery'].ListWorkers;
+    const check = { check: 'warehouse', passed: false, problem: 'the login of sales (warehouse) cannot reach the warehouse',
+      checked_at: { seconds: '1780000000', nanos: 0 }, running: true };
+    const decoded = list.responseDeserialize(list.responseSerialize({ workers: [{ tenant_id: 't', worker_id: 'w', checks: [check] }] }));
+    expect(decoded.workers[0].checks[0]).toMatchObject(check);
+    const run = (packageDefinition as Record<string, any>)['execution.v1.WorkerQuery'].RunWorkerChecks;
+    expect(run, 'missing rpc method: RunWorkerChecks').toBeTruthy();
+    expect(run.requestDeserialize(run.requestSerialize({ tenant_id: 'acme', worker_id: 'edge-1' }))).toMatchObject({ tenant_id: 'acme', worker_id: 'edge-1' });
+  });
 });

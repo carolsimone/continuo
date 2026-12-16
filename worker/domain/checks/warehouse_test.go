@@ -156,9 +156,9 @@ func TestAMissingShareNamesTheLoginTheGrantAndTheGuide(t *testing.T) {
 	denied.Containers = append(denied.Containers, ended("read", 2, "ERROR op=build_from_sql on schema _candidate_worker_w: permission denied for table worker_check"))
 	problem := p.WarehouseProblem(create, []checks.JobOutcome{ok(recipe.MaskSetupContainer, "check-sql", "reach", "read"), denied},
 		ok(recipe.MaskSetupContainer, "drop"))
-	assert.Equal(t, "the login of sales (warehouse_verify) the candidate schemas are not shared: it cannot build a table in candidate schema _candidate_worker_w"+
-		" that reads the table the login of crm (warehouse) built there (the grant of deploy/WAREHOUSE-LOGINS.md): "+
-		"ERROR op=build_from_sql on schema _candidate_worker_w: permission denied for table worker_check", problem)
+	assert.Equal(t, "the login of sales (warehouse_verify) cannot build a table in candidate schema _candidate_worker_w"+
+		" that reads the table the login of crm (warehouse) built there, so the logins do not share the candidate schemas"+
+		" (the grant of deploy/WAREHOUSE-LOGINS.md): ERROR op=build_from_sql on schema _candidate_worker_w: permission denied for table worker_check", problem)
 }
 
 func TestAContainerThatCannotStartAndAJobThatDidNotEndAreNamed(t *testing.T) {

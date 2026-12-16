@@ -292,8 +292,8 @@ func (p WarehousePlan) WarehouseProblem(create JobOutcome, logins []JobOutcome, 
 		}
 		l := p.others[i]
 		if s := p.stepsProblem(l, o, []string{stepReach, stepRead}, map[string]string{
-			stepRead: "the candidate schemas are not shared: it cannot build a table in candidate schema " + schema +
-				" that reads the table " + p.creator.String() + " built there (the grant of deploy/WAREHOUSE-LOGINS.md)",
+			stepRead: "cannot build a table in candidate schema " + schema + " that reads the table " + p.creator.String() +
+				" built there, so the logins do not share the candidate schemas (the grant of deploy/WAREHOUSE-LOGINS.md)",
 		}); s != "" {
 			problems = append(problems, s)
 		}

@@ -70,8 +70,11 @@ type Config struct {
 	StopWarn time.Duration
 	// FirstChecksWait is the longest the owner holds the intents that arrive
 	// while the first run of the worker's start-up checks goes on. Default 3
-	// minutes.
+	// minutes. It stops holding StartByMargin before the earliest start-by
+	// time of a Run it holds, default 5 seconds, so a held Run is answered
+	// before its start-by time.
 	FirstChecksWait time.Duration
+	StartByMargin   time.Duration
 }
 
 // fenceKeep is how long the worker remembers a run a StopRun stopped, and
@@ -95,6 +98,7 @@ func (c Config) withDefaults() Config {
 	def(&c.StopWarn, time.Minute)
 	def(&c.StopPoll, 500*time.Millisecond)
 	def(&c.FirstChecksWait, 3*time.Minute)
+	def(&c.StartByMargin, 5*time.Second)
 	if c.CreateTries <= 0 {
 		c.CreateTries = 3
 	}
@@ -487,11 +491,14 @@ func (o *Owner) actOnIntents(ctx context.Context) {
 }
 
 // holdUntilChecked takes the intents that arrive until the first run of the
-// worker's start-up checks ended, or Config.FirstChecksWait passed, and
-// returns them, in the order taken, to be acted on then: a Run that arrives
-// while a worker that just started checks its setup waits for the checks'
-// results instead of being refused not_ready. Taking them keeps the queue
-// free, so the connector never waits on it. It returns none once ctx ended.
+// worker's start-up checks ended, and returns them, in the order taken, to be
+// acted on then: a Run that arrives while a worker that just started checks
+// its setup waits for the checks' results instead of being refused not_ready.
+// It holds them at most Config.FirstChecksWait, and stops StartByMargin
+// before the earliest start-by time of a Run it holds, so that Run is
+// answered in time, refused not_ready naming the check that has not ended if
+// the checks have not. Taking them keeps the queue free, so the connector
+// never waits on it. It returns none once ctx ended.
 func (o *Owner) holdUntilChecked(ctx context.Context) []protocol.Intent {
 	first := o.startUp.FirstRun()
 	select {
@@ -500,21 +507,28 @@ func (o *Owner) holdUntilChecked(ctx context.Context) []protocol.Intent {
 	default:
 	}
 	o.logger.Info("Holding intents until the first run of the start-up checks ends", "at_most", o.cfg.FirstChecksWait.String())
-	timer := time.NewTimer(o.cfg.FirstChecksWait)
-	defer timer.Stop()
+	until := o.now().Add(o.cfg.FirstChecksWait)
 	var held []protocol.Intent
 	for {
+		timer := time.NewTimer(max(until.Sub(o.now()), 0))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return nil
 		case <-first:
+			timer.Stop()
 			return held
 		case <-timer.C:
-			o.logger.Warn("The first run of the start-up checks has not ended; acting on the intents held", "held", len(held),
-				"waited", o.cfg.FirstChecksWait.String())
+			o.logger.Warn("The first run of the start-up checks has not ended; acting on the intents held", "held", len(held))
 			return held
 		case in := <-o.intents:
+			timer.Stop()
 			held = append(held, in)
+			if in.Run != nil && !in.Run.StartBy.IsZero() {
+				if answerBy := in.Run.StartBy.Add(-o.cfg.StartByMargin); answerBy.Before(until) {
+					until = answerBy
+				}
+			}
 		}
 	}
 }
