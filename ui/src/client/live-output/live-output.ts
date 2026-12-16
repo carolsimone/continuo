@@ -146,11 +146,20 @@ export class LiveOutput {
     c.text += shown;
     c.next = offset + bytes.length;
     if (c.text.length > this.maxChars) {
-      let kept = c.text.slice(-this.maxChars);
-      const lineEnd = kept.indexOf('\n');
-      if (lineEnd >= 0 && lineEnd < kept.length - 1) kept = kept.slice(lineEnd + 1);
-      c.text = kept;
+      c.text = newestLines(c.text, this.maxChars);
       c.cut = true;
     }
   }
+}
+
+// newestLines is the end of text, longer than maxChars, that a viewer keeps:
+// from the first line start among the last maxChars characters, or those
+// characters whole when no line starts there before the end (a line longer
+// than maxChars). It depends on the text alone, and keeping it of a text and
+// then adding more gives what keeping it of the whole text gives, so viewers
+// that took the same bytes in different chunks keep the same text.
+function newestLines(text: string, maxChars: number): string {
+  const from = text.length - maxChars;
+  const lineStart = text[from - 1] === '\n' ? from : text.indexOf('\n', from) + 1;
+  return text.slice(lineStart > 0 && lineStart < text.length ? lineStart : from);
 }

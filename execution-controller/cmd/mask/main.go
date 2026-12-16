@@ -46,6 +46,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/cmd/internal/child"
+	"github.com/carolsimone/continuo/execution-controller/cmd/internal/masking"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
@@ -59,10 +60,6 @@ const (
 // (recipe.SecretsRoot). It is no setting a recipe could change; only a test
 // build sets it otherwise (-ldflags -X).
 var secretsRoot = recipe.SecretsRoot
-
-// lineLimit is the longest piece of a line mask holds back before it writes
-// it.
-const lineLimit = 64 << 10
 
 // outputWait is how long mask waits, once its command ended, for a process
 // the command started that still holds its output.
@@ -93,7 +90,7 @@ func run(argv []string) int {
 		logger.Error("mask runs as `mask -- COMMAND [ARG...]` or `mask install DIR`", "args", argv)
 		return usageExit
 	}
-	values, err := readSecretValues(secretsRoot)
+	values, err := masking.ReadSecretValues(secretsRoot)
 	if err != nil {
 		logger.Error("mask starts no command", "error", err)
 		return failedExit
@@ -103,9 +100,9 @@ func run(argv []string) int {
 		logger.Error("mask starts no command: "+recipe.MaskPatternsEnv+" cannot be read", "error", err)
 		return failedExit
 	}
-	m := newMasker(values, patterns)
-	stdout := newMaskingWriter(os.Stdout, m, lineLimit)
-	stderr := newMaskingWriter(os.Stderr, m, lineLimit)
+	m := masking.New(values, patterns)
+	stdout := masking.NewWriter(os.Stdout, m, masking.LineLimit)
+	stderr := masking.NewWriter(os.Stderr, m, masking.LineLimit)
 	cmd := exec.Command(command[0], command[1:]...) //nolint:gosec // G204: the container's own command, which the worker's policy file checked
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 	cmd.WaitDelay = outputWait

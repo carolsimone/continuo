@@ -1,4 +1,4 @@
-package main
+package masking
 
 import (
 	"fmt"
@@ -9,11 +9,12 @@ import (
 )
 
 // BenchmarkMaskOutput writes 10 MB of dbt-like output (table rows and log
-// lines) through a masking writer holding the five values of a warehouse
-// Secret and one extra pattern ("masked"), and through a plain copy, what a
-// container's output costs without mask ("plain"). Run it with:
+// lines) through a Writer, with mask's line limit (LineLimit), holding the
+// five values of a warehouse Secret and one extra pattern ("masked"), and
+// through a plain copy, what a container's output costs without mask
+// ("plain"). Run it with:
 //
-//	cd execution-controller && go test ./cmd/mask -run '^$' -bench BenchmarkMaskOutput -count 10 -benchmem
+//	cd execution-controller && go test ./cmd/internal/masking -run '^$' -bench BenchmarkMaskOutput -count 10 -benchmem
 func BenchmarkMaskOutput(b *testing.B) {
 	var sb strings.Builder
 	for i := 0; sb.Len() < 10<<20; i++ {
@@ -25,7 +26,7 @@ func BenchmarkMaskOutput(b *testing.B) {
 	}
 	output := []byte(sb.String())
 	values := []string{"db.acme.internal", "5432", "continuo_dbt", "continuo_wh_service_1", "local-continuo_wh_service_1"}
-	m := newMasker(values, []*regexp.Regexp{regexp.MustCompile(`tok-[0-9a-f]{32}`)})
+	m := New(values, []*regexp.Regexp{regexp.MustCompile(`tok-[0-9a-f]{32}`)})
 	chunk := 32 << 10
 	b.Run("plain", func(b *testing.B) {
 		b.SetBytes(int64(len(output)))
@@ -38,7 +39,7 @@ func BenchmarkMaskOutput(b *testing.B) {
 	b.Run("masked", func(b *testing.B) {
 		b.SetBytes(int64(len(output)))
 		for b.Loop() {
-			w := newMaskingWriter(io.Discard, m, lineLimit)
+			w := NewWriter(io.Discard, m, LineLimit)
 			for i := 0; i < len(output); i += chunk {
 				_, _ = w.Write(output[i:min(i+chunk, len(output))])
 			}

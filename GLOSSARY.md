@@ -287,7 +287,7 @@ The lines a running attempt's containers print, shown to users as they are print
 _Avoid_: live log, log stream, tail
 
 **Masking**:
-Replacing each secret value in the lines a Job prints, inside the Job's own pod, before a line leaves it. continuo's `mask` program does it: every container that receives a secret runs its command under `mask`, which reads the values of that container's secrets and the extra patterns the tenant's worker settings give, and writes each match as `[MASKED]`. The worker refuses a recipe that runs a container with a secret role outside `mask`.
+Replacing each secret value in the lines a Job prints, inside the Job's own pod, before a line leaves it. continuo's `mask` program does it: every container that receives a secret runs its command under `mask`, which reads the values of that container's secrets and the extra patterns the tenant's worker settings give, and writes each match as `[MASKED]`. continuo-dbt masks its termination message the same way, since that message leaves the pod without passing through `mask`. The worker refuses a recipe that runs a container with a secret role outside `mask`.
 _Avoid_: redaction (the markers continuo puts over credentials and email addresses in text it already holds), scrubbing, sanitising
 
 **Customer bucket**:

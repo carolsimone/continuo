@@ -1,4 +1,4 @@
-package main
+package masking
 
 import (
 	"bytes"
@@ -16,13 +16,13 @@ import (
 
 const password = "S3cr3t!pa ss/word" //nolint:gosec // G101: a made-up value the tests mask, no credential
 
-func newTestMasker(t *testing.T, values []string, patterns ...string) *masker {
+func newTestMasker(t *testing.T, values []string, patterns ...string) *Masker {
 	t.Helper()
 	var compiled []*regexp.Regexp
 	for _, p := range patterns {
 		compiled = append(compiled, regexp.MustCompile(p))
 	}
-	return newMasker(values, compiled)
+	return New(values, compiled)
 }
 
 func TestTheMaskerReplacesAValueAndItsEncodedForms(t *testing.T) {
@@ -37,7 +37,7 @@ func TestTheMaskerReplacesAValueAndItsEncodedForms(t *testing.T) {
 		"path escaped":      url.PathEscape(password),
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := m.mask("connecting with "+form+" to the warehouse", 0)
+			got := m.Mask("connecting with " + form + " to the warehouse")
 			assert.Equal(t, "connecting with [MASKED] to the warehouse", got)
 		})
 	}
@@ -48,7 +48,7 @@ func TestTheMaskerFindsAValueInsideALongerBase64Text(t *testing.T) {
 	for _, prefix := range []string{"user:", "a user:", "the user:"} {
 		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
 			blob := enc.EncodeToString([]byte(prefix + password + "@db.acme.internal"))
-			got := m.mask("Authorization: Basic "+blob, 0)
+			got := m.Mask("Authorization: Basic " + blob)
 			assert.Contains(t, got, "[MASKED]", "prefix %q", prefix)
 			// No run of the value's encoding is left that decodes back to the value.
 			assert.NotContains(t, got, enc.EncodeToString([]byte(password))[:8], "prefix %q", prefix)
@@ -58,28 +58,28 @@ func TestTheMaskerFindsAValueInsideALongerBase64Text(t *testing.T) {
 
 func TestTheMaskerLeavesAValueShorterThanEightCharactersAlone(t *testing.T) {
 	m := newTestMasker(t, []string{"5432", "postgres", "1234567"})
-	assert.Equal(t, "host db:5432, user [MASKED], pin 1234567", m.mask("host db:5432, user postgres, pin 1234567", 0))
+	assert.Equal(t, "host db:5432, user [MASKED], pin 1234567", m.Mask("host db:5432, user postgres, pin 1234567"))
 }
 
 func TestTheMaskerMasksAPasswordThatHoldsTheUserNameWhole(t *testing.T) {
 	m := newTestMasker(t, []string{"continuo_wh_service_1", "local-continuo_wh_service_1"})
-	assert.Equal(t, "login [MASKED] with [MASKED]", m.mask("login continuo_wh_service_1 with local-continuo_wh_service_1", 0))
+	assert.Equal(t, "login [MASKED] with [MASKED]", m.Mask("login continuo_wh_service_1 with local-continuo_wh_service_1"))
 }
 
 func TestTheMaskerMasksAValueWithAndWithoutItsTrailingNewline(t *testing.T) {
 	m := newTestMasker(t, []string{password + "\n"})
-	assert.Equal(t, "a [MASKED] b", m.mask("a "+password+" b", 0))
-	assert.Equal(t, "a [MASKED]b", m.mask("a "+password+"\nb", 0))
+	assert.Equal(t, "a [MASKED] b", m.Mask("a "+password+" b"))
+	assert.Equal(t, "a [MASKED]b", m.Mask("a "+password+"\nb"))
 }
 
 func TestTheMaskerMasksEveryMatchOfAnExtraPattern(t *testing.T) {
 	m := newTestMasker(t, nil, `tok-[0-9a-f]{6}`)
-	assert.Equal(t, "first [MASKED], then [MASKED].", m.mask("first tok-12ab3f, then tok-ffffff.", 0))
+	assert.Equal(t, "first [MASKED], then [MASKED].", m.Mask("first tok-12ab3f, then tok-ffffff."))
 }
 
 func TestAWriterMasksASecretSplitAcrossTwoWrites(t *testing.T) {
 	var out bytes.Buffer
-	w := newMaskingWriter(&out, newTestMasker(t, []string{password}), 1<<16)
+	w := NewWriter(&out, newTestMasker(t, []string{password}), 1<<16)
 	line := "dbt connects with " + password + "\n"
 	cut := strings.Index(line, password) + 4
 	_, err := w.Write([]byte(line[:cut]))
@@ -92,7 +92,7 @@ func TestAWriterMasksASecretSplitAcrossTwoWrites(t *testing.T) {
 
 func TestAWriterWritesEachLineOnceItEnds(t *testing.T) {
 	var out bytes.Buffer
-	w := newMaskingWriter(&out, newTestMasker(t, []string{password}), 1<<16)
+	w := NewWriter(&out, newTestMasker(t, []string{password}), 1<<16)
 	_, err := w.Write([]byte("one\ntwo " + password + "\nthree"))
 	require.NoError(t, err)
 	assert.Equal(t, "one\ntwo [MASKED]\n", out.String(), "a line with no newline yet waits")
@@ -104,7 +104,7 @@ func TestAWriterCutsALongLineWithoutCuttingASecret(t *testing.T) {
 	const limit = 64
 	for offset := 0; offset < limit+len(password); offset++ {
 		var out bytes.Buffer
-		w := newMaskingWriter(&out, newTestMasker(t, []string{password}), limit)
+		w := NewWriter(&out, newTestMasker(t, []string{password}), limit)
 		text := strings.Repeat("x", offset) + password + strings.Repeat("y", 3*limit)
 		for i := 0; i < len(text); i += 7 {
 			_, err := w.Write([]byte(text[i:min(i+7, len(text))]))
@@ -133,13 +133,13 @@ func TestTheSecretsAreReadFromEveryRoleFolderAsKubernetesLaysThemOut(t *testing.
 			require.NoError(t, os.Symlink(filepath.Join("..data", key), filepath.Join(dir, key)))
 		}
 	}
-	values, err := readSecretValues(root)
+	values, err := ReadSecretValues(root)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"pg-password-1", "5432", "api-token-123"}, values)
 }
 
 func TestAMissingSecretsFolderIsAnError(t *testing.T) {
-	_, err := readSecretValues(filepath.Join(t.TempDir(), "absent"))
+	_, err := ReadSecretValues(filepath.Join(t.TempDir(), "absent"))
 	require.Error(t, err)
 }
 
@@ -147,7 +147,7 @@ func TestAMissingSecretsFolderIsAnError(t *testing.T) {
 // either covers becomes one [MASKED], and no tail of the later one is left.
 func TestTheMaskerMasksOverlappingSecretsWhole(t *testing.T) {
 	m := newTestMasker(t, []string{"12345678", "5678ABCDEFGH"})
-	assert.Equal(t, "x [MASKED] y", m.mask("x 12345678ABCDEFGH y", 0))
+	assert.Equal(t, "x [MASKED] y", m.Mask("x 12345678ABCDEFGH y"))
 }
 
 // A secret of several lines, such as a private key (a made-up block here), is masked line by line,
@@ -157,15 +157,15 @@ func TestTheMaskerMasksEachLineOfAMultiLineSecretAndItsJSONForm(t *testing.T) {
 	key := "-----BEGIN TEST BLOCK-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nk9w0BAQEFAASCBKcwggSjAgEAAoIBAQ\n-----END TEST BLOCK-----\n"
 	m := newTestMasker(t, []string{key})
 	var out bytes.Buffer
-	w := newMaskingWriter(&out, m, 1<<16)
+	w := NewWriter(&out, m, 1<<16)
 	_, err := w.Write([]byte("key:\n" + key))
 	require.NoError(t, err)
 	require.NoError(t, w.Flush())
 	assert.Equal(t, "key:\n[MASKED]\n[MASKED]\n[MASKED]\n[MASKED]\n", out.String())
 
 	quoted := `{"private_key": "-----BEGIN TEST BLOCK-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nk9w0BAQEFAASCBKcwggSjAgEAAoIBAQ\n-----END TEST BLOCK-----\n"}`
-	assert.Equal(t, `{"private_key": "[MASKED]"}`, m.mask(quoted, 0))
-	assert.Equal(t, `{"password": "[MASKED]"}`, newTestMasker(t, []string{`pa"ss\word1`}).mask(`{"password": "pa\"ss\\word1"}`, 0))
+	assert.Equal(t, `{"private_key": "[MASKED]"}`, m.Mask(quoted))
+	assert.Equal(t, `{"password": "[MASKED]"}`, newTestMasker(t, []string{`pa"ss\word1`}).Mask(`{"password": "pa\"ss\\word1"}`))
 }
 
 // A line with no line break that secrets cover end to end is still written
@@ -173,7 +173,7 @@ func TestTheMaskerMasksEachLineOfAMultiLineSecretAndItsJSONForm(t *testing.T) {
 // one.
 func TestAWriterCutsALineThatSecretsCoverEndToEnd(t *testing.T) {
 	var out bytes.Buffer
-	w := newMaskingWriter(&out, newTestMasker(t, []string{"aaaaaaaa"}), 64)
+	w := NewWriter(&out, newTestMasker(t, []string{"aaaaaaaa"}), 64)
 	_, err := w.Write([]byte(strings.Repeat("a", 4096)))
 	require.NoError(t, err)
 	assert.NotEmpty(t, out.String(), "a piece is written before the line ends")
@@ -195,7 +195,7 @@ func TestAWriterCutAtACoveredStartLeaksNoTailOfALaterSecret(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
-			w := newMaskingWriter(&out, newTestMasker(t, c.secrets), 16)
+			w := NewWriter(&out, newTestMasker(t, c.secrets), 16)
 			for _, s := range c.writes {
 				_, err := w.Write([]byte(s))
 				require.NoError(t, err)
@@ -213,7 +213,7 @@ func TestAWriterCutAtACoveredStartLeaksNoTailOfALaterSecret(t *testing.T) {
 // overlap.
 func TestAPatternMatchThatHoldsASecretIsMaskedWhole(t *testing.T) {
 	m := newTestMasker(t, []string{"abcdefgh"}, `abcdefgh-[0-9]+`)
-	assert.Equal(t, "id [MASKED] done", m.mask("id abcdefgh-123456 done", 0))
+	assert.Equal(t, "id [MASKED] done", m.Mask("id abcdefgh-123456 done"))
 	m = newTestMasker(t, nil, `tok-[a-z]+`, `[a-z]+-42`)
-	assert.Equal(t, "x [MASKED] y", m.mask("x tok-abc-42 y", 0))
+	assert.Equal(t, "x [MASKED] y", m.Mask("x tok-abc-42 y"))
 }

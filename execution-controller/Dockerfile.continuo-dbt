@@ -32,9 +32,9 @@ COPY worker/go.mod worker/go.sum ./worker/
 # Download dependencies into an image layer keyed on the go.mod files.
 RUN go mod download
 
-# The programs import only pkg/domain/model, pkg/recipe, pkg/warehouse and
-# cmd/internal/child, so only their own folders and those packages are copied:
-# the image rebuilds only when one of them changes
+# The programs import only pkg/domain/model, pkg/recipe, pkg/warehouse,
+# cmd/internal/child and cmd/internal/masking, so only their own folders and
+# those packages are copied: the image rebuilds only when one of them changes
 # (TestTheImageCopiesEveryPackageOfPkgTheProgramImports in cmd/continuo-dbt and
 # TestTheImageBuildsMaskWithEveryPackageItImports in cmd/mask fail on an import
 # this list misses).
@@ -42,6 +42,7 @@ COPY pkg/domain/model/ ./pkg/domain/model/
 COPY pkg/recipe/ ./pkg/recipe/
 COPY pkg/warehouse/ ./pkg/warehouse/
 COPY execution-controller/cmd/internal/child/ ./execution-controller/cmd/internal/child/
+COPY execution-controller/cmd/internal/masking/ ./execution-controller/cmd/internal/masking/
 COPY execution-controller/cmd/continuo-dbt/ ./execution-controller/cmd/continuo-dbt/
 COPY execution-controller/cmd/mask/ ./execution-controller/cmd/mask/
 
