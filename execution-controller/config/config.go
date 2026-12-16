@@ -215,10 +215,10 @@ func releaseVersion(v *pkgconfig.Validator) string {
 	return raw
 }
 
-// tenantJobShares reads TENANT_JOB_SHARES, one JSON object of tenant to Job
-// share and nothing after it, each a whole number of at least minTenantJobShare; unset names no
-// share. Any other value is a validation failure naming the key, and the
-// shares read are none.
+// tenantJobShares reads TENANT_JOB_SHARES, one JSON object, with nothing after
+// it, of tenant to Job share, each share a whole number of at least
+// minTenantJobShare; unset names no share. Any other value is a validation
+// failure naming the key, and the shares read are none.
 func tenantJobShares(v *pkgconfig.Validator) map[string]int {
 	raw := strings.TrimSpace(os.Getenv("TENANT_JOB_SHARES"))
 	shares := map[string]int{}
@@ -228,7 +228,7 @@ func tenantJobShares(v *pkgconfig.Validator) map[string]int {
 	var read map[string]any
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.UseNumber()
-	if err := dec.Decode(&read); err != nil || read == nil || !errors.Is(dec.Decode(&struct{}{}), io.EOF) {
+	if err := dec.Decode(&read); err != nil || read == nil || !nothingFollows(dec) {
 		v.Add(fmt.Sprintf("TENANT_JOB_SHARES (invalid value %q: expected a JSON object of tenant to a whole number of at least %d)", raw, minTenantJobShare))
 		return map[string]int{}
 	}
@@ -242,4 +242,10 @@ func tenantJobShares(v *pkgconfig.Validator) map[string]int {
 		shares[tenant] = share
 	}
 	return shares
+}
+
+// nothingFollows reports whether dec has read the whole input: no value, and
+// no stray delimiter, follows what it decoded.
+func nothingFollows(dec *json.Decoder) bool {
+	return errors.Is(dec.Decode(&struct{}{}), io.EOF)
 }

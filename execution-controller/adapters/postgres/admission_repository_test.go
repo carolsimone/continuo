@@ -70,8 +70,9 @@ func TestAdmission_ReserveNext_FairOrder(t *testing.T) {
 
 	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 4, anyRoom)
 	require.NoError(t, err)
-	// Lanes alternate (candidate, production); in production, run B takes its
-	// first turn before run A's second, although A's rows are older.
+	// Lanes alternate, the row due first going first in each turn (a1, r1, then
+	// r2, b1); in production, run B takes its first turn before run A's second,
+	// although A's rows are older.
 	assert.ElementsMatch(t, []uuid.UUID{r1, a1, r2, b1}, ids)
 	for _, id := range ids {
 		assert.Equal(t, "reserved", statusOf(t, db, id))
@@ -478,4 +479,19 @@ func TestAdmission_HeldByTenant_CountsASeedLoadAndItsDropAsOneJob(t *testing.T) 
 
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{"acme": 2}, held, "the drop and the other running attempt")
+}
+
+// When one row fits and a candidate row has waited longer than every
+// production row, the candidate row goes first.
+func TestAdmission_ReserveNext_AnOlderCandidateRowGoesFirstWhenOneFits(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	now := time.Now()
+	seedProduction(t, db, uuid.New(), now.Add(-5*time.Minute))
+	candidate := seedCandidate(t, db, "rel-old", now.Add(-10*time.Minute))
+
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 1, anyRoom)
+
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{candidate}, ids)
 }

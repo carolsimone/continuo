@@ -58,9 +58,9 @@ func (r *admissionRepository) HeldByTenant(ctx context.Context) (map[string]int,
 		SELECT d.tenant_id, count(*) AS held
 		FROM deployments d
 		WHERE d.status = ANY($1)
-		  AND NOT EXISTS (SELECT 1 FROM deployments dd
-		                  WHERE dd.mode = $2 AND dd.status = ANY($1)
-		                    AND dd.job_params->>'drop_for' = d.id::text)
+		  AND NOT EXISTS (SELECT 1 FROM deployments drops
+		                  WHERE drops.mode = $2 AND drops.status = ANY($1)
+		                    AND drops.job_params->>'drop_for' = d.id::text)
 		GROUP BY d.tenant_id`, inFlight(), string(model.ModeDependentsDrop)); err != nil {
 		return nil, fmt.Errorf("count the deployments each tenant holds: %w", err)
 	}

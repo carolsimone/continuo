@@ -18,8 +18,9 @@ type AdmissionRepository interface {
 	// It fails when the record does not exist.
 	LockScope(ctx context.Context, scope string) error
 	// HeldByTenant counts, by tenant, the deployments holding Job capacity
-	// (reserved, starting, running, terminating). A tenant that holds none is
-	// left out.
+	// (reserved, starting, running, terminating), but for a seed load whose
+	// dependents drop holds Job capacity: the drop runs in its place, so the two
+	// count as one Job. A tenant that holds none is left out.
 	HeldByTenant(ctx context.Context) (map[string]int, error)
 	// WorkerOffers returns, by tenant, the Job capacity its worker offered in
 	// the Hello of the connection that last took its lease, for the worker a
@@ -28,12 +29,12 @@ type AdmissionRepository interface {
 	WorkerOffers(ctx context.Context) (map[string]int, error)
 	// ReserveNext moves up to limit due pending deployments to reserved, no
 	// more of a tenant than rooms gives it, and returns their ids. Within a
-	// tenant, production and candidate deployments alternate; within
-	// production, runs (run_id) take turns, and within candidates, releases
-	// (release_id) take turns; within one run or release the earliest due
-	// goes first. Tenants take turns by the Jobs each holds: a tenant's k-th
-	// row in that order ranks its held Jobs plus k, the lowest rank goes
-	// first, and a tie goes to the row due first.
+	// tenant, production and candidate deployments alternate, the earliest due
+	// first within a turn; within production, runs (run_id) take turns, and
+	// within candidates, releases (release_id) take turns; within one run or
+	// release the earliest due goes first. Tenants take turns by the Jobs each
+	// holds: a tenant's k-th row in that order ranks its held Jobs plus k, the
+	// lowest rank goes first, and a tie goes to the row due first.
 	ReserveNext(ctx context.Context, limit int, rooms model.ClaimRooms) ([]uuid.UUID, error)
 	// LoadReserved returns the reserved deployment id, locked for the rest of
 	// the transaction, or sql.ErrNoRows when it is not reserved or another
