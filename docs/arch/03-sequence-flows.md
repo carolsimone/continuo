@@ -35,7 +35,7 @@ sequenceDiagram
   EC->>R: publish task.status.updated:v1 (queued)
   R->>ST: consume task.status.updated:v1 (run-controller-task-status-updated)
   Note over ST: AttemptReportHandler → Run.RecordAttemptReport: attempt 0 dispatched → queued (next check in 30 min), task queued, progress clock stamped
-  Note over EC: deployer.Dispatcher claim — lock admission_capacity, count the Job capacity in use,<br/>mark due rows reserved, commit (pending → reserved)
+  Note over EC: deployer.Dispatcher claim — lock admission_capacity, count the Job capacity each tenant holds,<br/>mark due rows reserved within MAX_CONCURRENT_JOBS and each tenant's Job capacity, tenants in turn, commit (pending → reserved)
   Note over EC: launch, one transaction per row — handed to the tenant's worker (Flow 17): the recipe of its Job, labelled task-id and attempt,<br/>TASK_ATTEMPT in the pod env, activeDeadlineSeconds = start timeout + timeout_seconds, written in a Run intent<br/>reserved → starting (the launch writes no outbox row)
   Note over EC: the worker creates the Job and reports when its main container has started:<br/>starting → running + the running report, one transaction
   EC->>R: publish task.status.updated:v1 (running)
@@ -853,10 +853,10 @@ sequenceDiagram
 
   Note over EC: Phase 4 — self-contained validation (one empty-build Job per node, gated in dependency order)
   R->>EC: consume validation.requested:v1
-  Note over EC: 1 tx: per node → deployments (mode=validation), under the envelope's tenant, gated<br/>+ schema Job try 1 (schema_create: ensure_schema on _candidate_{id}) and its Run intent to the tenant's worker<br/>(inbound dedup is per-release; no transaction waits for the schema Job)
+  Note over EC: 1 tx: per node → deployments (mode=validation), under the envelope's tenant, gated<br/>+ schema Job try 1 (schema_create: ensure_schema on _candidate_{id}), pending until the dispatcher claims it for the tenant's worker<br/>(inbound dedup is per-release; no transaction waits for the schema Job)
   Note over EC: the worker's exit record of the schema Job → the gate opens: roots → pending, nodes with upstreams → blocked<br/>a failed try → the next, 5 s then 10 s later (dispatcher hands it to the worker)<br/>3 failed tries, or 1 the worker refused → every node skipped, validation.result:v1 kind=complete {candidate_schema_not_created, recipe_refused when refused, error_detail}<br/>→ release-controller rejects candidate_schema_not_created, or recipe_refused (not healable, no remediation)
   loop claim pending rows, launch them, unblocking downstream as upstreams settle ok
-    Note over EC: claim — lock admission_capacity, count the Job capacity in use, mark due rows reserved (candidate and production rows alternate, releases take turns)<br/>launch, one transaction per row — the node's recipe (LegRecipe) and file places go into a Run intent for the tenant's worker, reserved → starting
+    Note over EC: claim — lock admission_capacity, count the Job capacity each tenant holds, mark due rows reserved (per tenant candidate and production rows alternate, releases take turns, the tenant holding fewer Jobs first)<br/>launch, one transaction per row — the node's recipe (LegRecipe) and file places go into a Run intent for the tenant's worker, reserved → starting
     Note over EC: build_from_sql (changed dbt node): the worker's stage-in step stages the node's compiled SQL at /candidate/compiled.sql,<br/>the runtime container (no storage keys) points each table of CANDIDATE_TABLES at the candidate schema, refuses anything but one read query,<br/>then CREATE TABLE {candidate}.{table} AS (SQL) WITH NO DATA<br/>(TABLE_NAME = the node's relation_name when set, else its table_name, for every op)<br/>build_from_columns (changed python node): the worker stages the spec (declared reads + output columns) at /candidate/spec.json → EXPLAINs each read pointed at the candidate schema, creates the empty typed table from the spec<br/>check_binds (changed dbt-test node): staged like build_from_sql, but EXPLAINs the query against the candidate schema and creates nothing<br/>a staged file that is not stored fails the node candidate_object_missing at the stage-in step<br/>check_seed (a seed the seed build created with no rows): the worker stages its seed check file at /candidate/seed.json →<br/>confirms the table holds no row, checks each CSV value against its column's type, writes nothing<br/>build_from_prod: single validation container, no file → build an empty table shaped like the prod table<br/>(unchanged upstreams of every kind, unchanged seeds included, that production holds use build_from_prod)<br/>a table production lacks is rebuilt from its own code by the op of its kind, with its own project's login
     Note over EC: the worker creates and follows the Job, reports the main container's start (starting → running)<br/>a start error or the start timeout ends the Job, and its exit record says why<br/>the node then fails
     EC->>S3: store the runner's log the worker delivers (outside any transaction)
@@ -1741,7 +1741,7 @@ sequenceDiagram
   W->>K: update identity Secret (tls.key, tls.crt)
   W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection)
   EC->>EC: Judge: worker matches the certificate, the current protocol, same minor version or the one before
-  EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
+  EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, Job capacity, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
   PG-->>EC: epoch, done_up_to, now()
   EC-->>W: Welcome(epoch, done up to)
   W->>EC: snapshot: Progress(snapshot) per attempt it holds, Exit of each sealed record not stored, then SnapshotDone (Flow 18)

@@ -107,3 +107,13 @@ func TestRequiredColumns_CoverTheWorkerRemovalsAndTakeovers(t *testing.T) {
 		}
 	}
 }
+
+// Every claim reads the Job capacity each worker offered, and every lease
+// take writes it, so an execution database without it stops
+// execution-controller at startup instead of failing every claim and every
+// worker's connection.
+func TestRequiredColumns_CoverTheWorkersJobCapacity(t *testing.T) {
+	if !strings.Contains(strings.Join(RequiredColumns, ","), "worker_connections.job_capacity") {
+		t.Fatalf("RequiredColumns = %v, want worker_connections.job_capacity", RequiredColumns)
+	}
+}

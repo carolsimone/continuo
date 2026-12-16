@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -66,10 +68,11 @@ func TestAdmission_ReserveNext_FairOrder(t *testing.T) {
 	r2 := seedCandidate(t, db, "rel-fair", now.Add(-4*time.Minute))
 	notDue := seedProduction(t, db, uuid.New(), now.Add(time.Hour))
 
-	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 4)
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 4, anyRoom)
 	require.NoError(t, err)
-	// Lanes alternate (candidate, production); in production, run B takes its
-	// first turn before run A's second, although A's rows are older.
+	// Lanes alternate, the row due first going first in each turn (a1, r1, then
+	// r2, b1); in production, run B takes its first turn before run A's second,
+	// although A's rows are older.
 	assert.ElementsMatch(t, []uuid.UUID{r1, a1, r2, b1}, ids)
 	for _, id := range ids {
 		assert.Equal(t, "reserved", statusOf(t, db, id))
@@ -92,23 +95,12 @@ func TestReserveNext_SkipsAFencedRunsRows(t *testing.T) {
 	_, err := db.Exec(`INSERT INTO cancelled_runs (run_id) VALUES ($1)`, fenced)
 	require.NoError(t, err)
 
-	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 10)
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 10, anyRoom)
 
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []uuid.UUID{o1, c1}, ids)
 	assert.Equal(t, "pending", statusOf(t, db, f1))
 	assert.Equal(t, "pending", statusOf(t, db, f2))
-}
-
-func TestAdmission_CountInFlight(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
-	for _, s := range []string{"pending", "blocked", "reserved", "starting", "running", "done", "failed", "skipped"} {
-		setStatus(t, db, seedProduction(t, db, uuid.New(), time.Now()), s, 0)
-	}
-	n, err := postgres.NewAdmissionRepository(db, testLogger()).CountInFlight(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, 3, n)
 }
 
 func TestAdmission_LockScope_SerialisesClaimers(t *testing.T) {
@@ -270,9 +262,9 @@ func TestRepo_FactsAndTerminatingSurviveAReload(t *testing.T) {
 	require.NoError(t, db.Get(&class, `SELECT facts->>'failure_class' FROM deployments WHERE id = $1`, dep.ID()))
 	assert.Equal(t, "timeout", class)
 
-	n, err := postgres.NewAdmissionRepository(db, testLogger()).CountInFlight(ctx)
+	held, err := postgres.NewAdmissionRepository(db, testLogger()).HeldByTenant(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 1, n, "a terminating row counts against Job capacity")
+	assert.Equal(t, map[string]int{dep.TenantID(): 1}, held, "a terminating row counts against Job capacity")
 }
 
 // A row whose attempt was never observed stores no facts.
@@ -290,4 +282,216 @@ func TestRepo_UnobservedRowStoresNoFacts(t *testing.T) {
 	var facts sql.NullString
 	require.NoError(t, db.Get(&facts, `SELECT facts::text FROM deployments WHERE id = $1`, dep.ID()))
 	assert.False(t, facts.Valid, "facts stay NULL until something is observed")
+}
+
+// seedProductionOf inserts a pending production row of tenant and run runID,
+// due at due.
+func seedProductionOf(t *testing.T, db *sqlx.DB, tenant string, runID uuid.UUID, due time.Time) uuid.UUID {
+	t.Helper()
+	id := seedProduction(t, db, runID, due)
+	_, err := db.Exec(`UPDATE deployments SET tenant_id = $2 WHERE id = $1`, id, tenant)
+	require.NoError(t, err)
+	return id
+}
+
+// seedCandidateOf inserts a pending validation row of tenant and release
+// releaseID, due at due.
+func seedCandidateOf(t *testing.T, db *sqlx.DB, tenant, releaseID string, due time.Time) uuid.UUID {
+	t.Helper()
+	id := seedCandidate(t, db, releaseID, due)
+	_, err := db.Exec(`UPDATE deployments SET tenant_id = $2 WHERE id = $1`, id, tenant)
+	require.NoError(t, err)
+	return id
+}
+
+// anyRoom lets a claim give every tenant as many rows as it asks for.
+var anyRoom = model.ClaimRooms{Others: 1000}
+
+func TestAdmission_HeldByTenant(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	for _, s := range []string{"pending", "blocked", "gated", "reserved", "starting", "running", "terminating", "done", "failed", "skipped"} {
+		setStatus(t, db, seedProductionOf(t, db, "acme", uuid.New(), time.Now()), s, 0)
+	}
+	setStatus(t, db, seedProductionOf(t, db, "globex", uuid.New(), time.Now()), "running", 0)
+	seedProductionOf(t, db, "initech", uuid.New(), time.Now())
+
+	held, err := postgres.NewAdmissionRepository(db, testLogger()).HeldByTenant(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"acme": 4, "globex": 1}, held, "a tenant that holds no Job capacity is left out")
+}
+
+// takeOffering takes the lease of id's worker for a connection whose Hello
+// offered capacity Jobs, and releases it when closed is set.
+func takeOffering(t *testing.T, db *sqlx.DB, id workerconn.Identity, capacity uint32, closed bool) {
+	t.Helper()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	lease, _, err := repo.Take(context.Background(), workerconn.Taking{Identity: id, Instance: "ec-1", JobCapacity: capacity}, 45*time.Second)
+	require.NoError(t, err)
+	if closed {
+		require.NoError(t, repo.Release(context.Background(), "ec-1", lease, workerconn.DisconnectWorkerClosed))
+	}
+}
+
+// A tenant's offer is the Job capacity said in the last Hello of the worker a
+// launch hands the tenant's work to: a connected worker before one with no
+// connection. A Hello that named no capacity, and a removed worker, offer
+// nothing.
+func TestAdmission_WorkerOffers(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	takeOffering(t, db, workerconn.Identity{TenantID: "acme", WorkerID: "worker"}, 8, false)
+	takeOffering(t, db, workerconn.Identity{TenantID: "acme", WorkerID: "worker"}, 3, true)
+	takeOffering(t, db, workerconn.Identity{TenantID: "globex", WorkerID: "worker"}, 0, false)
+	takeOffering(t, db, workerconn.Identity{TenantID: "initech", WorkerID: "old"}, 40, true)
+	takeOffering(t, db, workerconn.Identity{TenantID: "initech", WorkerID: "new"}, 5, false)
+	umbrella := workerconn.Identity{TenantID: "umbrella", WorkerID: "worker"}
+	takeOffering(t, db, umbrella, 9, false)
+	removeWorker(t, db, umbrella)
+
+	offers, err := postgres.NewAdmissionRepository(db, testLogger()).WorkerOffers(ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"acme": 3, "initech": 5}, offers)
+	worker, found, err := postgres.NewWorkerIntentRepository(db).WorkerOf(ctx, "initech")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "new", worker, "the offer is that of the worker a launch picks")
+}
+
+// A claim gives no tenant more rows than its room, and a tenant the rooms do
+// not name up to Others.
+func TestAdmission_ReserveNext_KeepsEachTenantWithinItsRoom(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	now := time.Now()
+	var acme, globex []uuid.UUID
+	for i := range 5 {
+		acme = append(acme, seedProductionOf(t, db, "acme", uuid.New(), now.Add(-time.Duration(10-i)*time.Minute)))
+		globex = append(globex, seedProductionOf(t, db, "globex", uuid.New(), now.Add(-time.Duration(10-i)*time.Minute)))
+	}
+	initech := seedProductionOf(t, db, "initech", uuid.New(), now.Add(-time.Minute))
+	rooms := model.ClaimRooms{Tenants: []model.TenantRoom{{Tenant: "acme", Room: 2}, {Tenant: "globex", Held: 7, Room: 0}}, Others: 1}
+
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 50, rooms)
+
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uuid.UUID{acme[0], acme[1], initech}, ids)
+}
+
+// Tenants take turns by the Jobs each holds: the k-th due row of a tenant that
+// holds h Jobs ranks h+k, so the tenant holding fewer goes first, and a tie
+// goes to the row due first.
+func TestAdmission_ReserveNext_ServesTheTenantHoldingFewerFirst(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	now := time.Now()
+	var acme, globex []uuid.UUID
+	for i := range 3 {
+		acme = append(acme, seedProductionOf(t, db, "acme", uuid.New(), now.Add(-time.Duration(20-i)*time.Minute)))
+		globex = append(globex, seedProductionOf(t, db, "globex", uuid.New(), now.Add(-time.Duration(10-i)*time.Minute)))
+	}
+	repo := postgres.NewAdmissionRepository(db, testLogger())
+	rooms := model.ClaimRooms{Tenants: []model.TenantRoom{{Tenant: "acme", Held: 1, Room: 10}, {Tenant: "globex", Room: 10}}, Others: 10}
+
+	ids, err := repo.ReserveNext(context.Background(), 3, rooms)
+
+	require.NoError(t, err)
+	// globex's first row ranks 1; acme's first, older than globex's second,
+	// ties it at 2 and goes first.
+	assert.ElementsMatch(t, []uuid.UUID{globex[0], acme[0], globex[1]}, ids)
+}
+
+// A room or a Job share beyond a 32-bit integer, which the settings accept,
+// still claims: the counts are compared as bigint.
+func TestAdmission_ReserveNext_TakesRoomsBeyondA32BitInteger(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	now := time.Now()
+	acme := seedProductionOf(t, db, "acme", uuid.New(), now.Add(-time.Minute))
+	globex := seedProductionOf(t, db, "globex", uuid.New(), now.Add(-time.Minute))
+	rooms := model.ClaimRooms{Tenants: []model.TenantRoom{{Tenant: "acme", Held: 3_000_000_000, Room: 3_000_000_000}}, Others: 3_000_000_000}
+
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 50, rooms)
+
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uuid.UUID{acme, globex}, ids)
+}
+
+// With several tenants, each keeps its own fair order among its rows: its
+// runs take turns, and its production and candidate rows alternate.
+func TestAdmission_ReserveNext_KeepsEachTenantsOwnOrder(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	now := time.Now()
+	runA, runB := uuid.New(), uuid.New()
+	a1 := seedProductionOf(t, db, "acme", runA, now.Add(-10*time.Minute))
+	seedProductionOf(t, db, "acme", runA, now.Add(-9*time.Minute))
+	b1 := seedProductionOf(t, db, "acme", runB, now.Add(-time.Minute))
+	g1 := seedProductionOf(t, db, "globex", uuid.New(), now.Add(-8*time.Minute))
+	seedProductionOf(t, db, "globex", uuid.New(), now.Add(-7*time.Minute))
+	c1 := seedCandidateOf(t, db, "globex", "rel-globex", now.Add(-time.Minute))
+	rooms := model.ClaimRooms{Tenants: []model.TenantRoom{{Tenant: "acme", Room: 2}, {Tenant: "globex", Room: 2}}}
+
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 50, rooms)
+
+	require.NoError(t, err)
+	// acme: run B takes its first turn before run A's second, although A's
+	// rows are older. globex: its candidate row alternates with its oldest
+	// production row.
+	assert.ElementsMatch(t, []uuid.UUID{a1, b1, g1, c1}, ids)
+}
+
+// When one row fits, the row that has waited longest goes first, whichever
+// lane it is in: a claim that frees one place at a time never leaves a
+// production row waiting behind candidate rows that keep coming due.
+func TestAdmission_ReserveNext_TheRowWaitingLongestGoesFirstWhenOneFits(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	now := time.Now()
+	production := seedProduction(t, db, uuid.New(), now.Add(-10*time.Minute))
+	seedCandidate(t, db, "rel-busy", now.Add(-5*time.Minute))
+	seedCandidate(t, db, "rel-busy", now.Add(-4*time.Minute))
+
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 1, anyRoom)
+
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{production}, ids)
+}
+
+// A seed load whose dependents drop holds Job capacity is not counted: its
+// Job has ended, and the drop runs in its place.
+func TestAdmission_HeldByTenant_CountsASeedLoadAndItsDropAsOneJob(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	load := seedProductionOf(t, db, "acme", uuid.New(), time.Now())
+	setStatus(t, db, load, "running", 0)
+	drop, err := model.NewWorkerJob(model.ModeDependentsDrop, command.WorkerJob{TenantID: "acme", Project: "shop",
+		DropFor: load.String(), Schema: "public", Table: "regions", Objects: []string{"public.v_regions"}, Try: 1}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, postgres.NewDeploymentsRepository(db, testLogger()).Add(ctx, drop))
+	setStatus(t, db, drop.ID(), "starting", 0)
+	setStatus(t, db, seedProductionOf(t, db, "acme", uuid.New(), time.Now()), "running", 0)
+
+	held, err := postgres.NewAdmissionRepository(db, testLogger()).HeldByTenant(ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"acme": 2}, held, "the drop and the other running attempt")
+}
+
+// When one row fits and a candidate row has waited longer than every
+// production row, the candidate row goes first.
+func TestAdmission_ReserveNext_AnOlderCandidateRowGoesFirstWhenOneFits(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	now := time.Now()
+	seedProduction(t, db, uuid.New(), now.Add(-5*time.Minute))
+	candidate := seedCandidate(t, db, "rel-old", now.Add(-10*time.Minute))
+
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 1, anyRoom)
+
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{candidate}, ids)
 }

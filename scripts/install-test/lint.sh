@@ -1474,6 +1474,22 @@ if grep -A40 'name: execution-controller' "${tmp}/defaults.yaml" | grep -q 'name
   echo "FAIL: execution-controller's own env must not shadow the ConfigMap's MAX_CONCURRENT_JOBS"; exit 1
 fi
 
+# execution.tenantJobShares reaches execution-controller through the shared
+# ConfigMap as a JSON object; a share below 1 fails the install, and values
+# without the key name no share.
+echo "--- execution.tenantJobShares reaches the ConfigMap; shares below 1 are refused"
+grep -q 'TENANT_JOB_SHARES: "{}"' "${tmp}/defaults.yaml" \
+  || { echo "FAIL: the default render does not set TENANT_JOB_SHARES to {}"; exit 1; }
+grep -q 'TENANT_JOB_SHARES: "{}"' "${tmp}/execution-null.yaml" \
+  || { echo "FAIL: a release without execution values must name no tenant share"; exit 1; }
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.tenantJobShares.acme=3 \
+  --set execution.tenantJobShares.globex=20 > "${tmp}/shares-set.yaml"
+grep -q 'TENANT_JOB_SHARES: "{\\"acme\\":3,\\"globex\\":20}"' "${tmp}/shares-set.yaml" \
+  || { echo "FAIL: execution.tenantJobShares does not reach the shared ConfigMap"; exit 1; }
+if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.tenantJobShares.acme=0 > /dev/null 2>&1; then
+  echo "FAIL: a tenant share of 0 must fail the render"; exit 1
+fi
+
 # execution.startTimeoutMinutes reaches execution-controller through the shared
 # ConfigMap in seconds; a value outside 1-120 fails the render, and values
 # without the key (as `helm upgrade --reuse-values` can produce) render the

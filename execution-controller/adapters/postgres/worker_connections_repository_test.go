@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -523,4 +524,29 @@ func TestWorkerConnections_TakeDuringAReleaseRecordsTheSpell(t *testing.T) {
 	require.NoError(t, err)
 	h := workerconn.OfflineHistogram(statuses[0].OfflineSpells, workerconn.OfflineSpellBounds)
 	assert.Equal(t, uint64(1), h.Count, "the spell that ended when ec-2 took the lease")
+}
+
+// A connection that takes the lease records the Job capacity the worker
+// offered in Hello, and a later take replaces it: a Hello that names none
+// records none, and one beyond the column's integer records its largest value.
+func TestWorkerConnections_TakeRecordsTheJobCapacityTheWorkerOffers(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	offered := func() *int64 {
+		var c *int64
+		require.NoError(t, db.Get(&c, `SELECT job_capacity FROM worker_connections WHERE tenant_id = $1 AND worker_id = $2`,
+			acmeWorker.TenantID, acmeWorker.WorkerID))
+		return c
+	}
+
+	for _, c := range []struct {
+		hello uint32
+		want  *int64
+	}{{8, new(int64(8))}, {3, new(int64(3))}, {0, nil}, {4_000_000_000, new(int64(math.MaxInt32))}} {
+		_, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1", JobCapacity: c.hello}, 45*time.Second)
+		require.NoError(t, err)
+		assert.Equal(t, c.want, offered(), "a Hello offering %d", c.hello)
+	}
 }

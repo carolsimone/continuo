@@ -42,8 +42,9 @@ func AllStatuses() []Status {
 		StatusRunning, StatusTerminating, StatusDone, StatusFailed, StatusSkipped}
 }
 
-// InFlightStatuses lists the statuses that hold Job capacity. Queries
-// bind this set; the deployments trigger and in-flight index repeat it and are
+// InFlightStatuses lists the statuses that hold Job capacity; the claim counts
+// a seed load and its dependents drop, both in flight, as one Job
+// (repository.AdmissionRepository.HeldByTenant). Queries bind this set; the deployments trigger and in-flight index repeat it and are
 // pinned to it by TestExecutionSchemaMatchesContract.
 func InFlightStatuses() []Status {
 	return []Status{StatusReserved, StatusStarting, StatusRunning, StatusTerminating}

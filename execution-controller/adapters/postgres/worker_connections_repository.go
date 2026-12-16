@@ -45,7 +45,8 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 	// same statement already updated is one FOR UPDATE skips). The spell that ends now is added to its histogram
 	// bucket only when the lease is taken. A removed worker's row yields
 	// nothing to insert, so the statement neither inserts nor updates, and
-	// returns no row.
+	// returns no row. A Hello that named no Job capacity stores none, and
+	// one beyond the column's integer is stored as its largest value.
 	err := r.exec.QueryRowContext(ctx, `
 		WITH locked AS (
 		    SELECT disconnected_since, valid_until
@@ -59,10 +60,10 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		), taken AS (
 		    INSERT INTO worker_connections AS w (tenant_id, worker_id, held_by_instance, epoch, connected_since,
 		                                         disconnected_since, from_address, valid_until, ready, failed_check,
-		                                         version, clock_offset_seconds, renewed_at)
+		                                         version, clock_offset_seconds, renewed_at, job_capacity)
 		    SELECT $1::varchar, $2::varchar, $3::text, 1, now(), NULL::timestamptz, NULLIF($4::text, ''),
 		           now() + make_interval(secs => $5), $6::boolean, NULLIF($7::text, ''),
-		           NULLIF($8::text, ''), $9::double precision, now()
+		           NULLIF($8::text, ''), $9::double precision, now(), NULLIF(LEAST($11::bigint, 2147483647), 0)
 		      FROM (SELECT 1) AS one LEFT JOIN offline ON true
 		     WHERE NOT EXISTS (SELECT 1 FROM worker_removals r WHERE r.tenant_id = $1::varchar AND r.worker_id = $2::varchar)
 		    ON CONFLICT (tenant_id, worker_id) DO UPDATE SET
@@ -76,7 +77,8 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		        failed_check         = EXCLUDED.failed_check,
 		        version              = EXCLUDED.version,
 		        clock_offset_seconds = EXCLUDED.clock_offset_seconds,
-		        renewed_at           = EXCLUDED.renewed_at
+		        renewed_at           = EXCLUDED.renewed_at,
+		        job_capacity         = EXCLUDED.job_capacity
 		    RETURNING w.epoch, w.done_up_to
 		), spell AS (
 		    SELECT greatest(extract(epoch FROM now() - since)::double precision, 0) AS seconds
@@ -94,7 +96,7 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		)
 		SELECT epoch, done_up_to, now() FROM taken`,
 		t.TenantID, t.WorkerID, t.Instance, t.FromAddress, validFor.Seconds(), t.Ready, t.FailedCheck,
-		t.Version, clockOffsetParam(t.ClockOffset), pq.Array(workerconn.OfflineSpellBounds),
+		t.Version, clockOffsetParam(t.ClockOffset), pq.Array(workerconn.OfflineSpellBounds), int64(t.JobCapacity),
 	).Scan(&epoch, &doneUpTo, &dbNow)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workerconn.Lease{}, time.Time{}, fmt.Errorf("take the lease of worker %s/%s: %w", t.TenantID, t.WorkerID, workerconn.ErrWorkerRemoved)

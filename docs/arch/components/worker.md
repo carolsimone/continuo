@@ -106,7 +106,7 @@ The golden recipes are in `pkg/recipe/testdata`, which execution-controller's te
 | `JOB_SERVICE_ACCOUNT` | the ServiceAccount, with no permissions, every Job pod runs under (required); the worker is the only component that reads it |
 | `JOB_TTL_SECONDS` | how long a finished Job is kept once its exit record is stored, whole seconds from 60 to 604800 (default 1800); the worker is the only component that reads it, and `TestJobTTLRangeAndDefaultMatchTheChart` holds the chart's `execution.jobTTLMinutes` schema bounds, its default and the render helper's to this range and default |
 | `WORKER_IDENTITY_SECRET`, `WORKER_REGISTRATION_SECRET` | the names of its identity and registration Secrets (required) |
-| `WORKER_JOB_CAPACITY` | the Jobs it offers to run at once, 1 to 10000 (default 50) |
+| `WORKER_JOB_CAPACITY` | the Jobs it offers to run at once, 1 to 10000 (default 50), which it sends in Hello; execution-controller hands its tenant no more Jobs at once (see "Deploy dispatcher (claim, then launch)" in `components/execution-controller.md`) |
 | `CONTINUO_VERSION` | its release version, empty for a build that is no release |
 | `WORKER_IMAGE` | its own image, which the stage steps of its Jobs run (required) |
 | `WORKER_FILE_PORT` | the file port, 1 to 65535 (default 8099) |
