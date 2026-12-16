@@ -123,7 +123,10 @@ func TestACopyNotCompleteInTimeGoesAsIncomplete(t *testing.T) {
 func TestARunIsRefusedNotReadyWhileTheBucketCannotBeWritten(t *testing.T) {
 	b := newBucketRig(t)
 	b.bucket.Break(errors.New("AccessDenied"))
-	require.Eventually(t, func() bool { return b.copies.Problem() != nil }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool {
+		p := b.copies.Problem()
+		return p != nil && strings.Contains(p.Error(), "AccessDenied")
+	}, 5*time.Second, time.Millisecond, "the first check ran and failed")
 	r := startWith(t, newFakeJobs(), attempts.Config{}, attempts.WithLogCopies(b.copies), attempts.WithBucketCheck(b.copies))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	rec := r.nextExit(t)

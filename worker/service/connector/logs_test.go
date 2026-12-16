@@ -40,7 +40,10 @@ func TestABucketThatCannotBeWrittenMakesTheWorkerNotReady(t *testing.T) {
 	bucket := logbuckettest.NewFake()
 	bucket.Break(errors.New("AccessDenied"))
 	check := newBucket(t, bucket)
-	require.Eventually(t, func() bool { return check.Problem() != nil }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool {
+		p := check.Problem()
+		return p != nil && strings.Contains(p.Error(), "AccessDenied")
+	}, 5*time.Second, time.Millisecond, "the first check ran and failed")
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.DiscardHandler), connector.WithBucketCheck(check))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	h.carrier.streams <- s
