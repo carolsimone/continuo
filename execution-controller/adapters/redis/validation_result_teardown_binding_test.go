@@ -3,6 +3,7 @@ package redis_test
 import (
 	"context"
 	"errors"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"log/slog"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 
 func TestValidationResultTeardownBinding_CompleteDropsCandidateSchema(t *testing.T) {
 	var dropped string
-	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { dropped = schema; return nil })
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _ model.ReleaseCheckKey, schema string) error { dropped = schema; return nil })
 	h := redis.NewValidationResultTeardownBinding(cleaner, slog.Default())
 	msg := goredis.XMessage{Values: map[string]any{
 		"payload": `{"kind":"complete","release_id":"rel","aggregate_status":"ok","candidate_schema":"_candidate_rel"}`,
@@ -25,7 +26,7 @@ func TestValidationResultTeardownBinding_CompleteDropsCandidateSchema(t *testing
 // A drop that cannot be written is returned, so the message is delivered
 // again.
 func TestValidationResultTeardownBinding_ReturnsADropThatCannotBeWritten(t *testing.T) {
-	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { return errors.New("boom") })
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _ model.ReleaseCheckKey, schema string) error { return errors.New("boom") })
 	h := redis.NewValidationResultTeardownBinding(cleaner, slog.Default())
 	msg := goredis.XMessage{Values: map[string]any{
 		"payload": `{"kind":"complete","release_id":"rel","candidate_schema":"_candidate_rel"}`,
@@ -35,7 +36,7 @@ func TestValidationResultTeardownBinding_ReturnsADropThatCannotBeWritten(t *test
 
 func TestValidationResultTeardownBinding_CompleteNoSchemaIsNoop(t *testing.T) {
 	called := false
-	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { called = true; return nil })
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _ model.ReleaseCheckKey, schema string) error { called = true; return nil })
 	h := redis.NewValidationResultTeardownBinding(cleaner, slog.Default())
 	msg := goredis.XMessage{Values: map[string]any{"payload": `{"kind":"complete","release_id":"rel"}`}}
 	require.NoError(t, h(context.Background(), msg))
@@ -47,7 +48,7 @@ func TestValidationResultTeardownBinding_CompleteNoSchemaIsNoop(t *testing.T) {
 // in-flight sibling nodes on the same release.
 func TestValidationResultTeardownBinding_NodeKindIsAckedWithoutDrop(t *testing.T) {
 	called := false
-	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { called = true; return nil })
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _ model.ReleaseCheckKey, schema string) error { called = true; return nil })
 	h := redis.NewValidationResultTeardownBinding(cleaner, slog.Default())
 	msg := goredis.XMessage{Values: map[string]any{
 		"payload": `{"kind":"node","release_id":"rel","stage":"validation","node_id":"n1","status":"ok","candidate_schema":"_candidate_rel"}`,
@@ -60,7 +61,7 @@ func TestValidationResultTeardownBinding_NodeKindIsAckedWithoutDrop(t *testing.T
 // the teardown contract: only a "complete" row triggers a drop.
 func TestValidationResultTeardownBinding_UnknownKindIsAckedWithoutDrop(t *testing.T) {
 	called := false
-	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { called = true; return nil })
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _ model.ReleaseCheckKey, schema string) error { called = true; return nil })
 	h := redis.NewValidationResultTeardownBinding(cleaner, slog.Default())
 	msg := goredis.XMessage{Values: map[string]any{
 		"payload": `{"release_id":"rel","candidate_schema":"_candidate_rel"}`,

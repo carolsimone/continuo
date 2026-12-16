@@ -50,7 +50,7 @@ func TestSettleCompileNode_AllOk_EmitsStatusOk(t *testing.T) {
 
 	err := validation.SettleCompileNodeTerminal(
 		context.Background(), depRepo, outboxRepo, aggRepo,
-		"rel", "compile.svc", "ok", time.Now(),
+		legCheck("rel"), "compile.svc", "ok", time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, outboxRepo.last, "expected a compile.completed:v1 outbox entry")
@@ -76,7 +76,7 @@ func TestSettleCompileNode_Failed_EmitsStatusFailed(t *testing.T) {
 
 	err := validation.SettleCompileNodeTerminal(
 		context.Background(), depRepo, outboxRepo, aggRepo,
-		"rel", "compile.svc", "failed", time.Now(),
+		legCheck("rel"), "compile.svc", "failed", time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, outboxRepo.last)
@@ -105,7 +105,7 @@ func TestSettleCompileNode_FailedWithContainer_IncludesFailedContainer(t *testin
 
 	err := validation.SettleCompileNodeTerminal(
 		context.Background(), depRepo, outboxRepo, aggRepo,
-		"rel", "compile.svc", "failed", time.Now(),
+		legCheck("rel"), "compile.svc", "failed", time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, outboxRepo.last)
@@ -135,7 +135,7 @@ func TestSettleCompileNode_CarriesTheReasonTheFailedContainerNamed(t *testing.T)
 		outboxRepo := &captureOutbox{}
 
 		err = validation.SettleCompileNodeTerminal(context.Background(), &fakeDepRepo{results: []*model.Deployment{dep}}, outboxRepo,
-			&fakeAggRepo{won: true}, "rel", "compile.svc", "failed", time.Now())
+			&fakeAggRepo{won: true}, legCheck("rel"), "compile.svc", "failed", time.Now())
 
 		require.NoError(t, err)
 		require.NotNil(t, outboxRepo.last)
@@ -165,7 +165,7 @@ func TestSettleCompileNode_AllOk_OmitsFailedContainer(t *testing.T) {
 
 	err := validation.SettleCompileNodeTerminal(
 		context.Background(), depRepo, outboxRepo, aggRepo,
-		"rel", "compile.svc", "ok", time.Now(),
+		legCheck("rel"), "compile.svc", "ok", time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, outboxRepo.last)
@@ -193,7 +193,7 @@ func TestSettleCompileNode_CarriesTheNodesRunDuration(t *testing.T) {
 
 	require.NoError(t, validation.SettleCompileNodeTerminal(
 		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true},
-		"rel", "compile.svc", "ok", time.Now()))
+		legCheck("rel"), "compile.svc", "ok", time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
 	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
@@ -234,7 +234,7 @@ func TestCompileAggregate_ScopedToMode(t *testing.T) {
 	// validation and seed-build rows for the same release.
 	err := validation.SettleCompileNodeTerminal(
 		context.Background(), repo, outboxRepo, aggRepo,
-		"rel", "compile.svc", "ok", time.Now(),
+		legCheck("rel"), "compile.svc", "ok", time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, outboxRepo.last)
@@ -251,7 +251,7 @@ func TestCompileAggregate_ScopedToMode(t *testing.T) {
 	outbox2 := &captureOutbox{}
 	err = validation.EmitValidationAggregateIfComplete(
 		context.Background(), repo, outbox2, &fakeAggRepo{won: true},
-		validation.DedupNamespace, "rel", time.Now(),
+		validation.DedupNamespace, legCheck("rel"), time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, outbox2.last)
@@ -260,17 +260,19 @@ func TestCompileAggregate_ScopedToMode(t *testing.T) {
 		"compile node must not leak into validation per_node_results")
 }
 
-func (r *modeScopedDepRepo) LockSchemaDrop(context.Context, string) (bool, error) { return false, nil }
+func (r *modeScopedDepRepo) LockSchemaDrop(context.Context, string, string) (bool, error) {
+	return false, nil
+}
 
 func (r *modeScopedDepRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *modeScopedDepRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
-	return "", "", false, nil
+func (r *modeScopedDepRepo) CandidateSchemaOwner(context.Context, model.ReleaseCheckKey) (string, bool, error) {
+	return "", false, nil
 }
 
-func (r *modeScopedDepRepo) CompiledProject(context.Context, string) (string, bool, error) {
+func (r *modeScopedDepRepo) CompiledProject(context.Context, model.ReleaseCheckKey) (string, bool, error) {
 	return "", false, nil
 }
 

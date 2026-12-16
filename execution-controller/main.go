@@ -492,7 +492,7 @@ func main() {
 	// input and hands over each output by the id its Run's recipe gives it,
 	// and only execution-controller knows where each one is stored.
 	workerFiles := workerfiles.New(workerfiles.Deps{NewUoW: uowFactory, Store: s3adapter.NewFileStore(objectStore), Logger: logger})
-	workerRegistrar := workerconn.NewRegistrar(workerPort.Token, workerPort.Authority, workerConnections, workerCertificateLifetime)
+	workerRegistrar := workerconn.NewRegistrar(workerPort.Tokens, workerPort.Authority, workerConnections, workerCertificateLifetime)
 	// The live buffer has a Redis client of its own: a watch's read waits on
 	// its connection for the next entry, which must never hold a connection
 	// the stream consumers and the outbox need.

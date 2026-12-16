@@ -188,7 +188,7 @@ kubectl create clusterrolebinding ${CLUSTER_NAME}-app-admin \
 echo "Creating each project's warehouse logins and Secrets..."
 export DOCKER_BRIDGE_IP=$(docker network inspect bridge --format='{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo "")
 # The csv_source role of a python project maps the MinIO keys of this Secret.
-kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml || {
+kubectl apply -n default -f tests/e2e/k8s/job-s3-secret.yaml || {
   echo "Error: failed to create Job S3 Secret"; exit 1
 }
 worker_secret_roles="$(bash tests/e2e/warehouse-logins.sh)" || {
@@ -229,10 +229,14 @@ echo "✓ outside table e2e_raw.external_probe created"
 
 # The worker PKI: the folder the compose execution-controller reads, and the
 # Secrets the worker reads in kind (the compose worker with its kubeconfig, and
-# the e2e worker in the cluster).
+# the e2e worker in the cluster). The folder also holds the standing token of
+# the e2e suite's second tenant (tests/e2e/tenants.sh), which
+# execution-controller reads when its process starts, before
+# tests/e2e/deploy-worker.sh deploys that tenant's worker.
 echo "Creating the worker PKI and the worker's Secrets..."
-bash scripts/worker-pki.sh generate compose/worker-pki
-bash scripts/worker-pki.sh apply compose/worker-pki default || {
+source tests/e2e/tenants.sh
+bash scripts/worker-pki.sh generate compose/worker-pki "${E2E_SECOND_TENANT}"
+bash scripts/worker-pki.sh apply compose/worker-pki default "${E2E_SECOND_TENANT}" || {
   echo "Error: failed to create the worker's Secrets"; exit 1
 }
 
@@ -240,14 +244,14 @@ bash scripts/worker-pki.sh apply compose/worker-pki default || {
 # permission, no token mounted. A Job whose ServiceAccount is missing gets no
 # pod, so its attempt ends at the start timeout.
 echo "Creating the Job ServiceAccount..."
-kubectl apply -f tests/e2e/k8s/job-service-account.yaml || {
+kubectl apply -n default -f tests/e2e/k8s/job-service-account.yaml || {
   echo "Error: failed to create the Job ServiceAccount"; exit 1
 }
 
 # The customer's policy file the worker reads (WORKER_POLICY_CONFIGMAP), the
 # compose worker with its kubeconfig and the e2e worker in the cluster alike.
 echo "Creating the worker's policy file..."
-kubectl apply -f tests/e2e/k8s/worker-policy.yaml || {
+kubectl apply -n default -f tests/e2e/k8s/worker-policy.yaml || {
   echo "Error: failed to create the worker's policy file"; exit 1
 }
 

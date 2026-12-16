@@ -118,11 +118,25 @@ type filePlaceJSON struct {
 	Folder   bool   `json:"folder,omitempty"`
 }
 
+// errAnotherTenantsAttempt is the error of a StopRun written for one tenant's
+// worker that names an attempt of another tenant.
+var errAnotherTenantsAttempt = errors.New("it names attempts of another tenant")
+
 func (r *workerIntentRepository) AddStop(ctx context.Context, id workerconn.Identity, attempt uuid.UUID) error {
 	return r.addWithoutRecipe(ctx, id, attempt, workerconn.IntentKindStop)
 }
 
 func (r *workerIntentRepository) AddStopRun(ctx context.Context, id workerconn.Identity, run uuid.UUID, attempts []uuid.UUID) error {
+	var foreign []string
+	if err := r.exec.SelectContext(ctx, &foreign, `
+		SELECT id::text FROM deployments WHERE id = ANY($1::uuid[]) AND tenant_id <> $2 ORDER BY id`,
+		pq.Array(attempts), id.TenantID); err != nil {
+		return fmt.Errorf("read the tenants of the attempts of run %s: %w", run, err)
+	}
+	if len(foreign) > 0 {
+		return fmt.Errorf("write the StopRun of run %s for worker %s/%s: %w: %s", run, id.TenantID, id.WorkerID, errAnotherTenantsAttempt,
+			strings.Join(foreign, ", "))
+	}
 	var sent []struct {
 		Attempts pq.StringArray `db:"attempts"`
 	}

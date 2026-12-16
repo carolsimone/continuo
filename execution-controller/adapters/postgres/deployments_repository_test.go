@@ -43,6 +43,12 @@ func validCmd() command.DeployTask {
 	}
 }
 
+// legCheck is the release check of release that validValidationCmd's rows
+// belong to, under the tenant they name.
+func legCheck(release string) model.ReleaseCheckKey {
+	return model.ReleaseCheckKey{TenantID: "acme", ReleaseID: release}
+}
+
 func validValidationCmd(releaseID, nodeID string) command.ValidationDeployTask {
 	return command.ValidationDeployTask{
 		TenantID:  "acme",
@@ -157,7 +163,7 @@ func TestRepo_PendingValidationCount_CountsDoneRowsWithoutOutcome(t *testing.T) 
 	_, err := db.Exec(`UPDATE deployments SET status = 'done' WHERE id = $1`, dep.ID())
 	require.NoError(t, err)
 
-	n, err := repo.PendingValidationCount(ctx, "rel-count", model.ModeValidation)
+	n, err := repo.PendingValidationCount(ctx, dep.ReleaseCheck(), model.ModeValidation)
 	require.NoError(t, err)
 	require.Equal(t, 1, n, "a done row without an outcome still holds the leg open")
 }
@@ -244,7 +250,7 @@ func TestAdd_ValidationRow_RoundTrip(t *testing.T) {
 	assert.Equal(t, schedule, schedule2, "synthetic run_id deterministic for same (release,node)")
 
 	// Reconstitution via GetByReleaseNode rebuilds the validation aggregate.
-	got, err := repo.GetByReleaseNode(context.Background(), "rel-1", "node-A", model.ModeValidation)
+	got, err := repo.GetByReleaseNode(context.Background(), legCheck("rel-1"), "node-A", model.ModeValidation)
 	require.NoError(t, err)
 	assert.Equal(t, model.ModeValidation, got.Mode())
 	assert.Equal(t, cmd, got.ValidationCommand())
@@ -260,11 +266,11 @@ func TestGetByReleaseNode_HitAndMiss(t *testing.T) {
 	dep := model.NewValidationDeployment(validValidationCmd("rel-2", "node-X"), nil, time.Now(), false)
 	require.NoError(t, repo.Add(context.Background(), dep))
 
-	got, err := repo.GetByReleaseNode(context.Background(), "rel-2", "node-X", model.ModeValidation)
+	got, err := repo.GetByReleaseNode(context.Background(), legCheck("rel-2"), "node-X", model.ModeValidation)
 	require.NoError(t, err)
 	assert.Equal(t, dep.ID(), got.ID())
 
-	_, err = repo.GetByReleaseNode(context.Background(), "rel-2", "node-MISSING", model.ModeValidation)
+	_, err = repo.GetByReleaseNode(context.Background(), legCheck("rel-2"), "node-MISSING", model.ModeValidation)
 	assert.ErrorIs(t, err, sql.ErrNoRows, "miss signals sql.ErrNoRows")
 }
 
@@ -298,7 +304,7 @@ func TestPendingValidationCount_PendingDeployedDoneMix(t *testing.T) {
 	other := model.NewValidationDeployment(validValidationCmd("rel-OTHER", "n1"), nil, now, false)
 	require.NoError(t, repo.Add(ctx, other))
 
-	count, err := repo.PendingValidationCount(ctx, "rel-3", model.ModeValidation)
+	count, err := repo.PendingValidationCount(ctx, legCheck("rel-3"), model.ModeValidation)
 	require.NoError(t, err)
 	assert.Equal(t, 2, count, "pending + started-without-outcome count; outcomed row excluded")
 }
@@ -330,7 +336,7 @@ func TestListValidationResults_OnlyOutcomedRows(t *testing.T) {
 	pending := model.NewValidationDeployment(validValidationCmd("rel-4", "n3"), nil, now, false)
 	require.NoError(t, repo.Add(ctx, pending))
 
-	results, err := repo.ListValidationResults(ctx, "rel-4", model.ModeValidation)
+	results, err := repo.ListValidationResults(ctx, legCheck("rel-4"), model.ModeValidation)
 	require.NoError(t, err)
 	require.Len(t, results, 2, "only outcomed rows returned")
 	assert.Equal(t, "ok", results[0].Outcome(), "ordered by outcome_at ASC")
@@ -349,16 +355,16 @@ func TestClaimEmission_FirstCallerWins_SecondReturnsFalse(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 
-	won, err := repo.ClaimEmission(ctx, "rel-5", model.ModeValidation, now)
+	won, err := repo.ClaimEmission(ctx, legCheck("rel-5"), model.ModeValidation, now)
 	require.NoError(t, err)
 	assert.True(t, won, "first caller claims emission")
 
-	won2, err := repo.ClaimEmission(ctx, "rel-5", model.ModeValidation, now.Add(time.Second))
+	won2, err := repo.ClaimEmission(ctx, legCheck("rel-5"), model.ModeValidation, now.Add(time.Second))
 	require.NoError(t, err)
 	assert.False(t, won2, "second caller loses on PK conflict")
 
 	// a distinct release is independent
-	wonOther, err := repo.ClaimEmission(ctx, "rel-6", model.ModeValidation, now)
+	wonOther, err := repo.ClaimEmission(ctx, legCheck("rel-6"), model.ModeValidation, now)
 	require.NoError(t, err)
 	assert.True(t, wonOther)
 }
@@ -384,7 +390,7 @@ func runGateInTx(t *testing.T, tx *sqlx.Tx, releaseID, nodeID string, now time.T
 	t.Helper()
 	logger := testLogger()
 	depRepo := postgres.NewDeploymentsRepository(tx, logger)
-	dep, err := depRepo.GetByReleaseNode(context.Background(), releaseID, nodeID, model.ModeValidation)
+	dep, err := depRepo.GetByReleaseNode(context.Background(), legCheck(releaseID), nodeID, model.ModeValidation)
 	require.NoError(t, err)
 	require.NoError(t, dep.RecordOutcome("ok", "", "", "", now))
 	require.NoError(t, depRepo.Save(context.Background(), dep))
@@ -395,7 +401,7 @@ func runGateInTx(t *testing.T, tx *sqlx.Tx, releaseID, nodeID string, now time.T
 		outbox.NewPostgresRepository(tx, postgres.OutboxTable, logger),
 		postgres.NewValidationAggregateRepository(tx),
 		validation.DedupNamespace,
-		releaseID,
+		legCheck(releaseID),
 		now,
 	)
 }
@@ -455,11 +461,11 @@ func TestDeploymentsRepository_ListValidationByRelease_And_BlockedPending(t *tes
 	require.NoError(t, repo.Add(ctx, model.NewValidationDeployment(child, nil, now, true)))
 
 	// Blocked child counts toward "pending" so the aggregate gate does not fire early.
-	n, err := repo.PendingValidationCount(ctx, releaseID, model.ModeValidation)
+	n, err := repo.PendingValidationCount(ctx, legCheck(releaseID), model.ModeValidation)
 	require.NoError(t, err)
 	require.Equal(t, 2, n)
 
-	rows, err := repo.ListValidationByRelease(ctx, releaseID, model.ModeValidation)
+	rows, err := repo.ListValidationByRelease(ctx, legCheck(releaseID), model.ModeValidation)
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	byNode := map[string]*model.Deployment{}
@@ -507,7 +513,7 @@ func TestAdd_SeedBuildRow_RoundTrip(t *testing.T) {
 	assert.Contains(t, string(jobParams), "dbt-seed-seed.orders", "seed command serialized into job_params")
 
 	// Rehydrate via GetByReleaseNode scoped to ModeSeedBuild.
-	got, err := repo.GetByReleaseNode(context.Background(), "rel-seed-1", "seed.orders", model.ModeSeedBuild)
+	got, err := repo.GetByReleaseNode(context.Background(), legCheck("rel-seed-1"), "seed.orders", model.ModeSeedBuild)
 	require.NoError(t, err)
 	assert.Equal(t, model.ModeSeedBuild, got.Mode())
 	assert.Equal(t, cmd, got.ValidationCommand(), "command round-trips intact")
@@ -517,7 +523,7 @@ func TestAdd_SeedBuildRow_RoundTrip(t *testing.T) {
 
 	// A ModeValidation lookup for the same (release, node) must miss — the legs
 	// share release_id but GetByReleaseNode is mode-scoped.
-	_, err = repo.GetByReleaseNode(context.Background(), "rel-seed-1", "seed.orders", model.ModeValidation)
+	_, err = repo.GetByReleaseNode(context.Background(), legCheck("rel-seed-1"), "seed.orders", model.ModeValidation)
 	assert.ErrorIs(t, err, sql.ErrNoRows, "mode scoping isolates the seed-build row from a validation lookup")
 }
 
@@ -549,33 +555,33 @@ func TestCrossModeIsolation_SameReleaseID(t *testing.T) {
 	require.NoError(t, repo.Add(ctx, val))
 
 	// Per-mode pending counts: seed-build has 0 (its row is terminal), validation has 1.
-	seedPending, err := repo.PendingValidationCount(ctx, releaseID, model.ModeSeedBuild)
+	seedPending, err := repo.PendingValidationCount(ctx, legCheck(releaseID), model.ModeSeedBuild)
 	require.NoError(t, err)
 	assert.Equal(t, 0, seedPending, "seed-build leg fully settled")
-	valPending, err := repo.PendingValidationCount(ctx, releaseID, model.ModeValidation)
+	valPending, err := repo.PendingValidationCount(ctx, legCheck(releaseID), model.ModeValidation)
 	require.NoError(t, err)
 	assert.Equal(t, 1, valPending, "validation leg still pending, unaffected by seed-build settle")
 
 	// Per-mode results lists do not cross-contaminate.
-	seedResults, err := repo.ListValidationResults(ctx, releaseID, model.ModeSeedBuild)
+	seedResults, err := repo.ListValidationResults(ctx, legCheck(releaseID), model.ModeSeedBuild)
 	require.NoError(t, err)
 	require.Len(t, seedResults, 1)
 	assert.Equal(t, "seed.fx", seedResults[0].NodeID())
-	valResults, err := repo.ListValidationResults(ctx, releaseID, model.ModeValidation)
+	valResults, err := repo.ListValidationResults(ctx, legCheck(releaseID), model.ModeValidation)
 	require.NoError(t, err)
 	assert.Empty(t, valResults, "validation row has no outcome yet")
 
 	// The aggregate-emit sentinel is keyed on (release, mode): the seed-build
 	// claim must NOT block the later validation claim for the same release.
-	wonSeed, err := aggRepo.ClaimEmission(ctx, releaseID, model.ModeSeedBuild, now)
+	wonSeed, err := aggRepo.ClaimEmission(ctx, legCheck(releaseID), model.ModeSeedBuild, now)
 	require.NoError(t, err)
 	assert.True(t, wonSeed, "seed-build leg claims its emission")
-	wonVal, err := aggRepo.ClaimEmission(ctx, releaseID, model.ModeValidation, now)
+	wonVal, err := aggRepo.ClaimEmission(ctx, legCheck(releaseID), model.ModeValidation, now)
 	require.NoError(t, err)
 	assert.True(t, wonVal, "validation leg claims independently despite same release_id")
 
 	// Re-claiming the same (release, mode) loses, as before.
-	wonSeed2, err := aggRepo.ClaimEmission(ctx, releaseID, model.ModeSeedBuild, now)
+	wonSeed2, err := aggRepo.ClaimEmission(ctx, legCheck(releaseID), model.ModeSeedBuild, now)
 	require.NoError(t, err)
 	assert.False(t, wonSeed2, "second seed-build claim loses on (release, mode) conflict")
 }
@@ -611,7 +617,7 @@ func TestSeedBuildAggregateGate_EmitsCompletion(t *testing.T) {
 	tx, err := db.BeginTxx(ctx, nil)
 	require.NoError(t, err)
 	txRepo := postgres.NewDeploymentsRepository(tx, logger)
-	dep, err := txRepo.GetByReleaseNode(ctx, releaseID, "seed.fx", model.ModeSeedBuild)
+	dep, err := txRepo.GetByReleaseNode(ctx, legCheck(releaseID), "seed.fx", model.ModeSeedBuild)
 	require.NoError(t, err)
 	require.NoError(t, dep.RecordOutcome("ok", "", "", "", now))
 	require.NoError(t, txRepo.Save(ctx, dep))
@@ -619,7 +625,7 @@ func TestSeedBuildAggregateGate_EmitsCompletion(t *testing.T) {
 		ctx, txRepo,
 		outbox.NewPostgresRepository(tx, postgres.OutboxTable, logger),
 		postgres.NewValidationAggregateRepository(tx),
-		releaseID, "seed.fx", "ok", now,
+		legCheck(releaseID), "seed.fx", "ok", now,
 	))
 	require.NoError(t, tx.Commit())
 
@@ -719,14 +725,14 @@ func TestAdd_CompileRow_FailedContainer_RoundTrip(t *testing.T) {
 	require.NoError(t, repo.Save(ctx, dep))
 
 	// Before RecordOutcome, failed_container reads back empty.
-	pending, err := repo.GetByReleaseNode(ctx, "rel-fc", "compile.svc", model.ModeCompile)
+	pending, err := repo.GetByReleaseNode(ctx, legCheck("rel-fc"), "compile.svc", model.ModeCompile)
 	require.NoError(t, err)
 	assert.Equal(t, "", pending.FailedContainer(), "no outcome recorded yet")
 
 	require.NoError(t, dep.RecordOutcome("failed", "s3://logs/compile.svc", "", "parse-prod", now))
 	require.NoError(t, repo.Save(ctx, dep))
 
-	got, err := repo.GetByReleaseNode(ctx, "rel-fc", "compile.svc", model.ModeCompile)
+	got, err := repo.GetByReleaseNode(ctx, legCheck("rel-fc"), "compile.svc", model.ModeCompile)
 	require.NoError(t, err)
 	assert.Equal(t, "failed", got.Outcome())
 	assert.Equal(t, "parse-prod", got.FailedContainer(), "failed_container round-trips through Save/GetByReleaseNode")
@@ -754,7 +760,7 @@ func TestAdd_SeedBuildRow_TheDependentsCheckRoundTrips(t *testing.T) {
 		Relation: "public.seed_fx", Allowed: []string{"public.fx_current"}, Acknowledged: []string{}}
 	require.NoError(t, repo.Add(ctx, model.NewSeedBuildDeployment(cmd, nil, time.Now())))
 
-	got, err := repo.GetByReleaseNode(ctx, "rel-seed-pf", "seed.fx", model.ModeSeedBuild)
+	got, err := repo.GetByReleaseNode(ctx, legCheck("rel-seed-pf"), "seed.fx", model.ModeSeedBuild)
 
 	require.NoError(t, err)
 	assert.Equal(t, cmd.DependentsCheck, got.ValidationCommand().DependentsCheck)

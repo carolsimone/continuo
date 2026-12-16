@@ -67,13 +67,15 @@ type DeploymentRepository interface {
 	LockUnansweredRun(ctx context.Context, skip []uuid.UUID) (model.UnansweredRun, time.Time, bool, error)
 	// Save persists the mutated state of an existing Deployment.
 	Save(ctx context.Context, d *model.Deployment) error
-	// GetByReleaseNode returns the (mode, release_id, node_id) Deployment, or
-	// sql.ErrNoRows when none exists. mode scopes the lookup so the validation
-	// and seed-build legs of one release (which share release_id) never read each
-	// other's rows: outcomes.Recorder passes the terminal Job's mode (ModeValidation,
-	// ModeSeedBuild, or ModeCompile).
-	GetByReleaseNode(ctx context.Context, releaseID, nodeID string, mode model.Mode) (*model.Deployment, error)
-	// PendingValidationCount counts rows of the given mode for releaseID whose
+	// GetByReleaseNode returns the Deployment of node nodeID in the mode leg
+	// of the release check check, or sql.ErrNoRows when none exists. mode
+	// scopes the lookup so the validation and seed-build legs of one release
+	// (which share release_id) never read each other's rows: outcomes.Recorder
+	// passes the terminal Job's mode (ModeValidation, ModeSeedBuild, or
+	// ModeCompile).
+	GetByReleaseNode(ctx context.Context, check model.ReleaseCheckKey, nodeID string, mode model.Mode) (*model.Deployment, error)
+	// PendingValidationCount counts rows of the given mode of the release
+	// check check whose
 	// outcome is not yet recorded, whatever their status (pending, blocked, in
 	// flight or done). 'blocked' rows are waiting for in-set upstreams to
 	// complete before they can be dispatched; counting every row without an
@@ -81,52 +83,56 @@ type DeploymentRepository interface {
 	// settled.
 	// mode scopes the count so a release's validation and seed-build legs are
 	// counted independently.
-	PendingValidationCount(ctx context.Context, releaseID string, mode model.Mode) (int, error)
-	// ListValidationResults returns all rows of the given mode for releaseID
-	// whose outcome is non-NULL. The aggregate gate uses this to build the
+	PendingValidationCount(ctx context.Context, check model.ReleaseCheckKey, mode model.Mode) (int, error)
+	// ListValidationResults returns all rows of the given mode of the release
+	// check check whose outcome is non-NULL. The aggregate gate uses this to build the
 	// per-node results array on the per-leg completion emission.
-	ListValidationResults(ctx context.Context, releaseID string, mode model.Mode) ([]*model.Deployment, error)
-	// ListValidationByRelease returns every row of the given mode for releaseID
-	// as reconstituted aggregates (status, outcome, and UpstreamNodeIDs from
+	ListValidationResults(ctx context.Context, check model.ReleaseCheckKey, mode model.Mode) ([]*model.Deployment, error)
+	// ListValidationByRelease returns every row of the given mode of the
+	// release check check as reconstituted aggregates (status, outcome, and UpstreamNodeIDs from
 	// job_params). service/validation's propagateGating uses it to compute
 	// downstream readiness and to skip transitive downstreams on failure.
-	ListValidationByRelease(ctx context.Context, releaseID string, mode model.Mode) ([]*model.Deployment, error)
+	ListValidationByRelease(ctx context.Context, check model.ReleaseCheckKey, mode model.Mode) ([]*model.Deployment, error)
 	// LockSchemaDrop holds, until the transaction ends, the right to write a
-	// drop of schema, so two teardowns of one schema are serialised, and
-	// reports whether a try of the schema Job that drops schema is waiting or
-	// in flight, so a teardown asked again writes no second drop beside it.
-	LockSchemaDrop(ctx context.Context, schema string) (bool, error)
+	// drop of tenantID's schema, so two teardowns of one schema are
+	// serialised, and reports whether a try of the schema Job that drops it is
+	// waiting or in flight, so a teardown asked again writes no second drop
+	// beside it. Another tenant's schema of the same name, in its own
+	// warehouse, is another schema.
+	LockSchemaDrop(ctx context.Context, tenantID, schema string) (bool, error)
 	// LockOfflineTry locks the schema Job's or dependents drop's try id while its
 	// worker still has no working connection, past its start-by time, with
 	// since when it is offline and its Job's deadline; found is false once the
 	// worker reconnected or the try no longer awaits its exit record, and
 	// while another transaction holds it.
 	LockOfflineTry(ctx context.Context, id uuid.UUID) (stop model.OfflineStop, now time.Time, found bool, err error)
-	// CandidateSchemaOwner names the tenant and the releasing project of the
-	// release check releaseID, read from its newest row that used a candidate
-	// schema (a schema Job's try, or a validation or seed-build row); found is
-	// false when it has none. A row that names no releasing project takes the
-	// project of the release's newest compile, the project it released.
-	CandidateSchemaOwner(ctx context.Context, releaseID string) (tenantID, project string, found bool, err error)
+	// CandidateSchemaOwner names the releasing project of the release check
+	// check, read from its newest row that used a candidate schema (a schema
+	// Job's try, or a validation or seed-build row); found is false when it
+	// has none. A row that names no releasing project takes the project of the
+	// release check's newest compile, the project it released.
+	CandidateSchemaOwner(ctx context.Context, check model.ReleaseCheckKey) (project string, found bool, err error)
 	// CompiledProject names the project of the newest compile row of the
-	// release check releaseID, the project it released; found is false when
-	// it has none, as a Python release check has.
-	CompiledProject(ctx context.Context, releaseID string) (project string, found bool, err error)
+	// release check check, the project it released; found is false when it
+	// has none, as a Python release check has.
+	CompiledProject(ctx context.Context, check model.ReleaseCheckKey) (project string, found bool, err error)
 	// LockOverdueDrops locks and returns every dependents drop's try that still
 	// awaits its answer wait after it was written, skipping rows another
 	// transaction holds.
 	LockOverdueDrops(ctx context.Context, wait time.Duration) ([]*model.Deployment, error)
 }
 
-// ValidationAggregateRepository guards single emission of a per-release leg
-// completion event (validation.result:v1 kind=complete / seed.build.completed:v1) via the
-// validation_aggregates sentinel table. Both legs share one release_id but run
-// sequentially (seed-build BEFORE validation), so the sentinel and the advisory
-// lock are keyed on (release_id, mode): the seed-build claim must NOT block the
-// later validation claim for the same release.
+// ValidationAggregateRepository guards single emission of a release check's
+// leg completion event (validation.result:v1 kind=complete /
+// seed.build.completed:v1) via the validation_aggregates sentinel table. The
+// legs of one release check share its tenant and release but run one after
+// another (seed-build BEFORE validation), so the sentinel and the advisory
+// lock are keyed on (tenant, release, mode): the seed-build claim must NOT
+// block the later validation claim of the same release check, and one
+// tenant's claim never blocks another's of the same release id.
 type ValidationAggregateRepository interface {
 	// LockRelease takes a transaction-scoped advisory lock keyed on
-	// (releaseID, mode), serializing one leg's aggregate-emit gate
+	// (check, mode), serializing one leg's aggregate-emit gate
 	// (pending-count -> claim -> emit) across concurrent transactions. It
 	// auto-releases at commit/rollback. Without it, two overlapping last-node
 	// terminals could each read the other as still pending under READ COMMITTED
@@ -134,13 +140,13 @@ type ValidationAggregateRepository interface {
 	// mode keeps the validation and seed-build legs of one release from
 	// serializing against each other. Must be called inside a transaction,
 	// before PendingValidationCount.
-	LockRelease(ctx context.Context, releaseID string, mode model.Mode) error
-	// ClaimEmission inserts a sentinel row for (releaseID, mode). Returns
+	LockRelease(ctx context.Context, check model.ReleaseCheckKey, mode model.Mode) error
+	// ClaimEmission inserts a sentinel row for (check, mode). Returns
 	// (true, nil) if this caller won the race and should emit the leg's
 	// completion event; returns (false, nil) on conflict (another caller already
 	// emitted that leg). Keying on mode lets the same release emit both
 	// seed.build.completed:v1 and validation.result:v1 (kind=complete).
-	ClaimEmission(ctx context.Context, releaseID string, mode model.Mode, now time.Time) (bool, error)
+	ClaimEmission(ctx context.Context, check model.ReleaseCheckKey, mode model.Mode, now time.Time) (bool, error)
 }
 
 // CancelledRunsRepository holds the run fence: every run run-controller cancelled,

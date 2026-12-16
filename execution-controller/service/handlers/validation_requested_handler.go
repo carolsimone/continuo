@@ -48,7 +48,7 @@ func (h *ValidationRequestedHandler) Handle(
 	msgProcID uuid.UUID,
 ) error {
 	now := time.Now()
-	project, err := releasingProject(ctx, u, evt.Project, evt.ReleaseID)
+	project, err := releasingProject(ctx, u, evt.Project, model.ReleaseCheckKey{TenantID: evt.TenantID, ReleaseID: evt.ReleaseID})
 	if err != nil {
 		return err
 	}

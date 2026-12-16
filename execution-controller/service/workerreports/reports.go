@@ -527,7 +527,7 @@ func (s *Service) settleLeg(ctx context.Context, u uow.UnitOfWork, d *model.Depl
 		outcome = "ok"
 	}
 	f := d.Facts()
-	in := outcomes.NodeOutcome{Mode: d.Mode(), ReleaseID: d.ReleaseID(), NodeID: d.NodeID(), Outcome: outcome,
+	in := outcomes.NodeOutcome{Mode: d.Mode(), Check: d.ReleaseCheck(), NodeID: d.NodeID(), Outcome: outcome,
 		DBTLogURI: f.LogKey, RunResultsURI: f.RunResultsKey}
 	if d.Mode() == model.ModeCompile {
 		in.FailedContainer = f.FailedContainer

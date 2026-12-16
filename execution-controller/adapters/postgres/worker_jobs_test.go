@@ -119,7 +119,7 @@ func TestRepo_LockSchemaDrop_SerialisesTwoTeardownsOfOneSchema(t *testing.T) {
 	first, err := db.Beginx()
 	require.NoError(t, err)
 	defer func() { _ = first.Rollback() }()
-	busy, err := postgres.NewDeploymentsRepository(first, testLogger()).LockSchemaDrop(ctx, "_candidate_rel_twice")
+	busy, err := postgres.NewDeploymentsRepository(first, testLogger()).LockSchemaDrop(ctx, "acme", "_candidate_rel_twice")
 	require.NoError(t, err)
 	require.False(t, busy)
 	d, err := model.NewWorkerJob(model.ModeSchemaDrop, command.WorkerJob{TenantID: "acme", ReleaseID: "rel-twice",
@@ -135,7 +135,7 @@ func TestRepo_LockSchemaDrop_SerialisesTwoTeardownsOfOneSchema(t *testing.T) {
 			return
 		}
 		defer func() { _ = tx.Rollback() }()
-		b, err := postgres.NewDeploymentsRepository(tx, testLogger()).LockSchemaDrop(ctx, "_candidate_rel_twice")
+		b, err := postgres.NewDeploymentsRepository(tx, testLogger()).LockSchemaDrop(ctx, "acme", "_candidate_rel_twice")
 		second <- err == nil && b
 	}()
 	select {
@@ -143,6 +143,14 @@ func TestRepo_LockSchemaDrop_SerialisesTwoTeardownsOfOneSchema(t *testing.T) {
 		t.Fatal("the second teardown did not wait for the first")
 	case <-time.After(300 * time.Millisecond):
 	}
+	// globex's schema of the same name lies in globex's own warehouse: its
+	// teardown neither waits for acme's nor finds acme's drop under way.
+	globex, err := db.Beginx()
+	require.NoError(t, err)
+	defer func() { _ = globex.Rollback() }()
+	busy, err = postgres.NewDeploymentsRepository(globex, testLogger()).LockSchemaDrop(ctx, "globex", "_candidate_rel_twice")
+	require.NoError(t, err)
+	assert.False(t, busy, "another tenant's drop of a schema of the same name is another schema's")
 	require.NoError(t, first.Commit())
 	assert.True(t, <-second, "the second teardown finds the first's drop under way")
 }
@@ -182,21 +190,23 @@ func TestRepo_CandidateSchemaOwner_IsTheReleasingProject(t *testing.T) {
 		CandidateSchema: "_candidate_" + created, Gates: "validation", Try: 1}, time.Now())
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(ctx, create))
-	tenant, project, found, err := repo.CandidateSchemaOwner(ctx, created)
+	project, found, err := repo.CandidateSchemaOwner(ctx, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: created})
 	require.NoError(t, err)
 	assert.True(t, found)
-	assert.Equal(t, "acme", tenant)
 	assert.Equal(t, "sales", project, "the releasing project, not the project of a node it validated")
+	_, found, err = repo.CandidateSchemaOwner(ctx, model.ReleaseCheckKey{TenantID: "globex", ReleaseID: created})
+	require.NoError(t, err)
+	assert.False(t, found, "globex's release check of the same release id used no candidate schema here")
 
 	legsOnly := "rel-" + uuid.NewString()[:8]
 	legRow(t, repo, model.ModeSeedBuild, command.ValidationDeployTask{ReleaseID: legsOnly, NodeID: "seed.crm.regions",
 		ProjectName: "crm", ReleaseProject: "sales"})
-	_, project, found, err = repo.CandidateSchemaOwner(ctx, legsOnly)
+	project, found, err = repo.CandidateSchemaOwner(ctx, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: legsOnly})
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "sales", project)
 
-	_, _, found, err = repo.CandidateSchemaOwner(ctx, "rel-"+uuid.NewString()[:8])
+	_, found, err = repo.CandidateSchemaOwner(ctx, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-" + uuid.NewString()[:8]})
 	require.NoError(t, err)
 	assert.False(t, found, "a release check with no row here created no schema here")
 }
@@ -218,10 +228,9 @@ func TestRepo_CandidateSchemaOwner_ReadsAnOlderReleaseCheckFromItsCompile(t *tes
 	require.NoError(t, repo.Add(ctx, create))
 	legRow(t, repo, model.ModeValidation, command.ValidationDeployTask{ReleaseID: release, NodeID: "model.crm.accounts", ProjectName: "crm"})
 
-	tenant, project, found, err := repo.CandidateSchemaOwner(ctx, release)
+	project, found, err := repo.CandidateSchemaOwner(ctx, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: release})
 	require.NoError(t, err)
 	assert.True(t, found)
-	assert.Equal(t, "acme", tenant)
 	assert.Equal(t, "sales", project)
 }
 
@@ -236,12 +245,15 @@ func TestRepo_CompiledProject_IsTheProjectOfTheReleasesCompile(t *testing.T) {
 	legRow(t, repo, model.ModeValidation, command.ValidationDeployTask{ReleaseID: release, NodeID: "model.crm.accounts", ProjectName: "crm"})
 	legRow(t, repo, model.ModeCompile, command.ValidationDeployTask{ReleaseID: release, NodeID: "sales", ProjectName: "sales"})
 
-	project, found, err := repo.CompiledProject(ctx, release)
+	project, found, err := repo.CompiledProject(ctx, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: release})
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "sales", project, "the compile's project, not a validated node's")
+	_, found, err = repo.CompiledProject(ctx, model.ReleaseCheckKey{TenantID: "globex", ReleaseID: release})
+	require.NoError(t, err)
+	assert.False(t, found, "globex's release check of the same release id compiled nothing")
 
-	_, found, err = repo.CompiledProject(ctx, "rel-"+uuid.NewString()[:8])
+	_, found, err = repo.CompiledProject(ctx, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-" + uuid.NewString()[:8]})
 	require.NoError(t, err)
 	assert.False(t, found)
 }

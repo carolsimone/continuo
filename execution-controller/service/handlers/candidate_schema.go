@@ -14,7 +14,7 @@ import (
 // attempt.
 type CandidateSchemas interface {
 	CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, project, releaseID, schema string, gates model.Mode) error
-	DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) error
+	DropSchema(ctx context.Context, u uow.UnitOfWork, check model.ReleaseCheckKey, schema string) error
 }
 
 // createCandidateSchema writes, in u's transaction, the first try of the
@@ -46,11 +46,11 @@ func NewSchemaTeardownHandler(schemas CandidateSchemas, seedChecks ports.SeedChe
 	return &SchemaTeardownHandler{schemas: schemas, seedChecks: seedChecks}
 }
 
-// Handle deletes the seed check files of releaseID, then writes the drop of
-// schema, the candidate schema of releaseID, in u's transaction.
-func (h *SchemaTeardownHandler) Handle(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) error {
-	if err := h.seedChecks.DeleteRelease(ctx, releaseID); err != nil {
+// Handle deletes the seed check files of the release check check, then
+// writes the drop of schema, its candidate schema, in u's transaction.
+func (h *SchemaTeardownHandler) Handle(ctx context.Context, u uow.UnitOfWork, check model.ReleaseCheckKey, schema string) error {
+	if err := h.seedChecks.DeleteRelease(ctx, check.ReleaseID); err != nil {
 		return err
 	}
-	return h.schemas.DropSchema(ctx, u, releaseID, schema)
+	return h.schemas.DropSchema(ctx, u, check, schema)
 }

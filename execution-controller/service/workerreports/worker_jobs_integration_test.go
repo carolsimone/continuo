@@ -274,8 +274,9 @@ func TestExit_AFailedDropIsTriedAgainLater(t *testing.T) {
 	ctx := context.Background()
 	release := f.gatedLeg(t)
 	f.inTx(t, func(u uow.UnitOfWork) {
-		require.NoError(t, f.jobs.DropSchema(ctx, u, release, "_candidate_"+release))
-		require.NoError(t, f.jobs.DropSchema(ctx, u, release, "_candidate_"+release))
+		check := model.ReleaseCheckKey{TenantID: acme.TenantID, ReleaseID: release}
+		require.NoError(t, f.jobs.DropSchema(ctx, u, check, "_candidate_"+release))
+		require.NoError(t, f.jobs.DropSchema(ctx, u, check, "_candidate_"+release))
 	})
 	first := f.tries(t, model.ModeSchemaDrop, release)
 	require.Len(t, first, 1, "a drop already under way is not written twice")
@@ -297,7 +298,8 @@ func TestDropSchema_ACheckThatUsedNoSchemaHereDropsNothing(t *testing.T) {
 	f := newFixture(t)
 	release := "rel-" + uuid.NewString()[:8]
 	f.inTx(t, func(u uow.UnitOfWork) {
-		require.NoError(t, f.jobs.DropSchema(context.Background(), u, release, "_candidate_"+release))
+		require.NoError(t, f.jobs.DropSchema(context.Background(), u, model.ReleaseCheckKey{TenantID: acme.TenantID, ReleaseID: release},
+			"_candidate_"+release))
 	})
 	assert.Empty(t, f.tries(t, model.ModeSchemaDrop, release))
 }

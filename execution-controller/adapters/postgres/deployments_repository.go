@@ -172,13 +172,13 @@ const validationSelectColumns = `
 	mode, release_id, node_id, outcome, dbt_log_uri, outcome_at, run_results_uri, failed_container, facts, last_report,
 	worker_id, start_by, exit_ending, exit_digest`
 
-func (r *deploymentsRepository) GetByReleaseNode(ctx context.Context, releaseID, nodeID string, mode model.Mode) (*model.Deployment, error) {
+func (r *deploymentsRepository) GetByReleaseNode(ctx context.Context, check model.ReleaseCheckKey, nodeID string, mode model.Mode) (*model.Deployment, error) {
 	const query = `
 		SELECT` + validationSelectColumns + `
 		FROM deployments
-		WHERE mode = $3 AND release_id = $1 AND node_id = $2`
+		WHERE mode = $3 AND tenant_id = $4 AND release_id = $1 AND node_id = $2`
 	var row deploymentRow
-	if err := r.exec.QueryRowContext(ctx, query, releaseID, nodeID, string(mode)).Scan(
+	if err := r.exec.QueryRowContext(ctx, query, check.ReleaseID, nodeID, string(mode), check.TenantID).Scan(
 		&row.ID, &row.MessageProcessingID, &row.TaskID, &row.RunID, &row.TenantID, &row.JobParams,
 		&row.Status, &row.RetryCount, &row.MaxRetries, &row.NextAttemptAt,
 		&row.CreatedAt, &row.DeployedAt, &row.ErrorMessage,
@@ -189,32 +189,32 @@ func (r *deploymentsRepository) GetByReleaseNode(ctx context.Context, releaseID,
 		if err == sql.ErrNoRows {
 			return nil, sql.ErrNoRows
 		}
-		return nil, fmt.Errorf("get validation deployment for release %s node %s: %w", releaseID, nodeID, err)
+		return nil, fmt.Errorf("get validation deployment for release check %s node %s: %w", check, nodeID, err)
 	}
 	return r.toAggregate(&row), nil
 }
 
-func (r *deploymentsRepository) PendingValidationCount(ctx context.Context, releaseID string, mode model.Mode) (int, error) {
+func (r *deploymentsRepository) PendingValidationCount(ctx context.Context, check model.ReleaseCheckKey, mode model.Mode) (int, error) {
 	const query = `
 		SELECT COUNT(*)
 		FROM deployments
-		WHERE mode = $2 AND release_id = $1 AND outcome IS NULL`
+		WHERE mode = $2 AND tenant_id = $3 AND release_id = $1 AND outcome IS NULL`
 	var n int
-	if err := r.exec.QueryRowContext(ctx, query, releaseID, string(mode)).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count pending validations for release %s: %w", releaseID, err)
+	if err := r.exec.QueryRowContext(ctx, query, check.ReleaseID, string(mode), check.TenantID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count pending validations for release check %s: %w", check, err)
 	}
 	return n, nil
 }
 
-func (r *deploymentsRepository) ListValidationResults(ctx context.Context, releaseID string, mode model.Mode) ([]*model.Deployment, error) {
+func (r *deploymentsRepository) ListValidationResults(ctx context.Context, check model.ReleaseCheckKey, mode model.Mode) ([]*model.Deployment, error) {
 	const query = `
 		SELECT` + validationSelectColumns + `
 		FROM deployments
-		WHERE mode = $2 AND release_id = $1 AND outcome IS NOT NULL
+		WHERE mode = $2 AND tenant_id = $3 AND release_id = $1 AND outcome IS NOT NULL
 		ORDER BY outcome_at ASC`
 	var rows []*deploymentRow
-	if err := r.exec.SelectContext(ctx, &rows, query, releaseID, string(mode)); err != nil && err != sql.ErrNoRows {
-		return nil, fmt.Errorf("list validation results for release %s: %w", releaseID, err)
+	if err := r.exec.SelectContext(ctx, &rows, query, check.ReleaseID, string(mode), check.TenantID); err != nil && err != sql.ErrNoRows {
+		return nil, fmt.Errorf("list validation results for release check %s: %w", check, err)
 	}
 	out := make([]*model.Deployment, len(rows))
 	for i, row := range rows {
@@ -223,15 +223,15 @@ func (r *deploymentsRepository) ListValidationResults(ctx context.Context, relea
 	return out, nil
 }
 
-func (r *deploymentsRepository) ListValidationByRelease(ctx context.Context, releaseID string, mode model.Mode) ([]*model.Deployment, error) {
+func (r *deploymentsRepository) ListValidationByRelease(ctx context.Context, check model.ReleaseCheckKey, mode model.Mode) ([]*model.Deployment, error) {
 	const query = `
 		SELECT` + validationSelectColumns + `
 		FROM deployments
-		WHERE mode = $2 AND release_id = $1
+		WHERE mode = $2 AND tenant_id = $3 AND release_id = $1
 		ORDER BY created_at ASC`
 	var rows []*deploymentRow
-	if err := r.exec.SelectContext(ctx, &rows, query, releaseID, string(mode)); err != nil && err != sql.ErrNoRows {
-		return nil, fmt.Errorf("list validation deployments for release %s: %w", releaseID, err)
+	if err := r.exec.SelectContext(ctx, &rows, query, check.ReleaseID, string(mode), check.TenantID); err != nil && err != sql.ErrNoRows {
+		return nil, fmt.Errorf("list validation deployments for release check %s: %w", check, err)
 	}
 	out := make([]*model.Deployment, len(rows))
 	for i, row := range rows {
@@ -501,66 +501,65 @@ func (r *deploymentsRepository) HasAttemptAfter(ctx context.Context, taskID stri
 	return len(found) > 0, nil
 }
 
-// LockSchemaDrop takes schema's transaction-scoped advisory lock, so two
-// teardowns of one schema write their drops one after the other, then
-// reports whether a schema_drop try of schema is pending, reserved or in
-// flight.
-func (r *deploymentsRepository) LockSchemaDrop(ctx context.Context, schema string) (bool, error) {
-	if _, err := r.exec.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('schema_drop:' || $1, 0))`, schema); err != nil {
-		return false, fmt.Errorf("lock the drops of schema %s: %w", schema, err)
+// LockSchemaDrop takes the transaction-scoped advisory lock of tenantID's
+// schema, so two teardowns of one schema write their drops one after the
+// other, then reports whether a schema_drop try of that schema is pending,
+// reserved or in flight.
+func (r *deploymentsRepository) LockSchemaDrop(ctx context.Context, tenantID, schema string) (bool, error) {
+	if _, err := r.exec.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('schema_drop:' || $1 || '/' || $2, 0))`,
+		tenantID, schema); err != nil {
+		return false, fmt.Errorf("lock the drops of schema %s of tenant %s: %w", schema, tenantID, err)
 	}
 	var found []int
 	if err := r.exec.SelectContext(ctx, &found, `SELECT 1 FROM deployments
-		WHERE mode = $1 AND node_id = $2 AND status = ANY($3)
+		WHERE mode = $1 AND tenant_id = $4 AND node_id = $2 AND status = ANY($3)
 		LIMIT 1`, string(model.ModeSchemaDrop), schema,
-		pq.Array(append(model.StatusStrings(model.InFlightStatuses()), string(model.StatusPending)))); err != nil {
-		return false, fmt.Errorf("look for a drop of schema %s under way: %w", schema, err)
+		pq.Array(append(model.StatusStrings(model.InFlightStatuses()), string(model.StatusPending))), tenantID); err != nil {
+		return false, fmt.Errorf("look for a drop of schema %s of tenant %s under way: %w", schema, tenantID, err)
 	}
 	return len(found) > 0, nil
 }
 
-// CandidateSchemaOwner reads the tenant and the releasing project of the
-// newest row of releaseID that used a candidate schema (a schema Job's try, a
+// CandidateSchemaOwner reads the releasing project of the newest row of the
+// release check check that used a candidate schema (a schema Job's try, a
 // validation or a seed-build row), and false when none remains. A schema Job's
 // try names the project in job_params' project, a validation or seed-build row
 // in its release_project. A row that names no releasing project takes the
-// project of the release's newest compile row, the project it released.
-func (r *deploymentsRepository) CandidateSchemaOwner(ctx context.Context, releaseID string) (string, string, bool, error) {
-	var owners []struct {
-		TenantID string `db:"tenant_id"`
-		Project  string `db:"project"`
-	}
-	if err := r.exec.SelectContext(ctx, &owners, `SELECT tenant_id,
+// project of the release check's newest compile row, the project it released.
+func (r *deploymentsRepository) CandidateSchemaOwner(ctx context.Context, check model.ReleaseCheckKey) (string, bool, error) {
+	var owners []string
+	if err := r.exec.SelectContext(ctx, &owners, `SELECT
 			COALESCE(NULLIF(job_params->>'project', ''), job_params->>'release_project', '') AS project
 		FROM deployments
-		WHERE release_id = $1 AND mode = ANY($2)
+		WHERE tenant_id = $3 AND release_id = $1 AND mode = ANY($2)
 		ORDER BY created_at DESC
-		LIMIT 1`, releaseID, pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeValidation, model.ModeSeedBuild}))); err != nil {
-		return "", "", false, fmt.Errorf("read the tenant and project of release check %s: %w", releaseID, err)
+		LIMIT 1`, check.ReleaseID, pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeValidation, model.ModeSeedBuild})),
+		check.TenantID); err != nil {
+		return "", false, fmt.Errorf("read the project of release check %s: %w", check, err)
 	}
 	if len(owners) == 0 {
-		return "", "", false, nil
+		return "", false, nil
 	}
-	if owners[0].Project == "" {
-		project, _, err := r.CompiledProject(ctx, releaseID)
+	if owners[0] == "" {
+		project, _, err := r.CompiledProject(ctx, check)
 		if err != nil {
-			return "", "", false, err
+			return "", false, err
 		}
-		owners[0].Project = project
+		owners[0] = project
 	}
-	return owners[0].TenantID, owners[0].Project, true, nil
+	return owners[0], true, nil
 }
 
-// CompiledProject reads the project of the newest compile row of releaseID,
-// the project its release check released, and false when it has none.
-func (r *deploymentsRepository) CompiledProject(ctx context.Context, releaseID string) (string, bool, error) {
+// CompiledProject reads the project of the newest compile row of the release
+// check check, the project it released, and false when it has none.
+func (r *deploymentsRepository) CompiledProject(ctx context.Context, check model.ReleaseCheckKey) (string, bool, error) {
 	var projects []string
 	if err := r.exec.SelectContext(ctx, &projects, `SELECT COALESCE(job_params->>'project_name', '')
 		FROM deployments
-		WHERE release_id = $1 AND mode = $2
+		WHERE tenant_id = $3 AND release_id = $1 AND mode = $2
 		ORDER BY created_at DESC
-		LIMIT 1`, releaseID, string(model.ModeCompile)); err != nil {
-		return "", false, fmt.Errorf("read the project release check %s compiled: %w", releaseID, err)
+		LIMIT 1`, check.ReleaseID, string(model.ModeCompile), check.TenantID); err != nil {
+		return "", false, fmt.Errorf("read the project release check %s compiled: %w", check, err)
 	}
 	if len(projects) == 0 || projects[0] == "" {
 		return "", false, nil

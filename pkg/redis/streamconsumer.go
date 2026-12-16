@@ -626,7 +626,7 @@ func (c *StreamConsumer) xaddDeadLetter(ctx context.Context, values map[string]a
 // pending to be dead-lettered again.
 func (c *StreamConsumer) deadLetterAndAck(ctx context.Context, msg goredis.XMessage, kind model.DeadLetterKind, cause error, deliveries int64) {
 	values, err := events.ConsumerDeadLetterFields(events.DeadLetteredMessage{
-		TenantID: tenantOf(msg), Producer: c.component, OccurredAt: c.nowFn(),
+		TenantID: TenantOf(msg), Producer: c.component, OccurredAt: c.nowFn(),
 		Stream: c.streamName, Group: c.consumerGroup, MessageID: msg.ID, Key: c.key,
 		Fields: stringFields(msg.Values), FailureKind: kind, Error: cause.Error(), DeliveryCount: deliveries,
 	})
@@ -657,8 +657,10 @@ func (c *StreamConsumer) deadLetterAndAck(ctx context.Context, msg goredis.XMess
 	_ = c.ackFn(sctx, msg.ID)
 }
 
-// tenantOf returns the tenant_id a message carries, or the default tenant.
-func tenantOf(msg goredis.XMessage) string {
+// TenantOf returns the tenant_id a message's envelope carries, or the default
+// tenant for a message that names none, as a producer of the previous version
+// and the streams whose producer writes no envelope publish it.
+func TenantOf(msg goredis.XMessage) string {
 	if t, ok := msg.Values["tenant_id"].(string); ok && t != "" {
 		return t
 	}

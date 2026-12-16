@@ -15,7 +15,7 @@ import (
 )
 
 // SettleNodeTerminal advances gated downstreams and runs the aggregate-emit gate
-// after one node reaches a terminal outcome, all UNDER the per-release advisory
+// after one node reaches a terminal outcome, all UNDER the per-release-check advisory
 // lock so concurrent terminals serialize: a later terminal always observes the
 // earlier (committed) outcome and can unblock a child both gate. Call it after
 // the node's own terminal outcome is recorded and saved. completedNodeID/outcome
@@ -27,22 +27,22 @@ func SettleNodeTerminal(
 	outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository,
 	namespace uuid.UUID,
-	releaseID, completedNodeID, outcome string,
+	check model.ReleaseCheckKey, completedNodeID, outcome string,
 	now time.Time,
 ) error {
 	cfg := validationEmit
 	cfg.namespace = namespace
-	if err := aggRepo.LockRelease(ctx, releaseID, cfg.mode); err != nil {
+	if err := aggRepo.LockRelease(ctx, check, cfg.mode); err != nil {
 		return fmt.Errorf("lock release for settle: %w", err)
 	}
-	skipped, err := propagateGating(ctx, depRepo, cfg.mode, releaseID, completedNodeID, outcome, now)
+	skipped, err := propagateGating(ctx, depRepo, cfg.mode, check, completedNodeID, outcome, now)
 	if err != nil {
 		return fmt.Errorf("propagate gating: %w", err)
 	}
 	// Emit the live per-node projection for this settled node before the aggregate
 	// gate. It carries only this node's outcome; release-controller upserts it into
 	// the per_node_results read model so the UI count climbs as nodes finish.
-	settled, err := depRepo.GetByReleaseNode(ctx, releaseID, completedNodeID, cfg.mode)
+	settled, err := depRepo.GetByReleaseNode(ctx, check, completedNodeID, cfg.mode)
 	if err != nil {
 		return fmt.Errorf("get settled node for projection: %w", err)
 	}
@@ -59,7 +59,7 @@ func SettleNodeTerminal(
 		detail = reports.FailureMessage(settled.Facts(), 0)
 	}
 	if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
-		perNodeResultPayload(releaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), bucketLogAttemptID(settled),
+		perNodeResultPayload(check.ReleaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), bucketLogAttemptID(settled),
 			settledMS, detail)); err != nil {
 		return err
 	}
@@ -72,11 +72,11 @@ func SettleNodeTerminal(
 	// has status != "ok", so it counts as failing).
 	for _, skippedID := range skipped {
 		if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
-			perNodeResultPayload(releaseID, skippedID, "skipped", "", "", "", 0, "")); err != nil {
+			perNodeResultPayload(check.ReleaseID, skippedID, "skipped", "", "", "", 0, "")); err != nil {
 			return err
 		}
 	}
-	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, cfg, releaseID, now)
+	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, cfg, check, now)
 }
 
 // emitPerNodeResult writes one "kind":"node" row to the shared
@@ -131,18 +131,18 @@ func SettleLegNodeTerminal(
 	outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository,
 	mode model.Mode,
-	releaseID, completedNodeID, outcome string,
+	check model.ReleaseCheckKey, completedNodeID, outcome string,
 	now time.Time,
 ) error {
 	switch mode {
 	case model.ModeValidation:
-		return SettleNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, DedupNamespace, releaseID, completedNodeID, outcome, now)
+		return SettleNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, DedupNamespace, check, completedNodeID, outcome, now)
 	case model.ModeSeedBuild:
-		return SettleSeedBuildNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, releaseID, completedNodeID, outcome, now)
+		return SettleSeedBuildNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, check, completedNodeID, outcome, now)
 	case model.ModeCompile:
-		return SettleCompileNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, releaseID, completedNodeID, outcome, now)
+		return SettleCompileNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, check, completedNodeID, outcome, now)
 	case model.ModeTableCheck:
-		return settleRootLegNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, tableCheckEmit, releaseID, completedNodeID, outcome, now)
+		return settleRootLegNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, tableCheckEmit, check, completedNodeID, outcome, now)
 	default:
 		return fmt.Errorf("settle a leg's node: %s is no release check leg", mode)
 	}
@@ -152,50 +152,50 @@ func SettleLegNodeTerminal(
 // terminal outcome. Seeds are flat roots with no in-leg upstreams, so there is
 // no gating to propagate (propagateGating over the mode=seed_build rows finds no
 // blocked rows and no upstream edges — it is a no-op); the settle is just the
-// aggregate-emit gate under the per-(release, seed-build) advisory lock. It emits
+// aggregate-emit gate under the per-(release check, seed-build) advisory lock. It emits
 // seed.build.completed:v1 once every mode=seed_build row for the release settles.
 func SettleSeedBuildNodeTerminal(
 	ctx context.Context,
 	depRepo repository.DeploymentRepository,
 	outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository,
-	releaseID, completedNodeID, outcome string,
+	check model.ReleaseCheckKey, completedNodeID, outcome string,
 	now time.Time,
 ) error {
-	if err := aggRepo.LockRelease(ctx, releaseID, seedBuildEmit.mode); err != nil {
+	if err := aggRepo.LockRelease(ctx, check, seedBuildEmit.mode); err != nil {
 		return fmt.Errorf("lock release for seed-build settle: %w", err)
 	}
 	// No-op over flat seed roots, but kept for symmetry and to defend against a
 	// future seed dependency edge: it only ever transitions blocked rows. Seeds
 	// project no per-node stream, so any skipped IDs it returns are ignored.
-	if _, err := propagateGating(ctx, depRepo, seedBuildEmit.mode, releaseID, completedNodeID, outcome, now); err != nil {
+	if _, err := propagateGating(ctx, depRepo, seedBuildEmit.mode, check, completedNodeID, outcome, now); err != nil {
 		return fmt.Errorf("propagate seed-build gating: %w", err)
 	}
-	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, seedBuildEmit, releaseID, now)
+	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, seedBuildEmit, check, now)
 }
 
 // SettleCompileNodeTerminal settles a compile node after it reaches a terminal
 // outcome. Compile is a single root node (no in-leg upstreams) so there is no
 // gating to propagate; the settle is just the aggregate-emit gate under the
-// per-(release, compile) advisory lock. It emits compile.completed:v1 once the
+// per-(release check, compile) advisory lock. It emits compile.completed:v1 once the
 // mode=compile row for the release settles.
 func SettleCompileNodeTerminal(
 	ctx context.Context,
 	depRepo repository.DeploymentRepository,
 	outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository,
-	releaseID, completedNodeID, outcome string,
+	check model.ReleaseCheckKey, completedNodeID, outcome string,
 	now time.Time,
 ) error {
-	if err := aggRepo.LockRelease(ctx, releaseID, compileEmit.mode); err != nil {
+	if err := aggRepo.LockRelease(ctx, check, compileEmit.mode); err != nil {
 		return fmt.Errorf("lock release for compile settle: %w", err)
 	}
 	// Compile is a single root — no gating to propagate, but kept for symmetry.
 	// It projects no per-node stream, so any skipped IDs it returns are ignored.
-	if _, err := propagateGating(ctx, depRepo, compileEmit.mode, releaseID, completedNodeID, outcome, now); err != nil {
+	if _, err := propagateGating(ctx, depRepo, compileEmit.mode, check, completedNodeID, outcome, now); err != nil {
 		return fmt.Errorf("propagate compile gating: %w", err)
 	}
-	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, compileEmit, releaseID, now)
+	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, compileEmit, check, now)
 }
 
 // propagateGating advances the gated downstream rows after one node terminates.
@@ -209,8 +209,8 @@ func SettleCompileNodeTerminal(
 // branch only; the success branch skips nothing). These nodes never run through
 // SettleNodeTerminal on their own, so the validation-leg caller is responsible
 // for emitting their per-node projection rows.
-func propagateGating(ctx context.Context, repo repository.DeploymentRepository, mode model.Mode, releaseID, completedNode, outcome string, now time.Time) (skipped []string, err error) {
-	rows, err := repo.ListValidationByRelease(ctx, releaseID, mode)
+func propagateGating(ctx context.Context, repo repository.DeploymentRepository, mode model.Mode, check model.ReleaseCheckKey, completedNode, outcome string, now time.Time) (skipped []string, err error) {
+	rows, err := repo.ListValidationByRelease(ctx, check, mode)
 	if err != nil {
 		return nil, fmt.Errorf("list validation by release: %w", err)
 	}
@@ -295,7 +295,7 @@ func reachable(children map[string][]string, root string) []string {
 }
 
 // settleRootLegNodeTerminal settles a node of a leg whose nodes have no in-leg
-// upstreams, such as a project's table check: under the per-(release, leg)
+// upstreams, such as a project's table check: under the per-(release check, leg)
 // advisory lock it emits the leg's result once every row of the leg settles.
 func settleRootLegNodeTerminal(
 	ctx context.Context,
@@ -303,14 +303,14 @@ func settleRootLegNodeTerminal(
 	outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository,
 	cfg emitConfig,
-	releaseID, completedNodeID, outcome string,
+	check model.ReleaseCheckKey, completedNodeID, outcome string,
 	now time.Time,
 ) error {
-	if err := aggRepo.LockRelease(ctx, releaseID, cfg.mode); err != nil {
+	if err := aggRepo.LockRelease(ctx, check, cfg.mode); err != nil {
 		return fmt.Errorf("lock release for %s settle: %w", cfg.mode, err)
 	}
-	if _, err := propagateGating(ctx, depRepo, cfg.mode, releaseID, completedNodeID, outcome, now); err != nil {
+	if _, err := propagateGating(ctx, depRepo, cfg.mode, check, completedNodeID, outcome, now); err != nil {
 		return fmt.Errorf("propagate %s gating: %w", cfg.mode, err)
 	}
-	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, cfg, releaseID, now)
+	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, cfg, check, now)
 }
