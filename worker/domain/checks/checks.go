@@ -48,8 +48,8 @@ func Fail(c model.WorkerCheck, problem string, at time.Time) Result {
 
 // PolicyFile is the result of the policy file check: passed when the worker
 // holds a policy file it can follow (problem nil), failed naming problem
-// otherwise. It ran when the policy port last read the file, so it carries
-// no time.
+// otherwise. The file is checked whenever the worker reads it, so the result
+// carries no time.
 func PolicyFile(problem error) Result {
 	if problem != nil {
 		return Fail(model.WorkerCheckPolicyFile, problem.Error(), time.Time{})
@@ -185,7 +185,7 @@ func Judge(board Board, others ...Result) Report {
 // board while board is not proven, or a failed check among others. It
 // allocates nothing, as the attempt owner judges every Run with it.
 func Blocker(board Board, others ...Result) (Result, bool) {
-	blocks := func(r Result) bool { return !r.Passed && !(StartUp(r.Check) && board.proven) }
+	blocks := func(r Result) bool { return !r.Passed && (!board.proven || !StartUp(r.Check)) }
 	for _, c := range model.WorkerChecks() {
 		if r, ok := board.results[c]; ok && blocks(r) {
 			return r, true

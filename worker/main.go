@@ -185,7 +185,8 @@ func main() {
 	// The start-up checks: the worker's Kubernetes permissions, continuo's
 	// images, the warehouse logins it maps and its namespace's quota, each in
 	// check Jobs or calls of its own. Until every one has passed at once the
-	// worker takes no work, and /ready lists each that keeps it from it.
+	// worker takes no work, and /ready names the one that keeps it from work
+	// (checks.Blocker).
 	startUp := startupchecks.New(startupchecks.Config{Namespace: cfg.Namespace,
 		Objects:     checks.Objects{IdentitySecret: cfg.IdentitySecret, RegistrationSecret: cfg.RegistrationSecret, PolicyConfigMap: cfg.PolicyConfigMap},
 		JobCapacity: cfg.JobCapacity,
@@ -195,8 +196,8 @@ func main() {
 	lifecycleManager.Go(func() { startUp.Run(ctx) })
 	for _, c := range checks.StartUpChecks() {
 		liveReg.AddDependencyProbe(string(c), time.Second, func(context.Context) error {
-			if report := checks.Judge(startUp.Board()); !report.Ready && report.Blocker.Check == c {
-				return errors.New(report.Blocker.Problem)
+			if blocker, blocked := checks.Blocker(startUp.Board()); blocked && blocker.Check == c {
+				return errors.New(blocker.Problem)
 			}
 			return nil
 		})

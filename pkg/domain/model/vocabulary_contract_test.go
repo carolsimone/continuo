@@ -314,9 +314,9 @@ func TestRejectReasonUpstreamBuildFromProdFailed_IsDeclaredAndNotHealable(t *tes
 
 // The validation runner reads these five values as VALIDATION_OP, and
 // remediation drops a failed node whose op is build_from_prod. The runner's
-// candidate-schema ops (ensure_schema, drop_schema) are named by the code that
-// runs them, execution-controller's recipes and the worker's warehouse check,
-// and stay out of the vocabulary.
+// candidate-schema ops stay out of the vocabulary: execution-controller's
+// recipes name ensure_schema and drop_schema, and the worker's warehouse check
+// names drop_schema.
 func TestValidationOp_DeclaresTheFiveNodeOps(t *testing.T) {
 	want := []model.ValidationOp{"build_from_sql", "build_from_columns", "check_binds", "check_seed", "build_from_prod"}
 	got := model.ValidationOps()
