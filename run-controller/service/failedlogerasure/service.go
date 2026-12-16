@@ -1,5 +1,5 @@
-// Package failedlogerasure is run-controller's part of the failed-log
-// failed-log erasure: it removes, for good, the failure text run-controller keeps of
+// Package failedlogerasure is run-controller's part of failed-log
+// erasure: it removes, for good, the failure text run-controller keeps of
 // attempts (each attempt's failure message and the addresses of its log and
 // its result block), of every attempt of a tenant or of named attempts, at an
 // admin's request. Each call names the tenant it acts for and touches only
@@ -26,7 +26,7 @@ const shownRuns = 20
 // TenantRequest asks to erase the failure text of every attempt of a tenant.
 type TenantRequest struct {
 	TenantID string
-	// Reason says why, such as the ticket of a request to erase a person's data.
+	// Reason says why, such as the ticket of a deletion request.
 	Reason string
 	// DryRun checks and counts, and changes nothing.
 	DryRun bool
@@ -39,7 +39,7 @@ type TenantRequest struct {
 type AttemptsRequest struct {
 	TenantID string
 	Attempts []failuretext.AttemptRef
-	// Reason says why, such as the ticket of a request to erase a person's data.
+	// Reason says why, such as the ticket of a deletion request.
 	Reason string
 	// DryRun checks and counts, and changes nothing.
 	DryRun bool
@@ -181,25 +181,26 @@ func (s *Service) inTransaction(ctx context.Context, u uow.UnitOfWork, write fun
 	return n, nil
 }
 
-// logFailedLogErasure logs the one line of a failed-log erasure that changed something: the
-// tenant, what it named, how many failure messages it removed, the reason
-// and who asked; with failed set, the error that stopped it part way. An
-// failed-log erasure that changed nothing logs nothing.
+// logFailedLogErasure logs the one line of a failed-log erasure that changed
+// something or that failed stopped: the tenant, what it named, the counts of
+// what it erased, the reason, who asked and, with failed set, the error that
+// stopped it. A failed-log erasure that changed nothing and stopped on nothing
+// logs nothing.
 func (s *Service) logFailedLogErasure(tenantID, scope string, refs []failuretext.AttemptRef, erased int64, reason, by string, failed error) {
-	if erased == 0 {
+	if erased == 0 && failed == nil {
 		return
 	}
-	attrs := []any{"tenant_id", tenantID, "scope", scope, "failure_messages", erased, "reason", reason, "user_id", by}
+	named := []string{scope + " " + tenantID}
 	if refs != nil {
-		named := make([]string, 0, len(refs))
+		named = make([]string, 0, len(refs))
 		for _, r := range refs {
 			named = append(named, r.String())
 		}
-		attrs = append(attrs, "attempts", named)
 	}
+	attrs := []any{"tenant_id", tenantID, "named", named, "failed_log_copies", 0, "failure_messages", erased,
+		"failure_lines", 0, "reason", reason, "user_id", by}
 	if failed != nil {
-		s.logger.Error("failed-log erasure stopped part way", append(attrs, "error", failed)...)
-		return
+		attrs = append(attrs, "stopped_by", failed.Error())
 	}
 	s.logger.Info("failed-log erasure", attrs...)
 }

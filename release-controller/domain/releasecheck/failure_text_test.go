@@ -42,7 +42,7 @@ func TestEraseFailureText_OneNodeKeepsTheOtherNodesTextAndEveryStatus(t *testing
 
 	erased := r.EraseFailureText(releasecheck.Nodes("model.core.fct_orders"))
 
-	assert.Equal(t, releasecheck.FailedLogErasure{Results: 1, Detail: true}, erased)
+	assert.Equal(t, releasecheck.FailedLogErasureCounts{Results: 1, Detail: true}, erased)
 	assert.Equal(t, 2, erased.Messages())
 	fct := resultOf(t, r, "model.core.fct_orders")
 	assert.Equal(t, releasecheck.NodeValidationResult{
@@ -64,7 +64,7 @@ func TestEraseFailureText_ANodeTheCheckDidNotFailOnKeepsTheFailureDetail(t *test
 
 	erased := r.EraseFailureText(releasecheck.Nodes("model.core.stg_users"))
 
-	assert.Equal(t, releasecheck.FailedLogErasure{Results: 1}, erased, "an ok node's log address is erased too")
+	assert.Equal(t, releasecheck.FailedLogErasureCounts{Results: 1}, erased, "an ok node's log address is erased too")
 	assert.Empty(t, resultOf(t, r, "model.core.stg_users").DBTLogURI)
 	assert.Equal(t, "2 nodes failed: model.core.fct_orders, model.core.dim_users", r.FailDetail())
 }
@@ -74,7 +74,7 @@ func TestEraseFailureText_AllNodesBlanksEveryResultAndTheFailureDetail(t *testin
 
 	erased := r.EraseFailureText(releasecheck.AllNodes())
 
-	assert.Equal(t, releasecheck.FailedLogErasure{Results: 3, Detail: true}, erased, "the seed result held no text")
+	assert.Equal(t, releasecheck.FailedLogErasureCounts{Results: 3, Detail: true}, erased, "the seed result held no text")
 	for _, n := range r.PerNodeResults() {
 		assert.Empty(t, n.Detail, n.NodeID)
 		assert.Empty(t, n.DBTLogURI, n.NodeID)
@@ -98,7 +98,7 @@ func TestFailureTextIn_CountsWithoutChangingTheCheck(t *testing.T) {
 
 	found := r.FailureTextIn(releasecheck.Nodes("model.core.dim_users", "model.core.unknown"))
 
-	assert.Equal(t, releasecheck.FailedLogErasure{Results: 1, Detail: true}, found)
+	assert.Equal(t, releasecheck.FailedLogErasureCounts{Results: 1, Detail: true}, found)
 	assert.Equal(t, "division by zero", resultOf(t, r, "model.core.dim_users").Detail)
 	assert.NotEmpty(t, r.FailDetail())
 }
@@ -122,6 +122,6 @@ func TestEraseFailureText_AFixKeepsNoRejectionPayloadAndErasesItsResults(t *test
 
 	erased := r.EraseFailureText(releasecheck.Nodes("model.core.fct_orders"))
 
-	assert.Equal(t, releasecheck.FailedLogErasure{Results: 1, Detail: true}, erased)
+	assert.Equal(t, releasecheck.FailedLogErasureCounts{Results: 1, Detail: true}, erased)
 	assert.Equal(t, releasecheck.StatusFailed, r.Status())
 }

@@ -139,7 +139,7 @@ func TestEraseTenant_DryRunFlagErasesNothing(t *testing.T) {
 
 // A component that fails after the dry run stops the command: the components
 // before it have erased their part, which stderr lists, the error names the
-// component, and the same command run again finishes the failedlogerasure.
+// component, and the same command run again finishes the failed-log erasure.
 func TestEraseTenant_AFailureMidwayStopsAndTheSameCommandFinishesIt(t *testing.T) {
 	s := newStack(t)
 	s.comps["release-controller"].set(func(f *fakeComponent) {

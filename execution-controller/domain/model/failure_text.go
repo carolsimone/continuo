@@ -63,7 +63,7 @@ func (d *Deployment) FailureText() FailureText {
 // how the attempt ended: its status, outcome, times, exit code, failure
 // reason, ending, exit record digest and the address of the customer's own
 // copy of its log. It returns the failure text it removed, empty when there
-// was none, as on a second failedlogerasure. A deployment that has not ended is
+// was none, as on a second failed-log erasure. A deployment that has not ended is
 // refused, since its attempt can still be given failure text.
 func (d *Deployment) EraseFailureText() (FailureText, error) {
 	if !d.Ended() {

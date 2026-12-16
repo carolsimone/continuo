@@ -1074,7 +1074,7 @@ func (x *ReadLogHeader) GetComplete() bool {
 type EraseTenantRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	// reason says why, such as the ticket of a request to erase a person's data; required.
+	// reason says why, such as the ticket of a deletion request; required.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1189,7 +1189,7 @@ type EraseAttemptsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// attempts lists at least one attempt.
 	Attempts []*AttemptRef `protobuf:"bytes,1,rep,name=attempts,proto3" json:"attempts,omitempty"`
-	// reason says why, such as the ticket of a request to erase a person's data; required.
+	// reason says why, such as the ticket of a deletion request; required.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1305,7 +1305,7 @@ type ErasePrecedentsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// precedents lists at least one failure precedent.
 	Precedents []*PrecedentRef `protobuf:"bytes,1,rep,name=precedents,proto3" json:"precedents,omitempty"`
-	// reason says why, such as the ticket of a request to erase a person's data; required.
+	// reason says why, such as the ticket of a deletion request; required.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields

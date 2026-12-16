@@ -1652,7 +1652,7 @@ const (
 // FailedLogErasure removes, for good, failed-log copies and the failure
 // messages and failure lines taken from them (failed-log erasure): every one
 // of the caller's tenant, or those of the attempts or failure precedents an
-// request to erase a person's data names. An admin starts it with `continuo erase`, which calls
+// deletion request names. An admin starts it with `continuo erase`, which calls
 // execution-controller, catalog, release-controller, agent-remediation and
 // run-controller in that order, each first with dry_run set.
 //
@@ -1709,7 +1709,7 @@ func (c *failedLogErasureClient) EraseAttempts(ctx context.Context, in *EraseAtt
 // FailedLogErasure removes, for good, failed-log copies and the failure
 // messages and failure lines taken from them (failed-log erasure): every one
 // of the caller's tenant, or those of the attempts or failure precedents an
-// request to erase a person's data names. An admin starts it with `continuo erase`, which calls
+// deletion request names. An admin starts it with `continuo erase`, which calls
 // execution-controller, catalog, release-controller, agent-remediation and
 // run-controller in that order, each first with dry_run set.
 //

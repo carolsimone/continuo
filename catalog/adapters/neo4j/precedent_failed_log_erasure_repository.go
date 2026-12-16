@@ -55,14 +55,14 @@ func NewPrecedentFailedLogErasureRepository(client Neo4jClient, logger *slog.Log
 }
 
 // EraseTenant erases every failure precedent of tenantID.
-func (r *PrecedentFailedLogErasureRepository) EraseTenant(ctx context.Context, tenantID string, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasure, error) {
+func (r *PrecedentFailedLogErasureRepository) EraseTenant(ctx context.Context, tenantID string, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasureCounts, error) {
 	return r.erase(ctx, tenantID, eraseTenantPrecedentsCypher, map[string]any{}, erasedAt, dryRun)
 }
 
 // ErasePrecedents erases each failure precedent of tenantID that refs names.
-func (r *PrecedentFailedLogErasureRepository) ErasePrecedents(ctx context.Context, tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasure, error) {
+func (r *PrecedentFailedLogErasureRepository) ErasePrecedents(ctx context.Context, tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasureCounts, error) {
 	if len(refs) == 0 {
-		return casebase.FailedLogErasure{}, nil
+		return casebase.FailedLogErasureCounts{}, nil
 	}
 	params := make([]map[string]any, 0, len(refs))
 	for _, ref := range refs {
@@ -74,8 +74,8 @@ func (r *PrecedentFailedLogErasureRepository) ErasePrecedents(ctx context.Contex
 // erase runs one failed-log erasure statement behind the tenant's backup gate. It
 // returns uow.ErrWritesPaused, erasing nothing, while a backup or a restore
 // holds the tenant's lease.
-func (r *PrecedentFailedLogErasureRepository) erase(ctx context.Context, tenantID, cypher string, params map[string]any, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasure, error) {
-	var out casebase.FailedLogErasure
+func (r *PrecedentFailedLogErasureRepository) erase(ctx context.Context, tenantID, cypher string, params map[string]any, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasureCounts, error) {
+	var out casebase.FailedLogErasureCounts
 	// The Neo4j Go driver names a time.Time's zone by its Location().String(),
 	// and Neo4j rejects time.Local's "Local", so the time is sent in UTC.
 	params["erased_at"] = erasedAt.UTC()
@@ -104,7 +104,7 @@ func (r *PrecedentFailedLogErasureRepository) erase(ctx context.Context, tenantI
 		if !eOK || !lOK {
 			return false, fmt.Errorf("neo4j: failed-log erasure counts are %T and %T, want integers", erased, lines)
 		}
-		out = casebase.FailedLogErasure{FailureLines: l, Erased: e}
+		out = casebase.FailedLogErasureCounts{FailureLines: l, Erased: e}
 		if dryRun {
 			return false, nil
 		}
@@ -114,7 +114,7 @@ func (r *PrecedentFailedLogErasureRepository) erase(ctx context.Context, tenantI
 		return true, nil
 	})
 	if err != nil {
-		return casebase.FailedLogErasure{}, err
+		return casebase.FailedLogErasureCounts{}, err
 	}
 	return out, nil
 }

@@ -177,7 +177,7 @@ func TestEraseTenant_ErasesEveryFixsTextAndDeletesTheEndedRounds(t *testing.T) {
 	var line map[string]any
 	require.NoError(t, json.Unmarshal(bytes.TrimSpace(w.logs.Bytes()), &line), "one log line")
 	assert.Equal(t, "failed-log erasure", line["msg"])
-	assert.Equal(t, tenant, line["tenant"])
+	assert.Equal(t, tenant, line["tenant_id"])
 	assert.Equal(t, []any{"tenant default"}, line["named"])
 	assert.Equal(t, "ticket 42", line["reason"])
 	assert.Equal(t, "u-admin", line["user_id"])

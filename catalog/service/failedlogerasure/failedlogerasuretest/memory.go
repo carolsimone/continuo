@@ -64,7 +64,7 @@ func (m *Memory) HoldBackupLease(t *testing.T, tenantID string) {
 }
 
 // EraseTenant erases every failure precedent of tenantID.
-func (m *Memory) EraseTenant(_ context.Context, tenantID string, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasure, error) {
+func (m *Memory) EraseTenant(_ context.Context, tenantID string, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasureCounts, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	refs := make([]casebase.PrecedentRef, 0, len(m.precedents[tenantID]))
@@ -75,7 +75,7 @@ func (m *Memory) EraseTenant(_ context.Context, tenantID string, erasedAt time.T
 }
 
 // ErasePrecedents erases each failure precedent of tenantID that refs names.
-func (m *Memory) ErasePrecedents(_ context.Context, tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasure, error) {
+func (m *Memory) ErasePrecedents(_ context.Context, tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasureCounts, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.erase(tenantID, refs, erasedAt, dryRun)
@@ -83,14 +83,14 @@ func (m *Memory) ErasePrecedents(_ context.Context, tenantID string, refs []case
 
 // erase applies the failed-log erasure to the failure precedents refs names; the caller
 // holds m.mu.
-func (m *Memory) erase(tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasure, error) {
+func (m *Memory) erase(tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasureCounts, error) {
 	if tenantID == "" {
-		return casebase.FailedLogErasure{}, fmt.Errorf("failedlogerasuretest: a failed-log erasure needs a tenant")
+		return casebase.FailedLogErasureCounts{}, fmt.Errorf("failedlogerasuretest: a failed-log erasure needs a tenant")
 	}
 	if m.paused[tenantID] {
-		return casebase.FailedLogErasure{}, fmt.Errorf("tenant %q: %w", tenantID, uow.ErrWritesPaused)
+		return casebase.FailedLogErasureCounts{}, fmt.Errorf("tenant %q: %w", tenantID, uow.ErrWritesPaused)
 	}
-	var out casebase.FailedLogErasure
+	var out casebase.FailedLogErasureCounts
 	seen := map[casebase.PrecedentRef]bool{}
 	for _, ref := range refs {
 		p, ok := m.precedents[tenantID][ref]

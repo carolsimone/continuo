@@ -17,8 +17,8 @@ import (
 // PrecedentEraser erases the failure text of a tenant's failure precedents.
 // Satisfied by service/failedlogerasure.Service.
 type PrecedentEraser interface {
-	EraseTenant(ctx context.Context, req failedlogerasure.Request, namedTenant string) (casebase.FailedLogErasure, error)
-	ErasePrecedents(ctx context.Context, req failedlogerasure.Request, refs []casebase.PrecedentRef) (casebase.FailedLogErasure, error)
+	EraseTenant(ctx context.Context, req failedlogerasure.Request, namedTenant string) (casebase.FailedLogErasureCounts, error)
+	ErasePrecedents(ctx context.Context, req failedlogerasure.Request, refs []casebase.PrecedentRef) (casebase.FailedLogErasureCounts, error)
 }
 
 // FailedLogErasureHandler implements the FailedLogErasure gRPC service. Every RPC

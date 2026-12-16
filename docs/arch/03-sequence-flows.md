@@ -2172,7 +2172,7 @@ Step by step:
 ## 24. An Admin Erases Failed Logs
 
 A failed-log copy is kept for good and can hold a person's data, such as an email address in a failing row.
-Failed-log erasure removes the failed-log copies and the failure messages and failure lines taken from them: all of a tenant's, when the tenant leaves, or those of the attempts and failure precedents a request to erase a person's data names.
+Failed-log erasure removes the failed-log copies and the failure messages and failure lines taken from them: all of a tenant's, when the tenant leaves, or those of the attempts and failure precedents a deletion request names.
 An admin starts it with the `continuo` command line, which calls the `FailedLogErasure` service of each component that holds that text, on the component's ordinary gRPC port.
 
 ```mermaid
@@ -2209,7 +2209,7 @@ Step by step:
 3. The command then makes the real calls in the same order, execution-controller first, and stops at the first error; every call is idempotent, so running the command again finishes a failed-log erasure that stopped.
 4. execution-controller deletes each failed-log copy and result block before it blanks the row that names them, and never holds a transaction across the deletes (`components/execution-controller.md`).
 5. catalog keeps each erased failure precedent, with its error signature and its fix, marked erased (`components/catalog.md`).
-6. Each component logs one line per failed-log erasure that changed something: the tenant, what was named, what it erased, the reason and the caller's user id.
+6. Each component logs one line per failed-log erasure that changed something or that an error stopped: the tenant, what was named, what it erased, the reason, the caller's user id and the error that stopped it.
 7. The customer bucket is never touched: it holds the tenant's own copy of every full log, in its own cloud.
 
 ## Why These Diagrams Are Not Enough On Their Own

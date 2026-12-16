@@ -2,6 +2,7 @@ package uow
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -332,7 +333,8 @@ var errFakeEraseOutsideTransaction = errors.New("uow fake: erasing failure text 
 // an open transaction, as reported by the function it is built with. It
 // holds no lock beyond its own mutex, so it does not wait for another
 // transaction as the adapter does. With FailWith set, every call fails with
-// it.
+// it; with FailWritesWith set, only the calls that erase do, as a database
+// that stops answering once an erasure has begun.
 type FakeFailureTexts struct {
 	inTx func() bool
 
@@ -340,7 +342,8 @@ type FakeFailureTexts struct {
 	runs     map[fakeRunKey]fakeRun
 	attempts map[fakeAttemptKey]*StoredAttemptText
 
-	FailWith error
+	FailWith       error
+	FailWritesWith error
 }
 
 var _ repository.FailureTextRepository = (*FakeFailureTexts)(nil)
@@ -445,8 +448,8 @@ func (f *FakeFailureTexts) CountHoldingFailureText(_ context.Context, tenantID s
 // EraseTenantBatch empties the text of up to limit of the tenant's attempts
 // that hold some, in reference order.
 func (f *FakeFailureTexts) EraseTenantBatch(_ context.Context, tenantID string, limit int) (int64, error) {
-	if f.FailWith != nil {
-		return 0, f.FailWith
+	if err := cmp.Or(f.FailWith, f.FailWritesWith); err != nil {
+		return 0, err
 	}
 	if !f.inTx() {
 		return 0, errFakeEraseOutsideTransaction
@@ -490,8 +493,8 @@ func (f *FakeFailureTexts) FindAttempts(_ context.Context, tenantID string, refs
 // EraseAttempts empties the text of the tenant's attempts among refs and
 // counts those that held some.
 func (f *FakeFailureTexts) EraseAttempts(_ context.Context, tenantID string, refs []failuretext.AttemptRef) (int64, error) {
-	if f.FailWith != nil {
-		return 0, f.FailWith
+	if err := cmp.Or(f.FailWith, f.FailWritesWith); err != nil {
+		return 0, err
 	}
 	if !f.inTx() {
 		return 0, errFakeEraseOutsideTransaction

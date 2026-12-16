@@ -186,7 +186,7 @@ func TestFailedLogErasure_ErasesNamedAttemptsAndPrecedents(t *testing.T) {
 }
 
 // A failure of the component itself is INTERNAL, and the same call sent
-// again finishes the failedlogerasure.
+// again finishes the failed-log erasure.
 func TestFailedLogErasure_AStoreThatFailsIsInternal(t *testing.T) {
 	p := newFailedLogErasurePort(t)
 	d := portstest.FailedAttempt(tenant, uuid.New(), 0, model.StatusDone)

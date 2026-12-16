@@ -99,14 +99,14 @@ func TestEraseTenantErasesTheCallersTenantOnlyAndLogsOnce(t *testing.T) {
 
 	got, err := h.svc.EraseTenant(context.Background(), request(false), acme)
 	require.NoError(t, err)
-	assert.Equal(t, casebase.FailedLogErasure{FailureLines: 2, Erased: 2}, got)
+	assert.Equal(t, casebase.FailedLogErasureCounts{FailureLines: 2, Erased: 2}, got)
 	h.assertErased(t, acme, orders)
 	h.assertErased(t, acme, revenue)
 	h.assertWhole(t, globex, orders)
 
 	again, err := h.svc.EraseTenant(context.Background(), request(false), acme)
 	require.NoError(t, err)
-	assert.Equal(t, casebase.FailedLogErasure{}, again)
+	assert.Equal(t, casebase.FailedLogErasureCounts{}, again)
 
 	lines := h.lines(t)
 	require.Len(t, lines, 1, "one line for the failed-log erasure that changed something, none for the second")
@@ -124,7 +124,7 @@ func TestErasePrecedentsErasesOnlyTheNamedOnes(t *testing.T) {
 
 	got, err := h.svc.ErasePrecedents(context.Background(), request(false), []casebase.PrecedentRef{orders, unknown, orders})
 	require.NoError(t, err)
-	assert.Equal(t, casebase.FailedLogErasure{FailureLines: 1, Erased: 1}, got)
+	assert.Equal(t, casebase.FailedLogErasureCounts{FailureLines: 1, Erased: 1}, got)
 	h.assertErased(t, acme, orders)
 	h.assertWhole(t, acme, revenue)
 	h.assertWhole(t, globex, orders)
@@ -139,10 +139,10 @@ func TestDryRunCountsAndChangesNothing(t *testing.T) {
 
 	got, err := h.svc.EraseTenant(context.Background(), request(true), acme)
 	require.NoError(t, err)
-	assert.Equal(t, casebase.FailedLogErasure{FailureLines: 2, Erased: 2}, got)
+	assert.Equal(t, casebase.FailedLogErasureCounts{FailureLines: 2, Erased: 2}, got)
 	got, err = h.svc.ErasePrecedents(context.Background(), request(true), []casebase.PrecedentRef{revenue})
 	require.NoError(t, err)
-	assert.Equal(t, casebase.FailedLogErasure{FailureLines: 1, Erased: 1}, got)
+	assert.Equal(t, casebase.FailedLogErasureCounts{FailureLines: 1, Erased: 1}, got)
 
 	h.assertWhole(t, acme, orders)
 	h.assertWhole(t, acme, revenue)

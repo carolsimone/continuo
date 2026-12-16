@@ -133,8 +133,8 @@ type ContractRepository interface {
 // a backup or a restore holds the tenant's lease (uow.ErrWritesPaused).
 type PrecedentFailedLogErasureRepository interface {
 	// EraseTenant erases every failure precedent of tenantID.
-	EraseTenant(ctx context.Context, tenantID string, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasure, error)
+	EraseTenant(ctx context.Context, tenantID string, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasureCounts, error)
 	// ErasePrecedents erases each failure precedent of tenantID that refs
 	// names; a ref the tenant holds no failure precedent for is skipped.
-	ErasePrecedents(ctx context.Context, tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasure, error)
+	ErasePrecedents(ctx context.Context, tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasureCounts, error)
 }

@@ -154,7 +154,7 @@ Failed-log erasure, which an admin starts with `continuo erase` (flow 24 of `03-
 `ErasePrecedents` does the same for the named node in the fixes of the named release, and deletes that release's ended rounds.
 Both are refused with `FAILED_PRECONDITION`, naming the round, while a round they would delete is still running.
 The server runs `pkg/identity.UnaryServerInterceptor`, so each call carries its caller's user id and tenant.
-A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something logs one `failed-log erasure` line with the tenant, what was named, the counts, the reason and the caller's user id.
+A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something, or that an error stopped once it had begun, logs one `failed-log erasure` line with `tenant_id`, `named`, `failed_log_copies`, `failure_messages`, `failure_lines`, `reason`, the caller's `user_id` and, when an error stopped it, `stopped_by`.
 
 ## Outbound Interfaces
 

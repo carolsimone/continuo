@@ -31,7 +31,7 @@ import (
 var erasedAt = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 
 // personal is the text a failing row put in each failure message: what an
-// request to erase a person's data asks continuo to forget.
+// deletion request asks continuo to forget.
 const personal = "alice@example.com"
 
 // saveRejected stores a candidate rejected because nodes failed validation,

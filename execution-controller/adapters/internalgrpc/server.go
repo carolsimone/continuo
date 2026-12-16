@@ -47,7 +47,7 @@ type Server struct {
 	workers          repository.WorkerStatusReader
 	output           *liveoutput.Service
 	reads            *logreads.Service
-	failedlogerasure *failedlogerasure.Service
+	failedLogErasure *failedlogerasure.Service
 	logger           *slog.Logger
 	// stopping ends once Shutdown starts, and with it every watch the port
 	// serves, so a shutdown does not wait for watches to end on their own.
@@ -75,7 +75,7 @@ func WithLogReads(reads *logreads.Service) Option {
 // (FailedLogErasure) through svc. Without it every failed-log erasure call is
 // UNIMPLEMENTED.
 func WithFailedLogErasure(svc *failedlogerasure.Service) Option {
-	return func(s *Server) { s.failedlogerasure = svc }
+	return func(s *Server) { s.failedLogErasure = svc }
 }
 
 // NewServer listens on the TCP address addr (":50058"; port 0 picks a free

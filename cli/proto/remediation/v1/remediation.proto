@@ -360,7 +360,7 @@ service FailedLogErasure {
 // own tenant: it confirms which tenant the admin means.
 message EraseTenantRequest {
   string tenant_id = 1;
-  // reason says why, such as the ticket of a request to erase a person's data; required.
+  // reason says why, such as the ticket of a deletion request; required.
   string reason = 2;
   bool dry_run = 3;
 }
@@ -375,7 +375,7 @@ message PrecedentRef {
 message ErasePrecedentsRequest {
   // precedents lists at least one failure precedent.
   repeated PrecedentRef precedents = 1;
-  // reason says why, such as the ticket of a request to erase a person's data; required.
+  // reason says why, such as the ticket of a deletion request; required.
   string reason = 2;
   bool dry_run = 3;
 }

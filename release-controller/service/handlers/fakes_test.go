@@ -105,6 +105,9 @@ var _ ports.Telemetry = (*stageSpy)(nil)
 // and write through the same data, so handler tests can inspect accumulated
 // state after multiple handler calls — each of which obtains its own UoW.
 type fakeStore struct {
+	// listChecksErr, when set, fails every CheckIDsAfter, as a database that
+	// stops answering.
+	listChecksErr      error
 	mu                 sync.Mutex
 	releases           map[string]*releasecheck.Check
 	order              []string // insertion order, oldest first; drives NextQueued FIFO
@@ -359,6 +362,9 @@ func (f *fakeReleaseCheckRepo) DeleteFinishedBefore(_ context.Context, cutoff ti
 // CheckIDsAfter lists the stored ids that sort after afterID, in byte order,
 // at most limit of them.
 func (f *fakeReleaseCheckRepo) CheckIDsAfter(_ context.Context, afterID string, limit int) ([]string, error) {
+	if f.store.listChecksErr != nil {
+		return nil, f.store.listChecksErr
+	}
 	f.store.mu.Lock()
 	defer f.store.mu.Unlock()
 	ids := []string{}

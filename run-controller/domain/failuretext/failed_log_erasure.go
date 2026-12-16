@@ -1,5 +1,5 @@
-// Package failed-log erasure holds the rules of run-controller's part of the failed-log
-// failed-log erasure: what an attempt's failure text is, how a request to erase a person's data names
+// Package failuretext holds the rules of run-controller's part of failed-log
+// erasure: what an attempt's failure text is, how a deletion request names
 // its attempts, and when run-controller refuses one. The failure text of an
 // attempt is its failure message and the addresses of its log and its result
 // block; a failed-log erasure removes all three for good and leaves every other fact
@@ -21,7 +21,7 @@ import (
 // ErrInvalid marks a request run-controller refuses before it reads anything:
 // one with no reason, or with a malformed attempt reference. The error's
 // message is the reason alone, fit to show the admin.
-var ErrInvalid = errors.New("invalid failed-log request to erase a person's data")
+var ErrInvalid = errors.New("invalid failed-log erasure request")
 
 // ErrNotEnded marks a request refused because work it would erase the
 // failure text of has not ended: a run of the tenant, or a named attempt.

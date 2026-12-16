@@ -42,17 +42,17 @@ func (s FailedLogErasureScope) CoversFailDetail(failingNodes []string) bool {
 	return false
 }
 
-// Failed-log erasure counts the failure text a failed-log erasure finds or removes in a check: the
+// FailedLogErasureCounts counts the failure text a failed-log erasure finds or removes in a check: the
 // per-node results that held failure text or a log address, and whether the
 // failure detail held text.
-type FailedLogErasure struct {
+type FailedLogErasureCounts struct {
 	Results int
 	Detail  bool
 }
 
 // Messages counts the stored failure messages: each result and the failure
 // detail.
-func (e FailedLogErasure) Messages() int {
+func (e FailedLogErasureCounts) Messages() int {
 	if e.Detail {
 		return e.Results + 1
 	}
@@ -60,7 +60,7 @@ func (e FailedLogErasure) Messages() int {
 }
 
 // IsZero reports whether the failed-log erasure found nothing.
-func (e FailedLogErasure) IsZero() bool { return e.Results == 0 && !e.Detail }
+func (e FailedLogErasureCounts) IsZero() bool { return e.Results == 0 && !e.Detail }
 
 // holdsFailureText reports whether a per-node result keeps failure text (its
 // leg's own diagnostic, such as the parser's error or a Job's message) or the
@@ -71,8 +71,8 @@ func (n NodeValidationResult) holdsFailureText() bool {
 
 // FailureTextIn reports what EraseFailureText(s) would remove, changing
 // nothing.
-func (r *Check) FailureTextIn(s FailedLogErasureScope) FailedLogErasure {
-	var e FailedLogErasure
+func (r *Check) FailureTextIn(s FailedLogErasureScope) FailedLogErasureCounts {
+	var e FailedLogErasureCounts
 	for _, n := range r.perNodeResults {
 		if s.Covers(n.NodeID) && n.holdsFailureText() {
 			e.Results++
@@ -89,7 +89,7 @@ func (r *Check) FailureTextIn(s FailedLogErasureScope) FailedLogErasure {
 // and when. A second failed-log erasure removes nothing. The rejection payload, a copy of
 // the rejection event's body, is erased apart from the check, by whoever knows
 // its byte shape (SetRejectionPayload).
-func (r *Check) EraseFailureText(s FailedLogErasureScope) FailedLogErasure {
+func (r *Check) EraseFailureText(s FailedLogErasureScope) FailedLogErasureCounts {
 	e := r.FailureTextIn(s)
 	for i := range r.perNodeResults {
 		if s.Covers(r.perNodeResults[i].NodeID) {

@@ -14,38 +14,38 @@ import (
 // EraseTenant erases the failure text of every deployment of the caller's
 // tenant (failedlogerasure.Service.EraseTenant).
 func (s *Server) EraseTenant(ctx context.Context, req *executionv1.EraseTenantRequest) (*executionv1.FailedLogErasureResult, error) {
-	if s.failedlogerasure == nil {
+	if s.failedLogErasure == nil {
 		return nil, status.Error(codes.Unimplemented, "this port erases no failed logs")
 	}
-	r, err := s.failedlogerasure.EraseTenant(ctx, req.GetTenantId(), failedLogErasureRequest(req.GetReason(), req.GetDryRun()))
+	r, err := s.failedLogErasure.EraseTenant(ctx, req.GetTenantId(), failedLogErasureRequest(req.GetReason(), req.GetDryRun()))
 	return s.failedLogErasureAnswer(r, err)
 }
 
 // EraseAttempts erases the failure text of the named attempts
 // (failedlogerasure.Service.EraseAttempts).
 func (s *Server) EraseAttempts(ctx context.Context, req *executionv1.EraseAttemptsRequest) (*executionv1.FailedLogErasureResult, error) {
-	if s.failedlogerasure == nil {
+	if s.failedLogErasure == nil {
 		return nil, status.Error(codes.Unimplemented, "this port erases no failed logs")
 	}
 	refs := make([]failedlogerasure.AttemptRef, len(req.GetAttempts()))
 	for i, a := range req.GetAttempts() {
 		refs[i] = failedlogerasure.AttemptRef{TaskID: a.GetTaskId(), Attempt: int(a.GetAttempt())}
 	}
-	r, err := s.failedlogerasure.EraseAttempts(ctx, refs, failedLogErasureRequest(req.GetReason(), req.GetDryRun()))
+	r, err := s.failedLogErasure.EraseAttempts(ctx, refs, failedLogErasureRequest(req.GetReason(), req.GetDryRun()))
 	return s.failedLogErasureAnswer(r, err)
 }
 
 // ErasePrecedents erases the failure text of the leg nodes of the named
 // failure precedents (failedlogerasure.Service.ErasePrecedents).
 func (s *Server) ErasePrecedents(ctx context.Context, req *executionv1.ErasePrecedentsRequest) (*executionv1.FailedLogErasureResult, error) {
-	if s.failedlogerasure == nil {
+	if s.failedLogErasure == nil {
 		return nil, status.Error(codes.Unimplemented, "this port erases no failed logs")
 	}
 	refs := make([]failedlogerasure.PrecedentRef, len(req.GetPrecedents()))
 	for i, p := range req.GetPrecedents() {
 		refs[i] = failedlogerasure.PrecedentRef{ReleaseID: p.GetReleaseId(), NodeID: p.GetNodeId()}
 	}
-	r, err := s.failedlogerasure.ErasePrecedents(ctx, refs, failedLogErasureRequest(req.GetReason(), req.GetDryRun()))
+	r, err := s.failedLogErasure.ErasePrecedents(ctx, refs, failedLogErasureRequest(req.GetReason(), req.GetDryRun()))
 	return s.failedLogErasureAnswer(r, err)
 }
 

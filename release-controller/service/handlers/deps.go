@@ -30,7 +30,7 @@ type Deps struct {
 	Rejections ports.ReleaseRejectedEncoder
 
 	// RejectionPayloads blanks failure text inside a stored release.rejected:v1
-	// body, for a failed-log failedlogerasure.
+	// body, for a failed-log erasure.
 	RejectionPayloads ports.RejectionPayloadEraser
 
 	// Maintenance is MAINTENANCE_ENABLED. While true, release intake and

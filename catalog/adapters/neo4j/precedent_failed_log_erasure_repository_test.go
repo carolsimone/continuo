@@ -112,8 +112,8 @@ func (s *failedLogErasureStore) Find(t *testing.T, tenantID string, ref casebase
 func (s *failedLogErasureStore) HoldBackupLease(t *testing.T, tenantID string) {
 	t.Helper()
 	lease := neo4jinfra.NewBackupLease(s.client, failedLogErasureTestLogger())
-	require.NoError(t, lease.Acquire(context.Background(), tenantID, ports.LeaseBackup, "failed-log erasure-test", time.Minute))
-	t.Cleanup(func() { _ = lease.Release(context.Background(), tenantID, "failed-log erasure-test") })
+	require.NoError(t, lease.Acquire(context.Background(), tenantID, ports.LeaseBackup, "erase-test", time.Minute))
+	t.Cleanup(func() { _ = lease.Release(context.Background(), tenantID, "erase-test") })
 }
 
 func TestPrecedentFailedLogErasureRepositoryHoldsTheContract(t *testing.T) {
@@ -168,7 +168,7 @@ func (c failedLogErasureCaseBase) resolveByFix(t *testing.T, ref casebase.Preced
 func TestErasedPrecedentKeepsItsSignatureAndFixAndReadsAsErased(t *testing.T) {
 	client := newTestClient(t)
 	run := uuid.NewString()
-	acme, globex := "failed-log erasure-acme-"+run, "failed-log erasure-globex-"+run
+	acme, globex := "erase-acme-"+run, "erase-globex-"+run
 	cleanupTenant(t, client, acme)
 	cleanupTenant(t, client, globex)
 	writer := neo4jinfra.NewUnitOfWork(client, failedLogErasureTestLogger())
@@ -188,7 +188,7 @@ func TestErasedPrecedentKeepsItsSignatureAndFixAndReadsAsErased(t *testing.T) {
 
 	got, err := neo4jinfra.NewPrecedentFailedLogErasureRepository(client, failedLogErasureTestLogger()).EraseTenant(context.Background(), acme, erasedAt, false)
 	require.NoError(t, err)
-	assert.Equal(t, casebase.FailedLogErasure{FailureLines: 1, Erased: 1}, got)
+	assert.Equal(t, casebase.FailedLogErasureCounts{FailureLines: 1, Erased: 1}, got)
 
 	recs := runCypher(t, client, `
 		MATCH (rej:FailurePrecedent {tenant_id: $tenant_id, release_id: 'rel-1', node_id: 'analytics.orders'})
@@ -228,7 +228,7 @@ func TestErasedPrecedentKeepsItsSignatureAndFixAndReadsAsErased(t *testing.T) {
 // absent and the failed-log erasure time stays.
 func TestRedeliveredTriggerDoesNotRestoreAnErasedFailureLine(t *testing.T) {
 	client := newTestClient(t)
-	acme := "failed-log erasure-acme-" + uuid.NewString()
+	acme := "erase-acme-" + uuid.NewString()
 	cleanupTenant(t, client, acme)
 	cb := failedLogErasureCaseBase{tenant: acme, uow: neo4jinfra.NewUnitOfWork(client, failedLogErasureTestLogger())}
 	ref := casebase.PrecedentRef{ReleaseID: "rel-1", NodeID: "analytics.orders"}

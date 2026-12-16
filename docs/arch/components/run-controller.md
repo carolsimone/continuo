@@ -840,7 +840,7 @@ Failed-log erasure, which an admin starts with `continuo erase` (flow 24 of `03-
 `EraseTenant` sets `error_message`, `log_s3_key` and `run_results_uri` of every attempt of the caller's tenant to NULL, in batches of at most 500 attempts a transaction, and is refused with `FAILED_PRECONDITION`, naming the runs, while a run of the tenant has not ended.
 `EraseAttempts` does the same for each named attempt (`<task id>/<attempt>`, the attempt counted from 0), skips one the tenant does not hold, and is refused while a named attempt has not ended.
 `message_processing.payload` keeps its copy of each consumed `task.status.updated:v1` until the retention sweeper deletes it; the failed-log erasure leaves it alone.
-A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something logs one `failed-log erasure` line with the tenant, what was named, the counts, the reason and the caller's user id.
+A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something, or that an error stopped once it had begun, logs one `failed-log erasure` line with `tenant_id`, `named`, `failed_log_copies`, `failure_messages`, `failure_lines`, `reason`, the caller's `user_id` and, when an error stopped it, `stopped_by`.
 
 ## Outbound Interfaces
 

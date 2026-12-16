@@ -238,8 +238,9 @@ func TestEraseTenant_LogsOneLineWithTheReasonAndTheCaller(t *testing.T) {
 	lines := w.lines(t)
 	require.Len(t, lines, 1, "the second call changed nothing")
 	l := lines[0]
-	assert.Equal(t, "acme", l["tenant"])
-	assert.Equal(t, "tenant", l["named"])
+	assert.Equal(t, "acme", l["tenant_id"])
+	assert.Equal(t, []any{"tenant acme"}, l["named"])
+	assert.Equal(t, float64(0), l["failure_lines"])
 	assert.Equal(t, float64(1), l["failed_log_copies"])
 	assert.Equal(t, float64(1), l["failure_messages"])
 	assert.Equal(t, "ticket GDPR-12", l["reason"])
@@ -270,7 +271,7 @@ func TestEraseAttempts_ErasesOnlyTheNamedAttempts(t *testing.T) {
 		assert.True(t, w.whole(t, d), "deployment %s", d.ID())
 	}
 	require.Len(t, w.lines(t), 1)
-	assert.Equal(t, "attempts", w.lines(t)[0]["named"])
+	assert.Contains(t, w.lines(t)[0]["named"], taskID.String()+"/3")
 }
 
 // A named attempt that has not ended refuses the call, naming it, before
@@ -311,7 +312,7 @@ func TestErasePrecedents_ErasesOnlyThatNodesLegsOfThatRelease(t *testing.T) {
 	for _, d := range []*model.Deployment{otherNode, otherRelease, attempt} {
 		assert.True(t, w.whole(t, d), "deployment %s", d.ID())
 	}
-	assert.Equal(t, "precedents", w.lines(t)[0]["named"])
+	assert.Contains(t, w.lines(t)[0]["named"], "rel-7/model.shop.fct_orders")
 }
 
 // A named precedent whose leg node has not ended refuses the call.
@@ -344,7 +345,7 @@ func TestErase_AnAddressThatNamesNoObjectIsSkipped(t *testing.T) {
 }
 
 // A store that fails stops the call before the row is saved, so the same
-// call sent again finishes the failedlogerasure.
+// call sent again finishes the failed-log erasure.
 func TestErase_AFailedDeleteLeavesTheRowForTheNextCall(t *testing.T) {
 	w := newWorld(t, 0)
 	d := w.put(t, portstest.FailedAttempt("acme", uuid.New(), 0, model.StatusDone))
@@ -436,4 +437,39 @@ func TestErase_AnFailedLogErasureThatStopsPartWayLogsWhatItErased(t *testing.T) 
 	require.Len(t, lines, 1, "the part already erased is logged")
 	assert.Equal(t, float64(1), lines[0]["failed_log_copies"])
 	assert.Contains(t, lines[0]["stopped_by"], "store down")
+}
+
+// pageFailingStore is the fake store whose read of a tenant's page fails
+// from its second read on, as a database that stops answering part way.
+type pageFailingStore struct {
+	*fakes.FakeFailedLogErasureStore
+	reads int
+}
+
+func (s *pageFailingStore) PageOfTenant(ctx context.Context, tenantID string, after uuid.UUID, limit int) ([]*model.Deployment, error) {
+	s.reads++
+	if s.reads > 1 {
+		return nil, errors.New("database down")
+	}
+	return s.FakeFailedLogErasureStore.PageOfTenant(ctx, tenantID, after, limit)
+}
+
+// A tenant's failed-log erasure that stops on a failed read after a first
+// page is logged with what that page erased and the error.
+func TestEraseTenant_AFailedReadPartWayIsLogged(t *testing.T) {
+	w := newWorld(t, 1)
+	w.put(t, portstest.FailedAttempt("acme", uuid.New(), 0, model.StatusDone))
+	w.put(t, portstest.FailedAttempt("acme", uuid.New(), 0, model.StatusDone))
+	w.svc = failedlogerasure.New(failedlogerasure.Deps{
+		Store: &pageFailingStore{FakeFailedLogErasureStore: w.store}, Objects: w.objects,
+		Logger: slog.New(slog.NewJSONHandler(w.logs, nil)), PageSize: 1,
+	})
+
+	_, err := w.svc.EraseTenant(asAdmin(t), "acme", reason)
+
+	require.Error(t, err)
+	lines := w.lines(t)
+	require.Len(t, lines, 1)
+	assert.Equal(t, float64(1), lines[0]["failed_log_copies"])
+	assert.Contains(t, lines[0]["stopped_by"], "database down")
 }

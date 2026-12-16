@@ -60,7 +60,7 @@ func newResult(dryRun bool, done []componentJSON) resultJSON {
 	return r
 }
 
-// failure is a component's refusal or error that stopped an failedlogerasure.
+// failure is a component's refusal or error that stopped a failed-log erasure.
 type failure struct {
 	component string
 	// dryRun says the failure came in the dry run, before anything was erased.
@@ -208,7 +208,7 @@ func newEraseCommand(s spec, cfg *config.Config, stdout, stderr io.Writer) *cobr
 			return output.EmitSuccess(stdout, res)
 		},
 	}
-	cmd.Flags().StringVar(&reason, "reason", "", "why the failed-log erasure is done, such as the ticket of the request to erase a person's data; required, and each component logs it")
+	cmd.Flags().StringVar(&reason, "reason", "", "why the failed-log erasure is done, such as the ticket of the deletion request; required, and each component logs it")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "only print what each component would erase, and erase nothing")
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true

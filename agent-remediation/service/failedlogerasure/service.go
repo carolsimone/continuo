@@ -1,4 +1,4 @@
-// Package failed-log erasure is failed-log erasure in agent-remediation: it removes, for
+// Package failedlogerasure is failed-log erasure in agent-remediation: it removes, for
 // good, the failure text the component keeps of a tenant, or of named failure
 // precedents. Of each fix row it blanks the failing nodes' failure lines in its
 // stored heal trigger, the messages of its node outcomes, its verify error and
@@ -25,7 +25,7 @@ import (
 // ErrInvalidArgument is wrapped by every error a request that names nothing
 // valid to erase gets: an empty reason, a tenant other than the caller's, no
 // precedent, or a precedent with no release or no node.
-var ErrInvalidArgument = errors.New("invalid failed-log request to erase a person's data")
+var ErrInvalidArgument = errors.New("invalid failed-log erasure request")
 
 // RoundRunningError refuses a failed-log erasure while a round it would
 // delete is still running: the round's runner writes its journal and its fix
@@ -83,7 +83,7 @@ type Deps struct {
 	Batch int
 }
 
-// Service runs failed-log failedlogerasure.
+// Service runs failed-log erasure.
 type Service struct {
 	newUoW       func() uow.UnitOfWork
 	remediations repository.RemediationRepository
@@ -195,7 +195,7 @@ func (s *Service) ErasePrecedents(ctx context.Context, caller Caller, refs []Pre
 
 func validReason(reason string) error {
 	if strings.TrimSpace(reason) == "" {
-		return fmt.Errorf("%w: say why, such as the ticket of the request to erase a person's data", ErrInvalidArgument)
+		return fmt.Errorf("%w: say why, such as the ticket of the deletion request", ErrInvalidArgument)
 	}
 	return nil
 }
@@ -311,7 +311,7 @@ func (s *Service) logFailedLogErasure(dryRun bool, caller Caller, named []string
 		return
 	}
 	attrs := []any{
-		"tenant", caller.TenantID,
+		"tenant_id", caller.TenantID,
 		"named", named,
 		"failed_log_copies", res.FailedLogCopies,
 		"failure_messages", res.FailureMessages,

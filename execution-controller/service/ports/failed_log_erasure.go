@@ -9,7 +9,7 @@ import (
 )
 
 // FailedLogErasureStore is what failed-log erasure reads and writes in the database:
-// a tenant's deployments, the ones a request to erase a person's data names, and whether a
+// a tenant's deployments, the ones a deletion request names, and whether a
 // worker of the tenant is connected. Every read is scoped to one tenant, so
 // a failed-log erasure never reaches another tenant's rows.
 type FailedLogErasureStore interface {

@@ -779,11 +779,11 @@ func TestE2E_BatchedRemediation_TwoProjectsTwoPullRequests(t *testing.T) {
 	t.Logf("✅ provenance confirmed: %s has RESOLVED_BY (merged), %s has none (rejected)", ftableEUniqueID, ftableGUniqueID)
 
 	// 10. Failed-log erasure of the merged member's failure precedent, as an
-	//     admin runs it for a request to erase a person's data: the precedent loses its
+	//     admin runs it for a deletion request: the precedent loses its
 	//     failure line and log address, is marked erased, and keeps its fix.
 	bin, env := failedLogErasureCLI(t, ctx)
 	var erased failedLogErasureResult
-	runCLI(t, ctx, bin, env, &erased, "erase", "precedents", releaseID+"/"+ftableEUniqueID, "--reason", "e2e request to erase a person's data")
+	runCLI(t, ctx, bin, env, &erased, "erase", "precedents", releaseID+"/"+ftableEUniqueID, "--reason", "e2e deletion request")
 	require.Positive(t, erased.Total.FailureLines, "catalog removes the precedent's failure line: %+v", erased)
 	precedent := queryNeo4jRows(t, ctx, clients, `
 		MATCH (r:FailurePrecedent {tenant_id: 'default', release_id: $release_id, node_id: $node_id})

@@ -1,8 +1,8 @@
-// Package failed-log erasure is execution-controller's part of failed-log erasure: the
+// Package failedlogerasure is execution-controller's part of failed-log erasure: the
 // permanent removal, at an admin's request, of the failed-log copies and
 // result blocks it keeps in object storage and of the failure text on its
 // deployments, for a whole tenant or for the attempts and failure precedents
-// a request to erase a person's data names.
+// a deletion request names.
 //
 // Each call works on the tenant the caller's identity carries. It deletes a
 // deployment's objects first and then saves the row without its failure
@@ -28,7 +28,7 @@ import (
 // ErrInvalidRequest wraps the refusal of a call that is not well formed: no
 // tenant on the call, a tenant that is not the caller's, an empty reason, an
 // empty list or a malformed reference.
-var ErrInvalidRequest = errors.New("invalid failed-log request to erase a person's data")
+var ErrInvalidRequest = errors.New("invalid failed-log erasure request")
 
 // ErrStillRunning wraps the refusal of a failed-log erasure while something it would
 // erase can still be given failure text: a connected worker of the tenant,
@@ -49,7 +49,7 @@ const openNamed = 5
 // Request is what every failed-log erasure call carries: why (required) and whether it
 // only counts.
 type Request struct {
-	// Reason says why, such as the ticket of a request to erase a person's data.
+	// Reason says why, such as the ticket of a deletion request.
 	Reason string
 	// DryRun makes the call run its checks and count, changing nothing.
 	DryRun bool
@@ -136,6 +136,7 @@ func (s *Service) EraseTenant(ctx context.Context, tenantID string, req Request)
 	for {
 		page, err := s.deps.Store.PageOfTenant(ctx, tenant, after, s.deps.PageSize)
 		if err != nil {
+			s.logFailedLogErasure(ctx, tenant, "tenant", nil, req, total, err)
 			return total, err
 		}
 		if len(page) == 0 {
@@ -230,7 +231,7 @@ func (s *Service) ErasePrecedents(ctx context.Context, refs []PrecedentRef, req 
 }
 
 // eraseNamed erases found, each deployment once, once every one of them has
-// ended, and logs the failed-log erasure as named's.
+// ended, and logs the failed-log erasure under kind and named.
 func (s *Service) eraseNamed(ctx context.Context, tenant, kind string, named []string, found []*model.Deployment, req Request) (Result, error) {
 	seen := map[uuid.UUID]bool{}
 	var unique []*model.Deployment
@@ -321,11 +322,11 @@ func (s *Service) logFailedLogErasure(ctx context.Context, tenant, kind string, 
 	if req.DryRun || (r.FailedLogCopies == 0 && r.FailureMessages == 0 && stoppedBy == nil) {
 		return
 	}
-	attrs := []any{"tenant", tenant, "named", kind, "failed_log_copies", r.FailedLogCopies,
-		"failure_messages", r.FailureMessages, "reason", req.Reason, "user_id", identity.FromContext(ctx).UserID}
-	if len(named) > 0 {
-		attrs = append(attrs, "refs", named)
+	if len(named) == 0 {
+		named = []string{kind + " " + tenant}
 	}
+	attrs := []any{"tenant_id", tenant, "named", named, "failed_log_copies", r.FailedLogCopies,
+		"failure_messages", r.FailureMessages, "failure_lines", 0, "reason", req.Reason, "user_id", identity.FromContext(ctx).UserID}
 	if stoppedBy != nil {
 		attrs = append(attrs, "stopped_by", stoppedBy.Error())
 	}

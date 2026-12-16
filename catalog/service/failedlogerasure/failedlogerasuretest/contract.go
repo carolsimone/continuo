@@ -40,7 +40,7 @@ func RunPrecedentFailedLogErasureContract(t *testing.T, newStore func(t *testing
 
 		got, err := s.EraseTenant(context.Background(), f.acme, f.firstAt, false)
 		require.NoError(t, err)
-		assert.Equal(t, casebase.FailedLogErasure{FailureLines: 2, Erased: 3}, got)
+		assert.Equal(t, casebase.FailedLogErasureCounts{FailureLines: 2, Erased: 3}, got)
 
 		for _, ref := range []casebase.PrecedentRef{f.orders, f.revenue, f.stub} {
 			p, ok := s.Find(t, f.acme, ref)
@@ -63,10 +63,10 @@ func RunPrecedentFailedLogErasureContract(t *testing.T, newStore func(t *testing
 
 		got, err := s.EraseTenant(ctx, f.acme, f.firstAt.Add(time.Hour), false)
 		require.NoError(t, err)
-		assert.Equal(t, casebase.FailedLogErasure{}, got)
+		assert.Equal(t, casebase.FailedLogErasureCounts{}, got)
 		got, err = s.ErasePrecedents(ctx, f.acme, []casebase.PrecedentRef{f.orders}, f.firstAt.Add(time.Hour), false)
 		require.NoError(t, err)
-		assert.Equal(t, casebase.FailedLogErasure{}, got)
+		assert.Equal(t, casebase.FailedLogErasureCounts{}, got)
 		p, _ := s.Find(t, f.acme, f.orders)
 		assert.True(t, p.ErasedAt.Equal(f.firstAt), "erased at %v, got %v", f.firstAt, p.ErasedAt)
 	})
@@ -78,10 +78,10 @@ func RunPrecedentFailedLogErasureContract(t *testing.T, newStore func(t *testing
 
 		got, err := s.EraseTenant(ctx, f.acme, f.firstAt, true)
 		require.NoError(t, err)
-		assert.Equal(t, casebase.FailedLogErasure{FailureLines: 2, Erased: 3}, got)
+		assert.Equal(t, casebase.FailedLogErasureCounts{FailureLines: 2, Erased: 3}, got)
 		got, err = s.ErasePrecedents(ctx, f.acme, []casebase.PrecedentRef{f.orders}, f.firstAt, true)
 		require.NoError(t, err)
-		assert.Equal(t, casebase.FailedLogErasure{FailureLines: 1, Erased: 1}, got)
+		assert.Equal(t, casebase.FailedLogErasureCounts{FailureLines: 1, Erased: 1}, got)
 
 		assertWhole(t, s, f.acme, f.orders, "acme's")
 		assertWhole(t, s, f.acme, f.revenue, "acme's")
@@ -97,7 +97,7 @@ func RunPrecedentFailedLogErasureContract(t *testing.T, newStore func(t *testing
 		got, err := s.ErasePrecedents(context.Background(), f.acme,
 			[]casebase.PrecedentRef{f.orders, unknown, f.orders}, f.firstAt, false)
 		require.NoError(t, err)
-		assert.Equal(t, casebase.FailedLogErasure{FailureLines: 1, Erased: 1}, got)
+		assert.Equal(t, casebase.FailedLogErasureCounts{FailureLines: 1, Erased: 1}, got)
 
 		p, _ := s.Find(t, f.acme, f.orders)
 		assert.Empty(t, p.ErrorExcerpt)
@@ -142,8 +142,8 @@ func plantFixture(t *testing.T, s Store) fixture {
 	t.Helper()
 	run := uuid.NewString()
 	f := fixture{
-		acme:      "failed-log erasure-acme-" + run,
-		globex:    "failed-log erasure-globex-" + run,
+		acme:      "erase-acme-" + run,
+		globex:    "erase-globex-" + run,
 		orders:    casebase.PrecedentRef{ReleaseID: "rel-1-" + run, NodeID: "analytics.orders"},
 		revenue:   casebase.PrecedentRef{ReleaseID: "rel-1-" + run, NodeID: "analytics.revenue"},
 		stub:      casebase.PrecedentRef{ReleaseID: "rel-2-" + run, NodeID: "analytics.orders"},

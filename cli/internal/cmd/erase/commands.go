@@ -15,7 +15,7 @@ import (
 // failed-log erasure runs, what it prints and how it fails.
 const commonLong = `
 Flags:
-  --reason <text>  Why, such as the ticket of the request to erase a person's data. Required;
+  --reason <text>  Why, such as the ticket of the deletion request. Required;
                    each component logs it with what it erased and the caller's
                    identity (CONTINUO_ACTOR, sent as x-continuo-user-id).
   --dry-run        Only print what each component would erase.
@@ -92,7 +92,7 @@ func NewAttemptsCommand(cfg *config.Config, stdout, stderr io.Writer) *cobra.Com
 		use:   "attempts <task-id>/<attempt>...",
 		short: "Erase the failed-log copy and failure message of named attempts",
 		long: `Erase, for good, the failed-log copy and failure message of each named
-attempt, for a request to erase a person's data. execution-controller deletes the attempt's
+attempt, for a deletion request. execution-controller deletes the attempt's
 failed-log copy and result block and the failure text of its deployment;
 run-controller removes its failure message and the addresses of its log and
 result block. An attempt has no failure line in catalog. An attempt a
@@ -131,7 +131,7 @@ func NewPrecedentsCommand(cfg *config.Config, stdout, stderr io.Writer) *cobra.C
 		use:   "precedents <release-id>/<node-id>...",
 		short: "Erase the failure text of named failure precedents",
 		long: `Erase, for good, the failure text of each named failure precedent, for an
-request to erase a person's data. execution-controller deletes the failed-log copies and result
+deletion request. execution-controller deletes the failed-log copies and result
 blocks and the failure text of the node's release check leg Jobs in that
 release; catalog removes the precedent's failure line and log address, and the
 precedent stays, marked erased, with its error signature and its fix;

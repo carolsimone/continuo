@@ -32,7 +32,7 @@ func (p plantedFailureTexts) PlantRun(t *testing.T, tenantID string, status run.
 	id := uuid.New()
 	_, err := p.tx.Exec(`
 		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at)
-		VALUES ($1, $2, $3, $4, $5)`, tenantID, id, "failed-log erasure-"+id.String()[:8], string(status), createdAt)
+		VALUES ($1, $2, $3, $4, $5)`, tenantID, id, "erase-"+id.String()[:8], string(status), createdAt)
 	require.NoError(t, err)
 	return id
 }

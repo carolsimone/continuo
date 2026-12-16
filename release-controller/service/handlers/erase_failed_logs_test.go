@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -70,7 +71,7 @@ func failedLogErasureDeps(t *testing.T) (*handlers.Deps, *fakeStore, *bytes.Buff
 	return d, store, &logs
 }
 
-// failedLogErasureLines decodes the log lines that record an failedlogerasure.
+// failedLogErasureLines decodes the log lines that record a failed-log erasure.
 func failedLogErasureLines(t *testing.T, logs *bytes.Buffer) []map[string]any {
 	t.Helper()
 	var out []map[string]any
@@ -175,6 +176,21 @@ func TestEraseTenant_ASecondCallErasesNothingAndLogsNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, handlers.FailedLogErasureResult{}, res)
 	assert.Empty(t, failedLogErasureLines(t, logs))
+}
+
+// A failed-log erasure an error stops is logged with the error, even before
+// it changed anything.
+func TestEraseTenant_AnErasureAnErrorStopsIsLogged(t *testing.T) {
+	d, store, logs := failedLogErasureDeps(t)
+	store.SeedRelease(rejectedCandidate(t, "rel-7", "model.core.fct_orders"))
+	store.listChecksErr = errors.New("database down")
+
+	_, err := handlers.EraseTenant(context.Background(), d, tenantInput("ticket-42", false))
+
+	require.Error(t, err)
+	lines := failedLogErasureLines(t, logs)
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0]["stopped_by"], "database down")
 }
 
 func TestEraseTenant_DryRunCountsAndChangesNothing(t *testing.T) {

@@ -13,8 +13,8 @@ import (
 	"github.com/carolsimone/continuo/pkg/identity"
 )
 
-// failedlogerasureservice is the subset of failedlogerasure.Service the FailedLogErasure server
-// calls.
+// FailedLogErasureService is the subset of failedlogerasure.Service the
+// FailedLogErasure server calls.
 type FailedLogErasureService interface {
 	EraseTenant(ctx context.Context, caller failedlogerasure.Caller, tenantID, reason string, dryRun bool) (failedlogerasure.Result, error)
 	ErasePrecedents(ctx context.Context, caller failedlogerasure.Caller, refs []failedlogerasure.PrecedentRef, reason string, dryRun bool) (failedlogerasure.Result, error)

@@ -511,7 +511,7 @@ Failed-log erasure, which an admin starts with `continuo erase` (flow 24 of `03-
 It holds no transaction across the deletes, so the same call finishes a failed-log erasure that stopped.
 `EraseTenant` is refused with `FAILED_PRECONDITION` while a worker of the tenant is connected or a deployment of the tenant has not ended; `EraseAttempts` (the production deployment of each `<task id>/<attempt>`) and `ErasePrecedents` (every release check leg deployment of each named release and node) are refused while a named one has not ended.
 The internal server runs `pkg/identity.UnaryServerInterceptor`, so each call carries its caller's user id and tenant.
-A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something logs one `failed-log erasure` line with the tenant, what was named, the counts, the reason and the caller's user id.
+A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something, or that an error stopped once it had begun, logs one `failed-log erasure` line with `tenant_id`, `named`, `failed_log_copies`, `failure_messages`, `failure_lines`, `reason`, the caller's `user_id` and, when an error stopped it, `stopped_by`.
 
 ## Outbound Interfaces
 

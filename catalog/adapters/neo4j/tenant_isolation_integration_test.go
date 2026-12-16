@@ -527,7 +527,7 @@ func (f *isolationFixture) rows() []isolationRow {
 			got, err := f.failedlogerasure.ErasePrecedents(ctx, tenant(),
 				[]casebase.PrecedentRef{{ReleaseID: "r-failed", NodeID: isoDown}}, promotedAtOf(4), false)
 			require.NoError(t, err, "B's backup lease does not pause A's failed-log erasure")
-			assert.Equal(t, casebase.FailedLogErasure{FailureLines: 1, Erased: 1}, got)
+			assert.Equal(t, casebase.FailedLogErasureCounts{FailureLines: 1, Erased: 1}, got)
 			assert.Equal(t, int64(1), f.a.erasedPrecedents(), "A's named failure precedent is erased")
 		}},
 		{"PrecedentFailedLogErasureRepository.EraseTenant", func(t *testing.T) {

@@ -140,15 +140,16 @@ func (r failedLogErasureRun) result() FailedLogErasureResult {
 	return FailedLogErasureResult{FailureMessages: r.messages}
 }
 
-// logFailedLogErasure writes one line for a failed-log erasure that changed something, even one
-// an error stopped part way, so every change is on record.
+// logFailedLogErasure writes one line for a failed-log erasure that changed
+// something or that an error stopped, even before it changed anything, so
+// every failed-log erasure that did or tried to do something is on record.
 func logFailedLogErasure(ctx context.Context, d *Deps, caller FailedLogErasureCaller, named any, reason string, run failedLogErasureRun) {
-	if run.checks == 0 {
+	if run.checks == 0 && run.err == nil {
 		return
 	}
 	attrs := []any{
-		"tenant_id", caller.TenantID, "named", named, "failure_messages", run.messages,
-		"release_checks", run.checks, "reason", reason, "user_id", caller.UserID,
+		"tenant_id", caller.TenantID, "named", named, "failed_log_copies", 0, "failure_messages", run.messages,
+		"failure_lines", 0, "release_checks", run.checks, "reason", reason, "user_id", caller.UserID,
 	}
 	if run.err != nil {
 		attrs = append(attrs, "stopped_by", run.err.Error())
@@ -240,25 +241,25 @@ func (r *failedLogErasureRun) eraseChecks(ctx context.Context, d *Deps, ids []st
 // of its own, under the check's row lock, and writes only the erased fields.
 // changed reports whether it wrote anything: a check already erased is left
 // alone.
-func eraseCheck(ctx context.Context, d *Deps, id string, scope releasecheck.FailedLogErasureScope) (releasecheck.FailedLogErasure, bool, error) {
+func eraseCheck(ctx context.Context, d *Deps, id string, scope releasecheck.FailedLogErasureScope) (releasecheck.FailedLogErasureCounts, bool, error) {
 	u := d.NewUoW()
 	if err := u.Begin(ctx); err != nil {
-		return releasecheck.FailedLogErasure{}, false, fmt.Errorf("begin tx: %w", err)
+		return releasecheck.FailedLogErasureCounts{}, false, fmt.Errorf("begin tx: %w", err)
 	}
 	defer u.Rollback() //nolint:errcheck
 	c, err := u.ReleaseCheckRepo().Load(ctx, id)
 	if err != nil {
-		return releasecheck.FailedLogErasure{}, false, fmt.Errorf("load release check %s: %w", id, err)
+		return releasecheck.FailedLogErasureCounts{}, false, fmt.Errorf("load release check %s: %w", id, err)
 	}
 	if c == nil {
-		return releasecheck.FailedLogErasure{}, false, nil
+		return releasecheck.FailedLogErasureCounts{}, false, nil
 	}
 	erased := c.EraseFailureText(scope)
 	changed := !erased.IsZero()
 	if p := c.RejectionPayload(); len(p) > 0 {
 		out, payloadChanged, err := d.RejectionPayloads.EraseFailureText(p, scope, scope.CoversFailDetail(c.FailingNodes()))
 		if err != nil {
-			return releasecheck.FailedLogErasure{}, false, fmt.Errorf("erase the rejection payload of %s: %w", id, err)
+			return releasecheck.FailedLogErasureCounts{}, false, fmt.Errorf("erase the rejection payload of %s: %w", id, err)
 		}
 		if payloadChanged {
 			c.SetRejectionPayload(out)
@@ -269,10 +270,10 @@ func eraseCheck(ctx context.Context, d *Deps, id string, scope releasecheck.Fail
 		return erased, false, nil
 	}
 	if err := u.ReleaseCheckRepo().SaveErasedFailureText(ctx, c); err != nil {
-		return releasecheck.FailedLogErasure{}, false, fmt.Errorf("save erased release check %s: %w", id, err)
+		return releasecheck.FailedLogErasureCounts{}, false, fmt.Errorf("save erased release check %s: %w", id, err)
 	}
 	if err := u.Commit(); err != nil {
-		return releasecheck.FailedLogErasure{}, false, fmt.Errorf("commit erased release check %s: %w", id, err)
+		return releasecheck.FailedLogErasureCounts{}, false, fmt.Errorf("commit erased release check %s: %w", id, err)
 	}
 	return erased, true, nil
 }

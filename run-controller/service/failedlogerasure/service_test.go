@@ -115,7 +115,7 @@ func TestEraseTenant_BlanksEveryAttemptOfTheTenantInBatchesAndLeavesOtherTenants
 	require.Len(t, lines, 1)
 	assert.Equal(t, "failed-log erasure", lines[0]["msg"])
 	assert.Equal(t, acme, lines[0]["tenant_id"])
-	assert.Equal(t, "tenant", lines[0]["scope"])
+	assert.Equal(t, []any{"tenant " + acme}, lines[0]["named"])
 	assert.InDelta(t, 5, lines[0]["failure_messages"], 0)
 	assert.Equal(t, reason, lines[0]["reason"])
 	assert.Equal(t, admin, lines[0]["user_id"])
@@ -232,6 +232,20 @@ func TestEraseTenant_AFailingStoreFailsTheCall(t *testing.T) {
 	assert.NotErrorIs(t, err, failuretext.ErrNotEnded)
 }
 
+// A failed-log erasure that an error stops once it has begun is logged, with
+// the error, even when it erased nothing.
+func TestEraseTenant_AnErasureAWriteErrorStopsIsLogged(t *testing.T) {
+	f := newFixture(failedlogerasure.DefaultBatchSize)
+	f.texts.FailWritesWith = errors.New("boom")
+
+	_, err := f.svc.EraseTenant(context.Background(), tenantRequest(acme))
+
+	require.Error(t, err)
+	lines := f.logLines(t)
+	require.Len(t, lines, 1, "a failed-log erasure an error stopped is logged even when it erased nothing")
+	assert.Contains(t, lines[0]["stopped_by"], "boom")
+}
+
 func attemptsRequest(tenant string, refs ...failuretext.AttemptRef) failedlogerasure.AttemptsRequest {
 	return failedlogerasure.AttemptsRequest{TenantID: tenant, Attempts: refs, Reason: reason, By: admin}
 }
@@ -256,8 +270,7 @@ func TestEraseAttempts_BlanksOnlyTheNamedAttempt(t *testing.T) {
 
 	lines := f.logLines(t)
 	require.Len(t, lines, 1)
-	assert.Equal(t, "attempts", lines[0]["scope"])
-	assert.Equal(t, []any{named.String()}, lines[0]["attempts"])
+	assert.Equal(t, []any{named.String()}, lines[0]["named"])
 	assert.Equal(t, acme, lines[0]["tenant_id"])
 	assert.Equal(t, reason, lines[0]["reason"])
 	assert.Equal(t, admin, lines[0]["user_id"])
