@@ -319,3 +319,34 @@ type FixRepository interface {
 	// read differs from the stored one.
 	UpdateReleaseCheckPhase(ctx context.Context, id, checkID string, phase fix.Phase, activatedAt *time.Time) error
 }
+
+// FailureTextFilter selects the fix rows whose failure text FailureTextRepository
+// lists: every row, or the rows of one release when ReleaseID is set, with an id
+// after After (every row when After is empty), at most Limit of them.
+type FailureTextFilter struct {
+	ReleaseID string
+	After     string
+	Limit     int
+}
+
+// FailureTextRepository reads and writes the failure text of fix rows, which
+// failed-log erasure removes for good. The fix table holds the install's one
+// tenant, so it names none. The repository is bound to its transaction at
+// construction by the UnitOfWork.
+type FailureTextRepository interface {
+	// ListFailureText returns the failure text of the fix rows filter selects,
+	// ordered by id, and holds their row locks until the unit of work's
+	// transaction ends, so no other writer changes them before
+	// SaveFailureText writes them back.
+	ListFailureText(ctx context.Context, filter FailureTextFilter) ([]fix.FailureText, error)
+
+	// SaveFailureText writes t over the failure text of the fix row t.FixID
+	// names, as ListFailureText read it: each node's failure line of the stored
+	// heal trigger (matched by position and node id), each node outcome's
+	// message, the verify error and each release check's error (matched by
+	// position). Every other part of the row, and every other field of its
+	// stored trigger, outcomes and release checks, stays as it was. It returns
+	// ErrNotFound for an unknown id, and an error when t's trigger lines or
+	// check errors do not match the row's.
+	SaveFailureText(ctx context.Context, t fix.FailureText) error
+}

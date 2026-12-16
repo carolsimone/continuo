@@ -59,8 +59,9 @@ func TestFlagParseFailure_HumanModeWritesErrorToStderr(t *testing.T) {
 // reach the caller as the same usage envelope rather than a bare exit 1.
 func TestUnknownCommand_EmitsUsageEnvelopeExits2(t *testing.T) {
 	cases := map[string][]string{
-		"unknown top-level":  {"nope"},
-		"unknown subcommand": {"node", "nope"},
+		"unknown top-level":     {"nope"},
+		"unknown subcommand":    {"node", "nope"},
+		"unknown erase command": {"erase", "nope"},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {

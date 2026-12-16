@@ -63,6 +63,12 @@ func (u *UnitOfWork) FixRepo() repository.FixRepository {
 	return NewFixRepository(u.tx, u.projectRepoPaths)
 }
 
+// FailureTextRepo returns the FailureTextRepository bound to the current
+// transaction.
+func (u *UnitOfWork) FailureTextRepo() repository.FailureTextRepository {
+	return NewFailureTextRepository(u.tx)
+}
+
 // RemediationRepo returns the RemediationRepository bound to the current
 // transaction.
 func (u *UnitOfWork) RemediationRepo() repository.RemediationRepository {

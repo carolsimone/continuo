@@ -63,9 +63,9 @@ type isolationRow struct {
 
 // isolationRepositories are the repositories of this package: the readers
 // the gRPC server and the live contracts folder serve from, the four that
-// write through uow.Tx, the backup lease, the live-folder lease and state,
-// the unit of work, and the backup and restore of a tenant's graph. Each
-// exported method of each has a row.
+// write through uow.Tx, the failed-log erasure, the backup lease, the
+// live-folder lease and state, the unit of work, and the backup and restore
+// of a tenant's graph. Each exported method of each has a row.
 var isolationRepositories = []any{
 	(*NodeQueryRepository)(nil),
 	(*CodeVersionQueryRepository)(nil),
@@ -74,6 +74,7 @@ var isolationRepositories = []any{
 	(*releasePromotionRepository)(nil),
 	(*codeVersionRepository)(nil),
 	(*caseBaseRepository)(nil),
+	(*PrecedentErasureRepository)(nil),
 	(*contractVersionRepository)(nil),
 	(*backupLease)(nil),
 	(*LiveFolderLease)(nil),
@@ -89,6 +90,7 @@ type isolationFixture struct {
 	nodes      *NodeQueryRepository
 	versions   *CodeVersionQueryRepository
 	precedents *PrecedentQueryRepository
+	erasure    *PrecedentErasureRepository
 	contracts  *ContractQueryRepository
 	lease      ports.BackupLease
 	live       *LiveFolderLease
@@ -186,6 +188,7 @@ func newIsolationFixture(t *testing.T) *isolationFixture {
 		nodes:         NewNodeQueryRepository(a.client, quietLogger()),
 		versions:      NewCodeVersionQueryRepository(a.client, quietLogger()),
 		precedents:    NewPrecedentQueryRepository(a.client, quietLogger()),
+		erasure:       NewPrecedentErasureRepository(a.client, quietLogger()),
 		contracts:     NewContractQueryRepository(a.client),
 		lease:         NewBackupLease(a.client, quietLogger()),
 		live:          NewLiveFolderLease(a.client, quietLogger()),
@@ -520,6 +523,18 @@ func (f *isolationFixture) rows() []isolationRow {
 			})
 			assert.Equal(t, int64(2), f.a.editedEdges(isoFix))
 		}},
+		{"PrecedentErasureRepository.ErasePrecedents", func(t *testing.T) {
+			got, err := f.erasure.ErasePrecedents(ctx, tenant(),
+				[]casebase.PrecedentRef{{ReleaseID: "r-failed", NodeID: isoDown}}, promotedAtOf(4), false)
+			require.NoError(t, err, "B's backup lease does not pause A's erasure")
+			assert.Equal(t, casebase.Erasure{FailureLines: 1, Erased: 1}, got)
+			assert.Equal(t, int64(1), f.a.erasedPrecedents(), "A's named failure precedent is erased")
+		}},
+		{"PrecedentErasureRepository.EraseTenant", func(t *testing.T) {
+			_, err := f.erasure.EraseTenant(ctx, tenant(), promotedAtOf(4), false)
+			require.NoError(t, err)
+			assert.Equal(t, int64(2), f.a.erasedPrecedents(), "every failure precedent of A is erased")
+		}},
 		{"unitOfWork.Processed", func(t *testing.T) {
 			done, err := f.a.uow.Processed(ctx, f.topologyMarker(tenant()))
 			require.NoError(t, err)
@@ -584,4 +599,13 @@ func (f *isolationFixture) rows() []isolationRow {
 			assert.Equal(t, f.beforeWipeRels, rels, "the restore returns tenant A's relationships as they were")
 		}},
 	}
+}
+
+// erasedPrecedents counts the fixture tenant's failure precedents a
+// failed-log erasure marked erased.
+func (f *swapFixture) erasedPrecedents() int64 {
+	f.t.Helper()
+	recs := f.rows(`MATCH (rej:FailurePrecedent {tenant_id: $tenant_id}) WHERE rej.erased_at IS NOT NULL RETURN count(rej) AS n`, nil)
+	n, _ := recs[0].Get("n")
+	return n.(int64)
 }

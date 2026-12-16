@@ -258,3 +258,27 @@ func TestPrecedents_HumanModeWritesStderrOnly(t *testing.T) {
 	assert.Contains(t, stderr, "logic:missing_object")
 	assert.Contains(t, stderr, "https://github.com/org/repo/pull/1")
 }
+
+// TestPrecedents_ShowsAnErasedPrecedentAsErased: a precedent whose failure
+// line a failed-log erasure removed prints its erased_at and an empty
+// error_excerpt; one never erased prints erased_at empty.
+func TestPrecedents_ShowsAnErasedPrecedentAsErased(t *testing.T) {
+	fake := &fakePrecedentsCatalog{resp: &catalogv1.GetPrecedentsResponse{
+		Precedents: []*catalogv1.Precedent{
+			{ReleaseId: "rel-1", NodeId: "analytics.orders", ErasedAt: "2026-12-16T17:00:00Z"},
+			{ReleaseId: "rel-2", NodeId: "analytics.orders", ErrorExcerpt: "boom"},
+		},
+	}}
+
+	stdout, _, exit := runPrecedents(t, fake, []string{"--signature", "s1"}, false)
+
+	require.Equal(t, 0, exit)
+	var payload struct {
+		Precedents []map[string]any `json:"precedents"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &payload))
+	require.Len(t, payload.Precedents, 2)
+	assert.Equal(t, "2026-12-16T17:00:00Z", payload.Precedents[0]["erased_at"])
+	assert.Equal(t, "", payload.Precedents[0]["error_excerpt"])
+	assert.Equal(t, "", payload.Precedents[1]["erased_at"])
+}

@@ -75,7 +75,8 @@ type CaseBaseRepository interface {
 	// RecordFailurePrecedent upserts the failure precedent and the tenant's signature hub
 	// node, anchors it [:FAILED] to the node's :Node when one exists, and
 	// back-links [:RESOLVED_BY] when a version newer than the failure precedent is
-	// already recorded.
+	// already recorded. A failure precedent marked erased keeps no failure
+	// line and no log address.
 	RecordFailurePrecedent(ctx context.Context, tenantID string, r casebase.FailurePrecedent) error
 	// RecordFix upserts the fix, its [:PROPOSED] edge, and the PR
 	// facts on the linked :PullRequest node (keyed by fix_id + project).
@@ -119,4 +120,21 @@ type ContractRepository interface {
 	// an empty settingsSHA256 means the promotion wrote no file and leaves the
 	// stored fingerprint as it is.
 	RecordLiveFolder(ctx context.Context, tenantID string, promotionSeq int64, releaseID, settingsSHA256 string) error
+}
+
+// PrecedentErasureRepository removes the failure text of a tenant's failure
+// precedents for good (failed-log erasure): each erased failure precedent
+// loses its failure line (error_excerpt) and its log address (dbt_log_uri) and
+// is marked erased at the time given, and keeps its error signature, its fixes
+// and the rest. A failure precedent already erased that holds nothing is left
+// as it is, so erasing again changes nothing and counts nothing. With dryRun
+// it counts what it would erase and changes nothing. Each call runs in one
+// write transaction behind the tenant's backup gate, and erases nothing while
+// a backup or a restore holds the tenant's lease (uow.ErrWritesPaused).
+type PrecedentErasureRepository interface {
+	// EraseTenant erases every failure precedent of tenantID.
+	EraseTenant(ctx context.Context, tenantID string, erasedAt time.Time, dryRun bool) (casebase.Erasure, error)
+	// ErasePrecedents erases each failure precedent of tenantID that refs
+	// names; a ref the tenant holds no failure precedent for is skipped.
+	ErasePrecedents(ctx context.Context, tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.Erasure, error)
 }

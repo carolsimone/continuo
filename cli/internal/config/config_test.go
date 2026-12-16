@@ -72,3 +72,27 @@ func TestResolve_ReleaseEndpoint(t *testing.T) {
 		t.Fatalf("flag = %q", got)
 	}
 }
+
+func TestResolve_ExecutionControllerEndpoint(t *testing.T) {
+	if got := Resolve(Inputs{}).ExecutionControllerEndpoint; got != "localhost:20058" {
+		t.Fatalf("default = %q", got)
+	}
+	if got := Resolve(Inputs{EnvExecutionControllerAddr: "env:1"}).ExecutionControllerEndpoint; got != "env:1" {
+		t.Fatalf("env = %q", got)
+	}
+	if got := Resolve(Inputs{EnvExecutionControllerAddr: "env:1", FlagExecutionEndpoint: "flag:2"}).ExecutionControllerEndpoint; got != "flag:2" {
+		t.Fatalf("flag = %q", got)
+	}
+}
+
+func TestResolve_AgentRemediationEndpoint(t *testing.T) {
+	if got := Resolve(Inputs{}).AgentRemediationEndpoint; got != "localhost:20054" {
+		t.Fatalf("default = %q", got)
+	}
+	if got := Resolve(Inputs{EnvAgentRemediationAddr: "env:1"}).AgentRemediationEndpoint; got != "env:1" {
+		t.Fatalf("env = %q", got)
+	}
+	if got := Resolve(Inputs{EnvAgentRemediationAddr: "env:1", FlagAgentRemediationEndpoint: "flag:2"}).AgentRemediationEndpoint; got != "flag:2" {
+		t.Fatalf("flag = %q", got)
+	}
+}

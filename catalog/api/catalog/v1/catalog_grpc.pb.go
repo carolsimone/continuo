@@ -607,9 +607,13 @@ type FailedLogErasureClient interface {
 	// EraseTenant erases the failure text of every one of the caller's tenant's
 	// failure precedents: each one's failure line and log address. The
 	// precedent stays, marked erased, with its error signature and its fix.
+	// FAILED_PRECONDITION while a backup or a restore of the tenant's graph
+	// holds the tenant's backup lease.
 	EraseTenant(ctx context.Context, in *EraseTenantRequest, opts ...grpc.CallOption) (*ErasureResult, error)
 	// ErasePrecedents erases the failure text of each named failure precedent:
 	// its failure line and log address; it stays, marked erased, with its error signature and its fix. A precedent this component holds nothing of is skipped.
+	// FAILED_PRECONDITION while a backup or a restore of the tenant's graph
+	// holds the tenant's backup lease.
 	ErasePrecedents(ctx context.Context, in *ErasePrecedentsRequest, opts ...grpc.CallOption) (*ErasureResult, error)
 }
 
@@ -665,9 +669,13 @@ type FailedLogErasureServer interface {
 	// EraseTenant erases the failure text of every one of the caller's tenant's
 	// failure precedents: each one's failure line and log address. The
 	// precedent stays, marked erased, with its error signature and its fix.
+	// FAILED_PRECONDITION while a backup or a restore of the tenant's graph
+	// holds the tenant's backup lease.
 	EraseTenant(context.Context, *EraseTenantRequest) (*ErasureResult, error)
 	// ErasePrecedents erases the failure text of each named failure precedent:
 	// its failure line and log address; it stays, marked erased, with its error signature and its fix. A precedent this component holds nothing of is skipped.
+	// FAILED_PRECONDITION while a backup or a restore of the tenant's graph
+	// holds the tenant's backup lease.
 	ErasePrecedents(context.Context, *ErasePrecedentsRequest) (*ErasureResult, error)
 	mustEmbedUnimplementedFailedLogErasureServer()
 }

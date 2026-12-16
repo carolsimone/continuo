@@ -60,6 +60,10 @@ type UnitOfWork interface {
 	// LiveScheduleModels counts, inside the transaction, the models of a
 	// tenant's live release by the schedule name each carries.
 	LiveScheduleModels() repository.LiveScheduleModels
+	// FailureTexts serves the failed-log erasure: the runs of a tenant that
+	// have not ended, and the failure text of its attempts, read and removed
+	// inside the transaction.
+	FailureTexts() repository.FailureTextRepository
 
 	Begin(ctx context.Context) error
 	Commit() error

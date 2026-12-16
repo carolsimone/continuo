@@ -834,6 +834,14 @@ Every series also carries `component=<name>`.
 Lag, pending and backlog are read at scrape time with a 2-second budget.
 See `docs/arch/metrics.md` for the series, labels and chart values.
 
+### gRPC — `run.v1.FailedLogErasure` (port 50051, beside `run.v1.RunService`)
+
+Failed-log erasure, which an admin starts with `continuo erase` (flow 24 of `03-sequence-flows.md`; its errors in `05-error-classification.md`, "Failed-log erasure").
+`EraseTenant` sets `error_message`, `log_s3_key` and `run_results_uri` of every attempt of the caller's tenant to NULL, in batches of at most 500 attempts a transaction, and is refused with `FAILED_PRECONDITION`, naming the runs, while a run of the tenant has not ended.
+`EraseAttempts` does the same for each named attempt (`<task id>/<attempt>`, the attempt counted from 0), skips one the tenant does not hold, and is refused while a named attempt has not ended.
+`message_processing.payload` keeps its copy of each consumed `task.status.updated:v1` until the retention sweeper deletes it; the erasure leaves it alone.
+A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something logs one `failed-log erasure` line with the tenant, what was named, the counts, the reason and the caller's user id.
+
 ## Outbound Interfaces
 
 ### Redis producers (via transactional outbox)

@@ -48,8 +48,9 @@ func setup(t *testing.T) (*httpinfra.Server, *handlers.Deps, *sqlx.DB) {
 		Logger:    slog.Default(),
 		Bucket:    "test-bucket",
 
-		Topologies: newMemTopologies(),
-		Rejections: serialization.ReleaseRejectedJSON{},
+		Topologies:        newMemTopologies(),
+		Rejections:        serialization.ReleaseRejectedJSON{},
+		RejectionPayloads: serialization.ReleaseRejectedJSON{},
 	}
 	srv := httpinfra.NewServer(liveness.NewRegistry(), "0", slog.Default())
 	srv.ServeAPI(deps)

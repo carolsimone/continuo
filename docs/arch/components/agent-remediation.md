@@ -147,6 +147,15 @@ Every series also carries `component=<name>`.
 Lag, pending and backlog are read at scrape time with a 2-second budget.
 See `docs/arch/metrics.md` for the series, labels and chart values.
 
+### gRPC — `remediation.v1.FailedLogErasure` (port 50054, beside `RemediationFixes`)
+
+Failed-log erasure, which an admin starts with `continuo erase` (flow 24 of `03-sequence-flows.md`; its errors in `05-error-classification.md`, "Failed-log erasure").
+`EraseTenant` blanks, on every fix row, each failing node's failure line in `trigger_payload`, each node's hand-over message in `node_outcomes`, `verify_error` and the error of each of `release_checks`, and deletes the tenant's ended rounds with their tries, clusters and steps, as the retention sweeper does.
+`ErasePrecedents` does the same for the named node in the fixes of the named release, and deletes that release's ended rounds.
+Both are refused with `FAILED_PRECONDITION`, naming the round, while a round they would delete is still running.
+The server runs `pkg/identity.UnaryServerInterceptor`, so each call carries its caller's user id and tenant.
+A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something logs one `failed-log erasure` line with the tenant, what was named, the counts, the reason and the caller's user id.
+
 ## Outbound Interfaces
 
 ### Redis producer

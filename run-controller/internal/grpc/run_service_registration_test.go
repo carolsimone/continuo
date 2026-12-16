@@ -16,11 +16,13 @@ import (
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 )
 
-// The server serves run.v1.RunService, and no other service beside gRPC
-// reflection: a call to the RunService the server was given reaches it.
-func TestServer_ServesRunServiceOnly(t *testing.T) {
+// The server serves run.v1.RunService and run.v1.FailedLogErasure, and no
+// other service beside gRPC reflection: a call to either service the server
+// was given reaches it. The server runs in maintenance mode, which refuses
+// no FailedLogErasure call.
+func TestServer_ServesRunServiceAndFailedLogErasureOnly(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv, err := NewServer(0, runv1.UnimplementedRunServiceServer{}, logger, true)
+	srv, err := NewServer(0, runv1.UnimplementedRunServiceServer{}, runv1.UnimplementedFailedLogErasureServer{}, logger, true)
 	require.NoError(t, err)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
@@ -33,6 +35,9 @@ func TestServer_ServesRunServiceOnly(t *testing.T) {
 	_, err = runv1.NewRunServiceClient(conn).GetRun(context.Background(), &runv1.GetRunRequest{})
 	require.Equal(t, codes.Unimplemented, status.Code(err))
 	require.Contains(t, status.Convert(err).Message(), "GetRun")
+	_, err = runv1.NewFailedLogErasureClient(conn).EraseTenant(context.Background(), &runv1.EraseTenantRequest{})
+	require.Equal(t, codes.Unimplemented, status.Code(err))
+	require.Contains(t, status.Convert(err).Message(), "EraseTenant")
 
 	var served []string
 	for name := range srv.grpcServer.GetServiceInfo() {
@@ -40,5 +45,7 @@ func TestServer_ServesRunServiceOnly(t *testing.T) {
 			served = append(served, name)
 		}
 	}
-	require.Equal(t, []string{runv1.RunService_ServiceDesc.ServiceName}, served)
+	require.ElementsMatch(t, []string{
+		runv1.RunService_ServiceDesc.ServiceName, runv1.FailedLogErasure_ServiceDesc.ServiceName,
+	}, served)
 }

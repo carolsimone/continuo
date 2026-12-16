@@ -1442,7 +1442,12 @@ type Precedent struct {
 	Fixes                   []*PrecedentFix `protobuf:"bytes,13,rep,name=fixes,proto3" json:"fixes,omitempty"`
 	// edited carries the provenance of a merged fix PR that resolved this
 	// failure precedent: one entry per node the PR edited.
-	Edited        []*PrecedentEdit `protobuf:"bytes,14,rep,name=edited,proto3" json:"edited,omitempty"`
+	Edited []*PrecedentEdit `protobuf:"bytes,14,rep,name=edited,proto3" json:"edited,omitempty"`
+	// erased_at is when a failed-log erasure removed this failure precedent's
+	// failure line (error_excerpt is then "") and log address, RFC3339; "" when
+	// it was never erased. An erased failure precedent keeps its signature,
+	// reason, failing code and fixes.
+	ErasedAt      string `protobuf:"bytes,15,opt,name=erased_at,json=erasedAt,proto3" json:"erased_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1573,6 +1578,13 @@ func (x *Precedent) GetEdited() []*PrecedentEdit {
 		return x.Edited
 	}
 	return nil
+}
+
+func (x *Precedent) GetErasedAt() string {
+	if x != nil {
+		return x.ErasedAt
+	}
+	return ""
 }
 
 type GetPrecedentsResponse struct {
@@ -2466,7 +2478,7 @@ const file_proto_catalog_v1_catalog_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x18\n" +
 	"\aamended\x18\x03 \x01(\bR\aamended\x12\x12\n" +
 	"\x04diff\x18\x04 \x01(\tR\x04diff\x12&\n" +
-	"\x0fdiff_is_shipped\x18\x05 \x01(\bR\rdiffIsShipped\"\xa0\x04\n" +
+	"\x0fdiff_is_shipped\x18\x05 \x01(\bR\rdiffIsShipped\"\xbd\x04\n" +
 	"\tPrecedent\x12\x1d\n" +
 	"\n" +
 	"release_id\x18\x01 \x01(\tR\treleaseId\x12\x17\n" +
@@ -2484,7 +2496,8 @@ const file_proto_catalog_v1_catalog_proto_rawDesc = "" +
 	"\x0fresolution_diff\x18\v \x01(\tR\x0eresolutionDiff\x12:\n" +
 	"\x19resolution_diff_truncated\x18\f \x01(\bR\x17resolutionDiffTruncated\x12.\n" +
 	"\x05fixes\x18\r \x03(\v2\x18.catalog.v1.PrecedentFixR\x05fixes\x121\n" +
-	"\x06edited\x18\x0e \x03(\v2\x19.catalog.v1.PrecedentEditR\x06edited\"N\n" +
+	"\x06edited\x18\x0e \x03(\v2\x19.catalog.v1.PrecedentEditR\x06edited\x12\x1b\n" +
+	"\terased_at\x18\x0f \x01(\tR\berasedAt\"N\n" +
 	"\x15GetPrecedentsResponse\x125\n" +
 	"\n" +
 	"precedents\x18\x01 \x03(\v2\x15.catalog.v1.PrecedentR\n" +

@@ -17,7 +17,7 @@ The `Dockerfile` builds a small image with the binary at `/usr/local/bin/continu
 
 ## Connect
 
-The CLI calls four components over gRPC. The default addresses are the host ports the
+The CLI calls six components over gRPC. The default addresses are the host ports the
 local compose stack (`docker-compose.yml`) publishes them on. On a Kubernetes install,
 forward them to the same local ports:
 
@@ -26,14 +26,20 @@ kubectl -n continuo port-forward svc/run-controller 20051:50051 &
 kubectl -n continuo port-forward svc/catalog 20052:50052 &
 kubectl -n continuo port-forward svc/dead-letter-controller 20055:50055 &
 kubectl -n continuo port-forward svc/release-controller 20056:50056 &
+kubectl -n continuo port-forward svc/agent-remediation 20054:50054 &
+kubectl -n continuo port-forward svc/execution-controller 20058:50058 &
 ```
+
+Only the `erase` commands call agent-remediation and execution-controller's internal port.
 
 | Flag | Environment variable | Default | What it sets |
 |---|---|---|---|
-| `--endpoint` | `CONTINUO_RUN_CONTROLLER_ADDR` | `localhost:20051` | run-controller: schedules, runs and nodes |
-| `--catalog-endpoint` | `CONTINUO_CATALOG_ADDR` | `localhost:20052` | catalog: code versions and failure precedents |
+| `--endpoint` | `CONTINUO_RUN_CONTROLLER_ADDR` | `localhost:20051` | run-controller: schedules, runs, nodes and erasures |
+| `--catalog-endpoint` | `CONTINUO_CATALOG_ADDR` | `localhost:20052` | catalog: code versions, failure precedents and erasures |
 | `--dead-letter-endpoint` | `CONTINUO_DEAD_LETTER_ADDR` | `localhost:20055` | dead-letter-controller: dead letters |
-| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | `localhost:20056` | release-controller: seed reload notices of a candidate release |
+| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | `localhost:20056` | release-controller: seed reload notices of a candidate release, and erasures |
+| `--agent-remediation-endpoint` | `CONTINUO_AGENT_REMEDIATION_ADDR` | `localhost:20054` | agent-remediation: erasures |
+| `--execution-endpoint` | `CONTINUO_EXECUTION_CONTROLLER_ADDR` | `localhost:20058` | execution-controller's internal port: erasures |
 | `--timeout` | `CONTINUO_TIMEOUT` | `10s` | Time limit for each call. A value that does not parse is ignored |
 | `--human` | | off | Prints one short line on stderr instead of JSON on stdout |
 
@@ -146,6 +152,18 @@ A dead letter is a message a component gave up on.
 | `dlq list [source] [stream]` | Lists open dead letters, newest first, at most 50. `source` is `consumer`, `outbox`, `quarantine` or `all`, and `stream` filters by stream. `total_open` counts all open ones. | |
 | `dlq show <id>` | Shows one dead letter with the message fields a redrive would send. | |
 | `dlq redrive <ids> <reason>` | Sends dead letters back to the stream they came from, so their consumer tries again. `<ids>` is one id or several, comma separated: all are redriven or none. The reason is recorded. | yes |
+
+### Erasure
+
+Failed-log erasure removes, for good, continuo's failed-log copies and the failure messages and failure lines taken from them, for a whole tenant or for named attempts and failure precedents. It is an admin's command, for a tenant that leaves or an erasure request, and not one for the in-UI assistant. The customer's own bucket is never touched.
+
+Each command takes a required `--reason` (such as the ticket of the erasure request), which every component logs with what it erased and the caller's identity (`CONTINUO_ACTOR`, sent as `x-continuo-user-id`). It first asks every component that holds such text for a dry run, in this order: execution-controller, catalog, release-controller, agent-remediation, run-controller. A component that refuses stops the command before anything is erased (exit 4, and the message names the component and what still runs). `--dry-run` prints those counts and stops. Otherwise the command then erases in the same order and stops at the first error, which names the component; stderr lists what the components before it erased, and running the same command again finishes the erasure. The output lists, per component, the `failed_log_copies`, `failure_messages` and `failure_lines` it erased (or would erase), a `total`, and `dry_run`.
+
+| Command | What it does | Changes state |
+|---|---|:--:|
+| `erase tenant <tenant-id>` | Erases every failed-log copy of the tenant and the failure text taken from them, in all five components. Refused while a worker of the tenant is connected, an attempt of it has not ended, or a run of it has not ended. Failure precedents stay, marked erased, with their error signature and fix. | yes |
+| `erase attempts <task-id>/<attempt>...` | Erases the failed-log copy and failure message of each named attempt, in execution-controller and run-controller. Give the task id and the attempt number (0 for the first try) as `run attempts` lists them. Refused while a named attempt has not ended. | yes |
+| `erase precedents <release-id>/<node-id>...` | Erases the failure text of each named failure precedent, in execution-controller, catalog, release-controller and agent-remediation: the node's failed-log copies in that release's checks, the precedent's failure line and log address (it stays, marked erased), and the node's failure text in the release's checks and fixes. | yes |
 
 ### Help
 

@@ -44,6 +44,7 @@ type precedentPayload struct {
 	Reason                  string                   `json:"reason"`
 	ErrorExcerpt            string                   `json:"error_excerpt"`
 	RejectedAt              string                   `json:"rejected_at"`
+	ErasedAt                string                   `json:"erased_at"`
 	FailingCode             string                   `json:"failing_code,omitempty"`
 	Resolved                bool                     `json:"resolved"`
 	ResolvingVersion        *resolvingVersionPayload `json:"resolving_version,omitempty"`
@@ -95,7 +96,7 @@ Flags:
 Output (stdout, JSON):
   {"precedents":[{"release_id":string,"node_id":string,"stage":string,
    "category":string,"reason":string,"error_excerpt":string,
-   "rejected_at":string,"failing_code":string,"resolved":bool,
+   "rejected_at":string,"erased_at":string,"failing_code":string,"resolved":bool,
    "resolving_version":{"version_seq":number,"content_hash":string,
    "release_id":string,"repo":string,"commit_sha":string,
    "promoted_at":string,"raw_code":string},"resolution_diff":string,
@@ -106,6 +107,8 @@ Output (stdout, JSON):
   --include-code is set. resolving_version is omitted when resolved is false.
   fixes[].pr_state is the PR's current state: "open" until catalog records
   how the PR closed, then "merged" or "rejected".
+  erased_at is when a failed-log erasure removed the precedent's failure
+  line (error_excerpt, then empty) and log address; empty when never erased.
 
 An unknown signature — or an unseen (category, reason) pair — is NOT an
 error: it returns an empty precedents list with exit 0, because "no
@@ -225,6 +228,7 @@ func toPrecedentPayload(p *catalogv1.Precedent) precedentPayload {
 		Reason:                  p.GetReason(),
 		ErrorExcerpt:            p.GetErrorExcerpt(),
 		RejectedAt:              p.GetRejectedAt(),
+		ErasedAt:                p.GetErasedAt(),
 		FailingCode:             p.GetFailingCode(),
 		Resolved:                p.GetResolved(),
 		ResolutionDiff:          p.GetResolutionDiff(),

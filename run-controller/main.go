@@ -32,10 +32,12 @@ import (
 	s3adapter "github.com/carolsimone/continuo/run-controller/adapters/s3"
 	"github.com/carolsimone/continuo/run-controller/config"
 	grpcserver "github.com/carolsimone/continuo/run-controller/internal/grpc"
+	"github.com/carolsimone/continuo/run-controller/internal/grpc/erasureservice"
 	"github.com/carolsimone/continuo/run-controller/internal/grpc/runservice"
 	"github.com/carolsimone/continuo/run-controller/service/attemptreconcile"
 	"github.com/carolsimone/continuo/run-controller/service/commands"
 	"github.com/carolsimone/continuo/run-controller/service/cronloop"
+	"github.com/carolsimone/continuo/run-controller/service/failedlogerasure"
 	svchandlers "github.com/carolsimone/continuo/run-controller/service/handlers"
 	"github.com/carolsimone/continuo/run-controller/service/leasewaker"
 	ports "github.com/carolsimone/continuo/run-controller/service/ports"
@@ -492,8 +494,14 @@ func main() {
 		SingleNodeRuns: svchandlers.NewSingleNodeRunPreviewer(planner, uowFactory, logger),
 	}, svchandlers.NewRunCommands(uowFactory, runMetrics, planner, logger), scheduleService, logger)
 
+	// FailedLogErasure removes the failure text of the caller's tenant's
+	// attempts at an admin's request, at most failedlogerasure.DefaultBatchSize
+	// attempts per transaction.
+	erasureService := erasureservice.NewServer(
+		failedlogerasure.New(uowFactory, failedlogerasure.DefaultBatchSize, logger), logger)
+
 	// Create gRPC server
-	grpcServer, err := grpcserver.NewServer(cfg.GRPCPort, runService, logger, cfg.Maintenance)
+	grpcServer, err := grpcserver.NewServer(cfg.GRPCPort, runService, erasureService, logger, cfg.Maintenance)
 	if err != nil {
 		logger.Error("Failed to create gRPC server", "error", err)
 		os.Exit(1)

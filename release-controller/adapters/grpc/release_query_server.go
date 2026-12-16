@@ -10,6 +10,7 @@ import (
 	"github.com/carolsimone/continuo/release-controller/adapters/serialization"
 	releasev1 "github.com/carolsimone/continuo/release-controller/api/release/v1"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
+	"github.com/carolsimone/continuo/release-controller/service/handlers"
 	"github.com/carolsimone/continuo/release-controller/service/uow"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -17,11 +18,12 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ReleaseQueryServer serves release.v1.ReleaseQuery, the read-only gRPC view of
-// a candidate release. Start blocks serving the listener and Shutdown stops it
-// gracefully, so a caller can run Start in one goroutine and Shutdown from a
-// shutdown handler.
-type ReleaseQueryServer struct {
+// Server serves release-controller's gRPC API: release.v1.ReleaseQuery, the
+// read-only view of a candidate release, and release.v1.FailedLogErasure, which
+// erases failure text from the release checks (failed_log_erasure.go). Start
+// blocks serving the listener and Shutdown stops it gracefully, so a caller can
+// run Start in one goroutine and Shutdown from a shutdown handler.
+type Server struct {
 	releasev1.UnimplementedReleaseQueryServer
 	grpcServer *grpc.Server
 	listener   net.Listener
@@ -29,10 +31,11 @@ type ReleaseQueryServer struct {
 	newUoW     func() uow.UnitOfWork
 }
 
-// NewReleaseQueryServer listens on the TCP port (0 picks a free one) and
-// returns a server ready to Start. Each call reads through a unit of work of
-// its own, which is never begun: the read uses the connection pool directly.
-func NewReleaseQueryServer(port int, newUoW func() uow.UnitOfWork, logger *slog.Logger) (*ReleaseQueryServer, error) {
+// NewServer listens on the TCP port (0 picks a free one) and returns a server
+// ready to Start. Each ReleaseQuery call reads through a unit of work of its own
+// from deps.NewUoW, which is never begun: the read uses the connection pool
+// directly. Each FailedLogErasure call runs the erasure handlers over deps.
+func NewServer(port int, deps *handlers.Deps, logger *slog.Logger) (*Server, error) {
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return nil, fmt.Errorf("failed to listen: %w", err)
@@ -42,18 +45,19 @@ func NewReleaseQueryServer(port int, newUoW func() uow.UnitOfWork, logger *slog.
 	grpcServer := grpc.NewServer(
 		grpc.ChainUnaryInterceptor(identity.UnaryServerInterceptor(), loggingInterceptor(logger)),
 	)
-	s := &ReleaseQueryServer{grpcServer: grpcServer, listener: lis, logger: logger, newUoW: newUoW}
+	s := &Server{grpcServer: grpcServer, listener: lis, logger: logger, newUoW: deps.NewUoW}
 	releasev1.RegisterReleaseQueryServer(grpcServer, s)
+	releasev1.RegisterFailedLogErasureServer(grpcServer, &failedLogErasure{deps: deps})
 	reflection.Register(grpcServer)
 	return s, nil
 }
 
 // Addr returns the address the server is listening on.
-func (s *ReleaseQueryServer) Addr() string { return s.listener.Addr().String() }
+func (s *Server) Addr() string { return s.listener.Addr().String() }
 
 // Start serves requests until Shutdown is called, then returns nil. Called
 // after Shutdown, it returns an error wrapping grpc.ErrServerStopped.
-func (s *ReleaseQueryServer) Start() error {
+func (s *Server) Start() error {
 	s.logger.Info("Starting gRPC server", "addr", s.Addr())
 	if err := s.grpcServer.Serve(s.listener); err != nil {
 		return fmt.Errorf("failed to serve: %w", err)
@@ -63,7 +67,7 @@ func (s *ReleaseQueryServer) Start() error {
 
 // Shutdown stops accepting calls and waits for in-flight ones to finish, or
 // stops them when ctx ends first.
-func (s *ReleaseQueryServer) Shutdown(ctx context.Context) error {
+func (s *Server) Shutdown(ctx context.Context) error {
 	s.logger.Info("Shutting down gRPC server")
 	done := make(chan struct{})
 	go func() {
@@ -81,7 +85,7 @@ func (s *ReleaseQueryServer) Shutdown(ctx context.Context) error {
 
 // GetReleaseNotices returns the notices of a candidate release. A fix's release
 // check id is unknown here, as it is to GET /releases/{id}.
-func (s *ReleaseQueryServer) GetReleaseNotices(ctx context.Context, req *releasev1.GetReleaseNoticesRequest) (*releasev1.GetReleaseNoticesResponse, error) {
+func (s *Server) GetReleaseNotices(ctx context.Context, req *releasev1.GetReleaseNoticesRequest) (*releasev1.GetReleaseNoticesResponse, error) {
 	id := req.GetReleaseId()
 	if id == "" {
 		return nil, status.Error(codes.InvalidArgument, "release_id is required")

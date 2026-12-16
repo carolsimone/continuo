@@ -26,6 +26,7 @@ import (
 	domainworkerconn "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/dependentsdrop"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
+	"github.com/carolsimone/continuo/execution-controller/service/erasure"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
@@ -605,8 +606,14 @@ func main() {
 	// holds shows as offline on all of them. The ui reads the same rows
 	// through the internal port.
 	ecmetrics.NewWorkerCollector(metricsReg, workerConnections)
+	// Failed-log erasure deletes the failed-log copies and result blocks
+	// through the object-storage client's Deleter role and blanks the
+	// failure text of the deployments, one statement at a time.
+	failedLogErasure := erasure.New(erasure.Deps{
+		Store: postgres.NewErasureStore(pgDB, logger), Objects: s3adapter.NewFailedLogObjects(objectStore), Logger: logger,
+	})
 	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger,
-		internalgrpc.WithLiveOutput(liveOutput), internalgrpc.WithLogReads(logReads))
+		internalgrpc.WithLiveOutput(liveOutput), internalgrpc.WithLogReads(logReads), internalgrpc.WithFailedLogErasure(failedLogErasure))
 	if err != nil {
 		logger.Error("Failed to open the internal port", "port", cfg.InternalGRPCPort, "error", err)
 		os.Exit(1)

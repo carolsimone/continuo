@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/carolsimone/continuo/release-controller/domain/repository"
+	"github.com/carolsimone/continuo/release-controller/service/handlers"
 	"github.com/carolsimone/continuo/release-controller/service/uow"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -70,7 +71,7 @@ func candidateWithNotices(id string, notices ...release.Notice) *releasecheck.Ch
 // startServer serves the fake checks on a free port and returns a client of it.
 func startServer(t *testing.T, repo fakeReleaseCheckRepo) releasev1.ReleaseQueryClient {
 	t.Helper()
-	srv, err := NewReleaseQueryServer(0, func() uow.UnitOfWork { return fakeUoW{checks: repo} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv, err := NewServer(0, &handlers.Deps{NewUoW: func() uow.UnitOfWork { return fakeUoW{checks: repo} }}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	require.NoError(t, err)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
@@ -147,11 +148,11 @@ func TestGetReleaseNotices_Refusals(t *testing.T) {
 // Start returns nil once Shutdown stops a serving server, and an error
 // wrapping grpc.ErrServerStopped when Shutdown came first; main exits on any
 // other error of Start.
-func TestReleaseQueryServer_StartAfterShutdownReturnsErrServerStopped(t *testing.T) {
+func TestServer_StartAfterShutdownReturnsErrServerStopped(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	newUoW := func() uow.UnitOfWork { return fakeUoW{} }
+	deps := &handlers.Deps{NewUoW: func() uow.UnitOfWork { return fakeUoW{} }}
 
-	serving, err := NewReleaseQueryServer(0, newUoW, logger)
+	serving, err := NewServer(0, deps, logger)
 	require.NoError(t, err)
 	served := make(chan error, 1)
 	go func() { served <- serving.Start() }()
@@ -167,7 +168,7 @@ func TestReleaseQueryServer_StartAfterShutdownReturnsErrServerStopped(t *testing
 	require.NoError(t, serving.Shutdown(context.Background()))
 	assert.NoError(t, <-served)
 
-	stopped, err := NewReleaseQueryServer(0, newUoW, logger)
+	stopped, err := NewServer(0, deps, logger)
 	require.NoError(t, err)
 	require.NoError(t, stopped.Shutdown(context.Background()))
 	assert.ErrorIs(t, stopped.Start(), grpc.ErrServerStopped)

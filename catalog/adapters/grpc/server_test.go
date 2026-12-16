@@ -76,7 +76,7 @@ func startTestServer(t *testing.T) (catalogv1.CatalogQueryClient, *tenantLog) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	log := &tenantLog{}
 	handler := grpcadapter.NewQueryHandler(stubNodeReader{log}, stubCodeVersionHistoryReader{log}, stubPrecedentHistoryReader{log}, stubContractHistoryReader{log}, logger)
-	server, err := grpcadapter.NewServer(0, handler, logger) // 0 = ephemeral port
+	server, err := grpcadapter.NewServer(0, handler, grpcadapter.NewErasureHandler(nil, logger), logger) // 0 = ephemeral port
 	require.NoError(t, err)
 	go func() { _ = server.Start() }()
 	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })

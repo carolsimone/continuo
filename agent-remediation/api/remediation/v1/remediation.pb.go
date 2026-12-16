@@ -1837,11 +1837,16 @@ func (x *ErasePrecedentsRequest) GetDryRun() bool {
 // thing already erased counts no more.
 type ErasureResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// failed_log_copies counts the failed-log copies deleted from object storage.
+	// failed_log_copies counts the failed-log copies deleted from object storage
+	// (always 0: agent-remediation keeps none).
 	FailedLogCopies int64 `protobuf:"varint,1,opt,name=failed_log_copies,json=failedLogCopies,proto3" json:"failed_log_copies,omitempty"`
-	// failure_messages counts the stored failure messages removed.
+	// failure_messages counts the stored failure messages removed (in
+	// agent-remediation: the fixes' verify errors and release check errors,
+	// and the rounds deleted).
 	FailureMessages int64 `protobuf:"varint,2,opt,name=failure_messages,json=failureMessages,proto3" json:"failure_messages,omitempty"`
-	// failure_lines counts the stored failure lines removed.
+	// failure_lines counts the stored failure lines removed (in
+	// agent-remediation: the trigger payloads' failure lines and the hand-over
+	// messages).
 	FailureLines  int64 `protobuf:"varint,3,opt,name=failure_lines,json=failureLines,proto3" json:"failure_lines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -777,6 +777,24 @@ func TestE2E_BatchedRemediation_TwoProjectsTwoPullRequests(t *testing.T) {
 		"the rejected PR's member %s must draw NO RESOLVED_BY edge; got %+v", ftableGUniqueID, rejectedResolved)
 
 	t.Logf("✅ provenance confirmed: %s has RESOLVED_BY (merged), %s has none (rejected)", ftableEUniqueID, ftableGUniqueID)
+
+	// 10. Failed-log erasure of the merged member's failure precedent, as an
+	//     admin runs it for an erasure request: the precedent loses its
+	//     failure line and log address, is marked erased, and keeps its fix.
+	bin, env := erasureCLI(t, ctx)
+	var erased erasureResult
+	runCLI(t, ctx, bin, env, &erased, "erase", "precedents", releaseID+"/"+ftableEUniqueID, "--reason", "e2e erasure request")
+	require.Positive(t, erased.Total.FailureLines, "catalog removes the precedent's failure line: %+v", erased)
+	precedent := queryNeo4jRows(t, ctx, clients, `
+		MATCH (r:FailurePrecedent {tenant_id: 'default', release_id: $release_id, node_id: $node_id})
+		RETURN coalesce(r.error_excerpt, '') AS line, coalesce(r.dbt_log_uri, '') AS log, r.erased_at IS NOT NULL AS erased,
+		       count { (r)-[:RESOLVED_BY]->(:Fix {tenant_id: 'default', fix_id: $fix_id}) } AS resolved`,
+		map[string]any{"release_id": releaseID, "node_id": ftableEUniqueID, "fix_id": row.ID})
+	require.Len(t, precedent, 1)
+	require.Equal(t, "", precedent[0]["line"], "the failure line is gone")
+	require.Equal(t, "", precedent[0]["log"], "the log address is gone")
+	require.Equal(t, true, precedent[0]["erased"], "the precedent is marked erased")
+	require.EqualValues(t, 1, precedent[0]["resolved"], "the precedent keeps its fix")
 }
 
 // TestE2E_BatchedRemediation_AmendedMergeMarksProvenanceAmended proves that a

@@ -1,7 +1,9 @@
 // Package internalgrpc serves execution-controller's internal port: the
-// gRPC server the ui reads (execution.v1.WorkerQuery), plain-text inside the
-// cluster, which no worker reaches. Every instance answers the same, since
-// each reads the database.
+// gRPC server the ui reads (execution.v1.WorkerQuery) and an admin's
+// `continuo erase` calls (execution.v1.FailedLogErasure), plain-text inside
+// the cluster, which no worker reaches. Every instance answers the same,
+// since each reads the database. Each unary call carries the caller's
+// identity and tenant (pkg/identity's interceptor).
 package internalgrpc
 
 import (
@@ -13,8 +15,10 @@ import (
 
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/service/erasure"
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
+	"github.com/carolsimone/continuo/pkg/identity"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/keepalive"
@@ -37,11 +41,13 @@ const (
 // from a shutdown handler.
 type Server struct {
 	executionv1.UnimplementedWorkerQueryServer
+	executionv1.UnimplementedFailedLogErasureServer
 	grpcServer *grpc.Server
 	listener   net.Listener
 	workers    repository.WorkerStatusReader
 	output     *liveoutput.Service
 	reads      *logreads.Service
+	erasure    *erasure.Service
 	logger     *slog.Logger
 	// stopping ends once Shutdown starts, and with it every watch the port
 	// serves, so a shutdown does not wait for watches to end on their own.
@@ -65,6 +71,13 @@ func WithLogReads(reads *logreads.Service) Option {
 	return func(s *Server) { s.reads = reads }
 }
 
+// WithFailedLogErasure makes the port serve failed-log erasure
+// (FailedLogErasure) through svc. Without it every erasure call is
+// UNIMPLEMENTED.
+func WithFailedLogErasure(svc *erasure.Service) Option {
+	return func(s *Server) { s.erasure = svc }
+}
+
 // NewServer listens on the TCP address addr (":50058"; port 0 picks a free
 // one) and returns a server ready to Start that reads the workers through
 // workers.
@@ -83,8 +96,10 @@ func NewServer(addr string, workers repository.WorkerStatusReader, logger *slog.
 		grpc.MaxSendMsgSize(maxMessageBytes),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: keepaliveTime, Timeout: keepaliveTimeout}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: keepaliveMinTime, PermitWithoutStream: true}),
+		grpc.ChainUnaryInterceptor(identity.UnaryServerInterceptor()),
 	)
 	executionv1.RegisterWorkerQueryServer(s.grpcServer, s)
+	executionv1.RegisterFailedLogErasureServer(s.grpcServer, s)
 	return s, nil
 }
 

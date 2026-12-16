@@ -304,6 +304,11 @@ message Precedent {
   // edited carries the provenance of a merged fix PR that resolved this
   // failure precedent: one entry per node the PR edited.
   repeated PrecedentEdit edited = 14;
+  // erased_at is when a failed-log erasure removed this failure precedent's
+  // failure line (error_excerpt is then "") and log address, RFC3339; "" when
+  // it was never erased. An erased failure precedent keeps its signature,
+  // reason, failing code and fixes.
+  string erased_at = 15;
 }
 
 message GetPrecedentsResponse {
@@ -351,9 +356,13 @@ service FailedLogErasure {
   // EraseTenant erases the failure text of every one of the caller's tenant's
   // failure precedents: each one's failure line and log address. The
   // precedent stays, marked erased, with its error signature and its fix.
+  // FAILED_PRECONDITION while a backup or a restore of the tenant's graph
+  // holds the tenant's backup lease.
   rpc EraseTenant(EraseTenantRequest) returns (ErasureResult);
   // ErasePrecedents erases the failure text of each named failure precedent:
   // its failure line and log address; it stays, marked erased, with its error signature and its fix. A precedent this component holds nothing of is skipped.
+  // FAILED_PRECONDITION while a backup or a restore of the tenant's graph
+  // holds the tenant's backup lease.
   rpc ErasePrecedents(ErasePrecedentsRequest) returns (ErasureResult);
 }
 

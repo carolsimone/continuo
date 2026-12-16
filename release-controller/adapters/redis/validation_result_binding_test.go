@@ -167,6 +167,8 @@ func (f *fakeUoW) LockReleaseQueue(ctx context.Context) error {
 // taken. Load reports every release as absent; the queue queries report an empty
 // queue so AdvanceQueue completes as a no-op after taking its lock.
 type fakeReleaseRepo struct {
+	// The failed-log erasure methods are never called by the stream bindings.
+	repository.ReleaseCheckRepository
 	loadedID      string
 	gotID         string
 	advanceLocked bool

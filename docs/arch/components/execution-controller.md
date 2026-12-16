@@ -500,6 +500,15 @@ Every series also carries `component=<name>`.
 Lag, pending and backlog are read at scrape time with a 2-second budget.
 See `docs/arch/metrics.md` for the series, labels and chart values.
 
+### gRPC — `execution.v1.FailedLogErasure` (port 50058, the internal port, beside `execution.v1.WorkerQuery`)
+
+Failed-log erasure, which an admin starts with `continuo erase` (flow 24 of `03-sequence-flows.md`; its errors in `05-error-classification.md`, "Failed-log erasure").
+`EraseTenant` goes through the caller's tenant's deployments 100 at a time; for each it deletes the failed-log copy and the result block from continuo's bucket, then blanks the failure message and log addresses in `facts`, `error_message`, `dbt_log_uri`, `run_results_uri` and the same text in `last_report`, in one statement that saves only an ended row.
+It holds no transaction across the deletes, so the same call finishes an erasure that stopped.
+`EraseTenant` is refused with `FAILED_PRECONDITION` while a worker of the tenant is connected or a deployment of the tenant has not ended; `EraseAttempts` (the production deployment of each `<task id>/<attempt>`) and `ErasePrecedents` (every release check leg deployment of each named release and node) are refused while a named one has not ended.
+The internal server runs `pkg/identity.UnaryServerInterceptor`, so each call carries its caller's user id and tenant.
+A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something logs one `failed-log erasure` line with the tenant, what was named, the counts, the reason and the caller's user id.
+
 ## Outbound Interfaces
 
 ### Redis producers (via outbox)

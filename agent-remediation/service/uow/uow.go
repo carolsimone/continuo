@@ -19,6 +19,9 @@ type UnitOfWork interface {
 	Rollback() error
 	// FixRepo returns the FixRepository bound to the active transaction.
 	FixRepo() repository.FixRepository
+	// FailureTextRepo returns the FailureTextRepository bound to the active
+	// transaction.
+	FailureTextRepo() repository.FailureTextRepository
 	// RemediationRepo returns the RemediationRepository bound to the active
 	// transaction.
 	RemediationRepo() repository.RemediationRepository

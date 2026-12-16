@@ -10,7 +10,10 @@ import (
 // AttemptFacts is what execution-controller has observed of one attempt of a
 // Job so far. Observations only add to it: a fact once known is never
 // replaced, so a fact seen before the pod that showed it disappeared survives
-// it.
+// it. Failed-log erasure (Deployment.EraseFailureText) is the one exception:
+// at an admin's request it removes the failure messages and log addresses of
+// an attempt that has ended, since they can hold personal data. An attempt
+// that has ended is observed no more, so nothing fills them in again.
 type AttemptFacts struct {
 	// StartedAt is when the main container started.
 	StartedAt *time.Time

@@ -363,8 +363,8 @@ const (
 //
 // FailedLogErasure removes, for good, failed-log copies and the failure
 // messages and failure lines taken from them (failed-log erasure): every one
-// of the caller's tenant, or those of the attempts or failure precedents an
-// erasure request names. An admin starts it with `continuo erase`, which calls
+// of the caller's tenant, or those of the failure precedents an erasure
+// request names. An admin starts it with `continuo erase`, which calls
 // execution-controller, catalog, release-controller, agent-remediation and
 // run-controller in that order, each first with dry_run set.
 //
@@ -379,11 +379,22 @@ const (
 // component itself, after which the same call may be sent again.
 type FailedLogErasureClient interface {
 	// EraseTenant erases the failure text of every one of the caller's tenant's
-	// fixes: each failing node's failure line in its trigger payload, and each
-	// node's hand-over message.
+	// fixes: each failing node's failure line in its trigger payload, each
+	// node's hand-over message, why the fix's release check failed and each
+	// release check's error. The fixes stay, with their ids, statuses, codes,
+	// edits and pull requests. It also deletes the tenant's ended remediation
+	// rounds with their tries, clusters and steps. It is refused with
+	// FAILED_PRECONDITION, naming the round, while a round of the
+	// tenant is still running.
 	EraseTenant(ctx context.Context, in *EraseTenantRequest, opts ...grpc.CallOption) (*ErasureResult, error)
 	// ErasePrecedents erases the failure text of each named failure precedent:
-	// the node's failure line in the trigger payload of the release's fixes, and its hand-over message. A precedent this component holds nothing of is skipped.
+	// the node's failure line in the trigger payload of the release's fixes and
+	// its hand-over message, and why those fixes' release checks failed and
+	// each release check's error. It also deletes the release's ended
+	// rounds with their tries, clusters and steps. It is refused
+	// with FAILED_PRECONDITION, naming the round, before it erases anything,
+	// while a round of a named release is still running. A
+	// precedent this component holds nothing of is skipped.
 	ErasePrecedents(ctx context.Context, in *ErasePrecedentsRequest, opts ...grpc.CallOption) (*ErasureResult, error)
 }
 
@@ -421,8 +432,8 @@ func (c *failedLogErasureClient) ErasePrecedents(ctx context.Context, in *EraseP
 //
 // FailedLogErasure removes, for good, failed-log copies and the failure
 // messages and failure lines taken from them (failed-log erasure): every one
-// of the caller's tenant, or those of the attempts or failure precedents an
-// erasure request names. An admin starts it with `continuo erase`, which calls
+// of the caller's tenant, or those of the failure precedents an erasure
+// request names. An admin starts it with `continuo erase`, which calls
 // execution-controller, catalog, release-controller, agent-remediation and
 // run-controller in that order, each first with dry_run set.
 //
@@ -437,11 +448,22 @@ func (c *failedLogErasureClient) ErasePrecedents(ctx context.Context, in *EraseP
 // component itself, after which the same call may be sent again.
 type FailedLogErasureServer interface {
 	// EraseTenant erases the failure text of every one of the caller's tenant's
-	// fixes: each failing node's failure line in its trigger payload, and each
-	// node's hand-over message.
+	// fixes: each failing node's failure line in its trigger payload, each
+	// node's hand-over message, why the fix's release check failed and each
+	// release check's error. The fixes stay, with their ids, statuses, codes,
+	// edits and pull requests. It also deletes the tenant's ended remediation
+	// rounds with their tries, clusters and steps. It is refused with
+	// FAILED_PRECONDITION, naming the round, while a round of the
+	// tenant is still running.
 	EraseTenant(context.Context, *EraseTenantRequest) (*ErasureResult, error)
 	// ErasePrecedents erases the failure text of each named failure precedent:
-	// the node's failure line in the trigger payload of the release's fixes, and its hand-over message. A precedent this component holds nothing of is skipped.
+	// the node's failure line in the trigger payload of the release's fixes and
+	// its hand-over message, and why those fixes' release checks failed and
+	// each release check's error. It also deletes the release's ended
+	// rounds with their tries, clusters and steps. It is refused
+	// with FAILED_PRECONDITION, naming the round, before it erases anything,
+	// while a round of a named release is still running. A
+	// precedent this component holds nothing of is skipped.
 	ErasePrecedents(context.Context, *ErasePrecedentsRequest) (*ErasureResult, error)
 	mustEmbedUnimplementedFailedLogErasureServer()
 }

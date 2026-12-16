@@ -64,4 +64,18 @@ type ReleaseCheckRepository interface {
 	// DeleteFinishedBefore removes terminal checks of either kind created
 	// before cutoff, except those whose id is in keepIDs. Returns the count.
 	DeleteFinishedBefore(ctx context.Context, cutoff time.Time, keepIDs []string) (int, error)
+
+	// CheckIDsAfter lists the ids of the checks of either kind that sort after
+	// afterID, in id order, at most limit of them; an empty afterID starts from
+	// the first. A failed-log erasure of a whole tenant pages through every
+	// check with it, one page at a time.
+	CheckIDsAfter(ctx context.Context, afterID string, limit int) ([]string, error)
+	// FixIDsVerifying lists, in id order, the ids of the fix's release checks
+	// that verify releaseID. No such check is an empty list, not an error.
+	FixIDsVerifying(ctx context.Context, releaseID string) ([]string, error)
+	// SaveErasedFailureText writes the check's per-node results, failure detail
+	// and rejection payload, and nothing else of it, so a failed-log erasure
+	// never overwrites the status, the transitions or any other fact another
+	// writer saved. It returns an error when no check has the check's id.
+	SaveErasedFailureText(ctx context.Context, r *releasecheck.Check) error
 }
