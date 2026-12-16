@@ -38,8 +38,8 @@ func (r *FakeAttemptWatchReader) Put(_ *testing.T, taskID uuid.UUID, attempt int
 }
 
 // PutLegNode makes a the attempt of the node nodeID of a leg of the release
-// check of releaseID. Such an attempt is no production attempt: only Attempt
-// finds it, by its id.
+// check of releaseID, which has no task of its own: Attempt finds it, by its
+// id.
 func (r *FakeAttemptWatchReader) PutLegNode(_ *testing.T, _, _ string, a model.WatchedAttempt) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

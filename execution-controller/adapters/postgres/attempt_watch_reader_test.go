@@ -115,7 +115,7 @@ func (r seededReader) PutLegNode(t *testing.T, releaseID, nodeID string, a model
 	r.insert(t, a, 0, uuid.New(), "validation", releaseID, nodeID)
 }
 
-// insert writes the deployment a, of mode mode, and its worker's lease.
+// insert writes the row of the attempt a, of mode mode, and its worker's lease.
 func (r seededReader) insert(t *testing.T, a model.WatchedAttempt, attempt int, taskID uuid.UUID, mode string, releaseID, nodeID any) {
 	t.Helper()
 	var worker, status any

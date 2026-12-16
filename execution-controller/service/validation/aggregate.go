@@ -260,7 +260,7 @@ func emitAggregate(
 		if uri := r.DBTRunResultsURI(); uri != "" { // omitempty: absent when no structured block
 			node["run_results_uri"] = uri
 		}
-		if id := bucketLogAttempt(r); id != "" { // omitempty: absent when the attempt wrote no log to the customer's bucket
+		if id := bucketLogAttemptID(r); id != "" { // omitempty: absent when the attempt wrote no log to the customer's bucket
 			node["attempt_id"] = id
 		}
 		if fc := r.FailedContainer(); fc != "" { // omitempty: only the compile leg ever sets this
@@ -376,7 +376,7 @@ func aggregatePayload(mode model.Mode, releaseID string, perNode []map[string]an
 // value that rounds down to 0. detail, what a failed node's Job said of the
 // failure (its result block's message, such as a seed check's refusal), is
 // omitted when empty. attempt_id names the node's attempt when it wrote its
-// log to the customer's bucket (bucketLogAttempt), and is omitted otherwise.
+// log to the customer's bucket (bucketLogAttemptID), and is omitted otherwise.
 func perNodeResultPayload(releaseID, nodeID, status, dbtLogURI, runResultsURI, attemptID string, durationMS int64, detail string) map[string]any {
 	p := map[string]any{
 		"kind":       "node",
@@ -435,12 +435,12 @@ func LegResultEventTypes() []string {
 	return append(out, EventTypeValidationNodeResult)
 }
 
-// bucketLogAttempt is the id of the attempt d, as a leg's result names it
+// bucketLogAttemptID is the id of the attempt d, as a leg's result names it
 // (attempt_id), when the attempt wrote its full log to the customer's bucket:
 // the ui reads that log through the worker by this id (ReadLog). It is empty
 // for an attempt that wrote no log there, such as one whose Job never
 // started.
-func bucketLogAttempt(d *model.Deployment) string {
+func bucketLogAttemptID(d *model.Deployment) string {
 	if d.Facts().CustomerLog == "" {
 		return ""
 	}

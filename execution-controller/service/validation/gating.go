@@ -59,7 +59,7 @@ func SettleNodeTerminal(
 		detail = reports.FailureMessage(settled.Facts(), 0)
 	}
 	if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
-		perNodeResultPayload(releaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), bucketLogAttempt(settled),
+		perNodeResultPayload(releaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), bucketLogAttemptID(settled),
 			settledMS, detail)); err != nil {
 		return err
 	}
