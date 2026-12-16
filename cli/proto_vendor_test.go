@@ -39,3 +39,25 @@ func TestVendoredReleaseProtoMatchesComponent(t *testing.T) {
 		t.Fatal("cli/proto/release/v1/release.proto drifted from release-controller's; recopy it and run make -C cli proto")
 	}
 }
+
+// TestVendoredErasureProtosMatchComponents keeps cli/proto/execution and
+// cli/proto/remediation in step with their components' public contracts; only
+// go_package may differ.
+func TestVendoredErasureProtosMatchComponents(t *testing.T) {
+	for _, c := range []struct{ vendored, source string }{
+		{"proto/execution/v1/execution.proto", "../execution-controller/proto/execution/v1/execution.proto"},
+		{"proto/remediation/v1/remediation.proto", "../agent-remediation/proto/remediation/v1/remediation.proto"},
+	} {
+		vendored, err := os.ReadFile(c.vendored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, err := os.ReadFile(c.source)
+		if err != nil {
+			t.Skipf("component source not present (cli built alone): %v", err)
+		}
+		if goPackage.ReplaceAllString(string(vendored), "") != goPackage.ReplaceAllString(string(source), "") {
+			t.Fatalf("cli/%s drifted from %s; recopy it and run make -C cli proto", c.vendored, c.source)
+		}
+	}
+}

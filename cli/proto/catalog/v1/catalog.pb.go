@@ -2099,6 +2099,250 @@ func (x *GetNodeDataContractDiffResponse) GetChanges() []*ContractFieldChange {
 	return nil
 }
 
+// EraseTenantRequest names the tenant to erase. tenant_id must be the caller's
+// own tenant: it confirms which tenant the admin means.
+type EraseTenantRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// reason says why, such as the ticket of an erasure request; required.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EraseTenantRequest) Reset() {
+	*x = EraseTenantRequest{}
+	mi := &file_proto_catalog_v1_catalog_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EraseTenantRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EraseTenantRequest) ProtoMessage() {}
+
+func (x *EraseTenantRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_catalog_v1_catalog_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EraseTenantRequest.ProtoReflect.Descriptor instead.
+func (*EraseTenantRequest) Descriptor() ([]byte, []int) {
+	return file_proto_catalog_v1_catalog_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *EraseTenantRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *EraseTenantRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *EraseTenantRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+// PrecedentRef names one failure precedent: the rejected release and the node
+// that failed in it.
+type PrecedentRef struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ReleaseId     string                 `protobuf:"bytes,1,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`
+	NodeId        string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PrecedentRef) Reset() {
+	*x = PrecedentRef{}
+	mi := &file_proto_catalog_v1_catalog_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PrecedentRef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PrecedentRef) ProtoMessage() {}
+
+func (x *PrecedentRef) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_catalog_v1_catalog_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PrecedentRef.ProtoReflect.Descriptor instead.
+func (*PrecedentRef) Descriptor() ([]byte, []int) {
+	return file_proto_catalog_v1_catalog_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *PrecedentRef) GetReleaseId() string {
+	if x != nil {
+		return x.ReleaseId
+	}
+	return ""
+}
+
+func (x *PrecedentRef) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+type ErasePrecedentsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// precedents lists at least one failure precedent.
+	Precedents []*PrecedentRef `protobuf:"bytes,1,rep,name=precedents,proto3" json:"precedents,omitempty"`
+	// reason says why, such as the ticket of an erasure request; required.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ErasePrecedentsRequest) Reset() {
+	*x = ErasePrecedentsRequest{}
+	mi := &file_proto_catalog_v1_catalog_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ErasePrecedentsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ErasePrecedentsRequest) ProtoMessage() {}
+
+func (x *ErasePrecedentsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_catalog_v1_catalog_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ErasePrecedentsRequest.ProtoReflect.Descriptor instead.
+func (*ErasePrecedentsRequest) Descriptor() ([]byte, []int) {
+	return file_proto_catalog_v1_catalog_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ErasePrecedentsRequest) GetPrecedents() []*PrecedentRef {
+	if x != nil {
+		return x.Precedents
+	}
+	return nil
+}
+
+func (x *ErasePrecedentsRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *ErasePrecedentsRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+// ErasureResult counts what a call erased, or with dry_run would erase. A
+// thing already erased counts no more.
+type ErasureResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// failed_log_copies counts the failed-log copies deleted from object storage.
+	FailedLogCopies int64 `protobuf:"varint,1,opt,name=failed_log_copies,json=failedLogCopies,proto3" json:"failed_log_copies,omitempty"`
+	// failure_messages counts the stored failure messages removed.
+	FailureMessages int64 `protobuf:"varint,2,opt,name=failure_messages,json=failureMessages,proto3" json:"failure_messages,omitempty"`
+	// failure_lines counts the stored failure lines removed.
+	FailureLines  int64 `protobuf:"varint,3,opt,name=failure_lines,json=failureLines,proto3" json:"failure_lines,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ErasureResult) Reset() {
+	*x = ErasureResult{}
+	mi := &file_proto_catalog_v1_catalog_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ErasureResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ErasureResult) ProtoMessage() {}
+
+func (x *ErasureResult) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_catalog_v1_catalog_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ErasureResult.ProtoReflect.Descriptor instead.
+func (*ErasureResult) Descriptor() ([]byte, []int) {
+	return file_proto_catalog_v1_catalog_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *ErasureResult) GetFailedLogCopies() int64 {
+	if x != nil {
+		return x.FailedLogCopies
+	}
+	return 0
+}
+
+func (x *ErasureResult) GetFailureMessages() int64 {
+	if x != nil {
+		return x.FailureMessages
+	}
+	return 0
+}
+
+func (x *ErasureResult) GetFailureLines() int64 {
+	if x != nil {
+		return x.FailureLines
+	}
+	return 0
+}
+
 var File_proto_catalog_v1_catalog_proto protoreflect.FileDescriptor
 
 const file_proto_catalog_v1_catalog_proto_rawDesc = "" +
@@ -2283,7 +2527,25 @@ const file_proto_catalog_v1_catalog_proto_rawDesc = "" +
 	"\n" +
 	"to_version\x18\x03 \x01(\x03R\ttoVersion\"\\\n" +
 	"\x1fGetNodeDataContractDiffResponse\x129\n" +
-	"\achanges\x18\x01 \x03(\v2\x1f.catalog.v1.ContractFieldChangeR\achanges2\xf2\a\n" +
+	"\achanges\x18\x01 \x03(\v2\x1f.catalog.v1.ContractFieldChangeR\achanges\"b\n" +
+	"\x12EraseTenantRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
+	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"F\n" +
+	"\fPrecedentRef\x12\x1d\n" +
+	"\n" +
+	"release_id\x18\x01 \x01(\tR\treleaseId\x12\x17\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\x83\x01\n" +
+	"\x16ErasePrecedentsRequest\x128\n" +
+	"\n" +
+	"precedents\x18\x01 \x03(\v2\x18.catalog.v1.PrecedentRefR\n" +
+	"precedents\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
+	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"\x8b\x01\n" +
+	"\rErasureResult\x12*\n" +
+	"\x11failed_log_copies\x18\x01 \x01(\x03R\x0ffailedLogCopies\x12)\n" +
+	"\x10failure_messages\x18\x02 \x01(\x03R\x0ffailureMessages\x12#\n" +
+	"\rfailure_lines\x18\x03 \x01(\x03R\ffailureLines2\xf2\a\n" +
 	"\fCatalogQuery\x12B\n" +
 	"\aGetNode\x12\x1a.catalog.v1.GetNodeRequest\x1a\x1b.catalog.v1.GetNodeResponse\x12Z\n" +
 	"\x0fGetNodeLocation\x12\".catalog.v1.GetNodeLocationRequest\x1a#.catalog.v1.GetNodeLocationResponse\x12Z\n" +
@@ -2294,7 +2556,10 @@ const file_proto_catalog_v1_catalog_proto_rawDesc = "" +
 	"\rGetPrecedents\x12 .catalog.v1.GetPrecedentsRequest\x1a!.catalog.v1.GetPrecedentsResponse\x12f\n" +
 	"\x13GetNodeDataContract\x12&.catalog.v1.GetNodeDataContractRequest\x1a'.catalog.v1.GetNodeDataContractResponse\x12\x81\x01\n" +
 	"\x1cListNodeDataContractVersions\x12/.catalog.v1.ListNodeDataContractVersionsRequest\x1a0.catalog.v1.ListNodeDataContractVersionsResponse\x12r\n" +
-	"\x17GetNodeDataContractDiff\x12*.catalog.v1.GetNodeDataContractDiffRequest\x1a+.catalog.v1.GetNodeDataContractDiffResponseBBZ@github.com/carolsimone/continuo/catalog/api/catalog/v1;catalogv1b\x06proto3"
+	"\x17GetNodeDataContractDiff\x12*.catalog.v1.GetNodeDataContractDiffRequest\x1a+.catalog.v1.GetNodeDataContractDiffResponse2\xae\x01\n" +
+	"\x10FailedLogErasure\x12H\n" +
+	"\vEraseTenant\x12\x1e.catalog.v1.EraseTenantRequest\x1a\x19.catalog.v1.ErasureResult\x12P\n" +
+	"\x0fErasePrecedents\x12\".catalog.v1.ErasePrecedentsRequest\x1a\x19.catalog.v1.ErasureResultBBZ@github.com/carolsimone/continuo/catalog/api/catalog/v1;catalogv1b\x06proto3"
 
 var (
 	file_proto_catalog_v1_catalog_proto_rawDescOnce sync.Once
@@ -2308,7 +2573,7 @@ func file_proto_catalog_v1_catalog_proto_rawDescGZIP() []byte {
 	return file_proto_catalog_v1_catalog_proto_rawDescData
 }
 
-var file_proto_catalog_v1_catalog_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_proto_catalog_v1_catalog_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_proto_catalog_v1_catalog_proto_goTypes = []any{
 	(*GetNodeRequest)(nil),                       // 0: catalog.v1.GetNodeRequest
 	(*GetNodeResponse)(nil),                      // 1: catalog.v1.GetNodeResponse
@@ -2339,6 +2604,10 @@ var file_proto_catalog_v1_catalog_proto_goTypes = []any{
 	(*ContractFieldChange)(nil),                  // 26: catalog.v1.ContractFieldChange
 	(*GetNodeDataContractDiffRequest)(nil),       // 27: catalog.v1.GetNodeDataContractDiffRequest
 	(*GetNodeDataContractDiffResponse)(nil),      // 28: catalog.v1.GetNodeDataContractDiffResponse
+	(*EraseTenantRequest)(nil),                   // 29: catalog.v1.EraseTenantRequest
+	(*PrecedentRef)(nil),                         // 30: catalog.v1.PrecedentRef
+	(*ErasePrecedentsRequest)(nil),               // 31: catalog.v1.ErasePrecedentsRequest
+	(*ErasureResult)(nil),                        // 32: catalog.v1.ErasureResult
 }
 var file_proto_catalog_v1_catalog_proto_depIdxs = []int32{
 	4,  // 0: catalog.v1.VersionDiff.from:type_name -> catalog.v1.VersionView
@@ -2355,31 +2624,36 @@ var file_proto_catalog_v1_catalog_proto_depIdxs = []int32{
 	21, // 11: catalog.v1.GetNodeDataContractResponse.contract:type_name -> catalog.v1.ContractVersionView
 	21, // 12: catalog.v1.ListNodeDataContractVersionsResponse.versions:type_name -> catalog.v1.ContractVersionView
 	26, // 13: catalog.v1.GetNodeDataContractDiffResponse.changes:type_name -> catalog.v1.ContractFieldChange
-	0,  // 14: catalog.v1.CatalogQuery.GetNode:input_type -> catalog.v1.GetNodeRequest
-	2,  // 15: catalog.v1.CatalogQuery.GetNodeLocation:input_type -> catalog.v1.GetNodeLocationRequest
-	8,  // 16: catalog.v1.CatalogQuery.GetNodeVersions:input_type -> catalog.v1.GetNodeVersionsRequest
-	10, // 17: catalog.v1.CatalogQuery.GetNodeVersionDiff:input_type -> catalog.v1.GetNodeVersionDiffRequest
-	12, // 18: catalog.v1.CatalogQuery.GetUpstreamChanges:input_type -> catalog.v1.GetUpstreamChangesRequest
-	14, // 19: catalog.v1.CatalogQuery.GetCodeUnitVersions:input_type -> catalog.v1.GetCodeUnitVersionsRequest
-	16, // 20: catalog.v1.CatalogQuery.GetPrecedents:input_type -> catalog.v1.GetPrecedentsRequest
-	22, // 21: catalog.v1.CatalogQuery.GetNodeDataContract:input_type -> catalog.v1.GetNodeDataContractRequest
-	24, // 22: catalog.v1.CatalogQuery.ListNodeDataContractVersions:input_type -> catalog.v1.ListNodeDataContractVersionsRequest
-	27, // 23: catalog.v1.CatalogQuery.GetNodeDataContractDiff:input_type -> catalog.v1.GetNodeDataContractDiffRequest
-	1,  // 24: catalog.v1.CatalogQuery.GetNode:output_type -> catalog.v1.GetNodeResponse
-	3,  // 25: catalog.v1.CatalogQuery.GetNodeLocation:output_type -> catalog.v1.GetNodeLocationResponse
-	9,  // 26: catalog.v1.CatalogQuery.GetNodeVersions:output_type -> catalog.v1.GetNodeVersionsResponse
-	11, // 27: catalog.v1.CatalogQuery.GetNodeVersionDiff:output_type -> catalog.v1.GetNodeVersionDiffResponse
-	13, // 28: catalog.v1.CatalogQuery.GetUpstreamChanges:output_type -> catalog.v1.GetUpstreamChangesResponse
-	15, // 29: catalog.v1.CatalogQuery.GetCodeUnitVersions:output_type -> catalog.v1.GetCodeUnitVersionsResponse
-	20, // 30: catalog.v1.CatalogQuery.GetPrecedents:output_type -> catalog.v1.GetPrecedentsResponse
-	23, // 31: catalog.v1.CatalogQuery.GetNodeDataContract:output_type -> catalog.v1.GetNodeDataContractResponse
-	25, // 32: catalog.v1.CatalogQuery.ListNodeDataContractVersions:output_type -> catalog.v1.ListNodeDataContractVersionsResponse
-	28, // 33: catalog.v1.CatalogQuery.GetNodeDataContractDiff:output_type -> catalog.v1.GetNodeDataContractDiffResponse
-	24, // [24:34] is the sub-list for method output_type
-	14, // [14:24] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	30, // 14: catalog.v1.ErasePrecedentsRequest.precedents:type_name -> catalog.v1.PrecedentRef
+	0,  // 15: catalog.v1.CatalogQuery.GetNode:input_type -> catalog.v1.GetNodeRequest
+	2,  // 16: catalog.v1.CatalogQuery.GetNodeLocation:input_type -> catalog.v1.GetNodeLocationRequest
+	8,  // 17: catalog.v1.CatalogQuery.GetNodeVersions:input_type -> catalog.v1.GetNodeVersionsRequest
+	10, // 18: catalog.v1.CatalogQuery.GetNodeVersionDiff:input_type -> catalog.v1.GetNodeVersionDiffRequest
+	12, // 19: catalog.v1.CatalogQuery.GetUpstreamChanges:input_type -> catalog.v1.GetUpstreamChangesRequest
+	14, // 20: catalog.v1.CatalogQuery.GetCodeUnitVersions:input_type -> catalog.v1.GetCodeUnitVersionsRequest
+	16, // 21: catalog.v1.CatalogQuery.GetPrecedents:input_type -> catalog.v1.GetPrecedentsRequest
+	22, // 22: catalog.v1.CatalogQuery.GetNodeDataContract:input_type -> catalog.v1.GetNodeDataContractRequest
+	24, // 23: catalog.v1.CatalogQuery.ListNodeDataContractVersions:input_type -> catalog.v1.ListNodeDataContractVersionsRequest
+	27, // 24: catalog.v1.CatalogQuery.GetNodeDataContractDiff:input_type -> catalog.v1.GetNodeDataContractDiffRequest
+	29, // 25: catalog.v1.FailedLogErasure.EraseTenant:input_type -> catalog.v1.EraseTenantRequest
+	31, // 26: catalog.v1.FailedLogErasure.ErasePrecedents:input_type -> catalog.v1.ErasePrecedentsRequest
+	1,  // 27: catalog.v1.CatalogQuery.GetNode:output_type -> catalog.v1.GetNodeResponse
+	3,  // 28: catalog.v1.CatalogQuery.GetNodeLocation:output_type -> catalog.v1.GetNodeLocationResponse
+	9,  // 29: catalog.v1.CatalogQuery.GetNodeVersions:output_type -> catalog.v1.GetNodeVersionsResponse
+	11, // 30: catalog.v1.CatalogQuery.GetNodeVersionDiff:output_type -> catalog.v1.GetNodeVersionDiffResponse
+	13, // 31: catalog.v1.CatalogQuery.GetUpstreamChanges:output_type -> catalog.v1.GetUpstreamChangesResponse
+	15, // 32: catalog.v1.CatalogQuery.GetCodeUnitVersions:output_type -> catalog.v1.GetCodeUnitVersionsResponse
+	20, // 33: catalog.v1.CatalogQuery.GetPrecedents:output_type -> catalog.v1.GetPrecedentsResponse
+	23, // 34: catalog.v1.CatalogQuery.GetNodeDataContract:output_type -> catalog.v1.GetNodeDataContractResponse
+	25, // 35: catalog.v1.CatalogQuery.ListNodeDataContractVersions:output_type -> catalog.v1.ListNodeDataContractVersionsResponse
+	28, // 36: catalog.v1.CatalogQuery.GetNodeDataContractDiff:output_type -> catalog.v1.GetNodeDataContractDiffResponse
+	32, // 37: catalog.v1.FailedLogErasure.EraseTenant:output_type -> catalog.v1.ErasureResult
+	32, // 38: catalog.v1.FailedLogErasure.ErasePrecedents:output_type -> catalog.v1.ErasureResult
+	27, // [27:39] is the sub-list for method output_type
+	15, // [15:27] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_proto_catalog_v1_catalog_proto_init() }
@@ -2393,9 +2667,9 @@ func file_proto_catalog_v1_catalog_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_catalog_v1_catalog_proto_rawDesc), len(file_proto_catalog_v1_catalog_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   29,
+			NumMessages:   33,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_proto_catalog_v1_catalog_proto_goTypes,
 		DependencyIndexes: file_proto_catalog_v1_catalog_proto_depIdxs,

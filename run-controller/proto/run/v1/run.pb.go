@@ -5089,6 +5089,249 @@ func (x *ListScheduleTopologiesResponse) GetDormantNodeCount() int64 {
 	return 0
 }
 
+// EraseTenantRequest names the tenant to erase. tenant_id must be the caller's
+// own tenant: it confirms which tenant the admin means.
+type EraseTenantRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// reason says why, such as the ticket of an erasure request; required.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EraseTenantRequest) Reset() {
+	*x = EraseTenantRequest{}
+	mi := &file_proto_run_v1_run_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EraseTenantRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EraseTenantRequest) ProtoMessage() {}
+
+func (x *EraseTenantRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_run_v1_run_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EraseTenantRequest.ProtoReflect.Descriptor instead.
+func (*EraseTenantRequest) Descriptor() ([]byte, []int) {
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *EraseTenantRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *EraseTenantRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *EraseTenantRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+// AttemptRef names one attempt: the task it is a try at, and its number.
+type AttemptRef struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Attempt       int32                  `protobuf:"varint,2,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttemptRef) Reset() {
+	*x = AttemptRef{}
+	mi := &file_proto_run_v1_run_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttemptRef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttemptRef) ProtoMessage() {}
+
+func (x *AttemptRef) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_run_v1_run_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttemptRef.ProtoReflect.Descriptor instead.
+func (*AttemptRef) Descriptor() ([]byte, []int) {
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *AttemptRef) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *AttemptRef) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+type EraseAttemptsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// attempts lists at least one attempt.
+	Attempts []*AttemptRef `protobuf:"bytes,1,rep,name=attempts,proto3" json:"attempts,omitempty"`
+	// reason says why, such as the ticket of an erasure request; required.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EraseAttemptsRequest) Reset() {
+	*x = EraseAttemptsRequest{}
+	mi := &file_proto_run_v1_run_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EraseAttemptsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EraseAttemptsRequest) ProtoMessage() {}
+
+func (x *EraseAttemptsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_run_v1_run_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EraseAttemptsRequest.ProtoReflect.Descriptor instead.
+func (*EraseAttemptsRequest) Descriptor() ([]byte, []int) {
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *EraseAttemptsRequest) GetAttempts() []*AttemptRef {
+	if x != nil {
+		return x.Attempts
+	}
+	return nil
+}
+
+func (x *EraseAttemptsRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *EraseAttemptsRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+// ErasureResult counts what a call erased, or with dry_run would erase. A
+// thing already erased counts no more.
+type ErasureResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// failed_log_copies counts the failed-log copies deleted from object storage.
+	FailedLogCopies int64 `protobuf:"varint,1,opt,name=failed_log_copies,json=failedLogCopies,proto3" json:"failed_log_copies,omitempty"`
+	// failure_messages counts the stored failure messages removed.
+	FailureMessages int64 `protobuf:"varint,2,opt,name=failure_messages,json=failureMessages,proto3" json:"failure_messages,omitempty"`
+	// failure_lines counts the stored failure lines removed.
+	FailureLines  int64 `protobuf:"varint,3,opt,name=failure_lines,json=failureLines,proto3" json:"failure_lines,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ErasureResult) Reset() {
+	*x = ErasureResult{}
+	mi := &file_proto_run_v1_run_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ErasureResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ErasureResult) ProtoMessage() {}
+
+func (x *ErasureResult) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_run_v1_run_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ErasureResult.ProtoReflect.Descriptor instead.
+func (*ErasureResult) Descriptor() ([]byte, []int) {
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *ErasureResult) GetFailedLogCopies() int64 {
+	if x != nil {
+		return x.FailedLogCopies
+	}
+	return 0
+}
+
+func (x *ErasureResult) GetFailureMessages() int64 {
+	if x != nil {
+		return x.FailureMessages
+	}
+	return 0
+}
+
+func (x *ErasureResult) GetFailureLines() int64 {
+	if x != nil {
+		return x.FailureLines
+	}
+	return 0
+}
+
 var File_proto_run_v1_run_proto protoreflect.FileDescriptor
 
 const file_proto_run_v1_run_proto_rawDesc = "" +
@@ -5563,7 +5806,23 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x0flast_updated_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rlastUpdatedAt\"\x8d\x01\n" +
 	"\x1eListScheduleTopologiesResponse\x12=\n" +
 	"\tschedules\x18\x01 \x03(\v2\x1f.run.v1.ScheduleTopologySummaryR\tschedules\x12,\n" +
-	"\x12dormant_node_count\x18\x02 \x01(\x03R\x10dormantNodeCount2\xe2\x0e\n" +
+	"\x12dormant_node_count\x18\x02 \x01(\x03R\x10dormantNodeCount\"b\n" +
+	"\x12EraseTenantRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
+	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"?\n" +
+	"\n" +
+	"AttemptRef\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x18\n" +
+	"\aattempt\x18\x02 \x01(\x05R\aattempt\"w\n" +
+	"\x14EraseAttemptsRequest\x12.\n" +
+	"\battempts\x18\x01 \x03(\v2\x12.run.v1.AttemptRefR\battempts\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
+	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"\x8b\x01\n" +
+	"\rErasureResult\x12*\n" +
+	"\x11failed_log_copies\x18\x01 \x01(\x03R\x0ffailedLogCopies\x12)\n" +
+	"\x10failure_messages\x18\x02 \x01(\x03R\x0ffailureMessages\x12#\n" +
+	"\rfailure_lines\x18\x03 \x01(\x03R\ffailureLines2\xe2\x0e\n" +
 	"\n" +
 	"RunService\x12=\n" +
 	"\bStartRun\x12\x17.run.v1.StartRunRequest\x1a\x18.run.v1.StartRunResponse\x12C\n" +
@@ -5590,7 +5849,10 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x0fPreviewSchedule\x12\x1e.run.v1.PreviewScheduleRequest\x1a\x1f.run.v1.PreviewScheduleResponse\x12L\n" +
 	"\rListSchedules\x12\x1c.run.v1.ListSchedulesRequest\x1a\x1d.run.v1.ListSchedulesResponse\x12U\n" +
 	"\x10GetScheduleGraph\x12\x1f.run.v1.GetScheduleGraphRequest\x1a .run.v1.GetScheduleGraphResponse\x12g\n" +
-	"\x16ListScheduleTopologies\x12%.run.v1.ListScheduleTopologiesRequest\x1a&.run.v1.ListScheduleTopologiesResponseBCZAgithub.com/carolsimone/continuo/run-controller/proto/run/v1;runv1b\x06proto3"
+	"\x16ListScheduleTopologies\x12%.run.v1.ListScheduleTopologiesRequest\x1a&.run.v1.ListScheduleTopologiesResponse2\x9a\x01\n" +
+	"\x10FailedLogErasure\x12@\n" +
+	"\vEraseTenant\x12\x1a.run.v1.EraseTenantRequest\x1a\x15.run.v1.ErasureResult\x12D\n" +
+	"\rEraseAttempts\x12\x1c.run.v1.EraseAttemptsRequest\x1a\x15.run.v1.ErasureResultBCZAgithub.com/carolsimone/continuo/run-controller/proto/run/v1;runv1b\x06proto3"
 
 var (
 	file_proto_run_v1_run_proto_rawDescOnce sync.Once
@@ -5604,7 +5866,7 @@ func file_proto_run_v1_run_proto_rawDescGZIP() []byte {
 	return file_proto_run_v1_run_proto_rawDescData
 }
 
-var file_proto_run_v1_run_proto_msgTypes = make([]protoimpl.MessageInfo, 69)
+var file_proto_run_v1_run_proto_msgTypes = make([]protoimpl.MessageInfo, 73)
 var file_proto_run_v1_run_proto_goTypes = []any{
 	(*Run)(nil),                            // 0: run.v1.Run
 	(*Task)(nil),                           // 1: run.v1.Task
@@ -5675,26 +5937,30 @@ var file_proto_run_v1_run_proto_goTypes = []any{
 	(*ListScheduleTopologiesRequest)(nil),  // 66: run.v1.ListScheduleTopologiesRequest
 	(*ScheduleTopologySummary)(nil),        // 67: run.v1.ScheduleTopologySummary
 	(*ListScheduleTopologiesResponse)(nil), // 68: run.v1.ListScheduleTopologiesResponse
-	(*timestamppb.Timestamp)(nil),          // 69: google.protobuf.Timestamp
+	(*EraseTenantRequest)(nil),             // 69: run.v1.EraseTenantRequest
+	(*AttemptRef)(nil),                     // 70: run.v1.AttemptRef
+	(*EraseAttemptsRequest)(nil),           // 71: run.v1.EraseAttemptsRequest
+	(*ErasureResult)(nil),                  // 72: run.v1.ErasureResult
+	(*timestamppb.Timestamp)(nil),          // 73: google.protobuf.Timestamp
 }
 var file_proto_run_v1_run_proto_depIdxs = []int32{
-	69, // 0: run.v1.Run.created_at:type_name -> google.protobuf.Timestamp
-	69, // 1: run.v1.Run.started_at:type_name -> google.protobuf.Timestamp
-	69, // 2: run.v1.Run.completed_at:type_name -> google.protobuf.Timestamp
-	69, // 3: run.v1.Run.last_progress_at:type_name -> google.protobuf.Timestamp
-	69, // 4: run.v1.Run.cancelled_at:type_name -> google.protobuf.Timestamp
-	69, // 5: run.v1.Task.created_at:type_name -> google.protobuf.Timestamp
-	69, // 6: run.v1.Task.cancelled_at:type_name -> google.protobuf.Timestamp
-	69, // 7: run.v1.Task.waiting_since:type_name -> google.protobuf.Timestamp
-	69, // 8: run.v1.TaskAttempt.dispatched_at:type_name -> google.protobuf.Timestamp
-	69, // 9: run.v1.TaskAttempt.queued_at:type_name -> google.protobuf.Timestamp
-	69, // 10: run.v1.TaskAttempt.started_at:type_name -> google.protobuf.Timestamp
-	69, // 11: run.v1.TaskAttempt.finished_at:type_name -> google.protobuf.Timestamp
+	73, // 0: run.v1.Run.created_at:type_name -> google.protobuf.Timestamp
+	73, // 1: run.v1.Run.started_at:type_name -> google.protobuf.Timestamp
+	73, // 2: run.v1.Run.completed_at:type_name -> google.protobuf.Timestamp
+	73, // 3: run.v1.Run.last_progress_at:type_name -> google.protobuf.Timestamp
+	73, // 4: run.v1.Run.cancelled_at:type_name -> google.protobuf.Timestamp
+	73, // 5: run.v1.Task.created_at:type_name -> google.protobuf.Timestamp
+	73, // 6: run.v1.Task.cancelled_at:type_name -> google.protobuf.Timestamp
+	73, // 7: run.v1.Task.waiting_since:type_name -> google.protobuf.Timestamp
+	73, // 8: run.v1.TaskAttempt.dispatched_at:type_name -> google.protobuf.Timestamp
+	73, // 9: run.v1.TaskAttempt.queued_at:type_name -> google.protobuf.Timestamp
+	73, // 10: run.v1.TaskAttempt.started_at:type_name -> google.protobuf.Timestamp
+	73, // 11: run.v1.TaskAttempt.finished_at:type_name -> google.protobuf.Timestamp
 	3,  // 12: run.v1.TaskAttempt.dependents_check:type_name -> run.v1.DependentsCheckFindings
 	4,  // 13: run.v1.DependentsCheckFindings.dependents:type_name -> run.v1.DependentObject
 	5,  // 14: run.v1.DependentsCheckFindings.drops:type_name -> run.v1.DependentDrop
-	69, // 15: run.v1.Schedule.next_fire_at:type_name -> google.protobuf.Timestamp
-	69, // 16: run.v1.Schedule.updated_at:type_name -> google.protobuf.Timestamp
+	73, // 15: run.v1.Schedule.next_fire_at:type_name -> google.protobuf.Timestamp
+	73, // 16: run.v1.Schedule.updated_at:type_name -> google.protobuf.Timestamp
 	14, // 17: run.v1.PreviewSingleNodeRunResponse.tasks:type_name -> run.v1.PlannedTask
 	15, // 18: run.v1.PreviewSingleNodeRunResponse.refresh_on_schedule:type_name -> run.v1.ScheduledNode
 	16, // 19: run.v1.PreviewSingleNodeRunResponse.refusal:type_name -> run.v1.SingleNodeRunRefusal
@@ -5710,69 +5976,74 @@ var file_proto_run_v1_run_proto_depIdxs = []int32{
 	44, // 29: run.v1.ListNodeTasksResponse.outage:type_name -> run.v1.ViewOutage
 	48, // 30: run.v1.ListNodesResponse.nodes:type_name -> run.v1.NodeSummary
 	6,  // 31: run.v1.UpsertScheduleResponse.schedule:type_name -> run.v1.Schedule
-	69, // 32: run.v1.UpsertScheduleResponse.next_fire_times:type_name -> google.protobuf.Timestamp
-	69, // 33: run.v1.PreviewScheduleResponse.next_fire_times:type_name -> google.protobuf.Timestamp
-	69, // 34: run.v1.ScheduleSummary.last_run_at:type_name -> google.protobuf.Timestamp
-	69, // 35: run.v1.ScheduleSummary.next_fire_at:type_name -> google.protobuf.Timestamp
-	69, // 36: run.v1.ScheduleSummary.updated_at:type_name -> google.protobuf.Timestamp
+	73, // 32: run.v1.UpsertScheduleResponse.next_fire_times:type_name -> google.protobuf.Timestamp
+	73, // 33: run.v1.PreviewScheduleResponse.next_fire_times:type_name -> google.protobuf.Timestamp
+	73, // 34: run.v1.ScheduleSummary.last_run_at:type_name -> google.protobuf.Timestamp
+	73, // 35: run.v1.ScheduleSummary.next_fire_at:type_name -> google.protobuf.Timestamp
+	73, // 36: run.v1.ScheduleSummary.updated_at:type_name -> google.protobuf.Timestamp
 	60, // 37: run.v1.ListSchedulesResponse.schedules:type_name -> run.v1.ScheduleSummary
 	63, // 38: run.v1.GetScheduleGraphResponse.nodes:type_name -> run.v1.ScheduleGraphNode
 	64, // 39: run.v1.GetScheduleGraphResponse.edges:type_name -> run.v1.ScheduleGraphEdge
-	69, // 40: run.v1.ScheduleTopologySummary.last_updated_at:type_name -> google.protobuf.Timestamp
+	73, // 40: run.v1.ScheduleTopologySummary.last_updated_at:type_name -> google.protobuf.Timestamp
 	67, // 41: run.v1.ListScheduleTopologiesResponse.schedules:type_name -> run.v1.ScheduleTopologySummary
-	7,  // 42: run.v1.RunService.StartRun:input_type -> run.v1.StartRunRequest
-	9,  // 43: run.v1.RunService.StartRerun:input_type -> run.v1.StartRerunRequest
-	11, // 44: run.v1.RunService.StartSingleNodeRun:input_type -> run.v1.StartSingleNodeRunRequest
-	13, // 45: run.v1.RunService.PreviewSingleNodeRun:input_type -> run.v1.PreviewSingleNodeRunRequest
-	18, // 46: run.v1.RunService.StartRebase:input_type -> run.v1.StartRebaseRequest
-	20, // 47: run.v1.RunService.PreviewRebase:input_type -> run.v1.PreviewRebaseRequest
-	23, // 48: run.v1.RunService.CancelRun:input_type -> run.v1.CancelRunRequest
-	24, // 49: run.v1.RunService.CancelActiveRun:input_type -> run.v1.CancelActiveRunRequest
-	26, // 50: run.v1.RunService.GetRun:input_type -> run.v1.GetRunRequest
-	28, // 51: run.v1.RunService.ListRuns:input_type -> run.v1.ListRunsRequest
-	31, // 52: run.v1.RunService.ListActiveRunDrifts:input_type -> run.v1.ListActiveRunDriftsRequest
-	34, // 53: run.v1.RunService.ListTasks:input_type -> run.v1.ListTasksRequest
-	36, // 54: run.v1.RunService.ListRunAttempts:input_type -> run.v1.ListRunAttemptsRequest
-	40, // 55: run.v1.RunService.GetRunGraph:input_type -> run.v1.GetRunGraphRequest
-	42, // 56: run.v1.RunService.ListNodeTasks:input_type -> run.v1.ListNodeTasksRequest
-	46, // 57: run.v1.RunService.ListNodes:input_type -> run.v1.ListNodesRequest
-	49, // 58: run.v1.RunService.ListNodeNames:input_type -> run.v1.ListNodeNamesRequest
-	51, // 59: run.v1.RunService.ListNodeProjects:input_type -> run.v1.ListNodeProjectsRequest
-	53, // 60: run.v1.RunService.UpsertSchedule:input_type -> run.v1.UpsertScheduleRequest
-	55, // 61: run.v1.RunService.DeleteSchedule:input_type -> run.v1.DeleteScheduleRequest
-	57, // 62: run.v1.RunService.PreviewSchedule:input_type -> run.v1.PreviewScheduleRequest
-	59, // 63: run.v1.RunService.ListSchedules:input_type -> run.v1.ListSchedulesRequest
-	62, // 64: run.v1.RunService.GetScheduleGraph:input_type -> run.v1.GetScheduleGraphRequest
-	66, // 65: run.v1.RunService.ListScheduleTopologies:input_type -> run.v1.ListScheduleTopologiesRequest
-	8,  // 66: run.v1.RunService.StartRun:output_type -> run.v1.StartRunResponse
-	10, // 67: run.v1.RunService.StartRerun:output_type -> run.v1.StartRerunResponse
-	12, // 68: run.v1.RunService.StartSingleNodeRun:output_type -> run.v1.StartSingleNodeRunResponse
-	17, // 69: run.v1.RunService.PreviewSingleNodeRun:output_type -> run.v1.PreviewSingleNodeRunResponse
-	19, // 70: run.v1.RunService.StartRebase:output_type -> run.v1.StartRebaseResponse
-	22, // 71: run.v1.RunService.PreviewRebase:output_type -> run.v1.PreviewRebaseResponse
-	27, // 72: run.v1.RunService.CancelRun:output_type -> run.v1.RunResponse
-	25, // 73: run.v1.RunService.CancelActiveRun:output_type -> run.v1.CancelActiveRunResponse
-	27, // 74: run.v1.RunService.GetRun:output_type -> run.v1.RunResponse
-	30, // 75: run.v1.RunService.ListRuns:output_type -> run.v1.ListRunsResponse
-	33, // 76: run.v1.RunService.ListActiveRunDrifts:output_type -> run.v1.ListActiveRunDriftsResponse
-	35, // 77: run.v1.RunService.ListTasks:output_type -> run.v1.ListTasksResponse
-	37, // 78: run.v1.RunService.ListRunAttempts:output_type -> run.v1.ListRunAttemptsResponse
-	41, // 79: run.v1.RunService.GetRunGraph:output_type -> run.v1.GetRunGraphResponse
-	43, // 80: run.v1.RunService.ListNodeTasks:output_type -> run.v1.ListNodeTasksResponse
-	47, // 81: run.v1.RunService.ListNodes:output_type -> run.v1.ListNodesResponse
-	50, // 82: run.v1.RunService.ListNodeNames:output_type -> run.v1.ListNodeNamesResponse
-	52, // 83: run.v1.RunService.ListNodeProjects:output_type -> run.v1.ListNodeProjectsResponse
-	54, // 84: run.v1.RunService.UpsertSchedule:output_type -> run.v1.UpsertScheduleResponse
-	56, // 85: run.v1.RunService.DeleteSchedule:output_type -> run.v1.DeleteScheduleResponse
-	58, // 86: run.v1.RunService.PreviewSchedule:output_type -> run.v1.PreviewScheduleResponse
-	61, // 87: run.v1.RunService.ListSchedules:output_type -> run.v1.ListSchedulesResponse
-	65, // 88: run.v1.RunService.GetScheduleGraph:output_type -> run.v1.GetScheduleGraphResponse
-	68, // 89: run.v1.RunService.ListScheduleTopologies:output_type -> run.v1.ListScheduleTopologiesResponse
-	66, // [66:90] is the sub-list for method output_type
-	42, // [42:66] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	70, // 42: run.v1.EraseAttemptsRequest.attempts:type_name -> run.v1.AttemptRef
+	7,  // 43: run.v1.RunService.StartRun:input_type -> run.v1.StartRunRequest
+	9,  // 44: run.v1.RunService.StartRerun:input_type -> run.v1.StartRerunRequest
+	11, // 45: run.v1.RunService.StartSingleNodeRun:input_type -> run.v1.StartSingleNodeRunRequest
+	13, // 46: run.v1.RunService.PreviewSingleNodeRun:input_type -> run.v1.PreviewSingleNodeRunRequest
+	18, // 47: run.v1.RunService.StartRebase:input_type -> run.v1.StartRebaseRequest
+	20, // 48: run.v1.RunService.PreviewRebase:input_type -> run.v1.PreviewRebaseRequest
+	23, // 49: run.v1.RunService.CancelRun:input_type -> run.v1.CancelRunRequest
+	24, // 50: run.v1.RunService.CancelActiveRun:input_type -> run.v1.CancelActiveRunRequest
+	26, // 51: run.v1.RunService.GetRun:input_type -> run.v1.GetRunRequest
+	28, // 52: run.v1.RunService.ListRuns:input_type -> run.v1.ListRunsRequest
+	31, // 53: run.v1.RunService.ListActiveRunDrifts:input_type -> run.v1.ListActiveRunDriftsRequest
+	34, // 54: run.v1.RunService.ListTasks:input_type -> run.v1.ListTasksRequest
+	36, // 55: run.v1.RunService.ListRunAttempts:input_type -> run.v1.ListRunAttemptsRequest
+	40, // 56: run.v1.RunService.GetRunGraph:input_type -> run.v1.GetRunGraphRequest
+	42, // 57: run.v1.RunService.ListNodeTasks:input_type -> run.v1.ListNodeTasksRequest
+	46, // 58: run.v1.RunService.ListNodes:input_type -> run.v1.ListNodesRequest
+	49, // 59: run.v1.RunService.ListNodeNames:input_type -> run.v1.ListNodeNamesRequest
+	51, // 60: run.v1.RunService.ListNodeProjects:input_type -> run.v1.ListNodeProjectsRequest
+	53, // 61: run.v1.RunService.UpsertSchedule:input_type -> run.v1.UpsertScheduleRequest
+	55, // 62: run.v1.RunService.DeleteSchedule:input_type -> run.v1.DeleteScheduleRequest
+	57, // 63: run.v1.RunService.PreviewSchedule:input_type -> run.v1.PreviewScheduleRequest
+	59, // 64: run.v1.RunService.ListSchedules:input_type -> run.v1.ListSchedulesRequest
+	62, // 65: run.v1.RunService.GetScheduleGraph:input_type -> run.v1.GetScheduleGraphRequest
+	66, // 66: run.v1.RunService.ListScheduleTopologies:input_type -> run.v1.ListScheduleTopologiesRequest
+	69, // 67: run.v1.FailedLogErasure.EraseTenant:input_type -> run.v1.EraseTenantRequest
+	71, // 68: run.v1.FailedLogErasure.EraseAttempts:input_type -> run.v1.EraseAttemptsRequest
+	8,  // 69: run.v1.RunService.StartRun:output_type -> run.v1.StartRunResponse
+	10, // 70: run.v1.RunService.StartRerun:output_type -> run.v1.StartRerunResponse
+	12, // 71: run.v1.RunService.StartSingleNodeRun:output_type -> run.v1.StartSingleNodeRunResponse
+	17, // 72: run.v1.RunService.PreviewSingleNodeRun:output_type -> run.v1.PreviewSingleNodeRunResponse
+	19, // 73: run.v1.RunService.StartRebase:output_type -> run.v1.StartRebaseResponse
+	22, // 74: run.v1.RunService.PreviewRebase:output_type -> run.v1.PreviewRebaseResponse
+	27, // 75: run.v1.RunService.CancelRun:output_type -> run.v1.RunResponse
+	25, // 76: run.v1.RunService.CancelActiveRun:output_type -> run.v1.CancelActiveRunResponse
+	27, // 77: run.v1.RunService.GetRun:output_type -> run.v1.RunResponse
+	30, // 78: run.v1.RunService.ListRuns:output_type -> run.v1.ListRunsResponse
+	33, // 79: run.v1.RunService.ListActiveRunDrifts:output_type -> run.v1.ListActiveRunDriftsResponse
+	35, // 80: run.v1.RunService.ListTasks:output_type -> run.v1.ListTasksResponse
+	37, // 81: run.v1.RunService.ListRunAttempts:output_type -> run.v1.ListRunAttemptsResponse
+	41, // 82: run.v1.RunService.GetRunGraph:output_type -> run.v1.GetRunGraphResponse
+	43, // 83: run.v1.RunService.ListNodeTasks:output_type -> run.v1.ListNodeTasksResponse
+	47, // 84: run.v1.RunService.ListNodes:output_type -> run.v1.ListNodesResponse
+	50, // 85: run.v1.RunService.ListNodeNames:output_type -> run.v1.ListNodeNamesResponse
+	52, // 86: run.v1.RunService.ListNodeProjects:output_type -> run.v1.ListNodeProjectsResponse
+	54, // 87: run.v1.RunService.UpsertSchedule:output_type -> run.v1.UpsertScheduleResponse
+	56, // 88: run.v1.RunService.DeleteSchedule:output_type -> run.v1.DeleteScheduleResponse
+	58, // 89: run.v1.RunService.PreviewSchedule:output_type -> run.v1.PreviewScheduleResponse
+	61, // 90: run.v1.RunService.ListSchedules:output_type -> run.v1.ListSchedulesResponse
+	65, // 91: run.v1.RunService.GetScheduleGraph:output_type -> run.v1.GetScheduleGraphResponse
+	68, // 92: run.v1.RunService.ListScheduleTopologies:output_type -> run.v1.ListScheduleTopologiesResponse
+	72, // 93: run.v1.FailedLogErasure.EraseTenant:output_type -> run.v1.ErasureResult
+	72, // 94: run.v1.FailedLogErasure.EraseAttempts:output_type -> run.v1.ErasureResult
+	69, // [69:95] is the sub-list for method output_type
+	43, // [43:69] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_proto_run_v1_run_proto_init() }
@@ -5786,9 +6057,9 @@ func file_proto_run_v1_run_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_run_v1_run_proto_rawDesc), len(file_proto_run_v1_run_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   69,
+			NumMessages:   73,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_proto_run_v1_run_proto_goTypes,
 		DependencyIndexes: file_proto_run_v1_run_proto_depIdxs,
