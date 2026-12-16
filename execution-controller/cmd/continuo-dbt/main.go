@@ -86,11 +86,20 @@
 // not understand its arguments, with that said on the termination message; 1
 // when another step failed. The reasons are values of continuo's
 // failure_reason vocabulary, which execution-controller reads back.
+//
+// Every message it writes to the termination message is masked first, as mask
+// masks a line of output, since the termination message leaves the pod without
+// passing through mask: each value of the Secrets under /continuo/secrets
+// (none when the folder is absent), with its encoded forms
+// (cmd/internal/masking), and each match of CONTINUO_MASK_PATTERNS becomes
+// [MASKED]; when it cannot read them, the whole message after the
+// reason is written as [MASKED].
 package main
 
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -98,7 +107,9 @@ import (
 	"syscall"
 
 	"github.com/carolsimone/continuo/execution-controller/cmd/internal/child"
+	"github.com/carolsimone/continuo/execution-controller/cmd/internal/masking"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
 const (
@@ -114,6 +125,11 @@ const (
 	macroConflict = pkgmodel.FailureReasonSeedFullRefreshMacroConflict
 	keptTable     = pkgmodel.FailureReasonSeedFullRefreshKeptTable
 )
+
+// secretsRoot is where the worker mounts each role's Secret
+// (recipe.SecretsRoot), which the program reads to mask its termination
+// message.
+var secretsRoot = recipe.SecretsRoot
 
 // refusal is a step that refused, for reason.
 type refusal struct {
@@ -149,7 +165,7 @@ func run(argv []string) int {
 	relay := child.RelaySignals(syscall.SIGTERM, syscall.SIGINT)
 	opts, err := parseArgs(argv)
 	if err != nil {
-		writeTerminationMessage(err.Error())
+		writeTerminationMessage("", err.Error())
 		logger.Error("continuo-dbt stopped", "error", err)
 		return usageExit
 	}
@@ -158,7 +174,7 @@ func run(argv []string) int {
 	var refused refusal
 	switch {
 	case errors.As(err, &refused):
-		writeTerminationMessage(refused.Error())
+		writeTerminationMessage(refused.reason, refused.message)
 		logger.Error("continuo-dbt stopped", "error", refused)
 		return refusedExit
 	case err != nil:
@@ -278,9 +294,23 @@ func copiedProject(cwd string, opts options) (string, error) {
 	return projectCopy, nil
 }
 
-// writeTerminationMessage writes message to the container's termination
-// message, which execution-controller reads back.
-func writeTerminationMessage(message string) {
+// writeTerminationMessage writes "<reason>: <message>", or message alone when
+// reason is empty, to the container's termination message, which
+// execution-controller reads back. message is masked first, as mask masks a
+// line of output: it can quote what dbt printed, and the termination message
+// leaves the pod without passing through mask. When the Secrets or the extra
+// patterns cannot be read, the whole message is written as [MASKED].
+func writeTerminationMessage(reason pkgmodel.FailureReason, message string) {
+	m, err := terminationMasker()
+	if err != nil {
+		logger.Error("cannot mask the termination message, so it is written as "+masking.Replacement, "error", err)
+		message = masking.Replacement
+	} else {
+		message = m.Mask(message)
+	}
+	if reason != "" {
+		message = string(reason) + ": " + message
+	}
 	path := os.Getenv("CONTINUO_DBT_TERMINATION_LOG")
 	if path == "" {
 		path = "/dev/termination-log"
@@ -288,4 +318,24 @@ func writeTerminationMessage(message string) {
 	if err := os.WriteFile(path, []byte(message), 0o644); err != nil { //nolint:gosec // G306: Kubernetes reads the termination message as another user
 		logger.Error("cannot write the termination message", "error", err)
 	}
+}
+
+// terminationMasker is the masker of the values of every Secret mounted under
+// secretsRoot and of the extra patterns of CONTINUO_MASK_PATTERNS. A container
+// with no secret role has no Secrets folder, and its masker holds the
+// patterns alone.
+func terminationMasker() (*masking.Masker, error) {
+	var values []string
+	if _, err := os.Stat(secretsRoot); err == nil {
+		if values, err = masking.ReadSecretValues(secretsRoot); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("cannot read the secrets under %s: %w", secretsRoot, err)
+	}
+	_, patterns, err := recipe.ParseMaskPatterns(os.Getenv(recipe.MaskPatternsEnv))
+	if err != nil {
+		return nil, fmt.Errorf("%s cannot be read: %w", recipe.MaskPatternsEnv, err)
+	}
+	return masking.New(values, patterns), nil
 }

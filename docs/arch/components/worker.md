@@ -352,14 +352,21 @@ The worker reads no Secret: `mask` does, inside the pod.
    Every match becomes `[MASKED]`; a pattern is matched on the text as printed, and a pattern's match and a value's that overlap or touch are masked as one.
    It masks each line of the command's standard output and standard error, each kept on its own stream, once its line break arrives; a line past 64 KiB is written in pieces, each cut where no secret value crosses it, and an extra pattern is matched within each piece.
    When secret values cover the held line from its start past the cut, `mask` writes that part as `[MASKED]` and treats the rest of the run as secret in the next piece, so no byte of a value leaves unmasked whatever arrives next.
-4. **What passes through.**
+   The masking rules live in one package, `execution-controller/cmd/internal/masking`, which `mask` and continuo-dbt both import, so the two mask alike.
+4. **The termination message.**
+   A container's termination message leaves the pod through the pod's status, not through `mask`.
+   continuo-dbt masks every message it writes there, such as a seed load refusal that quotes what dbt printed, with the same rules before it writes it: the values under `/continuo/secrets` and the matches of `CONTINUO_MASK_PATTERNS`, so `<failure_reason>: <message>` keeps its reason and carries `[MASKED]` in the message.
+   A container with no secret role has no `/continuo/secrets` folder, and its message is masked with the patterns alone.
+   When continuo-dbt cannot read the Secrets or the patterns, it writes `[MASKED]` in place of the whole message, after the reason.
+5. **What passes through.**
    The command's exit code, and 128 plus the signal's number when a signal ended it, which is the code the container runtime reports, so the failure reasons stay those of an unwrapped command.
    SIGTERM, SIGINT, SIGHUP and SIGQUIT, which `mask` sends on to the command, and its standard input.
-5. **The rule.**
+6. **The rule.**
    The worker refuses a recipe in which a container with a role does not run under the `mask` its `mask-setup` step installed (`mask_missing`, `rules.Rules.Mask`, see "Attempts"), in every Job, one that runs a fix's code included, so a breached control plane cannot drop the wrapper to read a secret through the output.
    A worker and an execution-controller that disagree on masking never pair: the worker protocol's current version carries it, and each side refuses a peer of another version (`components/execution-controller.md`, "Worker port").
 
-`mask`'s own tests run it around real commands (`execution-controller/cmd/mask`), and `BenchmarkMaskOutput` there measures it over 10 MB of dbt-like output.
+`mask`'s own tests run it around real commands (`execution-controller/cmd/mask`); the masking rules are tested in `execution-controller/cmd/internal/masking`, and `BenchmarkMaskOutput` there measures a masking writer over 10 MB of dbt-like output.
+continuo-dbt's tests (`execution-controller/cmd/continuo-dbt`) run it on a seed load refusal that quotes a secret value and read `[MASKED]` on the termination message.
 `tests/e2e/mask_test.go` runs a model that prints its own warehouse password and the e2e marker, and reads `[MASKED]` in the live output, the stored log and the failure message.
 
 ## Policy file

@@ -1,4 +1,11 @@
-package main
+// Package masking replaces secret values, and the matches of extra patterns,
+// in the text continuo's programs let out of a Job's pod: mask (cmd/mask)
+// masks every line of a command's output with a Writer, and continuo-dbt
+// (cmd/continuo-dbt) masks its termination message with Mask, so the two mask
+// alike. A Masker holds the values of the Secrets the worker mounts
+// (ReadSecretValues) and the extra patterns of CONTINUO_MASK_PATTERNS, which
+// each program reads with recipe.ParseMaskPatterns.
+package masking
 
 import (
 	"bytes"
@@ -14,24 +21,24 @@ import (
 	"strings"
 )
 
-// replacement is what every secret value and every match of an extra
+// Replacement is what every secret value and every match of an extra
 // pattern becomes.
-const replacement = "[MASKED]"
+const Replacement = "[MASKED]"
 
 // minValueLength is the length below which a secret value is left alone:
 // a port, a short word or a number of a Secret would otherwise be masked in
 // every line that holds it.
 const minValueLength = 8
 
-// masker replaces the secret values it knows, and their encoded forms, and
+// Masker replaces the secret values it knows, and their encoded forms, and
 // every match of its extra patterns, in a text.
-type masker struct {
+type Masker struct {
 	// needles are the texts replaced, longest first.
 	needles  []string
 	patterns []*regexp.Regexp
 }
 
-// newMasker builds the masker of values and patterns. Each value of at least
+// New builds the masker of values and patterns. Each value of at least
 // minValueLength characters, with and without a trailing line break, and each
 // line of a value of several lines (a private key, say, which leaves the pod
 // one line at a time) is replaced as it is, in its Base64 forms (the standard
@@ -39,7 +46,7 @@ type masker struct {
 // inside a longer Base64 text at each of the three byte offsets), in its
 // URL-encoded forms (query and path escaping) and in its JSON-escaped form,
 // which a program that prints JSON writes.
-func newMasker(values []string, patterns []*regexp.Regexp) *masker {
+func New(values []string, patterns []*regexp.Regexp) *Masker {
 	seen := map[string]bool{}
 	var needles []string
 	add := func(s string) {
@@ -79,7 +86,7 @@ func newMasker(values []string, patterns []*regexp.Regexp) *masker {
 		}
 		return strings.Compare(a, b)
 	})
-	return &masker{needles: needles, patterns: patterns}
+	return &Masker{needles: needles, patterns: patterns}
 }
 
 // jsonEscaped is s as it stands inside a JSON string, without the quotes.
@@ -113,7 +120,7 @@ type span struct{ start, end int }
 // overlapping places included, every match of each extra pattern in s as
 // printed, and the first lead bytes, which the caller knows to be secret,
 // joined where they overlap or touch, in order.
-func (m *masker) spans(s string, lead int) []span {
+func (m *Masker) spans(s string, lead int) []span {
 	var found []span
 	if lead > 0 {
 		found = append(found, span{0, lead})
@@ -149,10 +156,15 @@ func (m *masker) spans(s string, lead int) []span {
 	return joined
 }
 
+// Mask returns s with every secret value, each of its encoded forms and
+// every match of an extra pattern replaced by Replacement, parts that overlap
+// or touch as one.
+func (m *Masker) Mask(s string) string { return m.mask(s, 0) }
+
 // mask returns s with every secret part (spans) replaced, a run of parts
 // that overlap or touch as one. The first lead bytes of s are known to be
 // secret: the rest of a secret whose start an earlier piece held.
-func (m *masker) mask(s string, lead int) string {
+func (m *Masker) mask(s string, lead int) string {
 	sp := m.spans(s, lead)
 	if len(sp) == 0 {
 		return s
@@ -162,7 +174,7 @@ func (m *masker) mask(s string, lead int) string {
 	at := 0
 	for _, p := range sp {
 		b.WriteString(s[at:p.start])
-		b.WriteString(replacement)
+		b.WriteString(Replacement)
 		at = p.end
 	}
 	b.WriteString(s[at:])
@@ -170,7 +182,7 @@ func (m *masker) mask(s string, lead int) string {
 }
 
 // longestNeedle is the length of the longest needle, 0 when there is none.
-func (m *masker) longestNeedle() int {
+func (m *Masker) longestNeedle() int {
 	if len(m.needles) == 0 {
 		return 0
 	}
@@ -179,7 +191,7 @@ func (m *masker) longestNeedle() int {
 
 // covering returns the part of text that needles cover, its first lead
 // bytes included, which holds cut inside it, and whether one does.
-func (m *masker) covering(text string, lead, cut int) (span, bool) {
+func (m *Masker) covering(text string, lead, cut int) (span, bool) {
 	for _, sp := range m.spans(text, lead) {
 		if sp.start < cut && cut < sp.end {
 			return sp, true
@@ -188,7 +200,7 @@ func (m *masker) covering(text string, lead, cut int) (span, bool) {
 	return span{}, false
 }
 
-// maskingWriter writes what it is given to out masked, one line at a time:
+// Writer writes what it is given to out masked, one line at a time:
 // a line is written once its line break arrives, and a line longer than
 // limit is written in pieces. A piece is cut where no needle crosses it; when
 // a covered part runs from the start of what it holds past the cut, it writes
@@ -196,23 +208,26 @@ func (m *masker) covering(text string, lead, cut int) (span, bool) {
 // secret (lead), so no byte of a secret leaves unmasked whichever bytes come
 // next. An extra pattern is matched within each piece. Flush writes what is
 // left.
-type maskingWriter struct {
+type Writer struct {
 	out    io.Writer
-	masker *masker
+	masker *Masker
 	limit  int
 	buf    []byte
 	// lead is how many bytes at the start of buf are known to be secret.
 	lead int
 }
 
-func newMaskingWriter(out io.Writer, m *masker, limit int) *maskingWriter {
+// NewWriter returns a Writer that writes to out masked by m, holding back at
+// most limit bytes of a line, or twice the longest secret form when that is
+// more.
+func NewWriter(out io.Writer, m *Masker, limit int) *Writer {
 	// A piece must hold the longest needle whole, beside a cut kept back.
-	return &maskingWriter{out: out, masker: m, limit: max(limit, 2*m.longestNeedle())}
+	return &Writer{out: out, masker: m, limit: max(limit, 2*m.longestNeedle())}
 }
 
 // Write masks and writes every whole line of what it holds, and the pieces
 // of a line past the limit.
-func (w *maskingWriter) Write(p []byte) (int, error) {
+func (w *Writer) Write(p []byte) (int, error) {
 	w.buf = append(w.buf, p...)
 	for {
 		if i := bytes.IndexByte(w.buf, '\n'); i >= 0 {
@@ -245,7 +260,7 @@ func (w *maskingWriter) Write(p []byte) (int, error) {
 }
 
 // Flush masks and writes what is left, a last line with no line break.
-func (w *maskingWriter) Flush() error {
+func (w *Writer) Flush() error {
 	if len(w.buf) == 0 {
 		return nil
 	}
@@ -253,7 +268,7 @@ func (w *maskingWriter) Flush() error {
 }
 
 // emit masks and writes the first n bytes it holds.
-func (w *maskingWriter) emit(n int) error {
+func (w *Writer) emit(n int) error {
 	_, err := io.WriteString(w.out, w.masker.mask(string(w.buf[:n]), min(w.lead, n)))
 	w.drop(n)
 	return err
@@ -261,25 +276,25 @@ func (w *maskingWriter) emit(n int) error {
 
 // emitSecret writes the first n bytes it holds, all secret, as [MASKED], and
 // keeps the bytes up to end as known to be secret.
-func (w *maskingWriter) emitSecret(n, end int) error {
-	_, err := io.WriteString(w.out, replacement)
+func (w *Writer) emitSecret(n, end int) error {
+	_, err := io.WriteString(w.out, Replacement)
 	w.drop(n)
 	w.lead = max(w.lead, end-n)
 	return err
 }
 
 // drop removes the first n bytes it holds.
-func (w *maskingWriter) drop(n int) {
+func (w *Writer) drop(n int) {
 	w.buf = append(w.buf[:0], w.buf[n:]...)
 	w.lead = max(0, w.lead-n)
 }
 
-// readSecretValues returns the value of every key of every Secret mounted
+// ReadSecretValues returns the value of every key of every Secret mounted
 // under root, one folder per role, as Kubernetes lays a Secret volume out:
 // each key a file, or a link to one, and hidden entries ("..data" and the
 // timestamped folder it links to) that hold the same values again, which it
 // skips. A root it cannot read is an error.
-func readSecretValues(root string) ([]string, error) {
+func ReadSecretValues(root string) ([]string, error) {
 	var values []string
 	var walk func(dir string) error
 	walk = func(dir string) error {

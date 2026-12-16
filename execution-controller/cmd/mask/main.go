@@ -46,6 +46,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/cmd/internal/child"
+	"github.com/carolsimone/continuo/execution-controller/cmd/internal/masking"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
@@ -93,7 +94,7 @@ func run(argv []string) int {
 		logger.Error("mask runs as `mask -- COMMAND [ARG...]` or `mask install DIR`", "args", argv)
 		return usageExit
 	}
-	values, err := readSecretValues(secretsRoot)
+	values, err := masking.ReadSecretValues(secretsRoot)
 	if err != nil {
 		logger.Error("mask starts no command", "error", err)
 		return failedExit
@@ -103,9 +104,9 @@ func run(argv []string) int {
 		logger.Error("mask starts no command: "+recipe.MaskPatternsEnv+" cannot be read", "error", err)
 		return failedExit
 	}
-	m := newMasker(values, patterns)
-	stdout := newMaskingWriter(os.Stdout, m, lineLimit)
-	stderr := newMaskingWriter(os.Stderr, m, lineLimit)
+	m := masking.New(values, patterns)
+	stdout := masking.NewWriter(os.Stdout, m, lineLimit)
+	stderr := masking.NewWriter(os.Stderr, m, lineLimit)
 	cmd := exec.Command(command[0], command[1:]...) //nolint:gosec // G204: the container's own command, which the worker's policy file checked
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 	cmd.WaitDelay = outputWait

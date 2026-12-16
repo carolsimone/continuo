@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,8 +20,15 @@ import (
 // it with this variable set, so they run the program as a pod does.
 const runAsProgram = "CONTINUO_DBT_TEST_RUN_AS_PROGRAM"
 
+// secretsRootForTest names, for the program the tests start, the folder it
+// reads the Secrets from in place of the pod's.
+const secretsRootForTest = "CONTINUO_DBT_TEST_SECRETS_ROOT" //nolint:gosec // G101: the name of a variable that names a folder, no credential
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runAsProgram) == "1" {
+		if root := os.Getenv(secretsRootForTest); root != "" {
+			secretsRoot = root
+		}
 		os.Exit(run(os.Args[1:]))
 	}
 	os.Exit(m.Run())
@@ -246,6 +254,64 @@ func TestRun_AFullRefreshWhoseDbtKeptTheTableIsRefusedOnTheTerminationMessage(t 
 
 	assert.Equal(t, 3, code, out)
 	assert.True(t, strings.HasPrefix(msg, "seed_full_refresh_kept_table: dbt kept the table of analytics.seed_fx_rates_eur"), msg)
+}
+
+// fakeDbtRefusingTheLoad is FAKE_SCRIPT for a dbt whose seed load the seed
+// load macro refused with text, which quotes what the seed holds.
+func fakeDbtRefusingTheLoad(text string) string {
+	results := `{"results": [{"unique_id": "seed.finance.seed_fx_rates_eur", "status": "error", ` +
+		`"message": "continuo seed load: ` + text + `"}]}`
+	return `mkdir -p "$DBT_TARGET_PATH" && echo '` + results + `' > "$DBT_TARGET_PATH/run_results.json"`
+}
+
+// A refusal that quotes what dbt printed leaves the pod masked as mask masks
+// a line: a value of a Secret the pod mounts and a match of an extra pattern
+// become [MASKED] on the termination message.
+func TestRun_ASeedLoadRefusalIsMaskedOnTheTerminationMessage(t *testing.T) {
+	b := newBox(t)
+	secrets := filepath.Join(b.root, "secrets")
+	writeFiles(t, secrets, map[string]string{"warehouse/password": "S3cr3t-pa55word\n", "warehouse/user": "loader"})
+
+	code, msg, out := b.run(t, []string{"--seed-load=trino"}, seedCommand,
+		"FAKE_SCRIPT="+fakeDbtRefusingTheLoad("the row 3 holds S3cr3t-pa55word and tok-12ab3f for loader"), "FAKE_EXIT=1",
+		"DBT_TARGET_PATH="+filepath.Join(b.copyOf(), "target"),
+		secretsRootForTest+"="+secrets, recipe.MaskPatternsEnv+`=["tok-[0-9a-f]{6}"]`)
+
+	assert.Equal(t, 3, code, out)
+	assert.Equal(t, "seed_load_refused: the row 3 holds [MASKED] and [MASKED] for loader", msg)
+}
+
+// A container with no secret role has no Secrets folder: its refusal is
+// masked with the extra patterns alone.
+func TestRun_ARefusalInAPodWithoutSecretsIsMaskedWithThePatterns(t *testing.T) {
+	b := newBox(t)
+	code, msg, out := b.run(t, []string{"--seed-load=trino"}, seedCommand,
+		"FAKE_SCRIPT="+fakeDbtRefusingTheLoad("the row 3 holds tok-12ab3f"), "FAKE_EXIT=1",
+		"DBT_TARGET_PATH="+filepath.Join(b.copyOf(), "target"),
+		secretsRootForTest+"="+filepath.Join(b.root, "absent"), recipe.MaskPatternsEnv+`=["tok-[0-9a-f]{6}"]`)
+
+	assert.Equal(t, 3, code, out)
+	assert.Equal(t, "seed_load_refused: the row 3 holds [MASKED]", msg)
+}
+
+// When the Secrets or the extra patterns cannot be read, no text of the
+// refusal leaves the pod: the termination message keeps its reason, with
+// [MASKED] for the whole message.
+func TestRun_ARefusalThatCannotBeMaskedKeepsOnlyItsReason(t *testing.T) {
+	for name, env := range map[string]func(b box) string{
+		// A file where the folder should be cannot be read as one.
+		"secrets that cannot be read":  func(b box) string { return secretsRootForTest + "=" + filepath.Join(b.project, "dbt_project.yml") },
+		"patterns that cannot be read": func(box) string { return recipe.MaskPatternsEnv + "=not json" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBox(t)
+			code, msg, out := b.run(t, []string{"--seed-load=trino"}, seedCommand,
+				"FAKE_SCRIPT="+fakeDbtRefusingTheLoad("the row 3 holds S3cr3t-pa55word"), "FAKE_EXIT=1",
+				"DBT_TARGET_PATH="+filepath.Join(b.copyOf(), "target"), env(b))
+			assert.Equal(t, 3, code, out)
+			assert.Equal(t, "seed_load_refused: [MASKED]", msg)
+		})
+	}
 }
 
 func TestRun_AFullRefreshWhoseLoadFailedKeepsDbtsExitStatusAndIsNotChecked(t *testing.T) {
