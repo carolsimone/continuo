@@ -133,7 +133,7 @@ func main() {
 	jobs := k8sjobs.New(clientset, k8sjobs.Settings{Namespace: cfg.Namespace, WorkerID: cfg.WorkerID,
 		JobServiceAccount: cfg.JobServiceAccount, JobTTL: cfg.JobTTL,
 		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}, Rules: cfg.Rules,
-		ScratchSizeLimitBytes: cfg.ScratchSizeLimitBytes})
+		ScratchSizeLimitBytes: cfg.ScratchSizeLimitBytes, MaskPatterns: cfg.MaskPatterns})
 	if err := jobs.Watch(ctx); err != nil {
 		logger.Error("Failed to watch the worker's Jobs", "error", err)
 		os.Exit(1)

@@ -16,8 +16,9 @@ import (
 // secret role breaks the customer's policy file f: policy_refused, naming
 // the first such container, in the order of r's containers, and the first
 // of its roles the file does not allow it. The worker checks the command the
-// container runs once its wrappers are read (policy.Command): continuo-dbt
-// is a wrapper where the worker's own copy step installs it (wrappers). A
+// container runs once its wrappers are read (policy.Command): mask and
+// continuo-dbt are wrappers where the worker's own copy step installs them
+// (installed). A
 // container with a role that runs no command the file can check, its image's
 // own command or a wrapper with no command after its separator, is refused.
 // A container with no role is not checked.
@@ -30,7 +31,7 @@ func (rs Rules) Policy(r recipe.Recipe, f policy.File) (Refusal, bool) {
 			continue
 		}
 		repo := repository(c.Image)
-		command, ok := policy.Command(c.Command, rs.wrappers(r, c))
+		command, ok := policy.Command(c.Command, rs.installed(r, c))
 		for _, role := range c.Roles {
 			if !ok {
 				return refused("role %s may not go to container %s, which runs no command the policy file can check, in %s",
@@ -48,32 +49,36 @@ func (rs Rules) Policy(r recipe.Recipe, f policy.File) (Refusal, bool) {
 	return Refusal{}, false
 }
 
-// wrappers are the paths at which c runs continuo-dbt as a wrapper: the path
-// each of r's copy steps installs it at, a clean path, when the mounts of the
-// copy step and of c are clean (cleanMounts), the deepest folder mounted over
-// that path, in the copy step and in c alike, is the same scratch folder at
-// the same mount path, which the copy step writes, and no other container of
-// r writes that folder, in any Job, one that runs a fix's code included, so
-// the program at that path is the one the copy step wrote.
-func (rs Rules) wrappers(r recipe.Recipe, c recipe.Container) []string {
+// installed are the paths at which c runs a program of continuo's own that
+// one of r's copy steps installed, mask or continuo-dbt: each program's path
+// in the folder each copy step installs into, an absolute clean path, when the
+// mounts of the copy step and of c are clean (cleanMounts), the deepest folder
+// mounted over that path, in the copy step and in c alike, is the same
+// scratch folder at the same mount path, which the copy step writes, and no
+// other container of r writes that folder, in any Job, one that runs a fix's
+// code included, so the program at that path is the one the copy step wrote.
+func (rs Rules) installed(r recipe.Recipe, c recipe.Container) []string {
 	var out []string
 	for _, step := range r.Containers {
-		installed, ok := rs.installPath(step)
-		if !ok || !cleanMounts(step) || !cleanMounts(c) || path.Clean(installed) != installed {
+		folder, ok := rs.installFolder(step)
+		if !ok || !cleanMounts(step) || !cleanMounts(c) || path.Clean(folder) != folder || !path.IsAbs(folder) {
 			continue
 		}
-		written, ok := deepestMount(step.Mounts, installed)
-		if !ok || written.ReadOnly {
-			continue
-		}
-		read, ok := deepestMount(c.Mounts, installed)
-		if !ok || read.Scratch != written.Scratch || read.Path != written.Path {
-			continue
-		}
-		if !slices.ContainsFunc(r.Containers, func(other recipe.Container) bool {
-			return other.Name != step.Name && writes(other, written.Scratch)
-		}) {
-			out = append(out, installed)
+		for _, program := range []string{recipe.MaskProgram, recipe.ContinuoDbtProgram} {
+			installed := path.Join(folder, program)
+			written, ok := deepestMount(step.Mounts, installed)
+			if !ok || written.ReadOnly {
+				continue
+			}
+			read, ok := deepestMount(c.Mounts, installed)
+			if !ok || read.Scratch != written.Scratch || read.Path != written.Path {
+				continue
+			}
+			if !slices.ContainsFunc(r.Containers, func(other recipe.Container) bool {
+				return other.Name != step.Name && writes(other, written.Scratch)
+			}) {
+				out = append(out, installed)
+			}
 		}
 	}
 	return out

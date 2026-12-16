@@ -22,7 +22,7 @@
     "parse-prod-target",
     "parse-candidate-target",
     "continuo-bin",
-    "tmp-continuo-dbt-setup",
+    "tmp-mask-setup",
     "tmp-extras-script",
     "tmp-compile",
     "tmp-compile-extras",
@@ -35,13 +35,13 @@
   ],
   "containers": [
     {
-      "name": "continuo-dbt-setup",
+      "name": "mask-setup",
       "init": true,
       "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
       "command": [
-        "/continuo-dbt",
+        "/mask",
         "install",
-        "/continuo-bin/continuo-dbt"
+        "/continuo-bin"
       ],
       "mounts": [
         {
@@ -49,7 +49,7 @@
           "path": "/continuo-bin"
         },
         {
-          "scratch": "tmp-continuo-dbt-setup",
+          "scratch": "tmp-mask-setup",
           "path": "/tmp"
         }
       ],
@@ -81,6 +81,8 @@
       "init": true,
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "/continuo-bin/continuo-dbt",
         "--manifest=/compile-target/manifest.json",
         "--compiled-code=/compile-target/compiled-code.tar",
@@ -168,6 +170,8 @@
       "init": true,
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "dbt",
         "parse"
       ],
@@ -196,6 +200,11 @@
           "path": "/dbt-target"
         },
         {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
           "scratch": "tmp-parse-prod",
           "path": "/tmp"
         }
@@ -207,6 +216,8 @@
       "init": true,
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "dbt",
         "parse"
       ],
@@ -241,6 +252,11 @@
         {
           "scratch": "dbt-target",
           "path": "/dbt-target"
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
         },
         {
           "scratch": "tmp-parse-prod-rehearsal",
@@ -294,6 +310,8 @@
       "init": true,
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "dbt",
         "parse"
       ],
@@ -326,6 +344,11 @@
           "path": "/dbt-target"
         },
         {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
           "scratch": "tmp-parse-candidate",
           "path": "/tmp"
         }
@@ -337,6 +360,8 @@
       "init": true,
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "dbt",
         "parse"
       ],
@@ -375,6 +400,11 @@
         {
           "scratch": "dbt-target",
           "path": "/dbt-target"
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
         },
         {
           "scratch": "tmp-parse-candidate-rehearsal",

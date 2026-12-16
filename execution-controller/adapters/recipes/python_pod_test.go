@@ -105,13 +105,14 @@ func TestPythonTaskPod_ImageIsVerbatim(t *testing.T) {
 
 // TestPythonTaskPod_RunsTheRuntimeHarnessByName verifies the container
 // names its command, continuo-runtime run, the harness the whole contract is
-// built around, rather than relying on the image's own start command.
+// built around, under mask, rather than relying on the image's own start
+// command.
 func TestPythonTaskPod_RunsTheRuntimeHarnessByName(t *testing.T) {
 
 	spec, err := pythonTaskRecipe(pythonParams())
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"continuo-runtime", "run"}, spec.Main().Command)
+	assert.Equal(t, maskedCommand("continuo-runtime", "run"), spec.Main().Command)
 }
 
 // TestPythonTaskPod_OmitsDbtPlumbing verifies none of the dbt Job's plumbing
@@ -125,9 +126,10 @@ func TestPythonTaskPod_OmitsDbtPlumbing(t *testing.T) {
 	spec, err := pythonTaskRecipe(pythonParams())
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"python-job"}, containerNames(spec.Containers), "no init container")
-	assert.Empty(t, spec.Scratch)
-	assert.Empty(t, spec.Main().Mounts)
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "python-job"}, containerNames(spec.Containers),
+		"the only init container copies mask into the pod")
+	assert.Equal(t, []string{"continuo-bin"}, scratchNames(spec), "no dbt scratch folder")
+	assert.Equal(t, []string{"continuo-bin /continuo-bin ro"}, mountsOf(spec.Main()), "mask is the container's only mount")
 
 	env := envMap(spec.Main().Env)
 	for _, name := range []string{
@@ -291,7 +293,7 @@ func TestTaskRecipe_PythonNode_UsesThePythonPod(t *testing.T) {
 	assert.Equal(t, "python", r.Job.Labels["runtime"])
 	assert.NotContains(t, r.Job.Labels, "mode", "a production run Job carries no mode label")
 	assertLabelsAreKubernetesLabels(t, r.Job.Labels, "python-node")
-	assert.Equal(t, []string{"python-job"}, containerNames(r.Containers), "no init container")
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "python-job"}, containerNames(r.Containers), "the only init container copies mask")
 	assert.Equal(t, "ghcr.io/acme/marketing-py:12-abc1234", r.Main().Image)
 	assert.Equal(t, "analytics.py_probe", envOf(r.Main(), "NODE_ID"))
 }
@@ -308,7 +310,7 @@ func TestTaskRecipe_PythonCsv_UsesThePythonPod(t *testing.T) {
 	assert.Equal(t, "dbt-job", r.Job.Labels["app"])
 	assert.Equal(t, "python", r.Job.Labels["runtime"])
 	assert.NotContains(t, r.Job.Labels, "mode", "a production run Job carries no mode label")
-	assert.Equal(t, []string{"python-job"}, containerNames(r.Containers), "no init container")
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "python-job"}, containerNames(r.Containers), "the only init container copies mask")
 	assert.Equal(t, "ghcr.io/acme/marketing-py:12-abc1234", r.Main().Image)
 	assert.Equal(t, "analytics.py_probe", envOf(r.Main(), "NODE_ID"))
 	assert.Equal(t, []recipe.Role{ownLogin, csvSourceRole}, r.Main().Roles)

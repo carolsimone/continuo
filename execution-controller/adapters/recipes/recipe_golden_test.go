@@ -157,8 +157,8 @@ func TestTheRecipeOfEachPythonKindIsItsGoldenRecipe(t *testing.T) {
 	}
 }
 
-// A Python node's recipe names its command, continuo-runtime run, rather than
-// relying on the image's own start command, and carries the run's values, and
+// A Python node's recipe names its command, continuo-runtime run, under mask,
+// rather than relying on the image's own start command, and carries the run's values, and
 // never a storage key (TestAPythonTasksRolesAreItsAPISecretItsLoginAndItsCSVSource
 // holds its roles).
 func TestThePythonRecipeNamesItsCommandAndItsValues(t *testing.T) {
@@ -168,7 +168,7 @@ func TestThePythonRecipeNamesItsCommandAndItsValues(t *testing.T) {
 		require.NoError(t, err)
 		main := r.Main()
 		assert.Equal(t, "python-job", main.Name, c.name)
-		assert.Equal(t, []string{"continuo-runtime", "run"}, main.Command, c.name)
+		assert.Equal(t, maskedCommand("continuo-runtime", "run"), main.Command, c.name)
 		env := map[string]string{}
 		for _, e := range main.Env {
 			env[e.Name] = e.Value

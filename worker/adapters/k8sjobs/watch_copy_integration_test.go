@@ -158,9 +158,9 @@ func (noLogStore) DeliverLog(context.Context, string, string) (string, string, e
 // One attempt, from its Run to its sealed exit record, sends the API server
 // these requests, the attempt owner over the adapter: the Job's creation, one
 // live read of the Job and its pods once the watch's copy shows the attempt
-// ended, one log read of each container that ran (the main container and the
-// stage-in step; no kubelet runs here, so the API server answers each with an
-// error), and the note that seals the record. Each change of the Job or its
+// ended, one log read of each container that ran (the main container, the
+// mask-setup step and the stage-in step; no kubelet runs here, so the API
+// server answers each with an error), and the note that seals the record. Each change of the Job or its
 // pod in between is read from the watch's copy. The record is sealed once the
 // pod succeeded, before the Job's Complete condition, which the Job
 // controller would set a moment later.
@@ -187,7 +187,7 @@ func TestOneAttemptSendsTheseRequests(t *testing.T) {
 	require.NotNil(t, ended.Exit)
 	assert.Equal(t, pkgmodel.WorkerEndingNone, ended.Exit.Ending)
 	assert.False(t, ended.Exit.JobSucceeded, "the Job's Complete condition is not set yet")
-	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 1, "list pods": 1, "get pods/log": 2, "patch jobs": 1},
+	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 1, "list pods": 1, "get pods/log": 3, "patch jobs": 1},
 		f.requests.counted())
 }
 

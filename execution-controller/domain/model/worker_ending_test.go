@@ -178,7 +178,7 @@ func TestARecordTakesTheReasonContinuoDbtNamesOnItsTerminationMessage(t *testing
 	msg := "seed_full_refresh_kept_table: dbt kept the table of analytics.fx and only inserted its rows (INSERT)"
 	rec := func(ending pkgmodel.WorkerEnding, init bool, exit int32) model.ExitRecord {
 		return model.ExitRecord{Ending: ending, Containers: []model.ContainerEnd{
-			{Name: "continuo-dbt-setup", Init: true, Terminated: true},
+			{Name: "mask-setup", Init: true, Terminated: true},
 			{Name: "dbt-job", Init: init, Terminated: true, ExitCode: exit, Reason: "Error", Message: msg}}}
 	}
 	f := rec(pkgmodel.WorkerEndingNone, false, 3).Facts(false)
@@ -198,7 +198,7 @@ func TestARecordGivesTheResultBlockOfAnInitContainer(t *testing.T) {
 		{Name: "dependents-check", Init: true, ResultBlock: "check"}, {Name: "dbt-job"}}}
 	assert.Equal(t, "check", rec.InitResultBlock("dependents-check"))
 	assert.Empty(t, rec.InitResultBlock("dbt-job"), "the main container's block is the record's")
-	assert.Empty(t, rec.InitResultBlock("continuo-dbt-setup"))
+	assert.Empty(t, rec.InitResultBlock("mask-setup"))
 }
 
 // The parse cache the worker staged is recorded hydrated, and one it did not

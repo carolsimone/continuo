@@ -108,13 +108,13 @@ func TestSeedFullRefresh_AnOperatorsFullRefreshOverridesAFalseSetting(t *testing
 	require.GreaterOrEqual(t, len(spec.InitContainers), 2)
 	assert.Equal(t, "stage-in", spec.InitContainers[0].Name, "the worker's stage-in step runs first, staging the parse cache")
 	setup := spec.InitContainers[1]
-	assert.Equal(t, "continuo-dbt-setup", setup.Name)
-	assert.Equal(t, []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"}, setup.Command,
-		"the setup step copies continuo-dbt from continuo's own image into the pod")
+	assert.Equal(t, "mask-setup", setup.Name)
+	assert.Equal(t, []string{"/mask", "install", "/continuo-bin"}, setup.Command,
+		"the setup step copies mask and continuo-dbt from continuo's own image into the pod")
 	team := spec.Containers[0]
-	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=" + overriddenSeedKey,
+	assert.Equal(t, []string{"/continuo-bin/mask", "--", "/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=" + overriddenSeedKey,
 		"--", "customname-dbt", "seed", "--select", overriddenSeed}, team.Command,
-		"one plain command: continuo-dbt from continuo's image around the team's own seed command, not seed_full_refresh")
+		"one plain command: mask around continuo-dbt from continuo's image around the team's own seed command, not seed_full_refresh")
 	for _, e := range team.Env {
 		assert.NotContains(t, e.Value, "should_full_refresh", "the pod spec carries no macro: %s", e.Name)
 	}

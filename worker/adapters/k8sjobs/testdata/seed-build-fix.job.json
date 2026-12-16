@@ -70,7 +70,7 @@
             }
           },
           {
-            "name": "tmp-continuo-dbt-setup",
+            "name": "tmp-mask-setup",
             "emptyDir": {
               "sizeLimit": "10Gi"
             }
@@ -91,6 +91,20 @@
             "name": "tmp-dbt-job",
             "emptyDir": {
               "sizeLimit": "10Gi"
+            }
+          },
+          {
+            "name": "continuo-secret-0",
+            "secret": {
+              "secretName": "warehouse-sales",
+              "defaultMode": 292
+            }
+          },
+          {
+            "name": "continuo-secret-1",
+            "secret": {
+              "secretName": "warehouse-verify-sales",
+              "defaultMode": 292
             }
           }
         ],
@@ -136,12 +150,12 @@
             }
           },
           {
-            "name": "continuo-dbt-setup",
+            "name": "mask-setup",
             "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
             "command": [
-              "/continuo-dbt",
+              "/mask",
               "install",
-              "/continuo-bin/continuo-dbt"
+              "/continuo-bin"
             ],
             "resources": {},
             "volumeMounts": [
@@ -150,7 +164,7 @@
                 "mountPath": "/continuo-bin"
               },
               {
-                "name": "tmp-continuo-dbt-setup",
+                "name": "tmp-mask-setup",
                 "mountPath": "/tmp"
               }
             ],
@@ -222,6 +236,8 @@
             "name": "dependents-check",
             "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
             "command": [
+              "/continuo-bin/mask",
+              "--",
               "continuo-runtime",
               "validation-op"
             ],
@@ -269,8 +285,18 @@
             "resources": {},
             "volumeMounts": [
               {
+                "name": "continuo-bin",
+                "readOnly": true,
+                "mountPath": "/continuo-bin"
+              },
+              {
                 "name": "tmp-dependents-check",
                 "mountPath": "/tmp"
+              },
+              {
+                "name": "continuo-secret-0",
+                "readOnly": true,
+                "mountPath": "/continuo/secrets/warehouse"
               }
             ],
             "imagePullPolicy": "IfNotPresent",
@@ -295,6 +321,8 @@
             "name": "dbt-job",
             "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
             "command": [
+              "/continuo-bin/mask",
+              "--",
               "/continuo-bin/continuo-dbt",
               "--workdir=/work",
               "--overlay=/shared/overlay",
@@ -377,6 +405,11 @@
               {
                 "name": "tmp-dbt-job",
                 "mountPath": "/tmp"
+              },
+              {
+                "name": "continuo-secret-1",
+                "readOnly": true,
+                "mountPath": "/continuo/secrets/warehouse_verify"
               }
             ],
             "imagePullPolicy": "IfNotPresent",

@@ -93,7 +93,7 @@ func TestContinuoDbtIsAWrapperOnlyWhereItsCopyStepPutsIt(t *testing.T) {
 		r := task(teamImage, 3600)
 		r.Scratch = []string{"continuo-bin", "other"}
 		r.Containers = []recipe.Container{
-			{Name: "continuo-dbt-setup", Init: true, Image: continuoDbt, Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
+			{Name: "mask-setup", Init: true, Image: continuoDbt, Command: []string{"/mask", "install", "/continuo-bin"},
 				Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileNonroot},
 			{Name: "dbt-job", Image: teamImage, Roles: []recipe.Role{warehouseRole},
 				Command: []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.fx", "--", "dbt", "seed", "--select", "fx"},
@@ -131,7 +131,7 @@ func TestContinuoDbtIsNoWrapperWhenAnotherContainerWritesItsFolder(t *testing.T)
 	r.Job.Fix = true
 	r.Scratch = []string{"continuo-bin"}
 	r.Containers = []recipe.Container{
-		{Name: "continuo-dbt-setup", Init: true, Image: continuoDbt, Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
+		{Name: "mask-setup", Init: true, Image: continuoDbt, Command: []string{"/mask", "install", "/continuo-bin"},
 			Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileNonroot},
 		{Name: "overwrite", Init: true, Image: teamImage, Command: []string{"cp", "/evil", "/continuo-bin/continuo-dbt"},
 			Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileBase},
@@ -153,7 +153,7 @@ func TestContinuoDbtIsNoWrapperUnderAFolderMountedInsideTheCopyStepsFolder(t *te
 	r.Job.Fix = true
 	r.Scratch = []string{"continuo-bin", "evil"}
 	r.Containers = []recipe.Container{
-		{Name: "continuo-dbt-setup", Init: true, Image: continuoDbt, Command: []string{"/continuo-dbt", "install", "/continuo-bin/sub/continuo-dbt"},
+		{Name: "mask-setup", Init: true, Image: continuoDbt, Command: []string{"/mask", "install", "/continuo-bin/sub"},
 			Mounts:  []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}, {Scratch: "evil", Path: "/continuo-bin/sub", ReadOnly: true}},
 			Profile: recipe.ProfileNonroot},
 		{Name: "overwrite", Init: true, Image: teamImage, Command: []string{"cp", "/evil", "/x/continuo-dbt"},
@@ -179,7 +179,7 @@ func TestContinuoDbtIsNoWrapperWherePathsAreNotClean(t *testing.T) {
 		r.Job.Fix = true
 		r.Scratch = []string{"continuo-bin", "evil"}
 		r.Containers = []recipe.Container{
-			{Name: "continuo-dbt-setup", Init: true, Image: continuoDbt, Command: []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"},
+			{Name: "mask-setup", Init: true, Image: continuoDbt, Command: []string{"/mask", "install", "/continuo-bin"},
 				Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileNonroot},
 			{Name: "overwrite", Init: true, Image: teamImage, Command: []string{"cp", "/evil", "/x/continuo-dbt"},
 				Mounts: []recipe.Mount{{Scratch: "evil", Path: "/x"}}, Profile: recipe.ProfileBase},
@@ -203,7 +203,7 @@ func TestContinuoDbtIsNoWrapperWherePathsAreNotClean(t *testing.T) {
 			r.Containers[2].Mounts = append(r.Containers[2].Mounts, recipe.Mount{Scratch: "evil", Path: "//continuo-bin", ReadOnly: true})
 		},
 		"an install path that leaves the folder": func(r *recipe.Recipe) {
-			r.Containers[0].Command[2] = "/continuo-bin/../evil/continuo-dbt"
+			r.Containers[0].Command[2] = "/continuo-bin/../evil"
 			r.Containers[0].Mounts = append(r.Containers[0].Mounts, recipe.Mount{Scratch: "evil", Path: "/evil", ReadOnly: true})
 			r.Containers[2].Command[0] = "/continuo-bin/../evil/continuo-dbt"
 			r.Containers[2].Mounts = append(r.Containers[2].Mounts, recipe.Mount{Scratch: "evil", Path: "/evil", ReadOnly: true})

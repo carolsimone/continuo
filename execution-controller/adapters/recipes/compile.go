@@ -117,9 +117,10 @@ func dbtLogPath(container string) string { return dbtTargetDir + "/" + container
 // program copies the project there, lays the overlay over the copy and
 // removes the paths the fix removes, so every container works on the source
 // the fix proposes, never writing into the image's own project directory.
-// Every pod gets the continuo-dbt-setup init container first
-// (withContinuoDbt), which copies the program from continuo's own image, and
-// each team-image container that runs it does so from continuo-bin. The last
+// Every pod gets the mask-setup init container first (withMask), which copies
+// mask and continuo-dbt from continuo's own image, and each team-image
+// container, which carries the login, runs its command under mask, and
+// through continuo-dbt, from continuo-bin. The last
 // of these containers is the pod's main container.
 //
 // The worker stages out the plan's outputs once every container succeeded,
@@ -227,8 +228,7 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 
 	last := len(b.plan.pod.inits) - 1
 	b.plan.pod.main, b.plan.pod.inits = b.plan.pod.inits[last], b.plan.pod.inits[:last]
-	withContinuoDbt(&b.plan.pod, b.continuoDbtContainers...)
-	withTmps(&b.plan.pod)
+	finishPod(&b.plan.pod)
 	return b.plan, nil
 }
 
@@ -257,9 +257,6 @@ type compilePodBuilder struct {
 	// staged is true for a fix's release check: each team-image container
 	// works on a copy of the project with the fix's overlay laid over it.
 	staged bool
-	// continuoDbtContainers are the names of the team-image containers added
-	// so far that run their command through continuo-dbt.
-	continuoDbtContainers []string
 }
 
 // argvTarget is what one dbt container of the compile pod runs, argv, the
@@ -303,7 +300,6 @@ func (b *compilePodBuilder) team(c recipe.Container, steps ...string) {
 	}
 	if options = append(options, steps...); len(options) > 0 {
 		c.Command = continuoDbtCommand(options, c.Command)
-		b.continuoDbtContainers = append(b.continuoDbtContainers, c.Name)
 	}
 	b.plan.pod.inits = append(b.plan.pod.inits, c)
 }

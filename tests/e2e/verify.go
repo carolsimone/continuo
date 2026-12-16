@@ -169,8 +169,7 @@ func verifyDialectRouting(t *testing.T, ctx context.Context) {
 	require.NotEmpty(t, service1Jobs.Items, "Expected at least one service-1 job to assert dialect routing on")
 	for _, job := range service1Jobs.Items {
 		require.NotEmpty(t, job.Spec.Template.Spec.Containers, "service-1 job %s has no containers", job.Metadata.Name)
-		command := job.Spec.Template.Spec.Containers[0].Command
-		require.NotEmpty(t, command, "service-1 job %s has an empty container command", job.Metadata.Name)
+		command := unmasked(t, job.Spec.Template.Spec.Containers[0].Command)
 		assert.Equal(t, "customname-dbt", command[0],
 			"service-1 jobs must run through the customname-dbt dialect (config/dbt-commands.yaml wiring) — job %s ran %v instead",
 			job.Metadata.Name, command)
@@ -181,8 +180,7 @@ func verifyDialectRouting(t *testing.T, ctx context.Context) {
 	require.NotEmpty(t, builtinJobs.Items, "Expected at least one service-2/3 job to assert built-in dialect fallback on")
 	for _, job := range builtinJobs.Items {
 		require.NotEmpty(t, job.Spec.Template.Spec.Containers, "job %s has no containers", job.Metadata.Name)
-		command := job.Spec.Template.Spec.Containers[0].Command
-		require.NotEmpty(t, command, "job %s has an empty container command", job.Metadata.Name)
+		command := unmasked(t, job.Spec.Template.Spec.Containers[0].Command)
 		assert.Equal(t, "dbt", command[0],
 			"service-2/3 jobs must run through the built-in plain dbt dialect — job %s ran %v instead",
 			job.Metadata.Name, command)
@@ -487,4 +485,14 @@ func verifySchedulerSkipped(
 	}, "Timeout waiting for scheduler to reach 'skipped' status")
 
 	t.Log("✅ Scheduler reached 'skipped' status")
+}
+
+// unmasked is the command a Job container runs under mask: the words after
+// `/continuo-bin/mask --`, which every container with a secret role starts
+// with. It fails the test when command does not start so.
+func unmasked(t *testing.T, command []string) []string {
+	t.Helper()
+	require.GreaterOrEqual(t, len(command), 3, "command %v", command)
+	require.Equal(t, []string{"/continuo-bin/mask", "--"}, command[:2], "the container runs its command under mask: %v", command)
+	return command[2:]
 }

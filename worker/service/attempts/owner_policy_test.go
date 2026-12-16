@@ -26,7 +26,7 @@ func TestARunThatBreaksThePolicyFileIsRefused(t *testing.T) {
 	reg := pkgmetrics.New("worker")
 	r := startWith(t, jobs, attempts.Config{}, attempts.WithRefusals(workermetrics.New(reg)))
 	intent := run(1, "a-1", "job-1")
-	intent.Run.Recipe.Containers[0].Command = []string{"dbt-admin", "grant"}
+	mainOf(&intent.Run.Recipe).Command = []string{"/continuo-bin/mask", "--", "dbt-admin", "grant"}
 	require.NoError(t, r.owner.Take(context.Background(), intent))
 
 	rec := r.nextExit(t)

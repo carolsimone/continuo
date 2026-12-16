@@ -390,8 +390,8 @@ status=failed:
      any entry's failed_container is a parse-export container (compileleg.IsParseContainer:
        parse-<ctx>, parse-<ctx>-rehearsal, parse-<ctx>-check) → "parse_rehearsal_failed"
      any entry's failed_container is a step that moves the pod's files (compileleg.IsFileStep:
-       the worker's "stage-in" and "stage-out", "continuo-dbt-setup" (the copy of
-       continuo-dbt into the pod), and "upload" of a compile Job an earlier
+       the worker's "stage-in" and "stage-out", "mask-setup" (the copy of mask
+       and continuo-dbt into the pod), and "upload" of a compile Job an earlier
        version created before the upgrade) → "artifact_upload_failed"
      any entry whose failed_container is "compile" has the failure_reason "compiled_code_unwritten"
        (continuo-dbt could not write the compiled code archive) → "artifact_upload_failed"

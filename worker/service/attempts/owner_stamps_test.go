@@ -22,9 +22,9 @@ import (
 // warehouse role, which a container without a role writes first.
 func withPrep(in protocol.Intent) protocol.Intent {
 	r := &in.Run.Recipe
-	r.Scratch = []string{"work"}
-	r.Containers[0].Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}}
-	r.Containers[0].Mounts = []recipe.Mount{{Scratch: "work", Path: "/work", ReadOnly: true}}
+	r.Scratch = append(r.Scratch, "work")
+	mainOf(r).Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}}
+	mainOf(r).Mounts = append(mainOf(r).Mounts, recipe.Mount{Scratch: "work", Path: "/work", ReadOnly: true})
 	prep := recipe.Container{Name: "prep", Init: true, Image: "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1", Profile: recipe.ProfileNonroot,
 		Mounts: []recipe.Mount{{Scratch: "work", Path: "/work"}}}
 	r.Containers = append([]recipe.Container{prep}, r.Containers...)
@@ -62,9 +62,9 @@ func TestARunThatBreaksTheFolderRuleIsRefusedWithNoJob(t *testing.T) {
 // warehouse role.
 func withInput(in protocol.Intent, id string, optional bool) protocol.Intent {
 	r := &in.Run.Recipe
-	r.Scratch = []string{"files"}
-	r.Containers[0].Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}}
-	r.Containers[0].Mounts = []recipe.Mount{{Scratch: "files", Path: "/files"}}
+	r.Scratch = append(r.Scratch, "files")
+	mainOf(r).Roles = []recipe.Role{{Name: pkgmodel.SecretRoleWarehouse}}
+	mainOf(r).Mounts = append(mainOf(r).Mounts, recipe.Mount{Scratch: "files", Path: "/files"})
 	r.Inputs = []recipe.File{{ID: id, Scratch: "files", Name: id + ".bin", Optional: optional,
 		StampName: recipe.StampName{Release: "rel-42", Path: "sales/" + id}}}
 	return in

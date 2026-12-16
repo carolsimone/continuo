@@ -35,10 +35,8 @@ func TestValidationPod_BuildsExpectedCommand_DbtSeed(t *testing.T) {
 	p.TableName = "country_codes"
 
 	r := legRecipeOf(t, c, validationLeg, p)
-	assert.Equal(t, []string{"dbt-job"}, containerNames(r.Containers))
-	assert.Equal(t,
-		[]string{"continuo-runtime", "validation-op"},
-		r.Main().Command)
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "dbt-job"}, containerNames(r.Containers))
+	assert.Equal(t, maskedCommand("continuo-runtime", "validation-op"), r.Main().Command)
 }
 
 // TestValidationPod_BuildFromColumns_EmptyURIFailsPermanently mirrors
@@ -82,7 +80,7 @@ func TestLabelValue_IsAKubernetesLabelValue(t *testing.T) {
 	assert.Equal(t, "candidate_e2e_rel_669e6eb5", labelValue("_candidate_e2e_rel_669e6eb5"))
 }
 
-func TestValidationPod_BuildFromProd_SingleContainerNoS3(t *testing.T) {
+func TestValidationPod_BuildFromProd_RunsTheRuntimeAloneWithNoStorageKeys(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
 	c := testBuilder()
 	p := validationParams()
@@ -93,8 +91,9 @@ func TestValidationPod_BuildFromProd_SingleContainerNoS3(t *testing.T) {
 
 	r := legRecipeOf(t, c, validationLeg, p)
 
-	assert.Equal(t, []string{"dbt-job"}, containerNames(r.Containers), "build_from_prod has no init container")
-	assert.Empty(t, scratchNames(r), "build_from_prod needs no scratch folder, only its /tmp")
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "dbt-job"}, containerNames(r.Containers),
+		"build_from_prod's only init container copies mask into the pod")
+	assert.Equal(t, []string{"continuo-bin"}, scratchNames(r), "build_from_prod needs no scratch folder but mask's, and its /tmp")
 	main := r.Main()
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromProd), envOf(main, "VALIDATION_OP"))
 	assert.Equal(t, "analytics", envOf(main, "PROD_SCHEMA"))
@@ -206,7 +205,8 @@ func TestValidationPod_StagesTheNodesCompiledSQLForTheRuntime(t *testing.T) {
 		require.NoError(t, err, op)
 		r := plan.pod.recipe()
 
-		assert.Empty(t, initsOf(r), "the worker's stage-in step stages the file, not a container of the recipe")
+		assert.Equal(t, []string{recipe.MaskSetupContainer}, containerNames(initsOf(r)),
+			"the worker's stage-in step stages the file, not a container of the recipe")
 		assert.Equal(t, []recipe.File{{ID: "candidate", Scratch: "candidate", Name: "compiled.sql",
 			StampName: recipe.StampName{Release: "rel123", Path: "service-1/compiled/model.service_1.orders.sql"}}}, plan.inputs,
 			"%s: the worker serves the file once it matches the stamp it made of it as the release's compile staged it out", op)
@@ -274,8 +274,8 @@ func TestValidationPod_StagesAPythonNodesSpec(t *testing.T) {
 	}
 }
 
-// A build from production reads no file: it has no init container and names
-// no input.
+// A build from production reads no file: its only init container copies mask
+// into the pod, and it names no input.
 func TestValidationPod_BuildFromProdStagesNothing(t *testing.T) {
 	p := validationParams()
 	p.ValidationOp = string(pkg_model.ValidationOpBuildFromProd)
@@ -285,7 +285,7 @@ func TestValidationPod_BuildFromProdStagesNothing(t *testing.T) {
 	require.NoError(t, err)
 
 	r := plan.pod.recipe()
-	assert.Empty(t, initsOf(r))
+	assert.Equal(t, []string{recipe.MaskSetupContainer}, containerNames(initsOf(r)))
 	assert.Empty(t, plan.inputs)
 	assert.NotContains(t, envMap(r.Main().Env), "CANDIDATE_TABLES")
 }

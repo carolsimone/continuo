@@ -569,6 +569,11 @@
             }
           }
         },
+        "maskPatterns": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "description": "Extra patterns, Go regular expressions, that mask masks in every line a container with a secret role prints, beside the values of its Secrets (WORKER_MASK_PATTERNS). A pattern that does not compile, or that matches an empty text, stops the worker at start-up."
+        },
         "secretRoles": {
           "type": "object",
           "description": "Each project's secret roles, by the name the project releases under: the Secret the worker attaches for each role a container of the project's Jobs names (WORKER_SECRET_ROLES). A container that names a role its project does not map is refused (unknown_secret_role); there is no default login.",

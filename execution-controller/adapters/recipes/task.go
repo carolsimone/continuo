@@ -22,9 +22,9 @@ import (
 // TaskRecipe returns the recipe of the Job of one attempt of a task, which
 // the worker follows, a dbt task's whatever its operation or a Python node's
 // run or build, with where execution-controller keeps each file it names. A
-// dbt task's Job runs the continuo-dbt-setup init container of a seed load
-// that runs continuo-dbt, the dependents-check init container of a seed load
-// that carries a dependents check, and the dbt container (dbtTaskPod); a
+// dbt task's Job runs the mask-setup init container (withMask), the
+// dependents-check init container of a seed load that carries a dependents
+// check, and the dbt container (dbtTaskPod); a
 // Python node's runs its one python-job container (pythonTaskPod). A dbt
 // task's recipe names the parse cache of the project's image as an optional
 // input (model.ParseCacheInput), which the worker stages into the dbt
@@ -216,7 +216,7 @@ const (
 // of its copy of the project instead (withSeedMacros, the seed build of a
 // fix's release check), which the copy of the image's working directory holds,
 // the staged parse cache included. Like every read-only container, it also
-// gets a /tmp of its own (withTmps).
+// gets a /tmp of its own (withTmps, in finishPod).
 func withDbtScratch(p *pod, partialParsePath string) {
 	c := &p.main
 	targetDir := path.Dir(partialParsePath)
@@ -296,7 +296,7 @@ func dbtTaskPod(params taskParams, command []string, partialParsePath string) (p
 		p.inits = append(p.inits, check)
 	}
 
-	withTmps(&p)
+	finishPod(&p)
 	return p, nil
 }
 

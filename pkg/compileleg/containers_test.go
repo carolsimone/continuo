@@ -41,7 +41,7 @@ func TestTheContainerNamesOfEachContext(t *testing.T) {
 // upgrade), read as such, and no container that runs the project does, the
 // compile container that writes the compiled code archive included.
 func TestIsFileStep_TellsContinuosFileStepsFromTheProjectsContainers(t *testing.T) {
-	for _, name := range []string{StageInContainer, StageOutContainer, ContinuoDbtSetupContainer, UploadContainer} {
+	for _, name := range []string{StageInContainer, StageOutContainer, MaskSetupContainer, UploadContainer} {
 		if !IsFileStep(name) {
 			t.Errorf("%s moves the compile Job's files", name)
 		}

@@ -164,18 +164,18 @@ func TestDbtTaskPod_ASeedWithADependentsCheckRunsItLastBeforeDbt(t *testing.T) {
 	assert.Equal(t, recipe.ProfileNonroot, last.Profile)
 	// The runner's exit code is the container's: a stop (1) or a bad input
 	// (2) fails the init container, so dbt never starts and nothing is dropped.
-	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, last.Command)
+	assert.Equal(t, maskedCommand("continuo-runtime", "validation-op"), last.Command)
 	assert.Equal(t, "dbt-job", r.Main().Name)
-	assert.Equal(t, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, r.Main().Command)
+	assert.Equal(t, maskedCommand("dbt", "seed", "--select", "seed_fx_rates_eur"), r.Main().Command)
 }
 
-// A report-mode dependents check runs the runner as its one plain command: the
-// runner (continuo-python-runtime 0.17.0 and later) exits 0 in report mode by
-// itself, so only a failure below its own code (a crash before it starts, an
-// out-of-memory kill) fails the container.
+// A report-mode dependents check runs the runner as its one plain command,
+// under mask: the runner (continuo-python-runtime 0.17.0 and later) exits 0 in
+// report mode by itself, so only a failure below its own code (a crash before
+// it starts, an out-of-memory kill) fails the container.
 func TestDbtTaskPod_AReportDependentsCheckRunsTheRunnerAsAPlainCommand(t *testing.T) {
 	last := lastInitContainer(t, seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.LateBinding, Relation: "analytics.seed_fx_rates_eur"}) // Allowed and Acknowledged nil
-	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, last.Command)
+	assert.Equal(t, maskedCommand("continuo-runtime", "validation-op"), last.Command)
 	assert.Subset(t, last.Env, []recipe.EnvVar{{Name: "DEPENDENTS_CHECK_MODE", Value: "report"},
 		{Name: "DEPENDENTS_CHECK_ENGINE_FAMILY", Value: "late_binding"},
 		{Name: "DEPENDENTS_CHECK_ALLOWED", Value: "[]"}, {Name: "DEPENDENTS_CHECK_ACKNOWLEDGED", Value: "[]"}})
@@ -190,10 +190,10 @@ func TestDbtTaskPod_ATaskWithoutADependentsCheckHasNoDependentsCheckContainer(t 
 	}
 }
 
-// Whether or not the install keeps parse caches, the dependents check is the
-// pod's only init container: the worker, not a container of the recipe,
-// stages the parse cache.
-func TestDbtTaskPod_TheDependentsCheckIsTheOnlyInitContainer(t *testing.T) {
+// Whether or not the install keeps parse caches, the pod's init containers
+// are the mask-setup step and the dependents check: the worker, not a
+// container of the recipe, stages the parse cache.
+func TestDbtTaskPod_TheInitContainersAreTheMaskSetupAndTheDependentsCheck(t *testing.T) {
 	for _, bucket := range []string{"continuo", ""} {
 		setDependentsCheckEnv(t)
 		t.Setenv("S3_BUCKET", bucket)
@@ -201,7 +201,7 @@ func TestDbtTaskPod_TheDependentsCheckIsTheOnlyInitContainer(t *testing.T) {
 		p.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound, Relation: "analytics.seed_fx_rates_eur"}
 		r, err := dbtTaskRecipe(p, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"dependents-check"}, containerNames(initsOf(r)), "S3_BUCKET=%q", bucket)
+		assert.Equal(t, []string{recipe.MaskSetupContainer, "dependents-check"}, containerNames(initsOf(r)), "S3_BUCKET=%q", bucket)
 	}
 }
 

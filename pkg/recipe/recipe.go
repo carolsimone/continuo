@@ -259,6 +259,16 @@ func (r Role) String() string {
 	return string(r.Name) + " " + r.Secret
 }
 
+// SecretsFolder is the folder at which the worker mounts r's Secret, read-only:
+// SecretsRoot/<name>, or SecretsRoot/api_secret/<Secret> for an api_secret
+// role.
+func (r Role) SecretsFolder() string {
+	if r.Secret == "" {
+		return SecretsRoot + "/" + string(r.Name)
+	}
+	return SecretsRoot + "/" + string(r.Name) + "/" + r.Secret
+}
+
 // EnvVar is one plain environment value.
 type EnvVar struct {
 	Name  string
@@ -283,14 +293,17 @@ func (r Recipe) Main() Container {
 
 // Check returns why the worker cannot follow r, or nil when it can: another
 // format version, a Job without a name, a start timeout or a deadline, a
-// label the worker sets itself, a scratch folder named twice, no main
+// label the worker sets itself, a scratch folder named twice or named as the
+// worker's Secret volumes (SecretVolumePrefix), no main
 // container or one that is not last, two containers of one name, a container
 // without a name or an image, or named as a container the worker adds
 // (StageInContainer, StageOutContainer), a profile not in Profiles, a secret
 // role that is not a model.SecretRole, an api_secret role whose Secret is no
 // continuo-api-<name> name, a Secret on any other role, a role twice in one
-// container, a container with a role on a Job of no project, a mount of a
-// scratch folder r does not name or at a path that is not absolute, or a file
+// container, a container with a role on a Job of no project, a value named
+// MaskPatternsEnv, which the worker sets itself, a mount of a scratch folder
+// r does not name, at a path that is not absolute or at or under
+// SecretsRoot, where the worker mounts the Secrets mask reads, or a file
 // (File) with an id that is
 // no plain word or that another file has, in a scratch folder r does not
 // name, with a name that is no plain file name, at the place of another
@@ -316,6 +329,9 @@ func (r Recipe) Check() error {
 	for _, s := range r.Scratch {
 		if scratch[s] {
 			problems = append(problems, fmt.Errorf("the scratch folder %q is named twice", s))
+		}
+		if strings.HasPrefix(s, SecretVolumePrefix) {
+			problems = append(problems, fmt.Errorf("the scratch folder %q is named as the worker's Secret volumes", s))
 		}
 		scratch[s] = true
 	}
@@ -429,6 +445,14 @@ func (c Container) check(scratch, names map[string]bool) []error {
 		}
 		if !path.IsAbs(m.Path) {
 			problems = append(problems, fmt.Errorf("container %q mounts %q at %q, not an absolute path", c.Name, m.Scratch, m.Path))
+		}
+		if p := path.Clean(m.Path); p == SecretsRoot || strings.HasPrefix(p, SecretsRoot+"/") {
+			problems = append(problems, fmt.Errorf("container %q mounts %q at %q, where the worker mounts the Secrets mask reads", c.Name, m.Scratch, m.Path))
+		}
+	}
+	for _, e := range c.Env {
+		if e.Name == MaskPatternsEnv {
+			problems = append(problems, fmt.Errorf("container %q sets %s, which the worker sets itself", c.Name, MaskPatternsEnv))
 		}
 	}
 	return problems

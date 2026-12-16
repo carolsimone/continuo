@@ -25,7 +25,8 @@ func trinoSeedParams() taskParams {
 }
 
 // The team container of a seed's load on Trino runs one plain command,
-// continuo-dbt, which the setup step copies from continuo's image: it adds its
+// continuo-dbt under mask, both of which the setup step copies from
+// continuo's image: it adds its
 // seed load macro to a copy of the project, runs the team's own seed command
 // there and checks that the macro loaded the seed. Nothing names a relation
 // for a full refresh.
@@ -38,10 +39,11 @@ func TestDbtTaskPod_ASeedLoadMarkedForTheSeedLoadMacroRunsContinuoDbt(t *testing
 
 	inits := initsOf(r)
 	assert.Equal(t, model.DependentsCheckContainer, inits[len(inits)-1].Name)
-	assertContinuoDbtSetup(t, r, "dbt-job")
+	assertMaskSetup(t, r)
+	assertRunsContinuoDbt(t, r, "dbt-job")
 	team := r.Main()
-	assert.Equal(t, []string{continuoDbtPath, "--workdir=/work", "--seed-load=trino", "--",
-		"customname-dbt", "seed", "--select", "seed_fx_rates_eur"}, team.Command)
+	assert.Equal(t, maskedCommand(continuoDbtPath, "--workdir=/work", "--seed-load=trino", "--",
+		"customname-dbt", "seed", "--select", "seed_fx_rates_eur"), team.Command)
 	assert.Equal(t, "/work/project/target", teamEnv(team)["DBT_TARGET_PATH"], "dbt writes its run results where continuo-dbt reads them")
 	assert.Contains(t, team.Mounts, workdirMount(team.Name))
 	assert.Contains(t, r.Scratch, workdirScratch(team.Name))
@@ -50,7 +52,7 @@ func TestDbtTaskPod_ASeedLoadMarkedForTheSeedLoadMacroRunsContinuoDbt(t *testing
 	p.DependentsCheck = nil
 	r, err = dbtTaskRecipe(p, seedCmd, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err, "a seed load needs no dependents check: it names no relation")
-	assert.Equal(t, "--seed-load=trino", r.Main().Command[2])
+	assert.Equal(t, "--seed-load=trino", r.Main().Command[4])
 }
 
 // An operator's full refresh of a +full_refresh: false seed on Trino gets both
@@ -62,8 +64,8 @@ func TestDbtTaskPod_AnOverrideOnTrinoGetsBothMacros(t *testing.T) {
 	p.OverridesFullRefreshSetting = true
 	r, err := dbtTaskRecipe(p, []string{"dbt", "seed", "--project-dir=dbt"}, "/project/dbt/target/partial_parse.msgpack")
 	require.NoError(t, err)
-	assert.Equal(t, []string{continuoDbtPath, "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur", "--seed-load=trino",
-		"--project-dir=dbt", "--", "dbt", "seed", "--project-dir=dbt"}, r.Main().Command)
+	assert.Equal(t, maskedCommand(continuoDbtPath, "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur", "--seed-load=trino",
+		"--project-dir=dbt", "--", "dbt", "seed", "--project-dir=dbt"), r.Main().Command)
 }
 
 // The seed load macro needs the copy of the project and dbt's run results as
@@ -94,7 +96,7 @@ func TestTaskRecipe_TheSeedLoadMacroReachesItsRecipe(t *testing.T) {
 	require.NoError(t, err)
 
 	team := plan.Recipe.Main()
-	assert.Equal(t, []string{continuoDbtPath, "--workdir=/work", "--seed-load=trino", "--"}, team.Command[:4])
+	assert.Equal(t, maskedCommand(continuoDbtPath, "--workdir=/work", "--seed-load=trino", "--"), team.Command[:6])
 }
 
 // trinoDbt writes run results for the seed as the seed load macro marks them

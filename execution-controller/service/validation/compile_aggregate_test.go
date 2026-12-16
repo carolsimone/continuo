@@ -127,7 +127,7 @@ func TestSettleCompileNode_CarriesTheReasonTheFailedContainerNamed(t *testing.T)
 		require.NoError(t, dep.Reserve())
 		require.NoError(t, handToWorker(dep, time.Now()))
 		_, err := dep.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:c1", Containers: []model.ContainerEnd{
-			{Name: "continuo-dbt-setup", Init: true, Terminated: true},
+			{Name: "mask-setup", Init: true, Terminated: true},
 			{Name: "compile", Init: true, Terminated: true, ExitCode: 3, Message: msg},
 			{Name: "compile-extras"}}})
 		require.NoError(t, err)

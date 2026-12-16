@@ -694,6 +694,8 @@ const (
 	WorkerRefusalStampRefused WorkerRefusal = "stamp_refused"
 	// WorkerRefusalUnknownSecretRole — a container of the recipe names a secret role the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the recipe's project, or an api_secret Secret its project may not use, so the worker creates no Job.
 	WorkerRefusalUnknownSecretRole WorkerRefusal = "unknown_secret_role"
+	// WorkerRefusalMaskMissing — a container of the recipe that carries a secret role does not run its command under continuo's mask (`<folder>/mask -- <command>`, where <folder> is the folder the recipe's mask-setup step installs mask into and no other container writes), so a secret value it prints could leave the pod unmasked, and the worker creates no Job; checked in every Job, one that runs a fix's code included.
+	WorkerRefusalMaskMissing WorkerRefusal = "mask_missing"
 	// WorkerRefusalPolicyRefused — a container of the recipe that carries a secret role breaks the customer's policy file (the ConfigMap WORKER_POLICY_CONFIGMAP names) - the file names no such role, lists neither the container's image nor its command for it, or the container runs its image's own command - so the worker creates no Job.
 	WorkerRefusalPolicyRefused WorkerRefusal = "policy_refused"
 	// WorkerRefusalNotReady — the worker is not ready to take work - its policy file is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
@@ -714,6 +716,7 @@ func WorkerRefusals() []WorkerRefusal {
 		WorkerRefusalFolderRefused,
 		WorkerRefusalStampRefused,
 		WorkerRefusalUnknownSecretRole,
+		WorkerRefusalMaskMissing,
 		WorkerRefusalPolicyRefused,
 		WorkerRefusalNotReady,
 	}
@@ -743,6 +746,8 @@ func (v WorkerRefusal) IsValid() bool {
 	case WorkerRefusalStampRefused:
 		return true
 	case WorkerRefusalUnknownSecretRole:
+		return true
+	case WorkerRefusalMaskMissing:
 		return true
 	case WorkerRefusalPolicyRefused:
 		return true

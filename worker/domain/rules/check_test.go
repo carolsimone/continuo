@@ -26,12 +26,24 @@ var limited = rules.Rules{AllowedImages: []string{"ghcr.io/acme", "registry.acme
 	}}}
 
 // task is a one-container recipe whose image is image and whose Job may run
-// for deadline seconds.
+// for deadline seconds. Its container carries the warehouse role and runs
+// dbt without mask, so the tests of the rules before masking check it with
+// checkBeforeMask.
 func task(image string, deadline uint32) recipe.Recipe {
 	return recipe.Recipe{Version: recipe.Version,
 		Job: recipe.Job{Name: "prod-sales-fct-orders", Kind: recipe.KindTask, Project: project, StartTimeoutSeconds: 900, DeadlineSeconds: deadline},
 		Containers: []recipe.Container{{Name: "dbt-job", Image: image, Command: []string{"dbt", "run"},
 			Roles: []recipe.Role{warehouseRole}, Profile: recipe.ProfileBase}}}
+}
+
+// checkBeforeMask is rs.Check of r with masking left out: a mask_missing
+// refusal, the last rule Check applies, counts as none.
+func checkBeforeMask(rs rules.Rules, r recipe.Recipe) (rules.Refusal, bool) {
+	refusal, refused := rs.Check(r)
+	if refused && refusal.Rule == pkgmodel.WorkerRefusalMaskMissing {
+		return rules.Refusal{}, false
+	}
+	return refusal, refused
 }
 
 // An image named by a tag, or by no tag and no digest, or by a digest that is
@@ -45,13 +57,13 @@ func TestAnImageWithoutADigestIsRefused(t *testing.T) {
 		"ghcr.io/acme/sales@md5:4be1c0ffee4be1c0ffee4be1c0ffee4b",
 		"ghcr.io/acme/sales@sha256:4BE1C0FFEE4BE1C0FFEE4BE1C0FFEE4BE1C0FFEE4BE1C0FFEE4BE1C0FFEE4BE1",
 	} {
-		refusal, refused := limited.Check(task(image, 3600))
+		refusal, refused := checkBeforeMask(limited, task(image, 3600))
 		require.True(t, refused, image)
 		assert.Equal(t, pkgmodel.WorkerRefusalImageWithoutDigest, refusal.Rule, image)
 		assert.Equal(t, "container dbt-job runs the image "+image+", which names no sha256 digest", refusal.Text, image)
 	}
 	for _, image := range []string{"ghcr.io/acme/sales@" + digest, "ghcr.io/acme/sales:v1@" + digest} {
-		refusal, refused := limited.Check(task(image, 3600))
+		refusal, refused := checkBeforeMask(limited, task(image, 3600))
 		assert.False(t, refused, "%s: %s", image, refusal.Text)
 	}
 }
@@ -75,7 +87,7 @@ func TestAnImageOutsideTheAllowedRepositoriesIsRefused(t *testing.T) {
 		"index.docker.io/library/sales@" + digest:      false,
 		"registry.acme.com/../ghcr.io/sales@" + digest: false,
 	} {
-		refusal, refused := limited.Check(task(image, 3600))
+		refusal, refused := checkBeforeMask(limited, task(image, 3600))
 		if allowed {
 			assert.False(t, refused, "%s: %s", image, refusal.Text)
 			continue
@@ -96,23 +108,23 @@ func TestAnImageOutsideTheAllowedRepositoriesIsRefused(t *testing.T) {
 		"docker.io/acmeevil/sales:v1@" + digest:   false,
 		"docker.io/library/sales/extra@" + digest: false,
 	} {
-		_, refused := hub.Check(task(image, 3600))
+		_, refused := checkBeforeMask(hub, task(image, 3600))
 		assert.Equal(t, !allowed, refused, image)
 	}
 	library := rules.Rules{AllowedImages: []string{"docker.io/library"}, MaxDeadlineSeconds: 3600, SecretRoles: limited.SecretRoles}
-	_, refused := library.Check(task("sales@"+digest, 3600))
+	_, refused := checkBeforeMask(library, task("sales@"+digest, 3600))
 	assert.False(t, refused, "a single-word name is docker.io/library/<name>")
 }
 
 // A Job may run no longer than the worker's maximum: a deadline one second
 // over it is refused with deadline_over_cap, one at it passes.
 func TestADeadlineOverTheWorkersMaximumIsRefused(t *testing.T) {
-	refusal, refused := limited.Check(task("ghcr.io/acme/sales@"+digest, 3601))
+	refusal, refused := checkBeforeMask(limited, task("ghcr.io/acme/sales@"+digest, 3601))
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalDeadlineOverCap, refusal.Rule)
 	assert.Equal(t, "the Job's deadline of 3601 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)", refusal.Text)
 
-	refusal, refused = limited.Check(task("ghcr.io/acme/sales@"+digest, 3600))
+	refusal, refused = checkBeforeMask(limited, task("ghcr.io/acme/sales@"+digest, 3600))
 	assert.False(t, refused, refusal.Text)
 }
 
@@ -147,12 +159,12 @@ func TestARoleTheProjectDoesNotMapIsRefused(t *testing.T) {
 
 	r := task(image, 60)
 	r.Containers[0].Roles = append([]recipe.Role{{Name: pkgmodel.SecretRoleAPISecret, Secret: "continuo-api-fx"}}, r.Containers[0].Roles...)
-	refusal, refused := limited.Check(r)
+	refusal, refused := checkBeforeMask(limited, r)
 	assert.False(t, refused, "an API Secret the project may use, and its login: %s", refusal.Text)
 
 	r = task(image, 60)
 	r.Job.Project, r.Containers[0].Roles = "", nil
-	refusal, refused = limited.Check(r)
+	refusal, refused = checkBeforeMask(limited, r)
 	assert.False(t, refused, "a Job whose containers name no role needs no mapping: %s", refusal.Text)
 }
 
@@ -164,7 +176,7 @@ func TestTheFirstRuleARecipeBreaksNamesItsRefusal(t *testing.T) {
 	refusal, _ := limited.Check(both)
 	assert.Equal(t, pkgmodel.WorkerRefusalImageWithoutDigest, refusal.Rule)
 
-	refusal, _ = limited.Check(task("ghcr.io/acmeevil/sales@"+digest, 9999))
+	refusal, _ = checkBeforeMask(limited, task("ghcr.io/acmeevil/sales@"+digest, 9999))
 	assert.Equal(t, pkgmodel.WorkerRefusalImageNotAllowed, refusal.Rule)
 
 	folders := withPrep(dbtTask())
@@ -219,12 +231,12 @@ func TestEveryGoldenRecipePassesTheChartsDefaultRules(t *testing.T) {
 func TestARegistryHostMatchesInAnyCase(t *testing.T) {
 	upper := rules.Rules{AllowedImages: []string{"GHCR.IO/acme", "Registry.Acme.com:5000"}, MaxDeadlineSeconds: 3600, SecretRoles: limited.SecretRoles}
 	for _, image := range []string{"ghcr.io/acme/sales@" + digest, "GHCR.io/acme/sales@" + digest, "registry.acme.com:5000/sales@" + digest} {
-		refusal, refused := upper.Check(task(image, 3600))
+		refusal, refused := checkBeforeMask(upper, task(image, 3600))
 		assert.False(t, refused, "%s: %s", image, refusal.Text)
 	}
-	_, refused := upper.Check(task("ghcr.io/ACME/sales@"+digest, 3600))
+	_, refused := checkBeforeMask(upper, task("ghcr.io/ACME/sales@"+digest, 3600))
 	assert.True(t, refused, "a repository path is no host: it keeps its case, and capitals are no repository")
 	local := rules.Rules{AllowedImages: []string{"localhost"}, MaxDeadlineSeconds: 3600, SecretRoles: limited.SecretRoles}
-	refusal, refused := local.Check(task("LOCALHOST/acme/sales@"+digest, 3600))
+	refusal, refused := checkBeforeMask(local, task("LOCALHOST/acme/sales@"+digest, 3600))
 	assert.False(t, refused, "LOCALHOST is the host localhost: %s", refusal.Text)
 }

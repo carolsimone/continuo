@@ -21,13 +21,38 @@
   "scratch": [
     "parse-cache",
     "dbt-logs",
+    "continuo-bin",
+    "tmp-mask-setup",
     "tmp-dbt-job"
   ],
   "containers": [
     {
+      "name": "mask-setup",
+      "init": true,
+      "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
+      "command": [
+        "/mask",
+        "install",
+        "/continuo-bin"
+      ],
+      "mounts": [
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin"
+        },
+        {
+          "scratch": "tmp-mask-setup",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
       "name": "dbt-job",
       "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "dbt",
         "build",
         "--select",
@@ -88,6 +113,11 @@
         {
           "scratch": "dbt-logs",
           "path": "/dbt-logs"
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
         },
         {
           "scratch": "tmp-dbt-job",

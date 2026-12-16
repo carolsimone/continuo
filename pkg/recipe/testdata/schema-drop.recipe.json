@@ -14,13 +14,38 @@
     "project": "sales"
   },
   "scratch": [
+    "continuo-bin",
+    "tmp-mask-setup",
     "tmp-schema-job"
   ],
   "containers": [
     {
+      "name": "mask-setup",
+      "init": true,
+      "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
+      "command": [
+        "/mask",
+        "install",
+        "/continuo-bin"
+      ],
+      "mounts": [
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin"
+        },
+        {
+          "scratch": "tmp-mask-setup",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
       "name": "schema-job",
       "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
       "command": [
+        "/continuo-bin/mask",
+        "--",
         "continuo-runtime",
         "validation-op"
       ],
@@ -40,6 +65,11 @@
         }
       ],
       "mounts": [
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
         {
           "scratch": "tmp-schema-job",
           "path": "/tmp"

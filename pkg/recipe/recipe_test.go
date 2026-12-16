@@ -117,6 +117,18 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 		},
 		"secret roles on a Job of no project":    func(r *recipe.Recipe) { r.Job.Project = "" },
 		"a container named as the stage-in step": func(r *recipe.Recipe) { r.Containers[0].Name = recipe.StageInContainer },
+		"a scratch folder named as the worker's Secret volumes": func(r *recipe.Recipe) {
+			r.Scratch = append(r.Scratch, recipe.SecretVolumePrefix+"0")
+		},
+		"a mount over the Secrets mask reads": func(r *recipe.Recipe) {
+			r.Containers[0].Mounts = append(r.Containers[0].Mounts, recipe.Mount{Scratch: "dbt-logs", Path: recipe.SecretsRoot + "/warehouse"})
+		},
+		"a mount over the Secrets' folder itself": func(r *recipe.Recipe) {
+			r.Containers[0].Mounts = append(r.Containers[0].Mounts, recipe.Mount{Scratch: "dbt-logs", Path: recipe.SecretsRoot})
+		},
+		"the extra masking patterns, which the worker sets": func(r *recipe.Recipe) {
+			r.Containers[0].Env = append(r.Containers[0].Env, recipe.EnvVar{Name: recipe.MaskPatternsEnv, Value: "[]"})
+		},
 		"a container named as the stage-out step": func(r *recipe.Recipe) {
 			r.Containers[0].Name = recipe.StageOutContainer
 		},

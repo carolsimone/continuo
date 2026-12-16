@@ -13,6 +13,7 @@ import (
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/imageref"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"golang.org/x/net/http/httpproxy"
@@ -162,6 +163,11 @@ type Config struct {
 	// may hold (WORKER_SCRATCH_SIZE_LIMIT, a Kubernetes quantity such as
 	// 10Gi): the size limit of its emptyDir.
 	ScratchSizeLimitBytes int64
+	// MaskPatterns are the extra patterns mask masks in the output of each
+	// container with a secret role, beside the values of its Secrets
+	// (WORKER_MASK_PATTERNS, a JSON list of Go regular expressions; unset
+	// sets none).
+	MaskPatterns []string
 }
 
 // Load reads the configuration, recording missing and invalid values on v.
@@ -202,7 +208,22 @@ func Load(v *pkgconfig.Validator) Config {
 			AllowedImages: allowedImages(v), MaxDeadlineSeconds: deadlineCap(v), SecretRoles: secretRoles(v)},
 		ScratchSizeLimitBytes: scratchSizeLimit(v),
 		PolicyConfigMap:       v.Require("WORKER_POLICY_CONFIGMAP"),
+		MaskPatterns:          maskPatterns(v),
 	}
+}
+
+// maskPatterns reads WORKER_MASK_PATTERNS, a JSON list of Go regular
+// expressions mask masks every match of; unset or an empty list sets none. A
+// value that is no list of texts, or a pattern mask could not honour, is
+// invalid (recipe.ParseMaskPatterns, which mask reads its value with too), so the worker never starts a Job
+// whose mask would refuse to run.
+func maskPatterns(v *pkgconfig.Validator) []string {
+	patterns, _, err := recipe.ParseMaskPatterns(os.Getenv("WORKER_MASK_PATTERNS"))
+	if err != nil {
+		v.Add(fmt.Sprintf("WORKER_MASK_PATTERNS (%v)", err))
+		return nil
+	}
+	return patterns
 }
 
 // deadlineCap reads WORKER_MAX_DEADLINE_SECONDS, whole seconds from

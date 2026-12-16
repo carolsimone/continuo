@@ -442,7 +442,7 @@ func stagedValidationPod(main recipe.Container, p legParams, pathEnv, name strin
 	}
 	main.Mounts = append(main.Mounts, recipe.Mount{Scratch: candidateScratch, Path: candidateDir, ReadOnly: true})
 	plan := legPlan{pod: pod{scratch: []string{candidateScratch}, main: main}}
-	withTmps(&plan.pod)
+	finishPod(&plan.pod)
 	input := recipe.File{ID: model.CandidateInput, Scratch: candidateScratch, Name: name}
 	if name == candidateCompiledSQLName {
 		// The node's compiled SQL is a member of the compiled code archive
@@ -479,7 +479,7 @@ func seedCheckPod(main recipe.Container, p legParams) (legPlan, error) {
 	main.Env = append(main.Env, recipe.EnvVar{Name: "SEED_CHECK_PATH", Value: path.Join(candidateDir, seedCheckFileName)})
 	main.Mounts = append(main.Mounts, recipe.Mount{Scratch: candidateScratch, Path: candidateDir, ReadOnly: true})
 	plan := legPlan{pod: pod{scratch: []string{candidateScratch}, main: main}}
-	withTmps(&plan.pod)
+	finishPod(&plan.pod)
 	plan.input(recipe.File{ID: model.CandidateInput, Scratch: candidateScratch, Name: seedCheckFileName}, p.CandidateArtifactURI)
 	return plan, nil
 }
@@ -487,7 +487,7 @@ func seedCheckPod(main recipe.Container, p legParams) (legPlan, error) {
 // onlyPod is the pod of one container, main, and its /tmp.
 func onlyPod(main recipe.Container) pod {
 	p := pod{main: main}
-	withTmps(&p)
+	finishPod(&p)
 	return p
 }
 
@@ -504,9 +504,9 @@ func onlyPod(main recipe.Container) pod {
 // empty seed load of engine (the install's warehouse engine) to the project
 // the command loads (its relative --project-dir, else the copy itself) and
 // gives the command CONTINUO_SEED_LOAD_ROWS=none, so dbt creates the seed's
-// table with production's types and inserts no row; the continuo-dbt-setup
-// init container (withContinuoDbt) copies the program from continuo's own
-// image first. A seed-build command continuo-dbt cannot add its macro to (an
+// table with production's types and inserts no row; the mask-setup
+// init container (withMask) copies the program from continuo's own image
+// first. A seed-build command continuo-dbt cannot add its macro to (an
 // absolute or climbing --project-dir) is refused for good, and on Trino,
 // whose empty seed load is the seed load macro whose run results continuo-dbt
 // checks, so is one that names --no-write-json (macroCommandProjectDir); a
@@ -607,7 +607,7 @@ func seedBuildPod(p legParams, command []string, partialParsePath, engine string
 		plan.pod.inits = append(plan.pod.inits, check)
 	}
 
-	withTmps(&plan.pod)
+	finishPod(&plan.pod)
 	return plan, nil
 }
 

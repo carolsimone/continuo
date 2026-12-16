@@ -52,22 +52,22 @@ var archiveSteps = []string{"--manifest=/compile-target/manifest.json", "--compi
 // continuo-dbt, with no --workdir, in the image's own project, as one plain
 // command, with the warehouse login: dbt writes the manifest straight into the
 // compile-target scratch folder and its log into dbt-target, and continuo-dbt
-// then writes the compiled code archive beside the manifest. The worker's
-// copy of continuo-dbt runs first, and the last step, the compile extras, is
-// the pod's main container.
+// then writes the compiled code archive beside the manifest, all under mask.
+// The copy of mask and continuo-dbt runs first, and the last step, the
+// compile extras, is the pod's main container.
 func TestCompilePod_TheCompileContainerRunsTheCompileCommandThroughContinuoDbt(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	c := testBuilder()
 	p := compileParams()
 	spec := legRecipeOf(t, c, compileLeg, p)
 
-	assert.Equal(t, []string{"continuo-dbt-setup", "extras-script", "compile"}, containerNames(initsOf(spec)))
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "extras-script", "compile"}, containerNames(initsOf(spec)))
 	assert.Equal(t, "compile-extras", spec.Main().Name)
 	assert.Equal(t, []string{"shared", "dbt-target", "compile-target", "continuo-bin"}, scratchNames(spec))
 
 	compile := containerNamed(t, spec, "compile")
 	assert.Equal(t, "carolsimone/core:abc123", compile.Image)
-	assert.Equal(t, slices.Concat([]string{"/continuo-bin/continuo-dbt"}, archiveSteps,
+	assert.Equal(t, slices.Concat(maskedCommand("/continuo-bin/continuo-dbt"), archiveSteps,
 		[]string{"--", "dbt", "compile", "--profiles-dir", "/project"}), compile.Command,
 		"without a fix nothing is copied: dbt compiles the image's own project")
 	assert.Equal(t, []recipe.EnvVar{
@@ -191,14 +191,14 @@ func TestCompilePod_EmptyImageTagErrors(t *testing.T) {
 
 // With a candidate schema the pod exports and rehearses the project's parse
 // cache in each context, prod and candidate: the parse command runs as it is
-// twice, both times writing into the context's scratch folder, the second time
+// twice, under mask, both times writing into the context's scratch folder, the second time
 // with dbt's debug log in a file, and a check container of continuo's own
 // image reads that log and the cache before the worker stages the cache out.
 func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	spec := compileRecipeOf(t, withParseLeg(compileParams()))
 
-	assert.Equal(t, []string{"continuo-dbt-setup", "extras-script", "compile", "compile-extras",
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "extras-script", "compile", "compile-extras",
 		"parse-prod", "parse-prod-rehearsal", "parse-prod-check",
 		"parse-candidate", "parse-candidate-rehearsal"}, containerNames(initsOf(spec)))
 	assert.Equal(t, "parse-candidate-check", spec.Main().Name, "the last step is the pod's main container")
@@ -210,10 +210,10 @@ func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testi
 		schema []recipe.EnvVar
 	}{{"prod", nil}, {"candidate", schema}} {
 		target := []recipe.EnvVar{{Name: "DBT_TARGET_PATH", Value: "/parse-" + ctx.name + "-target"}}
-		mounts := []string{"parse-" + ctx.name + "-target /parse-" + ctx.name + "-target", "dbt-target /dbt-target"}
+		mounts := []string{"parse-" + ctx.name + "-target /parse-" + ctx.name + "-target", "dbt-target /dbt-target", "continuo-bin /continuo-bin ro"}
 		export := containerNamed(t, spec, "parse-"+ctx.name)
 		assert.Equal(t, "carolsimone/core:abc123", export.Image)
-		assert.Equal(t, []string{"dbt", "parse"}, export.Command)
+		assert.Equal(t, maskedCommand("dbt", "parse"), export.Command)
 		assert.Equal(t, slices.Concat(ctx.schema, target, []recipe.EnvVar{
 			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-log"},
 		}), export.Env, ctx.name)
@@ -222,7 +222,7 @@ func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testi
 
 		rehearsal := containerNamed(t, spec, "parse-"+ctx.name+"-rehearsal")
 		assert.Equal(t, "carolsimone/core:abc123", rehearsal.Image)
-		assert.Equal(t, []string{"dbt", "parse"}, rehearsal.Command)
+		assert.Equal(t, maskedCommand("dbt", "parse"), rehearsal.Command)
 		assert.Equal(t, slices.Concat(ctx.schema, target, []recipe.EnvVar{
 			{Name: "DBT_LOG_LEVEL_FILE", Value: "debug"},
 			{Name: "DBT_LOG_FILE_MAX_BYTES", Value: "0"},
@@ -257,9 +257,10 @@ func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testi
 	}
 }
 
-// A fix's release check copies continuo-dbt from continuo's image and lays
-// out the overlay the worker staged first, and every team-image container
-// runs its command through continuo-dbt, which copies the project
+// A fix's release check copies mask and continuo-dbt from continuo's image and
+// lays out the overlay the worker staged first, and every team-image container
+// runs its command through continuo-dbt, under mask when it carries the
+// login, which copies the project
 // into the container's own workdir, lays the overlay over the copy, removes
 // the paths the fix removes and runs the command there: dbt writes into the
 // same scratch folders as without an overlay.
@@ -268,7 +269,7 @@ func TestCompilePod_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *testing.T
 	spec := compileRecipeOf(t, withOverlay(withParseLeg(compileParams())))
 
 	team := []string{"compile", "compile-extras", "parse-prod", "parse-prod-rehearsal", "parse-candidate", "parse-candidate-rehearsal"}
-	assert.Equal(t, []string{"continuo-dbt-setup", "overlay", "extras-script", "compile", "compile-extras",
+	assert.Equal(t, []string{recipe.MaskSetupContainer, "overlay", "extras-script", "compile", "compile-extras",
 		"parse-prod", "parse-prod-rehearsal", "parse-prod-check",
 		"parse-candidate", "parse-candidate-rehearsal"}, containerNames(initsOf(spec)))
 	assert.Equal(t, "parse-candidate-check", spec.Main().Name)
@@ -286,7 +287,7 @@ func TestCompilePod_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *testing.T
 	assert.Equal(t, []string{"shared /shared"}, mountsOf(overlay))
 
 	stage := []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay", "--delete-list=/shared/overlay-delete-paths", "--"}
-	assert.Equal(t, slices.Concat(stage[:len(stage)-1], archiveSteps, []string{"--", "dbt", "compile", "--profiles-dir", "/project"}),
+	assert.Equal(t, slices.Concat(maskedCommand(stage[:len(stage)-1]...), archiveSteps, []string{"--", "dbt", "compile", "--profiles-dir", "/project"}),
 		containerNamed(t, spec, "compile").Command, "the compile container writes the archive from the manifest of the fixed project")
 	assert.Equal(t, slices.Concat(stage, []string{"python3", "/shared/compile_extras.py",
 		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
@@ -295,7 +296,7 @@ func TestCompilePod_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *testing.T
 		containerNamed(t, spec, "compile-extras").Command,
 		"the extras read the seeds of the copy, with the overlay laid over it")
 	for _, name := range []string{"parse-prod", "parse-prod-rehearsal", "parse-candidate", "parse-candidate-rehearsal"} {
-		assert.Equal(t, slices.Concat(stage, []string{"dbt", "parse"}), containerNamed(t, spec, name).Command, name)
+		assert.Equal(t, maskedCommand(slices.Concat(stage, []string{"dbt", "parse"})...), containerNamed(t, spec, name).Command, name)
 	}
 
 	for _, name := range team {
@@ -354,7 +355,7 @@ func TestCompilePod_NamesItsContainersAsReleaseControllerReadsThem(t *testing.T)
 		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"}
 	for _, c := range spec.Containers {
 		assert.Equal(t, slices.Contains(parseExport, c.Name), compileleg.IsParseContainer(c.Name), c.Name)
-		assert.Equal(t, c.Name == "continuo-dbt-setup", compileleg.IsFileStep(c.Name),
-			"%s: only continuo's own steps move the compile Job's files: the worker's stage steps and the copy of continuo-dbt", c.Name)
+		assert.Equal(t, c.Name == recipe.MaskSetupContainer, compileleg.IsFileStep(c.Name),
+			"%s: only continuo's own steps move the compile Job's files: the worker's stage steps and the copy of mask and continuo-dbt", c.Name)
 	}
 }

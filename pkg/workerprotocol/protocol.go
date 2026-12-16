@@ -24,7 +24,9 @@ import (
 // container whose failure kept it from starting; and a Claim describes the Job
 // an execution-controller of an earlier version created for the attempt
 // itself, which the worker adopts when it holds no Job of its own for the
-// attempt. It
+// attempt; and each container with a secret role runs under mask, which the
+// recipe's mask-setup step copies into the pod, with the Secret of each of its
+// roles mounted read-only where mask reads it. It
 // refuses a worker that speaks only version 1 (which acts on no intent),
 // version 2 (which sends no snapshot), version 3 (which does not act on
 // StopRun, so a cancelled run's Jobs would keep running), version 4 (which
@@ -41,14 +43,17 @@ import (
 // Job an execution-controller of an earlier version created, so such an
 // attempt would end attempt_lost while its pod still runs), version 10
 // (which reads Secrets by name in a recipe, so a recipe that names secret
-// roles would run its containers with no login) or version 11 (which sends
-// no live output, so a running attempt's page would show none). A change to
+// roles would run its containers with no login), version 11 (which sends no
+// live output, so a running attempt's page would show none) or version 12
+// (which knows no mask-setup step and mounts no Secret where mask reads it, so
+// it would refuse every recipe that runs under mask, or run mask with no
+// secret to mask). A change to
 // the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 12
+const ProtocolVersion uint32 = 13
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.
