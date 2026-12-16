@@ -22,13 +22,14 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 )
 
 // ErrAttemptNotFound is the error of a read of an attempt execution-controller
-// holds no production attempt for.
-var ErrAttemptNotFound = errors.New("no production attempt of that task and number")
+// does not hold.
+var ErrAttemptNotFound = errors.New("no such attempt")
 
 // ErrNoCustomerLog is the error of a read of an attempt whose exit record
 // named no log in the customer's bucket: no container of it started, or it
@@ -115,10 +116,28 @@ func (s *Service) Read(ctx context.Context, taskID uuid.UUID, attempt int, send 
 		return err
 	}
 	if !found {
-		return fmt.Errorf("%w: attempt %d of task %s", ErrAttemptNotFound, attempt, taskID)
+		return fmt.Errorf("%w: no production attempt %d of task %s", ErrAttemptNotFound, attempt, taskID)
 	}
+	return s.read(ctx, a, send)
+}
+
+// ReadAttempt is Read of the attempt whose id is id: a production attempt,
+// or a node of a release check's leg, which has no task of its own.
+func (s *Service) ReadAttempt(ctx context.Context, id uuid.UUID, send func(Event) error) error {
+	a, found, err := s.attempts.Attempt(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("%w: no attempt %s", ErrAttemptNotFound, id)
+	}
+	return s.read(ctx, a, send)
+}
+
+// read sends the full log of the attempt a, as Read says.
+func (s *Service) read(ctx context.Context, a model.WatchedAttempt, send func(Event) error) error {
 	if a.CustomerLog == "" {
-		return fmt.Errorf("%w: attempt %d of task %s", ErrNoCustomerLog, attempt, taskID)
+		return fmt.Errorf("%w: attempt %s", ErrNoCustomerLog, a.ID)
 	}
 	if err := send(Event{Header: &Header{WorkerID: a.WorkerID, Location: a.CustomerLog, Complete: a.CustomerLogComplete,
 		WorkerUp: a.WorkerUp}}); err != nil {

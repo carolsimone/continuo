@@ -166,6 +166,34 @@ func TestAReadOfNoLogIsRefused(t *testing.T) {
 	assert.ErrorIs(t, err, logreads.ErrNoCustomerLog)
 }
 
+// A release check leg's node has no task of its own: a read by its attempt
+// id finds the node's log in the customer's bucket and asks the worker for
+// it, as a read of a production attempt does.
+func TestAReadByAttemptIDReadsALegNodesLogThroughTheWorker(t *testing.T) {
+	r := newRig(t)
+	node := model.WatchedAttempt{ID: uuid.New(), TenantID: "acme", WorkerID: "worker", Status: pkgmodel.AttemptStatusSucceeded,
+		WorkerUp: true, CustomerLog: "s3://acme-logs/continuo-logs/val-1/a-2/dbt-job.log", CustomerLogComplete: true}
+	r.attempts.PutLegNode(t, "rel-1", "e2e_schema.orders", node)
+	r.worker(t, func(read workerconn.LogRead) {
+		assert.Equal(t, node.ID, read.Attempt)
+		assert.Equal(t, node.CustomerLog, read.Location)
+		_, err := r.svc.Answer(context.Background(), acme, read.Request, "", strings.NewReader("1 of 1 OK created sql table model orders\n"))
+		assert.NoError(t, err)
+	})
+	var got []logreads.Event
+	err := r.svc.ReadAttempt(t.Context(), node.ID, func(e logreads.Event) error {
+		got = append(got, e)
+		return nil
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, got)
+	assert.Equal(t, logreads.Header{WorkerID: "worker", Location: node.CustomerLog, Complete: true, WorkerUp: true}, *got[0].Header)
+	assert.Equal(t, "1 of 1 OK created sql table model orders\n", data(got))
+
+	err = r.svc.ReadAttempt(t.Context(), uuid.New(), func(logreads.Event) error { return nil })
+	assert.ErrorIs(t, err, logreads.ErrAttemptNotFound, "an id the port holds no attempt for")
+}
+
 // An answer is taken only from the worker the read was sent to, and only for
 // a read this instance sent.
 func TestAnAnswerIsTakenOnlyFromTheWorkerAsked(t *testing.T) {

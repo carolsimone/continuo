@@ -89,7 +89,12 @@ type NodeValidationResult struct {
 	Status        string // "ok" | "failed"
 	DBTLogURI     string
 	RunResultsURI string
-	DurationMS    int64
+	// AttemptID is the id of the node's attempt in execution-controller,
+	// set when the attempt wrote its full log to the customer's bucket: the
+	// ui reads that log through the worker by this id. Empty when the
+	// attempt wrote no log there, such as a skipped node.
+	AttemptID  string
+	DurationMS int64
 	// FilePath is the optional offending source file path. The parse leg
 	// carries the candidate's declared path for the failing node; the compile
 	// leg carries the path the dbt log names, since its failed unit is a

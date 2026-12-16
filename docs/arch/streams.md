@@ -1307,7 +1307,7 @@ execution-controller (group `execution-controller-table-check-requested`,
 deduplicated per release) writes one `table_check` row per project, whose Job
 runs the validation image's `tables_exist` op with that login.
 The result's payload is `{release_id, status, per_node[{node_id, status,
-dbt_log_uri?, run_results_uri?, duration_ms?, tables[{schema, name, present}],
+dbt_log_uri?, run_results_uri?, attempt_id?, duration_ms?, tables[{schema, name, present}],
 error_detail?}], recipe_refused?, error_detail?}`: one `per_node` entry per
 project, `node_id` the project, `tables` its Job's answer in the order asked
 (`[]` when the Job printed none), and, for an entry that is not `ok`, the Job's
@@ -1331,7 +1331,7 @@ in the shape `task.dispatch:v1` carries it; execution-controller runs it in the
 seed-build pod against the seed's production relation, always in `report`
 mode.
 Each `per_node` entry of `seed.build.completed:v1` (`{node_id, status,
-dbt_log_uri?, run_results_uri?, duration_ms?}`) carries `dependents_check` with
+dbt_log_uri?, run_results_uri?, attempt_id?, duration_ms?}`) carries `dependents_check` with
 the findings when the seed's pod ran a dependents check, in the shape
 `task.status.updated:v1` carries them, and release-controller applies them to
 the seed's notice.
@@ -1341,11 +1341,17 @@ validation request that follows names each built seed with `validation_op`
 `check_seed`.
 
 A validation result's `kind=node` row (`{kind, release_id, stage, node_id,
-status, dbt_log_uri?, run_results_uri?, duration_ms?, detail?}`) of a node that
+status, dbt_log_uri?, run_results_uri?, attempt_id?, duration_ms?, detail?}`) of a node that
 failed carries `detail`, what the node's Job said of the failure (its result
 block's message, else its last lines), such as a seed check's refusal naming
 one CSV value, its column and its line; release-controller keeps it as the
 node's per-node result's `detail`.
+A node of any leg's result whose attempt wrote its full log to the customer's
+bucket carries `attempt_id`, the attempt's id in execution-controller (a
+`kind=node` row, and each `per_node` entry of `seed.build.completed:v1`,
+`compile.completed:v1` and `table.check.completed:v1`); release-controller
+keeps it as the node's per-node result's `attempt_id`, and the ui reads that
+log through the worker by it (execution-controller's `ReadLog`).
 
 A seed-build result, and a validation result's `kind=complete` row, of a leg
 whose candidate schema execution-controller could not create carries

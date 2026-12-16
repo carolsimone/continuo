@@ -140,7 +140,14 @@ func customerLogLocation(t *testing.T, ctx context.Context, clients *testClients
 // customer's bucket.
 func customerLogText(t *testing.T, ctx context.Context, clients *testClients, taskID uuid.UUID) string {
 	t.Helper()
-	key := strings.TrimPrefix(customerLogLocation(t, ctx, clients, taskID), "s3://"+customerBucket+"/")
+	return bucketText(t, ctx, clients, customerLogLocation(t, ctx, clients, taskID))
+}
+
+// bucketText is the text of the log at location (s3://<bucket>/<key>) in the
+// customer's bucket.
+func bucketText(t *testing.T, ctx context.Context, clients *testClients, location string) string {
+	t.Helper()
+	key := strings.TrimPrefix(location, "s3://"+customerBucket+"/")
 	obj, err := clients.s3Client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(customerBucket), Key: aws.String(key)})
 	require.NoError(t, err, "reading s3://%s/%s", customerBucket, key)
 	defer obj.Body.Close()
@@ -153,7 +160,14 @@ func customerLogText(t *testing.T, ctx context.Context, clients *testClients, ta
 // attempt's log link does, and returns the status and the text.
 func getAttemptLog(t *testing.T, ctx context.Context, clients *testClients, taskID uuid.UUID) (int, string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/attempts/%s/0/log", clients.uiBase, taskID), nil)
+	return getUILog(t, ctx, clients, fmt.Sprintf("/api/attempts/%s/0/log", taskID))
+}
+
+// getUILog opens the log at the ui's path and returns the status and the
+// text.
+func getUILog(t *testing.T, ctx context.Context, clients *testClients, path string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, clients.uiBase+path, nil)
 	require.NoError(t, err)
 	res, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)

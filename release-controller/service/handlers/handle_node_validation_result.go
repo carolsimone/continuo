@@ -17,6 +17,9 @@ type NodeValidationResultInput struct {
 	Status        string `json:"status"`
 	DBTLogURI     string `json:"dbt_log_uri,omitempty"`
 	RunResultsURI string `json:"run_results_uri,omitempty"`
+	// AttemptID names the node's attempt when it wrote its log to the
+	// customer's bucket (releasecheck.NodeValidationResult.AttemptID).
+	AttemptID string `json:"attempt_id,omitempty"`
 	// DurationMS is the time the node's Job ran. It is absent for a node that
 	// never started and for a skipped one.
 	DurationMS int64 `json:"duration_ms,omitempty"`
@@ -70,6 +73,7 @@ func HandleNodeValidationResult(ctx context.Context, d *Deps, in NodeValidationR
 		Status:        in.Status,
 		DBTLogURI:     in.DBTLogURI,
 		RunResultsURI: in.RunResultsURI,
+		AttemptID:     in.AttemptID,
 		DurationMS:    in.DurationMS,
 		NodeType:      nodeType,
 		Detail:        in.Detail,

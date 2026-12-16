@@ -29,17 +29,19 @@ service WorkerQuery {
   // is no id or a cursor that is no entry id.
   rpc WatchOutput(WatchOutputRequest) returns (stream OutputEvent);
 
-  // ReadLog sends the full log of one production attempt, found by its task
-  // and attempt number, from the customer's bucket, where the worker wrote
-  // it: first a ReadLogHeader, then, while the worker's connection is up, the
-  // log's bytes as the worker sends them, until the log's end. Nothing of it
-  // is stored. With the worker offline it sends only the header, which says
-  // so and names where the log lies. It answers NOT_FOUND for an attempt it
-  // holds no production attempt for, FAILED_PRECONDITION for one whose exit
-  // record named no log in the customer's bucket, DEADLINE_EXCEEDED when the
-  // worker does not answer within 30 seconds, ABORTED with the worker's text
-  // when the worker cannot send the log, and INVALID_ARGUMENT for a task id
-  // that is no id.
+  // ReadLog sends the full log of one attempt, found by its task and attempt
+  // number (a production attempt) or by its id (a production attempt, or a
+  // node of a release check's leg, which has no task of its own), from the
+  // customer's bucket, where the worker wrote it: first a ReadLogHeader,
+  // then, while the worker's connection is up, the log's bytes as the worker
+  // sends them, until the log's end. Nothing of it is stored. With the worker
+  // offline it sends only the header, which says so and names where the log
+  // lies. It answers NOT_FOUND for an attempt it does not hold,
+  // FAILED_PRECONDITION for one whose exit record named no log in the
+  // customer's bucket, DEADLINE_EXCEEDED when the worker does not answer
+  // within 30 seconds, ABORTED with the worker's text when the worker cannot
+  // send the log, and INVALID_ARGUMENT for a task id or an attempt id that is
+  // no id.
   rpc ReadLog(ReadLogRequest) returns (stream ReadLogResponse);
 }
 
@@ -163,10 +165,16 @@ message AttemptEnded {
   string status = 1;
 }
 
+// ReadLogRequest names the attempt whose log is read: a production attempt by
+// its task and number, or any attempt by its id.
 message ReadLogRequest {
   string task_id = 1;
   // The attempt's number, counted from 0.
   int32 attempt = 2;
+  // The attempt's id: the attempt_id of a release check leg's node result.
+  // When it is set, it names the attempt, and task_id and attempt are not
+  // read.
+  string attempt_id = 3;
 }
 
 // ReadLogResponse is one message of a ReadLog call: the header first, then

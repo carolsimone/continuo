@@ -260,6 +260,9 @@ func emitAggregate(
 		if uri := r.DBTRunResultsURI(); uri != "" { // omitempty: absent when no structured block
 			node["run_results_uri"] = uri
 		}
+		if id := bucketLogAttempt(r); id != "" { // omitempty: absent when the attempt wrote no log to the customer's bucket
+			node["attempt_id"] = id
+		}
 		if fc := r.FailedContainer(); fc != "" { // omitempty: only the compile leg ever sets this
 			node["failed_container"] = fc
 			if reason := r.Facts().Reason; model.NamedByContainer(reason) { // omitempty: only when the failed container named why
@@ -372,8 +375,9 @@ func aggregatePayload(mode model.Mode, releaseID string, perNode []map[string]an
 // time to report, and a node whose measured run is under a millisecond has a
 // value that rounds down to 0. detail, what a failed node's Job said of the
 // failure (its result block's message, such as a seed check's refusal), is
-// omitted when empty.
-func perNodeResultPayload(releaseID, nodeID, status, dbtLogURI, runResultsURI string, durationMS int64, detail string) map[string]any {
+// omitted when empty. attempt_id names the node's attempt when it wrote its
+// log to the customer's bucket (bucketLogAttempt), and is omitted otherwise.
+func perNodeResultPayload(releaseID, nodeID, status, dbtLogURI, runResultsURI, attemptID string, durationMS int64, detail string) map[string]any {
 	p := map[string]any{
 		"kind":       "node",
 		"release_id": releaseID,
@@ -386,6 +390,9 @@ func perNodeResultPayload(releaseID, nodeID, status, dbtLogURI, runResultsURI st
 	}
 	if runResultsURI != "" {
 		p["run_results_uri"] = runResultsURI
+	}
+	if attemptID != "" {
+		p["attempt_id"] = attemptID
 	}
 	if durationMS > 0 {
 		p["duration_ms"] = durationMS
@@ -426,4 +433,16 @@ func LegResultEventTypes() []string {
 		}
 	}
 	return append(out, EventTypeValidationNodeResult)
+}
+
+// bucketLogAttempt is the id of the attempt d, as a leg's result names it
+// (attempt_id), when the attempt wrote its full log to the customer's bucket:
+// the ui reads that log through the worker by this id (ReadLog). It is empty
+// for an attempt that wrote no log there, such as one whose Job never
+// started.
+func bucketLogAttempt(d *model.Deployment) string {
+	if d.Facts().CustomerLog == "" {
+		return ""
+	}
+	return d.ID().String()
 }

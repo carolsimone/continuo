@@ -131,3 +131,28 @@ describe('GET /api/attempts/:taskId/:attempt/log', () => {
     expect(res.status).toBe(503);
   });
 });
+
+describe('GET /api/attempts/:attemptId/log', () => {
+  it('reads the log of the attempt its id names, such as a release check leg node\'s', async () => {
+    const f = fakeRead([header(true), { data: Buffer.from('1 of 1 OK created sql table model orders\n') }]);
+    const res = await request(app(f.readLog)).get('/api/attempts/8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21/log');
+    expect(res.status).toBe(200);
+    expect(res.text).toBe('1 of 1 OK created sql table model orders\n');
+    expect(f.asked).toEqual([{ attempt_id: '8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21' }]);
+  });
+
+  it('names the log in the bucket when the worker is offline', async () => {
+    const f = fakeRead([header(false)]);
+    const res = await request(app(f.readLog)).get('/api/attempts/8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21/log');
+    expect(res.status).toBe(409);
+    expect(res.text).toContain('worker is offline');
+    expect(res.text).toContain('s3://acme-logs/continuo-logs/job-1/a-1/dbt-job.log');
+  });
+
+  it('answers an id execution-controller holds no attempt for as 404 with the reason', async () => {
+    const f = fakeRead([], { code: grpc.status.NOT_FOUND, details: 'no such attempt' });
+    const res = await request(app(f.readLog)).get('/api/attempts/8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21/log');
+    expect(res.status).toBe(404);
+    expect(res.text).toContain('no such attempt');
+  });
+});

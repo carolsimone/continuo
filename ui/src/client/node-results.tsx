@@ -1,24 +1,31 @@
 import { ReactNode, useState } from 'react';
 import { NodeValidationResult } from './types';
 import { groupByStage, fixKey, releasePillClass, stageLabel } from './release-helpers';
+import { attemptLogByIDHref } from './attempt-log';
 
-// LogView renders a node's dbt log: a toggle that fetches and shows the log
-// inline on first open, and a link to the full log in a new tab. Shared by
-// the release detail page and the release check detail page — both show
-// the same per-node results table.
-export function LogView({ uri }: { uri: string }) {
+// LogView renders a node's log: a toggle that fetches and shows the log
+// inline on first open, and a link to the full log in a new tab. href is
+// where the log opens: continuo's copy of a failed node's log, or the full
+// log the worker reads from the customer's bucket. A log that cannot be read
+// shows the route's own text, such as where the log lies in the bucket while
+// the worker is offline. Shared by the release detail page and the release
+// check detail page — both show the same per-node results table.
+export function LogView({ href }: { href: string }) {
   const [open, setOpen] = useState(false);
   const [content, setContent] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const logUrl = `/api/logs?key=${encodeURIComponent(uri)}`;
 
   const toggle = () => {
     if (open) { setOpen(false); return; }
     setOpen(true);
     if (content === null) {
       setErr(null);
-      fetch(logUrl)
-        .then(r => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      fetch(href)
+        .then(async r => {
+          const text = await r.text();
+          if (!r.ok) throw new Error(text.trim() || `HTTP ${r.status}`);
+          return text;
+        })
         .then(setContent)
         .catch(e => setErr(e.message));
     }
@@ -27,7 +34,7 @@ export function LogView({ uri }: { uri: string }) {
   return (
     <>
       <button type="button" className="btn btn--secondary" onClick={toggle}>{open ? 'hide' : 'view'}</button>{' '}
-      <a className="btn btn--secondary" href={logUrl} target="_blank" rel="noreferrer">open full log ↗</a>
+      <a className="btn btn--secondary" href={href} target="_blank" rel="noreferrer">open full log ↗</a>
       {open && (err
         ? <div className="info-strip info-strip--error"><span className="info-strip__icon">⚠</span>{err}</div>
         : <pre className="log-block">{content ?? 'loading…'}</pre>)}
@@ -35,12 +42,16 @@ export function LogView({ uri }: { uri: string }) {
   );
 }
 
-// logCell renders a node's Log column. A node with a log gets the fetch-on-open
-// viewer; a node with none — the parse leg, which rejects before any Job runs —
-// shows its own diagnostic verbatim instead, since that error text, with the
-// line and column it names, is the only evidence that failure produces.
+// logCell renders a node's Log column. A node with continuo's copy of its log
+// (dbt_log_uri) gets the fetch-on-open viewer of that copy; a node whose
+// attempt wrote its log to the customer's bucket (attempt_id), a succeeded
+// one, gets the viewer of the log the worker reads from there; a node with
+// neither — the parse leg, which rejects before any Job runs — shows its own
+// diagnostic verbatim instead, since that error text, with the line and
+// column it names, is the only evidence that failure produces.
 function logCell(n: NodeValidationResult) {
-  if (n.dbt_log_uri) return <LogView uri={n.dbt_log_uri} />;
+  if (n.dbt_log_uri) return <LogView href={`/api/logs?key=${encodeURIComponent(n.dbt_log_uri)}`} />;
+  if (n.attempt_id) return <LogView href={attemptLogByIDHref(n.attempt_id)} />;
   if (n.detail) return <pre className="node-detail-block">{n.detail}</pre>;
   return '—';
 }

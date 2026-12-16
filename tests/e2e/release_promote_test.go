@@ -232,7 +232,8 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	assertDbtNodeContract(t, ctx, clients, releaseID, probeNode)
 
 	// 8. The promoted release must surface in the history list and carry per-node
-	//    validation results (with a dbt log URI) retrievable through the UI BFF.
+	//    validation results, the node's log opening through the ui from the
+	//    customer's bucket.
 	assertReleaseHistoryAndPerNodeLog(t, ctx, clients, releaseID, probeUniqueID)
 	t.Log("✅ release validated, promoted, and Neo4j topology swapped to the new release")
 
@@ -1170,6 +1171,8 @@ var releaseSchemaSuffixRe = regexp.MustCompile(`[^a-zA-Z0-9_]`)
 // its detail carries the per-node validation result of the node, which
 // succeeded, with no dbt log URI: continuo keeps the log of a failed attempt
 // only, and a succeeded attempt's log lies in the customer's bucket alone.
+// The result names the node's attempt, by which the node's log opens through
+// the ui: the worker reads it from the bucket.
 func assertReleaseHistoryAndPerNodeLog(t *testing.T, ctx context.Context, clients *testClients, releaseID, nodeID string) {
 	t.Helper()
 
@@ -1206,21 +1209,32 @@ func assertReleaseHistoryAndPerNodeLog(t *testing.T, ctx context.Context, client
 			NodeID    string `json:"node_id"`
 			Status    string `json:"status"`
 			DBTLogURI string `json:"dbt_log_uri"`
+			AttemptID string `json:"attempt_id"`
 		} `json:"per_node_results"`
 	}
 	require.NoError(t, json.NewDecoder(detailResp.Body).Decode(&detail))
 	require.NotEmpty(t, detail.PerNodeResults, "release %s detail must carry per-node results", releaseID)
 
-	found := false
+	attemptID := ""
 	for _, n := range detail.PerNodeResults {
 		if n.NodeID == nodeID {
-			found = true
+			attemptID = n.AttemptID
 			require.Equal(t, "ok", n.Status, "validated node %s status", nodeID)
 			require.Empty(t, n.DBTLogURI, "continuo keeps no log of the succeeded node %s", nodeID)
 		}
 	}
-	require.True(t, found, "release %s detail must carry the result of %s", releaseID, nodeID)
-	t.Logf("✅ release history + per-node result surfaced (node %s)", nodeID)
+	require.NotEmpty(t, attemptID, "release %s detail must name the attempt of %s, whose log the customer's bucket holds", releaseID, nodeID)
+
+	// 3. The node's log opens through the ui, as the release page's log cell
+	//    opens it: the worker reads it from the customer's bucket.
+	var location string
+	require.NoError(t, clients.executionDB.QueryRowContext(ctx,
+		`SELECT coalesce(facts ->> 'customer_log', '') FROM deployments WHERE id = $1`, attemptID).Scan(&location))
+	require.NotEmpty(t, location, "the attempt of %s names its log in the customer's bucket", nodeID)
+	status, body := getUILog(t, ctx, clients, "/api/attempts/"+attemptID+"/log")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Equal(t, bucketText(t, ctx, clients, location), strings.TrimSpace(body), "the log read through the worker is the bucket's copy")
+	t.Logf("✅ release history + per-node result surfaced, and the log of %s opened through the worker", nodeID)
 }
 
 // neo4jScalarString runs a query expected to return a single string column `v`

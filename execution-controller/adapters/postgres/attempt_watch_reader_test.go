@@ -96,14 +96,27 @@ func TestAttemptWatchReader_AnAttemptWithNoWorkerYet(t *testing.T) {
 	assert.False(t, a.WorkerUp)
 }
 
-// seededReader is the Postgres reader with Put writing the rows it reads: the
-// attempt's deployment and its worker's lease.
+// seededReader is the Postgres reader with Put and PutLegNode writing the
+// rows it reads: the attempt's deployment and its worker's lease.
 type seededReader struct {
 	*postgres.AttemptWatchReader
 	db *sqlx.DB
 }
 
 func (r seededReader) Put(t *testing.T, taskID uuid.UUID, attempt int, a model.WatchedAttempt) {
+	t.Helper()
+	r.insert(t, a, attempt, taskID, "production", nil, nil)
+}
+
+// PutLegNode writes a as a row of the validation leg of the release check of
+// releaseID, for the node nodeID, with a task id of its own nothing reads.
+func (r seededReader) PutLegNode(t *testing.T, releaseID, nodeID string, a model.WatchedAttempt) {
+	t.Helper()
+	r.insert(t, a, 0, uuid.New(), "validation", releaseID, nodeID)
+}
+
+// insert writes the deployment a, of mode mode, and its worker's lease.
+func (r seededReader) insert(t *testing.T, a model.WatchedAttempt, attempt int, taskID uuid.UUID, mode string, releaseID, nodeID any) {
 	t.Helper()
 	var worker, status any
 	if a.WorkerID != "" {
@@ -116,9 +129,10 @@ func (r seededReader) Put(t *testing.T, taskID uuid.UUID, attempt int, a model.W
 	if a.CustomerLog != "" {
 		facts = fmt.Sprintf(`{"customer_log": %q, "customer_log_complete": %t}`, a.CustomerLog, a.CustomerLogComplete)
 	}
-	_, err := r.db.Exec(`INSERT INTO deployments (id, task_id, run_id, job_params, next_attempt_at, tenant_id, worker_id, deployed_at, last_report, facts)
-		VALUES ($1, $2, $3, jsonb_build_object('attempt', $4::int, 'job_name', 'dbt-orders'), now(), $5, $6, $7, $8, $9)`,
-		a.ID, taskID, uuid.New(), attempt, a.TenantID, worker, a.AcceptedAt, status, facts)
+	_, err := r.db.Exec(`INSERT INTO deployments (id, task_id, run_id, job_params, next_attempt_at, tenant_id, worker_id, deployed_at,
+		last_report, facts, mode, release_id, node_id)
+		VALUES ($2, $3, $4, jsonb_build_object('attempt', $1::int, 'job_name', 'dbt-orders'), now(), $5, $6, $7, $8, $9, $10, $11, $12)`,
+		attempt, a.ID, taskID, uuid.New(), a.TenantID, worker, a.AcceptedAt, status, facts, mode, releaseID, nodeID)
 	require.NoError(t, err)
 	if a.WorkerID == "" {
 		return

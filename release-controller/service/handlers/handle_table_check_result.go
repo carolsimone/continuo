@@ -30,12 +30,14 @@ type TableAnswer struct {
 }
 
 // ProjectTableCheck is one project's part of a table check result: its Job's
-// outcome ("ok" or "failed"), its log, how long it ran, the Job's own message
+// outcome ("ok" or "failed"), its log, the attempt whose log the customer's
+// bucket holds (AttemptID), how long it ran, the Job's own message
 // when it failed, and its answer for each table it was asked about.
 type ProjectTableCheck struct {
 	Project     string
 	Status      string
 	DBTLogURI   string
+	AttemptID   string
 	DurationMS  int64
 	ErrorDetail string
 	Tables      []TableAnswer
@@ -194,7 +196,8 @@ func tableCheckResults(projects []ProjectTableCheck) []releasecheck.NodeValidati
 	out := make([]releasecheck.NodeValidationResult, len(projects))
 	for i, p := range projects {
 		out[i] = releasecheck.NodeValidationResult{
-			NodeID: p.Project, Status: p.Status, DBTLogURI: p.DBTLogURI, DurationMS: p.DurationMS, Detail: p.ErrorDetail,
+			NodeID: p.Project, Status: p.Status, DBTLogURI: p.DBTLogURI, AttemptID: p.AttemptID, DurationMS: p.DurationMS,
+			Detail: p.ErrorDetail,
 		}
 	}
 	return out

@@ -15,11 +15,13 @@ import (
 )
 
 // WatchedAttempts is a ports.AttemptWatchReader with a way to set what it
-// reads: Put makes a the production attempt number of task, with its
-// worker's lease as a says.
+// reads: Put makes a the production attempt number of task, and PutLegNode
+// the attempt of the node nodeID of a leg of the release check of releaseID,
+// each with its worker's lease as a says.
 type WatchedAttempts interface {
 	ports.AttemptWatchReader
 	Put(t *testing.T, taskID uuid.UUID, attempt int, a model.WatchedAttempt)
+	PutLegNode(t *testing.T, releaseID, nodeID string, a model.WatchedAttempt)
 }
 
 // RunAttemptWatchReaderContract holds the reader newReader builds to the
@@ -72,6 +74,17 @@ func RunAttemptWatchReaderContract(t *testing.T, newReader func(t *testing.T) Wa
 		r.Put(t, taskID, 0, want)
 		got, _, err := r.ProductionAttempt(ctx, taskID, 0)
 		require.NoError(t, err)
+		assert.Equal(t, want, normalize(got))
+	})
+
+	t.Run("a release check leg's node is found by its id, with where the customer's bucket holds its log", func(t *testing.T) {
+		r := newReader(t)
+		want := model.WatchedAttempt{ID: uuid.New(), TenantID: "acme", WorkerID: "w1", Status: pkgmodel.AttemptStatusSucceeded,
+			WorkerUp: true, CustomerLog: "s3://acme-logs/continuo-logs/val-1/a-2/dbt-job.log", CustomerLogComplete: true}
+		r.PutLegNode(t, "rel-1", "e2e_schema.orders", want)
+		got, found, err := r.Attempt(ctx, want.ID)
+		require.NoError(t, err)
+		require.True(t, found)
 		assert.Equal(t, want, normalize(got))
 	})
 

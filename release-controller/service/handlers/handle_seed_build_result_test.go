@@ -247,7 +247,7 @@ func TestHandleSeedBuildResult_KeepsEachNodesDuration(t *testing.T) {
 
 	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
 		ReleaseID: releaseID, Status: "ok",
-		PerNode: []handlers.NodeResult{{NodeID: "seed.core.fx", Status: "ok", DurationMS: 1500}},
+		PerNode: []handlers.NodeResult{{NodeID: "seed.core.fx", Status: "ok", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", DurationMS: 1500}},
 	}))
 
 	var seedBuild []releasecheck.NodeValidationResult
@@ -259,6 +259,7 @@ func TestHandleSeedBuildResult_KeepsEachNodesDuration(t *testing.T) {
 	require.Len(t, seedBuild, 1)
 	assert.Equal(t, "seed.core.fx", seedBuild[0].NodeID)
 	assert.Equal(t, int64(1500), seedBuild[0].DurationMS)
+	assert.Equal(t, "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", seedBuild[0].AttemptID, "the attempt whose log the customer's bucket holds")
 }
 
 func TestHandleSeedBuildResult_FailedRejects(t *testing.T) {

@@ -27,6 +27,7 @@ type tableCheckProjectDTO struct {
 	NodeID      string                  `json:"node_id"`
 	Status      string                  `json:"status"`
 	DBTLogURI   string                  `json:"dbt_log_uri,omitempty"`
+	AttemptID   string                  `json:"attempt_id,omitempty"`
 	DurationMS  int64                   `json:"duration_ms,omitempty"`
 	ErrorDetail string                  `json:"error_detail,omitempty"`
 	Tables      []pkgevents.TableAnswer `json:"tables"`
@@ -42,8 +43,9 @@ func (d tableCheckResultDTO) toInput() handlers.HandleTableCheckResultInput {
 	}
 	for _, p := range d.PerNode {
 		check := handlers.ProjectTableCheck{
-			Project: p.NodeID, Status: p.Status, DBTLogURI: p.DBTLogURI, DurationMS: p.DurationMS, ErrorDetail: p.ErrorDetail,
-			Tables: make([]handlers.TableAnswer, len(p.Tables)),
+			Project: p.NodeID, Status: p.Status, DBTLogURI: p.DBTLogURI, AttemptID: p.AttemptID, DurationMS: p.DurationMS,
+			ErrorDetail: p.ErrorDetail,
+			Tables:      make([]handlers.TableAnswer, len(p.Tables)),
 		}
 		for i, tb := range p.Tables {
 			check.Tables[i] = handlers.TableAnswer{Schema: tb.Schema, Name: tb.Name, Present: tb.Present}
