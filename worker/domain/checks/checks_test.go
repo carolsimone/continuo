@@ -1,6 +1,7 @@
 package checks_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -128,4 +129,61 @@ func TestARefusalNamesTheCheckAndItsProblem(t *testing.T) {
 		checks.RefusalText(checks.Fail(model.WorkerCheckWarehouse, "the login of sales (warehouse) cannot reach the warehouse: refused", at)))
 	assert.Equal(t, "worker not ready, check images has not run to its end yet",
 		checks.RefusalText(checks.NewBoard().Results()[1]))
+}
+
+// The policy file check passes while the worker holds a file it can follow,
+// and fails naming why it holds none.
+func TestThePolicyFileCheckNamesWhyTheWorkerHoldsNoFile(t *testing.T) {
+	assert.Equal(t, checks.Pass(model.WorkerCheckPolicyFile, time.Time{}), checks.PolicyFile(nil))
+	assert.Equal(t, checks.Fail(model.WorkerCheckPolicyFile, "the policy file is not signed by the tenant's key", time.Time{}),
+		checks.PolicyFile(errors.New("the policy file is not signed by the tenant's key")))
+}
+
+// Blocker names the same check Judge does, in every state of the board and
+// the other checks, so the attempt owner refuses a Run for the check the
+// connector reports.
+func TestTheBlockerIsTheCheckJudgeNames(t *testing.T) {
+	failedWarehouse := checks.NewBoard()
+	passAll(&failedWarehouse)
+	failedWarehouse.End(checks.Fail(model.WorkerCheckWarehouse, "cannot reach", at))
+	halfChecked := checks.NewBoard()
+	halfChecked.End(checks.Pass(model.WorkerCheckKubernetesPermissions, at))
+	halfChecked.End(checks.Fail(model.WorkerCheckQuota, "no room", at))
+	for name, tc := range map[string]struct {
+		board  checks.Board
+		others []checks.Result
+		want   model.WorkerCheck
+	}{
+		"a new board":                         {board: checks.NewBoard(), want: model.WorkerCheckKubernetesPermissions},
+		"a board checked in part":             {board: halfChecked, want: model.WorkerCheckImages},
+		"a ready worker whose re-check fails": {board: failedWarehouse},
+		"a ready worker whose bucket fails": {board: failedWarehouse, others: []checks.Result{
+			checks.Pass(model.WorkerCheckPolicyFile, at), checks.Fail(model.WorkerCheckLogBucket, "denied", at)}, want: model.WorkerCheckLogBucket},
+		"a start-up check before the clock": {board: halfChecked, others: []checks.Result{
+			checks.Fail(model.WorkerCheckClock, "off", at)}, want: model.WorkerCheckImages},
+		"a proven board with no checks": {board: checks.ProvenBoard(), others: []checks.Result{
+			checks.Fail(model.WorkerCheckPolicyFile, "missing", at)}, want: model.WorkerCheckPolicyFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			blocker, blocked := checks.Blocker(tc.board, tc.others...)
+			report := checks.Judge(tc.board, tc.others...)
+			assert.Equal(t, tc.want, blocker.Check)
+			assert.Equal(t, tc.want != "", blocked)
+			assert.Equal(t, report.Blocker, blocker)
+			assert.Equal(t, !report.Ready, blocked)
+		})
+	}
+}
+
+// The attempt owner judges every Run, so Blocker allocates nothing.
+func TestTheBlockerAllocatesNothing(t *testing.T) {
+	b := checks.NewBoard()
+	passAll(&b)
+	bucket, policy := checks.Pass(model.WorkerCheckLogBucket, at), checks.PolicyFile(nil)
+	allocs := testing.AllocsPerRun(100, func() {
+		if _, blocked := checks.Blocker(b, bucket, policy); blocked {
+			t.Fatal("a proven board with passing checks blocks nothing")
+		}
+	})
+	assert.Zero(t, allocs)
 }

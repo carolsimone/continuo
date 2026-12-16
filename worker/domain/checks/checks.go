@@ -22,13 +22,6 @@ import (
 // NotCheckedYet is the problem of a check that has not run yet.
 const NotCheckedYet = "not checked yet"
 
-// Result returns the last result of check c on the board, and false when the
-// board holds no such check.
-func (b Board) Result(c model.WorkerCheck) (Result, bool) {
-	r, ok := b.results[c]
-	return r, ok
-}
-
 // Result is the last result of one check.
 type Result struct {
 	Check model.WorkerCheck
@@ -51,6 +44,17 @@ func Pass(c model.WorkerCheck, at time.Time) Result {
 // Fail is the result of check c that failed at at for problem.
 func Fail(c model.WorkerCheck, problem string, at time.Time) Result {
 	return Result{Check: c, Problem: problem, CheckedAt: at}
+}
+
+// PolicyFile is the result of the policy file check: passed when the worker
+// holds a policy file it can follow (problem nil), failed naming problem
+// otherwise. It ran when the policy port last read the file, so it carries
+// no time.
+func PolicyFile(problem error) Result {
+	if problem != nil {
+		return Fail(model.WorkerCheckPolicyFile, problem.Error(), time.Time{})
+	}
+	return Pass(model.WorkerCheckPolicyFile, time.Time{})
 }
 
 // StartUpChecks are the start-up checks, in vocabulary order.
@@ -119,6 +123,13 @@ func (b *Board) End(r Result) {
 // worker from taking work.
 func (b Board) Proven() bool { return b.proven }
 
+// Result returns the last result of check c on the board, and false when the
+// board holds no such check.
+func (b Board) Result(c model.WorkerCheck) (Result, bool) {
+	r, ok := b.results[c]
+	return r, ok
+}
+
 // Results are the board's results, in vocabulary order.
 func (b Board) Results() []Result {
 	out := make([]Result, 0, len(b.results))
@@ -153,9 +164,8 @@ type Report struct {
 
 // Judge returns the report of the start-up checks of board beside others, the
 // results of the checks that keep the worker from taking work whenever they
-// fail (the customer's bucket, the policy file and the clock). A failed
-// start-up check keeps the worker from taking work only while board is not
-// proven. Results lists every result in vocabulary order.
+// fail (the customer's bucket, the policy file and the clock): its blocker is
+// the one Blocker names, and Results lists every result in vocabulary order.
 func Judge(board Board, others ...Result) Report {
 	all := append(board.Results(), others...)
 	ordered := make([]Result, 0, len(all))
@@ -166,15 +176,27 @@ func Judge(board Board, others ...Result) Report {
 			}
 		}
 	}
-	report := Report{Ready: true, Results: ordered}
-	for _, r := range ordered {
-		if r.Passed || (StartUp(r.Check) && board.Proven()) {
-			continue
+	blocker, blocked := Blocker(board, others...)
+	return Report{Ready: !blocked, Blocker: blocker, Results: ordered}
+}
+
+// Blocker returns the first check, in vocabulary order, that keeps the worker
+// from taking work, and false while none does: a failed start-up check of
+// board while board is not proven, or a failed check among others. It
+// allocates nothing, as the attempt owner judges every Run with it.
+func Blocker(board Board, others ...Result) (Result, bool) {
+	blocks := func(r Result) bool { return !r.Passed && !(StartUp(r.Check) && board.proven) }
+	for _, c := range model.WorkerChecks() {
+		if r, ok := board.results[c]; ok && blocks(r) {
+			return r, true
 		}
-		report.Ready, report.Blocker = false, r
-		break
+		for _, r := range others {
+			if r.Check == c && blocks(r) {
+				return r, true
+			}
+		}
 	}
-	return report
+	return Result{}, false
 }
 
 // RefusalText is the text of a not_ready refusal while r keeps the worker

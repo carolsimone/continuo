@@ -698,7 +698,7 @@ const (
 	WorkerRefusalMaskMissing WorkerRefusal = "mask_missing"
 	// WorkerRefusalPolicyRefused — a container of the recipe that carries a secret role breaks the customer's policy file (the ConfigMap WORKER_POLICY_CONFIGMAP names) - the file names no such role, lists neither the container's image nor its command for it, or the container runs its image's own command - so the worker creates no Job.
 	WorkerRefusalPolicyRefused WorkerRefusal = "policy_refused"
-	// WorkerRefusalNotReady — the worker is not ready to take work - one of its checks (a worker_check word) failed, such as a start-up check that has not passed since the worker started, its customer's bucket that cannot be written or its policy file that is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
+	// WorkerRefusalNotReady — the worker is not ready to take work - one of its checks (a worker_check word) failed, such as a start-up check that failed before every start-up check had passed at once since the worker started, its customer's bucket that cannot be written or its policy file that is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
 	WorkerRefusalNotReady WorkerRefusal = "not_ready"
 )
 
@@ -1435,7 +1435,7 @@ const (
 	FailureReasonJobMissing FailureReason = "job_missing"
 	// FailureReasonWorkerOffline — the worker could not take the attempt's Run in time - it had no connection at the Run's start-by time, it did not answer the Run sent to it within 30 seconds of its start-by time, or the Run reached it after its start-by time - so no Job of it starts late; run-controller retries it like any infrastructure failure.
 	FailureReasonWorkerOffline FailureReason = "worker_offline"
-	// FailureReasonWorkerNotReady — the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock, or its policy file was missing or could not be read), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
+	// FailureReasonWorkerNotReady — the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock, or one of its checks kept it from work, such as a start-up check, its customer's bucket or its policy file), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
 	FailureReasonWorkerNotReady FailureReason = "worker_not_ready"
 	// FailureReasonControlPlaneUnavailable — continuo's control plane could not deliver the attempt's Run within 30 seconds of its start-by time (the worker was connected but no execution-controller instance sent the Run, the instance holding the worker's connection stopped without closing it, or execution-controller or Postgres was down when the Run was due); run-controller retries it without counting it against the task's retry budget.
 	FailureReasonControlPlaneUnavailable FailureReason = "control_plane_unavailable"

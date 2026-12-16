@@ -280,9 +280,10 @@ func (p WarehousePlan) Created(o JobOutcome) bool {
 // WarehouseProblem is why the warehouse check failed, given how its Jobs
 // ended, or the empty text when every login reached the warehouse and, when
 // the plan is Shared, built its table: one sentence per login that failed,
-// naming every project and role that maps it. create and drop are the
-// creator's Jobs (zero when the plan is not Shared); logins are the outcomes
-// of LoginJob, in its order.
+// naming every project and role that maps it, and, when the creator built no
+// table, a sentence that the logins' sharing of the candidate schemas is
+// not checked. create and drop are the creator's Jobs (zero when the plan is
+// not Shared); logins are the outcomes of LoginJob, in its order.
 func (p WarehousePlan) WarehouseProblem(create JobOutcome, logins []JobOutcome, drop JobOutcome) string {
 	var problems []string
 	schema := p.w.Schema()

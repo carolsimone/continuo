@@ -9,6 +9,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/checks"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports/accesstest"
 	"github.com/carolsimone/continuo/worker/service/ports/checkjobstest"
@@ -143,4 +144,38 @@ func TestAHeldRunIsAnsweredBeforeItsStartByTime(t *testing.T) {
 	require.NotNil(t, p.Progress)
 	assert.Equal(t, uint64(2), p.Progress.AcceptedIntent, "once the checks passed, the held Run is taken")
 	assert.True(t, r.jobs.holds("job-2"))
+}
+
+// When a held Run's start-by time comes, the owner acts on every intent held
+// before it too, in number order, and keeps holding the intents after it.
+func TestTheIntentsHeldBeforeAnUrgentRunAreActedOnWithItInOrder(t *testing.T) {
+	jobs := checkjobstest.NewFake()
+	release := jobs.Hold()
+	t.Cleanup(release)
+	checksSvc := startUpChecks(t, jobs, time.Hour)
+	r := startWith(t, newFakeJobs(), attempts.Config{FirstChecksWait: time.Hour, StartByMargin: 100 * time.Millisecond},
+		attempts.WithStartUpChecks(checksSvc))
+
+	first := run(1, "a-1", "job-1")
+	first.Run.StartBy = time.Now().Add(time.Hour)
+	urgent := run(2, "a-2", "job-2")
+	urgent.Run.StartBy = time.Now().Add(400 * time.Millisecond)
+	after := run(3, "a-3", "job-3")
+	after.Run.StartBy = time.Now().Add(time.Hour)
+	for _, in := range []protocol.Intent{first, urgent, after} {
+		require.NoError(t, r.owner.Take(context.Background(), in))
+	}
+
+	assert.Equal(t, "a-1", r.nextExit(t).Attempt, "the Run held before the urgent one is acted on first")
+	rec := r.nextExit(t)
+	assert.Equal(t, "a-2", rec.Attempt)
+	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
+
+	r.nothingFor(t, 200*time.Millisecond)
+	assert.False(t, r.jobs.holds("job-3"), "the Run held after the urgent one is still held")
+	release()
+	p := r.next(t)
+	require.NotNil(t, p.Progress)
+	assert.Equal(t, uint64(3), p.Progress.AcceptedIntent, "once the checks passed, the Run held after is taken")
+	assert.True(t, r.jobs.holds("job-3"))
 }

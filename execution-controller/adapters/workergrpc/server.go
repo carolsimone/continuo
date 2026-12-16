@@ -674,23 +674,22 @@ func (s *Server) report(ctx context.Context, log *slog.Logger, conn *workerconn.
 
 // checksFromProto reads c: its clock offset is unknown when the worker has
 // measured none, and a result's time is zero while its check has not run. A
-// result that names no check of the worker_check vocabulary is left out.
+// result that names no check of the worker_check vocabulary, and a second
+// result of a check, are left out (OneResultPerCheck).
 func checksFromProto(c *workerv1.CheckResults) domain.CheckReport {
 	r := domain.CheckReport{Ready: c.GetReady(), FailedCheck: c.GetFailedCheck()}
 	if c.GetClockOffset() != nil {
 		r.ClockOffset = domain.ClockOffset{Seconds: c.GetClockOffset().AsDuration().Seconds(), Known: true}
 	}
+	var results []domain.CheckResult
 	for _, res := range c.GetResults() {
-		check := model.WorkerCheck(res.GetCheck())
-		if !check.IsValid() {
-			continue
-		}
-		out := domain.CheckResult{Check: check, Passed: res.GetPassed(), Problem: res.GetProblem(), Running: res.GetRunning()}
+		out := domain.CheckResult{Check: model.WorkerCheck(res.GetCheck()), Passed: res.GetPassed(), Problem: res.GetProblem(), Running: res.GetRunning()}
 		if res.GetCheckedAt() != nil {
 			out.CheckedAt = res.GetCheckedAt().AsTime()
 		}
-		r.Checks = append(r.Checks, out)
+		results = append(results, out)
 	}
+	r.Checks = domain.OneResultPerCheck(results)
 	return r
 }
 

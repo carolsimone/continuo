@@ -566,8 +566,9 @@ stream:
   `clock_off` (the worker's clock is more than 10 seconds off the database's,
   read as `worker_not_ready`, `infra`, or as stopped when a stop was asked
   for), `not_ready` (one of the worker's checks keeps it from work: a
-  start-up check that has not passed since it started, its customer's
-  bucket or its policy file, the text naming the `worker_check`, read as
+  start-up check that failed before every start-up check had passed at
+  once since the worker started, its customer's bucket or its policy
+  file, the text naming the `worker_check`, read as
   `worker_not_ready`, `infra`, or as stopped when a stop was asked for),
   `image_without_digest` (an image of the recipe is named by no
   sha256 digest), `image_not_allowed` (an image of the recipe lies under none

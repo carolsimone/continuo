@@ -821,15 +821,12 @@ func (c *Connector) noteClock(dbTime time.Time) protocol.CheckResults {
 // says, the policy file as the policy port holds it and the clock, judged
 // together (checks.Judge).
 func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
-	policyFile := checks.Pass(pkgmodel.WorkerCheckPolicyFile, time.Time{})
-	if _, err := c.policy.Current(); err != nil {
-		policyFile = checks.Fail(pkgmodel.WorkerCheckPolicyFile, err.Error(), time.Time{})
-	}
+	_, policyProblem := c.policy.Current()
 	clockCheck := checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})
 	if r.Off() {
 		clockCheck = checks.Fail(pkgmodel.WorkerCheckClock, "the clock is "+r.String()+", more than "+workerprotocol.ClockOffsetLimit.String()+" off", time.Time{})
 	}
-	report := checks.Judge(c.startUp.Board(), c.bucket.Result(), policyFile, clockCheck)
+	report := checks.Judge(c.startUp.Board(), c.bucket.Result(), checks.PolicyFile(policyProblem), clockCheck)
 	return protocol.CheckResults{Ready: report.Ready, FailedCheck: string(report.Blocker.Check),
 		ClockOffset: r.Offset, ClockOffsetKnown: r.Known, Results: report.Results}
 }

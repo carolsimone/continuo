@@ -25,9 +25,11 @@ type Namespace interface {
 	// Quota creates the ResourceQuota name with the limits hard, of which
 	// Kubernetes counts used, by resource ("pods", "count/jobs.batch").
 	Quota(t testing.TB, name string, hard, used map[string]int64)
-	// OwnJob creates a Job of the worker, with its running pod: one of an
-	// attempt, or, with check true, a check Job.
-	OwnJob(t testing.TB, check bool)
+	// OwnJob creates a Job of one of the worker's attempts, with its running
+	// pod.
+	OwnJob(t testing.TB)
+	// OwnCheckJob creates one of the worker's check Jobs, with its running pod.
+	OwnCheckJob(t testing.TB)
 }
 
 // RunContract holds the namespace newNamespace builds, with no ResourceQuota
@@ -63,8 +65,8 @@ func RunContract(t *testing.T, newNamespace func(t *testing.T) Namespace) {
 	})
 	t.Run("every limit on pods and Jobs is read with its use and the worker's own share", func(t *testing.T) {
 		n := newNamespace(t)
-		n.OwnJob(t, false)
-		n.OwnJob(t, true)
+		n.OwnJob(t)
+		n.OwnCheckJob(t)
 		n.Quota(t, "team", map[string]int64{"pods": 10, "count/jobs.batch": 20, "requests.cpu": 4},
 			map[string]int64{"pods": 3, "count/jobs.batch": 2})
 		quotas, err := n.Quotas(ctx)
@@ -160,7 +162,13 @@ func (f *Fake) Quota(_ testing.TB, name string, hard, used map[string]int64) {
 }
 
 // OwnJob implements Namespace.
-func (f *Fake) OwnJob(testing.TB, bool) {
+func (f *Fake) OwnJob(testing.TB) { f.own() }
+
+// OwnCheckJob implements Namespace.
+func (f *Fake) OwnCheckJob(testing.TB) { f.own() }
+
+// own counts one more Job of the worker's own, with its pod.
+func (f *Fake) own() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ownJobs++

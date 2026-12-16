@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -73,4 +74,22 @@ func TestStatus_LeaseAge(t *testing.T) {
 
 	_, ok = workerconn.Status{}.LeaseAge(now)
 	assert.False(t, ok)
+}
+
+// A report keeps one result per check, the first the worker sent, and drops
+// a word outside the worker_check vocabulary: a second result of a check
+// would export the same metric series twice and fail every scrape.
+func TestOneResultPerCheck_KeepsTheFirstResultOfEachKnownCheck(t *testing.T) {
+	at := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	got := workerconn.OneResultPerCheck([]workerconn.CheckResult{
+		{Check: model.WorkerCheckWarehouse, Problem: "the login of sales cannot reach the warehouse", CheckedAt: at},
+		{Check: "no_such_check", Passed: true},
+		{Check: model.WorkerCheckImages, Passed: true, CheckedAt: at},
+		{Check: model.WorkerCheckWarehouse, Passed: true, CheckedAt: at},
+	})
+	assert.Equal(t, []workerconn.CheckResult{
+		{Check: model.WorkerCheckWarehouse, Problem: "the login of sales cannot reach the warehouse", CheckedAt: at},
+		{Check: model.WorkerCheckImages, Passed: true, CheckedAt: at},
+	}, got)
+	assert.Nil(t, workerconn.OneResultPerCheck(nil))
 }

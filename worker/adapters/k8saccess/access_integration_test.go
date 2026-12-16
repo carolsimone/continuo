@@ -78,13 +78,20 @@ func (n *namespace) Quota(t testing.TB, name string, hard, used map[string]int64
 	require.NoError(t, err)
 }
 
-func (n *namespace) OwnJob(t testing.TB, check bool) {
+func (n *namespace) OwnJob(t testing.TB) {
+	t.Helper()
+	n.ownJob(t, "own", map[string]string{recipe.WorkerLabel: "worker"})
+}
+
+func (n *namespace) OwnCheckJob(t testing.TB) {
+	t.Helper()
+	n.ownJob(t, "own-check", map[string]string{checks.JobLabel: "worker"})
+}
+
+// ownJob creates the Job name with labels, and its running pod.
+func (n *namespace) ownJob(t testing.TB, name string, labels map[string]string) {
 	t.Helper()
 	ctx := context.Background()
-	labels, name := map[string]string{recipe.WorkerLabel: "worker"}, "own"
-	if check {
-		labels, name = map[string]string{checks.JobLabel: "worker"}, "own-check"
-	}
 	noToken := false
 	spec := corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, ServiceAccountName: "continuo-job", AutomountServiceAccountToken: &noToken,
 		Containers: []corev1.Container{{Name: "main", Image: "busybox"}}}

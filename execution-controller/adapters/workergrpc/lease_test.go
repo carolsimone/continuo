@@ -426,6 +426,7 @@ func TestACheckRequestReachesTheWorkerAndItsNewResultsAreStored(t *testing.T) {
 			{Check: "kubernetes_permissions", Passed: true, CheckedAt: timestamppb.New(at)},
 			{Check: "warehouse", Problem: "the login of sales (warehouse) cannot reach the warehouse", CheckedAt: timestamppb.New(at)},
 			{Check: "no_such_check", Passed: true},
+			{Check: "warehouse", Passed: true, CheckedAt: timestamppb.New(at)},
 		}}}}))
 	require.Eventually(t, func() bool {
 		statuses, _, err := postgres.NewWorkerConnectionRepository(db).Statuses(ctx)
@@ -436,5 +437,5 @@ func TestACheckRequestReachesTheWorkerAndItsNewResultsAreStored(t *testing.T) {
 	assert.Equal(t, []domain.CheckResult{
 		{Check: model.WorkerCheckKubernetesPermissions, Passed: true, CheckedAt: at},
 		{Check: model.WorkerCheckWarehouse, Problem: "the login of sales (warehouse) cannot reach the warehouse", CheckedAt: at},
-	}, statuses[0].Checks, "a check of no worker_check word is left out")
+	}, statuses[0].Checks, "a check of no worker_check word, and a second result of a check, are left out")
 }

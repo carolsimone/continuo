@@ -42,6 +42,22 @@ type CheckResult struct {
 	Running bool
 }
 
+// OneResultPerCheck is results with one result per check: the first the
+// worker sent of each word of the worker_check vocabulary, in the order it
+// sent them. A word outside the vocabulary and a second result of a check
+// are left out, so each check is stored, shown and exported once.
+func OneResultPerCheck(results []CheckResult) []CheckResult {
+	var out []CheckResult
+	seen := map[model.WorkerCheck]bool{}
+	for _, r := range results {
+		if !r.Check.IsValid() || seen[r.Check] {
+			continue
+		}
+		seen[r.Check] = true
+		out = append(out, r)
+	}
+	return out
+}
 
 // DisconnectReason is why a worker's connection ended, as the
 // execution-controller instance that held it saw it.

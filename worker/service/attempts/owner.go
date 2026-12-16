@@ -70,9 +70,10 @@ type Config struct {
 	StopWarn time.Duration
 	// FirstChecksWait is the longest the owner holds the intents that arrive
 	// while the first run of the worker's start-up checks goes on. Default 3
-	// minutes. It stops holding StartByMargin before the earliest start-by
-	// time of a Run it holds, default 5 seconds, so a held Run is answered
-	// before its start-by time.
+	// minutes. StartByMargin before the start-by time of a Run it holds,
+	// default 5 seconds, it acts on that Run and every intent held before it,
+	// and keeps holding the rest, so a held Run is answered before its
+	// start-by time.
 	FirstChecksWait time.Duration
 	StartByMargin   time.Duration
 }
@@ -493,8 +494,9 @@ func (o *Owner) actOnIntents(ctx context.Context) {
 // StartByMargin is answered before it: the owner acts on that Run and every
 // intent taken before it, in number order, refusing the Run not_ready, naming
 // the check that has not ended, while the checks still run, and holds the
-// rest. Taking them keeps the queue free, so the connector never waits on it.
-// It acts on nothing once ctx ended.
+// rest. Taking intents while the checks run keeps the queue free, so the
+// connector does not wait on it; while it acts on held intents it takes none,
+// as when it acts on any intent. It acts on nothing once ctx ended.
 func (o *Owner) holdUntilChecked(ctx context.Context) {
 	first := o.startUp.FirstRun()
 	select {
@@ -640,17 +642,15 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		return
 	}
 	file, missing := o.policy.Current()
-	policyFile := checks.Pass(pkgmodel.WorkerCheckPolicyFile, time.Time{})
-	if missing != nil {
-		policyFile = checks.Fail(pkgmodel.WorkerCheckPolicyFile, missing.Error(), time.Time{})
-	}
-	// The connector reports the same judgement (checks.Judge), so the check a
-	// refusal names is the worker's reported failed check.
-	if report := checks.Judge(o.startUp.Board(), o.bucket.Result(), policyFile); !report.Ready {
+	// The connector reports the same judgement (checks.Judge names the check
+	// checks.Blocker names), with the clock last, which is refused above as
+	// clock_off: while the clock is within its limit, a not_ready refusal
+	// names the check the worker reports failed.
+	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), checks.PolicyFile(missing)); blocked {
 		recordLog.Warn("Refusing a Run while one of the worker's checks keeps it from taking work", "event", eventRecipeRefused,
-			"rule", pkgmodel.WorkerRefusalNotReady, "check", string(report.Blocker.Check), "problem", report.Blocker.Problem)
+			"rule", pkgmodel.WorkerRefusalNotReady, "check", string(blocker.Check), "problem", blocker.Problem)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
-			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(report.Blocker)})
+			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(blocker)})
 		return
 	}
 	if now := o.now(); !run.StartBy.IsZero() && now.After(run.StartBy) {

@@ -22,6 +22,10 @@ const (
 	checksLockedProject   = "svc-py-mismatch-e2e"
 )
 
+// unbrokenStartUpChecks are the start-up checks the test leaves passing while
+// it breaks the warehouse logins.
+var unbrokenStartUpChecks = []model.WorkerCheck{model.WorkerCheckKubernetesPermissions, model.WorkerCheckImages, model.WorkerCheckQuota}
+
 // storedCheck is one check result as execution-controller stored it from the
 // worker's last report (worker_connections.checks).
 type storedCheck struct {
@@ -139,13 +143,15 @@ func TestE2E_Worker_StartUpChecksHoldWorkUntilTheyPass(t *testing.T) {
 			return false, err
 		}
 		reported, warehouse = checks, checks[string(model.WorkerCheckWarehouse)]
-		for _, c := range []model.WorkerCheck{model.WorkerCheckKubernetesPermissions, model.WorkerCheckImages, model.WorkerCheckQuota} {
+		for _, c := range unbrokenStartUpChecks {
 			if r := checks[string(c)]; r.CheckedAt == nil || r.Running {
 				return false, nil
 			}
 		}
 		return !ready && failed == string(model.WorkerCheckWarehouse) && warehouse.CheckedAt != nil && !warehouse.Running, nil
-	}, func() string { return fmt.Sprintf("the restarted worker never reported its first run of checks, the warehouse's failed: %+v", reported) })
+	}, func() string {
+		return fmt.Sprintf("the restarted worker never reported its first run of checks, the warehouse's failed: %+v", reported)
+	})
 	for _, want := range []string{
 		"the login of " + checksLockedProject + " (warehouse) cannot reach the warehouse", "password authentication failed",
 		"the login of " + checksUnsharedProject + " (warehouse_verify) cannot build a table in candidate schema _candidate_worker_worker",
@@ -154,7 +160,7 @@ func TestE2E_Worker_StartUpChecksHoldWorkUntilTheyPass(t *testing.T) {
 		require.Contains(t, warehouse.Problem, want, "the warehouse check names each broken login and why")
 	}
 	require.NotContains(t, warehouse.Problem, "local-", "no password reaches continuo")
-	for _, c := range []model.WorkerCheck{model.WorkerCheckKubernetesPermissions, model.WorkerCheckImages, model.WorkerCheckQuota} {
+	for _, c := range unbrokenStartUpChecks {
 		require.True(t, reported[string(c)].Passed, "%s passes: %+v", c, reported[string(c)])
 	}
 	pods := workerPods(t, ctx)
