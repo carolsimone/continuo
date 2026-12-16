@@ -184,6 +184,17 @@ type Incoming struct {
 	Heartbeat   *Heartbeat
 	Certificate *Certificate
 	Leave       *Leave
+	ReadLog     *ReadLog
+}
+
+// ReadLog asks the worker for the full log of one attempt, which lies in the
+// customer's bucket at Location, the address the attempt's exit record named
+// (attempt.Record.CustomerLog). The worker answers on Deliver, naming
+// Request; nothing of the log is stored.
+type ReadLog struct {
+	Request  string
+	Attempt  string
+	Location string
 }
 
 // Registered is the certificate a registration gave the worker, the tenant it

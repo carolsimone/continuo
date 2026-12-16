@@ -124,6 +124,11 @@ type Owner struct {
 	// live follows what the containers of the held attempts print, for the
 	// people who watch an attempt live.
 	live ports.LiveOutput
+	// copies writes the full log of every container of the held attempts
+	// into the customer's bucket, and bucket is the check of that bucket,
+	// whose failure makes the worker refuse every new Run not_ready.
+	copies ports.LogCopies
+	bucket ports.Check
 
 	intents chan protocol.Intent
 	out     chan protocol.Outgoing
@@ -229,12 +234,23 @@ func WithPolicy(p ports.Policy) Option { return func(o *Owner) { o.policy = p } 
 // its own logger.
 func WithRecord(l *slog.Logger) Option { return func(o *Owner) { o.record = l } }
 
+// WithLogCopies writes the full log of every container of the attempts into
+// the customer's bucket through c, and names the attempt's log there on its
+// exit record. Without it no record names a log in the customer's bucket.
+func WithLogCopies(c ports.LogCopies) Option { return func(o *Owner) { o.copies = c } }
+
+// WithBucketCheck refuses every Run that is not sent again as not_ready,
+// naming the check and its problem, while check fails (start-up check 6:
+// the customer's bucket cannot be written).
+func WithBucketCheck(check ports.Check) Option { return func(o *Owner) { o.bucket = check } }
+
 // WithRefusals counts on r every Run the owner refuses, by its rule.
 func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals = r } }
 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
 	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, live: noLiveOutput{},
+		copies: noLogCopies{}, bucket: noCheck{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
 	for _, opt := range opts {
@@ -259,6 +275,21 @@ func (noPolicy) Current() (policy.File, error) {
 }
 
 func (noPolicy) Changed() <-chan struct{} { return nil }
+
+// noLogCopies is the bucket copy service of an owner given none: it copies
+// nothing.
+type noLogCopies struct{}
+
+func (noLogCopies) Seen(context.Context, string, string, attempt.Observation) {}
+func (noLogCopies) Copied(context.Context, string, string) (string, bool)     { return "", false }
+func (noLogCopies) Release(string)                                            {}
+
+// noCheck is the bucket check of an owner given none: it always passes.
+type noCheck struct{}
+
+func (noCheck) Name() string             { return ports.BucketCheck }
+func (noCheck) Problem() error           { return nil }
+func (noCheck) Changed() <-chan struct{} { return nil }
 
 // noRefusals counts nothing.
 type noRefusals struct{}
@@ -502,6 +533,13 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		recordLog.Warn("Refusing a Run while the worker has no policy file", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalNotReady, "problem", missing.Error())
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: "worker not ready, check " + ports.PolicyCheck + " failed: " + missing.Error()})
+		return
+	}
+	if problem := o.bucket.Problem(); problem != nil {
+		recordLog.Warn("Refusing a Run while the customer's bucket cannot be written", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalNotReady,
+			"check", o.bucket.Name(), "problem", problem.Error())
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: "worker not ready, check " + o.bucket.Name() + " failed: " + problem.Error()})
 		return
 	}
 	if now := o.now(); !run.StartBy.IsZero() && now.After(run.StartBy) {
@@ -813,6 +851,7 @@ func (o *Owner) check(ctx context.Context, name string) {
 		o.mu.Unlock()
 	}
 	o.live.Seen(ctx, h.attempt, obs)
+	o.copies.Seen(ctx, h.attempt, h.name, obs)
 	if since, started := obs.MainRunningSince(); started {
 		o.reportRunning(h, mainName(obs), since)
 	}
@@ -949,13 +988,17 @@ func mainName(obs attempt.Observation) string {
 	return ""
 }
 
-// finish delivers the log and the outputs of an attempt that ended, side by
+// finish hands over the outputs of an attempt that ended and, when it failed
+// (attempt.Record.Failed), continuo's copy of its log (attempt.FailedCopy),
+// waits for the customer's copy of its log to land in the bucket, all side by
 // side, seals its exit record on its Job (when the Job still exists) and
 // sends it. The log is the one that stands for the attempt's
 // (attempt.Observation.LogContainer): the recipe's main container's, or,
 // when it never started, the log of the init container that failed; the
-// record's result block and last lines come from it. A log or an output that
-// cannot be stored within StoreWait is left out, and the record says so. The
+// record's result block and last lines come from it, and the record names
+// its copy in the customer's bucket and whether that copy is complete. A log
+// or an output that cannot be stored within StoreWait is left out, and the
+// record says so. The
 // record's result block is the main container's alone. Each init container that ran has its log read for the
 // result block it printed, which travels on its end in the record; the
 // stage-in step's log says what became of each input, and the stage-out
@@ -1003,21 +1046,37 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 		// init container's block travels on its end.
 		block = ""
 	}
-	// The log and the outputs are handed over side by side within one
-	// StoreWait, so a log that cannot be stored leaves the outputs their time.
+	// continuo's copy of a failed attempt's log, the outputs and the
+	// customer's copy of the log are waited for side by side within one
+	// StoreWait, so one that cannot be stored leaves the others their time.
+	failed := attempt.Record{Ending: ending, Containers: ends}.Failed()
 	storeCtx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)
 	defer cancel()
-	var location string
-	delivered := make(chan struct{})
+	var location, customerLog string
+	var customerLogComplete bool
+	delivered, copied := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(delivered)
-		location = o.deliver(storeCtx, h, log)
+		if failed {
+			location = o.deliver(storeCtx, h, attempt.FailedCopy(log))
+		}
+	}()
+	go func() {
+		defer close(copied)
+		if logContainer != "" {
+			customerLog, customerLogComplete = o.copies.Copied(storeCtx, h.attempt, logContainer)
+		}
 	}()
 	files = append(files, o.storeOutputs(storeCtx, h, obs)...)
 	<-delivered
+	<-copied
+	if customerLog != "" && !customerLogComplete {
+		o.logger.Warn("The customer's bucket does not hold the attempt's whole log; its exit record says so", "job_name", h.name,
+			"location", customerLog)
+	}
 	rec := attempt.Record{Attempt: h.attempt, Intent: h.intent, Ending: ending, Refusal: refusal, PlatformText: text,
 		Containers: ends, LogLocation: location, ResultBlock: block, LastLines: last,
-		JobSucceeded: obs.JobSucceeded, Files: files}
+		JobSucceeded: obs.JobSucceeded, Files: files, CustomerLog: customerLog, CustomerLogComplete: customerLogComplete}
 	if logContainer != "" {
 		rec.Output = []attempt.OutputTotal{{Container: logContainer, Bytes: uint64(len(log)), Complete: complete}}
 	}
@@ -1051,6 +1110,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	o.unstored[h.attempt] = &unstored{record: rec, job: job}
 	o.mu.Unlock()
 	o.live.Release(h.attempt)
+	o.copies.Release(h.attempt)
 	o.logger.Info("Attempt ended", "job_name", h.name, "attempt", h.attempt, "ending", ending, "digest", rec.Digest)
 	o.emit(protocol.Outgoing{Exit: &rec})
 }
@@ -1110,7 +1170,8 @@ func (o *Owner) storeOutputs(ctx context.Context, h *held, obs attempt.Observati
 	return ends
 }
 
-// deliver hands execution-controller the attempt's log, trying again until
+// deliver hands execution-controller continuo's copy of the attempt's log,
+// trying again until
 // it is stored, refused, or ctx ends (StoreWait), and returns where it was
 // stored (empty when it was not).
 func (o *Owner) deliver(ctx context.Context, h *held, log string) string {

@@ -680,7 +680,7 @@ func TestAnAttemptIsFollowedToItsSealedRecord(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerEndingNone, rec.Ending)
 	assert.Equal(t, uint64(1), rec.Intent)
 	assert.Equal(t, "logs/a-1.log", rec.LogLocation)
-	assert.Equal(t, log, r.files.logs["a-1"], "the full log is delivered")
+	assert.Equal(t, attempt.FailedCopy(log), r.files.logs["a-1"], "continuo's copy of the failed log is delivered, its row dump cut")
 	assert.Contains(t, rec.LastLines, "more rows like these were cut")
 	assert.Contains(t, rec.LastLines, "Database Error: division by zero")
 	require.NotNil(t, r.jobs.job("job-1").sealed, "sealed before it was sent")

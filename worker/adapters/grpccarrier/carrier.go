@@ -387,6 +387,9 @@ func (s *stream) Recv() (protocol.Incoming, error) {
 		return protocol.Incoming{Leave: &protocol.Leave{ReconnectAfter: l.GetReconnectAfter().AsDuration(), Reason: l.GetReason()}}, nil
 	case m.GetCertificate() != nil:
 		return certificateFromProto(m.GetCertificate()), nil
+	case m.GetReadLog() != nil:
+		r := m.GetReadLog()
+		return protocol.Incoming{ReadLog: &protocol.ReadLog{Request: r.GetRequest(), Attempt: r.GetAttempt(), Location: r.GetLocation()}}, nil
 	}
 	return protocol.Incoming{}, nil
 }

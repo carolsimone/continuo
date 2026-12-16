@@ -12,6 +12,7 @@ import (
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/worker/config"
 	"github.com/carolsimone/continuo/worker/domain/imageref"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
@@ -36,6 +37,11 @@ func setRequired(t *testing.T) {
 	t.Setenv("WORKER_ALLOWED_IMAGES", "ghcr.io/carolsimone,acme")
 	t.Setenv("WORKER_SECRET_ROLES", "")
 	t.Setenv("WORKER_POLICY_CONFIGMAP", "continuo-worker-policy")
+	t.Setenv("WORKER_LOG_BUCKET", "acme-continuo-logs")
+	for _, key := range []string{"WORKER_LOG_PREFIX", "S3_ENDPOINT_URL", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+		"AWS_ACCESS_KEY_ID_FILE", "AWS_SECRET_ACCESS_KEY_FILE"} {
+		t.Setenv(key, "")
+	}
 	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS", "WORKER_MASK_PATTERNS"} {
 		t.Setenv(key, "")
 	}
@@ -64,6 +70,49 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, []string{"ghcr.io/carolsimone", "acme"}, cfg.Rules.AllowedImages)
 	assert.Equal(t, uint32(612000), cfg.Rules.MaxDeadlineSeconds, "the longest deadline continuo writes: a week and two hours")
 	assert.Equal(t, int64(10<<30), cfg.ScratchSizeLimitBytes, "each scratch folder may hold 10 GiB")
+	assert.Equal(t, objectstore.Config{Bucket: "acme-continuo-logs", Region: "us-east-1"}, cfg.LogStore,
+		"AWS S3, signed by the default credential chain")
+	assert.Equal(t, "continuo-logs", cfg.LogPrefix)
+}
+
+// The customer's bucket: its name, the folder of the logs in it, the
+// endpoint of an S3-compatible store and the two keys, read as the standard
+// variables or from the files they name.
+func TestLoad_ReadsTheLogBucket(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WORKER_LOG_PREFIX", "/teams/data/continuo/")
+	t.Setenv("S3_ENDPOINT_URL", "http://minio.acme.internal:9000")
+	t.Setenv("AWS_DEFAULT_REGION", "eu-central-1")
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIAACME")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	require.Empty(t, v.Missing())
+	assert.Equal(t, objectstore.Config{EndpointURL: "http://minio.acme.internal:9000", Region: "eu-central-1",
+		Bucket: "acme-continuo-logs", AccessKeyID: "AKIAACME", SecretAccessKey: "secret"}, cfg.LogStore)
+	assert.Equal(t, "teams/data/continuo", cfg.LogPrefix)
+}
+
+// A worker with no bucket, a bucket that is no bucket name, a prefix that
+// climbs out of its folder, or one key without the other, does not start,
+// naming the variable.
+func TestLoad_RefusesALogBucketItCannotUse(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"WORKER_LOG_BUCKET", ""},
+		{"WORKER_LOG_BUCKET", "s3://acme-continuo-logs"},
+		{"WORKER_LOG_BUCKET", "acme/logs"},
+		{"WORKER_LOG_PREFIX", "logs/../../other"},
+		{"AWS_ACCESS_KEY_ID", "AKIAACME"},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv(tc.key, tc.value)
+			v := &pkgconfig.Validator{}
+			config.Load(v)
+			require.Len(t, v.Missing(), 1)
+			assert.True(t, strings.HasPrefix(v.Missing()[0], tc.key), v.Missing()[0])
+		})
+	}
 }
 
 // The recipe rules' settings: the repositories images may come from, the

@@ -72,6 +72,9 @@ type fakeStream struct {
 	// files holds every file delivered on the stream, by attempt.
 	filesMu sync.Mutex
 	files   map[string]string
+	// reads holds every answer to a ReadLog, by request: the attempt, then
+	// the log or the problem.
+	reads map[string]string
 }
 
 // Deliver stores the file and answers the location logs/<attempt>.log.
@@ -87,6 +90,29 @@ func (s *fakeStream) Deliver(_ context.Context, attempt, _, _ string, body io.Re
 	}
 	s.files[attempt] = string(data)
 	return "logs/" + attempt + ".log", "", nil
+}
+
+// AnswerRead keeps the answer to a ReadLog by its request.
+func (s *fakeStream) AnswerRead(_ context.Context, attempt, request string, body io.Reader, problem string) (string, error) {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return "", err
+	}
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
+	if s.reads == nil {
+		s.reads = map[string]string{}
+	}
+	s.reads[request] = attempt + ": " + string(data) + problem
+	return "", nil
+}
+
+// read returns the answer to the ReadLog of the request.
+func (s *fakeStream) read(request string) (string, bool) {
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
+	a, ok := s.reads[request]
+	return a, ok
 }
 
 // Fetch answers that no file is stored for the input.
