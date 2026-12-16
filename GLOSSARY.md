@@ -196,6 +196,10 @@ _Avoid_: remediation round number, retry
 A failing node no change to the release's code can fix, such as one that failed for an infrastructure reason. It is handed over without a model ever seeing it.
 _Avoid_: dropped node, skipped node
 
+**Failure line**:
+The one line of a failure that says what failed. A failure precedent keeps it, and a heal trigger and a hand-over carry it.
+_Avoid_: key error line, error excerpt, error line, log excerpt
+
 **Error signature**:
 A failure's error with the parts that change from one release to the next taken out, so the same failure reads the same at every node and in every release.
 _Avoid_: error fingerprint, error hash
@@ -295,8 +299,16 @@ A tenant's own object storage, in its own cloud, where its worker keeps every fu
 _Avoid_: log bucket, tenant bucket
 
 **Failed-log copy**:
-continuo's own copy of a failed attempt's full log, masked and with its row dumps cut, kept so remediation can learn from it.
-_Avoid_: error log, log excerpt (the short excerpt a failure precedent keeps), debug log
+continuo's own copy of the full log of a failed attempt, or of a failed node of a release check's leg, masked and with its row dumps cut, kept so remediation can learn from it.
+_Avoid_: error log, log excerpt (say failure line for the one line a failure precedent keeps), debug log
+
+**Failure message**:
+The text kept with a failed attempt that says why it failed, longer than its failure line.
+_Avoid_: error message, error text
+
+**Failed-log erasure**:
+The permanent removal of failed-log copies and of the failure messages and failure lines taken from them, for a whole tenant or for named attempts and failure precedents, at an admin's request.
+_Avoid_: erasure, purge, wipe, delete path
 
 **Row dump**:
 A long run of same-shaped lines in a log, such as the rows of a table a test printed.
@@ -311,6 +323,14 @@ _Avoid_: service, microservice
 **Worker**:
 The component that runs each attempt's Job in its own cluster and reports how the attempt ended. It is the only part of continuo that talks to Kubernetes, and it runs beside execution-controller, in a customer's cluster or in continuo's own.
 _Avoid_: runner (the code in agent-remediation that drives a remediation), agent, executor
+
+**Operator**:
+A signed-in person whose ui role lets them act on runs, releases and fixes, not only read them.
+_Avoid_: admin, user
+
+**Admin**:
+A person with access to the cluster that runs continuo's components, outside the ui and its roles.
+_Avoid_: operator, superuser, cluster admin
 
 **Control plane**:
 continuo's own components and their data, which decide what runs. One control plane serves many tenants; workers and their Jobs are the execution side.
