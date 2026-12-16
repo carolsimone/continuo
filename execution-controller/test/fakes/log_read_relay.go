@@ -124,7 +124,7 @@ func (f *FakeLogReadRelay) Read(ctx context.Context, request, _ string, wait tim
 	defer cancel()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, open := f.readAt[request]; open {
+	if at, open := f.readAt[request]; open && time.Since(at) <= f.stall {
 		f.readAt[request] = time.Now()
 	}
 	_ = f.waitFor(wctx, func() bool { return len(f.reads[request]) > 0 })

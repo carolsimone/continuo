@@ -160,6 +160,16 @@ func RunLogReadRelayContract(t *testing.T, newRelay func(t *testing.T, stall tim
 			t.Fatal("the held back Write did not stop once its reader stopped reading")
 		}
 	})
+	t.Run("a read that lapsed stays closed after a later Read", func(t *testing.T) {
+		relay := newRelay(t, 300*time.Millisecond)
+		request := uuid.NewString()
+		require.NoError(t, relay.Open(ctx, request))
+		t.Cleanup(func() { _ = relay.Close(ctx, request) })
+		time.Sleep(500 * time.Millisecond)
+		_, err := relay.Read(ctx, request, "", 0)
+		require.NoError(t, err)
+		assert.ErrorIs(t, relay.Write(ctx, request, workerconn.LogPiece{Data: []byte("late\n")}), ports.ErrLogReadClosed)
+	})
 	t.Run("a closed read holds nothing", func(t *testing.T) {
 		relay := newRelay(t, time.Minute)
 		request := uuid.NewString()
