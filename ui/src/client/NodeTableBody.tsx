@@ -18,6 +18,7 @@ import {
 import ErrorCell from './ErrorCell';
 import LeaseWaitPill from './LeaseWaitPill';
 import LiveOutputPanel from './live-output/LiveOutputPanel';
+import { attemptLogHref } from './attempt-log';
 
 interface Props {
   groups: ProjectGroup[];
@@ -239,7 +240,7 @@ export default function NodeTableBody({
                           : <span className="nodes-ts nodes-ts--dim">—</span>}
                       </td>
                       <td>
-                        {latest?.log_s3_key
+                        {latest && attemptLogHref(latest, !LIVE_ATTEMPT_STATUSES.has(latest.status))
                           ? <LogLink attempt={latest} label="logs" />
                           : <span className="nodes-dash">—</span>}
                       </td>
@@ -264,12 +265,13 @@ export default function NodeTableBody({
   );
 }
 
-// The log route reads the object by key; the path segment names the task the
-// attempt belongs to.
+// LogLink opens an attempt's log: continuo's copy of a failed attempt's log,
+// or, for one continuo keeps no copy of, the full log the worker reads from
+// the customer's bucket (attemptLogHref).
 function LogLink({ attempt, label }: { attempt: TaskAttempt; label: string }) {
   return (
     <a
-      href={`/api/attempts/${attempt.task_id}/logs?key=${encodeURIComponent(attempt.log_s3_key ?? '')}`}
+      href={attemptLogHref(attempt, !LIVE_ATTEMPT_STATUSES.has(attempt.status)) ?? undefined}
       target="_blank"
       rel="noopener noreferrer"
       className="nodes-log-link"
@@ -316,7 +318,7 @@ function AttemptRows({ attempts }: { attempts: TaskAttempt[] }) {
                 <td><span className="nodes-ts">{formatAttemptSeconds(attemptWaitSeconds(a))}</span></td>
                 <td><span className="nodes-ts">{formatAttemptSeconds(a.execution_seconds)}</span></td>
                 <td>
-                  {a.log_s3_key
+                  {attemptLogHref(a, !LIVE_ATTEMPT_STATUSES.has(a.status))
                     ? <LogLink attempt={a} label="open log ↗" />
                     : <span className="nodes-dash">—</span>}
                 </td>

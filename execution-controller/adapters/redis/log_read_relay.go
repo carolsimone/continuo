@@ -146,7 +146,7 @@ func (r *LogReadRelay) Write(ctx context.Context, request string, piece workerco
 	case piece.End:
 		values = []any{"e", "1"}
 	}
-	if err := r.client.XAdd(ctx, &goredis.XAddArgs{Stream: key, Values: values}).Err(); err != nil {
+	if err := r.client.XAdd(ctx, &goredis.XAddArgs{Stream: pkgredis.Key(logReadPrefix + "{" + request + "}"), Values: values}).Err(); err != nil {
 		return fmt.Errorf("relay a piece of the log read %s: %w", request, err)
 	}
 	if err := r.client.PExpire(ctx, key, logReadTTL).Err(); err != nil {

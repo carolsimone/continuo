@@ -684,6 +684,15 @@ services:
       # namespace, which scripts/setup.sh applies from
       # tests/e2e/k8s/worker-policy.yaml and the worker watches by name.
       - WORKER_POLICY_CONFIGMAP=continuo-worker-policy
+      # The customer's bucket the worker writes every full log into: here
+      # the compose MinIO's bucket continuo-worker-logs, which minio-init
+      # creates, beside continuo's own bucket.
+      - WORKER_LOG_BUCKET=continuo-worker-logs
+      - WORKER_LOG_PREFIX=continuo-logs
+      - S3_ENDPOINT_URL=http://minio:9000
+      - AWS_DEFAULT_REGION=us-east-1
+      - AWS_ACCESS_KEY_ID=minioadmin
+      - AWS_SECRET_ACCESS_KEY=minioadmin
     volumes:
       - ./worker:/app/worker
       - ./pkg:/app/pkg
@@ -1024,6 +1033,9 @@ services:
         set -e
         mc alias set local http://minio:9000 minioadmin minioadmin
         mc mb --ignore-existing local/continuo
+        # The customer's bucket of the local stack and the e2e suite, where
+        # the worker writes every full log (WORKER_LOG_BUCKET).
+        mc mb --ignore-existing local/continuo-worker-logs
         mc ilm import local/continuo <<'EOF'
         {
           "Rules": [

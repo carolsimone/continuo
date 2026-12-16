@@ -89,7 +89,10 @@ streams, the dead-letter streams (`continuo:consumer.dead_letter:v1`,
 cache (`continuo:llmcache:<hash>`) and execution-controller's live buffer of
 the running attempts' output (`continuo:attempt-output:{<attempt>}`, a stream
 of plain entries, read with `XREAD` by no consumer group, and its hash
-`…:held`, see `components/execution-controller.md`, "Live buffer").
+`…:held`, see `components/execution-controller.md`, "Live buffer") and its
+log read relay (`continuo:log-read:requests` and `continuo:log-read:{<read>}`,
+plain streams read with `XREAD` by no consumer group, see
+`components/execution-controller.md`, "Log read relay").
 Consumer group names carry no prefix.
 The
 generator emits the prefix as `streams.KeyPrefix` (Go),

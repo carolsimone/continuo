@@ -510,7 +510,8 @@ Every outcome of a submit writes a `release_submit` audit line, including reject
 
 | Route | Method | Backend |
 |---|---|---|
-| `/api/attempts/:id/logs?key=<s3_key>` | GET | S3 `GetObject` — streams log content as `text/plain` |
+| `/api/attempts/:id/logs?key=<s3_key>` | GET | S3 `GetObject` — streams continuo's copy of a failed attempt's log as `text/plain` |
+| `/api/attempts/:taskId/:attempt/log` | GET | `ReadLog` → execution-controller's internal port: the full log of an attempt continuo keeps no copy of (a succeeded one's), which the worker reads from the customer's bucket, passed on as `text/plain` as it arrives and stored nowhere (`createAttemptsRouter`, `src/server/routes/attempts.ts`). A copy the bucket does not hold whole ends with a line that says so. With the worker offline it answers 409 with a sentence that names the worker and where the log lies in the bucket. An attempt number that is not a whole number from 0 is 400; an attempt the port holds no production attempt for, or one with no log in the bucket, 404; a worker that sends nothing for 30 seconds 504; one that cannot send the log 502 with its reason; any other failure 503; a failure after the log started ends it with a line that names the reason. Without an execution-controller client it answers 503. |
 
 #### Feature flags
 
@@ -625,6 +626,7 @@ WebSocket frames are translated to `ClientEvent` proto messages on the request s
 |---|---|
 | `ListWorkers` (a 5-second deadline, shorter than the page's 10-second poll) | `GET /api/workers` |
 | `WatchOutput` (server streaming, no deadline: it lasts while the attempt runs and the viewer stays; cancelled when the socket closes) | `/ws/attempt-output` |
+| `ReadLog` (server streaming, no deadline of its own: execution-controller ends it when the worker does not answer; cancelled when the reader leaves) | `GET /api/attempts/:taskId/:attempt/log` |
 
 The ui reads its copy of the contract, `ui/proto/execution/v1/execution.proto`, which `make guards` holds to execution-controller's.
 The chart injects the address on the ui's pod (`execution-controller:<execution.internalGrpcPort>`), and docker-compose sets `execution-controller:50058`.
@@ -742,7 +744,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
 | The release checks of a release's fixes | `release-controller GET /release-checks?verifies=<id>` |
 | A fix's release check detail (status, transitions, per-node results) | `release-controller GET /release-checks/{id}` |
 | Which release check holds the release queue right now, of either kind | `release-controller GET /release-queue` |
-| Pod logs | S3 (via a task attempt's `log_s3_key`) |
+| Pod logs | continuo's copy of a failed attempt's log in S3 (via a task attempt's `log_s3_key`); every other log through `ReadLog`, from the customer's bucket |
 | dbt validation logs | S3 (via `dbt_log_uri` from per-node validation results) |
 | Remediation fixes (list + detail, incl. PR state) | `agent-remediation.ListFixes` / `GetFix` |
 | Every changed file's corrected content, for PR creation | S3 (one `GetObject` per edit's `content_uri`, from the claim's `edits` list) |
@@ -912,7 +914,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   A past run is read once; the latest run is read again every 5 s until it is terminal, with one more read of its tasks and attempts after the poll that first sees it terminal, and choosing another run clears the rows at once so the new run never renders over the previous run's tasks.
   `groupAttemptsByTask` gathers the attempts per task in attempt order (a row repeated across two page reads appears once, the later copy winning).
   In the Run List, a row's Error, Started, Completed and Logs cells read the task's highest-numbered attempt, and the Attempt column reads `attempt + 1` of `max_retries + 1` (just `attempt + 1` when the task has no retry budget).
-  A task with attempts has an expander that opens a block listing each attempt with the columns `#`, `Status`, `Class · reason` (the attempt's failure class and reason joined, `—` when neither is known), `Wait` (from `queued_at` to `started_at`, `—` when either is unknown, never negative), `Run time` (`execution_seconds`) and `Log` (an "open log" link to `/api/attempts/:id/logs?key=<log_s3_key>` when the attempt has one); a `dispatched` or `queued` attempt shows the pending pill, and a `stopped` attempt (stopped because its run was cancelled) a pill of its own (`attemptPillClass`).
+  A task with attempts has an expander that opens a block listing each attempt with the columns `#`, `Status`, `Class · reason` (the attempt's failure class and reason joined, `—` when neither is known), `Wait` (from `queued_at` to `started_at`, `—` when either is unknown, never negative), `Run time` (`execution_seconds`) and `Log` (an "open log" link, `attemptLogHref`: to `/api/attempts/:id/logs?key=<log_s3_key>` when the attempt has one, else, once the attempt ended, to `/api/attempts/:taskId/:attempt/log`); a `dispatched` or `queued` attempt shows the pending pill, and a `stopped` attempt (stopped because its run was cancelled) a pill of its own (`attemptPillClass`).
   A task without attempts has no expander.
   A task's own status pill (`taskPillClass`) has a style for each of the nine task statuses, and any other value reads as pending; a `dispatched` task (its attempt sent, not yet accepted), a `queued` task (accepted, waiting for Job capacity; the pill's hover title reads "waiting for Job capacity") and a `stopping` task (a cancel is stopping its attempt; amber, hover title "stopping — its Job is being deleted") are listed just before the running ones (`NodesPanel` orders `failed`, `dispatched`, `queued`, `stopping`, `running`, `pending`, `skipped`, `succeeded`, `cancelled`), and `RunSwimlane` gives each a fill and border of its own.
   The Run List's Running filter and count include the stopping tasks.

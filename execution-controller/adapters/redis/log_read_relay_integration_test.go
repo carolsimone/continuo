@@ -5,9 +5,11 @@ package redis_test
 import (
 	"context"
 	"log/slog"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -36,7 +38,9 @@ func TestLogReadRelay_AReadExpiresAfterItsLastPiece(t *testing.T) {
 	relay := redis.NewLogReadRelay(c, slog.New(slog.DiscardHandler))
 	request := uuid.NewString()
 	require.NoError(t, relay.Write(ctx, request, workerconn.LogPiece{Data: []byte("one\n")}))
-	ttl, err := c.PTTL(ctx, pkgredis.Key("log-read:{"+request+"}")).Result()
+	admin := goredis.NewClient(&goredis.Options{Addr: os.Getenv("REDIS_ADDR"), Password: os.Getenv("REDIS_PASSWORD")})
+	t.Cleanup(func() { _ = admin.Close() })
+	ttl, err := admin.PTTL(ctx, pkgredis.Key("log-read:{"+request+"}")).Result()
 	require.NoError(t, err)
 	assert.Positive(t, ttl)
 	assert.LessOrEqual(t, ttl.Minutes(), 2.0)

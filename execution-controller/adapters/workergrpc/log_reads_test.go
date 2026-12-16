@@ -47,9 +47,10 @@ func TestAReadLogReachesTheWorkerAndItsAnswerTheReader(t *testing.T) {
 	client := h.dial(t, cert)
 	stream, err := client.Attempts(ctx)
 	require.NoError(t, err)
-	require.NoError(t, stream.Send(hello("worker", workerprotocol.ProtocolVersion)))
-	_, err = stream.Recv()
+	require.NoError(t, stream.Send(hello("worker", 1)))
+	welcome, err := stream.Recv()
 	require.NoError(t, err)
+	require.NotNil(t, welcome.GetWelcome().GetAccepted(), "welcome: %v", welcome)
 
 	taskID, location := uuid.New(), "s3://acme-logs/continuo-logs/job-1/a-1/dbt-job.log"
 	attempt := model.WatchedAttempt{ID: uuid.New(), TenantID: "default", WorkerID: "worker", Status: pkgmodel.AttemptStatusSucceeded,

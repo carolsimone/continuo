@@ -634,6 +634,18 @@
             "noProxy": {"type": "string", "description": "NO_PROXY: the hosts, domains, addresses and CIDR ranges the worker reaches directly, comma-separated."}
           }
         },
+        "logBucket": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The customer's bucket the worker writes every full log into (WORKER_LOG_BUCKET, WORKER_LOG_PREFIX).",
+          "properties": {
+            "bucket": {"type": "string", "pattern": "^[a-z0-9.-]*$", "description": "The bucket's name; empty for the install's own bucket."},
+            "prefix": {"type": "string", "minLength": 1, "description": "The folder of the logs in the bucket."},
+            "endpointUrl": {"type": "string", "description": "With bucket set: the endpoint of an S3-compatible store; empty for AWS S3."},
+            "region": {"type": "string", "description": "With bucket set: the bucket's region; empty for us-east-1."},
+            "existingSecret": {"type": "string", "description": "With bucket set: a Secret with access-key-id and secret-access-key; empty for the default credential chain."}
+          }
+        },
         "pki": {
           "type": "object",
           "additionalProperties": false,

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -1168,10 +1166,10 @@ func sanitizeReleaseSchemaSuffix(s string) string {
 var releaseSchemaSuffixRe = regexp.MustCompile(`[^a-zA-Z0-9_]`)
 
 // assertReleaseHistoryAndPerNodeLog verifies the read surfaces the Releases tab
-// depends on: the promoted release appears in the paginated history list, its
-// detail carries per-node validation results with a dbt log URI, and that log is
-// retrievable through the UI BFF's log proxy. The UI-BFF check is skipped when
-// UI_HTTP_BASE is unset (developer runs without the UI container).
+// depends on: the promoted release appears in the paginated history list, and
+// its detail carries the per-node validation result of the node, which
+// succeeded, with no dbt log URI: continuo keeps the log of a failed attempt
+// only, and a succeeded attempt's log lies in the customer's bucket alone.
 func assertReleaseHistoryAndPerNodeLog(t *testing.T, ctx context.Context, clients *testClients, releaseID, nodeID string) {
 	t.Helper()
 
@@ -1198,7 +1196,7 @@ func assertReleaseHistoryAndPerNodeLog(t *testing.T, ctx context.Context, client
 	}
 	require.True(t, listed, "release %s must appear in GET /releases history", releaseID)
 
-	// 2. Detail carries per-node results with a dbt log URI for the validated node.
+	// 2. Detail carries the per-node result of the validated node.
 	detailResp, err := http.Get(fmt.Sprintf("%s/releases/%s", clients.releaseBase, releaseID))
 	require.NoError(t, err, "GET /releases/{id}")
 	defer detailResp.Body.Close()
@@ -1213,28 +1211,16 @@ func assertReleaseHistoryAndPerNodeLog(t *testing.T, ctx context.Context, client
 	require.NoError(t, json.NewDecoder(detailResp.Body).Decode(&detail))
 	require.NotEmpty(t, detail.PerNodeResults, "release %s detail must carry per-node results", releaseID)
 
-	var logURI string
+	found := false
 	for _, n := range detail.PerNodeResults {
 		if n.NodeID == nodeID {
+			found = true
 			require.Equal(t, "ok", n.Status, "validated node %s status", nodeID)
-			logURI = n.DBTLogURI
+			require.Empty(t, n.DBTLogURI, "continuo keeps no log of the succeeded node %s", nodeID)
 		}
 	}
-	require.NotEmpty(t, logURI, "per-node result for %s must carry a dbt_log_uri", nodeID)
-
-	// 3. The dbt log is retrievable through the UI BFF log proxy (skipped without UI).
-	uiBase := os.Getenv("UI_HTTP_BASE")
-	if uiBase == "" {
-		t.Log("UI_HTTP_BASE not set — skipping UI BFF per-node log assertion")
-		return
-	}
-	logResp, err := http.Get(fmt.Sprintf("%s/api/logs?key=%s", uiBase, url.QueryEscape(logURI))) //nolint:gosec // uiBase is the trusted UI_HTTP_BASE harness env var and logURI is query-escaped, not raw external input
-	require.NoError(t, err, "GET ui /api/logs")
-	defer logResp.Body.Close()
-	require.Equal(t, http.StatusOK, logResp.StatusCode, "UI BFF should stream the per-node dbt log")
-	body, _ := io.ReadAll(logResp.Body)
-	require.NotEmpty(t, body, "per-node dbt log should not be empty")
-	t.Logf("✅ release history + per-node log surfaced (node %s log %d bytes)", nodeID, len(body))
+	require.True(t, found, "release %s detail must carry the result of %s", releaseID, nodeID)
+	t.Logf("✅ release history + per-node result surfaced (node %s)", nodeID)
 }
 
 // neo4jScalarString runs a query expected to return a single string column `v`
