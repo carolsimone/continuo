@@ -47,7 +47,7 @@ func TestValidationRequestedHandler_EnqueuesOneRowPerNode(t *testing.T) {
 
 	msgProcID := uuid.New()
 	schemas := &recordedSchemas{}
-	h := handlers.NewValidationRequestedHandler(discardLogger(), schemas, nil)
+	h := handlers.NewValidationRequestedHandler(discardLogger(), schemas)
 	require.NoError(t, h.Handle(context.Background(), u, evt, msgProcID))
 	require.Len(t, depl.added, 2)
 	assert.Equal(t, []string{"rel-2026-05-29/public_candidate/validation"}, schemas.created,
@@ -94,7 +94,7 @@ func TestValidationRequestedHandler_RootNodeEnqueuesPending(t *testing.T) {
 		},
 	}
 
-	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{})
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.New()))
 	require.Len(t, depl.added, 1)
 
@@ -110,7 +110,7 @@ func TestValidationRequestedHandler_BlocksGatedNodes(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 
-	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{})
 	// A request that names no candidate schema holds no row behind a gate;
 	// OpenGate queues a held row the same way (TestOpenGate_*).
 	evt := events.ValidationRequested{
@@ -164,7 +164,7 @@ func TestValidationRequestedHandler_ThreadsOp(t *testing.T) {
 		},
 	}
 
-	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{})
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 1)
 
@@ -223,7 +223,7 @@ func TestValidationRequestedHandler_ThreadsTheCandidateTables(t *testing.T) {
 		}},
 	}
 
-	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{})
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 1)
 
@@ -240,7 +240,7 @@ func TestValidationRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixM
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 	schemas := &recordedSchemas{}
-	h := handlers.NewValidationRequestedHandler(discardLogger(), schemas, nil)
+	h := handlers.NewValidationRequestedHandler(discardLogger(), schemas)
 	evt := events.ValidationRequested{
 		ReleaseID: "rel", Project: "shop", Fix: true, Mode: "validation", CandidateSchema: "_candidate_rel",
 		Nodes: []events.ValidationNode{
@@ -267,7 +267,7 @@ func TestValidationRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixM
 func TestValidationRequestedHandler_EachRowKeepsWhetherTheFixChangedItsNode(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
-	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{})
 	evt := events.ValidationRequested{
 		ReleaseID: "rel", Project: "shop", Fix: true, Mode: "validation", CandidateSchema: "_candidate_rel",
 		Nodes: []events.ValidationNode{
@@ -290,7 +290,7 @@ func TestValidationRequestedHandler_ARequestWithNoProjectTakesTheProjectItsCompi
 	depl := &stubDeploymentsRepo{compiledProjects: map[string]string{"rel": "shop"}}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 	schemas := &recordedSchemas{}
-	h := handlers.NewValidationRequestedHandler(discardLogger(), schemas, nil)
+	h := handlers.NewValidationRequestedHandler(discardLogger(), schemas)
 	evt := events.ValidationRequested{
 		ReleaseID: "rel", Mode: "validation", CandidateSchema: "_candidate_rel",
 		Nodes: []events.ValidationNode{{NodeID: "model.crm.churn", ProjectName: "crm", SchemaName: "sc", TableName: "churn",
@@ -307,7 +307,7 @@ func TestValidationRequestedHandler_ARequestWithNoProjectTakesTheProjectItsCompi
 // good: none of its Jobs could name a login.
 func TestValidationRequestedHandler_ARequestWithNoProjectAndNoCompileIsRefusedForGood(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
-	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{})
 	err := h.Handle(context.Background(), &fakes.FakeUnitOfWork{Deployments: depl}, events.ValidationRequested{
 		ReleaseID: "rel-py", Mode: "validation", CandidateSchema: "_candidate_rel_py",
 		Nodes: []events.ValidationNode{{NodeID: "py.n", ProjectName: "py", SchemaName: "sc", TableName: "n",

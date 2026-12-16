@@ -452,16 +452,17 @@ func TestOpen_AConnectionTakenWhileARenewalRanIsRenewedAgainAtOnce(t *testing.T)
 	assert.Equal(t, domain.LossRemoved, lossOf(t, conn))
 }
 
-// Open records the version and clock offset the worker said in Hello; Close
-// passes on why the connection ended; Report records the checks the worker
-// reported on the connection that holds the lease, and a connection a newer
-// one replaced records none.
+// Open records the version, clock offset and Job capacity the worker said in
+// Hello; Close passes on why the connection ended; Report records the checks
+// the worker reported on the connection that holds the lease, and a
+// connection a newer one replaced records none.
 func TestSessions_RecordTheHelloTheReasonAndTheReports(t *testing.T) {
 	repo := newLeases()
 	s := workerconn.NewSessions(repo, domain.NewJudge("", 1), "ec-1", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx := context.Background()
 	h := helloOf(acme)
 	h.ClockOffset = domain.ClockOffset{Seconds: 3, Known: true}
+	h.JobCapacity = 8
 
 	conn, refusal, err := s.Open(ctx, acme, h, "10.0.0.1:1")
 	require.NoError(t, err)
@@ -469,6 +470,7 @@ func TestSessions_RecordTheHelloTheReasonAndTheReports(t *testing.T) {
 	require.Len(t, repo.takings, 1)
 	assert.Equal(t, "0.27.0", repo.takings[0].Version)
 	assert.Equal(t, domain.ClockOffset{Seconds: 3, Known: true}, repo.takings[0].ClockOffset)
+	assert.Equal(t, uint32(8), repo.takings[0].JobCapacity, "the Job capacity the worker offers")
 
 	report := domain.CheckReport{Ready: true, ClockOffset: domain.ClockOffset{Seconds: -1, Known: true}}
 	require.NoError(t, s.Report(ctx, conn, report))

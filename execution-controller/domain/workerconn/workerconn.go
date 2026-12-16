@@ -169,13 +169,15 @@ func parseRelease(s string) (release, bool) {
 
 // Taking is what an execution-controller instance writes when a connection
 // takes a worker's lease: the worker, the instance, the connection's source
-// address, and the version, readiness and clock offset the worker reported in
-// Hello.
+// address, and the version, Job capacity, readiness and clock offset the worker
+// reported in Hello.
 type Taking struct {
 	Identity
 	Instance    string
 	FromAddress string
 	Version     string
+	// JobCapacity is the Job capacity the worker offers, 0 when it named none.
+	JobCapacity uint32
 	CheckReport
 }
 

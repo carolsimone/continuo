@@ -164,6 +164,7 @@ A pull request that stores a new field updates this list in the same pull reques
 | `version` | The worker's release version from the Hello of its current or last connection | For good; each connection replaces it | execution-controller; the ui reads it through execution-controller's internal port | No delete path today |
 | `clock_offset_seconds` | The worker's clock minus the database's clock, as the worker last reported it | For good; each report replaces it | execution-controller, and every instance exports it as `continuo_worker_clock_offset_seconds` (labelled with the tenant and the worker); the ui reads it through the internal port | No delete path today |
 | `renewed_at` | When the worker's lease was last taken or renewed | For good; each renewal replaces it | execution-controller, and every instance exports its age as `continuo_worker_lease_age_seconds`; the ui reads it through the internal port | No delete path today |
+| `job_capacity` | The Job capacity the worker offered in the Hello of its current or last connection, which limits how many Jobs of its tenant run at once | For good; each connection replaces it | execution-controller | No delete path today |
 | `last_intent` | The highest intent number given to the worker | For good | execution-controller | No delete path today |
 
 #### `worker_intents`

@@ -39,7 +39,7 @@ func TestSeedBuildRequestedHandler_EnqueuesOneSeedBuildDeploymentPerSeed(t *test
 	}
 
 	msgProcID := uuid.New()
-	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{})
 	require.NoError(t, h.Handle(context.Background(), u, evt, msgProcID))
 	require.Len(t, depl.added, 1)
 
@@ -93,7 +93,7 @@ func TestSeedBuildRequestedHandler_MultipleSeeds(t *testing.T) {
 		},
 	}
 
-	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{})
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 2)
 
@@ -121,7 +121,7 @@ func TestSeedBuildRequestedHandler_MsgProcIDNilAllowed(t *testing.T) {
 		},
 	}
 
-	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{})
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 1)
 	// uuid.Nil msgProcID → nil pointer stored on deployment
@@ -155,7 +155,7 @@ func TestSeedBuildRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 		Fix:              true,
 	}
 
-	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{})
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 3)
 	for _, dep := range depl.added[:2] {
@@ -181,7 +181,7 @@ func TestSeedBuildRequestedHandler_ThreadsEachSeedsImageDigest(t *testing.T) {
 		SeedIDsInOrder: []string{"seed.shop.country_codes"},
 	}
 
-	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil).Handle(context.Background(), u, evt, uuid.Nil))
+	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}).Handle(context.Background(), u, evt, uuid.Nil))
 
 	require.Len(t, depl.added, 1)
 	assert.Equal(t, "sha256:6553655365536553655365536553655365536553655365536553655365536553", depl.added[0].ValidationCommand().ImageDigest)
@@ -203,7 +203,7 @@ func TestSeedBuildRequestedHandler_StoresEachSeedsDependentsCheck(t *testing.T) 
 		},
 	}
 
-	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}).Handle(context.Background(), u, evt, uuid.New()))
 
 	require.Len(t, depl.added, 2)
 	assert.Same(t, pf, depl.added[0].ValidationCommand().DependentsCheck)
@@ -222,7 +222,7 @@ func TestSeedBuildRequestedHandler_EveryRowCarriesTheReleasingProjectAndTheFixMa
 			TableName: "fx", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "t"}},
 		SeedIDsInOrder: []string{"seed.shop.fx"},
 	}
-	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), schemas, nil).Handle(context.Background(), u, evt, uuid.Nil))
+	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), schemas).Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 1)
 	assert.Equal(t, "shop", depl.added[0].ValidationCommand().ReleaseProject)
 	assert.True(t, depl.added[0].ValidationCommand().Fix)
@@ -240,7 +240,7 @@ func TestSeedBuildRequestedHandler_ARequestWithNoProjectTakesTheProjectItsCompil
 			TableName: "fx", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "t"}},
 		SeedIDsInOrder: []string{"seed.shop.fx"},
 	}
-	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), schemas, nil).Handle(context.Background(),
+	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), schemas).Handle(context.Background(),
 		&fakes.FakeUnitOfWork{Deployments: depl}, evt, uuid.Nil))
 	require.Len(t, depl.added, 1)
 	assert.Equal(t, "shop", depl.added[0].ValidationCommand().ReleaseProject)

@@ -10,7 +10,6 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/events"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
-	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/google/uuid"
 )
@@ -24,25 +23,22 @@ import (
 type SeedBuildRequestedHandler struct {
 	logger  *slog.Logger
 	schemas CandidateSchemas
-	intents ports.IntentNotifier
 }
-
-// NewSeedBuildRequestedHandler constructs the handler. schemas writes the
-// schema Job that creates the release's candidate schema; intents tells every
-// instance of the worker's new intent once the transaction commits.
 
 // seedBuildJobPrefix starts the node part of a seed build's Job name, which
 // keeps it apart from the Job name of the seed's check in the validation leg.
 const seedBuildJobPrefix = "seed-build-"
 
-func NewSeedBuildRequestedHandler(logger *slog.Logger, schemas CandidateSchemas, intents ports.IntentNotifier) *SeedBuildRequestedHandler {
-	return &SeedBuildRequestedHandler{logger: logger, schemas: schemas, intents: intents}
+// NewSeedBuildRequestedHandler constructs the handler. schemas writes the
+// schema Job that creates the release's candidate schema.
+func NewSeedBuildRequestedHandler(logger *slog.Logger, schemas CandidateSchemas) *SeedBuildRequestedHandler {
+	return &SeedBuildRequestedHandler{logger: logger, schemas: schemas}
 }
 
 // Handle enqueues one seed-build deployment row per seed and, when the
 // request names a candidate schema, holds every row behind its gate and
-// writes the first try of the schema Job that creates that schema, handed to
-// the tenant's worker, all in u's transaction. msgProcID is the binding-layer
+// writes the first try of the schema Job that creates that schema, which
+// waits for the dispatcher's claim, all in u's transaction. msgProcID is the binding-layer
 // dedup row's UUID (from message_processing); it is stored as
 // message_processing_id on every enqueued row for provenance.
 func (h *SeedBuildRequestedHandler) Handle(
@@ -97,7 +93,7 @@ func (h *SeedBuildRequestedHandler) Handle(
 	}
 	h.logger.Info("enqueued seed-build deployments",
 		"release_id", evt.ReleaseID, "seed_count", len(evt.Seeds))
-	return createCandidateSchema(ctx, u, h.schemas, h.intents, h.logger, evt.TenantID, project, evt.ReleaseID, evt.CandidateSchema, model.ModeSeedBuild)
+	return createCandidateSchema(ctx, u, h.schemas, evt.TenantID, project, evt.ReleaseID, evt.CandidateSchema, model.ModeSeedBuild)
 }
 
 // overlayOf is the overlay of proposed source files a seed's Job lays over

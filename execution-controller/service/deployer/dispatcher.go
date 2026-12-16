@@ -69,6 +69,10 @@ type DispatcherConfig struct {
 	// task's attempt, a release check leg's node and a try of a schema Job or
 	// a dependents drop. With nil, every launch fails.
 	Worker *WorkerPath
+	// TenantJobShares is each tenant's Job share: the most Jobs it may hold at
+	// once by its own setting. A tenant it does not name gets the Job capacity
+	// of the whole install (maxConcurrent).
+	TenantJobShares map[string]int
 }
 
 // IntentRepoFactory builds the worker intent repository bound to the
@@ -89,8 +93,9 @@ type WorkerPath struct {
 	Jobs         *workerjobs.Service
 }
 
-// Dispatcher admits deployments under a concurrency cap and hands each to the
-// tenant's worker.
+// Dispatcher admits deployments within the install's Job capacity and each
+// tenant's own, serving the tenants in turn, and hands each to the tenant's
+// worker.
 type Dispatcher struct {
 	db            *sqlx.DB
 	newRepo       RepoFactory
@@ -101,6 +106,7 @@ type Dispatcher struct {
 	stopMetrics   ports.StopMetrics
 	worker        *WorkerPath
 	maxConcurrent int
+	shares        model.JobShares
 	maxMessageLen int
 	logger        *slog.Logger
 	tick          time.Duration
@@ -143,6 +149,7 @@ func NewDispatcher(
 		stopMetrics:   cfg.StopMetrics,
 		worker:        cfg.Worker,
 		maxConcurrent: maxConcurrent,
+		shares:        model.NewJobShares(cfg.TenantJobShares, maxConcurrent),
 		maxMessageLen: cfg.ErrorMessageMaxLen,
 		logger:        logger,
 		tick:          cfg.Tick,
@@ -200,10 +207,12 @@ func (d *Dispatcher) ProcessBatch(ctx context.Context) error {
 }
 
 // claim reserves Job capacity in one transaction: it locks the global capacity
-// record, counts the deployments holding Job capacity, and reserves up to the
-// headroom in fair order. Every dispatcher serialises on that lock, so together
-// they never hold more than maxConcurrent deployments. The lock is released at
-// commit, before any deployment is handed to the worker.
+// record, counts the deployments each tenant holds, reads the Job capacity
+// each tenant's worker offers, and reserves up to the install's headroom, no
+// tenant past its own room (model.PlanClaim), serving the tenants in turn.
+// Every dispatcher serialises on that lock, so together they never hold more
+// than maxConcurrent deployments, nor a tenant more than its Job capacity. The
+// lock is released at commit, before any deployment is handed to the worker.
 func (d *Dispatcher) claim(ctx context.Context) ([]uuid.UUID, error) {
 	tx, err := d.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -215,19 +224,24 @@ func (d *Dispatcher) claim(ctx context.Context) ([]uuid.UUID, error) {
 	if err := adm.LockScope(ctx, model.ScopeGlobal); err != nil {
 		return nil, err
 	}
-	inFlight, err := adm.CountInFlight(ctx)
+	held, err := adm.HeldByTenant(ctx)
 	if err != nil {
 		return nil, err
 	}
-	n := model.Headroom(d.maxConcurrent, inFlight, d.batchSize)
+	offers, err := adm.WorkerOffers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rooms := model.PlanClaim(d.shares, held, offers)
+	n := model.Headroom(d.maxConcurrent, rooms.Held(), d.batchSize)
 	var ids []uuid.UUID
 	if n > 0 {
-		if ids, err = adm.ReserveNext(ctx, n); err != nil {
+		if ids, err = adm.ReserveNext(ctx, n, rooms); err != nil {
 			return nil, err
 		}
 	} else {
 		d.logger.Debug("Job capacity reached — deployments wait for capacity",
-			"in_flight", inFlight, "max_concurrent", d.maxConcurrent)
+			"in_flight", rooms.Held(), "max_concurrent", d.maxConcurrent)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit claim: %w", err)

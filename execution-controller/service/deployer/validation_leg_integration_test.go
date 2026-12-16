@@ -14,7 +14,6 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/publisher"
 	ecredis "github.com/carolsimone/continuo/execution-controller/adapters/redis"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
-	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
@@ -61,12 +60,12 @@ func legLogger() *slog.Logger {
 // leg's gate opens in the request's own transaction.
 type schemaAlreadyThere struct{}
 
-func (schemaAlreadyThere) CreateSchema(ctx context.Context, u uow.UnitOfWork, _, _, releaseID, _ string, gates model.Mode) (*workerconn.Identity, error) {
-	return nil, validation.OpenSchemaGate(ctx, u.DeploymentsRepo(), releaseID, gates, time.Now())
+func (schemaAlreadyThere) CreateSchema(ctx context.Context, u uow.UnitOfWork, _, _, releaseID, _ string, gates model.Mode) error {
+	return validation.OpenSchemaGate(ctx, u.DeploymentsRepo(), releaseID, gates, time.Now())
 }
 
-func (schemaAlreadyThere) DropSchema(context.Context, uow.UnitOfWork, string, string) (*workerconn.Identity, error) {
-	return nil, nil
+func (schemaAlreadyThere) DropSchema(context.Context, uow.UnitOfWork, string, string) error {
+	return nil
 }
 
 // newValidationRequestedBinding builds the production validation.requested:v1
@@ -75,7 +74,7 @@ func newValidationRequestedBinding(db *sqlx.DB) func(context.Context, goredis.XM
 	logger := legLogger()
 	uowFactory := func() uow.UnitOfWork { return ecpg.NewPostgresUnitOfWork(db, logger) }
 	return ecredis.NewValidationRequestedBinding(
-		uowFactory, handlers.NewValidationRequestedHandler(logger, schemaAlreadyThere{}, nil), logger)
+		uowFactory, handlers.NewValidationRequestedHandler(logger, schemaAlreadyThere{}), logger)
 }
 
 // recordNodeOutcome simulates the settle of an ended validation node: it

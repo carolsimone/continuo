@@ -99,7 +99,7 @@ func registerWorker(t *testing.T, db *sqlx.DB) workerconn.Identity {
 }
 
 // registerWorkerOf leaves tenant's worker registered with no connection.
-func registerWorkerOf(t *testing.T, db *sqlx.DB, tenant string) workerconn.Identity {
+func registerWorkerOf(t testing.TB, db *sqlx.DB, tenant string) workerconn.Identity {
 	t.Helper()
 	id := workerconn.Identity{TenantID: tenant, WorkerID: "worker"}
 	repo := postgres.NewWorkerConnectionRepository(db)
@@ -308,4 +308,36 @@ func TestDispatcher_HandsAWaitingSchemaJobTryToTheTenantsWorker(t *testing.T) {
 	require.NoError(t, db.Get(&runs, `SELECT count(*) FROM worker_intents WHERE deployment_id = $1 AND kind = 'run'`, try.ID()))
 	assert.Equal(t, 1, runs)
 	assert.Equal(t, []workerconn.Identity{worker}, notifier.workers())
+}
+
+// A schema Job's first try of a tenant with no registered worker fails once
+// the dispatcher claims it, and its next try waits its turn, its leg still
+// held.
+func TestDispatcher_ASchemaJobOfATenantWithNoWorkerIsTriedAgainLater(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	jobs := workerjobs.New(workerjobs.Deps{Recipes: namedJobRecipes{}, Logger: testLogger()})
+	path := workerPath(fakeRecipes{}, &recordingNotifier{})
+	path.Jobs = jobs
+	d := newTestDispatcherWith(db, 50, deployer.DispatcherConfig{Worker: path}, admissionFactory)
+	u := postgres.NewPostgresUnitOfWork(db, testLogger())
+	require.NoError(t, u.Begin(context.Background()))
+	require.NoError(t, jobs.CreateSchema(context.Background(), u, "default", "sales", "rel-1", "_candidate_rel_1", model.ModeValidation))
+	require.NoError(t, u.Commit())
+	schemaJobsDueNow(t, db)
+
+	require.NoError(t, d.ProcessBatch(context.Background()))
+
+	var tries []struct {
+		Status string  `db:"status"`
+		Error  *string `db:"error_message"`
+	}
+	require.NoError(t, db.Select(&tries, `SELECT status, error_message FROM deployments WHERE mode = 'schema_create'
+		ORDER BY (job_params->>'try')::int`))
+	require.Len(t, tries, 2)
+	assert.Equal(t, "failed", tries[0].Status)
+	require.NotNil(t, tries[0].Error)
+	assert.Equal(t, "no worker of tenant default is registered", *tries[0].Error)
+	assert.Equal(t, "pending", tries[1].Status, "the second try waits for its turn")
+	assert.Zero(t, runIntentCount(t, db))
 }

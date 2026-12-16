@@ -342,8 +342,8 @@ type pausingAdmission struct {
 	resume  <-chan struct{}
 }
 
-func (p pausingAdmission) CountInFlight(ctx context.Context) (int, error) {
-	n, err := p.AdmissionRepository.CountInFlight(ctx)
+func (p pausingAdmission) HeldByTenant(ctx context.Context) (map[string]int, error) {
+	n, err := p.AdmissionRepository.HeldByTenant(ctx)
 	p.counted <- struct{}{}
 	select {
 	case <-p.resume:
@@ -510,8 +510,8 @@ type fencingAdmission struct {
 	run uuid.UUID
 }
 
-func (f fencingAdmission) ReserveNext(ctx context.Context, limit int) ([]uuid.UUID, error) {
-	ids, err := f.AdmissionRepository.ReserveNext(ctx, limit)
+func (f fencingAdmission) ReserveNext(ctx context.Context, limit int, rooms model.ClaimRooms) ([]uuid.UUID, error) {
+	ids, err := f.AdmissionRepository.ReserveNext(ctx, limit, rooms)
 	if err != nil {
 		return nil, err
 	}

@@ -14,7 +14,6 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/events"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
-	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/google/uuid"
 )
@@ -27,21 +26,19 @@ import (
 type ValidationRequestedHandler struct {
 	logger  *slog.Logger
 	schemas CandidateSchemas
-	intents ports.IntentNotifier
 }
 
 // NewValidationRequestedHandler constructs the handler. schemas writes the
-// schema Job that creates the release's candidate schema; intents tells every
-// instance of the worker's new intent once the transaction commits.
-func NewValidationRequestedHandler(logger *slog.Logger, schemas CandidateSchemas, intents ports.IntentNotifier) *ValidationRequestedHandler {
-	return &ValidationRequestedHandler{logger: logger, schemas: schemas, intents: intents}
+// schema Job that creates the release's candidate schema.
+func NewValidationRequestedHandler(logger *slog.Logger, schemas CandidateSchemas) *ValidationRequestedHandler {
+	return &ValidationRequestedHandler{logger: logger, schemas: schemas}
 }
 
 // Handle enqueues one validation deployment row per node and, when the
 // request names a candidate schema, holds every row behind its gate and
-// writes the first try of the schema Job that creates that schema, handed to
-// the tenant's worker, all in u's transaction: no transaction waits for the
-// schema Job. msgProcID is the binding-layer dedup row's UUID (from
+// writes the first try of the schema Job that creates that schema, which
+// waits for the dispatcher's claim, all in u's transaction: no transaction
+// waits for the schema Job. msgProcID is the binding-layer dedup row's UUID (from
 // message_processing); it is stored as message_processing_id on every
 // enqueued row for provenance.
 func (h *ValidationRequestedHandler) Handle(
@@ -84,7 +81,7 @@ func (h *ValidationRequestedHandler) Handle(
 	}
 	h.logger.Info("enqueued validation deployments",
 		"release_id", evt.ReleaseID, "node_count", len(evt.Nodes))
-	return createCandidateSchema(ctx, u, h.schemas, h.intents, h.logger, evt.TenantID, project, evt.ReleaseID, evt.CandidateSchema, model.ModeValidation)
+	return createCandidateSchema(ctx, u, h.schemas, evt.TenantID, project, evt.ReleaseID, evt.CandidateSchema, model.ModeValidation)
 }
 
 // createValidationDeployment writes one validation Deployment aggregate to the
