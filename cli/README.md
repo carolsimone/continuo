@@ -34,12 +34,12 @@ Only the `erase` commands call agent-remediation and execution-controller's inte
 
 | Flag | Environment variable | Default | What it sets |
 |---|---|---|---|
-| `--endpoint` | `CONTINUO_RUN_CONTROLLER_ADDR` | `localhost:20051` | run-controller: schedules, runs, nodes and erasures |
-| `--catalog-endpoint` | `CONTINUO_CATALOG_ADDR` | `localhost:20052` | catalog: code versions, failure precedents and erasures |
+| `--endpoint` | `CONTINUO_RUN_CONTROLLER_ADDR` | `localhost:20051` | run-controller: schedules, runs, nodes and failed-log erasures |
+| `--catalog-endpoint` | `CONTINUO_CATALOG_ADDR` | `localhost:20052` | catalog: code versions, failure precedents and failed-log erasures |
 | `--dead-letter-endpoint` | `CONTINUO_DEAD_LETTER_ADDR` | `localhost:20055` | dead-letter-controller: dead letters |
-| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | `localhost:20056` | release-controller: seed reload notices of a candidate release, and erasures |
-| `--agent-remediation-endpoint` | `CONTINUO_AGENT_REMEDIATION_ADDR` | `localhost:20054` | agent-remediation: erasures |
-| `--execution-endpoint` | `CONTINUO_EXECUTION_CONTROLLER_ADDR` | `localhost:20058` | execution-controller's internal port: erasures |
+| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | `localhost:20056` | release-controller: seed reload notices of a candidate release, and failed-log erasures |
+| `--agent-remediation-endpoint` | `CONTINUO_AGENT_REMEDIATION_ADDR` | `localhost:20054` | agent-remediation: failed-log erasures |
+| `--execution-endpoint` | `CONTINUO_EXECUTION_CONTROLLER_ADDR` | `localhost:20058` | execution-controller's internal port: failed-log erasures |
 | `--timeout` | `CONTINUO_TIMEOUT` | `10s` | Time limit for each call. A value that does not parse is ignored |
 | `--human` | | off | Prints one short line on stderr instead of JSON on stdout |
 
@@ -153,11 +153,11 @@ A dead letter is a message a component gave up on.
 | `dlq show <id>` | Shows one dead letter with the message fields a redrive would send. | |
 | `dlq redrive <ids> <reason>` | Sends dead letters back to the stream they came from, so their consumer tries again. `<ids>` is one id or several, comma separated: all are redriven or none. The reason is recorded. | yes |
 
-### Erasure
+### Failed-log erasure
 
-Failed-log erasure removes, for good, continuo's failed-log copies and the failure messages and failure lines taken from them, for a whole tenant or for named attempts and failure precedents. It is an admin's command, for a tenant that leaves or an erasure request, and not one for the in-UI assistant. The customer's own bucket is never touched.
+Failed-log erasure removes, for good, continuo's failed-log copies and the failure messages and failure lines taken from them, for a whole tenant or for named attempts and failure precedents. It is an admin's command, for a tenant that leaves or a request to erase a person's data, and not one for the in-UI assistant. The customer's own bucket is never touched.
 
-Each command takes a required `--reason` (such as the ticket of the erasure request), which every component logs with what it erased and the caller's identity (`CONTINUO_ACTOR`, sent as `x-continuo-user-id`). It first asks every component that holds such text for a dry run, in this order: execution-controller, catalog, release-controller, agent-remediation, run-controller. A component that refuses stops the command before anything is erased (exit 4, and the message names the component and what still runs). `--dry-run` prints those counts and stops. Otherwise the command then erases in the same order and stops at the first error, which names the component; stderr lists what the components before it erased, and running the same command again finishes the erasure. The output lists, per component, the `failed_log_copies`, `failure_messages` and `failure_lines` it erased (or would erase), a `total`, and `dry_run`.
+Each command takes a required `--reason` (such as the ticket of the request to erase a person's data), which every component logs with what it erased and the caller's identity (`CONTINUO_ACTOR`, sent as `x-continuo-user-id`). It first asks every component that holds such text for a dry run, in this order: execution-controller, catalog, release-controller, agent-remediation, run-controller. A component that refuses stops the command before anything is erased (exit 4, and the message names the component and what still runs). `--dry-run` prints those counts and stops. Otherwise the command then erases in the same order and stops at the first error, which names the component; stderr lists what the components before it erased, and running the same command again finishes the failedlogerasure. The output lists, per component, the `failed_log_copies`, `failure_messages` and `failure_lines` it erased (or would erase), a `total`, and `dry_run`.
 
 | Command | What it does | Changes state |
 |---|---|:--:|

@@ -427,8 +427,8 @@ See `docs/arch/metrics.md` for the series, labels and chart values.
 Failed-log erasure, which an admin starts with `continuo erase` (flow 24 of `03-sequence-flows.md`; its errors in `05-error-classification.md`, "Failed-log erasure").
 `EraseTenant` removes the failure line (`error_excerpt`) and the log address (`dbt_log_uri`) of every `:FailurePrecedent` of the caller's tenant and stamps `erased_at`; `ErasePrecedents` does the same for each named (`release_id`, `node_id`).
 The precedent keeps its error signature, its fix relationships and every other property, and `GetPrecedents` returns it with `erased_at` set.
-A `heal.triggered:v1` delivered again after an erasure does not bring the failure line or log address back.
-Both are refused with `FAILED_PRECONDITION` while a backup or restore holds the tenant's backup lease, and a backup taken before an erasure keeps what it erased until it is rotated out.
+A `heal.triggered:v1` delivered again after a failed-log erasure does not bring the failure line or log address back.
+Both are refused with `FAILED_PRECONDITION` while a backup or restore holds the tenant's backup lease, and a backup taken before a failed-log erasure keeps what it erased until it is rotated out.
 A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something logs one `failed-log erasure` line with the tenant, what was named, the counts, the reason and the caller's user id.
 
 ## Outbound Interfaces

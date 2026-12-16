@@ -28,4 +28,4 @@
 # Interface-conformance and fmt.Stringer methods deadcode cannot see being used.
 ^run-controller/domain/runplan/rebase\.go: Rebase\.Select$
 ^run-controller/domain/seeds/seeds\.go: Decision\.String$
-^release-controller/domain/repository/repositorytest/release_check_erasure_contract\.go: RunReleaseCheckErasureContract$
+^release-controller/domain/repository/repositorytest/release_check_failed_log_erasure_contract\.go: RunReleaseCheckFailedLogErasureContract$

@@ -18,9 +18,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// startErasureServer serves the fake checks on a free port and returns a
+// startFailedLogErasureServer serves the fake checks on a free port and returns a
 // FailedLogErasure client of it.
-func startErasureServer(t *testing.T, repo fakeReleaseCheckRepo) releasev1.FailedLogErasureClient {
+func startFailedLogErasureServer(t *testing.T, repo fakeReleaseCheckRepo) releasev1.FailedLogErasureClient {
 	t.Helper()
 	deps := &handlers.Deps{NewUoW: func() uow.UnitOfWork { return fakeUoW{checks: repo} }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	srv, err := NewServer(0, deps, deps.Logger)
@@ -35,7 +35,7 @@ func startErasureServer(t *testing.T, repo fakeReleaseCheckRepo) releasev1.Faile
 }
 
 func TestEraseTenant_ArgumentErrors(t *testing.T) {
-	c := startErasureServer(t, fakeReleaseCheckRepo{})
+	c := startFailedLogErasureServer(t, fakeReleaseCheckRepo{})
 	ctx := context.Background()
 
 	for name, req := range map[string]*releasev1.EraseTenantRequest{
@@ -50,7 +50,7 @@ func TestEraseTenant_ArgumentErrors(t *testing.T) {
 }
 
 func TestErasePrecedents_ArgumentErrors(t *testing.T) {
-	c := startErasureServer(t, fakeReleaseCheckRepo{})
+	c := startFailedLogErasureServer(t, fakeReleaseCheckRepo{})
 	ctx := context.Background()
 	ref := &releasev1.PrecedentRef{ReleaseId: "rel-7", NodeId: "model.core.fct_orders"}
 
@@ -68,7 +68,7 @@ func TestErasePrecedents_ArgumentErrors(t *testing.T) {
 // A failure to read the checks is the server's failure, and the same call may
 // be sent again.
 func TestErasePrecedents_AFailedReadIsInternal(t *testing.T) {
-	c := startErasureServer(t, fakeReleaseCheckRepo{checks: map[string]*releasecheck.Check{}, errID: "rel-broken"})
+	c := startFailedLogErasureServer(t, fakeReleaseCheckRepo{checks: map[string]*releasecheck.Check{}, errID: "rel-broken"})
 
 	_, err := c.ErasePrecedents(context.Background(), &releasev1.ErasePrecedentsRequest{
 		Precedents: []*releasev1.PrecedentRef{{ReleaseId: "rel-broken", NodeId: "model.core.a"}}, Reason: "ticket-42",

@@ -16,7 +16,7 @@ import (
 const outputSchema = `{"dry_run":"boolean","components":[{"component":"string","failed_log_copies":"number","failure_messages":"number","failure_lines":"number"}],"total":{"failed_log_copies":"number","failure_messages":"number","failure_lines":"number"}}`
 
 // exitCodes is the exit_codes annotation of every erase command. A component
-// skips what it does not hold, so no erasure ends in not_found.
+// skips what it does not hold, so no failed-log erasure ends in not_found.
 const exitCodes = `[0,2,4,5,6]`
 
 // countsJSON is what one component erased, or would erase.
@@ -60,7 +60,7 @@ func newResult(dryRun bool, done []componentJSON) resultJSON {
 	return r
 }
 
-// failure is a component's refusal or error that stopped an erasure.
+// failure is a component's refusal or error that stopped an failedlogerasure.
 type failure struct {
 	component string
 	// dryRun says the failure came in the dry run, before anything was erased.
@@ -73,17 +73,17 @@ type failure struct {
 // connected is a dialled component.
 type connected struct {
 	name string
-	c    client.ErasureClient
+	c    client.FailedLogErasureClient
 }
 
 // run erases what req names in every component that serves req.Target. It
 // first sends every component the dry run, in call order, so a refusal stops
-// the erasure before any component erases anything; with dryRunOnly it stops
+// the failed-log erasure before any component erases anything; with dryRunOnly it stops
 // there and returns the dry run's counts. Otherwise it then sends the real
 // calls in the same order and stops at the first error: the components before
 // it have erased their part, and since every call is idempotent the same
-// erasure sent again finishes the rest. Each call has its own cfg.Timeout.
-func run(ctx context.Context, cfg *config.Config, req client.ErasureRequest, dryRunOnly bool) (resultJSON, *failure) {
+// failed-log erasure sent again finishes the rest. Each call has its own cfg.Timeout.
+func run(ctx context.Context, cfg *config.Config, req client.FailedLogErasureRequest, dryRunOnly bool) (resultJSON, *failure) {
 	var conns []connected
 	defer func() {
 		for _, cn := range conns {
@@ -131,7 +131,7 @@ func run(ctx context.Context, cfg *config.Config, req client.ErasureRequest, dry
 	return newResult(false, done), nil
 }
 
-// report writes a stopped erasure: the error envelope names the component,
+// report writes a stopped failed-log erasure: the error envelope names the component,
 // and stderr lists what the components called before it erased.
 func (f *failure) report(stdout, stderr io.Writer, human bool) error {
 	e := output.FromGRPC(f.err)
@@ -139,7 +139,7 @@ func (f *failure) report(stdout, stderr io.Writer, human bool) error {
 		e.Message = fmt.Sprintf("%s refused the dry run, so nothing was erased: %s", f.component, e.Message)
 		return emit(stdout, stderr, human, e)
 	}
-	e.Message = fmt.Sprintf("%s failed: %s; the components before it erased their part, and the same command run again finishes the erasure", f.component, e.Message)
+	e.Message = fmt.Sprintf("%s failed: %s; the components before it erased their part, and the same command run again finishes the failed-log erasure", f.component, e.Message)
 	if len(f.erased) > 0 {
 		_, _ = fmt.Fprintf(stderr, "erased before %s failed:\n", f.component)
 		for _, c := range f.erased {
@@ -152,10 +152,10 @@ func (f *failure) report(stdout, stderr io.Writer, human bool) error {
 // spec is what sets one erase command apart from the others.
 type spec struct {
 	use, short, long, example string
-	target                    client.ErasureTarget
+	target                    client.FailedLogErasureTarget
 	// parse builds the request from the positional arguments, or returns the
 	// usage error's message.
-	parse func(args []string) (client.ErasureRequest, string)
+	parse func(args []string) (client.FailedLogErasureRequest, string)
 }
 
 // newEraseCommand builds one erase command from s.
@@ -163,7 +163,7 @@ func newEraseCommand(s spec, cfg *config.Config, stdout, stderr io.Writer) *cobr
 	var (
 		reason string
 		dryRun bool
-		req    client.ErasureRequest
+		req    client.FailedLogErasureRequest
 	)
 	cmd := &cobra.Command{
 		Use:     s.use,
@@ -208,7 +208,7 @@ func newEraseCommand(s spec, cfg *config.Config, stdout, stderr io.Writer) *cobr
 			return output.EmitSuccess(stdout, res)
 		},
 	}
-	cmd.Flags().StringVar(&reason, "reason", "", "why the erasure is done, such as the ticket of the erasure request; required, and each component logs it")
+	cmd.Flags().StringVar(&reason, "reason", "", "why the failed-log erasure is done, such as the ticket of the request to erase a person's data; required, and each component logs it")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "only print what each component would erase, and erase nothing")
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true

@@ -10,19 +10,19 @@ import (
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 )
 
-// ErrInvalidErasure marks a failed-log erasure the caller must correct: no
+// ErrInvalidFailedLogErasure marks a failed-log erasure the caller must correct: no
 // reason, a tenant that is not the caller's, a caller with no tenant, or a
 // precedent named without its release or its node.
-var ErrInvalidErasure = errors.New("invalid failed-log erasure")
+var ErrInvalidFailedLogErasure = errors.New("invalid failed-log erasure")
 
-// erasurePageSize is how many check ids an erasure of a whole tenant reads at
+// failedLogErasurePageSize is how many check ids a failed-log erasure of a whole tenant reads at
 // a time. Each check is then erased in a transaction of its own, so no
 // transaction spans more than one check.
-const erasurePageSize = 100
+const failedLogErasurePageSize = 100
 
-// ErasureCaller is who asks for an erasure: the tenant and the user id the
+// FailedLogErasureCaller is who asks for a failed-log erasure: the tenant and the user id the
 // call's identity carries.
-type ErasureCaller struct {
+type FailedLogErasureCaller struct {
 	TenantID string
 	UserID   string
 }
@@ -30,7 +30,7 @@ type ErasureCaller struct {
 // EraseTenantInput asks to erase the failure text of every release check of
 // TenantID, which must be the caller's own tenant.
 type EraseTenantInput struct {
-	Caller   ErasureCaller
+	Caller   FailedLogErasureCaller
 	TenantID string
 	Reason   string
 	DryRun   bool
@@ -46,17 +46,17 @@ type PrecedentRef struct {
 // ErasePrecedentsInput asks to erase the failure text of the named failure
 // precedents.
 type ErasePrecedentsInput struct {
-	Caller     ErasureCaller
+	Caller     FailedLogErasureCaller
 	Precedents []PrecedentRef
 	Reason     string
 	DryRun     bool
 }
 
-// ErasureResult counts what an erasure removed, or with DryRun would remove:
+// FailedLogErasureResult counts what a failed-log erasure removed, or with DryRun would remove:
 // the per-node results that held failure text or a log address and the
 // failure details that held text. release-controller keeps no failed-log copy
 // and no failure line, so it counts none.
-type ErasureResult struct {
+type FailedLogErasureResult struct {
 	FailureMessages int64
 }
 
@@ -67,19 +67,19 @@ type ErasureResult struct {
 // check is the default tenant's, so a caller of another tenant erases nothing
 // here. The checks are read a page of ids at a time and each is erased in a
 // transaction of its own.
-func EraseTenant(ctx context.Context, d *Deps, in EraseTenantInput) (ErasureResult, error) {
-	if err := checkErasureRequest(in.Caller, in.Reason); err != nil {
-		return ErasureResult{}, err
+func EraseTenant(ctx context.Context, d *Deps, in EraseTenantInput) (FailedLogErasureResult, error) {
+	if err := checkFailedLogErasureRequest(in.Caller, in.Reason); err != nil {
+		return FailedLogErasureResult{}, err
 	}
 	if in.TenantID != in.Caller.TenantID {
-		return ErasureResult{}, fmt.Errorf("%w: tenant_id %q is not the caller's tenant %q", ErrInvalidErasure, in.TenantID, in.Caller.TenantID)
+		return FailedLogErasureResult{}, fmt.Errorf("%w: tenant_id %q is not the caller's tenant %q", ErrInvalidFailedLogErasure, in.TenantID, in.Caller.TenantID)
 	}
-	var run erasureRun
+	var run failedLogErasureRun
 	if in.Caller.TenantID == events.DefaultTenantID {
 		run = eraseEveryCheck(ctx, d, in.DryRun)
 	}
 	if !in.DryRun {
-		logErasure(ctx, d, in.Caller, "tenant "+in.TenantID, in.Reason, run)
+		logFailedLogErasure(ctx, d, in.Caller, "tenant "+in.TenantID, in.Reason, run)
 	}
 	return run.result(), run.err
 }
@@ -91,19 +91,19 @@ func EraseTenant(ctx context.Context, d *Deps, in EraseTenantInput) (ErasureResu
 // since the detail may quote the node's error. A release id that names no
 // candidate release still reaches the fixes that verify it; a precedent
 // release-controller holds nothing of is skipped.
-func ErasePrecedents(ctx context.Context, d *Deps, in ErasePrecedentsInput) (ErasureResult, error) {
-	if err := checkErasureRequest(in.Caller, in.Reason); err != nil {
-		return ErasureResult{}, err
+func ErasePrecedents(ctx context.Context, d *Deps, in ErasePrecedentsInput) (FailedLogErasureResult, error) {
+	if err := checkFailedLogErasureRequest(in.Caller, in.Reason); err != nil {
+		return FailedLogErasureResult{}, err
 	}
 	if len(in.Precedents) == 0 {
-		return ErasureResult{}, fmt.Errorf("%w: name at least one precedent", ErrInvalidErasure)
+		return FailedLogErasureResult{}, fmt.Errorf("%w: name at least one precedent", ErrInvalidFailedLogErasure)
 	}
 	for i, p := range in.Precedents {
 		if strings.TrimSpace(p.ReleaseID) == "" || strings.TrimSpace(p.NodeID) == "" {
-			return ErasureResult{}, fmt.Errorf("%w: precedent %d needs a release id and a node id", ErrInvalidErasure, i+1)
+			return FailedLogErasureResult{}, fmt.Errorf("%w: precedent %d needs a release id and a node id", ErrInvalidFailedLogErasure, i+1)
 		}
 	}
-	var run erasureRun
+	var run failedLogErasureRun
 	if in.Caller.TenantID == events.DefaultTenantID {
 		run = erasePrecedents(ctx, d, in.Precedents, in.DryRun)
 	}
@@ -112,35 +112,37 @@ func ErasePrecedents(ctx context.Context, d *Deps, in ErasePrecedentsInput) (Era
 		for i, p := range in.Precedents {
 			named[i] = p.ReleaseID + "/" + p.NodeID
 		}
-		logErasure(ctx, d, in.Caller, named, in.Reason, run)
+		logFailedLogErasure(ctx, d, in.Caller, named, in.Reason, run)
 	}
 	return run.result(), run.err
 }
 
-func checkErasureRequest(caller ErasureCaller, reason string) error {
+func checkFailedLogErasureRequest(caller FailedLogErasureCaller, reason string) error {
 	if caller.TenantID == "" {
-		return fmt.Errorf("%w: the call carries no tenant", ErrInvalidErasure)
+		return fmt.Errorf("%w: the call carries no tenant", ErrInvalidFailedLogErasure)
 	}
 	if strings.TrimSpace(reason) == "" {
-		return fmt.Errorf("%w: a reason is required", ErrInvalidErasure)
+		return fmt.Errorf("%w: a reason is required", ErrInvalidFailedLogErasure)
 	}
 	return nil
 }
 
-// erasureRun is what an erasure did before it ended: the failure messages it
+// failedLogErasureRun is what a failed-log erasure did before it ended: the failure messages it
 // removed (or would remove), the checks it changed, and the error that
 // stopped it.
-type erasureRun struct {
+type failedLogErasureRun struct {
 	messages int64
 	checks   int
 	err      error
 }
 
-func (r erasureRun) result() ErasureResult { return ErasureResult{FailureMessages: r.messages} }
+func (r failedLogErasureRun) result() FailedLogErasureResult {
+	return FailedLogErasureResult{FailureMessages: r.messages}
+}
 
-// logErasure writes one line for an erasure that changed something, even one
+// logFailedLogErasure writes one line for a failed-log erasure that changed something, even one
 // an error stopped part way, so every change is on record.
-func logErasure(ctx context.Context, d *Deps, caller ErasureCaller, named any, reason string, run erasureRun) {
+func logFailedLogErasure(ctx context.Context, d *Deps, caller FailedLogErasureCaller, named any, reason string, run failedLogErasureRun) {
 	if run.checks == 0 {
 		return
 	}
@@ -154,11 +156,11 @@ func logErasure(ctx context.Context, d *Deps, caller ErasureCaller, named any, r
 	d.Logger.InfoContext(ctx, "failed-log erasure", attrs...)
 }
 
-func eraseEveryCheck(ctx context.Context, d *Deps, dryRun bool) erasureRun {
-	var run erasureRun
+func eraseEveryCheck(ctx context.Context, d *Deps, dryRun bool) failedLogErasureRun {
+	var run failedLogErasureRun
 	after := ""
 	for {
-		ids, err := d.NewUoW().ReleaseCheckRepo().CheckIDsAfter(ctx, after, erasurePageSize)
+		ids, err := d.NewUoW().ReleaseCheckRepo().CheckIDsAfter(ctx, after, failedLogErasurePageSize)
 		if err != nil {
 			run.err = fmt.Errorf("list release checks: %w", err)
 			return run
@@ -173,8 +175,8 @@ func eraseEveryCheck(ctx context.Context, d *Deps, dryRun bool) erasureRun {
 	}
 }
 
-func erasePrecedents(ctx context.Context, d *Deps, refs []PrecedentRef, dryRun bool) erasureRun {
-	var run erasureRun
+func erasePrecedents(ctx context.Context, d *Deps, refs []PrecedentRef, dryRun bool) failedLogErasureRun {
+	var run failedLogErasureRun
 	var releases []string
 	nodes := map[string][]string{}
 	for _, p := range refs {
@@ -209,7 +211,7 @@ func erasePrecedents(ctx context.Context, d *Deps, refs []PrecedentRef, dryRun b
 
 // eraseChecks erases the scope's failure text from each check of ids, or with
 // dryRun counts it, and adds what it did to the run.
-func (r *erasureRun) eraseChecks(ctx context.Context, d *Deps, ids []string, scope releasecheck.ErasureScope, dryRun bool) {
+func (r *failedLogErasureRun) eraseChecks(ctx context.Context, d *Deps, ids []string, scope releasecheck.FailedLogErasureScope, dryRun bool) {
 	for _, id := range ids {
 		if dryRun {
 			c, err := d.NewUoW().ReleaseCheckRepo().Get(ctx, id)
@@ -238,25 +240,25 @@ func (r *erasureRun) eraseChecks(ctx context.Context, d *Deps, ids []string, sco
 // of its own, under the check's row lock, and writes only the erased fields.
 // changed reports whether it wrote anything: a check already erased is left
 // alone.
-func eraseCheck(ctx context.Context, d *Deps, id string, scope releasecheck.ErasureScope) (releasecheck.Erasure, bool, error) {
+func eraseCheck(ctx context.Context, d *Deps, id string, scope releasecheck.FailedLogErasureScope) (releasecheck.FailedLogErasure, bool, error) {
 	u := d.NewUoW()
 	if err := u.Begin(ctx); err != nil {
-		return releasecheck.Erasure{}, false, fmt.Errorf("begin tx: %w", err)
+		return releasecheck.FailedLogErasure{}, false, fmt.Errorf("begin tx: %w", err)
 	}
 	defer u.Rollback() //nolint:errcheck
 	c, err := u.ReleaseCheckRepo().Load(ctx, id)
 	if err != nil {
-		return releasecheck.Erasure{}, false, fmt.Errorf("load release check %s: %w", id, err)
+		return releasecheck.FailedLogErasure{}, false, fmt.Errorf("load release check %s: %w", id, err)
 	}
 	if c == nil {
-		return releasecheck.Erasure{}, false, nil
+		return releasecheck.FailedLogErasure{}, false, nil
 	}
 	erased := c.EraseFailureText(scope)
 	changed := !erased.IsZero()
 	if p := c.RejectionPayload(); len(p) > 0 {
 		out, payloadChanged, err := d.RejectionPayloads.EraseFailureText(p, scope, scope.CoversFailDetail(c.FailingNodes()))
 		if err != nil {
-			return releasecheck.Erasure{}, false, fmt.Errorf("erase the rejection payload of %s: %w", id, err)
+			return releasecheck.FailedLogErasure{}, false, fmt.Errorf("erase the rejection payload of %s: %w", id, err)
 		}
 		if payloadChanged {
 			c.SetRejectionPayload(out)
@@ -267,10 +269,10 @@ func eraseCheck(ctx context.Context, d *Deps, id string, scope releasecheck.Eras
 		return erased, false, nil
 	}
 	if err := u.ReleaseCheckRepo().SaveErasedFailureText(ctx, c); err != nil {
-		return releasecheck.Erasure{}, false, fmt.Errorf("save erased release check %s: %w", id, err)
+		return releasecheck.FailedLogErasure{}, false, fmt.Errorf("save erased release check %s: %w", id, err)
 	}
 	if err := u.Commit(); err != nil {
-		return releasecheck.Erasure{}, false, fmt.Errorf("commit erased release check %s: %w", id, err)
+		return releasecheck.FailedLogErasure{}, false, fmt.Errorf("commit erased release check %s: %w", id, err)
 	}
 	return erased, true, nil
 }

@@ -21,13 +21,13 @@ type TriggerLine struct {
 // node's outcome, why the fix's release check failed (VerifyError) and the
 // error of each of its release checks, in the order the row lists them. Every
 // other part of the row (its ids, statuses, codes, edits and pull requests) is
-// not part of it, so an erasure keeps them.
+// not part of it, so a failed-log erasure keeps them.
 type FailureText struct {
 	FixID     string
 	ReleaseID string
 	// TriggerLines is nil for a row that stores no heal trigger.
 	TriggerLines []TriggerLine
-	// Outcomes is the row's node outcomes; an erasure blanks their Reason and
+	// Outcomes is the row's node outcomes; a failed-log erasure blanks their Reason and
 	// keeps their Status and Code.
 	Outcomes    map[string]NodeOutcome
 	VerifyError string
@@ -35,10 +35,10 @@ type FailureText struct {
 	CheckErrors []string
 }
 
-// Erased counts what an erasure removed: the failure lines (a node's line in
+// Erased counts what a failed-log erasure removed: the failure lines (a node's line in
 // a stored heal trigger, a node outcome's message) and the failure messages
 // (why a fix's release check failed, a release check's error). A text already
-// empty counts nothing, so a second erasure counts zero.
+// empty counts nothing, so a second failed-log erasure counts zero.
 type Erased struct {
 	FailureLines    int64
 	FailureMessages int64

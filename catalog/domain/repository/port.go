@@ -122,7 +122,7 @@ type ContractRepository interface {
 	RecordLiveFolder(ctx context.Context, tenantID string, promotionSeq int64, releaseID, settingsSHA256 string) error
 }
 
-// PrecedentErasureRepository removes the failure text of a tenant's failure
+// PrecedentFailedLogErasureRepository removes the failure text of a tenant's failure
 // precedents for good (failed-log erasure): each erased failure precedent
 // loses its failure line (error_excerpt) and its log address (dbt_log_uri) and
 // is marked erased at the time given, and keeps its error signature, its fixes
@@ -131,10 +131,10 @@ type ContractRepository interface {
 // it counts what it would erase and changes nothing. Each call runs in one
 // write transaction behind the tenant's backup gate, and erases nothing while
 // a backup or a restore holds the tenant's lease (uow.ErrWritesPaused).
-type PrecedentErasureRepository interface {
+type PrecedentFailedLogErasureRepository interface {
 	// EraseTenant erases every failure precedent of tenantID.
-	EraseTenant(ctx context.Context, tenantID string, erasedAt time.Time, dryRun bool) (casebase.Erasure, error)
+	EraseTenant(ctx context.Context, tenantID string, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasure, error)
 	// ErasePrecedents erases each failure precedent of tenantID that refs
 	// names; a ref the tenant holds no failure precedent for is skipped.
-	ErasePrecedents(ctx context.Context, tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.Erasure, error)
+	ErasePrecedents(ctx context.Context, tenantID string, refs []casebase.PrecedentRef, erasedAt time.Time, dryRun bool) (casebase.FailedLogErasure, error)
 }

@@ -1074,7 +1074,7 @@ func (x *ReadLogHeader) GetComplete() bool {
 type EraseTenantRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	// reason says why, such as the ticket of an erasure request; required.
+	// reason says why, such as the ticket of a request to erase a person's data; required.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1189,7 +1189,7 @@ type EraseAttemptsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// attempts lists at least one attempt.
 	Attempts []*AttemptRef `protobuf:"bytes,1,rep,name=attempts,proto3" json:"attempts,omitempty"`
-	// reason says why, such as the ticket of an erasure request; required.
+	// reason says why, such as the ticket of a request to erase a person's data; required.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1305,7 +1305,7 @@ type ErasePrecedentsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// precedents lists at least one failure precedent.
 	Precedents []*PrecedentRef `protobuf:"bytes,1,rep,name=precedents,proto3" json:"precedents,omitempty"`
-	// reason says why, such as the ticket of an erasure request; required.
+	// reason says why, such as the ticket of a request to erase a person's data; required.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1363,9 +1363,9 @@ func (x *ErasePrecedentsRequest) GetDryRun() bool {
 	return false
 }
 
-// ErasureResult counts what a call erased, or with dry_run would erase. A
+// FailedLogErasureResult counts what a call erased, or with dry_run would erase. A
 // thing already erased counts no more.
-type ErasureResult struct {
+type FailedLogErasureResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// failed_log_copies counts the failed-log copies deleted from object storage.
 	FailedLogCopies int64 `protobuf:"varint,1,opt,name=failed_log_copies,json=failedLogCopies,proto3" json:"failed_log_copies,omitempty"`
@@ -1377,20 +1377,20 @@ type ErasureResult struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ErasureResult) Reset() {
-	*x = ErasureResult{}
+func (x *FailedLogErasureResult) Reset() {
+	*x = FailedLogErasureResult{}
 	mi := &file_proto_execution_v1_execution_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ErasureResult) String() string {
+func (x *FailedLogErasureResult) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ErasureResult) ProtoMessage() {}
+func (*FailedLogErasureResult) ProtoMessage() {}
 
-func (x *ErasureResult) ProtoReflect() protoreflect.Message {
+func (x *FailedLogErasureResult) ProtoReflect() protoreflect.Message {
 	mi := &file_proto_execution_v1_execution_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -1402,26 +1402,26 @@ func (x *ErasureResult) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ErasureResult.ProtoReflect.Descriptor instead.
-func (*ErasureResult) Descriptor() ([]byte, []int) {
+// Deprecated: Use FailedLogErasureResult.ProtoReflect.Descriptor instead.
+func (*FailedLogErasureResult) Descriptor() ([]byte, []int) {
 	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{19}
 }
 
-func (x *ErasureResult) GetFailedLogCopies() int64 {
+func (x *FailedLogErasureResult) GetFailedLogCopies() int64 {
 	if x != nil {
 		return x.FailedLogCopies
 	}
 	return 0
 }
 
-func (x *ErasureResult) GetFailureMessages() int64 {
+func (x *FailedLogErasureResult) GetFailureMessages() int64 {
 	if x != nil {
 		return x.FailureMessages
 	}
 	return 0
 }
 
-func (x *ErasureResult) GetFailureLines() int64 {
+func (x *FailedLogErasureResult) GetFailureLines() int64 {
 	if x != nil {
 		return x.FailureLines
 	}
@@ -1525,19 +1525,19 @@ const file_proto_execution_v1_execution_proto_rawDesc = "" +
 	"precedents\x18\x01 \x03(\v2\x1a.execution.v1.PrecedentRefR\n" +
 	"precedents\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
-	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"\x8b\x01\n" +
-	"\rErasureResult\x12*\n" +
+	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"\x94\x01\n" +
+	"\x16FailedLogErasureResult\x12*\n" +
 	"\x11failed_log_copies\x18\x01 \x01(\x03R\x0ffailedLogCopies\x12)\n" +
 	"\x10failure_messages\x18\x02 \x01(\x03R\x0ffailureMessages\x12#\n" +
 	"\rfailure_lines\x18\x03 \x01(\x03R\ffailureLines2\xf9\x01\n" +
 	"\vWorkerQuery\x12R\n" +
 	"\vListWorkers\x12 .execution.v1.ListWorkersRequest\x1a!.execution.v1.ListWorkersResponse\x12L\n" +
 	"\vWatchOutput\x12 .execution.v1.WatchOutputRequest\x1a\x19.execution.v1.OutputEvent0\x01\x12H\n" +
-	"\aReadLog\x12\x1c.execution.v1.ReadLogRequest\x1a\x1d.execution.v1.ReadLogResponse0\x012\x88\x02\n" +
-	"\x10FailedLogErasure\x12L\n" +
-	"\vEraseTenant\x12 .execution.v1.EraseTenantRequest\x1a\x1b.execution.v1.ErasureResult\x12P\n" +
-	"\rEraseAttempts\x12\".execution.v1.EraseAttemptsRequest\x1a\x1b.execution.v1.ErasureResult\x12T\n" +
-	"\x0fErasePrecedents\x12$.execution.v1.ErasePrecedentsRequest\x1a\x1b.execution.v1.ErasureResultBSZQgithub.com/carolsimone/continuo/execution-controller/api/execution/v1;executionv1b\x06proto3"
+	"\aReadLog\x12\x1c.execution.v1.ReadLogRequest\x1a\x1d.execution.v1.ReadLogResponse0\x012\xa3\x02\n" +
+	"\x10FailedLogErasure\x12U\n" +
+	"\vEraseTenant\x12 .execution.v1.EraseTenantRequest\x1a$.execution.v1.FailedLogErasureResult\x12Y\n" +
+	"\rEraseAttempts\x12\".execution.v1.EraseAttemptsRequest\x1a$.execution.v1.FailedLogErasureResult\x12]\n" +
+	"\x0fErasePrecedents\x12$.execution.v1.ErasePrecedentsRequest\x1a$.execution.v1.FailedLogErasureResultBSZQgithub.com/carolsimone/continuo/execution-controller/api/execution/v1;executionv1b\x06proto3"
 
 var (
 	file_proto_execution_v1_execution_proto_rawDescOnce sync.Once
@@ -1572,7 +1572,7 @@ var file_proto_execution_v1_execution_proto_goTypes = []any{
 	(*EraseAttemptsRequest)(nil),   // 16: execution.v1.EraseAttemptsRequest
 	(*PrecedentRef)(nil),           // 17: execution.v1.PrecedentRef
 	(*ErasePrecedentsRequest)(nil), // 18: execution.v1.ErasePrecedentsRequest
-	(*ErasureResult)(nil),          // 19: execution.v1.ErasureResult
+	(*FailedLogErasureResult)(nil), // 19: execution.v1.FailedLogErasureResult
 	(*timestamppb.Timestamp)(nil),  // 20: google.protobuf.Timestamp
 }
 var file_proto_execution_v1_execution_proto_depIdxs = []int32{
@@ -1603,9 +1603,9 @@ var file_proto_execution_v1_execution_proto_depIdxs = []int32{
 	1,  // 24: execution.v1.WorkerQuery.ListWorkers:output_type -> execution.v1.ListWorkersResponse
 	4,  // 25: execution.v1.WorkerQuery.WatchOutput:output_type -> execution.v1.OutputEvent
 	12, // 26: execution.v1.WorkerQuery.ReadLog:output_type -> execution.v1.ReadLogResponse
-	19, // 27: execution.v1.FailedLogErasure.EraseTenant:output_type -> execution.v1.ErasureResult
-	19, // 28: execution.v1.FailedLogErasure.EraseAttempts:output_type -> execution.v1.ErasureResult
-	19, // 29: execution.v1.FailedLogErasure.ErasePrecedents:output_type -> execution.v1.ErasureResult
+	19, // 27: execution.v1.FailedLogErasure.EraseTenant:output_type -> execution.v1.FailedLogErasureResult
+	19, // 28: execution.v1.FailedLogErasure.EraseAttempts:output_type -> execution.v1.FailedLogErasureResult
+	19, // 29: execution.v1.FailedLogErasure.ErasePrecedents:output_type -> execution.v1.FailedLogErasureResult
 	24, // [24:30] is the sub-list for method output_type
 	18, // [18:24] is the sub-list for method input_type
 	18, // [18:18] is the sub-list for extension type_name

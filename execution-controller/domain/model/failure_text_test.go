@@ -83,8 +83,8 @@ func TestEraseFailureText_RemovesTheTextAndKeepsHowTheAttemptEnded(t *testing.T)
 	assert.Equal(t, before.ExitCode, rep.ExitCode)
 }
 
-// A second erasure finds nothing left to erase and changes nothing.
-func TestEraseFailureText_ASecondErasureErasesNothing(t *testing.T) {
+// A second failed-log erasure finds nothing left to erase and changes nothing.
+func TestEraseFailureText_ASecondFailedLogErasureErasesNothing(t *testing.T) {
 	d := failedAttempt(t)
 	_, err := d.EraseFailureText()
 	require.NoError(t, err)
@@ -123,7 +123,7 @@ func TestEraseFailureText_ALegsNodeLosesItsOutcomeAddresses(t *testing.T) {
 }
 
 // An attempt that has not ended can still be given failure text, so its
-// erasure is refused.
+// failed-log erasure is refused.
 func TestEraseFailureText_RefusesAnAttemptThatHasNotEnded(t *testing.T) {
 	d := model.NewDeployment(command.DeployTask{TenantID: "acme", TaskID: uuid.NewString(), RunID: uuid.NewString()}, nil, time.Now())
 

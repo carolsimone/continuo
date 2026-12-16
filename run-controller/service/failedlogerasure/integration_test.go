@@ -17,13 +17,13 @@ import (
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgdb "github.com/carolsimone/continuo/pkg/db"
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
-	"github.com/carolsimone/continuo/run-controller/domain/erasure"
+	"github.com/carolsimone/continuo/run-controller/domain/failuretext"
 	"github.com/carolsimone/continuo/run-controller/service/failedlogerasure"
 	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/carolsimone/continuo/run-controller/service/uow"
 )
 
-// pgFixture is the erasure service over a real run-controller database, with
+// pgFixture is the failed-log erasure service over a real run-controller database, with
 // two tenants no other test uses, acme and globex; their runs, and with them
 // their tasks and attempts, are deleted when the test ends.
 type pgFixture struct {
@@ -55,14 +55,14 @@ func (f *pgFixture) run(t *testing.T, tenant, status string) uuid.UUID {
 	id := uuid.New()
 	_, err := f.db.Exec(`
 		INSERT INTO runs (tenant_id, run_id, schedule_name, status)
-		VALUES ($1, $2, $3, $4)`, tenant, id, "erasure-"+id.String()[:8], status)
+		VALUES ($1, $2, $3, $4)`, tenant, id, "failed-log erasure-"+id.String()[:8], status)
 	require.NoError(t, err)
 	return id
 }
 
 // attempt stores attempt n of task taskID (created when absent) in tenant's
 // run runID, in status, holding a whole failure text when withText is set.
-func (f *pgFixture) attempt(t *testing.T, tenant string, runID, taskID uuid.UUID, n int, status string, withText bool) erasure.AttemptRef {
+func (f *pgFixture) attempt(t *testing.T, tenant string, runID, taskID uuid.UUID, n int, status string, withText bool) failuretext.AttemptRef {
 	t.Helper()
 	_, err := f.db.Exec(`
 		INSERT INTO tasks (tenant_id, task_id, run_id, project_name, schema_name, table_name, job_name, status, max_retries)
@@ -80,7 +80,7 @@ func (f *pgFixture) attempt(t *testing.T, tenant string, runID, taskID uuid.UUID
 		VALUES ($1, $2, $3, 'job', $4, 'task', 'dbt_error', $5, $6, $7)`,
 		tenant, taskID, n, status, message, logKey, results)
 	require.NoError(t, err)
-	return erasure.AttemptRef{TaskID: taskID, Attempt: int32(n)}
+	return failuretext.AttemptRef{TaskID: taskID, Attempt: int32(n)}
 }
 
 // storedAttempt is what a test reads back of an attempt row.
@@ -95,7 +95,7 @@ type storedAttempt struct {
 
 func (s storedAttempt) holdsText() bool { return s.Message.Valid || s.LogKey.Valid || s.Results.Valid }
 
-func (f *pgFixture) read(t *testing.T, tenant string, ref erasure.AttemptRef) storedAttempt {
+func (f *pgFixture) read(t *testing.T, tenant string, ref failuretext.AttemptRef) storedAttempt {
 	t.Helper()
 	var row storedAttempt
 	require.NoError(t, f.db.Get(&row, `
@@ -107,7 +107,7 @@ func (f *pgFixture) read(t *testing.T, tenant string, ref erasure.AttemptRef) st
 func TestEraseTenant_Postgres_BlanksAcmesAttemptsAndKeepsGlobexs(t *testing.T) {
 	f := newPGFixture(t, 2)
 	acmeRun, globexRun := f.run(t, f.acme, "failed"), f.run(t, f.globex, "failed")
-	var acmeAttempts []erasure.AttemptRef
+	var acmeAttempts []failuretext.AttemptRef
 	for range 5 {
 		acmeAttempts = append(acmeAttempts, f.attempt(t, f.acme, acmeRun, uuid.New(), 0, "failed", true))
 	}
@@ -128,7 +128,7 @@ func TestEraseTenant_Postgres_BlanksAcmesAttemptsAndKeepsGlobexs(t *testing.T) {
 		assert.False(t, got.holdsText(), "acme's attempt %s still holds failure text", ref)
 	}
 	kept := f.read(t, f.acme, acmeAttempts[0])
-	assert.Equal(t, "failed", kept.Status, "the erasure keeps the attempt's status")
+	assert.Equal(t, "failed", kept.Status, "the failed-log erasure keeps the attempt's status")
 	assert.Equal(t, "task", kept.FailureClass.String, "and its failure class")
 	assert.Equal(t, "dbt_error", kept.FailureReason.String, "and its failure reason")
 	assert.True(t, f.read(t, f.globex, theirs).holdsText(), "globex's attempt keeps its failure text")
@@ -145,7 +145,7 @@ func TestEraseTenant_Postgres_IsRefusedWhileARunOfTheTenantHasNotEnded(t *testin
 
 	_, err := f.svc.EraseTenant(context.Background(), failedlogerasure.TenantRequest{TenantID: f.acme, Reason: reason})
 
-	require.ErrorIs(t, err, erasure.ErrNotEnded)
+	require.ErrorIs(t, err, failuretext.ErrNotEnded)
 	assert.Contains(t, err.Error(), open.String())
 	assert.True(t, f.read(t, f.acme, ended).holdsText())
 }
@@ -160,7 +160,7 @@ func TestEraseAttempts_Postgres_BlanksOnlyTheNamedAttemptOfAcme(t *testing.T) {
 	theirs := f.attempt(t, f.globex, globexRun, task, 3, "failed", true)
 
 	res, err := f.svc.EraseAttempts(context.Background(), failedlogerasure.AttemptsRequest{
-		TenantID: f.acme, Attempts: []erasure.AttemptRef{named, {TaskID: uuid.New(), Attempt: 0}}, Reason: reason, By: admin,
+		TenantID: f.acme, Attempts: []failuretext.AttemptRef{named, {TaskID: uuid.New(), Attempt: 0}}, Reason: reason, By: admin,
 	})
 
 	require.NoError(t, err)
@@ -179,10 +179,10 @@ func TestEraseAttempts_Postgres_IsRefusedWhileANamedAttemptHasNotEnded(t *testin
 	open := f.attempt(t, f.acme, runID, task, 1, "running", false)
 
 	_, err := f.svc.EraseAttempts(context.Background(), failedlogerasure.AttemptsRequest{
-		TenantID: f.acme, Attempts: []erasure.AttemptRef{ended, open}, Reason: reason,
+		TenantID: f.acme, Attempts: []failuretext.AttemptRef{ended, open}, Reason: reason,
 	})
 
-	require.ErrorIs(t, err, erasure.ErrNotEnded)
+	require.ErrorIs(t, err, failuretext.ErrNotEnded)
 	assert.Contains(t, err.Error(), open.String()+" (running)")
 	assert.True(t, f.read(t, f.acme, ended).holdsText())
 }

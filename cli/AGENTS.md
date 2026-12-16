@@ -38,9 +38,9 @@ The server refuses it on anything but a seed's full refresh (exit 2, `usage`).
 Each takes a required `--reason` and a `--dry-run`, neither a chat flag, sends `CONTINUO_ACTOR` as `x-continuo-user-id`, and sends no request id, since every erase RPC is idempotent.
 An attempt argument is split at its first `/` into the task id and a whole attempt number of 0 or more (0 is the first try), and a precedent argument at its first `/` into the release id and the node id.
 The command first sends every component the call with `dry_run` set, and a refusal (`FAILED_PRECONDITION`, exit 4) or any other error stops it before anything is erased.
-With `--dry-run` it prints those counts and stops; otherwise it sends the real calls in the same order and stops at the first error, its message naming the component, and lists on stderr what the components before it erased, so the same command run again finishes the erasure.
+With `--dry-run` it prints those counts and stops; otherwise it sends the real calls in the same order and stops at the first error, its message naming the component, and lists on stderr what the components before it erased, so the same command run again finishes the failedlogerasure.
 Its JSON is `{"dry_run":bool,"components":[{"component","failed_log_copies","failure_messages","failure_lines"}],"total":{...}}`, one entry per component in call order.
-It reaches execution-controller's internal port at `CONTINUO_EXECUTION_CONTROLLER_ADDR` (`--execution-endpoint`, default `localhost:20058`) and agent-remediation at `CONTINUO_AGENT_REMEDIATION_ADDR` (`--agent-remediation-endpoint`, default `localhost:20054`), and the other three at their usual endpoints.
+It reaches execution-controller's public `execution.v1` contract, which execution-controller serves on the port its chart calls internal, at `CONTINUO_EXECUTION_CONTROLLER_ADDR` (`--execution-endpoint`, default `localhost:20058`) and agent-remediation at `CONTINUO_AGENT_REMEDIATION_ADDR` (`--agent-remediation-endpoint`, default `localhost:20054`), and the other three at their usual endpoints.
 
 LLM-friendliness is a requirement, not a nicety.
 The CLI is consumed primarily by an LLM, so it must be self-describing:

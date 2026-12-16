@@ -12,9 +12,10 @@ import (
 
 // failureTextRepository is the in-memory repository.FailureTextRepository.
 // A unit of work holds the store's lock until it ends, which stands for the
-// row locks ListFailureText takes in Postgres. No code writes a heal trigger
-// on a fix row (only rows of an earlier engine hold one in Postgres), so a
-// row of this store keeps none: its failure text has no trigger lines.
+// row locks ListFailureText takes in Postgres. No code of agent-remediation
+// writes a heal trigger on a fix row, so a row of this store keeps none: its
+// failure text has no trigger lines. A row in Postgres may hold one, and the
+// Postgres tests cover it.
 type failureTextRepository struct {
 	gate gate
 }

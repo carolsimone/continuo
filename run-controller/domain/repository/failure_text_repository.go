@@ -5,7 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/carolsimone/continuo/run-controller/domain/erasure"
+	"github.com/carolsimone/continuo/run-controller/domain/failuretext"
 )
 
 // FailureTextRepository finds and removes the failure text run-controller
@@ -32,11 +32,11 @@ type FailureTextRepository interface {
 
 	// FindAttempts returns the tenant's attempts among refs, each with its
 	// status and whether it holds failure text, ordered by
-	// erasure.AttemptRef.Compare. A ref the tenant holds no attempt for is
+	// failuretext.AttemptRef.Compare. A ref the tenant holds no attempt for is
 	// left out.
-	FindAttempts(ctx context.Context, tenantID string, refs []erasure.AttemptRef) ([]erasure.AttemptState, error)
+	FindAttempts(ctx context.Context, tenantID string, refs []failuretext.AttemptRef) ([]failuretext.AttemptState, error)
 
 	// EraseAttempts removes the failure text of the tenant's attempts among
 	// refs and returns how many of them held some.
-	EraseAttempts(ctx context.Context, tenantID string, refs []erasure.AttemptRef) (int64, error)
+	EraseAttempts(ctx context.Context, tenantID string, refs []failuretext.AttemptRef) (int64, error)
 }

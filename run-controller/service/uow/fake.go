@@ -12,7 +12,7 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/messageprocessing"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
-	"github.com/carolsimone/continuo/run-controller/domain/erasure"
+	"github.com/carolsimone/continuo/run-controller/domain/failuretext"
 	repository "github.com/carolsimone/continuo/run-controller/domain/repository"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	ports "github.com/carolsimone/continuo/run-controller/service/ports"
@@ -290,7 +290,7 @@ func (f *FakeLiveScheduleModels) CountOf(_ context.Context, tenantID, scheduleNa
 type StoredAttemptText struct {
 	TenantID string
 	RunID    uuid.UUID
-	Ref      erasure.AttemptRef
+	Ref      failuretext.AttemptRef
 	Status   run.AttemptStatus
 	// Message, LogKey and RunResultsURI are the attempt's failure message and
 	// the addresses of its log and its result block; empty when it holds none.
@@ -319,7 +319,7 @@ type fakeRun struct {
 
 type fakeAttemptKey struct {
 	tenantID string
-	ref      erasure.AttemptRef
+	ref      failuretext.AttemptRef
 }
 
 // errFakeEraseOutsideTransaction refuses a write made with no transaction
@@ -371,7 +371,7 @@ func (f *FakeFailureTexts) PutAttempt(a StoredAttemptText) {
 
 // Attempt returns a copy of the tenant's attempt ref, and whether the fake
 // holds it.
-func (f *FakeFailureTexts) Attempt(tenantID string, ref erasure.AttemptRef) (StoredAttemptText, bool) {
+func (f *FakeFailureTexts) Attempt(tenantID string, ref failuretext.AttemptRef) (StoredAttemptText, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	a, ok := f.attempts[fakeAttemptKey{tenantID, ref}]
@@ -467,29 +467,29 @@ func (f *FakeFailureTexts) EraseTenantBatch(_ context.Context, tenantID string, 
 }
 
 // FindAttempts returns the tenant's attempts among refs, in reference order.
-func (f *FakeFailureTexts) FindAttempts(_ context.Context, tenantID string, refs []erasure.AttemptRef) ([]erasure.AttemptState, error) {
+func (f *FakeFailureTexts) FindAttempts(_ context.Context, tenantID string, refs []failuretext.AttemptRef) ([]failuretext.AttemptState, error) {
 	if f.FailWith != nil {
 		return nil, f.FailWith
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []erasure.AttemptState
-	seen := map[erasure.AttemptRef]bool{}
+	var out []failuretext.AttemptState
+	seen := map[failuretext.AttemptRef]bool{}
 	for _, ref := range refs {
 		a, ok := f.attempts[fakeAttemptKey{tenantID, ref}]
 		if !ok || seen[ref] {
 			continue
 		}
 		seen[ref] = true
-		out = append(out, erasure.AttemptState{Ref: ref, Status: a.Status, HoldsFailureText: a.holdsFailureText()})
+		out = append(out, failuretext.AttemptState{Ref: ref, Status: a.Status, HoldsFailureText: a.holdsFailureText()})
 	}
-	slices.SortFunc(out, func(a, b erasure.AttemptState) int { return a.Ref.Compare(b.Ref) })
+	slices.SortFunc(out, func(a, b failuretext.AttemptState) int { return a.Ref.Compare(b.Ref) })
 	return out, nil
 }
 
 // EraseAttempts empties the text of the tenant's attempts among refs and
 // counts those that held some.
-func (f *FakeFailureTexts) EraseAttempts(_ context.Context, tenantID string, refs []erasure.AttemptRef) (int64, error) {
+func (f *FakeFailureTexts) EraseAttempts(_ context.Context, tenantID string, refs []failuretext.AttemptRef) (int64, error) {
 	if f.FailWith != nil {
 		return 0, f.FailWith
 	}

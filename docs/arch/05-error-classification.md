@@ -734,7 +734,7 @@ Every call is idempotent, so the admin runs the same command again once the caus
 | Condition | Code | Effect |
 |---|---|---|
 | An empty `reason`, a `tenant_id` that is not the caller's tenant, an empty list, or a malformed attempt or precedent reference | `INVALID_ARGUMENT` | Nothing is erased; the command line exits with `usage` |
-| A tenant's erasure while one of its workers is connected or one of its attempts or leg nodes has not ended (execution-controller), one of its runs has not ended (run-controller), or one of its rounds of fixing a rejected release still runs (agent-remediation); a named attempt that has not ended; a backup or restore that holds the tenant's backup lease (catalog) | `FAILED_PRECONDITION`, naming what still runs | Nothing is erased by that call; the dry run meets it first, so no component has erased anything either |
+| A tenant's failed-log erasure while one of its workers is connected or one of its attempts or leg nodes has not ended (execution-controller), one of its runs has not ended (run-controller), or one of its rounds of fixing a rejected release still runs (agent-remediation); a named attempt that has not ended; a backup or restore that holds the tenant's backup lease (catalog) | `FAILED_PRECONDITION`, naming what still runs | Nothing is erased by that call; the dry run meets it first, so no component has erased anything either |
 | An attempt or failure precedent the component does not hold | none | Skipped; it counts nothing |
 | A failure of the component itself, such as an object store or database that does not answer | `INTERNAL` | The call stops where it is; what it erased stays erased, and the same call finishes the rest |
 

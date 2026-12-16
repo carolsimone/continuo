@@ -153,5 +153,5 @@ type RejectionPayloadEraser interface {
 	// is set. Every other key, node id, status and reason stays, so the body
 	// still decodes as the same shape. changed is false, and payload is
 	// returned as it is, when it held none of them.
-	EraseFailureText(payload []byte, scope releasecheck.ErasureScope, eraseErrorDetail bool) (out []byte, changed bool, err error)
+	EraseFailureText(payload []byte, scope releasecheck.FailedLogErasureScope, eraseErrorDetail bool) (out []byte, changed bool, err error)
 }

@@ -119,27 +119,27 @@ type execFake struct {
 	f *fakeComponent
 }
 
-func (s execFake) EraseTenant(ctx context.Context, r *executionv1.EraseTenantRequest) (*executionv1.ErasureResult, error) {
+func (s execFake) EraseTenant(ctx context.Context, r *executionv1.EraseTenantRequest) (*executionv1.FailedLogErasureResult, error) {
 	c, err := s.f.erase(ctx, "EraseTenant", r.GetDryRun(), request{tenantID: r.GetTenantId(), reason: r.GetReason()})
-	return &executionv1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &executionv1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
-func (s execFake) EraseAttempts(ctx context.Context, r *executionv1.EraseAttemptsRequest) (*executionv1.ErasureResult, error) {
+func (s execFake) EraseAttempts(ctx context.Context, r *executionv1.EraseAttemptsRequest) (*executionv1.FailedLogErasureResult, error) {
 	var refs []string
 	for _, a := range r.GetAttempts() {
 		refs = append(refs, a.GetTaskId()+"#"+itoa(a.GetAttempt()))
 	}
 	c, err := s.f.erase(ctx, "EraseAttempts", r.GetDryRun(), request{attempts: refs, reason: r.GetReason()})
-	return &executionv1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &executionv1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
-func (s execFake) ErasePrecedents(ctx context.Context, r *executionv1.ErasePrecedentsRequest) (*executionv1.ErasureResult, error) {
+func (s execFake) ErasePrecedents(ctx context.Context, r *executionv1.ErasePrecedentsRequest) (*executionv1.FailedLogErasureResult, error) {
 	var refs []string
 	for _, p := range r.GetPrecedents() {
 		refs = append(refs, p.GetReleaseId()+"#"+p.GetNodeId())
 	}
 	c, err := s.f.erase(ctx, "ErasePrecedents", r.GetDryRun(), request{precedents: refs, reason: r.GetReason()})
-	return &executionv1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &executionv1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
 type catalogFake struct {
@@ -147,18 +147,18 @@ type catalogFake struct {
 	f *fakeComponent
 }
 
-func (s catalogFake) EraseTenant(ctx context.Context, r *catalogv1.EraseTenantRequest) (*catalogv1.ErasureResult, error) {
+func (s catalogFake) EraseTenant(ctx context.Context, r *catalogv1.EraseTenantRequest) (*catalogv1.FailedLogErasureResult, error) {
 	c, err := s.f.erase(ctx, "EraseTenant", r.GetDryRun(), request{tenantID: r.GetTenantId(), reason: r.GetReason()})
-	return &catalogv1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &catalogv1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
-func (s catalogFake) ErasePrecedents(ctx context.Context, r *catalogv1.ErasePrecedentsRequest) (*catalogv1.ErasureResult, error) {
+func (s catalogFake) ErasePrecedents(ctx context.Context, r *catalogv1.ErasePrecedentsRequest) (*catalogv1.FailedLogErasureResult, error) {
 	var refs []string
 	for _, p := range r.GetPrecedents() {
 		refs = append(refs, p.GetReleaseId()+"#"+p.GetNodeId())
 	}
 	c, err := s.f.erase(ctx, "ErasePrecedents", r.GetDryRun(), request{precedents: refs, reason: r.GetReason()})
-	return &catalogv1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &catalogv1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
 type releaseFake struct {
@@ -166,18 +166,18 @@ type releaseFake struct {
 	f *fakeComponent
 }
 
-func (s releaseFake) EraseTenant(ctx context.Context, r *releasev1.EraseTenantRequest) (*releasev1.ErasureResult, error) {
+func (s releaseFake) EraseTenant(ctx context.Context, r *releasev1.EraseTenantRequest) (*releasev1.FailedLogErasureResult, error) {
 	c, err := s.f.erase(ctx, "EraseTenant", r.GetDryRun(), request{tenantID: r.GetTenantId(), reason: r.GetReason()})
-	return &releasev1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &releasev1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
-func (s releaseFake) ErasePrecedents(ctx context.Context, r *releasev1.ErasePrecedentsRequest) (*releasev1.ErasureResult, error) {
+func (s releaseFake) ErasePrecedents(ctx context.Context, r *releasev1.ErasePrecedentsRequest) (*releasev1.FailedLogErasureResult, error) {
 	var refs []string
 	for _, p := range r.GetPrecedents() {
 		refs = append(refs, p.GetReleaseId()+"#"+p.GetNodeId())
 	}
 	c, err := s.f.erase(ctx, "ErasePrecedents", r.GetDryRun(), request{precedents: refs, reason: r.GetReason()})
-	return &releasev1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &releasev1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
 type remediationFake struct {
@@ -185,18 +185,18 @@ type remediationFake struct {
 	f *fakeComponent
 }
 
-func (s remediationFake) EraseTenant(ctx context.Context, r *remediationv1.EraseTenantRequest) (*remediationv1.ErasureResult, error) {
+func (s remediationFake) EraseTenant(ctx context.Context, r *remediationv1.EraseTenantRequest) (*remediationv1.FailedLogErasureResult, error) {
 	c, err := s.f.erase(ctx, "EraseTenant", r.GetDryRun(), request{tenantID: r.GetTenantId(), reason: r.GetReason()})
-	return &remediationv1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &remediationv1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
-func (s remediationFake) ErasePrecedents(ctx context.Context, r *remediationv1.ErasePrecedentsRequest) (*remediationv1.ErasureResult, error) {
+func (s remediationFake) ErasePrecedents(ctx context.Context, r *remediationv1.ErasePrecedentsRequest) (*remediationv1.FailedLogErasureResult, error) {
 	var refs []string
 	for _, p := range r.GetPrecedents() {
 		refs = append(refs, p.GetReleaseId()+"#"+p.GetNodeId())
 	}
 	c, err := s.f.erase(ctx, "ErasePrecedents", r.GetDryRun(), request{precedents: refs, reason: r.GetReason()})
-	return &remediationv1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &remediationv1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
 type runFake struct {
@@ -204,18 +204,18 @@ type runFake struct {
 	f *fakeComponent
 }
 
-func (s runFake) EraseTenant(ctx context.Context, r *runv1.EraseTenantRequest) (*runv1.ErasureResult, error) {
+func (s runFake) EraseTenant(ctx context.Context, r *runv1.EraseTenantRequest) (*runv1.FailedLogErasureResult, error) {
 	c, err := s.f.erase(ctx, "EraseTenant", r.GetDryRun(), request{tenantID: r.GetTenantId(), reason: r.GetReason()})
-	return &runv1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &runv1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
-func (s runFake) EraseAttempts(ctx context.Context, r *runv1.EraseAttemptsRequest) (*runv1.ErasureResult, error) {
+func (s runFake) EraseAttempts(ctx context.Context, r *runv1.EraseAttemptsRequest) (*runv1.FailedLogErasureResult, error) {
 	var refs []string
 	for _, a := range r.GetAttempts() {
 		refs = append(refs, a.GetTaskId()+"#"+itoa(a.GetAttempt()))
 	}
 	c, err := s.f.erase(ctx, "EraseAttempts", r.GetDryRun(), request{attempts: refs, reason: r.GetReason()})
-	return &runv1.ErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
+	return &runv1.FailedLogErasureResult{FailedLogCopies: c.FailedLogCopies, FailureMessages: c.FailureMessages, FailureLines: c.FailureLines}, err
 }
 
 func itoa(n int32) string { return strconv.Itoa(int(n)) }

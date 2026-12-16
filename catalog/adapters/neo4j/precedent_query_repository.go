@@ -269,11 +269,6 @@ func precedentViewFromRecord(rec *neo4j.Record) casebase.PrecedentView {
 			v.Failure.ErasedAt = ts
 		}
 	}
-	if erased, ok := rec.Get("erased_at"); ok && erased != nil {
-		if ts, ok := erased.(time.Time); ok {
-			v.Failure.ErasedAt = ts
-		}
-	}
 	v.ResolvingVersion = versionViewFromProps(rec, "res")
 	if v.ResolvingVersion != nil {
 		v.ResolvingVersion.IsCurrent = recordBool(rec, "res_is_current")

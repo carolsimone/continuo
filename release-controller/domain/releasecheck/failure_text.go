@@ -2,25 +2,27 @@ package releasecheck
 
 import "slices"
 
-// ErasureScope names whose failure text a failed-log erasure removes from a
-// check: every node's (AllNodes, the erasure of a whole tenant) or the named
-// nodes' (Nodes, the erasure of failure precedents).
-type ErasureScope struct {
+// FailedLogErasureScope names whose failure text a failed-log erasure removes from a
+// check: every node's (AllNodes, the failed-log erasure of a whole tenant) or the named
+// nodes' (Nodes, the failed-log erasure of failure precedents).
+type FailedLogErasureScope struct {
 	all   bool
 	nodes []string
 }
 
-// AllNodes is the scope of the erasure of a whole tenant: every node's
+// AllNodes is the scope of the failed-log erasure of a whole tenant: every node's
 // failure text, and the check's failure detail.
-func AllNodes() ErasureScope { return ErasureScope{all: true} }
+func AllNodes() FailedLogErasureScope { return FailedLogErasureScope{all: true} }
 
-// Nodes is the scope of the erasure of the named nodes' failure text. A node
+// Nodes is the scope of the failed-log erasure of the named nodes' failure text. A node
 // is named the way a failure precedent names it: the node_id of its per-node
 // result, matched exactly.
-func Nodes(ids ...string) ErasureScope { return ErasureScope{nodes: slices.Clone(ids)} }
+func Nodes(ids ...string) FailedLogErasureScope {
+	return FailedLogErasureScope{nodes: slices.Clone(ids)}
+}
 
 // Covers reports whether the scope erases the failure text of nodeID.
-func (s ErasureScope) Covers(nodeID string) bool {
+func (s FailedLogErasureScope) Covers(nodeID string) bool {
 	return s.all || slices.Contains(s.nodes, nodeID)
 }
 
@@ -28,7 +30,7 @@ func (s ErasureScope) Covers(nodeID string) bool {
 // check that failed on failingNodes: always for the whole tenant, and for named
 // nodes when one of them is among the failing nodes, since the detail may quote
 // that node's error.
-func (s ErasureScope) CoversFailDetail(failingNodes []string) bool {
+func (s FailedLogErasureScope) CoversFailDetail(failingNodes []string) bool {
 	if s.all {
 		return true
 	}
@@ -40,25 +42,25 @@ func (s ErasureScope) CoversFailDetail(failingNodes []string) bool {
 	return false
 }
 
-// Erasure counts the failure text an erasure finds or removes in a check: the
+// Failed-log erasure counts the failure text a failed-log erasure finds or removes in a check: the
 // per-node results that held failure text or a log address, and whether the
 // failure detail held text.
-type Erasure struct {
+type FailedLogErasure struct {
 	Results int
 	Detail  bool
 }
 
 // Messages counts the stored failure messages: each result and the failure
 // detail.
-func (e Erasure) Messages() int {
+func (e FailedLogErasure) Messages() int {
 	if e.Detail {
 		return e.Results + 1
 	}
 	return e.Results
 }
 
-// IsZero reports whether the erasure found nothing.
-func (e Erasure) IsZero() bool { return e.Results == 0 && !e.Detail }
+// IsZero reports whether the failed-log erasure found nothing.
+func (e FailedLogErasure) IsZero() bool { return e.Results == 0 && !e.Detail }
 
 // holdsFailureText reports whether a per-node result keeps failure text (its
 // leg's own diagnostic, such as the parser's error or a Job's message) or the
@@ -69,8 +71,8 @@ func (n NodeValidationResult) holdsFailureText() bool {
 
 // FailureTextIn reports what EraseFailureText(s) would remove, changing
 // nothing.
-func (r *Check) FailureTextIn(s ErasureScope) Erasure {
-	var e Erasure
+func (r *Check) FailureTextIn(s FailedLogErasureScope) FailedLogErasure {
+	var e FailedLogErasure
 	for _, n := range r.perNodeResults {
 		if s.Covers(n.NodeID) && n.holdsFailureText() {
 			e.Results++
@@ -84,10 +86,10 @@ func (r *Check) FailureTextIn(s ErasureScope) Erasure {
 // per-node result the scope covers, and the failure detail when the scope
 // covers it, and returns what it removed. Every status, node id, reason code,
 // timing, count and failing node stays, so the check still says what failed
-// and when. A second erasure removes nothing. The rejection payload, a copy of
+// and when. A second failed-log erasure removes nothing. The rejection payload, a copy of
 // the rejection event's body, is erased apart from the check, by whoever knows
 // its byte shape (SetRejectionPayload).
-func (r *Check) EraseFailureText(s ErasureScope) Erasure {
+func (r *Check) EraseFailureText(s FailedLogErasureScope) FailedLogErasure {
 	e := r.FailureTextIn(s)
 	for i := range r.perNodeResults {
 		if s.Covers(r.perNodeResults[i].NodeID) {

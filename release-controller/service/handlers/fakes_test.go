@@ -442,9 +442,9 @@ func withFailureTextOf(stored, from *releasecheck.Check) *releasecheck.Check {
 
 var _ repository.ReleaseCheckRepository = (*fakeReleaseCheckRepo)(nil)
 
-// The fake's erasure methods meet the same contract as the Postgres adapter.
-func TestFakeReleaseCheckRepo_ErasureContract(t *testing.T) {
-	repositorytest.RunReleaseCheckErasureContract(t, func(*testing.T) repository.ReleaseCheckRepository {
+// The fake's failed-log erasure methods meet the same contract as the Postgres adapter.
+func TestFakeReleaseCheckRepo_FailedLogErasureContract(t *testing.T) {
+	repositorytest.RunReleaseCheckFailedLogErasureContract(t, func(*testing.T) repository.ReleaseCheckRepository {
 		return &fakeReleaseCheckRepo{store: newFakeStore()}
 	})
 }

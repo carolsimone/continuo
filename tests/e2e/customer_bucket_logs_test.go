@@ -93,16 +93,16 @@ func TestE2E_Logs_TheCustomersBucketHoldsEveryLogAndContinuoTheFailedOnesCut(t *
 	require.Contains(t, message, "… 9,995 more rows like these were cut")
 	require.Contains(t, message, "invalid input syntax for type integer", "the failure message keeps the error line")
 
-	// Failed-log erasure, as an admin runs it for an erasure request: the
-	// tenant's erasure is refused while its worker is connected, then the
-	// failed attempt's erasure deletes continuo's copy and its failure
+	// Failed-log erasure, as an admin runs it for a request to erase a person's data: the
+	// tenant's failed-log erasure is refused while its worker is connected, then the
+	// failed attempt's failed-log erasure deletes continuo's copy and its failure
 	// message, and leaves the customer's bucket alone.
-	bin, env := erasureCLI(t, ctx)
-	code, refused := runCLIRefused(t, ctx, bin, env, "erase", "tenant", "default", "--reason", "e2e erasure", "--dry-run")
-	require.Equal(t, 4, code, "a tenant's erasure is a conflict while its worker is connected: %s", refused)
+	bin, env := failedLogErasureCLI(t, ctx)
+	code, refused := runCLIRefused(t, ctx, bin, env, "erase", "tenant", "default", "--reason", "e2e failed-log erasure", "--dry-run")
+	require.Equal(t, 4, code, "a tenant's failed-log erasure is a conflict while its worker is connected: %s", refused)
 	require.Contains(t, refused, "execution-controller", "the refusal names the component: %s", refused)
-	var erased erasureResult
-	runCLI(t, ctx, bin, env, &erased, "erase", "attempts", fmt.Sprintf("%s/0", failedTask), "--reason", "e2e erasure request")
+	var erased failedLogErasureResult
+	runCLI(t, ctx, bin, env, &erased, "erase", "attempts", fmt.Sprintf("%s/0", failedTask), "--reason", "e2e request to erase a person's data")
 	require.False(t, erased.DryRun)
 	require.Equal(t, int64(1), erased.Total.FailedLogCopies, "continuo's copy of the failed log is deleted: %+v", erased)
 	require.Positive(t, erased.Total.FailureMessages, "the failure messages are removed: %+v", erased)
@@ -114,13 +114,13 @@ func TestE2E_Logs_TheCustomersBucketHoldsEveryLogAndContinuoTheFailedOnesCut(t *
 	require.Empty(t, message, "run-controller keeps no failure message")
 	var factsMessage string
 	require.NoError(t, clients.executionDB.QueryRowContext(ctx,
-		`SELECT coalesce(facts ->> 'log_message', '') || coalesce(facts ->> 'message', '') || coalesce(error_message, '') FROM deployments WHERE task_id = $1 AND mode = 'production' AND attempt = 0`, failedTask).
+		`SELECT coalesce(facts ->> 'log_message', '') || coalesce(facts ->> 'message', '') || coalesce(facts ->> 'log_s3_key', '') || coalesce(error_message, '') || coalesce(dbt_log_uri, '') FROM deployments WHERE task_id = $1 AND mode = 'production' AND attempt = 0`, failedTask).
 		Scan(&factsMessage))
-	require.NotContains(t, factsMessage, "@acme.example", "execution-controller keeps no failure message")
+	require.Empty(t, factsMessage, "execution-controller keeps no failure message, log address or error message")
 	require.Equal(t, 10000, strings.Count(customerLogText(t, ctx, clients, failedTask), "@acme.example"), "the customer's bucket is never touched")
-	var again erasureResult
-	runCLI(t, ctx, bin, env, &again, "erase", "attempts", fmt.Sprintf("%s/0", failedTask), "--reason", "e2e erasure request")
-	require.Zero(t, again.Total.FailedLogCopies+again.Total.FailureMessages+again.Total.FailureLines, "a second erasure erases nothing more: %+v", again)
+	var again failedLogErasureResult
+	runCLI(t, ctx, bin, env, &again, "erase", "attempts", fmt.Sprintf("%s/0", failedTask), "--reason", "e2e request to erase a person's data")
+	require.Zero(t, again.Total.FailedLogCopies+again.Total.FailureMessages+again.Total.FailureLines, "a second failed-log erasure erases nothing more: %+v", again)
 
 	// The succeeded attempt: no copy of continuo's; its log opens through
 	// the worker.

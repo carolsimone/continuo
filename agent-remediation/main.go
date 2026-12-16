@@ -35,7 +35,7 @@ import (
 	"github.com/carolsimone/continuo/agent-remediation/domain/flow"
 	"github.com/carolsimone/continuo/agent-remediation/domain/repository"
 	"github.com/carolsimone/continuo/agent-remediation/files"
-	"github.com/carolsimone/continuo/agent-remediation/service/erasure"
+	"github.com/carolsimone/continuo/agent-remediation/service/failedlogerasure"
 	"github.com/carolsimone/continuo/agent-remediation/service/fixes"
 	"github.com/carolsimone/continuo/agent-remediation/service/llmcache"
 	"github.com/carolsimone/continuo/agent-remediation/service/ports"
@@ -428,12 +428,12 @@ func main() {
 	// Failed-log erasure: an admin's `continuo erase` blanks the failure text of
 	// the fixes and deletes the ended rounds, one batch per
 	// transaction.
-	erasureSvc := erasure.New(erasure.Deps{
+	failedLogErasureSvc := failedlogerasure.New(failedlogerasure.Deps{
 		NewUoW:       func() uow.UnitOfWork { return postgres.NewUnitOfWork(db, logger, cfg.ProjectRepoPaths) },
 		Remediations: remediationRepo,
 		Logger:       logger,
 	})
-	remediationv1.RegisterFailedLogErasureServer(grpcSrv, grpcadapter.NewErasureServer(erasureSvc, logger))
+	remediationv1.RegisterFailedLogErasureServer(grpcSrv, grpcadapter.NewFailedLogErasureServer(failedLogErasureSvc, logger))
 	go func() {
 		if err := grpcSrv.Serve(lis); err != nil && ctx.Err() == nil {
 			logger.Error("grpc server stopped", "error", err)

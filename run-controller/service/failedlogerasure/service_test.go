@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
-	"github.com/carolsimone/continuo/run-controller/domain/erasure"
+	"github.com/carolsimone/continuo/run-controller/domain/failuretext"
 	"github.com/carolsimone/continuo/run-controller/service/failedlogerasure"
 	"github.com/carolsimone/continuo/run-controller/service/uow"
 )
@@ -56,7 +56,7 @@ func (f *fixture) run(tenant string, status run.RunStatus) uuid.UUID {
 
 // failed stores a failed attempt of tenant's run holding a whole failure
 // text and returns it.
-func (f *fixture) failed(tenant string, runID uuid.UUID, ref erasure.AttemptRef) erasure.AttemptRef {
+func (f *fixture) failed(tenant string, runID uuid.UUID, ref failuretext.AttemptRef) failuretext.AttemptRef {
 	f.texts.PutAttempt(uow.StoredAttemptText{
 		TenantID: tenant, RunID: runID, Ref: ref, Status: run.AttemptFailed,
 		Message: "duplicate key for bob@example.com", LogKey: "failed-logs/" + ref.String(), RunResultsURI: "s3://results/" + ref.String(),
@@ -64,7 +64,7 @@ func (f *fixture) failed(tenant string, runID uuid.UUID, ref erasure.AttemptRef)
 	return ref
 }
 
-func (f *fixture) holds(tenant string, ref erasure.AttemptRef) bool {
+func (f *fixture) holds(tenant string, ref failuretext.AttemptRef) bool {
 	a, ok := f.texts.Attempt(tenant, ref)
 	return ok && (a.Message != "" || a.LogKey != "" || a.RunResultsURI != "")
 }
@@ -84,7 +84,9 @@ func (f *fixture) logLines(t *testing.T) []map[string]any {
 	return lines
 }
 
-func attempt(n int32) erasure.AttemptRef { return erasure.AttemptRef{TaskID: uuid.New(), Attempt: n} }
+func attempt(n int32) failuretext.AttemptRef {
+	return failuretext.AttemptRef{TaskID: uuid.New(), Attempt: n}
+}
 
 func tenantRequest(tenant string) failedlogerasure.TenantRequest {
 	return failedlogerasure.TenantRequest{TenantID: tenant, Reason: reason, By: admin}
@@ -93,7 +95,7 @@ func tenantRequest(tenant string) failedlogerasure.TenantRequest {
 func TestEraseTenant_BlanksEveryAttemptOfTheTenantInBatchesAndLeavesOtherTenants(t *testing.T) {
 	f := newFixture(2)
 	acmeRun, globexRun := f.run(acme, run.RunStatusFailed), f.run(globex, run.RunStatusFailed)
-	var acmeAttempts []erasure.AttemptRef
+	var acmeAttempts []failuretext.AttemptRef
 	for i := range 5 {
 		acmeAttempts = append(acmeAttempts, f.failed(acme, acmeRun, attempt(int32(i))))
 	}
@@ -119,7 +121,7 @@ func TestEraseTenant_BlanksEveryAttemptOfTheTenantInBatchesAndLeavesOtherTenants
 	assert.Equal(t, admin, lines[0]["user_id"])
 }
 
-func TestEraseTenant_ASecondErasureCountsNothingAndLogsNothing(t *testing.T) {
+func TestEraseTenant_ASecondFailedLogErasureCountsNothingAndLogsNothing(t *testing.T) {
 	f := newFixture(failedlogerasure.DefaultBatchSize)
 	f.failed(acme, f.run(acme, run.RunStatusFailed), attempt(0))
 	_, err := f.svc.EraseTenant(context.Background(), tenantRequest(acme))
@@ -142,12 +144,12 @@ func TestEraseTenant_RefusesWhileARunOfTheTenantHasNotEnded(t *testing.T) {
 
 			_, err := f.svc.EraseTenant(context.Background(), tenantRequest(acme))
 
-			require.ErrorIs(t, err, erasure.ErrNotEnded)
-			var refusal *erasure.RunsNotEndedError
+			require.ErrorIs(t, err, failuretext.ErrNotEnded)
+			var refusal *failuretext.RunsNotEndedError
 			require.True(t, errors.As(err, &refusal))
 			assert.Equal(t, []uuid.UUID{open}, refusal.RunIDs)
 			assert.Contains(t, err.Error(), open.String())
-			assert.True(t, f.holds(acme, ref), "a refused erasure changes nothing")
+			assert.True(t, f.holds(acme, ref), "a refused failed-log erasure changes nothing")
 			assert.Empty(t, f.logLines(t))
 		})
 	}
@@ -161,7 +163,7 @@ func TestEraseTenant_RefusalNamesTwentyRunsAndSaysThereAreMore(t *testing.T) {
 
 	_, err := f.svc.EraseTenant(context.Background(), tenantRequest(acme))
 
-	var refusal *erasure.RunsNotEndedError
+	var refusal *failuretext.RunsNotEndedError
 	require.True(t, errors.As(err, &refusal))
 	assert.Len(t, refusal.RunIDs, 20)
 	assert.True(t, refusal.More)
@@ -196,7 +198,7 @@ func TestEraseTenant_DryRunCountsAndChangesNothing(t *testing.T) {
 	assert.Empty(t, f.logLines(t))
 }
 
-func TestEraseTenant_DryRunIsRefusedAsTheErasureWouldBe(t *testing.T) {
+func TestEraseTenant_DryRunIsRefusedAsTheFailedLogErasureWouldBe(t *testing.T) {
 	f := newFixture(failedlogerasure.DefaultBatchSize)
 	f.run(acme, run.RunStatusRunning)
 	req := tenantRequest(acme)
@@ -204,7 +206,7 @@ func TestEraseTenant_DryRunIsRefusedAsTheErasureWouldBe(t *testing.T) {
 
 	_, err := f.svc.EraseTenant(context.Background(), req)
 
-	require.ErrorIs(t, err, erasure.ErrNotEnded)
+	require.ErrorIs(t, err, failuretext.ErrNotEnded)
 }
 
 func TestEraseTenant_RefusesAnEmptyReason(t *testing.T) {
@@ -215,7 +217,7 @@ func TestEraseTenant_RefusesAnEmptyReason(t *testing.T) {
 
 	_, err := f.svc.EraseTenant(context.Background(), req)
 
-	require.ErrorIs(t, err, erasure.ErrInvalid)
+	require.ErrorIs(t, err, failuretext.ErrInvalid)
 	assert.True(t, f.holds(acme, ref))
 }
 
@@ -226,11 +228,11 @@ func TestEraseTenant_AFailingStoreFailsTheCall(t *testing.T) {
 	_, err := f.svc.EraseTenant(context.Background(), tenantRequest(acme))
 
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, erasure.ErrInvalid)
-	assert.NotErrorIs(t, err, erasure.ErrNotEnded)
+	assert.NotErrorIs(t, err, failuretext.ErrInvalid)
+	assert.NotErrorIs(t, err, failuretext.ErrNotEnded)
 }
 
-func attemptsRequest(tenant string, refs ...erasure.AttemptRef) failedlogerasure.AttemptsRequest {
+func attemptsRequest(tenant string, refs ...failuretext.AttemptRef) failedlogerasure.AttemptsRequest {
 	return failedlogerasure.AttemptsRequest{TenantID: tenant, Attempts: refs, Reason: reason, By: admin}
 }
 
@@ -238,10 +240,10 @@ func TestEraseAttempts_BlanksOnlyTheNamedAttempt(t *testing.T) {
 	f := newFixture(failedlogerasure.DefaultBatchSize)
 	acmeRun := f.run(acme, run.RunStatusFailed)
 	task := uuid.New()
-	named := f.failed(acme, acmeRun, erasure.AttemptRef{TaskID: task, Attempt: 3})
-	sameTask := f.failed(acme, acmeRun, erasure.AttemptRef{TaskID: task, Attempt: 2})
+	named := f.failed(acme, acmeRun, failuretext.AttemptRef{TaskID: task, Attempt: 3})
+	sameTask := f.failed(acme, acmeRun, failuretext.AttemptRef{TaskID: task, Attempt: 2})
 	other := f.failed(acme, acmeRun, attempt(3))
-	theirs := f.failed(globex, f.run(globex, run.RunStatusFailed), erasure.AttemptRef{TaskID: task, Attempt: 3})
+	theirs := f.failed(globex, f.run(globex, run.RunStatusFailed), failuretext.AttemptRef{TaskID: task, Attempt: 3})
 
 	res, err := f.svc.EraseAttempts(context.Background(), attemptsRequest(acme, named))
 
@@ -275,7 +277,7 @@ func TestEraseAttempts_ErasesAttemptZero(t *testing.T) {
 func TestEraseAttempts_SkipsAnAttemptItDoesNotHoldAndCountsOnlyThoseThatHeldText(t *testing.T) {
 	f := newFixture(2)
 	runID := f.run(acme, run.RunStatusFailed)
-	named := []erasure.AttemptRef{
+	named := []failuretext.AttemptRef{
 		f.failed(acme, runID, attempt(0)), f.failed(acme, runID, attempt(1)), f.failed(acme, runID, attempt(0)),
 	}
 	clean := attempt(0)
@@ -305,9 +307,9 @@ func TestEraseAttempts_RefusesWhileANamedAttemptHasNotEnded(t *testing.T) {
 
 	_, err := f.svc.EraseAttempts(context.Background(), attemptsRequest(acme, ended, open))
 
-	require.ErrorIs(t, err, erasure.ErrNotEnded)
+	require.ErrorIs(t, err, failuretext.ErrNotEnded)
 	assert.Contains(t, err.Error(), open.String()+" (running)")
-	assert.True(t, f.holds(acme, ended), "a refused erasure changes nothing")
+	assert.True(t, f.holds(acme, ended), "a refused failed-log erasure changes nothing")
 	assert.Empty(t, f.logLines(t))
 }
 
@@ -328,10 +330,10 @@ func TestEraseAttempts_DryRunCountsAndChangesNothing(t *testing.T) {
 func TestEraseAttempts_RefusesAMalformedRequest(t *testing.T) {
 	ref := attempt(0)
 	cases := map[string]failedlogerasure.AttemptsRequest{
-		"no reason":        {TenantID: acme, Attempts: []erasure.AttemptRef{ref}},
+		"no reason":        {TenantID: acme, Attempts: []failuretext.AttemptRef{ref}},
 		"no attempt":       {TenantID: acme, Reason: reason},
-		"negative attempt": {TenantID: acme, Reason: reason, Attempts: []erasure.AttemptRef{{TaskID: ref.TaskID, Attempt: -1}}},
-		"no task id":       {TenantID: acme, Reason: reason, Attempts: []erasure.AttemptRef{{Attempt: 1}}},
+		"negative attempt": {TenantID: acme, Reason: reason, Attempts: []failuretext.AttemptRef{{TaskID: ref.TaskID, Attempt: -1}}},
+		"no task id":       {TenantID: acme, Reason: reason, Attempts: []failuretext.AttemptRef{{Attempt: 1}}},
 	}
 	for name, req := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -340,7 +342,7 @@ func TestEraseAttempts_RefusesAMalformedRequest(t *testing.T) {
 
 			_, err := f.svc.EraseAttempts(context.Background(), req)
 
-			require.ErrorIs(t, err, erasure.ErrInvalid)
+			require.ErrorIs(t, err, failuretext.ErrInvalid)
 			assert.True(t, f.holds(acme, ref))
 		})
 	}

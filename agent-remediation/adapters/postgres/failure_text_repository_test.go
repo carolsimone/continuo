@@ -18,21 +18,21 @@ import (
 	"github.com/carolsimone/continuo/agent-remediation/domain/fix"
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
 	"github.com/carolsimone/continuo/agent-remediation/domain/repository"
-	"github.com/carolsimone/continuo/agent-remediation/service/erasure"
+	"github.com/carolsimone/continuo/agent-remediation/service/failedlogerasure"
 	"github.com/carolsimone/continuo/agent-remediation/service/uow"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 )
 
-// storedTrigger is a heal trigger as a fix row of the runner's earlier engine
-// stores it: two failing nodes, the second judged unfixable, with the fields a
-// failure line sits among.
+// storedTrigger is a heal trigger as a fix row's trigger_payload holds it:
+// two failing nodes, the second judged unfixable, with the fields a failure
+// line sits among.
 const storedTrigger = `{"source":"validation","release_id":"%s","round":1,"repo":"acme/demo","nodes":[
 	{"node_id":"model.a","category":"logic","error_signature":"sig-a","reason":"why","error_excerpt":"ann@acme.com is not unique","dbt_log_uri":"s3://logs/a","file_path":"models/a.sql"},
 	{"node_id":"model.b","category":"infra_transient","error_signature":"sig-b","reason":"infra:refused","error_excerpt":"connection refused","dbt_log_uri":"s3://logs/b","unfixable":{"reason":"classifier_infra","detail":"connection refused"}}]}`
 
-// erasureDB is the integration database with the fix and remediation rows a
+// failedLogErasureDB is the integration database with the fix and remediation rows a
 // test writes deleted after it.
-func erasureDB(t *testing.T) *sqlx.DB {
+func failedLogErasureDB(t *testing.T) *sqlx.DB {
 	t.Helper()
 	db := newTestDB(t)
 	var existing int
@@ -82,7 +82,7 @@ func triggerJSON(t *testing.T, db *sqlx.DB, id string) string {
 // that blanks one node's line removes its error_excerpt and empties its
 // unfixable detail, keeping every other field and the other node's line.
 func TestFailureTextRepository_ReadsAndRewritesTheFailureLinesOfAStoredHealTrigger(t *testing.T) {
-	db := erasureDB(t)
+	db := failedLogErasureDB(t)
 	ctx := context.Background()
 	id := seedTriggerFix(t, db, "rel-trigger", "")
 
@@ -128,16 +128,16 @@ func inTx(t *testing.T, db *sqlx.DB, fn func(repo repository.FailureTextReposito
 	require.NoError(t, u.Commit())
 }
 
-// TestErasure_ErasesStoredFailureTextAndEndedRoundsInPostgres runs failed-log
-// erasure on the real database: a precedent's erasure blanks its node's line
+// TestFailedLogErasure_ErasesStoredFailureTextAndEndedRoundsInPostgres runs failed-log
+// failed-log erasure on the real database: a precedent's failed-log erasure blanks its node's line
 // in the stored trigger of its release's fix, leaves the other node and the
-// other release, and deletes the release's ended round; the tenant's erasure
+// other release, and deletes the release's ended round; the tenant's failed-log erasure
 // then blanks the rest, and a second one erases nothing.
-func TestErasure_ErasesStoredFailureTextAndEndedRoundsInPostgres(t *testing.T) {
-	db := erasureDB(t)
+func TestFailedLogErasure_ErasesStoredFailureTextAndEndedRoundsInPostgres(t *testing.T) {
+	db := failedLogErasureDB(t)
 	ctx := context.Background()
 	remediations := NewRemediationRepository(db)
-	svc := erasure.New(erasure.Deps{
+	svc := failedlogerasure.New(failedlogerasure.Deps{
 		NewUoW:       func() uow.UnitOfWork { return NewUnitOfWork(db, slog.New(slog.DiscardHandler), nil) },
 		Remediations: remediations,
 		Logger:       slog.New(slog.DiscardHandler),
@@ -150,11 +150,11 @@ func TestErasure_ErasesStoredFailureTextAndEndedRoundsInPostgres(t *testing.T) {
 	require.True(t, created)
 	a := seedTriggerFix(t, db, "rel-pg-a", ended.ID.String())
 	b := seedTriggerFix(t, db, "rel-pg-b", "")
-	caller := erasure.Caller{TenantID: "default", UserID: "u-admin"}
+	caller := failedlogerasure.Caller{TenantID: "default", UserID: "u-admin"}
 
-	got, err := svc.ErasePrecedents(ctx, caller, []erasure.PrecedentRef{{ReleaseID: "rel-pg-a", NodeID: "model.a"}}, "ticket 42", false)
+	got, err := svc.ErasePrecedents(ctx, caller, []failedlogerasure.PrecedentRef{{ReleaseID: "rel-pg-a", NodeID: "model.a"}}, "ticket 42", false)
 	require.NoError(t, err)
-	assert.Equal(t, erasure.Result{FailureLines: 1, FailureMessages: 1}, got, "model.a's trigger line, and the round")
+	assert.Equal(t, failedlogerasure.Result{FailureLines: 1, FailureMessages: 1}, got, "model.a's trigger line, and the round")
 	assert.NotContains(t, triggerJSON(t, db, a), "ann@acme.com")
 	assert.Contains(t, triggerJSON(t, db, a), "connection refused", "the other node keeps its line")
 	assert.Contains(t, triggerJSON(t, db, b), "ann@acme.com", "another release is left")
@@ -164,7 +164,7 @@ func TestErasure_ErasesStoredFailureTextAndEndedRoundsInPostgres(t *testing.T) {
 
 	got, err = svc.EraseTenant(ctx, caller, "default", "ticket 42", false)
 	require.NoError(t, err)
-	assert.Equal(t, erasure.Result{FailureLines: 2 + 2 + 1}, got,
+	assert.Equal(t, failedlogerasure.Result{FailureLines: 2 + 2 + 1}, got,
 		"rel-pg-a: model.b's line and message; rel-pg-b: both lines and model.b's message")
 	for _, id := range []string{a, b} {
 		payload := triggerJSON(t, db, id)
@@ -175,14 +175,14 @@ func TestErasure_ErasesStoredFailureTextAndEndedRoundsInPostgres(t *testing.T) {
 
 	again, err := svc.EraseTenant(ctx, caller, "default", "ticket 42", false)
 	require.NoError(t, err)
-	assert.Equal(t, erasure.Result{}, again)
+	assert.Equal(t, failedlogerasure.Result{}, again)
 
 	running := newRemediation("rel-pg-c", 4, contractBase)
 	running.ID = uuid.New()
 	_, err = remediations.Create(ctx, running)
 	require.NoError(t, err)
 	_, err = svc.EraseTenant(ctx, caller, "default", "ticket 42", false)
-	var refused *erasure.RoundRunningError
+	var refused *failedlogerasure.RoundRunningError
 	require.ErrorAs(t, err, &refused)
-	assert.Equal(t, erasure.RoundRunningError{ReleaseID: "rel-pg-c", Round: 4}, *refused)
+	assert.Equal(t, failedlogerasure.RoundRunningError{ReleaseID: "rel-pg-c", Round: 4}, *refused)
 }

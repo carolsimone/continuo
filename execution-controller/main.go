@@ -26,7 +26,7 @@ import (
 	domainworkerconn "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/dependentsdrop"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
-	"github.com/carolsimone/continuo/execution-controller/service/erasure"
+	"github.com/carolsimone/continuo/execution-controller/service/failedlogerasure"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
@@ -609,8 +609,8 @@ func main() {
 	// Failed-log erasure deletes the failed-log copies and result blocks
 	// through the object-storage client's Deleter role and blanks the
 	// failure text of the deployments, one statement at a time.
-	failedLogErasure := erasure.New(erasure.Deps{
-		Store: postgres.NewErasureStore(pgDB, logger), Objects: s3adapter.NewFailedLogObjects(objectStore), Logger: logger,
+	failedLogErasure := failedlogerasure.New(failedlogerasure.Deps{
+		Store: postgres.NewFailedLogErasureStore(pgDB, logger), Objects: s3adapter.NewFailedLogObjects(objectStore), Logger: logger,
 	})
 	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger,
 		internalgrpc.WithLiveOutput(liveOutput), internalgrpc.WithLogReads(logReads), internalgrpc.WithFailedLogErasure(failedLogErasure))

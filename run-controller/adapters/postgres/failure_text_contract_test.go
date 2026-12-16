@@ -15,7 +15,7 @@ import (
 
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
-	"github.com/carolsimone/continuo/run-controller/domain/erasure"
+	"github.com/carolsimone/continuo/run-controller/domain/failuretext"
 	"github.com/carolsimone/continuo/run-controller/domain/repository/repositorytest"
 )
 
@@ -32,7 +32,7 @@ func (p plantedFailureTexts) PlantRun(t *testing.T, tenantID string, status run.
 	id := uuid.New()
 	_, err := p.tx.Exec(`
 		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at)
-		VALUES ($1, $2, $3, $4, $5)`, tenantID, id, "erasure-"+id.String()[:8], string(status), createdAt)
+		VALUES ($1, $2, $3, $4, $5)`, tenantID, id, "failed-log erasure-"+id.String()[:8], string(status), createdAt)
 	require.NoError(t, err)
 	return id
 }
@@ -51,7 +51,7 @@ func (p plantedFailureTexts) PlantAttempt(t *testing.T, tenantID string, runID u
 	require.NoError(t, err)
 }
 
-func (p plantedFailureTexts) TextOf(t *testing.T, tenantID string, ref erasure.AttemptRef) (repositorytest.Text, bool) {
+func (p plantedFailureTexts) TextOf(t *testing.T, tenantID string, ref failuretext.AttemptRef) (repositorytest.Text, bool) {
 	t.Helper()
 	var row struct {
 		Message sql.NullString `db:"error_message"`
@@ -88,6 +88,6 @@ func TestFailureTextRepository_RefusesToEraseOutsideATransaction(t *testing.T) {
 
 	_, err := repo.EraseTenantBatch(context.Background(), "contract-"+uuid.NewString(), 10)
 	require.Error(t, err)
-	_, err = repo.EraseAttempts(context.Background(), "contract-"+uuid.NewString(), []erasure.AttemptRef{{TaskID: uuid.New()}})
+	_, err = repo.EraseAttempts(context.Background(), "contract-"+uuid.NewString(), []failuretext.AttemptRef{{TaskID: uuid.New()}})
 	require.Error(t, err)
 }

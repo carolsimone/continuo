@@ -192,7 +192,7 @@ message ReadLogHeader {
 // FailedLogErasure removes, for good, failed-log copies and the failure
 // messages and failure lines taken from them (failed-log erasure): every one
 // of the caller's tenant, or those of the attempts or failure precedents an
-// erasure request names. An admin starts it with `continuo erase`, which calls
+// request to erase a person's data names. An admin starts it with `continuo erase`, which calls
 // execution-controller, catalog, release-controller, agent-remediation and
 // run-controller in that order, each first with dry_run set.
 //
@@ -209,20 +209,20 @@ service FailedLogErasure {
   // EraseTenant erases the failure text of every one of the caller's tenant's
   // attempts and release check leg nodes: each failed-log copy and result block in object storage, and on each deployment its failure message, error message and log addresses. Refused with FAILED_PRECONDITION while a worker of the tenant is connected or an
   // attempt or leg node of the tenant has not ended.
-  rpc EraseTenant(EraseTenantRequest) returns (ErasureResult);
+  rpc EraseTenant(EraseTenantRequest) returns (FailedLogErasureResult);
   // EraseAttempts erases the failure text of each named attempt: its failed-log copy and result block, and on its deployment the failure message, error message and log addresses.
   // An attempt this component does not hold is skipped. FAILED_PRECONDITION when a named attempt has not ended.
-  rpc EraseAttempts(EraseAttemptsRequest) returns (ErasureResult);
+  rpc EraseAttempts(EraseAttemptsRequest) returns (FailedLogErasureResult);
   // ErasePrecedents erases the failure text of each named failure precedent:
   // the failed-log copies, result blocks and failure text of the node's release check leg Jobs in that release. A precedent this component holds nothing of is skipped.
-  rpc ErasePrecedents(ErasePrecedentsRequest) returns (ErasureResult);
+  rpc ErasePrecedents(ErasePrecedentsRequest) returns (FailedLogErasureResult);
 }
 
 // EraseTenantRequest names the tenant to erase. tenant_id must be the caller's
 // own tenant: it confirms which tenant the admin means.
 message EraseTenantRequest {
   string tenant_id = 1;
-  // reason says why, such as the ticket of an erasure request; required.
+  // reason says why, such as the ticket of a request to erase a person's data; required.
   string reason = 2;
   bool dry_run = 3;
 }
@@ -236,7 +236,7 @@ message AttemptRef {
 message EraseAttemptsRequest {
   // attempts lists at least one attempt.
   repeated AttemptRef attempts = 1;
-  // reason says why, such as the ticket of an erasure request; required.
+  // reason says why, such as the ticket of a request to erase a person's data; required.
   string reason = 2;
   bool dry_run = 3;
 }
@@ -251,14 +251,14 @@ message PrecedentRef {
 message ErasePrecedentsRequest {
   // precedents lists at least one failure precedent.
   repeated PrecedentRef precedents = 1;
-  // reason says why, such as the ticket of an erasure request; required.
+  // reason says why, such as the ticket of a request to erase a person's data; required.
   string reason = 2;
   bool dry_run = 3;
 }
 
-// ErasureResult counts what a call erased, or with dry_run would erase. A
+// FailedLogErasureResult counts what a call erased, or with dry_run would erase. A
 // thing already erased counts no more.
-message ErasureResult {
+message FailedLogErasureResult {
   // failed_log_copies counts the failed-log copies deleted from object storage.
   int64 failed_log_copies = 1;
   // failure_messages counts the stored failure messages removed.

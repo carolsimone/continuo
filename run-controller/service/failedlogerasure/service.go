@@ -1,5 +1,5 @@
 // Package failedlogerasure is run-controller's part of the failed-log
-// erasure: it removes, for good, the failure text run-controller keeps of
+// failed-log erasure: it removes, for good, the failure text run-controller keeps of
 // attempts (each attempt's failure message and the addresses of its log and
 // its result block), of every attempt of a tenant or of named attempts, at an
 // admin's request. Each call names the tenant it acts for and touches only
@@ -12,11 +12,11 @@ import (
 	"log/slog"
 	"slices"
 
-	"github.com/carolsimone/continuo/run-controller/domain/erasure"
+	"github.com/carolsimone/continuo/run-controller/domain/failuretext"
 	"github.com/carolsimone/continuo/run-controller/service/uow"
 )
 
-// DefaultBatchSize is how many attempts one transaction of an erasure
+// DefaultBatchSize is how many attempts one transaction of a failed-log erasure
 // changes at most.
 const DefaultBatchSize = 500
 
@@ -26,7 +26,7 @@ const shownRuns = 20
 // TenantRequest asks to erase the failure text of every attempt of a tenant.
 type TenantRequest struct {
 	TenantID string
-	// Reason says why, such as the ticket of an erasure request.
+	// Reason says why, such as the ticket of a request to erase a person's data.
 	Reason string
 	// DryRun checks and counts, and changes nothing.
 	DryRun bool
@@ -38,8 +38,8 @@ type TenantRequest struct {
 // tenant.
 type AttemptsRequest struct {
 	TenantID string
-	Attempts []erasure.AttemptRef
-	// Reason says why, such as the ticket of an erasure request.
+	Attempts []failuretext.AttemptRef
+	// Reason says why, such as the ticket of a request to erase a person's data.
 	Reason string
 	// DryRun checks and counts, and changes nothing.
 	DryRun bool
@@ -47,7 +47,7 @@ type AttemptsRequest struct {
 	By string
 }
 
-// Result counts the failure messages an erasure removed, or with DryRun
+// Result counts the failure messages a failed-log erasure removed, or with DryRun
 // would remove: the attempts that held any failure text before it. An
 // attempt already erased counts no more.
 type Result struct {
@@ -64,19 +64,19 @@ type Service struct {
 
 // New returns a Service that reads and writes through the units of work
 // newUoW builds, changing at most batchSize attempts per transaction, and
-// logs one line per erasure that changed something on logger.
+// logs one line per failed-log erasure that changed something on logger.
 func New(newUoW func() uow.UnitOfWork, batchSize int, logger *slog.Logger) *Service {
 	return &Service{newUoW: newUoW, batchSize: max(batchSize, 1), logger: logger}
 }
 
 // EraseTenant erases the failure text of every attempt of req.TenantID. It
-// returns erasure.ErrInvalid for an empty reason and an
-// *erasure.RunsNotEndedError, before it changes anything, while a run of the
+// returns failuretext.ErrInvalid for an empty reason and an
+// *failuretext.RunsNotEndedError, before it changes anything, while a run of the
 // tenant has not ended. The attempts are changed in batches, each in its own
-// transaction, so an erasure that fails part way keeps the batches it
+// transaction, so a failed-log erasure that fails part way keeps the batches it
 // committed, and the same call sent again finishes it.
 func (s *Service) EraseTenant(ctx context.Context, req TenantRequest) (Result, error) {
-	reason, err := erasure.Reason(req.Reason)
+	reason, err := failuretext.Reason(req.Reason)
 	if err != nil {
 		return Result{}, err
 	}
@@ -86,7 +86,7 @@ func (s *Service) EraseTenant(ctx context.Context, req TenantRequest) (Result, e
 		return Result{}, fmt.Errorf("erase tenant %s: %w", req.TenantID, err)
 	}
 	if len(open) > 0 {
-		return Result{}, &erasure.RunsNotEndedError{
+		return Result{}, &failuretext.RunsNotEndedError{
 			TenantID: req.TenantID, RunIDs: open[:min(len(open), shownRuns)], More: len(open) > shownRuns,
 		}
 	}
@@ -106,33 +106,33 @@ func (s *Service) EraseTenant(ctx context.Context, req TenantRequest) (Result, e
 		})
 		total += n
 		if err != nil {
-			s.logErasure(req.TenantID, "tenant", nil, total, reason, req.By, err)
+			s.logFailedLogErasure(req.TenantID, "tenant", nil, total, reason, req.By, err)
 			return Result{}, fmt.Errorf("erase tenant %s after %d attempts: %w", req.TenantID, total, err)
 		}
 		if n < int64(s.batchSize) {
 			break
 		}
 	}
-	s.logErasure(req.TenantID, "tenant", nil, total, reason, req.By, nil)
+	s.logFailedLogErasure(req.TenantID, "tenant", nil, total, reason, req.By, nil)
 	return Result{FailureMessages: total}, nil
 }
 
 // EraseAttempts erases the failure text of each attempt req names that
 // req.TenantID holds; an attempt it does not hold is skipped. It returns
-// erasure.ErrInvalid for an empty reason or a malformed reference, and an
-// *erasure.AttemptsNotEndedError, before it changes anything, when a named
+// failuretext.ErrInvalid for an empty reason or a malformed reference, and an
+// *failuretext.AttemptsNotEndedError, before it changes anything, when a named
 // attempt has not ended.
 func (s *Service) EraseAttempts(ctx context.Context, req AttemptsRequest) (Result, error) {
-	reason, err := erasure.Reason(req.Reason)
+	reason, err := failuretext.Reason(req.Reason)
 	if err != nil {
 		return Result{}, err
 	}
-	refs, err := erasure.NamedAttempts(req.Attempts)
+	refs, err := failuretext.NamedAttempts(req.Attempts)
 	if err != nil {
 		return Result{}, err
 	}
 	repo := s.newUoW().FailureTexts()
-	var states []erasure.AttemptState
+	var states []failuretext.AttemptState
 	for chunk := range slices.Chunk(refs, s.batchSize) {
 		found, err := repo.FindAttempts(ctx, req.TenantID, chunk)
 		if err != nil {
@@ -140,10 +140,10 @@ func (s *Service) EraseAttempts(ctx context.Context, req AttemptsRequest) (Resul
 		}
 		states = append(states, found...)
 	}
-	if err := erasure.CheckEnded(states); err != nil {
+	if err := failuretext.CheckEnded(states); err != nil {
 		return Result{}, err
 	}
-	holding := erasure.HoldingFailureText(states)
+	holding := failuretext.HoldingFailureText(states)
 	if req.DryRun {
 		return Result{FailureMessages: int64(len(holding))}, nil
 	}
@@ -156,11 +156,11 @@ func (s *Service) EraseAttempts(ctx context.Context, req AttemptsRequest) (Resul
 		})
 		total += n
 		if err != nil {
-			s.logErasure(req.TenantID, "attempts", refs, total, reason, req.By, err)
+			s.logFailedLogErasure(req.TenantID, "attempts", refs, total, reason, req.By, err)
 			return Result{}, fmt.Errorf("erase attempts of tenant %s after %d attempts: %w", req.TenantID, total, err)
 		}
 	}
-	s.logErasure(req.TenantID, "attempts", refs, total, reason, req.By, nil)
+	s.logFailedLogErasure(req.TenantID, "attempts", refs, total, reason, req.By, nil)
 	return Result{FailureMessages: total}, nil
 }
 
@@ -181,11 +181,11 @@ func (s *Service) inTransaction(ctx context.Context, u uow.UnitOfWork, write fun
 	return n, nil
 }
 
-// logErasure logs the one line of an erasure that changed something: the
+// logFailedLogErasure logs the one line of a failed-log erasure that changed something: the
 // tenant, what it named, how many failure messages it removed, the reason
 // and who asked; with failed set, the error that stopped it part way. An
-// erasure that changed nothing logs nothing.
-func (s *Service) logErasure(tenantID, scope string, refs []erasure.AttemptRef, erased int64, reason, by string, failed error) {
+// failed-log erasure that changed nothing logs nothing.
+func (s *Service) logFailedLogErasure(tenantID, scope string, refs []failuretext.AttemptRef, erased int64, reason, by string, failed error) {
 	if erased == 0 {
 		return
 	}

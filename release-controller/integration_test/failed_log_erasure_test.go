@@ -31,7 +31,7 @@ import (
 var erasedAt = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 
 // personal is the text a failing row put in each failure message: what an
-// erasure request asks continuo to forget.
+// request to erase a person's data asks continuo to forget.
 const personal = "alice@example.com"
 
 // saveRejected stores a candidate rejected because nodes failed validation,
@@ -84,9 +84,9 @@ func storedText(t *testing.T, db *sqlx.DB, id string) string {
 	return string(row.PerNode) + " | " + row.Detail + " | " + string(row.Payload) + " | " + row.Status
 }
 
-// erasureClient serves FailedLogErasure over deps and returns a client whose
+// failedLogErasureClient serves FailedLogErasure over deps and returns a client whose
 // calls carry an admin's user id.
-func erasureClient(t *testing.T, deps *handlers.Deps) (releasev1.FailedLogErasureClient, context.Context) {
+func failedLogErasureClient(t *testing.T, deps *handlers.Deps) (releasev1.FailedLogErasureClient, context.Context) {
 	t.Helper()
 	srv, err := rcgrpc.NewServer(0, deps, deps.Logger)
 	require.NoError(t, err)
@@ -107,10 +107,10 @@ func TestIntegration_ErasePrecedents_ErasesTheNodeInTheReleaseAndItsFixes(t *tes
 	saveRejected(t, deps, "rel-7", "model.core.fct_orders", "model.core.dim_users")
 	saveFailedFix(t, deps, "verify-rel-7-r1-t1", "rel-7", "model.core.fct_orders")
 	saveRejected(t, deps, "rel-8", "model.core.fct_orders")
-	c, ctx := erasureClient(t, deps)
+	c, ctx := failedLogErasureClient(t, deps)
 	req := &releasev1.ErasePrecedentsRequest{
 		Precedents: []*releasev1.PrecedentRef{{ReleaseId: "rel-7", NodeId: "model.core.fct_orders"}},
-		Reason:     "erasure request 17",
+		Reason:     "data request 17",
 	}
 
 	req.DryRun = true
@@ -162,11 +162,11 @@ func TestIntegration_ErasePrecedents_ErasesTheNodeInTheReleaseAndItsFixes(t *tes
 			lines = append(lines, m)
 		}
 	}
-	require.Len(t, lines, 1, "one line for the erasure that changed something")
+	require.Len(t, lines, 1, "one line for the failed-log erasure that changed something")
 	assert.Equal(t, "okta|admin", lines[0]["user_id"])
 	assert.Equal(t, "default", lines[0]["tenant_id"])
 	assert.Equal(t, []any{"rel-7/model.core.fct_orders"}, lines[0]["named"])
-	assert.Equal(t, "erasure request 17", lines[0]["reason"])
+	assert.Equal(t, "data request 17", lines[0]["reason"])
 }
 
 func TestIntegration_EraseTenant_LeavesNoFailureTextInAnyCheck(t *testing.T) {
@@ -176,7 +176,7 @@ func TestIntegration_EraseTenant_LeavesNoFailureTextInAnyCheck(t *testing.T) {
 	saveRejected(t, deps, "rel-7", "model.core.fct_orders", "model.core.dim_users")
 	saveFailedFix(t, deps, "verify-rel-7-r1-t1", "rel-7", "model.core.fct_orders")
 	saveRejected(t, deps, "rel-8", "model.core.fct_orders")
-	c, ctx := erasureClient(t, deps)
+	c, ctx := failedLogErasureClient(t, deps)
 
 	res, err := c.EraseTenant(ctx, &releasev1.EraseTenantRequest{TenantId: "default", Reason: "tenant leaves"})
 

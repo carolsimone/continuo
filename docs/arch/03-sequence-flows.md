@@ -2172,7 +2172,7 @@ Step by step:
 ## 24. An Admin Erases Failed Logs
 
 A failed-log copy is kept for good and can hold a person's data, such as an email address in a failing row.
-Failed-log erasure removes the failed-log copies and the failure messages and failure lines taken from them: all of a tenant's, when the tenant leaves, or those of the attempts and failure precedents an erasure request names.
+Failed-log erasure removes the failed-log copies and the failure messages and failure lines taken from them: all of a tenant's, when the tenant leaves, or those of the attempts and failure precedents a request to erase a person's data names.
 An admin starts it with the `continuo` command line, which calls the `FailedLogErasure` service of each component that holds that text, on the component's ordinary gRPC port.
 
 ```mermaid
@@ -2205,11 +2205,11 @@ sequenceDiagram
 Step by step:
 
 1. `continuo erase tenant <tenant>`, `continuo erase attempts <task>/<attempt>…` or `continuo erase precedents <release>/<node>…`, each with a `--reason`, first sends every call with `dry_run` set, so a refusal stops the command before anything is erased (`cli/AGENTS.md`).
-2. A tenant's erasure is refused while one of the tenant's workers is connected, an attempt or leg node of the tenant has not ended, one of its runs has not ended, or one of its rounds of fixing a rejected release still runs; a named attempt that has not ended is refused the same way (`FAILED_PRECONDITION`, see `05-error-classification.md`, "Failed-log erasure").
-3. The command then makes the real calls in the same order, execution-controller first, and stops at the first error; every call is idempotent, so running the command again finishes an erasure that stopped.
+2. A tenant's failed-log erasure is refused while one of the tenant's workers is connected, an attempt or leg node of the tenant has not ended, one of its runs has not ended, or one of its rounds of fixing a rejected release still runs; a named attempt that has not ended is refused the same way (`FAILED_PRECONDITION`, see `05-error-classification.md`, "Failed-log erasure").
+3. The command then makes the real calls in the same order, execution-controller first, and stops at the first error; every call is idempotent, so running the command again finishes a failed-log erasure that stopped.
 4. execution-controller deletes each failed-log copy and result block before it blanks the row that names them, and never holds a transaction across the deletes (`components/execution-controller.md`).
 5. catalog keeps each erased failure precedent, with its error signature and its fix, marked erased (`components/catalog.md`).
-6. Each component logs one line per erasure that changed something: the tenant, what was named, what it erased, the reason and the caller's user id.
+6. Each component logs one line per failed-log erasure that changed something: the tenant, what was named, what it erased, the reason and the caller's user id.
 7. The customer bucket is never touched: it holds the tenant's own copy of every full log, in its own cloud.
 
 ## Why These Diagrams Are Not Enough On Their Own

@@ -81,7 +81,7 @@ message OutsideObject {
 // FailedLogErasure removes, for good, failed-log copies and the failure
 // messages and failure lines taken from them (failed-log erasure): every one
 // of the caller's tenant, or those of the attempts or failure precedents an
-// erasure request names. An admin starts it with `continuo erase`, which calls
+// request to erase a person's data names. An admin starts it with `continuo erase`, which calls
 // execution-controller, catalog, release-controller, agent-remediation and
 // run-controller in that order, each first with dry_run set.
 //
@@ -98,17 +98,17 @@ service FailedLogErasure {
   // EraseTenant erases the failure text of every one of the caller's tenant's
   // release checks: each node's failure text and log addresses in their results, and their
   // failure detail and rejection payload.
-  rpc EraseTenant(EraseTenantRequest) returns (ErasureResult);
+  rpc EraseTenant(EraseTenantRequest) returns (FailedLogErasureResult);
   // ErasePrecedents erases the failure text of each named failure precedent:
   // the node's failure text and log addresses in the results, failure detail and rejection payload of the release's checks and of its fixes' checks. A precedent this component holds nothing of is skipped.
-  rpc ErasePrecedents(ErasePrecedentsRequest) returns (ErasureResult);
+  rpc ErasePrecedents(ErasePrecedentsRequest) returns (FailedLogErasureResult);
 }
 
 // EraseTenantRequest names the tenant to erase. tenant_id must be the caller's
 // own tenant: it confirms which tenant the admin means.
 message EraseTenantRequest {
   string tenant_id = 1;
-  // reason says why, such as the ticket of an erasure request; required.
+  // reason says why, such as the ticket of a request to erase a person's data; required.
   string reason = 2;
   bool dry_run = 3;
 }
@@ -123,14 +123,14 @@ message PrecedentRef {
 message ErasePrecedentsRequest {
   // precedents lists at least one failure precedent.
   repeated PrecedentRef precedents = 1;
-  // reason says why, such as the ticket of an erasure request; required.
+  // reason says why, such as the ticket of a request to erase a person's data; required.
   string reason = 2;
   bool dry_run = 3;
 }
 
-// ErasureResult counts what a call erased, or with dry_run would erase. A
+// FailedLogErasureResult counts what a call erased, or with dry_run would erase. A
 // thing already erased counts no more.
-message ErasureResult {
+message FailedLogErasureResult {
   // failed_log_copies counts the failed-log copies deleted from object storage.
   int64 failed_log_copies = 1;
   // failure_messages counts the stored failure messages removed.

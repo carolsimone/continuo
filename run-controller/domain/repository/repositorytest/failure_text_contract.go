@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
-	"github.com/carolsimone/continuo/run-controller/domain/erasure"
+	"github.com/carolsimone/continuo/run-controller/domain/failuretext"
 	repository "github.com/carolsimone/continuo/run-controller/domain/repository"
 )
 
@@ -24,7 +24,7 @@ type Text struct {
 
 // PlantedAttempt is an attempt for a FailureTextStore to hold as given.
 type PlantedAttempt struct {
-	Ref    erasure.AttemptRef
+	Ref    failuretext.AttemptRef
 	Status run.AttemptStatus
 	Text   Text
 }
@@ -43,7 +43,7 @@ type FailureTextStore interface {
 	PlantAttempt(t *testing.T, tenantID string, runID uuid.UUID, a PlantedAttempt)
 	// TextOf returns the failure text of the tenant's attempt ref and whether
 	// the store holds the attempt.
-	TextOf(t *testing.T, tenantID string, ref erasure.AttemptRef) (Text, bool)
+	TextOf(t *testing.T, tenantID string, ref failuretext.AttemptRef) (Text, bool)
 }
 
 // RunFailureTextContract holds the implementation newStore builds to the
@@ -54,9 +54,9 @@ func RunFailureTextContract(t *testing.T, newStore func(t *testing.T) FailureTex
 	ctx := context.Background()
 	tenant := func() string { return "contract-" + uuid.NewString() }
 	full := Text{Message: "duplicate key for bob@example.com", LogKey: "logs/t/0.log", RunResultsURI: "s3://results/t/0.json"}
-	ref := func(n int32) erasure.AttemptRef { return erasure.AttemptRef{TaskID: uuid.New(), Attempt: n} }
+	ref := func(n int32) failuretext.AttemptRef { return failuretext.AttemptRef{TaskID: uuid.New(), Attempt: n} }
 	at := func(minute int) time.Time { return time.Date(2026, 1, 1, 0, minute, 0, 0, time.UTC) }
-	textOf := func(t *testing.T, store FailureTextStore, tenantID string, r erasure.AttemptRef) Text {
+	textOf := func(t *testing.T, store FailureTextStore, tenantID string, r failuretext.AttemptRef) Text {
 		t.Helper()
 		got, ok := store.TextOf(t, tenantID, r)
 		require.True(t, ok, "the store holds attempt %s", r)
@@ -109,7 +109,7 @@ func RunFailureTextContract(t *testing.T, newStore func(t *testing.T) FailureTex
 		}
 		assert.Equal(t, []int64{2, 1, 0}, batches, "two, then the last one, then nothing left")
 
-		for _, r := range []erasure.AttemptRef{message, logOnly, resultsOnly, clean} {
+		for _, r := range []failuretext.AttemptRef{message, logOnly, resultsOnly, clean} {
 			assert.Equal(t, Text{}, textOf(t, store, mine, r), "attempt %s", r)
 		}
 		n, err = store.CountHoldingFailureText(ctx, mine)
@@ -131,32 +131,32 @@ func RunFailureTextContract(t *testing.T, newStore func(t *testing.T) FailureTex
 		theirAttempt := ref(0)
 		store.PlantAttempt(t, theirs, otherRun, PlantedAttempt{Ref: theirAttempt, Status: run.AttemptFailed, Text: full})
 		unknown := ref(0)
-		otherNumber := erasure.AttemptRef{TaskID: failed.TaskID, Attempt: 7}
+		otherNumber := failuretext.AttemptRef{TaskID: failed.TaskID, Attempt: 7}
 
-		got, err := store.FindAttempts(ctx, mine, []erasure.AttemptRef{open, unknown, clean, theirAttempt, failed, otherNumber})
+		got, err := store.FindAttempts(ctx, mine, []failuretext.AttemptRef{open, unknown, clean, theirAttempt, failed, otherNumber})
 
 		require.NoError(t, err)
-		want := []erasure.AttemptState{
+		want := []failuretext.AttemptState{
 			{Ref: failed, Status: run.AttemptFailed, HoldsFailureText: true},
 			{Ref: open, Status: run.AttemptRunning},
 			{Ref: clean, Status: run.AttemptSucceeded},
 		}
-		slices.SortFunc(want, func(a, b erasure.AttemptState) int { return a.Ref.Compare(b.Ref) })
+		slices.SortFunc(want, func(a, b failuretext.AttemptState) int { return a.Ref.Compare(b.Ref) })
 		assert.Equal(t, want, got, "ordered by task id then attempt, leaving out what the tenant does not hold")
 	})
 
-	t.Run("named attempts lose their failure text, and a second erasure finds nothing to erase", func(t *testing.T) {
+	t.Run("named attempts lose their failure text, and a second failed-log erasure finds nothing to erase", func(t *testing.T) {
 		store, mine, theirs := newStore(t), tenant(), tenant()
 		runID, otherRun := store.PlantRun(t, mine, run.RunStatusFailed, at(0)), store.PlantRun(t, theirs, run.RunStatusFailed, at(0))
 		first, kept, clean := ref(0), ref(0), ref(0)
-		retry := erasure.AttemptRef{TaskID: first.TaskID, Attempt: 1}
+		retry := failuretext.AttemptRef{TaskID: first.TaskID, Attempt: 1}
 		store.PlantAttempt(t, mine, runID, PlantedAttempt{Ref: first, Status: run.AttemptFailed, Text: full})
 		store.PlantAttempt(t, mine, runID, PlantedAttempt{Ref: retry, Status: run.AttemptFailed, Text: Text{LogKey: full.LogKey}})
 		store.PlantAttempt(t, mine, runID, PlantedAttempt{Ref: kept, Status: run.AttemptFailed, Text: full})
 		store.PlantAttempt(t, mine, runID, PlantedAttempt{Ref: clean, Status: run.AttemptSucceeded})
 		theirAttempt := ref(0)
 		store.PlantAttempt(t, theirs, otherRun, PlantedAttempt{Ref: theirAttempt, Status: run.AttemptFailed, Text: full})
-		named := []erasure.AttemptRef{first, retry, clean, theirAttempt, ref(0)}
+		named := []failuretext.AttemptRef{first, retry, clean, theirAttempt, ref(0)}
 
 		n, err := store.EraseAttempts(ctx, mine, named)
 

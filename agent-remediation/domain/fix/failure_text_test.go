@@ -62,7 +62,7 @@ func TestFailureText_EraseAllRemovesEveryNodesLineAndMessage(t *testing.T) {
 	assert.Equal(t, fix.Erased{FailureLines: 4, FailureMessages: 2}, erased)
 }
 
-func TestFailureText_ASecondErasureErasesNothing(t *testing.T) {
+func TestFailureText_ASecondFailedLogErasureErasesNothing(t *testing.T) {
 	once, _ := stored().EraseAll()
 	twice, erased := once.EraseAll()
 

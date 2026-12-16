@@ -21,7 +21,7 @@ import (
 	s3adapter "github.com/carolsimone/continuo/execution-controller/adapters/s3"
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
-	"github.com/carolsimone/continuo/execution-controller/service/erasure"
+	"github.com/carolsimone/continuo/execution-controller/service/failedlogerasure"
 	"github.com/carolsimone/continuo/execution-controller/service/ports/portstest"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	"github.com/carolsimone/continuo/pkg/events"
@@ -30,16 +30,16 @@ import (
 	"github.com/carolsimone/continuo/pkg/objectstore/objectstoretest"
 )
 
-// erasurePort serves the internal port with failed-log erasure over a fake
+// failedLogErasurePort serves the internal port with failed-log erasure over a fake
 // store and an object store in memory, and a client of it that calls as the
 // admin "admin@ops".
-type erasurePort struct {
-	store   *fakes.FakeErasureStore
+type failedLogErasurePort struct {
+	store   *fakes.FakeFailedLogErasureStore
 	objects *objectstoretest.Memory
 	client  executionv1.FailedLogErasureClient
 }
 
-func serveErasure(t *testing.T, opts ...internalgrpc.Option) executionv1.FailedLogErasureClient {
+func serveFailedLogErasure(t *testing.T, opts ...internalgrpc.Option) executionv1.FailedLogErasureClient {
 	t.Helper()
 	srv, err := internalgrpc.NewServer("127.0.0.1:0", statuses{}, slog.New(slog.NewTextHandler(io.Discard, nil)), opts...)
 	require.NoError(t, err)
@@ -55,12 +55,12 @@ func serveErasure(t *testing.T, opts ...internalgrpc.Option) executionv1.FailedL
 	return executionv1.NewFailedLogErasureClient(conn)
 }
 
-func newErasurePort(t *testing.T) *erasurePort {
+func newFailedLogErasurePort(t *testing.T) *failedLogErasurePort {
 	t.Helper()
-	p := &erasurePort{store: fakes.NewFakeErasureStore(), objects: objectstoretest.NewMemory("continuo")}
-	svc := erasure.New(erasure.Deps{Store: p.store, Objects: s3adapter.NewFailedLogObjects(p.objects),
+	p := &failedLogErasurePort{store: fakes.NewFakeFailedLogErasureStore(), objects: objectstoretest.NewMemory("continuo")}
+	svc := failedlogerasure.New(failedlogerasure.Deps{Store: p.store, Objects: s3adapter.NewFailedLogObjects(p.objects),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	p.client = serveErasure(t, internalgrpc.WithFailedLogErasure(svc))
+	p.client = serveFailedLogErasure(t, internalgrpc.WithFailedLogErasure(svc))
 	return p
 }
 
@@ -72,9 +72,9 @@ func asAdminCall() context.Context {
 // gives it.
 const tenant = events.DefaultTenantID
 
-// A tenant's erasure answers what it erased, and a second call zero counts.
+// A tenant's failed-log erasure answers what it erased, and a second call zero counts.
 func TestEraseTenant_AnswersWhatItErased(t *testing.T) {
-	p := newErasurePort(t)
+	p := newFailedLogErasurePort(t)
 	p.store.Put(t, portstest.FailedAttempt(tenant, uuid.New(), 0, model.StatusDone))
 
 	got, err := p.client.EraseTenant(asAdminCall(), &executionv1.EraseTenantRequest{TenantId: tenant, Reason: "GDPR-12"})
@@ -91,7 +91,7 @@ func TestEraseTenant_AnswersWhatItErased(t *testing.T) {
 
 // A call that is not well formed is INVALID_ARGUMENT.
 func TestFailedLogErasure_AMalformedCallIsInvalidArgument(t *testing.T) {
-	p := newErasurePort(t)
+	p := newFailedLogErasurePort(t)
 	ctx := asAdminCall()
 	for name, call := range map[string]func() error{
 		"no reason": func() error {
@@ -130,10 +130,10 @@ func TestFailedLogErasure_AMalformedCallIsInvalidArgument(t *testing.T) {
 	}
 }
 
-// An erasure refused while work still runs is FAILED_PRECONDITION and names
+// A failed-log erasure refused while work still runs is FAILED_PRECONDITION and names
 // what runs.
 func TestFailedLogErasure_WorkThatStillRunsIsFailedPrecondition(t *testing.T) {
-	p := newErasurePort(t)
+	p := newFailedLogErasurePort(t)
 	p.store.Connect(t, tenant, "edge-1", true)
 	taskID := uuid.New()
 	p.store.Put(t, portstest.FailedAttempt(tenant, taskID, 0, model.StatusRunning))
@@ -156,7 +156,7 @@ func TestFailedLogErasure_WorkThatStillRunsIsFailedPrecondition(t *testing.T) {
 // Named attempts and precedents are erased, and a dry run answers the same
 // counts while erasing nothing.
 func TestFailedLogErasure_ErasesNamedAttemptsAndPrecedents(t *testing.T) {
-	p := newErasurePort(t)
+	p := newFailedLogErasurePort(t)
 	attempt := portstest.FailedAttempt(tenant, uuid.New(), 2, model.StatusDone)
 	leg := portstest.FailedLeg(tenant, model.ModeValidation, "rel-7", "model.shop.fct_orders", model.StatusDone)
 	p.store.Put(t, attempt)
@@ -186,9 +186,9 @@ func TestFailedLogErasure_ErasesNamedAttemptsAndPrecedents(t *testing.T) {
 }
 
 // A failure of the component itself is INTERNAL, and the same call sent
-// again finishes the erasure.
+// again finishes the failedlogerasure.
 func TestFailedLogErasure_AStoreThatFailsIsInternal(t *testing.T) {
-	p := newErasurePort(t)
+	p := newFailedLogErasurePort(t)
 	d := portstest.FailedAttempt(tenant, uuid.New(), 0, model.StatusDone)
 	p.store.Put(t, d)
 	p.objects.FailDelete(objectstore.Ref{Bucket: "continuo", Key: d.Facts().LogKey}, errors.New("store down"))
@@ -201,7 +201,7 @@ func TestFailedLogErasure_AStoreThatFailsIsInternal(t *testing.T) {
 
 // A port built without failed-log erasure answers UNIMPLEMENTED.
 func TestFailedLogErasure_UnimplementedWithoutTheService(t *testing.T) {
-	client := serveErasure(t)
+	client := serveFailedLogErasure(t)
 
 	_, err := client.EraseTenant(asAdminCall(), &executionv1.EraseTenantRequest{TenantId: tenant, Reason: "GDPR-12"})
 

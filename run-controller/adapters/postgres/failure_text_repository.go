@@ -10,7 +10,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
-	"github.com/carolsimone/continuo/run-controller/domain/erasure"
+	"github.com/carolsimone/continuo/run-controller/domain/failuretext"
 	repository "github.com/carolsimone/continuo/run-controller/domain/repository"
 )
 
@@ -105,7 +105,7 @@ type attemptStateRow struct {
 
 // refArrays returns the task ids and attempt numbers of refs as the two
 // parallel arrays the queries unnest.
-func refArrays(refs []erasure.AttemptRef) (taskIDs []string, attempts []int64) {
+func refArrays(refs []failuretext.AttemptRef) (taskIDs []string, attempts []int64) {
 	taskIDs = make([]string, len(refs))
 	attempts = make([]int64, len(refs))
 	for i, ref := range refs {
@@ -117,7 +117,7 @@ func refArrays(refs []erasure.AttemptRef) (taskIDs []string, attempts []int64) {
 
 // FindAttempts reads the tenant's attempts among refs with their status and
 // whether they hold failure text, ordered by task id then attempt.
-func (r *FailureTextRepository) FindAttempts(ctx context.Context, tenantID string, refs []erasure.AttemptRef) ([]erasure.AttemptState, error) {
+func (r *FailureTextRepository) FindAttempts(ctx context.Context, tenantID string, refs []failuretext.AttemptRef) ([]failuretext.AttemptState, error) {
 	if len(refs) == 0 {
 		return nil, nil
 	}
@@ -133,10 +133,10 @@ func (r *FailureTextRepository) FindAttempts(ctx context.Context, tenantID strin
 	if err != nil {
 		return nil, fmt.Errorf("find %d named attempts of tenant %s: %w", len(refs), tenantID, err)
 	}
-	out := make([]erasure.AttemptState, 0, len(rows))
+	out := make([]failuretext.AttemptState, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, erasure.AttemptState{
-			Ref:              erasure.AttemptRef{TaskID: row.TaskID, Attempt: row.Attempt},
+		out = append(out, failuretext.AttemptState{
+			Ref:              failuretext.AttemptRef{TaskID: row.TaskID, Attempt: row.Attempt},
 			Status:           run.AttemptStatus(row.Status),
 			HoldsFailureText: row.Holds,
 		})
@@ -146,7 +146,7 @@ func (r *FailureTextRepository) FindAttempts(ctx context.Context, tenantID strin
 
 // EraseAttempts sets the failure text of the tenant's attempts among refs
 // that hold some to NULL in one statement.
-func (r *FailureTextRepository) EraseAttempts(ctx context.Context, tenantID string, refs []erasure.AttemptRef) (int64, error) {
+func (r *FailureTextRepository) EraseAttempts(ctx context.Context, tenantID string, refs []failuretext.AttemptRef) (int64, error) {
 	if r.tx == nil {
 		return 0, errEraseOutsideTransaction
 	}

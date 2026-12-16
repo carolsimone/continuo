@@ -15,7 +15,7 @@ import (
 
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
-	"github.com/carolsimone/continuo/execution-controller/service/erasure"
+	"github.com/carolsimone/continuo/execution-controller/service/failedlogerasure"
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
 	"github.com/carolsimone/continuo/pkg/identity"
@@ -42,13 +42,13 @@ const (
 type Server struct {
 	executionv1.UnimplementedWorkerQueryServer
 	executionv1.UnimplementedFailedLogErasureServer
-	grpcServer *grpc.Server
-	listener   net.Listener
-	workers    repository.WorkerStatusReader
-	output     *liveoutput.Service
-	reads      *logreads.Service
-	erasure    *erasure.Service
-	logger     *slog.Logger
+	grpcServer       *grpc.Server
+	listener         net.Listener
+	workers          repository.WorkerStatusReader
+	output           *liveoutput.Service
+	reads            *logreads.Service
+	failedlogerasure *failedlogerasure.Service
+	logger           *slog.Logger
 	// stopping ends once Shutdown starts, and with it every watch the port
 	// serves, so a shutdown does not wait for watches to end on their own.
 	stopping context.Context
@@ -72,10 +72,10 @@ func WithLogReads(reads *logreads.Service) Option {
 }
 
 // WithFailedLogErasure makes the port serve failed-log erasure
-// (FailedLogErasure) through svc. Without it every erasure call is
+// (FailedLogErasure) through svc. Without it every failed-log erasure call is
 // UNIMPLEMENTED.
-func WithFailedLogErasure(svc *erasure.Service) Option {
-	return func(s *Server) { s.erasure = svc }
+func WithFailedLogErasure(svc *failedlogerasure.Service) Option {
+	return func(s *Server) { s.failedlogerasure = svc }
 }
 
 // NewServer listens on the TCP address addr (":50058"; port 0 picks a free

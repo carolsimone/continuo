@@ -18,49 +18,49 @@ import (
 type component struct {
 	name     string
 	endpoint func(*config.Config) string
-	dial     func(ctx context.Context, endpoint string) (client.ErasureClient, error)
-	targets  []client.ErasureTarget
+	dial     func(ctx context.Context, endpoint string) (client.FailedLogErasureClient, error)
+	targets  []client.FailedLogErasureTarget
 }
 
 // components lists every component that serves a FailedLogErasure service, in
-// the order an erasure calls them: execution-controller first, whose refusal
+// the order a failed-log erasure calls them: execution-controller first, whose refusal
 // while a tenant's worker is connected or an attempt runs stops a tenant's
-// erasure before any other component is called, and run-controller last.
+// failed-log erasure before any other component is called, and run-controller last.
 var components = []component{
 	{
 		name:     "execution-controller",
 		endpoint: func(c *config.Config) string { return c.ExecutionControllerEndpoint },
-		dial:     client.NewExecutionErasureClient,
-		targets:  []client.ErasureTarget{client.EraseTenant, client.EraseAttempts, client.ErasePrecedents},
+		dial:     client.NewExecutionFailedLogErasureClient,
+		targets:  []client.FailedLogErasureTarget{client.EraseTenant, client.EraseAttempts, client.ErasePrecedents},
 	},
 	{
 		name:     "catalog",
 		endpoint: func(c *config.Config) string { return c.CatalogEndpoint },
-		dial:     client.NewCatalogErasureClient,
-		targets:  []client.ErasureTarget{client.EraseTenant, client.ErasePrecedents},
+		dial:     client.NewCatalogFailedLogErasureClient,
+		targets:  []client.FailedLogErasureTarget{client.EraseTenant, client.ErasePrecedents},
 	},
 	{
 		name:     "release-controller",
 		endpoint: func(c *config.Config) string { return c.ReleaseControllerEndpoint },
-		dial:     client.NewReleaseErasureClient,
-		targets:  []client.ErasureTarget{client.EraseTenant, client.ErasePrecedents},
+		dial:     client.NewReleaseFailedLogErasureClient,
+		targets:  []client.FailedLogErasureTarget{client.EraseTenant, client.ErasePrecedents},
 	},
 	{
 		name:     "agent-remediation",
 		endpoint: func(c *config.Config) string { return c.AgentRemediationEndpoint },
-		dial:     client.NewRemediationErasureClient,
-		targets:  []client.ErasureTarget{client.EraseTenant, client.ErasePrecedents},
+		dial:     client.NewRemediationFailedLogErasureClient,
+		targets:  []client.FailedLogErasureTarget{client.EraseTenant, client.ErasePrecedents},
 	},
 	{
 		name:     "run-controller",
 		endpoint: func(c *config.Config) string { return c.RunControllerEndpoint },
-		dial:     client.NewRunErasureClient,
-		targets:  []client.ErasureTarget{client.EraseTenant, client.EraseAttempts},
+		dial:     client.NewRunFailedLogErasureClient,
+		targets:  []client.FailedLogErasureTarget{client.EraseTenant, client.EraseAttempts},
 	},
 }
 
 // componentsFor returns, in call order, the components that serve target.
-func componentsFor(target client.ErasureTarget) []component {
+func componentsFor(target client.FailedLogErasureTarget) []component {
 	var out []component
 	for _, c := range components {
 		for _, t := range c.targets {

@@ -35,12 +35,12 @@ var MaintenanceGatedMethods = []string{
 }
 
 // NewServer creates a gRPC server on port that serves runService and
-// erasureService. With maintenance on it refuses every RPC
+// failedlogerasureservice. With maintenance on it refuses every RPC
 // MaintenanceGatedMethods names; FailedLogErasure is not among them.
 func NewServer(
 	port int,
 	runService runv1.RunServiceServer,
-	erasureService runv1.FailedLogErasureServer,
+	failedLogErasureService runv1.FailedLogErasureServer,
 	logger *slog.Logger,
 	maintenance bool,
 ) (*Server, error) {
@@ -64,7 +64,7 @@ func NewServer(
 	server := &Server{grpcServer: grpcServer, listener: listener, logger: logger}
 
 	runv1.RegisterRunServiceServer(grpcServer, runService)
-	runv1.RegisterFailedLogErasureServer(grpcServer, erasureService)
+	runv1.RegisterFailedLogErasureServer(grpcServer, failedLogErasureService)
 
 	// Enable reflection for grpcurl/testing
 	reflection.Register(grpcServer)

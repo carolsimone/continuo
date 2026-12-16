@@ -74,7 +74,7 @@ var isolationRepositories = []any{
 	(*releasePromotionRepository)(nil),
 	(*codeVersionRepository)(nil),
 	(*caseBaseRepository)(nil),
-	(*PrecedentErasureRepository)(nil),
+	(*PrecedentFailedLogErasureRepository)(nil),
 	(*contractVersionRepository)(nil),
 	(*backupLease)(nil),
 	(*LiveFolderLease)(nil),
@@ -84,16 +84,16 @@ var isolationRepositories = []any{
 }
 
 type isolationFixture struct {
-	t          *testing.T
-	a, b       *swapFixture
-	ctx        context.Context
-	nodes      *NodeQueryRepository
-	versions   *CodeVersionQueryRepository
-	precedents *PrecedentQueryRepository
-	erasure    *PrecedentErasureRepository
-	contracts  *ContractQueryRepository
-	lease      ports.BackupLease
-	live       *LiveFolderLease
+	t                *testing.T
+	a, b             *swapFixture
+	ctx              context.Context
+	nodes            *NodeQueryRepository
+	versions         *CodeVersionQueryRepository
+	precedents       *PrecedentQueryRepository
+	failedlogerasure *PrecedentFailedLogErasureRepository
+	contracts        *ContractQueryRepository
+	lease            ports.BackupLease
+	live             *LiveFolderLease
 	// sharedMessage is a message id B's topology group processed; A never did.
 	sharedMessage string
 	// wroteA reports whether the unit of work ran A's write.
@@ -185,14 +185,14 @@ func newIsolationFixture(t *testing.T) *isolationFixture {
 	a := newSwapFixture(t)
 	f := &isolationFixture{
 		t: t, a: a, b: a.another(), ctx: context.Background(),
-		nodes:         NewNodeQueryRepository(a.client, quietLogger()),
-		versions:      NewCodeVersionQueryRepository(a.client, quietLogger()),
-		precedents:    NewPrecedentQueryRepository(a.client, quietLogger()),
-		erasure:       NewPrecedentErasureRepository(a.client, quietLogger()),
-		contracts:     NewContractQueryRepository(a.client),
-		lease:         NewBackupLease(a.client, quietLogger()),
-		live:          NewLiveFolderLease(a.client, quietLogger()),
-		sharedMessage: "iso-shared-" + uuid.NewString(),
+		nodes:            NewNodeQueryRepository(a.client, quietLogger()),
+		versions:         NewCodeVersionQueryRepository(a.client, quietLogger()),
+		precedents:       NewPrecedentQueryRepository(a.client, quietLogger()),
+		failedlogerasure: NewPrecedentFailedLogErasureRepository(a.client, quietLogger()),
+		contracts:        NewContractQueryRepository(a.client),
+		lease:            NewBackupLease(a.client, quietLogger()),
+		live:             NewLiveFolderLease(a.client, quietLogger()),
+		sharedMessage:    "iso-shared-" + uuid.NewString(),
 	}
 	seedIsolationTenant(f.a, isoMarkA, 1, false)
 	seedIsolationTenant(f.b, isoMarkB, 2, true)
@@ -523,15 +523,15 @@ func (f *isolationFixture) rows() []isolationRow {
 			})
 			assert.Equal(t, int64(2), f.a.editedEdges(isoFix))
 		}},
-		{"PrecedentErasureRepository.ErasePrecedents", func(t *testing.T) {
-			got, err := f.erasure.ErasePrecedents(ctx, tenant(),
+		{"PrecedentFailedLogErasureRepository.ErasePrecedents", func(t *testing.T) {
+			got, err := f.failedlogerasure.ErasePrecedents(ctx, tenant(),
 				[]casebase.PrecedentRef{{ReleaseID: "r-failed", NodeID: isoDown}}, promotedAtOf(4), false)
-			require.NoError(t, err, "B's backup lease does not pause A's erasure")
-			assert.Equal(t, casebase.Erasure{FailureLines: 1, Erased: 1}, got)
+			require.NoError(t, err, "B's backup lease does not pause A's failed-log erasure")
+			assert.Equal(t, casebase.FailedLogErasure{FailureLines: 1, Erased: 1}, got)
 			assert.Equal(t, int64(1), f.a.erasedPrecedents(), "A's named failure precedent is erased")
 		}},
-		{"PrecedentErasureRepository.EraseTenant", func(t *testing.T) {
-			_, err := f.erasure.EraseTenant(ctx, tenant(), promotedAtOf(4), false)
+		{"PrecedentFailedLogErasureRepository.EraseTenant", func(t *testing.T) {
+			_, err := f.failedlogerasure.EraseTenant(ctx, tenant(), promotedAtOf(4), false)
 			require.NoError(t, err)
 			assert.Equal(t, int64(2), f.a.erasedPrecedents(), "every failure precedent of A is erased")
 		}},

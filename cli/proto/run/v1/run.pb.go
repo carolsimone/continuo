@@ -5094,7 +5094,7 @@ func (x *ListScheduleTopologiesResponse) GetDormantNodeCount() int64 {
 type EraseTenantRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	// reason says why, such as the ticket of an erasure request; required.
+	// reason says why, such as the ticket of a request to erase a person's data; required.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5209,7 +5209,7 @@ type EraseAttemptsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// attempts lists at least one attempt.
 	Attempts []*AttemptRef `protobuf:"bytes,1,rep,name=attempts,proto3" json:"attempts,omitempty"`
-	// reason says why, such as the ticket of an erasure request; required.
+	// reason says why, such as the ticket of a request to erase a person's data; required.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5267,9 +5267,9 @@ func (x *EraseAttemptsRequest) GetDryRun() bool {
 	return false
 }
 
-// ErasureResult counts what a call erased, or with dry_run would erase. A
+// FailedLogErasureResult counts what a call erased, or with dry_run would erase. A
 // thing already erased counts no more.
-type ErasureResult struct {
+type FailedLogErasureResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// failed_log_copies counts the failed-log copies deleted from object storage.
 	FailedLogCopies int64 `protobuf:"varint,1,opt,name=failed_log_copies,json=failedLogCopies,proto3" json:"failed_log_copies,omitempty"`
@@ -5281,20 +5281,20 @@ type ErasureResult struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ErasureResult) Reset() {
-	*x = ErasureResult{}
+func (x *FailedLogErasureResult) Reset() {
+	*x = FailedLogErasureResult{}
 	mi := &file_proto_run_v1_run_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ErasureResult) String() string {
+func (x *FailedLogErasureResult) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ErasureResult) ProtoMessage() {}
+func (*FailedLogErasureResult) ProtoMessage() {}
 
-func (x *ErasureResult) ProtoReflect() protoreflect.Message {
+func (x *FailedLogErasureResult) ProtoReflect() protoreflect.Message {
 	mi := &file_proto_run_v1_run_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -5306,26 +5306,26 @@ func (x *ErasureResult) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ErasureResult.ProtoReflect.Descriptor instead.
-func (*ErasureResult) Descriptor() ([]byte, []int) {
+// Deprecated: Use FailedLogErasureResult.ProtoReflect.Descriptor instead.
+func (*FailedLogErasureResult) Descriptor() ([]byte, []int) {
 	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{72}
 }
 
-func (x *ErasureResult) GetFailedLogCopies() int64 {
+func (x *FailedLogErasureResult) GetFailedLogCopies() int64 {
 	if x != nil {
 		return x.FailedLogCopies
 	}
 	return 0
 }
 
-func (x *ErasureResult) GetFailureMessages() int64 {
+func (x *FailedLogErasureResult) GetFailureMessages() int64 {
 	if x != nil {
 		return x.FailureMessages
 	}
 	return 0
 }
 
-func (x *ErasureResult) GetFailureLines() int64 {
+func (x *FailedLogErasureResult) GetFailureLines() int64 {
 	if x != nil {
 		return x.FailureLines
 	}
@@ -5818,8 +5818,8 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x14EraseAttemptsRequest\x12.\n" +
 	"\battempts\x18\x01 \x03(\v2\x12.run.v1.AttemptRefR\battempts\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
-	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"\x8b\x01\n" +
-	"\rErasureResult\x12*\n" +
+	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"\x94\x01\n" +
+	"\x16FailedLogErasureResult\x12*\n" +
 	"\x11failed_log_copies\x18\x01 \x01(\x03R\x0ffailedLogCopies\x12)\n" +
 	"\x10failure_messages\x18\x02 \x01(\x03R\x0ffailureMessages\x12#\n" +
 	"\rfailure_lines\x18\x03 \x01(\x03R\ffailureLines2\xe2\x0e\n" +
@@ -5849,10 +5849,10 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x0fPreviewSchedule\x12\x1e.run.v1.PreviewScheduleRequest\x1a\x1f.run.v1.PreviewScheduleResponse\x12L\n" +
 	"\rListSchedules\x12\x1c.run.v1.ListSchedulesRequest\x1a\x1d.run.v1.ListSchedulesResponse\x12U\n" +
 	"\x10GetScheduleGraph\x12\x1f.run.v1.GetScheduleGraphRequest\x1a .run.v1.GetScheduleGraphResponse\x12g\n" +
-	"\x16ListScheduleTopologies\x12%.run.v1.ListScheduleTopologiesRequest\x1a&.run.v1.ListScheduleTopologiesResponse2\x9a\x01\n" +
-	"\x10FailedLogErasure\x12@\n" +
-	"\vEraseTenant\x12\x1a.run.v1.EraseTenantRequest\x1a\x15.run.v1.ErasureResult\x12D\n" +
-	"\rEraseAttempts\x12\x1c.run.v1.EraseAttemptsRequest\x1a\x15.run.v1.ErasureResultBCZAgithub.com/carolsimone/continuo/run-controller/proto/run/v1;runv1b\x06proto3"
+	"\x16ListScheduleTopologies\x12%.run.v1.ListScheduleTopologiesRequest\x1a&.run.v1.ListScheduleTopologiesResponse2\xac\x01\n" +
+	"\x10FailedLogErasure\x12I\n" +
+	"\vEraseTenant\x12\x1a.run.v1.EraseTenantRequest\x1a\x1e.run.v1.FailedLogErasureResult\x12M\n" +
+	"\rEraseAttempts\x12\x1c.run.v1.EraseAttemptsRequest\x1a\x1e.run.v1.FailedLogErasureResultBCZAgithub.com/carolsimone/continuo/run-controller/proto/run/v1;runv1b\x06proto3"
 
 var (
 	file_proto_run_v1_run_proto_rawDescOnce sync.Once
@@ -5940,7 +5940,7 @@ var file_proto_run_v1_run_proto_goTypes = []any{
 	(*EraseTenantRequest)(nil),             // 69: run.v1.EraseTenantRequest
 	(*AttemptRef)(nil),                     // 70: run.v1.AttemptRef
 	(*EraseAttemptsRequest)(nil),           // 71: run.v1.EraseAttemptsRequest
-	(*ErasureResult)(nil),                  // 72: run.v1.ErasureResult
+	(*FailedLogErasureResult)(nil),         // 72: run.v1.FailedLogErasureResult
 	(*timestamppb.Timestamp)(nil),          // 73: google.protobuf.Timestamp
 }
 var file_proto_run_v1_run_proto_depIdxs = []int32{
@@ -6037,8 +6037,8 @@ var file_proto_run_v1_run_proto_depIdxs = []int32{
 	61, // 90: run.v1.RunService.ListSchedules:output_type -> run.v1.ListSchedulesResponse
 	65, // 91: run.v1.RunService.GetScheduleGraph:output_type -> run.v1.GetScheduleGraphResponse
 	68, // 92: run.v1.RunService.ListScheduleTopologies:output_type -> run.v1.ListScheduleTopologiesResponse
-	72, // 93: run.v1.FailedLogErasure.EraseTenant:output_type -> run.v1.ErasureResult
-	72, // 94: run.v1.FailedLogErasure.EraseAttempts:output_type -> run.v1.ErasureResult
+	72, // 93: run.v1.FailedLogErasure.EraseTenant:output_type -> run.v1.FailedLogErasureResult
+	72, // 94: run.v1.FailedLogErasure.EraseAttempts:output_type -> run.v1.FailedLogErasureResult
 	69, // [69:95] is the sub-list for method output_type
 	43, // [43:69] is the sub-list for method input_type
 	43, // [43:43] is the sub-list for extension type_name

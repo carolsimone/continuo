@@ -40,10 +40,10 @@ func TestVendoredReleaseProtoMatchesComponent(t *testing.T) {
 	}
 }
 
-// TestVendoredErasureProtosMatchComponents keeps cli/proto/execution and
+// TestVendoredFailedLogErasureProtosMatchComponents keeps cli/proto/execution and
 // cli/proto/remediation in step with their components' public contracts; only
 // go_package may differ.
-func TestVendoredErasureProtosMatchComponents(t *testing.T) {
+func TestVendoredFailedLogErasureProtosMatchComponents(t *testing.T) {
 	for _, c := range []struct{ vendored, source string }{
 		{"proto/execution/v1/execution.proto", "../execution-controller/proto/execution/v1/execution.proto"},
 		{"proto/remediation/v1/remediation.proto", "../agent-remediation/proto/remediation/v1/remediation.proto"},

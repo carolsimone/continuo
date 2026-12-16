@@ -21,7 +21,7 @@ var tenantDryRuns = []string{
 	"run-controller EraseTenant dry",
 }
 
-var tenantErasures = []string{
+var tenantFailedLogErasures = []string{
 	"execution-controller EraseTenant erase",
 	"catalog EraseTenant erase",
 	"release-controller EraseTenant erase",
@@ -51,7 +51,7 @@ func decodeResult(t *testing.T, stdout string) resultJSON {
 	return r
 }
 
-// An erasure of a tenant asks every component for a dry run before it erases
+// A failed-log erasure of a tenant asks every component for a dry run before it erases
 // anything, then erases in the same order; every component then holds no
 // failure text, and stdout says what each erased.
 func TestEraseTenant_DryRunsEveryComponentThenErasesInOrder(t *testing.T) {
@@ -61,7 +61,7 @@ func TestEraseTenant_DryRunsEveryComponentThenErasesInOrder(t *testing.T) {
 
 	require.Equal(t, 0, exit, "stdout: %s", out)
 	assert.Empty(t, errOut)
-	assert.Equal(t, append(append([]string{}, tenantDryRuns...), tenantErasures...), s.j.list())
+	assert.Equal(t, append(append([]string{}, tenantDryRuns...), tenantFailedLogErasures...), s.j.list())
 	assert.Equal(t, erased("execution-controller", "catalog", "release-controller", "agent-remediation", "run-controller"), s.holdings())
 
 	r := decodeResult(t, out)
@@ -139,7 +139,7 @@ func TestEraseTenant_DryRunFlagErasesNothing(t *testing.T) {
 
 // A component that fails after the dry run stops the command: the components
 // before it have erased their part, which stderr lists, the error names the
-// component, and the same command run again finishes the erasure.
+// component, and the same command run again finishes the failedlogerasure.
 func TestEraseTenant_AFailureMidwayStopsAndTheSameCommandFinishesIt(t *testing.T) {
 	s := newStack(t)
 	s.comps["release-controller"].set(func(f *fakeComponent) {

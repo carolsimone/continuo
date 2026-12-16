@@ -8,11 +8,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// ErasureStore is what failed-log erasure reads and writes in the database:
-// a tenant's deployments, the ones an erasure request names, and whether a
+// FailedLogErasureStore is what failed-log erasure reads and writes in the database:
+// a tenant's deployments, the ones a request to erase a person's data names, and whether a
 // worker of the tenant is connected. Every read is scoped to one tenant, so
-// an erasure never reaches another tenant's rows.
-type ErasureStore interface {
+// a failed-log erasure never reaches another tenant's rows.
+type FailedLogErasureStore interface {
 	// ConnectedWorkers names the workers of tenantID whose lease an instance
 	// holds and that is still valid by the database's clock, in worker order.
 	ConnectedWorkers(ctx context.Context, tenantID string) ([]string, error)

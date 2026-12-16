@@ -49,7 +49,7 @@ type TryLister interface {
 // serves the worker, the gate poller, the retention sweeper and the
 // previous_tries step, which call ClaimNext, Claim, ReleaseLease, the list
 // methods and DeleteFinishedOlderThan outside any transaction, and failed-log
-// erasure, which calls FindRunning, CountFinished and DeleteFinished there.
+// failed-log erasure, which calls FindRunning, CountFinished and DeleteFinished there.
 // Get is a read-only snapshot
 // that takes no lock and needs no transaction, so either implementation may
 // serve it; the worker calls it inside a read-only unit of work that is rolled

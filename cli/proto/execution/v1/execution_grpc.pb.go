@@ -276,7 +276,7 @@ const (
 // FailedLogErasure removes, for good, failed-log copies and the failure
 // messages and failure lines taken from them (failed-log erasure): every one
 // of the caller's tenant, or those of the attempts or failure precedents an
-// erasure request names. An admin starts it with `continuo erase`, which calls
+// request to erase a person's data names. An admin starts it with `continuo erase`, which calls
 // execution-controller, catalog, release-controller, agent-remediation and
 // run-controller in that order, each first with dry_run set.
 //
@@ -293,13 +293,13 @@ type FailedLogErasureClient interface {
 	// EraseTenant erases the failure text of every one of the caller's tenant's
 	// attempts and release check leg nodes: each failed-log copy and result block in object storage, and on each deployment its failure message, error message and log addresses. Refused with FAILED_PRECONDITION while a worker of the tenant is connected or an
 	// attempt or leg node of the tenant has not ended.
-	EraseTenant(ctx context.Context, in *EraseTenantRequest, opts ...grpc.CallOption) (*ErasureResult, error)
+	EraseTenant(ctx context.Context, in *EraseTenantRequest, opts ...grpc.CallOption) (*FailedLogErasureResult, error)
 	// EraseAttempts erases the failure text of each named attempt: its failed-log copy and result block, and on its deployment the failure message, error message and log addresses.
 	// An attempt this component does not hold is skipped. FAILED_PRECONDITION when a named attempt has not ended.
-	EraseAttempts(ctx context.Context, in *EraseAttemptsRequest, opts ...grpc.CallOption) (*ErasureResult, error)
+	EraseAttempts(ctx context.Context, in *EraseAttemptsRequest, opts ...grpc.CallOption) (*FailedLogErasureResult, error)
 	// ErasePrecedents erases the failure text of each named failure precedent:
 	// the failed-log copies, result blocks and failure text of the node's release check leg Jobs in that release. A precedent this component holds nothing of is skipped.
-	ErasePrecedents(ctx context.Context, in *ErasePrecedentsRequest, opts ...grpc.CallOption) (*ErasureResult, error)
+	ErasePrecedents(ctx context.Context, in *ErasePrecedentsRequest, opts ...grpc.CallOption) (*FailedLogErasureResult, error)
 }
 
 type failedLogErasureClient struct {
@@ -310,9 +310,9 @@ func NewFailedLogErasureClient(cc grpc.ClientConnInterface) FailedLogErasureClie
 	return &failedLogErasureClient{cc}
 }
 
-func (c *failedLogErasureClient) EraseTenant(ctx context.Context, in *EraseTenantRequest, opts ...grpc.CallOption) (*ErasureResult, error) {
+func (c *failedLogErasureClient) EraseTenant(ctx context.Context, in *EraseTenantRequest, opts ...grpc.CallOption) (*FailedLogErasureResult, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ErasureResult)
+	out := new(FailedLogErasureResult)
 	err := c.cc.Invoke(ctx, FailedLogErasure_EraseTenant_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -320,9 +320,9 @@ func (c *failedLogErasureClient) EraseTenant(ctx context.Context, in *EraseTenan
 	return out, nil
 }
 
-func (c *failedLogErasureClient) EraseAttempts(ctx context.Context, in *EraseAttemptsRequest, opts ...grpc.CallOption) (*ErasureResult, error) {
+func (c *failedLogErasureClient) EraseAttempts(ctx context.Context, in *EraseAttemptsRequest, opts ...grpc.CallOption) (*FailedLogErasureResult, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ErasureResult)
+	out := new(FailedLogErasureResult)
 	err := c.cc.Invoke(ctx, FailedLogErasure_EraseAttempts_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -330,9 +330,9 @@ func (c *failedLogErasureClient) EraseAttempts(ctx context.Context, in *EraseAtt
 	return out, nil
 }
 
-func (c *failedLogErasureClient) ErasePrecedents(ctx context.Context, in *ErasePrecedentsRequest, opts ...grpc.CallOption) (*ErasureResult, error) {
+func (c *failedLogErasureClient) ErasePrecedents(ctx context.Context, in *ErasePrecedentsRequest, opts ...grpc.CallOption) (*FailedLogErasureResult, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ErasureResult)
+	out := new(FailedLogErasureResult)
 	err := c.cc.Invoke(ctx, FailedLogErasure_ErasePrecedents_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -347,7 +347,7 @@ func (c *failedLogErasureClient) ErasePrecedents(ctx context.Context, in *EraseP
 // FailedLogErasure removes, for good, failed-log copies and the failure
 // messages and failure lines taken from them (failed-log erasure): every one
 // of the caller's tenant, or those of the attempts or failure precedents an
-// erasure request names. An admin starts it with `continuo erase`, which calls
+// request to erase a person's data names. An admin starts it with `continuo erase`, which calls
 // execution-controller, catalog, release-controller, agent-remediation and
 // run-controller in that order, each first with dry_run set.
 //
@@ -364,13 +364,13 @@ type FailedLogErasureServer interface {
 	// EraseTenant erases the failure text of every one of the caller's tenant's
 	// attempts and release check leg nodes: each failed-log copy and result block in object storage, and on each deployment its failure message, error message and log addresses. Refused with FAILED_PRECONDITION while a worker of the tenant is connected or an
 	// attempt or leg node of the tenant has not ended.
-	EraseTenant(context.Context, *EraseTenantRequest) (*ErasureResult, error)
+	EraseTenant(context.Context, *EraseTenantRequest) (*FailedLogErasureResult, error)
 	// EraseAttempts erases the failure text of each named attempt: its failed-log copy and result block, and on its deployment the failure message, error message and log addresses.
 	// An attempt this component does not hold is skipped. FAILED_PRECONDITION when a named attempt has not ended.
-	EraseAttempts(context.Context, *EraseAttemptsRequest) (*ErasureResult, error)
+	EraseAttempts(context.Context, *EraseAttemptsRequest) (*FailedLogErasureResult, error)
 	// ErasePrecedents erases the failure text of each named failure precedent:
 	// the failed-log copies, result blocks and failure text of the node's release check leg Jobs in that release. A precedent this component holds nothing of is skipped.
-	ErasePrecedents(context.Context, *ErasePrecedentsRequest) (*ErasureResult, error)
+	ErasePrecedents(context.Context, *ErasePrecedentsRequest) (*FailedLogErasureResult, error)
 	mustEmbedUnimplementedFailedLogErasureServer()
 }
 
@@ -381,13 +381,13 @@ type FailedLogErasureServer interface {
 // pointer dereference when methods are called.
 type UnimplementedFailedLogErasureServer struct{}
 
-func (UnimplementedFailedLogErasureServer) EraseTenant(context.Context, *EraseTenantRequest) (*ErasureResult, error) {
+func (UnimplementedFailedLogErasureServer) EraseTenant(context.Context, *EraseTenantRequest) (*FailedLogErasureResult, error) {
 	return nil, status.Error(codes.Unimplemented, "method EraseTenant not implemented")
 }
-func (UnimplementedFailedLogErasureServer) EraseAttempts(context.Context, *EraseAttemptsRequest) (*ErasureResult, error) {
+func (UnimplementedFailedLogErasureServer) EraseAttempts(context.Context, *EraseAttemptsRequest) (*FailedLogErasureResult, error) {
 	return nil, status.Error(codes.Unimplemented, "method EraseAttempts not implemented")
 }
-func (UnimplementedFailedLogErasureServer) ErasePrecedents(context.Context, *ErasePrecedentsRequest) (*ErasureResult, error) {
+func (UnimplementedFailedLogErasureServer) ErasePrecedents(context.Context, *ErasePrecedentsRequest) (*FailedLogErasureResult, error) {
 	return nil, status.Error(codes.Unimplemented, "method ErasePrecedents not implemented")
 }
 func (UnimplementedFailedLogErasureServer) mustEmbedUnimplementedFailedLogErasureServer() {}

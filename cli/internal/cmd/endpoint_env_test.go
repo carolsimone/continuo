@@ -47,8 +47,8 @@ func TestReleaseControllerAddrEnv_IsTheAddressReleaseCommandsDial(t *testing.T) 
 	assert.Contains(t, out.String(), addr)
 }
 
-// CONTINUO_EXECUTION_CONTROLLER_ADDR is the address an erasure calls first:
-// with no --execution-endpoint, an erasure pointed at an address nothing
+// CONTINUO_EXECUTION_CONTROLLER_ADDR is the address a failed-log erasure calls first:
+// with no --execution-endpoint, a failed-log erasure pointed at an address nothing
 // listens on fails with the dial error naming that address.
 func TestExecutionControllerAddrEnv_IsTheAddressEraseCommandsDialFirst(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")

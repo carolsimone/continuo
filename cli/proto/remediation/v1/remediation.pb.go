@@ -1659,7 +1659,7 @@ func (x *PullRequest) GetPrClosedAt() string {
 type EraseTenantRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	// reason says why, such as the ticket of an erasure request; required.
+	// reason says why, such as the ticket of a request to erase a person's data; required.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1775,7 +1775,7 @@ type ErasePrecedentsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// precedents lists at least one failure precedent.
 	Precedents []*PrecedentRef `protobuf:"bytes,1,rep,name=precedents,proto3" json:"precedents,omitempty"`
-	// reason says why, such as the ticket of an erasure request; required.
+	// reason says why, such as the ticket of a request to erase a person's data; required.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1833,9 +1833,9 @@ func (x *ErasePrecedentsRequest) GetDryRun() bool {
 	return false
 }
 
-// ErasureResult counts what a call erased, or with dry_run would erase. A
+// FailedLogErasureResult counts what a call erased, or with dry_run would erase. A
 // thing already erased counts no more.
-type ErasureResult struct {
+type FailedLogErasureResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// failed_log_copies counts the failed-log copies deleted from object storage
 	// (always 0: agent-remediation keeps none).
@@ -1852,20 +1852,20 @@ type ErasureResult struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ErasureResult) Reset() {
-	*x = ErasureResult{}
+func (x *FailedLogErasureResult) Reset() {
+	*x = FailedLogErasureResult{}
 	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ErasureResult) String() string {
+func (x *FailedLogErasureResult) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ErasureResult) ProtoMessage() {}
+func (*FailedLogErasureResult) ProtoMessage() {}
 
-func (x *ErasureResult) ProtoReflect() protoreflect.Message {
+func (x *FailedLogErasureResult) ProtoReflect() protoreflect.Message {
 	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -1877,26 +1877,26 @@ func (x *ErasureResult) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ErasureResult.ProtoReflect.Descriptor instead.
-func (*ErasureResult) Descriptor() ([]byte, []int) {
+// Deprecated: Use FailedLogErasureResult.ProtoReflect.Descriptor instead.
+func (*FailedLogErasureResult) Descriptor() ([]byte, []int) {
 	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{20}
 }
 
-func (x *ErasureResult) GetFailedLogCopies() int64 {
+func (x *FailedLogErasureResult) GetFailedLogCopies() int64 {
 	if x != nil {
 		return x.FailedLogCopies
 	}
 	return 0
 }
 
-func (x *ErasureResult) GetFailureMessages() int64 {
+func (x *FailedLogErasureResult) GetFailureMessages() int64 {
 	if x != nil {
 		return x.FailureMessages
 	}
 	return 0
 }
 
-func (x *ErasureResult) GetFailureLines() int64 {
+func (x *FailedLogErasureResult) GetFailureLines() int64 {
 	if x != nil {
 		return x.FailureLines
 	}
@@ -2072,8 +2072,8 @@ const file_proto_remediation_v1_remediation_proto_rawDesc = "" +
 	"precedents\x18\x01 \x03(\v2\x1c.remediation.v1.PrecedentRefR\n" +
 	"precedents\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
-	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"\x8b\x01\n" +
-	"\rErasureResult\x12*\n" +
+	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"\x94\x01\n" +
+	"\x16FailedLogErasureResult\x12*\n" +
 	"\x11failed_log_copies\x18\x01 \x01(\x03R\x0ffailedLogCopies\x12)\n" +
 	"\x10failure_messages\x18\x02 \x01(\x03R\x0ffailureMessages\x12#\n" +
 	"\rfailure_lines\x18\x03 \x01(\x03R\ffailureLines*\x83\x01\n" +
@@ -2087,10 +2087,10 @@ const file_proto_remediation_v1_remediation_proto_rawDesc = "" +
 	"\x10BeginPullRequest\x12'.remediation.v1.BeginPullRequestRequest\x1a(.remediation.v1.BeginPullRequestResponse\x12h\n" +
 	"\x11RecordPullRequest\x12(.remediation.v1.RecordPullRequestRequest\x1a).remediation.v1.RecordPullRequestResponse\x12b\n" +
 	"\x0fFailPullRequest\x12&.remediation.v1.FailPullRequestRequest\x1a'.remediation.v1.FailPullRequestResponse\x12V\n" +
-	"\x13AnswerCheckApproval\x12*.remediation.v1.AnswerCheckApprovalRequest\x1a\x13.remediation.v1.Fix2\xbe\x01\n" +
-	"\x10FailedLogErasure\x12P\n" +
-	"\vEraseTenant\x12\".remediation.v1.EraseTenantRequest\x1a\x1d.remediation.v1.ErasureResult\x12X\n" +
-	"\x0fErasePrecedents\x12&.remediation.v1.ErasePrecedentsRequest\x1a\x1d.remediation.v1.ErasureResultBHZFgithub.com/carolsimone/continuo/cli/proto/remediation/v1;remediationv1b\x06proto3"
+	"\x13AnswerCheckApproval\x12*.remediation.v1.AnswerCheckApprovalRequest\x1a\x13.remediation.v1.Fix2\xd0\x01\n" +
+	"\x10FailedLogErasure\x12Y\n" +
+	"\vEraseTenant\x12\".remediation.v1.EraseTenantRequest\x1a&.remediation.v1.FailedLogErasureResult\x12a\n" +
+	"\x0fErasePrecedents\x12&.remediation.v1.ErasePrecedentsRequest\x1a&.remediation.v1.FailedLogErasureResultBHZFgithub.com/carolsimone/continuo/cli/proto/remediation/v1;remediationv1b\x06proto3"
 
 var (
 	file_proto_remediation_v1_remediation_proto_rawDescOnce sync.Once
@@ -2128,7 +2128,7 @@ var file_proto_remediation_v1_remediation_proto_goTypes = []any{
 	(*EraseTenantRequest)(nil),         // 18: remediation.v1.EraseTenantRequest
 	(*PrecedentRef)(nil),               // 19: remediation.v1.PrecedentRef
 	(*ErasePrecedentsRequest)(nil),     // 20: remediation.v1.ErasePrecedentsRequest
-	(*ErasureResult)(nil),              // 21: remediation.v1.ErasureResult
+	(*FailedLogErasureResult)(nil),     // 21: remediation.v1.FailedLogErasureResult
 	nil,                                // 22: remediation.v1.Fix.NodeOutcomesEntry
 }
 var file_proto_remediation_v1_remediation_proto_depIdxs = []int32{
@@ -2159,8 +2159,8 @@ var file_proto_remediation_v1_remediation_proto_depIdxs = []int32{
 	10, // 24: remediation.v1.RemediationFixes.RecordPullRequest:output_type -> remediation.v1.RecordPullRequestResponse
 	12, // 25: remediation.v1.RemediationFixes.FailPullRequest:output_type -> remediation.v1.FailPullRequestResponse
 	1,  // 26: remediation.v1.RemediationFixes.AnswerCheckApproval:output_type -> remediation.v1.Fix
-	21, // 27: remediation.v1.FailedLogErasure.EraseTenant:output_type -> remediation.v1.ErasureResult
-	21, // 28: remediation.v1.FailedLogErasure.ErasePrecedents:output_type -> remediation.v1.ErasureResult
+	21, // 27: remediation.v1.FailedLogErasure.EraseTenant:output_type -> remediation.v1.FailedLogErasureResult
+	21, // 28: remediation.v1.FailedLogErasure.ErasePrecedents:output_type -> remediation.v1.FailedLogErasureResult
 	21, // [21:29] is the sub-list for method output_type
 	13, // [13:21] is the sub-list for method input_type
 	13, // [13:13] is the sub-list for extension type_name
