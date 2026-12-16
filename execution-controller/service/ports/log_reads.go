@@ -19,20 +19,25 @@ type LogReadRelay interface {
 	// Requests hands take every read any instance asks for from the moment
 	// it is called, until ctx ends or the relay fails.
 	Requests(ctx context.Context, take func(workerconn.LogRead)) error
+	// Open starts the read request, before it is asked for: its pieces are
+	// taken while its reader reads.
+	Open(ctx context.Context, request string) error
 	// Write adds a piece of the log of the read request. While the relay
 	// holds LogReadWindow pieces the reader has not taken, it first waits, so
-	// a log moves only as fast as the person who reads it: until ctx ends, or
-	// LogReadStall passes with no piece taken (ErrLogReadStalled). A read its
-	// reader closed takes no more pieces (ErrLogReadClosed). A Write that
-	// fails adds nothing.
+	// a log moves only as fast as the person who reads it, until ctx ends. A
+	// read that was never opened, that its reader closed, or whose reader
+	// read nothing for the relay's stall time (its instance stopped, or the
+	// person's browser stopped taking the log) takes no piece
+	// (ErrLogReadClosed). A Write that fails adds nothing.
 	Write(ctx context.Context, request string, piece workerconn.LogPiece) error
 	// Read takes the pieces of the read request after the cursor after (from
 	// the first, when it is empty), in order, at most LogReadWindow; when there is
 	// none it waits up to wait for one, and returns none when none came. The
-	// pieces it returns are gone from the relay.
+	// pieces it returns are gone from the relay, and each Read counts as
+	// reading.
 	Read(ctx context.Context, request, after string, wait time.Duration) ([]workerconn.LogPiece, error)
 	// Close forgets the read request; a Write of it after the Close fails
-	// with ErrLogReadClosed.
+	// with ErrLogReadClosed, however late it comes.
 	Close(ctx context.Context, request string) error
 }
 
@@ -44,16 +49,10 @@ type LogReadConnections interface {
 	ReadLog(r workerconn.LogRead) bool
 }
 
-// ErrLogReadClosed is the error of a Write to a read its reader closed: the
-// person left, or gave up waiting.
-var ErrLogReadClosed = errors.New("the log read is closed")
-
-// ErrLogReadStalled is the error of a Write that waited LogReadStall for the
-// reader to take a piece: a reader that vanished without closing the read.
-var ErrLogReadStalled = errors.New("the log read's reader took nothing")
-
-// LogReadStall is how long a Write waits for the reader to take a piece.
-const LogReadStall = 2 * time.Minute
+// ErrLogReadClosed is the error of a Write to a read nobody reads: one never
+// opened, one its reader closed (the person left, or gave up waiting), or one
+// whose reader read nothing for the relay's stall time.
+var ErrLogReadClosed = errors.New("nobody reads the log any more")
 
 // LogReadWindow is how many pieces of a read the relay holds that the reader
 // has not taken: a Write past them waits.

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
@@ -25,8 +26,8 @@ import (
 // (TestFakeLogReadRelay_HoldsTheLogReadRelayContract).
 func TestLogReadRelay_HoldsTheLogReadRelayContract(t *testing.T) {
 	c := executionControllerRedis(t)
-	portstest.RunLogReadRelayContract(t, func(*testing.T) ports.LogReadRelay {
-		return redis.NewLogReadRelay(c, slog.New(slog.DiscardHandler))
+	portstest.RunLogReadRelayContract(t, func(_ *testing.T, stall time.Duration) ports.LogReadRelay {
+		return redis.NewLogReadRelay(c, slog.New(slog.DiscardHandler), stall)
 	})
 }
 
@@ -35,8 +36,9 @@ func TestLogReadRelay_HoldsTheLogReadRelayContract(t *testing.T) {
 func TestLogReadRelay_AReadExpiresAfterItsLastPiece(t *testing.T) {
 	c := executionControllerRedis(t)
 	ctx := context.Background()
-	relay := redis.NewLogReadRelay(c, slog.New(slog.DiscardHandler))
+	relay := redis.NewLogReadRelay(c, slog.New(slog.DiscardHandler), redis.LogReadStall)
 	request := uuid.NewString()
+	require.NoError(t, relay.Open(ctx, request))
 	require.NoError(t, relay.Write(ctx, request, workerconn.LogPiece{Data: []byte("one\n")}))
 	admin := goredis.NewClient(&goredis.Options{Addr: os.Getenv("REDIS_ADDR"), Password: os.Getenv("REDIS_PASSWORD")})
 	t.Cleanup(func() { _ = admin.Close() })

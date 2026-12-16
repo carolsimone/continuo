@@ -133,6 +133,9 @@ func (s *Service) Read(ctx context.Context, taskID uuid.UUID, attempt int, send 
 			s.logger.Warn("Forgetting a log read failed; it expires by itself", "request", request, "error", err)
 		}
 	}()
+	if err := s.relay.Open(ctx, request); err != nil {
+		return err
+	}
 	if err := s.relay.Ask(ctx, workerconn.LogRead{Request: request, Worker: workerconn.Identity{TenantID: a.TenantID, WorkerID: a.WorkerID},
 		Attempt: a.ID, Location: a.CustomerLog}); err != nil {
 		return err

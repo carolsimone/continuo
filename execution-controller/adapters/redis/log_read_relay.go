@@ -21,9 +21,10 @@ import (
 const (
 	logReadRequestsKey = "log-read:requests"
 	logReadPrefix      = "log-read:"
-	// logReadClosedSuffix names, after a read's stream key, the key Close
-	// sets, so a writer of the read stops.
-	logReadClosedSuffix = ":closed"
+	// logReadReaderSuffix names, after a read's stream key, the key that
+	// says its reader reads: Open sets it, each Read keeps it for the stall
+	// time, and Close deletes it.
+	logReadReaderSuffix = ":reader"
 )
 
 // Bounds of the relay: the requests stream keeps about the last
@@ -37,25 +38,39 @@ const (
 	logReadBlock        = 5 * time.Second
 )
 
+// LogReadStall is how long a read's reader may read nothing before a writer
+// of the read stops.
+const LogReadStall = 2 * time.Minute
+
 // LogReadRelay is the relay of the reads of attempts' full logs in Redis:
 // the stream continuo:log-read:requests, which every instance reads from its
 // end, holds the reads asked for, and each read's stream
 // continuo:log-read:{<request>} holds the pieces of its log that the reader
 // has not taken yet: the reader deletes each piece it takes, and the stream
-// expires two minutes after its last piece. Close deletes the stream and sets
-// continuo:log-read:{<request>}:closed for two minutes, so a writer of the
-// read stops.
+// expires two minutes after its last piece. The key
+// continuo:log-read:{<request>}:reader says the reader reads: Open sets it,
+// each Read keeps it for the stall time, and Close deletes it with the
+// stream, so a writer of a read nobody reads stops.
 type LogReadRelay struct {
 	client goredis.Cmdable
 	logger *slog.Logger
+	stall  time.Duration
 }
 
 var _ ports.LogReadRelay = (*LogReadRelay)(nil)
 
-// NewLogReadRelay returns the relay over client; logger hears a read of the
-// requests stream that failed.
-func NewLogReadRelay(client goredis.Cmdable, logger *slog.Logger) *LogReadRelay {
-	return &LogReadRelay{client: client, logger: logger}
+// NewLogReadRelay returns the relay over client, whose writers stop once a
+// read's reader read nothing for stall (LogReadStall in production); logger
+// hears a read of the requests stream that failed.
+func NewLogReadRelay(client goredis.Cmdable, logger *slog.Logger, stall time.Duration) *LogReadRelay {
+	return &LogReadRelay{client: client, logger: logger, stall: stall}
+}
+
+func (r *LogReadRelay) Open(ctx context.Context, request string) error {
+	if err := r.client.Set(ctx, logReadKey(request)+logReadReaderSuffix, "1", r.stall).Err(); err != nil {
+		return fmt.Errorf("open the log read %s: %w", request, err)
+	}
+	return nil
 }
 
 func logReadKey(request string) string { return pkgredis.Key(logReadPrefix + "{" + request + "}") }
@@ -132,13 +147,12 @@ func logReadOf(m goredis.XMessage) (workerconn.LogRead, error) {
 
 func (r *LogReadRelay) Write(ctx context.Context, request string, piece workerconn.LogPiece) error {
 	key := logReadKey(request)
-	var lagging time.Time
 	for {
-		closed, err := r.client.Exists(ctx, key+logReadClosedSuffix).Result()
+		reading, err := r.client.Exists(ctx, key+logReadReaderSuffix).Result()
 		if err != nil {
-			return fmt.Errorf("read whether the log read %s is closed: %w", request, err)
+			return fmt.Errorf("read whether the log read %s is read: %w", request, err)
 		}
-		if closed > 0 {
+		if reading == 0 {
 			return ports.ErrLogReadClosed
 		}
 		n, err := r.client.XLen(ctx, key).Result()
@@ -147,11 +161,6 @@ func (r *LogReadRelay) Write(ctx context.Context, request string, piece workerco
 		}
 		if n < ports.LogReadWindow {
 			break
-		}
-		if lagging.IsZero() {
-			lagging = time.Now()
-		} else if time.Since(lagging) > ports.LogReadStall {
-			return ports.ErrLogReadStalled
 		}
 		if !sleep(ctx, logReadPoll) {
 			return ctx.Err()
@@ -178,6 +187,9 @@ func (r *LogReadRelay) Read(ctx context.Context, request, after string, wait tim
 		after = "0-0"
 	}
 	key := logReadKey(request)
+	if err := r.client.PExpire(ctx, key+logReadReaderSuffix, r.stall).Err(); err != nil {
+		return nil, fmt.Errorf("keep the log read %s read: %w", request, err)
+	}
 	args := &goredis.XReadArgs{Streams: []string{key, after}, Count: ports.LogReadWindow, Block: -1}
 	if wait > 0 {
 		args.Block = wait
@@ -213,10 +225,7 @@ func (r *LogReadRelay) Read(ctx context.Context, request, after string, wait tim
 
 func (r *LogReadRelay) Close(ctx context.Context, request string) error {
 	key := logReadKey(request)
-	if err := r.client.Set(ctx, key+logReadClosedSuffix, "1", logReadTTL).Err(); err != nil {
-		return fmt.Errorf("close the log read %s: %w", request, err)
-	}
-	if err := r.client.Del(ctx, key).Err(); err != nil {
+	if err := r.client.Del(ctx, key+logReadReaderSuffix, key).Err(); err != nil {
 		return fmt.Errorf("forget the log read %s: %w", request, err)
 	}
 	return nil

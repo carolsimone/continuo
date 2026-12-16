@@ -51,7 +51,7 @@ type readRig struct {
 func serveReads(t *testing.T) readRig {
 	t.Helper()
 	quiet := slog.New(slog.DiscardHandler)
-	relay := fakes.NewFakeLogReadRelay()
+	relay := fakes.NewFakeLogReadRelay(time.Minute)
 	r := readRig{attempts: fakes.NewFakeAttemptWatchReader(), taskID: uuid.New(), worker: &workerAnswers{}}
 	r.attempt = model.WatchedAttempt{ID: uuid.New(), TenantID: "acme", WorkerID: "w1", Status: pkgmodel.AttemptStatusSucceeded,
 		WorkerUp: true, CustomerLog: bucketLog, CustomerLogComplete: true}

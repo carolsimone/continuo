@@ -34,7 +34,7 @@ func TestAReadLogReachesTheWorkerAndItsAnswerTheReader(t *testing.T) {
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
 	quiet := slog.New(slog.DiscardHandler)
-	relay, attempts := fakes.NewFakeLogReadRelay(), fakes.NewFakeAttemptWatchReader()
+	relay, attempts := fakes.NewFakeLogReadRelay(time.Minute), fakes.NewFakeAttemptWatchReader()
 	conns := &lateSessions{}
 	reads := logreads.New(logreads.Config{AnswerWait: 5 * time.Second}, relay, attempts, conns, quiet)
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0", nil, []workergrpc.Option{workergrpc.WithLogReads(reads)})

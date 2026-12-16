@@ -272,8 +272,8 @@ func (s *Server) deliverReadLog(stream workerv1.WorkerConnection_DeliverServer, 
 	switch {
 	case refused != "":
 		return refuse(refused)
-	case errors.Is(err, ports.ErrLogReadClosed), errors.Is(err, ports.ErrLogReadStalled):
-		return refuse("nobody reads the log any more: " + err.Error())
+	case errors.Is(err, ports.ErrLogReadClosed):
+		return refuse(err.Error())
 	case err != nil:
 		log.Warn("Passing on a log a worker sent failed", "request", clip(first.GetFile()), "error", refusal(err.Error()))
 		return status.Error(codes.Unavailable, "execution-controller could not pass the log on")

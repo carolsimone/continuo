@@ -154,7 +154,9 @@ execution-controller's Redis login reaches the keys under `continuo:attempt-outp
 
 The log read relay carries a read of a log from the customer's bucket between the instances (`adapters/redis.LogReadRelay`, see "Reading a log from the customer's bucket").
 The stream `continuo:log-read:requests` holds the reads asked for, each entry `r` (the read's id), `t` and `w` (the worker's tenant and id), `a` (the attempt) and `l` (the log's address), about the last 1,000 kept; every instance reads it from its end on, 5 seconds per blocking read.
-Each read has the stream `continuo:log-read:{<read id>}`, whose entries are the log's pieces (`d`, the bytes), its end (`e`) or the worker's problem (`p`): the reader deletes each piece it takes, a writer waits while 8 pieces are untaken (`ports.LogReadWindow`), and the stream expires two minutes after its last piece and is deleted once the read ends, when `continuo:log-read:{<read id>}:closed` is set for two minutes, so the writer of a read whose reader left stops at once (`ports.ErrLogReadClosed`), and a writer whose reader takes nothing for two minutes stops too (`ports.ErrLogReadStalled`); the worker port refuses the worker's `Deliver` then, which ends its read.
+Each read has the stream `continuo:log-read:{<read id>}`, whose entries are the log's pieces (`d`, the bytes), its end (`e`) or the worker's problem (`p`): the reader deletes each piece it takes, a writer waits while 8 pieces are untaken (`ports.LogReadWindow`), and the stream expires two minutes after its last piece and is deleted once the read ends.
+Beside it, `continuo:log-read:{<read id>}:reader` says the reader reads: the reading instance sets it before it asks for the read, each of its reads keeps it for two more minutes (`redis.LogReadStall`), and the end of the read deletes it.
+A write to a read whose key is gone (its reader closed it, read nothing for two minutes, or its instance stopped) fails at once (`ports.ErrLogReadClosed`), however late the worker's answer comes, and the worker port refuses the worker's `Deliver`, which ends its read.
 It holds no log for longer than the read lasts.
 
 ## Inbound Interfaces

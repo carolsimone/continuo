@@ -2,6 +2,7 @@ package fakes_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/ports/portstest"
@@ -9,5 +10,7 @@ import (
 )
 
 func TestFakeLogReadRelay_HoldsTheLogReadRelayContract(t *testing.T) {
-	portstest.RunLogReadRelayContract(t, func(*testing.T) ports.LogReadRelay { return fakes.NewFakeLogReadRelay() })
+	portstest.RunLogReadRelayContract(t, func(_ *testing.T, stall time.Duration) ports.LogReadRelay {
+		return fakes.NewFakeLogReadRelay(stall)
+	})
 }

@@ -502,7 +502,7 @@ func main() {
 	// reads the requests of the log read relay, the one that holds the
 	// worker's connection asks the worker, and the worker's answer passes
 	// through the relay to the instance the person reached.
-	logReadRelay := redis.NewLogReadRelay(liveRedis, logger)
+	logReadRelay := redis.NewLogReadRelay(liveRedis, logger, redis.LogReadStall)
 	logReads := logreads.New(logreads.Config{}, logReadRelay, postgres.NewAttemptWatchReader(pgDB), workerSessions, logger)
 	runWorker("log_read_requests", func(ctx context.Context) error { return logReadRelay.Requests(ctx, logReads.Take) })
 	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions,

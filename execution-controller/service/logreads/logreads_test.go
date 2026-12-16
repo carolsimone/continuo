@@ -57,7 +57,7 @@ type rig struct {
 
 func newRig(t *testing.T) rig {
 	t.Helper()
-	relay := fakes.NewFakeLogReadRelay()
+	relay := fakes.NewFakeLogReadRelay(time.Minute)
 	r := rig{attempts: fakes.NewFakeAttemptWatchReader(), taskID: uuid.New(),
 		conns: &connections{held: map[workerconn.Identity]bool{acme: true}, reads: make(chan workerconn.LogRead, 4)}}
 	r.svc = logreads.New(logreads.Config{AnswerWait: 300 * time.Millisecond, ReadWait: 20 * time.Millisecond}, relay, r.attempts, r.conns,
