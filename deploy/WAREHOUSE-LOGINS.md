@@ -60,6 +60,24 @@ schemas.
 Give `warehouse` and `warehouse_verify` Secrets with the same keys, so one dbt
 profile serves both.
 
+## The worker checks the logins
+
+The worker proves these logins before it takes work: its warehouse start-up
+check signs in with every `warehouse` and `warehouse_verify` login
+`worker.secretRoles` maps, each once, with the validation image's
+`warehouse_check`. On Postgres and Trino, with two or more logins, it also
+proves that they share the candidate schemas: the first project's
+`warehouse` login creates the worker's own candidate schema
+`_candidate_worker_<worker id>` and an empty table in it, every other login
+creates a table there that reads it, and the first login drops the schema.
+That needs exactly the grants this guide gives. A login that cannot sign in
+names its project and role on the worker page, and so does one that cannot
+read the first login's table there, naming this guide's grant; until every
+check passes, the worker takes no work and every Run fails
+`worker_not_ready`. Mend the login or the grant, then press `Run checks
+again` on the worker page, or wait: the worker runs a failed check again
+every minute. On DuckDB only the reach is checked.
+
 ## `worker.secretRoles`
 
 The map is keyed by the name each project releases under. Each Secret lives in

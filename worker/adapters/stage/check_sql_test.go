@@ -14,10 +14,10 @@ import (
 func TestTheCheckSQLStepWritesTheBuildsSQLForACandidateSchema(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, stage.CheckSQL([]string{dir, "_candidate_worker_w"}))
-	create, err := os.ReadFile(filepath.Join(dir, checks.CreateSQLFile))
+	create, err := os.ReadFile(filepath.Join(dir, checks.CreateSQLFile)) //nolint:gosec // G304: the file the step just wrote in the test's own folder
 	require.NoError(t, err)
 	assert.Equal(t, "SELECT 1 AS worker_check\n", string(create))
-	read, err := os.ReadFile(filepath.Join(dir, checks.ReadSQLFile))
+	read, err := os.ReadFile(filepath.Join(dir, checks.ReadSQLFile)) //nolint:gosec // G304: the file the step just wrote in the test's own folder
 	require.NoError(t, err)
 	assert.Equal(t, "SELECT * FROM _candidate_worker_w.worker_check\n", string(read))
 }

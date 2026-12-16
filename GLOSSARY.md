@@ -242,6 +242,10 @@ _Avoid_: API key, join token, enrolment key
 One of the checks a worker runs before it takes work, such as whether it can reach the warehouse. Until every check passes, the worker is not ready.
 _Avoid_: health check, readiness probe, pre-flight (agent-remediation's checks of a draft)
 
+**Check Job**:
+A short Job a worker runs for one of its start-up checks, built from its own settings, never from a recipe: it pulls continuo's images, or signs in to the warehouse with a project's login. It is deleted once read, and no attempt runs in it.
+_Avoid_: probe Job (a view probe is another Job), test Job, attempt
+
 **Adopted Job**:
 A Job the worker takes over for an attempt instead of creating a second one: one of the attempt's name that already carries every label of its recipe, or the Job an execution-controller of an earlier version created for the attempt, which a Claim names.
 _Avoid_: reclaimed Job, orphan Job

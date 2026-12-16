@@ -158,7 +158,8 @@ A pull request that stores a new field updates this list in the same pull reques
 | `held_by_instance`, `epoch`, `valid_until` | The worker's lease: the execution-controller pod that holds its connection, how many times a connection took the lease, and until when the lease holds | For good; the holder and `valid_until` are cleared when the connection closes | execution-controller | No delete path today |
 | `connected_since`, `disconnected_since` | When the worker's current or last connection opened, and when it closed | For good | execution-controller | No delete path today |
 | `from_address` | The network address the worker's current or last connection came from (behind a proxy, the proxy's) | For good; each connection replaces it | execution-controller | No delete path today |
-| `done_up_to`, `ready`, `failed_check` | The highest intent the worker acted on, and the readiness and first failed start-up check it reported | For good | execution-controller | No delete path today |
+| `done_up_to`, `ready`, `failed_check` | The highest intent the worker acted on, and the readiness and the first check that keeps it from work it reported | For good | execution-controller, and every instance exports the readiness as `continuo_worker_ready`; the ui reads them through the internal port | No delete path today |
+| `checks` | The last result of each of the worker's checks, as it reported them: each check's name, whether it passed, its problem (which names the tenant's projects, roles, Secret-free login descriptions, images, namespace, ResourceQuotas and candidate schema, and what Kubernetes or the warehouse answered, which `mask` masked in the check Job's pod), when it last ran and whether it runs | For good; each report replaces it | execution-controller, and every instance exports each result as `continuo_worker_check` (labelled with the tenant, the worker and the check); the ui reads them through the internal port and shows them on the worker page | No delete path today |
 | `takeovers` | How many times a connection of the worker kept sending messages after a newer connection took its lease: two processes held the worker's key | For good | execution-controller | No delete path today |
 | `version` | The worker's release version from the Hello of its current or last connection | For good; each connection replaces it | execution-controller; the ui reads it through execution-controller's internal port | No delete path today |
 | `clock_offset_seconds` | The worker's clock minus the database's clock, as the worker last reported it | For good; each report replaces it | execution-controller, and every instance exports it as `continuo_worker_clock_offset_seconds` (labelled with the tenant and the worker); the ui reads it through the internal port | No delete path today |
@@ -193,6 +194,12 @@ A pull request that stores a new field updates this list in the same pull reques
 | Field | What it is | How long it is kept | Who can read it | How it is deleted |
 |---|---|---|---|---|
 | `tenant_id`, `worker_id`, `upper_bound`, `spells`, `seconds` | How long a worker stayed without a working connection: per histogram bucket, the spells that ended in it and their summed length | For good | execution-controller, and every instance exports it as `continuo_worker_offline_seconds` (labelled with the tenant and the worker) | No delete path today |
+
+#### `worker_check_requests`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `worker_id`, `requested_at`, `sent_at` | A person's latest request, from the worker page, that a worker run its checks again, and when the instance holding the worker's lease sent it | For good; each request replaces it | execution-controller | Deleted with the worker's `worker_connections` row (`ON DELETE CASCADE`), which has no delete path today |
 
 #### `worker_removals`
 
