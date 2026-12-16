@@ -49,7 +49,7 @@ func TestFullRefreshOperationSingleNode(t *testing.T) {
 			jobs, err := getK8sJobs(ctx, "table_name="+table+",schedule="+resp.ScheduleName)
 			require.NoError(t, err)
 			require.NotEmpty(t, jobs.Items, "%s must have been dispatched", table)
-			cmd := jobs.Items[0].Spec.Template.Spec.Containers[0].Command
+			cmd := unmasked(t, jobs.Items[0].Spec.Template.Spec.Containers[0].Command)
 			assert.Equal(t, "customname-dbt", cmd[0])
 			assert.Contains(t, strings.Join(cmd, " "), "--full-refresh")
 		})

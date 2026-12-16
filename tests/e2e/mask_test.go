@@ -88,6 +88,16 @@ func TestE2E_Masking_APasswordAJobPrintsIsMaskedInEveryCopyOfItsOutput(t *testin
 	require.NotContains(t, message, maskMarker, "the failure message holds no marker")
 }
 
+// unmasked is the command a Job container runs under mask: the words after
+// `/continuo-bin/mask --`, which every container with a secret role starts
+// with. It fails the test when command does not start so.
+func unmasked(t *testing.T, command []string) []string {
+	t.Helper()
+	require.GreaterOrEqual(t, len(command), 3, "command %v", command)
+	require.Equal(t, []string{"/continuo-bin/mask", "--"}, command[:2], "the container runs its command under mask: %v", command)
+	return command[2:]
+}
+
 // requireMasked requires that text, a copy of the attempt's output, shows
 // [MASKED] in place of the password and of the marker, and holds neither.
 func requireMasked(t *testing.T, what, text, password string) {
