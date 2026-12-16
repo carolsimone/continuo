@@ -595,25 +595,89 @@ func (r *remediationRepository) DeleteFinishedOlderThan(_ context.Context, reten
 			old = old[:limit]
 		}
 		for _, rem := range old {
-			id := rem.ID
-			delete(d.remediations, id)
-			for key := range d.tries {
-				if key.remediationID == id {
-					delete(d.tries, key)
-				}
-			}
-			for key := range d.clusters {
-				if key.remediationID == id {
-					delete(d.clusters, key)
-				}
-			}
-			d.steps = slices.DeleteFunc(d.steps, func(s *remediation.StepRun) bool { return s.RemediationID == id })
-			for _, row := range d.fixes {
-				if row.p.RemediationID == id.String() {
-					row.p.RemediationID = ""
-				}
-			}
+			d.deleteRemediation(rem.ID)
 			n++
+		}
+		return nil
+	})
+	return n, err
+}
+
+// deleteRemediation deletes the remediation with its tries, clusters and
+// steps, and clears the remediation of its fixes, as the foreign keys do in
+// Postgres.
+func (d *data) deleteRemediation(id uuid.UUID) {
+	delete(d.remediations, id)
+	for key := range d.tries {
+		if key.remediationID == id {
+			delete(d.tries, key)
+		}
+	}
+	for key := range d.clusters {
+		if key.remediationID == id {
+			delete(d.clusters, key)
+		}
+	}
+	d.steps = slices.DeleteFunc(d.steps, func(s *remediation.StepRun) bool { return s.RemediationID == id })
+	for _, row := range d.fixes {
+		if row.p.RemediationID == id.String() {
+			row.p.RemediationID = ""
+		}
+	}
+}
+
+// ofTenantRelease reports whether rem is the tenant's, and of release
+// releaseID when that is not empty.
+func ofTenantRelease(rem *remediation.Remediation, tenantID, releaseID string) bool {
+	return rem.TenantID == tenantID && (releaseID == "" || rem.ReleaseID == releaseID)
+}
+
+// finished reports whether rem has ended, done or as a system failure.
+func finished(rem *remediation.Remediation) bool {
+	return rem.Status == remediation.StatusDone || rem.Status == remediation.StatusSystemFailure
+}
+
+func (r *remediationRepository) FindRunning(_ context.Context, tenantID, releaseID string) (remediation.Remediation, bool, error) {
+	var (
+		out   remediation.Remediation
+		found bool
+	)
+	err := r.gate(func(d *data) error {
+		for _, rem := range d.sortedRemediations() {
+			if rem.Status == remediation.StatusRunning && ofTenantRelease(rem, tenantID, releaseID) {
+				out, found = cloneRemediation(*rem), true
+				return nil
+			}
+		}
+		return nil
+	})
+	return out, found, err
+}
+
+func (r *remediationRepository) CountFinished(_ context.Context, tenantID, releaseID string) (int64, error) {
+	var n int64
+	err := r.gate(func(d *data) error {
+		for _, rem := range d.remediations {
+			if finished(rem) && ofTenantRelease(rem, tenantID, releaseID) {
+				n++
+			}
+		}
+		return nil
+	})
+	return n, err
+}
+
+func (r *remediationRepository) DeleteFinished(_ context.Context, tenantID, releaseID string, limit int) (int64, error) {
+	var n int64
+	err := r.gate(func(d *data) error {
+		for _, rem := range d.sortedRemediations() {
+			if limit > 0 && n == int64(limit) {
+				break
+			}
+			if finished(rem) && ofTenantRelease(rem, tenantID, releaseID) {
+				d.deleteRemediation(rem.ID)
+				n++
+			}
 		}
 		return nil
 	})

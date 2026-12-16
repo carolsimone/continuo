@@ -726,6 +726,18 @@ The scheduled backup and `catalog-backup` report their outcomes as errors of `ca
 
 Any other failure of a backup (the store refuses the upload, the graph changed under the counts, a value the file format cannot carry) is counted `failure`, aborts the upload and releases the lease, so nothing is stored; the next slot runs as usual.
 
+## Failed-log erasure
+
+The `FailedLogErasure` service of execution-controller, catalog, release-controller, agent-remediation and run-controller answers these gRPC codes, and `continuo erase` stops at the first one it receives (flow 24 of `03-sequence-flows.md`).
+Every call is idempotent, so the admin runs the same command again once the cause is gone.
+
+| Condition | Code | Effect |
+|---|---|---|
+| An empty `reason`, a `tenant_id` that is not the caller's tenant, an empty list, or a malformed attempt or precedent reference | `INVALID_ARGUMENT` | Nothing is erased; the command line exits with `usage` |
+| A tenant's failed-log erasure while one of its workers is connected or one of its attempts or leg nodes has not ended (execution-controller), one of its runs has not ended (run-controller), or one of its rounds of fixing a rejected release still runs (agent-remediation); a named attempt that has not ended; a backup or restore that holds the tenant's backup lease (catalog) | `FAILED_PRECONDITION`, naming what still runs | Nothing is erased by that call; the dry run meets it first, so no component has erased anything either |
+| An attempt or failure precedent the component does not hold | none | Skipped; it counts nothing |
+| A failure of the component itself, such as an object store or database that does not answer | `INTERNAL` | The call stops where it is; what it erased stays erased, and the same call finishes the rest |
+
 ## Component startup: waiting for Postgres
 
 A component that keeps a Postgres database opens it through `pkg/db.Connect`, which waits for the server before anything else depends on it.

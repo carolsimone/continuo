@@ -200,6 +200,14 @@ Every series also carries `component=<name>`.
 Lag, pending and backlog are read at scrape time with a 2-second budget.
 See `docs/arch/metrics.md` for the series, labels and chart values.
 
+### gRPC — `release.v1.FailedLogErasure` (port 50056, beside `release.v1.ReleaseQuery`)
+
+Failed-log erasure, which an admin starts with `continuo erase` (flow 24 of `03-sequence-flows.md`; its errors in `05-error-classification.md`, "Failed-log erasure").
+`EraseTenant` blanks, in every release check, each node result's `detail`, `dbt_log_uri` and `run_results_uri` in `per_node_results`, the same text in `rejection_payload`, and `fail_detail`; statuses, node ids, reasons, timings and `failing_nodes` stay.
+`ErasePrecedents` does the same for each named node in the candidate release's check and in every fix check that verifies it, and blanks `fail_detail` only where `failing_nodes` holds the node.
+Every release check is the install's one tenant's (`pkg/events.DefaultTenantID`), and each check is erased in its own short transaction under its row lock.
+A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something, or that an error stopped once it had begun, logs one `failed-log erasure` line with `tenant_id`, `named`, `failed_log_copies`, `failure_messages`, `failure_lines`, `reason`, the caller's `user_id` and, when an error stopped it, `stopped_by`.
+
 ## Outbound Interfaces
 
 ### Redis producer

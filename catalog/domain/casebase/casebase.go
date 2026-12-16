@@ -27,6 +27,9 @@ type FailurePrecedent struct {
 	// precedent).
 	RawCode     string
 	ContentHash string
+	// ErasedAt is when a failed-log erasure removed ErrorExcerpt and
+	// DBTLogURI, which stay empty from then on; zero when never erased.
+	ErasedAt time.Time
 }
 
 // Fix is one fix (identified by FixID) continuo proposed for a rejected

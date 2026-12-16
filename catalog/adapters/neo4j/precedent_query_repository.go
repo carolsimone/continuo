@@ -89,6 +89,7 @@ RETURN rej.release_id AS release_id, rej.node_id AS node_id,
        coalesce(rej.reason, '') AS reason,
        coalesce(rej.error_excerpt, '') AS error_excerpt,
        coalesce(rej.dbt_log_uri, '') AS dbt_log_uri,
+       rej.erased_at AS erased_at,
        rej.at AS at,
        coalesce(rej.content_hash, '') AS content_hash,
        res { .* } AS res, prior { .* } AS prior, res_is_current, fixes,
@@ -261,6 +262,11 @@ func precedentViewFromRecord(rec *neo4j.Record) casebase.PrecedentView {
 	if at, ok := rec.Get("at"); ok && at != nil {
 		if ts, ok := at.(time.Time); ok {
 			v.Failure.At = ts
+		}
+	}
+	if erased, ok := rec.Get("erased_at"); ok && erased != nil {
+		if ts, ok := erased.(time.Time); ok {
+			v.Failure.ErasedAt = ts
 		}
 	}
 	v.ResolvingVersion = versionViewFromProps(rec, "res")

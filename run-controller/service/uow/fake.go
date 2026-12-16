@@ -1,12 +1,19 @@
 package uow
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/carolsimone/continuo/pkg/messageprocessing"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
+	"github.com/carolsimone/continuo/run-controller/domain/failuretext"
 	repository "github.com/carolsimone/continuo/run-controller/domain/repository"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	ports "github.com/carolsimone/continuo/run-controller/service/ports"
@@ -67,6 +74,9 @@ type FakeUnitOfWork struct {
 
 	// LiveModels backs LiveScheduleModels().
 	LiveModels repository.LiveScheduleModels
+
+	// FailureTextRepo backs FailureTexts().
+	FailureTextRepo repository.FailureTextRepository
 }
 
 func (f *FakeUnitOfWork) MessageProcessingRepo() messageprocessing.Repository {
@@ -165,6 +175,10 @@ func (f *FakeUnitOfWork) Schedules() repository.ScheduleRepository { return f.Sc
 // LiveScheduleModels returns the repository.LiveScheduleModels set via the
 // LiveModels field.
 func (f *FakeUnitOfWork) LiveScheduleModels() repository.LiveScheduleModels { return f.LiveModels }
+
+// FailureTexts returns the repository.FailureTextRepository set via the
+// FailureTextRepo field.
+func (f *FakeUnitOfWork) FailureTexts() repository.FailureTextRepository { return f.FailureTextRepo }
 
 // Clock returns the configured clock, falling back to ports.SystemClock{} when
 // no override has been set.
@@ -270,4 +284,230 @@ func (f *FakeLiveScheduleModels) CountOf(_ context.Context, tenantID, scheduleNa
 		return 0, nil
 	}
 	return f.Counts[tenantID][scheduleName], nil
+}
+
+// StoredAttemptText is an attempt as FakeFailureTexts holds it: the tenant
+// and run it belongs to, its status and its failure text.
+type StoredAttemptText struct {
+	TenantID string
+	RunID    uuid.UUID
+	Ref      failuretext.AttemptRef
+	Status   run.AttemptStatus
+	// Message, LogKey and RunResultsURI are the attempt's failure message and
+	// the addresses of its log and its result block; empty when it holds none.
+	Message       string
+	LogKey        string
+	RunResultsURI string
+}
+
+// holdsFailureText reports whether any of the attempt's three parts is set.
+func (a *StoredAttemptText) holdsFailureText() bool {
+	return a.Message != "" || a.LogKey != "" || a.RunResultsURI != ""
+}
+
+// erase empties the attempt's three parts.
+func (a *StoredAttemptText) erase() { a.Message, a.LogKey, a.RunResultsURI = "", "", "" }
+
+type fakeRunKey struct {
+	tenantID string
+	runID    uuid.UUID
+}
+
+type fakeRun struct {
+	status    run.RunStatus
+	createdAt time.Time
+}
+
+type fakeAttemptKey struct {
+	tenantID string
+	ref      failuretext.AttemptRef
+}
+
+// errFakeEraseOutsideTransaction refuses a write made with no transaction
+// open, as the Postgres adapter does.
+var errFakeEraseOutsideTransaction = errors.New("uow fake: erasing failure text needs a transaction")
+
+// FakeFailureTexts is an in-memory repository.FailureTextRepository that
+// follows the Postgres adapter's contract
+// (repositorytest.RunFailureTextContract holds both to it). Its writes need
+// an open transaction, as reported by the function it is built with. It
+// holds no lock beyond its own mutex, so it does not wait for another
+// transaction as the adapter does. With FailWith set, every call fails with
+// it; with FailWritesWith set, only the calls that erase do, as a database
+// that stops answering once a failed-log erasure has begun.
+type FakeFailureTexts struct {
+	inTx func() bool
+
+	mu       sync.Mutex
+	runs     map[fakeRunKey]fakeRun
+	attempts map[fakeAttemptKey]*StoredAttemptText
+
+	FailWith       error
+	FailWritesWith error
+}
+
+var _ repository.FailureTextRepository = (*FakeFailureTexts)(nil)
+
+// NewFakeFailureTexts returns an empty fake whose writes succeed while inTx
+// reports true.
+func NewFakeFailureTexts(inTx func() bool) *FakeFailureTexts {
+	return &FakeFailureTexts{
+		inTx:     inTx,
+		runs:     map[fakeRunKey]fakeRun{},
+		attempts: map[fakeAttemptKey]*StoredAttemptText{},
+	}
+}
+
+// PutRun stores the tenant's run with status, created at createdAt.
+func (f *FakeFailureTexts) PutRun(tenantID string, runID uuid.UUID, status run.RunStatus, createdAt time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs[fakeRunKey{tenantID, runID}] = fakeRun{status: status, createdAt: createdAt}
+}
+
+// PutAttempt stores a, replacing the tenant's attempt of the same reference.
+func (f *FakeFailureTexts) PutAttempt(a StoredAttemptText) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.attempts[fakeAttemptKey{a.TenantID, a.Ref}] = &a
+}
+
+// Attempt returns a copy of the tenant's attempt ref, and whether the fake
+// holds it.
+func (f *FakeFailureTexts) Attempt(tenantID string, ref failuretext.AttemptRef) (StoredAttemptText, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a, ok := f.attempts[fakeAttemptKey{tenantID, ref}]
+	if !ok {
+		return StoredAttemptText{}, false
+	}
+	return *a, true
+}
+
+// UnendedRuns returns up to limit of the tenant's active runs, oldest first
+// and by run id among runs created at the same time.
+func (f *FakeFailureTexts) UnendedRuns(_ context.Context, tenantID string, limit int) ([]uuid.UUID, error) {
+	if f.FailWith != nil {
+		return nil, f.FailWith
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	type entry struct {
+		id uuid.UUID
+		at time.Time
+	}
+	var open []entry
+	for k, r := range f.runs {
+		if k.tenantID == tenantID && r.status.IsActive() {
+			open = append(open, entry{k.runID, r.createdAt})
+		}
+	}
+	slices.SortFunc(open, func(a, b entry) int {
+		if c := a.at.Compare(b.at); c != 0 {
+			return c
+		}
+		return bytes.Compare(a.id[:], b.id[:])
+	})
+	ids := make([]uuid.UUID, 0, min(limit, len(open)))
+	for _, e := range open[:min(limit, len(open))] {
+		ids = append(ids, e.id)
+	}
+	return ids, nil
+}
+
+// tenantAttempts returns the tenant's attempts ordered by reference; the
+// caller holds the mutex.
+func (f *FakeFailureTexts) tenantAttempts(tenantID string) []*StoredAttemptText {
+	var out []*StoredAttemptText
+	for k, a := range f.attempts {
+		if k.tenantID == tenantID {
+			out = append(out, a)
+		}
+	}
+	slices.SortFunc(out, func(a, b *StoredAttemptText) int { return a.Ref.Compare(b.Ref) })
+	return out
+}
+
+// CountHoldingFailureText counts the tenant's attempts whose text is not
+// empty.
+func (f *FakeFailureTexts) CountHoldingFailureText(_ context.Context, tenantID string) (int64, error) {
+	if f.FailWith != nil {
+		return 0, f.FailWith
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for _, a := range f.tenantAttempts(tenantID) {
+		if a.holdsFailureText() {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// EraseTenantBatch empties the text of up to limit of the tenant's attempts
+// that hold some, in reference order.
+func (f *FakeFailureTexts) EraseTenantBatch(_ context.Context, tenantID string, limit int) (int64, error) {
+	if err := cmp.Or(f.FailWith, f.FailWritesWith); err != nil {
+		return 0, err
+	}
+	if !f.inTx() {
+		return 0, errFakeEraseOutsideTransaction
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for _, a := range f.tenantAttempts(tenantID) {
+		if n == int64(limit) {
+			break
+		}
+		if a.holdsFailureText() {
+			a.erase()
+			n++
+		}
+	}
+	return n, nil
+}
+
+// FindAttempts returns the tenant's attempts among refs, in reference order.
+func (f *FakeFailureTexts) FindAttempts(_ context.Context, tenantID string, refs []failuretext.AttemptRef) ([]failuretext.AttemptState, error) {
+	if f.FailWith != nil {
+		return nil, f.FailWith
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []failuretext.AttemptState
+	seen := map[failuretext.AttemptRef]bool{}
+	for _, ref := range refs {
+		a, ok := f.attempts[fakeAttemptKey{tenantID, ref}]
+		if !ok || seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		out = append(out, failuretext.AttemptState{Ref: ref, Status: a.Status, HoldsFailureText: a.holdsFailureText()})
+	}
+	slices.SortFunc(out, func(a, b failuretext.AttemptState) int { return a.Ref.Compare(b.Ref) })
+	return out, nil
+}
+
+// EraseAttempts empties the text of the tenant's attempts among refs and
+// counts those that held some.
+func (f *FakeFailureTexts) EraseAttempts(_ context.Context, tenantID string, refs []failuretext.AttemptRef) (int64, error) {
+	if err := cmp.Or(f.FailWith, f.FailWritesWith); err != nil {
+		return 0, err
+	}
+	if !f.inTx() {
+		return 0, errFakeEraseOutsideTransaction
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for _, ref := range refs {
+		a, ok := f.attempts[fakeAttemptKey{tenantID, ref}]
+		if ok && a.holdsFailureText() {
+			a.erase()
+			n++
+		}
+	}
+	return n, nil
 }

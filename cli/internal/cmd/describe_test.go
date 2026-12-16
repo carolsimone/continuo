@@ -50,7 +50,7 @@ func TestDescribe_ListsEveryRunnableCommand(t *testing.T) {
 	for _, c := range p.Commands {
 		paths[c.Path] = true
 	}
-	for _, want := range []string{"schedule list", "schedule run", "schedule cancel", "schedule graph", "schedule status", "schedule runs", "schedule set-cron", "schedule remove-cron", "schedule pause", "schedule resume", "run show", "run graph", "run attempts", "run cancel", "run rerun", "run rebase-preview", "run rebase", "dlq list", "dlq show", "dlq redrive", "release notices", "node data-contract", "node data-contract-history", "node data-contract-diff", "describe", "precedents"} {
+	for _, want := range []string{"schedule list", "schedule run", "schedule cancel", "schedule graph", "schedule status", "schedule runs", "schedule set-cron", "schedule remove-cron", "schedule pause", "schedule resume", "run show", "run graph", "run attempts", "run cancel", "run rerun", "run rebase-preview", "run rebase", "dlq list", "dlq show", "dlq redrive", "release notices", "node data-contract", "node data-contract-history", "node data-contract-diff", "describe", "precedents", "erase tenant", "erase attempts", "erase precedents"} {
 		assert.True(t, paths[want], "describe missing command %q", want)
 	}
 }
@@ -132,6 +132,46 @@ func TestDescribe_ReleaseNoticesIsADocumentedReadOnlyCommand(t *testing.T) {
 		flagNames[f.Name] = true
 	}
 	assert.True(t, flagNames["release-endpoint"], "expected global flag --release-endpoint in the catalog flag list")
+}
+
+// The erase commands erase for good, so each is mutating; each takes a
+// required --reason and a --dry-run, none of them a chat flag, and reaches
+// execution-controller and agent-remediation through the global endpoint flags.
+func TestDescribe_EraseCommandsAreDocumentedMutatingCommands(t *testing.T) {
+	p := runDescribe(t)
+
+	for path, args := range map[string][]string{
+		"erase tenant":     {"<tenant-id>"},
+		"erase attempts":   {"<task-id>/<attempt>..."},
+		"erase precedents": {"<release-id>/<node-id>..."},
+	} {
+		c := findCmd(t, p, path)
+		assert.Equal(t, args, c.Args, path)
+		assert.True(t, c.Mutating, "%s erases, so the caller must approve it", path)
+		require.NotEmpty(t, c.Examples, path)
+		assert.Contains(t, c.Examples[0], "continuo "+path+" ", path)
+		assert.Contains(t, c.Long, "execution-controller", path)
+
+		var exitCodes []int
+		require.NoError(t, json.Unmarshal(c.ExitCodes, &exitCodes))
+		assert.Equal(t, []int{0, 2, 4, 5, 6}, exitCodes, path)
+
+		var schema map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(c.OutputSchema, &schema), path)
+		for _, k := range []string{"dry_run", "components", "total"} {
+			assert.Contains(t, schema, k, path)
+		}
+
+		flags := map[string]describeFlagJSON{}
+		for _, f := range c.Flags {
+			flags[f.Name] = f
+		}
+		for _, want := range []string{"reason", "dry-run", "execution-endpoint", "agent-remediation-endpoint", "catalog-endpoint", "release-endpoint", "endpoint"} {
+			if assert.Contains(t, flags, want, path) {
+				assert.False(t, flags[want].Chat, "%s: --%s is not a chat flag", path, want)
+			}
+		}
+	}
 }
 
 func TestDescribe_HumanModeWritesSummaryToStderr(t *testing.T) {

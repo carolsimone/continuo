@@ -133,6 +133,7 @@ This page lists every feature continuo has, one row per feature: what it does, w
 | Run commands | `run` shows one run, its graph and its attempts, and cancels, reruns or rebases it. | operator | always on | [CLI README](../cli/README.md#runs) | 0.17.0 |
 | Node commands | `node` lists nodes, shows their history, code versions and data contracts, and starts single-node runs and full refreshes. | data engineer, operator | always on | [CLI README](../cli/README.md#nodes) | 0.1.0 |
 | Dead letter commands | `dlq list`, `dlq show` and `dlq redrive` read the messages a component gave up on and redrive them. | operator | always on | [CLI README](../cli/README.md#failures-and-dead-letters) | 0.10.0 |
+| Failed-log erasure | `erase tenant`, `erase attempts` and `erase precedents` remove, for good, the failed-log copies continuo keeps and the failure messages and failure lines taken from them: all of a tenant's when it leaves, or those of the attempts and failure precedents a deletion request names. Each runs a dry run on every component first, and `--dry-run` stops there. | admin | always on; an admin reaches the components' gRPC ports with `kubectl port-forward` | [CLI README](../cli/README.md#failed-log-erasure) | — |
 
 ## Chart and operations
 

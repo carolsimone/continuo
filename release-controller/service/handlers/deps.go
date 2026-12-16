@@ -29,6 +29,10 @@ type Deps struct {
 	// the candidate, so the handlers pass values and never wire keys.
 	Rejections ports.ReleaseRejectedEncoder
 
+	// RejectionPayloads blanks failure text inside a stored release.rejected:v1
+	// body, for a failed-log erasure.
+	RejectionPayloads ports.RejectionPayloadEraser
+
 	// Maintenance is MAINTENANCE_ENABLED. While true, release intake and
 	// remediation retries are refused and the queue activates only the
 	// release checks of fixes, so candidates wait and fixes already being

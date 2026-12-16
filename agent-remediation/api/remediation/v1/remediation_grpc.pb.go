@@ -351,3 +351,209 @@ var RemediationFixes_ServiceDesc = grpc.ServiceDesc{
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "proto/remediation/v1/remediation.proto",
 }
+
+const (
+	FailedLogErasure_EraseTenant_FullMethodName     = "/remediation.v1.FailedLogErasure/EraseTenant"
+	FailedLogErasure_ErasePrecedents_FullMethodName = "/remediation.v1.FailedLogErasure/ErasePrecedents"
+)
+
+// FailedLogErasureClient is the client API for FailedLogErasure service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// FailedLogErasure removes, for good, failed-log copies and the failure
+// messages and failure lines taken from them (failed-log erasure): every one
+// of the caller's tenant, or those of the failure precedents a failed-log erasure
+// request names. An admin starts it with `continuo erase`, which calls
+// execution-controller, catalog, release-controller, agent-remediation and
+// run-controller in that order, each first with dry_run set.
+//
+// The tenant of a call is the one the caller's identity carries. Every RPC is
+// idempotent: a second call erases nothing more and answers zero counts. A
+// call with dry_run set changes nothing and answers what the same call would
+// erase, after the same checks. Each call that erases logs one line with the
+// tenant, what it named, the counts, the reason and the caller's user id.
+// Errors: INVALID_ARGUMENT for an empty reason, a tenant_id that is not the
+// caller's tenant, or a malformed reference; FAILED_PRECONDITION, naming what
+// still runs, for the refusals each RPC lists; INTERNAL for a failure of the
+// component itself, after which the same call may be sent again.
+type FailedLogErasureClient interface {
+	// EraseTenant erases the failure text of every one of the caller's tenant's
+	// fixes: each failing node's failure line in its trigger payload, each
+	// node's hand-over message, why the fix's release check failed and each
+	// release check's error. The fixes stay, with their ids, statuses, codes,
+	// edits and pull requests. It also deletes the tenant's ended remediation
+	// rounds with their tries, clusters and steps. It is refused with
+	// FAILED_PRECONDITION, naming the round, while a round of the
+	// tenant is still running.
+	EraseTenant(ctx context.Context, in *EraseTenantRequest, opts ...grpc.CallOption) (*FailedLogErasureResult, error)
+	// ErasePrecedents erases the failure text of each named failure precedent:
+	// the node's failure line in the trigger payload of the release's fixes and
+	// its hand-over message, and why those fixes' release checks failed and
+	// each release check's error. It also deletes the release's ended
+	// rounds with their tries, clusters and steps. It is refused
+	// with FAILED_PRECONDITION, naming the round, before it erases anything,
+	// while a round of a named release is still running. A
+	// precedent this component holds nothing of is skipped.
+	ErasePrecedents(ctx context.Context, in *ErasePrecedentsRequest, opts ...grpc.CallOption) (*FailedLogErasureResult, error)
+}
+
+type failedLogErasureClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewFailedLogErasureClient(cc grpc.ClientConnInterface) FailedLogErasureClient {
+	return &failedLogErasureClient{cc}
+}
+
+func (c *failedLogErasureClient) EraseTenant(ctx context.Context, in *EraseTenantRequest, opts ...grpc.CallOption) (*FailedLogErasureResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FailedLogErasureResult)
+	err := c.cc.Invoke(ctx, FailedLogErasure_EraseTenant_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *failedLogErasureClient) ErasePrecedents(ctx context.Context, in *ErasePrecedentsRequest, opts ...grpc.CallOption) (*FailedLogErasureResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FailedLogErasureResult)
+	err := c.cc.Invoke(ctx, FailedLogErasure_ErasePrecedents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// FailedLogErasureServer is the server API for FailedLogErasure service.
+// All implementations must embed UnimplementedFailedLogErasureServer
+// for forward compatibility.
+//
+// FailedLogErasure removes, for good, failed-log copies and the failure
+// messages and failure lines taken from them (failed-log erasure): every one
+// of the caller's tenant, or those of the failure precedents a failed-log erasure
+// request names. An admin starts it with `continuo erase`, which calls
+// execution-controller, catalog, release-controller, agent-remediation and
+// run-controller in that order, each first with dry_run set.
+//
+// The tenant of a call is the one the caller's identity carries. Every RPC is
+// idempotent: a second call erases nothing more and answers zero counts. A
+// call with dry_run set changes nothing and answers what the same call would
+// erase, after the same checks. Each call that erases logs one line with the
+// tenant, what it named, the counts, the reason and the caller's user id.
+// Errors: INVALID_ARGUMENT for an empty reason, a tenant_id that is not the
+// caller's tenant, or a malformed reference; FAILED_PRECONDITION, naming what
+// still runs, for the refusals each RPC lists; INTERNAL for a failure of the
+// component itself, after which the same call may be sent again.
+type FailedLogErasureServer interface {
+	// EraseTenant erases the failure text of every one of the caller's tenant's
+	// fixes: each failing node's failure line in its trigger payload, each
+	// node's hand-over message, why the fix's release check failed and each
+	// release check's error. The fixes stay, with their ids, statuses, codes,
+	// edits and pull requests. It also deletes the tenant's ended remediation
+	// rounds with their tries, clusters and steps. It is refused with
+	// FAILED_PRECONDITION, naming the round, while a round of the
+	// tenant is still running.
+	EraseTenant(context.Context, *EraseTenantRequest) (*FailedLogErasureResult, error)
+	// ErasePrecedents erases the failure text of each named failure precedent:
+	// the node's failure line in the trigger payload of the release's fixes and
+	// its hand-over message, and why those fixes' release checks failed and
+	// each release check's error. It also deletes the release's ended
+	// rounds with their tries, clusters and steps. It is refused
+	// with FAILED_PRECONDITION, naming the round, before it erases anything,
+	// while a round of a named release is still running. A
+	// precedent this component holds nothing of is skipped.
+	ErasePrecedents(context.Context, *ErasePrecedentsRequest) (*FailedLogErasureResult, error)
+	mustEmbedUnimplementedFailedLogErasureServer()
+}
+
+// UnimplementedFailedLogErasureServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedFailedLogErasureServer struct{}
+
+func (UnimplementedFailedLogErasureServer) EraseTenant(context.Context, *EraseTenantRequest) (*FailedLogErasureResult, error) {
+	return nil, status.Error(codes.Unimplemented, "method EraseTenant not implemented")
+}
+func (UnimplementedFailedLogErasureServer) ErasePrecedents(context.Context, *ErasePrecedentsRequest) (*FailedLogErasureResult, error) {
+	return nil, status.Error(codes.Unimplemented, "method ErasePrecedents not implemented")
+}
+func (UnimplementedFailedLogErasureServer) mustEmbedUnimplementedFailedLogErasureServer() {}
+func (UnimplementedFailedLogErasureServer) testEmbeddedByValue()                          {}
+
+// UnsafeFailedLogErasureServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to FailedLogErasureServer will
+// result in compilation errors.
+type UnsafeFailedLogErasureServer interface {
+	mustEmbedUnimplementedFailedLogErasureServer()
+}
+
+func RegisterFailedLogErasureServer(s grpc.ServiceRegistrar, srv FailedLogErasureServer) {
+	// If the following call panics, it indicates UnimplementedFailedLogErasureServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&FailedLogErasure_ServiceDesc, srv)
+}
+
+func _FailedLogErasure_EraseTenant_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EraseTenantRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FailedLogErasureServer).EraseTenant(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FailedLogErasure_EraseTenant_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FailedLogErasureServer).EraseTenant(ctx, req.(*EraseTenantRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FailedLogErasure_ErasePrecedents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ErasePrecedentsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FailedLogErasureServer).ErasePrecedents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FailedLogErasure_ErasePrecedents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FailedLogErasureServer).ErasePrecedents(ctx, req.(*ErasePrecedentsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// FailedLogErasure_ServiceDesc is the grpc.ServiceDesc for FailedLogErasure service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var FailedLogErasure_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "remediation.v1.FailedLogErasure",
+	HandlerType: (*FailedLogErasureServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "EraseTenant",
+			Handler:    _FailedLogErasure_EraseTenant_Handler,
+		},
+		{
+			MethodName: "ErasePrecedents",
+			Handler:    _FailedLogErasure_ErasePrecedents_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "proto/remediation/v1/remediation.proto",
+}

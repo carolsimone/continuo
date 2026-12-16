@@ -34,6 +34,14 @@ The server refuses it on anything but a seed's full refresh (exit 2, `usage`).
 `node data-contract <unique_id>`, `node data-contract-history <unique_id> [limit]` and `node data-contract-diff <unique_id> <from> <to>` read a node's contract through catalog's `GetNodeDataContract`, `ListNodeDataContractVersions` and `GetNodeDataContractDiff`.
 `<unique_id>` is `<schema>.<table>`, and all three are read-only.
 
+`erase tenant <tenant-id>`, `erase attempts <task-id>/<attempt>...` and `erase precedents <release-id>/<node-id>...` are failed-log erasure, an admin's command and not one for the chat: they call the `FailedLogErasure` service of each component that holds such text, in a fixed order (execution-controller, catalog, release-controller, agent-remediation, run-controller; `erase attempts` calls only execution-controller and run-controller, `erase precedents` all but run-controller).
+Each takes a required `--reason` and a `--dry-run`, neither a chat flag, sends `CONTINUO_ACTOR` as `x-continuo-user-id`, and sends no request id, since every erase RPC is idempotent.
+An attempt argument is split at its first `/` into the task id and a whole attempt number of 0 or more (0 is the first try), and a precedent argument at its first `/` into the release id and the node id.
+The command first sends every component the call with `dry_run` set, and a refusal (`FAILED_PRECONDITION`, exit 4) or any other error stops it before anything is erased.
+With `--dry-run` it prints those counts and stops; otherwise it sends the real calls in the same order and stops at the first error, its message naming the component, and lists on stderr what the components before it erased, so the same command run again finishes the failed-log erasure.
+Its JSON is `{"dry_run":bool,"components":[{"component","failed_log_copies","failure_messages","failure_lines"}],"total":{...}}`, one entry per component in call order.
+It reaches execution-controller's public `execution.v1` contract, which execution-controller serves on the port its chart calls internal, at `CONTINUO_EXECUTION_CONTROLLER_ADDR` (`--execution-endpoint`, default `localhost:20058`) and agent-remediation at `CONTINUO_AGENT_REMEDIATION_ADDR` (`--agent-remediation-endpoint`, default `localhost:20054`), and the other three at their usual endpoints.
+
 LLM-friendliness is a requirement, not a nicety.
 The CLI is consumed primarily by an LLM, so it must be self-describing:
 - Every command MUST populate `Short`, a full `Long` (purpose phrased as user intent → arguments → stdout JSON shape → the `CLIError` codes / exit codes it can return), at least one `Example`, and a clear `Usage` on every flag.

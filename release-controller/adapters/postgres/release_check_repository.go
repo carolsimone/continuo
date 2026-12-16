@@ -546,3 +546,68 @@ func missingProductionTables(stored pq.StringArray) []string {
 	}
 	return append([]string{}, stored...)
 }
+
+// CheckIDsAfter lists the ids of the checks of either kind that sort after
+// afterID, in byte order (COLLATE "C"), at most limit of them, so a page never
+// depends on the database's locale.
+func (r *ReleaseCheckRepository) CheckIDsAfter(ctx context.Context, afterID string, limit int) ([]string, error) {
+	return r.selectIDs(ctx, "check ids after",
+		`SELECT check_id FROM release_checks
+		  WHERE check_id COLLATE "C" > $1
+		  ORDER BY check_id COLLATE "C"
+		  LIMIT $2`, afterID, limit)
+}
+
+// FixIDsVerifying lists, in byte order, the ids of the fix's release checks
+// that verify releaseID.
+func (r *ReleaseCheckRepository) FixIDsVerifying(ctx context.Context, releaseID string) ([]string, error) {
+	return r.selectIDs(ctx, "fix ids verifying "+releaseID,
+		`SELECT check_id FROM release_checks
+		  WHERE check_kind = 'fix' AND verifies_release_id = $1
+		  ORDER BY check_id COLLATE "C"`, releaseID)
+}
+
+func (r *ReleaseCheckRepository) selectIDs(ctx context.Context, what, query string, args ...any) ([]string, error) {
+	rows, err := r.q.QueryxContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("select %s: %w", what, err)
+	}
+	defer func() { _ = rows.Close() }()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan %s: %w", what, err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate %s: %w", what, err)
+	}
+	return ids, nil
+}
+
+// SaveErasedFailureText updates only per_node_results, fail_detail and
+// rejection_payload of the check's row.
+func (r *ReleaseCheckRepository) SaveErasedFailureText(ctx context.Context, check *releasecheck.Check) error {
+	perNodeJSON, err := json.Marshal(serialization.NodeValidationResultsFromDomain(check.PerNodeResults()))
+	if err != nil {
+		return fmt.Errorf("marshal per_node_results: %w", err)
+	}
+	var rejectionPayload []byte
+	if p := check.RejectionPayload(); len(p) > 0 {
+		rejectionPayload = p
+	}
+	res, err := r.q.ExecContext(ctx,
+		`UPDATE release_checks
+		    SET per_node_results = $2, fail_detail = $3, rejection_payload = $4
+		  WHERE check_id = $1`,
+		check.ID(), perNodeJSON, check.FailDetail(), rejectionPayload)
+	if err != nil {
+		return fmt.Errorf("update erased failure text of check %s: %w", check.ID(), err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("update erased failure text: no check %s", check.ID())
+	}
+	return nil
+}

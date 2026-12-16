@@ -242,6 +242,12 @@ func (u *UnitOfWork) FixRepo() repository.FixRepository {
 	return &fixRepository{gate: u.gate}
 }
 
+// FailureTextRepo returns the failure-text repository bound to the
+// transaction.
+func (u *UnitOfWork) FailureTextRepo() repository.FailureTextRepository {
+	return &failureTextRepository{gate: u.gate}
+}
+
 // RemediationRepo returns the remediation repository bound to the transaction.
 func (u *UnitOfWork) RemediationRepo() repository.RemediationRepository {
 	return &remediationRepository{gate: u.gate}

@@ -13,7 +13,8 @@ import (
 	"google.golang.org/grpc/reflection"
 )
 
-// Server serves run.v1.RunService on one listener, with graceful shutdown.
+// Server serves run.v1.RunService and run.v1.FailedLogErasure on one
+// listener, with graceful shutdown.
 type Server struct {
 	grpcServer *grpc.Server
 	listener   net.Listener
@@ -33,9 +34,16 @@ var MaintenanceGatedMethods = []string{
 	runv1.RunService_DeleteSchedule_FullMethodName,
 }
 
-// NewServer creates a gRPC server on port that serves runService. With
-// maintenance on it refuses every RPC MaintenanceGatedMethods names.
-func NewServer(port int, runService runv1.RunServiceServer, logger *slog.Logger, maintenance bool) (*Server, error) {
+// NewServer creates a gRPC server on port that serves runService and
+// failedlogerasureservice. With maintenance on it refuses every RPC
+// MaintenanceGatedMethods names; FailedLogErasure is not among them.
+func NewServer(
+	port int,
+	runService runv1.RunServiceServer,
+	failedLogErasureService runv1.FailedLogErasureServer,
+	logger *slog.Logger,
+	maintenance bool,
+) (*Server, error) {
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return nil, fmt.Errorf("failed to listen: %w", err)
@@ -56,6 +64,7 @@ func NewServer(port int, runService runv1.RunServiceServer, logger *slog.Logger,
 	server := &Server{grpcServer: grpcServer, listener: listener, logger: logger}
 
 	runv1.RegisterRunServiceServer(grpcServer, runService)
+	runv1.RegisterFailedLogErasureServer(grpcServer, failedLogErasureService)
 
 	// Enable reflection for grpcurl/testing
 	reflection.Register(grpcServer)

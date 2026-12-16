@@ -35,6 +35,7 @@ import (
 	"github.com/carolsimone/continuo/agent-remediation/domain/flow"
 	"github.com/carolsimone/continuo/agent-remediation/domain/repository"
 	"github.com/carolsimone/continuo/agent-remediation/files"
+	"github.com/carolsimone/continuo/agent-remediation/service/failedlogerasure"
 	"github.com/carolsimone/continuo/agent-remediation/service/fixes"
 	"github.com/carolsimone/continuo/agent-remediation/service/llmcache"
 	"github.com/carolsimone/continuo/agent-remediation/service/ports"
@@ -44,6 +45,7 @@ import (
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgdb "github.com/carolsimone/continuo/pkg/db"
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/identity"
 	"github.com/carolsimone/continuo/pkg/lifecycle"
 	"github.com/carolsimone/continuo/pkg/liveness"
 	pkgmessageprocessing "github.com/carolsimone/continuo/pkg/messageprocessing"
@@ -418,8 +420,20 @@ func main() {
 		logger.Error("grpc listen", "error", err)
 		os.Exit(1)
 	}
-	grpcSrv := grpc.NewServer()
+	// The identity interceptor puts the tenant the request acts for and the
+	// caller's user id on every request's context; the FailedLogErasure
+	// server reads both.
+	grpcSrv := grpc.NewServer(grpc.ChainUnaryInterceptor(identity.UnaryServerInterceptor()))
 	remediationv1.RegisterRemediationFixesServer(grpcSrv, grpcadapter.NewFixesServer(fixSvc))
+	// Failed-log erasure: an admin's `continuo erase` blanks the failure text of
+	// the fixes and deletes the ended rounds, one batch per
+	// transaction.
+	failedLogErasureSvc := failedlogerasure.New(failedlogerasure.Deps{
+		NewUoW:       func() uow.UnitOfWork { return postgres.NewUnitOfWork(db, logger, cfg.ProjectRepoPaths) },
+		Remediations: remediationRepo,
+		Logger:       logger,
+	})
+	remediationv1.RegisterFailedLogErasureServer(grpcSrv, grpcadapter.NewFailedLogErasureServer(failedLogErasureSvc, logger))
 	go func() {
 		if err := grpcSrv.Serve(lis); err != nil && ctx.Err() == nil {
 			logger.Error("grpc server stopped", "error", err)

@@ -1026,3 +1026,62 @@ message ListScheduleTopologiesResponse {
   repeated ScheduleTopologySummary schedules = 1;
   int64 dormant_node_count = 2;  // dormant nodes in the live release, which no schedule lists; 0 when no release is live
 }
+
+// FailedLogErasure removes, for good, failed-log copies and the failure
+// messages and failure lines taken from them (failed-log erasure): every one
+// of the caller's tenant, or those of the attempts or failure precedents an
+// deletion request names. An admin starts it with `continuo erase`, which calls
+// execution-controller, catalog, release-controller, agent-remediation and
+// run-controller in that order, each first with dry_run set.
+//
+// The tenant of a call is the one the caller's identity carries. Every RPC is
+// idempotent: a second call erases nothing more and answers zero counts. A
+// call with dry_run set changes nothing and answers what the same call would
+// erase, after the same checks. Each call that erases logs one line with the
+// tenant, what it named, the counts, the reason and the caller's user id.
+// Errors: INVALID_ARGUMENT for an empty reason, a tenant_id that is not the
+// caller's tenant, or a malformed reference; FAILED_PRECONDITION, naming what
+// still runs, for the refusals each RPC lists; INTERNAL for a failure of the
+// component itself, after which the same call may be sent again.
+service FailedLogErasure {
+  // EraseTenant erases the failure text of every one of the caller's tenant's
+  // attempts: each attempt's failure message and the addresses of its log and result block. Refused with FAILED_PRECONDITION while a run of the tenant has not ended.
+  rpc EraseTenant(EraseTenantRequest) returns (FailedLogErasureResult);
+  // EraseAttempts erases the failure text of each named attempt: its failure message and the addresses of its log and result block.
+  // An attempt this component does not hold is skipped. FAILED_PRECONDITION when a named attempt has not ended.
+  rpc EraseAttempts(EraseAttemptsRequest) returns (FailedLogErasureResult);
+}
+
+// EraseTenantRequest names the tenant to erase. tenant_id must be the caller's
+// own tenant: it confirms which tenant the admin means.
+message EraseTenantRequest {
+  string tenant_id = 1;
+  // reason says why, such as the ticket of a deletion request; required.
+  string reason = 2;
+  bool dry_run = 3;
+}
+
+// AttemptRef names one attempt: the task it is a try at, and its number.
+message AttemptRef {
+  string task_id = 1;
+  int32 attempt = 2;
+}
+
+message EraseAttemptsRequest {
+  // attempts lists at least one attempt.
+  repeated AttemptRef attempts = 1;
+  // reason says why, such as the ticket of a deletion request; required.
+  string reason = 2;
+  bool dry_run = 3;
+}
+
+// FailedLogErasureResult counts what a call erased, or with dry_run would erase. A
+// thing already erased counts no more.
+message FailedLogErasureResult {
+  // failed_log_copies counts the failed-log copies deleted from object storage.
+  int64 failed_log_copies = 1;
+  // failure_messages counts the stored failure messages removed.
+  int64 failure_messages = 2;
+  // failure_lines counts the stored failure lines removed.
+  int64 failure_lines = 3;
+}

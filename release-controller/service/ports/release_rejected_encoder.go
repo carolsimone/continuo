@@ -2,6 +2,7 @@ package ports
 
 import (
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 )
 
 // RejectionShape selects which release.rejected:v1 body a rejection renders
@@ -140,4 +141,17 @@ type ReleaseRejection struct {
 // error rather than a silently truncated body.
 type ReleaseRejectedEncoder interface {
 	Encode(rej ReleaseRejection) ([]byte, error)
+}
+
+// RejectionPayloadEraser removes failure text from a stored release.rejected:v1
+// body, whose wire keys only its implementation knows. Implemented by the same
+// adapter that encodes the body.
+type RejectionPayloadEraser interface {
+	// EraseFailureText returns payload with the failure text (detail) and the
+	// log addresses (dbt_log_uri, run_results_uri) of each per_node entry the
+	// scope covers blanked, and with error_detail blanked when eraseErrorDetail
+	// is set. Every other key, node id, status and reason stays, so the body
+	// still decodes as the same shape. changed is false, and payload is
+	// returned as it is, when it held none of them.
+	EraseFailureText(payload []byte, scope releasecheck.FailedLogErasureScope, eraseErrorDetail bool) (out []byte, changed bool, err error)
 }
