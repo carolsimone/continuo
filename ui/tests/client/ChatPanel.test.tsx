@@ -277,4 +277,48 @@ describe('ChatPanel', () => {
     expect(container.querySelector('.chat-confirm__outcome')?.textContent).toBe('denied');
     expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
   });
+
+  it("renders a notice in its own style, apart from the model's answers", () => {
+    const items: ChatItem[] = [
+      { kind: 'user', text: 'a refused question' },
+      { kind: 'notice', code: 'model_refusal', text: '**Model refusal:** the model provider declined to answer.' },
+    ];
+    const { container } = render(
+      <ChatPanel
+        items={items}
+        connected
+        pendingConfirm={null}
+        streaming={false}
+        onSend={() => {}}
+        onNewChat={() => {}}
+        onConfirm={noopConfirm}
+        onInterrupt={noopInterrupt}
+      />,
+    );
+    const notice = container.querySelector('.chat-notice');
+    expect(notice).not.toBeNull();
+    expect(notice).toHaveAttribute('data-code', 'model_refusal');
+    expect(notice).toHaveAttribute('role', 'note');
+    expect(notice?.classList.contains('info-strip--warning')).toBe(true);
+    expect(notice?.classList.contains('chat-msg--assistant')).toBe(false);
+    expect(screen.getByText('Model refusal:').tagName).toBe('STRONG');
+    expect(container.querySelectorAll('.chat-msg--assistant')).toHaveLength(0);
+  });
+
+  it('disables input while an answer streams', () => {
+    render(
+      <ChatPanel
+        items={[{ kind: 'user', text: 'q' }]}
+        connected
+        pendingConfirm={null}
+        streaming
+        onSend={() => {}}
+        onNewChat={() => {}}
+        onConfirm={noopConfirm}
+        onInterrupt={noopInterrupt}
+      />,
+    );
+    expect(screen.getByLabelText('Message')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
 });

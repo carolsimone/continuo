@@ -25,7 +25,9 @@ export default function ChatPanel({ items, connected, pendingConfirm, streaming,
     setDraft('');
   }
 
-  const inputDisabled = !connected || pendingConfirm !== null;
+  // The input waits while an answer streams, so a turn's notice always lands
+  // after its own question.
+  const inputDisabled = !connected || pendingConfirm !== null || streaming;
 
   return (
     <aside className="chat-panel" aria-label="Continuo assistant">
@@ -61,6 +63,16 @@ export default function ChatPanel({ items, connected, pendingConfirm, streaming,
               <div key={i} className="info-strip info-strip--error">
                 <span className="info-strip__icon">⚠</span>
                 <span>{item.message}</span>
+              </div>
+            );
+          }
+          if (item.kind === 'notice') {
+            return (
+              <div key={i} className="info-strip info-strip--warning chat-notice" role="note" data-code={item.code}>
+                <span className="info-strip__icon">ⓘ</span>
+                <div className="chat-notice__text">
+                  <ReactMarkdown>{item.text}</ReactMarkdown>
+                </div>
               </div>
             );
           }

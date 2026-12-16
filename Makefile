@@ -748,6 +748,7 @@ guards:
 	cd tests/e2e/stub-llm && GOWORK=off go test ./...
 	cd tests/e2e/worker-proxy && GOWORK=off go test ./...
 	diff agent-remediation/proto/remediation/v1/remediation.proto ui/proto/remediation/v1/remediation.proto
+	diff agent-chat/proto/agentchat/v1/agentchat.proto ui/proto/agentchat/v1/agentchat.proto
 	diff catalog/proto/catalog/v1/catalog.proto ui/proto/catalog/v1/catalog.proto
 	diff catalog/proto/catalog/v1/catalog.proto cli/proto/catalog/v1/catalog.proto
 	diff run-controller/proto/run/v1/run.proto ui/proto/run.proto

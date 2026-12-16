@@ -126,10 +126,20 @@ func (s *streamSink) Error(code, message string) {
 	})
 }
 
+// Notice emits a notice continuo wrote into the thread.
+func (s *streamSink) Notice(n domain.NoticeContent) {
+	s.send(&agentchatv1.ServerEvent{
+		Event: &agentchatv1.ServerEvent_Notice{
+			Notice: &agentchatv1.Notice{Code: string(n.Code), Text: n.Text},
+		},
+	})
+}
+
 // toHistoryMessage converts a domain.Message to its proto representation.
 // RoleUser and RoleAssistant produce {role, text}; RoleToolCall produces
-// {role:"tool", command: tool name}; RoleToolResult is internal and returns nil
-// (callers must skip nil results).
+// {role:"tool", command: tool name}; RoleNotice produces {role:"notice", code,
+// text}; RoleToolResult and RoleThinking are internal and return nil (callers
+// must skip nil results). A row of a refused turn is replayed like any other.
 func toHistoryMessage(m domain.Message) *agentchatv1.HistoryMessage {
 	switch m.Role {
 	case domain.RoleUser, domain.RoleAssistant:
@@ -144,8 +154,15 @@ func toHistoryMessage(m domain.Message) *agentchatv1.HistoryMessage {
 			return nil
 		}
 		return &agentchatv1.HistoryMessage{Role: "tool", Command: cc.Tool}
-	case domain.RoleToolResult:
-		// Tool results are internal; they are not replayed to the client.
+	case domain.RoleNotice:
+		n, ok := m.Content.(domain.NoticeContent)
+		if !ok {
+			return nil
+		}
+		return &agentchatv1.HistoryMessage{Role: "notice", Code: string(n.Code), Text: n.Text}
+	case domain.RoleToolResult, domain.RoleThinking:
+		// Tool results and thinking blocks are internal; they are not replayed
+		// to the client.
 		return nil
 	default:
 		return nil

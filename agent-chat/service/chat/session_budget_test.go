@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/agent-chat/domain/repository/repositorytest"
+
 	"github.com/carolsimone/continuo/agent-chat/service/ports"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,7 +17,7 @@ func newBudgetSession(t *testing.T, provider *scriptedProvider, exec *fakeExecut
 	t.Helper()
 	sink := newSink()
 	s, err := NewSession(context.Background(), Deps{
-		Provider: provider, Catalog: &fakeCatalog{defs: defs}, Executor: exec, Repo: newFakeRepo(),
+		Provider: provider, Catalog: &fakeCatalog{defs: defs}, Executor: exec, Repo: repositorytest.NewFakeThreadRepository(),
 		Limiter: allowAllLimiter{},
 		Cfg: Config{
 			SystemPrompt: "sys", MaxIterations: 5, MaxTurnTokens: budget,
@@ -35,12 +37,8 @@ func newBudgetSession(t *testing.T, provider *scriptedProvider, exec *fakeExecut
 // happened is the failure this guards against.
 func TestSession_BudgetOverrunStillExecutesProducedToolCalls(t *testing.T) {
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{
-			Text:      "Starting.",
-			ToolCalls: []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}},
-			Usage:     ports.Usage{InputTokens: 80, OutputTokens: 40},
-		},
-		{Text: "never reached"},
+		withUsage(answer("Starting.", []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}}...), ports.Usage{InputTokens: 80, OutputTokens: 40}),
+		answer("never reached"),
 	}}
 	exec := &fakeExecutor{}
 	s, sink := newBudgetSession(t, provider, exec, map[string]ports.ToolDef{"schedule_status": statusDef}, 100)
@@ -58,11 +56,8 @@ func TestSession_BudgetOverrunStillExecutesProducedToolCalls(t *testing.T) {
 // re-reads a large cached thread on every iteration stays within budget.
 func TestSession_CacheReadsDoNotCountTowardBudget(t *testing.T) {
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{
-			ToolCalls: []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}},
-			Usage:     ports.Usage{InputTokens: 30, OutputTokens: 10, CacheReadInputTokens: 9000},
-		},
-		{Text: "All good.", Usage: ports.Usage{InputTokens: 30, OutputTokens: 10, CacheReadInputTokens: 9500}},
+		withUsage(answer("", []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}}...), ports.Usage{InputTokens: 30, OutputTokens: 10, CacheReadInputTokens: 9000}),
+		withUsage(answer("All good."), ports.Usage{InputTokens: 30, OutputTokens: 10, CacheReadInputTokens: 9500}),
 	}}
 	exec := &fakeExecutor{}
 	s, sink := newBudgetSession(t, provider, exec, map[string]ports.ToolDef{"schedule_status": statusDef}, 100)
@@ -80,11 +75,8 @@ func TestSession_CacheReadsDoNotCountTowardBudget(t *testing.T) {
 // budget still lets the turn use its tool result and answer.
 func TestSession_FirstCallCacheWriteDoesNotExhaustBudget(t *testing.T) {
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{
-			ToolCalls: []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}},
-			Usage:     ports.Usage{InputTokens: 4, OutputTokens: 28, CacheCreationInputTokens: 31351},
-		},
-		{Text: "All good.", Usage: ports.Usage{InputTokens: 4, OutputTokens: 20, CacheReadInputTokens: 31351, CacheCreationInputTokens: 300}},
+		withUsage(answer("", []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}}...), ports.Usage{InputTokens: 4, OutputTokens: 28, CacheCreationInputTokens: 31351}),
+		withUsage(answer("All good."), ports.Usage{InputTokens: 4, OutputTokens: 20, CacheReadInputTokens: 31351, CacheCreationInputTokens: 300}),
 	}}
 	exec := &fakeExecutor{}
 	s, sink := newBudgetSession(t, provider, exec, map[string]ports.ToolDef{"schedule_status": statusDef}, 30000)
@@ -100,11 +92,8 @@ func TestSession_FirstCallCacheWriteDoesNotExhaustBudget(t *testing.T) {
 // is the price of starting.
 func TestSession_FirstCallInputAndOutputCountTowardBudget(t *testing.T) {
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{
-			ToolCalls: []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}},
-			Usage:     ports.Usage{InputTokens: 60, OutputTokens: 50, CacheCreationInputTokens: 31351},
-		},
-		{Text: "never reached"},
+		withUsage(answer("", []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}}...), ports.Usage{InputTokens: 60, OutputTokens: 50, CacheCreationInputTokens: 31351}),
+		answer("never reached"),
 	}}
 	exec := &fakeExecutor{}
 	s, sink := newBudgetSession(t, provider, exec, map[string]ports.ToolDef{"schedule_status": statusDef}, 100)
@@ -121,9 +110,9 @@ func TestSession_FirstCallInputAndOutputCountTowardBudget(t *testing.T) {
 func TestSession_LaterCacheWritesCountTowardBudget(t *testing.T) {
 	statusCall := []ports.ToolCall{{ID: "c1", Name: "schedule_status", Args: map[string]string{"schedule-name": "daily"}}}
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{ToolCalls: statusCall, Usage: ports.Usage{InputTokens: 5, OutputTokens: 5, CacheCreationInputTokens: 500}},
-		{ToolCalls: statusCall, Usage: ports.Usage{InputTokens: 5, OutputTokens: 5, CacheCreationInputTokens: 90}},
-		{Text: "never reached"},
+		withUsage(answer("", statusCall...), ports.Usage{InputTokens: 5, OutputTokens: 5, CacheCreationInputTokens: 500}),
+		withUsage(answer("", statusCall...), ports.Usage{InputTokens: 5, OutputTokens: 5, CacheCreationInputTokens: 90}),
+		answer("never reached"),
 	}}
 	exec := &fakeExecutor{}
 	s, sink := newBudgetSession(t, provider, exec, map[string]ports.ToolDef{"schedule_status": statusDef}, 100)
@@ -140,7 +129,7 @@ func TestSession_LaterCacheWritesCountTowardBudget(t *testing.T) {
 // the answer already streamed to the user.
 func TestSession_FinalAnswerOverBudgetIsNotAnError(t *testing.T) {
 	provider := &scriptedProvider{results: []*ports.TurnResult{
-		{Text: "Done.", Usage: ports.Usage{InputTokens: 500, OutputTokens: 20}},
+		withUsage(answer("Done."), ports.Usage{InputTokens: 500, OutputTokens: 20}),
 	}}
 	exec := &fakeExecutor{}
 	s, sink := newBudgetSession(t, provider, exec, map[string]ports.ToolDef{"schedule_status": statusDef}, 100)

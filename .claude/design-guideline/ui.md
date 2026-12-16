@@ -2135,6 +2135,13 @@ Rules:
   modals.
 - **Errors** render as a standard `.info-strip--error`, left-aligned in the
   message column. The panel has no bespoke error style.
+- **Notices.** A notice is a line continuo writes into the thread, not the
+  model: a Model refusal (`model_refusal`) or an answer cut off at its length
+  limit (`cut_off`). It renders as an `.info-strip--warning` with the `ⓘ` icon,
+  stretched across the message column (`.chat-notice`, `role="note"`), its
+  Markdown text in `.chat-notice__text`, so it never reads as an assistant
+  bubble. A `model_refusal` notice takes the place of the refused answer's
+  half-written text; a `cut_off` notice follows the answer it is about.
 - **Input row.** A bordered input (4px radius, 12px control font) with a
   trailing `Send` (`.btn--secondary`). The input and `Send` are disabled while
   the assistant is streaming or a confirm is pending.

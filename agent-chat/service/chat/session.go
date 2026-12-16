@@ -34,6 +34,11 @@ type EventSink interface {
 	ConfirmRequest(actionID uuid.UUID, summary string)
 	// Error is emitted for terminal turn errors (rate_limited, iteration_limit, etc.).
 	Error(code, message string)
+	// Notice is emitted when continuo writes a notice into the thread, at the
+	// end of its turn: a model_refusal notice replaces the refused answer's
+	// text the person was shown and is followed by an empty Final, and a
+	// cut_off notice follows the Final of the answer it is about.
+	Notice(n domain.NoticeContent)
 }
 
 // Config holds tunable parameters for a Session.
@@ -60,8 +65,10 @@ type Deps struct {
 	Executor ports.ToolExecutor
 	Repo     repository.ThreadRepository
 	Limiter  ports.RateLimiter
-	Logger   *slog.Logger
-	Cfg      Config
+	// Metrics counts the model's answers; nil counts nothing.
+	Metrics ports.ChatMetrics
+	Logger  *slog.Logger
+	Cfg     Config
 }
 
 // confirmReply carries the user's decision on a pending action.
@@ -97,6 +104,12 @@ type Session struct {
 	// only from the Run goroutine, so it needs no lock.
 	resumed *domain.PendingAction
 
+	// turnRows are the seqs of the rows the current turn wrote: its question,
+	// and the answers' rows and tool results stored since. A Model refusal
+	// marks exactly these rows, so a row another connection to the thread
+	// wrote meanwhile is not marked. Accessed only from the Run goroutine.
+	turnRows []int
+
 	mu     sync.Mutex
 	closed bool
 }
@@ -107,6 +120,9 @@ type Session struct {
 func NewSession(ctx context.Context, deps Deps, userID, threadID string, sink EventSink) (*Session, error) {
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
+	}
+	if deps.Metrics == nil {
+		deps.Metrics = ports.NopChatMetrics{}
 	}
 
 	var thread *domain.Thread
@@ -236,9 +252,19 @@ func (s *Session) Close() {
 	<-s.done
 }
 
-// defaultMaxResponseTokens is the per-call token cap sent to the provider.
-// It bounds individual completions independently of the cumulative turn budget.
-const defaultMaxResponseTokens = 4096
+// maxResponseTokens is the per-call token cap sent to the provider: what one
+// answer may use, the model's thinking included. It bounds individual answers
+// independently of the cumulative turn budget.
+const maxResponseTokens = 16000
+
+// interruptedOutput is the result stored for a tool call of an answer that the
+// person interrupted before the call ran, so every stored tool call keeps a
+// result.
+const interruptedOutput = `{"error":"the user interrupted the turn before this call ran; it did not run"}`
+
+// cutOffOutput is the result stored for a tool call of an answer that reached
+// its token limit: the call never runs.
+const cutOffOutput = `{"error":"the answer reached its length limit before this call could run; it did not run"}`
 
 // Run is the main event loop. It must be started in a goroutine by the
 // caller. It runs until either the provided ctx is cancelled or Close() is
@@ -266,18 +292,21 @@ func (s *Session) Run(ctx context.Context) {
 // runTurn persists the user message, then drives the provider→tool loop.
 func (s *Session) runTurn(text string) {
 	// Persist user message.
-	if _, err := s.deps.Repo.AppendMessage(s.ctx, s.threadID, domain.RoleUser, domain.TextContent{Text: text}); err != nil {
+	s.turnRows = nil
+	if err := s.appendTurnRow(s.ctx, domain.RoleUser, domain.TextContent{Text: text}); err != nil {
 		s.sink.Error("internal", fmt.Sprintf("persist user message: %v", err))
 		return
 	}
-	s.driveTurn()
+	s.driveTurn(nil)
 }
 
 // driveTurn runs the provider→tool loop up to MaxIterations times against the
 // current persisted history, emitting events to the sink throughout. The caller
 // appends whatever message starts the turn first — a user message for a fresh
-// turn, or the tool result for a resumed confirmation.
-func (s *Session) driveTurn() {
+// turn, or the tool result for a resumed confirmation. pending are tool calls
+// of the last answer that have no result yet; they run before the first
+// provider call.
+func (s *Session) driveTurn(pending []ports.ToolCall) {
 	ctx := s.ctx
 
 	// Set up a per-turn context so Interrupt() can abort only this turn.
@@ -286,6 +315,10 @@ func (s *Session) driveTurn() {
 	// Publish the cancel func so Interrupt() can pull it.
 	s.turnCancel <- turnCancel
 	defer func() { <-s.turnCancel }()
+
+	if len(pending) > 0 && !s.runToolCalls(turnCtx, pending) {
+		return
+	}
 
 	var tokenSpend int
 
@@ -307,13 +340,13 @@ func (s *Session) driveTurn() {
 			s.sink.Error("internal", fmt.Sprintf("list messages: %v", err))
 			return
 		}
-		msgs := window(allMsgs, s.deps.Cfg.WindowTokens)
+		msgs := window(requestHistory(allMsgs), s.deps.Cfg.WindowTokens)
 
 		req := ports.TurnRequest{
 			System:    s.deps.Cfg.SystemPrompt,
 			Messages:  msgs,
 			Tools:     s.deps.Catalog.Tools(),
-			MaxTokens: defaultMaxResponseTokens,
+			MaxTokens: maxResponseTokens,
 		}
 
 		// Stream one provider turn with one retry on transient failure.
@@ -377,74 +410,183 @@ func (s *Session) driveTurn() {
 		if iter > 0 {
 			tokenSpend += result.Usage.CacheCreationInputTokens
 		}
+		calls := result.ToolCalls()
 		s.deps.Logger.Info("provider turn",
 			"thread_id", s.threadID.String(),
 			"iteration", iter,
+			"model", result.Model,
+			"stop_reason", string(result.StopReason),
 			"input_tokens", result.Usage.InputTokens,
 			"cache_creation_input_tokens", result.Usage.CacheCreationInputTokens,
 			"cache_read_input_tokens", result.Usage.CacheReadInputTokens,
 			"output_tokens", result.Usage.OutputTokens,
 			"turn_spend", tokenSpend,
-			"tool_calls", len(result.ToolCalls),
+			"tool_calls", len(calls),
 		)
+		s.deps.Metrics.Answer(result.Model, result.StopReason, result.RefusalCategory)
 
-		// Persist assistant text when the model produced any.
-		if result.Text != "" {
-			if _, err := s.deps.Repo.AppendMessage(ctx, s.threadID, domain.RoleAssistant, domain.TextContent{Text: result.Text}); err != nil {
-				s.sink.Error("internal", fmt.Sprintf("persist assistant message: %v", err))
-				return
-			}
-		}
-
-		// No tool calls — this is the final response.
-		if len(result.ToolCalls) == 0 {
-			s.sink.Final(result.Text)
+		switch result.StopReason {
+		case ports.StopRefusal:
+			s.refuseTurn(ctx, result.RefusalCategory)
+			return
+		case ports.StopMaxTokens:
+			s.storeCutOffAnswer(ctx, result)
 			return
 		}
 
-		// Execute each tool call and persist call+result.
-		for _, call := range result.ToolCalls {
-			// Persist the tool call.
-			callContent := domain.ToolCallContent{
-				CallID: call.ID,
-				Tool:   call.Name,
-				Args:   call.Args,
-			}
-			if _, err := s.deps.Repo.AppendMessage(ctx, s.threadID, domain.RoleToolCall, callContent); err != nil {
-				s.sink.Error("internal", fmt.Sprintf("persist tool call: %v", err))
-				return
-			}
+		if !s.storeAnswer(ctx, result) {
+			return
+		}
 
-			// Execute (with optional confirm gate for mutating tools).
-			toolResult, suspended := s.executeWithConfirm(turnCtx, call)
-			if suspended {
-				// The client disconnected while awaiting approval. The pending
-				// action is left pending (resumable) and this tool call dangles
-				// without a result; stop the turn. On reconnect the confirmation
-				// is re-offered and an approval continues the turn from here.
-				return
-			}
+		// No tool calls — this is the final response.
+		if len(calls) == 0 {
+			s.sink.Final(result.Text())
+			return
+		}
 
-			// Persist the tool result.
-			resultContent := domain.ToolResultContent{
-				CallID:  call.ID,
-				Output:  toolResult.Output,
-				IsError: toolResult.IsError,
-			}
-			if _, err := s.deps.Repo.AppendMessage(ctx, s.threadID, domain.RoleToolResult, resultContent); err != nil {
-				s.sink.Error("internal", fmt.Sprintf("persist tool result: %v", err))
-				return
-			}
-
-			if turnCtx.Err() != nil {
-				s.sink.Final("")
-				return
-			}
+		if !s.runToolCalls(turnCtx, calls) {
+			return
 		}
 	}
 
 	// Iteration cap reached without the model producing a final text response.
 	s.sink.Error("iteration_limit", fmt.Sprintf("turn exceeded %d iterations", s.deps.Cfg.MaxIterations))
+}
+
+// storeAnswer stores each block of the answer as its own row, in the answer's
+// order: a thinking row per thinking block, an assistant row per text block
+// that holds text, and a tool_call row per tool call. A thinking block is
+// stored even when its text is empty. It reports false, after an error event,
+// when a row cannot be stored.
+func (s *Session) storeAnswer(ctx context.Context, result *ports.TurnResult) bool {
+	for _, block := range result.Blocks {
+		var role domain.Role
+		switch b := block.(type) {
+		case domain.ThinkingContent:
+			role = domain.RoleThinking
+		case domain.TextContent:
+			if b.Text == "" {
+				continue
+			}
+			role = domain.RoleAssistant
+		case domain.ToolCallContent:
+			role = domain.RoleToolCall
+		default:
+			continue
+		}
+		if err := s.appendTurnRow(ctx, role, block); err != nil {
+			s.sink.Error("internal", fmt.Sprintf("persist %s message: %v", role, err))
+			return false
+		}
+	}
+	return true
+}
+
+// storeCutOffAnswer ends a turn whose answer reached its token limit. The
+// answer is stored as it came, its tool calls each with a result saying they
+// did not run (the model stopped before it could act on their results), and
+// is sent as the turn's final, followed by a cut_off notice. An answer that
+// holds no text and no tool call, only thinking, stores no row.
+func (s *Session) storeCutOffAnswer(ctx context.Context, result *ports.TurnResult) {
+	calls := result.ToolCalls()
+	if result.Text() != "" || len(calls) > 0 {
+		if !s.storeAnswer(ctx, result) {
+			return
+		}
+		if !s.storeNotRun(ctx, calls, cutOffOutput) {
+			return
+		}
+	}
+	s.sink.Final(result.Text())
+	s.addNotice(ctx, domain.NoticeCutOff)
+}
+
+// runToolCalls runs the calls of one answer in order and stores each result.
+// It reports whether the turn goes on. It stops the turn on an interrupt, after
+// storing an interrupted result for each call that did not run, then Final(""),
+// so every stored call keeps a result; on a disconnect while a mutating call
+// awaits approval, leaving that call and the ones after it without a result for
+// the resumed confirmation to run; and on a storage error.
+func (s *Session) runToolCalls(turnCtx context.Context, calls []ports.ToolCall) bool {
+	ctx := s.ctx
+	for i, call := range calls {
+		toolResult, suspended := s.executeWithConfirm(turnCtx, call)
+		if suspended {
+			return false
+		}
+		if !s.storeToolResult(ctx, call.ID, toolResult) {
+			return false
+		}
+		if turnCtx.Err() != nil {
+			if s.storeNotRun(ctx, calls[i+1:], interruptedOutput) {
+				s.sink.Final("")
+			}
+			return false
+		}
+	}
+	return true
+}
+
+// appendTurnRow stores a row of the current turn and records its seq in
+// turnRows.
+func (s *Session) appendTurnRow(ctx context.Context, role domain.Role, content domain.Content) error {
+	m, err := s.deps.Repo.AppendMessage(ctx, s.threadID, role, content)
+	if err != nil {
+		return err
+	}
+	s.turnRows = append(s.turnRows, m.Seq)
+	return nil
+}
+
+// storeNotRun stores, for each of calls, an error result with output saying
+// the call did not run. It reports false, after an error event, when a row
+// cannot be stored.
+func (s *Session) storeNotRun(ctx context.Context, calls []ports.ToolCall, output string) bool {
+	for _, call := range calls {
+		if !s.storeToolResult(ctx, call.ID, ports.ToolResult{Output: output, IsError: true}) {
+			return false
+		}
+	}
+	return true
+}
+
+// storeToolResult stores the result of the call callID. It reports false,
+// after an error event, when the row cannot be stored.
+func (s *Session) storeToolResult(ctx context.Context, callID string, r ports.ToolResult) bool {
+	content := domain.ToolResultContent{CallID: callID, Output: r.Output, IsError: r.IsError}
+	if err := s.appendTurnRow(ctx, domain.RoleToolResult, content); err != nil {
+		s.sink.Error("internal", fmt.Sprintf("persist tool result: %v", err))
+		return false
+	}
+	return true
+}
+
+// refuseTurn ends a turn the model provider refused: it stores none of the
+// refused answer, marks the rows the turn wrote (turnRows, from the person's
+// question on) as refused, so they stay visible and are left out of every
+// later request, and writes a model_refusal notice, followed by an empty
+// final for a client that does not know notices.
+func (s *Session) refuseTurn(ctx context.Context, category string) {
+	s.deps.Logger.Info("model refusal", "thread_id", s.threadID.String(), "category", category)
+	if err := s.deps.Repo.MarkRefused(ctx, s.threadID, s.turnRows); err != nil {
+		s.sink.Error("internal", fmt.Sprintf("mark refused turn: %v", err))
+		return
+	}
+	if s.addNotice(ctx, domain.NoticeModelRefusal) {
+		s.sink.Final("")
+	}
+}
+
+// addNotice stores the notice of code in the thread and shows it. It reports
+// false, after an error event, when the notice cannot be stored.
+func (s *Session) addNotice(ctx context.Context, code domain.NoticeCode) bool {
+	n := domain.NewNotice(code)
+	if _, err := s.deps.Repo.AppendMessage(ctx, s.threadID, domain.RoleNotice, n); err != nil {
+		s.sink.Error("internal", fmt.Sprintf("persist notice: %v", err))
+		return false
+	}
+	s.sink.Notice(n)
+	return true
 }
 
 // executeWithConfirm runs one tool call, pausing for human approval when the
@@ -548,10 +690,11 @@ drained:
 }
 
 // handleResumedConfirm processes the approval or denial of a confirmation that
-// was resumed from a previous connection (see Run). The matching tool call was
-// persisted before the disconnect and left without a result; this appends that
-// result — the tool's output on approval, a denial marker otherwise — and then
-// continues the turn so the model can react to the outcome.
+// was resumed from a previous connection (see Run). The matching tool call, the
+// first of its answer without a result, was persisted before the disconnect;
+// this appends its result — the tool's output on approval, a denial marker
+// otherwise — and then continues the turn: the answer's later calls run, and
+// the model reacts to the outcome.
 func (s *Session) handleResumedConfirm(reply confirmReply) {
 	if s.resumed == nil || reply.actionID != s.resumed.ID {
 		return // not the resumed action (or nothing to resume)
@@ -559,8 +702,8 @@ func (s *Session) handleResumedConfirm(reply confirmReply) {
 	action := s.resumed
 	s.resumed = nil
 
-	call, ok := s.danglingToolCall()
-	if !ok {
+	dangling := s.danglingToolCalls()
+	if len(dangling) == 0 {
 		// No dangling tool call to complete (history already consistent); just
 		// record the terminal status so the row is not left pending.
 		status := domain.ActionApproved
@@ -571,6 +714,7 @@ func (s *Session) handleResumedConfirm(reply confirmReply) {
 		return
 	}
 
+	call := dangling[0]
 	var toolResult ports.ToolResult
 	if reply.approved {
 		if err := s.deps.Repo.ResolvePendingAction(s.ctx, action.ID, domain.ActionApproved); err != nil {
@@ -589,45 +733,48 @@ func (s *Session) handleResumedConfirm(reply confirmReply) {
 		}
 	}
 
-	resultContent := domain.ToolResultContent{
-		CallID:  call.ID,
-		Output:  toolResult.Output,
-		IsError: toolResult.IsError,
-	}
-	if _, err := s.deps.Repo.AppendMessage(s.ctx, s.threadID, domain.RoleToolResult, resultContent); err != nil {
-		s.sink.Error("internal", fmt.Sprintf("persist tool result: %v", err))
+	if !s.storeToolResult(s.ctx, call.ID, toolResult) {
 		return
 	}
 
-	// Continue the turn so the model sees the tool result and produces a reply.
-	s.driveTurn()
+	// Continue the turn: the answer's remaining calls run, then the model sees
+	// the results and produces a reply.
+	s.driveTurn(dangling[1:])
 }
 
-// danglingToolCall returns the most recent persisted tool call that has no
-// matching tool result — the call left pending when a confirmation was
-// suspended on a prior connection. It returns false when none is found.
-func (s *Session) danglingToolCall() (ports.ToolCall, bool) {
+// danglingToolCalls returns the tool calls stored after the thread's last
+// user message that have no result, in order: the calls of the answer whose
+// confirmation was suspended on a prior connection, from the suspended one on.
+// It records the rows from that user message on as the resumed turn's rows.
+func (s *Session) danglingToolCalls() []ports.ToolCall {
 	msgs, err := s.deps.Repo.ListMessages(s.ctx, s.threadID)
 	if err != nil {
-		return ports.ToolCall{}, false
+		return nil
+	}
+	start := 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == domain.RoleUser {
+			start = i
+			break
+		}
+	}
+	s.turnRows = nil
+	for _, m := range msgs[start:] {
+		s.turnRows = append(s.turnRows, m.Seq)
 	}
 	resolved := map[string]bool{}
-	for _, m := range msgs {
+	for _, m := range msgs[start:] {
 		if rc, ok := m.Content.(domain.ToolResultContent); ok {
 			resolved[rc.CallID] = true
 		}
 	}
-	for i := len(msgs) - 1; i >= 0; i-- {
-		cc, ok := msgs[i].Content.(domain.ToolCallContent)
-		if !ok {
-			continue
+	var out []ports.ToolCall
+	for _, m := range msgs[start:] {
+		if cc, ok := m.Content.(domain.ToolCallContent); ok && !resolved[cc.CallID] {
+			out = append(out, ports.ToolCallOf(cc))
 		}
-		if resolved[cc.CallID] {
-			continue
-		}
-		return ports.ToolCall{ID: cc.CallID, Name: cc.Tool, Args: cc.Args}, true
 	}
-	return ports.ToolCall{}, false
+	return out
 }
 
 // commandString renders the CLI command as a human-readable string for display.

@@ -73,6 +73,11 @@ type ToolCall struct {
 	Args map[string]string
 }
 
+// ToolCallOf is the tool call a stored tool_call row holds.
+func ToolCallOf(c domain.ToolCallContent) ToolCall {
+	return ToolCall{ID: c.CallID, Name: c.Tool, Args: c.Args}
+}
+
 // ToolResult is what the model sees back. IsError covers both validation
 // rejections and non-zero CLI exits (the CLIError JSON travels in Output).
 type ToolResult struct {
@@ -109,15 +114,69 @@ type TurnRequest struct {
 	MaxTokens int
 }
 
+// StopReason is how a model answer ended, as the providers report it.
+type StopReason string
+
+const (
+	// StopToolUse: the answer calls one or more tools.
+	StopToolUse StopReason = "tool_use"
+	// StopEndTurn: the answer is complete and calls no tool. A provider reports
+	// every ending it names no other way as StopEndTurn.
+	StopEndTurn StopReason = "end_turn"
+	// StopMaxTokens: the answer reached its token limit and was cut off.
+	StopMaxTokens StopReason = "max_tokens"
+	// StopRefusal: the model provider declined to answer, for its own safety
+	// reasons (a Model refusal).
+	StopRefusal StopReason = "refusal"
+)
+
+// RefusalNone is the refusal category of every answer that is no Model
+// refusal, and of a refusal whose provider names no category.
+const RefusalNone = "none"
+
 // TurnResult is the completed provider response for one invocation.
 type TurnResult struct {
-	Text      string
-	ToolCalls []ToolCall
-	Usage     Usage
+	// Blocks are the answer's blocks in the order the provider sent them: a
+	// domain.TextContent per text block, a domain.ThinkingContent per thinking
+	// block and a domain.ToolCallContent per tool call. A refused answer has
+	// none, and a cut-off answer leaves out a tool call it did not complete.
+	Blocks []domain.Content
+	// StopReason is how the answer ended.
+	StopReason StopReason
+	// RefusalCategory is the category the provider gave a Model refusal, such
+	// as cyber or bio, and RefusalNone otherwise.
+	RefusalCategory string
+	// Model is the model that answered, as the provider names it.
+	Model string
+	Usage Usage
+}
+
+// Text is the answer's text: its text blocks joined in order.
+func (r *TurnResult) Text() string {
+	var b strings.Builder
+	for _, c := range r.Blocks {
+		if t, ok := c.(domain.TextContent); ok {
+			b.WriteString(t.Text)
+		}
+	}
+	return b.String()
+}
+
+// ToolCalls are the answer's tool calls in order.
+func (r *TurnResult) ToolCalls() []ToolCall {
+	var out []ToolCall
+	for _, c := range r.Blocks {
+		if tc, ok := c.(domain.ToolCallContent); ok {
+			out = append(out, ToolCallOf(tc))
+		}
+	}
+	return out
 }
 
 // LLMProvider streams one model response. onDelta receives assistant text
 // fragments as they arrive; the returned TurnResult is the complete picture.
+// A Model refusal and a cut-off answer are results, not errors; a stream that
+// fails or ends before the answer does is an error.
 type LLMProvider interface {
 	StreamTurn(ctx context.Context, req TurnRequest, onDelta func(text string)) (*TurnResult, error)
 }
@@ -126,6 +185,22 @@ type LLMProvider interface {
 type Clock interface {
 	Now() time.Time
 }
+
+// ChatMetrics counts the model answers of the chat.
+type ChatMetrics interface {
+	// Answer counts one model answer, by the model that answered, how the
+	// answer ended and its refusal category (RefusalNone for every answer that
+	// is no Model refusal, and for a refusal that names none).
+	Answer(model string, stopReason StopReason, category string)
+}
+
+// NopChatMetrics counts nothing.
+type NopChatMetrics struct{}
+
+var _ ChatMetrics = NopChatMetrics{}
+
+// Answer counts nothing.
+func (NopChatMetrics) Answer(string, StopReason, string) {}
 
 // Archiver writes a whole thread to cold storage before retention deletes it.
 type Archiver interface {

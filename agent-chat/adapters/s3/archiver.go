@@ -42,6 +42,7 @@ type archivedMessage struct {
 	Seq       int             `json:"Seq"`
 	Role      domain.Role     `json:"Role"`
 	Content   json.RawMessage `json:"Content"`
+	Refused   bool            `json:"Refused"`
 	CreatedAt time.Time       `json:"CreatedAt"`
 }
 
@@ -74,6 +75,7 @@ func encodeArchive(t domain.Thread, msgs []domain.Message) ([]byte, error) {
 			Seq:       m.Seq,
 			Role:      m.Role,
 			Content:   content,
+			Refused:   m.Refused,
 			CreatedAt: m.CreatedAt,
 		})
 	}

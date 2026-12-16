@@ -11,6 +11,8 @@ func TestValidContentForRole(t *testing.T) {
 	text := TextContent{Text: "hi"}
 	call := ToolCallContent{CallID: "c1", Tool: "t"}
 	result := ToolResultContent{CallID: "c1", Output: "ok"}
+	thinking := ThinkingContent{Signature: "sig"}
+	notice := NewNotice(NoticeModelRefusal)
 
 	cases := []struct {
 		name    string
@@ -26,6 +28,11 @@ func TestValidContentForRole(t *testing.T) {
 		{"assistant+result", RoleAssistant, result, false},
 		{"tool_call+text", RoleToolCall, text, false},
 		{"tool_result+call", RoleToolResult, call, false},
+		{"thinking+thinking", RoleThinking, thinking, true},
+		{"notice+notice", RoleNotice, notice, true},
+		{"assistant+thinking", RoleAssistant, thinking, false},
+		{"thinking+text", RoleThinking, text, false},
+		{"notice+text", RoleNotice, text, false},
 		{"unknown role", Role("bogus"), text, false},
 	}
 	for _, c := range cases {
@@ -55,5 +62,19 @@ func TestNewMessage_ValidPairing(t *testing.T) {
 func TestNewMessage_RejectsMismatch(t *testing.T) {
 	if _, err := NewMessage(uuid.New(), uuid.New(), 1, RoleUser, ToolCallContent{CallID: "c1"}, time.Now()); err == nil {
 		t.Fatal("expected error pairing RoleUser with ToolCallContent")
+	}
+}
+
+// Each notice code has its own text, and the Model refusal notice tells the
+// person what they can do.
+func TestNewNotice_GivesEachCodeItsText(t *testing.T) {
+	refusal := NewNotice(NoticeModelRefusal)
+	want := "**Model refusal:** the model provider declined to answer this request for its own safety reasons. Rephrase the request, or ask an operator."
+	if refusal.Code != NoticeModelRefusal || refusal.Text != want {
+		t.Fatalf("NewNotice(model_refusal) = %+v", refusal)
+	}
+	cut := NewNotice(NoticeCutOff)
+	if cut.Code != NoticeCutOff || cut.Text == "" || cut.Text == refusal.Text {
+		t.Fatalf("NewNotice(cut_off) = %+v", cut)
 	}
 }

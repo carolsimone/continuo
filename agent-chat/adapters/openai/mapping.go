@@ -66,7 +66,8 @@ type wireParamItem struct {
 // System is prepended as role:system if non-empty. RoleToolCall messages become
 // assistant messages with tool_calls; if the immediately preceding message is already
 // an assistant message it is reused (merging text + tool_calls on one object).
-// RoleToolResult becomes role:tool with tool_call_id.
+// RoleToolResult becomes role:tool with tool_call_id. A RoleThinking row, which
+// only the Anthropic API reads, is left out.
 func toWireMessages(system string, msgs []domain.Message) ([]wireMessage, error) {
 	var result []wireMessage
 
@@ -117,6 +118,11 @@ func toWireMessages(system string, msgs []domain.Message) ([]wireMessage, error)
 					ToolCalls: []wireToolCall{tc},
 				})
 			}
+
+		case domain.RoleThinking:
+			// A thinking block is the Anthropic API's own; chat completions has
+			// no place for it.
+			continue
 
 		case domain.RoleToolResult:
 			c, ok := msg.Content.(domain.ToolResultContent)

@@ -1754,6 +1754,14 @@ a.release-author:hover { text-decoration: underline; }
   font-family: 'SF Mono', 'Fira Mono', monospace;
   font-size: 11.5px;
 }
+/* A notice is continuo's own line in the thread, not the model's: an
+   .info-strip--warning across the message column, never a bubble. */
+.chat-notice {
+  align-self: stretch;
+}
+.chat-notice__text p {
+  margin: 0;
+}
 .chat-confirm {
   align-self: flex-start;
   max-width: 88%;

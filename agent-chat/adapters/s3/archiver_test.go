@@ -55,6 +55,8 @@ func TestEncodeArchive_ContentStaysRoleTagged(t *testing.T) {
 	msgs := []domain.Message{
 		{ID: uuid.New(), ThreadID: th.ID, Seq: 1, Role: domain.RoleUser, Content: domain.TextContent{Text: "hi"}, CreatedAt: now},
 		{ID: uuid.New(), ThreadID: th.ID, Seq: 2, Role: domain.RoleToolCall, Content: domain.ToolCallContent{CallID: "c1", Tool: "t", Args: map[string]string{}}, CreatedAt: now},
+		{ID: uuid.New(), ThreadID: th.ID, Seq: 3, Role: domain.RoleThinking, Content: domain.ThinkingContent{Signature: "c2ln"}, Refused: true, CreatedAt: now},
+		{ID: uuid.New(), ThreadID: th.ID, Seq: 4, Role: domain.RoleNotice, Content: domain.NoticeContent{Code: domain.NoticeCutOff, Text: "cut"}, CreatedAt: now},
 	}
 
 	body, err := encodeArchive(th, msgs)
@@ -68,6 +70,8 @@ func TestEncodeArchive_ContentStaysRoleTagged(t *testing.T) {
 		`"Content":{"call_id":"c1","tool":"t","args":{}}`,
 		`"Role":"user"`,
 		`"Seq":1`,
+		`"Role":"thinking","Content":{"thinking":"","signature":"c2ln"},"Refused":true`,
+		`"Role":"notice","Content":{"code":"cut_off","text":"cut"},"Refused":false`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("archive body missing %s\ngot: %s", want, got)

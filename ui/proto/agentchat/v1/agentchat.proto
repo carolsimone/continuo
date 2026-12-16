@@ -41,14 +41,16 @@ message ServerEvent {
     Final final = 5;
     ConfirmRequest confirm_request = 6;
     Error error = 7;
+    Notice notice = 8;
   }
 }
 
 message Thread { string thread_id = 1; }
 message HistoryMessage {
-  string role = 1;                       // user | assistant | tool
-  string text = 2;                       // user/assistant text
+  string role = 1;                       // user | assistant | tool | notice
+  string text = 2;                       // user/assistant text, or the notice's text
   string command = 3;                    // tool: the rendered argv string
+  string code = 4;                       // notice: model_refusal | cut_off
 }
 message History { repeated HistoryMessage messages = 1; }
 message Tool { string command = 1; }
@@ -57,6 +59,15 @@ message Final { string text = 1; }       // complete answer for the turn
 message ConfirmRequest {
   string action_id = 1;
   string summary = 2;                    // human-readable, e.g. "Start a manual run of schedule \"daily\" now?"
+}
+// Notice is a line continuo writes into the thread for the person: shown and
+// kept, never sent to the model. It comes at the end of its turn. A
+// model_refusal notice replaces the text of the refused answer the person was
+// shown and is followed by an empty Final; a cut_off notice follows the Final
+// of the answer it is about.
+message Notice {
+  string code = 1;                       // model_refusal | cut_off
+  string text = 2;                       // the text the person reads (Markdown)
 }
 message Error {
   string code = 1;                       // provider_unavailable | rate_limited | iteration_limit | token_budget | agent_failed
