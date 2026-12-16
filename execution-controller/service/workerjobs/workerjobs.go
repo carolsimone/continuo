@@ -63,13 +63,13 @@ func StoreOf(u uow.UnitOfWork) Store {
 }
 
 // CreateSchema writes the first try of the schema Job that creates the
-// candidate schema of releaseID (a release, or a fix's release check), run
-// with the login of project, the releasing project, for the worker of
-// tenantID. The rows of the leg gates waits for it (model.ModeValidation or
-// model.ModeSeedBuild), held behind their gate. The try waits for the
+// candidate schema of the release check check (of a release, or of a fix),
+// run with the login of project, the releasing project, for the worker of the
+// check's tenant. The rows of the leg gates waits for it (model.ModeValidation
+// or model.ModeSeedBuild), held behind their gate. The try waits for the
 // dispatcher's claim, which hands it to the worker (Launch).
-func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, project, releaseID, schema string, gates model.Mode) error {
-	return s.start(ctx, StoreOf(u), model.ModeSchemaCreate, command.WorkerJob{TenantID: tenantID, Project: project, ReleaseID: releaseID,
+func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, check model.ReleaseCheckKey, project, schema string, gates model.Mode) error {
+	return s.start(ctx, StoreOf(u), model.ModeSchemaCreate, command.WorkerJob{TenantID: check.TenantID, Project: project, ReleaseID: check.ReleaseID,
 		CandidateSchema: schema, Gates: string(gates), Try: 1})
 }
 

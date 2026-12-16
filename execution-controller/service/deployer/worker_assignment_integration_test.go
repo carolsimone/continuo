@@ -322,7 +322,7 @@ func TestDispatcher_ASchemaJobOfATenantWithNoWorkerIsTriedAgainLater(t *testing.
 	d := newTestDispatcherWith(db, 50, deployer.DispatcherConfig{Worker: path}, admissionFactory)
 	u := postgres.NewPostgresUnitOfWork(db, testLogger())
 	require.NoError(t, u.Begin(context.Background()))
-	require.NoError(t, jobs.CreateSchema(context.Background(), u, "default", "sales", "rel-1", "_candidate_rel_1", model.ModeValidation))
+	require.NoError(t, jobs.CreateSchema(context.Background(), u, model.ReleaseCheckKey{TenantID: "default", ReleaseID: "rel-1"}, "sales", "_candidate_rel_1", model.ModeValidation))
 	require.NoError(t, u.Commit())
 	schemaJobsDueNow(t, db)
 

@@ -37,8 +37,10 @@ log_info "Deleting the e2e-no-pods ResourceQuota..."
 kubectl delete resourcequota e2e-no-pods -n default --ignore-not-found=true || true
 
 # The second tenant's worker runs in a namespace of its own, which holds only
-# what deploy-worker.sh and its Jobs put there.
+# what deploy-worker.sh and its Jobs put there. The delete waits until the
+# namespace is gone, so a deploy-worker.sh run right after can create it
+# again.
 log_info "Deleting the namespace of the second tenant's worker..."
-kubectl delete namespace "${E2E_SECOND_TENANT}" --ignore-not-found=true --wait=false
+kubectl delete namespace "${E2E_SECOND_TENANT}" --ignore-not-found=true --timeout=120s
 
 log_info "Cleanup complete!"

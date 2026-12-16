@@ -31,12 +31,12 @@ type WorkerPort struct {
 
 // LoadWorkerPort reads the worker PKI folder dir (ca.crt, ca.key, tls.crt,
 // tls.key and token) and returns what the worker port needs, with the
-// standing token in token registering workers for tenant, and the one in
-// each file token.<tenant> of the folder registering workers for that
+// standing token in token registering workers for defaultTenant, and the one
+// in each file token.<tenant> of the folder registering workers for that
 // tenant. A missing or unreadable file, an empty token, a tenant that is not
-// a lowercase DNS label, tenant named again in a token.<tenant> file, and a
-// token two tenants share are errors that name the file.
-func LoadWorkerPort(dir, tenant string) (WorkerPort, error) {
+// a lowercase DNS label, defaultTenant named again in a token.<tenant> file,
+// and a token two tenants share are errors that name the file.
+func LoadWorkerPort(dir, defaultTenant string) (WorkerPort, error) {
 	read := func(name string) ([]byte, error) {
 		b, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // G304: dir is WORKER_PKI_DIR, an operator-set config path, and name one of the five fixed file names.
 		if err != nil {
@@ -56,7 +56,7 @@ func LoadWorkerPort(dir, tenant string) (WorkerPort, error) {
 	if token == "" {
 		return WorkerPort{}, errors.New("worker PKI: " + filepath.Join(dir, tokenFile) + " is empty")
 	}
-	tokens, err := loadTokens(dir, tenant, token)
+	tokens, err := loadTokens(dir, defaultTenant, token)
 	if err != nil {
 		return WorkerPort{}, err
 	}

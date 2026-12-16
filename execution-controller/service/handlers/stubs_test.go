@@ -227,8 +227,8 @@ func (r *stubDeploymentsRepo) LockOfflineTry(context.Context, uuid.UUID) (model.
 // drop, as "<release>/<schema>/<leg>", and stores nothing.
 type recordedSchemas struct{ created, dropped, projects []string }
 
-func (r *recordedSchemas) CreateSchema(_ context.Context, _ uow.UnitOfWork, _, project, releaseID, schema string, gates model.Mode) error {
-	r.created = append(r.created, releaseID+"/"+schema+"/"+string(gates))
+func (r *recordedSchemas) CreateSchema(_ context.Context, _ uow.UnitOfWork, check model.ReleaseCheckKey, project, schema string, gates model.Mode) error {
+	r.created = append(r.created, check.ReleaseID+"/"+schema+"/"+string(gates))
 	r.projects = append(r.projects, project)
 	return nil
 }

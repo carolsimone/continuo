@@ -32,7 +32,7 @@ var compileDedupNamespace = uuid.MustParse("a7c3e1f9-2b4d-6e8a-0c2e-4f6a8b0c2e4f
 // redelivery (even with a fresh Redis message_id) collides on this key and is
 // skipped, so the compile deployment is enqueued exactly once.
 func compileDedupKey(check model.ReleaseCheckKey) uuid.UUID {
-	return uuid.NewSHA1(compileDedupNamespace, []byte("compile-requested:"+check.TenantID+"/"+check.ReleaseID))
+	return uuid.NewSHA1(compileDedupNamespace, []byte("compile-requested:"+check.String()))
 }
 
 // NewCompileRequestedBinding returns a pkg/redis.MessageHandler that parses
@@ -80,7 +80,7 @@ func NewCompileRequestedBinding(
 			}
 		}()
 
-		dedupKey := compileDedupKey(model.ReleaseCheckKey{TenantID: evt.TenantID, ReleaseID: evt.ReleaseID})
+		dedupKey := compileDedupKey(evt.ReleaseCheck())
 		msgProcID, dup, err := messageprocessing.DedupWithOutboxEntryID(
 			ctx, u.MessageProcessingRepo(), logger,
 			pkgredis.DedupMessageID(ctx, msg), streams.CompileRequestedV1, payload,

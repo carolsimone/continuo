@@ -106,3 +106,23 @@ func completeResults(t *testing.T, db interface {
 	}
 	return out
 }
+
+// A release check holds one row per node and leg: a second row of acme's
+// node in acme's validation leg is refused, while globex's row of the same
+// release, node and leg is taken.
+func TestDeployments_ALegHoldsOneRowPerTenantReleaseNodeAndLeg(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewDeploymentsRepository(db, testLogger())
+	release := "rel-" + uuid.NewString()[:8]
+	leg := func(tenant string) *model.Deployment {
+		cmd := validValidationCmd(release, "model.a")
+		cmd.TenantID = tenant
+		return model.NewValidationDeployment(cmd, nil, time.Now(), false)
+	}
+
+	require.NoError(t, repo.Add(ctx, leg("acme")))
+	require.NoError(t, repo.Add(ctx, leg("globex")), "globex's release check may use acme's release id")
+	assert.Error(t, repo.Add(ctx, leg("acme")), "acme's leg already holds the node's row")
+}

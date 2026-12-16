@@ -32,7 +32,7 @@ var seedBuildDedupNamespace = uuid.MustParse("d5a9f2b1-3c4e-5f6a-8b9c-1d2e3f4a5b
 // redelivery (even with a fresh Redis message_id) collides on this key and is
 // skipped, so the release's seeds are enqueued exactly once.
 func seedBuildDedupKey(check model.ReleaseCheckKey) uuid.UUID {
-	return uuid.NewSHA1(seedBuildDedupNamespace, []byte("seed-build-requested:"+check.TenantID+"/"+check.ReleaseID))
+	return uuid.NewSHA1(seedBuildDedupNamespace, []byte("seed-build-requested:"+check.String()))
 }
 
 // NewSeedBuildRequestedBinding returns a pkg/redis.MessageHandler that parses
@@ -82,7 +82,7 @@ func NewSeedBuildRequestedBinding(
 			}
 		}()
 
-		dedupKey := seedBuildDedupKey(model.ReleaseCheckKey{TenantID: evt.TenantID, ReleaseID: evt.ReleaseID})
+		dedupKey := seedBuildDedupKey(evt.ReleaseCheck())
 		msgProcID, dup, err := messageprocessing.DedupWithOutboxEntryID(
 			ctx, u.MessageProcessingRepo(), logger,
 			pkgredis.DedupMessageID(ctx, msg), streams.SeedBuildRequestedV1, payload,

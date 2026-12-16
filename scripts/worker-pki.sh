@@ -4,7 +4,8 @@
 # registration tokens. The chart generates the same set for an install
 # (templates/worker/secrets.yaml); this script makes it for docker-compose and
 # the kind cluster of the e2e suite. token registers a worker for the tenant
-# default, and each token.<tenant> one for that tenant.
+# default, and each token.<tenant> one for that tenant; execution-controller
+# refuses to start on a token.<tenant> it cannot use, naming it.
 #
 #   bash scripts/worker-pki.sh generate <dir> [tenant...]
 #     Writes ca.crt, ca.key, tls.crt, tls.key and token into <dir>, unless they
@@ -38,20 +39,12 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 # and its Service in the namespace the e2e suite uses.
 SERVER_NAMES="DNS:execution-controller,DNS:execution-controller.default,DNS:execution-controller.default.svc,DNS:execution-controller.default.svc.cluster.local,DNS:localhost,IP:127.0.0.1"
 
-# check_tenant stops the script on a tenant that is not a lowercase DNS label,
-# the only form execution-controller reads a token.<tenant> file of.
-check_tenant() {
-  [[ $1 =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { log_error "worker PKI: tenant '$1' is not a lowercase DNS label"; exit 2; }
-  [ "$1" != default ] || { log_error "worker PKI: the tenant default's token is token"; exit 2; }
-}
-
 # generate_tenant_tokens writes token.<tenant> into <dir> for each tenant
 # named that has none.
 generate_tenant_tokens() {
   local dir=$1 tenant
   shift
   for tenant in "$@"; do
-    check_tenant "$tenant"
     if [ ! -s "$dir/token.$tenant" ]; then
       log_info "worker PKI: generating the standing token of tenant ${tenant} into ${dir}"
       openssl rand -hex 32 | tr -d '\n' > "$dir/token.$tenant"
@@ -91,7 +84,6 @@ generate() {
 apply() {
   local dir=$1 ns=$2 tenant
   shift 2
-  for tenant in "$@"; do check_tenant "$tenant"; done
   if kubectl get secret execution-controller-worker-pki -n "$ns" >/dev/null 2>&1; then
     # The compose execution-controller reads <dir> and the worker trusts the
     # token and authority of the Secret, so <dir> is written from the kept
@@ -142,7 +134,6 @@ apply() {
 
 register() {
   local dir=$1 tenant=$2 ns=$3
-  check_tenant "$tenant"
   [ -s "$dir/token.$tenant" ] && [ -s "$dir/ca.crt" ] || {
     log_error "worker PKI: ${dir} holds no token.${tenant} or no ca.crt; run apply with the tenant first"; exit 1; }
   kubectl create secret generic worker-registration -n "$ns" \

@@ -32,7 +32,7 @@ var tableCheckDedupNamespace = uuid.MustParse("3e9d5b17-6a42-4c8e-9f21-7b0a4d6c8
 // message_id) collides on this key and is skipped, so each project's table
 // check deployment is enqueued exactly once.
 func tableCheckDedupKey(check model.ReleaseCheckKey) uuid.UUID {
-	return uuid.NewSHA1(tableCheckDedupNamespace, []byte("table-check-requested:"+check.TenantID+"/"+check.ReleaseID))
+	return uuid.NewSHA1(tableCheckDedupNamespace, []byte("table-check-requested:"+check.String()))
 }
 
 // NewTableCheckRequestedBinding returns a pkg/redis.MessageHandler that parses
@@ -77,7 +77,7 @@ func NewTableCheckRequestedBinding(
 			}
 		}()
 
-		dedupKey := tableCheckDedupKey(model.ReleaseCheckKey{TenantID: evt.TenantID, ReleaseID: evt.ReleaseID})
+		dedupKey := tableCheckDedupKey(evt.ReleaseCheck())
 		msgProcID, dup, err := messageprocessing.DedupWithOutboxEntryID(
 			ctx, u.MessageProcessingRepo(), logger,
 			pkgredis.DedupMessageID(ctx, msg), streams.TableCheckRequestedV1, payload,

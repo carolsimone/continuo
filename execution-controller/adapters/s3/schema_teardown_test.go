@@ -23,7 +23,7 @@ import (
 // itself is workerjobs' and tested there.
 type noSchemaJobs struct{}
 
-func (noSchemaJobs) CreateSchema(context.Context, uow.UnitOfWork, string, string, string, string, model.Mode) error {
+func (noSchemaJobs) CreateSchema(context.Context, uow.UnitOfWork, model.ReleaseCheckKey, string, string, model.Mode) error {
 	return nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
@@ -115,9 +116,9 @@ func TestAnotherTenantsSnapshotLeavesAnAttemptAccepted(t *testing.T) {
 	require.NoError(t, stream.Send(progress(d.ID().String(), 1, 1)))
 	require.Eventually(t, func() bool {
 		var accepted bool
-		require.NoError(t, h.db.Get(&accepted, `SELECT deployed_at IS NOT NULL FROM deployments WHERE id = $1`, d.ID()))
-		return accepted
-	}, 5*time.Second, 20*time.Millisecond)
+		err := h.db.Get(&accepted, `SELECT deployed_at IS NOT NULL FROM deployments WHERE id = $1`, d.ID())
+		return err == nil && accepted
+	}, 5*time.Second, 20*time.Millisecond, "the default tenant's worker accepted its attempt")
 
 	globex, cancelGlobex := connect(t, h, globexCert, 0)
 	defer cancelGlobex()
@@ -171,4 +172,25 @@ func mustRef(t *testing.T, uri string) objectstore.Ref {
 	ref, err := objectstore.ParseRef(uri)
 	require.NoError(t, err)
 	return ref
+}
+
+// globex's worker cannot write the live output of one of the default
+// tenant's attempts: the call is refused and the attempt's live buffer takes
+// none of it.
+func TestAnotherTenantsWorkerCannotWriteAnAttemptsOutput(t *testing.T) {
+	h, buffer := startOutput(t)
+	d := assignToWorker(t, h.db)
+	globex := h.registerAs(t, "globex", "worker")
+	ctx := context.Background()
+
+	call, err := h.dial(t, globex).Output(ctx)
+	require.NoError(t, err)
+	require.NoError(t, call.Send(&workerv1.OutputChunk{Attempt: d.ID().String(), Container: "dbt-job", StartedAt: timestamppb.Now()}))
+	answer, err := call.Recv()
+	require.NoError(t, err)
+	assert.NotEmpty(t, answer.GetRefused(), "globex's worker writes no output of the default tenant's attempt")
+
+	entries, err := buffer.Read(ctx, d.ID(), "", 0)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 }

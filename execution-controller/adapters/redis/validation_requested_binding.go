@@ -32,7 +32,7 @@ var validationDedupNamespace = uuid.MustParse("c4f8e1a0-2b3d-4e5f-9a8b-7c6d5e4f3
 // redelivery (even with a fresh Redis message_id) collides on this key and is
 // skipped, so the release's nodes are enqueued exactly once.
 func validationDedupKey(check model.ReleaseCheckKey) uuid.UUID {
-	return uuid.NewSHA1(validationDedupNamespace, []byte("validation-requested:"+check.TenantID+"/"+check.ReleaseID))
+	return uuid.NewSHA1(validationDedupNamespace, []byte("validation-requested:"+check.String()))
 }
 
 // NewValidationRequestedBinding returns a pkg/redis.MessageHandler that parses
@@ -90,7 +90,7 @@ func NewValidationRequestedBinding(
 			}
 		}()
 
-		dedupKey := validationDedupKey(model.ReleaseCheckKey{TenantID: evt.TenantID, ReleaseID: evt.ReleaseID})
+		dedupKey := validationDedupKey(evt.ReleaseCheck())
 		msgProcID, dup, err := messageprocessing.DedupWithOutboxEntryID(
 			ctx, u.MessageProcessingRepo(), logger,
 			pkgredis.DedupMessageID(ctx, msg), streams.ValidationRequestedV1, payload,

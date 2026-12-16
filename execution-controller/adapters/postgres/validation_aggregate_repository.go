@@ -36,7 +36,7 @@ func NewValidationAggregateRepository(exec outbox.Executor) repository.Validatio
 // validation and seed-build legs of one release from blocking each other.
 func (r *validationAggregateRepository) LockRelease(ctx context.Context, check model.ReleaseCheckKey, mode model.Mode) error {
 	const q = `SELECT pg_advisory_xact_lock(hashtext($1))`
-	if _, err := r.exec.ExecContext(ctx, q, string(mode)+":"+check.TenantID+"/"+check.ReleaseID); err != nil {
+	if _, err := r.exec.ExecContext(ctx, q, string(mode)+":"+check.String()); err != nil {
 		return fmt.Errorf("lock release check %s (%s): %w", check, mode, err)
 	}
 	return nil

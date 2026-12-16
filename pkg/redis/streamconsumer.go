@@ -658,8 +658,7 @@ func (c *StreamConsumer) deadLetterAndAck(ctx context.Context, msg goredis.XMess
 }
 
 // TenantOf returns the tenant_id a message's envelope carries, or the default
-// tenant for a message that names none, as a producer of the previous version
-// and the streams whose producer writes no envelope publish it.
+// tenant for a message whose envelope names none or that has no envelope.
 func TenantOf(msg goredis.XMessage) string {
 	if t, ok := msg.Values["tenant_id"].(string); ok && t != "" {
 		return t

@@ -13,20 +13,20 @@ import (
 // (workerjobs.Service), which waits for the dispatcher's claim like any
 // attempt.
 type CandidateSchemas interface {
-	CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, project, releaseID, schema string, gates model.Mode) error
+	CreateSchema(ctx context.Context, u uow.UnitOfWork, check model.ReleaseCheckKey, project, schema string, gates model.Mode) error
 	DropSchema(ctx context.Context, u uow.UnitOfWork, check model.ReleaseCheckKey, schema string) error
 }
 
 // createCandidateSchema writes, in u's transaction, the first try of the
-// schema Job that creates schema for the gates leg of releaseID, run with the
-// login of project, the releasing project. A request that names no candidate
-// schema writes none: its rows are not held.
+// schema Job that creates schema for the gates leg of the release check check,
+// run with the login of project, the releasing project. A request that names
+// no candidate schema writes none: its rows are not held.
 func createCandidateSchema(ctx context.Context, u uow.UnitOfWork, schemas CandidateSchemas,
-	tenantID, project, releaseID, schema string, gates model.Mode) error {
+	check model.ReleaseCheckKey, project, schema string, gates model.Mode) error {
 	if schema == "" {
 		return nil
 	}
-	return schemas.CreateSchema(ctx, u, tenantID, project, releaseID, schema, gates)
+	return schemas.CreateSchema(ctx, u, check, project, schema, gates)
 }
 
 // SchemaTeardownHandler tears a release check down once the check no longer

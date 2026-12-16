@@ -78,7 +78,7 @@ func (f *fixture) gatedLeg(t *testing.T) string {
 			require.NoError(t, d.HoldForSchema())
 			require.NoError(t, u.DeploymentsRepo().Add(ctx, d))
 		}
-		require.NoError(t, f.jobs.CreateSchema(ctx, u, acme.TenantID, "sales", release, "_candidate_"+release, model.ModeValidation))
+		require.NoError(t, f.jobs.CreateSchema(ctx, u, model.ReleaseCheckKey{TenantID: acme.TenantID, ReleaseID: release}, "sales", "_candidate_"+release, model.ModeValidation))
 	})
 	first := f.tries(t, model.ModeSchemaCreate, release)
 	require.Len(t, first, 1)

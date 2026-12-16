@@ -48,7 +48,7 @@ func (h *ValidationRequestedHandler) Handle(
 	msgProcID uuid.UUID,
 ) error {
 	now := time.Now()
-	project, err := releasingProject(ctx, u, evt.Project, model.ReleaseCheckKey{TenantID: evt.TenantID, ReleaseID: evt.ReleaseID})
+	project, err := releasingProject(ctx, u, evt.Project, evt.ReleaseCheck())
 	if err != nil {
 		return err
 	}
@@ -81,7 +81,7 @@ func (h *ValidationRequestedHandler) Handle(
 	}
 	h.logger.Info("enqueued validation deployments",
 		"release_id", evt.ReleaseID, "node_count", len(evt.Nodes))
-	return createCandidateSchema(ctx, u, h.schemas, evt.TenantID, project, evt.ReleaseID, evt.CandidateSchema, model.ModeValidation)
+	return createCandidateSchema(ctx, u, h.schemas, evt.ReleaseCheck(), project, evt.CandidateSchema, model.ModeValidation)
 }
 
 // createValidationDeployment writes one validation Deployment aggregate to the

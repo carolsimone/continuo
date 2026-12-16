@@ -322,7 +322,7 @@ func emitAggregate(
 		return fmt.Errorf("store the %s result of release %s under its tenant: %w", cfg.mode, check, err)
 	}
 
-	aggID := uuid.NewSHA1(cfg.namespace, []byte("release:"+check.TenantID+"/"+check.ReleaseID))
+	aggID := uuid.NewSHA1(cfg.namespace, []byte("release:"+check.String()))
 	return outboxRepo.Create(ctx, &outbox.Entry{
 		AggregateType: "release",
 		AggregateID:   aggID,

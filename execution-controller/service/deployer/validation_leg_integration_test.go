@@ -60,8 +60,8 @@ func legLogger() *slog.Logger {
 // leg's gate opens in the request's own transaction.
 type schemaAlreadyThere struct{}
 
-func (schemaAlreadyThere) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, _, releaseID, _ string, gates model.Mode) error {
-	return validation.OpenSchemaGate(ctx, u.DeploymentsRepo(), model.ReleaseCheckKey{TenantID: tenantID, ReleaseID: releaseID}, gates, time.Now())
+func (schemaAlreadyThere) CreateSchema(ctx context.Context, u uow.UnitOfWork, check model.ReleaseCheckKey, _, _ string, gates model.Mode) error {
+	return validation.OpenSchemaGate(ctx, u.DeploymentsRepo(), check, gates, time.Now())
 }
 
 func (schemaAlreadyThere) DropSchema(context.Context, uow.UnitOfWork, model.ReleaseCheckKey, string) error {

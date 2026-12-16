@@ -65,9 +65,29 @@ func (n *notifiedWorkers) Notify(_ context.Context, id workerconn.Identity) erro
 	return nil
 }
 
+// warnings collects the lines the service logs at warning level and above,
+// from the goroutines that log them.
+type warnings struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (w *warnings) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
+
+func (w *warnings) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
+}
+
 type fixture struct {
 	db       *sqlx.DB
 	svc      *workerreports.Service
+	warnings *warnings
 	jobs     *workerjobs.Service
 	logs     *fakes.FakeLogUploader
 	stops    *countedStops
@@ -80,11 +100,13 @@ func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
-	f := &fixture{db: db, logs: &fakes.FakeLogUploader{}, stops: &countedStops{}, notified: &notifiedWorkers{}, recipes: &jobRecipes{}}
+	f := &fixture{db: db, logs: &fakes.FakeLogUploader{}, stops: &countedStops{}, notified: &notifiedWorkers{}, recipes: &jobRecipes{},
+		warnings: &warnings{}}
 	f.jobs = workerjobs.New(workerjobs.Deps{Recipes: f.recipes, Logger: logger()})
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
-		Uploader: f.logs, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Outcomes: outcomes.NewRecorder(logger()), Logger: logger(),
+		Uploader: f.logs, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Outcomes: outcomes.NewRecorder(logger()),
+		Logger: slog.New(slog.NewTextHandler(f.warnings, &slog.HandlerOptions{Level: slog.LevelWarn})),
 		Deadlines: recipes.New(commandcfg.Defaults(), 2*time.Minute, time.Minute, "postgres"), ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
@@ -428,7 +450,8 @@ func TestExit_TheAnswersToAStopRunEndTheAttemptStopped(t *testing.T) {
 }
 
 // Another worker's attempt, and an attempt execution-controller does not
-// hold, change nothing.
+// hold, change nothing. Each warning names the worker that reported and the
+// worker that holds the attempt, so another tenant's report is seen as one.
 func TestExit_AnAttemptOfAnotherWorkerChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	d := f.handed(t)
@@ -442,6 +465,13 @@ func TestExit_AnAttemptOfAnotherWorkerChangesNothing(t *testing.T) {
 	assert.Equal(t, model.StatusStarting, f.load(t, d.ID()).Status())
 	assert.Nil(t, f.load(t, d.ID()).DeployedAt())
 	assert.Empty(t, f.reports(t))
+	lines := strings.Split(strings.TrimSpace(f.warnings.String()), "\n")
+	require.Len(t, lines, 3, f.warnings.String())
+	for _, i := range []int{0, 2} {
+		assert.Contains(t, lines[i], "tenant=globex worker=worker", "the warning names the worker that reported")
+		assert.Contains(t, lines[i], "held_by=acme/worker", "the warning names the worker that holds the attempt")
+	}
+	assert.Contains(t, lines[1], `held_by=""`, "an attempt execution-controller does not hold is held by no worker")
 }
 
 // The log the worker delivers is stored under the attempt's keys: its text

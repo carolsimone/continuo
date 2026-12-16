@@ -66,6 +66,27 @@ func New(deps Deps) *Service { return &Service{deps: deps, now: time.Now} }
 // execution-controller does not hold.
 var errNotTheWorkers = errors.New("not an attempt of this worker")
 
+// heldByOther is errNotTheWorkers for an attempt execution-controller holds
+// for another worker, owner, another tenant's or one of the same tenant's.
+type heldByOther struct{ owner workerconn.Identity }
+
+func (e heldByOther) Error() string {
+	return fmt.Sprintf("%s: it is %s/%s's", errNotTheWorkers, e.owner.TenantID, e.owner.WorkerID)
+}
+
+func (e heldByOther) Unwrap() error { return errNotTheWorkers }
+
+// heldBy names, as tenant/worker, the worker that holds the attempt a report
+// was refused for, and "" for an attempt execution-controller holds no row
+// of, so the warning about a refused report says whose attempt was named.
+func heldBy(err error) string {
+	var other heldByOther
+	if !errors.As(err, &other) {
+		return ""
+	}
+	return other.owner.TenantID + "/" + other.owner.WorkerID
+}
+
 // withTx runs fn in one transaction, committed when fn returns nil and rolled
 // back otherwise.
 func (s *Service) withTx(ctx context.Context, fn func(uow.UnitOfWork) error) error {
@@ -103,7 +124,7 @@ func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt 
 			return err
 		}
 		if d.TenantID() != worker.TenantID || d.WorkerID() != worker.WorkerID {
-			return errNotTheWorkers
+			return heldByOther{owner: workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()}}
 		}
 		return fn(u, d)
 	})
@@ -150,7 +171,7 @@ func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p wo
 	})
 	if errors.Is(err, errNotTheWorkers) {
 		s.deps.Logger.Warn("A worker reported progress of an attempt that is not its own; it changes nothing",
-			"tenant", worker.TenantID, "worker", worker.WorkerID, "attempt", p.Attempt)
+			"tenant", worker.TenantID, "worker", worker.WorkerID, "attempt", p.Attempt, "held_by", heldBy(err))
 		return nil
 	}
 	if err != nil {
@@ -250,7 +271,7 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 	})
 	if errors.Is(err, errNotTheWorkers) {
 		s.deps.Logger.Warn("A worker sent the exit record of an attempt that is not its own; it is not stored",
-			"tenant", worker.TenantID, "worker", worker.WorkerID, "attempt", attempt)
+			"tenant", worker.TenantID, "worker", worker.WorkerID, "attempt", attempt, "held_by", heldBy(err))
 		return nil
 	}
 	if err != nil {
