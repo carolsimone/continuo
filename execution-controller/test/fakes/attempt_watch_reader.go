@@ -37,6 +37,15 @@ func (r *FakeAttemptWatchReader) Put(_ *testing.T, taskID uuid.UUID, attempt int
 	r.byID[a.ID] = a
 }
 
+// PutLegNode makes a the attempt of the node nodeID of a leg of the release
+// check of releaseID, which has no task of its own: Attempt finds it, by its
+// id.
+func (r *FakeAttemptWatchReader) PutLegNode(_ *testing.T, _, _ string, a model.WatchedAttempt) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.byID[a.ID] = a
+}
+
 // Set changes the attempt a.ID.
 func (r *FakeAttemptWatchReader) Set(a model.WatchedAttempt) {
 	r.mu.Lock()

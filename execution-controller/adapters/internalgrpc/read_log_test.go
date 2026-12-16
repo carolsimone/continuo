@@ -77,11 +77,18 @@ func serveReads(t *testing.T) readRig {
 	return r
 }
 
-// readAll reads a ReadLog call to its end, returning its header, its bytes
-// and how it ended.
+// readAll reads the attempt number attempt of the rig's task to its end, as
+// read does.
 func (r readRig) readAll(t *testing.T, attempt int32) (*executionv1.ReadLogHeader, string, error) {
 	t.Helper()
-	call, err := r.client.ReadLog(t.Context(), &executionv1.ReadLogRequest{TaskId: r.taskID.String(), Attempt: attempt})
+	return r.read(t, &executionv1.ReadLogRequest{TaskId: r.taskID.String(), Attempt: attempt})
+}
+
+// read reads the ReadLog call of req to its end, returning its header, its
+// bytes and how it ended.
+func (r readRig) read(t *testing.T, req *executionv1.ReadLogRequest) (*executionv1.ReadLogHeader, string, error) {
+	t.Helper()
+	call, err := r.client.ReadLog(t.Context(), req)
 	require.NoError(t, err)
 	var header *executionv1.ReadLogHeader
 	var b strings.Builder
@@ -155,4 +162,29 @@ func TestReadLogAnswersEachFailureWithItsCode(t *testing.T) {
 	require.NoError(t, err)
 	_, err = call.Recv()
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+// A read by attempt id reads the log of a release check leg's node, which
+// has no task of its own; an id that is no id is INVALID_ARGUMENT, and one
+// execution-controller holds no attempt for NOT_FOUND.
+func TestReadLogReadsALegNodesLogByItsAttemptID(t *testing.T) {
+	r := serveReads(t)
+	node := model.WatchedAttempt{ID: uuid.New(), TenantID: "acme", WorkerID: "w1", Status: pkgmodel.AttemptStatusSucceeded,
+		WorkerUp: true, CustomerLog: "s3://acme-logs/continuo-logs/val-1/a-2/dbt-job.log", CustomerLogComplete: true}
+	r.attempts.PutLegNode(t, "rel-1", "e2e_schema.orders", node)
+	r.worker.answer = func(read workerconn.LogRead) {
+		if read.Attempt != node.ID {
+			return
+		}
+		_, _ = r.worker.reads.Answer(context.Background(), read.Worker, read.Request, "", strings.NewReader("the node's log\n"))
+	}
+	header, log, err := r.read(t, &executionv1.ReadLogRequest{AttemptId: node.ID.String()})
+	require.NoError(t, err)
+	assert.Equal(t, node.CustomerLog, header.GetLocation())
+	assert.Equal(t, "the node's log\n", log)
+
+	_, _, err = r.read(t, &executionv1.ReadLogRequest{AttemptId: "not-an-id"})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	_, _, err = r.read(t, &executionv1.ReadLogRequest{AttemptId: uuid.NewString()})
+	assert.Equal(t, codes.NotFound, status.Code(err))
 }

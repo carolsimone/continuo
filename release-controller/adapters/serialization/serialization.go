@@ -21,6 +21,7 @@ type NodeValidationResultDTO struct {
 	Status        string `json:"status"`
 	DBTLogURI     string `json:"dbt_log_uri,omitempty"`
 	RunResultsURI string `json:"run_results_uri,omitempty"`
+	AttemptID     string `json:"attempt_id,omitempty"`
 	DurationMS    int64  `json:"duration_ms,omitempty"`
 	FilePath      string `json:"file_path,omitempty"`
 	NodeType      string `json:"node_type,omitempty"`
@@ -43,6 +44,7 @@ func NodeValidationResultsFromDomain(in []releasecheck.NodeValidationResult) []N
 			Status:        n.Status,
 			DBTLogURI:     n.DBTLogURI,
 			RunResultsURI: n.RunResultsURI,
+			AttemptID:     n.AttemptID,
 			DurationMS:    n.DurationMS,
 			FilePath:      n.FilePath,
 			NodeType:      n.NodeType,
@@ -66,6 +68,7 @@ func NodeValidationResultsToDomain(in []NodeValidationResultDTO) []releasecheck.
 			Status:        d.Status,
 			DBTLogURI:     d.DBTLogURI,
 			RunResultsURI: d.RunResultsURI,
+			AttemptID:     d.AttemptID,
 			DurationMS:    d.DurationMS,
 			FilePath:      d.FilePath,
 			NodeType:      d.NodeType,

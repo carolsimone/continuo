@@ -157,3 +157,22 @@ func TestHandleNodeValidationResult_KeepsAFailedNodesDetail(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "seed a: a value does not fit its column's type: column code, line 3: 'EURO' is 4 characters long, longer than varchar(3) allows", got[0].Detail)
 }
+
+// TestHandleNodeValidationResult_KeepsTheNodesAttempt verifies the attempt a
+// node's result names (attempt_id, the wire key execution-controller writes
+// it under), whose log the customer's bucket holds, is stored on the node's
+// result, so the release page can open that log through the worker.
+func TestHandleNodeValidationResult_KeepsTheNodesAttempt(t *testing.T) {
+	deps, store := seedToValidating(t, "rA")
+	var in handlers.NodeValidationResultInput
+	require.NoError(t, json.Unmarshal([]byte(`{"kind":"node","release_id":"rA","stage":"validation","node_id":"a","status":"ok","attempt_id":"8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21"}`), &in))
+
+	require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, in))
+
+	r, err := store.GetRelease("rA")
+	require.NoError(t, err)
+	got := r.PerNodeResults()
+	require.Len(t, got, 1)
+	assert.Equal(t, "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", got[0].AttemptID)
+	assert.Empty(t, got[0].DBTLogURI)
+}

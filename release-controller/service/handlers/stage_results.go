@@ -19,7 +19,10 @@ type NodeResult struct {
 	Status        string // "ok" or "failed"
 	DBTLogURI     string
 	RunResultsURI string
-	DurationMS    int64
+	// AttemptID names the node's attempt when it wrote its log to the
+	// customer's bucket (releasecheck.NodeValidationResult.AttemptID).
+	AttemptID  string
+	DurationMS int64
 
 	// FailedContainer attributes a compile-leg failure to the pod container
 	// that failed first, one of the names pkg/compileleg declares. Empty
@@ -48,6 +51,7 @@ func stageResults(perNode []NodeResult) (results []releasecheck.NodeValidationRe
 			Status:        n.Status,
 			DBTLogURI:     n.DBTLogURI,
 			RunResultsURI: n.RunResultsURI,
+			AttemptID:     n.AttemptID,
 			DurationMS:    n.DurationMS,
 		}
 		if n.Status != release.NodeStatusOK {

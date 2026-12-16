@@ -148,6 +148,33 @@ func TestExit_ASucceededValidationSettlesItsLeg(t *testing.T) {
 	assert.Len(t, f.legResultsOf(t, model.ModeValidation, d.ReleaseID()), 2, "one node result and one leg result")
 }
 
+// A leg's node that succeeded and wrote its log to the customer's bucket
+// names its attempt on its result (attempt_id), which the ui reads that log
+// by, and continuo keeps no copy of the log (no dbt_log_uri). A seed-build
+// node does the same on its leg's result.
+func TestExit_ASucceededLegNodeNamesTheAttemptWhoseLogTheBucketHolds(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	for _, mode := range []model.Mode{model.ModeValidation, model.ModeSeedBuild} {
+		d := f.handedLeg(t, mode, time.Now().Add(15*time.Minute))
+		rec := ended(0, "OK created sql table model fct_orders")
+		rec.CustomerLog = "s3://acme-logs/continuo-logs/" + d.JobName() + "/" + d.ID().String() + "/dbt-job.log"
+		rec.CustomerLogComplete = true
+
+		require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+		var node map[string]any
+		if mode == model.ModeValidation {
+			node = f.legResultsOf(t, mode, d.ReleaseID())[0]
+		} else {
+			node = perNode(t, f.legAggregate(t, mode, d.ReleaseID()))
+		}
+		assert.Equal(t, "ok", node["status"], mode)
+		assert.Equal(t, d.ID().String(), node["attempt_id"], mode)
+		assert.NotContains(t, node, "dbt_log_uri", mode)
+	}
+}
+
 // A compile whose compile container failed fails its leg, naming that
 // container, as release-controller reads it back.
 func TestExit_AFailedCompileNamesItsFailedContainer(t *testing.T) {

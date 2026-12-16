@@ -67,7 +67,7 @@ func answer(missing ...string) handlers.HandleTableCheckResultInput {
 		ReleaseID: "rTC",
 		Status:    "ok",
 		Projects: []handlers.ProjectTableCheck{
-			{Project: "finance", Status: "ok", Tables: []handlers.TableAnswer{table("finance", "table_a"), table("finance", "table_b")}},
+			{Project: "finance", Status: "ok", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", Tables: []handlers.TableAnswer{table("finance", "table_a"), table("finance", "table_b")}},
 			{Project: "other", Status: "ok", Tables: []handlers.TableAnswer{table("other", "table_xx")}},
 		},
 	}
@@ -112,6 +112,13 @@ func TestHandleTableCheckResult_NothingMissingCopiesWhatTheRebuiltNodeReads(t *t
 	r, err := store.GetRelease("rTC")
 	require.NoError(t, err)
 	assert.Equal(t, releasecheck.StatusValidating, r.Status())
+	attempts := map[string]string{}
+	for _, n := range r.PerNodeResults() {
+		if n.Stage == "table_check" {
+			attempts[n.NodeID] = n.AttemptID
+		}
+	}
+	assert.Equal(t, map[string]string{"finance": "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", "other": ""}, attempts, "the project's result names the attempt whose log the customer's bucket holds")
 	assert.Equal(t, []string{}, r.MissingProductionTables())
 	byID := indexNodesByUniqueID(t, decodeValidationRequestedNodes(t, store))
 	assert.Len(t, byID, 3)

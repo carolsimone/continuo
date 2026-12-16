@@ -37,11 +37,10 @@ export interface OutputWatch {
   on(event: 'end', cb: () => void): void;
 }
 
-// ReadLogRequest names a production attempt by its task and number.
-export interface ReadLogRequest {
-  task_id: string;
-  attempt: number;
-}
+// ReadLogRequest names the attempt whose log is read: a production attempt
+// by its task and number, or any attempt, a release check leg's node
+// included, by its id.
+export type ReadLogRequest = { task_id: string; attempt: number } | { attempt_id: string };
 
 // LogRead is one ReadLog call: a header first, then the log's bytes, each as
 // 'data'; it ends with 'end' or 'error'. While it is paused, HTTP/2's flow

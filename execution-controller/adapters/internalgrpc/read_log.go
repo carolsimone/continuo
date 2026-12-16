@@ -12,25 +12,26 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
 )
 
-// ReadLog sends the full log of a production attempt from the customer's
-// bucket, through the worker (logreads.Service.Read): the header, then the
-// log's bytes. An attempt the port holds no production attempt for is
-// NOT_FOUND, one with no log in the bucket FAILED_PRECONDITION, a worker that
-// does not answer DEADLINE_EXCEEDED, one that cannot send the log ABORTED, a
-// task id that is no id INVALID_ARGUMENT and a failed read UNAVAILABLE.
+// ReadLog sends the full log of an attempt from the customer's bucket,
+// through the worker (logreads.Service.Read, or ReadAttempt when the request
+// names the attempt by its id): the header, then the log's bytes. An attempt
+// the port does not hold is NOT_FOUND, one with no log in the bucket
+// FAILED_PRECONDITION, a worker that does not answer DEADLINE_EXCEEDED, one
+// that cannot send the log ABORTED, a task id or attempt id that is no id
+// INVALID_ARGUMENT and a failed read UNAVAILABLE.
 func (s *Server) ReadLog(req *executionv1.ReadLogRequest, stream executionv1.WorkerQuery_ReadLogServer) error {
 	if s.reads == nil {
 		return status.Error(codes.Unimplemented, "this port reads no logs")
 	}
-	taskID, err := uuid.Parse(req.GetTaskId())
+	read, err := s.logRead(req)
 	if err != nil {
-		return status.Errorf(codes.InvalidArgument, "the task id %q is no id", req.GetTaskId())
+		return err
 	}
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
 	stop := context.AfterFunc(s.stopping, cancel)
 	defer stop()
-	err = s.reads.Read(ctx, taskID, int(req.GetAttempt()), func(e logreads.Event) error {
+	err = read(ctx, func(e logreads.Event) error {
 		if h := e.Header; h != nil {
 			return stream.Send(&executionv1.ReadLogResponse{Part: &executionv1.ReadLogResponse_Header{Header: &executionv1.ReadLogHeader{
 				WorkerId: h.WorkerID, WorkerUp: h.WorkerUp, Location: h.Location, Complete: h.Complete}}})
@@ -54,6 +55,30 @@ func (s *Server) ReadLog(req *executionv1.ReadLogRequest, stream executionv1.Wor
 	if _, ok := status.FromError(err); ok && status.Code(err) != codes.Unknown {
 		return err
 	}
-	s.logger.Warn("Reading an attempt's log from the customer's bucket failed", "task_id", taskID, "attempt", req.GetAttempt(), "error", err)
+	s.logger.Warn("Reading an attempt's log from the customer's bucket failed", "task_id", req.GetTaskId(), "attempt", req.GetAttempt(),
+		"attempt_id", req.GetAttemptId(), "error", err)
 	return status.Error(codes.Unavailable, "the log cannot be read now")
+}
+
+// logRead returns the read of the attempt req names: by its id when
+// attempt_id is set, otherwise by its task and number. An id that is no id
+// is INVALID_ARGUMENT.
+func (s *Server) logRead(req *executionv1.ReadLogRequest) (func(context.Context, func(logreads.Event) error) error, error) {
+	if raw := req.GetAttemptId(); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "the attempt id %q is no id", raw)
+		}
+		return func(ctx context.Context, send func(logreads.Event) error) error {
+			return s.reads.ReadAttempt(ctx, id, send)
+		}, nil
+	}
+	taskID, err := uuid.Parse(req.GetTaskId())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "the task id %q is no id", req.GetTaskId())
+	}
+	attempt := int(req.GetAttempt())
+	return func(ctx context.Context, send func(logreads.Event) error) error {
+		return s.reads.Read(ctx, taskID, attempt, send)
+	}, nil
 }

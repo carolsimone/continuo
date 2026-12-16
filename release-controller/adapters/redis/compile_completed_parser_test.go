@@ -25,6 +25,7 @@ func TestDecodeCompileCompletedPerNode(t *testing.T) {
 						"status":           "failed",
 						"dbt_log_uri":      "s3://c.log",
 						"run_results_uri":  "s3://c.json",
+						"attempt_id":       "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21",
 						"duration_ms":      120,
 						"failed_container": "parse-prod",
 						"failure_reason":   "compiled_code_unwritten"
@@ -61,6 +62,9 @@ func TestDecodeCompileCompletedPerNode(t *testing.T) {
 	}
 	if node.DBTLogURI != "s3://c.log" {
 		t.Errorf("PerNode[0].DBTLogURI: want %q got %q", "s3://c.log", node.DBTLogURI)
+	}
+	if node.AttemptID != "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21" {
+		t.Errorf("PerNode[0].AttemptID: want %q got %q", "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", node.AttemptID)
 	}
 	if node.RunResultsURI != "s3://c.json" {
 		t.Errorf("PerNode[0].RunResultsURI: want %q got %q", "s3://c.json", node.RunResultsURI)
