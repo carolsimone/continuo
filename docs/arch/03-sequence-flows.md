@@ -766,7 +766,7 @@ sequenceDiagram
   Note over EC,RC: Phase 1b — compile (changed project's manifest is compiled first)
   R->>EC: consume compile.requested:v1
   Note over EC: the compile Job's recipe (LegRecipe) handed to the tenant's worker in the launch's transaction, every container one plain command, no shell:<br/>initContainer "mask-setup" copies mask and continuo-dbt into the pod, every container with a secret role runs under mask, "extras-script" (s3-sidecar) copies compile_extras.py into /shared,<br/>"compile" runs the resolved compile command through continuo-dbt with DBT_TARGET_PATH=/compile-target (a scratch emptyDir),<br/>and continuo-dbt then writes each node's compiled code into one archive beside the manifest (compiled_code_unwritten when it cannot),<br/>"compile-extras" (team image, no warehouse login) runs compile_extras.py with the team image's python3, writing compile-extras.json:<br/>each seed's file SHA-256, CSV header and column types, the dbt_project.yml flags, the installed dbt package versions,<br/>and seed-checks.tar: one seed check file per seed (its CSV text, delimiter and declared column types),<br/>then per context (prod, candidate) "parse-ctx" exports the parse cache into /parse-ctx-target,<br/>"parse-ctx-rehearsal" parses again with its debug log in a file, and "parse-ctx-check" (s3-sidecar) reads that log<br/>(the rehearsal gate — fails parse_rehearsal_failed if partial parsing is disabled or the project re-parses under run-pod conditions),<br/>the last container being the pod's main container,<br/>the worker stamps and stages out manifest.json, the archive and both parse caches (a fix's compile only the candidate one), and compile-extras.json and seed-checks.tar with no stamp, and execution-controller stores them, each beside its stamp,<br/>each member of the archive as an object of its own under compiled/, with its own stamp, and each seed check file under seed-checks/{id}/project/<br/>the worker's exit record settles the node → aggregate compile.completed:v1
-  EC->>R: publish compile.completed:v1 {release_id, status, per_node[{node_id, status, dbt_log_uri, failed_container?, failure_reason?}]}
+  EC->>R: publish compile.completed:v1 {release_id, status, per_node[{node_id, status, dbt_log_uri, attempt_id?, failed_container?, failure_reason?}]}
   R->>RC: consume compile.completed:v1
   alt compile failed
     Note over RC: RecordStageResults("compile") + Reject(reason) where reason is compile_failed,<br/>parse_rehearsal_failed (failed_container is a parse-export container, parse-ctx, parse-ctx-rehearsal or parse-ctx-check), or<br/>artifact_upload_failed (failed_container is stage-in, stage-out, mask-setup, or upload of a compile Job an earlier version created before the upgrade,<br/>or failed_container is compile with the failure_reason compiled_code_unwritten), derived from failed_container and failure_reason<br/>emit release.rejected:v1 {release_id, stage="compile", reason, failing_nodes,<br/>per_node[{node_id,status,dbt_log_uri,run_results_uri}], repo, commit_sha,<br/>code_bundle_uri=""} (empty: no parse has happened yet)
@@ -833,7 +833,7 @@ sequenceDiagram
       RC->>R: publish seed.build.requested:v1 {release_id, per changed-seed node}
       R->>EC: consume seed.build.requested:v1
       Note over EC: 1 tx: seeds → deployments (mode=seed_build) gated + schema Job try 1 (schema_create) + its Run intent to the tenant's worker<br/>the worker creates the candidate schema → exit record → the gate opens (3 failed tries, or 1 the worker refused → every seed skipped,<br/>seed.build.completed:v1 {candidate_schema_not_created, recipe_refused when refused, error_detail} → Reject(candidate_schema_not_created, or recipe_refused), not healable)<br/>each changed seed's recipe (the resolved seed_build command run through continuo-dbt --empty-seed=engine, DBT_TARGET_SCHEMA=candidate, the candidate parse cache staged by the worker) handed to the worker<br/>dbt creates the seed's candidate table with production's types and inserts no row<br/>its exit record settles the node → aggregate seed.build.completed:v1
-      EC->>R: publish seed.build.completed:v1 {release_id, status, per_node[{node_id,status,dbt_log_uri}]}
+      EC->>R: publish seed.build.completed:v1 {release_id, status, per_node[{node_id,status,dbt_log_uri,attempt_id?}]}
       R->>RC: consume seed.build.completed:v1
       alt seed_build failed
         Note over RC: RecordStageResults("seed_build") + Reject(seed_build_failed)<br/>emit release.rejected:v1 {release_id, stage="seed_build", reason, failing_nodes,<br/>per_node[{node_id,status,dbt_log_uri,run_results_uri}], repo, commit_sha,<br/>code_bundle_uri, candidate_schema}
@@ -861,7 +861,7 @@ sequenceDiagram
     Note over EC: the worker creates and follows the Job, reports the main container's start (starting → running)<br/>a start error or the start timeout ends the Job, and its exit record says why<br/>the node then fails
     EC->>S3: store the runner's log the worker delivers (outside any transaction)
     Note over EC: on the worker's exit record — outcomes.Recorder.Record, in the transaction that stores the record,<br/>with the release and node of the deployment row:<br/>RecordOutcome (outcome set, → done, capacity released, dispatcher woken),<br/>then gating — ok unblocks ready downstream,<br/>non-ok skips all reachable downstream
-    EC->>R: publish validation.result:v1 kind=node (per node, as it settles, under the leg's tenant)<br/>{kind:"node", release_id, stage="validation", node_id, status, dbt_log_uri?, run_results_uri?, duration_ms?, detail? (a failed node's message)}
+    EC->>R: publish validation.result:v1 kind=node (per node, as it settles, under the leg's tenant)<br/>{kind:"node", release_id, stage="validation", node_id, status, dbt_log_uri?, run_results_uri?, attempt_id? (the attempt whose log the customer's bucket holds), duration_ms?, detail? (a failed node's message)}
     R->>RC: consume kind=node → upsert per_node_results (read model)
   end
   Note over EC: per-release advisory lock + emission sentinel (exactly-once):<br/>when every node has an outcome (none still pending, blocked, reserved, starting, running or terminating) → build decision
@@ -2128,6 +2128,7 @@ Step by step:
 
 A succeeded attempt's full log lies only in the customer's bucket, which only the worker reads.
 Opening it asks the worker, through the execution-controller instance that holds its connection, and the log passes to the browser without being stored.
+A succeeded node of a release check's leg opens the same way, by the id of its attempt (`attempt_id`), since it has no task of its own.
 
 ```mermaid
 sequenceDiagram
@@ -2139,8 +2140,8 @@ sequenceDiagram
   participant W as worker
   participant S as the customer's bucket
 
-  B->>UI: GET /api/attempts/<task>/<attempt>/log
-  UI->>EC1: ReadLog(task, attempt) on the internal port
+  B->>UI: GET /api/attempts/<task>/<attempt>/log, or /api/attempts/<attempt id>/log
+  UI->>EC1: ReadLog(task, attempt, or attempt_id) on the internal port
   EC1->>EC1: the attempt's customer_log and its worker's lease (Postgres, no lock)
   EC1-->>UI: header(worker, up, location, complete)
   alt the worker is offline
@@ -2162,7 +2163,7 @@ sequenceDiagram
 
 Step by step:
 
-1. The ui's log link of an ended attempt with no `log_s3_key` opens `GET /api/attempts/<task>/<attempt>/log`, which opens one `ReadLog` call (`components/ui.md`).
+1. The ui's log link of an ended attempt with no `log_s3_key` opens `GET /api/attempts/<task>/<attempt>/log`, and the Log cell of a release check leg's node with no `dbt_log_uri` but an `attempt_id` opens `GET /api/attempts/<attempt id>/log`; each opens one `ReadLog` call, by the task and number or by the attempt's id (`components/ui.md`).
 2. The instance the ui reached reads the attempt's `customer_log` and whether its worker's lease is held; with the worker offline it answers only the header, which the ui turns into a 409 that names where the log lies in the bucket.
 3. Otherwise it asks every instance through the stream `continuo:log-read:requests`; the one that holds the worker's connection sends the worker `ReadLog` and takes the answer from that worker alone (`components/execution-controller.md`, "Reading a log from the customer's bucket").
 4. The worker reads only a log under its own prefix of its own bucket and sends it on one `Deliver` of kind `read_log`, or the problem that keeps it from sending it (`components/worker.md`, "Logs").

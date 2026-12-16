@@ -49,17 +49,19 @@ type WorkerQueryClient interface {
 	// holds no production attempt for, and INVALID_ARGUMENT for a task id that
 	// is no id or a cursor that is no entry id.
 	WatchOutput(ctx context.Context, in *WatchOutputRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[OutputEvent], error)
-	// ReadLog sends the full log of one production attempt, found by its task
-	// and attempt number, from the customer's bucket, where the worker wrote
-	// it: first a ReadLogHeader, then, while the worker's connection is up, the
-	// log's bytes as the worker sends them, until the log's end. Nothing of it
-	// is stored. With the worker offline it sends only the header, which says
-	// so and names where the log lies. It answers NOT_FOUND for an attempt it
-	// holds no production attempt for, FAILED_PRECONDITION for one whose exit
-	// record named no log in the customer's bucket, DEADLINE_EXCEEDED when the
-	// worker does not answer within 30 seconds, ABORTED with the worker's text
-	// when the worker cannot send the log, and INVALID_ARGUMENT for a task id
-	// that is no id.
+	// ReadLog sends the full log of one attempt, found by its task and attempt
+	// number (a production attempt) or by its id (a production attempt, or a
+	// node of a release check's leg, which has no task of its own), from the
+	// customer's bucket, where the worker wrote it: first a ReadLogHeader,
+	// then, while the worker's connection is up, the log's bytes as the worker
+	// sends them, until the log's end. Nothing of it is stored. With the worker
+	// offline it sends only the header, which says so and names where the log
+	// lies. It answers NOT_FOUND for an attempt it does not hold,
+	// FAILED_PRECONDITION for one whose exit record named no log in the
+	// customer's bucket, DEADLINE_EXCEEDED when the worker does not answer
+	// within 30 seconds, ABORTED with the worker's text when the worker cannot
+	// send the log, and INVALID_ARGUMENT for a task id or an attempt id that is
+	// no id.
 	ReadLog(ctx context.Context, in *ReadLogRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadLogResponse], error)
 }
 
@@ -144,17 +146,19 @@ type WorkerQueryServer interface {
 	// holds no production attempt for, and INVALID_ARGUMENT for a task id that
 	// is no id or a cursor that is no entry id.
 	WatchOutput(*WatchOutputRequest, grpc.ServerStreamingServer[OutputEvent]) error
-	// ReadLog sends the full log of one production attempt, found by its task
-	// and attempt number, from the customer's bucket, where the worker wrote
-	// it: first a ReadLogHeader, then, while the worker's connection is up, the
-	// log's bytes as the worker sends them, until the log's end. Nothing of it
-	// is stored. With the worker offline it sends only the header, which says
-	// so and names where the log lies. It answers NOT_FOUND for an attempt it
-	// holds no production attempt for, FAILED_PRECONDITION for one whose exit
-	// record named no log in the customer's bucket, DEADLINE_EXCEEDED when the
-	// worker does not answer within 30 seconds, ABORTED with the worker's text
-	// when the worker cannot send the log, and INVALID_ARGUMENT for a task id
-	// that is no id.
+	// ReadLog sends the full log of one attempt, found by its task and attempt
+	// number (a production attempt) or by its id (a production attempt, or a
+	// node of a release check's leg, which has no task of its own), from the
+	// customer's bucket, where the worker wrote it: first a ReadLogHeader,
+	// then, while the worker's connection is up, the log's bytes as the worker
+	// sends them, until the log's end. Nothing of it is stored. With the worker
+	// offline it sends only the header, which says so and names where the log
+	// lies. It answers NOT_FOUND for an attempt it does not hold,
+	// FAILED_PRECONDITION for one whose exit record named no log in the
+	// customer's bucket, DEADLINE_EXCEEDED when the worker does not answer
+	// within 30 seconds, ABORTED with the worker's text when the worker cannot
+	// send the log, and INVALID_ARGUMENT for a task id or an attempt id that is
+	// no id.
 	ReadLog(*ReadLogRequest, grpc.ServerStreamingServer[ReadLogResponse]) error
 	mustEmbedUnimplementedWorkerQueryServer()
 }

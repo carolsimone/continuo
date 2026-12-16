@@ -16,3 +16,10 @@ export function attemptLogHref(a: LoggedAttempt, ended: boolean): string | null 
   if (!ended) return null;
   return `/api/attempts/${encodeURIComponent(a.task_id)}/${a.attempt}/log`;
 }
+
+// attemptLogByIDHref is where the full log of the attempt whose id is
+// attemptId opens: the worker reads it from the customer's bucket. A release
+// check leg's node, which has no task of its own, names its attempt so.
+export function attemptLogByIDHref(attemptId: string): string {
+  return `/api/attempts/${encodeURIComponent(attemptId)}/log`;
+}

@@ -294,6 +294,26 @@ func TestSettleNodeTerminal_EmitsPerNodeProjectionRow(t *testing.T) {
 	assert.Equal(t, "s3://logs/a.txt", p["dbt_log_uri"])
 }
 
+// A settled node whose attempt wrote its log to the customer's bucket names
+// the attempt (attempt_id) on its row, so its log can be read through the
+// worker; a skipped node, which never ran, names none.
+func TestSettleNodeTerminal_PerNodeRowNamesTheAttemptWhoseLogTheBucketHolds(t *testing.T) {
+	a := validationNode(t, "rel-1", "node.a", model.StatusRunning)
+	a.Observe(model.AttemptFacts{CustomerLog: "s3://acme-logs/continuo-logs/val-a/a/dbt-job.log", CustomerLogComplete: true})
+	require.NoError(t, a.RecordOutcome("ok", "", "", "", time.Now()))
+	b := validationNode(t, "rel-1", "node.b", model.StatusPending)
+	outboxRepo := &captureOutbox{}
+
+	require.NoError(t, validation.SettleNodeTerminal(context.Background(), newChainDepRepo(&callLog{}, a, b), outboxRepo,
+		&orderedAggRepo{won: true, log: &callLog{}}, validation.DedupNamespace, "rel-1", "node.a", "ok", time.Now()))
+
+	require.NotNil(t, outboxRepo.last)
+	var p map[string]any
+	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.last), &p))
+	assert.Equal(t, a.ID().String(), p["attempt_id"])
+	assert.NotContains(t, p, "dbt_log_uri", "continuo keeps no copy of a succeeded node's log")
+}
+
 // A settled node's per-node row carries the time its Job ran, from creation to
 // the recorded outcome, in whole milliseconds.
 func TestSettleNodeTerminal_PerNodeRowCarriesTheRunDuration(t *testing.T) {
@@ -413,6 +433,7 @@ func TestSettleNodeTerminal_FailureEmitsSkippedProjectionForDescendants(t *testi
 	assert.False(t, hasLog, "skipped node carries no dbt_log_uri")
 	_, hasRR := perNode["a2"]["run_results_uri"]
 	assert.False(t, hasRR, "skipped node carries no run_results_uri")
+	assert.NotContains(t, perNode["a2"], "attempt_id", "a skipped node never ran, so it names no attempt")
 	for _, id := range []string{"a2", "a3"} {
 		assert.NotContains(t, perNode[id], "duration_ms", "skipped node %s never ran, so it carries no duration", id)
 	}

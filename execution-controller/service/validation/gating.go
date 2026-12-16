@@ -59,7 +59,8 @@ func SettleNodeTerminal(
 		detail = reports.FailureMessage(settled.Facts(), 0)
 	}
 	if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
-		perNodeResultPayload(releaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), settledMS, detail)); err != nil {
+		perNodeResultPayload(releaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), bucketLogAttemptID(settled),
+			settledMS, detail)); err != nil {
 		return err
 	}
 	// Nodes this failure skipped never run through SettleNodeTerminal on their own,
@@ -71,7 +72,7 @@ func SettleNodeTerminal(
 	// has status != "ok", so it counts as failing).
 	for _, skippedID := range skipped {
 		if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
-			perNodeResultPayload(releaseID, skippedID, "skipped", "", "", 0, "")); err != nil {
+			perNodeResultPayload(releaseID, skippedID, "skipped", "", "", "", 0, "")); err != nil {
 			return err
 		}
 	}

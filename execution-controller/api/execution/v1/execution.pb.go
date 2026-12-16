@@ -860,11 +860,17 @@ func (x *AttemptEnded) GetStatus() string {
 	return ""
 }
 
+// ReadLogRequest names the attempt whose log is read: a production attempt by
+// its task and number, or any attempt by its id.
 type ReadLogRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	TaskId string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	// The attempt's number, counted from 0.
-	Attempt       int32 `protobuf:"varint,2,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Attempt int32 `protobuf:"varint,2,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// The attempt's id: the attempt_id of a release check leg's node result.
+	// When it is set, it names the attempt, and task_id and attempt are not
+	// read.
+	AttemptId     string `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -911,6 +917,13 @@ func (x *ReadLogRequest) GetAttempt() int32 {
 		return x.Attempt
 	}
 	return 0
+}
+
+func (x *ReadLogRequest) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
 }
 
 // ReadLogResponse is one message of a ReadLog call: the header first, then
@@ -1132,10 +1145,12 @@ const file_proto_execution_v1_execution_proto_rawDesc = "" +
 	"\n" +
 	"down_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tdownSince\"&\n" +
 	"\fAttemptEnded\x12\x16\n" +
-	"\x06status\x18\x01 \x01(\tR\x06status\"C\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\"b\n" +
 	"\x0eReadLogRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x18\n" +
-	"\aattempt\x18\x02 \x01(\x05R\aattempt\"f\n" +
+	"\aattempt\x18\x02 \x01(\x05R\aattempt\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x03 \x01(\tR\tattemptId\"f\n" +
 	"\x0fReadLogResponse\x125\n" +
 	"\x06header\x18\x01 \x01(\v2\x1b.execution.v1.ReadLogHeaderH\x00R\x06header\x12\x14\n" +
 	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\x06\n" +

@@ -396,7 +396,10 @@ func TestReleaseCheckRepository_PerNodeResultsRoundTrip(t *testing.T) {
 	r := releasecheck.NewCandidate("rp", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, r.TransitionToParsing(time.Unix(101, 0).UTC()))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(102, 0).UTC()))
-	r.RecordValidationResults([]releasecheck.NodeValidationResult{{NodeID: "a", Status: "failed", DBTLogURI: "k/a.log", DurationMS: 9}})
+	r.RecordValidationResults([]releasecheck.NodeValidationResult{
+		{NodeID: "a", Status: "failed", DBTLogURI: "k/a.log", DurationMS: 9},
+		{NodeID: "c", Status: "ok", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", DurationMS: 4},
+	})
 	// A parse-leg result reports through its own Detail rather than a log, so
 	// the column has to carry that text back out of JSONB unchanged.
 	r.RecordStageResults("parse", []releasecheck.NodeValidationResult{{
@@ -408,10 +411,14 @@ func TestReleaseCheckRepository_PerNodeResultsRoundTrip(t *testing.T) {
 
 	got, err := repo.Get(ctx, "rp")
 	require.NoError(t, err)
-	require.Len(t, got.PerNodeResults(), 2)
+	require.Len(t, got.PerNodeResults(), 3)
 	assert.Equal(t, "k/a.log", got.PerNodeResults()[0].DBTLogURI)
 	assert.Empty(t, got.PerNodeResults()[0].Detail)
-	assert.Equal(t, "Expecting ). Line 3, Col: 12.", got.PerNodeResults()[1].Detail)
+	// A succeeded node keeps the attempt whose log the customer's bucket
+	// holds, which the release page reads that log by.
+	assert.Equal(t, "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", got.PerNodeResults()[1].AttemptID)
+	assert.Empty(t, got.PerNodeResults()[1].DBTLogURI)
+	assert.Equal(t, "Expecting ). Line 3, Col: 12.", got.PerNodeResults()[2].Detail)
 }
 
 func TestReleaseCheckRepository_RoundTripsFailDetail(t *testing.T) {

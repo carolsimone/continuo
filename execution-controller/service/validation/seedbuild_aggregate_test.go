@@ -316,3 +316,22 @@ func mustJSON(t *testing.T, v any) string {
 	require.NoError(t, err)
 	return string(raw)
 }
+
+// A node whose attempt wrote its log to the customer's bucket names the
+// attempt (attempt_id), so its log can be read through the worker; a node
+// whose attempt wrote none names no attempt.
+func TestEmitSeedBuildAggregate_ANodeNamesTheAttemptWhoseLogTheBucketHolds(t *testing.T) {
+	withLog := seedBuildDep(t, "rel", "seed.a", "ok")
+	withLog.Observe(model.AttemptFacts{CustomerLog: "s3://acme-logs/continuo-logs/seed-a/a/dbt-job.log", CustomerLogComplete: true})
+	noLog := seedBuildDep(t, "rel", "seed.b", "ok")
+	outboxRepo := &captureOutbox{}
+
+	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(context.Background(),
+		&fakeDepRepo{pending: 0, results: []*model.Deployment{withLog, noLog}}, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+
+	require.NotNil(t, outboxRepo.last)
+	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
+	require.Len(t, perNode, 2)
+	assert.Equal(t, withLog.ID().String(), perNode[0]["attempt_id"])
+	assert.NotContains(t, perNode[1], "attempt_id", "a node whose attempt wrote no log to the bucket names no attempt")
+}

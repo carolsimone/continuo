@@ -15,6 +15,7 @@ type stageNodeResultDTO struct {
 	Status        string `json:"status"` // "ok" or "failed"
 	DBTLogURI     string `json:"dbt_log_uri,omitempty"`
 	RunResultsURI string `json:"run_results_uri,omitempty"`
+	AttemptID     string `json:"attempt_id,omitempty"`
 	DurationMS    int64  `json:"duration_ms,omitempty"`
 
 	// FailedContainer attributes a compile-leg failure to the pod container
@@ -46,6 +47,7 @@ func stageNodeResultsToInput(in []stageNodeResultDTO) []handlers.NodeResult {
 			Status:          n.Status,
 			DBTLogURI:       n.DBTLogURI,
 			RunResultsURI:   n.RunResultsURI,
+			AttemptID:       n.AttemptID,
 			DurationMS:      n.DurationMS,
 			FailedContainer: n.FailedContainer,
 			FailureReason:   pkgmodel.FailureReason(n.FailureReason),

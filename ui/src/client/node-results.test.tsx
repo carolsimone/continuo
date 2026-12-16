@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { NodeResultsTable } from './node-results';
 import type { NodeValidationResult } from './types';
 
@@ -95,5 +95,64 @@ describe('NodeResultsTable', () => {
     ]} />);
     expect(screen.getByText('test')).toBeInTheDocument();
     expect(screen.getByText('binds')).toBeInTheDocument();
+  });
+});
+
+describe('NodeResultsTable log of a node continuo keeps no copy of', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // serve answers each log the browser fetches as the ui would: the text and
+  // status the route gives, by its path.
+  const serve = (routes: Record<string, { status: number; text: string }>) =>
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const r = routes[String(input)] ?? { status: 404, text: 'no such route' };
+      return new Response(r.text, { status: r.status });
+    });
+
+  it('opens a succeeded node\'s log through the worker, by its attempt', async () => {
+    serve({ '/api/attempts/a-1/log': { status: 200, text: '1 of 1 OK created sql table model orders\n' } });
+    render(<NodeResultsTable perNode={[node({ status: 'ok', attempt_id: 'a-1' })]} />);
+    expect(screen.getByText('open full log ↗')).toHaveAttribute('href', '/api/attempts/a-1/log');
+    fireEvent.click(screen.getByText('view'));
+    expect(await screen.findByText(/1 of 1 OK created sql table model orders/)).toBeInTheDocument();
+  });
+
+  it('names where the log lies in the bucket when the worker is offline', async () => {
+    serve({ '/api/attempts/a-1/log': { status: 409, text:
+      'The worker w1 is offline, so continuo cannot read this log now.\nThe full log lies in your bucket at s3://acme-logs/continuo-logs/val-1/a-1/dbt-job.log\n' } });
+    render(<NodeResultsTable perNode={[node({ status: 'ok', attempt_id: 'a-1' })]} />);
+    fireEvent.click(screen.getByText('view'));
+    expect(await screen.findByText(/lies in your bucket at s3:\/\/acme-logs\/continuo-logs\/val-1\/a-1\/dbt-job\.log/)).toBeInTheDocument();
+  });
+
+  it('shows only the first 256 KiB of a long log inline and stops reading the rest', async () => {
+    const filler = 'a printed row of the model\n'.repeat(40000); // about 1 MiB
+    let cancelled = false;
+    vi.stubGlobal('fetch', async () => {
+      const bytes = new TextEncoder().encode('the first line\n' + filler + 'the last line\n');
+      let at = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (at >= bytes.length) { c.close(); return; }
+          c.enqueue(bytes.slice(at, at + 65536));
+          at += 65536;
+        },
+        cancel() { cancelled = true; },
+      });
+      return new Response(body, { status: 200 });
+    });
+    render(<NodeResultsTable perNode={[node({ status: 'ok', attempt_id: 'a-1' })]} />);
+    fireEvent.click(screen.getByText('view'));
+    expect(await screen.findByText(/only the first 256 KiB/i)).toBeInTheDocument();
+    const shown = document.querySelector('pre.log-block')!.textContent!;
+    expect(shown.startsWith('the first line\n')).toBe(true);
+    expect(shown).not.toContain('the last line');
+    expect(new TextEncoder().encode(shown).length).toBeLessThanOrEqual(256 * 1024);
+    expect(cancelled).toBe(true);
+  });
+
+  it('prefers continuo\'s copy of a failed node\'s log over the read through the worker', () => {
+    render(<NodeResultsTable perNode={[node({ dbt_log_uri: 's3://b/x.log', attempt_id: 'a-1' })]} />);
+    expect(screen.getByText('open full log ↗')).toHaveAttribute('href', '/api/logs?key=s3%3A%2F%2Fb%2Fx.log');
   });
 });

@@ -334,6 +334,10 @@ export interface NodeValidationResult {
   stage: string;          // "compile" | "seed_build" | "validation"
   file_path?: string;     // offending source path; present for compile/seed
   dbt_log_uri?: string;
+  // attempt_id names the node's attempt when it wrote its full log to the
+  // customer's bucket: a node continuo keeps no copy of the log of (no
+  // dbt_log_uri) opens that log through the worker by it.
+  attempt_id?: string;
   duration_ms?: number;
   // node_type distinguishes a dbt test row ("dbt-test") from a model/seed/
   // snapshot row; a test row's status is worded as whether it binds, not
