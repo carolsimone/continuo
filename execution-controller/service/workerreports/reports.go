@@ -66,12 +66,16 @@ func New(deps Deps) *Service { return &Service{deps: deps, now: time.Now} }
 // execution-controller does not hold.
 var errNotTheWorkers = errors.New("not an attempt of this worker")
 
-// heldByOther is errNotTheWorkers for an attempt execution-controller holds
-// for another worker, owner, another tenant's or one of the same tenant's.
+// heldByOther is errNotTheWorkers for an attempt that execution-controller
+// holds for another worker, owner: one of another tenant, or another worker
+// of the reporting worker's own tenant.
 type heldByOther struct{ owner workerconn.Identity }
 
+// ownerName names the worker that holds the attempt, as tenant/worker.
+func (e heldByOther) ownerName() string { return e.owner.TenantID + "/" + e.owner.WorkerID }
+
 func (e heldByOther) Error() string {
-	return fmt.Sprintf("%s: it is %s/%s's", errNotTheWorkers, e.owner.TenantID, e.owner.WorkerID)
+	return fmt.Sprintf("%s: it is %s's", errNotTheWorkers, e.ownerName())
 }
 
 func (e heldByOther) Unwrap() error { return errNotTheWorkers }
@@ -84,7 +88,7 @@ func heldBy(err error) string {
 	if !errors.As(err, &other) {
 		return ""
 	}
-	return other.owner.TenantID + "/" + other.owner.WorkerID
+	return other.ownerName()
 }
 
 // withTx runs fn in one transaction, committed when fn returns nil and rolled
@@ -111,8 +115,9 @@ func (s *Service) withTx(ctx context.Context, fn func(uow.UnitOfWork) error) err
 }
 
 // inTx runs fn on the attempt id names, locked, in one transaction, when it
-// is an attempt of the worker of id; it returns errNotTheWorkers, and runs
-// nothing, otherwise. A nil error from fn commits.
+// is an attempt of the worker of id. Otherwise it runs nothing and returns
+// errNotTheWorkers: as heldByOther, naming the worker that holds it, for an
+// attempt another worker holds. A nil error from fn commits.
 func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID,
 	fn func(uow.UnitOfWork, *model.Deployment) error) error {
 	return s.withTx(ctx, func(u uow.UnitOfWork) error {

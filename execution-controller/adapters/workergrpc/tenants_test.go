@@ -4,6 +4,7 @@ package workergrpc_test
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -189,6 +190,8 @@ func TestAnotherTenantsWorkerCannotWriteAnAttemptsOutput(t *testing.T) {
 	answer, err := call.Recv()
 	require.NoError(t, err)
 	assert.NotEmpty(t, answer.GetRefused(), "globex's worker writes no output of the default tenant's attempt")
+	_, err = call.Recv()
+	assert.ErrorIs(t, err, io.EOF, "the port ends a refused call")
 
 	entries, err := buffer.Read(ctx, d.ID(), "", 0)
 	require.NoError(t, err)

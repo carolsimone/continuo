@@ -95,6 +95,14 @@ fi
 deploy_worker() {
     local tenant=$1 ns=$2
     log_info "Deploying the worker of tenant ${tenant} into namespace ${ns}..."
+    # A namespace cleanup-worker.sh is still deleting takes no new object.
+    if [ "$(kubectl get namespace "${ns}" -o jsonpath='{.status.phase}' 2>/dev/null)" = Terminating ]; then
+        log_info "Waiting for namespace ${ns} to finish deleting..."
+        kubectl wait --for=delete "namespace/${ns}" --timeout=180s || {
+            log_error "namespace ${ns} is still being deleted"
+            exit 1
+        }
+    fi
     kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null || {
         log_error "Failed to create namespace ${ns}"
         exit 1

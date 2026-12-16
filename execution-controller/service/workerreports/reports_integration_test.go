@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -106,7 +107,7 @@ func newFixture(t testing.TB) *fixture {
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
 		Uploader: f.logs, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Outcomes: outcomes.NewRecorder(logger()),
-		Logger: slog.New(slog.NewTextHandler(f.warnings, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		Logger:    slog.New(slog.NewTextHandler(io.MultiWriter(f.warnings, os.Stderr), &slog.HandlerOptions{Level: slog.LevelWarn})),
 		Deadlines: recipes.New(commandcfg.Defaults(), 2*time.Minute, time.Minute, "postgres"), ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
@@ -465,13 +466,20 @@ func TestExit_AnAttemptOfAnotherWorkerChangesNothing(t *testing.T) {
 	assert.Equal(t, model.StatusStarting, f.load(t, d.ID()).Status())
 	assert.Nil(t, f.load(t, d.ID()).DeployedAt())
 	assert.Empty(t, f.reports(t))
-	lines := strings.Split(strings.TrimSpace(f.warnings.String()), "\n")
-	require.Len(t, lines, 3, f.warnings.String())
-	for _, i := range []int{0, 2} {
-		assert.Contains(t, lines[i], "tenant=globex worker=worker", "the warning names the worker that reported")
-		assert.Contains(t, lines[i], "held_by=acme/worker", "the warning names the worker that holds the attempt")
+	var globex, unheld int
+	for _, line := range strings.Split(f.warnings.String(), "\n") {
+		switch {
+		case strings.Contains(line, "attempt="+d.ID().String()):
+			globex++
+			assert.Contains(t, line, "tenant=globex worker=worker", "the warning names the worker that reported")
+			assert.Contains(t, line, "held_by=acme/worker", "the warning names the worker that holds the attempt")
+		case strings.Contains(line, "not its own"):
+			unheld++
+			assert.Contains(t, line, `held_by=""`, "an attempt execution-controller does not hold is held by no worker")
+		}
 	}
-	assert.Contains(t, lines[1], `held_by=""`, "an attempt execution-controller does not hold is held by no worker")
+	assert.Equal(t, 2, globex, "globex's exit record and progress are each warned of: %s", f.warnings.String())
+	assert.Equal(t, 1, unheld, "the exit record of an attempt no worker holds is warned of")
 }
 
 // The log the worker delivers is stored under the attempt's keys: its text

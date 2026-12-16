@@ -10,7 +10,9 @@ type ReleaseCheckKey struct {
 	ReleaseID string
 }
 
-// String is the key as logs name it, tenant/release.
+// String is tenant/release, the one form logs, deduplication keys, advisory
+// locks and outbox aggregate ids name a release check by: changing it changes
+// those keys.
 func (k ReleaseCheckKey) String() string { return k.TenantID + "/" + k.ReleaseID }
 
 // ReleaseCheck is the release check of a leg's row (Mode.IsLeg) or of a

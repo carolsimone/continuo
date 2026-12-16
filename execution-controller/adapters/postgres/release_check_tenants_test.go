@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -124,5 +125,8 @@ func TestDeployments_ALegHoldsOneRowPerTenantReleaseNodeAndLeg(t *testing.T) {
 
 	require.NoError(t, repo.Add(ctx, leg("acme")))
 	require.NoError(t, repo.Add(ctx, leg("globex")), "globex's release check may use acme's release id")
-	assert.Error(t, repo.Add(ctx, leg("acme")), "acme's leg already holds the node's row")
+	err := repo.Add(ctx, leg("acme"))
+	var refused *pq.Error
+	require.ErrorAs(t, err, &refused, "acme's leg already holds the node's row")
+	assert.Equal(t, "uq_deployments_candidate_release_node_mode", refused.Constraint)
 }
