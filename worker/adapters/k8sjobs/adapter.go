@@ -39,6 +39,11 @@ const jobNameLabel = "job-name"
 // follows again at its next check.
 const changesQueue = 256
 
+// listWait is how long Watch waits for the first list of the worker's Jobs and
+// their pods: the API server answers it in a moment, so a list still missing
+// then is one it refuses, most likely for a Role that does not allow it.
+const listWait = time.Minute
+
 // Jobs implements ports.Jobs on the Kubernetes API, in the worker's own
 // namespace.
 type Jobs struct {
@@ -49,6 +54,8 @@ type Jobs struct {
 	// their pods; nil until the watch's first list is done.
 	jobLister batchlisters.JobLister
 	podLister corelisters.PodLister
+	// listWait is how long Watch waits for the first list of the Jobs and pods.
+	listWait time.Duration
 }
 
 var (
@@ -58,7 +65,7 @@ var (
 
 // New returns the adapter over clientset.
 func New(clientset kubernetes.Interface, settings Settings) *Jobs {
-	return &Jobs{clientset: clientset, settings: settings, changes: make(chan string, changesQueue)}
+	return &Jobs{clientset: clientset, settings: settings, changes: make(chan string, changesQueue), listWait: listWait}
 }
 
 // selector selects the Jobs this worker created, and their pods.
@@ -68,7 +75,8 @@ func (j *Jobs) selector() string { return recipe.WorkerLabel + "=" + j.settings.
 // each one the watch delivers, and sending the name of a Job whose Job or
 // pods changed on Changes once the copy holds the change. It returns once
 // the watch's first list is done; Observe and PodAddresses read the copy
-// from then on.
+// from then on. It fails when ctx ends first, or when the first list is not
+// done within listWait, naming the grants the worker's Role must give.
 func (j *Jobs) Watch(ctx context.Context) error {
 	factory := informers.NewSharedInformerFactoryWithOptions(j.clientset, 10*time.Minute,
 		informers.WithNamespace(j.settings.Namespace),
@@ -109,8 +117,14 @@ func (j *Jobs) Watch(ctx context.Context) error {
 	}
 	jobLister, podLister := factory.Batch().V1().Jobs().Lister(), factory.Core().V1().Pods().Lister()
 	factory.Start(ctx.Done())
-	if !cache.WaitForCacheSync(ctx.Done(), jobInformer.HasSynced, podInformer.HasSynced) {
-		return fmt.Errorf("watch the worker's Jobs: %w", ctx.Err())
+	listed, cancel := context.WithTimeout(ctx, j.listWait)
+	defer cancel()
+	if !cache.WaitForCacheSync(listed.Done(), jobInformer.HasSynced, podInformer.HasSynced) {
+		if ctx.Err() != nil {
+			return fmt.Errorf("watch the worker's Jobs: %w", ctx.Err())
+		}
+		return fmt.Errorf("the worker's Jobs and their pods in %s were not listed within %s: the worker's Role must allow list and watch on jobs and on pods",
+			j.settings.Namespace, j.listWait)
 	}
 	j.jobLister, j.podLister = jobLister, podLister
 	return nil

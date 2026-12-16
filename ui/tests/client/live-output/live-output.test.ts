@@ -59,6 +59,68 @@ describe('LiveOutput', () => {
     expect(out.containers[0].cut).toBe(true);
   });
 
+  it("shows dbt's coloured lines without their colour codes", () => {
+    const out = new LiveOutput();
+    out.apply(
+      printed(
+        '1-1',
+        0,
+        '\x1b[0m20:53:07  Running with dbt=1.12.0-b1\n\x1b[0m20:53:08  \x1b[32mCompleted successfully\x1b[0m\n',
+      ),
+    );
+    expect(out.containers[0].text).toBe('20:53:07  Running with dbt=1.12.0-b1\n20:53:08  Completed successfully\n');
+  });
+
+  it('drops a colour code two chunks split, wherever the split falls', () => {
+    const line = 'ok \x1b[1;32mdone\x1b[0m\n';
+    for (let at = 1; at < line.length; at++) {
+      const out = new LiveOutput();
+      out.apply(printed('1-1', 0, line.slice(0, at)));
+      out.apply(printed('1-2', at, line.slice(at)));
+      expect(out.containers[0].text, `split at ${at}`).toBe('ok done\n');
+    }
+  });
+
+  it('keeps text that only looks like a colour code', () => {
+    const out = new LiveOutput();
+    out.apply(printed('1-1', 0, 'list[0m] and \x1b(B and \x1b[é\n'));
+    expect(out.containers[0].text).toBe('list[0m] and \x1b(B and \x1b[é\n');
+  });
+
+  it('drops a long colour code two chunks split, wherever the split falls', () => {
+    const line = 'ok \x1b[0;1;3;4;38;2;255;255;255;48;2;255;255;255mdone\n';
+    for (let at = 1; at < line.length; at++) {
+      const out = new LiveOutput();
+      out.apply(printed('1-1', 0, line.slice(0, at)));
+      out.apply(printed('1-2', at, line.slice(at)));
+      expect(out.containers[0].text, `split at ${at}`).toBe('ok done\n');
+    }
+  });
+
+  it('drops a sequence of up to 128 characters and shows a longer one as text, whole or split', () => {
+    // ESC [, n - 3 parameter bytes and the final byte m: n characters.
+    const sequenceOf = (n: number) => '\x1b[' + '1'.repeat(n - 3) + 'm';
+    for (const [length, shown] of [
+      [128, 'a  b\n'],
+      [129, `a ${sequenceOf(129)} b\n`],
+    ] as const) {
+      const line = `a ${sequenceOf(length)} b\n`;
+      for (let at = 0; at < line.length; at++) {
+        const out = new LiveOutput();
+        if (at > 0) out.apply(printed('1-1', 0, line.slice(0, at)));
+        out.apply(printed('1-2', at, line.slice(at)));
+        expect(out.containers[0].text, `${length} characters, split at ${at}`).toBe(shown);
+      }
+    }
+  });
+
+  it('does not join the start of a code to the output after a gap', () => {
+    const out = new LiveOutput();
+    out.apply(printed('1-1', 0, 'before\n\x1b[3'));
+    out.apply(printed('1-2', 100, '2m after\n'));
+    expect(out.containers[0].text).toBe('before\n… output cut …\n2m after\n');
+  });
+
   it('holds the acceptance, the worker connection and the end', () => {
     const out = new LiveOutput();
     out.apply({ type: 'accepted', at: '2026-12-15T10:00:00.000Z' });
