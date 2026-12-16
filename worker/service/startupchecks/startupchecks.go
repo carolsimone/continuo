@@ -145,9 +145,15 @@ func (s *Service) Run(ctx context.Context) {
 
 // round runs the checks due at once and notes each result as it ends.
 func (s *Service) round(ctx context.Context, due []model.WorkerCheck) {
+	// Every check of the round runs from its start, so one that ends first
+	// proves nothing while the others still run.
+	s.update(func(b *checks.Board) {
+		for _, c := range due {
+			b.Begin(c)
+		}
+	})
 	var wg sync.WaitGroup
 	for _, c := range due {
-		s.update(func(b *checks.Board) { b.Begin(c) })
 		wg.Go(func() {
 			problem := s.run(ctx, c)
 			if ctx.Err() != nil {

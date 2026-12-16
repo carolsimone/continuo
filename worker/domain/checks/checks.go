@@ -103,7 +103,8 @@ func (b *Board) Begin(c model.WorkerCheck) {
 }
 
 // End notes the result r of a check that ended. Once every start-up check of
-// the board passed, the board is proven for good.
+// the board passed and none runs, the board is proven for good: a check that
+// runs again keeps its last result, which proves nothing until it ends.
 func (b *Board) End(r Result) {
 	r.Running = false
 	b.results[r.Check] = r
@@ -111,7 +112,7 @@ func (b *Board) End(r Result) {
 		return
 	}
 	for _, res := range b.results {
-		if !res.Passed {
+		if !res.Passed || res.Running {
 			return
 		}
 	}

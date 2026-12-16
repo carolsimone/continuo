@@ -187,3 +187,30 @@ func TestTheBlockerAllocatesNothing(t *testing.T) {
 	})
 	assert.Zero(t, allocs)
 }
+
+// A check that runs again keeps its last result, but the board is not proven
+// while it runs: a full re-check before the worker was ready proves the
+// board only once every check of it ended and passed.
+func TestTheBoardIsNotProvenWhileAStartUpCheckRuns(t *testing.T) {
+	b := checks.NewBoard()
+	for _, c := range checks.StartUpChecks() {
+		if c == model.WorkerCheckWarehouse {
+			b.End(checks.Fail(c, "cannot reach", at))
+			continue
+		}
+		b.End(checks.Pass(c, at))
+	}
+	require.False(t, b.Proven())
+	for _, c := range checks.StartUpChecks() {
+		b.Begin(c)
+	}
+	b.End(checks.Pass(model.WorkerCheckWarehouse, at))
+	assert.False(t, b.Proven(), "the other checks run again: their last passes prove nothing")
+	b.End(checks.Pass(model.WorkerCheckKubernetesPermissions, at))
+	b.End(checks.Fail(model.WorkerCheckImages, "cannot pull x", at))
+	b.End(checks.Pass(model.WorkerCheckQuota, at))
+	assert.False(t, b.Proven())
+	b.Begin(model.WorkerCheckImages)
+	b.End(checks.Pass(model.WorkerCheckImages, at))
+	assert.True(t, b.Proven())
+}

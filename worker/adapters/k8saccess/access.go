@@ -55,11 +55,12 @@ func (a *Access) Allowed(ctx context.Context, accesses []checks.Access) ([]bool,
 var countedResources = map[corev1.ResourceName]bool{"pods": true, "count/pods": true, "count/jobs.batch": true}
 
 // Quotas implements ports.KubernetesAccess: every limit on pods and Jobs of
-// the namespace's ResourceQuotas, ordered by quota and resource, with
-// Kubernetes' count of its use (none yet for a quota Kubernetes has not
-// counted), and the worker's own share: its Jobs, those of its attempts
-// (recipe.WorkerLabel) and its check Jobs (checks.JobLabel), and their
-// pods that are not finished, which Kubernetes counts against a pods quota.
+// the namespace's ResourceQuotas whose scopes match the worker's pods
+// (workerPodsMatch), ordered by quota and resource, with Kubernetes' count of
+// its use (none yet for a quota Kubernetes has not counted), and the worker's
+// own share: its Jobs, those of its attempts (recipe.WorkerLabel) and its
+// check Jobs (checks.JobLabel), and their pods: every one under count/pods,
+// and under pods those that have not ended, as Kubernetes counts them.
 func (a *Access) Quotas(ctx context.Context) ([]checks.Quota, error) {
 	quotas, err := a.clientset.CoreV1().ResourceQuotas(a.namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -67,6 +68,9 @@ func (a *Access) Quotas(ctx context.Context) ([]checks.Quota, error) {
 	}
 	var out []checks.Quota
 	for _, q := range quotas.Items {
+		if !limitsWorkerPods(q.Spec) {
+			continue
+		}
 		for name, hard := range q.Status.Hard {
 			if !countedResources[name] {
 				continue
@@ -88,7 +92,7 @@ func (a *Access) Quotas(ctx context.Context) ([]checks.Quota, error) {
 	slices.SortFunc(out, func(x, y checks.Quota) int {
 		return cmp.Or(cmp.Compare(x.Name, y.Name), cmp.Compare(x.Resource, y.Resource))
 	})
-	ownJobs, ownPods := int64(0), int64(0)
+	ownJobs, ownPods, ownUnended := int64(0), int64(0), int64(0)
 	for _, label := range []string{recipe.WorkerLabel, checks.JobLabel} {
 		own := metav1.ListOptions{LabelSelector: label + "=" + a.workerID}
 		jobs, err := a.clientset.BatchV1().Jobs(a.namespace).List(ctx, own)
@@ -100,17 +104,64 @@ func (a *Access) Quotas(ctx context.Context) ([]checks.Quota, error) {
 			return nil, fmt.Errorf("list the worker's pods: %w", err)
 		}
 		ownJobs += int64(len(jobs.Items))
+		ownPods += int64(len(pods.Items))
 		for _, p := range pods.Items {
 			if p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed {
-				ownPods++
+				ownUnended++
 			}
 		}
 	}
 	for i := range out {
-		out[i].Own = ownPods
-		if out[i].Resource == "count/jobs.batch" {
+		switch out[i].Resource {
+		case "count/jobs.batch":
 			out[i].Own = ownJobs
+		case "count/pods":
+			out[i].Own = ownPods
+		default:
+			out[i].Own = ownUnended
 		}
 	}
 	return out, nil
+}
+
+// limitsWorkerPods reports whether a quota of spec counts the worker's pods:
+// whether they match each of its scopes and each expression of its scope
+// selector.
+func limitsWorkerPods(spec corev1.ResourceQuotaSpec) bool {
+	for _, s := range spec.Scopes {
+		if !workerPodsMatch(corev1.ScopedResourceSelectorRequirement{ScopeName: s, Operator: corev1.ScopeSelectorOpExists}) {
+			return false
+		}
+	}
+	if spec.ScopeSelector != nil {
+		for _, e := range spec.ScopeSelector.MatchExpressions {
+			if !workerPodsMatch(e) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// workerPodsMatch reports whether the pods of the worker's Jobs match the
+// quota scope r, judged as Kubernetes judges a pod: they carry no pod-level
+// deadline (the deadline is the Job's), so they are not Terminating; no
+// resource requests or limits, so they are BestEffort; no priority class
+// name, so a PriorityClass scope matches them only through NotIn; and no
+// cross-namespace affinity. A scope Kubernetes does not know matches no pod.
+// A LimitRange that gives containers default requests, or a default
+// PriorityClass that admission names on the pod, is not seen.
+func workerPodsMatch(r corev1.ScopedResourceSelectorRequirement) bool {
+	switch r.ScopeName {
+	case corev1.ResourceQuotaScopeNotTerminating, corev1.ResourceQuotaScopeBestEffort:
+		return true
+	case corev1.ResourceQuotaScopePriorityClass:
+		switch r.Operator {
+		case corev1.ScopeSelectorOpIn:
+			return slices.Contains(r.Values, "")
+		case corev1.ScopeSelectorOpNotIn:
+			return !slices.Contains(r.Values, "")
+		}
+	}
+	return false
 }

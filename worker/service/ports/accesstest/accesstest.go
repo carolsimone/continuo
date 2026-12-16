@@ -30,6 +30,9 @@ type Namespace interface {
 	OwnJob(t testing.TB)
 	// OwnCheckJob creates one of the worker's check Jobs, with its running pod.
 	OwnCheckJob(t testing.TB)
+	// OwnFinishedJob creates a Job of one of the worker's attempts whose pod
+	// has ended and is not deleted yet.
+	OwnFinishedJob(t testing.TB)
 }
 
 // RunContract holds the namespace newNamespace builds, with no ResourceQuota
@@ -37,7 +40,8 @@ type Namespace interface {
 // access the worker needs is allowed under the chart's Role and one it does
 // not give is not; every limit on pods and Jobs of every ResourceQuota is
 // read with its use, and the worker's own Jobs and pods, its check Jobs'
-// included, are counted as its own.
+// included, are counted as its own: under count/pods every pod of the worker,
+// under pods only those that have not ended.
 func RunContract(t *testing.T, newNamespace func(t *testing.T) Namespace) {
 	ctx := context.Background()
 	t.Run("what the chart's Role gives is allowed, and nothing more", func(t *testing.T) {
@@ -67,14 +71,16 @@ func RunContract(t *testing.T, newNamespace func(t *testing.T) Namespace) {
 		n := newNamespace(t)
 		n.OwnJob(t)
 		n.OwnCheckJob(t)
-		n.Quota(t, "team", map[string]int64{"pods": 10, "count/jobs.batch": 20, "requests.cpu": 4},
-			map[string]int64{"pods": 3, "count/jobs.batch": 2})
+		n.OwnFinishedJob(t)
+		n.Quota(t, "team", map[string]int64{"pods": 10, "count/pods": 30, "count/jobs.batch": 20, "requests.cpu": 4},
+			map[string]int64{"pods": 3, "count/pods": 5, "count/jobs.batch": 4})
 		quotas, err := n.Quotas(ctx)
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []checks.Quota{
 			{Name: "team", Resource: "pods", Hard: 10, Used: 3, Own: 2},
-			{Name: "team", Resource: "count/jobs.batch", Hard: 20, Used: 2, Own: 2},
-		}, quotas, "a limit on CPU is no count of pods or Jobs")
+			{Name: "team", Resource: "count/pods", Hard: 30, Used: 5, Own: 3},
+			{Name: "team", Resource: "count/jobs.batch", Hard: 20, Used: 4, Own: 3},
+		}, quotas, "a limit on CPU is no count of pods or Jobs; a pod that ended counts against count/pods alone")
 	})
 }
 
@@ -86,7 +92,9 @@ type Fake struct {
 	allowed map[checks.Access]bool
 	quotas  []checks.Quota
 	ownJobs int64
-	fail    error
+	// ownEnded counts the worker's Jobs whose pod ended.
+	ownEnded int64
+	fail     error
 }
 
 var (
@@ -145,6 +153,9 @@ func (f *Fake) Quotas(context.Context) ([]checks.Quota, error) {
 	out := slices.Clone(f.quotas)
 	for i := range out {
 		out[i].Own = f.ownJobs
+		if out[i].Resource == "pods" {
+			out[i].Own = f.ownJobs - f.ownEnded
+		}
 	}
 	return out, nil
 }
@@ -166,6 +177,14 @@ func (f *Fake) OwnJob(testing.TB) { f.own() }
 
 // OwnCheckJob implements Namespace.
 func (f *Fake) OwnCheckJob(testing.TB) { f.own() }
+
+// OwnFinishedJob implements Namespace.
+func (f *Fake) OwnFinishedJob(testing.TB) {
+	f.own()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ownEnded++
+}
 
 // own counts one more Job of the worker's own, with its pod.
 func (f *Fake) own() {

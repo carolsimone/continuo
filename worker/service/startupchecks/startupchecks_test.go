@@ -196,3 +196,39 @@ func TestAKubernetesThatDoesNotAnswerFailsTheChecksThatAskIt(t *testing.T) {
 	assert.Equal(t, "cannot read the ResourceQuotas of namespace analytics: connection refused", r.result(model.WorkerCheckQuota).Problem)
 	assert.True(t, r.result(model.WorkerCheckWarehouse).Passed, "no project maps a warehouse login: nothing to check")
 }
+
+// Every check asked for again before the worker was ready runs to its end
+// before the board is proven: the checks that passed before prove nothing
+// while they run again.
+func TestARunAskedForBeforeTheWorkerIsReadyProvesNothingUntilItEnds(t *testing.T) {
+	r := newRig(t, "duckdb", "sales")
+	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
+		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, Roles: roles("sales"), RetryEvery: time.Hour, RecheckEvery: time.Hour},
+		r.jobs, r.access, slog.New(slog.DiscardHandler))
+	r.access.Fail(errors.New("the API server does not answer"))
+	r.run(t)
+	r.firstRun(t)
+	require.False(t, r.s.Board().Proven())
+	require.True(t, r.result(model.WorkerCheckImages).Passed)
+
+	r.access.Fail(nil)
+	release := r.jobs.Hold()
+	t.Cleanup(release)
+	r.jobs.Answer(func(rec recipe.Recipe) checkjobstest.Behaviour {
+		if rec.Job.Kind == "images" {
+			return checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"validation": {Waiting: "ErrImagePull: unauthorized"}}}
+		}
+		return checkjobstest.Behaviour{}
+	})
+	r.s.RunAgain()
+	require.Eventually(t, func() bool {
+		return r.result(model.WorkerCheckKubernetesPermissions).Passed && r.result(model.WorkerCheckQuota).Passed
+	}, wait, 5*time.Millisecond, "the checks that ask Kubernetes never passed again")
+	assert.True(t, r.result(model.WorkerCheckImages).Running)
+	assert.False(t, r.s.Board().Proven(), "the images run again: their earlier pass proves nothing")
+
+	release()
+	require.Eventually(t, func() bool { return !r.result(model.WorkerCheckImages).Running }, wait, 5*time.Millisecond)
+	assert.False(t, r.result(model.WorkerCheckImages).Passed)
+	assert.False(t, r.s.Board().Proven(), "the images failed in the run asked for")
+}
