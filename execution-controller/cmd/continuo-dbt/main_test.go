@@ -281,6 +281,23 @@ func TestRun_ASeedLoadRefusalIsMaskedOnTheTerminationMessage(t *testing.T) {
 	assert.Equal(t, "seed_load_refused: the row 3 holds [MASKED] and [MASKED] for loader", msg)
 }
 
+// A Secret that changes while dbt runs keeps its old value in dbt's
+// environment: a refusal quoting the old value is masked as well as one
+// quoting the new value.
+func TestRun_ARefusalQuotingASecretThatChangedWhileDbtRanIsMasked(t *testing.T) {
+	b := newBox(t)
+	secrets := filepath.Join(b.root, "secrets")
+	writeFiles(t, secrets, map[string]string{"warehouse/password": "old-pa55word-1"})
+	rotate := `printf new-pa55word-2 > "` + filepath.Join(secrets, "warehouse", "password") + `" && `
+
+	code, msg, out := b.run(t, []string{"--seed-load=trino"}, seedCommand,
+		"FAKE_SCRIPT="+rotate+fakeDbtRefusingTheLoad("the row 3 holds old-pa55word-1, then new-pa55word-2"), "FAKE_EXIT=1",
+		"DBT_TARGET_PATH="+filepath.Join(b.copyOf(), "target"), secretsRootForTest+"="+secrets)
+
+	assert.Equal(t, 3, code, out)
+	assert.Equal(t, "seed_load_refused: the row 3 holds [MASKED], then [MASKED]", msg)
+}
+
 // With no Secrets folder there is no value to mask, and the refusal is
 // written with only the extra patterns masked.
 func TestRun_ARefusalWithoutASecretsFolderIsMaskedWithThePatterns(t *testing.T) {
