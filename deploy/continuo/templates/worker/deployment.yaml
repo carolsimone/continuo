@@ -248,8 +248,10 @@ spec:
 # The worker's ServiceAccount. Its Role reaches exactly the worker's two
 # Secrets, by name: its identity Secret (get, update) and its registration
 # Secret (get), and no other Secret; its policy ConfigMap (get, list, watch),
-# by name, and no other ConfigMap; and the Jobs it runs attempts in, their
-# pods and the pods' logs, in the release namespace.
+# by name, and no other ConfigMap; the Jobs it runs attempts and its checks
+# in, their pods and the pods' logs; and the namespace's ResourceQuotas
+# (list), in the release namespace. The permissions check asks Kubernetes for
+# each grant with a SelfSubjectAccessReview, which every account may make.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -298,6 +300,11 @@ rules:
     resources: ["configmaps"]
     resourceNames: [{{ include "continuo.worker.policyConfigMapName" . | quote }}]
     verbs: ["get", "list", "watch"]
+  # The namespace's ResourceQuotas, which the quota check reads to see
+  # whether they leave room for the Job capacity the worker offers.
+  - apiGroups: [""]
+    resources: ["resourcequotas"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

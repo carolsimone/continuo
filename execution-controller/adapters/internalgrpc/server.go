@@ -6,6 +6,7 @@ package internalgrpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -13,8 +14,10 @@ import (
 
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/keepalive"
@@ -42,6 +45,7 @@ type Server struct {
 	workers    repository.WorkerStatusReader
 	output     *liveoutput.Service
 	reads      *logreads.Service
+	checks     ports.WorkerCheckRequests
 	logger     *slog.Logger
 	// stopping ends once Shutdown starts, and with it every watch the port
 	// serves, so a shutdown does not wait for watches to end on their own.
@@ -63,6 +67,13 @@ func WithLiveOutput(live *liveoutput.Service) Option {
 // UNIMPLEMENTED.
 func WithLogReads(reads *logreads.Service) Option {
 	return func(s *Server) { s.reads = reads }
+}
+
+// WithCheckRequests makes the port serve a person's requests that a worker
+// run its checks again (RunWorkerChecks) through requests. Without it
+// RunWorkerChecks is UNIMPLEMENTED.
+func WithCheckRequests(requests ports.WorkerCheckRequests) Option {
+	return func(s *Server) { s.checks = requests }
 }
 
 // NewServer listens on the TCP address addr (":50058"; port 0 picks a free
@@ -135,10 +146,42 @@ func (s *Server) ListWorkers(ctx context.Context, _ *executionv1.ListWorkersRequ
 			FromAddress: w.FromAddress, Version: w.Version,
 			ClockOffsetSeconds: w.ClockOffset.Seconds, ClockOffsetKnown: w.ClockOffset.Known,
 			HeldByInstance: w.Instance, Ready: w.Ready, FailedCheck: w.FailedCheck, Takeovers: w.Takeovers,
-			RenewedAt: timestampOrNil(w.RenewedAt),
+			RenewedAt: timestampOrNil(w.RenewedAt), Checks: checksToProto(w.Checks),
 		})
 	}
 	return resp, nil
+}
+
+// checksToProto is a worker's check results as the internal port carries
+// them: a time unset while its check has not run.
+func checksToProto(results []workerconn.CheckResult) []*executionv1.WorkerCheck {
+	out := make([]*executionv1.WorkerCheck, 0, len(results))
+	for _, r := range results {
+		out = append(out, &executionv1.WorkerCheck{Check: string(r.Check), Passed: r.Passed, Problem: r.Problem,
+			CheckedAt: timestampOrNil(r.CheckedAt), Running: r.Running})
+	}
+	return out
+}
+
+// RunWorkerChecks records a person's request that the worker run its checks
+// again; the instance that holds the worker's lease sends it RunChecks.
+func (s *Server) RunWorkerChecks(ctx context.Context, req *executionv1.RunWorkerChecksRequest) (*executionv1.RunWorkerChecksResponse, error) {
+	if s.checks == nil {
+		return nil, status.Error(codes.Unimplemented, "this execution-controller takes no check requests")
+	}
+	if req.GetTenantId() == "" || req.GetWorkerId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "a check request names a tenant and a worker")
+	}
+	id := workerconn.Identity{TenantID: req.GetTenantId(), WorkerID: req.GetWorkerId()}
+	if err := s.checks.Request(ctx, id); err != nil {
+		if errors.Is(err, ports.ErrWorkerUnknown) {
+			return nil, status.Errorf(codes.NotFound, "no worker %s of tenant %s", id.WorkerID, id.TenantID)
+		}
+		s.logger.Error("Recording a request that a worker run its checks again failed", "tenant", id.TenantID, "worker", id.WorkerID, "error", err)
+		return nil, status.Error(codes.Unavailable, "execution-controller could not record the request")
+	}
+	s.logger.Info("A person asked a worker to run its checks again", "tenant", id.TenantID, "worker", id.WorkerID)
+	return &executionv1.RunWorkerChecksResponse{}, nil
 }
 
 // timestampOrNil is t as a protobuf timestamp, unset for the zero time.

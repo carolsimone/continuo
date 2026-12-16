@@ -16,12 +16,45 @@ type ClockOffset struct {
 }
 
 // CheckReport is what a worker reports about itself after Hello, and again
-// whenever it changes: its readiness, the first start-up check that failed
-// (empty when none did) and its clock offset.
+// whenever it changes: its readiness, the first check that keeps it from
+// taking work (a worker_check word, empty while it is ready), its clock
+// offset, and the last result of each of its checks.
 type CheckReport struct {
 	Ready       bool
 	FailedCheck string
 	ClockOffset ClockOffset
+	Checks      []CheckResult
+}
+
+// CheckResult is the last result of one of a worker's checks, as the worker
+// reported it.
+type CheckResult struct {
+	// Check is a word of the worker_check vocabulary.
+	Check model.WorkerCheck
+	// Passed is true when the check passed the last time it ran.
+	Passed bool
+	// Problem says why the check failed, or why it has not run yet; empty
+	// when it passed.
+	Problem string
+	// CheckedAt is when the check last ended, zero until it ran once.
+	CheckedAt time.Time
+	// Running is true while the check runs.
+	Running bool
+}
+
+// CheckValue is the value continuo_worker_check exports for the check c of
+// a worker: 1 when its last result passed, 0 when it failed or has not run.
+// A check the worker did not report has no value.
+func (r CheckReport) CheckValue(c model.WorkerCheck) (float64, bool) {
+	for _, res := range r.Checks {
+		if res.Check == c {
+			if res.Passed {
+				return 1, true
+			}
+			return 0, true
+		}
+	}
+	return 0, false
 }
 
 // DisconnectReason is why a worker's connection ended, as the

@@ -12,6 +12,8 @@ import (
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/test/fakes"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -94,4 +96,64 @@ func TestListWorkers_AFailedReadIsUnavailable(t *testing.T) {
 	_, err := client.ListWorkers(context.Background(), &executionv1.ListWorkersRequest{})
 
 	assert.Equal(t, codes.Unavailable, status.Code(err))
+}
+
+// ListWorkers carries the last result of each of a worker's checks, a time
+// left unset while its check has not run.
+func TestListWorkers_CarriesEachChecksResult(t *testing.T) {
+	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	client := serve(t, statuses{at: at, rows: []workerconn.Status{
+		{Identity: workerconn.Identity{TenantID: "acme", WorkerID: "worker"}, CheckReport: workerconn.CheckReport{FailedCheck: "warehouse",
+			Checks: []workerconn.CheckResult{
+				{Check: pkgmodel.WorkerCheckKubernetesPermissions, Passed: true, CheckedAt: at},
+				{Check: pkgmodel.WorkerCheckWarehouse, Problem: "the login of sales (warehouse) cannot reach the warehouse", CheckedAt: at, Running: true},
+				{Check: pkgmodel.WorkerCheckQuota, Problem: "not checked yet"}}}},
+	}})
+
+	resp, err := client.ListWorkers(context.Background(), &executionv1.ListWorkersRequest{})
+
+	require.NoError(t, err)
+	got := resp.GetWorkers()[0].GetChecks()
+	require.Len(t, got, 3)
+	assert.Equal(t, []any{"kubernetes_permissions", true, "", at, false},
+		[]any{got[0].GetCheck(), got[0].GetPassed(), got[0].GetProblem(), got[0].GetCheckedAt().AsTime(), got[0].GetRunning()})
+	assert.Equal(t, []any{"warehouse", false, "the login of sales (warehouse) cannot reach the warehouse", true},
+		[]any{got[1].GetCheck(), got[1].GetPassed(), got[1].GetProblem(), got[1].GetRunning()})
+	assert.Nil(t, got[2].GetCheckedAt())
+}
+
+// RunWorkerChecks records the request for a worker execution-controller
+// knows, which the instance holding its lease then sends; an unknown worker
+// is NOT_FOUND and a request that names no worker INVALID_ARGUMENT.
+func TestRunWorkerChecks_RecordsTheRequest(t *testing.T) {
+	requests := fakes.NewFakeWorkerCheckRequests()
+	known := workerconn.Identity{TenantID: "acme", WorkerID: "worker"}
+	lease := requests.Connect(t, "ec-1", known)
+	srv, err := internalgrpc.NewServer("127.0.0.1:0", statuses{}, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		internalgrpc.WithCheckRequests(requests))
+	require.NoError(t, err)
+	go func() { _ = srv.Start() }()
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+	conn, err := grpc.NewClient(srv.Addr(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	client := executionv1.NewWorkerQueryClient(conn)
+
+	_, err = client.RunWorkerChecks(context.Background(), &executionv1.RunWorkerChecksRequest{TenantId: "acme", WorkerId: "worker"})
+	require.NoError(t, err)
+	taken, err := requests.TakeRequests(context.Background(), "ec-1", []workerconn.Lease{lease})
+	require.NoError(t, err)
+	assert.Equal(t, []workerconn.Identity{known}, taken)
+
+	_, err = client.RunWorkerChecks(context.Background(), &executionv1.RunWorkerChecksRequest{TenantId: "acme", WorkerId: "gone"})
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	_, err = client.RunWorkerChecks(context.Background(), &executionv1.RunWorkerChecksRequest{TenantId: "acme"})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+// A port given no check requests answers RunWorkerChecks UNIMPLEMENTED.
+func TestRunWorkerChecks_WithoutRequestsIsUnimplemented(t *testing.T) {
+	client := serve(t, statuses{})
+	_, err := client.RunWorkerChecks(context.Background(), &executionv1.RunWorkerChecksRequest{TenantId: "acme", WorkerId: "worker"})
+	assert.Equal(t, codes.Unimplemented, status.Code(err))
 }

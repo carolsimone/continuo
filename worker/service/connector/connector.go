@@ -14,12 +14,15 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/epoch"
 	"github.com/carolsimone/continuo/worker/domain/identity"
@@ -86,6 +89,9 @@ type Connector struct {
 	// worker not ready; one that always passes when the connector was given
 	// none.
 	bucket ports.Check
+	// startUp are the worker's start-up checks; none when the connector was
+	// given none.
+	startUp ports.StartUpChecks
 	// reads answers execution-controller's ReadLog; nil answers none.
 	reads ports.LogReads
 	// readSlots bounds the ReadLogs answered at once.
@@ -121,15 +127,20 @@ func WithAttempts(a ports.Attempts) Option { return func(c *Connector) { c.attem
 // of its own.
 func WithClock(gauge *clock.Gauge) Option { return func(c *Connector) { c.clock = gauge } }
 
-// WithPolicy reports the worker not ready, naming the check
-// ports.PolicyCheck, while p holds no policy file, in Hello and as soon as p
-// changes.
+// WithPolicy reports the worker not ready, naming the check policy_file,
+// while p holds no policy file, in Hello and as soon as p changes.
 func WithPolicy(p ports.Policy) Option { return func(c *Connector) { c.policy = p } }
 
-// WithBucketCheck reports the worker not ready, naming check, while check
-// fails (the customer's bucket cannot be written), in Hello and as soon as
-// it changes.
+// WithBucketCheck reports the worker not ready, naming the check log_bucket,
+// while check fails (the customer's bucket cannot be written), in Hello and
+// as soon as it changes, and runs it again when execution-controller asks
+// (RunChecks).
 func WithBucketCheck(check ports.Check) Option { return func(c *Connector) { c.bucket = check } }
+
+// WithStartUpChecks reports the results of the worker's start-up checks, in
+// Hello and as soon as one changes, and runs them again, with the bucket
+// check, when execution-controller asks (RunChecks).
+func WithStartUpChecks(sc ports.StartUpChecks) Option { return func(c *Connector) { c.startUp = sc } }
 
 // WithLogReads answers each ReadLog execution-controller sends with reads,
 // at most maxReads at once; one past them is answered that the worker reads
@@ -166,7 +177,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, bucket: passingCheck{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
+		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, bucket: passingCheck{}, startUp: noStartUpChecks{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
 		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}, stamps: &stamp.Keyring{}}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
@@ -566,12 +577,20 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 				c.takeCertificate(ctx, &renew, *m.Certificate)
 			case m.ReadLog != nil:
 				c.read(ctx, *m.ReadLog)
+			case m.RunChecks:
+				c.logger.Info("execution-controller asked the worker to run its checks again")
+				c.startUp.RunAgain()
+				c.bucket.RunAgain()
 			}
 		case <-c.policy.Changed():
 			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
 				told = now
 			}
 		case <-c.bucket.Changed():
+			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
+				told = now
+			}
+		case <-c.startUp.Changed():
 			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
 				told = now
 			}
@@ -705,14 +724,21 @@ func (c *Connector) open() (ports.Stream, error) {
 }
 
 // changed reports whether now differs from told enough to report: another
-// readiness or failed check, a first clock offset, or one that moved by
+// readiness, failed check or result of a check (a check that started, ended
+// or ran again), a first clock offset, or one that moved by
 // clockOffsetReportStep or more.
 func changed(told, now protocol.CheckResults) bool {
-	if told.Ready != now.Ready || told.FailedCheck != now.FailedCheck || told.ClockOffsetKnown != now.ClockOffsetKnown {
+	if told.Ready != now.Ready || told.FailedCheck != now.FailedCheck || told.ClockOffsetKnown != now.ClockOffsetKnown ||
+		!slices.EqualFunc(told.Results, now.Results, sameResult) {
 		return true
 	}
 	moved := now.ClockOffset - told.ClockOffset
 	return moved >= clockOffsetReportStep || moved <= -clockOffsetReportStep
+}
+
+// sameResult reports whether a and b say the same of a check.
+func sameResult(a, b checks.Result) bool {
+	return a.Check == b.Check && a.Passed == b.Passed && a.Problem == b.Problem && a.CheckedAt.Equal(b.CheckedAt) && a.Running == b.Running
 }
 
 // renewal is the state of the certificate renewal of one connection: the
@@ -790,29 +816,42 @@ func (c *Connector) noteClock(dbTime time.Time) protocol.CheckResults {
 	return c.checks(now)
 }
 
-// checks is the worker's check results while its clock reads r, its policy
-// file is as the policy port holds it and the customer's bucket as its check
-// says: not ready, naming ports.PolicyCheck, while it holds no file, else as
-// the clock says (checksOf), else not ready, naming the bucket check, while
-// that check fails.
+// checks is the worker's check results while its clock reads r: the start-up
+// checks as their service holds them, the customer's bucket as its check
+// says, the policy file as the policy port holds it and the clock, judged
+// together (checks.Judge).
 func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
-	checks := checksOf(r)
+	policyFile := checks.Pass(pkgmodel.WorkerCheckPolicyFile, time.Time{})
 	if _, err := c.policy.Current(); err != nil {
-		checks.Ready, checks.FailedCheck = false, ports.PolicyCheck
+		policyFile = checks.Fail(pkgmodel.WorkerCheckPolicyFile, err.Error(), time.Time{})
 	}
-	if checks.Ready && c.bucket.Problem() != nil {
-		checks.Ready, checks.FailedCheck = false, c.bucket.Name()
+	clockCheck := checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})
+	if r.Off() {
+		clockCheck = checks.Fail(pkgmodel.WorkerCheckClock, "the clock is "+r.String()+", more than "+workerprotocol.ClockOffsetLimit.String()+" off", time.Time{})
 	}
-	return checks
+	report := checks.Judge(c.startUp.Board(), c.bucket.Result(), policyFile, clockCheck)
+	return protocol.CheckResults{Ready: report.Ready, FailedCheck: string(report.Blocker.Check),
+		ClockOffset: r.Offset, ClockOffsetKnown: r.Known, Results: report.Results}
 }
 
 // passingCheck is the bucket check of a connector given none: it always
 // passes.
 type passingCheck struct{}
 
-func (passingCheck) Name() string             { return ports.BucketCheck }
-func (passingCheck) Problem() error           { return nil }
+func (passingCheck) Result() checks.Result {
+	return checks.Pass(pkgmodel.WorkerCheckLogBucket, time.Time{})
+}
 func (passingCheck) Changed() <-chan struct{} { return nil }
+func (passingCheck) RunAgain()                {}
+
+// noStartUpChecks are the start-up checks of a connector given none: there
+// is no check to report.
+type noStartUpChecks struct{}
+
+func (noStartUpChecks) Board() checks.Board       { return checks.ProvenBoard() }
+func (noStartUpChecks) Changed() <-chan struct{}  { return nil }
+func (noStartUpChecks) FirstRun() <-chan struct{} { return nil }
+func (noStartUpChecks) RunAgain()                 {}
 
 // noPolicy is the policy port of a connector given none: it holds no file,
 // so the worker reports itself not ready, as the attempt owner given none
@@ -824,13 +863,3 @@ func (noPolicy) Current() (policy.File, error) {
 }
 
 func (noPolicy) Changed() <-chan struct{} { return nil }
-
-// checksOf is the worker's check results while its clock reads r: not ready,
-// naming the clock check, while the clock is off.
-func checksOf(r clock.Reading) protocol.CheckResults {
-	checks := protocol.CheckResults{Ready: true, ClockOffset: r.Offset, ClockOffsetKnown: r.Known}
-	if r.Off() {
-		checks.Ready, checks.FailedCheck = false, clock.Check
-	}
-	return checks
-}

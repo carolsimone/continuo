@@ -117,3 +117,33 @@ func TestWorkerCollector_AFailedReadLeavesTheSeriesOut(t *testing.T) {
 		t.Error("a failed read failed the whole scrape")
 	}
 }
+
+// Whether each worker is ready, and the last result of each of its checks,
+// are exported as the worker last reported them: a passed check 1, a failed
+// one or one not run yet 0, and a check the worker did not report not at
+// all.
+func TestWorkerCollector_ExportsReadinessAndEachCheck(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reg := pkgmetrics.New("execution-controller")
+	NewWorkerCollector(reg, statuses{at: now, rows: []workerconn.Status{
+		{Identity: workerconn.Identity{TenantID: "acme", WorkerID: "worker"}, Connected: true, RenewedAt: now,
+			CheckReport: workerconn.CheckReport{Ready: false, FailedCheck: "warehouse", Checks: []workerconn.CheckResult{
+				{Check: pkgmodel.WorkerCheckKubernetesPermissions, Passed: true, CheckedAt: now},
+				{Check: pkgmodel.WorkerCheckWarehouse, Problem: "the login of sales (warehouse) cannot reach the warehouse", CheckedAt: now},
+				{Check: pkgmodel.WorkerCheckQuota, Problem: "not checked yet"}}}},
+		{Identity: workerconn.Identity{TenantID: "acme", WorkerID: "ready"}, RenewedAt: now, CheckReport: workerconn.CheckReport{Ready: true}},
+	}})
+
+	body := scrape(reg)
+
+	requireLines(t, body,
+		`continuo_worker_ready{component="execution-controller",tenant="acme",worker="worker"} 0`,
+		`continuo_worker_ready{component="execution-controller",tenant="acme",worker="ready"} 1`,
+		`continuo_worker_check{check="kubernetes_permissions",component="execution-controller",tenant="acme",worker="worker"} 1`,
+		`continuo_worker_check{check="warehouse",component="execution-controller",tenant="acme",worker="worker"} 0`,
+		`continuo_worker_check{check="quota",component="execution-controller",tenant="acme",worker="worker"} 0`,
+	)
+	if strings.Contains(body, `continuo_worker_check{check="images"`) || strings.Contains(body, `worker="ready"} 1`+"\n"+`continuo_worker_check{check=`) {
+		t.Errorf("a check the worker did not report is exported:\n%s", body)
+	}
+}

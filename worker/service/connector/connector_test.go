@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/clock"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -358,7 +360,9 @@ func TestAFirstStartRegistersOnceAndSaysHello(t *testing.T) {
 	hello := recvHello(t, s)
 
 	assert.Equal(t, protocol.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion},
-		RecipeVersions: []uint32{workerprotocol.RecipeVersion}, JobCapacity: 8, CheckResults: protocol.CheckResults{Ready: true}}, hello)
+		RecipeVersions: []uint32{workerprotocol.RecipeVersion}, JobCapacity: 8, CheckResults: protocol.CheckResults{Ready: true, Results: []checks.Result{
+			checks.Pass(pkgmodel.WorkerCheckLogBucket, time.Time{}), checks.Pass(pkgmodel.WorkerCheckPolicyFile, time.Time{}),
+			checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})}}}, hello)
 	assert.Equal(t, 1, h.carrier.registerCount())
 	stored, _ := h.store.Load(context.Background())
 	assert.NotEmpty(t, stored.Key)

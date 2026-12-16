@@ -1,0 +1,285 @@
+// Package startupchecks runs the worker's start-up checks: its Kubernetes
+// permissions, the images its Jobs run, the warehouse logins it maps and the
+// room its namespace's quota leaves (checks.StartUpChecks).
+//
+// Every check runs as the worker starts, all at once. Until every one has
+// passed at once (checks.Board.Proven), a check that failed runs again every
+// RetryEvery, and the worker takes no work; from then on every check runs
+// again every RecheckEvery, and a failed one is reported without stopping
+// work. A person's ask (RunAgain) runs every check at once, or right after the
+// run going on.
+package startupchecks
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/domain/checks"
+	"github.com/carolsimone/continuo/worker/domain/secretroles"
+	"github.com/carolsimone/continuo/worker/service/ports"
+)
+
+// Config is what the checks check, and how often.
+type Config struct {
+	// Namespace is the worker's namespace; Objects the objects it reaches
+	// there by name.
+	Namespace string
+	Objects   checks.Objects
+	// JobCapacity is the Job capacity the worker offers (WORKER_JOB_CAPACITY).
+	JobCapacity uint32
+	// Warehouse is the engine, the worker's id and continuo's images the
+	// check Jobs run; Roles the projects' secret roles (WORKER_SECRET_ROLES).
+	Warehouse checks.Warehouse
+	Roles     secretroles.Map
+	// RetryEvery is how often a failed check runs again while the worker has
+	// not been ready since it started. Default 1 minute.
+	RetryEvery time.Duration
+	// RecheckEvery is how often every check runs again once the worker has
+	// been ready. Default 4 hours.
+	RecheckEvery time.Duration
+	// JobsAtOnce is how many check Jobs run at once. Default 4.
+	JobsAtOnce int
+	// CallTimeout bounds the Kubernetes calls of the permissions and quota
+	// checks. Default 30 seconds.
+	CallTimeout time.Duration
+}
+
+func (c Config) withDefaults() Config {
+	if c.RetryEvery <= 0 {
+		c.RetryEvery = time.Minute
+	}
+	if c.RecheckEvery <= 0 {
+		c.RecheckEvery = 4 * time.Hour
+	}
+	if c.JobsAtOnce <= 0 {
+		c.JobsAtOnce = 4
+	}
+	if c.CallTimeout <= 0 {
+		c.CallTimeout = 30 * time.Second
+	}
+	return c
+}
+
+// Service runs the start-up checks; it implements ports.StartUpChecks.
+type Service struct {
+	cfg    Config
+	jobs   ports.CheckJobs
+	access ports.KubernetesAccess
+	logger *slog.Logger
+	now    func() time.Time
+	// slots bounds the check Jobs that run at once.
+	slots chan struct{}
+
+	mu      sync.Mutex
+	board   checks.Board
+	changed chan struct{}
+	again   chan struct{}
+	first   chan struct{}
+}
+
+var _ ports.StartUpChecks = (*Service)(nil)
+
+// New returns a Service whose checks run their check Jobs through jobs and ask
+// Kubernetes through access.
+func New(cfg Config, jobs ports.CheckJobs, access ports.KubernetesAccess, logger *slog.Logger) *Service {
+	cfg = cfg.withDefaults()
+	return &Service{cfg: cfg, jobs: jobs, access: access, logger: logger, now: time.Now,
+		slots: make(chan struct{}, cfg.JobsAtOnce), board: checks.NewBoard(),
+		changed: make(chan struct{}, 1), again: make(chan struct{}, 1), first: make(chan struct{})}
+}
+
+// Board implements ports.StartUpChecks.
+func (s *Service) Board() checks.Board {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.board.Clone()
+}
+
+// Changed implements ports.StartUpChecks.
+func (s *Service) Changed() <-chan struct{} { return s.changed }
+
+// FirstRun implements ports.StartUpChecks.
+func (s *Service) FirstRun() <-chan struct{} { return s.first }
+
+// RunAgain implements ports.StartUpChecks.
+func (s *Service) RunAgain() {
+	select {
+	case s.again <- struct{}{}:
+	default:
+	}
+}
+
+// Run deletes the check Jobs a worker that stopped left, runs every check,
+// and then runs them again as the package says, until ctx ends.
+func (s *Service) Run(ctx context.Context) {
+	if err := s.jobs.DeleteCheckJobs(ctx); err != nil && ctx.Err() == nil {
+		s.logger.Warn("Deleting the check Jobs an earlier worker left failed; each ends at its own deadline", "error", err)
+	}
+	s.round(ctx, checks.StartUpChecks())
+	close(s.first)
+	for {
+		board := s.Board()
+		wait, due := s.cfg.RecheckEvery, checks.StartUpChecks()
+		if !board.Proven() {
+			wait, due = s.cfg.RetryEvery, board.Failed()
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-s.again:
+			timer.Stop()
+			due = checks.StartUpChecks()
+			s.logger.Info("Running every start-up check again, as a person asked")
+		case <-timer.C:
+		}
+		s.round(ctx, due)
+	}
+}
+
+// round runs the checks due at once and notes each result as it ends.
+func (s *Service) round(ctx context.Context, due []model.WorkerCheck) {
+	var wg sync.WaitGroup
+	for _, c := range due {
+		s.update(func(b *checks.Board) { b.Begin(c) })
+		wg.Go(func() {
+			problem := s.run(ctx, c)
+			if ctx.Err() != nil {
+				return
+			}
+			s.end(c, problem)
+		})
+	}
+	wg.Wait()
+}
+
+// end notes the result of check c, whose problem is empty when it passed,
+// and logs what changed.
+func (s *Service) end(c model.WorkerCheck, problem string) {
+	r := checks.Pass(c, s.now())
+	if problem != "" {
+		r = checks.Fail(c, problem, r.CheckedAt)
+	}
+	var was checks.Result
+	var proven, nowProven bool
+	s.update(func(b *checks.Board) {
+		for _, res := range b.Results() {
+			if res.Check == c {
+				was = res
+			}
+		}
+		proven = b.Proven()
+		b.End(r)
+		nowProven = b.Proven()
+	})
+	switch {
+	case problem != "" && proven:
+		s.logger.Error("A start-up check failed; the worker keeps taking work, and the check runs again later", "check", string(c), "problem", problem)
+	case problem != "":
+		s.logger.Warn("A start-up check failed; the worker takes no work until it passes", "check", string(c), "problem", problem,
+			"again_in", s.cfg.RetryEvery.String())
+	case !was.Passed && was.Problem != checks.NotCheckedYet:
+		s.logger.Info("A start-up check passes again", "check", string(c))
+	}
+	if nowProven && !proven {
+		s.logger.Info("Every start-up check passed; the worker takes work")
+	}
+}
+
+// update changes the board under the lock and signals the change.
+func (s *Service) update(change func(*checks.Board)) {
+	s.mu.Lock()
+	change(&s.board)
+	s.mu.Unlock()
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
+}
+
+// run runs check c and returns its problem, empty when it passed.
+func (s *Service) run(ctx context.Context, c model.WorkerCheck) string {
+	switch c {
+	case model.WorkerCheckKubernetesPermissions:
+		return s.permissions(ctx)
+	case model.WorkerCheckImages:
+		return checks.ImagesProblem(s.runJob(ctx, checks.ImagesJob(s.cfg.Warehouse.Images)))
+	case model.WorkerCheckWarehouse:
+		return s.warehouse(ctx)
+	case model.WorkerCheckQuota:
+		return s.quota(ctx)
+	}
+	return "the worker knows no such start-up check"
+}
+
+// permissions asks Kubernetes whether the worker may do what it does in its
+// namespace.
+func (s *Service) permissions(ctx context.Context) string {
+	cctx, cancel := context.WithTimeout(ctx, s.cfg.CallTimeout)
+	defer cancel()
+	needed := checks.Needed(s.cfg.Objects)
+	allowed, err := s.access.Allowed(cctx, needed)
+	if err != nil {
+		return "cannot ask Kubernetes what the worker may do: " + err.Error()
+	}
+	return checks.PermissionsProblem(s.cfg.Namespace, needed, allowed)
+}
+
+// quota reads the namespace's ResourceQuotas.
+func (s *Service) quota(ctx context.Context) string {
+	cctx, cancel := context.WithTimeout(ctx, s.cfg.CallTimeout)
+	defer cancel()
+	quotas, err := s.access.Quotas(cctx)
+	if err != nil {
+		return "cannot read the ResourceQuotas of namespace " + s.cfg.Namespace + ": " + err.Error()
+	}
+	return checks.QuotaProblem(quotas, s.cfg.JobCapacity)
+}
+
+// warehouse signs in with every warehouse login the worker maps and, when
+// the plan says so, proves that they share the candidate schemas.
+func (s *Service) warehouse(ctx context.Context) string {
+	plan := checks.PlanWarehouse(s.cfg.Warehouse, checks.Logins(s.cfg.Roles))
+	var create, drop checks.JobOutcome
+	read := false
+	if plan.Shared {
+		create = s.runJob(ctx, plan.CreateJob())
+		read = plan.Created(create)
+	}
+	logins := make([]checks.JobOutcome, plan.Logins())
+	var wg sync.WaitGroup
+	for i := range logins {
+		wg.Go(func() { logins[i] = s.runJob(ctx, plan.LoginJob(i, read)) })
+	}
+	wg.Wait()
+	if plan.Shared {
+		// The schema is dropped after every try: a build that failed may
+		// have left part of it.
+		drop = s.runJob(ctx, plan.DropJob())
+	}
+	return plan.WarehouseProblem(create, logins, drop)
+}
+
+// runJob runs the check Job r once a slot is free.
+func (s *Service) runJob(ctx context.Context, r recipe.Recipe) checks.JobOutcome {
+	select {
+	case s.slots <- struct{}{}:
+	case <-ctx.Done():
+		return checks.JobOutcome{Problem: "was not run: the worker stops"}
+	}
+	defer func() { <-s.slots }()
+	o, err := s.jobs.RunCheckJob(ctx, r)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return checks.JobOutcome{Problem: "was not run to its end: the worker stops"}
+		}
+		return checks.JobOutcome{Problem: "could not run: " + err.Error()}
+	}
+	return o
+}

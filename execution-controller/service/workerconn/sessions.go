@@ -35,6 +35,13 @@ type Sessions struct {
 	// again asks Run for one more renewal at once: a connection took its
 	// lease while a renewal ran, so that renewal could not see it.
 	again chan struct{}
+	// checkRequests are the requests that a worker run its checks again,
+	// which Run takes for the connections this instance holds when
+	// checkSignal wakes, at each renewal and when a connection opens
+	// (checksDue).
+	checkRequests ports.WorkerCheckRequests
+	checkSignal   ports.CheckRequestSignal
+	checksDue     chan struct{}
 
 	mu   sync.Mutex
 	held map[domain.Identity]*Connection
@@ -55,6 +62,9 @@ type Connection struct {
 	wake chan struct{}
 	// reads holds the reads of logs to send the worker.
 	reads chan domain.LogRead
+	// checks holds at most one request that the worker run its checks
+	// again.
+	checks chan struct{}
 }
 
 // readQueue is how many reads of logs wait for one connection to send them;
@@ -63,7 +73,19 @@ type Connection struct {
 const readQueue = 16
 
 func newConnection(l domain.Lease) *Connection {
-	return &Connection{Lease: l, lost: make(chan domain.Loss, 1), wake: make(chan struct{}, 1), reads: make(chan domain.LogRead, readQueue)}
+	return &Connection{Lease: l, lost: make(chan domain.Loss, 1), wake: make(chan struct{}, 1), reads: make(chan domain.LogRead, readQueue),
+		checks: make(chan struct{}, 1)}
+}
+
+// Checks receives a signal when a person asked the worker to run its checks
+// again, to send it RunChecks.
+func (c *Connection) Checks() <-chan struct{} { return c.checks }
+
+func (c *Connection) askChecks() {
+	select {
+	case c.checks <- struct{}{}:
+	default:
+	}
 }
 
 // Reads receives the reads of logs to send the worker (ReadLog).
@@ -106,11 +128,18 @@ func WithIntents(sender ports.WorkerIntentSender, signal ports.IntentSignal) Opt
 	return func(s *Sessions) { s.sender, s.intents = sender, signal }
 }
 
+// WithCheckRequests sends each held connection's worker the requests that it
+// run its checks again (requests), taking them whenever signal wakes, at each
+// renewal and when a connection opens.
+func WithCheckRequests(requests ports.WorkerCheckRequests, signal ports.CheckRequestSignal) Option {
+	return func(s *Sessions) { s.checkRequests, s.checkSignal = requests, signal }
+}
+
 // NewSessions returns the Sessions of the execution-controller instance
 // named instance, which judges each Hello with judge.
 func NewSessions(repo repository.WorkerConnectionRepository, judge domain.Judge, instance string, logger *slog.Logger, opts ...Option) *Sessions {
 	s := &Sessions{repo: repo, judge: judge, instance: instance, logger: logger, local: time.Now,
-		again: make(chan struct{}, 1), held: map[domain.Identity]*Connection{}}
+		again: make(chan struct{}, 1), checksDue: make(chan struct{}, 1), held: map[domain.Identity]*Connection{}}
 	for _, o := range opts {
 		o(s)
 	}
@@ -164,6 +193,11 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 		case s.again <- struct{}{}:
 		default:
 		}
+	}
+	// A request made while the worker had no connection goes on this one.
+	select {
+	case s.checksDue <- struct{}{}:
+	default:
 	}
 	return conn, nil, nil
 }
@@ -226,25 +260,33 @@ func (s *Sessions) Renew(ctx context.Context) error {
 // whenever the removal signal wakes and when Open asks for one more renewal,
 // and wakes every held connection whenever the intent signal wakes, until
 // ctx ends. A failed renewal is logged and tried again at the next
-// interval: a lease lasts three intervals.
+// interval: a lease lasts three intervals. After each renewal, whenever the
+// check request signal wakes and when a connection opened, it takes the
+// requests that a held worker run its checks again.
 func (s *Sessions) Run(ctx context.Context) error {
 	ticker := time.NewTicker(workerprotocol.HeartbeatInterval)
 	defer ticker.Stop()
-	var removals, intents <-chan struct{}
+	var removals, intents, checkRequests <-chan struct{}
 	if s.removals != nil {
 		removals = s.removals.Wake()
 	}
 	if s.intents != nil {
 		intents = s.intents.Wake()
 	}
-	renew := true
+	if s.checkSignal != nil {
+		checkRequests = s.checkSignal.Wake()
+	}
+	renew, takeChecks := true, true
 	for {
 		if renew {
 			if err := s.Renew(ctx); err != nil && ctx.Err() == nil {
 				s.logger.Error("Worker lease renewal failed", "instance", s.instance, "error", err)
 			}
 		}
-		renew = true
+		if takeChecks {
+			s.TakeCheckRequests(ctx)
+		}
+		renew, takeChecks = true, true
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -253,7 +295,47 @@ func (s *Sessions) Run(ctx context.Context) error {
 		case <-s.again:
 		case <-intents:
 			s.WakeAll()
+			renew, takeChecks = false, false
+		case <-checkRequests:
 			renew = false
+		case <-s.checksDue:
+			renew = false
+		}
+	}
+}
+
+// TakeCheckRequests takes the requests that a worker whose connection this
+// instance holds run its checks again, and signals each such connection to
+// send RunChecks. A request taken for a connection that closes before it
+// sends RunChecks is not sent again: the person sees the checks' times did
+// not move, and asks again. A failed read is logged and tried again at the
+// next renewal.
+func (s *Sessions) TakeCheckRequests(ctx context.Context) {
+	if s.checkRequests == nil {
+		return
+	}
+	s.mu.Lock()
+	held := make([]domain.Lease, 0, len(s.held))
+	for _, c := range s.held {
+		held = append(held, c.Lease)
+	}
+	s.mu.Unlock()
+	if len(held) == 0 {
+		return
+	}
+	ids, err := s.checkRequests.TakeRequests(ctx, s.instance, held)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.Error("Taking the requests that workers run their checks again failed", "instance", s.instance, "error", err)
+		}
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		if c, ok := s.held[id]; ok {
+			c.askChecks()
+			s.logger.Info("A person asked the worker to run its checks again", "tenant", id.TenantID, "worker", id.WorkerID)
 		}
 	}
 }

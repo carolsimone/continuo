@@ -13,7 +13,9 @@
 //
 // Run as "worker stage-in" or "worker stage-out", the same binary is the
 // stage step of a Job's pod (adapters/stage): it moves the files its
-// environment lists through the worker's file port, and exits.
+// environment lists through the worker's file port, and exits. Run as "worker
+// check-sql <folder> <schema>", it writes the SQL the warehouse check's Jobs
+// build from, and exits.
 package main
 
 import (
@@ -31,6 +33,7 @@ import (
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/lifecycle"
 	"github.com/carolsimone/continuo/pkg/liveness"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
@@ -40,6 +43,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/fileserver"
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
 	"github.com/carolsimone/continuo/worker/adapters/http"
+	"github.com/carolsimone/continuo/worker/adapters/k8saccess"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/adapters/k8spolicy"
 	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
@@ -47,6 +51,7 @@ import (
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/adapters/stage"
 	"github.com/carolsimone/continuo/worker/config"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/domain/stamp"
@@ -56,7 +61,7 @@ import (
 	"github.com/carolsimone/continuo/worker/service/files"
 	"github.com/carolsimone/continuo/worker/service/liveoutput"
 	"github.com/carolsimone/continuo/worker/service/logreads"
-	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/startupchecks"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -155,7 +160,7 @@ func main() {
 		logger.Error("Failed to watch the policy ConfigMap", "config_map", cfg.PolicyConfigMap, "error", err)
 		os.Exit(1)
 	}
-	liveReg.AddDependencyProbe(ports.PolicyCheck, time.Second, func(context.Context) error {
+	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckPolicyFile), time.Second, func(context.Context) error {
 		_, err := policies.Current()
 		return err
 	})
@@ -176,7 +181,26 @@ func main() {
 	}
 	copies := bucketlogs.New(bucketlogs.Config{}, jobs, bucket, logSpool, logger)
 	lifecycleManager.Go(func() { copies.Run(ctx) })
-	liveReg.AddDependencyProbe(ports.BucketCheck, time.Second, func(context.Context) error { return copies.Problem() })
+	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckLogBucket), time.Second, func(context.Context) error { return copies.Problem() })
+	// The start-up checks: the worker's Kubernetes permissions, continuo's
+	// images, the warehouse logins it maps and its namespace's quota, each in
+	// check Jobs or calls of its own. Until every one has passed at once the
+	// worker takes no work, and /ready lists each that keeps it from it.
+	startUp := startupchecks.New(startupchecks.Config{Namespace: cfg.Namespace,
+		Objects:     checks.Objects{IdentitySecret: cfg.IdentitySecret, RegistrationSecret: cfg.RegistrationSecret, PolicyConfigMap: cfg.PolicyConfigMap},
+		JobCapacity: cfg.JobCapacity,
+		Warehouse: checks.Warehouse{Engine: cfg.WarehouseEngine, WorkerID: cfg.WorkerID,
+			Images: checks.Images{Worker: cfg.Image, ContinuoDbt: cfg.Rules.ContinuoDbt, Validation: cfg.ValidationImage}},
+		Roles: cfg.Rules.SecretRoles}, jobs, k8saccess.New(clientset, cfg.Namespace, cfg.WorkerID), logger)
+	lifecycleManager.Go(func() { startUp.Run(ctx) })
+	for _, c := range checks.StartUpChecks() {
+		liveReg.AddDependencyProbe(string(c), time.Second, func(context.Context) error {
+			if report := checks.Judge(startUp.Board()); !report.Ready && report.Blocker.Check == c {
+				return errors.New(report.Blocker.Problem)
+			}
+			return nil
+		})
+	}
 	// The connector notes each heartbeat's clock offset on gauge, and the owner
 	// refuses every Run with clock_off while it is more than
 	// workerprotocol.ClockOffsetLimit off.
@@ -186,7 +210,7 @@ func main() {
 	observed := workermetrics.New(metricsReg)
 	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger, attempts.WithClock(gauge),
 		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithRefusals(observed),
-		attempts.WithLogCopies(copies), attempts.WithBucketCheck(copies),
+		attempts.WithLogCopies(copies), attempts.WithBucketCheck(copies), attempts.WithStartUpChecks(startUp),
 		// The local record is written whatever LOG_LEVEL says: a company's
 		// security tools read every line of it.
 		attempts.WithRecord(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))))
@@ -202,7 +226,7 @@ func main() {
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
 		connector.WithObserver(observed), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge),
-		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithBucketCheck(copies),
+		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithBucketCheck(copies), connector.WithStartUpChecks(startUp),
 		connector.WithLogReads(logreads.New(bucket, logSpool, logger)))
 	// The files the Jobs read and write move through the worker: the copies
 	// of the inputs that never change, and the outputs it holds until it hands
@@ -258,9 +282,9 @@ func main() {
 	logger.Info("worker component stopped")
 }
 
-// runStep runs the stage step a Job's pod names, and returns its exit code:
-// 0 once it moved its files, 1 when it failed, and 2 for a step this binary
-// does not know.
+// runStep runs the step a Job's pod names, and returns its exit code: 0 once
+// it moved its files, or wrote the warehouse check's SQL (check-sql), 1 when
+// it failed, and 2 for a step this binary does not know.
 func runStep(step string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -270,8 +294,10 @@ func runStep(step string) int {
 		err = stage.In(ctx, os.Stdout)
 	case "stage-out":
 		err = stage.Out(ctx, os.Stdout)
+	case "check-sql":
+		err = stage.CheckSQL(os.Args[2:])
 	default:
-		_, _ = fmt.Fprintf(os.Stderr, "worker: unknown step %q; run with no argument, or as stage-in or stage-out\n", step)
+		_, _ = fmt.Fprintf(os.Stderr, "worker: unknown step %q; run with no argument, or as stage-in, stage-out or check-sql\n", step)
 		return 2
 	}
 	if err != nil {

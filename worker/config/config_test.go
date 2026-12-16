@@ -38,6 +38,8 @@ func setRequired(t *testing.T) {
 	t.Setenv("WORKER_SECRET_ROLES", "")
 	t.Setenv("WORKER_POLICY_CONFIGMAP", "continuo-worker-policy")
 	t.Setenv("WORKER_LOG_BUCKET", "acme-continuo-logs")
+	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0@sha256:9d07")
+	t.Setenv("WAREHOUSE_ENGINE", "postgres")
 	for _, key := range []string{"WORKER_LOG_PREFIX", "S3_ENDPOINT_URL", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
 		"AWS_ACCESS_KEY_ID_FILE", "AWS_SECRET_ACCESS_KEY_FILE"} {
 		t.Setenv(key, "")
@@ -709,4 +711,33 @@ func TestLoad_RefusesMaskingPatternsMaskCannotHonour(t *testing.T) {
 		require.Len(t, v.Missing(), 1, bad)
 		assert.Contains(t, v.Missing()[0], "WORKER_MASK_PATTERNS", bad)
 	}
+}
+
+func TestLoad_ReadsTheValidationImageAndTheEngine(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WAREHOUSE_ENGINE", "trino")
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	assert.Empty(t, v.Missing())
+	assert.Equal(t, "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0@sha256:9d07", cfg.ValidationImage)
+	assert.Equal(t, "trino", cfg.WarehouseEngine)
+}
+
+// The worker stops at startup without the image its checks run or the engine
+// they check, and on an engine it does not know, rather than check the
+// warehouse as another engine.
+func TestLoad_RefusesNoValidationImageAndAnEngineItDoesNotKnow(t *testing.T) {
+	setRequired(t)
+	t.Setenv("VALIDATION_IMAGE", "")
+	t.Setenv("WAREHOUSE_ENGINE", "")
+	v := &pkgconfig.Validator{}
+	config.Load(v)
+	assert.Contains(t, v.Missing(), "VALIDATION_IMAGE")
+	assert.Contains(t, v.Missing(), "WAREHOUSE_ENGINE")
+
+	setRequired(t)
+	t.Setenv("WAREHOUSE_ENGINE", "snowflake")
+	v = &pkgconfig.Validator{}
+	config.Load(v)
+	assert.Equal(t, []string{`WAREHOUSE_ENGINE (invalid value "snowflake": expected one of postgres, trino, duckdb)`}, v.Missing())
 }

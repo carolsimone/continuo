@@ -561,6 +561,13 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			default:
 				log.Warn("Worker sent a message this protocol does not expect now", "message", fmt.Sprintf("%T", m.GetBody()))
 			}
+		case <-conn.Checks():
+			if !lost() {
+				log.Info("Asking the worker to run its checks again")
+				if !queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_RunChecks{RunChecks: &workerv1.RunChecks{}}}) {
+					return endedFor(domain.DisconnectStoppedReading)
+				}
+			}
 		case r := <-conn.Reads():
 			if !lost() && !queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_ReadLog{
 				ReadLog: &workerv1.ReadLog{Request: r.Request, Attempt: r.Attempt.String(), Location: r.Location}}}) {
@@ -661,18 +668,41 @@ func (s *Server) report(ctx context.Context, log *slog.Logger, conn *workerconn.
 		return false
 	}
 	log.Info("Worker reported its checks", "ready", r.Ready, "failed_check", r.FailedCheck,
-		"clock_offset_seconds", r.ClockOffset.Seconds, "clock_offset_known", r.ClockOffset.Known)
+		"clock_offset_seconds", r.ClockOffset.Seconds, "clock_offset_known", r.ClockOffset.Known, "failed_checks", failedChecks(r))
 	return true
 }
 
 // checksFromProto reads c: its clock offset is unknown when the worker has
-// measured none.
+// measured none, and a result's time is zero while its check has not run. A
+// result that names no check of the worker_check vocabulary is left out.
 func checksFromProto(c *workerv1.CheckResults) domain.CheckReport {
 	r := domain.CheckReport{Ready: c.GetReady(), FailedCheck: c.GetFailedCheck()}
 	if c.GetClockOffset() != nil {
 		r.ClockOffset = domain.ClockOffset{Seconds: c.GetClockOffset().AsDuration().Seconds(), Known: true}
 	}
+	for _, res := range c.GetResults() {
+		check := model.WorkerCheck(res.GetCheck())
+		if !check.IsValid() {
+			continue
+		}
+		out := domain.CheckResult{Check: check, Passed: res.GetPassed(), Problem: res.GetProblem(), Running: res.GetRunning()}
+		if res.GetCheckedAt() != nil {
+			out.CheckedAt = res.GetCheckedAt().AsTime()
+		}
+		r.Checks = append(r.Checks, out)
+	}
 	return r
+}
+
+// failedChecks names the checks of r whose last result failed.
+func failedChecks(r domain.CheckReport) []string {
+	var out []string
+	for _, c := range r.Checks {
+		if !c.Passed {
+			out = append(out, string(c.Check))
+		}
+	}
+	return out
 }
 
 // countTakeover counts a takeover of the worker id names and logs the source

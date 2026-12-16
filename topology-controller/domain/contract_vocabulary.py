@@ -157,6 +157,17 @@ class WorkerRefusal(StrEnum):
     NOT_READY = "not_ready"
 
 
+class WorkerCheck(StrEnum):
+    """One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse and quota are start-up checks: each keeps the worker from taking work until it has passed once since the worker started, and a later failure is reported without stopping work. log_bucket, policy_file and clock keep the worker from taking work whenever they fail."""
+    KUBERNETES_PERMISSIONS = "kubernetes_permissions"
+    IMAGES = "images"
+    WAREHOUSE = "warehouse"
+    QUOTA = "quota"
+    LOG_BUCKET = "log_bucket"
+    POLICY_FILE = "policy_file"
+    CLOCK = "clock"
+
+
 class SecretRole(StrEnum):
     """What a container of a recipe needs a Secret for. A recipe names a container's roles, never a Secret, except an api_secret's; the worker's settings (WORKER_SECRET_ROLES, the chart's worker.secretRoles) map each project's roles to the Secrets the worker attaches by name and never reads. Travels as the `name` of each role of a container in the recipe (pkg/recipe, pkg/proto/worker/v1)."""
     WAREHOUSE = "warehouse"

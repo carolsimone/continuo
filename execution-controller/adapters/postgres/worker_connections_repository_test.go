@@ -10,6 +10,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -549,4 +550,38 @@ func TestWorkerConnections_TakeRecordsTheJobCapacityTheWorkerOffers(t *testing.T
 		require.NoError(t, err)
 		assert.Equal(t, c.want, offered(), "a Hello offering %d", c.hello)
 	}
+}
+
+// The check results of a Hello are stored when its connection takes the
+// lease, each check's with its time and a check not run with none, and a
+// report replaces them; Statuses reads them back in order.
+func TestWorkerConnections_TakeAndReportStoreTheCheckResults(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	first := []workerconn.CheckResult{
+		{Check: pkgmodel.WorkerCheckKubernetesPermissions, Passed: true, CheckedAt: at},
+		{Check: pkgmodel.WorkerCheckWarehouse, Problem: "not checked yet", Running: true},
+	}
+	lease, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1",
+		CheckReport: workerconn.CheckReport{FailedCheck: "warehouse", Checks: first}}, 45*time.Second)
+	require.NoError(t, err)
+	statuses, _, err := repo.Statuses(ctx)
+	require.NoError(t, err)
+	require.Len(t, statuses, 1)
+	assert.Equal(t, first, statuses[0].Checks)
+
+	then := []workerconn.CheckResult{{Check: pkgmodel.WorkerCheckWarehouse, Passed: true, CheckedAt: at.Add(time.Minute)}}
+	require.NoError(t, repo.Report(ctx, "ec-1", lease, workerconn.CheckReport{Ready: true, Checks: then}))
+	statuses, _, err = repo.Statuses(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, then, statuses[0].Checks)
+	assert.True(t, statuses[0].Ready)
+
+	require.NoError(t, repo.Report(ctx, "ec-1", lease, workerconn.CheckReport{Ready: true}))
+	statuses, _, err = repo.Statuses(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, statuses[0].Checks, "a report of no check stores none")
 }

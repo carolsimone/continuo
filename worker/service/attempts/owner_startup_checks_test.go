@@ -1,0 +1,106 @@
+package attempts_test
+
+import (
+	"context"
+	"log/slog"
+	"testing"
+	"time"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/domain/checks"
+	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/carolsimone/continuo/worker/service/ports/accesstest"
+	"github.com/carolsimone/continuo/worker/service/ports/checkjobstest"
+	"github.com/carolsimone/continuo/worker/service/startupchecks"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var checkObjects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy"}
+
+// startUpChecks returns the worker's start-up checks over fakes, whose check
+// Jobs answer as jobs says; they start running at once, until the test ends.
+func startUpChecks(t *testing.T, jobs *checkjobstest.Fake, retry time.Duration) *startupchecks.Service {
+	t.Helper()
+	s := startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: checkObjects, JobCapacity: 8,
+		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "worker", Images: checks.Images{Worker: "w@sha256:1", ContinuoDbt: "d@sha256:2",
+			Validation: "v@sha256:3"}},
+		RetryEvery: retry, RecheckEvery: time.Hour}, jobs, accesstest.NewFake(checkObjects), slog.New(slog.DiscardHandler))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return s
+}
+
+// While a start-up check fails before the worker was ready, every new Run is
+// refused not_ready, naming the check and its problem, and no Job is
+// created; once the check passes, the next Run is taken.
+func TestARunIsRefusedNotReadyWhileAStartUpCheckFails(t *testing.T) {
+	jobs := checkjobstest.NewFake()
+	failing := true
+	jobs.Answer(func(r recipe.Recipe) checkjobstest.Behaviour {
+		if r.Job.Kind == "images" && failing {
+			return checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"validation": {Waiting: "ErrImagePull: unauthorized"}}}
+		}
+		return checkjobstest.Behaviour{}
+	})
+	checksSvc := startUpChecks(t, jobs, 50*time.Millisecond)
+	<-checksSvc.FirstRun()
+	r := startWith(t, newFakeJobs(), attempts.Config{}, attempts.WithStartUpChecks(checksSvc))
+
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
+	assert.Equal(t, "worker not ready, check images failed: cannot pull or start v@sha256:3: ErrImagePull: unauthorized", rec.PlatformText)
+	assert.Zero(t, r.jobs.creates)
+
+	jobs.Answer(func(recipe.Recipe) checkjobstest.Behaviour { return checkjobstest.Behaviour{} })
+	require.Eventually(t, func() bool { return checksSvc.Board().Proven() }, 5*time.Second, 5*time.Millisecond,
+		"the failed check ran again within its retry and passed")
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
+	p := r.next(t)
+	require.NotNil(t, p.Progress)
+	assert.Equal(t, uint64(2), p.Progress.AcceptedIntent, "the worker takes work once every start-up check passed")
+}
+
+// The intents that arrive while the first run of the start-up checks goes
+// on wait for its end, in number order, and are then acted on with its
+// results: a worker that just started refuses no Run for checks it has not
+// finished, and "done up to" stays below them meanwhile.
+func TestIntentsWaitForTheFirstRunOfTheChecks(t *testing.T) {
+	jobs := checkjobstest.NewFake()
+	release := jobs.Hold()
+	checksSvc := startUpChecks(t, jobs, time.Hour)
+	r := startWith(t, newFakeJobs(), attempts.Config{FirstChecksWait: time.Minute}, attempts.WithStartUpChecks(checksSvc))
+
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
+	r.nothingFor(t, 200*time.Millisecond)
+	assert.Zero(t, r.owner.DoneUpTo())
+
+	release()
+	first, second := r.next(t), r.next(t)
+	require.NotNil(t, first.Progress)
+	require.NotNil(t, second.Progress)
+	assert.Equal(t, []uint64{1, 2}, []uint64{first.Progress.AcceptedIntent, second.Progress.AcceptedIntent})
+	assert.Equal(t, 2, r.jobs.creates)
+}
+
+// The owner holds the intents at most FirstChecksWait: a first run that
+// does not end leaves each Run refused not_ready, naming a check that has not
+// run to its end.
+func TestIntentsWaitForTheFirstRunAtMostItsWait(t *testing.T) {
+	jobs := checkjobstest.NewFake()
+	release := jobs.Hold()
+	t.Cleanup(release)
+	checksSvc := startUpChecks(t, jobs, time.Hour)
+	r := startWith(t, newFakeJobs(), attempts.Config{FirstChecksWait: 100 * time.Millisecond}, attempts.WithStartUpChecks(checksSvc))
+
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
+	assert.Equal(t, "worker not ready, check images has not run to its end yet", rec.PlatformText)
+}

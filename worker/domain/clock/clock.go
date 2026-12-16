@@ -15,11 +15,6 @@ import (
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 )
 
-// Check is the failed check the worker's check results name while its clock
-// is off, beside its start-up checks: a clock that is off makes the worker
-// not ready as a failed start-up check does.
-const Check = "clock"
-
 // Reading is the worker's clock minus the database's, as the last heartbeat
 // showed it: positive when the worker's clock is ahead. Known is false until
 // a heartbeat arrived.

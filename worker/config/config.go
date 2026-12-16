@@ -17,6 +17,7 @@ import (
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/imageref"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"golang.org/x/net/http/httpproxy"
@@ -183,6 +184,14 @@ type Config struct {
 	// LogPrefix is the folder of the logs in the bucket (WORKER_LOG_PREFIX,
 	// continuo-logs when unset), with no slash at either end.
 	LogPrefix string
+	// ValidationImage is continuo's validation runtime of the install's
+	// warehouse engine (VALIDATION_IMAGE), which the images and warehouse
+	// checks run.
+	ValidationImage string
+	// WarehouseEngine is the install's warehouse engine (WAREHOUSE_ENGINE),
+	// one of checks.Engines: on an engine with logins the warehouse check
+	// also proves that the logins share the candidate schemas.
+	WarehouseEngine string
 }
 
 // Load reads the configuration, recording missing and invalid values on v.
@@ -226,7 +235,20 @@ func Load(v *pkgconfig.Validator) Config {
 		MaskPatterns:          maskPatterns(v),
 		LogStore:              logStore(v),
 		LogPrefix:             logPrefix(v),
+		ValidationImage:       v.Require("VALIDATION_IMAGE"),
+		WarehouseEngine:       warehouseEngine(v),
 	}
+}
+
+// warehouseEngine reads WAREHOUSE_ENGINE, required: one of checks.Engines, the
+// chart's validation.engine values. The worker stops on any other value,
+// rather than check the warehouse as an engine it is not.
+func warehouseEngine(v *pkgconfig.Validator) string {
+	engine := v.Require("WAREHOUSE_ENGINE")
+	if engine != "" && !slices.Contains(checks.Engines(), engine) {
+		v.Add(fmt.Sprintf("WAREHOUSE_ENGINE (invalid value %q: expected one of %s)", engine, strings.Join(checks.Engines(), ", ")))
+	}
+	return engine
 }
 
 // logStore reads how the worker reaches the customer's bucket.

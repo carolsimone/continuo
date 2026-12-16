@@ -12,6 +12,7 @@ import (
 
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -505,4 +506,56 @@ func TestReadLog_GoesToTheConnectionOfTheReadsWorker(t *testing.T) {
 	assert.False(t, s.ReadLog(domain.LogRead{Request: "r-2", Worker: globex}), "no connection of globex's worker")
 	require.NoError(t, s.Close(context.Background(), conn, domain.DisconnectWorkerClosed))
 	assert.False(t, s.ReadLog(read), "a closed connection takes no read")
+}
+
+// A person's request that a worker run its checks again reaches, once, the
+// connection this instance holds of that worker, as soon as the request
+// signal wakes; a worker whose lease another instance holds gets nothing
+// here, and a request made while the worker was away reaches the connection
+// that opens next.
+func TestRun_ACheckRequestReachesTheConnectionOfItsWorkerOnce(t *testing.T) {
+	repo := newLeases()
+	requests := fakes.NewFakeWorkerCheckRequests()
+	signal := make(signal, 1)
+	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet(), workerconn.WithCheckRequests(requests, signal))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	acme := domain.Identity{TenantID: "acme", WorkerID: "worker"}
+	elsewhere := domain.Identity{TenantID: "acme", WorkerID: "other"}
+	// The fake requests hold the same leases as the sessions' store: each
+	// connection is noted there before it opens.
+	requests.Connect(t, "ec-1", acme)
+	requests.Connect(t, "ec-2", elsewhere)
+	conn, refusal, err := s.Open(ctx, acme, domain.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{1}}, "10.0.0.1:1")
+	require.NoError(t, err)
+	require.Nil(t, refusal)
+	require.NoError(t, requests.Request(ctx, elsewhere))
+	require.NoError(t, requests.Request(ctx, acme))
+	signal <- struct{}{}
+
+	select {
+	case <-conn.Checks():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never reached the worker's connection")
+	}
+	signal <- struct{}{}
+	select {
+	case <-conn.Checks():
+		t.Fatal("a request reached the connection twice")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	require.NoError(t, s.Close(ctx, conn, domain.DisconnectWorkerClosed))
+	require.NoError(t, requests.Request(ctx, acme))
+	requests.Connect(t, "ec-1", acme)
+	again, _, err := s.Open(ctx, acme, domain.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{1}}, "10.0.0.1:2")
+	require.NoError(t, err)
+	select {
+	case <-again.Checks():
+	case <-time.After(5 * time.Second):
+		t.Fatal("a request made while the worker was away never reached its next connection")
+	}
 }

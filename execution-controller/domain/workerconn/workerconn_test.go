@@ -144,13 +144,15 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 // Secret where mask reads it, so it would refuse every recipe that runs under
 // mask, and one of protocol 13 hands over every attempt's log and none of the
 // customer's bucket, so continuo would keep succeeded logs and could show
-// none from the bucket. All thirteen are refused, naming the version to
-// upgrade to.
+// none from the bucket, and one of protocol 14 reports only its first failed
+// check and runs none when asked, so the worker page would show no check and
+// its button would do nothing. All fourteen are refused, naming the version
+// to upgrade to.
 func TestAWorkerOfAnOlderProtocolIsRefused(t *testing.T) {
-	require.Equal(t, uint32(14), workerprotocol.ProtocolVersion)
+	require.Equal(t, uint32(15), workerprotocol.ProtocolVersion)
 	j := workerconn.NewJudge("", workerprotocol.ProtocolVersion)
 	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
-	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13} {
+	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14} {
 		refusal := j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{older}})
 		require.NotNil(t, refusal, "protocol %d", older)
 		assert.Equal(t, model.WorkerConnectionRefusalProtocolUnsupported, refusal.Reason)
