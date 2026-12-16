@@ -70,9 +70,11 @@ type fakeJobs struct {
 	createDelay time.Duration
 	savedButErr bool
 	changes     chan string
-	// judgeErr makes every Judge fail; judges counts the calls.
-	judgeErr error
-	judges   int
+	// judgeErr makes every Judge fail; judges counts the calls; judgeDelay
+	// makes each Judge take that long.
+	judgeErr   error
+	judges     int
+	judgeDelay time.Duration
 	// podsOutliveDelete makes a deleted Job keep its pods, as Kubernetes does
 	// while they terminate: the Job is deleting until the test shows its pods
 	// finished.
@@ -181,6 +183,10 @@ func (f *fakeJobs) ObserveLive(_ context.Context, name string) (attempt.Observat
 
 // Judge notes the judgement on the Job.
 func (f *fakeJobs) Judge(_ context.Context, name string, judged attempt.Judged) error {
+	f.mu.Lock()
+	delay := f.judgeDelay
+	f.mu.Unlock()
+	time.Sleep(delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.judges++

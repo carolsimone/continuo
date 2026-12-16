@@ -192,6 +192,9 @@ type held struct {
 	// Kubernetes then removes the Job with its pods, so the Job is not
 	// deleted again, whatever an older copy of it still shows.
 	deleted bool
+	// deleting is true while endJudged notes the judgement on the Job and
+	// deletes it, so a second endJudged of the attempt does nothing.
+	deleting bool
 	// running is the main container's start, nil until it was reported.
 	running *protocol.ContainerRunning
 	// seenStarted is true once a read showed a container of the attempt
@@ -1046,8 +1049,22 @@ func (o *Owner) end(ctx context.Context, h *held, j attempt.Judged) {
 // endJudged notes the judgement on the Job, then deletes the Job. Nothing is
 // deleted while the note cannot be written, so a restarted worker ends the
 // attempt with what it reads there; both are tried again at the next check
-// while a live read shows the Job due (ensureDeleted).
+// while a live read shows the Job due (ensureDeleted). One endJudged of an
+// attempt runs at a time: a Stop and the check that both find the Job due
+// delete it once, with one line in the local record.
 func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
+	o.mu.Lock()
+	if h.deleting || h.deleted {
+		o.mu.Unlock()
+		return
+	}
+	h.deleting = true
+	o.mu.Unlock()
+	defer func() {
+		o.mu.Lock()
+		h.deleting = false
+		o.mu.Unlock()
+	}()
 	if err := o.jobs.Judge(ctx, h.name, judged); err != nil {
 		o.logger.Warn("Noting the judgement on the Job failed; it is noted and the Job deleted at a later read that shows the Job still due", "job_name", h.name, "error", err)
 		return

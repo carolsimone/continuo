@@ -419,3 +419,33 @@ func TestTheLocalRecordKeepsEveryLineWhenTheOwnersLogIsAtErrorLevel(t *testing.T
 	assert.Equal(t, []string{"recipe_received", "recipe_accepted", "job_created", "recipe_received", "recipe_refused"},
 		eventWords(record.events()))
 }
+
+// A Stop and the owner's check that both find the attempt's Job due to be
+// deleted delete it once: one Delete, and one line in the local record. The
+// check runs every 10 milliseconds, so it reads the Job while the Stop's
+// judgement is being noted on it.
+func TestAJobTheStopAndTheCheckBothFindDueIsDeletedOnce(t *testing.T) {
+	jobs := newFakeJobs()
+	r := start(t, jobs)
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-2", "job-2")))
+	r.next(t)
+	jobs.mu.Lock()
+	jobs.judgeDelay = 100 * time.Millisecond
+	jobs.mu.Unlock()
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-2")))
+	deletedLines := func() int {
+		n := 0
+		for _, e := range r.record.events() {
+			if e["event"] == "job_deleted" {
+				n++
+			}
+		}
+		return n
+	}
+	require.Eventually(t, func() bool { return deletedLines() >= 1 }, 5*time.Second, 10*time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
+	assert.Equal(t, 1, deletedLines(), "one line for the Job's one deletion")
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	assert.Equal(t, 1, jobs.jobs["job-2"].deletes, "the Job is deleted once")
+}

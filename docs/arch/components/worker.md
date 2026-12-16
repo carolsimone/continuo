@@ -589,7 +589,7 @@ The lines of a Run (`recipe_received`, `run_sent_again`, `recipe_accepted`, `rec
 | `job_found` | the worker, at start, found a Job of its own whose record is not sealed and follows it: one an earlier worker created, or one a stop's cut creation left in Kubernetes | none |
 | `job_creation_cut` | the worker stopped while it tried to create a Run's Job: Kubernetes may have saved it, and the restarted worker then follows it; the Run is left unanswered and sent again | none |
 | `job_not_created` | a Run's recipe passed the rules but no Job was created | `why`: `name_taken` or `launch_failed`, the record's ending |
-| `job_deleted` | the worker deleted a Job | `why`: the `worker_ending` word it judged the Job by (such as `stopped` or `image_pull_failed`), or `debugging_window_passed` for a Job whose exit record was stored `JOB_TTL_SECONDS` ago |
+| `job_deleted` | the worker deleted a Job, once however many of its paths (a Stop, a check) find the Job due at the same time | `why`: the `worker_ending` word it judged the Job by (such as `stopped` or `image_pull_failed`), or `debugging_window_passed` for a Job whose exit record was stored `JOB_TTL_SECONDS` ago |
 
 ## Metrics
 
