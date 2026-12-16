@@ -3,16 +3,56 @@ import { NodeValidationResult } from './types';
 import { groupByStage, fixKey, releasePillClass, stageLabel } from './release-helpers';
 import { attemptLogByIDHref } from './attempt-log';
 
+// PREVIEW_BYTES is how much of a log the inline viewer shows: a full log from
+// the customer's bucket can be far longer than a page holds, and the link
+// opens the whole of it.
+const PREVIEW_BYTES = 256 * 1024;
+
+// LogPreview is what the inline viewer shows of a log: its first
+// PREVIEW_BYTES at most, and whether the log goes on past them.
+interface LogPreview {
+  text: string;
+  cut: boolean;
+}
+
+// readPreview reads at most PREVIEW_BYTES of a log's body and cancels the
+// rest of the read, so a long log neither fills the page's memory nor keeps
+// the worker sending it. A multi-byte character the limit splits is left out.
+async function readPreview(r: Response): Promise<LogPreview> {
+  if (!r.body) {
+    const text = await r.text();
+    return { text, cut: false };
+  }
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let read = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { text: text + decoder.decode(), cut: false };
+    const room = PREVIEW_BYTES - read;
+    if (value.length > room) {
+      text += decoder.decode(value.subarray(0, room), { stream: true });
+      await reader.cancel();
+      return { text, cut: true };
+    }
+    text += decoder.decode(value, { stream: true });
+    read += value.length;
+  }
+}
+
 // LogView renders a node's log: a toggle that fetches and shows the log
 // inline on first open, and a link to the full log in a new tab. href is
 // where the log opens: continuo's copy of a failed node's log, or the full
-// log the worker reads from the customer's bucket. A log that cannot be read
-// shows the route's own text, such as where the log lies in the bucket while
-// the worker is offline. Shared by the release detail page and the release
-// check detail page — both show the same per-node results table.
+// log the worker reads from the customer's bucket. Inline it shows the log's
+// first 256 KiB (readPreview), and says so when the log goes on. A log that
+// cannot be read shows the route's own text, such as where the log lies in
+// the bucket while the worker is offline. Shared by the release detail page
+// and the release check detail page — both show the same per-node results
+// table.
 export function LogView({ href }: { href: string }) {
   const [open, setOpen] = useState(false);
-  const [content, setContent] = useState<string | null>(null);
+  const [content, setContent] = useState<LogPreview | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const toggle = () => {
@@ -22,9 +62,11 @@ export function LogView({ href }: { href: string }) {
       setErr(null);
       fetch(href)
         .then(async r => {
-          const text = await r.text();
-          if (!r.ok) throw new Error(text.trim() || `HTTP ${r.status}`);
-          return text;
+          if (!r.ok) {
+            const text = await r.text();
+            throw new Error(text.trim() || `HTTP ${r.status}`);
+          }
+          return readPreview(r);
         })
         .then(setContent)
         .catch(e => setErr(e.message));
@@ -37,7 +79,10 @@ export function LogView({ href }: { href: string }) {
       <a className="btn btn--secondary" href={href} target="_blank" rel="noreferrer">open full log ↗</a>
       {open && (err
         ? <div className="info-strip info-strip--error"><span className="info-strip__icon">⚠</span>{err}</div>
-        : <pre className="log-block">{content ?? 'loading…'}</pre>)}
+        : <>
+            <pre className="log-block">{content ? content.text : 'loading…'}</pre>
+            {content?.cut && <p className="empty">Only the first 256 KiB of the log is shown here; open the full log for the rest.</p>}
+          </>)}
     </>
   );
 }

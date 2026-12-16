@@ -125,6 +125,32 @@ describe('NodeResultsTable log of a node continuo keeps no copy of', () => {
     expect(await screen.findByText(/lies in your bucket at s3:\/\/acme-logs\/continuo-logs\/val-1\/a-1\/dbt-job\.log/)).toBeInTheDocument();
   });
 
+  it('shows only the first 256 KiB of a long log inline and stops reading the rest', async () => {
+    const filler = 'a printed row of the model\n'.repeat(40000); // about 1 MiB
+    let cancelled = false;
+    vi.stubGlobal('fetch', async () => {
+      const bytes = new TextEncoder().encode('the first line\n' + filler + 'the last line\n');
+      let at = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (at >= bytes.length) { c.close(); return; }
+          c.enqueue(bytes.slice(at, at + 65536));
+          at += 65536;
+        },
+        cancel() { cancelled = true; },
+      });
+      return new Response(body, { status: 200 });
+    });
+    render(<NodeResultsTable perNode={[node({ status: 'ok', attempt_id: 'a-1' })]} />);
+    fireEvent.click(screen.getByText('view'));
+    expect(await screen.findByText(/only the first 256 KiB/i)).toBeInTheDocument();
+    const shown = document.querySelector('pre.log-block')!.textContent!;
+    expect(shown.startsWith('the first line\n')).toBe(true);
+    expect(shown).not.toContain('the last line');
+    expect(new TextEncoder().encode(shown).length).toBeLessThanOrEqual(256 * 1024);
+    expect(cancelled).toBe(true);
+  });
+
   it('prefers continuo\'s copy of a failed node\'s log over the read through the worker', () => {
     render(<NodeResultsTable perNode={[node({ dbt_log_uri: 's3://b/x.log', attempt_id: 'a-1' })]} />);
     expect(screen.getByText('open full log ↗')).toHaveAttribute('href', '/api/logs?key=s3%3A%2F%2Fb%2Fx.log');
