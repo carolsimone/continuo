@@ -486,3 +486,13 @@ func verifySchedulerSkipped(
 
 	t.Log("✅ Scheduler reached 'skipped' status")
 }
+
+// unmasked is the command a Job container runs under mask: the words after
+// `/continuo-bin/mask --`, which every container with a secret role starts
+// with. It fails the test when command does not start so.
+func unmasked(t *testing.T, command []string) []string {
+	t.Helper()
+	require.GreaterOrEqual(t, len(command), 3, "command %v", command)
+	require.Equal(t, []string{"/continuo-bin/mask", "--"}, command[:2], "the container runs its command under mask: %v", command)
+	return command[2:]
+}
