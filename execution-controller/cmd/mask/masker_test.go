@@ -143,17 +143,41 @@ func TestAMissingSecretsFolderIsAnError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestTheExtraPatternsAreAJSONListOfRegularExpressions(t *testing.T) {
-	got, err := parsePatterns(`["tok-[0-9]+", "key=\\w+"]`)
+// Two secrets whose matches overlap are both masked whole: the text that
+// either covers becomes one [MASKED], and no tail of the later one is left.
+func TestTheMaskerMasksOverlappingSecretsWhole(t *testing.T) {
+	m := newTestMasker(t, []string{"12345678", "5678ABCDEFGH"})
+	assert.Equal(t, "x [MASKED] y", m.mask("x 12345678ABCDEFGH y"))
+}
+
+// A secret of several lines, such as a private key, is masked line by line,
+// since each line leaves the pod on its own, and so is its JSON-escaped form,
+// which a program that prints JSON writes on one line.
+func TestTheMaskerMasksEachLineOfAMultiLineSecretAndItsJSONForm(t *testing.T) {
+	key := "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nk9w0BAQEFAASCBKcwggSjAgEAAoIBAQ\n-----END PRIVATE KEY-----\n"
+	m := newTestMasker(t, []string{key})
+	var out bytes.Buffer
+	w := newMaskingWriter(&out, m, 1<<16)
+	_, err := w.Write([]byte("key:\n" + key))
 	require.NoError(t, err)
-	require.Len(t, got, 2)
-	_, err = parsePatterns(`["x*"]`)
-	require.Error(t, err, "a pattern that matches an empty text")
-	none, err := parsePatterns("")
+	require.NoError(t, w.Flush())
+	assert.Equal(t, "key:\n[MASKED]\n[MASKED]\n[MASKED]\n[MASKED]\n", out.String())
+
+	quoted := `{"private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nk9w0BAQEFAASCBKcwggSjAgEAAoIBAQ\n-----END PRIVATE KEY-----\n"}`
+	assert.Equal(t, `{"private_key": "[MASKED]"}`, m.mask(quoted))
+	assert.Equal(t, `{"password": "[MASKED]"}`, newTestMasker(t, []string{`pa"ss\word1`}).mask(`{"password": "pa\"ss\\word1"}`))
+}
+
+// A line with no line break that secrets cover end to end is still written
+// in pieces past the limit: a piece is cut after a whole match, never inside
+// one.
+func TestAWriterCutsALineThatSecretsCoverEndToEnd(t *testing.T) {
+	var out bytes.Buffer
+	w := newMaskingWriter(&out, newTestMasker(t, []string{"aaaaaaaa"}), 64)
+	_, err := w.Write([]byte(strings.Repeat("a", 4096)))
 	require.NoError(t, err)
-	assert.Empty(t, none)
-	_, err = parsePatterns(`["("]`)
-	require.Error(t, err)
-	_, err = parsePatterns(`not json`)
-	require.Error(t, err)
+	assert.NotEmpty(t, out.String(), "a piece is written before the line ends")
+	assert.NotContains(t, out.String(), "a", "no part of a secret is written")
+	require.NoError(t, w.Flush())
+	assert.NotContains(t, out.String(), "a")
 }

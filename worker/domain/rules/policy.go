@@ -64,7 +64,7 @@ func (rs Rules) installed(r recipe.Recipe, c recipe.Container) []string {
 		if !ok || !cleanMounts(step) || !cleanMounts(c) || path.Clean(folder) != folder || !path.IsAbs(folder) {
 			continue
 		}
-		for _, program := range []string{maskProgram, continuoDbtProgram} {
+		for _, program := range []string{recipe.MaskProgram, recipe.ContinuoDbtProgram} {
 			installed := path.Join(folder, program)
 			written, ok := deepestMount(step.Mounts, installed)
 			if !ok || written.ReadOnly {

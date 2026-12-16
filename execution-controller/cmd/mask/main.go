@@ -53,13 +53,10 @@ const (
 	notStartedExit = 127
 )
 
-// secretsRoot is where the worker mounts each role's Secret. It is no
-// setting a recipe could change; only a test build sets it otherwise
-// (-ldflags -X).
-var secretsRoot = "/continuo/secrets"
-
-// patternsEnv names the extra patterns the worker sets.
-const patternsEnv = "CONTINUO_MASK_PATTERNS"
+// secretsRoot is where the worker mounts each role's Secret
+// (recipe.SecretsRoot). It is no setting a recipe could change; only a test
+// build sets it otherwise (-ldflags -X).
+var secretsRoot = recipe.SecretsRoot
 
 // lineLimit is the longest piece of a line mask holds back before it writes
 // it.
@@ -99,9 +96,9 @@ func run(argv []string) int {
 		logger.Error("mask starts no command", "error", err)
 		return failedExit
 	}
-	patterns, err := parsePatterns(os.Getenv(patternsEnv))
+	_, patterns, err := recipe.ParseMaskPatterns(os.Getenv(recipe.MaskPatternsEnv))
 	if err != nil {
-		logger.Error("mask starts no command: "+patternsEnv+" cannot be read", "error", err)
+		logger.Error("mask starts no command: "+recipe.MaskPatternsEnv+" cannot be read", "error", err)
 		return failedExit
 	}
 	m := newMasker(values, patterns)
@@ -136,7 +133,7 @@ func install(args []string) int {
 		logger.Error("cannot find the running program", "error", err)
 		return failedExit
 	}
-	for name, src := range map[string]string{"mask": self, "continuo-dbt": filepath.Join(filepath.Dir(self), "continuo-dbt")} {
+	for name, src := range map[string]string{recipe.MaskProgram: self, recipe.ContinuoDbtProgram: filepath.Join(filepath.Dir(self), recipe.ContinuoDbtProgram)} {
 		if err := copyProgram(src, filepath.Join(args[0], name)); err != nil {
 			logger.Error("cannot install "+name, "folder", args[0], "error", err)
 			return failedExit

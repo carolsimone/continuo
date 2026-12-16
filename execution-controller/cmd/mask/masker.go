@@ -12,8 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
 // replacement is what every secret value and every match of an extra
@@ -30,17 +28,17 @@ const minValueLength = 8
 type masker struct {
 	// needles are the texts replaced, longest first.
 	needles  []string
-	replacer *strings.Replacer
 	patterns []*regexp.Regexp
 }
 
 // newMasker builds the masker of values and patterns. Each value of at least
-// minValueLength characters, with and without a trailing line break, is
-// replaced as it is, in its Base64 forms (the standard and URL alphabets,
-// padded and not, and the part of it that stays the same inside a longer
-// Base64 text at each of the three byte offsets) and in its URL-encoded forms
-// (query and path escaping). Where two needles start at one place, the longer
-// one is replaced.
+// minValueLength characters, with and without a trailing line break, and each
+// line of a value of several lines (a private key, say, which leaves the pod
+// one line at a time) is replaced as it is, in its Base64 forms (the standard
+// and URL alphabets, padded and not, and the part of it that stays the same
+// inside a longer Base64 text at each of the three byte offsets), in its
+// URL-encoded forms (query and path escaping) and in its JSON-escaped form,
+// which a program that prints JSON writes.
 func newMasker(values []string, patterns []*regexp.Regexp) *masker {
 	seen := map[string]bool{}
 	var needles []string
@@ -51,13 +49,21 @@ func newMasker(values []string, patterns []*regexp.Regexp) *masker {
 		}
 	}
 	for _, v := range values {
-		for _, w := range []string{v, strings.TrimRight(v, "\r\n")} {
+		trimmed := strings.TrimRight(v, "\r\n")
+		forms := []string{v, trimmed}
+		if strings.Contains(trimmed, "\n") {
+			for _, line := range strings.Split(trimmed, "\n") {
+				forms = append(forms, strings.TrimRight(line, "\r"))
+			}
+		}
+		for _, w := range forms {
 			if len(w) < minValueLength {
 				continue
 			}
 			add(w)
 			add(url.QueryEscape(w))
 			add(url.PathEscape(w))
+			add(jsonEscaped(w))
 			for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
 				add(enc.EncodeToString([]byte(w)))
 				add(enc.WithPadding(base64.NoPadding).EncodeToString([]byte(w)))
@@ -73,15 +79,17 @@ func newMasker(values []string, patterns []*regexp.Regexp) *masker {
 		}
 		return strings.Compare(a, b)
 	})
-	m := &masker{needles: needles, patterns: patterns}
-	if len(needles) > 0 {
-		pairs := make([]string, 0, 2*len(needles))
-		for _, n := range needles {
-			pairs = append(pairs, n, replacement)
-		}
-		m.replacer = strings.NewReplacer(pairs...)
-	}
-	return m
+	return &masker{needles: needles, patterns: patterns}
+}
+
+// jsonEscaped is s as it stands inside a JSON string, without the quotes.
+func jsonEscaped(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	// A string always encodes.
+	_ = enc.Encode(s)
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(b.String(), "\n"), `"`), `"`)
 }
 
 // base64Core is the part of the Base64 encoding of value that stays the same
@@ -98,11 +106,54 @@ func base64Core(enc *base64.Encoding, value string, offset int) string {
 	return text[first:last]
 }
 
-// mask returns s with every needle, then every match of every pattern,
-// replaced.
+// span is the part of a text from start up to end.
+type span struct{ start, end int }
+
+// spans are the parts of s that needles cover: every place each needle
+// occurs, overlapping places included, joined where they overlap or touch,
+// in order.
+func (m *masker) spans(s string) []span {
+	var found []span
+	for _, n := range m.needles {
+		for from := 0; from+len(n) <= len(s); {
+			i := strings.Index(s[from:], n)
+			if i < 0 {
+				break
+			}
+			found = append(found, span{from + i, from + i + len(n)})
+			from += i + 1
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	slices.SortFunc(found, func(a, b span) int { return a.start - b.start })
+	joined := found[:1]
+	for _, sp := range found[1:] {
+		last := &joined[len(joined)-1]
+		if sp.start <= last.end {
+			last.end = max(last.end, sp.end)
+			continue
+		}
+		joined = append(joined, sp)
+	}
+	return joined
+}
+
+// mask returns s with every part needles cover replaced, a run of parts that
+// overlap or touch as one, then every match of every pattern.
 func (m *masker) mask(s string) string {
-	if m.replacer != nil {
-		s = m.replacer.Replace(s)
+	if sp := m.spans(s); len(sp) > 0 {
+		var b strings.Builder
+		b.Grow(len(s))
+		at := 0
+		for _, p := range sp {
+			b.WriteString(s[at:p.start])
+			b.WriteString(replacement)
+			at = p.end
+		}
+		b.WriteString(s[at:])
+		s = b.String()
 	}
 	for _, p := range m.patterns {
 		s = p.ReplaceAllLiteralString(s, replacement)
@@ -118,17 +169,19 @@ func (m *masker) longestNeedle() int {
 	return len(m.needles[0])
 }
 
-// safeCut returns the largest place at or before cut at which no needle of
-// text starts before it and ends after it, so text can be masked in two
-// pieces there as it is masked whole.
+// safeCut returns a place to cut text, near cut, at which no part needles
+// cover is split, so text can be masked in two pieces there as it is masked
+// whole: cut itself, or, when a covered part holds it, that part's start, or
+// its end when the part starts the text. A covered part that reaches the end
+// of text is cut at its end: a run of matches longer than the writer's limit
+// is written in pieces.
 func (m *masker) safeCut(text string, cut int) int {
-	for moved := true; moved; {
-		moved = false
-		for _, n := range m.needles {
-			from := max(0, cut-len(n)+1)
-			if i := strings.Index(text[from:min(len(text), cut+len(n)-1)], n); i >= 0 && from+i < cut {
-				cut, moved = from+i, true
+	for _, sp := range m.spans(text) {
+		if sp.start < cut && cut < sp.end {
+			if sp.start > 0 {
+				return sp.start
 			}
+			return sp.end
 		}
 	}
 	return cut
@@ -230,18 +283,4 @@ func readSecretValues(root string) ([]string, error) {
 		return nil, fmt.Errorf("cannot read the secrets under %s: %w", root, err)
 	}
 	return values, nil
-}
-
-// parsePatterns reads the extra patterns: a JSON list of Go regular
-// expressions, or nothing for none. A value that is no such list, or a
-// pattern recipe.CompileMaskPatterns refuses, is an error.
-func parsePatterns(raw string) ([]*regexp.Regexp, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	var texts []string
-	if err := json.Unmarshal([]byte(raw), &texts); err != nil {
-		return nil, fmt.Errorf("the extra patterns are not a JSON list of texts: %w", err)
-	}
-	return recipe.CompileMaskPatterns(texts)
 }

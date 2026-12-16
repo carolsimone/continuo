@@ -140,12 +140,14 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 // still runs, and one of protocol 10 reads Secrets by name in a recipe, so a
 // recipe that names secret roles would run its containers with no login, and
 // one of protocol 11 sends no live output, so a running attempt's page would
-// show none. All eleven are refused, naming the version to upgrade to.
+// show none, and one of protocol 12 knows no mask-setup step and mounts no
+// Secret where mask reads it, so it would refuse every recipe that runs under
+// mask. All twelve are refused, naming the version to upgrade to.
 func TestAWorkerOfAnOlderProtocolIsRefused(t *testing.T) {
-	require.Equal(t, uint32(12), workerprotocol.ProtocolVersion)
+	require.Equal(t, uint32(13), workerprotocol.ProtocolVersion)
 	j := workerconn.NewJudge("", workerprotocol.ProtocolVersion)
 	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
-	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11} {
+	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12} {
 		refusal := j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{older}})
 		require.NotNil(t, refusal, "protocol %d", older)
 		assert.Equal(t, model.WorkerConnectionRefusalProtocolUnsupported, refusal.Reason)

@@ -140,9 +140,7 @@ func (rs Rules) Mask(r recipe.Recipe) (Refusal, bool) {
 		if len(c.Roles) == 0 {
 			continue
 		}
-		masked := len(c.Command) >= 3 && c.Command[1] == "--" && path.Base(c.Command[0]) == maskProgram &&
-			slices.Contains(rs.installed(r, c), c.Command[0])
-		if !masked {
+		if !rs.runsUnderMask(r, c) {
 			return Refusal{Rule: pkgmodel.WorkerRefusalMaskMissing, Text: fmt.Sprintf(
 				"container %s carries the role %s and does not run its command under mask, as the %s step installs it",
 				c.Name, c.Roles[0], recipe.MaskSetupContainer)}, true
@@ -252,12 +250,18 @@ func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	return out
 }
 
-// The programs the mask-setup step installs, by their file names in its
-// folder.
-const (
-	maskProgram        = "mask"
-	continuoDbtProgram = "continuo-dbt"
-)
+// runsUnderMask reports whether c runs its command under a mask one of r's
+// copy steps installed: `<program> -- <command>`, read as the policy file
+// reads a wrapper (recipe.WrappedCommand), with no option before the
+// separator and a command after it, <program> mask's path in a copy step's
+// folder that c reads from that step's folder (installed).
+func (rs Rules) runsUnderMask(r recipe.Recipe, c recipe.Container) bool {
+	if len(c.Command) == 0 || path.Base(c.Command[0]) != recipe.MaskProgram || !slices.Contains(rs.installed(r, c), c.Command[0]) {
+		return false
+	}
+	options, command, ok := recipe.WrappedCommand(c.Command[1:])
+	return ok && len(options) == 0 && len(command) > 0
+}
 
 // copyStep reports whether c is the worker's own step that copies mask and
 // continuo-dbt into the pod: continuo's continuo-dbt image running mask's
@@ -272,8 +276,9 @@ func (rs Rules) copyStep(c recipe.Container) bool {
 // continuo's continuo-dbt image), installs mask and continuo-dbt, and whether
 // it is.
 func (rs Rules) installFolder(c recipe.Container) (string, bool) {
+	install := recipe.MaskInstallCommand("")
 	if rs.ContinuoDbt == "" || !sameImage(rs.ContinuoDbt, c.Image) ||
-		len(c.Command) != 3 || c.Command[0] != "/mask" || c.Command[1] != "install" {
+		len(c.Command) != len(install) || !slices.Equal(c.Command[:2], install[:2]) {
 		return "", false
 	}
 	return c.Command[2], true

@@ -1,14 +1,31 @@
 package recipe
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // wrapperSeparator is the word that ends a wrapper's own options: the words
 // after it are the command the wrapper runs.
 const wrapperSeparator = "--"
+
+// The programs MaskSetupContainer installs, by their file names in its
+// folder: mask, which every container with a secret role runs around its
+// command, and continuo-dbt.
+const (
+	MaskProgram        = "mask"
+	ContinuoDbtProgram = "continuo-dbt"
+)
+
+// MaskInstallCommand is the command of MaskSetupContainer: mask, at the root
+// of continuo's continuo-dbt image, copying itself and continuo-dbt into
+// folder.
+func MaskInstallCommand(folder string) []string {
+	return []string{"/" + MaskProgram, "install", folder}
+}
 
 // MaskSetupContainer is the init container a recipe runs first when one of
 // its containers carries a secret role or runs continuo-dbt: continuo's
@@ -33,9 +50,7 @@ const MaskPatternsEnv = "CONTINUO_MASK_PATTERNS"
 // CompileMaskPatterns compiles the extra masking patterns: Go regular
 // expressions, every match of which mask masks. A pattern that does not
 // compile, or that matches an empty text (it would mask between every two
-// characters), is an error. The worker checks its setting with it at
-// start-up, and mask the value the worker sets, so the two accept the same
-// patterns.
+// characters), is an error.
 func CompileMaskPatterns(texts []string) ([]*regexp.Regexp, error) {
 	out := make([]*regexp.Regexp, 0, len(texts))
 	for _, t := range texts {
@@ -49,6 +64,30 @@ func CompileMaskPatterns(texts []string) ([]*regexp.Regexp, error) {
 		out = append(out, re)
 	}
 	return out, nil
+}
+
+// ParseMaskPatterns reads the extra masking patterns as MaskPatternsEnv
+// carries them, a JSON list of Go regular expressions, or nothing for none,
+// and returns them as written and compiled (CompileMaskPatterns). A value that
+// is no such list, or a pattern CompileMaskPatterns refuses, is an error. The
+// worker reads its setting with it at start-up, and mask the value the worker
+// sets, so the two read the same patterns.
+func ParseMaskPatterns(raw string) ([]string, []*regexp.Regexp, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil, nil
+	}
+	var texts []string
+	if err := json.Unmarshal([]byte(raw), &texts); err != nil {
+		return nil, nil, fmt.Errorf("the extra masking patterns are not a JSON list of texts: %w", err)
+	}
+	compiled, err := CompileMaskPatterns(texts)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(texts) == 0 {
+		return nil, nil, nil
+	}
+	return texts, compiled, nil
 }
 
 // SecretVolumePrefix starts the name of each volume through which the worker

@@ -19,9 +19,8 @@ import (
 const (
 	binScratch      = "continuo-bin"
 	binDir          = "/continuo-bin"
-	maskPath        = binDir + "/mask"
-	continuoDbtPath = binDir + "/continuo-dbt"
-	maskInImage     = "/mask"
+	maskPath        = binDir + "/" + recipe.MaskProgram
+	continuoDbtPath = binDir + "/" + recipe.ContinuoDbtProgram
 )
 
 // withMask runs every container of p, init or main, that carries a secret
@@ -52,7 +51,7 @@ func withMask(p *pod) {
 	setup := recipe.Container{
 		Name:    recipe.MaskSetupContainer,
 		Image:   os.Getenv("CONTINUO_DBT_IMAGE"),
-		Command: []string{maskInImage, "install", binDir},
+		Command: recipe.MaskInstallCommand(binDir),
 		Mounts:  []recipe.Mount{{Scratch: binScratch, Path: binDir}},
 		Profile: recipe.ProfileNonroot,
 	}

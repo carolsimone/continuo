@@ -77,11 +77,12 @@ func TestE2E_Masking_APasswordAJobPrintsIsMaskedInEveryCopyOfItsOutput(t *testin
 		"dbt's failing exit code passes through mask: the attempt fails as any dbt error does")
 
 	var logKey, message string
-	require.NoError(t, clients.runControllerDB.GetContext(ctx, &logKey,
-		`SELECT coalesce(log_s3_key, '') FROM task_attempts WHERE task_id = $1 AND attempt = 0`, taskID))
-	require.NotEmpty(t, logKey, "the failed attempt's log is stored")
-	require.NoError(t, clients.runControllerDB.GetContext(ctx, &message,
-		`SELECT coalesce(error_message, '') FROM task_attempts WHERE task_id = $1 AND attempt = 0`, taskID))
+	pollUntil(t, ctx, 2*time.Minute, 2*time.Second, func() (bool, error) {
+		err := clients.runControllerDB.QueryRowContext(ctx,
+			`SELECT coalesce(log_s3_key, ''), coalesce(error_message, '') FROM task_attempts WHERE task_id = $1 AND attempt = 0`, taskID).
+			Scan(&logKey, &message)
+		return logKey != "", err
+	}, "attempt 0 of "+maskTable+" never stored its log")
 	requireMasked(t, "the stored log "+logKey, storedText(t, ctx, clients, logKey), password)
 	require.NotContains(t, message, password, "the failure message holds no password")
 	require.NotContains(t, message, maskMarker, "the failure message holds no marker")

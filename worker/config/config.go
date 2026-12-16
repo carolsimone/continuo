@@ -2,7 +2,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -215,24 +214,13 @@ func Load(v *pkgconfig.Validator) Config {
 
 // maskPatterns reads WORKER_MASK_PATTERNS, a JSON list of Go regular
 // expressions mask masks every match of; unset or an empty list sets none. A
-// value that is no list of texts, or a pattern mask could not honour
-// (recipe.CompileMaskPatterns), is invalid, so the worker never starts a Job
+// value that is no list of texts, or a pattern mask could not honour, is
+// invalid (recipe.ParseMaskPatterns, which mask reads its value with too), so the worker never starts a Job
 // whose mask would refuse to run.
 func maskPatterns(v *pkgconfig.Validator) []string {
-	raw := strings.TrimSpace(os.Getenv("WORKER_MASK_PATTERNS"))
-	if raw == "" {
-		return nil
-	}
-	var patterns []string
-	if err := json.Unmarshal([]byte(raw), &patterns); err != nil {
-		v.Add(fmt.Sprintf("WORKER_MASK_PATTERNS (invalid value %q: expected a JSON list of Go regular expressions)", raw))
-		return nil
-	}
-	if _, err := recipe.CompileMaskPatterns(patterns); err != nil {
+	patterns, _, err := recipe.ParseMaskPatterns(os.Getenv("WORKER_MASK_PATTERNS"))
+	if err != nil {
 		v.Add(fmt.Sprintf("WORKER_MASK_PATTERNS (%v)", err))
-		return nil
-	}
-	if len(patterns) == 0 {
 		return nil
 	}
 	return patterns
