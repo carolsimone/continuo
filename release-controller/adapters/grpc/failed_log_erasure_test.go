@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"testing"
 
 	releasev1 "github.com/carolsimone/continuo/release-controller/api/release/v1"
@@ -28,7 +29,14 @@ func startFailedLogErasureServer(t *testing.T, repo fakeReleaseCheckRepo) releas
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 
-	conn, err := grpc.NewClient(srv.Addr(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	// The client dials the loopback address and waits for the server to be
+	// ready, so a call made while Start is still beginning to serve is not
+	// failed as UNAVAILABLE.
+	_, port, err := net.SplitHostPort(srv.Addr())
+	require.NoError(t, err)
+	conn, err := grpc.NewClient(net.JoinHostPort("127.0.0.1", port),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	return releasev1.NewFailedLogErasureClient(conn)

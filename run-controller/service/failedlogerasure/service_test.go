@@ -234,7 +234,7 @@ func TestEraseTenant_AFailingStoreFailsTheCall(t *testing.T) {
 
 // A failed-log erasure that an error stops once it has begun is logged, with
 // the error, even when it erased nothing.
-func TestEraseTenant_AnErasureAWriteErrorStopsIsLogged(t *testing.T) {
+func TestEraseTenant_AFailedLogErasureAWriteErrorStopsIsLogged(t *testing.T) {
 	f := newFixture(failedlogerasure.DefaultBatchSize)
 	f.texts.FailWritesWith = errors.New("boom")
 

@@ -35,8 +35,8 @@ var ErrInvalidRequest = errors.New("invalid failed-log erasure request")
 // or a deployment that has not ended. Its message names them.
 var ErrStillRunning = errors.New("the failed-log erasure is refused while work of it still runs")
 
-// LogMessage is the message of the line each failed-log erasure that changed something
-// logs.
+// LogMessage is the message of the line each failed-log erasure logs when it
+// changed something or an error stopped it.
 const LogMessage = "failed-log erasure"
 
 // DefaultPageSize is how many deployments a tenant's failed-log erasure reads at once.
@@ -315,7 +315,7 @@ func (s *Service) deleteObject(ctx context.Context, d *model.Deployment, addr st
 	return true, nil
 }
 
-// logFailedLogErasure logs the one line of a failed-log erasure that changed something. An
+// logFailedLogErasure logs the one line of a failed-log erasure that changed something. A
 // failed-log erasure stopped by stoppedBy logs what it erased before it stopped, and
 // the error.
 func (s *Service) logFailedLogErasure(ctx context.Context, tenant, kind string, named []string, req Request, r Result, stoppedBy error) {

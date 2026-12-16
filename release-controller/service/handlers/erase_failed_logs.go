@@ -79,7 +79,7 @@ func EraseTenant(ctx context.Context, d *Deps, in EraseTenantInput) (FailedLogEr
 		run = eraseEveryCheck(ctx, d, in.DryRun)
 	}
 	if !in.DryRun {
-		logFailedLogErasure(ctx, d, in.Caller, "tenant "+in.TenantID, in.Reason, run)
+		logFailedLogErasure(ctx, d, in.Caller, []string{"tenant " + in.TenantID}, in.Reason, run)
 	}
 	return run.result(), run.err
 }
@@ -143,7 +143,7 @@ func (r failedLogErasureRun) result() FailedLogErasureResult {
 // logFailedLogErasure writes one line for a failed-log erasure that changed
 // something or that an error stopped, even before it changed anything, so
 // every failed-log erasure that did or tried to do something is on record.
-func logFailedLogErasure(ctx context.Context, d *Deps, caller FailedLogErasureCaller, named any, reason string, run failedLogErasureRun) {
+func logFailedLogErasure(ctx context.Context, d *Deps, caller FailedLogErasureCaller, named []string, reason string, run failedLogErasureRun) {
 	if run.checks == 0 && run.err == nil {
 		return
 	}

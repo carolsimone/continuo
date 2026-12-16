@@ -334,7 +334,7 @@ var errFakeEraseOutsideTransaction = errors.New("uow fake: erasing failure text 
 // holds no lock beyond its own mutex, so it does not wait for another
 // transaction as the adapter does. With FailWith set, every call fails with
 // it; with FailWritesWith set, only the calls that erase do, as a database
-// that stops answering once an erasure has begun.
+// that stops answering once a failed-log erasure has begun.
 type FakeFailureTexts struct {
 	inTx func() bool
 

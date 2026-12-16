@@ -58,7 +58,7 @@ func (s *Service) EraseTenant(ctx context.Context, req Request, namedTenant stri
 	if err != nil {
 		return casebase.FailedLogErasureCounts{}, fmt.Errorf("erase the failure precedents of tenant %q: %w", req.TenantID, err)
 	}
-	s.logFailedLogErasure(req, "tenant "+req.TenantID, got)
+	s.logFailedLogErasure(req, []string{"tenant " + req.TenantID}, got)
 	return got, nil
 }
 
@@ -90,7 +90,7 @@ func (s *Service) ErasePrecedents(ctx context.Context, req Request, refs []caseb
 	if err != nil {
 		return casebase.FailedLogErasureCounts{}, fmt.Errorf("erase failure precedents of tenant %q: %w", req.TenantID, err)
 	}
-	s.logFailedLogErasure(req, "precedents "+strings.Join(named, ","), got)
+	s.logFailedLogErasure(req, named, got)
 	return got, nil
 }
 
@@ -108,7 +108,7 @@ func validate(req Request) error {
 // logFailedLogErasure logs one line for a failed-log erasure that changed the graph: the
 // tenant, what the call named, the counts, the reason and the caller. A dry
 // run and a failed-log erasure that found nothing left to erase log nothing.
-func (s *Service) logFailedLogErasure(req Request, named string, got casebase.FailedLogErasureCounts) {
+func (s *Service) logFailedLogErasure(req Request, named []string, got casebase.FailedLogErasureCounts) {
 	if req.DryRun || !got.Changed() {
 		return
 	}

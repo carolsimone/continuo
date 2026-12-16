@@ -182,7 +182,7 @@ func (s *Service) inTransaction(ctx context.Context, u uow.UnitOfWork, write fun
 }
 
 // logFailedLogErasure logs the one line of a failed-log erasure that changed
-// something or that failed stopped: the tenant, what it named, the counts of
+// something or that an error stopped: the tenant, what it named, the counts of
 // what it erased, the reason, who asked and, with failed set, the error that
 // stopped it. A failed-log erasure that changed nothing and stopped on nothing
 // logs nothing.

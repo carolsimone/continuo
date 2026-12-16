@@ -420,7 +420,7 @@ func TestEraseAttempts_TheFirstAttemptIsNumberZero(t *testing.T) {
 // A failed-log erasure that stops part way still logs what it erased before it
 // stopped, with the error that stopped it, so the record of a failed-log erasure is
 // never lost.
-func TestErase_AnFailedLogErasureThatStopsPartWayLogsWhatItErased(t *testing.T) {
+func TestErase_AFailedLogErasureThatStopsPartWayLogsWhatItErased(t *testing.T) {
 	w := newWorld(t, 1)
 	first := w.put(t, portstest.FailedAttempt("acme", uuid.New(), 0, model.StatusDone))
 	second := w.put(t, portstest.FailedAttempt("acme", uuid.New(), 0, model.StatusDone))

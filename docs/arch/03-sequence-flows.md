@@ -2209,7 +2209,7 @@ Step by step:
 3. The command then makes the real calls in the same order, execution-controller first, and stops at the first error; every call is idempotent, so running the command again finishes a failed-log erasure that stopped.
 4. execution-controller deletes each failed-log copy and result block before it blanks the row that names them, and never holds a transaction across the deletes (`components/execution-controller.md`).
 5. catalog keeps each erased failure precedent, with its error signature and its fix, marked erased (`components/catalog.md`).
-6. Each component logs one line per failed-log erasure that changed something or that an error stopped: the tenant, what was named, what it erased, the reason, the caller's user id and the error that stopped it.
+6. Each component logs one line per failed-log erasure that changed something or that an error stopped once it had begun: the tenant, what was named, what it erased, the reason, the caller's user id and the error that stopped it; catalog's erasure is one write, so one an error stops changed nothing and logs no line.
 7. The customer bucket is never touched: it holds the tenant's own copy of every full log, in its own cloud.
 
 ## Why These Diagrams Are Not Enough On Their Own

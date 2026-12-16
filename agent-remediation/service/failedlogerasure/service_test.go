@@ -344,7 +344,7 @@ func TestErasePrecedents_RefusesAMalformedRequest(t *testing.T) {
 // A failed-log erasure that a failure stops is still logged, with the error that
 // stopped it and what it erased before, so the record of a failed-log erasure is never
 // lost.
-func TestEraseTenant_AnFailedLogErasureAFailureStopsIsLogged(t *testing.T) {
+func TestEraseTenant_AFailedLogErasureAFailureStopsIsLogged(t *testing.T) {
 	w := newWorld(t, 1)
 	done := w.round(t, tenant, "rel-7", 1, remediation.StatusDone)
 	w.failedFix(t, done, 1)

@@ -303,9 +303,10 @@ func (s *Service) deleteRounds(ctx context.Context, tenantID, releaseID string, 
 	}
 }
 
-// logFailedLogErasure logs one line for a failed-log erasure that changed something or that
-// stoppedBy stopped: the tenant, what was named, the counts of what it erased,
-// the reason, the caller's user id and the error that stopped it.
+// logFailedLogErasure logs one line for a failed-log erasure that changed
+// something or that an error stopped: the tenant, what was named, the counts
+// of what it erased, the reason, the caller's user id and, when stoppedBy is
+// set, the error that stopped it.
 func (s *Service) logFailedLogErasure(dryRun bool, caller Caller, named []string, reason string, res Result, stoppedBy error) {
 	if dryRun || (res.isZero() && stoppedBy == nil) {
 		return

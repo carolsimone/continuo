@@ -158,7 +158,7 @@ func TestEraseTenant_BlanksEveryChecksFailureTextAndKeepsWhatFailed(t *testing.T
 	lines := failedLogErasureLines(t, logs)
 	require.Len(t, lines, 1)
 	assert.Equal(t, "default", lines[0]["tenant_id"])
-	assert.Equal(t, "tenant default", lines[0]["named"])
+	assert.Equal(t, []any{"tenant default"}, lines[0]["named"])
 	assert.Equal(t, float64(5), lines[0]["failure_messages"])
 	assert.Equal(t, "ticket-42", lines[0]["reason"])
 	assert.Equal(t, "okta|admin", lines[0]["user_id"])
@@ -180,7 +180,7 @@ func TestEraseTenant_ASecondCallErasesNothingAndLogsNothing(t *testing.T) {
 
 // A failed-log erasure an error stops is logged with the error, even before
 // it changed anything.
-func TestEraseTenant_AnErasureAnErrorStopsIsLogged(t *testing.T) {
+func TestEraseTenant_AFailedLogErasureAnErrorStopsIsLogged(t *testing.T) {
 	d, store, logs := failedLogErasureDeps(t)
 	store.SeedRelease(rejectedCandidate(t, "rel-7", "model.core.fct_orders"))
 	store.listChecksErr = errors.New("database down")

@@ -112,7 +112,7 @@ func TestEraseTenantErasesTheCallersTenantOnlyAndLogsOnce(t *testing.T) {
 	require.Len(t, lines, 1, "one line for the failed-log erasure that changed something, none for the second")
 	assert.Equal(t, "failed-log erasure", lines[0]["msg"])
 	assert.Equal(t, acme, lines[0]["tenant_id"])
-	assert.Equal(t, "tenant acme", lines[0]["named"])
+	assert.Equal(t, []any{"tenant acme"}, lines[0]["named"])
 	assert.EqualValues(t, 2, lines[0]["failure_lines"])
 	assert.Equal(t, "ticket ER-12", lines[0]["reason"])
 	assert.Equal(t, "admin-1", lines[0]["user_id"])
@@ -131,7 +131,7 @@ func TestErasePrecedentsErasesOnlyTheNamedOnes(t *testing.T) {
 
 	lines := h.lines(t)
 	require.Len(t, lines, 1)
-	assert.Equal(t, "precedents rel-1/analytics.orders,rel-9/analytics.nothing", lines[0]["named"])
+	assert.Equal(t, []any{"rel-1/analytics.orders", "rel-9/analytics.nothing"}, lines[0]["named"])
 }
 
 func TestDryRunCountsAndChangesNothing(t *testing.T) {
