@@ -292,6 +292,16 @@ func seedProductionOf(t *testing.T, db *sqlx.DB, tenant string, runID uuid.UUID,
 	return id
 }
 
+// seedCandidateOf inserts a pending validation row of tenant and release
+// releaseID, due at due.
+func seedCandidateOf(t *testing.T, db *sqlx.DB, tenant, releaseID string, due time.Time) uuid.UUID {
+	t.Helper()
+	id := seedCandidate(t, db, releaseID, due)
+	_, err := db.Exec(`UPDATE deployments SET tenant_id = $2 WHERE id = $1`, id, tenant)
+	require.NoError(t, err)
+	return id
+}
+
 // anyRoom lets a claim give every tenant as many rows as it asks for.
 var anyRoom = model.ClaimRooms{Others: 1000}
 
@@ -407,7 +417,7 @@ func TestAdmission_ReserveNext_TakesRoomsBeyondA32BitInteger(t *testing.T) {
 	assert.ElementsMatch(t, []uuid.UUID{acme, globex}, ids)
 }
 
-// With several tenants, each keeps today's order among its own rows: its
+// With several tenants, each keeps its own fair order among its rows: its
 // runs take turns, and its production and candidate rows alternate.
 func TestAdmission_ReserveNext_KeepsEachTenantsOwnOrder(t *testing.T) {
 	db, cleanup := setupPostgres(t)
@@ -419,9 +429,7 @@ func TestAdmission_ReserveNext_KeepsEachTenantsOwnOrder(t *testing.T) {
 	b1 := seedProductionOf(t, db, "acme", runB, now.Add(-time.Minute))
 	g1 := seedProductionOf(t, db, "globex", uuid.New(), now.Add(-8*time.Minute))
 	seedProductionOf(t, db, "globex", uuid.New(), now.Add(-7*time.Minute))
-	c1 := seedCandidate(t, db, "rel-globex", now.Add(-time.Minute))
-	_, err := db.Exec(`UPDATE deployments SET tenant_id = 'globex' WHERE id = $1`, c1)
-	require.NoError(t, err)
+	c1 := seedCandidateOf(t, db, "globex", "rel-globex", now.Add(-time.Minute))
 	rooms := model.ClaimRooms{Tenants: []model.TenantRoom{{Tenant: "acme", Room: 2}, {Tenant: "globex", Room: 2}}}
 
 	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 50, rooms)

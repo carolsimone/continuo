@@ -4,33 +4,18 @@ package deployer_test
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
-	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
-	"github.com/carolsimone/continuo/execution-controller/serialization"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// deployablePayload is the job_params of a deployable dbt model attempt,
-// whose task_id and run_id each insert replaces per row.
-func deployablePayload(t testing.TB) []byte {
-	t.Helper()
-	payload, err := json.Marshal(serialization.DeployTaskFromDomain(command.DeployTask{
-		ScheduleName: "daily", ProjectName: "dbt", SchemaName: "public", TableName: "orders",
-		JobName: "dbt-public-orders", NodeType: "dbt-model", ImageTag: "sha-abc", Attempt: 0,
-	}))
-	require.NoError(t, err)
-	return payload
-}
 
 // seedAttemptsOf inserts count deployable attempts of tenant in status, each
 // of a run of its own, due at due.
@@ -74,8 +59,8 @@ func endOneRunning(t *testing.T, db *sqlx.DB, tenant string) {
 	require.Equal(t, int64(1), n, "%s has a running attempt to end", tenant)
 }
 
-func tenantDispatcher(db *sqlx.DB, ceiling int, shares map[string]int) *deployer.Dispatcher {
-	return newTestDispatcherWith(db, ceiling, deployer.DispatcherConfig{TenantJobShares: shares}, admissionFactory)
+func tenantDispatcher(db *sqlx.DB, installCapacity int, shares map[string]int) *deployer.Dispatcher {
+	return newTestDispatcherWith(db, installCapacity, deployer.DispatcherConfig{TenantJobShares: shares}, admissionFactory)
 }
 
 // acme queues 500 attempts and globex 5 after it: one claim pass under a Job
@@ -204,15 +189,4 @@ func TestDispatcher_ASchemaJobsFirstTryWaitsForItsTenantsJobCapacity(t *testing.
 	require.NoError(t, disp.ProcessBatch(context.Background()))
 	assert.Equal(t, "starting", schemaJob())
 	assert.Equal(t, 1, runIntentCount(t, db))
-}
-
-// schemaJobsDueNow makes every pending schema Job try due by the database's
-// clock, which the claim compares with: a try is written due at
-// execution-controller's clock, which may run a few milliseconds ahead of the
-// test database's, and these tests claim it at once.
-func schemaJobsDueNow(t *testing.T, db *sqlx.DB) {
-	t.Helper()
-	_, err := db.Exec(`UPDATE deployments SET next_attempt_at = NOW() - interval '1 second'
-		WHERE mode IN ('schema_create', 'schema_drop') AND status = 'pending'`)
-	require.NoError(t, err)
 }

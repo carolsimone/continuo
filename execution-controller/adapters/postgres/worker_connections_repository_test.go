@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -543,11 +544,9 @@ func TestWorkerConnections_TakeRecordsTheJobCapacityTheWorkerOffers(t *testing.T
 	for _, c := range []struct {
 		hello uint32
 		want  *int64
-	}{{8, ptr(int64(8))}, {3, ptr(int64(3))}, {0, nil}, {4_000_000_000, ptr(int64(2147483647))}} {
+	}{{8, new(int64(8))}, {3, new(int64(3))}, {0, nil}, {4_000_000_000, new(int64(math.MaxInt32))}} {
 		_, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1", JobCapacity: c.hello}, 45*time.Second)
 		require.NoError(t, err)
 		assert.Equal(t, c.want, offered(), "a Hello offering %d", c.hello)
 	}
 }
-
-func ptr[T any](v T) *T { return &v }
