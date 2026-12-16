@@ -2325,6 +2325,23 @@ default; a value below 1 fails the render.
 {{- end -}}
 
 {{/*
+TENANT_JOB_SHARES for the shared ConfigMap: execution.tenantJobShares, each
+tenant's Job share, as a JSON object of tenant to share. A release without an
+execution block, or without the key (helm upgrade --reuse-values), names no
+share ({}); a share below 1 fails the render, as values.schema.json does.
+*/ -}}
+{{- define "continuo.execution.tenantJobShares" -}}
+{{- $e := .Values.execution | default dict -}}
+{{- $shares := $e.tenantJobShares | default dict -}}
+{{- range $tenant, $share := $shares -}}
+{{- if lt (int $share) 1 -}}
+{{- fail (printf "execution.tenantJobShares.%s=%v must be a whole number of at least 1" $tenant $share) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $shares -}}
+{{- end -}}
+
+{{/*
 JOB_START_TIMEOUT_SECONDS for the shared ConfigMap: execution.startTimeoutMinutes
 in seconds. A release without an execution block, or without the key (helm
 upgrade --reuse-values), gets 15 minutes; a value outside

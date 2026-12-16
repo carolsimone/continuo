@@ -271,10 +271,10 @@ func main() {
 	taskDispatchHandler := handlers.NewTaskDispatchHandler(cmdResolver, stopMetrics, cfg.SeedLoadMacro, logger,
 		handlers.WithIntentNotifier(postgres.NewIntentNotifier(pgDB)))
 	runCancelledHandler := handlers.NewRunCancelledHandler(stopMetrics, logger, postgres.NewIntentNotifier(pgDB))
-	validationReqHandler := handlers.NewValidationRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
-	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
-	schemaDrop := redis.NewSchemaDrop(uowFactory, handlers.NewSchemaTeardownHandler(logger, workerJobs,
-		postgres.NewIntentNotifier(pgDB), s3adapter.NewSeedCheckFiles(objectStore)))
+	validationReqHandler := handlers.NewValidationRequestedHandler(logger, workerJobs)
+	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger, workerJobs)
+	schemaDrop := redis.NewSchemaDrop(uowFactory, handlers.NewSchemaTeardownHandler(workerJobs,
+		s3adapter.NewSeedCheckFiles(objectStore)))
 	compileReqHandler := handlers.NewCompileRequestedHandler(logger)
 	tableCheckReqHandler := handlers.NewTableCheckRequestedHandler(logger)
 
@@ -361,6 +361,9 @@ func main() {
 		cfg.MaxConcurrentJobs, logger,
 		deployer.DispatcherConfig{Tick: 5 * time.Second, BatchSize: 50, Waker: dispatcherWaker,
 			ErrorMessageMaxLen: cfg.ErrorMessageMaxLength, StopMetrics: stopMetrics,
+			// Each tenant holds at most its Job share, or the Job capacity its
+			// worker offers when smaller; MaxConcurrentJobs bounds them all.
+			TenantJobShares: cfg.TenantJobShares,
 			// Every Job goes to the tenant's worker: the launch writes its
 			// recipe into a Run intent and notifies every instance once it
 			// commits. The worker may create the Job until the start timeout

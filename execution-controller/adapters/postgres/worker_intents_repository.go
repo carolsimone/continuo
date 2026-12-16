@@ -43,6 +43,12 @@ func NewWorkerIntentRepository(exec outbox.Executor) repository.WorkerIntentRepo
 	return &workerIntentRepository{exec: exec}
 }
 
+// tenantWorkerOrder ranks a tenant's workers (worker_connections c) for the
+// one its work is handed to: a worker with a working connection first, then
+// the one connected most recently, then by id. WorkerOf and
+// admissionRepository.WorkerOffers both pick the first.
+const tenantWorkerOrder = `(c.valid_until > now()) IS TRUE DESC, c.connected_since DESC NULLS LAST, c.worker_id`
+
 func (r *workerIntentRepository) WorkerOf(ctx context.Context, tenantID string) (string, bool, error) {
 	var workers []string
 	if err := r.exec.SelectContext(ctx, &workers, `
@@ -50,7 +56,7 @@ func (r *workerIntentRepository) WorkerOf(ctx context.Context, tenantID string) 
 		FROM worker_connections c
 		WHERE c.tenant_id = $1
 		  AND NOT EXISTS (SELECT 1 FROM worker_removals rm WHERE rm.tenant_id = c.tenant_id AND rm.worker_id = c.worker_id)
-		ORDER BY (c.valid_until > now()) IS TRUE DESC, c.connected_since DESC NULLS LAST, c.worker_id
+		ORDER BY `+tenantWorkerOrder+`
 		LIMIT 1`, tenantID); err != nil {
 		return "", false, fmt.Errorf("find the worker of tenant %s: %w", tenantID, err)
 	}

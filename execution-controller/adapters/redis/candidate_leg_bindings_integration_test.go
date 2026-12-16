@@ -41,11 +41,10 @@ func payloadXMessage(t *testing.T, msgID string, body map[string]any) goredis.XM
 func TestSeedBuildRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
-	registerWorker(t, db)
 	f := newLegFixture(t, db)
 	binding := ecredis.NewSeedBuildRequestedBinding(
 		func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, f.logger) },
-		handlers.NewSeedBuildRequestedHandler(f.logger, f.jobs, f.notified), f.logger)
+		handlers.NewSeedBuildRequestedHandler(f.logger, f.jobs), f.logger)
 	releaseID := "rel-seed-completed-1"
 	require.NoError(t, binding(context.Background(), payloadXMessage(t, "400-0", map[string]any{
 		"release_id": releaseID,
@@ -64,7 +63,7 @@ func TestSeedBuildRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 	tries := schemaTries(t, db, model.ModeSchemaCreate, releaseID)
 	require.Len(t, tries, 1)
 	assert.Equal(t, "seed_build", tries[0].Gates, "the schema Job opens the seed-build leg's gate")
-	assert.Equal(t, "starting", tries[0].Status)
+	assert.Equal(t, "pending", tries[0].Status, "the try waits for the dispatcher's claim")
 	assert.Equal(t, messageprocessing.StateCompleted, dedupState(t, db, streams.SeedBuildRequestedV1),
 		"the dedup row is marked completed in the handler's transaction")
 }
@@ -94,14 +93,13 @@ func TestCompileRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 func TestSeedBuildRequestedBinding_ARequestWithNoProjectTakesTheProjectItsCompileCompiled(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
-	registerWorker(t, db)
 	f := newLegFixture(t, db)
 	compile := ecredis.NewCompileRequestedBinding(
 		func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, f.logger) },
 		handlers.NewCompileRequestedHandler(f.logger), f.logger)
 	seed := ecredis.NewSeedBuildRequestedBinding(
 		func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, f.logger) },
-		handlers.NewSeedBuildRequestedHandler(f.logger, f.jobs, f.notified), f.logger)
+		handlers.NewSeedBuildRequestedHandler(f.logger, f.jobs), f.logger)
 	request := func(releaseID string) map[string]any {
 		return map[string]any{
 			"release_id": releaseID, "mode": "seed_build",

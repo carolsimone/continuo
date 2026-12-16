@@ -543,13 +543,25 @@ validation:
 # Admission of Jobs in execution-controller. Every Job it hands the worker
 # (docs/arch/components/worker.md, "What it runs") counts against Job capacity
 # from the moment it is admitted until its outcome is recorded;
-# maxConcurrentJobs is the Job capacity, across every execution-controller
-# replica, and further work waits in execution-controller's queue. A schema
-# Job's or a dependents drop's first try holds Job capacity while it runs
-# without waiting for it. Must be a whole number of at least 1: anything else
-# fails the install, and execution-controller refuses to start on it.
+# maxConcurrentJobs is the Job capacity of the whole install, across every
+# execution-controller replica and every tenant, and further work waits in
+# execution-controller's queue. A dependents drop holds Job capacity while it
+# runs without waiting for it: it runs once its seed load's Job has ended,
+# while the load still holds its own. Must be a whole number of at least 1:
+# anything else fails the install, and execution-controller refuses to start
+# on it.
 execution:
   maxConcurrentJobs: 50
+  # Each tenant's Job share: the most Jobs one tenant may run at once, by
+  # tenant, each a whole number of at least 1, for example {acme: 20, globex: 5}.
+  # A tenant this map does not name gets maxConcurrentJobs. A tenant's Job
+  # capacity is the smaller of its share and the worker.jobCapacity its worker
+  # offers; maxConcurrentJobs still bounds every tenant together, and each
+  # claim serves the tenant that holds fewer Jobs first, so one busy tenant
+  # never starves another. Reaches execution-controller as TENANT_JOB_SHARES on
+  # the shared ConfigMap; a share below 1 fails the install, and
+  # execution-controller refuses to start on a value it cannot read.
+  tenantJobShares: {}
   # Start timeout: how long a Job's pod may take, after the Job is created,
   # to start any container, init or main — waiting for a node, pulling
   # images, mounting Secrets. Work a container does once it runs does not

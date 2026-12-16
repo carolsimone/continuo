@@ -1,9 +1,11 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
@@ -21,6 +23,10 @@ const defaultShutdownGrace = 15 * time.Second
 
 // defaultMaxConcurrentJobs is the admission cap when MAX_CONCURRENT_JOBS is unset.
 const defaultMaxConcurrentJobs = 50
+
+// minTenantJobShare is the smallest Job share TENANT_JOB_SHARES may give a
+// tenant, the chart's execution.tenantJobShares minimum.
+const minTenantJobShare = 1
 
 // The worker port, the internal port and the folder of the worker PKI when
 // WORKER_GRPC_PORT, INTERNAL_GRPC_PORT and WORKER_PKI_DIR are unset.
@@ -48,6 +54,10 @@ type Config struct {
 	// MaxConcurrentJobs is the Job capacity: it caps the deployments holding it
 	// (reserved, starting, running or terminating) across every replica.
 	MaxConcurrentJobs int
+	// TenantJobShares is each tenant's Job share (TENANT_JOB_SHARES): how many
+	// Jobs the tenant may run at once by its own setting. A tenant it does not
+	// name gets MaxConcurrentJobs.
+	TenantJobShares map[string]int
 	// JobStartTimeout is how long the worker has, from a launch, to create
 	// the attempt's Job, and how long its pod may then take to start any
 	// container; the recipe carries it as the Job's start timeout.
@@ -124,6 +134,7 @@ func Load(v *pkgconfig.Validator) Config {
 
 		HTTPPort:              envInt("HTTP_PORT", 8084),
 		MaxConcurrentJobs:     maxConcurrentJobs(v),
+		TenantJobShares:       tenantJobShares(v),
 		JobStartTimeout:       wholeSecondsInRange(v, "JOB_START_TIMEOUT_SECONDS", pkgconfig.DefaultJobStartTimeout, pkgconfig.MinJobStartTimeout, pkgconfig.MaxJobStartTimeout),
 		ErrorMessageMaxLength: envInt("ERROR_MESSAGE_MAX_LENGTH", 4096),
 
@@ -200,4 +211,33 @@ func releaseVersion(v *pkgconfig.Validator) string {
 		v.Add(fmt.Sprintf("CONTINUO_VERSION (invalid value %q: expected an X.Y.Z release version, or empty for a build that is no release)", raw))
 	}
 	return raw
+}
+
+// tenantJobShares reads TENANT_JOB_SHARES, a JSON object of tenant to Job
+// share, each a whole number of at least minTenantJobShare; unset names no
+// share. Any other value is a validation failure naming the key, and the
+// shares read are none.
+func tenantJobShares(v *pkgconfig.Validator) map[string]int {
+	raw := strings.TrimSpace(os.Getenv("TENANT_JOB_SHARES"))
+	shares := map[string]int{}
+	if raw == "" {
+		return shares
+	}
+	var read map[string]any
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&read); err != nil || read == nil || dec.More() {
+		v.Add(fmt.Sprintf("TENANT_JOB_SHARES (invalid value %q: expected a JSON object of tenant to a whole number of at least %d)", raw, minTenantJobShare))
+		return map[string]int{}
+	}
+	for tenant, value := range read {
+		n, isNumber := value.(json.Number)
+		share, err := strconv.Atoi(n.String())
+		if tenant == "" || !isNumber || err != nil || share < minTenantJobShare {
+			v.Add(fmt.Sprintf("TENANT_JOB_SHARES (invalid share %v of tenant %q: expected a whole number of at least %d for a named tenant)", value, tenant, minTenantJobShare))
+			return map[string]int{}
+		}
+		shares[tenant] = share
+	}
+	return shares
 }

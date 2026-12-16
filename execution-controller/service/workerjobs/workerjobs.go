@@ -1,11 +1,14 @@
 // Package workerjobs is the application service of continuo's own Jobs that
 // the worker runs like any attempt: the schema Job that creates a release
 // check's candidate schema before its leg's rows run, the schema Job that
-// drops it afterwards, and the dependents drop after a late-binding seed load. It writes each try
-// as a deployment of its own and hands it to the tenant's worker in the
-// transaction that decides it, with no wait on the worker, and decides what
-// the try's end means once the worker's exit record, or the lack of one,
-// settles it.
+// drops it afterwards, and the dependents drop after a late-binding seed load.
+// It writes each try as a deployment of its own in the transaction that
+// decides it, with no wait on the worker: a schema Job's try waits for the
+// dispatcher's claim, within its tenant's Job capacity, like any attempt, and
+// a dependents drop is handed to its seed load's worker at once, since it runs
+// in the place of its seed load, whose Job has ended. It decides what the
+// try's end means once the worker's exit record, or the lack of one, settles
+// it.
 package workerjobs
 
 import (
@@ -61,37 +64,36 @@ func StoreOf(u uow.UnitOfWork) Store {
 
 // CreateSchema writes the first try of the schema Job that creates the
 // candidate schema of releaseID (a release, or a fix's release check), run
-// with the login of project, the releasing project, and hands it to the
-// worker of tenantID. The rows of the leg gates waits for it
-// (model.ModeValidation or model.ModeSeedBuild), held behind their gate. It
-// returns the worker to notify once the transaction commits, nil when the try
-// could not be handed over (it then counts as a failed try).
-func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, project, releaseID, schema string, gates model.Mode) (*workerconn.Identity, error) {
+// with the login of project, the releasing project, for the worker of
+// tenantID. The rows of the leg gates waits for it (model.ModeValidation or
+// model.ModeSeedBuild), held behind their gate. The try waits for the
+// dispatcher's claim, which hands it to the worker (Launch).
+func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, project, releaseID, schema string, gates model.Mode) error {
 	return s.start(ctx, StoreOf(u), model.ModeSchemaCreate, command.WorkerJob{TenantID: tenantID, Project: project, ReleaseID: releaseID,
 		CandidateSchema: schema, Gates: string(gates), Try: 1})
 }
 
 // DropSchema writes the first try of the schema Job that drops schema, the
 // candidate schema of releaseID, run with the login of the releasing project
-// that created it, and hands it to the worker of the tenant whose release
-// check used it, unless a drop of that schema is already under way. A release
-// check of which this install holds no row that used a candidate schema
-// created none here, so nothing is dropped. It returns the worker to notify
-// once the transaction commits, nil when nothing was handed over.
-func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) (*workerconn.Identity, error) {
+// that created it, for the worker of the tenant whose release check used it,
+// unless a drop of that schema is already under way. A release check of which
+// this install holds no row that used a candidate schema created none here,
+// so nothing is dropped. The try waits for the dispatcher's claim, which
+// hands it to the worker (Launch).
+func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) error {
 	st := StoreOf(u)
 	tenantID, project, found, err := st.Deployments.CandidateSchemaOwner(ctx, releaseID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !found {
 		s.deps.Logger.Info("No release check of this install used the candidate schema; nothing to drop",
 			"release_id", releaseID, "candidate_schema", schema)
-		return nil, nil
+		return nil
 	}
 	busy, err := st.Deployments.LockSchemaDrop(ctx, schema)
 	if err != nil || busy {
-		return nil, err
+		return err
 	}
 	return s.start(ctx, st, model.ModeSchemaDrop, command.WorkerJob{TenantID: tenantID, Project: project, ReleaseID: releaseID,
 		CandidateSchema: schema, Try: 1})
@@ -119,12 +121,11 @@ func (s *Service) Drop(ctx context.Context, st Store, parent *model.Deployment, 
 	return s.handOver(ctx, st, d, parent.WorkerID(), r)
 }
 
-// Launch hands the reserved try d to its tenant's worker: a first try in the
-// transaction that writes it, a later one once the dispatcher claimed it. A
-// try that cannot be handed over (the tenant has no worker, its recipe cannot
-// be written) fails at once, and the schema Job decides what follows
-// (afterFailedTry). It returns the worker to notify once the transaction
-// commits, nil when nothing was handed over.
+// Launch hands the reserved try d of a schema Job to its tenant's worker,
+// once the dispatcher claimed it. A try that cannot be handed over (the
+// tenant has no worker, its recipe cannot be written) fails at once, and the
+// schema Job decides what follows (afterFailedTry). It returns the worker to
+// notify once the transaction commits, nil when nothing was handed over.
 func (s *Service) Launch(ctx context.Context, st Store, d *model.Deployment) (*workerconn.Identity, error) {
 	worker, found, err := st.Intents.WorkerOf(ctx, d.TenantID())
 	if err != nil {
@@ -146,21 +147,26 @@ func (s *Service) Launch(ctx context.Context, st Store, d *model.Deployment) (*w
 	return &id, nil
 }
 
-// start stores the first try of mode for job and hands it to the tenant's
-// worker.
-func (s *Service) start(ctx context.Context, st Store, mode model.Mode, job command.WorkerJob) (*workerconn.Identity, error) {
+// start stores the first try of mode for job, due now, to wait for the
+// dispatcher's claim like any attempt; storing it wakes the dispatcher once
+// the transaction commits (the deployments notification).
+func (s *Service) start(ctx context.Context, st Store, mode model.Mode, job command.WorkerJob) error {
 	d, err := model.NewWorkerJob(mode, job, s.now())
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := s.reserve(ctx, st, d); err != nil {
-		return nil, err
+	if err := st.Deployments.Add(ctx, d); err != nil {
+		return err
 	}
-	return s.Launch(ctx, st, d)
+	s.deps.Logger.Info("A schema Job's try waits for Job capacity", "mode", d.Mode(), "deployment_id", d.ID(),
+		"job_name", d.JobName(), "try", job.Try, "candidate_schema", job.CandidateSchema, "tenant", job.TenantID)
+	return nil
 }
 
 // reserve stores the new try d and reserves it, as the dispatcher's claim
-// would, so it is handed over at once.
+// would, so it is handed over at once: a dependents drop waits for no claim,
+// since it runs in the place of its seed load, which keeps its Job capacity
+// until the drop answers.
 func (s *Service) reserve(ctx context.Context, st Store, d *model.Deployment) error {
 	if err := st.Deployments.Add(ctx, d); err != nil {
 		return err

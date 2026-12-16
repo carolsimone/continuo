@@ -224,18 +224,18 @@ func (r *stubDeploymentsRepo) LockOfflineTry(context.Context, uuid.UUID) (model.
 }
 
 // recordedSchemas records each candidate schema a handler asked to create or
-// drop, as "<release>/<schema>/<leg>", and hands nothing to a worker.
+// drop, as "<release>/<schema>/<leg>", and stores nothing.
 type recordedSchemas struct{ created, dropped, projects []string }
 
-func (r *recordedSchemas) CreateSchema(_ context.Context, _ uow.UnitOfWork, _, project, releaseID, schema string, gates model.Mode) (*workerconn.Identity, error) {
+func (r *recordedSchemas) CreateSchema(_ context.Context, _ uow.UnitOfWork, _, project, releaseID, schema string, gates model.Mode) error {
 	r.created = append(r.created, releaseID+"/"+schema+"/"+string(gates))
 	r.projects = append(r.projects, project)
-	return nil, nil
+	return nil
 }
 
-func (r *recordedSchemas) DropSchema(_ context.Context, _ uow.UnitOfWork, releaseID, schema string) (*workerconn.Identity, error) {
+func (r *recordedSchemas) DropSchema(_ context.Context, _ uow.UnitOfWork, releaseID, schema string) error {
 	r.dropped = append(r.dropped, releaseID+"/"+schema)
-	return nil, nil
+	return nil
 }
 
 func (r *stubDeploymentsRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {

@@ -444,7 +444,18 @@
         "maxConcurrentJobs": {
           "type": "integer",
           "minimum": 1,
-          "description": "Job capacity: the most Jobs that run at once across execution-controller replicas."
+          "description": "Job capacity of the whole install: the most Jobs that run at once across execution-controller replicas and every tenant."
+        },
+        "tenantJobShares": {
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Each tenant's Job share, by tenant: the most Jobs one tenant may run at once. A tenant it does not name gets maxConcurrentJobs; a tenant's Job capacity is the smaller of its share and the capacity its worker offers. Reaches execution-controller as TENANT_JOB_SHARES."
         },
         "startTimeoutMinutes": {
           "type": "integer",

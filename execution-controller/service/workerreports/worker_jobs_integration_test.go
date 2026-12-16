@@ -12,6 +12,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
@@ -58,8 +59,9 @@ func (f *fixture) inTx(t *testing.T, fn func(uow.UnitOfWork)) {
 
 // gatedLeg stores the validation leg of a new release, a root node and a node
 // that reads it, both held for the candidate schema, and the first try of the
-// schema Job that creates it, handed to acme's worker, as a validation
-// request does. It returns the release.
+// schema Job that creates it, as a validation request does, then hands that
+// try to acme's worker as the dispatcher does once it claims it. It returns
+// the release.
 func (f *fixture) gatedLeg(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
@@ -76,12 +78,12 @@ func (f *fixture) gatedLeg(t *testing.T) string {
 			require.NoError(t, d.HoldForSchema())
 			require.NoError(t, u.DeploymentsRepo().Add(ctx, d))
 		}
-		handed, err := f.jobs.CreateSchema(ctx, u, acme.TenantID, "sales", release, "_candidate_"+release, model.ModeValidation)
-		require.NoError(t, err)
-		if f.recipes.schemaErr == nil {
-			require.NotNil(t, handed)
-		}
+		require.NoError(t, f.jobs.CreateSchema(ctx, u, acme.TenantID, "sales", release, "_candidate_"+release, model.ModeValidation))
 	})
+	first := f.tries(t, model.ModeSchemaCreate, release)
+	require.Len(t, first, 1)
+	require.Equal(t, model.StatusPending, first[0].Status(), "the first try waits for the dispatcher's claim")
+	f.launchTry(t, first[0])
 	return release
 }
 
@@ -137,13 +139,23 @@ func (f *fixture) legResults(t *testing.T, release string) []map[string]any {
 // does once it reserves Job capacity for it.
 func (f *fixture) launch(t *testing.T, d *model.Deployment) {
 	t.Helper()
+	require.NotNil(t, f.launchTry(t, d))
+}
+
+// launchTry reserves the try d and hands it to its tenant's worker, as the
+// dispatcher's claim and launch do, and returns the worker it was handed to,
+// nil when the try could not be handed over.
+func (f *fixture) launchTry(t *testing.T, d *model.Deployment) *workerconn.Identity {
+	t.Helper()
 	require.NoError(t, d.Reserve())
+	var handed *workerconn.Identity
 	f.inTx(t, func(u uow.UnitOfWork) {
 		require.NoError(t, u.DeploymentsRepo().Save(context.Background(), d))
-		handed, err := f.jobs.Launch(context.Background(), workerjobs.StoreOf(u), d)
+		var err error
+		handed, err = f.jobs.Launch(context.Background(), workerjobs.StoreOf(u), d)
 		require.NoError(t, err)
-		require.NotNil(t, handed)
 	})
+	return handed
 }
 
 // A created schema opens its leg's gate: a root node queues now, a node with
@@ -262,16 +274,13 @@ func TestExit_AFailedDropIsTriedAgainLater(t *testing.T) {
 	ctx := context.Background()
 	release := f.gatedLeg(t)
 	f.inTx(t, func(u uow.UnitOfWork) {
-		handed, err := f.jobs.DropSchema(ctx, u, release, "_candidate_"+release)
-		require.NoError(t, err)
-		require.NotNil(t, handed)
-		assert.Equal(t, acme, *handed, "the drop goes to the worker of the tenant whose check used the schema")
-		again, err := f.jobs.DropSchema(ctx, u, release, "_candidate_"+release)
-		require.NoError(t, err)
-		assert.Nil(t, again, "a drop already under way is not written twice")
+		require.NoError(t, f.jobs.DropSchema(ctx, u, release, "_candidate_"+release))
+		require.NoError(t, f.jobs.DropSchema(ctx, u, release, "_candidate_"+release))
 	})
 	first := f.tries(t, model.ModeSchemaDrop, release)
-	require.Len(t, first, 1)
+	require.Len(t, first, 1, "a drop already under way is not written twice")
+	assert.Equal(t, model.StatusPending, first[0].Status(), "the drop waits for the dispatcher's claim")
+	assert.Equal(t, &acme, f.launchTry(t, first[0]), "the drop goes to the worker of the tenant whose check used the schema")
 
 	before := time.Now()
 	require.NoError(t, f.svc.Exit(ctx, acme, first[0].ID(), ended(1, "could not obtain lock on schema")))
@@ -288,9 +297,7 @@ func TestDropSchema_ACheckThatUsedNoSchemaHereDropsNothing(t *testing.T) {
 	f := newFixture(t)
 	release := "rel-" + uuid.NewString()[:8]
 	f.inTx(t, func(u uow.UnitOfWork) {
-		handed, err := f.jobs.DropSchema(context.Background(), u, release, "_candidate_"+release)
-		require.NoError(t, err)
-		assert.Nil(t, handed)
+		require.NoError(t, f.jobs.DropSchema(context.Background(), u, release, "_candidate_"+release))
 	})
 	assert.Empty(t, f.tries(t, model.ModeSchemaDrop, release))
 }

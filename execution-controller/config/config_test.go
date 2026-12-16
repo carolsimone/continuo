@@ -350,3 +350,64 @@ func TestLoad_TheWarehouseEngineNamesTheSeedBuildsEmptySeedLoad(t *testing.T) {
 		assert.Equal(t, want, cfg.WarehouseEngine, engine)
 	}
 }
+
+// TENANT_JOB_SHARES names each tenant's Job share as a JSON object of tenant
+// to a whole number of at least 1; a value execution-controller cannot honour
+// stops it at boot, naming the key.
+func TestLoad_TenantJobShares(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		want    map[string]int
+		invalid bool
+	}{
+		{"unset", "", map[string]int{}, false},
+		{"empty", "{}", map[string]int{}, false},
+		{"two tenants", `{"acme":3,"globex":20}`, map[string]int{"acme": 3, "globex": 20}, false},
+		{"a share of 0", `{"acme":0}`, nil, true},
+		{"a negative share", `{"acme":-2}`, nil, true},
+		{"a share that is no whole number", `{"acme":2.5}`, nil, true},
+		{"a share that is no number", `{"acme":"3"}`, nil, true},
+		{"an empty tenant", `{"":3}`, nil, true},
+		{"no JSON object", `acme=3`, nil, true},
+		{"a list", `[3]`, nil, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv("TENANT_JOB_SHARES", c.raw)
+			v := &pkgconfig.Validator{}
+			cfg := Load(v)
+			if c.invalid {
+				assert.Contains(t, strings.Join(v.Missing(), ","), "TENANT_JOB_SHARES")
+				return
+			}
+			require.Empty(t, v.Missing())
+			assert.Equal(t, c.want, cfg.TenantJobShares)
+		})
+	}
+}
+
+// The chart refuses a share below the one execution-controller accepts.
+func TestTenantJobSharesMinimumMatchesTheChart(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json"))
+	require.NoError(t, err)
+	var schema struct {
+		Properties struct {
+			Execution struct {
+				Properties struct {
+					TenantJobShares struct {
+						AdditionalProperties struct {
+							Type    string `json:"type"`
+							Minimum int    `json:"minimum"`
+						} `json:"additionalProperties"`
+					} `json:"tenantJobShares"`
+				} `json:"properties"`
+			} `json:"execution"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	got := schema.Properties.Execution.Properties.TenantJobShares.AdditionalProperties
+	assert.Equal(t, "integer", got.Type)
+	assert.Equal(t, minTenantJobShare, got.Minimum)
+}

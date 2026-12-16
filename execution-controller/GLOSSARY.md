@@ -71,5 +71,9 @@ _Avoid_: reconnect (a reconnect closes the old connection first), hijack, split 
 ### Capacity
 
 **Job capacity**:
-How many Jobs may run at once across the install. An attempt beyond it waits until a Job ends.
+How many Jobs may run at once. Each tenant has its own: the smaller of its Job share and the Job capacity its worker offers in Hello. The install has one too, `MAX_CONCURRENT_JOBS`, which bounds every tenant together. An attempt beyond either waits until a Job ends, and the tenants are served in turn, so one busy tenant never starves another.
 _Avoid_: slot, execution slot, concurrency limit
+
+**Job share**:
+The Job capacity a tenant is given by its own setting (`execution.tenantJobShares`). A tenant with none set gets the install's Job capacity.
+_Avoid_: quota, plan limit
