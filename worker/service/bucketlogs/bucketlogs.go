@@ -19,6 +19,7 @@
 package bucketlogs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -94,6 +95,10 @@ var (
 	_ ports.Check     = (*Service)(nil)
 )
 
+// errNotChecked is the bucket check's problem until its first run: a worker
+// that has not checked its bucket yet is not ready.
+var errNotChecked = errors.New("the customer's bucket is not checked yet")
+
 // releasedKeep is how long a released attempt is remembered: far longer than
 // a read the owner took before the release takes to arrive.
 const releasedKeep = 10 * time.Minute
@@ -120,7 +125,7 @@ type copyOf struct {
 // New returns a Service that follows logs with logs and writes them into
 // bucket, keeping them on spool while bucket refuses writes.
 func New(cfg Config, logs ports.LogFollower, bucket ports.LogBucket, spool ports.LogSpool, logger *slog.Logger) *Service {
-	return &Service{cfg: cfg.withDefaults(), logs: logs, bucket: bucket, spool: spool, logger: logger,
+	return &Service{cfg: cfg.withDefaults(), logs: logs, bucket: bucket, spool: spool, logger: logger, problem: errNotChecked,
 		attempts: map[string]*copies{}, released: map[string]time.Time{}, onDisk: map[string]bool{}, uploading: map[string]bool{},
 		changed: make(chan struct{}, 1), wake: make(chan struct{}, 1)}
 }
@@ -475,22 +480,37 @@ func (s *Service) toDisk(ctx context.Context, cp *copyOf) {
 // copyBytes is how much of a log one read takes at most.
 const copyBytes = 32 << 10
 
+// resumeCheckBytes is how many of the last bytes written a copy that opens
+// its log again compares with the log, to tell that the log still starts as
+// the copy does.
+const resumeCheckBytes = 4 << 10
+
 // copyLog writes cp's container's log, from its first byte, to w, until the
 // log ends once a read showed the container ended (whole), the log is gone
 // (not whole), ctx ends, or a write to w fails (its error). A followed log
 // that ends before a read shows its container ended, or that breaks, is
-// opened again after EndWait, past the bytes written.
+// opened again after EndWait, past the bytes written: the last bytes written
+// must read the same in the reopened log, else the log is no longer the one
+// the copy holds (Kubernetes rotated it, and serves only its newest file), and
+// the copy ends there, not whole.
 func (s *Service) copyLog(ctx context.Context, cp *copyOf, w io.Writer) (whole bool, writeErr error) {
 	var written int64
+	var tail []byte
 	buf := make([]byte, copyBytes)
 	for ctx.Err() == nil {
 		log, err := s.logs.FollowLog(ctx, cp.pod, cp.container)
 		if errors.Is(err, ports.ErrLogGone) {
 			return false, nil
 		}
-		if err == nil {
-			if _, err = io.CopyN(io.Discard, log, written); err != nil {
+		if err == nil && written > 0 {
+			if same, rerr := resumes(log, written, tail); rerr != nil || !same {
 				_ = log.Close()
+				if rerr == nil {
+					s.logger.Warn("A container's log no longer starts as its copy does (Kubernetes rotated it); the copy ends here, not complete",
+						"location", s.bucket.Location(cp.key), "bytes", written)
+					return false, nil
+				}
+				err = rerr
 			}
 		}
 		if err != nil {
@@ -507,6 +527,10 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, w io.Writer) (whole b
 					return false, err
 				}
 				written += int64(n)
+				tail = append(tail, buf[:n]...)
+				if len(tail) > resumeCheckBytes {
+					tail = append(tail[:0], tail[len(tail)-resumeCheckBytes:]...)
+				}
 			}
 			if rerr == nil {
 				continue
@@ -522,6 +546,28 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, w io.Writer) (whole b
 		}
 	}
 	return false, nil
+}
+
+// resumes reads log, opened again, up to written bytes and reports whether
+// its last len(tail) bytes are tail: the log still starts as the copy does.
+// A log that ends before written bytes does not; an error is a read that
+// failed, to try again.
+func resumes(log io.Reader, written int64, tail []byte) (bool, error) {
+	skip := written - int64(len(tail))
+	if _, err := io.CopyN(io.Discard, log, skip); err != nil {
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		return false, err
+	}
+	got := make([]byte, len(tail))
+	if _, err := io.ReadFull(log, got); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, nil
+		}
+		return false, err
+	}
+	return bytes.Equal(got, tail), nil
 }
 
 // pause waits EndWait before a log is opened again, or less when a read

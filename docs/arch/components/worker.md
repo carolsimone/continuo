@@ -335,7 +335,7 @@ continuo keeps only a failed attempt's log, cut (`attempt.FailedCopy`), and a su
 1. **Written as the container prints.**
    The attempt owner hands the bucket copy service (`service/bucketlogs`, `ports.LogCopies`) every read of a held attempt's Job, as it hands the live output.
    Each container of the recipe that started, the stage steps left out, gets one copy: the service follows the container's log from its first byte (`ports.LogFollower`, the follow the live output uses) and writes it to an upload of the object (`ports.LogBucket.OpenUpload`, `adapters/logbucket` over `pkg/objectstore`'s streamed writer), which sends the log up in parts of 8 MiB as it grows and lands it whole once the container ended.
-   A followed log that ends before a read shows its container ended is opened again after 5 seconds, past the bytes written.
+   A followed log that ends before a read shows its container ended is opened again after 5 seconds, past the bytes written, once its last 4 KiB written read the same there: a log Kubernetes rotated meanwhile, of which it serves only the newest file, no longer does, and the copy ends with what it holds, not complete.
    A log whose pod is gone before a read showed its container ended lands with what was read, and the copy is not complete.
    The copy does not depend on the connection to `execution-controller`: while the connection is down, logs keep going into the bucket.
 2. **While the bucket cannot be written.**
@@ -355,7 +355,7 @@ continuo keeps only a failed attempt's log, cut (`attempt.FailedCopy`), and a su
    Nothing of the log is stored on continuo's side (see "Reading a log from the customer's bucket" in `components/execution-controller.md`).
 6. **The bucket check (start-up check 6).**
    At startup, and every minute while it fails, the worker writes the small object `<prefix>/.continuo-check` into the bucket and deletes it (`ports.LogBucket.Check`), within 30 seconds.
-   While it fails, or since a write the bucket refused, the worker is not ready: the attempt owner refuses every Run that is not sent again with `not_ready` (`worker not ready, check log_bucket failed: <problem>`, which names the bucket and the store's error), the connector reports readiness false with the failed check `log_bucket` (the policy file and the clock are named before it), and `/ready` lists `log_bucket`.
+   Until its first run passes, while it fails, or since a write the bucket refused, the worker is not ready: the attempt owner refuses every Run that is not sent again with `not_ready` (`worker not ready, check log_bucket failed: <problem>`, which names the bucket and the store's error), the connector reports readiness false with the failed check `log_bucket` (the policy file and the clock are named before it), and `/ready` lists `log_bucket`.
    Running Jobs go on, their logs kept on the disk.
    The disk is the worker pod's file folder, an emptyDir: a worker whose container restarts finds its disk copies again, but a new pod (an upgrade, a moved pod) starts with none, so a log only the disk held is lost with the old pod, and its record already says the bucket's copy is not complete.
 

@@ -208,8 +208,10 @@ func TestTheCheckRunsAtTheStartAndAgainUntilItPasses(t *testing.T) {
 	r := newRig(t)
 	r.bucket.Break(errors.New("NoSuchBucket"))
 	r.run(t)
-	require.Eventually(t, func() bool { return r.s.Problem() != nil }, wait, time.Millisecond)
-	assert.Equal(t, "cannot write to s3://acme-logs/continuo: NoSuchBucket", r.s.Problem().Error())
+	require.Eventually(t, func() bool {
+		p := r.s.Problem()
+		return p != nil && p.Error() == "cannot write to s3://acme-logs/continuo: NoSuchBucket"
+	}, wait, time.Millisecond)
 	select {
 	case <-r.s.Changed():
 	case <-time.After(wait):
@@ -250,4 +252,37 @@ func TestALogGoneEarlyLandsIncomplete(t *testing.T) {
 	obj, ok := r.bucket.Object(key)
 	assert.True(t, ok, "what was read lands")
 	assert.True(t, strings.HasPrefix(obj, "first line\n"))
+}
+
+// A worker that has not checked its bucket yet is not ready: the check passes
+// only once it ran.
+func TestTheBucketIsNotReadyBeforeItsFirstCheck(t *testing.T) {
+	r := newRig(t)
+	require.Error(t, r.s.Problem())
+	assert.Contains(t, r.s.Problem().Error(), "not checked yet")
+	r.run(t)
+	require.Eventually(t, func() bool { return r.s.Problem() == nil }, wait, time.Millisecond)
+}
+
+// A log Kubernetes rotated while the copy waited to open it again no longer
+// starts as the copy does: the copy ends with what it holds, not complete,
+// and never takes the newer file's bytes as the rest of the log.
+func TestALogRotatedBeforeItIsOpenedAgainEndsTheCopyIncomplete(t *testing.T) {
+	for name, rotated := range map[string]string{"a longer file": "zzzzzz\nnewer lines\n", "a shorter file": "z"} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.logs.Write(pod, "dbt-job", "first\n")
+			r.logs.Cut(pod, "dbt-job", len("first\n"))
+			r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+			require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("first\n") }, wait, time.Millisecond)
+			r.logs.Rotate(pod, "dbt-job", rotated)
+			r.logs.Close(pod, "dbt-job")
+			r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+			_, complete := r.copied(t, "dbt-job")
+			assert.False(t, complete)
+			obj, ok := r.bucket.Object(key)
+			require.True(t, ok)
+			assert.Equal(t, "first\n", obj, "the copy holds no byte of the newer file")
+		})
+	}
 }

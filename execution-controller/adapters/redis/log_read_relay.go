@@ -38,6 +38,16 @@ const (
 	logReadBlock        = 5 * time.Second
 )
 
+// appendLogPiece adds one piece to a read's stream and sets the stream to
+// expire, in one step, so no piece outlives the read's expiry whatever stops
+// the writer. KEYS[1] = the read's stream; ARGV = the piece's field (d, p or
+// e), its value, the time to live in milliseconds.
+var appendLogPiece = goredis.NewScript(`
+redis.call('XADD', KEYS[1], '*', ARGV[1], ARGV[2])
+redis.call('PEXPIRE', KEYS[1], ARGV[3])
+return 1
+`)
+
 // LogReadStall is how long a read's reader may read nothing before a writer
 // of the read stops.
 const LogReadStall = 2 * time.Minute
@@ -166,17 +176,14 @@ func (r *LogReadRelay) Write(ctx context.Context, request string, piece workerco
 			return ctx.Err()
 		}
 	}
-	values := []any{"d", piece.Data}
+	field, value := "d", any(piece.Data)
 	switch {
 	case piece.Problem != "":
-		values = []any{"p", piece.Problem}
+		field, value = "p", piece.Problem
 	case piece.End:
-		values = []any{"e", "1"}
+		field, value = "e", "1"
 	}
-	if err := r.client.XAdd(ctx, &goredis.XAddArgs{Stream: pkgredis.Key(logReadPrefix + "{" + request + "}"), Values: values}).Err(); err != nil {
-		return fmt.Errorf("relay a piece of the log read %s: %w", request, err)
-	}
-	if err := r.client.PExpire(ctx, key, logReadTTL).Err(); err != nil {
+	if err := appendLogPiece.Run(ctx, r.client, []string{key}, field, value, logReadTTL.Milliseconds()).Err(); err != nil {
 		return fmt.Errorf("relay a piece of the log read %s: %w", request, err)
 	}
 	return nil

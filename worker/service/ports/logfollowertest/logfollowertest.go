@@ -172,3 +172,13 @@ func (l *Fake) Bytes(pod, container string) string {
 	defer l.mu.Unlock()
 	return string(l.log(pod, container).data)
 }
+
+// Rotate replaces what the pod's container printed with data, as Kubernetes
+// does when it rotates a container's log and serves only its newest file: a
+// reader opened after it reads data.
+func (l *Fake) Rotate(pod, container, data string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.log(pod, container).data = []byte(data)
+	l.changed.Broadcast()
+}

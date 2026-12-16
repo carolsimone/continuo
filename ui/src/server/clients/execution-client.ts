@@ -44,9 +44,12 @@ export interface ReadLogRequest {
 }
 
 // LogRead is one ReadLog call: a header first, then the log's bytes, each as
-// 'data'; it ends with 'end' or 'error'.
+// 'data'; it ends with 'end' or 'error'. While it is paused, HTTP/2's flow
+// control holds the bytes back in the sender.
 export interface LogRead {
   cancel(): void;
+  pause(): void;
+  resume(): void;
   on(event: 'data', cb: (m: any) => void): void;
   on(event: 'error', cb: (err: Error) => void): void;
   on(event: 'end', cb: () => void): void;

@@ -6,25 +6,34 @@ import * as grpc from '@grpc/grpc-js';
 import { createAttemptsRouter } from '../../src/server/routes/attempts';
 import type { LogRead, ReadLogRequest } from '../../src/server/clients/execution-client';
 
-// fakeRead plays execution-controller's ReadLog call: it emits the
-// messages and the end, or the error, a test gives it, after the route
-// listens. It is the callback the route receives, so what it was asked is
-// the route's output.
+// fakeRead plays execution-controller's ReadLog call: after the route
+// listens it emits the messages a test gives it, one at a time and only while
+// the route has not paused it, as a gRPC stream does, then the end, or the
+// error. It is the callback the route receives, so what it was asked, and
+// whether the route paused it, are the route's output.
 function fakeRead(messages: any[], err?: { code: number; details: string }) {
   const asked: ReadLogRequest[] = [];
   let cancelled = false;
+  let paused = false;
+  let pausedEver = false;
   const readLog = (req: ReadLogRequest): LogRead => {
     asked.push(req);
+    const queue = [...messages];
     const call = new EventEmitter() as EventEmitter & LogRead;
+    const pump = () => {
+      while (!paused && queue.length > 0) call.emit('data', queue.shift());
+      if (!paused && queue.length === 0) {
+        if (err) call.emit('error', Object.assign(new Error(err.details), err));
+        else call.emit('end');
+      }
+    };
     call.cancel = () => { cancelled = true; };
-    setImmediate(() => {
-      for (const m of messages) call.emit('data', m);
-      if (err) call.emit('error', Object.assign(new Error(err.details), err));
-      else call.emit('end');
-    });
+    call.pause = () => { paused = true; pausedEver = true; };
+    call.resume = () => { paused = false; setImmediate(pump); };
+    setImmediate(pump);
     return call;
   };
-  return { readLog, asked, cancelled: () => cancelled };
+  return { readLog, asked, cancelled: () => cancelled, pausedEver: () => pausedEver };
 }
 
 function app(readLog: (req: ReadLogRequest) => LogRead) {
@@ -52,6 +61,15 @@ describe('GET /api/attempts/:taskId/:attempt/log', () => {
     expect(res.headers['content-type']).toMatch(/text\/plain/);
     expect(res.text).toBe('line one\nline two\n');
     expect(f.asked).toEqual([{ task_id: 'task-1', attempt: 2 }]);
+  });
+
+  it('holds the call back while the browser takes the log more slowly than it comes', async () => {
+    const big = Buffer.alloc(4 << 20, 'x');
+    const f = fakeRead([header(true), { data: big }, { data: Buffer.from('end\n') }]);
+    const res = await request(app(f.readLog)).get('/api/attempts/task-1/0/log');
+    expect(res.status).toBe(200);
+    expect(res.text.length).toBe(big.length + 4);
+    expect(f.pausedEver()).toBe(true);
   });
 
   it('says the copy in the bucket is not complete after the log', async () => {

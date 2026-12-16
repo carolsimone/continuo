@@ -94,7 +94,12 @@ export function createAttemptsRouter(readLog?: (req: ReadLogRequest) => LogRead)
       }
       if (m.data && m.data.length > 0) {
         start();
-        res.write(m.data);
+        // A browser that takes the log more slowly than it comes holds the
+        // call back, so the log waits in the relay, never in this process.
+        if (!res.write(m.data)) {
+          call.pause();
+          res.once('drain', () => call.resume());
+        }
       }
     });
     call.on('error', (err: any) => {
