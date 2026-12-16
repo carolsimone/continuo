@@ -1839,12 +1839,15 @@ sequenceDiagram
   EC2->>PG: starting → running, running report in the outbox
   K-->>W: watch: the pod succeeded (a pod that failed: and the Job finished)
   W->>K: live read: Get the Job, List its pods (the copy may lag)
+  Note over W: has written each container's log into the customer's bucket as it printed (customer_log)
   W->>K: read the main container's log and each init container's log
-  W->>EC2: Deliver(attempt, log)
-  EC2->>S3: logs/task-executions/…/<deployment>.log (and the result block)
-  EC2-->>W: FileStored(location)
+  opt the attempt failed
+    W->>EC2: Deliver(attempt, the log with its row dumps cut)
+    EC2->>S3: logs/task-executions/…/<deployment>.log (and the result block)
+    EC2-->>W: FileStored(location)
+  end
   W->>K: seal the exit record on the Job (annotation)
-  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, files: parse-cache staged, digest)
+  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, customer_log, files: parse-cache staged, digest)
   alt a late-binding seed load that succeeded, with objects an operator acknowledged
     Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts, dependents check findings stored, the report held back<br/>+ the dependents drop's try (dependents_drop) and its Run intent to the same worker
     EC2-->>W: ExitStored(attempt, digest)
@@ -1872,7 +1875,7 @@ Step by step:
 4. The worker follows the Job from the watch's copy, on each change and every 5 seconds, with no request to the API server, and reads it live before a step that cannot be undone.
    It reports the main container's start, which execution-controller reports as `running`.
    A start error, the start timeout or the deadline, once a live read shows it too, make the worker delete the Job and keep the word it judged.
-5. Once the attempt ended, the worker delivers the main container's log, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), reads each init container's log for the result block it printed and the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
+5. While the containers print, the worker writes each one's full log into the customer's bucket ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, continuo's copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), reads each init container's log for the result block it printed and the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
    A late-binding seed load the record shows succeeded, whose dependents check names objects an operator acknowledged, has those objects dropped by a dependents drop the same worker runs: the record's transaction stores the record, writes the drop's try and its Run intent, and holds the load's report back until the drop's exit record arrives or 55 seconds pass (`model.Deployment.DependentsDropDue`, `workerreports.Service.SettleOverdueDrops`).
 7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
@@ -2075,7 +2078,7 @@ Step by step:
 ## 22. A Running Node's Output Reaches a Viewer
 
 While a node runs, the worker sends what each of its containers prints, and a person on the node's page or in the run's view sees each line within a second.
-The output passes through a Redis buffer that only viewers read; the attempt's log the worker delivers at its end does not depend on it.
+The output passes through a Redis buffer that only viewers read; neither the customer's copy of a log nor continuo's copy of a failed attempt's log depends on it.
 
 ```mermaid
 sequenceDiagram
@@ -2120,6 +2123,51 @@ Step by step:
 
 - The worker reads a container's log only as fast as it sends it, and each `Output` call has its own flow control on the worker's connection, so a flood of output never holds back an intent.
 - Any execution-controller instance takes a worker's output and serves a watch, since every instance reads the same Postgres and Redis.
+
+## 23. Someone Opens a Succeeded Attempt's Log
+
+A succeeded attempt's full log lies only in the customer's bucket, which only the worker reads.
+Opening it asks the worker, through the execution-controller instance that holds its connection, and the log passes to the browser without being stored.
+
+```mermaid
+sequenceDiagram
+  participant B as browser
+  participant UI as ui
+  participant EC1 as execution-controller (the instance the ui reached)
+  participant R as Redis
+  participant EC2 as execution-controller (the instance that holds the worker's connection)
+  participant W as worker
+  participant S as the customer's bucket
+
+  B->>UI: GET /api/attempts/<task>/<attempt>/log
+  UI->>EC1: ReadLog(task, attempt) on the internal port
+  EC1->>EC1: the attempt's customer_log and its worker's lease (Postgres, no lock)
+  EC1-->>UI: header(worker, up, location, complete)
+  alt the worker is offline
+    UI-->>B: 409, the worker is offline and the log lies at <location>
+  else the worker is connected
+    EC1->>R: XADD continuo:log-read:requests (read id, worker, attempt, location)
+    R-->>EC2: the read (every instance reads the stream)
+    EC2->>W: ReadLog(read id, attempt, location) on the control stream
+    W->>S: read the log (from its own disk while the bucket lacks it)
+    W->>EC2: Deliver(kind read_log, file read id, the log)
+    loop each piece of 256 KiB, at most 8 untaken
+      EC2->>R: XADD continuo:log-read:{read id}
+      EC1->>R: XREAD, then XDEL what it took
+      EC1-->>UI: data
+      UI-->>B: the log, as it arrives
+    end
+  end
+```
+
+Step by step:
+
+1. The ui's log link of an ended attempt with no `log_s3_key` opens `GET /api/attempts/<task>/<attempt>/log`, which opens one `ReadLog` call (`components/ui.md`).
+2. The instance the ui reached reads the attempt's `customer_log` and whether its worker's lease is held; with the worker offline it answers only the header, which the ui turns into a 409 that names where the log lies in the bucket.
+3. Otherwise it asks every instance through the stream `continuo:log-read:requests`; the one that holds the worker's connection sends the worker `ReadLog` and takes the answer from that worker alone (`components/execution-controller.md`, "Reading a log from the customer's bucket").
+4. The worker reads only a log under its own prefix of its own bucket and sends it on one `Deliver` of kind `read_log`, or the problem that keeps it from sending it (`components/worker.md`, "Logs").
+5. The pieces pass through the read's own Redis stream, whose writer waits while 8 pieces are untaken, so the log moves as fast as the browser reads it; the stream expires two minutes after its last piece.
+6. A worker that sends nothing for 30 seconds ends the read `DEADLINE_EXCEEDED` (504 in the ui), and a worker that cannot send the log ends it `ABORTED` with its text (502).
 
 ## Why These Diagrams Are Not Enough On Their Own
 

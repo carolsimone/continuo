@@ -141,7 +141,7 @@ spec:
                 values: [execution-controller, release-controller,
                          remediation, agent-remediation, ui,
                          topology-controller, catalog, run-controller,
-                         minio-bucket-init]
+                         minio-bucket-init, worker]
         - podSelector:
             matchLabels:
               app: dbt-job

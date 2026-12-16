@@ -27,8 +27,14 @@ type ExitRecord struct {
 	LastLines   string
 	// JobSucceeded is true when the Job reported success.
 	JobSucceeded bool
-	// LogLocation is where execution-controller stored the attempt's log.
+	// LogLocation is where execution-controller stored its copy of the
+	// attempt's log, which the worker hands over only for an attempt that
+	// failed.
 	LogLocation string
+	// CustomerLog is where the customer's bucket holds the attempt's full
+	// log, and CustomerLogComplete whether that copy is complete.
+	CustomerLog         string
+	CustomerLogComplete bool
 	// Digest identifies the record, so a repeated record is recognised.
 	Digest string
 	// Intent is the number of the intent the record answers (a Run, or the

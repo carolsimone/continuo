@@ -90,6 +90,9 @@ type Stream interface {
 	// stream's connection, and returns where it was stored, or
 	// execution-controller's refusal.
 	Deliver(ctx context.Context, attempt, kind, file string, body io.Reader, stamps []stamp.Made) (location, refused string, err error)
+	// AnswerRead answers execution-controller's ReadLog on the stream's
+	// connection (LogReader.AnswerRead).
+	AnswerRead(ctx context.Context, attempt, request string, body io.Reader, problem string) (refused string, err error)
 	// Fetch asks execution-controller for one input of an attempt on the
 	// stream's connection (Files.Fetch).
 	Fetch(ctx context.Context, attempt, file, have string) (Fetched, error)

@@ -9,6 +9,7 @@ import type { NodeOutage, NodeRun, NodeRunsResponse, NodeDetailFrom, NodesRespon
 import { kindLabel, computeNodeStats, dormantTitle, formatDuration, formatRelative, formatTimeout } from './node-helpers';
 import { isTerminalStatus, taskPillClass, taskStatusTitle } from './detail-page-helpers';
 import LiveOutputPanel from './live-output/LiveOutputPanel';
+import { attemptLogHref } from './attempt-log';
 import NodeTypeIcon from './NodeTypeIcon';
 import RunSourcePickerDialog from './RunSourcePickerDialog';
 import FullRefreshConfirmDialog from './FullRefreshConfirmDialog';
@@ -46,6 +47,7 @@ function durationSec(r: NodeRun): number | null {
 
 function NodeRunRow({ run: r }: { run: NodeRun }) {
   const [expanded, setExpanded] = useState(false);
+  const logHref = attemptLogHref(r, r.task_status === 'succeeded' || r.task_status === 'failed' || r.task_status === 'cancelled');
 
   return (
     <tr key={r.task_id}>
@@ -82,10 +84,8 @@ function NodeRunRow({ run: r }: { run: NodeRun }) {
       <td>{formatDuration(durationSec(r))}</td>
       <td><code>{r.image_tag || '—'}</code></td>
       <td>
-        {r.log_s3_key
-          ? <a
-               href={`/api/attempts/${r.task_id}/logs?key=${encodeURIComponent(r.log_s3_key)}`}
-               target="_blank" rel="noopener noreferrer">logs</a>
+        {logHref
+          ? <a href={logHref} target="_blank" rel="noopener noreferrer">logs</a>
           : <span className="nodes-dash">—</span>}
       </td>
     </tr>

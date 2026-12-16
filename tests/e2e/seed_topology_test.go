@@ -47,6 +47,8 @@ var e2eTopologyNodes = []topoNode{
 	{deadlineTable, "service-1", deadlineScheduleName, nil},
 	{deadlineDownTable, "service-1", deadlineScheduleName, []string{deadlineTable}},
 	{maskTable, "service-1", maskScheduleName, nil},
+	{rowsTable, "service-1", rowsScheduleName, nil},
+	{rowsOKTable, "service-1", rowsScheduleName, nil},
 }
 
 const seedSchemaName = "e2e_schema"

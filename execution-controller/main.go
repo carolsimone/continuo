@@ -28,6 +28,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
+	"github.com/carolsimone/continuo/execution-controller/service/logreads"
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
@@ -496,9 +497,17 @@ func main() {
 	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return liveRedis.Close() })
 	liveOutput := liveoutput.New(liveoutput.Config{},
 		redis.NewLiveOutputBuffer(liveRedis, liveOutputMaxBytes, liveOutputTTL), postgres.NewAttemptWatchReader(pgDB), logger)
+	// A person who opens the log of an attempt continuo keeps no copy of
+	// reads it through the worker, from the customer's bucket: every instance
+	// reads the requests of the log read relay, the one that holds the
+	// worker's connection asks the worker, and the worker's answer passes
+	// through the relay to the instance the person reached.
+	logReadRelay := redis.NewLogReadRelay(liveRedis, logger, redis.LogReadStall)
+	logReads := logreads.New(logreads.Config{}, logReadRelay, postgres.NewAttemptWatchReader(pgDB), workerSessions, logger)
+	runWorker("log_read_requests", func(ctx context.Context) error { return logReadRelay.Requests(ctx, logReads.Take) })
 	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions,
 		workergrpc.DefaultPacing(), logger, workergrpc.WithReports(workerReports), workergrpc.WithFiles(workerFiles),
-		workergrpc.WithLiveOutput(liveOutput))
+		workergrpc.WithLiveOutput(liveOutput), workergrpc.WithLogReads(logReads))
 	if err != nil {
 		logger.Error("Failed to open the worker port", "port", cfg.WorkerGRPCPort, "error", err)
 		os.Exit(1)
@@ -597,7 +606,7 @@ func main() {
 	// through the internal port.
 	ecmetrics.NewWorkerCollector(metricsReg, workerConnections)
 	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger,
-		internalgrpc.WithLiveOutput(liveOutput))
+		internalgrpc.WithLiveOutput(liveOutput), internalgrpc.WithLogReads(logReads))
 	if err != nil {
 		logger.Error("Failed to open the internal port", "port", cfg.InternalGRPCPort, "error", err)
 		os.Exit(1)

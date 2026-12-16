@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe/recipepb"
@@ -24,6 +25,25 @@ import (
 // file. A refusal that ends the call while chunks are still sent is answered
 // as the refusal.
 func (s *stream) Deliver(ctx context.Context, att, kind, file string, body io.Reader, stamps []stamp.Made) (string, string, error) {
+	return s.deliver(ctx, att, kind, file, body, stamps, "")
+}
+
+// AnswerRead answers a ReadLog with one Deliver of kind read_log that names
+// the request as its file: body's bytes, or, when problem is set, one chunk
+// that carries the problem and no byte.
+func (s *stream) AnswerRead(ctx context.Context, att, request string, body io.Reader, problem string) (string, error) {
+	if problem != "" {
+		body = strings.NewReader("")
+	}
+	_, refused, err := s.deliver(ctx, att, workerprotocol.FileKindReadLog, request, body, nil, problem)
+	return refused, err
+}
+
+// deliver sends one file on a Deliver call: the first chunk names the
+// attempt, the kind, the file and the problem, the stamps go before the
+// first byte, and the call's answer says where the file was stored or why
+// it was refused.
+func (s *stream) deliver(ctx context.Context, att, kind, file string, body io.Reader, stamps []stamp.Made, problem string) (string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	up, err := workerv1.NewWorkerConnectionClient(s.conn).Deliver(ctx)
@@ -35,7 +55,7 @@ func (s *stream) Deliver(ctx context.Context, att, kind, file string, body io.Re
 	// execution-controller ended the call, whose answer then says why.
 	send := func(c *workerv1.FileChunk) (bool, error) {
 		if !named {
-			c.Attempt, c.Kind, c.File = att, kind, file
+			c.Attempt, c.Kind, c.File, c.Problem = att, kind, file, problem
 			named = true
 		}
 		err := up.Send(c)
@@ -199,7 +219,8 @@ func progressToProto(p protocol.Progress) *workerv1.Progress {
 func exitToProto(r attempt.Record) *workerv1.Exit {
 	out := &workerv1.Exit{Version: workerprotocol.ExitVersion, Attempt: r.Attempt, Digest: r.Digest, Ending: string(r.Ending),
 		Refusal: string(r.Refusal), PlatformText: r.PlatformText, LogLocation: r.LogLocation, ResultBlock: r.ResultBlock,
-		LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Intent: r.Intent, DoneUpTo: r.DoneUpTo}
+		LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Intent: r.Intent, DoneUpTo: r.DoneUpTo,
+		CustomerLog: r.CustomerLog, CustomerLogComplete: r.CustomerLogComplete}
 	for _, c := range r.Containers {
 		end := &workerv1.ContainerEnd{Name: c.Name, Init: c.Init, Terminated: c.Terminated, ExitCode: c.ExitCode,
 			Reason: c.Reason, Message: c.Message, ResultBlock: c.ResultBlock}

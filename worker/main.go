@@ -6,7 +6,10 @@
 // wait when the connection ends. It tunnels through the proxy HTTPS_PROXY
 // names, and when a proxy opens the traffic it says so in its log and on
 // /status. Its own metrics are served on METRICS_PORT, and the files its Jobs
-// read and write on WORKER_FILE_PORT.
+// read and write on WORKER_FILE_PORT. It writes the full log of every
+// container its Jobs run into the customer's bucket (WORKER_LOG_BUCKET) as
+// the container prints it, and reads it from there when execution-controller
+// asks (ReadLog).
 //
 // Run as "worker stage-in" or "worker stage-out", the same binary is the
 // stage step of a Job's pod (adapters/stage): it moves the files its
@@ -31,13 +34,16 @@ import (
 	"github.com/carolsimone/continuo/pkg/lifecycle"
 	"github.com/carolsimone/continuo/pkg/liveness"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
+	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/worker/adapters/diskfiles"
+	"github.com/carolsimone/continuo/worker/adapters/diskspool"
 	"github.com/carolsimone/continuo/worker/adapters/fileserver"
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
 	"github.com/carolsimone/continuo/worker/adapters/http"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/adapters/k8spolicy"
 	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
+	"github.com/carolsimone/continuo/worker/adapters/logbucket"
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/adapters/stage"
 	"github.com/carolsimone/continuo/worker/config"
@@ -45,9 +51,11 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/carolsimone/continuo/worker/service/bucketlogs"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/files"
 	"github.com/carolsimone/continuo/worker/service/liveoutput"
+	"github.com/carolsimone/continuo/worker/service/logreads"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -151,6 +159,24 @@ func main() {
 		_, err := policies.Current()
 		return err
 	})
+	// The customer's bucket: every container's full log goes there as the
+	// container prints it, and while the bucket cannot be written the worker
+	// keeps the log on its own disk, is not ready (start-up check 6, which
+	// runs again every minute), and /ready lists the check.
+	store, err := objectstore.New(ctx, cfg.LogStore)
+	if err != nil {
+		logger.Error("Failed to build the client of the customer's bucket", "bucket", cfg.LogStore.Bucket, "error", err)
+		os.Exit(1)
+	}
+	bucket := logbucket.New(store, cfg.LogStore.Bucket, cfg.LogPrefix)
+	logSpool, err := diskspool.New(filepath.Join(cfg.FileDir, "logs"))
+	if err != nil {
+		logger.Error("Failed to prepare the log spool", "error", err)
+		os.Exit(1)
+	}
+	copies := bucketlogs.New(bucketlogs.Config{}, jobs, bucket, logSpool, logger)
+	lifecycleManager.Go(func() { copies.Run(ctx) })
+	liveReg.AddDependencyProbe(ports.BucketCheck, time.Second, func(context.Context) error { return copies.Problem() })
 	// The connector notes each heartbeat's clock offset on gauge, and the owner
 	// refuses every Run with clock_off while it is more than
 	// workerprotocol.ClockOffsetLimit off.
@@ -160,6 +186,7 @@ func main() {
 	observed := workermetrics.New(metricsReg)
 	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger, attempts.WithClock(gauge),
 		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithRefusals(observed),
+		attempts.WithLogCopies(copies), attempts.WithBucketCheck(copies),
 		// The local record is written whatever LOG_LEVEL says: a company's
 		// security tools read every line of it.
 		attempts.WithRecord(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))))
@@ -175,7 +202,8 @@ func main() {
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
 		connector.WithObserver(observed), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge),
-		connector.WithStamps(stamps), connector.WithPolicy(policies))
+		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithBucketCheck(copies),
+		connector.WithLogReads(logreads.New(bucket, logSpool, logger)))
 	// The files the Jobs read and write move through the worker: the copies
 	// of the inputs that never change, and the outputs it holds until it hands
 	// them on, live in its file folder.

@@ -82,6 +82,14 @@ type Connector struct {
 	// not ready; noPolicy, which holds none, when the connector was given
 	// none.
 	policy ports.Policy
+	// bucket is the check of the customer's bucket, whose failure makes the
+	// worker not ready; one that always passes when the connector was given
+	// none.
+	bucket ports.Check
+	// reads answers execution-controller's ReadLog; nil answers none.
+	reads ports.LogReads
+	// readSlots bounds the ReadLogs answered at once.
+	readSlots chan struct{}
 	// stamps holds the stamper of the worker's stamp key and tenant, set
 	// whenever the connector loads or makes the worker's identity; the files
 	// service reads it (WithStamps).
@@ -118,6 +126,17 @@ func WithClock(gauge *clock.Gauge) Option { return func(c *Connector) { c.clock 
 // changes.
 func WithPolicy(p ports.Policy) Option { return func(c *Connector) { c.policy = p } }
 
+// WithBucketCheck reports the worker not ready, naming check, while check
+// fails (the customer's bucket cannot be written), in Hello and as soon as
+// it changes.
+func WithBucketCheck(check ports.Check) Option { return func(c *Connector) { c.bucket = check } }
+
+// WithLogReads answers each ReadLog execution-controller sends with reads,
+// at most maxReads at once; one past them is answered that the worker reads
+// too many logs at once. Without it a ReadLog is answered that the worker
+// reads no logs.
+func WithLogReads(reads ports.LogReads) Option { return func(c *Connector) { c.reads = reads } }
+
 // WithStamps sets ring to the stamper of the worker's stamp key, for the
 // tenant its certificate names, whenever the connector loads the worker's
 // identity or registers. Without it the connector keeps a keyring of its own.
@@ -147,7 +166,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, attempts: &noAttempts{out: make(chan protocol.Outgoing)},
+		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, bucket: passingCheck{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
 		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}, stamps: &stamp.Keyring{}}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
@@ -545,8 +564,14 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 				return true, leftError{reason: m.Leave.Reason, after: m.Leave.ReconnectAfter}
 			case m.Certificate != nil:
 				c.takeCertificate(ctx, &renew, *m.Certificate)
+			case m.ReadLog != nil:
+				c.read(ctx, *m.ReadLog)
 			}
 		case <-c.policy.Changed():
+			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
+				told = now
+			}
+		case <-c.bucket.Changed():
 			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
 				told = now
 			}
@@ -598,6 +623,43 @@ func (c *Connector) DeliverLog(ctx context.Context, attemptID, log string) (stri
 		return "", "", err
 	}
 	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindLog, "", strings.NewReader(log), nil)
+}
+
+// maxReads is how many ReadLogs the worker answers at once.
+const maxReads = 4
+
+// read answers a ReadLog in a goroutine of its own, so a long log never holds
+// back the control stream: with the log reads, or, when it has none or
+// maxReads are answered already, with why it sends nothing.
+func (c *Connector) read(ctx context.Context, r protocol.ReadLog) {
+	problem := "this worker reads no logs"
+	if c.reads != nil {
+		select {
+		case c.readSlots <- struct{}{}:
+			go func() {
+				defer func() { <-c.readSlots }()
+				c.reads.Read(ctx, r, c)
+			}()
+			return
+		default:
+			problem = fmt.Sprintf("the worker reads %d logs at once already; open the log again in a moment", maxReads)
+		}
+	}
+	go func() {
+		if _, err := c.AnswerRead(ctx, r.Attempt, r.Request, strings.NewReader(""), problem); err != nil {
+			c.logger.Warn("Answering a ReadLog failed", "request", r.Request, "error", err)
+		}
+	}()
+}
+
+// AnswerRead answers execution-controller's ReadLog on the open connection
+// (ports.LogReader); with none open it fails.
+func (c *Connector) AnswerRead(ctx context.Context, attemptID, request string, body io.Reader, problem string) (string, error) {
+	stream, err := c.open()
+	if err != nil {
+		return "", err
+	}
+	return stream.AnswerRead(ctx, attemptID, request, body, problem)
 }
 
 // Fetch asks execution-controller for an input of an attempt on the open
@@ -728,17 +790,29 @@ func (c *Connector) noteClock(dbTime time.Time) protocol.CheckResults {
 	return c.checks(now)
 }
 
-// checks is the worker's check results while its clock reads r and its
-// policy file is as the policy port holds it: not ready, naming
-// ports.PolicyCheck, while it holds no file, else as the clock says
-// (checksOf).
+// checks is the worker's check results while its clock reads r, its policy
+// file is as the policy port holds it and the customer's bucket as its check
+// says: not ready, naming ports.PolicyCheck, while it holds no file, else as
+// the clock says (checksOf), else not ready, naming the bucket check, while
+// that check fails.
 func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
 	checks := checksOf(r)
 	if _, err := c.policy.Current(); err != nil {
 		checks.Ready, checks.FailedCheck = false, ports.PolicyCheck
 	}
+	if checks.Ready && c.bucket.Problem() != nil {
+		checks.Ready, checks.FailedCheck = false, c.bucket.Name()
+	}
 	return checks
 }
+
+// passingCheck is the bucket check of a connector given none: it always
+// passes.
+type passingCheck struct{}
+
+func (passingCheck) Name() string             { return ports.BucketCheck }
+func (passingCheck) Problem() error           { return nil }
+func (passingCheck) Changed() <-chan struct{} { return nil }
 
 // noPolicy is the policy port of a connector given none: it holds no file,
 // so the worker reports itself not ready, as the attempt owner given none

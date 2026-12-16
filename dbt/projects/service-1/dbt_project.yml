@@ -69,6 +69,15 @@ models:
     # place.
     ftable_print_secret:
       +tags: ["e2e-mask"]
+    # ftable_print_rows prints 10,000 table rows on `dbt run` alone, and
+    # fails, and ftable_rows_ok prints a marker and succeeds, so
+    # tests/e2e/customer_bucket_logs_test.go can check what the customer's
+    # bucket, continuo's copy of a failed log and the failure message hold,
+    # and open a succeeded attempt's log through the worker.
+    ftable_print_rows:
+      +tags: ["e2e-rows"]
+    ftable_rows_ok:
+      +tags: ["e2e-rows"]
     # seed_table_1_view is a view over seed_table_1 on a schedule of its own,
     # which the seed reload e2e rebuilds when the seed's load creates its table again.
     seed_table_1_view:

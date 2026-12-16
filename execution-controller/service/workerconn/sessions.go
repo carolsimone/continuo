@@ -53,11 +53,21 @@ type Connection struct {
 	once  sync.Once
 	// wake holds at most one signal that the worker may have a new intent.
 	wake chan struct{}
+	// reads holds the reads of logs to send the worker.
+	reads chan domain.LogRead
 }
 
+// readQueue is how many reads of logs wait for one connection to send them;
+// a read past them is not sent, and its reader is told the worker did not
+// answer.
+const readQueue = 16
+
 func newConnection(l domain.Lease) *Connection {
-	return &Connection{Lease: l, lost: make(chan domain.Loss, 1), wake: make(chan struct{}, 1)}
+	return &Connection{Lease: l, lost: make(chan domain.Loss, 1), wake: make(chan struct{}, 1), reads: make(chan domain.LogRead, readQueue)}
 }
+
+// Reads receives the reads of logs to send the worker (ReadLog).
+func (c *Connection) Reads() <-chan domain.LogRead { return c.reads }
 
 // Wake receives a signal when the worker may have a new intent to send.
 func (c *Connection) Wake() <-chan struct{} { return c.wake }
@@ -255,6 +265,26 @@ func (s *Sessions) WakeAll() {
 	defer s.mu.Unlock()
 	for _, c := range s.held {
 		c.signal()
+	}
+}
+
+// ReadLog hands r to the connection this instance holds of r's worker, to
+// send it; false when it holds none, or that connection already has
+// readQueue reads to send.
+func (s *Sessions) ReadLog(r domain.LogRead) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.held[r.Worker]
+	if !ok {
+		return false
+	}
+	select {
+	case c.reads <- r:
+		return true
+	default:
+		s.logger.Warn("A worker connection has too many log reads to send; one is dropped", "tenant", r.Worker.TenantID,
+			"worker", r.Worker.WorkerID, "request", r.Request)
+		return false
 	}
 }
 

@@ -1661,7 +1661,7 @@ pins this list to the components whose source imports a Redis client.
 {{- end -}}
 
 {{- define "continuo.s3.credentialComponents" -}}
-["run-controller","catalog","topology-controller","execution-controller","release-controller","remediation","agent-remediation","ui","agent-chat"]
+["run-controller","catalog","topology-controller","execution-controller","release-controller","remediation","agent-remediation","ui","agent-chat","worker"]
 {{- end -}}
 
 {{- define "continuo.auth.issuerUrl" -}}

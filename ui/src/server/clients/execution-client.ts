@@ -37,12 +37,32 @@ export interface OutputWatch {
   on(event: 'end', cb: () => void): void;
 }
 
+// ReadLogRequest names a production attempt by its task and number.
+export interface ReadLogRequest {
+  task_id: string;
+  attempt: number;
+}
+
+// LogRead is one ReadLog call: a header first, then the log's bytes, each as
+// 'data'; it ends with 'end' or 'error'. While it is paused, HTTP/2's flow
+// control holds the bytes back in the sender.
+export interface LogRead {
+  cancel(): void;
+  pause(): void;
+  resume(): void;
+  on(event: 'data', cb: (m: any) => void): void;
+  on(event: 'error', cb: (err: Error) => void): void;
+  on(event: 'end', cb: () => void): void;
+}
+
 // ExecutionClient reads execution-controller's internal port: its
-// WorkerQuery service, which lists each worker's connection and serves the
-// live output of the attempts that run.
+// WorkerQuery service, which lists each worker's connection, serves the
+// live output of the attempts that run, and reads an attempt's full log
+// from the customer's bucket through its worker.
 export interface ExecutionClient {
   listWorkers: (request: Record<string, never>) => Promise<any>;
   watchOutput: (request: WatchOutputRequest) => OutputWatch;
+  readLog: (request: ReadLogRequest) => LogRead;
 }
 
 // LIST_WORKERS_DEADLINE_MS bounds one ListWorkers call: shorter than the
@@ -62,5 +82,9 @@ export function createExecutionClient(address: string, deadlineMs = LIST_WORKERS
     // A watch has no deadline: it lasts while the attempt runs and the
     // viewer stays.
     watchOutput: (request) => stub.watchOutput(request) as OutputWatch,
+    // A read has no deadline of its own: execution-controller ends it when
+    // the worker does not answer, and the route cancels it when the reader
+    // leaves.
+    readLog: (request) => stub.readLog(request) as LogRead,
   };
 }

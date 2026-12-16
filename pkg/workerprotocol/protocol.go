@@ -26,7 +26,10 @@ import (
 // itself, which the worker adopts when it holds no Job of its own for the
 // attempt; and each container with a secret role runs under mask, which the
 // recipe's mask-setup step copies into the pod, with the Secret of each of its
-// roles mounted read-only where mask reads it. It
+// roles mounted read-only where mask reads it; and the worker writes every
+// full log into the customer's bucket, names it on the exit record
+// (customer_log), hands execution-controller only a failed attempt's log, and
+// sends a log from the bucket when execution-controller asks (ReadLog). It
 // refuses a worker that speaks only version 1 (which acts on no intent),
 // version 2 (which sends no snapshot), version 3 (which does not act on
 // StopRun, so a cancelled run's Jobs would keep running), version 4 (which
@@ -47,13 +50,15 @@ import (
 // live output, so a running attempt's page would show none) or version 12
 // (which knows no mask-setup step and mounts no Secret where mask reads it, so
 // it would refuse every recipe that runs under mask, or run mask with no
-// secret to mask). A change to
+// secret to mask) or version 13 (which hands over every attempt's log and
+// none of the bucket's, so continuo would keep succeeded logs and could show
+// none from the customer's bucket). A change to
 // the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 13
+const ProtocolVersion uint32 = 14
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.
@@ -117,12 +122,15 @@ const UnansweredRunMargin = 30 * time.Second
 // ExitVersion is the version of the exit record format the worker writes.
 const ExitVersion uint32 = 1
 
-// FileKindLog is the kind of file Deliver hands over for an attempt's log,
-// and FileKindOutput the kind it hands over for an output the attempt's
-// recipe names.
+// FileKindLog is the kind of file Deliver hands over for continuo's copy of
+// a failed attempt's log, FileKindOutput the kind it hands over for an output
+// the attempt's recipe names, and FileKindReadLog the kind it answers a
+// ReadLog with: the full log from the customer's bucket, which
+// execution-controller passes on and never stores.
 const (
-	FileKindLog    = "log"
-	FileKindOutput = "output"
+	FileKindLog     = "log"
+	FileKindOutput  = "output"
+	FileKindReadLog = "read_log"
 )
 
 // MaxFileBytes is the largest log Deliver takes; a larger one is refused.

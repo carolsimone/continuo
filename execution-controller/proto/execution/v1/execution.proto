@@ -28,6 +28,19 @@ service WorkerQuery {
   // holds no production attempt for, and INVALID_ARGUMENT for a task id that
   // is no id or a cursor that is no entry id.
   rpc WatchOutput(WatchOutputRequest) returns (stream OutputEvent);
+
+  // ReadLog sends the full log of one production attempt, found by its task
+  // and attempt number, from the customer's bucket, where the worker wrote
+  // it: first a ReadLogHeader, then, while the worker's connection is up, the
+  // log's bytes as the worker sends them, until the log's end. Nothing of it
+  // is stored. With the worker offline it sends only the header, which says
+  // so and names where the log lies. It answers NOT_FOUND for an attempt it
+  // holds no production attempt for, FAILED_PRECONDITION for one whose exit
+  // record named no log in the customer's bucket, DEADLINE_EXCEEDED when the
+  // worker does not answer within 30 seconds, ABORTED with the worker's text
+  // when the worker cannot send the log, and INVALID_ARGUMENT for a task id
+  // that is no id.
+  rpc ReadLog(ReadLogRequest) returns (stream ReadLogResponse);
 }
 
 message ListWorkersRequest {}
@@ -148,4 +161,30 @@ message WorkerConnectionState {
 // a value of the attempt_status vocabulary (succeeded, failed or stopped).
 message AttemptEnded {
   string status = 1;
+}
+
+message ReadLogRequest {
+  string task_id = 1;
+  // The attempt's number, counted from 0.
+  int32 attempt = 2;
+}
+
+// ReadLogResponse is one message of a ReadLog call: the header first, then
+// the log's bytes.
+message ReadLogResponse {
+  oneof part {
+    ReadLogHeader header = 1;
+    bytes data = 2;
+  }
+}
+
+// ReadLogHeader says which worker holds the log and where: the address of the
+// log in the customer's bucket (s3://<bucket>/<key>), whether that copy is
+// complete, and whether the worker's connection is up; while it is down, the
+// log cannot be read through continuo.
+message ReadLogHeader {
+  string worker_id = 1;
+  bool worker_up = 2;
+  string location = 3;
+  bool complete = 4;
 }

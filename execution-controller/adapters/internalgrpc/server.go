@@ -14,6 +14,7 @@ import (
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
+	"github.com/carolsimone/continuo/execution-controller/service/logreads"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/keepalive"
@@ -40,6 +41,7 @@ type Server struct {
 	listener   net.Listener
 	workers    repository.WorkerStatusReader
 	output     *liveoutput.Service
+	reads      *logreads.Service
 	logger     *slog.Logger
 	// stopping ends once Shutdown starts, and with it every watch the port
 	// serves, so a shutdown does not wait for watches to end on their own.
@@ -54,6 +56,13 @@ type Option func(*Server)
 // (WatchOutput) through live. Without it WatchOutput is UNIMPLEMENTED.
 func WithLiveOutput(live *liveoutput.Service) Option {
 	return func(s *Server) { s.output = live }
+}
+
+// WithLogReads makes the port serve reads of attempts' full logs from the
+// customer's bucket (ReadLog) through reads. Without it ReadLog is
+// UNIMPLEMENTED.
+func WithLogReads(reads *logreads.Service) Option {
+	return func(s *Server) { s.reads = reads }
 }
 
 // NewServer listens on the TCP address addr (":50058"; port 0 picks a free

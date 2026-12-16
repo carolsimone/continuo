@@ -7,12 +7,15 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/imageref"
 	"github.com/carolsimone/continuo/worker/domain/rules"
@@ -168,6 +171,18 @@ type Config struct {
 	// (WORKER_MASK_PATTERNS, a JSON list of Go regular expressions; unset
 	// sets none).
 	MaskPatterns []string
+	// LogStore is how the worker reaches the customer's bucket, which holds
+	// the full log of every container its attempts run: the bucket
+	// (WORKER_LOG_BUCKET, required), the endpoint of an S3-compatible store
+	// (S3_ENDPOINT_URL, empty for AWS S3), the region (AWS_DEFAULT_REGION,
+	// us-east-1 when unset) and the keys (AWS_ACCESS_KEY_ID and
+	// AWS_SECRET_ACCESS_KEY, each also as a file named by <name>_FILE: both,
+	// or neither for the cloud SDK's default credential chain, such as the
+	// pod's own cloud identity).
+	LogStore objectstore.Config
+	// LogPrefix is the folder of the logs in the bucket (WORKER_LOG_PREFIX,
+	// continuo-logs when unset), with no slash at either end.
+	LogPrefix string
 }
 
 // Load reads the configuration, recording missing and invalid values on v.
@@ -209,7 +224,36 @@ func Load(v *pkgconfig.Validator) Config {
 		ScratchSizeLimitBytes: scratchSizeLimit(v),
 		PolicyConfigMap:       v.Require("WORKER_POLICY_CONFIGMAP"),
 		MaskPatterns:          maskPatterns(v),
+		LogStore:              logStore(v),
+		LogPrefix:             logPrefix(v),
 	}
+}
+
+// logStore reads how the worker reaches the customer's bucket.
+func logStore(v *pkgconfig.Validator) objectstore.Config {
+	bucket := v.Require("WORKER_LOG_BUCKET")
+	if bucket != "" && (strings.Contains(bucket, "/") || strings.TrimSpace(bucket) != bucket) {
+		v.Add(fmt.Sprintf("WORKER_LOG_BUCKET (invalid value %q: expected a bucket name, with no s3:// and no folder; the folder goes in WORKER_LOG_PREFIX)", bucket))
+	}
+	id, secret := v.OptionalSecretValue("AWS_ACCESS_KEY_ID"), v.OptionalSecretValue("AWS_SECRET_ACCESS_KEY")
+	switch {
+	case id != "" && secret == "":
+		v.Add("AWS_ACCESS_KEY_ID (set without AWS_SECRET_ACCESS_KEY: set both, or neither for the default credential chain)")
+	case id == "" && secret != "":
+		v.Add("AWS_SECRET_ACCESS_KEY (set without AWS_ACCESS_KEY_ID: set both, or neither for the default credential chain)")
+	}
+	return objectstore.Config{EndpointURL: os.Getenv("S3_ENDPOINT_URL"), Region: pkgconfig.EnvOrDefault("AWS_DEFAULT_REGION", "us-east-1"),
+		Bucket: bucket, AccessKeyID: id, SecretAccessKey: secret}
+}
+
+// logPrefix reads WORKER_LOG_PREFIX, the folder of the logs in the bucket.
+func logPrefix(v *pkgconfig.Validator) string {
+	raw := pkgconfig.EnvOrDefault("WORKER_LOG_PREFIX", "continuo-logs")
+	prefix := strings.Trim(raw, "/")
+	if prefix == "" || path.Clean(prefix) != prefix || slices.Contains(strings.Split(prefix, "/"), "..") {
+		v.Add(fmt.Sprintf("WORKER_LOG_PREFIX (invalid value %q: expected a folder such as continuo-logs or teams/data/continuo)", raw))
+	}
+	return prefix
 }
 
 // maskPatterns reads WORKER_MASK_PATTERNS, a JSON list of Go regular

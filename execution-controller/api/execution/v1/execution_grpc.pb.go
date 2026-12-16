@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	WorkerQuery_ListWorkers_FullMethodName = "/execution.v1.WorkerQuery/ListWorkers"
 	WorkerQuery_WatchOutput_FullMethodName = "/execution.v1.WorkerQuery/WatchOutput"
+	WorkerQuery_ReadLog_FullMethodName     = "/execution.v1.WorkerQuery/ReadLog"
 )
 
 // WorkerQueryClient is the client API for WorkerQuery service.
@@ -48,6 +49,18 @@ type WorkerQueryClient interface {
 	// holds no production attempt for, and INVALID_ARGUMENT for a task id that
 	// is no id or a cursor that is no entry id.
 	WatchOutput(ctx context.Context, in *WatchOutputRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[OutputEvent], error)
+	// ReadLog sends the full log of one production attempt, found by its task
+	// and attempt number, from the customer's bucket, where the worker wrote
+	// it: first a ReadLogHeader, then, while the worker's connection is up, the
+	// log's bytes as the worker sends them, until the log's end. Nothing of it
+	// is stored. With the worker offline it sends only the header, which says
+	// so and names where the log lies. It answers NOT_FOUND for an attempt it
+	// holds no production attempt for, FAILED_PRECONDITION for one whose exit
+	// record named no log in the customer's bucket, DEADLINE_EXCEEDED when the
+	// worker does not answer within 30 seconds, ABORTED with the worker's text
+	// when the worker cannot send the log, and INVALID_ARGUMENT for a task id
+	// that is no id.
+	ReadLog(ctx context.Context, in *ReadLogRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadLogResponse], error)
 }
 
 type workerQueryClient struct {
@@ -87,6 +100,25 @@ func (c *workerQueryClient) WatchOutput(ctx context.Context, in *WatchOutputRequ
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerQuery_WatchOutputClient = grpc.ServerStreamingClient[OutputEvent]
 
+func (c *workerQueryClient) ReadLog(ctx context.Context, in *ReadLogRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadLogResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &WorkerQuery_ServiceDesc.Streams[1], WorkerQuery_ReadLog_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReadLogRequest, ReadLogResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerQuery_ReadLogClient = grpc.ServerStreamingClient[ReadLogResponse]
+
 // WorkerQueryServer is the server API for WorkerQuery service.
 // All implementations must embed UnimplementedWorkerQueryServer
 // for forward compatibility.
@@ -112,6 +144,18 @@ type WorkerQueryServer interface {
 	// holds no production attempt for, and INVALID_ARGUMENT for a task id that
 	// is no id or a cursor that is no entry id.
 	WatchOutput(*WatchOutputRequest, grpc.ServerStreamingServer[OutputEvent]) error
+	// ReadLog sends the full log of one production attempt, found by its task
+	// and attempt number, from the customer's bucket, where the worker wrote
+	// it: first a ReadLogHeader, then, while the worker's connection is up, the
+	// log's bytes as the worker sends them, until the log's end. Nothing of it
+	// is stored. With the worker offline it sends only the header, which says
+	// so and names where the log lies. It answers NOT_FOUND for an attempt it
+	// holds no production attempt for, FAILED_PRECONDITION for one whose exit
+	// record named no log in the customer's bucket, DEADLINE_EXCEEDED when the
+	// worker does not answer within 30 seconds, ABORTED with the worker's text
+	// when the worker cannot send the log, and INVALID_ARGUMENT for a task id
+	// that is no id.
+	ReadLog(*ReadLogRequest, grpc.ServerStreamingServer[ReadLogResponse]) error
 	mustEmbedUnimplementedWorkerQueryServer()
 }
 
@@ -127,6 +171,9 @@ func (UnimplementedWorkerQueryServer) ListWorkers(context.Context, *ListWorkersR
 }
 func (UnimplementedWorkerQueryServer) WatchOutput(*WatchOutputRequest, grpc.ServerStreamingServer[OutputEvent]) error {
 	return status.Error(codes.Unimplemented, "method WatchOutput not implemented")
+}
+func (UnimplementedWorkerQueryServer) ReadLog(*ReadLogRequest, grpc.ServerStreamingServer[ReadLogResponse]) error {
+	return status.Error(codes.Unimplemented, "method ReadLog not implemented")
 }
 func (UnimplementedWorkerQueryServer) mustEmbedUnimplementedWorkerQueryServer() {}
 func (UnimplementedWorkerQueryServer) testEmbeddedByValue()                     {}
@@ -178,6 +225,17 @@ func _WorkerQuery_WatchOutput_Handler(srv interface{}, stream grpc.ServerStream)
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerQuery_WatchOutputServer = grpc.ServerStreamingServer[OutputEvent]
 
+func _WorkerQuery_ReadLog_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ReadLogRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(WorkerQueryServer).ReadLog(m, &grpc.GenericServerStream[ReadLogRequest, ReadLogResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerQuery_ReadLogServer = grpc.ServerStreamingServer[ReadLogResponse]
+
 // WorkerQuery_ServiceDesc is the grpc.ServiceDesc for WorkerQuery service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -194,6 +252,11 @@ var WorkerQuery_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WatchOutput",
 			Handler:       _WorkerQuery_WatchOutput_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "ReadLog",
+			Handler:       _WorkerQuery_ReadLog_Handler,
 			ServerStreams: true,
 		},
 	},
