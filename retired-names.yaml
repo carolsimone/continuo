@@ -513,3 +513,10 @@ names:
   # dbt snapshot keeps its name.
   - pattern: '(?i)(old|older|past|latest|live-release|this) snapshots?|snapshot[ _]of[ _]run|\w*SnapshotOfRun|SnapshotTile|SnapshotStrip|SnapshotGroup|snapshot-tile|\w*RunsBySnapshot|isSnapshotSourceEligible|snapshotRun|snapshotLine'
     use: release (release_of_run, ScheduleTile, PastRunStrip, ReleaseGroup)
+  # Failed-log erasure group: the operation that removes failed-log copies and
+  # the failure messages and failure lines taken from them is failed-log
+  # erasure, never a bare erasure. The pattern catches the code forms; the
+  # bare lowercase word cannot be caught, since the glossary's own term ends
+  # with it.
+  - pattern: 'Erasures?|[eE]rasure[A-Z_]\w*|erasure(test|service)'
+    use: failed-log erasure (FailedLogErasure, failedLogErasure, package failedlogerasure)

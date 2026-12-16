@@ -931,13 +931,22 @@ func (r *RemediationRepository) ListFailingSteps(ctx context.Context, minFailure
 // foreign keys delete their tries, clusters and steps and clear the
 // remediation_id of their fixes.
 func (r *RemediationRepository) DeleteFinishedOlderThan(ctx context.Context, retention time.Duration, limit int) (int64, error) {
+	return r.deleteFinished(ctx, `updated_at < now() - make_interval(secs => $2)`, `updated_at, id`, limitArg(limit), retention.Seconds())
+}
+
+// deleteFinished deletes at most limit ($1) finished remediations that the condition
+// where selects, in the order orderBy, and returns how many it deleted. where and
+// orderBy are constants of this file; where's own arguments are $2 onwards.
+// The foreign keys delete their tries, clusters and steps and clear the
+// remediation_id of their fixes.
+func (r *RemediationRepository) deleteFinished(ctx context.Context, where, orderBy string, limit any, args ...any) (int64, error) {
 	res, err := r.q.ExecContext(ctx, `
 		DELETE FROM remediation WHERE id IN (
 			SELECT id FROM remediation
 			 WHERE status IN ('done','system_failure')
-			   AND updated_at < now() - make_interval(secs => $1)
-			 ORDER BY updated_at, id
-			 LIMIT $2)`, retention.Seconds(), limitArg(limit))
+			   AND `+where+`
+			 ORDER BY `+orderBy+`
+			 LIMIT $1)`, append([]any{limit}, args...)...)
 	if err != nil {
 		return 0, fmt.Errorf("delete finished remediations: %w", err)
 	}
@@ -946,4 +955,47 @@ func (r *RemediationRepository) DeleteFinishedOlderThan(ctx context.Context, ret
 		return 0, fmt.Errorf("delete finished remediations: rows affected: %w", err)
 	}
 	return n, nil
+}
+
+// ofTenantRelease selects the remediations of tenant $2, and of release $3
+// when $3 is not empty.
+const ofTenantRelease = `tenant_id = $2 AND ($3 = '' OR release_id = $3)`
+
+// FindRunning returns the oldest running remediation of the tenant, of its
+// release releaseID when that is not empty.
+func (r *RemediationRepository) FindRunning(ctx context.Context, tenantID, releaseID string) (remediation.Remediation, bool, error) {
+	var row remediationRow
+	err := r.q.GetContext(ctx, &row, `SELECT `+remediationColumns+` FROM remediation
+		 WHERE status = $1 AND tenant_id = $2 AND ($3 = '' OR release_id = $3)
+		 ORDER BY created_at, id LIMIT 1`, remediation.StatusRunning, tenantID, releaseID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return remediation.Remediation{}, false, nil
+	}
+	if err != nil {
+		return remediation.Remediation{}, false, fmt.Errorf("find a running remediation: %w", err)
+	}
+	rem, err := row.toDomain()
+	if err != nil {
+		return remediation.Remediation{}, false, err
+	}
+	return rem, true, nil
+}
+
+// CountFinished counts the done and system_failure remediations of the
+// tenant, of its release releaseID when that is not empty.
+func (r *RemediationRepository) CountFinished(ctx context.Context, tenantID, releaseID string) (int64, error) {
+	var n int64
+	err := r.q.GetContext(ctx, &n, `SELECT count(*) FROM remediation
+		 WHERE status IN ('done','system_failure') AND tenant_id = $1 AND ($2 = '' OR release_id = $2)`, tenantID, releaseID)
+	if err != nil {
+		return 0, fmt.Errorf("count finished remediations: %w", err)
+	}
+	return n, nil
+}
+
+// DeleteFinished deletes at most limit finished remediations of the tenant, of
+// its release releaseID when that is not empty, oldest first, as
+// DeleteFinishedOlderThan deletes them.
+func (r *RemediationRepository) DeleteFinished(ctx context.Context, tenantID, releaseID string, limit int) (int64, error) {
+	return r.deleteFinished(ctx, ofTenantRelease, `created_at, id`, limitArg(limit), tenantID, releaseID)
 }

@@ -38,6 +38,8 @@ func newTestServer(deps *handlers.Deps) *Server {
 // --- fakeReleaseRepo: in-memory ReleaseCheckRepository backing retry-remediation tests ---
 
 type fakeReleaseRepo struct {
+	// The failed-log erasure methods are never called by the HTTP handlers.
+	repository.ReleaseCheckRepository
 	releases map[string]*releasecheck.Check
 }
 

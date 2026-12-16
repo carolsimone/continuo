@@ -48,4 +48,6 @@ proto:
 	  proto/run/v1/run.proto \
 	  proto/catalog/v1/catalog.proto \
 	  proto/deadletter/v1/deadletter.proto \
-	  proto/release/v1/release.proto
+	  proto/release/v1/release.proto \
+	  proto/execution/v1/execution.proto \
+	  proto/remediation/v1/remediation.proto

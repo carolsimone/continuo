@@ -35,13 +35,17 @@ import (
 // promotion. The hub keeps the category and reason it was created with: a
 // later failure precedent sharing its signature can carry another reason, so every
 // category and reason lookup reads the :FailurePrecedent's own properties.
+//
+// A failure precedent a failed-log erasure marked erased (erased_at) keeps no
+// failure line and no log address: a redelivered or redriven trigger fills its
+// other properties and leaves those two absent.
 const recordFailurePrecedentCypher = `
 MERGE (rej:FailurePrecedent {tenant_id: $tenant_id, release_id: $release_id, node_id: $node_id})
 SET rej.stage = $stage,
     rej.category = $category,
     rej.reason = $reason,
-    rej.error_excerpt = $error_excerpt,
-    rej.dbt_log_uri = $dbt_log_uri,
+    rej.error_excerpt = CASE WHEN rej.erased_at IS NULL THEN $error_excerpt END,
+    rej.dbt_log_uri = CASE WHEN rej.erased_at IS NULL THEN $dbt_log_uri END,
     rej.at = $at,
     rej.raw_code = $raw_code,
     rej.content_hash = $content_hash,

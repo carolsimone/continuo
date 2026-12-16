@@ -11,8 +11,10 @@ import (
 	"github.com/carolsimone/continuo/run-controller/adapters/cron"
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
 	grpcserver "github.com/carolsimone/continuo/run-controller/internal/grpc"
+	"github.com/carolsimone/continuo/run-controller/internal/grpc/failedlogerasureservice"
 	"github.com/carolsimone/continuo/run-controller/internal/grpc/runservice"
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
+	"github.com/carolsimone/continuo/run-controller/service/failedlogerasure"
 	svchandlers "github.com/carolsimone/continuo/run-controller/service/handlers"
 	ports "github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/carolsimone/continuo/run-controller/service/runreads"
@@ -167,7 +169,7 @@ func runTests(m *testing.M) int {
 	}, runCommands, scheduleService, logger)
 
 	// ---- Create gRPC server on a random port ----
-	runControllerServer, err = grpcserver.NewServer(0, runService, logger, false)
+	runControllerServer, err = grpcserver.NewServer(0, runService, failedlogerasureservice.NewServer(failedlogerasure.New(integrationUoWFactory, failedlogerasure.DefaultBatchSize, logger), logger), logger, false)
 	if err != nil {
 		logger.Error("Failed to create gRPC server", "error", err)
 		return 1

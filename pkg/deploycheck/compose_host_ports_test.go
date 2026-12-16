@@ -209,10 +209,12 @@ func TestLocalClientDefaultsAreComposeHostPorts(t *testing.T) {
 			file:    "cli/internal/config/config.go",
 			pattern: `(default\w+Endpoint)\s*=\s*"localhost:(\d+)"`,
 			service: map[string]string{
-				"defaultRunControllerEndpoint": "run-controller",
-				"defaultCatalogEndpoint":       "catalog",
-				"defaultDeadLetterEndpoint":    "dead-letter-controller",
-				"defaultReleaseEndpoint":       "release-controller",
+				"defaultRunControllerEndpoint":    "run-controller",
+				"defaultCatalogEndpoint":          "catalog",
+				"defaultDeadLetterEndpoint":       "dead-letter-controller",
+				"defaultReleaseEndpoint":          "release-controller",
+				"defaultExecutionEndpoint":        "execution-controller",
+				"defaultAgentRemediationEndpoint": "agent-remediation",
 			},
 		},
 		{

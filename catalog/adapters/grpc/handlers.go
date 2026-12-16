@@ -384,6 +384,7 @@ func precedentToProto(p casebase.Precedent) *catalogv1.Precedent {
 		Reason:                  p.Failure.Reason,
 		ErrorExcerpt:            p.Failure.ErrorExcerpt,
 		RejectedAt:              p.Failure.At.UTC().Format(time.RFC3339),
+		ErasedAt:                formatOptionalRFC3339(p.Failure.ErasedAt.UTC()),
 		FailingCode:             p.Failure.RawCode,
 		Resolved:                p.Resolved,
 		ResolutionDiff:          p.ResolutionDiff,

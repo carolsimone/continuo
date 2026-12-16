@@ -83,6 +83,13 @@ var transitions = map[Status][]Status{
 	StatusTerminating: {StatusDone},
 }
 
+// Ended reports whether a deployment in this status has ended: the state
+// machine moves it nowhere (done, failed or skipped).
+func (s Status) Ended() bool {
+	_, moves := transitions[s]
+	return !moves
+}
+
 // CanMove reports whether the state machine allows a deployment in from to
 // move to to.
 func CanMove(from, to Status) bool { return slices.Contains(transitions[from], to) }

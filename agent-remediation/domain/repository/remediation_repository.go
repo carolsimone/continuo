@@ -48,7 +48,9 @@ type TryLister interface {
 // Save methods). One bound to the database
 // serves the worker, the gate poller, the retention sweeper and the
 // previous_tries step, which call ClaimNext, Claim, ReleaseLease, the list
-// methods and DeleteFinishedOlderThan outside any transaction. Get is a read-only snapshot
+// methods and DeleteFinishedOlderThan outside any transaction, and failed-log
+// failed-log erasure, which calls FindRunning, CountFinished and DeleteFinished there.
+// Get is a read-only snapshot
 // that takes no lock and needs no transaction, so either implementation may
 // serve it; the worker calls it inside a read-only unit of work that is rolled
 // back. In both places two claimers never get one remediation.
@@ -172,4 +174,19 @@ type RemediationRepository interface {
 	// many it deleted. The fixes of a deleted remediation stay, with no
 	// remediation. It has the shape of retention.PruneFunc.
 	DeleteFinishedOlderThan(ctx context.Context, retention time.Duration, limit int) (int64, error)
+
+	// FindRunning returns the oldest running remediation of the tenant, of its
+	// release releaseID when that is not empty. found is false when none runs.
+	FindRunning(ctx context.Context, tenantID, releaseID string) (r remediation.Remediation, found bool, err error)
+
+	// CountFinished counts the done and system_failure remediations of the
+	// tenant, of its release releaseID when that is not empty.
+	CountFinished(ctx context.Context, tenantID, releaseID string) (int64, error)
+
+	// DeleteFinished deletes at most limit done and system_failure remediations
+	// of the tenant, of its release releaseID when that is not empty, as
+	// DeleteFinishedOlderThan deletes them: with their tries, clusters and
+	// steps, leaving their fixes with no remediation. It returns how many it
+	// deleted, and never deletes a running remediation.
+	DeleteFinished(ctx context.Context, tenantID, releaseID string, limit int) (int64, error)
 }

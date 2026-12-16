@@ -757,6 +757,8 @@ guards:
 	cmp run-controller/proto/run/v1/run.pb.go cli/proto/run/v1/run.pb.go
 	cmp run-controller/proto/run/v1/run_grpc.pb.go cli/proto/run/v1/run_grpc.pb.go
 	test "$$(grep -v '^option go_package' release-controller/proto/release/v1/release.proto)" = "$$(grep -v '^option go_package' cli/proto/release/v1/release.proto)"
+	test "$$(grep -v '^option go_package' execution-controller/proto/execution/v1/execution.proto)" = "$$(grep -v '^option go_package' cli/proto/execution/v1/execution.proto)"
+	test "$$(grep -v '^option go_package' agent-remediation/proto/remediation/v1/remediation.proto)" = "$$(grep -v '^option go_package' cli/proto/remediation/v1/remediation.proto)"
 
 .PHONY: stack-up
 stack-up:

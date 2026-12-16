@@ -188,5 +188,11 @@ func (u *PostgresUnitOfWork) LiveScheduleModels() repository.LiveScheduleModels 
 	return NewLiveScheduleModelRepository(u.db).WithTx(u.tx)
 }
 
+// FailureTexts returns the failed-log erasure's repository, bound to the
+// current transaction.
+func (u *PostgresUnitOfWork) FailureTexts() repository.FailureTextRepository {
+	return NewFailureTextRepository(u.db, u.tx)
+}
+
 // Compile-time interface assertion.
 var _ uow.UnitOfWork = (*PostgresUnitOfWork)(nil)

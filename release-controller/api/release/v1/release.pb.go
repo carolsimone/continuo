@@ -634,6 +634,250 @@ func (x *OutsideObject) GetOwner() string {
 	return ""
 }
 
+// EraseTenantRequest names the tenant to erase. tenant_id must be the caller's
+// own tenant: it confirms which tenant the admin means.
+type EraseTenantRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// reason says why, such as the ticket of a deletion request; required.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EraseTenantRequest) Reset() {
+	*x = EraseTenantRequest{}
+	mi := &file_proto_release_v1_release_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EraseTenantRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EraseTenantRequest) ProtoMessage() {}
+
+func (x *EraseTenantRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_release_v1_release_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EraseTenantRequest.ProtoReflect.Descriptor instead.
+func (*EraseTenantRequest) Descriptor() ([]byte, []int) {
+	return file_proto_release_v1_release_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *EraseTenantRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *EraseTenantRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *EraseTenantRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+// PrecedentRef names one failure precedent: the rejected release and the node
+// that failed in it.
+type PrecedentRef struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ReleaseId     string                 `protobuf:"bytes,1,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`
+	NodeId        string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PrecedentRef) Reset() {
+	*x = PrecedentRef{}
+	mi := &file_proto_release_v1_release_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PrecedentRef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PrecedentRef) ProtoMessage() {}
+
+func (x *PrecedentRef) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_release_v1_release_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PrecedentRef.ProtoReflect.Descriptor instead.
+func (*PrecedentRef) Descriptor() ([]byte, []int) {
+	return file_proto_release_v1_release_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *PrecedentRef) GetReleaseId() string {
+	if x != nil {
+		return x.ReleaseId
+	}
+	return ""
+}
+
+func (x *PrecedentRef) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+type ErasePrecedentsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// precedents lists at least one failure precedent.
+	Precedents []*PrecedentRef `protobuf:"bytes,1,rep,name=precedents,proto3" json:"precedents,omitempty"`
+	// reason says why, such as the ticket of a deletion request; required.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	DryRun        bool   `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ErasePrecedentsRequest) Reset() {
+	*x = ErasePrecedentsRequest{}
+	mi := &file_proto_release_v1_release_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ErasePrecedentsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ErasePrecedentsRequest) ProtoMessage() {}
+
+func (x *ErasePrecedentsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_release_v1_release_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ErasePrecedentsRequest.ProtoReflect.Descriptor instead.
+func (*ErasePrecedentsRequest) Descriptor() ([]byte, []int) {
+	return file_proto_release_v1_release_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ErasePrecedentsRequest) GetPrecedents() []*PrecedentRef {
+	if x != nil {
+		return x.Precedents
+	}
+	return nil
+}
+
+func (x *ErasePrecedentsRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *ErasePrecedentsRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+// FailedLogErasureResult counts what a call erased, or with dry_run would erase. A
+// thing already erased counts no more.
+type FailedLogErasureResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// failed_log_copies counts the failed-log copies deleted from object storage.
+	FailedLogCopies int64 `protobuf:"varint,1,opt,name=failed_log_copies,json=failedLogCopies,proto3" json:"failed_log_copies,omitempty"`
+	// failure_messages counts the stored failure messages removed.
+	FailureMessages int64 `protobuf:"varint,2,opt,name=failure_messages,json=failureMessages,proto3" json:"failure_messages,omitempty"`
+	// failure_lines counts the stored failure lines removed.
+	FailureLines  int64 `protobuf:"varint,3,opt,name=failure_lines,json=failureLines,proto3" json:"failure_lines,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FailedLogErasureResult) Reset() {
+	*x = FailedLogErasureResult{}
+	mi := &file_proto_release_v1_release_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FailedLogErasureResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FailedLogErasureResult) ProtoMessage() {}
+
+func (x *FailedLogErasureResult) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_release_v1_release_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FailedLogErasureResult.ProtoReflect.Descriptor instead.
+func (*FailedLogErasureResult) Descriptor() ([]byte, []int) {
+	return file_proto_release_v1_release_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *FailedLogErasureResult) GetFailedLogCopies() int64 {
+	if x != nil {
+		return x.FailedLogCopies
+	}
+	return 0
+}
+
+func (x *FailedLogErasureResult) GetFailureMessages() int64 {
+	if x != nil {
+		return x.FailureMessages
+	}
+	return 0
+}
+
+func (x *FailedLogErasureResult) GetFailureLines() int64 {
+	if x != nil {
+		return x.FailureLines
+	}
+	return 0
+}
+
 var File_proto_release_v1_release_proto protoreflect.FileDescriptor
 
 const file_proto_release_v1_release_proto_rawDesc = "" +
@@ -691,9 +935,30 @@ const file_proto_release_v1_release_proto_rawDesc = "" +
 	"\rOutsideObject\x12\x16\n" +
 	"\x06object\x18\x01 \x01(\tR\x06object\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
-	"\x05owner\x18\x03 \x01(\tR\x05owner2p\n" +
+	"\x05owner\x18\x03 \x01(\tR\x05owner\"b\n" +
+	"\x12EraseTenantRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
+	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"F\n" +
+	"\fPrecedentRef\x12\x1d\n" +
+	"\n" +
+	"release_id\x18\x01 \x01(\tR\treleaseId\x12\x17\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\x83\x01\n" +
+	"\x16ErasePrecedentsRequest\x128\n" +
+	"\n" +
+	"precedents\x18\x01 \x03(\v2\x18.release.v1.PrecedentRefR\n" +
+	"precedents\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
+	"\adry_run\x18\x03 \x01(\bR\x06dryRun\"\x94\x01\n" +
+	"\x16FailedLogErasureResult\x12*\n" +
+	"\x11failed_log_copies\x18\x01 \x01(\x03R\x0ffailedLogCopies\x12)\n" +
+	"\x10failure_messages\x18\x02 \x01(\x03R\x0ffailureMessages\x12#\n" +
+	"\rfailure_lines\x18\x03 \x01(\x03R\ffailureLines2p\n" +
 	"\fReleaseQuery\x12`\n" +
-	"\x11GetReleaseNotices\x12$.release.v1.GetReleaseNoticesRequest\x1a%.release.v1.GetReleaseNoticesResponseBMZKgithub.com/carolsimone/continuo/release-controller/api/release/v1;releasev1b\x06proto3"
+	"\x11GetReleaseNotices\x12$.release.v1.GetReleaseNoticesRequest\x1a%.release.v1.GetReleaseNoticesResponse2\xc0\x01\n" +
+	"\x10FailedLogErasure\x12Q\n" +
+	"\vEraseTenant\x12\x1e.release.v1.EraseTenantRequest\x1a\".release.v1.FailedLogErasureResult\x12Y\n" +
+	"\x0fErasePrecedents\x12\".release.v1.ErasePrecedentsRequest\x1a\".release.v1.FailedLogErasureResultBMZKgithub.com/carolsimone/continuo/release-controller/api/release/v1;releasev1b\x06proto3"
 
 var (
 	file_proto_release_v1_release_proto_rawDescOnce sync.Once
@@ -707,7 +972,7 @@ func file_proto_release_v1_release_proto_rawDescGZIP() []byte {
 	return file_proto_release_v1_release_proto_rawDescData
 }
 
-var file_proto_release_v1_release_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_proto_release_v1_release_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_proto_release_v1_release_proto_goTypes = []any{
 	(*GetReleaseNoticesRequest)(nil),  // 0: release.v1.GetReleaseNoticesRequest
 	(*GetReleaseNoticesResponse)(nil), // 1: release.v1.GetReleaseNoticesResponse
@@ -718,22 +983,31 @@ var file_proto_release_v1_release_proto_goTypes = []any{
 	(*ScheduledRefresh)(nil),          // 6: release.v1.ScheduledRefresh
 	(*WarehouseFindings)(nil),         // 7: release.v1.WarehouseFindings
 	(*OutsideObject)(nil),             // 8: release.v1.OutsideObject
+	(*EraseTenantRequest)(nil),        // 9: release.v1.EraseTenantRequest
+	(*PrecedentRef)(nil),              // 10: release.v1.PrecedentRef
+	(*ErasePrecedentsRequest)(nil),    // 11: release.v1.ErasePrecedentsRequest
+	(*FailedLogErasureResult)(nil),    // 12: release.v1.FailedLogErasureResult
 }
 var file_proto_release_v1_release_proto_depIdxs = []int32{
-	2, // 0: release.v1.GetReleaseNoticesResponse.notices:type_name -> release.v1.ReleaseNotice
-	3, // 1: release.v1.ReleaseNotice.columns:type_name -> release.v1.ColumnChanges
-	4, // 2: release.v1.ReleaseNotice.load:type_name -> release.v1.SeedLoad
-	5, // 3: release.v1.ReleaseNotice.rebuilds:type_name -> release.v1.Rebuild
-	6, // 4: release.v1.ReleaseNotice.refresh_on_schedule:type_name -> release.v1.ScheduledRefresh
-	7, // 5: release.v1.ReleaseNotice.warehouse:type_name -> release.v1.WarehouseFindings
-	8, // 6: release.v1.WarehouseFindings.outside_continuo:type_name -> release.v1.OutsideObject
-	0, // 7: release.v1.ReleaseQuery.GetReleaseNotices:input_type -> release.v1.GetReleaseNoticesRequest
-	1, // 8: release.v1.ReleaseQuery.GetReleaseNotices:output_type -> release.v1.GetReleaseNoticesResponse
-	8, // [8:9] is the sub-list for method output_type
-	7, // [7:8] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	2,  // 0: release.v1.GetReleaseNoticesResponse.notices:type_name -> release.v1.ReleaseNotice
+	3,  // 1: release.v1.ReleaseNotice.columns:type_name -> release.v1.ColumnChanges
+	4,  // 2: release.v1.ReleaseNotice.load:type_name -> release.v1.SeedLoad
+	5,  // 3: release.v1.ReleaseNotice.rebuilds:type_name -> release.v1.Rebuild
+	6,  // 4: release.v1.ReleaseNotice.refresh_on_schedule:type_name -> release.v1.ScheduledRefresh
+	7,  // 5: release.v1.ReleaseNotice.warehouse:type_name -> release.v1.WarehouseFindings
+	8,  // 6: release.v1.WarehouseFindings.outside_continuo:type_name -> release.v1.OutsideObject
+	10, // 7: release.v1.ErasePrecedentsRequest.precedents:type_name -> release.v1.PrecedentRef
+	0,  // 8: release.v1.ReleaseQuery.GetReleaseNotices:input_type -> release.v1.GetReleaseNoticesRequest
+	9,  // 9: release.v1.FailedLogErasure.EraseTenant:input_type -> release.v1.EraseTenantRequest
+	11, // 10: release.v1.FailedLogErasure.ErasePrecedents:input_type -> release.v1.ErasePrecedentsRequest
+	1,  // 11: release.v1.ReleaseQuery.GetReleaseNotices:output_type -> release.v1.GetReleaseNoticesResponse
+	12, // 12: release.v1.FailedLogErasure.EraseTenant:output_type -> release.v1.FailedLogErasureResult
+	12, // 13: release.v1.FailedLogErasure.ErasePrecedents:output_type -> release.v1.FailedLogErasureResult
+	11, // [11:14] is the sub-list for method output_type
+	8,  // [8:11] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_proto_release_v1_release_proto_init() }
@@ -747,9 +1021,9 @@ func file_proto_release_v1_release_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_release_v1_release_proto_rawDesc), len(file_proto_release_v1_release_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   13,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_proto_release_v1_release_proto_goTypes,
 		DependencyIndexes: file_proto_release_v1_release_proto_depIdxs,

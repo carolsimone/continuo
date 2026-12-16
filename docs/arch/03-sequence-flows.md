@@ -2172,6 +2172,49 @@ Step by step:
 5. The pieces pass through the read's own Redis stream, whose writer waits while 8 pieces are untaken, so the log moves as fast as the browser reads it; the stream expires two minutes after its last piece.
 6. A worker that sends nothing for 30 seconds ends the read `DEADLINE_EXCEEDED` (504 in the ui), and a worker that cannot send the log ends it `ABORTED` with its text (502).
 
+## 24. An Admin Erases Failed Logs
+
+A failed-log copy is kept for good and can hold a person's data, such as an email address in a failing row.
+Failed-log erasure removes the failed-log copies and the failure messages and failure lines taken from them: all of a tenant's, when the tenant leaves, or those of the attempts and failure precedents a deletion request names.
+An admin starts it with the `continuo` command line, which calls the `FailedLogErasure` service of each component that holds that text, on the component's ordinary gRPC port.
+
+```mermaid
+sequenceDiagram
+  participant A as admin (continuo erase)
+  participant EC as execution-controller
+  participant S as continuo's bucket
+  participant C as catalog
+  participant RC as release-controller
+  participant AR as agent-remediation
+  participant R as run-controller
+
+  loop dry run, in order: EC, C, RC, AR, R
+    A->>EC: Erase…(dry_run) and the same to C, RC, AR, R
+    EC-->>A: the counts, or FAILED_PRECONDITION naming what still runs
+  end
+  A->>EC: Erase…(the tenant, the attempts or the precedents)
+  loop each deployment, page by page
+    EC->>S: delete the failed-log copy and the result block
+    EC->>EC: blank the failure message, error message and log addresses of the row
+  end
+  EC-->>A: counts
+  A->>C: Erase… : each failure precedent loses its failure line and log address, marked erased
+  A->>RC: Erase… : each node's failure text and log addresses leave the release checks' results
+  A->>AR: Erase… : the failure lines and hand-over messages leave the fixes, ended rounds are deleted
+  A->>R: Erase… : each attempt's failure message and log addresses leave task_attempts
+  R-->>A: counts
+```
+
+Step by step:
+
+1. `continuo erase tenant <tenant>`, `continuo erase attempts <task>/<attempt>…` or `continuo erase precedents <release>/<node>…`, each with a `--reason`, first sends every call with `dry_run` set, so a refusal stops the command before anything is erased (`cli/AGENTS.md`).
+2. A tenant's failed-log erasure is refused while one of the tenant's workers is connected, an attempt or leg node of the tenant has not ended, one of its runs has not ended, or one of its rounds of fixing a rejected release still runs; a named attempt that has not ended is refused the same way (`FAILED_PRECONDITION`, see `05-error-classification.md`, "Failed-log erasure").
+3. The command then makes the real calls in the same order, execution-controller first, and stops at the first error; every call is idempotent, so running the command again finishes a failed-log erasure that stopped.
+4. execution-controller deletes each failed-log copy and result block before it blanks the row that names them, and never holds a transaction across the deletes (`components/execution-controller.md`).
+5. catalog keeps each erased failure precedent, with its error signature and its fix, marked erased (`components/catalog.md`).
+6. Each component logs one line per failed-log erasure that changed something or that an error stopped once it had begun: the tenant, what was named, what it erased, the reason, the caller's user id and the error that stopped it; catalog's erasure is one write, so one an error stops changed nothing and logs no line.
+7. The customer bucket is never touched: it holds the tenant's own copy of every full log, in its own cloud.
+
 ## Why These Diagrams Are Not Enough On Their Own
 
 These diagrams show timing and ordering well, but they do not fully show:

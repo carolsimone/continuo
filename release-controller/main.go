@@ -203,7 +203,8 @@ func main() {
 		Maintenance:     cfg.Maintenance,
 		OntologyEnabled: cfg.OntologyEnabled,
 
-		Rejections: serialization.ReleaseRejectedJSON{},
+		Rejections:        serialization.ReleaseRejectedJSON{},
+		RejectionPayloads: serialization.ReleaseRejectedJSON{},
 
 		Family: cfg.WarehouseFamily,
 		Engine: cfg.WarehouseEngine,
@@ -312,11 +313,12 @@ func main() {
 		}
 	}()
 
-	// The gRPC server reads through the same database and needs nothing else.
+	// The gRPC server reads and erases through the same database and needs
+	// nothing else.
 	// Serve runs in a plain goroutine; it is stopped when ctx ends. Serve
 	// failing for any other reason exits the process, as the HTTP server's
 	// failure does, so the pod restarts instead of staying ready without it.
-	grpcServer, err := rcgrpc.NewReleaseQueryServer(cfg.GRPCPort, deps.NewUoW, logger)
+	grpcServer, err := rcgrpc.NewServer(cfg.GRPCPort, deps, logger)
 	if err != nil {
 		logger.Error("Failed to create gRPC server", "port", cfg.GRPCPort, "error", err)
 		os.Exit(1)

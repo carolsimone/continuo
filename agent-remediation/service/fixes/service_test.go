@@ -155,6 +155,7 @@ func (u *fakeUoW) Begin(_ context.Context) error                       { return 
 func (u *fakeUoW) Commit() error                                       { u.repo.committed = true; return nil }
 func (u *fakeUoW) Rollback() error                                     { return nil }
 func (u *fakeUoW) FixRepo() repository.FixRepository                   { return u.repo }
+func (u *fakeUoW) FailureTextRepo() repository.FailureTextRepository   { return nil }
 func (u *fakeUoW) RemediationRepo() repository.RemediationRepository   { return nil }
 func (u *fakeUoW) OutboxRepo() outbox.Repository                       { return &fakeOutboxRepo{repo: u.repo} }
 func (u *fakeUoW) MessageProcessingRepo() messageprocessing.Repository { return nil }

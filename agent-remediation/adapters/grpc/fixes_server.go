@@ -1,5 +1,5 @@
 // Package grpc contains gRPC adapter implementations for clients of other components
-// and the RemediationFixes gRPC server.
+// and the RemediationFixes and FailedLogErasure gRPC servers.
 package grpc
 
 import (

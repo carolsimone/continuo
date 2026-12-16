@@ -28,7 +28,7 @@ func requireMaintenanceRefusal(t *testing.T, err error, trailer metadata.MD) {
 func dialRunService(t *testing.T, maintenanceOn bool) runv1.RunServiceClient {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv, err := NewServer(0, runv1.UnimplementedRunServiceServer{}, logger, maintenanceOn)
+	srv, err := NewServer(0, runv1.UnimplementedRunServiceServer{}, runv1.UnimplementedFailedLogErasureServer{}, logger, maintenanceOn)
 	require.NoError(t, err)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })

@@ -21,6 +21,7 @@ import (
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/carolsimone/continuo/release-controller/domain/repository"
+	"github.com/carolsimone/continuo/release-controller/domain/repository/repositorytest"
 	"github.com/carolsimone/continuo/release-controller/service/handlers"
 	"github.com/carolsimone/continuo/release-controller/service/ports"
 	"github.com/carolsimone/continuo/release-controller/service/uow"
@@ -104,6 +105,9 @@ var _ ports.Telemetry = (*stageSpy)(nil)
 // and write through the same data, so handler tests can inspect accumulated
 // state after multiple handler calls — each of which obtains its own UoW.
 type fakeStore struct {
+	// listChecksErr, when set, fails every CheckIDsAfter, as a database that
+	// stops answering.
+	listChecksErr      error
 	mu                 sync.Mutex
 	releases           map[string]*releasecheck.Check
 	order              []string // insertion order, oldest first; drives NextQueued FIFO
@@ -355,7 +359,101 @@ func (f *fakeReleaseCheckRepo) DeleteFinishedBefore(_ context.Context, cutoff ti
 	return f.deletedCount, nil
 }
 
+// CheckIDsAfter lists the stored ids that sort after afterID, in byte order,
+// at most limit of them.
+func (f *fakeReleaseCheckRepo) CheckIDsAfter(_ context.Context, afterID string, limit int) ([]string, error) {
+	if f.store.listChecksErr != nil {
+		return nil, f.store.listChecksErr
+	}
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	ids := []string{}
+	for id := range f.store.releases {
+		if id > afterID {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	if len(ids) > limit {
+		ids = ids[:limit]
+	}
+	return ids, nil
+}
+
+// FixIDsVerifying lists, in byte order, the ids of the stored fixes that
+// verify releaseID.
+func (f *fakeReleaseCheckRepo) FixIDsVerifying(_ context.Context, releaseID string) ([]string, error) {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	ids := []string{}
+	for id, r := range f.store.releases {
+		if r.Kind() == releasecheck.KindFix && r.VerifiesReleaseID() == releaseID {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+// SaveErasedFailureText replaces the stored check with one that keeps every
+// stored fact but takes r's per-node results, failure detail and rejection
+// payload, as the Postgres UPDATE of those three columns does.
+func (f *fakeReleaseCheckRepo) SaveErasedFailureText(_ context.Context, r *releasecheck.Check) error {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	stored, ok := f.store.releases[r.ID()]
+	if !ok {
+		return fmt.Errorf("update erased failure text: no check %s", r.ID())
+	}
+	f.store.releases[r.ID()] = withFailureTextOf(stored, r)
+	return nil
+}
+
+// withFailureTextOf rebuilds stored with the per-node results, failure detail
+// and rejection payload of from.
+func withFailureTextOf(stored, from *releasecheck.Check) *releasecheck.Check {
+	return releasecheck.Rehydrate(releasecheck.RehydrateInput{
+		ID:                      stored.ID(),
+		Kind:                    stored.Kind(),
+		Status:                  stored.Status(),
+		ImageTags:               stored.ImageTags(),
+		ImageDigests:            stored.ImageDigests(),
+		ChangedProject:          stored.ChangedProject(),
+		ManifestKind:            stored.ManifestKind(),
+		CandidateTopology:       stored.CandidateTopologyRef(),
+		ValidationNodeIDs:       stored.ValidationNodeIDs(),
+		MissingProductionTables: stored.MissingProductionTables(),
+		PerNodeResults:          slices.Clone(from.PerNodeResults()),
+		FailReason:              stored.FailReason(),
+		FailDetail:              from.FailDetail(),
+		FailingNodes:            stored.FailingNodes(),
+		CodeBundleURI:           stored.CodeBundleURI(),
+		CandidateContractBundle: stored.CandidateContractBundle(),
+		ContinuoContracts:       stored.ContinuoContracts(),
+		ParseTimings:            stored.ParseTimings(),
+		CreatedAt:               stored.CreatedAt(),
+		Transitions:             stored.Transitions(),
+		Notices:                 stored.Notices(),
+		Round:                   stored.Round(),
+		Bootstrap:               stored.IsBootstrap(),
+		Rebaseline:              stored.IsRebaseline(),
+		Repo:                    stored.Repo(),
+		CommitSHA:               stored.CommitSHA(),
+		RejectionPayload:        from.RejectionPayload(),
+		VerifiesReleaseID:       stored.VerifiesReleaseID(),
+		Try:                     stored.Try(),
+		SourceOverlayURI:        stored.SourceOverlayURI(),
+	})
+}
+
 var _ repository.ReleaseCheckRepository = (*fakeReleaseCheckRepo)(nil)
+
+// The fake's failed-log erasure methods meet the same contract as the Postgres adapter.
+func TestFakeReleaseCheckRepo_FailedLogErasureContract(t *testing.T) {
+	repositorytest.RunReleaseCheckFailedLogErasureContract(t, func(*testing.T) repository.ReleaseCheckRepository {
+		return &fakeReleaseCheckRepo{store: newFakeStore()}
+	})
+}
 
 // --- fakeLiveReleaseRepo ---
 
@@ -698,7 +796,8 @@ func newDeps(now time.Time) (*handlers.Deps, *fakeStore) {
 
 		// The real encoder: the payload-shape assertions in these tests are
 		// assertions about what actually reaches release.rejected:v1.
-		Rejections: serialization.ReleaseRejectedJSON{},
+		Rejections:        serialization.ReleaseRejectedJSON{},
+		RejectionPayloads: serialization.ReleaseRejectedJSON{},
 
 		Family: warehouse.SchemaBound,
 		Engine: "postgres",

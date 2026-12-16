@@ -14,9 +14,10 @@ import (
 
 // Server wraps the gRPC server with graceful shutdown support. It owns the
 // listener and *grpc.Server lifecycle only; the CatalogQuery RPCs are
-// served directly by the *QueryHandler registered in NewServer, so adding a
-// new RPC requires implementing it once on QueryHandler — there is no second
-// delegate layer to keep in sync.
+// served directly by the *QueryHandler registered in NewServer, and the
+// FailedLogErasure RPCs by the *FailedLogErasureHandler, so adding a new RPC requires
+// implementing it once on its handler — there is no second delegate layer to
+// keep in sync.
 type Server struct {
 	grpcServer *grpc.Server
 	listener   net.Listener
@@ -24,8 +25,9 @@ type Server struct {
 }
 
 // NewServer creates and configures a new gRPC server, registering the
-// QueryHandler as the CatalogQuery service implementation.
-func NewServer(port int, queryHandler *QueryHandler, logger *slog.Logger) (*Server, error) {
+// QueryHandler as the CatalogQuery service implementation and the
+// FailedLogErasureHandler as the FailedLogErasure one.
+func NewServer(port int, queryHandler *QueryHandler, failedLogErasureHandler *FailedLogErasureHandler, logger *slog.Logger) (*Server, error) {
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return nil, fmt.Errorf("failed to listen: %w", err)
@@ -43,6 +45,7 @@ func NewServer(port int, queryHandler *QueryHandler, logger *slog.Logger) (*Serv
 	}
 
 	catalogv1.RegisterCatalogQueryServer(grpcServer, queryHandler)
+	catalogv1.RegisterFailedLogErasureServer(grpcServer, failedLogErasureHandler)
 	reflection.Register(grpcServer)
 
 	return server, nil

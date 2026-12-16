@@ -18,6 +18,7 @@ import (
 	serializationinfra "github.com/carolsimone/continuo/catalog/adapters/serialization"
 	"github.com/carolsimone/continuo/catalog/config"
 	"github.com/carolsimone/continuo/catalog/service/backup"
+	"github.com/carolsimone/continuo/catalog/service/failedlogerasure"
 	"github.com/carolsimone/continuo/catalog/service/handlers"
 	"github.com/carolsimone/continuo/catalog/service/queries"
 	"github.com/carolsimone/continuo/catalog/service/uow"
@@ -415,8 +416,10 @@ func main() {
 	precedentQueries := queries.NewPrecedentQueryService(precedentQueryRepo)
 	contractQueries := queries.NewContractQueryService(contractReader, serializationinfra.ODCSYAML{}, serializationinfra.CanonicalJSON, cfg.OntologyBaseURL)
 	queryHandler := grpcinfra.NewQueryHandler(queryRepo, codeVersionQueries, precedentQueries, contractQueries, logger)
+	precedentEraser := failedlogerasure.NewService(neo4jinfra.NewPrecedentFailedLogErasureRepository(neo4jClient, logger), time.Now, logger)
+	failedLogErasureHandler := grpcinfra.NewFailedLogErasureHandler(precedentEraser, logger)
 
-	grpcServer, err := grpcinfra.NewServer(cfg.GRPCPort, queryHandler, logger)
+	grpcServer, err := grpcinfra.NewServer(cfg.GRPCPort, queryHandler, failedLogErasureHandler, logger)
 	if err != nil {
 		logger.Error("Failed to create gRPC server", "error", err)
 		os.Exit(1)
