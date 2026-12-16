@@ -27,22 +27,22 @@ func Headroom(limit, inFlight, batch int) int {
 // once by its own setting. A tenant with no share of its own gets the
 // install's Job capacity.
 type JobShares struct {
-	own     map[string]int
-	ceiling int
+	own             map[string]int
+	installCapacity int
 }
 
 // NewJobShares returns the shares own names, every other tenant's being
-// ceiling, the install's Job capacity.
-func NewJobShares(own map[string]int, ceiling int) JobShares {
-	return JobShares{own: maps.Clone(own), ceiling: ceiling}
+// installCapacity, the install's Job capacity.
+func NewJobShares(own map[string]int, installCapacity int) JobShares {
+	return JobShares{own: maps.Clone(own), installCapacity: installCapacity}
 }
 
-// Of returns tenant's Job share.
-func (s JobShares) Of(tenant string) int {
+// of returns tenant's Job share.
+func (s JobShares) of(tenant string) int {
 	if share, ok := s.own[tenant]; ok {
 		return share
 	}
-	return s.ceiling
+	return s.installCapacity
 }
 
 // TenantRoom is one tenant's place in a claim: the Jobs it holds and how many
@@ -82,9 +82,9 @@ func PlanClaim(shares JobShares, held, offers map[string]int) ClaimRooms {
 			names[tenant] = struct{}{}
 		}
 	}
-	rooms := ClaimRooms{Tenants: make([]TenantRoom, 0, len(names)), Others: shares.ceiling}
+	rooms := ClaimRooms{Tenants: make([]TenantRoom, 0, len(names)), Others: shares.installCapacity}
 	for _, tenant := range slices.Sorted(maps.Keys(names)) {
-		capacity := shares.Of(tenant)
+		capacity := shares.of(tenant)
 		if offer, ok := offers[tenant]; ok && offer < capacity {
 			capacity = offer
 		}

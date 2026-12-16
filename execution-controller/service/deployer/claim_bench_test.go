@@ -4,16 +4,9 @@ package deployer_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"testing"
-	"time"
 
-	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
-	"github.com/carolsimone/continuo/execution-controller/domain/command"
-	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
-	"github.com/carolsimone/continuo/execution-controller/serialization"
-	ectest "github.com/carolsimone/continuo/execution-controller/test"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -35,12 +28,12 @@ var benchTenants = []string{"acme", "globex", "initech", "umbrella"}
 func BenchmarkDispatcher_ClaimsOneFromALongQueue(b *testing.B) {
 	for _, n := range []int{1_000, 10_000} {
 		b.Run(fmt.Sprintf("queued=%d", n), func(b *testing.B) {
-			db, cleanup := setupPostgresTB(b)
+			db, cleanup := setupPostgres(b)
 			defer cleanup()
 			for _, tenant := range benchTenants {
-				registerBenchWorker(b, db, tenant)
+				registerWorkerOf(b, db, tenant)
 			}
-			payload := benchPayload(b)
+			payload := deployablePayload(b)
 			insertBenchAttempts(b, db, payload, n, "pending")
 			insertBenchAttempts(b, db, payload, 49, "running")
 			if _, err := db.Exec(`ANALYZE deployments`); err != nil {
@@ -66,40 +59,6 @@ func BenchmarkDispatcher_ClaimsOneFromALongQueue(b *testing.B) {
 			}
 		})
 	}
-}
-
-// setupPostgresTB is setupPostgres for a benchmark.
-func setupPostgresTB(tb testing.TB) (*sqlx.DB, func()) {
-	tb.Helper()
-	return ectest.SetupPostgres(tb)
-}
-
-// registerBenchWorker leaves tenant's worker registered with no connection.
-func registerBenchWorker(tb testing.TB, db *sqlx.DB, tenant string) {
-	tb.Helper()
-	repo := postgres.NewWorkerConnectionRepository(db)
-	lease, _, err := repo.Take(context.Background(), workerconn.Taking{
-		Identity: workerconn.Identity{TenantID: tenant, WorkerID: "worker"}, Instance: "ec-1"}, 45*time.Second)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	if err := repo.Release(context.Background(), "ec-1", lease, workerconn.DisconnectWorkerClosed); err != nil {
-		tb.Fatal(err)
-	}
-}
-
-// benchPayload is the job_params of a deployable dbt model attempt, whose
-// task_id and run_id insertBenchAttempts replaces per row.
-func benchPayload(tb testing.TB) []byte {
-	tb.Helper()
-	payload, err := json.Marshal(serialization.DeployTaskFromDomain(command.DeployTask{
-		ScheduleName: "daily", ProjectName: "dbt", SchemaName: "public", TableName: "orders",
-		JobName: "dbt-public-orders", NodeType: "dbt-model", ImageTag: "sha-abc", Attempt: 0,
-	}))
-	if err != nil {
-		tb.Fatal(err)
-	}
-	return payload
 }
 
 // insertBenchAttempts inserts count attempts in status, due one minute ago,

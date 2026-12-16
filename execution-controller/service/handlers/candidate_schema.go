@@ -28,6 +28,7 @@ func createCandidateSchema(ctx context.Context, u uow.UnitOfWork, schemas Candid
 	}
 	return schemas.CreateSchema(ctx, u, tenantID, project, releaseID, schema, gates)
 }
+
 // SchemaTeardownHandler tears a release check down once the check no longer
 // needs its candidate schema: it deletes the check's seed check files, which
 // hold seed rows and live only while the check runs, and writes the first try

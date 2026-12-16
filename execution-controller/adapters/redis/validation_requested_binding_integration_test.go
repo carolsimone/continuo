@@ -210,6 +210,3 @@ func TestValidationRequestedBinding_ParseFailureReturnsPermanent(t *testing.T) {
 		`SELECT COUNT(*) FROM message_processing`),
 		"no dedup row written on parse failure")
 }
-
-// A tenant with no worker cannot run the schema Job: the try fails at once,
-// and the next one waits its turn, while the leg's rows stay held.

@@ -20,21 +20,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// seedAttemptsOf inserts count deployable attempts of tenant in status, each
-// of a run of its own, due at due.
-func seedAttemptsOf(t *testing.T, db *sqlx.DB, tenant string, count int, status string, due time.Time) {
+// deployablePayload is the job_params of a deployable dbt model attempt,
+// whose task_id and run_id each insert replaces per row.
+func deployablePayload(t testing.TB) []byte {
 	t.Helper()
 	payload, err := json.Marshal(serialization.DeployTaskFromDomain(command.DeployTask{
 		ScheduleName: "daily", ProjectName: "dbt", SchemaName: "public", TableName: "orders",
 		JobName: "dbt-public-orders", NodeType: "dbt-model", ImageTag: "sha-abc", Attempt: 0,
 	}))
 	require.NoError(t, err)
-	_, err = db.Exec(`
+	return payload
+}
+
+// seedAttemptsOf inserts count deployable attempts of tenant in status, each
+// of a run of its own, due at due.
+func seedAttemptsOf(t *testing.T, db *sqlx.DB, tenant string, count int, status string, due time.Time) {
+	t.Helper()
+	_, err := db.Exec(`
 		INSERT INTO deployments (task_id, run_id, job_params, status, next_attempt_at, tenant_id)
 		SELECT task, run, jsonb_set(jsonb_set($1::jsonb, '{task_id}', to_jsonb(task::text)), '{run_id}', to_jsonb(run::text)),
 		       $3, $4, $5
 		FROM (SELECT gen_random_uuid() AS task, gen_random_uuid() AS run FROM generate_series(1, $2::int)) g`,
-		payload, count, status, due, tenant)
+		deployablePayload(t), count, status, due, tenant)
 	require.NoError(t, err)
 }
 
@@ -181,6 +188,7 @@ func TestDispatcher_ASchemaJobsFirstTryWaitsForItsTenantsJobCapacity(t *testing.
 	require.NoError(t, u.Begin(context.Background()))
 	require.NoError(t, jobs.CreateSchema(context.Background(), u, "acme", "sales", "rel-1", "_candidate_rel_1", model.ModeValidation))
 	require.NoError(t, u.Commit())
+	schemaJobsDueNow(t, db)
 	schemaJob := func() string {
 		var status string
 		require.NoError(t, db.Get(&status, `SELECT status FROM deployments WHERE mode = 'schema_create' AND release_id = 'rel-1'`))
@@ -196,4 +204,15 @@ func TestDispatcher_ASchemaJobsFirstTryWaitsForItsTenantsJobCapacity(t *testing.
 	require.NoError(t, disp.ProcessBatch(context.Background()))
 	assert.Equal(t, "starting", schemaJob())
 	assert.Equal(t, 1, runIntentCount(t, db))
+}
+
+// schemaJobsDueNow makes every pending schema Job try due by the database's
+// clock, which the claim compares with: a try is written due at
+// execution-controller's clock, which may run a few milliseconds ahead of the
+// test database's, and these tests claim it at once.
+func schemaJobsDueNow(t *testing.T, db *sqlx.DB) {
+	t.Helper()
+	_, err := db.Exec(`UPDATE deployments SET next_attempt_at = NOW() - interval '1 second'
+		WHERE mode IN ('schema_create', 'schema_drop') AND status = 'pending'`)
+	require.NoError(t, err)
 }

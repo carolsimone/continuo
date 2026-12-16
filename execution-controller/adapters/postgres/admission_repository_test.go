@@ -390,3 +390,45 @@ func TestAdmission_ReserveNext_ServesTheTenantHoldingFewerFirst(t *testing.T) {
 	// ties it at 2 and goes first.
 	assert.ElementsMatch(t, []uuid.UUID{globex[0], acme[0], globex[1]}, ids)
 }
+
+// A room or a Job share beyond a 32-bit integer, which the settings accept,
+// still claims: the counts are compared as bigint.
+func TestAdmission_ReserveNext_TakesRoomsBeyondA32BitInteger(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	now := time.Now()
+	acme := seedProductionOf(t, db, "acme", uuid.New(), now.Add(-time.Minute))
+	globex := seedProductionOf(t, db, "globex", uuid.New(), now.Add(-time.Minute))
+	rooms := model.ClaimRooms{Tenants: []model.TenantRoom{{Tenant: "acme", Held: 3_000_000_000, Room: 3_000_000_000}}, Others: 3_000_000_000}
+
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 50, rooms)
+
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uuid.UUID{acme, globex}, ids)
+}
+
+// With several tenants, each keeps today's order among its own rows: its
+// runs take turns, and its production and candidate rows alternate.
+func TestAdmission_ReserveNext_KeepsEachTenantsOwnOrder(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	now := time.Now()
+	runA, runB := uuid.New(), uuid.New()
+	a1 := seedProductionOf(t, db, "acme", runA, now.Add(-10*time.Minute))
+	seedProductionOf(t, db, "acme", runA, now.Add(-9*time.Minute))
+	b1 := seedProductionOf(t, db, "acme", runB, now.Add(-time.Minute))
+	g1 := seedProductionOf(t, db, "globex", uuid.New(), now.Add(-8*time.Minute))
+	seedProductionOf(t, db, "globex", uuid.New(), now.Add(-7*time.Minute))
+	c1 := seedCandidate(t, db, "rel-globex", now.Add(-time.Minute))
+	_, err := db.Exec(`UPDATE deployments SET tenant_id = 'globex' WHERE id = $1`, c1)
+	require.NoError(t, err)
+	rooms := model.ClaimRooms{Tenants: []model.TenantRoom{{Tenant: "acme", Room: 2}, {Tenant: "globex", Room: 2}}}
+
+	ids, err := postgres.NewAdmissionRepository(db, testLogger()).ReserveNext(context.Background(), 50, rooms)
+
+	require.NoError(t, err)
+	// acme: run B takes its first turn before run A's second, although A's
+	// rows are older. globex: its candidate row alternates with its oldest
+	// production row.
+	assert.ElementsMatch(t, []uuid.UUID{a1, b1, g1, c1}, ids)
+}

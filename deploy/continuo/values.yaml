@@ -614,7 +614,9 @@ worker:
   # digits or '-', starting and ending with a letter or a digit.
   id: worker
   # How many Jobs the worker offers to run at once, from 1 to 10000. It tells
-  # execution-controller in its Hello.
+  # execution-controller in its Hello, which then runs no more of its tenant's
+  # Jobs at once: keep it at least execution.maxConcurrentJobs for one tenant
+  # to use the whole install's Job capacity.
   jobCapacity: 50
   # execution-controller's worker port (WORKER_GRPC_PORT), on its pod and its
   # Service. Must differ from every component's httpPort, grpcPort and the

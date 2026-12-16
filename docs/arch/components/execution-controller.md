@@ -1260,6 +1260,7 @@ A claim reserves no row of a tenant past its room, its Job capacity less the row
 The counts read `deployments` and `worker_connections` under the claim's lock, so they hold across every execution-controller replica and are exact the moment a claim commits.
 The component and the chart both refuse a `MAX_CONCURRENT_JOBS` or a Job share below 1.
 A dependents drop is reserved and handed to the worker in the transaction that writes it, without waiting for a claim, and holds Job capacity until it ends: it runs once its seed load's Job has ended, while the load's row keeps its own Job capacity until the drop answers, so it adds no running Job.
+While a drop runs, the counts hold both its row and its seed load's, one more than the Jobs that run, so they may pass a tenant's Job capacity or `MAX_CONCURRENT_JOBS` by the drops that run, and its room and the headroom then stay at 0.
 Every other row, a schema Job's first try included, waits `pending` for a claim.
 
 **Wake.**

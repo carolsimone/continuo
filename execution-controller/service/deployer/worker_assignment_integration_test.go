@@ -99,7 +99,7 @@ func registerWorker(t *testing.T, db *sqlx.DB) workerconn.Identity {
 }
 
 // registerWorkerOf leaves tenant's worker registered with no connection.
-func registerWorkerOf(t *testing.T, db *sqlx.DB, tenant string) workerconn.Identity {
+func registerWorkerOf(t testing.TB, db *sqlx.DB, tenant string) workerconn.Identity {
 	t.Helper()
 	id := workerconn.Identity{TenantID: tenant, WorkerID: "worker"}
 	repo := postgres.NewWorkerConnectionRepository(db)
@@ -324,6 +324,7 @@ func TestDispatcher_ASchemaJobOfATenantWithNoWorkerIsTriedAgainLater(t *testing.
 	require.NoError(t, u.Begin(context.Background()))
 	require.NoError(t, jobs.CreateSchema(context.Background(), u, "default", "sales", "rel-1", "_candidate_rel_1", model.ModeValidation))
 	require.NoError(t, u.Commit())
+	schemaJobsDueNow(t, db)
 
 	require.NoError(t, d.ProcessBatch(context.Background()))
 

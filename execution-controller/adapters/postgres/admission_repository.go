@@ -93,22 +93,23 @@ func (r *admissionRepository) WorkerOffers(ctx context.Context) (map[string]int,
 // releases of one lane by those turns. tenant_turn alternates the two lanes,
 // so a lane with many queued rows cannot starve the other, and one large run
 // or release cannot starve the rest of its lane. The pick then keeps no more
-// of a tenant's rows than its room ($5 by tenant of $3, $6 for a tenant $3
+// of a tenant's rows than its room ($6 by tenant of $4, $7 for a tenant $4
 // does not name) and serves tenants in turn: a row ranks the Jobs its tenant
-// holds ($4) plus its tenant_turn, the lowest rank first and, on a tie, the
+// holds ($5) plus its tenant_turn, the lowest rank first and, on a tie, the
 // row due first, so a tenant with many queued rows cannot starve another. A
 // production row of a fenced run (in cancelled_runs) is never due: it takes no
 // Job capacity, and the fence ends it stopped. The UPDATE re-checks status
-// under the row lock.
+// under the row lock. The counts are bigint, so a room or a Job share beyond
+// a 32-bit integer claims as any other.
 const reserveNextQuery = `
 	WITH rooms AS (
-		SELECT * FROM unnest($3::text[], $4::int[], $5::int[]) AS r(tenant_id, held, room)
+		SELECT * FROM unnest($4::text[], $5::bigint[], $6::bigint[]) AS r(tenant_id, held, room)
 	), due AS (
 		SELECT id, tenant_id, next_attempt_at,
 		       CASE WHEN mode = 'production' THEN 'production' ELSE 'candidate' END AS lane,
 		       CASE WHEN mode = 'production' THEN run_id::text ELSE release_id END AS grp
 		FROM deployments d
-		WHERE status = $7 AND next_attempt_at <= NOW()
+		WHERE status = $2 AND next_attempt_at <= NOW()
 		  AND (mode <> 'production' OR NOT EXISTS (SELECT 1 FROM cancelled_runs c WHERE c.run_id = d.run_id))
 	), turns AS (
 		SELECT id, tenant_id, lane, next_attempt_at,
@@ -125,14 +126,14 @@ const reserveNextQuery = `
 	), picked AS (
 		SELECT t.id
 		FROM tenants t LEFT JOIN rooms r ON r.tenant_id = t.tenant_id
-		WHERE t.tenant_turn <= COALESCE(r.room, $6)
+		WHERE t.tenant_turn <= COALESCE(r.room, $7::bigint)
 		ORDER BY COALESCE(r.held, 0) + t.tenant_turn, t.next_attempt_at, t.id
 		LIMIT $1
 	)
 	UPDATE deployments d
-	SET status = $2, state_changed_at = NOW()
+	SET status = $3, state_changed_at = NOW()
 	FROM picked
-	WHERE d.id = picked.id AND d.status = $7
+	WHERE d.id = picked.id AND d.status = $2
 	RETURNING d.id`
 
 func (r *admissionRepository) ReserveNext(ctx context.Context, limit int, rooms model.ClaimRooms) ([]uuid.UUID, error) {
@@ -144,8 +145,8 @@ func (r *admissionRepository) ReserveNext(ctx context.Context, limit int, rooms 
 	}
 	var ids []uuid.UUID
 	if err := r.exec.SelectContext(ctx, &ids, reserveNextQuery,
-		limit, string(model.StatusReserved), pq.Array(tenants), pq.Array(held), pq.Array(room), rooms.Others,
-		string(model.StatusPending)); err != nil {
+		limit, string(model.StatusPending), string(model.StatusReserved), pq.Array(tenants), pq.Array(held), pq.Array(room),
+		rooms.Others); err != nil {
 		return nil, fmt.Errorf("reserve next deployments: %w", err)
 	}
 	return ids, nil
