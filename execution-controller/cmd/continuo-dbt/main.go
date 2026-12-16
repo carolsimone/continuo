@@ -165,10 +165,10 @@ func main() {
 // exit status.
 func run(argv []string) int {
 	relay := child.RelaySignals(syscall.SIGTERM, syscall.SIGINT)
-	terminationLog := openTerminationLog()
+	start := readStartSecrets()
 	opts, err := parseArgs(argv)
 	if err != nil {
-		terminationLog.write("", err.Error())
+		writeTerminationMessage(start, "", err.Error())
 		logger.Error("continuo-dbt stopped", "error", err)
 		return usageExit
 	}
@@ -177,7 +177,7 @@ func run(argv []string) int {
 	var refused refusal
 	switch {
 	case errors.As(err, &refused):
-		terminationLog.write(refused.reason, refused.message)
+		writeTerminationMessage(start, refused.reason, refused.message)
 		logger.Error("continuo-dbt stopped", "error", refused)
 		return refusedExit
 	case err != nil:
@@ -297,31 +297,30 @@ func copiedProject(cwd string, opts options) (string, error) {
 	return projectCopy, nil
 }
 
-// terminationLog is the container's termination message, which
-// execution-controller reads back, and the values of the Secrets mounted under
-// secretsRoot when the program started, or the error that kept it from reading
-// them. dbt reads a Secret from its environment, which keeps the value the
-// container started with when Kubernetes later updates the mounted Secret, so
-// a message is masked with the values read at the start as well as those read
-// when it is written.
-type terminationLog struct {
-	startValues []string
-	startErr    error
+// startSecrets are the values of the Secrets mounted under secretsRoot when the
+// program started, or the error that kept it from reading them. dbt reads a
+// Secret from its environment, which keeps the value the container started
+// with when Kubernetes later updates the mounted Secret, so a message is masked
+// with the values read at the start as well as those read when it is written.
+type startSecrets struct {
+	values []string
+	err    error
 }
 
-// openTerminationLog reads the values of the Secrets as the program starts.
-func openTerminationLog() terminationLog {
+// readStartSecrets reads the values of the Secrets as the program starts.
+func readStartSecrets() startSecrets {
 	values, err := secretValues()
-	return terminationLog{startValues: values, startErr: err}
+	return startSecrets{values: values, err: err}
 }
 
-// write writes "<reason>: <message>", or message alone when reason is empty,
-// to the container's termination message. message is masked first, as mask
-// masks a line of output: it can quote what dbt printed, and the termination
-// message leaves the pod without passing through mask. When the Secrets or the
-// extra patterns cannot be read, the whole message is written as [MASKED].
-func (t terminationLog) write(reason pkgmodel.FailureReason, message string) {
-	m, err := t.masker()
+// writeTerminationMessage writes "<reason>: <message>", or message alone when
+// reason is empty, to the container's termination message, which
+// execution-controller reads back. message is masked first, as mask masks a
+// line of output: it can quote what dbt printed, and the termination message
+// leaves the pod without passing through mask. When the Secrets or the extra
+// patterns cannot be read, the whole message is written as [MASKED].
+func writeTerminationMessage(start startSecrets, reason pkgmodel.FailureReason, message string) {
+	m, err := terminationMasker(start)
 	if err != nil {
 		logger.Error("cannot mask the termination message, so it is written as "+masking.Replacement, "error", err)
 		message = masking.Replacement
@@ -340,11 +339,11 @@ func (t terminationLog) write(reason pkgmodel.FailureReason, message string) {
 	}
 }
 
-// masker is the masker of the Secret values read when the program started and
-// now, and of the extra patterns of CONTINUO_MASK_PATTERNS.
-func (t terminationLog) masker() (*masking.Masker, error) {
-	if t.startErr != nil {
-		return nil, t.startErr
+// terminationMasker is the masker of the Secret values read when the program
+// started (start) and now, and of the extra patterns of CONTINUO_MASK_PATTERNS.
+func terminationMasker(start startSecrets) (*masking.Masker, error) {
+	if start.err != nil {
+		return nil, start.err
 	}
 	values, err := secretValues()
 	if err != nil {
@@ -354,7 +353,7 @@ func (t terminationLog) masker() (*masking.Masker, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s cannot be read: %w", recipe.MaskPatternsEnv, err)
 	}
-	return masking.New(append(slices.Clone(t.startValues), values...), patterns), nil
+	return masking.New(append(slices.Clone(start.values), values...), patterns), nil
 }
 
 // secretValues are the values of every Secret mounted under secretsRoot. With
