@@ -110,10 +110,13 @@ func base64Core(enc *base64.Encoding, value string, offset int) string {
 type span struct{ start, end int }
 
 // spans are the parts of s that needles cover: every place each needle
-// occurs, overlapping places included, joined where they overlap or touch,
-// in order.
-func (m *masker) spans(s string) []span {
+// occurs, overlapping places included, and the first lead bytes, which the
+// caller knows to be secret, joined where they overlap or touch, in order.
+func (m *masker) spans(s string, lead int) []span {
 	var found []span
+	if lead > 0 {
+		found = append(found, span{0, lead})
+	}
 	for _, n := range m.needles {
 		for from := 0; from+len(n) <= len(s); {
 			i := strings.Index(s[from:], n)
@@ -142,8 +145,12 @@ func (m *masker) spans(s string) []span {
 
 // mask returns s with every part needles cover replaced, a run of parts that
 // overlap or touch as one, then every match of every pattern.
-func (m *masker) mask(s string) string {
-	if sp := m.spans(s); len(sp) > 0 {
+func (m *masker) mask(s string) string { return m.maskFrom(s, 0) }
+
+// maskFrom is mask of s whose first lead bytes are known to be secret: the
+// rest of a secret whose start an earlier piece held.
+func (m *masker) maskFrom(s string, lead int) string {
+	if sp := m.spans(s, lead); len(sp) > 0 {
 		var b strings.Builder
 		b.Grow(len(s))
 		at := 0
@@ -169,33 +176,32 @@ func (m *masker) longestNeedle() int {
 	return len(m.needles[0])
 }
 
-// safeCut returns a place to cut text, near cut, at which no part needles
-// cover is split, so text can be masked in two pieces there as it is masked
-// whole: cut itself, or, when a covered part holds it, that part's start, or
-// its end when the part starts the text. A covered part that reaches the end
-// of text is cut at its end: a run of matches longer than the writer's limit
-// is written in pieces.
-func (m *masker) safeCut(text string, cut int) int {
-	for _, sp := range m.spans(text) {
+// covering returns the part of text that needles cover, its first lead
+// bytes included, which holds cut inside it, and whether one does.
+func (m *masker) covering(text string, lead, cut int) (span, bool) {
+	for _, sp := range m.spans(text, lead) {
 		if sp.start < cut && cut < sp.end {
-			if sp.start > 0 {
-				return sp.start
-			}
-			return sp.end
+			return sp, true
 		}
 	}
-	return cut
+	return span{}, false
 }
 
 // maskingWriter writes what it is given to out masked, one line at a time:
 // a line is written once its line break arrives, and a line longer than
-// limit is written in pieces, each cut where no needle crosses it. An extra
-// pattern is matched within each piece. Flush writes what is left.
+// limit is written in pieces. A piece is cut where no needle crosses it; when
+// a covered part runs from the start of what it holds past the cut, it writes
+// that part up to the cut as [MASKED] and keeps the rest as known to be
+// secret (lead), so no byte of a secret leaves unmasked whichever bytes come
+// next. An extra pattern is matched within each piece. Flush writes what is
+// left.
 type maskingWriter struct {
 	out    io.Writer
 	masker *masker
 	limit  int
 	buf    []byte
+	// lead is how many bytes at the start of buf are known to be secret.
+	lead int
 }
 
 func newMaskingWriter(out io.Writer, m *masker, limit int) *maskingWriter {
@@ -217,12 +223,21 @@ func (w *maskingWriter) Write(p []byte) (int, error) {
 		if len(w.buf) <= w.limit {
 			return len(p), nil
 		}
+		// Every needle that crosses cut starts before it and is at most
+		// keep+1 bytes long, so it lies whole in buf, where covering sees it.
 		keep := max(w.masker.longestNeedle()-1, 0)
-		cut := w.masker.safeCut(string(w.buf), len(w.buf)-keep)
-		if cut <= 0 {
-			return len(p), nil
+		cut := len(w.buf) - keep
+		sp, covered := w.masker.covering(string(w.buf), w.lead, cut)
+		var err error
+		switch {
+		case !covered:
+			err = w.emit(cut)
+		case sp.start > 0:
+			err = w.emit(sp.start)
+		default:
+			err = w.emitSecret(cut, sp.end)
 		}
-		if err := w.emit(cut); err != nil {
+		if err != nil {
 			return len(p), err
 		}
 	}
@@ -238,9 +253,24 @@ func (w *maskingWriter) Flush() error {
 
 // emit masks and writes the first n bytes it holds.
 func (w *maskingWriter) emit(n int) error {
-	_, err := io.WriteString(w.out, w.masker.mask(string(w.buf[:n])))
-	w.buf = append(w.buf[:0], w.buf[n:]...)
+	_, err := io.WriteString(w.out, w.masker.maskFrom(string(w.buf[:n]), min(w.lead, n)))
+	w.drop(n)
 	return err
+}
+
+// emitSecret writes the first n bytes it holds, all secret, as [MASKED], and
+// keeps the bytes up to end as known to be secret.
+func (w *maskingWriter) emitSecret(n, end int) error {
+	_, err := io.WriteString(w.out, replacement)
+	w.drop(n)
+	w.lead = max(w.lead, end-n)
+	return err
+}
+
+// drop removes the first n bytes it holds.
+func (w *maskingWriter) drop(n int) {
+	w.buf = append(w.buf[:0], w.buf[n:]...)
+	w.lead = max(0, w.lead-n)
 }
 
 // readSecretValues returns the value of every key of every Secret mounted

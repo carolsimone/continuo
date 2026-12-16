@@ -350,7 +350,8 @@ The worker reads no Secret: `mask` does, inside the pod.
    A value shorter than 8 characters, such as a port, is left as it is.
    It also masks every match of the extra patterns `CONTINUO_MASK_PATTERNS` names, which the worker sets in each container with a role from `WORKER_MASK_PATTERNS` (a JSON list of Go regular expressions, `worker.maskPatterns` in the chart), after the container's own values; a recipe cannot set that value itself (`recipe_unsupported`).
    Every match becomes `[MASKED]`.
-   It masks each line of the command's standard output and standard error, each kept on its own stream, once its line break arrives; a line past 64 KiB is written in pieces, each cut where no secret value crosses it (a run of matches that reaches past the piece is cut at its end), and an extra pattern is matched within each piece.
+   It masks each line of the command's standard output and standard error, each kept on its own stream, once its line break arrives; a line past 64 KiB is written in pieces, each cut where no secret value crosses it, and an extra pattern is matched within each piece.
+   When secret values cover the held line from its start past the cut, `mask` writes that part as `[MASKED]` and treats the rest of the run as secret in the next piece, so no byte of a value leaves unmasked whatever arrives next.
 4. **What passes through.**
    The command's exit code, and 128 plus the signal's number when a signal ended it, which is the code the container runtime reports, so the failure reasons stay those of an unwrapped command.
    SIGTERM, SIGINT, SIGHUP and SIGQUIT, which `mask` sends on to the command, and its standard input.

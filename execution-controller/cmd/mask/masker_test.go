@@ -181,3 +181,28 @@ func TestAWriterCutsALineThatSecretsCoverEndToEnd(t *testing.T) {
 	require.NoError(t, w.Flush())
 	assert.NotContains(t, out.String(), "a")
 }
+
+// A long line that secrets cover from its start, whose last secret only ends
+// in a later write, leaks no part of that secret where the writer cuts it.
+func TestAWriterCutAtACoveredStartLeaksNoTailOfALaterSecret(t *testing.T) {
+	for name, c := range map[string]struct {
+		secrets []string
+		writes  []string
+	}{
+		"a longer secret that starts inside the covered run": {[]string{"12345678", "5678ABCDEFGH"},
+			[]string{strings.Repeat("12345678", 6), "ABCDEFGH\n"}},
+		"a secret that repeats its own pattern": {[]string{"aaaaaaaa"}, []string{strings.Repeat("a", 97), "aaa\n"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			w := newMaskingWriter(&out, newTestMasker(t, c.secrets), 16)
+			for _, s := range c.writes {
+				_, err := w.Write([]byte(s))
+				require.NoError(t, err)
+			}
+			require.NoError(t, w.Flush())
+			got := strings.ReplaceAll(out.String(), "[MASKED]", "")
+			assert.Equal(t, "\n", got, "only [MASKED] and the line break are written, got %q", out.String())
+		})
+	}
+}
