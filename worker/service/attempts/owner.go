@@ -617,13 +617,13 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // is more than workerprotocol.ClockOffsetLimit off the database's, with
 // clock_off, since the worker cannot judge its start-by time; one that
 // arrives while another check keeps the worker from work, with not_ready
-// naming it; one that arrives after its
-// start-by time, by the worker's own clock, with start_by_passed; and one
-// whose recipe the worker cannot follow or that breaks one of its rules, with
-// the rule: none creates a Job, and no creation try starts after the start-by
-// time (create). A Run of another attempt that names a Job the worker holds
-// is name_taken, with no creation try. A Run whose creation the worker's stop
-// cuts is left unanswered, to be sent again to the restarted worker.
+// naming it; one that arrives after its start-by time, by the worker's own
+// clock, with start_by_passed; and one whose recipe the worker cannot follow
+// or that breaks one of its rules, with the rule: none creates a Job, and no
+// creation try starts after the start-by time (create). A Run of another
+// attempt that names a Job the worker holds is name_taken, with no creation
+// try. A Run whose creation the worker's stop cuts is left unanswered, to be
+// sent again to the restarted worker.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	recordLog := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
 	recordLog.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
@@ -674,10 +674,10 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	}
 	file, missing := o.policy.Current()
 	// The connector reports the same judgement (checks.Judge names the check
-	// checks.Blocker names), with the clock last, which is refused above as
-	// clock_off: while the clock is within its limit, a not_ready refusal
-	// names the check the worker reports failed.
-	if blocker, blocked := checks.Blocker(o.startUp.Board(), pause, o.bucket.Result(), checks.PolicyFile(missing)); blocked {
+	// checks.Blocker names), with the pause first and the clock last, which are
+	// refused above: while the worker is not paused and its clock is within its
+	// limit, a not_ready refusal names the check the worker reports failed.
+	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), checks.PolicyFile(missing)); blocked {
 		o.refuseNotReady(recordLog, number, run.Attempt, blocker)
 		return
 	}

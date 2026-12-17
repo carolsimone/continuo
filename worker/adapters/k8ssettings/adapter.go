@@ -24,7 +24,7 @@ import (
 const PausedKey = "paused"
 
 // noRunMessage is what the worker logs when its pause switch starts to keep
-// it from new Runs, or why it does changes.
+// it from new Runs, and again when the reason changes.
 const noRunMessage = "The worker takes no new Run; the Jobs already running finish"
 
 // errMissing is why the worker cannot tell whether it is paused while its
@@ -116,8 +116,8 @@ func (w *Watcher) pauseOf(cm *corev1.ConfigMap) error {
 }
 
 // pausedOf reads the pause switch of the ConfigMap's data: the key paused
-// holds a boolean as strconv.ParseBool reads one (true, false, 1, 0, and
-// their capitalised forms), with any spaces around it left out; a ConfigMap
+// holds a boolean as strconv.ParseBool reads one (true, false, t, f, 1, 0,
+// and their capitalised forms), with any spaces around it left out; a ConfigMap
 // with no such key is not paused, the chart's default.
 func pausedOf(data map[string]string) (bool, error) {
 	value, ok := data[PausedKey]

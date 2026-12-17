@@ -127,3 +127,26 @@ func TestAMissingConfigMapAtStartIsLoggedAndItsArrivalToo(t *testing.T) {
 	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "The worker is not paused; it takes Runs again") },
 		10*time.Second, 20*time.Millisecond, "the ConfigMap that arrived with the pause off was never logged")
 }
+
+// A worker that starts while its customer has paused it reads the pause
+// before Watch returns, so it takes no Run before it read the switch, and
+// logs that it takes no new Run.
+func TestAWorkerThatStartsPausedReadsThePauseBeforeWatchReturns(t *testing.T) {
+	ns := apiservertest.Namespace("settings")
+	cfg := apiservertest.WorkerConfig(t, ns, map[string]string{"continuo.worker.settingsConfigMapName": configMap}, nil, nil)
+	client, err := kubernetes.NewForConfig(cfg)
+	require.NoError(t, err)
+	_, err = apiservertest.Admin(t).CoreV1().ConfigMaps(ns).Create(context.Background(),
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: configMap}, Data: map[string]string{k8ssettings.PausedKey: "true"}},
+		metav1.CreateOptions{})
+	require.NoError(t, err)
+	logs := &logLines{}
+	w := k8ssettings.New(client, ns, configMap, slog.New(slog.NewTextHandler(logs, nil)))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	require.NoError(t, w.Watch(ctx))
+
+	require.Error(t, w.Paused(), "the pause is read before Watch returns")
+	assert.Equal(t, "paused by the customer (the key paused of ConfigMap worker-settings is true)", w.Paused().Error())
+	assert.Equal(t, 1, strings.Count(logs.String(), "The worker takes no new Run"), "the pause is logged once")
+}

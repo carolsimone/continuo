@@ -220,7 +220,8 @@ func main() {
 	}
 	// The connector notes each heartbeat's clock offset on gauge, and the owner
 	// refuses every Run with clock_off while it is more than
-	// workerprotocol.ClockOffsetLimit off.
+	// workerprotocol.ClockOffsetLimit off, unless the customer paused the
+	// worker, which it names instead.
 	gauge := &clock.Gauge{}
 	// The worker's own metrics count each refusal by its rule, the owner's
 	// refused Runs and the files service's refused inputs alike.

@@ -169,7 +169,7 @@ A missing or invalid value stops it at startup, naming the variable.
 5. **Heartbeats.**
    After Welcome it sends a heartbeat every 15 seconds, through a sender goroutine, so a send that blocks never keeps it from closing the stream at the silence limit.
    Each heartbeat from `execution-controller` carries the database's clock, and the first arrives right after Welcome, before any intent; the worker notes the offset from its own clock on a `domain/clock.Gauge` it shares with the attempt owner.
-   While the offset is more than 10 seconds either way (`workerprotocol.ClockOffsetLimit`, `clock.Reading.Off`; an offset not measured yet is not off) the worker is not ready: it warns once, reports readiness false with the failed check `clock`, and the owner refuses every Run with `clock_off` (a Run sent again for an attempt it follows or sealed is answered as before); it logs when the clock is back within the limit.
+   While the offset is more than 10 seconds either way (`workerprotocol.ClockOffsetLimit`, `clock.Reading.Off`; an offset not measured yet is not off) the worker is not ready: it warns once, reports readiness false with the failed check `clock`, and the owner refuses every Run with `clock_off` (a Run sent again for an attempt it follows or sealed is answered as before, and a Run while the customer paused the worker is refused `not_ready`, naming the pause); it logs when the clock is back within the limit.
    It reports its clock offset (its clock minus the database's) in a `CheckResults` message, with its readiness, when it first measures one on the connection and whenever the offset moves by 1 second or more from what it last told the connection, Hello included.
    It reports its check results in a `CheckResults` message too whenever one changes (a check starts or ends, a problem changes, the policy file or the bucket check changes whether it is ready), at once, with no heartbeat needed.
    On `RunChecks` it runs every start-up check and the bucket check again (`ports.StartUpChecks.RunAgain`, `ports.Check.RunAgain`).
@@ -514,7 +514,7 @@ While it fails:
 - the connector reports the worker not ready with the failed check `pause` in Hello and as soon as the switch changes, and execution-controller stores it, exports `continuo_worker_ready` as 0 and `continuo_worker_check{check="pause"}` as 0, and the worker page shows the worker as paused.
 
 `/ready` leaves the pause out: a paused worker is a healthy pod, so a `helm upgrade --wait` or a `kubectl rollout status` that turns the pause on ends.
-The worker logs `The worker takes no new Run; the Jobs already running finish` with the problem when the switch turns on, or the problem changes, and `The worker is not paused; it takes Runs again` when it turns off.
+The worker logs `The worker takes no new Run; the Jobs already running finish` with the problem when it starts paused or with its settings ConfigMap missing, when the switch turns on, and when the problem changes, and `The worker is not paused; it takes Runs again` when it turns off.
 A Role that does not let the worker list its settings ConfigMap stops it at startup within a minute, naming the grants, as for the policy ConfigMap.
 The chart writes `worker.paused` (default `false`) into the ConfigMap `<fullname>-worker-settings` (`templates/worker/settings.yaml`), whose checksum is on no pod, so turning the pause on rolls no pod; `kubectl patch configmap <fullname>-worker-settings -p '{"data":{"paused":"true"}}'` turns it on as well, until the next `helm upgrade` writes `worker.paused` again.
 
