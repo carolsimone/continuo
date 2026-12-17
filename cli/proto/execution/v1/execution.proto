@@ -119,13 +119,18 @@ message WorkerCheck {
   string check = 1;
   // True when the check passed the last time it ran.
   bool passed = 2;
-  // Why the check failed, or why it has not run yet; empty when it passed.
+  // Why the check failed, why it has not run yet, or why it is off; empty
+  // when it passed.
   string problem = 3;
-  // When the check last ended; unset until it ran once, and for the policy
-  // file and the clock, which the worker watches rather than runs.
+  // When the check last ended; unset until it ran once, for the policy file
+  // and the clock, which the worker watches rather than runs, and for a check
+  // that is off.
   google.protobuf.Timestamp checked_at = 4;
   // True while the check runs again.
   bool running = 5;
+  // True for a check the worker's settings switch off: it never runs and
+  // never keeps the worker from taking work.
+  bool off = 6;
 }
 
 message WatchOutputRequest {

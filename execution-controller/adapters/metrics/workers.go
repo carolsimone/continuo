@@ -59,7 +59,7 @@ func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatus
 			"1 while the worker reports itself ready (it takes work: every start-up check has passed at once since it started, and its bucket, policy file and clock pass), 0 otherwise, as it last reported on its current or last connection.",
 			labels, nil),
 		check: prometheus.NewDesc("continuo_worker_check",
-			"The last result of each of the worker's checks, as it last reported it: 1 passed, 0 failed or not run yet.",
+			"The last result of each of the worker's checks, as it last reported it: 1 passed, 0 failed or not run yet; a check its settings switch off has no series.",
 			[]string{"tenant", "worker", "check"}, nil),
 	}
 	reg.Register(c)
@@ -113,6 +113,10 @@ func (c *WorkerCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 		ch <- prometheus.MustNewConstMetric(c.ready, prometheus.GaugeValue, ready, tenant, worker)
 		for _, res := range s.Checks {
+			if res.Off {
+				// A check that is off never runs: it has no result to export.
+				continue
+			}
 			passed := 0.0
 			if res.Passed {
 				passed = 1

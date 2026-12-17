@@ -1,0 +1,8 @@
+# For the lint renders whose warehouse is not the bundled Postgres
+# (postgresql.enabled false, or validation.engine not postgres): with
+# networkPolicy on, the render fails until the Job network policy names where
+# Job pods reach the warehouse (networkPolicy.jobs.destinations).
+networkPolicy:
+  jobs:
+    destinations:
+      - {cidr: 10.99.0.0/16, ports: [5432]}

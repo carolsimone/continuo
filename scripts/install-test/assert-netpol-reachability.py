@@ -35,6 +35,19 @@ policy in the render, a pod made to satisfy it.
     ConfigMap) names, and private addresses and pods in any namespace only on
     the ports of entries with allowPrivate; never loopback, link-local
     (except DNS on port 53) or a cloud metadata address.
+  - the pods of the worker's Jobs (labelled continuo.dev/worker: a task's, a
+    schema Job's, a dependents drop's) and of its check Jobs (labelled
+    continuo.dev/worker-check), while the worker's WORKER_JOB_NETWORK_POLICY
+    is on, may reach cluster DNS (any pod, or a link-local cache, on port 53),
+    the worker's file port (WORKER_FILE_PORT), the bundled Postgres on 5432,
+    and each destination of networkPolicy.jobs in the values given with
+    --values: a cidr on its ports, less the ranges no Job pod may reach
+    (JOB_NEVER) and networkPolicy.jobs.apiServerAddresses, or the pods its
+    namespace and podLabels name, on its ports; nothing else, so never the
+    worker's status port, an API server address or a cloud metadata address.
+    Every one of them runs under the same rules, so the worker's network
+    policy check, a check Job, proves the rules every Job runs under. While
+    it is off, no egress policy selects them.
   - no egress policy selects any other workload: their egress stays open.
 The addresses an agent connects to without the proxy are the http(s) URL and
 host:port values of its env and of the shared ConfigMap's *_GRPC_ADDR and
@@ -49,11 +62,14 @@ A pod is never matched by an ipBlock here, so a rule reaches pods only through
 its pod and namespace selectors.
 
 Usage: assert-netpol-reachability.py <rendered-manifest.yaml> [release-name]
-           [--direct CIDR=PORT[,PORT...]]...
+           [--direct CIDR=PORT[,PORT...]]... [--values FILE]...
 
 --direct names a destination the agents reach without the proxy, as the
 values that produced the render set it (an egress.directDestinations entry,
 or the IP address of a URL the agents call, as a /32 or /128 on its port).
+--values names a values file the render was made with, in the order given to
+helm; networkPolicy.jobs is read from them, a later file's list replacing an
+earlier one's, as helm does.
 
 Extend REQUIRED_EDGES whenever a component begins reaching another over the
 network. Each edge is (source workload, destination workload, port, why): the
@@ -91,6 +107,20 @@ INSTANCE = "app.kubernetes.io/instance"
 NAME = "app.kubernetes.io/name"
 NAMESPACE_NAME = "kubernetes.io/metadata.name"
 
+# The worker's file port when the render does not name one (the worker
+# Deployment's WORKER_FILE_PORT), and execution-controller's worker port in
+# every topology this checker renders: none sets worker.port.
+WORKER_FILE_PORT = 8099
+WORKER_PORT = 50057
+# The worker's status port when the render does not name one (the worker
+# Deployment's HTTP_PORT).
+WORKER_STATUS_PORT = 8097
+
+# The labels of the pods of the worker's Jobs and of its check Jobs, which the
+# Job network policy selects.
+WORKER_LABEL = "continuo.dev/worker"
+WORKER_CHECK_LABEL = "continuo.dev/worker-check"
+
 REQUIRED_EDGES = [
     ("agent-remediation", "release-controller", 8088,
      "fix release checks: submit/poll a fix's release checks, read the failing release's image tags"),
@@ -110,9 +140,12 @@ REQUIRED_EDGES = [
      "the streams-init Job creates every stream and consumer group of the release"),
 ]
 
-# The worker's file port in every topology this checker renders: none sets
-# metrics.port to 8099, which would move it to 8100.
-WORKER_FILE_PORT = 8099
+
+# Edges that exist only while the render holds the worker (the chart installs
+# it with execution-controller).
+WORKER_EDGES = [
+    ("worker", "execution-controller", WORKER_PORT, "the worker's connection to execution-controller's worker port"),
+]
 
 # Datastores the chart can bundle; an edge to one is checked only while the
 # render holds it.
@@ -173,13 +206,23 @@ UNROUTED = [ipaddress.ip_network(n) for n in (
     "::/96", "::ffff:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001:db8::/32",
     "fe00::/9", "fec0::/10", "ff00::/8")]
 
+# The ranges no Job pod may reach, which the chart cuts out of every cidr
+# destination of networkPolicy.jobs: unspecified, loopback, link-local, the
+# cloud metadata addresses, IPv4-mapped IPv6 and the NAT64 forms of the IPv4
+# ones.
+JOB_NEVER = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "100.100.100.200/32", "168.63.129.16/32",
+    "::/128", "::1/128", "fe80::/10", "fd00:ec2::/32", "fd20:ce::254/128", "::ffff:0:0/96",
+    "64:ff9b::/104", "64:ff9b::7f00:0/104", "64:ff9b::a9fe:0/112", "64:ff9b::6464:64c8/128", "64:ff9b::a83f:8110/128")]
+
 PUBLIC_PROBES = ["140.82.112.5", "8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"]
 PRIVATE_PROBES = ["10.1.2.3", "172.16.0.1", "192.168.1.1", "100.64.0.1", "fd00::1"]
 NEVER_PROBES = ["127.0.0.1", "::1", "169.254.169.254", "169.254.20.10", "fe80::1",
-                "100.100.100.200", "168.63.129.16", "fd00:ec2::254", "fd20:ce::254"]
+                "100.100.100.200", "168.63.129.16", "fd00:ec2::254", "fd20:ce::254",
+                "::ffff:a9fe:a9fe", "64:ff9b::a9fe:a9fe"]
 NODE_LOCAL_DNS = "169.254.20.10"
 PROBE_PORTS = [(53, UDP), (53, TCP), (22, TCP), (80, TCP), (443, TCP), (PROXY_PORT, TCP), (5432, TCP),
-               (6379, TCP), (8000, TCP), (8080, TCP), (8443, TCP), (9000, TCP), (50051, TCP)]
+               (6379, TCP), (6443, TCP), (8000, TCP), (8080, TCP), (8443, TCP), (9000, TCP), (50051, TCP)]
 
 DNS_NAMESPACE = "kube-system"
 DNS_POD_LABELS = {"k8s-app": "kube-dns"}
@@ -334,11 +377,60 @@ def ingress_allowed(policies, source, dest, port, protocol=TCP):
     return False
 
 
+class JobDestination:
+    """One entry of networkPolicy.jobs.destinations: a cidr outside the
+    cluster, or the pods a namespace and podLabels name, on its TCP ports."""
+
+    def __init__(self, entry):
+        self.ports = {int(p) for p in entry["ports"]}
+        self.net = ipaddress.ip_network(entry["cidr"]) if "cidr" in entry else None
+        self.namespace = entry.get("namespace")
+        self.labels = entry.get("podLabels") or {}
+
+    def admits(self, facts, target, port):
+        if port not in self.ports:
+            return False
+        if self.net is not None:
+            ip = getattr(target, "ip", None)
+            return (ip is not None and ip.version == self.net.version and ip in self.net
+                    and not in_any(ip, JOB_NEVER + facts.api_servers))
+        if not isinstance(target, Pod):
+            return False
+        return (target.namespace == (self.namespace or facts.namespace)
+                and all(target.labels.get(k) == v for k, v in self.labels.items()))
+
+    def pod(self, facts):
+        """A pod this destination names, when it names pods."""
+        if self.net is not None:
+            return None
+        namespace = self.namespace or facts.namespace
+        labels = dict(self.labels) or {"app": "any"}
+        shown = ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
+        return Pod(namespace, labels, f"a pod ({shown}) in namespace {namespace}")
+
+
+def merged_values(paths):
+    """The values files at paths merged in order, as helm merges -f files: a
+    later map's keys over an earlier one's, a list replaced whole."""
+    def merge(a, b):
+        if isinstance(a, dict) and isinstance(b, dict):
+            out = dict(a)
+            for key, value in b.items():
+                out[key] = merge(a.get(key), value)
+            return out
+        return b
+    out = {}
+    for path in paths:
+        with open(path) as handle:
+            out = merge(out, yaml.safe_load(handle) or {})
+    return out
+
+
 class Facts:
     """What the render says each pod may reach, read from everything in it but
-    its NetworkPolicy documents."""
+    its NetworkPolicy documents, and from the values it was made with."""
 
-    def __init__(self, docs, instance, directs):
+    def __init__(self, docs, instance, directs, values=None):
         self.instance = instance
         self.policies = [d for d in docs if d.get("kind") == "NetworkPolicy"]
         self.namespace = next((p["metadata"].get("namespace") for p in self.policies), None) or "default"
@@ -389,6 +481,16 @@ class Facts:
             kind, where = self.place(host)
             if kind == "pod" and where != self.namespace:
                 self.namespace_ports.setdefault(where, set()).add(port)
+        worker_env = {}
+        for d in docs:
+            if d.get("kind") == "Deployment" and d["metadata"]["name"] == "worker":
+                worker_env = {e["name"]: e.get("value") for e in d["spec"]["template"]["spec"]["containers"][0].get("env", [])}
+        self.job_network_policy = worker_env.get("WORKER_JOB_NETWORK_POLICY")
+        self.worker_file_port = int(worker_env.get("WORKER_FILE_PORT") or WORKER_FILE_PORT)
+        self.worker_status_port = int(worker_env.get("HTTP_PORT") or WORKER_STATUS_PORT)
+        jobs = ((values or {}).get("networkPolicy") or {}).get("jobs") or {}
+        self.job_destinations = [JobDestination(e) for e in jobs.get("destinations") or []]
+        self.api_servers = [ipaddress.ip_network(a) for a in jobs.get("apiServerAddresses") or []]
         self.ports = compute_probe_ports(self)
 
     def unproxied_addresses(self):
@@ -479,6 +581,21 @@ class Facts:
             return port in self.public_ports
         return True
 
+    def expected_job(self, target, port, protocol):
+        """True when a pod of the worker's Jobs or check Jobs may reach
+        target on port, False when it must not."""
+        if port == 53 and (isinstance(target, Pod) or in_any(target.ip, DNS_LINK_LOCAL)):
+            return True
+        if protocol != TCP:
+            return False
+        if isinstance(target, Pod) and target.namespace == self.namespace and target.labels.get(INSTANCE) == self.instance:
+            name = target.labels.get(NAME)
+            if name == "worker" and port == self.worker_file_port:
+                return True
+            if name == "postgresql" and "postgresql" in self.workloads and port == 5432:
+                return True
+        return any(d.admits(self, target, port) for d in self.job_destinations)
+
     def expected_proxy_ingress(self, source, port, protocol):
         """Whether egress-proxy may admit `source` on `port`: agent-chat or
         agent-remediation of this release, in its namespace, on the proxy port.
@@ -496,6 +613,9 @@ def compute_probe_ports(facts):
         extra |= set(ports)
     for ports in facts.namespace_ports.values():
         extra |= ports
+    for d in facts.job_destinations:
+        extra |= d.ports
+    extra |= {facts.worker_file_port, facts.worker_status_port, WORKER_PORT}
     ports = set(PROBE_PORTS)
     for p in extra:
         for q in (p - 1, p, p + 1):
@@ -508,6 +628,11 @@ def probe_addresses(facts):
     out = PUBLIC_PROBES + PRIVATE_PROBES + NEVER_PROBES
     for net, _ in facts.directs:
         out += edge_addresses(net)
+    for net in facts.api_servers:
+        out += edge_addresses(net)
+    for d in facts.job_destinations:
+        if d.net is not None:
+            out += edge_addresses(d.net)
     return list(dict.fromkeys(str(a) for a in out))
 
 
@@ -533,6 +658,9 @@ def probe_pods(facts):
     pods.append(Pod(OTHER_NAMESPACE, {"app": "other"}, f"a pod in namespace {OTHER_NAMESPACE}"))
     for ns in sorted(facts.namespace_ports):
         pods.append(Pod(ns, {"app": "other"}, f"a pod in namespace {ns}"))
+    for d in facts.job_destinations:
+        if d.pod(facts) is not None:
+            pods.append(d.pod(facts))
     seen = set()
     for policy in facts.policies:
         spec = policy["spec"]
@@ -604,12 +732,85 @@ def rule_samples(rule, facts, pods, peers_key):
     return [(t, port, proto) for t in targets for port, proto in ports]
 
 
+def job_pods(facts):
+    """A pod of each kind of the worker's Jobs, and of its check Jobs, with
+    the labels the worker gives them: a task's, a schema Job's, a dependents
+    drop's, and the network policy check's."""
+    ns = facts.namespace
+    return [
+        Pod(ns, {"app": "dbt-job", WORKER_LABEL: "worker", "task-id": "t", "attempt": "1", "run-id": "r"}, "a pod of a task's Job"),
+        Pod(ns, {"app": "continuo-schema-op", WORKER_LABEL: "worker", "schema-op": "ensure_schema"}, "a pod of a schema Job"),
+        Pod(ns, {"app": "continuo-dependents-drop", WORKER_LABEL: "worker"}, "a pod of a dependents drop"),
+        Pod(ns, {"app": "dbt-job", WORKER_CHECK_LABEL: "worker", "continuo.dev/check-job": "worker-check-0",
+                 "continuo.dev/check": "network-policy"}, "a pod of the network policy check's Job"),
+    ]
+
+
+def job_failures(facts, pods, addresses):
+    """What the render gets wrong of what the pods of the worker's Jobs and
+    check Jobs may reach (the Job network policy), as failure lines; none for
+    a render that holds no worker."""
+    if "worker" not in facts.workloads:
+        return []
+    sources = job_pods(facts)
+    if facts.job_network_policy not in ("on", "off"):
+        return [f"the worker sets WORKER_JOB_NETWORK_POLICY to {facts.job_network_policy!r}, want on or off"]
+    failures = []
+    selected = [selecting(facts.policies, src, "Egress") for src in sources]
+    if facts.job_network_policy == "off":
+        return [f"an egress policy selects {src}, but the worker's WORKER_JOB_NETWORK_POLICY is off, so its network policy "
+                "check is off" for src, specs in zip(sources, selected) if specs]
+    for src, specs in zip(sources, selected):
+        if not specs:
+            failures.append(f"no egress policy selects {src}, but the worker's WORKER_JOB_NETWORK_POLICY is on")
+    if failures:
+        return failures
+    rules = [sorted(yaml.safe_dump(rule, sort_keys=True) for spec in specs for rule in spec.get("egress") or [])
+             for specs in selected]
+    for src, own in zip(sources[1:], rules[1:]):
+        if own != rules[0]:
+            failures.append(f"{src} runs under other egress rules than {sources[0]}: the network policy check, a check "
+                            "Job, would prove rules no Job runs under")
+    worker = facts.pod("worker")
+    targets = pods + addresses + [Address(str(net.network_address)) for net in facts.api_servers]
+    for src in sources:
+        # The stage steps of every Job, and the network policy check, reach the
+        # worker's file port; the bundled Postgres admits every Job pod.
+        if not ingress_allowed(facts.policies, src, worker, facts.worker_file_port):
+            failures.append(f"ingress {src} -> worker:{facts.worker_file_port} is refused, want admitted  "
+                            "(every Job's staging and the network policy check reach the worker's file port)")
+        if "postgresql" in facts.workloads and not ingress_allowed(facts.policies, src, facts.pod("postgresql"), 5432):
+            failures.append(f"ingress {src} -> postgresql:5432 is refused, want admitted  (every Job pod reaches the "
+                            "bundled warehouse)")
+        # Forward: the probe set, against what a Job pod may reach.
+        for target in targets:
+            for port, protocol in facts.ports:
+                want = facts.expected_job(target, port, protocol)
+                got = egress_allowed(facts.policies, src, target, port, protocol)
+                if got != want:
+                    shown = "worker" if target is worker else target
+                    failures.append(f"egress {src} -> {describe(shown, port, protocol)} is "
+                                    f"{'allowed' if got else 'refused'}, want {'allowed' if want else 'refused'}  "
+                                    "(a Job pod reaches only DNS, the worker's file port, the bundled Postgres and "
+                                    "networkPolicy.jobs.destinations)")
+        # Reverse: every point a rule admits must be one a Job pod may reach.
+        for spec in selecting(facts.policies, src, "Egress"):
+            for rule in spec.get("egress") or []:
+                for target, port, protocol in rule_samples(rule, facts, pods, "to"):
+                    if not facts.expected_job(target, port, protocol):
+                        failures.append(f"egress {src} -> {describe(target, port, protocol)} is allowed, want refused  "
+                                        "(a Job pod reaches only DNS, the worker's file port, the bundled Postgres and "
+                                        "networkPolicy.jobs.destinations)")
+    return failures
+
+
 def main(argv):
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("manifest")
     parser.add_argument("release", nargs="?", default="continuo")
     parser.add_argument("--direct", action="append", default=[], metavar="CIDR=PORT[,PORT...]")
+    parser.add_argument("--values", action="append", default=[], metavar="FILE")
     args = parser.parse_args(argv[1:])
 
     directs = []
@@ -623,11 +824,11 @@ def main(argv):
         logger.error("FAIL: %s rendered no NetworkPolicy documents — networkPolicy.enabled must be true "
                      "for this render.", args.manifest)
         return 1
-    facts = Facts(docs, args.release, directs)
+    facts = Facts(docs, args.release, directs, merged_values(args.values))
     policies = facts.policies
 
     failures = []
-    checks = {"edges": 0, "agent": 0, "external": 0}
+    checks = {"edges": 0, "agent": 0, "external": 0, "job": 0}
 
     def check(kind, source, target, port, protocol, got, want, why):
         checks[kind] += 1
@@ -650,7 +851,7 @@ def main(argv):
     addresses = [Address(a) for a in probe_addresses(facts)]
 
     # Ingress edges, and the source side of each when its egress is restricted.
-    edges = REQUIRED_EDGES + (PROXY_EDGES if facts.proxy else [])
+    edges = REQUIRED_EDGES + (PROXY_EDGES if facts.proxy else []) + (WORKER_EDGES if "worker" in facts.workloads else [])
     closed = CLOSED_EDGES + (PROXY_CLOSED_EDGES if facts.proxy else [])
     for source, dest, port, why in edges:
         # A datastore the render does not bundle lives outside the release, and
@@ -668,17 +869,24 @@ def main(argv):
             failures.append(f"ingress {source} -> {dest}:{port} is admitted, want refused  ({why})")
     if "worker" in facts.workloads:
         # The stage steps of the worker's Jobs read and write files on the
-        # worker's file port: a pod of one of its Jobs (labelled
-        # continuo.dev/worker) reaches it, and no other pod does.
+        # worker's file port, and the network policy check's Job reaches it:
+        # a pod of one of its Jobs (labelled continuo.dev/worker) or of its
+        # check Jobs (continuo.dev/worker-check) reaches it, and no other pod
+        # does.
         worker = facts.pod("worker")
-        job_pod = Pod(facts.namespace, {"app": "dbt-job", "continuo.dev/worker": "worker"}, "a pod of the worker's Job")
-        for source, want in ((job_pod, True), (Pod(facts.namespace, {"app": "dbt-job"}, "a dbt Job pod of no worker"), False),
+        job_pod = Pod(facts.namespace, {"app": "dbt-job", WORKER_LABEL: "worker"}, "a pod of the worker's Job")
+        check_pod = Pod(facts.namespace, {"app": "dbt-job", WORKER_CHECK_LABEL: "worker"}, "a pod of the worker's check Job")
+        for source, want in ((job_pod, True), (check_pod, True),
+                             (Pod(facts.namespace, {"app": "dbt-job"}, "a dbt Job pod of no worker"), False),
                              (facts.pod("ui"), False)):
             checks["edges"] += 1
-            if ingress_allowed(policies, source, worker, WORKER_FILE_PORT) != want:
-                failures.append(f"ingress {source.name} -> worker:{WORKER_FILE_PORT} is "
+            if ingress_allowed(policies, source, worker, facts.worker_file_port) != want:
+                failures.append(f"ingress {source.name} -> worker:{facts.worker_file_port} is "
                                 f"{'refused' if want else 'admitted'}, want {'admitted' if want else 'refused'}  "
-                                "(only the pods of the worker's Jobs reach its file port)")
+                                "(only the pods of the worker's Jobs and check Jobs reach its file port)")
+        job = job_failures(facts, pods, addresses)
+        checks["job"] += len(job_pods(facts))
+        failures += job
     if facts.proxy:
         proxy_pod = facts.pod(PROXY)
         outsiders = [Pod(OTHER_NAMESPACE, {INSTANCE: facts.instance, NAME: agent},
@@ -777,8 +985,8 @@ def main(argv):
         ("other namespaces " + ", ".join(f"{ns}:{sorted(p)}" for ns, p in sorted(facts.namespace_ports.items())))
         if facts.namespace_ports else "no other namespace",
     ])
-    logger.info("NetworkPolicy reachability OK: %d edges, %d agent egress paths, %d external checks (%s).",
-                checks["edges"], checks["agent"], checks["external"], mode)
+    logger.info("NetworkPolicy reachability OK: %d edges, %d agent egress paths, %d external checks, %d kinds of Job pod (%s).",
+                checks["edges"], checks["agent"], checks["external"], checks["job"], mode)
     return 0
 
 

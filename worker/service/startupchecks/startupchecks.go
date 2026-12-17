@@ -1,6 +1,9 @@
 // Package startupchecks runs the worker's start-up checks: its Kubernetes
-// permissions, the images its Jobs run, the warehouse logins it maps and the
-// room its namespace's quota leaves (checks.StartUpChecks).
+// permissions, the images its Jobs run, the warehouse logins it maps, the
+// room its namespace's quota leaves and the Job network policy
+// (checks.StartUpChecks). The network policy check runs only while the
+// install puts the Job network policy in the worker's namespace; otherwise
+// it is off (checks.NetworkPolicyOff).
 //
 // Every check runs as the worker starts, all at once. Until every one has
 // passed at once (checks.Board.Proven), a check that failed runs again every
@@ -37,6 +40,12 @@ type Config struct {
 	// the projects' secret roles (WORKER_SECRET_ROLES).
 	Warehouse checks.Warehouse
 	Roles     secretroles.Map
+	// NetworkPolicy is true while the install puts the Job network policy in
+	// the worker's namespace (WORKER_JOB_NETWORK_POLICY on): the network
+	// policy check then tries from a check Job's pod what Network names.
+	// False switches the check off.
+	NetworkPolicy bool
+	Network       checks.Network
 	// RetryEvery is how often a failed check runs again while the worker has
 	// not been ready since it started. Default 1 minute.
 	RetryEvery time.Duration
@@ -84,7 +93,7 @@ type Service struct {
 	access     ports.KubernetesAccess
 	identities ports.IdentityStore
 	logger     *slog.Logger
-	now    func() time.Time
+	now        func() time.Time
 	// slots bounds the check Jobs that run at once.
 	slots chan struct{}
 
@@ -102,9 +111,25 @@ var _ ports.StartUpChecks = (*Service)(nil)
 // identities holds.
 func New(cfg Config, jobs ports.CheckJobs, access ports.KubernetesAccess, identities ports.IdentityStore, logger *slog.Logger) *Service {
 	cfg = cfg.withDefaults()
+	var off []checks.Result
+	if !cfg.NetworkPolicy {
+		off = append(off, checks.NetworkPolicyOff())
+	}
 	return &Service{cfg: cfg, jobs: jobs, access: access, identities: identities, logger: logger, now: time.Now,
-		slots: make(chan struct{}, cfg.JobsAtOnce), board: checks.NewBoard(),
+		slots: make(chan struct{}, cfg.JobsAtOnce), board: checks.NewBoard(off...),
 		changed: make(chan struct{}, 1), again: make(chan struct{}, 1), first: make(chan struct{})}
+}
+
+// startUp are the start-up checks the service runs, in vocabulary order:
+// every one but the checks that are off.
+func (s *Service) startUp() []model.WorkerCheck {
+	var out []model.WorkerCheck
+	for _, c := range checks.StartUpChecks() {
+		if c != model.WorkerCheckNetworkPolicy || s.cfg.NetworkPolicy {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Board implements ports.StartUpChecks.
@@ -134,11 +159,11 @@ func (s *Service) Run(ctx context.Context) {
 	if err := s.jobs.DeleteCheckJobs(ctx); err != nil && ctx.Err() == nil {
 		s.logger.Warn("Deleting the check Jobs an earlier worker left failed; each ends at its own deadline", "error", err)
 	}
-	s.round(ctx, checks.StartUpChecks())
+	s.round(ctx, s.startUp())
 	close(s.first)
 	for {
 		board := s.Board()
-		wait, due := s.cfg.RecheckEvery, checks.StartUpChecks()
+		wait, due := s.cfg.RecheckEvery, s.startUp()
 		if !board.Proven() {
 			wait, due = s.cfg.RetryEvery, board.Failed()
 		}
@@ -149,7 +174,7 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-s.again:
 			timer.Stop()
-			due = checks.StartUpChecks()
+			due = s.startUp()
 			s.logger.Info("Running every start-up check again, as a person asked")
 		case <-timer.C:
 		}
@@ -230,6 +255,8 @@ func (s *Service) run(ctx context.Context, c model.WorkerCheck) string {
 		return s.warehouse(ctx)
 	case model.WorkerCheckQuota:
 		return s.quota(ctx)
+	case model.WorkerCheckNetworkPolicy:
+		return checks.NetworkProblem(s.runJob(ctx, checks.NetworkJob(s.cfg.Network)))
 	}
 	return "the worker knows no such start-up check"
 }

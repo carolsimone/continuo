@@ -1,0 +1,70 @@
+# The Job network policy of the e2e suite, the rules the chart installs
+# (deploy/continuo/templates/networkpolicy.yaml, continuo.jobNetwork.egress)
+# for the worker's namespace: the pods of the worker's Jobs (labelled
+# continuo.dev/worker) and of its check Jobs (labelled
+# continuo.dev/worker-check) may connect only to the cluster's DNS, the
+# worker's file port and the compose services a Job reaches at the docker
+# bridge's gateway (DOCKER_BRIDGE_IP): the warehouse, Postgres on 5432, and
+# MinIO on 9000, where a python-csv node reads its CSV. Every other connection
+# is dropped, the Kubernetes API server's and the worker's status port's among
+# them. kind's network plugin, kindnet, enforces it, so the worker's network
+# policy check passes (WORKER_JOB_NETWORK_POLICY on in worker-deployment.yaml);
+# TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited deletes
+# it and applies it again. tests/e2e/deploy-worker.sh and
+# provision-k8s-test-env.sh apply this file through envsubst, which writes
+# DOCKER_BRIDGE_IP and WORKER_NAMESPACE.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: job-egress
+  namespace: ${WORKER_NAMESPACE}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: continuo.dev/worker, operator: Exists}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector: {}
+        - ipBlock: {cidr: 169.254.0.0/16}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - podSelector:
+            matchLabels: {app: worker}
+      ports:
+        - {protocol: TCP, port: 8099}
+    - to:
+        - ipBlock: {cidr: "${DOCKER_BRIDGE_IP}/32"}
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 9000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: check-job-egress
+  namespace: ${WORKER_NAMESPACE}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: continuo.dev/worker-check, operator: Exists}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector: {}
+        - ipBlock: {cidr: 169.254.0.0/16}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - podSelector:
+            matchLabels: {app: worker}
+      ports:
+        - {protocol: TCP, port: 8099}
+    - to:
+        - ipBlock: {cidr: "${DOCKER_BRIDGE_IP}/32"}
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 9000}

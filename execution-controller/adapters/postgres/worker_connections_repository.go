@@ -113,13 +113,15 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 	return workerconn.Lease{Identity: t.Identity, Epoch: uint64(epoch), DoneUpTo: uint64(doneUpTo)}, dbNow, nil //nolint:gosec // G115: both checked non-negative above
 }
 
-// checkRow is one check result as worker_connections.checks stores it.
+// checkRow is one check result as worker_connections.checks stores it; off
+// is left out of a check that is not off.
 type checkRow struct {
 	Check     string     `json:"check"`
 	Passed    bool       `json:"passed"`
 	Problem   string     `json:"problem"`
 	CheckedAt *time.Time `json:"checked_at"`
 	Running   bool       `json:"running"`
+	Off       bool       `json:"off,omitempty"`
 }
 
 // checksParam is the check results as the jsonb column stores them: NULL
@@ -130,7 +132,7 @@ func checksParam(results []workerconn.CheckResult) sql.NullString {
 	}
 	rows := make([]checkRow, 0, len(results))
 	for _, r := range results {
-		row := checkRow{Check: string(r.Check), Passed: r.Passed, Problem: r.Problem, Running: r.Running}
+		row := checkRow{Check: string(r.Check), Passed: r.Passed, Problem: r.Problem, Running: r.Running, Off: r.Off}
 		if !r.CheckedAt.IsZero() {
 			at := r.CheckedAt.UTC()
 			row.CheckedAt = &at
@@ -153,7 +155,8 @@ func checksOf(raw []byte) ([]workerconn.CheckResult, error) {
 	}
 	out := make([]workerconn.CheckResult, 0, len(rows))
 	for _, row := range rows {
-		r := workerconn.CheckResult{Check: pkgmodel.WorkerCheck(row.Check), Passed: row.Passed, Problem: row.Problem, Running: row.Running}
+		r := workerconn.CheckResult{Check: pkgmodel.WorkerCheck(row.Check), Passed: row.Passed, Problem: row.Problem, Running: row.Running,
+			Off: row.Off}
 		if row.CheckedAt != nil {
 			r.CheckedAt = *row.CheckedAt
 		}

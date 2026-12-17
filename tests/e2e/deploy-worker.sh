@@ -89,7 +89,7 @@ fi
 # Secrets with the worker's WORKER_SECRET_ROLES for them (warehouse-logins.sh),
 # the worker's registration and identity Secrets of any tenant but default
 # (whose come with the worker PKI above), the Job ServiceAccount, the
-# customer's policy file and the worker itself, which connects to
+# customer's policy file, the Job network policy and the worker itself, which connects to
 # execution-controller's worker port through worker-proxy at the docker
 # bridge's gateway.
 deploy_worker() {
@@ -146,6 +146,15 @@ deploy_worker() {
     # chart's starting file for e2e's registry, plus e2e's own dbt commands.
     kubectl apply -n "${ns}" -f worker-policy.yaml || {
         log_error "Failed to apply the worker's policy file in ${ns}"
+        exit 1
+    }
+
+    # The Job network policy, which kind's kindnet enforces: Job pods reach
+    # only DNS, the worker's file port and the compose Postgres and MinIO at
+    # the docker bridge's gateway, so the worker's network policy check passes.
+    # shellcheck disable=SC2016 # envsubst reads the variables' names, not their values.
+    WORKER_NAMESPACE="${ns}" envsubst '${DOCKER_BRIDGE_IP} ${WORKER_NAMESPACE}' < job-network-policy.yaml | kubectl apply -f - || {
+        log_error "Failed to apply the Job network policy in ${ns}"
         exit 1
     }
 

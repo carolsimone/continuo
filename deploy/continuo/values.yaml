@@ -1107,8 +1107,57 @@ networkPolicy:
   # Default-deny ingress within the release plus allow rules for exactly the
   # edges the release's workloads need. With egress.enabled it also restricts
   # the egress of agent-chat, agent-remediation and egress-proxy (see egress).
-  # Inert on CNIs that do not enforce NetworkPolicy.
+  # It also installs the Job network policy (see jobs), which the worker proves
+  # the cluster enforces: on a network plugin that enforces no NetworkPolicy
+  # the worker takes no work, so set this to false there, which switches the
+  # worker's network policy check off. Every other policy is inert on such a
+  # network plugin.
   enabled: true
+  # The Job network policy: the pods of the worker's Jobs, and of its check
+  # Jobs, may connect only to the cluster's DNS, the worker's file port, the
+  # bundled Postgres (with postgresql.enabled) and the destinations below.
+  # Every other connection is dropped, the Kubernetes API server's and the
+  # cloud metadata address's among them. At start-up the worker's network
+  # policy check (worker_check network_policy) runs a Job pod that must reach
+  # the worker's file port and must not reach the API server or the worker's
+  # status port, and the worker takes no work until it passes. The chart tells
+  # the worker the policy is installed as WORKER_JOB_NETWORK_POLICY.
+  # deploy/JOB-NETWORK.md explains what a Job pod reaches and how to list it.
+  jobs:
+    # Where Job pods may connect besides DNS, the worker and the bundled
+    # Postgres: the warehouse, and whatever else the teams' Jobs read (a
+    # python-csv node's bucket, an API a Python node calls). Each entry gives
+    # TCP ports and either an address range outside the cluster or pods of the
+    # cluster:
+    #   - {cidr: 10.20.0.0/16, ports: [5432]}
+    #   - {podLabels: {cnpg.io/cluster: warehouse}, ports: [5432]}  # pods of the release namespace
+    #   - {namespace: trino, podLabels: {app: trino}, ports: [8080]}  # pods of another namespace
+    #   - {namespace: trino, ports: [8080]}  # every pod of that namespace
+    #   - {cidr: 0.0.0.0/0, ports: [443]}  # any address on HTTPS: a cloud warehouse, a bucket, an API
+    # cidr is an IPv4 or IPv6 range with its prefix length and no address bit
+    # set past it; 0.0.0.0/0 and ::/0 stand for every address. The chart cuts
+    # out of every cidr the unspecified, loopback and link-local ranges, the
+    # cloud metadata addresses (169.254.169.254, 100.100.100.200,
+    # 168.63.129.16, fd00:ec2::/32, fd20:ce::254, and their IPv4-mapped and
+    # NAT64 forms) and each range of apiServerAddresses that lies inside it,
+    # and fails the render on a cidr that lies wholly inside one of them. A
+    # pod of the cluster is reached through podLabels or namespace, not a cidr:
+    # network plugins differ on whether a range admits a pod's address. A pod
+    # destination in the release namespace still needs its own ingress rule,
+    # since the chart denies ingress to every pod there. While the warehouse
+    # is anywhere but the bundled Postgres (postgresql.enabled false, or
+    # validation.engine not postgres), an empty list fails the render, since a
+    # Job pod could reach no warehouse.
+    destinations: []
+    # The Kubernetes API server's own addresses, each a range such as
+    # 172.20.0.10/32: the addresses its EndpointSlice lists (kubectl get
+    # endpointslices -n default -l kubernetes.io/service-name=kubernetes). The
+    # chart cuts each out of every cidr destination that holds it. A
+    # NetworkPolicy judges a connection by the address a Service sends it to,
+    # so the API server's Service address (such as 10.96.0.1) cuts nothing.
+    # Needed only while a cidr destination holds the API server's address: the
+    # worker's network policy check then names the API server it reached.
+    apiServerAddresses: []
 
 egress:
   # agent-chat and agent-remediation send their outbound HTTP and gRPC calls

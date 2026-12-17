@@ -99,7 +99,7 @@ func TestListWorkers_AFailedReadIsUnavailable(t *testing.T) {
 }
 
 // ListWorkers carries the last result of each of a worker's checks, a time
-// left unset while its check has not run.
+// left unset while its check has not run, and a check that is off marked off.
 func TestListWorkers_CarriesEachChecksResult(t *testing.T) {
 	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	client := serve(t, statuses{at: at, rows: []workerconn.Status{
@@ -107,14 +107,18 @@ func TestListWorkers_CarriesEachChecksResult(t *testing.T) {
 			Checks: []workerconn.CheckResult{
 				{Check: pkgmodel.WorkerCheckKubernetesPermissions, Passed: true, CheckedAt: at},
 				{Check: pkgmodel.WorkerCheckWarehouse, Problem: "the login of sales (warehouse) cannot reach the warehouse", CheckedAt: at, Running: true},
-				{Check: pkgmodel.WorkerCheckQuota, Problem: "not checked yet"}}}},
+				{Check: pkgmodel.WorkerCheckQuota, Problem: "not checked yet"},
+				{Check: pkgmodel.WorkerCheckNetworkPolicy, Off: true, Problem: "switched off: no Job network policy"}}}},
 	}})
 
 	resp, err := client.ListWorkers(context.Background(), &executionv1.ListWorkersRequest{})
 
 	require.NoError(t, err)
 	got := resp.GetWorkers()[0].GetChecks()
-	require.Len(t, got, 3)
+	require.Len(t, got, 4)
+	assert.Equal(t, []any{"network_policy", false, "switched off: no Job network policy", true},
+		[]any{got[3].GetCheck(), got[3].GetPassed(), got[3].GetProblem(), got[3].GetOff()}, "a check that is off says so")
+	assert.False(t, got[0].GetOff())
 	assert.Equal(t, []any{"kubernetes_permissions", true, "", at, false},
 		[]any{got[0].GetCheck(), got[0].GetPassed(), got[0].GetProblem(), got[0].GetCheckedAt().AsTime(), got[0].GetRunning()})
 	assert.Equal(t, []any{"warehouse", false, "the login of sales (warehouse) cannot reach the warehouse", true},

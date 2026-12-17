@@ -161,6 +161,14 @@
         {
           "name": "DBT_LOG_PATH",
           "value": "/dbt-logs"
+        },
+        {
+          "name": "DO_NOT_TRACK",
+          "value": "1"
+        },
+        {
+          "name": "DBT_SEND_ANONYMOUS_USAGE_STATS",
+          "value": "false"
         }
       ],
       "roles": [

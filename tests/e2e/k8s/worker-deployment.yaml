@@ -141,6 +141,15 @@ spec:
               value: "1800"
             - name: HTTP_PORT
               value: "8097"
+            # The Job network policy (job-network-policy.yaml) is on, so the
+            # worker's network policy check proves kind enforces it, trying
+            # the worker's status port at its own pod's address.
+            - name: WORKER_JOB_NETWORK_POLICY
+              value: "on"
+            - name: WORKER_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
             - name: METRICS_PORT
               value: "9464"
             - name: LOG_LEVEL

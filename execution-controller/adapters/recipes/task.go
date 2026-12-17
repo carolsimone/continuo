@@ -216,7 +216,8 @@ const (
 // of its copy of the project instead (withSeedMacros, the seed build of a
 // fix's release check), which the copy of the image's working directory holds,
 // the staged parse cache included. Like every read-only container, it also
-// gets a /tmp of its own (withTmps, in finishPod).
+// gets a /tmp of its own (withTmps, in finishPod), and like every dbt
+// container it runs with dbt's usage tracking off (dbtUsageTrackingOff).
 func withDbtScratch(p *pod, partialParsePath string) {
 	c := &p.main
 	targetDir := path.Dir(partialParsePath)
@@ -226,6 +227,19 @@ func withDbtScratch(p *pod, partialParsePath string) {
 		recipe.Mount{Scratch: dbtLogsScratch, Path: dbtLogsDir})
 	setEnv(c, "DBT_TARGET_PATH", targetDir)
 	setEnv(c, "DBT_LOG_PATH", dbtLogsDir)
+	for _, e := range dbtUsageTrackingOff() {
+		setEnv(c, e.Name, e.Value)
+	}
+}
+
+// dbtUsageTrackingOff is the environment that keeps dbt from sending its
+// anonymous usage events, which every dbt container runs with: the Job
+// network policy keeps a Job pod from dbt's collector, and dbt would wait for
+// it at each command, about 10 seconds. DO_NOT_TRACK is the switch dbt shares
+// with other tools; DBT_SEND_ANONYMOUS_USAGE_STATS is dbt's own, which a dbt
+// version that knows no DO_NOT_TRACK reads.
+func dbtUsageTrackingOff() []recipe.EnvVar {
+	return []recipe.EnvVar{{Name: "DO_NOT_TRACK", Value: "1"}, {Name: "DBT_SEND_ANONYMOUS_USAGE_STATS", Value: "false"}}
 }
 
 // dbtTaskPod lays out the pod of one dbt attempt: the dbt container runs

@@ -11,7 +11,9 @@ import (
 
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -154,4 +156,20 @@ func TestAFailedCheckReportIsWrittenAgain(t *testing.T) {
 	calls, written := repo.snapshot()
 	require.Equal(t, 2, calls, "written again once, then no more")
 	require.Equal(t, domain.ClockOffset{Seconds: 2, Known: true}, written[0].ClockOffset)
+}
+
+// A check the worker reports as off is read as off, with its reason, and is
+// no failed check: it never runs, so it never failed.
+func TestAnOffCheckIsReadAsOffAndIsNoFailedCheck(t *testing.T) {
+	const reason = "switched off: the install puts no Job network policy in the worker's namespace"
+	r := checksFromProto(&workerv1.CheckResults{Ready: true, Results: []*workerv1.CheckResult{
+		{Check: "quota", Problem: "no room"},
+		{Check: "network_policy", Off: true, Problem: reason},
+	}})
+
+	assert.Equal(t, []domain.CheckResult{
+		{Check: model.WorkerCheckQuota, Problem: "no room"},
+		{Check: model.WorkerCheckNetworkPolicy, Off: true, Problem: reason},
+	}, r.Checks)
+	assert.Equal(t, []string{"quota"}, failedChecks(r))
 }

@@ -308,10 +308,11 @@ func (b *compilePodBuilder) team(c recipe.Container, steps ...string) {
 // continuo-dbt's t.steps when it names any, with the project's login (b.login)
 // and t's environment, writing only into scratch folders: its target path,
 // the folder t.scratch mounted at t.dir (DBT_TARGET_PATH), and its log path
-// (DBT_LOG_PATH, a folder of its own, dbtLogPath).
+// (DBT_LOG_PATH, a folder of its own, dbtLogPath); like every dbt container,
+// it runs with dbt's usage tracking off (dbtUsageTrackingOff).
 func (b *compilePodBuilder) dbt(name string, t argvTarget) {
 	env := slices.Concat(t.env, []recipe.EnvVar{{Name: "DBT_TARGET_PATH", Value: t.dir}}, t.after,
-		[]recipe.EnvVar{{Name: "DBT_LOG_PATH", Value: dbtLogPath(name)}})
+		[]recipe.EnvVar{{Name: "DBT_LOG_PATH", Value: dbtLogPath(name)}}, dbtUsageTrackingOff())
 	b.team(recipe.Container{
 		Name:    name,
 		Command: t.argv,

@@ -36,6 +36,13 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   pre-existing pods in the same namespace, the default-deny selects them
   too; either run datastores in another namespace, add your own allow
   policies for them, or disable the policies.
+- **The Job network policy.** A Job pod, which runs a team's code with a
+  warehouse login, may connect only to the cluster's DNS, the worker's file
+  port, the bundled Postgres and the destinations `networkPolicy.jobs` lists;
+  never to the Kubernetes API server or a cloud metadata address, which the
+  chart cuts out of every range it admits. The worker proves at start-up that
+  the cluster enforces it (its network policy check) and takes no work until
+  it does ([JOB-NETWORK.md](JOB-NETWORK.md)).
 - **Pinned images.** Published charts pin every continuo image to the
   release tag via `appVersion`; nothing references `:latest`. Release tags
   must point at commits reachable from `main`, images are retagged (not

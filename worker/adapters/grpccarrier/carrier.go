@@ -355,7 +355,7 @@ func checksToProto(c protocol.CheckResults) *workerv1.CheckResults {
 		out.ClockOffset = durationpb.New(c.ClockOffset)
 	}
 	for _, r := range c.Results {
-		res := &workerv1.CheckResult{Check: string(r.Check), Passed: r.Passed, Problem: r.Problem, Running: r.Running}
+		res := &workerv1.CheckResult{Check: string(r.Check), Passed: r.Passed, Problem: r.Problem, Running: r.Running, Off: r.Off}
 		if !r.CheckedAt.IsZero() {
 			res.CheckedAt = timestamppb.New(r.CheckedAt)
 		}

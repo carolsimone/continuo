@@ -43,13 +43,18 @@ type rig struct {
 	s      *startupchecks.Service
 }
 
+// network is what the network policy check of the rig's worker tries.
+var network = checks.Network{Image: "worker@sha256:1", FileAddress: "worker.analytics.svc:8099", StatusAddress: "10.244.0.5:8097"}
+
+// newRig returns the checks of a worker whose install puts the Job network
+// policy in its namespace, over fakes whose check Jobs all succeed.
 func newRig(t *testing.T, engine string, projects ...string) rig {
 	t.Helper()
 	r := rig{jobs: checkjobstest.NewFake(), access: accesstest.NewFake(objects), ids: identitytest.NewRegistered(t, "acme")}
 	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
 		Warehouse: checks.Warehouse{Engine: engine, WorkerID: "w", Images: checks.Images{Worker: "worker@sha256:1",
 			ContinuoDbt: "dbt@sha256:2", Validation: "runtime@sha256:3"}},
-		Roles: roles(projects...), RetryEvery: 30 * time.Millisecond, RecheckEvery: 200 * time.Millisecond},
+		Roles: roles(projects...), NetworkPolicy: true, Network: network, RetryEvery: 30 * time.Millisecond, RecheckEvery: 200 * time.Millisecond},
 		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
 	return r
 }
@@ -93,8 +98,8 @@ func TestEveryCheckRunsAtStartAndTheWorkerTakesWorkOnceEachPassed(t *testing.T) 
 	for _, ran := range r.jobs.Ran() {
 		kinds = append(kinds, ran.Job.Kind)
 	}
-	assert.ElementsMatch(t, []string{"images", "warehouse-create", "warehouse-0", "warehouse-1", "warehouse-2", "warehouse-drop"}, kinds,
-		"one images Job; the first login builds, each of three other logins reads, the first drops")
+	assert.ElementsMatch(t, []string{"images", "warehouse-create", "warehouse-0", "warehouse-1", "warehouse-2", "warehouse-drop", "network-policy"}, kinds,
+		"one images Job; the first login builds, each of three other logins reads, the first drops; one network policy Job")
 }
 
 func TestAFailedCheckRunsAgainEveryRetryUntilItPasses(t *testing.T) {
@@ -291,4 +296,66 @@ func TestAWorkerThatHasNotRegisteredFailsTheWarehouseCheck(t *testing.T) {
 	assert.False(t, warehouse.Passed)
 	assert.Equal(t, "the worker has no certificate yet: it checks the warehouse once it registered with execution-controller", warehouse.Problem)
 	assert.True(t, r.result(model.WorkerCheckImages).Passed, "the other checks run as before")
+}
+
+// The network policy check runs its check Job with the worker's file and
+// status addresses, and passes when the Job's container exits 0.
+func TestTheNetworkPolicyCheckRunsItsJobWithTheWorkersAddresses(t *testing.T) {
+	r := newRig(t, "duckdb")
+	r.run(t)
+	r.firstRun(t)
+
+	require.True(t, r.result(model.WorkerCheckNetworkPolicy).Passed, r.result(model.WorkerCheckNetworkPolicy).Problem)
+	var commands [][]string
+	for _, ran := range r.jobs.Ran() {
+		if ran.Job.Kind == "network-policy" {
+			commands = append(commands, ran.Main().Command)
+		}
+	}
+	assert.Equal(t, [][]string{{"worker", "check-network", "worker.analytics.svc:8099", "10.244.0.5:8097"}}, commands)
+}
+
+// A Job pod that reaches the API server keeps the worker from work, naming
+// what it reached, until a run of the check finds the pod limited.
+func TestAJobPodThatReachesTheAPIServerKeepsTheWorkerFromWork(t *testing.T) {
+	r := newRig(t, "duckdb")
+	verdict := "a Job pod reached the Kubernetes API server at 10.96.0.1:443: this cluster does not enforce network policies, " +
+		"or a destination of the Job network policy holds that address"
+	var tries atomic.Int32
+	r.jobs.Answer(func(rec recipe.Recipe) checkjobstest.Behaviour {
+		if rec.Job.Kind == "network-policy" && tries.Add(1) == 1 {
+			return checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"network": {Exit: 1, Message: verdict + "\n"}}}
+		}
+		return checkjobstest.Behaviour{}
+	})
+	r.run(t)
+	r.firstRun(t)
+
+	assert.Equal(t, verdict, r.result(model.WorkerCheckNetworkPolicy).Problem)
+	blocker, blocked := checks.Blocker(r.s.Board())
+	assert.True(t, blocked)
+	assert.Equal(t, model.WorkerCheckNetworkPolicy, blocker.Check)
+	require.Eventually(t, func() bool { return r.s.Board().Proven() }, wait, 5*time.Millisecond, "the check never ran again")
+	assert.True(t, r.result(model.WorkerCheckNetworkPolicy).Passed)
+}
+
+// With the Job network policy off, the network policy check never runs,
+// never keeps the worker from work, and is held as off with its reason.
+func TestTheNetworkPolicyCheckOffNeverRunsAndNeverKeepsTheWorkerFromWork(t *testing.T) {
+	r := newRig(t, "duckdb")
+	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
+		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, NetworkPolicy: false, Network: network,
+		RetryEvery: 30 * time.Millisecond, RecheckEvery: 20 * time.Millisecond},
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+	r.run(t)
+	r.firstRun(t)
+	r.s.RunAgain()
+	time.Sleep(100 * time.Millisecond)
+
+	assert.True(t, r.s.Board().Proven())
+	assert.Equal(t, checks.NetworkPolicyOff(), r.result(model.WorkerCheckNetworkPolicy))
+	for _, ran := range r.jobs.Ran() {
+		assert.NotEqual(t, "network-policy", ran.Job.Kind, "a check that is off runs no Job")
+	}
+	assert.True(t, checks.Judge(r.s.Board()).Ready)
 }

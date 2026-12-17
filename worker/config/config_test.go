@@ -40,6 +40,8 @@ func setRequired(t *testing.T) {
 	t.Setenv("WORKER_LOG_BUCKET", "acme-continuo-logs")
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0@sha256:9d07")
 	t.Setenv("WAREHOUSE_ENGINE", "postgres")
+	t.Setenv("WORKER_JOB_NETWORK_POLICY", "on")
+	t.Setenv("WORKER_POD_IP", "10.244.0.5")
 	for _, key := range []string{"WORKER_LOG_PREFIX", "S3_ENDPOINT_URL", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
 		"AWS_ACCESS_KEY_ID_FILE", "AWS_SECRET_ACCESS_KEY_FILE"} {
 		t.Setenv(key, "")
@@ -75,6 +77,47 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, objectstore.Config{Bucket: "acme-continuo-logs", Region: "us-east-1"}, cfg.LogStore,
 		"AWS S3, signed by the default credential chain")
 	assert.Equal(t, "continuo-logs", cfg.LogPrefix)
+	assert.True(t, cfg.JobNetworkPolicy)
+	assert.Equal(t, "10.244.0.5", cfg.PodIP)
+}
+
+// The Job network policy is on or off, as the install says; while it is on,
+// the worker needs its pod's address, where the network policy check tries
+// its status port.
+func TestLoad_ReadsTheJobNetworkPolicySetting(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WORKER_JOB_NETWORK_POLICY", "off")
+	t.Setenv("WORKER_POD_IP", "")
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	assert.Empty(t, v.Missing(), "with the policy off the pod's address is not needed")
+	assert.False(t, cfg.JobNetworkPolicy)
+
+	t.Setenv("WORKER_JOB_NETWORK_POLICY", "on")
+	t.Setenv("WORKER_POD_IP", "fd00:10:244::5")
+	v = &pkgconfig.Validator{}
+	cfg = config.Load(v)
+	assert.Empty(t, v.Missing())
+	assert.True(t, cfg.JobNetworkPolicy)
+	assert.Equal(t, "fd00:10:244::5", cfg.PodIP)
+}
+
+func TestLoad_RefusesAJobNetworkPolicySettingItCannotUse(t *testing.T) {
+	for _, tc := range []struct{ policy, podIP, want string }{
+		{"", "10.244.0.5", "WORKER_JOB_NETWORK_POLICY"},
+		{"yes", "10.244.0.5", `WORKER_JOB_NETWORK_POLICY (invalid value "yes": expected on or off)`},
+		{"on", "", `WORKER_POD_IP (required while WORKER_JOB_NETWORK_POLICY is on: the pod's address, from the downward API's status.podIP)`},
+		{"on", "worker-0", `WORKER_POD_IP (invalid value "worker-0": expected the pod's IP address)`},
+	} {
+		t.Run(tc.policy+"/"+tc.podIP, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("WORKER_JOB_NETWORK_POLICY", tc.policy)
+			t.Setenv("WORKER_POD_IP", tc.podIP)
+			v := &pkgconfig.Validator{}
+			config.Load(v)
+			assert.Equal(t, []string{tc.want}, v.Missing())
+		})
+	}
 }
 
 // The customer's bucket: its name, the folder of the logs in it, the

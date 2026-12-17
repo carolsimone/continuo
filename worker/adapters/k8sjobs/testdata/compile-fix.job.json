@@ -370,6 +370,14 @@
               {
                 "name": "DBT_LOG_PATH",
                 "value": "/dbt-target/compile-log"
+              },
+              {
+                "name": "DO_NOT_TRACK",
+                "value": "1"
+              },
+              {
+                "name": "DBT_SEND_ANONYMOUS_USAGE_STATS",
+                "value": "false"
               }
             ],
             "resources": {},
@@ -514,6 +522,14 @@
               {
                 "name": "DBT_LOG_PATH",
                 "value": "/dbt-target/parse-prod-log"
+              },
+              {
+                "name": "DO_NOT_TRACK",
+                "value": "1"
+              },
+              {
+                "name": "DBT_SEND_ANONYMOUS_USAGE_STATS",
+                "value": "false"
               }
             ],
             "resources": {},
@@ -602,6 +618,14 @@
               {
                 "name": "DBT_LOG_PATH",
                 "value": "/dbt-target/parse-prod-rehearsal-log"
+              },
+              {
+                "name": "DO_NOT_TRACK",
+                "value": "1"
+              },
+              {
+                "name": "DBT_SEND_ANONYMOUS_USAGE_STATS",
+                "value": "false"
               }
             ],
             "resources": {},
@@ -740,6 +764,14 @@
               {
                 "name": "DBT_LOG_PATH",
                 "value": "/dbt-target/parse-candidate-log"
+              },
+              {
+                "name": "DO_NOT_TRACK",
+                "value": "1"
+              },
+              {
+                "name": "DBT_SEND_ANONYMOUS_USAGE_STATS",
+                "value": "false"
               }
             ],
             "resources": {},
@@ -832,6 +864,14 @@
               {
                 "name": "DBT_LOG_PATH",
                 "value": "/dbt-target/parse-candidate-rehearsal-log"
+              },
+              {
+                "name": "DO_NOT_TRACK",
+                "value": "1"
+              },
+              {
+                "name": "DBT_SEND_ANONYMOUS_USAGE_STATS",
+                "value": "false"
               }
             ],
             "resources": {},

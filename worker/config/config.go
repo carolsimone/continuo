@@ -192,6 +192,15 @@ type Config struct {
 	// one of checks.Engines: on an engine with logins the warehouse check
 	// also proves that the logins share the candidate schemas.
 	WarehouseEngine string
+	// JobNetworkPolicy is true while the install puts the Job network policy
+	// in the worker's namespace (WORKER_JOB_NETWORK_POLICY on), so the network
+	// policy check proves the cluster enforces it; false switches the check
+	// off.
+	JobNetworkPolicy bool
+	// PodIP is the address of the worker's own pod (WORKER_POD_IP, from the
+	// downward API's status.podIP), where the network policy check tries the
+	// worker's status port; read while JobNetworkPolicy is true.
+	PodIP string
 }
 
 // Load reads the configuration, recording missing and invalid values on v.
@@ -206,7 +215,7 @@ func Load(v *pkgconfig.Validator) Config {
 			serverName = host
 		}
 	}
-	return Config{
+	cfg := Config{
 		ExecutionControllerAddr:       addr,
 		Proxy:                         proxyFor(v, addr),
 		ExecutionControllerServerName: serverName,
@@ -238,6 +247,29 @@ func Load(v *pkgconfig.Validator) Config {
 		ValidationImage:       v.Require("VALIDATION_IMAGE"),
 		WarehouseEngine:       warehouseEngine(v),
 	}
+	cfg.JobNetworkPolicy, cfg.PodIP = jobNetworkPolicy(v)
+	return cfg
+}
+
+// jobNetworkPolicy reads WORKER_JOB_NETWORK_POLICY, required, on or off, and,
+// while it is on, WORKER_POD_IP, required, the pod's IP address.
+func jobNetworkPolicy(v *pkgconfig.Validator) (bool, string) {
+	switch raw := v.Require("WORKER_JOB_NETWORK_POLICY"); raw {
+	case "", "off":
+		return false, ""
+	case "on":
+	default:
+		v.Add(fmt.Sprintf("WORKER_JOB_NETWORK_POLICY (invalid value %q: expected on or off)", raw))
+		return false, ""
+	}
+	ip := os.Getenv("WORKER_POD_IP")
+	switch {
+	case ip == "":
+		v.Add("WORKER_POD_IP (required while WORKER_JOB_NETWORK_POLICY is on: the pod's address, from the downward API's status.podIP)")
+	case net.ParseIP(ip) == nil:
+		v.Add(fmt.Sprintf("WORKER_POD_IP (invalid value %q: expected the pod's IP address)", ip))
+	}
+	return true, ip
 }
 
 // warehouseEngine reads WAREHOUSE_ENGINE, required: one of checks.Engines, the

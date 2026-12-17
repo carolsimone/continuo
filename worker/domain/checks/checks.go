@@ -2,13 +2,14 @@
 // each (a word of the worker_check vocabulary), and which failed ones keep the
 // worker from taking work.
 //
-// Four are start-up checks (StartUp): the worker's Kubernetes permissions, the
-// images its Jobs run, the warehouse logins it maps and the room its namespace
-// quota leaves. Each keeps the worker from taking work until every start-up
-// check has passed at once since the worker started (Board.Proven); after
-// that a failed one is reported and the worker keeps taking work. The
-// customer's bucket, the policy file and the clock keep the worker from taking
-// work whenever they fail.
+// Five are start-up checks (StartUp): the worker's Kubernetes permissions, the
+// images its Jobs run, the warehouse logins it maps, the room its namespace
+// quota leaves and the Job network policy. Each keeps the worker from taking
+// work until every start-up check has passed at once since the worker started
+// (Board.Proven); after that a failed one is reported and the worker keeps
+// taking work. The customer's bucket, the policy file and the clock keep the
+// worker from taking work whenever they fail. A start-up check the worker's
+// settings switch off (Off) never runs and never keeps it from work.
 package checks
 
 import (
@@ -34,6 +35,10 @@ type Result struct {
 	CheckedAt time.Time
 	// Running is true while the check runs.
 	Running bool
+	// Off is true for a check the worker's settings switch off: it never
+	// runs and never keeps the worker from taking work, and Problem says
+	// why it is off.
+	Off bool
 }
 
 // Pass is the result of check c that passed at at.
@@ -44,6 +49,12 @@ func Pass(c model.WorkerCheck, at time.Time) Result {
 // Fail is the result of check c that failed at at for problem.
 func Fail(c model.WorkerCheck, problem string, at time.Time) Result {
 	return Result{Check: c, Problem: problem, CheckedAt: at}
+}
+
+// Off is the result of check c, which the worker's settings switch off for
+// reason.
+func Off(c model.WorkerCheck, reason string) Result {
+	return Result{Check: c, Off: true, Problem: reason}
 }
 
 // PolicyFile is the result of the policy file check: passed when the worker
@@ -60,7 +71,7 @@ func PolicyFile(problem error) Result {
 // StartUpChecks are the start-up checks, in vocabulary order.
 func StartUpChecks() []model.WorkerCheck {
 	return []model.WorkerCheck{model.WorkerCheckKubernetesPermissions, model.WorkerCheckImages,
-		model.WorkerCheckWarehouse, model.WorkerCheckQuota}
+		model.WorkerCheckWarehouse, model.WorkerCheckQuota, model.WorkerCheckNetworkPolicy}
 }
 
 // StartUp reports whether c is a start-up check: one that keeps the worker
@@ -68,18 +79,26 @@ func StartUpChecks() []model.WorkerCheck {
 func StartUp(c model.WorkerCheck) bool { return slices.Contains(StartUpChecks(), c) }
 
 // Board holds the last result of each start-up check, and whether every one
-// of them has passed at once since the worker started. Its zero value holds
-// no check; NewBoard holds each start-up check, not checked yet.
+// of them that is not off has passed at once since the worker started. Its
+// zero value holds no check; NewBoard holds each start-up check, not checked
+// yet, or off.
 type Board struct {
 	results map[model.WorkerCheck]Result
 	proven  bool
 }
 
-// NewBoard returns a board of every start-up check, none checked yet.
-func NewBoard() Board {
+// NewBoard returns a board of every start-up check, none checked yet, with
+// each result of off, a check the worker's settings switch off (Off), in
+// place of its check.
+func NewBoard(off ...Result) Board {
 	b := Board{results: map[model.WorkerCheck]Result{}}
 	for _, c := range StartUpChecks() {
 		b.results[c] = Result{Check: c, Problem: NotCheckedYet}
+	}
+	for _, r := range off {
+		if r.Off && StartUp(r.Check) {
+			b.results[r.Check] = r
+		}
 	}
 	return b
 }
@@ -103,8 +122,9 @@ func (b *Board) Begin(c model.WorkerCheck) {
 }
 
 // End notes the result r of a check that ended. Once every start-up check of
-// the board passed and none runs, the board is proven for good: a check that
-// runs again keeps its last result, which proves nothing until it ends.
+// the board that is not off passed and none runs, the board is proven for
+// good: a check that runs again keeps its last result, which proves nothing
+// until it ends.
 func (b *Board) End(r Result) {
 	r.Running = false
 	b.results[r.Check] = r
@@ -112,16 +132,16 @@ func (b *Board) End(r Result) {
 		return
 	}
 	for _, res := range b.results {
-		if !res.Passed || res.Running {
+		if !res.Off && (!res.Passed || res.Running) {
 			return
 		}
 	}
 	b.proven = true
 }
 
-// Proven reports whether every start-up check has passed at once since the
-// worker started: from then on a failed start-up check no longer keeps the
-// worker from taking work.
+// Proven reports whether every start-up check that is not off has passed at
+// once since the worker started: from then on a failed start-up check no
+// longer keeps the worker from taking work.
 func (b Board) Proven() bool { return b.proven }
 
 // Result returns the last result of check c on the board, and false when the
@@ -143,11 +163,11 @@ func (b Board) Results() []Result {
 }
 
 // Failed returns the checks of the board whose last result failed, or that
-// have not run yet, in vocabulary order.
+// have not run yet, in vocabulary order; a check that is off is none of them.
 func (b Board) Failed() []model.WorkerCheck {
 	var out []model.WorkerCheck
 	for _, r := range b.Results() {
-		if !r.Passed {
+		if !r.Passed && !r.Off {
 			out = append(out, r.Check)
 		}
 	}
@@ -183,10 +203,11 @@ func Judge(board Board, others ...Result) Report {
 
 // Blocker returns the first check, in vocabulary order, that keeps the worker
 // from taking work, and false while none does: a failed start-up check of
-// board while board is not proven, or a failed check among others. It
-// allocates nothing, as the attempt owner judges every Run with it.
+// board while board is not proven, or a failed check among others; a check
+// that is off never does. It allocates nothing, as the attempt owner judges
+// every Run with it.
 func Blocker(board Board, others ...Result) (Result, bool) {
-	blocks := func(r Result) bool { return !r.Passed && (!board.proven || !StartUp(r.Check)) }
+	blocks := func(r Result) bool { return !r.Off && !r.Passed && (!board.proven || !StartUp(r.Check)) }
 	for _, c := range model.WorkerChecks() {
 		if r, ok := board.results[c]; ok && blocks(r) {
 			return r, true

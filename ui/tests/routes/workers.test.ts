@@ -43,21 +43,23 @@ describe('GET /api/workers', () => {
     });
   });
 
-  it("answers each check's last result, its time null while it has not run", async () => {
+  it("answers each check's last result, its time null while it has not run, and whether it is off", async () => {
     const listWorkers = vi.fn().mockResolvedValue({
       workers: [{
         tenant_id: 't', worker_id: 'w', ready: false, failed_check: 'warehouse',
         checks: [
           { check: 'kubernetes_permissions', passed: true, problem: '', checked_at: { seconds: '1780000000', nanos: 0 }, running: false },
           { check: 'warehouse', passed: false, problem: 'the login of sales (warehouse) cannot reach the warehouse', checked_at: null, running: true },
+          { check: 'network_policy', passed: false, problem: 'switched off: no Job network policy', checked_at: null, running: false, off: true },
         ],
       }],
     });
     const res = await request(app(listWorkers)).get('/api/workers');
     expect(res.status).toBe(200);
     expect(res.body.workers[0].checks).toEqual([
-      { check: 'kubernetes_permissions', passed: true, problem: '', checked_at: '2026-05-28T20:26:40.000Z', running: false },
-      { check: 'warehouse', passed: false, problem: 'the login of sales (warehouse) cannot reach the warehouse', checked_at: null, running: true },
+      { check: 'kubernetes_permissions', passed: true, problem: '', checked_at: '2026-05-28T20:26:40.000Z', running: false, off: false },
+      { check: 'warehouse', passed: false, problem: 'the login of sales (warehouse) cannot reach the warehouse', checked_at: null, running: true, off: false },
+      { check: 'network_policy', passed: false, problem: 'switched off: no Job network policy', checked_at: null, running: false, off: true },
     ]);
   });
 

@@ -21,7 +21,7 @@ func passAll(b *checks.Board) {
 
 func TestANewBoardHoldsEveryStartUpCheckNotCheckedYet(t *testing.T) {
 	b := checks.NewBoard()
-	require.Len(t, b.Results(), 4)
+	require.Len(t, b.Results(), 5)
 	for i, c := range checks.StartUpChecks() {
 		r := b.Results()[i]
 		assert.Equal(t, c, r.Check)
@@ -41,6 +41,7 @@ func TestTheWorkerTakesNoWorkUntilEveryStartUpCheckPassedAtOnce(t *testing.T) {
 	b.End(checks.Pass(model.WorkerCheckImages, at))
 	b.End(checks.Fail(model.WorkerCheckWarehouse, "the login of sales (warehouse) cannot reach the warehouse", at))
 	b.End(checks.Pass(model.WorkerCheckQuota, at))
+	b.End(checks.Pass(model.WorkerCheckNetworkPolicy, at))
 
 	report := checks.Judge(b)
 	assert.False(t, report.Ready)
@@ -209,8 +210,47 @@ func TestTheBoardIsNotProvenWhileAStartUpCheckRuns(t *testing.T) {
 	b.End(checks.Pass(model.WorkerCheckKubernetesPermissions, at))
 	b.End(checks.Fail(model.WorkerCheckImages, "cannot pull x", at))
 	b.End(checks.Pass(model.WorkerCheckQuota, at))
+	b.End(checks.Pass(model.WorkerCheckNetworkPolicy, at))
 	assert.False(t, b.Proven())
 	b.Begin(model.WorkerCheckImages)
 	b.End(checks.Pass(model.WorkerCheckImages, at))
 	assert.True(t, b.Proven())
+}
+
+// A check the worker's settings switch off is held as off, with its reason:
+// it never keeps the worker from taking work, never counts against the
+// board's proof, and is no failed check to run again.
+func TestACheckSwitchedOffNeverKeepsTheWorkerFromWork(t *testing.T) {
+	const reason = "switched off: no Job network policy limits what a Job pod reaches"
+	b := checks.NewBoard(checks.Off(model.WorkerCheckNetworkPolicy, reason))
+	require.Len(t, b.Results(), 5)
+	for _, c := range checks.StartUpChecks() {
+		if c != model.WorkerCheckNetworkPolicy {
+			b.End(checks.Pass(c, at))
+		}
+	}
+
+	assert.True(t, b.Proven())
+	report := checks.Judge(b)
+	assert.True(t, report.Ready)
+	assert.Empty(t, b.Failed())
+	off, ok := b.Result(model.WorkerCheckNetworkPolicy)
+	require.True(t, ok)
+	assert.Equal(t, checks.Result{Check: model.WorkerCheckNetworkPolicy, Off: true, Problem: reason}, off)
+	assert.Contains(t, report.Results, off)
+}
+
+// While a start-up check fails before the worker was ready, the check a
+// refusal names is that one, whichever check is off.
+func TestTheBlockerNeverNamesACheckSwitchedOff(t *testing.T) {
+	b := checks.NewBoard(checks.Off(model.WorkerCheckNetworkPolicy, "switched off"))
+	b.End(checks.Pass(model.WorkerCheckKubernetesPermissions, at))
+	b.End(checks.Pass(model.WorkerCheckImages, at))
+	b.End(checks.Pass(model.WorkerCheckWarehouse, at))
+	b.End(checks.Fail(model.WorkerCheckQuota, "no room", at))
+
+	blocker, blocked := checks.Blocker(b)
+	assert.True(t, blocked)
+	assert.Equal(t, model.WorkerCheckQuota, blocker.Check)
+	assert.Equal(t, []model.WorkerCheck{model.WorkerCheckQuota}, b.Failed())
 }

@@ -1,0 +1,16 @@
+# Lint topology of the Job network policy (networkPolicy.jobs), rendered over
+# values-byo-inline.yaml: a warehouse reached by address, pods of the release
+# namespace and of two other namespaces, a cloud warehouse on HTTPS at any
+# address (IPv4 and IPv6), and the API server's own addresses, which the chart
+# cuts out of every range that holds them. lint.sh checks the render with
+# assert-netpol-reachability.py --values.
+networkPolicy:
+  jobs:
+    destinations:
+      - {cidr: 10.20.0.0/16, ports: [5432]}
+      - {podLabels: {app: byo-postgres}, ports: [5432]}
+      - {namespace: trino, podLabels: {app: trino}, ports: [8080, 8443]}
+      - {namespace: lake, ports: [9000]}
+      - {cidr: 0.0.0.0/0, ports: [443]}
+      - {cidr: "::/0", ports: [443]}
+    apiServerAddresses: [10.20.0.1/32, 172.18.0.2/32, "fd00:20::1/128"]

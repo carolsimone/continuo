@@ -118,8 +118,10 @@ describe('proto wire: execution.proto', () => {
     const list = (packageDefinition as Record<string, any>)['execution.v1.WorkerQuery'].ListWorkers;
     const check = { check: 'warehouse', passed: false, problem: 'the login of sales (warehouse) cannot reach the warehouse',
       checked_at: { seconds: '1780000000', nanos: 0 }, running: true };
-    const decoded = list.responseDeserialize(list.responseSerialize({ workers: [{ tenant_id: 't', worker_id: 'w', checks: [check] }] }));
+    const off = { check: 'network_policy', passed: false, problem: 'switched off: no Job network policy', off: true };
+    const decoded = list.responseDeserialize(list.responseSerialize({ workers: [{ tenant_id: 't', worker_id: 'w', checks: [check, off] }] }));
     expect(decoded.workers[0].checks[0]).toMatchObject(check);
+    expect(decoded.workers[0].checks[1]).toMatchObject(off);
     const run = (packageDefinition as Record<string, any>)['execution.v1.WorkerQuery'].RunWorkerChecks;
     expect(run, 'missing rpc method: RunWorkerChecks').toBeTruthy();
     expect(run.requestDeserialize(run.requestSerialize({ tenant_id: 'acme', worker_id: 'edge-1' }))).toMatchObject({ tenant_id: 'acme', worker_id: 'edge-1' });

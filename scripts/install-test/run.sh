@@ -330,4 +330,20 @@ else
   rm -f "$manifest"
 fi
 
+# The Job network policy: kind's network plugin (kindnet) enforces it, so the
+# worker's network policy check, which it runs while the chart installs the
+# policy (WORKER_JOB_NETWORK_POLICY on), passed before the worker turned Ready:
+# its check Job reached the worker's file port and neither the API server nor
+# the worker's status port. helm install --wait waited for that Ready; the
+# worker also logs when every start-up check has passed.
+worker_policy="$(kubectl -n "$NS" get deployment worker \
+  -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="WORKER_JOB_NETWORK_POLICY")].value}')"
+[ "$worker_policy" = on ] \
+  || { log_error "the worker's WORKER_JOB_NETWORK_POLICY is '${worker_policy}', want on: networkPolicy is on"; exit 1; }
+kubectl -n "$NS" wait --for=condition=Ready pod -l app.kubernetes.io/name=worker --timeout=180s
+worker_log="$(kubectl -n "$NS" logs deployment/worker)"
+grep -qF '"msg":"Every start-up check passed; the worker takes work"' <<<"$worker_log" \
+  || { log_error "the worker never logged that every start-up check passed:"; grep -F 'start-up check' <<<"$worker_log" | tail -20 >&2; exit 1; }
+log_info "the worker's start-up checks passed, its network policy check among them"
+
 log_info "install-test (${MODE}) OK"

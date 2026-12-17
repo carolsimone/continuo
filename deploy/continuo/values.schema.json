@@ -904,7 +904,69 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": {"type": "boolean"}
+        "enabled": {"type": "boolean"},
+        "jobs": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The Job network policy: where the pods of the worker's Jobs and check Jobs may connect besides DNS, the worker's file port and the bundled Postgres (deploy/JOB-NETWORK.md).",
+          "properties": {
+            "destinations": {
+              "type": "array",
+              "description": "Each entry gives TCP ports and either cidr, an address range outside the cluster, or podLabels and namespace, pods of the cluster. The chart's templates also check each cidr as written, cut the loopback, link-local and cloud metadata ranges and apiServerAddresses out of it, and name the entry in an error.",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["cidr", "ports"],
+                    "properties": {
+                      "cidr": {
+                        "type": "string",
+                        "description": "An IPv4 or IPv6 range with its prefix length, e.g. 10.20.0.0/16, or 0.0.0.0/0 and ::/0 for every address",
+                        "pattern": "^(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/(?:3[0-2]|[12]?[0-9])|[0-9A-Fa-f:]*:[0-9A-Fa-f:]*/(?:12[0-8]|1[01][0-9]|[1-9]?[0-9]))$"
+                      },
+                      "ports": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"type": "integer", "minimum": 1, "maximum": 65535}
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["ports"],
+                    "anyOf": [{"required": ["podLabels"]}, {"required": ["namespace"]}],
+                    "properties": {
+                      "namespace": {
+                        "type": "string",
+                        "description": "The namespace of the pods; the release namespace when unset.",
+                        "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+                      },
+                      "podLabels": {
+                        "type": "object",
+                        "description": "Labels the pods carry; every pod of the namespace when unset.",
+                        "minProperties": 1,
+                        "propertyNames": {"pattern": "^([a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$"},
+                        "additionalProperties": {"type": "string", "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]{0,61})?[A-Za-z0-9])?$"}
+                      },
+                      "ports": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"type": "integer", "minimum": 1, "maximum": 65535}
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "apiServerAddresses": {
+              "type": "array",
+              "description": "The Kubernetes API server's own addresses, as its EndpointSlice lists them, each a range such as 172.20.0.10/32; the chart cuts each out of every cidr destination that holds it.",
+              "items": {"type": "string", "pattern": "^(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/(?:3[0-2]|[12]?[0-9])|[0-9A-Fa-f:]*:[0-9A-Fa-f:]*/(?:12[0-8]|1[01][0-9]|[1-9]?[0-9]))$"}
+            }
+          }
+        }
       }
     },
 

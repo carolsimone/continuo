@@ -512,6 +512,7 @@ func TestCheckResultsAndRunChecksCrossTheCarrier(t *testing.T) {
 		{Check: pkgmodel.WorkerCheckKubernetesPermissions, Passed: true, CheckedAt: at},
 		{Check: pkgmodel.WorkerCheckWarehouse, Problem: "the login of sales (warehouse) cannot reach the warehouse", CheckedAt: at, Running: true},
 		{Check: pkgmodel.WorkerCheckQuota, Problem: checks.NotCheckedYet},
+		checks.NetworkPolicyOff(),
 	}
 	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion},
 		CheckResults: protocol.CheckResults{FailedCheck: "warehouse", Results: results}}}))
@@ -524,10 +525,12 @@ func TestCheckResultsAndRunChecksCrossTheCarrier(t *testing.T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	got := f.hellos[0].GetChecks().GetResults()
-	require.Len(t, got, 3)
-	assert.Equal(t, []any{"kubernetes_permissions", true, "", at, false},
-		[]any{got[0].GetCheck(), got[0].GetPassed(), got[0].GetProblem(), got[0].GetCheckedAt().AsTime(), got[0].GetRunning()})
+	require.Len(t, got, 4)
+	assert.Equal(t, []any{"kubernetes_permissions", true, "", at, false, false},
+		[]any{got[0].GetCheck(), got[0].GetPassed(), got[0].GetProblem(), got[0].GetCheckedAt().AsTime(), got[0].GetRunning(), got[0].GetOff()})
 	assert.Equal(t, []any{"warehouse", false, "the login of sales (warehouse) cannot reach the warehouse", true},
 		[]any{got[1].GetCheck(), got[1].GetPassed(), got[1].GetProblem(), got[1].GetRunning()})
 	assert.Nil(t, got[2].GetCheckedAt(), "a check that has not run has no time")
+	assert.Equal(t, []any{"network_policy", false, checks.NetworkPolicyOff().Problem, true},
+		[]any{got[3].GetCheck(), got[3].GetPassed(), got[3].GetProblem(), got[3].GetOff()}, "a check that is off says so, with its reason")
 }

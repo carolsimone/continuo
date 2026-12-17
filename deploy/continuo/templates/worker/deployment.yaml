@@ -77,6 +77,16 @@ spec:
               value: {{ include "continuo.worker.registrationSecretName" . | quote }}
             - name: HTTP_PORT
               value: {{ include "continuo.worker.httpPort" . | quote }}
+            # The Job network policy (networkPolicy.enabled): on, the worker's
+            # network policy check proves that the cluster enforces it, and
+            # tries the worker's status port at its own pod's address; off,
+            # the check is off.
+            - name: WORKER_JOB_NETWORK_POLICY
+              value: {{ ternary "on" "off" (eq (include "continuo.jobNetwork.enabled" .) "true") | quote }}
+            - name: WORKER_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
             # The files of the worker's Jobs (worker.files): the stage steps run
             # the worker's own image and reach its file port through the
             # Service worker.

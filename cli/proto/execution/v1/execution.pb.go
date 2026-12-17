@@ -389,13 +389,18 @@ type WorkerCheck struct {
 	Check string `protobuf:"bytes,1,opt,name=check,proto3" json:"check,omitempty"`
 	// True when the check passed the last time it ran.
 	Passed bool `protobuf:"varint,2,opt,name=passed,proto3" json:"passed,omitempty"`
-	// Why the check failed, or why it has not run yet; empty when it passed.
+	// Why the check failed, why it has not run yet, or why it is off; empty
+	// when it passed.
 	Problem string `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
-	// When the check last ended; unset until it ran once, and for the policy
-	// file and the clock, which the worker watches rather than runs.
+	// When the check last ended; unset until it ran once, for the policy file
+	// and the clock, which the worker watches rather than runs, and for a check
+	// that is off.
 	CheckedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=checked_at,json=checkedAt,proto3" json:"checked_at,omitempty"`
 	// True while the check runs again.
-	Running       bool `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
+	Running bool `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
+	// True for a check the worker's settings switch off: it never runs and
+	// never keeps the worker from taking work.
+	Off           bool `protobuf:"varint,6,opt,name=off,proto3" json:"off,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -461,6 +466,13 @@ func (x *WorkerCheck) GetCheckedAt() *timestamppb.Timestamp {
 func (x *WorkerCheck) GetRunning() bool {
 	if x != nil {
 		return x.Running
+	}
+	return false
+}
+
+func (x *WorkerCheck) GetOff() bool {
+	if x != nil {
+		return x.Off
 	}
 	return false
 }
@@ -1653,14 +1665,15 @@ const file_proto_execution_v1_execution_proto_rawDesc = "" +
 	"\ttakeovers\x18\r \x01(\x04R\ttakeovers\x129\n" +
 	"\n" +
 	"renewed_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\trenewedAt\x121\n" +
-	"\x06checks\x18\x0f \x03(\v2\x19.execution.v1.WorkerCheckR\x06checks\"\xaa\x01\n" +
+	"\x06checks\x18\x0f \x03(\v2\x19.execution.v1.WorkerCheckR\x06checks\"\xbc\x01\n" +
 	"\vWorkerCheck\x12\x14\n" +
 	"\x05check\x18\x01 \x01(\tR\x05check\x12\x16\n" +
 	"\x06passed\x18\x02 \x01(\bR\x06passed\x12\x18\n" +
 	"\aproblem\x18\x03 \x01(\tR\aproblem\x129\n" +
 	"\n" +
 	"checked_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcheckedAt\x12\x18\n" +
-	"\arunning\x18\x05 \x01(\bR\arunning\"]\n" +
+	"\arunning\x18\x05 \x01(\bR\arunning\x12\x10\n" +
+	"\x03off\x18\x06 \x01(\bR\x03off\"]\n" +
 	"\x12WatchOutputRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x18\n" +
 	"\aattempt\x18\x02 \x01(\x05R\aattempt\x12\x14\n" +

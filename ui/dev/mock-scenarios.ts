@@ -65,12 +65,14 @@ export interface MockSchedule {
 
 // One worker's connection as execution-controller's WorkerQuery answers it.
 // clockOffsetSeconds is null for a worker that has not reported one.
-// MockCheck is the last result of one of a mock worker's checks.
+// MockCheck is the last result of one of a mock worker's checks; off marks a
+// check the worker's settings switch off.
 export interface MockCheck {
   check: string;
   passed: boolean;
   problem: string;
   checkedAt: Date | null;
+  off?: boolean;
 }
 
 export interface MockWorker {
@@ -93,10 +95,20 @@ export interface MockWorker {
 // checksOf is the results of every check of the worker_check vocabulary,
 // each passed at at, except those failing names with its problem.
 function checksOf(at: Date, failing: Record<string, string> = {}): MockCheck[] {
-  return ['kubernetes_permissions', 'images', 'warehouse', 'quota', 'log_bucket', 'policy_file', 'clock'].map((check) => {
+  return ['kubernetes_permissions', 'images', 'warehouse', 'quota', 'network_policy', 'log_bucket', 'policy_file', 'clock'].map((check) => {
     const watched = check === 'policy_file' || check === 'clock';
     const problem = failing[check] ?? '';
     return { check, passed: problem === '', problem, checkedAt: watched ? null : at };
+  });
+}
+
+// withNetworkPolicyOff is checks with the network policy check off, as a
+// worker whose install puts no Job network policy in its namespace reports it.
+function withNetworkPolicyOff(checks: MockCheck[]): MockCheck[] {
+  return checks.map((c) => c.check !== 'network_policy' ? c : {
+    check: c.check, passed: false, checkedAt: null, off: true,
+    problem: "switched off: the install puts no Job network policy in the worker's namespace (WORKER_JOB_NETWORK_POLICY is off), " +
+      'so nothing limits what a Job pod reaches',
   });
 }
 
@@ -356,7 +368,7 @@ function buildWorkers(now: number): MockWorker[] {
       connectedSince: new Date(now - DAY), disconnectedSince: new Date(now - 40 * MINUTE),
       fromAddress: '10.20.0.9:50112', version: '0.26.1', clockOffsetSeconds: null,
       heldByInstance: '', takeovers: 0, renewedAt: new Date(now - 40 * MINUTE),
-      ready: true, failedCheck: '', checks: checksOf(new Date(now - DAY)),
+      ready: true, failedCheck: '', checks: withNetworkPolicyOff(checksOf(new Date(now - DAY))),
     },
     {
       tenantId: 'globex', workerId: 'warehouse', connected: false,
