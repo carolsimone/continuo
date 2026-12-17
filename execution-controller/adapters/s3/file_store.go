@@ -403,13 +403,6 @@ func (b *byteBudget) next() int {
 	return best
 }
 
-// waiters is how many members wait for the budget.
-func (b *byteBudget) waiters() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.waiting)
-}
-
 // plainFileName reports whether name names a file in a folder and nothing
 // else: not empty, not . or .., with no path separator and no control
 // character.

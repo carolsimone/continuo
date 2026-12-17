@@ -574,11 +574,15 @@ execution:
   # leaves out taken from the defaults above it, for example
   # {acme: {fileStreams: 4, fileBytesPerSecond: 104857600}}. The defaults give
   # a worker room for its own file streams (worker.files.streams) and its reads
-  # of logs, at rates no single tenant reaches today. Reaches
+  # of logs, at rates no single tenant reaches today. Keep fileBytesPerSecond
+  # high enough for a tenant's largest outputs to move within two minutes:
+  # the worker waits that long for an attempt's outputs, and an output it
+  # could not store fails the attempt at its stage-out step. Reaches
   # execution-controller as TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND,
   # TENANT_OUTPUT_BYTES_PER_SECOND and TENANT_QUOTAS (JSON) on the shared
-  # ConfigMap; a value below its minimum fails the install, and
-  # execution-controller refuses to start on a value it cannot read.
+  # ConfigMap; a value below its minimum or above 2147483647 fails the
+  # install, and execution-controller refuses to start on a value it cannot
+  # read.
   tenantQuotas:
     fileStreams: 16
     fileBytesPerSecond: 1073741824

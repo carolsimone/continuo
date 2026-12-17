@@ -5,25 +5,30 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
-	"github.com/stretchr/testify/assert"
 
+	"github.com/carolsimone/continuo/execution-controller/service/ports/portstest"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 )
 
-// Each tenant's file bytes, output bytes and the time its quota held it back
-// are counted under its own tenant label.
-func TestQuotas_CountEachTenantsBytesAndWaits(t *testing.T) {
-	q := NewQuotas(pkgmetrics.New("execution-controller"))
-	q.FileBytes("acme", "fetch", 1024)
-	q.FileBytes("acme", "fetch", 1024)
-	q.FileBytes("acme", "deliver", 512)
-	q.FileBytes("globex", "fetch", 7)
-	q.OutputBytes("acme", 100)
-	q.Waited("acme", "file_bytes", 1500*time.Millisecond)
+// countedQuotas reads back what a Quotas counted, from its counters.
+type countedQuotas struct{ *Quotas }
 
-	assert.Equal(t, 2048.0, testutil.ToFloat64(q.fileBytes.WithLabelValues("acme", "fetch")))
-	assert.Equal(t, 512.0, testutil.ToFloat64(q.fileBytes.WithLabelValues("acme", "deliver")))
-	assert.Equal(t, 7.0, testutil.ToFloat64(q.fileBytes.WithLabelValues("globex", "fetch")))
-	assert.Equal(t, 100.0, testutil.ToFloat64(q.outputBytes.WithLabelValues("acme")))
-	assert.Equal(t, 1.5, testutil.ToFloat64(q.waited.WithLabelValues("acme", "file_bytes")))
+func (c countedQuotas) FileBytesOf(tenant, direction string) float64 {
+	return testutil.ToFloat64(c.fileBytes.WithLabelValues(tenant, direction))
+}
+
+func (c countedQuotas) OutputBytesOf(tenant string) float64 {
+	return testutil.ToFloat64(c.outputBytes.WithLabelValues(tenant))
+}
+
+func (c countedQuotas) WaitedOf(tenant, quota string) time.Duration {
+	return time.Duration(testutil.ToFloat64(c.waited.WithLabelValues(tenant, quota)) * float64(time.Second))
+}
+
+// Quotas counts each tenant's bytes and waits under its own labels, as every
+// ports.QuotaMetrics does.
+func TestQuotas_HoldTheQuotaMetricsContract(t *testing.T) {
+	portstest.RunQuotaMetricsContract(t, func(*testing.T) portstest.QuotaCounts {
+		return countedQuotas{NewQuotas(pkgmetrics.New("execution-controller"))}
+	})
 }

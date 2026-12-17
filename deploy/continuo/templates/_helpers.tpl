@@ -2348,24 +2348,28 @@ fileBytesPerSecond and outputBytesPerSecond (TENANT_FILE_STREAMS,
 TENANT_FILE_BYTES_PER_SECOND, TENANT_OUTPUT_BYTES_PER_SECOND) and tenants
 (TENANT_QUOTAS, JSON). A release without an execution block, or without the
 key (helm upgrade --reuse-values), gets execution-controller's defaults; a
-value below its minimum fails the render, as values.schema.json does.
+value below its minimum or above 2147483647 fails the render, as
+values.schema.json does.
 */ -}}
 {{- define "continuo.execution.tenantQuotas" -}}
 {{- $e := .Values.execution | default dict -}}
 {{- $q := $e.tenantQuotas | default dict -}}
 {{- $mins := dict "fileStreams" 1 "fileBytesPerSecond" 1048576 "outputBytesPerSecond" 16384 -}}
-{{- $out := dict "fileStreams" (int (default 16 $q.fileStreams)) "fileBytesPerSecond" (int64 (default 1073741824 $q.fileBytesPerSecond)) "outputBytesPerSecond" (int64 (default 67108864 $q.outputBytesPerSecond)) -}}
+{{- $max := 2147483647 -}}
+{{- $out := dict "fileStreams" (int64 (default 16 $q.fileStreams)) "fileBytesPerSecond" (int64 (default 1073741824 $q.fileBytesPerSecond)) "outputBytesPerSecond" (int64 (default 67108864 $q.outputBytesPerSecond)) -}}
 {{- range $key, $min := $mins -}}
-{{- if lt (int64 (get $out $key)) (int64 $min) -}}
-{{- fail (printf "execution.tenantQuotas.%s=%v must be at least %d" $key (get $out $key) $min) -}}
+{{- $v := int64 (get $out $key) -}}
+{{- if or (lt $v (int64 $min)) (gt $v (int64 $max)) -}}
+{{- fail (printf "execution.tenantQuotas.%s=%v must be a whole number from %d to %d" $key (get $out $key) $min $max) -}}
 {{- end -}}
 {{- end -}}
 {{- $tenants := $q.tenants | default dict -}}
 {{- range $tenant, $own := $tenants -}}
 {{- range $key, $min := $mins -}}
 {{- if hasKey $own $key -}}
-{{- if lt (int64 (get $own $key)) (int64 $min) -}}
-{{- fail (printf "execution.tenantQuotas.tenants.%s.%s=%v must be at least %d" $tenant $key (get $own $key) $min) -}}
+{{- $v := int64 (get $own $key) -}}
+{{- if or (lt $v (int64 $min)) (gt $v (int64 $max)) -}}
+{{- fail (printf "execution.tenantQuotas.tenants.%s.%s=%v must be a whole number from %d to %d" $tenant $key (get $own $key) $min $max) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

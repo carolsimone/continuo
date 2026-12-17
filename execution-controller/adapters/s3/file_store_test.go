@@ -454,7 +454,7 @@ func TestTheBudgetServesItsWaitersInTurn(t *testing.T) {
 	require.NoError(t, err)
 	large := make(chan error, 1)
 	go func() { _, err := budget.acquire(ctx, "acme", 10); large <- err }()
-	require.Eventually(t, func() bool { return budget.waiters() == 1 }, 5*time.Second, time.Millisecond,
+	require.Eventually(t, func() bool { return waitersOf(budget) == 1 }, 5*time.Second, time.Millisecond,
 		"the large member waits")
 
 	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
@@ -486,10 +486,10 @@ func TestTheBudgetServesTheTenantHoldingTheLeastFirst(t *testing.T) {
 
 	acme := make(chan error, 1)
 	go func() { _, err := budget.acquire(ctx, "acme", 5); acme <- err }()
-	require.Eventually(t, func() bool { return budget.waiters() == 1 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return waitersOf(budget) == 1 }, 5*time.Second, time.Millisecond)
 	globex := make(chan error, 1)
 	go func() { _, err := budget.acquire(ctx, "globex", 5); globex <- err }()
-	require.Eventually(t, func() bool { return budget.waiters() == 2 }, 5*time.Second, time.Millisecond,
+	require.Eventually(t, func() bool { return waitersOf(budget) == 2 }, 5*time.Second, time.Millisecond,
 		"globex's member waits behind acme's")
 
 	budget.release("acme", first)
@@ -508,6 +508,13 @@ func TestTheBudgetServesTheTenantHoldingTheLeastFirst(t *testing.T) {
 	}
 }
 
+// waitersOf is how many members wait for budget.
+func waitersOf(budget *byteBudget) int {
+	budget.mu.Lock()
+	defer budget.mu.Unlock()
+	return len(budget.waiting)
+}
+
 // A waiter that gives up leaves the queue, and the waiters after it are
 // served.
 func TestAWaiterThatGivesUpLeavesTheQueue(t *testing.T) {
@@ -518,13 +525,18 @@ func TestAWaiterThatGivesUpLeavesTheQueue(t *testing.T) {
 	short, cancel := context.WithCancel(ctx)
 	gaveUp := make(chan error, 1)
 	go func() { _, err := budget.acquire(short, "acme", 10); gaveUp <- err }()
-	require.Eventually(t, func() bool { return budget.waiters() == 1 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return waitersOf(budget) == 1 }, 5*time.Second, time.Millisecond)
 	served := make(chan error, 1)
 	go func() { _, err := budget.acquire(ctx, "globex", 4); served <- err }()
-	require.Eventually(t, func() bool { return budget.waiters() == 2 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return waitersOf(budget) == 2 }, 5*time.Second, time.Millisecond)
 
 	cancel()
-	require.ErrorIs(t, <-gaveUp, context.Canceled)
+	select {
+	case err := <-gaveUp:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter whose context ended never gave up")
+	}
 	budget.release("acme", held)
 	select {
 	case err := <-served:
@@ -532,5 +544,5 @@ func TestAWaiterThatGivesUpLeavesTheQueue(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the waiter after the one that gave up was never served")
 	}
-	assert.Zero(t, budget.waiters())
+	assert.Zero(t, waitersOf(budget))
 }

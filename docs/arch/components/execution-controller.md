@@ -364,6 +364,7 @@ Every message holds its whole meaning in its own fields: a refusal is a `Refusal
   Each chunk a `Fetch` sends and each chunk a `Deliver` receives waits until the tenant's file rate lets its bytes move, and each `Output` message's printed bytes until its output rate does: a token bucket per tenant and rate that holds a second's worth, so a tenant within its rate never waits.
   A tenant that waits slows only its own worker's streams, through gRPC's flow control, and every other tenant's keep their pace.
   The quota holds per instance: a tenant whose worker's calls reach several instances moves up to its quota through each.
+  A file rate too low for an attempt's outputs to move within the worker's store wait (two minutes) fails that attempt at its stage-out step, as any output the worker could not store does.
   `continuo_tenant_file_bytes_total`, `continuo_tenant_output_bytes_total` and `continuo_tenant_quota_wait_seconds_total` count what each tenant's quota let through and how long it waited (see "Metrics endpoint").
 - **Reading a log from the customer's bucket** (`ReadLog`, `service/logreads`).
   A succeeded attempt's full log lies only in the customer's bucket, which only the worker reads.

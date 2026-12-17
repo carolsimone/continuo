@@ -1492,9 +1492,11 @@ fi
 
 # execution.tenantQuotas reaches execution-controller through the shared
 # ConfigMap: the three defaults as numbers and each tenant's own as JSON; a
-# value below its minimum fails the install, and values without the key get
+# value below its minimum or above 2147483647 fails the install, in the
+# schema and again in the chart's own helper (rendered here with
+# --skip-schema-validation), and values without the key get
 # execution-controller's defaults.
-echo "--- execution.tenantQuotas reaches the ConfigMap; values below their minimums are refused"
+echo "--- execution.tenantQuotas reaches the ConfigMap; values outside their range are refused"
 for render in defaults execution-null; do
   grep -q 'TENANT_FILE_STREAMS: "16"' "${tmp}/${render}.yaml" \
     && grep -q 'TENANT_FILE_BYTES_PER_SECOND: "1073741824"' "${tmp}/${render}.yaml" \
@@ -1507,9 +1509,17 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.t
 grep -q 'TENANT_FILE_STREAMS: "4"' "${tmp}/quotas-set.yaml" \
   && grep -q 'TENANT_QUOTAS: "{\\"acme\\":{\\"fileBytesPerSecond\\":2097152}}"' "${tmp}/quotas-set.yaml" \
   || { echo "FAIL: execution.tenantQuotas does not reach the shared ConfigMap"; exit 1; }
-if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.tenantQuotas.tenants.acme.fileStreams=0 > /dev/null 2>&1; then
-  echo "FAIL: a tenant's quota of 0 file streams must fail the render"; exit 1
-fi
+for bad in execution.tenantQuotas.tenants.acme.fileStreams=0 execution.tenantQuotas.fileBytesPerSecond=1048575 \
+  execution.tenantQuotas.outputBytesPerSecond=2147483648; do
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$bad" > /dev/null 2>&1; then
+    echo "FAIL: ${bad} must fail the render"; exit 1
+  fi
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --skip-schema-validation --set "$bad" > /dev/null 2> "${tmp}/quotas.err"; then
+    echo "FAIL: ${bad} must fail the chart's own check, not only the schema"; exit 1
+  fi
+  grep -q 'must be a whole number from' "${tmp}/quotas.err" \
+    || { echo "FAIL: ${bad} failed the render without the chart's quota message:"; cat "${tmp}/quotas.err"; exit 1; }
+done
 
 # execution.startTimeoutMinutes reaches execution-controller through the shared
 # ConfigMap in seconds; a value outside 1-120 fails the render, and values

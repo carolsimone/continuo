@@ -282,7 +282,7 @@ func tenantJobShares(v *pkgconfig.Validator) map[string]int {
 // failure naming the key.
 func tenantQuotas(v *pkgconfig.Validator) model.TenantQuotas {
 	def := model.TenantQuota{
-		FileStreams:          int(quotaSetting(v, "TENANT_FILE_STREAMS", defaultTenantFileStreams, minTenantFileStreams)),
+		FileStreams:          quotaSetting(v, "TENANT_FILE_STREAMS", defaultTenantFileStreams, minTenantFileStreams),
 		FileBytesPerSecond:   quotaSetting(v, "TENANT_FILE_BYTES_PER_SECOND", defaultTenantFileBytesPerSecond, minTenantFileBytesPerSecond),
 		OutputBytesPerSecond: quotaSetting(v, "TENANT_OUTPUT_BYTES_PER_SECOND", defaultTenantOutputBytesPerSecond, minTenantOutputBytesPerSecond),
 	}
@@ -291,9 +291,9 @@ func tenantQuotas(v *pkgconfig.Validator) model.TenantQuotas {
 		return model.NewTenantQuotas(def, nil)
 	}
 	type quotaJSON struct {
-		FileStreams          *int64 `json:"fileStreams"`
-		FileBytesPerSecond   *int64 `json:"fileBytesPerSecond"`
-		OutputBytesPerSecond *int64 `json:"outputBytesPerSecond"`
+		FileStreams          *int `json:"fileStreams"`
+		FileBytesPerSecond   *int `json:"fileBytesPerSecond"`
+		OutputBytesPerSecond *int `json:"outputBytesPerSecond"`
 	}
 	var read map[string]quotaJSON
 	dec := json.NewDecoder(strings.NewReader(raw))
@@ -313,41 +313,42 @@ func tenantQuotas(v *pkgconfig.Validator) model.TenantQuotas {
 		quota := def
 		for _, f := range []struct {
 			name string
-			got  *int64
-			min  int64
-			set  func(int64)
+			got  *int
+			min  int
+			set  *int
 		}{
-			{"fileStreams", q.FileStreams, minTenantFileStreams, func(n int64) { quota.FileStreams = int(n) }},
-			{"fileBytesPerSecond", q.FileBytesPerSecond, minTenantFileBytesPerSecond, func(n int64) { quota.FileBytesPerSecond = n }},
-			{"outputBytesPerSecond", q.OutputBytesPerSecond, minTenantOutputBytesPerSecond, func(n int64) { quota.OutputBytesPerSecond = n }},
+			{"fileStreams", q.FileStreams, minTenantFileStreams, &quota.FileStreams},
+			{"fileBytesPerSecond", q.FileBytesPerSecond, minTenantFileBytesPerSecond, &quota.FileBytesPerSecond},
+			{"outputBytesPerSecond", q.OutputBytesPerSecond, minTenantOutputBytesPerSecond, &quota.OutputBytesPerSecond},
 		} {
 			if f.got == nil {
 				continue
 			}
 			if *f.got < f.min || *f.got > maxQuota {
-				return invalid(fmt.Sprintf("%s of tenant %q must be a whole number from %d to %d", f.name, tenant, f.min, int64(maxQuota)))
+				return invalid(fmt.Sprintf("%s of tenant %q must be a whole number from %d to %d", f.name, tenant, f.min, maxQuota))
 			}
-			f.set(*f.got)
+			*f.set = *f.got
 		}
 		own[tenant] = quota
 	}
 	return model.NewTenantQuotas(def, own)
 }
 
-// maxQuota is the largest quota value execution-controller takes: a token
-// bucket holds a second's worth of a rate as an int32-safe count.
+// maxQuota is the largest quota value execution-controller takes, the
+// chart's execution.tenantQuotas maximum: a token bucket holds a second's
+// worth of a rate, and every value fits an int on every platform.
 const maxQuota = 1<<31 - 1
 
 // quotaSetting reads key as a whole number from min to maxQuota, def when it
 // is unset; any other value is a validation failure naming key.
-func quotaSetting(v *pkgconfig.Validator, key string, def, min int64) int64 {
+func quotaSetting(v *pkgconfig.Validator, key string, def, min int) int {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
 		return def
 	}
-	n, err := strconv.ParseInt(raw, 10, 64)
+	n, err := strconv.Atoi(raw)
 	if err != nil || n < min || n > maxQuota {
-		v.Add(fmt.Sprintf("%s (invalid value %q: expected a whole number from %d to %d)", key, raw, min, int64(maxQuota)))
+		v.Add(fmt.Sprintf("%s (invalid value %q: expected a whole number from %d to %d)", key, raw, min, maxQuota))
 		return def
 	}
 	return n

@@ -436,10 +436,8 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 			return 0, errStampsAfterData
 		}
 		r.pending = chunk.GetData()
-		if r.take != nil {
-			if err := r.take(len(r.pending)); err != nil {
-				return 0, err
-			}
+		if err := r.takePending(); err != nil {
+			return 0, err
 		}
 	}
 	n := copy(p, r.pending)

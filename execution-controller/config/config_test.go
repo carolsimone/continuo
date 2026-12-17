@@ -3,7 +3,6 @@ package config
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,9 +11,11 @@ import (
 	"testing"
 	"time"
 
-	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 )
 
 func TestLoad_RetentionSweeperSettings(t *testing.T) {
@@ -469,9 +470,14 @@ func TestLoad_TenantQuotas(t *testing.T) {
 	}
 }
 
-// The chart's defaults and minimums of the quotas are the ones
-// execution-controller has and accepts.
+// The chart's defaults, minimums and maximum of the quotas, in its values,
+// its schema and its own helper, are the ones execution-controller has and
+// accepts.
 func TestTenantQuotasMatchTheChart(t *testing.T) {
+	type bounds struct {
+		Minimum int `json:"minimum"`
+		Maximum int `json:"maximum"`
+	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json"))
 	require.NoError(t, err)
 	var schema struct {
@@ -479,24 +485,57 @@ func TestTenantQuotasMatchTheChart(t *testing.T) {
 			Execution struct {
 				Properties struct {
 					TenantQuotas struct {
-						Properties map[string]struct {
-							Minimum int64 `json:"minimum"`
-						} `json:"properties"`
+						Properties map[string]bounds `json:"properties"`
 					} `json:"tenantQuotas"`
 				} `json:"properties"`
 			} `json:"execution"`
 		} `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &schema))
-	minimums := schema.Properties.Execution.Properties.TenantQuotas.Properties
-	assert.Equal(t, int64(minTenantFileStreams), minimums["fileStreams"].Minimum)
-	assert.Equal(t, int64(minTenantFileBytesPerSecond), minimums["fileBytesPerSecond"].Minimum)
-	assert.Equal(t, int64(minTenantOutputBytesPerSecond), minimums["outputBytesPerSecond"].Minimum)
-
+	var tenants struct {
+		Properties struct {
+			Execution struct {
+				Properties struct {
+					TenantQuotas struct {
+						Properties struct {
+							Tenants struct {
+								AdditionalProperties struct {
+									Properties map[string]bounds `json:"properties"`
+								} `json:"additionalProperties"`
+							} `json:"tenants"`
+						} `json:"properties"`
+					} `json:"tenantQuotas"`
+				} `json:"properties"`
+			} `json:"execution"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &tenants))
+	helpers, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "templates", "_helpers.tpl"))
+	require.NoError(t, err)
 	values, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.yaml"))
 	require.NoError(t, err)
-	for key, want := range map[string]int64{"fileStreams": defaultTenantFileStreams, "fileBytesPerSecond": defaultTenantFileBytesPerSecond,
-		"outputBytesPerSecond": defaultTenantOutputBytesPerSecond} {
-		assert.Contains(t, string(values), fmt.Sprintf("    %s: %d\n", key, want), "values.yaml's execution.tenantQuotas.%s is execution-controller's default", key)
+
+	fields := []struct {
+		key      string
+		min, def int
+	}{
+		{"fileStreams", minTenantFileStreams, defaultTenantFileStreams},
+		{"fileBytesPerSecond", minTenantFileBytesPerSecond, defaultTenantFileBytesPerSecond},
+		{"outputBytesPerSecond", minTenantOutputBytesPerSecond, defaultTenantOutputBytesPerSecond},
 	}
+	for _, f := range fields {
+		own := tenants.Properties.Execution.Properties.TenantQuotas.Properties.Tenants.AdditionalProperties.Properties[f.key]
+		for where, got := range map[string]bounds{
+			"execution.tenantQuotas." + f.key:             schema.Properties.Execution.Properties.TenantQuotas.Properties[f.key],
+			"execution.tenantQuotas.tenants.<t>." + f.key: own,
+		} {
+			assert.Equal(t, bounds{Minimum: f.min, Maximum: maxQuota}, got, "values.schema.json's %s takes what execution-controller takes", where)
+		}
+		assert.Contains(t, string(values), fmt.Sprintf("    %s: %d\n", f.key, f.def), "values.yaml's execution.tenantQuotas.%s is execution-controller's default", f.key)
+		assert.Contains(t, string(helpers), fmt.Sprintf("(default %d $q.%s)", f.def, f.key),
+			"_helpers.tpl's default for execution.tenantQuotas.%s is execution-controller's", f.key)
+	}
+	assert.Contains(t, string(helpers), fmt.Sprintf(`$mins := dict "fileStreams" %d "fileBytesPerSecond" %d "outputBytesPerSecond" %d`,
+		minTenantFileStreams, minTenantFileBytesPerSecond, minTenantOutputBytesPerSecond), "_helpers.tpl's quota minimums are execution-controller's")
+	assert.Contains(t, string(helpers), fmt.Sprintf("$max := %d", maxQuota), "_helpers.tpl's quota maximum is execution-controller's")
 }

@@ -9,8 +9,8 @@ import "maps"
 // its quota waits, so only its own worker's streams slow down.
 type TenantQuota struct {
 	FileStreams          int
-	FileBytesPerSecond   int64
-	OutputBytesPerSecond int64
+	FileBytesPerSecond   int
+	OutputBytesPerSecond int
 }
 
 // TenantQuotas holds each tenant's quota: its own, or the install's default.

@@ -43,8 +43,8 @@ type Limiter struct {
 	tenants map[string]*tenantLimits
 }
 
-// tenantLimits is one tenant's quota as it is spent: a slot per file stream
-// it may hold, and a token bucket each for its file bytes and its output
+// tenantLimits is one tenant's quota as it is spent: a place in streams for
+// each file stream it holds, and a token bucket each for its file bytes and its output
 // bytes, each holding a second's worth of the tenant's rate.
 type tenantLimits struct {
 	streams chan struct{}
@@ -89,8 +89,8 @@ func (l *Limiter) of(tenant string) *tenantLimits {
 
 // bucket is a token bucket of perSecond bytes a second that holds a second's
 // worth.
-func bucket(perSecond int64) *rate.Limiter {
-	return rate.NewLimiter(rate.Limit(perSecond), int(perSecond))
+func bucket(perSecond int) *rate.Limiter {
+	return rate.NewLimiter(rate.Limit(perSecond), perSecond)
 }
 
 // FileStream takes one of tenant's file streams, waiting while the tenant
