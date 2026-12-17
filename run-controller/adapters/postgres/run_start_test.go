@@ -27,8 +27,12 @@ import (
 
 // newPlanningUoW returns a unit of work over db.
 func newPlanningUoW(db *sqlx.DB) *postgres.PostgresUnitOfWork {
-	logger := discardLogger()
-	return postgres.NewPostgresUnitOfWork(db, ports.SystemClock{}, logger, nil)
+	return newUoWOn(db, ports.SystemClock{})
+}
+
+// newUoWOn returns a unit of work over db whose clock is clock.
+func newUoWOn(db *sqlx.DB, clock ports.Clock) *postgres.PostgresUnitOfWork {
+	return postgres.NewPostgresUnitOfWork(db, clock, discardLogger(), nil)
 }
 
 // failureGraph is e2e-schedule-failure: ftable_a and ftable_b feed ftable_c,

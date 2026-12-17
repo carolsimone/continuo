@@ -11,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/events"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/carolsimone/continuo/run-controller/service/handlers"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,8 +29,15 @@ func (f statusFlow) report(t *testing.T, key string, n int32, status run.Attempt
 
 func (f statusFlow) reportWith(t *testing.T, rep run.AttemptReport) {
 	t.Helper()
+	f.reportOn(t, ports.SystemClock{}, rep)
+}
+
+// reportOn delivers rep as reportWith does, to a run-controller whose clock is
+// clock.
+func (f statusFlow) reportOn(t *testing.T, clock ports.Clock, rep run.AttemptReport) {
+	t.Helper()
 	ctx := context.Background()
-	u := newPlanningUoW(f.db)
+	u := newUoWOn(f.db, clock)
 	require.NoError(t, u.Begin(ctx))
 	defer u.Rollback()
 	require.NoError(t, handlers.NewAttemptReportHandler(testTaskDefaults, noRunMetrics{}, noRunMetrics{}, warehouse.SchemaBound, discardLogger()).Handle(ctx, u,

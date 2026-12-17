@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/identity"
@@ -12,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/runplan"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
@@ -125,8 +125,15 @@ func storeShape(tb testing.TB, db *sqlx.DB, s releaseShape) string {
 // its outbox rows are deleted when the test ends.
 func startScheduleRun(tb testing.TB, db *sqlx.DB, tenant, schedule string, op model.Operation) *run.Run {
 	tb.Helper()
+	return startScheduleRunOn(tb, db, ports.SystemClock{}, tenant, schedule, op)
+}
+
+// startScheduleRunOn is startScheduleRun by a run-controller whose clock is
+// clock: the run is created and started at the time clock reads.
+func startScheduleRunOn(tb testing.TB, db *sqlx.DB, clock ports.Clock, tenant, schedule string, op model.Operation) *run.Run {
+	tb.Helper()
 	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	now := clock.Now()
 	r, err := run.NewPendingRun(tenant, uuid.New(), schedule, run.KindCron, nil, identity.SystemUserID, op,
 		run.ReleaseStamp{ReleaseID: "rel-1", PromotionSeq: 1}, now)
 	require.NoError(tb, err)
@@ -135,7 +142,7 @@ func startScheduleRun(tb testing.TB, db *sqlx.DB, tenant, schedule string, op mo
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM runs WHERE run_id = $1`, r.RunID())
 	})
 
-	u := newPlanningUoW(db)
+	u := newUoWOn(db, clock)
 	require.NoError(tb, u.Begin(ctx))
 	defer u.Rollback()
 	g, err := u.Topology().ScheduleGraph(ctx, tenant, "rel-1", schedule)

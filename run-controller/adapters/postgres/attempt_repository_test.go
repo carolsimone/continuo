@@ -17,6 +17,7 @@ import (
 	repository "github.com/carolsimone/continuo/run-controller/domain/repository"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/carolsimone/continuo/run-controller/service/attemptreconcile"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
@@ -696,7 +697,13 @@ func TestAttemptReconcile_AResentCancelRowNamesTheUnansweredAttempts(t *testing.
 // inUoW runs fn inside a unit of work's transaction and commits it.
 func inUoW(t *testing.T, db *sqlx.DB, fn func(u *postgres.PostgresUnitOfWork)) {
 	t.Helper()
-	u := newPlanningUoW(db)
+	inUoWOn(t, db, ports.SystemClock{}, fn)
+}
+
+// inUoWOn is inUoW in a unit of work whose clock is clock.
+func inUoWOn(t *testing.T, db *sqlx.DB, clock ports.Clock, fn func(u *postgres.PostgresUnitOfWork)) {
+	t.Helper()
+	u := newUoWOn(db, clock)
 	require.NoError(t, u.Begin(context.Background()))
 	defer u.Rollback()
 	fn(u)
