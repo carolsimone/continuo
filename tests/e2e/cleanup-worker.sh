@@ -2,8 +2,9 @@
 # Removes what tests/e2e/deploy-worker.sh and the e2e suite leave in the kind
 # cluster: the worker, its RBAC and the Secrets of the worker connection, the
 # Secret the Job pods read their S3 keys from, the e2e schedule's Jobs and the
-# ResourceQuota a killed test run can leave behind, and the namespace of the
-# suite's second tenant with its worker and everything in it.
+# ResourceQuota a killed test run can leave behind, the workers' admission
+# policies, and the namespace of the suite's second tenant with its worker
+# and everything in it.
 # execution-controller and the worker's forward proxy run in docker-compose
 # and are left running.
 set -euo pipefail
@@ -35,6 +36,14 @@ kubectl delete jobs -n default -l schedule=e2e-schedule --ignore-not-found=true 
 # test run leaves it behind.
 log_info "Deleting the e2e-no-pods ResourceQuota..."
 kubectl delete resourcequota e2e-no-pods -n default --ignore-not-found=true || true
+
+# The worker's admission policy of each worker's namespace, which
+# deploy-worker.sh applies, and its binding: both are cluster-wide objects, so
+# deleting a namespace leaves them behind.
+log_info "Deleting the workers' admission policies..."
+for ns in default "${E2E_SECOND_TENANT}"; do
+    kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy "continuo-worker-jobs.${ns}" --ignore-not-found=true || true
+done
 
 # The second tenant's worker runs in a namespace of its own, which holds only
 # what deploy-worker.sh and its Jobs put there. The delete waits until the

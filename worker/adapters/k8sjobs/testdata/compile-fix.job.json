@@ -16,6 +16,7 @@
       "continuo-worker/inputs": "[{\"id\":\"overlay\"}]",
       "continuo-worker/intent": "1041",
       "continuo-worker/outputs": "[{\"id\":\"manifest\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/manifest.json\"}},{\"id\":\"compiled-code\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/compiled\"},\"archive\":true},{\"id\":\"compile-extras\"},{\"id\":\"seed-checks\",\"archive\":true},{\"id\":\"parse-cache-candidate\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/partial_parse.candidate.msgpack\"}}]",
+      "continuo-worker/project": "sales",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }

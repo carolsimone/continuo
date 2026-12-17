@@ -57,7 +57,7 @@ record="$tmp/chart/files/image-digests.yaml"
 fresh_chart
 render
 assert "the source tree records no digest, so the chart names every continuo image by tag" \
-  "! grep -q '@sha256:' \"$tmp/render\" && grep -qE 'continuo-run-controller:0\.0\.0-dev\"' \"$tmp/render\""
+  "! grep -qE 'continuo-[a-z0-9-]+:[^@[:space:]\"]*@sha256:' \"$tmp/render\" && grep -qE 'continuo-run-controller:0\.0\.0-dev\"' \"$tmp/render\""
 
 pin "$tmp/digests"
 assert "it records the digest of every image the release publishes" "[ $rc -eq 0 ] && \

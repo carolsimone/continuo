@@ -36,6 +36,10 @@ _Avoid_: folder policy, mount rule, policy file (the tenant's own list)
 The customer's own list, in a ConfigMap of its cluster that continuo's side cannot change, of the image repositories that may receive each secret role and the commands each may run there. It is an allow list: a role it does not name goes to no container. The worker checks every container that carries a role against it, reading the command past continuo's wrappers, and refuses a recipe that breaks it with `policy_refused`; without a file that reads, the worker is not ready and refuses every Run with `not_ready`.
 _Avoid_: allow list file, customer rules, policy (alone: the network policy and the admission policy are other things)
 
+**Admission policy**:
+Rules that Kubernetes itself checks on every Job created in the worker's namespace, whoever creates it: the chart's ValidatingAdmissionPolicy, which repeats the worker's rules that a Job shows by itself (the Job ServiceAccount with no token, the Restricted settings, only scratch folders and the Secrets of the Job's own project, a deadline of at least a second and at most the maximum, images by digest from the allowed repositories), and refuses any later change to a Job's pod template or deadline. A worker that is broken, or broken into, still cannot create a Job outside them.
+_Avoid_: policy (alone), webhook, policy file (the tenant's own list)
+
 **Local record**:
 The lines the worker writes in its own log, in its own cluster, for every recipe it receives (its digest, its project, and each container's image, secret roles and command) and every decision it takes on one: accepted, refused with its rule, sent again and answered as before, Job created, Job not created, Job creation cut by the worker's stop, Job found when the worker starts, Job deleted. A company's own security tools read them to check what ran without asking continuo.
 _Avoid_: audit log (the ui's audit lines are another thing), journal, trail

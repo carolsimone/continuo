@@ -13,6 +13,7 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/registry.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/versions.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tenants.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,6 +21,12 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 K8S_DIR="${SCRIPT_DIR}/k8s"
 
 log_info "Deploying the worker for E2E tests..."
+
+# helm renders the worker's admission policy from the chart (below).
+command -v helm >/dev/null || {
+    log_error "helm is not installed: deploy-worker.sh renders the worker's admission policy from the chart with helm template"
+    exit 1
+}
 
 # The worker reaches worker-proxy, published on the docker bridge's gateway;
 # envsubst writes that address into the worker's manifest, and compose binds
@@ -83,15 +90,35 @@ if [ "${pki_before}" != "$(pki_digest)" ]; then
     log_warn "compose/worker-pki now holds the worker PKI of the kind cluster's Secret, which execution-controller's running process has not read: run docker restart execution-controller, then docker exec -d execution-controller bash -c 'cd /app/execution-controller && go run .', or the workers cannot connect"
 fi
 
+# apply_admission_policy applies the worker's admission policy for namespace
+# ns, rendered from the chart (deploy/continuo/templates/worker/
+# admission-policy.yaml) with the settings of the e2e worker: the images of
+# the local registry (WORKER_ALLOWED_IMAGES=localhost:5001), the chart's Job
+# ServiceAccount continuo-job, which the worker's manifest names too, the
+# chart's longest deadline, which is the worker's default, and the secret
+# roles roles, the worker's WORKER_SECRET_ROLES. The mode is on: the source
+# tree's chart names continuo's images by tag, so auto would leave the policy
+# out, while the e2e worker names every image by digest (registry_pin_refs).
+# Kubernetes then checks every Job created in ns, whoever creates it, as an
+# install of the chart does.
+apply_admission_policy() {
+    local ns=$1 roles=$2
+    helm template continuo "${REPO_ROOT}/deploy/continuo" --namespace "${ns}" --kube-version "${KUBERNETES_VERSION#v}" \
+        --show-only templates/worker/admission-policy.yaml --set worker.admissionPolicy.mode=on \
+        --set global.imageRegistry=localhost:5001 --set global.teamImagePrefix=localhost:5001 \
+        --set-json 'worker.recipes.allowedImages=["localhost:5001"]' --set-json "worker.secretRoles=${roles}" \
+        | kubectl apply -f -
+}
+
 # deploy_worker deploys the worker of tenant into namespace ns, with what it
 # and its Jobs need there, and restarts it: the namespace, the Secret the Job
 # pods read their S3 keys from, each project's warehouse logins and their
 # Secrets with the worker's WORKER_SECRET_ROLES for them (warehouse-logins.sh),
-# the worker's registration and identity Secrets of any tenant but default
-# (whose come with the worker PKI above), the Job ServiceAccount, the
-# customer's policy file and the worker itself, which connects to
-# execution-controller's worker port through worker-proxy at the docker
-# bridge's gateway.
+# the worker's admission policy for ns, the worker's registration and
+# identity Secrets of any tenant but default (whose come with the worker PKI
+# above), the Job ServiceAccount, the customer's policy file and the worker
+# itself, which connects to execution-controller's worker port through
+# worker-proxy at the docker bridge's gateway.
 deploy_worker() {
     local tenant=$1 ns=$2
     log_info "Deploying the worker of tenant ${tenant} into namespace ${ns}..."
@@ -124,6 +151,13 @@ deploy_worker() {
     local roles
     roles="$(NAMESPACE="${ns}" bash "${SCRIPT_DIR}/warehouse-logins.sh")" || {
         log_error "Failed to create the warehouse logins of ${ns}"
+        exit 1
+    }
+
+    # Before the worker starts, so every Job it creates, its start-up check
+    # Jobs included, meets the policy.
+    apply_admission_policy "${ns}" "${roles}" || {
+        log_error "Failed to apply the worker's admission policy for ${ns}"
         exit 1
     }
 

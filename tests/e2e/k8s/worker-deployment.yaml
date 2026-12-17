@@ -151,11 +151,13 @@ spec:
               value: "9464"
             - name: LOG_LEVEL
               value: "INFO"
-            # The stage steps of the worker's Jobs run its own image, which
-            # provision-k8s-test-env.sh loads into every kind node, and reach
-            # its file port through the Service worker.
+            # The stage steps of the worker's Jobs, and its start-up checks,
+            # run its own image from the local registry, by the digest setup
+            # recorded (registry_pin_refs), as the worker's admission policy
+            # requires of every Job's image, and reach its file port through
+            # the Service worker.
             - name: WORKER_IMAGE
-              value: "continuo-worker:latest"
+              value: "localhost:5001/continuo-worker:latest"
             - name: WORKER_FILE_PORT
               value: "8099"
             - name: WORKER_FILE_URL

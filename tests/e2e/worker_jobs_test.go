@@ -223,19 +223,14 @@ func TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry(t *t
 	// Another attempt's Job of that name, as execution-controller's own path
 	// creates one: suspended, so Kubernetes runs no pod of it, and without the
 	// worker's label, since every Job that carries it is the worker's own to
-	// follow, judge and delete.
+	// follow, judge and delete. It keeps the worker's rules, as the worker's
+	// admission policy in the namespace default requires of every Job.
 	foreignJob = run.JobName
 	otherTask := uuid.NewString()
-	manifest, err := json.Marshal(map[string]any{
-		"apiVersion": "batch/v1", "kind": "Job",
-		"metadata": map[string]any{"name": foreignJob, "labels": map[string]string{"task-id": otherTask, "attempt": "7"}},
-		"spec": map[string]any{"suspend": true, "template": map[string]any{"spec": map[string]any{
-			"restartPolicy": "Never",
-			"containers":    []map[string]any{{"name": "main", "image": "registry.k8s.io/pause:3.10"}},
-		}}},
-	})
-	require.NoError(t, err)
-	out, err := kubectlApply(ctx, manifest)
+	foreign := ruleKeepingJob(foreignJob, "default", recordedJobImage(t, "continuo-dbt:latest").ByDigest,
+		map[string]string{"task-id": otherTask, "attempt": "7"}, false)
+	foreign["spec"].(map[string]any)["suspend"] = true
+	out, err := kubectlApply(ctx, manifest(t, foreign))
 	require.NoError(t, err, out)
 	before, ok, err := getK8sJob(ctx, foreignJob)
 	require.NoError(t, err)

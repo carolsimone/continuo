@@ -42,8 +42,9 @@ NAMED_USER_IMAGE="continuo-e2e-named-user:latest"
 SEED_CHECK_IMAGES="service-1:seed-defects service-1:seed-own-load"
 # continuo's own images a Job runs, which push_job_images pushes as they are
 # tagged locally (docker-bake.hcl builds them; scripts/check-stack-images.sh
-# holds these names to it).
-CONTINUO_JOB_IMAGES="continuo-dbt:latest s3-sidecar:latest"
+# holds these names to it): continuo-dbt's, s3-sidecar's and the worker's own,
+# which the stage steps of its Jobs and its start-up checks run.
+CONTINUO_JOB_IMAGES="continuo-dbt:latest s3-sidecar:latest continuo-worker:latest"
 # The validation image, published by continuo-python-runtime, pulled and
 # pushed by push_job_images.
 VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0"
@@ -272,8 +273,9 @@ registry_push(){
 
 # push_job_images pushes every image a Job of the e2e runs in kind and writes
 # the record file that tests and CI read: the given dbt project images, the
-# seed check fixture images, continuo's own images (continuo-dbt, s3-sidecar and the validation image,
-# which is pulled first) and the python fixture images (py-probe's two
+# seed check fixture images, continuo's own images (continuo-dbt, s3-sidecar,
+# the worker's and the validation image, which is pulled first) and the python
+# fixture images (py-probe's two
 # targets and the named-user image). The fixture images
 # get a tag of their content, because execution-controller starts a python
 # node's image with pull policy IfNotPresent, and a kind node that kept an
@@ -404,12 +406,14 @@ registry_env_refs(){
 # registry_compose_env writes into the env file docker compose reads the keys
 # docker-compose.yml names continuo's own Job images by, each as the image the
 # record names by digest, so the worker compose runs, which runs only images
-# named by digest, accepts them. Every script that pushes the Job images and
-# rewrites the record calls it.
+# named by digest, accepts them, and the worker's admission policy admits the
+# Jobs whose stage steps run the worker's own image (WORKER_IMAGE). Every
+# script that pushes the Job images and rewrites the record calls it.
 registry_compose_env(){
   registry_env_refs "$1" "$2" \
     S3_SIDECAR_IMAGE_BY_DIGEST="${REGISTRY_HOST}/s3-sidecar:latest" \
     CONTINUO_DBT_IMAGE_BY_DIGEST="${REGISTRY_HOST}/continuo-dbt:latest" \
-    VALIDATION_IMAGE_BY_DIGEST="${REGISTRY_HOST}/${VALIDATION_IMAGE_REF}"
+    VALIDATION_IMAGE_BY_DIGEST="${REGISTRY_HOST}/${VALIDATION_IMAGE_REF}" \
+    WORKER_IMAGE_BY_DIGEST="${REGISTRY_HOST}/continuo-worker:latest"
 }
 
