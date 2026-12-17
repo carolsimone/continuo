@@ -1,5 +1,5 @@
 import type { WireOperation } from '../server/shared/operation';
-import type { ApproverSource, AttemptStatus, DependentsDropOutcome, HandoverReason, RunStatus, TaskStatus } from '../server/generated/vocabulary.gen';
+import type { ApproverSource, AttemptStatus, DependentsDropOutcome, HandoverReason, RunStatus, TaskStatus, WorkerCheck } from '../server/generated/vocabulary.gen';
 
 // ScheduleSummary is one schedule name: its cron when it has one, how many
 // models of the live release carry its tag, and its last run.
@@ -739,10 +739,23 @@ export interface RebasePreview {
   changed_nodes: ChangedUpstreamNode[];
 }
 
+// WorkerCheckDTO is the last result of one of a worker's checks: check is a
+// word of the worker_check vocabulary, checked_at when it last ended (null
+// until it ran, and for the policy file and the clock, which the worker
+// watches rather than runs), and running is true while it runs again.
+export interface WorkerCheckDTO {
+  check: WorkerCheck;
+  passed: boolean;
+  problem: string;
+  checked_at: string | null;
+  running: boolean;
+}
+
 // WorkerDTO is one worker's connection as GET /api/workers answers it, from
 // execution-controller's WorkerQuery.ListWorkers. clock_offset_seconds is the
 // worker's clock minus the database's (positive: ahead), null until the worker
-// has reported it.
+// has reported it. ready is whether it takes work, failed_check the first
+// check that keeps it from it, and checks the last result of each check.
 export interface WorkerDTO {
   tenant_id: string;
   worker_id: string;
@@ -757,6 +770,7 @@ export interface WorkerDTO {
   failed_check: string;
   takeovers: number;
   renewed_at: string | null;
+  checks: WorkerCheckDTO[];
 }
 
 export interface WorkersResponse {

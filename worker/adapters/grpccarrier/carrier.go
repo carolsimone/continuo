@@ -347,11 +347,19 @@ func (s *stream) Send(m protocol.Outgoing) error {
 }
 
 // checksToProto is c as the protocol carries it: the clock offset unset
-// while the worker has measured none.
+// while the worker has measured none, and each result's time unset while its
+// check has not run.
 func checksToProto(c protocol.CheckResults) *workerv1.CheckResults {
 	out := &workerv1.CheckResults{Ready: c.Ready, FailedCheck: c.FailedCheck}
 	if c.ClockOffsetKnown {
 		out.ClockOffset = durationpb.New(c.ClockOffset)
+	}
+	for _, r := range c.Results {
+		res := &workerv1.CheckResult{Check: string(r.Check), Passed: r.Passed, Problem: r.Problem, Running: r.Running}
+		if !r.CheckedAt.IsZero() {
+			res.CheckedAt = timestamppb.New(r.CheckedAt)
+		}
+		out.Results = append(out.Results, res)
 	}
 	return out
 }
@@ -390,6 +398,8 @@ func (s *stream) Recv() (protocol.Incoming, error) {
 	case m.GetReadLog() != nil:
 		r := m.GetReadLog()
 		return protocol.Incoming{ReadLog: &protocol.ReadLog{Request: r.GetRequest(), Attempt: r.GetAttempt(), Location: r.GetLocation()}}, nil
+	case m.GetRunChecks() != nil:
+		return protocol.Incoming{RunChecks: true}, nil
 	}
 	return protocol.Incoming{}, nil
 }

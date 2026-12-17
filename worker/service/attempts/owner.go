@@ -25,6 +25,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -67,6 +68,14 @@ type Config struct {
 	// logs that it still waits. Defaults 500 milliseconds and 60 seconds.
 	StopPoll time.Duration
 	StopWarn time.Duration
+	// FirstChecksWait is the longest the owner holds the intents that arrive
+	// while the first run of the worker's start-up checks goes on. Default 3
+	// minutes. StartByMargin before the start-by time of a Run it holds,
+	// default 5 seconds, it acts on that Run and every intent held before it,
+	// and keeps holding the rest, so a held Run is answered before its
+	// start-by time.
+	FirstChecksWait time.Duration
+	StartByMargin   time.Duration
 }
 
 // fenceKeep is how long the worker remembers a run a StopRun stopped, and
@@ -89,6 +98,8 @@ func (c Config) withDefaults() Config {
 	def(&c.DeadlineGrace, workerprotocol.PodStopGrace+30*time.Second)
 	def(&c.StopWarn, time.Minute)
 	def(&c.StopPoll, 500*time.Millisecond)
+	def(&c.FirstChecksWait, 3*time.Minute)
+	def(&c.StartByMargin, 5*time.Second)
 	if c.CreateTries <= 0 {
 		c.CreateTries = 3
 	}
@@ -129,6 +140,10 @@ type Owner struct {
 	// whose failure makes the worker refuse every new Run not_ready.
 	copies ports.LogCopies
 	bucket ports.Check
+	// startUp are the worker's start-up checks: a Run is refused not_ready
+	// while one keeps the worker from taking work, and the intents wait for
+	// the end of their first run.
+	startUp ports.StartUpChecks
 
 	intents chan protocol.Intent
 	out     chan protocol.Outgoing
@@ -248,13 +263,21 @@ func WithLogCopies(c ports.LogCopies) Option { return func(o *Owner) { o.copies 
 // the customer's bucket cannot be written).
 func WithBucketCheck(check ports.Check) Option { return func(o *Owner) { o.bucket = check } }
 
+// WithStartUpChecks refuses every Run that is not sent again as not_ready,
+// naming the check and its problem, while a start-up check keeps the worker
+// from taking work (checks.Judge), and holds the intents that arrive before
+// the first run of the checks ended, at most Config.FirstChecksWait, so a
+// worker that just started fails no Run while it checks its setup. Without it
+// the owner has no start-up check.
+func WithStartUpChecks(c ports.StartUpChecks) Option { return func(o *Owner) { o.startUp = c } }
+
 // WithRefusals counts on r every Run the owner refuses, by its rule.
 func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals = r } }
 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
 	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, live: noLiveOutput{},
-		copies: noLogCopies{}, bucket: noCheck{},
+		copies: noLogCopies{}, bucket: noCheck{}, startUp: noStartUpChecks{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
 	for _, opt := range opts {
@@ -291,9 +314,21 @@ func (noLogCopies) Release(string)                                            {}
 // noCheck is the bucket check of an owner given none: it always passes.
 type noCheck struct{}
 
-func (noCheck) Name() string             { return ports.BucketCheck }
-func (noCheck) Problem() error           { return nil }
+func (noCheck) Result() checks.Result    { return checks.Pass(pkgmodel.WorkerCheckLogBucket, time.Time{}) }
 func (noCheck) Changed() <-chan struct{} { return nil }
+func (noCheck) RunAgain()                {}
+
+// noStartUpChecks are the start-up checks of an owner given none: there is
+// no check to pass or to wait for.
+type noStartUpChecks struct{}
+
+// ranAlready is closed: a first run that is over.
+var ranAlready = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+func (noStartUpChecks) Board() checks.Board       { return checks.ProvenBoard() }
+func (noStartUpChecks) Changed() <-chan struct{}  { return nil }
+func (noStartUpChecks) FirstRun() <-chan struct{} { return ranAlready }
+func (noStartUpChecks) RunAgain()                 {}
 
 // noRefusals counts nothing.
 type noRefusals struct{}
@@ -438,6 +473,7 @@ func (o *Owner) emit(m protocol.Outgoing) {
 }
 
 func (o *Owner) actOnIntents(ctx context.Context) {
+	o.holdUntilChecked(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -452,6 +488,83 @@ func (o *Owner) actOnIntents(ctx context.Context) {
 			o.act(ctx, in)
 		}
 	}
+}
+
+// holdUntilChecked takes the intents that arrive until the first run of the
+// worker's start-up checks ended, then acts on them, in the order taken: a Run
+// that arrives while a worker that just started checks its setup waits for
+// the checks' results instead of being refused not_ready. It holds them at
+// most Config.FirstChecksWait. A Run held whose start-by time comes within
+// StartByMargin is answered before it: the owner acts on that Run and every
+// intent taken before it, in number order, refusing the Run not_ready, naming
+// the check that has not ended, while the checks still run, and holds the
+// rest. Taking intents while the checks run keeps the queue free, so the
+// connector does not wait on it; while it acts on held intents it takes none,
+// as when it acts on any intent. It acts on nothing once ctx ended.
+func (o *Owner) holdUntilChecked(ctx context.Context) {
+	first := o.startUp.FirstRun()
+	select {
+	case <-first:
+		return
+	default:
+	}
+	o.logger.Info("Holding intents until the first run of the start-up checks ends", "at_most", o.cfg.FirstChecksWait.String())
+	until := o.now().Add(o.cfg.FirstChecksWait)
+	var held []protocol.Intent
+	actOn := func(intents []protocol.Intent) {
+		for _, in := range intents {
+			if ctx.Err() != nil {
+				return
+			}
+			o.act(ctx, in)
+		}
+	}
+	for {
+		urgent, answerBy := o.mostUrgentRun(held)
+		wait := until
+		if urgent >= 0 && answerBy.Before(wait) {
+			wait = answerBy
+		}
+		timer := time.NewTimer(max(wait.Sub(o.now()), 0))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-first:
+			timer.Stop()
+			actOn(held)
+			return
+		case <-timer.C:
+			if urgent >= 0 && wait.Equal(answerBy) {
+				o.logger.Info("A held Run's start-by time comes; acting on it and the intents before it", "number", held[urgent].Number)
+				actOn(held[:urgent+1])
+				held = held[urgent+1:]
+				continue
+			}
+			o.logger.Warn("The first run of the start-up checks has not ended; acting on the intents held", "held", len(held))
+			actOn(held)
+			return
+		case in := <-o.intents:
+			timer.Stop()
+			held = append(held, in)
+		}
+	}
+}
+
+// mostUrgentRun returns the position in held of the Run whose start-by time
+// comes first, and the time by which it must be answered (StartByMargin before
+// its start-by time); -1 when held holds no Run with a start-by time.
+func (o *Owner) mostUrgentRun(held []protocol.Intent) (int, time.Time) {
+	at, by := -1, time.Time{}
+	for i, in := range held {
+		if in.Run == nil || in.Run.StartBy.IsZero() {
+			continue
+		}
+		if answerBy := in.Run.StartBy.Add(-o.cfg.StartByMargin); at < 0 || answerBy.Before(by) {
+			at, by = i, answerBy
+		}
+	}
+	return at, by
 }
 
 // act acts on one intent, unless the worker acted on it already.
@@ -533,17 +646,15 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		return
 	}
 	file, missing := o.policy.Current()
-	if missing != nil {
-		recordLog.Warn("Refusing a Run while the worker has no policy file", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalNotReady, "problem", missing.Error())
+	// The connector reports the same judgement (checks.Judge names the check
+	// checks.Blocker names), with the clock last, which is refused above as
+	// clock_off: while the clock is within its limit, a not_ready refusal
+	// names the check the worker reports failed.
+	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), checks.PolicyFile(missing)); blocked {
+		recordLog.Warn("Refusing a Run while one of the worker's checks keeps it from taking work", "event", eventRecipeRefused,
+			"rule", pkgmodel.WorkerRefusalNotReady, "check", string(blocker.Check), "problem", blocker.Problem)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
-			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: "worker not ready, check " + ports.PolicyCheck + " failed: " + missing.Error()})
-		return
-	}
-	if problem := o.bucket.Problem(); problem != nil {
-		recordLog.Warn("Refusing a Run while the customer's bucket cannot be written", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalNotReady,
-			"check", o.bucket.Name(), "problem", problem.Error())
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
-			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: "worker not ready, check " + o.bucket.Name() + " failed: " + problem.Error()})
+			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(blocker)})
 		return
 	}
 	if now := o.now(); !run.StartBy.IsZero() && now.After(run.StartBy) {

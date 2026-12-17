@@ -351,6 +351,7 @@ func TestE2E_Worker_ARefusalNeverStoredIsSentAgainAndRefusedAgain(t *testing.T) 
 	require.NoError(t, err)
 	require.Less(t, lease.DoneUpTo, run.Number.Int64, "the worker's \"done up to\" stays below a refusal not stored")
 
+	workerReadyWhenDone(t)
 	out, err := kubectlOut(ctx, "delete", "pod", first, "--wait=true")
 	require.NoError(t, err, out)
 	proxyControl(t, ctx, "release")

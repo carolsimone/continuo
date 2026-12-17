@@ -1,0 +1,294 @@
+package startupchecks_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/domain/checks"
+	"github.com/carolsimone/continuo/worker/domain/secretroles"
+	"github.com/carolsimone/continuo/worker/service/ports/accesstest"
+	"github.com/carolsimone/continuo/worker/service/ports/checkjobstest"
+	"github.com/carolsimone/continuo/worker/service/ports/identitytest"
+	"github.com/carolsimone/continuo/worker/service/startupchecks"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const wait = 5 * time.Second
+
+var objects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy"}
+
+func roles(projects ...string) secretroles.Map {
+	m := secretroles.Map{}
+	for _, p := range projects {
+		m[p] = secretroles.Project{Roles: map[model.SecretRole]secretroles.Mapping{
+			model.SecretRoleWarehouse:       {Secret: "warehouse-" + p},
+			model.SecretRoleWarehouseVerify: {Secret: "warehouse-verify-" + p},
+		}}
+	}
+	return m
+}
+
+type rig struct {
+	jobs   *checkjobstest.Fake
+	access *accesstest.Fake
+	ids    *identitytest.Memory
+	s      *startupchecks.Service
+}
+
+func newRig(t *testing.T, engine string, projects ...string) rig {
+	t.Helper()
+	r := rig{jobs: checkjobstest.NewFake(), access: accesstest.NewFake(objects), ids: identitytest.NewRegistered(t, "acme")}
+	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
+		Warehouse: checks.Warehouse{Engine: engine, WorkerID: "w", Images: checks.Images{Worker: "worker@sha256:1",
+			ContinuoDbt: "dbt@sha256:2", Validation: "runtime@sha256:3"}},
+		Roles: roles(projects...), RetryEvery: 30 * time.Millisecond, RecheckEvery: 200 * time.Millisecond},
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+	return r
+}
+
+func (r rig) run(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.s.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+}
+
+func (r rig) firstRun(t *testing.T) {
+	t.Helper()
+	select {
+	case <-r.s.FirstRun():
+	case <-time.After(wait):
+		t.Fatal("the first run of the checks never ended")
+	}
+}
+
+func (r rig) result(c model.WorkerCheck) checks.Result {
+	res, _ := r.s.Board().Result(c)
+	return res
+}
+
+func TestEveryCheckRunsAtStartAndTheWorkerTakesWorkOnceEachPassed(t *testing.T) {
+	r := newRig(t, "postgres", "crm", "sales")
+	r.jobs.Leave(t, "worker-check-left")
+	r.run(t)
+	r.firstRun(t)
+	board := r.s.Board()
+	assert.True(t, board.Proven())
+	for _, res := range board.Results() {
+		assert.True(t, res.Passed, "%s: %s", res.Check, res.Problem)
+		assert.False(t, res.CheckedAt.IsZero())
+		assert.False(t, res.Running)
+	}
+	assert.Empty(t, r.jobs.Left(t), "the check Jobs an earlier worker left are deleted first")
+	var kinds []string
+	for _, ran := range r.jobs.Ran() {
+		kinds = append(kinds, ran.Job.Kind)
+	}
+	assert.ElementsMatch(t, []string{"images", "warehouse-create", "warehouse-0", "warehouse-1", "warehouse-2", "warehouse-drop"}, kinds,
+		"one images Job; the first login builds, each of three other logins reads, the first drops")
+}
+
+func TestAFailedCheckRunsAgainEveryRetryUntilItPasses(t *testing.T) {
+	r := newRig(t, "duckdb", "sales")
+	var pulls atomic.Int32
+	r.jobs.Answer(func(rec recipe.Recipe) checkjobstest.Behaviour {
+		if rec.Job.Kind == "images" && pulls.Add(1) <= 2 {
+			return checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"validation": {Waiting: "ErrImagePull: unauthorized"}}}
+		}
+		return checkjobstest.Behaviour{}
+	})
+	r.run(t)
+	r.firstRun(t)
+	images := r.result(model.WorkerCheckImages)
+	assert.False(t, images.Passed)
+	assert.Contains(t, images.Problem, "cannot pull or start runtime@sha256:3: ErrImagePull: unauthorized")
+	assert.False(t, r.s.Board().Proven())
+	assert.Equal(t, model.WorkerCheckImages, checks.Judge(r.s.Board()).Blocker.Check)
+
+	require.Eventually(t, func() bool { return r.s.Board().Proven() }, wait, 5*time.Millisecond, "the check never passed again")
+	assert.Equal(t, int32(3), pulls.Load(), "the images ran three times: two failed")
+	assert.True(t, r.result(model.WorkerCheckImages).Passed)
+	warehouseRuns := 0
+	for _, ran := range r.jobs.Ran() {
+		if strings.HasPrefix(ran.Job.Kind, "warehouse") {
+			warehouseRuns++
+		}
+	}
+	assert.Equal(t, 2, warehouseRuns, "a check that passed is not run again while another one fails (DuckDB: one Job per login)")
+}
+
+func TestOnceReadyAFailedReCheckIsReportedAndTheWorkerKeepsTakingWork(t *testing.T) {
+	r := newRig(t, "duckdb", "sales")
+	r.run(t)
+	r.firstRun(t)
+	require.True(t, r.s.Board().Proven())
+	r.access.Deny(checks.Access{Verb: "delete", Group: "batch", Resource: "jobs"})
+	require.Eventually(t, func() bool { return !r.result(model.WorkerCheckKubernetesPermissions).Passed }, wait, 5*time.Millisecond,
+		"every check runs again every RecheckEvery")
+	assert.Equal(t, "cannot delete jobs in namespace analytics", r.result(model.WorkerCheckKubernetesPermissions).Problem)
+	assert.True(t, checks.Judge(r.s.Board()).Ready)
+}
+
+func TestRunAgainRunsEveryCheckNowAndSignalsEachStep(t *testing.T) {
+	r := newRig(t, "duckdb", "sales")
+	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
+		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, Roles: roles("sales"), RecheckEvery: time.Hour},
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+	r.run(t)
+	r.firstRun(t)
+	before := r.result(model.WorkerCheckQuota).CheckedAt
+	ran := len(r.jobs.Ran())
+	for drained := false; !drained; {
+		select {
+		case <-r.s.Changed():
+		default:
+			drained = true
+		}
+	}
+	r.access.Quota(t, "team", map[string]int64{"pods": 10}, map[string]int64{"pods": 3})
+	r.s.RunAgain()
+	select {
+	case <-r.s.Changed():
+	case <-time.After(wait):
+		t.Fatal("a run that started was not signalled")
+	}
+	require.Eventually(t, func() bool { return r.result(model.WorkerCheckQuota).CheckedAt.After(before) }, wait, 5*time.Millisecond)
+	assert.Equal(t, "the ResourceQuota team allows 10 pods, and 3 are used by other workloads; the worker offers a Job capacity of 50",
+		r.result(model.WorkerCheckQuota).Problem)
+	require.Eventually(t, func() bool { return len(r.jobs.Ran()) == ran+3 }, wait, 5*time.Millisecond,
+		"the images Job and one reach per login of sales run again")
+}
+
+func TestACreatorThatCannotBuildLeavesTheOtherLoginsToTheReach(t *testing.T) {
+	r := newRig(t, "postgres", "crm", "sales")
+	r.jobs.Answer(func(rec recipe.Recipe) checkjobstest.Behaviour {
+		if rec.Job.Kind == "warehouse-create" {
+			return checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"create": {Exit: 2, Message: "permission denied for database warehouse"}}}
+		}
+		return checkjobstest.Behaviour{}
+	})
+	r.run(t)
+	r.firstRun(t)
+	warehouse := r.result(model.WorkerCheckWarehouse)
+	assert.Equal(t, "the login of crm (warehouse) cannot build a table in the worker's candidate schema "+
+		checks.Warehouse{Tenant: "acme", WorkerID: "w"}.Schema()+": permission denied for database warehouse; "+
+		"whether the logins share the candidate schemas is not checked until the login of crm (warehouse) builds the first table", warehouse.Problem)
+	for _, ran := range r.jobs.Ran() {
+		if strings.HasPrefix(ran.Job.Kind, "warehouse-") && ran.Job.Kind != "warehouse-create" && ran.Job.Kind != "warehouse-drop" {
+			assert.NotEqual(t, "read", ran.Main().Name, "with no table built, %s only reaches", ran.Job.Kind)
+		}
+	}
+	assert.Equal(t, "warehouse-drop", r.jobs.Ran()[len(r.jobs.Ran())-1].Job.Kind, "the schema is dropped after a failed build too")
+}
+
+func TestAKubernetesThatDoesNotAnswerFailsTheChecksThatAskIt(t *testing.T) {
+	r := newRig(t, "duckdb")
+	r.access.Fail(errors.New("connection refused"))
+	r.run(t)
+	r.firstRun(t)
+	assert.Equal(t, "cannot ask Kubernetes what the worker may do: connection refused", r.result(model.WorkerCheckKubernetesPermissions).Problem)
+	assert.Equal(t, "cannot read the ResourceQuotas of namespace analytics: connection refused", r.result(model.WorkerCheckQuota).Problem)
+	assert.True(t, r.result(model.WorkerCheckWarehouse).Passed, "no project maps a warehouse login: nothing to check")
+}
+
+// Every check asked for again before the worker was ready runs to its end
+// before the board is proven: the checks that passed before prove nothing
+// while they run again.
+func TestARunAskedForBeforeTheWorkerIsReadyProvesNothingUntilItEnds(t *testing.T) {
+	r := newRig(t, "duckdb", "sales")
+	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
+		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, Roles: roles("sales"), RetryEvery: time.Hour, RecheckEvery: time.Hour},
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+	r.access.Fail(errors.New("the API server does not answer"))
+	r.run(t)
+	r.firstRun(t)
+	require.False(t, r.s.Board().Proven())
+	require.True(t, r.result(model.WorkerCheckImages).Passed)
+
+	r.access.Fail(nil)
+	release := r.jobs.Hold()
+	t.Cleanup(release)
+	r.jobs.Answer(func(rec recipe.Recipe) checkjobstest.Behaviour {
+		if rec.Job.Kind == "images" {
+			return checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"validation": {Waiting: "ErrImagePull: unauthorized"}}}
+		}
+		return checkjobstest.Behaviour{}
+	})
+	r.s.RunAgain()
+	require.Eventually(t, func() bool {
+		return r.result(model.WorkerCheckKubernetesPermissions).Passed && r.result(model.WorkerCheckQuota).Passed
+	}, wait, 5*time.Millisecond, "the checks that ask Kubernetes never passed again")
+	assert.True(t, r.result(model.WorkerCheckImages).Running)
+	assert.False(t, r.s.Board().Proven(), "the images run again: their earlier pass proves nothing")
+
+	release()
+	require.Eventually(t, func() bool { return !r.result(model.WorkerCheckImages).Running }, wait, 5*time.Millisecond)
+	assert.False(t, r.result(model.WorkerCheckImages).Passed)
+	assert.False(t, r.s.Board().Proven(), "the images failed in the run asked for")
+}
+
+// The warehouse check builds in the candidate schema of the worker's tenant,
+// which the worker's certificate names, so the workers of two tenants that
+// share a warehouse never drop each other's.
+func TestTheWarehouseCheckBuildsInTheSchemaOfTheWorkersTenant(t *testing.T) {
+	r := newRig(t, "postgres", "crm", "sales")
+	r.run(t)
+	r.firstRun(t)
+	require.True(t, r.result(model.WorkerCheckWarehouse).Passed, r.result(model.WorkerCheckWarehouse).Problem)
+	var schemas []string
+	for _, ran := range r.jobs.Ran() {
+		if ran.Job.Kind != "warehouse-create" {
+			continue
+		}
+		for _, e := range ran.Main().Env {
+			if e.Name == "DBT_TARGET_SCHEMA" {
+				schemas = append(schemas, e.Value)
+			}
+		}
+	}
+	assert.Equal(t, []string{checks.Warehouse{Tenant: "acme", WorkerID: "w"}.Schema()}, schemas)
+}
+
+// A worker that has not registered yet knows no tenant: its warehouse check
+// waits for the certificate, and runs once the worker registered.
+func TestTheWarehouseCheckWaitsForTheWorkersCertificate(t *testing.T) {
+	r := newRig(t, "duckdb", "sales")
+	r.ids = &identitytest.Memory{}
+	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
+		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, Roles: roles("sales"), RetryEvery: time.Hour, RecheckEvery: time.Hour,
+		IdentityPoll: 5 * time.Millisecond, IdentityWait: time.Minute},
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+	registered := identitytest.Registered(t, "acme")
+	r.run(t)
+	time.Sleep(50 * time.Millisecond)
+	assert.True(t, r.result(model.WorkerCheckWarehouse).Running, "the check waits for the certificate")
+	require.NoError(t, r.ids.Save(context.Background(), registered))
+	r.firstRun(t)
+	assert.True(t, r.result(model.WorkerCheckWarehouse).Passed, r.result(model.WorkerCheckWarehouse).Problem)
+}
+
+// A worker that has registered by no end of the wait fails its warehouse
+// check, naming why, and runs it again at the next retry.
+func TestAWorkerThatHasNotRegisteredFailsTheWarehouseCheck(t *testing.T) {
+	r := newRig(t, "duckdb", "sales")
+	r.ids = &identitytest.Memory{}
+	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
+		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, Roles: roles("sales"), RetryEvery: time.Hour, RecheckEvery: time.Hour,
+		IdentityPoll: 5 * time.Millisecond, IdentityWait: 30 * time.Millisecond},
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+	r.run(t)
+	r.firstRun(t)
+	warehouse := r.result(model.WorkerCheckWarehouse)
+	assert.False(t, warehouse.Passed)
+	assert.Equal(t, "the worker has no certificate yet: it checks the warehouse once it registered with execution-controller", warehouse.Problem)
+	assert.True(t, r.result(model.WorkerCheckImages).Passed, "the other checks run as before")
+}

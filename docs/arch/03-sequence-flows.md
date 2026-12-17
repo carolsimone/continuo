@@ -1766,6 +1766,8 @@ sequenceDiagram
 - Every 100 to 120 minutes, and when the instance shuts down (spread over a few seconds), execution-controller sends Leave; the worker closes the stream and connects again after the delay Leave names, perhaps to another instance.
 - A connection counts one disconnect for why it ended (`missed_heartbeats`, `worker_closed`, `shutdown`, `connection_max_age`, `worker_removed`, `stopped_reading`, `replaced` or `error`; once Leave was sent, the Leave's reason), whether or not a newer connection took the lease since; only the older connection of a takeover, and a connection that ended before Welcome, count none.
   Every execution-controller instance exports these rows as the workers' metrics, and the ui's workers page reads them through the internal port.
+- The worker reports the last result of each of its checks in Hello and whenever one changes; execution-controller stores them (`worker_connections.checks`), and a worker whose start-up checks have not all passed at once since it started refuses every Run `not_ready` (see "Start-up checks" in `components/worker.md`).
+  A person's request from the workers page (`RunWorkerChecks`) is written to `worker_check_requests`, whose notification wakes every instance; the one that holds the worker's lease sends it `RunChecks`, now or at its next connection.
 - A worker removed by a row in `worker_removals` loses its connection within moments, through the insert's notification, and its next connection, registration and renewal are refused `worker_removed`.
 
 ## 16. The Worker's Lease Moves to a Newer Connection

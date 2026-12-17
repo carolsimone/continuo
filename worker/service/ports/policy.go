@@ -22,15 +22,11 @@ type Policy interface {
 // worker reads the file from, for a person, such as "ConfigMap
 // continuo-worker-policy, key policy.yaml". While it lasts the worker is not
 // ready: it refuses every Run as not_ready, naming the problem, and its check
-// results name the check PolicyCheck.
+// results name the check policy_file (model.WorkerCheckPolicyFile).
 type PolicyError struct {
 	Source string
 	Err    error
 }
-
-// PolicyCheck is the name of the check of the policy file in the worker's
-// check results and on its /ready endpoint.
-const PolicyCheck = "policy_file"
 
 func (e *PolicyError) Error() string {
 	if e.Err == nil {

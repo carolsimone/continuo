@@ -29,7 +29,9 @@ import (
 // roles mounted read-only where mask reads it; and the worker writes every
 // full log into the customer's bucket, names it on the exit record
 // (customer_log), hands execution-controller only a failed attempt's log, and
-// sends a log from the bucket when execution-controller asks (ReadLog). It
+// sends a log from the bucket when execution-controller asks (ReadLog); and
+// the worker reports the last result of each of its checks (CheckResults'
+// results) and runs them again when execution-controller asks (RunChecks). It
 // refuses a worker that speaks only version 1 (which acts on no intent),
 // version 2 (which sends no snapshot), version 3 (which does not act on
 // StopRun, so a cancelled run's Jobs would keep running), version 4 (which
@@ -52,13 +54,15 @@ import (
 // it would refuse every recipe that runs under mask, or run mask with no
 // secret to mask) or version 13 (which hands over every attempt's log and
 // none of the bucket's, so continuo would keep succeeded logs and could show
-// none from the customer's bucket). A change to
+// none from the customer's bucket) or version 14 (which reports only its
+// first failed check and runs no check when asked, so the worker page would
+// show none of its checks and its button would do nothing). A change to
 // the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 14
+const ProtocolVersion uint32 = 15
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.

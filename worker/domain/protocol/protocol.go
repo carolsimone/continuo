@@ -8,6 +8,7 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 )
 
 // Hello is the worker's first message on the control stream.
@@ -25,14 +26,16 @@ type Hello struct {
 
 // CheckResults is what the worker reports about itself, in Hello and after
 // Welcome whenever it changes from what it last told the connection: its
-// readiness, the first start-up check that failed, and its clock offset (its
-// clock minus execution-controller's database clock; ClockOffsetKnown is
-// false until it has measured one).
+// readiness, the first check that keeps it from taking work (a worker_check
+// word, empty while it is ready), its clock offset (its clock minus
+// execution-controller's database clock; ClockOffsetKnown is false until it
+// has measured one), and the last result of each check, in vocabulary order.
 type CheckResults struct {
 	Ready            bool
 	FailedCheck      string
 	ClockOffset      time.Duration
 	ClockOffsetKnown bool
+	Results          []checks.Result
 }
 
 // Heartbeat is sent by each side every heartbeat interval. From
@@ -185,6 +188,9 @@ type Incoming struct {
 	Certificate *Certificate
 	Leave       *Leave
 	ReadLog     *ReadLog
+	// RunChecks is set when execution-controller asks the worker to run
+	// every check again now (a person asked on the worker page).
+	RunChecks bool
 }
 
 // ReadLog asks the worker for the full log of one attempt, which lies in the

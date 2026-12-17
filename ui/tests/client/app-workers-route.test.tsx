@@ -15,7 +15,7 @@ describe('App routes', () => {
         : url.includes('/api/workers')
           ? { workers: [{ tenant_id: 'default', worker_id: 'worker', connected: true, from_address: '', version: '',
               clock_offset_seconds: null, held_by_instance: '', ready: true, failed_check: '', takeovers: 0,
-              connected_since: null, disconnected_since: null, renewed_at: null }], read_at: null }
+              connected_since: null, disconnected_since: null, renewed_at: null, checks: [] }], read_at: null }
           : { chatBridgeEnabled: false };
       return new Response(JSON.stringify(body), { status: 200 });
     }));

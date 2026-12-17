@@ -84,14 +84,33 @@ func scale(t *testing.T, ctx context.Context, deployment string, replicas int) {
 }
 
 // scaleBackToOneWhenDone scales the Deployment back to one replica once the
-// test ends, whatever it scaled it to.
+// test ends, whatever it scaled it to, and waits until its pod is Ready: a
+// worker pod is Ready once its start-up checks passed, so the next test finds
+// a worker that takes work.
 func scaleBackToOneWhenDone(t *testing.T, deployment string) {
 	t.Helper()
 	t.Cleanup(func() {
 		if out, err := kubectlOut(context.Background(), "scale", "deployment/"+deployment, "--replicas=1"); err != nil {
 			t.Logf("scale %s back to one replica: %v: %s", deployment, err, out)
 		}
+		rolledOutWhenDone(deployment)
 	})
+}
+
+// rolledOutWhenDone waits, at most 5 minutes, until the Deployment's pod is
+// Ready, and logs when it is not.
+func rolledOutWhenDone(deployment string) {
+	if out, err := kubectlOut(context.Background(), "rollout", "status", "deployment/"+deployment, "--timeout=300s"); err != nil {
+		fmt.Printf("the pod of %s is not Ready after the test: %v: %s\n", deployment, err, out)
+	}
+}
+
+// workerReadyWhenDone waits, once the test ends, until the worker's pod is
+// Ready: a test that restarted the worker leaves the next test a worker whose
+// start-up checks passed.
+func workerReadyWhenDone(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() { rolledOutWhenDone("worker") })
 }
 
 // workerPods names the worker's pods.
@@ -198,6 +217,7 @@ func TestE2E_Worker_ARestartedWorkerPodAdoptsItsJobs(t *testing.T) {
 	before := workerPods(t, ctx)
 	require.Len(t, before, 1)
 
+	workerReadyWhenDone(t)
 	out, err := kubectlOut(ctx, "delete", "pod", "-l", "app=worker", "--wait=true")
 	require.NoError(t, err, out)
 	back := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
@@ -452,6 +472,7 @@ func TestE2E_Worker_AnUnansweredRunFailsWorkerOfflineAndItsRetryWaitsForTheStop(
 		if out, err := postToProxyControl(context.Background(), "release"); err != nil {
 			t.Logf("release the proxy: %v: %s", err, out)
 		}
+		defer rolledOutWhenDone("worker")
 		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
 			t.Logf("scale the worker back to one replica: %v: %s", err, out)
 		}

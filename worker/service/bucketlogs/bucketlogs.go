@@ -30,8 +30,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
@@ -83,11 +85,15 @@ type Service struct {
 	onDisk    map[string]bool
 	uploading map[string]bool
 	// problem is why the bucket check fails, nil while it passes;
-	// failedAt is when it last failed.
-	problem  error
-	failedAt time.Time
-	changed  chan struct{}
-	wake     chan struct{}
+	// failedAt is when it last failed, and checkedAt when it last ran or a
+	// write was refused (zero until then).
+	problem   error
+	failedAt  time.Time
+	checkedAt time.Time
+	changed   chan struct{}
+	wake      chan struct{}
+	// again holds a person's ask to run the check again now.
+	again chan struct{}
 }
 
 var (
@@ -127,7 +133,7 @@ type copyOf struct {
 func New(cfg Config, logs ports.LogFollower, bucket ports.LogBucket, spool ports.LogSpool, logger *slog.Logger) *Service {
 	return &Service{cfg: cfg.withDefaults(), logs: logs, bucket: bucket, spool: spool, logger: logger, problem: errNotChecked,
 		attempts: map[string]*copies{}, released: map[string]time.Time{}, onDisk: map[string]bool{}, uploading: map[string]bool{},
-		changed: make(chan struct{}, 1), wake: make(chan struct{}, 1)}
+		changed: make(chan struct{}, 1), wake: make(chan struct{}, 1), again: make(chan struct{}, 1)}
 }
 
 // Key is the key of the log of an attempt's container in the bucket, under
@@ -256,15 +262,31 @@ func (s *Service) forget(attemptID string) {
 	s.released[attemptID] = now
 }
 
-// Name implements ports.Check.
-func (s *Service) Name() string { return ports.BucketCheck }
-
-// Problem implements ports.Check: why the bucket cannot be written, nil
-// while the last check passed and no write failed since.
+// Problem is why the bucket cannot be written, nil while the last check
+// passed and no write failed since.
 func (s *Service) Problem() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.problem
+}
+
+// Result implements ports.Check: the check log_bucket, failed while Problem
+// says why, with when it last ran or a write was refused.
+func (s *Service) Result() checks.Result {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.problem != nil {
+		return checks.Fail(model.WorkerCheckLogBucket, s.problem.Error(), s.checkedAt)
+	}
+	return checks.Pass(model.WorkerCheckLogBucket, s.checkedAt)
+}
+
+// RunAgain implements ports.Check: Run runs the check again at once.
+func (s *Service) RunAgain() {
+	select {
+	case s.again <- struct{}{}:
+	default:
+	}
 }
 
 // Changed implements ports.Check.
@@ -286,13 +308,15 @@ func (s *Service) Run(ctx context.Context) {
 	s.check(ctx)
 	tick := time.NewTicker(min(s.cfg.RetryWait, s.cfg.CheckEvery))
 	defer tick.Stop()
+	asked := false
 	for {
 		s.mu.Lock()
 		failing, due := s.problem != nil, time.Since(s.failedAt) >= s.cfg.CheckEvery
 		s.mu.Unlock()
-		if failing && due {
+		if asked || (failing && due) {
 			s.check(ctx)
 		}
+		asked = false
 		if s.Problem() == nil {
 			s.uploadAll(ctx)
 		}
@@ -301,6 +325,8 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-tick.C:
 		case <-s.wake:
+		case <-s.again:
+			asked = true
 		}
 	}
 }
@@ -315,27 +341,29 @@ func (s *Service) check(ctx context.Context) {
 	}
 	if err != nil {
 		s.logger.Error("The customer's bucket cannot be written; the worker is not ready and keeps logs on its own disk",
-			"check", ports.BucketCheck, "problem", err.Error())
+			"check", string(model.WorkerCheckLogBucket), "problem", err.Error())
 	}
-	s.setProblem(err)
+	s.setProblem(err, true)
 }
 
-// setProblem keeps err as the check's problem and signals a change.
-func (s *Service) setProblem(err error) {
+// setProblem keeps err as the check's problem, and signals a change when the
+// problem changed or, ran being true, the check ran: a check that ran again
+// shows its new time even when its result is the same.
+func (s *Service) setProblem(err error, ran bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before := s.problem
-	s.problem = err
+	s.problem, s.checkedAt = err, time.Now()
 	if err != nil {
-		s.failedAt = time.Now()
+		s.failedAt = s.checkedAt
 	}
-	if (before == nil) != (err == nil) || (before != nil && err != nil && before.Error() != err.Error()) {
+	if ran || (before == nil) != (err == nil) || (before != nil && err != nil && before.Error() != err.Error()) {
 		select {
 		case s.changed <- struct{}{}:
 		default:
 		}
-		if err == nil {
-			s.logger.Info("The customer's bucket takes writes again", "check", ports.BucketCheck)
+		if err == nil && before != nil {
+			s.logger.Info("The customer's bucket takes writes again", "check", string(model.WorkerCheckLogBucket))
 		}
 	}
 }
@@ -381,7 +409,7 @@ func (s *Service) upload(ctx context.Context, key string) error {
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			s.setProblem(err)
+			s.setProblem(err, false)
 		}
 		return err
 	}
@@ -440,7 +468,7 @@ func (s *Service) follow(ctx context.Context, cp *copyOf) {
 	}
 	s.logger.Warn("The customer's bucket refused a log; the worker keeps it on its own disk until the bucket takes it",
 		"location", s.bucket.Location(cp.key), "error", err)
-	s.setProblem(fmt.Errorf("cannot write %s: %w", s.bucket.Location(cp.key), err))
+	s.setProblem(fmt.Errorf("cannot write %s: %w", s.bucket.Location(cp.key), err), false)
 	s.toDisk(ctx, cp)
 }
 

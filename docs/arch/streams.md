@@ -565,7 +565,10 @@ stream:
   `worker_offline`, `infra`, or as stopped when a stop was asked for),
   `clock_off` (the worker's clock is more than 10 seconds off the database's,
   read as `worker_not_ready`, `infra`, or as stopped when a stop was asked
-  for), `not_ready` (the worker has no policy file that reads, read as
+  for), `not_ready` (one of the worker's checks keeps it from work: a
+  start-up check that failed before every start-up check had passed at
+  once since the worker started, its customer's bucket or its policy
+  file, the text naming the `worker_check`, read as
   `worker_not_ready`, `infra`, or as stopped when a stop was asked for),
   `image_without_digest` (an image of the recipe is named by no
   sha256 digest), `image_not_allowed` (an image of the recipe lies under none
@@ -589,6 +592,16 @@ stream:
   read as `recipe_refused`).
   It travels as `refusal` on the `Exit` message whose ending is
   `refused`.
+- **`worker_check`** (`model.WorkerCheck`) — one of the checks a worker
+  reports about itself: the start-up checks `kubernetes_permissions`,
+  `images`, `warehouse` and `quota`, each of which keeps the worker from
+  work until every one has passed at once since it started, and
+  `log_bucket`, `policy_file` and `clock`, which keep it from work whenever
+  they fail; declaration order is the order the worker lists them in and
+  the first failed one is the check a `not_ready` refusal names.
+  It travels as `check` on each `CheckResult` of the worker protocol's
+  `CheckResults` and as `failed_check`, and execution-controller exports it
+  as the label `check` of `continuo_worker_check`.
 - **`worker_file_state`** (`model.WorkerFileState`) — what became of one file an attempt's recipe names: for an input the worker stages into the pod, `staged`, `absent` (the store holds no file where execution-controller keeps it: the Job runs without an optional input and does not start without a required one), `refused` (the worker refused it because it does not match its stamp, `stamp_mismatch`: the Job runs without an optional one and does not start without a required one) or `failed` (the worker or execution-controller could not be reached in time, or the file could not be written); for an output it stages out of the pod, `stored` (execution-controller stored it where it keeps it) or `missing` (the containers did not write it, the stage-out step did not run, or storing it took longer than the wait).
   It travels as `state` on each `FileEnd` of the `Exit` message, and execution-controller records a dbt task's parse cache from it.
 

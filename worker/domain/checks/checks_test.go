@@ -1,0 +1,216 @@
+package checks_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/worker/domain/checks"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var at = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+
+func passAll(b *checks.Board) {
+	for _, c := range checks.StartUpChecks() {
+		b.End(checks.Pass(c, at))
+	}
+}
+
+func TestANewBoardHoldsEveryStartUpCheckNotCheckedYet(t *testing.T) {
+	b := checks.NewBoard()
+	require.Len(t, b.Results(), 4)
+	for i, c := range checks.StartUpChecks() {
+		r := b.Results()[i]
+		assert.Equal(t, c, r.Check)
+		assert.False(t, r.Passed)
+		assert.Equal(t, checks.NotCheckedYet, r.Problem)
+		assert.True(t, r.CheckedAt.IsZero())
+	}
+	assert.False(t, b.Proven())
+	report := checks.Judge(b)
+	assert.False(t, report.Ready)
+	assert.Equal(t, model.WorkerCheckKubernetesPermissions, report.Blocker.Check, "the first check in vocabulary order is named")
+}
+
+func TestTheWorkerTakesNoWorkUntilEveryStartUpCheckPassedAtOnce(t *testing.T) {
+	b := checks.NewBoard()
+	b.End(checks.Pass(model.WorkerCheckKubernetesPermissions, at))
+	b.End(checks.Pass(model.WorkerCheckImages, at))
+	b.End(checks.Fail(model.WorkerCheckWarehouse, "the login of sales (warehouse) cannot reach the warehouse", at))
+	b.End(checks.Pass(model.WorkerCheckQuota, at))
+
+	report := checks.Judge(b)
+	assert.False(t, report.Ready)
+	assert.Equal(t, model.WorkerCheckWarehouse, report.Blocker.Check)
+	assert.Contains(t, report.Blocker.Problem, "cannot reach the warehouse")
+
+	// The warehouse passes while the images fail: not every check passed at
+	// once, so the worker still takes no work.
+	b.End(checks.Fail(model.WorkerCheckImages, "cannot pull x", at))
+	b.End(checks.Pass(model.WorkerCheckWarehouse, at))
+	assert.False(t, b.Proven())
+	assert.Equal(t, model.WorkerCheckImages, checks.Judge(b).Blocker.Check)
+
+	b.End(checks.Pass(model.WorkerCheckImages, at))
+	assert.True(t, b.Proven())
+	assert.True(t, checks.Judge(b).Ready)
+}
+
+func TestAFailedReCheckIsReportedWhileTheWorkerKeepsTakingWork(t *testing.T) {
+	b := checks.NewBoard()
+	passAll(&b)
+	b.Begin(model.WorkerCheckWarehouse)
+	b.End(checks.Fail(model.WorkerCheckWarehouse, "the login of crm (warehouse) cannot reach the warehouse", at))
+
+	report := checks.Judge(b)
+	assert.True(t, report.Ready, "a start-up check that failed after the worker was ready does not stop work")
+	assert.Zero(t, report.Blocker)
+	failed := report.Results[2]
+	assert.Equal(t, model.WorkerCheckWarehouse, failed.Check)
+	assert.False(t, failed.Passed)
+	assert.Contains(t, failed.Problem, "crm")
+	assert.Equal(t, []model.WorkerCheck{model.WorkerCheckWarehouse}, b.Failed())
+}
+
+func TestTheBucketThePolicyFileAndTheClockStopWorkWheneverTheyFail(t *testing.T) {
+	b := checks.NewBoard()
+	passAll(&b)
+	for _, c := range []model.WorkerCheck{model.WorkerCheckLogBucket, model.WorkerCheckPolicyFile, model.WorkerCheckClock} {
+		report := checks.Judge(b, checks.Fail(c, "broken", at))
+		assert.False(t, report.Ready, "%s", c)
+		assert.Equal(t, c, report.Blocker.Check)
+	}
+}
+
+func TestResultsAreListedInVocabularyOrder(t *testing.T) {
+	b := checks.NewBoard()
+	passAll(&b)
+	report := checks.Judge(b, checks.Pass(model.WorkerCheckClock, at), checks.Pass(model.WorkerCheckLogBucket, at),
+		checks.Pass(model.WorkerCheckPolicyFile, at))
+	var got []model.WorkerCheck
+	for _, r := range report.Results {
+		got = append(got, r.Check)
+	}
+	assert.Equal(t, model.WorkerChecks(), got)
+}
+
+func TestARunningCheckKeepsItsLastResult(t *testing.T) {
+	b := checks.NewBoard()
+	passAll(&b)
+	b.Begin(model.WorkerCheckImages)
+	r := b.Results()[1]
+	assert.True(t, r.Running)
+	assert.True(t, r.Passed, "the last result stays while the check runs again")
+	b.End(checks.Pass(model.WorkerCheckImages, at.Add(time.Minute)))
+	r = b.Results()[1]
+	assert.False(t, r.Running)
+	assert.Equal(t, at.Add(time.Minute), r.CheckedAt)
+}
+
+func TestACloneSharesNothing(t *testing.T) {
+	b := checks.NewBoard()
+	c := b.Clone()
+	passAll(&c)
+	assert.False(t, b.Proven())
+	assert.True(t, c.Proven())
+}
+
+func TestAProvenBoardHoldsNoCheck(t *testing.T) {
+	b := checks.ProvenBoard()
+	assert.Empty(t, b.Results())
+	assert.True(t, checks.Judge(b).Ready)
+}
+
+func TestARefusalNamesTheCheckAndItsProblem(t *testing.T) {
+	assert.Equal(t, "worker not ready, check warehouse failed: the login of sales (warehouse) cannot reach the warehouse: refused",
+		checks.RefusalText(checks.Fail(model.WorkerCheckWarehouse, "the login of sales (warehouse) cannot reach the warehouse: refused", at)))
+	assert.Equal(t, "worker not ready, check images has not run to its end yet",
+		checks.RefusalText(checks.NewBoard().Results()[1]))
+}
+
+// The policy file check passes while the worker holds a file it can follow,
+// and fails naming why it holds none.
+func TestThePolicyFileCheckNamesWhyTheWorkerHoldsNoFile(t *testing.T) {
+	assert.Equal(t, checks.Pass(model.WorkerCheckPolicyFile, time.Time{}), checks.PolicyFile(nil))
+	assert.Equal(t, checks.Fail(model.WorkerCheckPolicyFile, "the policy file is not signed by the tenant's key", time.Time{}),
+		checks.PolicyFile(errors.New("the policy file is not signed by the tenant's key")))
+}
+
+// Blocker names the same check Judge does, in every state of the board and
+// the other checks, so the attempt owner refuses a Run for the check the
+// connector reports.
+func TestTheBlockerIsTheCheckJudgeNames(t *testing.T) {
+	failedWarehouse := checks.NewBoard()
+	passAll(&failedWarehouse)
+	failedWarehouse.End(checks.Fail(model.WorkerCheckWarehouse, "cannot reach", at))
+	halfChecked := checks.NewBoard()
+	halfChecked.End(checks.Pass(model.WorkerCheckKubernetesPermissions, at))
+	halfChecked.End(checks.Fail(model.WorkerCheckQuota, "no room", at))
+	for name, tc := range map[string]struct {
+		board  checks.Board
+		others []checks.Result
+		want   model.WorkerCheck
+	}{
+		"a new board":                         {board: checks.NewBoard(), want: model.WorkerCheckKubernetesPermissions},
+		"a board checked in part":             {board: halfChecked, want: model.WorkerCheckImages},
+		"a ready worker whose re-check fails": {board: failedWarehouse},
+		"a ready worker whose bucket fails": {board: failedWarehouse, others: []checks.Result{
+			checks.Pass(model.WorkerCheckPolicyFile, at), checks.Fail(model.WorkerCheckLogBucket, "denied", at)}, want: model.WorkerCheckLogBucket},
+		"a start-up check before the clock": {board: halfChecked, others: []checks.Result{
+			checks.Fail(model.WorkerCheckClock, "off", at)}, want: model.WorkerCheckImages},
+		"a proven board with no checks": {board: checks.ProvenBoard(), others: []checks.Result{
+			checks.Fail(model.WorkerCheckPolicyFile, "missing", at)}, want: model.WorkerCheckPolicyFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			blocker, blocked := checks.Blocker(tc.board, tc.others...)
+			report := checks.Judge(tc.board, tc.others...)
+			assert.Equal(t, tc.want, blocker.Check)
+			assert.Equal(t, tc.want != "", blocked)
+			assert.Equal(t, report.Blocker, blocker)
+			assert.Equal(t, !report.Ready, blocked)
+		})
+	}
+}
+
+// The attempt owner judges every Run, so Blocker allocates nothing.
+func TestTheBlockerAllocatesNothing(t *testing.T) {
+	b := checks.NewBoard()
+	passAll(&b)
+	bucket, policy := checks.Pass(model.WorkerCheckLogBucket, at), checks.PolicyFile(nil)
+	allocs := testing.AllocsPerRun(100, func() {
+		if _, blocked := checks.Blocker(b, bucket, policy); blocked {
+			t.Fatal("a proven board with passing checks blocks nothing")
+		}
+	})
+	assert.Zero(t, allocs)
+}
+
+// A check that runs again keeps its last result, but the board is not proven
+// while it runs: a full re-check before the worker was ready proves the
+// board only once every check of it ended and passed.
+func TestTheBoardIsNotProvenWhileAStartUpCheckRuns(t *testing.T) {
+	b := checks.NewBoard()
+	for _, c := range checks.StartUpChecks() {
+		if c == model.WorkerCheckWarehouse {
+			b.End(checks.Fail(c, "cannot reach", at))
+			continue
+		}
+		b.End(checks.Pass(c, at))
+	}
+	require.False(t, b.Proven())
+	for _, c := range checks.StartUpChecks() {
+		b.Begin(c)
+	}
+	b.End(checks.Pass(model.WorkerCheckWarehouse, at))
+	assert.False(t, b.Proven(), "the other checks run again: their last passes prove nothing")
+	b.End(checks.Pass(model.WorkerCheckKubernetesPermissions, at))
+	b.End(checks.Fail(model.WorkerCheckImages, "cannot pull x", at))
+	b.End(checks.Pass(model.WorkerCheckQuota, at))
+	assert.False(t, b.Proven())
+	b.Begin(model.WorkerCheckImages)
+	b.End(checks.Pass(model.WorkerCheckImages, at))
+	assert.True(t, b.Proven())
+}

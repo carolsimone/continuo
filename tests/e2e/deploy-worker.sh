@@ -167,10 +167,12 @@ deploy_worker default default
 deploy_worker "${E2E_SECOND_TENANT}" "${E2E_SECOND_TENANT}"
 
 # `rollout status` returns once the new pod is Ready and the old one is gone,
-# so no test reads a worker pod that is stopping.
+# so no test reads a worker pod that is stopping. A worker pod is Ready once
+# every start-up check has passed: its first run starts check Jobs (the images,
+# and one per warehouse login of every project), so the wait allows for them.
 for ns in default "${E2E_SECOND_TENANT}"; do
-    log_info "Waiting for the worker's rollout in ${ns} to complete (timeout: 120s)..."
-    kubectl rollout status deployment/worker -n "${ns}" --timeout=120s || {
+    log_info "Waiting for the worker's rollout in ${ns} to complete (timeout: 300s)..."
+    kubectl rollout status deployment/worker -n "${ns}" --timeout=300s || {
         log_error "the worker's rollout in ${ns} did not complete"
         kubectl logs -l app=worker -n "${ns}" --tail=50 || true
         exit 1

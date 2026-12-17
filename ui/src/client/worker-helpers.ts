@@ -1,3 +1,5 @@
+import type { WorkerCheck } from '../server/generated/vocabulary.gen';
+
 // The clock offset past which the worker warns, in its log, that its clock is
 // off (the worker's clockOffsetWarning).
 const CLOCK_OFFSET_LIMIT_SECONDS = 10;
@@ -21,4 +23,50 @@ export function clockOffsetOff(offset: number | null): boolean {
 // build that is no release.
 export function versionText(version: string): string {
   return version || 'not a release build';
+}
+
+// CHECK_LABELS name each check of the worker_check vocabulary for a person.
+const CHECK_LABELS: Record<WorkerCheck, string> = {
+  kubernetes_permissions: 'Kubernetes permissions',
+  images: 'Images',
+  warehouse: 'Warehouse logins',
+  quota: 'Namespace quota',
+  log_bucket: 'Customer bucket',
+  policy_file: 'Policy file',
+  clock: 'Clock',
+};
+
+// checkLabel is a check's name for a person, the vocabulary word itself for
+// a check this ui does not know.
+export function checkLabel(check: string): string {
+  return CHECK_LABELS[check as WorkerCheck] ?? check;
+}
+
+// START_UP_CHECKS are the start-up checks: they keep the worker from taking
+// work until every one of them has passed at once since the worker started.
+const START_UP_CHECKS: ReadonlySet<string> = new Set<WorkerCheck>(['kubernetes_permissions', 'images', 'warehouse', 'quota']);
+
+// WATCHED_CHECKS are the checks the worker watches rather than runs: they
+// have no time of a last run.
+const WATCHED_CHECKS: ReadonlySet<string> = new Set<WorkerCheck>(['policy_file', 'clock']);
+
+// checkState is the word a check's result shows: running, passed, failed or
+// not run yet (a check that failed with no time has not ended a run).
+export function checkState(c: { passed: boolean; running: boolean; checked_at: string | null; problem: string }, watched: boolean): string {
+  if (c.running) return 'Running';
+  if (c.passed) return 'Passed';
+  if (c.checked_at === null && !watched) return 'Not run yet';
+  return 'Failed';
+}
+
+// isWatched reports whether the worker watches a check rather than runs it:
+// the policy file and the clock, which have no time of a last run.
+export function isWatched(check: string): boolean {
+  return WATCHED_CHECKS.has(check);
+}
+
+// isStartUpCheck reports whether a check is a start-up check, whose failure
+// stops no work once every start-up check has passed at once.
+export function isStartUpCheck(check: string): boolean {
+  return START_UP_CHECKS.has(check);
 }

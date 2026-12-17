@@ -65,6 +65,14 @@ export interface MockSchedule {
 
 // One worker's connection as execution-controller's WorkerQuery answers it.
 // clockOffsetSeconds is null for a worker that has not reported one.
+// MockCheck is the last result of one of a mock worker's checks.
+export interface MockCheck {
+  check: string;
+  passed: boolean;
+  problem: string;
+  checkedAt: Date | null;
+}
+
 export interface MockWorker {
   tenantId: string;
   workerId: string;
@@ -77,6 +85,19 @@ export interface MockWorker {
   heldByInstance: string;
   takeovers: number;
   renewedAt: Date;
+  ready: boolean;
+  failedCheck: string;
+  checks: MockCheck[];
+}
+
+// checksOf is the results of every check of the worker_check vocabulary,
+// each passed at at, except those failing names with its problem.
+function checksOf(at: Date, failing: Record<string, string> = {}): MockCheck[] {
+  return ['kubernetes_permissions', 'images', 'warehouse', 'quota', 'log_bucket', 'policy_file', 'clock'].map((check) => {
+    const watched = check === 'policy_file' || check === 'clock';
+    const problem = failing[check] ?? '';
+    return { check, passed: problem === '', problem, checkedAt: watched ? null : at };
+  });
 }
 
 export interface MockState {
@@ -317,18 +338,32 @@ function buildWorkers(now: number): MockWorker[] {
       connectedSince: new Date(now - 3 * HOUR), disconnectedSince: null,
       fromAddress: '10.20.0.7:41234', version: '0.27.0', clockOffsetSeconds: 0.4,
       heldByInstance: 'execution-controller-0', takeovers: 0, renewedAt: new Date(now - 5_000),
+      ready: true, failedCheck: '', checks: checksOf(new Date(now - 2 * HOUR)),
+    },
+    {
+      tenantId: 'acme', workerId: 'reporting', connected: true,
+      connectedSince: new Date(now - 4 * MINUTE), disconnectedSince: null,
+      fromAddress: '10.20.0.8:41301', version: '0.27.0', clockOffsetSeconds: -0.2,
+      heldByInstance: 'execution-controller-1', takeovers: 0, renewedAt: new Date(now - 7_000),
+      ready: false, failedCheck: 'warehouse', checks: checksOf(new Date(now - 30_000), {
+        warehouse: 'the login of crm (warehouse_verify) cannot build a table in candidate schema _candidate_worker_reporting that reads ' +
+          'the table the login of crm (warehouse) built there, so the logins do not share the candidate schemas ' +
+          '(the grant of deploy/WAREHOUSE-LOGINS.md): permission denied for schema _candidate_worker_reporting',
+      }),
     },
     {
       tenantId: 'acme', workerId: 'finance', connected: false,
       connectedSince: new Date(now - DAY), disconnectedSince: new Date(now - 40 * MINUTE),
       fromAddress: '10.20.0.9:50112', version: '0.26.1', clockOffsetSeconds: null,
       heldByInstance: '', takeovers: 0, renewedAt: new Date(now - 40 * MINUTE),
+      ready: true, failedCheck: '', checks: checksOf(new Date(now - DAY)),
     },
     {
       tenantId: 'globex', workerId: 'warehouse', connected: false,
       connectedSince: new Date(now - 2 * HOUR), disconnectedSince: null,
       fromAddress: '172.16.4.2:39001', version: '', clockOffsetSeconds: -12.3,
       heldByInstance: '', takeovers: 1, renewedAt: new Date(now - 3 * MINUTE),
+      ready: false, failedCheck: 'clock', checks: [],
     },
   ];
 }

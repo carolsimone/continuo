@@ -17,9 +17,11 @@ import (
 	"testing"
 	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/connector"
@@ -497,4 +499,35 @@ func TestTheClockOffsetCrossesTheCarrier(t *testing.T) {
 	assert.Equal(t, "clock", f.checks[0].GetFailedCheck())
 	assert.Equal(t, 12*time.Second, f.checks[0].GetClockOffset().AsDuration())
 	assert.Nil(t, f.checks[1].GetClockOffset(), "an offset not measured yet is unset")
+}
+
+// The last result of each check reaches execution-controller with every
+// field, its time unset while it has not run; RunChecks reaches the worker.
+func TestCheckResultsAndRunChecksCrossTheCarrier(t *testing.T) {
+	f := startFakeEC(t)
+	f.afterWelcome = []*workerv1.ToWorker{{Protocol: 1, Body: &workerv1.ToWorker_RunChecks{RunChecks: &workerv1.RunChecks{}}}}
+	stream, _ := openStream(t, f)
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	results := []checks.Result{
+		{Check: pkgmodel.WorkerCheckKubernetesPermissions, Passed: true, CheckedAt: at},
+		{Check: pkgmodel.WorkerCheckWarehouse, Problem: "the login of sales (warehouse) cannot reach the warehouse", CheckedAt: at, Running: true},
+		{Check: pkgmodel.WorkerCheckQuota, Problem: checks.NotCheckedYet},
+	}
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion},
+		CheckResults: protocol.CheckResults{FailedCheck: "warehouse", Results: results}}}))
+	_, err := stream.Recv()
+	require.NoError(t, err)
+	in, err := stream.Recv()
+	require.NoError(t, err)
+	assert.True(t, in.RunChecks)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	got := f.hellos[0].GetChecks().GetResults()
+	require.Len(t, got, 3)
+	assert.Equal(t, []any{"kubernetes_permissions", true, "", at, false},
+		[]any{got[0].GetCheck(), got[0].GetPassed(), got[0].GetProblem(), got[0].GetCheckedAt().AsTime(), got[0].GetRunning()})
+	assert.Equal(t, []any{"warehouse", false, "the login of sales (warehouse) cannot reach the warehouse", true},
+		[]any{got[1].GetCheck(), got[1].GetPassed(), got[1].GetProblem(), got[1].GetRunning()})
+	assert.Nil(t, got[2].GetCheckedAt(), "a check that has not run has no time")
 }

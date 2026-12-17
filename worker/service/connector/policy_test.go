@@ -17,7 +17,7 @@ import (
 // While the worker has no policy file, it reports itself not ready, naming
 // the check policy_file, in its Hello and as soon as the file goes missing;
 // once the file reads again it reports itself ready, with no heartbeat
-// needed, and it reports each change once.
+// needed, and it reports each change of the check's result once.
 func TestAMissingPolicyFileMakesTheWorkerNotReady(t *testing.T) {
 	file := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithPolicy(file))
@@ -41,6 +41,12 @@ func TestAMissingPolicyFileMakesTheWorkerNotReady(t *testing.T) {
 	require.NotNil(t, c, "the file that cannot be read is reported")
 	assert.False(t, c.Ready)
 	assert.Equal(t, "policy_file", c.FailedCheck)
+
+	file.Missing()
+	c = nextChecks(t, s, 5*time.Second)
+	require.NotNil(t, c, "a file that goes from unreadable to missing changes the check's problem, which the worker page shows")
+	assert.Equal(t, "policy_file", c.FailedCheck)
+	assert.Contains(t, c.Results[1].Problem, "is missing")
 
 	file.Missing()
 	assert.Nil(t, nextChecks(t, s, 200*time.Millisecond), "a change that leaves the checks as they were is not reported again")

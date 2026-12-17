@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -60,10 +61,10 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		), taken AS (
 		    INSERT INTO worker_connections AS w (tenant_id, worker_id, held_by_instance, epoch, connected_since,
 		                                         disconnected_since, from_address, valid_until, ready, failed_check,
-		                                         version, clock_offset_seconds, renewed_at, job_capacity)
+		                                         version, clock_offset_seconds, renewed_at, job_capacity, checks)
 		    SELECT $1::varchar, $2::varchar, $3::text, 1, now(), NULL::timestamptz, NULLIF($4::text, ''),
 		           now() + make_interval(secs => $5), $6::boolean, NULLIF($7::text, ''),
-		           NULLIF($8::text, ''), $9::double precision, now(), NULLIF(LEAST($11::bigint, 2147483647), 0)
+		           NULLIF($8::text, ''), $9::double precision, now(), NULLIF(LEAST($11::bigint, 2147483647), 0), $12::jsonb
 		      FROM (SELECT 1) AS one LEFT JOIN offline ON true
 		     WHERE NOT EXISTS (SELECT 1 FROM worker_removals r WHERE r.tenant_id = $1::varchar AND r.worker_id = $2::varchar)
 		    ON CONFLICT (tenant_id, worker_id) DO UPDATE SET
@@ -78,7 +79,8 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		        version              = EXCLUDED.version,
 		        clock_offset_seconds = EXCLUDED.clock_offset_seconds,
 		        renewed_at           = EXCLUDED.renewed_at,
-		        job_capacity         = EXCLUDED.job_capacity
+		        job_capacity         = EXCLUDED.job_capacity,
+		        checks               = EXCLUDED.checks
 		    RETURNING w.epoch, w.done_up_to
 		), spell AS (
 		    SELECT greatest(extract(epoch FROM now() - since)::double precision, 0) AS seconds
@@ -97,6 +99,7 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		SELECT epoch, done_up_to, now() FROM taken`,
 		t.TenantID, t.WorkerID, t.Instance, t.FromAddress, validFor.Seconds(), t.Ready, t.FailedCheck,
 		t.Version, clockOffsetParam(t.ClockOffset), pq.Array(workerconn.OfflineSpellBounds), int64(t.JobCapacity),
+		checksParam(t.Checks),
 	).Scan(&epoch, &doneUpTo, &dbNow)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workerconn.Lease{}, time.Time{}, fmt.Errorf("take the lease of worker %s/%s: %w", t.TenantID, t.WorkerID, workerconn.ErrWorkerRemoved)
@@ -108,6 +111,55 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		return workerconn.Lease{}, time.Time{}, fmt.Errorf("the lease of worker %s/%s holds a negative epoch or done_up_to", t.TenantID, t.WorkerID)
 	}
 	return workerconn.Lease{Identity: t.Identity, Epoch: uint64(epoch), DoneUpTo: uint64(doneUpTo)}, dbNow, nil //nolint:gosec // G115: both checked non-negative above
+}
+
+// checkRow is one check result as worker_connections.checks stores it.
+type checkRow struct {
+	Check     string     `json:"check"`
+	Passed    bool       `json:"passed"`
+	Problem   string     `json:"problem"`
+	CheckedAt *time.Time `json:"checked_at"`
+	Running   bool       `json:"running"`
+}
+
+// checksParam is the check results as the jsonb column stores them: NULL
+// when the worker reported none.
+func checksParam(results []workerconn.CheckResult) sql.NullString {
+	if len(results) == 0 {
+		return sql.NullString{}
+	}
+	rows := make([]checkRow, 0, len(results))
+	for _, r := range results {
+		row := checkRow{Check: string(r.Check), Passed: r.Passed, Problem: r.Problem, Running: r.Running}
+		if !r.CheckedAt.IsZero() {
+			at := r.CheckedAt.UTC()
+			row.CheckedAt = &at
+		}
+		rows = append(rows, row)
+	}
+	// A slice of checkRow always marshals.
+	raw, _ := json.Marshal(rows)
+	return sql.NullString{String: string(raw), Valid: true}
+}
+
+// checksOf reads the jsonb column: no result when it is NULL.
+func checksOf(raw []byte) ([]workerconn.CheckResult, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var rows []checkRow
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, err
+	}
+	out := make([]workerconn.CheckResult, 0, len(rows))
+	for _, row := range rows {
+		r := workerconn.CheckResult{Check: pkgmodel.WorkerCheck(row.Check), Passed: row.Passed, Problem: row.Problem, Running: row.Running}
+		if row.CheckedAt != nil {
+			r.CheckedAt = *row.CheckedAt
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 // clockOffsetParam is a clock offset as the nullable column stores it: NULL
@@ -198,9 +250,10 @@ func (r *workerConnectionRepository) Release(ctx context.Context, instance strin
 func (r *workerConnectionRepository) Report(ctx context.Context, instance string, l workerconn.Lease, rep workerconn.CheckReport) error {
 	_, err := r.exec.ExecContext(ctx, `
 		UPDATE worker_connections
-		   SET ready = $5, failed_check = NULLIF($6, ''), clock_offset_seconds = $7
+		   SET ready = $5, failed_check = NULLIF($6, ''), clock_offset_seconds = $7, checks = $8::jsonb
 		 WHERE tenant_id = $1 AND worker_id = $2 AND epoch = $3 AND held_by_instance = $4`,
-		l.TenantID, l.WorkerID, epochParam(l.Epoch), instance, rep.Ready, rep.FailedCheck, clockOffsetParam(rep.ClockOffset))
+		l.TenantID, l.WorkerID, epochParam(l.Epoch), instance, rep.Ready, rep.FailedCheck, clockOffsetParam(rep.ClockOffset),
+		checksParam(rep.Checks))
 	if err != nil {
 		return fmt.Errorf("record the checks of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
 	}
@@ -236,7 +289,7 @@ func (r *workerConnectionRepository) Statuses(ctx context.Context) ([]workerconn
 	rows, err := r.exec.QueryContext(ctx, `
 		SELECT tenant_id, worker_id, held_by_instance IS NOT NULL AND valid_until > now(),
 		       coalesce(held_by_instance, ''), connected_since, disconnected_since, coalesce(from_address, ''),
-		       coalesce(version, ''), clock_offset_seconds, renewed_at, ready, coalesce(failed_check, ''), takeovers
+		       coalesce(version, ''), clock_offset_seconds, renewed_at, ready, coalesce(failed_check, ''), takeovers, checks
 		  FROM worker_connections w
 		 WHERE NOT EXISTS (SELECT 1 FROM worker_removals r WHERE r.tenant_id = w.tenant_id AND r.worker_id = w.worker_id)
 		 ORDER BY tenant_id, worker_id`)
@@ -251,9 +304,13 @@ func (r *workerConnectionRepository) Statuses(ctx context.Context) ([]workerconn
 		var connectedSince, disconnectedSince, renewedAt sql.NullTime
 		var offset sql.NullFloat64
 		var takeovers int64
+		var checks []byte
 		if err := rows.Scan(&s.TenantID, &s.WorkerID, &s.Connected, &s.Instance, &connectedSince, &disconnectedSince,
-			&s.FromAddress, &s.Version, &offset, &renewedAt, &s.Ready, &s.FailedCheck, &takeovers); err != nil {
+			&s.FromAddress, &s.Version, &offset, &renewedAt, &s.Ready, &s.FailedCheck, &takeovers, &checks); err != nil {
 			return nil, time.Time{}, fmt.Errorf("read a worker's lease: %w", err)
+		}
+		if s.Checks, err = checksOf(checks); err != nil {
+			return nil, time.Time{}, fmt.Errorf("read the checks of worker %s/%s: %w", s.TenantID, s.WorkerID, err)
 		}
 		s.ConnectedSince, s.DisconnectedSince, s.RenewedAt = connectedSince.Time, disconnectedSince.Time, renewedAt.Time
 		s.ClockOffset = workerconn.ClockOffset{Seconds: offset.Float64, Known: offset.Valid}
