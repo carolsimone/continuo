@@ -25,8 +25,8 @@ import (
 // cliBinary is set by TestMain once at the start of all integration tests
 var cliBinary string
 
-// cliCommand returns the command that runs the CLI TestMain built against the
-// server at endpoint, with args.
+// cliCommand returns the command that runs the CLI binary TestMain built, with
+// --endpoint endpoint and then args.
 func cliCommand(endpoint string, args ...string) *exec.Cmd {
 	return exec.Command(cliBinary, append([]string{"--endpoint", endpoint}, args...)...) //nolint:gosec // G204: cliBinary is the binary TestMain built
 }

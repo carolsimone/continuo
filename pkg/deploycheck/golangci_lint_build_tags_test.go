@@ -110,7 +110,7 @@ func TestTagsTheLintDoesNotRead(t *testing.T) {
 			lintTags: []string{"integration"},
 			want:     map[string][]string{"e2e": {"a.go"}, "slow": {"a.go"}},
 		},
-		"a tag two expressions of one file name once": {
+		"a tag an expression names twice is listed once": {
 			content:  "//go:build e2e || (e2e && linux)\n\npackage a\n",
 			lintTags: []string{"linux"},
 			want:     map[string][]string{"e2e": {"a.go"}},
@@ -142,8 +142,7 @@ func TestTagsTheLintDoesNotRead(t *testing.T) {
 
 // golangci-lint reads only the files whose build constraints the tags it sets
 // satisfy, so a file behind a build tag missing from run.build-tags of
-// .golangci.yml is never linted, locally or in CI: every integration test file
-// was, until integration joined the list.
+// .golangci.yml is never linted, locally or in CI.
 func TestGolangciLintReadsEveryBuildTag(t *testing.T) {
 	root := repoRoot(t)
 	tracked, err := trackedFiles(root)
@@ -177,7 +176,7 @@ func TestGolangciLintReadsEveryBuildTag(t *testing.T) {
 		t.Fatal(err)
 	}
 	for tag, paths := range unread {
-		t.Errorf("golangci-lint never reads the %d tracked Go files that name the build tag %q, such as %s; add the tag to run.build-tags in .golangci.yml, or to tagsTheLintSkips with the reason they must not be read",
+		t.Errorf("golangci-lint never reads the %d tracked Go files that name the build tag %q, such as %s; add the tag to run.build-tags in .golangci.yml, or, for a tag the lint must not set, such as a GOOS, GOARCH or cgo tag the Go toolchain sets itself, to tagsTheLintSkips with the reason",
 			len(paths), tag, paths[0])
 	}
 	for tag := range tagsTheLintSkips {

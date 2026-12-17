@@ -9,8 +9,10 @@
 # build cache, so a machine that has linted before builds nothing.
 set -uo pipefail
 # The lint reads the build tags .golangci.yml names, never tags the caller put
-# in GOFLAGS, and the throwaway repository's go.work, never the caller's.
-unset GOWORK GOFLAGS GOTOOLCHAIN
+# in GOFLAGS, and the throwaway repository's go.work, never the caller's. An
+# empty GOFLAGS would fall back to one set with `go env -w`, so it names no tag.
+unset GOWORK GOTOOLCHAIN
+export GOFLAGS=-tags=
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/lint-go-tagged-files_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
@@ -26,10 +28,11 @@ printf 'module example.com/mod\n\ngo %s\n' "$go_line" > "$repo/mod/go.mod"
 printf 'package mod\n' > "$repo/mod/mod.go"
 
 # lint: runs lint-go.sh on the module, with a lint cache of its own, so no
-# result cached for another copy of the same file stands in for this run; the
-# exit code lands in $rc.
+# result cached for another copy of the same file stands in for this run, and
+# a temporary folder of its own, which holds golangci-lint's lock, so a lint
+# running elsewhere on the machine does not stop it; the exit code lands in $rc.
 lint(){
-  (cd "$repo" && GOLANGCI_LINT_CACHE="$tmp/lint-cache" bash scripts/lint-go.sh mod) >"$tmp/out" 2>&1
+  (cd "$repo" && TMPDIR="$tmp" GOLANGCI_LINT_CACHE="$tmp/lint-cache" bash scripts/lint-go.sh mod) >"$tmp/out" 2>&1
   rc=$?
 }
 
