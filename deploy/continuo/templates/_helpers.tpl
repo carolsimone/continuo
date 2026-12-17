@@ -2962,8 +2962,10 @@ auto
 
 {{/* "true" when the chart records continuo's image digests
      (files/image-digests.yaml), as a published chart and one a deploy pinned
-     do, so it names each of continuo's images by digest; the source tree's
-     empty record names them by tag. */}}
+     do; the source tree's record is empty, and names every image by tag. With
+     a record, an image renders by digest at the tag the record names, and
+     continuo.worker.jobImagesPinned fails the render when an image a worker's
+     Job runs renders by tag alone. */}}
 {{- define "continuo.imageDigestsRecorded" -}}
 {{- not (empty ((.Files.Get "files/image-digests.yaml" | fromYaml).images)) -}}
 {{- end -}}

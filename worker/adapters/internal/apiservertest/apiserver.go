@@ -361,18 +361,9 @@ func WorkerConfig(t testing.TB, ns string, names map[string]string, others []str
 		_, err := admin.CoreV1().ServiceAccounts(ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: sa}}, metav1.CreateOptions{})
 		require.NoError(t, err)
 	}
-	_, err = admin.RbacV1().Roles(ns).Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "worker"}, Rules: ChartWorkerRules(t, names)},
-		metav1.CreateOptions{})
-	require.NoError(t, err)
-	_, err = admin.RbacV1().RoleBindings(ns).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "worker"},
-		Subjects: []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "worker", Namespace: ns}},
-		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "worker"}}, metav1.CreateOptions{})
-	require.NoError(t, err)
-	expiry := int64(time.Hour.Seconds())
-	token, err := admin.CoreV1().ServiceAccounts(ns).CreateToken(ctx, "worker",
-		&authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{ExpirationSeconds: &expiry}}, metav1.CreateOptions{})
-	require.NoError(t, err)
-	probe, err := kubernetes.NewForConfig(Config(token.Status.Token))
+	BindRole(t, ns, "worker", ChartWorkerRules(t, names))
+	token := Token(t, ns, "worker")
+	probe, err := kubernetes.NewForConfig(Config(token))
 	require.NoError(t, err)
 	// The authorizer learns of a new RoleBinding a moment after it is created.
 	require.Eventually(t, func() bool {
@@ -381,7 +372,7 @@ func WorkerConfig(t testing.TB, ns string, names map[string]string, others []str
 	}, 30*time.Second, 100*time.Millisecond, "the worker's ServiceAccount never got the chart's Role in %s", ns)
 
 	refused := &refusals{}
-	cfg := Config(token.Status.Token)
+	cfg := Config(token)
 	cfg.QPS, cfg.Burst = 0, 0
 	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
 		rt = refused.recording(rt)
@@ -394,6 +385,31 @@ func WorkerConfig(t testing.TB, ns string, names map[string]string, others []str
 		assert.Empty(t, refused.list(), "requests of the worker the chart's Role does not allow")
 	})
 	return cfg
+}
+
+// BindRole creates, in namespace ns, a Role named name that holds rules, and
+// binds it to the ServiceAccount name of ns.
+func BindRole(t testing.TB, ns, name string, rules []rbacv1.PolicyRule) {
+	t.Helper()
+	admin := Admin(t)
+	ctx := context.Background()
+	_, err := admin.RbacV1().Roles(ns).Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name}, Rules: rules}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = admin.RbacV1().RoleBindings(ns).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
+		Subjects: []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: name, Namespace: ns}},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+}
+
+// Token returns a token of the ServiceAccount name of namespace ns, valid
+// for an hour.
+func Token(t testing.TB, ns, name string) string {
+	t.Helper()
+	expiry := int64(time.Hour.Seconds())
+	token, err := Admin(t).CoreV1().ServiceAccounts(ns).CreateToken(context.Background(), name,
+		&authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{ExpirationSeconds: &expiry}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	return token.Status.Token
 }
 
 // refusals records the requests the API server refused for want of

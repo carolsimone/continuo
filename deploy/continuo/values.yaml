@@ -825,9 +825,11 @@ worker:
   # policy's binding, as whoever installs the chart may, and the worker never
   # is: run any other Job of yours in another namespace.
   # The policy and its binding are cluster-wide objects, named
-  # <fullname>-worker-jobs.<namespace>, so installing them needs the right to
-  # create them. The policy needs Kubernetes 1.30 or later, and the chart reads
-  # the version of the cluster it installs on (helm template: --kube-version).
+  # <fullname>-worker-jobs.<namespace>, so the identity that runs Helm needs
+  # the right to create and delete them: an upgrade's setup Jobs are left out
+  # only for an identity that may delete the binding. The policy needs
+  # Kubernetes 1.30 or later, and the chart reads the version of the cluster
+  # it installs on (helm template: --kube-version).
   #   auto: installs it on Kubernetes 1.30 or later when the chart names
   #     continuo's images by digest, as the published chart does; on an older
   #     cluster, or with a chart that names them by tag (one from the source

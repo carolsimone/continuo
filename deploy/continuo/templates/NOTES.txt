@@ -236,25 +236,22 @@ until you map its project.
 {{- if eq (include "continuo.worker.admissionPolicyLeftOut" .) "true" }}
 
 WORKER ADMISSION POLICY LEFT OUT
-{{- if ne (include "continuo.worker.admissionPolicyServed" .) "true" }}
-  The cluster runs Kubernetes {{ .Capabilities.KubeVersion.Version }}, and the worker's admission
-  policy (worker.admissionPolicy) needs Kubernetes 1.30 or later, so it is not
-  installed: Kubernetes does not check the worker's rules a second time, and
-  only the worker applies them to the Jobs it creates. Upgrade the cluster to
-  1.30 or later and run helm upgrade to install it, or set
-  worker.admissionPolicy.mode=off to leave it out on purpose.
-{{- else }}
-  This chart names continuo's images by tag: its files/image-digests.yaml
-  records no digest, as in a chart from the source tree. The worker's
-  admission policy (worker.admissionPolicy) admits only images named by
-  digest, so it would refuse the worker's own Jobs, and it is not installed:
+  The worker's admission policy (worker.admissionPolicy) is not installed:
   Kubernetes does not check the worker's rules a second time, and only the
-  worker applies them to the Jobs it creates. Install the published chart,
-  which records the digests, or record them in this one
-  (scripts/release/pin-image-digests.sh <chart> <tag> <owner>), and run helm
-  upgrade to install it, or set worker.admissionPolicy.mode=off to leave it
-  out on purpose.
+  worker applies them to the Jobs it creates.
+{{- if ne (include "continuo.worker.admissionPolicyServed" .) "true" }}
+  - The cluster runs Kubernetes {{ .Capabilities.KubeVersion.Version }}, and the policy needs
+    Kubernetes 1.30 or later: upgrade the cluster.
 {{- end }}
+{{- if ne (include "continuo.imageDigestsRecorded" .) "true" }}
+  - This chart names continuo's images by tag: its files/image-digests.yaml
+    records no digest, as in a chart from the source tree. The policy admits
+    only images named by digest, so it would refuse the worker's own Jobs:
+    install the published chart, which records the digests, or record them
+    in this one (scripts/release/pin-image-digests.sh <chart> <tag> <owner>).
+{{- end }}
+  Then run helm upgrade to install it, or set worker.admissionPolicy.mode=off
+  to leave it out on purpose.
 {{- end }}
 
 {{- if and .Release.IsUpgrade (eq (include "continuo.worker.admissionPolicyInstalled" .) "true") }}

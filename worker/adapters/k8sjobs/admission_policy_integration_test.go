@@ -28,7 +28,6 @@ import (
 	"github.com/stretchr/testify/require"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
-	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -757,78 +756,81 @@ func TestTheAdmissionPolicyLeavesOutTheChartsSetupJobsUnlessTheWorkerCreatesOne(
 // policy only for a requester who may delete the policy's binding, as
 // whoever installs the chart may, and who could therefore switch the policy
 // off anyway: a requester who may create Jobs in the namespace and nothing
-// more is refused a Job with those labels all the same.
+// more is refused a Job with those labels all the same, and so is the
+// worker's ServiceAccount, even once it may delete the binding.
 func TestTheAdmissionPolicyLeavesOutASetupJobOnlyForWhoeverMayDeleteItsBinding(t *testing.T) {
 	f := newPolicyFixture(t)
 	jobs := chartJobs(t, f.ns)
 	require.NotEmpty(t, jobs, "the chart renders no Job")
-	creator := jobCreator(t, f, "creator", nil)
-	installer := jobCreator(t, f, "installer", []rbacv1.PolicyRule{{APIGroups: []string{admissionv1.GroupName},
-		Resources: []string{"validatingadmissionpolicybindings"}, ResourceNames: []string{f.policy}, Verbs: []string{"delete"}}})
+	creator := jobCreator(t, f, "creator")
+	installer := jobCreator(t, f, "installer")
+	mayDeleteTheBinding(t, f, "installer", installer)
+	mayDeleteTheBinding(t, f, "worker", f.worker)
+	refused := map[string]kubernetes.Interface{
+		"a requester who may only create Jobs":     creator,
+		"the worker, which may delete the binding": f.worker,
+	}
 	for _, job := range jobs {
-		err := dryRun(creator, job)
-		require.Error(t, err, "a requester who may only create Jobs creates the chart's Job %s", job.Name)
-		assert.Contains(t, err.Error(), f.policy)
+		for who, cs := range refused {
+			err := dryRun(cs, job)
+			require.Error(t, err, "%s creates the chart's Job %s", who, job.Name)
+			assert.Contains(t, err.Error(), f.policy)
+		}
 		assert.NoError(t, dryRun(installer, job), "a requester who may delete the policy's binding creates the chart's Job %s", job.Name)
 	}
 }
 
 // jobCreator is a client of a new ServiceAccount name of namespace f.ns,
-// which may create Jobs there and, cluster-wide, do what clusterRules allow.
-// It returns once the API server's authorizer allows each of them.
-func jobCreator(t testing.TB, f policyFixture, name string, clusterRules []rbacv1.PolicyRule) kubernetes.Interface {
+// which may create Jobs there and nothing more, returned once the API
+// server's authorizer lets it.
+func jobCreator(t testing.TB, f policyFixture, name string) kubernetes.Interface {
 	t.Helper()
-	ctx := context.Background()
-	subjects := []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: name, Namespace: f.ns}}
-	_, err := f.admin.CoreV1().ServiceAccounts(f.ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
-	require.NoError(t, err)
-	_, err = f.admin.RbacV1().Roles(f.ns).Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name},
-		Rules: []rbacv1.PolicyRule{{APIGroups: []string{batchv1.GroupName}, Resources: []string{"jobs"}, Verbs: []string{"create"}}}},
+	_, err := f.admin.CoreV1().ServiceAccounts(f.ns).Create(context.Background(), &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name}},
 		metav1.CreateOptions{})
 	require.NoError(t, err)
-	_, err = f.admin.RbacV1().RoleBindings(f.ns).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}, Subjects: subjects,
-		RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name}}, metav1.CreateOptions{})
+	apiservertest.BindRole(t, f.ns, name, []rbacv1.PolicyRule{{APIGroups: []string{batchv1.GroupName}, Resources: []string{"jobs"}, Verbs: []string{"create"}}})
+	cs, err := kubernetes.NewForConfig(apiservertest.Config(apiservertest.Token(t, f.ns, name)))
 	require.NoError(t, err)
-	allowed := []authorizationv1.ResourceAttributes{{Namespace: f.ns, Group: batchv1.GroupName, Resource: "jobs", Verb: "create"}}
-	if len(clusterRules) > 0 {
-		// Cluster-wide objects outlive the test's namespace, so each is
-		// named after it and removed with the test.
-		cluster := f.ns + "-" + name
-		_, err = f.admin.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: cluster}, Rules: clusterRules},
-			metav1.CreateOptions{})
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = f.admin.RbacV1().ClusterRoles().Delete(context.Background(), cluster, metav1.DeleteOptions{}) })
-		_, err = f.admin.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: cluster},
-			Subjects: subjects, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: cluster}}, metav1.CreateOptions{})
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = f.admin.RbacV1().ClusterRoleBindings().Delete(context.Background(), cluster, metav1.DeleteOptions{}) })
-		for _, rule := range clusterRules {
-			for _, group := range rule.APIGroups {
-				for _, resource := range rule.Resources {
-					for _, object := range rule.ResourceNames {
-						for _, verb := range rule.Verbs {
-							allowed = append(allowed, authorizationv1.ResourceAttributes{Group: group, Resource: resource, Name: object, Verb: verb})
-						}
-					}
-				}
-			}
-		}
-	}
-	expiry := int64(time.Hour.Seconds())
-	token, err := f.admin.CoreV1().ServiceAccounts(f.ns).CreateToken(ctx, name,
-		&authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{ExpirationSeconds: &expiry}}, metav1.CreateOptions{})
-	require.NoError(t, err)
-	cs, err := kubernetes.NewForConfig(apiservertest.Config(token.Status.Token))
-	require.NoError(t, err)
-	// The authorizer learns of a new binding a moment after it is created.
-	for _, attributes := range allowed {
-		require.Eventually(t, func() bool {
-			review, err := cs.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
-				Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &attributes}}, metav1.CreateOptions{})
-			return err == nil && review.Status.Allowed
-		}, 30*time.Second, 100*time.Millisecond, "%s never got the right to %s %s %s", name, attributes.Verb, attributes.Resource, attributes.Name)
-	}
+	waitAllowed(t, cs, authorizationv1.ResourceAttributes{Namespace: f.ns, Group: batchv1.GroupName, Resource: "jobs", Verb: "create"})
 	return cs
+}
+
+// mayDeleteTheBinding lets the ServiceAccount sa of namespace f.ns delete the
+// admission policy's binding, through a ClusterRole and its binding that the
+// test removes when it ends, and returns once the API server's authorizer
+// lets cs, that ServiceAccount's client, do so.
+func mayDeleteTheBinding(t testing.TB, f policyFixture, sa string, cs kubernetes.Interface) {
+	t.Helper()
+	ctx := context.Background()
+	// Cluster-wide objects outlive the test's namespace, so each is named
+	// after it.
+	name := f.ns + "-" + sa + "-deletes-the-binding"
+	_, err := f.admin.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name},
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{admissionv1.GroupName}, Resources: []string{"validatingadmissionpolicybindings"},
+			ResourceNames: []string{f.policy}, Verbs: []string{"delete"}}}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.admin.RbacV1().ClusterRoles().Delete(context.Background(), name, metav1.DeleteOptions{}) })
+	_, err = f.admin.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
+		Subjects: []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: sa, Namespace: f.ns}},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = f.admin.RbacV1().ClusterRoleBindings().Delete(context.Background(), name, metav1.DeleteOptions{})
+	})
+	waitAllowed(t, cs, authorizationv1.ResourceAttributes{Group: admissionv1.GroupName, Resource: "validatingadmissionpolicybindings",
+		Name: f.policy, Verb: "delete"})
+}
+
+// waitAllowed returns once the API server's authorizer lets cs do what
+// attributes name: a new binding reaches the authorizer a moment after it is
+// created.
+func waitAllowed(t testing.TB, cs kubernetes.Interface, attributes authorizationv1.ResourceAttributes) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		review, err := cs.AuthorizationV1().SelfSubjectAccessReviews().Create(context.Background(), &authorizationv1.SelfSubjectAccessReview{
+			Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &attributes}}, metav1.CreateOptions{})
+		return err == nil && review.Status.Allowed
+	}, 30*time.Second, 100*time.Millisecond, "never allowed to %s %s %s", attributes.Verb, attributes.Resource, attributes.Name)
 }
 
 // The admission policy binds the release's namespace only: a Job that mounts

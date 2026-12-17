@@ -613,7 +613,9 @@ the agents' `env`.
 - On Kubernetes 1.30 or later the published chart installs the worker's
   admission policy (`worker.admissionPolicy.mode`, default `auto`), a
   cluster-wide ValidatingAdmissionPolicy and its binding, so the identity that
-  runs Helm needs the right to create them; without it, set the mode to `off`.
+  runs Helm needs the right to create and delete them (an upgrade's setup Jobs
+  are left out of the policy only for an identity that may delete its
+  binding); without it, set the mode to `off`.
   The policy refuses every Job in the release namespace that breaks the
   worker's rules, whoever creates it, the chart's own setup Jobs aside when
   whoever installs the chart creates them: run your own Jobs in another

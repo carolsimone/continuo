@@ -1162,11 +1162,11 @@ admission_objects() { grep -cE '^kind: ValidatingAdmissionPolicy(Binding)?$' || 
 admission_note='WORKER ADMISSION POLICY LEFT OUT'
 printf 'worker:\n  admissionPolicy:\n    mode: on\n' > "${tmp}/admission-on.yaml"
 printf 'worker:\n  admissionPolicy:\n    mode: off\n' > "${tmp}/admission-off.yaml"
-pinned_tag='--set global.imageTag=v9.9.9'
-for case in "${pinned}|1.30.0|2|${pinned_tag}" "${pinned}|1.29.0|0|${pinned_tag}" "${CHART}|1.30.0|0|" "${CHART}|1.29.0|0|" \
+set_pinned_tag='--set global.imageTag=v9.9.9'
+for case in "${pinned}|1.30.0|2|${set_pinned_tag}" "${pinned}|1.29.0|0|${set_pinned_tag}" "${CHART}|1.30.0|0|" "${CHART}|1.29.0|0|" \
   "${CHART}|1.30.0|2|--set worker.admissionPolicy.mode=on" "${CHART}|1.30.0|2|-f ${tmp}/admission-on.yaml" \
-  "${pinned}|1.30.0|0|${pinned_tag} --set worker.admissionPolicy.mode=off" "${CHART}|1.29.0|0|--set worker.admissionPolicy.mode=off" \
-  "${pinned}|1.30.0|0|${pinned_tag} -f ${tmp}/admission-off.yaml"; do
+  "${pinned}|1.30.0|0|${set_pinned_tag} --set worker.admissionPolicy.mode=off" "${CHART}|1.29.0|0|--set worker.admissionPolicy.mode=off" \
+  "${pinned}|1.30.0|0|${set_pinned_tag} -f ${tmp}/admission-off.yaml"; do
   IFS='|' read -r chart kube want args <<<"$case"
   # shellcheck disable=SC2086 # args holds options and their values, or none.
   got=$(helm template continuo "$chart" --kube-version "$kube" $args | admission_objects)
@@ -1187,8 +1187,6 @@ for notes in install upgrade; do
   [ "$(grep -cF "$admission_note" "${tmp}/notes-${notes}.txt")" = 1 ] \
     || { echo "FAIL: the ${notes} notes on Kubernetes ${KUBE_VERSION} do not say once that the admission policy is left out"; exit 1; }
 done
-grep -F -A 2 "$admission_note" "${tmp}/notes-install.txt" | grep -qF "Kubernetes v${KUBE_VERSION}" \
-  || { echo "FAIL: the admission policy note does not name the cluster's version"; exit 1; }
 # A copy of the notes probe chart that records the digests, as the pinned
 # chart does.
 pinned_notes="${tmp}/pinned-notes-chart"
@@ -1196,8 +1194,22 @@ rm -rf "$pinned_notes"; cp -R "$notes_chart" "$pinned_notes"
 cp "${pinned}/files/image-digests.yaml" "${pinned_notes}/files/image-digests.yaml"
 helm template continuo "$notes_chart" --kube-version 1.30.0 --show-only templates/probe.yaml > "${tmp}/notes-install-1.30-tags.txt" \
   || { echo "FAIL: rendering NOTES.txt as an install of the source tree's chart on Kubernetes 1.30 failed"; exit 1; }
-grep -F -A 1 "$admission_note" "${tmp}/notes-install-1.30-tags.txt" | grep -qF "This chart names continuo's images by tag" \
-  || { echo "FAIL: the source tree's chart on Kubernetes 1.30 does not say that it leaves the admission policy out for continuo's images named by tag"; exit 1; }
+helm template continuo "$pinned_notes" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 --show-only templates/probe.yaml \
+  > "${tmp}/notes-install-digests.txt" || { echo "FAIL: rendering NOTES.txt as an install of a chart with digests on Kubernetes ${KUBE_VERSION} failed"; exit 1; }
+# The note names each reason that holds, and no other: the cluster's version
+# below 1.30, and a chart that names continuo's images by tag.
+note_says() { awk -v h="$admission_note" 'index($0, h) { f = 1 } f && /^ *$/ { exit } f' "${tmp}/notes-$1.txt" | grep -qF "$2"; }
+version_reason='The cluster runs Kubernetes v'
+tag_reason="This chart names continuo's images by tag"
+if ! note_says install "${version_reason}${KUBE_VERSION}" || ! note_says install "$tag_reason"; then
+  echo "FAIL: on Kubernetes ${KUBE_VERSION} the source tree's chart must name both reasons it leaves the admission policy out"; exit 1
+fi
+if ! note_says install-1.30-tags "$tag_reason" || note_says install-1.30-tags "$version_reason"; then
+  echo "FAIL: on Kubernetes 1.30 the source tree's chart must name its images named by tag, and only that, as the reason it leaves the admission policy out"; exit 1
+fi
+if ! note_says install-digests "${version_reason}${KUBE_VERSION}" || note_says install-digests "$tag_reason"; then
+  echo "FAIL: on Kubernetes ${KUBE_VERSION} a chart with digests must name the cluster's version, and only that, as the reason it leaves the admission policy out"; exit 1
+fi
 helm template continuo "$pinned_notes" --kube-version 1.30.0 --set global.imageTag=v9.9.9 --show-only templates/probe.yaml \
   > "${tmp}/notes-install-1.30.txt" || { echo "FAIL: rendering NOTES.txt as an install on Kubernetes 1.30 failed"; exit 1; }
 helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --set worker.admissionPolicy.mode=off \
