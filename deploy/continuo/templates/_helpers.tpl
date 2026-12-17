@@ -2894,8 +2894,7 @@ has nothing to connect to otherwise.
      that runs one. The source tree's empty record names every image by tag,
      and renders. */}}
 {{- define "continuo.worker.jobImagesPinned" -}}
-{{- $recorded := (.Files.Get "files/image-digests.yaml" | fromYaml).images | default dict -}}
-{{- if $recorded -}}
+{{- if eq (include "continuo.imageDigestsRecorded" .) "true" -}}
 {{- if not .Values.global.imageRegistry -}}
 {{- fail "global.imageRegistry is empty (side-loaded images), so continuo's images are named by tag alone, and the worker refuses every Job that runs one of them image_without_digest: push the images to a registry the cluster pulls from and set global.imageRegistry" -}}
 {{- end -}}
@@ -2961,24 +2960,35 @@ auto
 {{- semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version -}}
 {{- end -}}
 
+{{/* "true" when the chart records continuo's image digests
+     (files/image-digests.yaml), as a published chart and one a deploy pinned
+     do, so it names each of continuo's images by digest; the source tree's
+     empty record names them by tag. */}}
+{{- define "continuo.imageDigestsRecorded" -}}
+{{- not (empty ((.Files.Get "files/image-digests.yaml" | fromYaml).images)) -}}
+{{- end -}}
+
 {{/* "true" when the chart installs the worker's admission policy: the
      worker renders and worker.admissionPolicy.mode is on, or auto on a
-     cluster that serves the policy. on fails the render on a cluster that
-     does not. */}}
+     cluster that serves the policy with a chart that records continuo's
+     image digests. on fails the render on a cluster that does not serve the
+     policy. */}}
 {{- define "continuo.worker.admissionPolicyInstalled" -}}
 {{- $mode := include "continuo.worker.admissionPolicyMode" . -}}
 {{- $served := eq (include "continuo.worker.admissionPolicyServed" .) "true" -}}
 {{- if and (eq $mode "on") (not $served) -}}
 {{- fail (printf "worker.admissionPolicy.mode is on, and the cluster runs Kubernetes %s, which serves no ValidatingAdmissionPolicy: the worker's admission policy needs Kubernetes 1.30 or later. Set the mode to auto, which leaves the policy out on this cluster, or to off." .Capabilities.KubeVersion.Version) -}}
 {{- end -}}
-{{- and (eq (include "continuo.worker.enabled" .) "true") (or (eq $mode "on") (and (eq $mode "auto") $served)) -}}
+{{- $recorded := eq (include "continuo.imageDigestsRecorded" .) "true" -}}
+{{- and (eq (include "continuo.worker.enabled" .) "true") (or (eq $mode "on") (and (eq $mode "auto") $served $recorded)) -}}
 {{- end -}}
 
-{{/* "true" when the worker renders and worker.admissionPolicy.mode is auto on
-     a cluster that does not serve the policy, so the chart leaves it out and
-     the install notes say so. */}}
+{{/* "true" when the worker renders and worker.admissionPolicy.mode is auto,
+     and the chart leaves the policy out, which the install notes say: on a
+     cluster that does not serve the policy, or with a chart that names
+     continuo's images by tag, whose own Jobs the policy would refuse. */}}
 {{- define "continuo.worker.admissionPolicyLeftOut" -}}
-{{- and (eq (include "continuo.worker.enabled" .) "true") (eq (include "continuo.worker.admissionPolicyMode" .) "auto") (ne (include "continuo.worker.admissionPolicyServed" .) "true") -}}
+{{- and (eq (include "continuo.worker.enabled" .) "true") (eq (include "continuo.worker.admissionPolicyMode" .) "auto") (ne (include "continuo.worker.admissionPolicyInstalled" .) "true") -}}
 {{- end -}}
 
 {{/* The name of the worker's admission policy and of its binding, both

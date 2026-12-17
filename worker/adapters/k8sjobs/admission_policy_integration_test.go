@@ -28,8 +28,11 @@ import (
 	"github.com/stretchr/testify/require"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	authenticationv1 "k8s.io/api/authentication/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -129,10 +132,12 @@ func renderChart(t testing.TB, ns string, args ...string) []byte {
 }
 
 // renderedPolicy is the chart's admission policy and its binding for
-// namespace ns, rendered with the golden values and args.
+// namespace ns, rendered with the golden values and args. The mode is on,
+// since the chart of the source tree names continuo's images by tag, and auto
+// leaves the policy out of such a chart.
 func renderedPolicy(t testing.TB, ns string, args ...string) (*admissionv1.ValidatingAdmissionPolicy, *admissionv1.ValidatingAdmissionPolicyBinding) {
 	t.Helper()
-	out := renderChart(t, ns, append(append(policyValues(t), "--show-only", policyTemplate), args...)...)
+	out := renderChart(t, ns, append(append(policyValues(t), "--set", "worker.admissionPolicy.mode=on", "--show-only", policyTemplate), args...)...)
 	var policy *admissionv1.ValidatingAdmissionPolicy
 	var binding *admissionv1.ValidatingAdmissionPolicyBinding
 	for _, doc := range documents(t, out) {
@@ -724,9 +729,10 @@ func chartJobs(t testing.TB, ns string, args ...string) []*batchv1.Job {
 
 // The chart's own setup Jobs (db-init-migrate, streams-init and
 // minio-bucket-init), which mount the install's own Secrets, are left out of
-// the admission policy when Helm creates them with an admin's rights, in
-// both the bundled and the BYO topology, where they are hooks; the worker's
-// ServiceAccount creating one of them is refused all the same.
+// the admission policy when Helm creates them with an admin's rights, which
+// include deleting the policy's binding, in both the bundled and the BYO
+// topology, where they are hooks; the worker's ServiceAccount creating one of
+// them is refused all the same.
 func TestTheAdmissionPolicyLeavesOutTheChartsSetupJobsUnlessTheWorkerCreatesOne(t *testing.T) {
 	f := newPolicyFixture(t)
 	topologies := map[string][]string{
@@ -745,6 +751,84 @@ func TestTheAdmissionPolicyLeavesOutTheChartsSetupJobsUnlessTheWorkerCreatesOne(
 			}
 		})
 	}
+}
+
+// The labels of the chart's setup Jobs leave a Job out of the admission
+// policy only for a requester who may delete the policy's binding, as
+// whoever installs the chart may, and who could therefore switch the policy
+// off anyway: a requester who may create Jobs in the namespace and nothing
+// more is refused a Job with those labels all the same.
+func TestTheAdmissionPolicyLeavesOutASetupJobOnlyForWhoeverMayDeleteItsBinding(t *testing.T) {
+	f := newPolicyFixture(t)
+	jobs := chartJobs(t, f.ns)
+	require.NotEmpty(t, jobs, "the chart renders no Job")
+	creator := jobCreator(t, f, "creator", nil)
+	installer := jobCreator(t, f, "installer", []rbacv1.PolicyRule{{APIGroups: []string{admissionv1.GroupName},
+		Resources: []string{"validatingadmissionpolicybindings"}, ResourceNames: []string{f.policy}, Verbs: []string{"delete"}}})
+	for _, job := range jobs {
+		err := dryRun(creator, job)
+		require.Error(t, err, "a requester who may only create Jobs creates the chart's Job %s", job.Name)
+		assert.Contains(t, err.Error(), f.policy)
+		assert.NoError(t, dryRun(installer, job), "a requester who may delete the policy's binding creates the chart's Job %s", job.Name)
+	}
+}
+
+// jobCreator is a client of a new ServiceAccount name of namespace f.ns,
+// which may create Jobs there and, cluster-wide, do what clusterRules allow.
+// It returns once the API server's authorizer allows each of them.
+func jobCreator(t testing.TB, f policyFixture, name string, clusterRules []rbacv1.PolicyRule) kubernetes.Interface {
+	t.Helper()
+	ctx := context.Background()
+	subjects := []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: name, Namespace: f.ns}}
+	_, err := f.admin.CoreV1().ServiceAccounts(f.ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = f.admin.RbacV1().Roles(f.ns).Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name},
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{batchv1.GroupName}, Resources: []string{"jobs"}, Verbs: []string{"create"}}}},
+		metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = f.admin.RbacV1().RoleBindings(f.ns).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}, Subjects: subjects,
+		RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	allowed := []authorizationv1.ResourceAttributes{{Namespace: f.ns, Group: batchv1.GroupName, Resource: "jobs", Verb: "create"}}
+	if len(clusterRules) > 0 {
+		// Cluster-wide objects outlive the test's namespace, so each is
+		// named after it and removed with the test.
+		cluster := f.ns + "-" + name
+		_, err = f.admin.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: cluster}, Rules: clusterRules},
+			metav1.CreateOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = f.admin.RbacV1().ClusterRoles().Delete(context.Background(), cluster, metav1.DeleteOptions{}) })
+		_, err = f.admin.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: cluster},
+			Subjects: subjects, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: cluster}}, metav1.CreateOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = f.admin.RbacV1().ClusterRoleBindings().Delete(context.Background(), cluster, metav1.DeleteOptions{}) })
+		for _, rule := range clusterRules {
+			for _, group := range rule.APIGroups {
+				for _, resource := range rule.Resources {
+					for _, object := range rule.ResourceNames {
+						for _, verb := range rule.Verbs {
+							allowed = append(allowed, authorizationv1.ResourceAttributes{Group: group, Resource: resource, Name: object, Verb: verb})
+						}
+					}
+				}
+			}
+		}
+	}
+	expiry := int64(time.Hour.Seconds())
+	token, err := f.admin.CoreV1().ServiceAccounts(f.ns).CreateToken(ctx, name,
+		&authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{ExpirationSeconds: &expiry}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	cs, err := kubernetes.NewForConfig(apiservertest.Config(token.Status.Token))
+	require.NoError(t, err)
+	// The authorizer learns of a new binding a moment after it is created.
+	for _, attributes := range allowed {
+		require.Eventually(t, func() bool {
+			review, err := cs.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
+				Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &attributes}}, metav1.CreateOptions{})
+			return err == nil && review.Status.Allowed
+		}, 30*time.Second, 100*time.Millisecond, "%s never got the right to %s %s %s", name, attributes.Verb, attributes.Resource, attributes.Name)
+	}
+	return cs
 }
 
 // The admission policy binds the release's namespace only: a Job that mounts

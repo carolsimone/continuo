@@ -692,7 +692,7 @@
           "properties": {
             "mode": {
               "enum": ["auto", "on", "off", true, false],
-              "description": "auto installs the policy on Kubernetes 1.30 or later and leaves it out on an older cluster, saying so in the install notes; on installs it and stops the install on an older cluster; off leaves it out. An unquoted on or off is read as true or false, which mean the same."
+              "description": "auto installs the policy on Kubernetes 1.30 or later when the chart names continuo's images by digest (the published chart does), and leaves it out on an older cluster or with a chart that names them by tag, saying why in the install notes; on installs it whatever the chart's record of digests, and stops the install on an older cluster; off leaves it out. An unquoted on or off is read as true or false, which mean the same."
             }
           }
         },

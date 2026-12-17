@@ -96,8 +96,11 @@ fi
 # the local registry (WORKER_ALLOWED_IMAGES=localhost:5001), the chart's Job
 # ServiceAccount continuo-job, which the worker's manifest names too, the
 # chart's longest deadline, which is the worker's default, and the secret
-# roles roles, the worker's WORKER_SECRET_ROLES. Kubernetes then checks every Job created in ns, whoever
-# creates it, as an install of the chart does.
+# roles roles, the worker's WORKER_SECRET_ROLES. The mode is on: the source
+# tree's chart names continuo's images by tag, so auto would leave the policy
+# out, while the e2e worker names every image by digest (registry_pin_refs).
+# Kubernetes then checks every Job created in ns, whoever creates it, as an
+# install of the chart does.
 apply_admission_policy() {
     local ns=$1 roles=$2
     helm template continuo "${REPO_ROOT}/deploy/continuo" --namespace "${ns}" --kube-version "${KUBERNETES_VERSION#v}" \

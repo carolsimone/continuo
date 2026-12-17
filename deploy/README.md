@@ -610,14 +610,16 @@ the agents' `env`.
 ## Requirements at a glance
 
 - Kubernetes `>=1.27`, Helm 3.14+.
-- On Kubernetes 1.30 or later the chart installs the worker's admission policy
-  (`worker.admissionPolicy.mode`, default `auto`), a cluster-wide
-  ValidatingAdmissionPolicy and its binding, so the identity that runs Helm
-  needs the right to create them; without it, set the mode to `off`. The policy
-  refuses every Job in the release namespace that breaks the worker's rules,
-  whoever creates it, the chart's own setup Jobs aside: run your own Jobs in
-  another namespace. On Kubernetes 1.27 to 1.29 `auto` leaves it out and the
-  install notes say so. See the
+- On Kubernetes 1.30 or later the published chart installs the worker's
+  admission policy (`worker.admissionPolicy.mode`, default `auto`), a
+  cluster-wide ValidatingAdmissionPolicy and its binding, so the identity that
+  runs Helm needs the right to create them; without it, set the mode to `off`.
+  The policy refuses every Job in the release namespace that breaks the
+  worker's rules, whoever creates it, the chart's own setup Jobs aside when
+  whoever installs the chart creates them: run your own Jobs in another
+  namespace. On Kubernetes 1.27 to 1.29, and with a chart from the source tree,
+  which names continuo's images by tag, `auto` leaves it out and the install
+  notes say why. See the
   [values reference](continuo/README.md#4-values-reference).
 - PostgreSQL only, today. The `externalDatabase.*` keys are deliberately
   engine-agnostic, but every migration and query assumes Postgres; MySQL is

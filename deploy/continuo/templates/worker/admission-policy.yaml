@@ -27,14 +27,17 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["jobs"]
   matchConditions:
-    # The chart's own setup Jobs, which Helm creates with an admin's rights
-    # and which mount the install's own Secrets, are left out, unless the
-    # worker's ServiceAccount creates one.
+    # The chart's own setup Jobs, which Helm creates with the rights of
+    # whoever installs the chart and which mount the install's own Secrets,
+    # are left out by their labels, but only for a requester who may delete
+    # this policy's binding, and so could switch the policy off anyway. The
+    # worker's ServiceAccount is never left out.
     - name: not-a-setup-job-of-the-chart
       expression: >-
         request.userInfo.username == {{ printf "system:serviceaccount:%s:worker" .Release.Namespace | toJson }} ||
         !(object.metadata.?labels[?'app.kubernetes.io/instance'].orValue('') == {{ .Release.Name | toJson }} &&
-        object.metadata.?labels[?'app.kubernetes.io/name'].orValue('') in ['db-init-migrate', 'streams-init', 'minio-bucket-init'])
+        object.metadata.?labels[?'app.kubernetes.io/name'].orValue('') in ['db-init-migrate', 'streams-init', 'minio-bucket-init']) ||
+        !authorizer.group('admissionregistration.k8s.io').resource('validatingadmissionpolicybindings').name({{ $name | toJson }}).check('delete').allowed()
   variables:
     # The worker's settings.
     - name: jobServiceAccount
@@ -261,5 +264,5 @@ spec:
   matchResources:
     namespaceSelector:
       matchLabels:
-        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+        kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
 {{- end }}

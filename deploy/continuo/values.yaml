@@ -818,17 +818,25 @@ worker:
   # continuo-worker/project the worker writes; a Job of no project gets no
   # Secret); has no deadline (or one of 0), or one over
   # recipes.maxDeadlineSeconds; or runs an image not named by a sha256 digest,
-  # or from outside the repositories the worker allows. A Job keeps the pod template and the deadline it was
-  # created with: a change to either is refused. The chart's own setup Jobs
-  # (db-init-migrate, streams-init, minio-bucket-init) are left out, unless
-  # the worker creates one: run any other Job of yours in another namespace.
+  # or from outside the repositories the worker allows. A Job keeps the pod
+  # template and the deadline it was created with: a change to either is
+  # refused. The chart's own setup Jobs (db-init-migrate, streams-init,
+  # minio-bucket-init) are left out when whoever creates one may delete the
+  # policy's binding, as whoever installs the chart may, and the worker never
+  # is: run any other Job of yours in another namespace.
   # The policy and its binding are cluster-wide objects, named
   # <fullname>-worker-jobs.<namespace>, so installing them needs the right to
   # create them. The policy needs Kubernetes 1.30 or later, and the chart reads
   # the version of the cluster it installs on (helm template: --kube-version).
-  #   auto: installs it on Kubernetes 1.30 or later; on an older cluster it is
-  #     left out, and the install notes say so.
-  #   on: installs it; the install stops on a cluster older than 1.30.
+  #   auto: installs it on Kubernetes 1.30 or later when the chart names
+  #     continuo's images by digest, as the published chart does; on an older
+  #     cluster, or with a chart that names them by tag (one from the source
+  #     tree, whose files/image-digests.yaml records no digest), the policy
+  #     would refuse the worker's own Jobs, so it is left out, and the install
+  #     notes say why.
+  #   on: installs it, whatever the chart's record of digests; the install
+  #     stops on a cluster older than 1.30. With continuo's images named by
+  #     tag, the policy refuses the worker's own Jobs.
   #   off: leaves it out.
   # on and off may be written with or without quotes. Read by the chart alone:
   # it decides which objects the chart installs.

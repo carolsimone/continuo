@@ -1131,24 +1131,46 @@ if grep -qF "$service_account_note" "${tmp}/notes-install.txt"; then
   echo "FAIL: the install notes carry the ServiceAccount upgrade note"; exit 1
 fi
 
+# A copy of the chart that records a digest of each continuo image at the tag
+# v9.9.9, as a published chart and one a deploy pinned do, for the checks
+# below that need continuo's images named by digest.
+# shellcheck source=../release/lib/images.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../release/lib/images.sh"
+pinned="${tmp}/pinned-chart"
+rm -rf "$pinned"; cp -R "$CHART" "$pinned"
+runtime_tag="$(default_runtime_tag "$CHART")"
+{
+  echo "images:"
+  i=1
+  while read -r name; do printf '  %s:\n    tag: v9.9.9\n    digest: sha256:%064x\n' "$name" "$i"; i=$((i + 1)); done < <(continuo_images)
+  while read -r eng; do printf '  python-runtime-%s:\n    tag: %s\n    digest: sha256:%064x\n' "$eng" "$runtime_tag" "$i"; i=$((i + 1)); done < <(supported_engines "$CHART")
+} > "${pinned}/files/image-digests.yaml"
+
 # The worker's admission policy (worker.admissionPolicy): auto installs it on
 # Kubernetes 1.30 or later, where admissionregistration.k8s.io/v1 serves it,
-# and on an older cluster leaves it out and says so in the install and upgrade
-# notes; on installs it and stops the install on an older cluster; off leaves
-# it out. YAML reads an unquoted on and off as true and false, which mean the
-# same, and any other mode fails the schema. Its name and its binding's hold
-# the namespace, so the installs of two namespaces keep two policies.
-echo "--- the worker's admission policy: auto, on and off on 1.29 and 1.30, unquoted on and off, the notes, one name per namespace"
+# with a chart that records continuo's image digests. It leaves it out on an
+# older cluster, and with the source tree's chart, which names continuo's
+# images by tag and whose own Jobs the policy would refuse, and the install
+# and upgrade notes say why. on installs it whatever the chart records, and
+# stops the install on an older cluster; off leaves it out. YAML reads an
+# unquoted on and off as true and false, which mean the same, and any other
+# mode fails the schema. Its name and its binding's hold the namespace, so
+# the installs of two namespaces keep two policies, and the binding names its
+# namespace as a string, also a name YAML would read as a number.
+echo "--- the worker's admission policy: auto, on and off on 1.29 and 1.30, with and without recorded digests, unquoted on and off, the notes, one name per namespace"
 admission_objects() { grep -cE '^kind: ValidatingAdmissionPolicy(Binding)?$' || true; }
 admission_note='WORKER ADMISSION POLICY LEFT OUT'
 printf 'worker:\n  admissionPolicy:\n    mode: on\n' > "${tmp}/admission-on.yaml"
 printf 'worker:\n  admissionPolicy:\n    mode: off\n' > "${tmp}/admission-off.yaml"
-for case in '1.30.0|2|' '1.29.0|0|' '1.30.0|2|--set worker.admissionPolicy.mode=on' '1.30.0|2|-f '"${tmp}/admission-on.yaml" \
-  '1.30.0|0|--set worker.admissionPolicy.mode=off' '1.29.0|0|--set worker.admissionPolicy.mode=off' '1.30.0|0|-f '"${tmp}/admission-off.yaml"; do
-  IFS='|' read -r kube want args <<<"$case"
-  # shellcheck disable=SC2086 # args holds one option and its value, or none.
-  got=$(helm template continuo "$CHART" --kube-version "$kube" $args | admission_objects)
-  [ "$got" = "$want" ] || { echo "FAIL: Kubernetes ${kube} with '${args:-the default mode}' renders ${got} admission policy objects, not ${want}"; exit 1; }
+pinned_tag='--set global.imageTag=v9.9.9'
+for case in "${pinned}|1.30.0|2|${pinned_tag}" "${pinned}|1.29.0|0|${pinned_tag}" "${CHART}|1.30.0|0|" "${CHART}|1.29.0|0|" \
+  "${CHART}|1.30.0|2|--set worker.admissionPolicy.mode=on" "${CHART}|1.30.0|2|-f ${tmp}/admission-on.yaml" \
+  "${pinned}|1.30.0|0|${pinned_tag} --set worker.admissionPolicy.mode=off" "${CHART}|1.29.0|0|--set worker.admissionPolicy.mode=off" \
+  "${pinned}|1.30.0|0|${pinned_tag} -f ${tmp}/admission-off.yaml"; do
+  IFS='|' read -r chart kube want args <<<"$case"
+  # shellcheck disable=SC2086 # args holds options and their values, or none.
+  got=$(helm template continuo "$chart" --kube-version "$kube" $args | admission_objects)
+  [ "$got" = "$want" ] || { echo "FAIL: ${chart} on Kubernetes ${kube} with '${args:-the default mode}' renders ${got} admission policy objects, not ${want}"; exit 1; }
 done
 for args in '--set worker.admissionPolicy.mode=on' "-f ${tmp}/admission-on.yaml"; do
   # shellcheck disable=SC2086 # args holds one option and its value.
@@ -1167,8 +1189,17 @@ for notes in install upgrade; do
 done
 grep -F -A 2 "$admission_note" "${tmp}/notes-install.txt" | grep -qF "Kubernetes v${KUBE_VERSION}" \
   || { echo "FAIL: the admission policy note does not name the cluster's version"; exit 1; }
-helm template continuo "$notes_chart" --kube-version 1.30.0 --show-only templates/probe.yaml > "${tmp}/notes-install-1.30.txt" \
-  || { echo "FAIL: rendering NOTES.txt as an install on Kubernetes 1.30 failed"; exit 1; }
+# A copy of the notes probe chart that records the digests, as the pinned
+# chart does.
+pinned_notes="${tmp}/pinned-notes-chart"
+rm -rf "$pinned_notes"; cp -R "$notes_chart" "$pinned_notes"
+cp "${pinned}/files/image-digests.yaml" "${pinned_notes}/files/image-digests.yaml"
+helm template continuo "$notes_chart" --kube-version 1.30.0 --show-only templates/probe.yaml > "${tmp}/notes-install-1.30-tags.txt" \
+  || { echo "FAIL: rendering NOTES.txt as an install of the source tree's chart on Kubernetes 1.30 failed"; exit 1; }
+grep -F -A 1 "$admission_note" "${tmp}/notes-install-1.30-tags.txt" | grep -qF "This chart names continuo's images by tag" \
+  || { echo "FAIL: the source tree's chart on Kubernetes 1.30 does not say that it leaves the admission policy out for continuo's images named by tag"; exit 1; }
+helm template continuo "$pinned_notes" --kube-version 1.30.0 --set global.imageTag=v9.9.9 --show-only templates/probe.yaml \
+  > "${tmp}/notes-install-1.30.txt" || { echo "FAIL: rendering NOTES.txt as an install on Kubernetes 1.30 failed"; exit 1; }
 helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --set worker.admissionPolicy.mode=off \
   --show-only templates/probe.yaml > "${tmp}/notes-install-off.txt" \
   || { echo "FAIL: rendering NOTES.txt with the admission policy off failed"; exit 1; }
@@ -1181,28 +1212,33 @@ done
 # Job of the namespace that breaks the worker's rules, and how to keep another
 # tool's Job; an install, and an upgrade that leaves it out, say nothing of it.
 admission_upgrade_note='WORKER ADMISSION POLICY'
-helm template continuo "$notes_chart" --kube-version 1.30.0 --is-upgrade --show-only templates/probe.yaml > "${tmp}/notes-upgrade-1.30.txt" \
-  || { echo "FAIL: rendering NOTES.txt as an upgrade on Kubernetes 1.30 failed"; exit 1; }
+helm template continuo "$pinned_notes" --kube-version 1.30.0 --set global.imageTag=v9.9.9 --is-upgrade --show-only templates/probe.yaml \
+  > "${tmp}/notes-upgrade-1.30.txt" || { echo "FAIL: rendering NOTES.txt as an upgrade on Kubernetes 1.30 failed"; exit 1; }
 grep -qxF "$admission_upgrade_note" <(sed 's/^    //' "${tmp}/notes-upgrade-1.30.txt") \
   && grep -qF 'A Job another tool of yours creates here' "${tmp}/notes-upgrade-1.30.txt" \
   || { echo "FAIL: the upgrade notes on Kubernetes 1.30 do not say that the admission policy refuses another tool's Job"; exit 1; }
-for notes in install-1.30 upgrade install-off; do
+for notes in install-1.30 install-1.30-tags upgrade install-off; do
   if sed 's/^    //' "${tmp}/notes-${notes}.txt" | grep -qxF "$admission_upgrade_note"; then
     echo "FAIL: the ${notes} notes carry the admission policy upgrade note"; exit 1
   fi
 done
 names=$(for ns in team-a team-b; do
-  helm template continuo "$CHART" --kube-version 1.30.0 --namespace "$ns" --show-only templates/worker/admission-policy.yaml \
-    | { grep -E '^  (name|policyName): ' || true; } | sort -u
+  helm template continuo "$CHART" --kube-version 1.30.0 --namespace "$ns" --set worker.admissionPolicy.mode=on \
+    --show-only templates/worker/admission-policy.yaml | { grep -E '^  (name|policyName): ' || true; } | sort -u
 done | sort -u)
 [ "$names" = "$(printf '  name: continuo-worker-jobs.team-a\n  name: continuo-worker-jobs.team-b\n  policyName: continuo-worker-jobs.team-a\n  policyName: continuo-worker-jobs.team-b')" ] \
   || { echo "FAIL: the installs of two namespaces must keep two admission policies, each bound by its own name:"; echo "$names"; exit 1; }
-# The topologies above render at ${KUBE_VERSION}, where auto leaves the policy
-# out, so helm lint and kube-linter see it here, in every topology, at 1.30.
+helm template continuo "$CHART" --kube-version 1.30.0 --namespace 123 --set worker.admissionPolicy.mode=on \
+  --show-only templates/worker/admission-policy.yaml | grep -qF 'kubernetes.io/metadata.name: "123"' \
+  || { echo "FAIL: the binding must name the namespace 123 as a string, which YAML would read as a number"; exit 1; }
+# The topologies above render at ${KUBE_VERSION}, and the source tree's chart
+# names continuo's images by tag, so auto leaves the policy out of them: helm
+# lint and kube-linter see it here, in every topology, at 1.30 with the mode
+# on.
 for entry in "${renders[@]}"; do
   name="${entry%%:*}"
   values="${entry#*:}"
-  args=(--kube-version 1.30.0)
+  args=(--kube-version 1.30.0 --set worker.admissionPolicy.mode=on)
   if [ -n "$values" ]; then
     args+=(-f "$values")
   fi
@@ -1481,17 +1517,6 @@ fi
 # (global.imageRegistry "") fail the render, naming the value. The source
 # tree's empty record names every image by tag, which the cases above render.
 echo "--- with recorded digests, a Job image named by tag alone fails the render"
-# shellcheck source=../release/lib/images.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../release/lib/images.sh"
-pinned="${tmp}/pinned-chart"
-rm -rf "$pinned"; cp -R "$CHART" "$pinned"
-runtime_tag="$(default_runtime_tag "$CHART")"
-{
-  echo "images:"
-  i=1
-  while read -r name; do printf '  %s:\n    tag: v9.9.9\n    digest: sha256:%064x\n' "$name" "$i"; i=$((i + 1)); done < <(continuo_images)
-  while read -r eng; do printf '  python-runtime-%s:\n    tag: %s\n    digest: sha256:%064x\n' "$eng" "$runtime_tag" "$i"; i=$((i + 1)); done < <(supported_engines "$CHART")
-} > "${pinned}/files/image-digests.yaml"
 helm template continuo "$pinned" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 >/dev/null \
   || { echo "FAIL: a chart whose record names every Job image by digest must render"; exit 1; }
 helm template continuo "$pinned" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 \

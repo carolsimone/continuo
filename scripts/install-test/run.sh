@@ -43,15 +43,6 @@ fi
 if [ -n "${CHART_VERSION:-}" ]; then
   helm_args+=(--version "${CHART_VERSION}")
 fi
-# The chart of the source tree names continuo's images by tag
-# (files/image-digests.yaml is empty), and the worker's admission policy
-# refuses every Job whose image names no digest, the worker's start-up check
-# Jobs included, so the worker would never be ready. The published chart names
-# them by digest and keeps the default mode, which installs the policy on this
-# kind cluster (release.yml's smoke-published-chart).
-if [ "$CHART" = deploy/continuo ]; then
-  helm_args+=(--set worker.admissionPolicy.mode=off)
-fi
 case "$MODE" in
   bundled) ;;
   byo-inline|byo-secret)
