@@ -157,6 +157,35 @@ func TestEveryDeletedJobHasItsLineInTheLocalRecord(t *testing.T) {
 		pick(deleted(r)[0], "job_name", "attempt", "why"))
 }
 
+// A Job is deleted once, with one job_deleted line, when a Stop judges it while
+// the owner's checks read it: a check that finds the Job judged and standing
+// while the Stop notes its judgement on it leaves the deletion to the Stop.
+func TestAJobAStopDeletesIsDeletedOnceWhileChecksReadIt(t *testing.T) {
+	jobs := newFakeJobs()
+	r := start(t, jobs)
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	held, release := jobs.holdNextJudge()
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+	select {
+	case <-held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Stop never noted its judgement on the Job")
+	}
+	// Ten checks (Check is 10ms) read the judged Job, still standing, while
+	// the Stop's note waits.
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	require.Eventually(t, func() bool { return r.owner.DoneUpTo() == 2 }, 5*time.Second, 10*time.Millisecond,
+		"the Stop settles once the Job is gone")
+
+	jobs.mu.Lock()
+	deletes := jobs.jobs["job-1"].deletes
+	jobs.mu.Unlock()
+	assert.Equal(t, 1, deletes, "the Job is deleted once")
+	assert.Len(t, r.record.named("job_deleted"), 1, "the local record holds one job_deleted line")
+}
+
 // pick returns the fields of m that keys name.
 func pick(m map[string]any, keys ...string) map[string]any {
 	out := map[string]any{}
