@@ -2,7 +2,9 @@ package deploycheck
 
 import (
 	"fmt"
+	"go/build"
 	"go/build/constraint"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,12 +17,16 @@ import (
 )
 
 // tagsTheLintSkips are the build tags golangci-lint is meant not to set, each
-// with the reason. A Go file whose //go:build line names one of them may stay
-// unread; the tags of run.build-tags in .golangci.yml must satisfy the
-// //go:build line of every other tracked Go file, so golangci-lint reads it.
+// with the reason. A Go file the lint does not read is left out only when
+// setting these tags as well would have it read; golangci-lint must read every
+// other tracked Go file.
 var tagsTheLintSkips = map[string]string{
 	"tools": "tools/golangci-lint/tools.go is a blank import that makes golangci-lint a direct requirement of its module; no build compiles it",
 }
+
+// noBuildLine is the key filesTheLintDoesNotRead lists a file under when the
+// file has no //go:build line, so its name or a // +build line keeps it out.
+const noBuildLine = "no //go:build line: its file name or a // +build line"
 
 // buildConstraint returns the expression of a Go file's //go:build line, or
 // nil when the file has none. A //go:build line counts only before the package
@@ -49,29 +55,52 @@ func constraintTags(expr constraint.Expr) []string {
 	return tags
 }
 
-// filesTheLintDoesNotRead evaluates the //go:build line of each Go file of
-// files (path to content) with lintTags, the run.build-tags of .golangci.yml,
-// set and every other tag unset, as the go command does when golangci-lint
-// loads the packages. It returns, for each line that evaluates false, the files
-// that carry it, sorted, keyed by the line's expression. A line that names a
-// tag of tagsTheLintSkips is left out.
+// lintReads reports whether golangci-lint, loading the packages with tags set,
+// reads the file at path, which holds content: whether the go command builds
+// it on the lint gate of CI, the checks job of ci-sharded.yml, which runs on
+// linux/arm64 with cgo on. go/build reads the //go:build or // +build lines
+// and the file name's GOOS and GOARCH suffix, as the go command does.
+func lintReads(path, content string, tags []string) (bool, error) {
+	ctxt := build.Default
+	ctxt.GOOS, ctxt.GOARCH, ctxt.CgoEnabled = "linux", "arm64", true
+	ctxt.BuildTags = tags
+	ctxt.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }
+	dir, name := filepath.Split(path)
+	return ctxt.MatchFile(dir, name)
+}
+
+// filesTheLintDoesNotRead returns the Go files of files (path to content) that
+// golangci-lint, setting lintTags (the run.build-tags of .golangci.yml), does
+// not read, sorted and keyed by their //go:build line, or by noBuildLine. A
+// file it would read with the tags of tagsTheLintSkips set as well is left out.
 func filesTheLintDoesNotRead(files map[string]string, lintTags []string) (map[string][]string, error) {
+	withSkipped := slices.Clone(lintTags)
+	for tag := range tagsTheLintSkips {
+		withSkipped = append(withSkipped, tag)
+	}
 	unread := map[string][]string{}
 	for path, content := range files {
+		read, err := lintReads(path, content, lintTags)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if read {
+			continue
+		}
+		if read, err = lintReads(path, content, withSkipped); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		} else if read {
+			continue
+		}
 		expr, err := buildConstraint(content)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		if expr == nil || expr.Eval(func(tag string) bool { return slices.Contains(lintTags, tag) }) {
-			continue
+		key := noBuildLine
+		if expr != nil {
+			key = expr.String()
 		}
-		if slices.ContainsFunc(constraintTags(expr), func(tag string) bool {
-			_, skipped := tagsTheLintSkips[tag]
-			return skipped
-		}) {
-			continue
-		}
-		unread[expr.String()] = append(unread[expr.String()], path)
+		unread[key] = append(unread[key], path)
 	}
 	for _, paths := range unread {
 		sort.Strings(paths)
@@ -94,8 +123,8 @@ func golangciBuildTags(t *testing.T) []string {
 	return cfg.Run.BuildTags
 }
 
-// The cases evaluate each file's //go:build line with the tags the lint sets,
-// as the go command does when golangci-lint loads the packages.
+// The cases ask whether the go command builds each file with the tags the lint
+// sets, on the linux/arm64 runner of CI's lint gate.
 func TestFilesTheLintDoesNotRead(t *testing.T) {
 	file := func(line string) string { return line + "\n\npackage a\n" }
 	for name, tc := range map[string]struct {
@@ -135,6 +164,25 @@ func TestFilesTheLintDoesNotRead(t *testing.T) {
 		"a tag the lint skips on purpose": {
 			files: map[string]string{"a.go": file("//go:build tools")},
 		},
+		"a tag the lint skips on purpose and a tag it does not set": {
+			files: map[string]string{"a.go": file("//go:build tools && e2e")},
+			want:  map[string][]string{"tools && e2e": {"a.go"}},
+		},
+		"a GOOS tag of the platform the lint runs on in CI": {
+			files: map[string]string{"a.go": file("//go:build linux || windows")},
+		},
+		"a negated GOOS tag of the platform the lint runs on in CI": {
+			files: map[string]string{"a.go": file("//go:build !linux")},
+			want:  map[string][]string{"!linux": {"a.go"}},
+		},
+		"a file name suffix of another platform": {
+			files: map[string]string{"a_windows.go": "package a\n"},
+			want:  map[string][]string{noBuildLine: {"a_windows.go"}},
+		},
+		"a // +build line with no //go:build line": {
+			files: map[string]string{"a.go": "// +build e2e\n\npackage a\n"},
+			want:  map[string][]string{noBuildLine: {"a.go"}},
+		},
 		"a //go:build line after the package clause": {
 			files: map[string]string{"a.go": "package a\n\nconst header = `\n//go:build e2e\n`\n"},
 		},
@@ -157,9 +205,9 @@ func TestFilesTheLintDoesNotRead(t *testing.T) {
 	}
 }
 
-// golangci-lint reads only the files whose //go:build line the tags it sets
-// satisfy, so a tracked Go file whose line the run.build-tags of .golangci.yml
-// leave unsatisfied is never linted, locally or in CI.
+// golangci-lint reads only the files the go command builds with the tags it
+// sets, so a tracked Go file the run.build-tags of .golangci.yml leave out is
+// never linted, locally or in CI.
 func TestGolangciLintReadsEveryTaggedFile(t *testing.T) {
 	root := repoRoot(t)
 	tracked, err := trackedFiles(root)
@@ -190,14 +238,23 @@ func TestGolangciLintReadsEveryTaggedFile(t *testing.T) {
 	if !named["integration"] {
 		t.Fatal("no tracked Go file names the integration tag: the reading of //go:build lines is broken")
 	}
+	// lintReads decides on linux/arm64, the platform of the job that runs
+	// scripts/lint-go.sh --ci.
+	if runner := readCIShardedWorkflow(t).Jobs["checks"].RunsOn.Value; !strings.HasPrefix(runner, "ubuntu-") || !strings.HasSuffix(runner, "-arm") {
+		t.Errorf("the checks job of ci-sharded.yml, which runs scripts/lint-go.sh --ci, runs on %q, not on a linux/arm64 runner; set the platform lintReads decides on to the runner's", runner)
+	}
 	lintTags := golangciBuildTags(t)
 	unread, err := filesTheLintDoesNotRead(files, lintTags)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for line, paths := range unread {
-		t.Errorf("golangci-lint never reads the %d tracked Go files whose //go:build line is %q, such as %s, because the run.build-tags of .golangci.yml, %q, leave it unsatisfied; set the tags it needs there, or add a tag the lint must not set, such as a GOOS, GOARCH or cgo tag the Go toolchain sets itself, to tagsTheLintSkips with the reason",
-			len(paths), line, paths[0], lintTags)
+		which := fmt.Sprintf("whose //go:build line is %q", line)
+		if line == noBuildLine {
+			which = "that have no //go:build line, kept out by their file name or a // +build line"
+		}
+		t.Errorf("golangci-lint never reads the %d tracked Go files %s, such as %s, with the run.build-tags of .golangci.yml, %q, on linux/arm64; set the tags they need there, or add a tag the lint must not set to tagsTheLintSkips with the reason",
+			len(paths), which, paths[0], lintTags)
 	}
 	for tag := range tagsTheLintSkips {
 		if !named[tag] {
