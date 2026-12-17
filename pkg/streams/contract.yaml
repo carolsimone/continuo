@@ -666,7 +666,7 @@ vocabularies:
         description: a container of the recipe that carries a secret role breaks the customer's policy file (the ConfigMap WORKER_POLICY_CONFIGMAP names) - the file names no such role, lists neither the container's image nor its command for it, or the container runs its image's own command - so the worker creates no Job.
       - value: not_ready
         const: NotReady
-        description: the worker is not ready to take work - one of its checks (a worker_check word) failed, such as a start-up check that failed before every start-up check had passed at once since the worker started, its customer's bucket that cannot be written or its policy file that is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
+        description: the worker is not ready to take work - one of its checks (a worker_check word) failed, such as the pause its customer set, a start-up check that failed before every start-up check had passed at once since the worker started, its customer's bucket that cannot be written or its policy file that is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
 
   - name: worker_check
     const: WorkerCheck
@@ -681,12 +681,15 @@ vocabularies:
       they keep the worker from taking work until every one of them has passed
       at once since the worker started, and a later failure is reported without
       stopping work.
-      log_bucket, policy_file and clock keep the worker from taking work
+      pause, log_bucket, policy_file and clock keep the worker from taking work
       whenever they fail.
     values:
+      - value: pause
+        const: Pause
+        description: the customer has not paused the worker - the key paused of the worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP) is false or absent; it fails while the customer paused the worker (the key is true) and while the worker cannot tell whether they did (the ConfigMap is missing, or the key holds no boolean), and while it fails the worker takes no new Run and its running Jobs finish. It comes first, so a Run refused while the worker is paused names the pause.
       - value: kubernetes_permissions
         const: KubernetesPermissions
-        description: the worker may do in its namespace what it does there (create, read, watch, change and delete Jobs; read pods and their logs; read and update its two Secrets; read its policy ConfigMap; list ResourceQuotas), as Kubernetes answers a SelfSubjectAccessReview of each.
+        description: the worker may do in its namespace what it does there (create, read, watch, change and delete Jobs; read pods and their logs; read and update its two Secrets; read its policy and settings ConfigMaps; list ResourceQuotas), as Kubernetes answers a SelfSubjectAccessReview of each.
       - value: images
         const: Images
         description: a check Job pulls and runs continuo's images the worker's Jobs run (the worker's own, continuo-dbt's and the validation runtime's).
@@ -1020,7 +1023,7 @@ vocabularies:
       - value: worker_not_ready
         const: WorkerNotReady
         class: infra
-        description: the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock, or one of its checks kept it from work, such as a start-up check, its customer's bucket or its policy file), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
+        description: the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock, or one of its checks kept it from work, such as the pause its customer set, a start-up check, its customer's bucket or its policy file), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
       - value: control_plane_unavailable
         const: ControlPlaneUnavailable
         class: infra

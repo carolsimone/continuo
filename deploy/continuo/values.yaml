@@ -562,6 +562,34 @@ execution:
   # the shared ConfigMap; a share below 1 fails the install, and
   # execution-controller refuses to start on a value it cannot read.
   tenantJobShares: {}
+  # Each tenant's quota on execution-controller's worker port, on every
+  # execution-controller instance, so one tenant's large files or loud Jobs
+  # never slow another's: how many file streams (a worker's Fetch and Deliver
+  # calls) the tenant's worker may hold open at once (fileStreams, at least 1),
+  # and how many bytes a second its files (fileBytesPerSecond, at least
+  # 1048576, one file chunk) and its containers' live output
+  # (outputBytesPerSecond, at least 16384, one output chunk) may move. A
+  # tenant over its quota waits: its worker's streams slow down, nothing is
+  # refused. tenants gives a tenant its own quota, by tenant, each field it
+  # leaves out taken from the defaults above it, for example
+  # {acme: {fileStreams: 4, fileBytesPerSecond: 104857600}}. The defaults give
+  # a worker room for its own file streams (worker.files.streams) and its reads
+  # of logs, at rates no single tenant reaches today. Size fileStreams and
+  # fileBytesPerSecond for all the files a tenant's attempts store at the
+  # same time, outputs and failed-log copies: the worker waits two minutes
+  # for an attempt's files, an output it could not store in that time fails
+  # the attempt at its stage-out step, and a failed-log copy it could not
+  # store is left out of the attempt's exit record. Reaches
+  # execution-controller as TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND,
+  # TENANT_OUTPUT_BYTES_PER_SECOND and TENANT_QUOTAS (JSON) on the shared
+  # ConfigMap; a value below its minimum or above 2147483647 fails the
+  # install, and execution-controller refuses to start on a value it cannot
+  # read.
+  tenantQuotas:
+    fileStreams: 16
+    fileBytesPerSecond: 1073741824
+    outputBytesPerSecond: 67108864
+    tenants: {}
   # Start timeout: how long a Job's pod may take, after the Job is created,
   # to start any container, init or main — waiting for a node, pulling
   # images, mounting Secrets. Work a container does once it runs does not
@@ -789,9 +817,8 @@ worker:
   # does not map for the project the Job names (the note
   # continuo-worker/project the worker writes; a Job of no project gets no
   # Secret); has no deadline (or one of 0), or one over
-  # recipes.maxDeadlineSeconds; or runs
-  # an image not named by a sha256 digest, or from outside the repositories
-  # the worker allows. A Job keeps the pod template and the deadline it was
+  # recipes.maxDeadlineSeconds; or runs an image not named by a sha256 digest,
+  # or from outside the repositories the worker allows. A Job keeps the pod template and the deadline it was
   # created with: a change to either is refused. The chart's own setup Jobs
   # (db-init-migrate, streams-init, minio-bucket-init) are left out, unless
   # the worker creates one: run any other Job of yours in another namespace.
@@ -807,6 +834,20 @@ worker:
   # it decides which objects the chart installs.
   admissionPolicy:
     mode: auto
+  # The customer's pause switch. While true, the worker takes no new Run: each
+  # Run continuo sends fails at once as worker_not_ready, naming the pause
+  # ("worker not ready: paused by the customer"), and run-controller tries it
+  # again, each try counting against the task's retries. The Jobs already
+  # running finish, and their results reach continuo as usual. The worker
+  # shows on the worker page as taking no work, with the failed check pause,
+  # while Kubernetes still counts its pod Ready, so a `helm upgrade --wait`
+  # that pauses it ends. The chart writes it into the ConfigMap
+  # <fullname>-worker-settings (key paused), which the worker watches by name:
+  # a change applies within seconds, with no restart, and so does
+  # `kubectl patch configmap <fullname>-worker-settings -p
+  # '{"data":{"paused":"true"}}'`. While that ConfigMap is missing, or its key
+  # holds no boolean, the worker takes no new Run either.
+  paused: false
   # The forward proxy the worker's connection to execution-controller goes
   # through. The worker tunnels through it with CONNECT, unopened, and trusts
   # only the worker certificate authority: a proxy that inspects the traffic

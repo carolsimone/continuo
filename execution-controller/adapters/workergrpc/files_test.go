@@ -50,7 +50,7 @@ const (
 
 // startFiles serves the worker port with the workers' files kept in a
 // memory store.
-func startFiles(t *testing.T) (*harness, *objectstoretest.Memory) {
+func startFiles(t testing.TB) (*harness, *objectstoretest.Memory) {
 	t.Helper()
 	h, mem, _ := startFilesWith(t, nil)
 	return h, mem
@@ -75,7 +75,8 @@ func (r *replacing) Open(ctx context.Context, location string) (io.ReadCloser, e
 }
 
 // startFilesWith is startFiles, the store wrapped by wrap when it is set.
-func startFilesWith(t *testing.T, wrap func(ports.FileStore, *objectstoretest.Memory) ports.FileStore) (*harness, *objectstoretest.Memory, ports.FileStore) {
+func startFilesWith(t testing.TB, wrap func(ports.FileStore, *objectstoretest.Memory) ports.FileStore,
+	extra ...workergrpc.Option) (*harness, *objectstoretest.Memory, ports.FileStore) {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
@@ -92,7 +93,7 @@ func startFilesWith(t *testing.T, wrap func(ports.FileStore, *objectstoretest.Me
 	signal := wakeSignal{ch: make(chan struct{}, 1)}
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},
-		[]workergrpc.Option{workergrpc.WithFiles(files)})
+		append([]workergrpc.Option{workergrpc.WithFiles(files)}, extra...))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = h.sessions.Run(ctx) }()
@@ -100,14 +101,20 @@ func startFilesWith(t *testing.T, wrap func(ports.FileStore, *objectstoretest.Me
 	return h, mem, store
 }
 
-// assignWithFiles stores an attempt handed to worker, whose Run's recipe
-// names the parse cache as an input, and the manifest and an archive of
-// compiled code, kept in a folder, as outputs.
-func assignWithFiles(t *testing.T, db *sqlx.DB) *model.Deployment {
+// assignWithFiles stores an attempt of the tenant default handed to its
+// worker, whose Run's recipe names the parse cache as an input, and the
+// manifest and an archive of compiled code, kept in a folder, as outputs.
+func assignWithFiles(t testing.TB, db *sqlx.DB) *model.Deployment {
+	t.Helper()
+	return assignWithFilesOf(t, db, "default")
+}
+
+// assignWithFilesOf is assignWithFiles for tenant's worker, named worker.
+func assignWithFilesOf(t testing.TB, db *sqlx.DB, tenant string) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
 	repo := postgres.NewDeploymentsRepository(db, slog.Default())
-	d := model.NewDeployment(command.DeployTask{TenantID: "default", TaskID: uuid.NewString(), RunID: uuid.NewString(),
+	d := model.NewDeployment(command.DeployTask{TenantID: tenant, TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
 		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1"}, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, d))
@@ -125,14 +132,14 @@ func assignWithFiles(t *testing.T, db *sqlx.DB) *model.Deployment {
 			"compiled-code": {Location: compiledCodeAt, Output: true, Folder: true}}}
 	require.NoError(t, plan.Check())
 	require.NoError(t, postgres.NewWorkerIntentRepository(db).AddRun(ctx, domain.RunIntent{
-		Identity: domain.Identity{TenantID: "default", WorkerID: "worker"}, Attempt: d.ID(), StartBy: *d.StartBy(),
+		Identity: domain.Identity{TenantID: tenant, WorkerID: "worker"}, Attempt: d.ID(), StartBy: *d.StartBy(),
 		Recipe: plan.Recipe, Files: plan.Files,
 	}))
 	return d
 }
 
 // fetch asks for one input and returns the answer's header and its bytes.
-func fetch(t *testing.T, client workerv1.WorkerConnectionClient, attempt, file, have string) (*workerv1.FetchHeader, []byte) {
+func fetch(t testing.TB, client workerv1.WorkerConnectionClient, attempt, file, have string) (*workerv1.FetchHeader, []byte) {
 	t.Helper()
 	down, err := client.Fetch(context.Background(), &workerv1.FetchRequest{Attempt: attempt, File: file, Have: have})
 	require.NoError(t, err)

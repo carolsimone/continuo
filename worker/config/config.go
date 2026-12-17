@@ -163,6 +163,10 @@ type Config struct {
 	// customer's policy file (WORKER_POLICY_CONFIGMAP), which the worker
 	// watches by name.
 	PolicyConfigMap string
+	// SettingsConfigMap is the ConfigMap, in Namespace, whose key paused is the
+	// customer's pause switch (WORKER_SETTINGS_CONFIGMAP), which the worker
+	// watches by name.
+	SettingsConfigMap string
 	// ScratchSizeLimitBytes is how many bytes each scratch folder of a Job
 	// may hold (WORKER_SCRATCH_SIZE_LIMIT, a Kubernetes quantity such as
 	// 10Gi): the size limit of its emptyDir.
@@ -232,6 +236,7 @@ func Load(v *pkgconfig.Validator) Config {
 			AllowedImages: allowedImages(v), MaxDeadlineSeconds: deadlineCap(v), SecretRoles: secretRoles(v)},
 		ScratchSizeLimitBytes: scratchSizeLimit(v),
 		PolicyConfigMap:       v.Require("WORKER_POLICY_CONFIGMAP"),
+		SettingsConfigMap:     v.Require("WORKER_SETTINGS_CONFIGMAP"),
 		MaskPatterns:          maskPatterns(v),
 		LogStore:              logStore(v),
 		LogPrefix:             logPrefix(v),

@@ -19,7 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var checkObjects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy"}
+var checkObjects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy",
+	SettingsConfigMap: "continuo-worker-settings"}
 
 // startUpChecks returns the worker's start-up checks over fakes, whose check
 // Jobs answer as jobs says; they start running at once, until the test ends.

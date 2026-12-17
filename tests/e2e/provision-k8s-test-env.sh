@@ -161,6 +161,14 @@ kubectl apply -n default -f worker-policy.yaml || {
     exit 1
 }
 
+# The worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP), whose key paused
+# is the customer's pause switch, off.
+log_info "Applying the worker's settings..."
+kubectl apply -n default -f worker-settings.yaml || {
+    log_error "Failed to apply the worker's settings"
+    exit 1
+}
+
 # The worker, which connects to execution-controller's worker port through
 # worker-proxy at the docker bridge's gateway.
 log_info "Deploying the worker..."

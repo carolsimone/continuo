@@ -3,7 +3,7 @@
 // clock execution-controller judges a Run's start-by time on, so while the
 // worker's clock is more than workerprotocol.ClockOffsetLimit off, the worker
 // cannot judge a start-by time: it is not ready, and refuses every Run with
-// clock_off.
+// clock_off, unless its customer paused it, which it names instead.
 package clock
 
 import (

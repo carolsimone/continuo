@@ -595,9 +595,9 @@ stream:
 - **`worker_check`** (`model.WorkerCheck`) — one of the checks a worker
   reports about itself: the start-up checks `kubernetes_permissions`,
   `images`, `warehouse` and `quota`, each of which keeps the worker from
-  work until every one has passed at once since it started, and
-  `log_bucket`, `policy_file` and `clock`, which keep it from work whenever
-  they fail; declaration order is the order the worker lists them in and
+  work until every one has passed at once since it started, and `pause`
+  (the customer's pause switch, listed first), `log_bucket`, `policy_file`
+  and `clock`, which keep it from work whenever they fail; declaration order is the order the worker lists them in and
   the first failed one is the check a `not_ready` refusal names.
   It travels as `check` on each `CheckResult` of the worker protocol's
   `CheckResults` and as `failed_check`, and execution-controller exports it

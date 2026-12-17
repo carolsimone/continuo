@@ -168,7 +168,7 @@ func TestAnotherTenantsWorkerCannotMoveAnAttemptsFiles(t *testing.T) {
 	assert.ErrorIs(t, err, objectstore.ErrNotFound, "no manifest is written")
 }
 
-func mustRef(t *testing.T, uri string) objectstore.Ref {
+func mustRef(t testing.TB, uri string) objectstore.Ref {
 	t.Helper()
 	ref, err := objectstore.ParseRef(uri)
 	require.NoError(t, err)

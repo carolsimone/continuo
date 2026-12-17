@@ -2342,6 +2342,46 @@ share ({}); a share below 1 fails the render, as values.schema.json does.
 {{- end -}}
 
 {{/*
+The tenants' quotas on execution-controller's worker port for the shared
+ConfigMap, as a JSON object: execution.tenantQuotas's fileStreams,
+fileBytesPerSecond and outputBytesPerSecond (TENANT_FILE_STREAMS,
+TENANT_FILE_BYTES_PER_SECOND, TENANT_OUTPUT_BYTES_PER_SECOND) and tenants
+(TENANT_QUOTAS, JSON). A release without an execution block, or without the
+key (helm upgrade --reuse-values), gets execution-controller's defaults; a
+value below its minimum or above 2147483647 fails the render, as
+values.schema.json does.
+*/ -}}
+{{- define "continuo.execution.tenantQuotas" -}}
+{{- $e := .Values.execution | default dict -}}
+{{- $q := $e.tenantQuotas | default dict -}}
+{{- $mins := dict "fileStreams" 1 "fileBytesPerSecond" 1048576 "outputBytesPerSecond" 16384 -}}
+{{- $max := 2147483647 -}}
+{{- $out := dict "fileStreams" 16 "fileBytesPerSecond" 1073741824 "outputBytesPerSecond" 67108864 -}}
+{{- range $key, $min := $mins -}}
+{{- if hasKey $q $key -}}
+{{- $raw := get $q $key -}}
+{{- if or (ne (float64 $raw) (float64 (int64 $raw))) (lt (int64 $raw) (int64 $min)) (gt (int64 $raw) (int64 $max)) -}}
+{{- fail (printf "execution.tenantQuotas.%s=%v must be a whole number from %d to %d" $key $raw $min $max) -}}
+{{- end -}}
+{{- $_ := set $out $key (int64 $raw) -}}
+{{- end -}}
+{{- end -}}
+{{- $tenants := $q.tenants | default dict -}}
+{{- range $tenant, $own := $tenants -}}
+{{- range $key, $min := $mins -}}
+{{- if hasKey $own $key -}}
+{{- $raw := get $own $key -}}
+{{- if or (ne (float64 $raw) (float64 (int64 $raw))) (lt (int64 $raw) (int64 $min)) (gt (int64 $raw) (int64 $max)) -}}
+{{- fail (printf "execution.tenantQuotas.tenants.%s.%s=%v must be a whole number from %d to %d" $tenant $key $raw $min $max) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $out "tenants" $tenants -}}
+{{- toJson $out -}}
+{{- end -}}
+
+{{/*
 JOB_START_TIMEOUT_SECONDS for the shared ConfigMap: execution.startTimeoutMinutes
 in seconds. A release without an execution block, or without the key (helm
 upgrade --reuse-values), gets 15 minutes; a value outside
@@ -2642,6 +2682,12 @@ worker port.
      (WORKER_POLICY_CONFIGMAP), <fullname>-worker-policy. */}}
 {{- define "continuo.worker.policyConfigMapName" -}}
 {{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-policy") -}}
+{{- end -}}
+
+{{/* The worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP), whose key
+     paused is the customer's pause switch, <fullname>-worker-settings. */}}
+{{- define "continuo.worker.settingsConfigMapName" -}}
+{{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-settings") -}}
 {{- end -}}
 
 {{/* The customer's policy file (worker.policy), as YAML. An operator's file

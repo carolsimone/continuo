@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,9 +11,11 @@ import (
 	"testing"
 	"time"
 
-	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 )
 
 func TestLoad_RetentionSweeperSettings(t *testing.T) {
@@ -413,4 +416,130 @@ func TestTenantJobSharesMinimumMatchesTheChart(t *testing.T) {
 	got := schema.Properties.Execution.Properties.TenantJobShares.AdditionalProperties
 	assert.Equal(t, "integer", got.Type)
 	assert.Equal(t, minTenantJobShare, got.Minimum)
+}
+
+// TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND and
+// TENANT_OUTPUT_BYTES_PER_SECOND are every tenant's quota on the worker port,
+// and TENANT_QUOTAS a tenant's own, each field it leaves out taken from them;
+// a value execution-controller cannot honour stops it at boot, naming the key.
+func TestLoad_TenantQuotas(t *testing.T) {
+	def := model.TenantQuota{FileStreams: 16, FileBytesPerSecond: 1 << 30, OutputBytesPerSecond: 64 << 20}
+	cases := []struct {
+		name    string
+		env     map[string]string
+		want    map[string]model.TenantQuota
+		invalid string
+	}{
+		{name: "unset", want: map[string]model.TenantQuota{"acme": def}},
+		{name: "defaults set", env: map[string]string{"TENANT_FILE_STREAMS": "4", "TENANT_FILE_BYTES_PER_SECOND": "2097152",
+			"TENANT_OUTPUT_BYTES_PER_SECOND": "32768"},
+			want: map[string]model.TenantQuota{"acme": {FileStreams: 4, FileBytesPerSecond: 2 << 20, OutputBytesPerSecond: 32 << 10}}},
+		{name: "a tenant's own", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"fileStreams":2},"globex":{"fileBytesPerSecond":1048576,"outputBytesPerSecond":16384}}`},
+			want: map[string]model.TenantQuota{
+				"acme":    {FileStreams: 2, FileBytesPerSecond: 1 << 30, OutputBytesPerSecond: 64 << 20},
+				"globex":  {FileStreams: 16, FileBytesPerSecond: 1 << 20, OutputBytesPerSecond: 16 << 10},
+				"initech": def,
+			}},
+		{name: "the minimums and the maximum", env: map[string]string{"TENANT_FILE_STREAMS": "1", "TENANT_FILE_BYTES_PER_SECOND": "1048576",
+			"TENANT_OUTPUT_BYTES_PER_SECOND": "2147483647", "TENANT_QUOTAS": `{"acme":{"fileStreams":2147483647,"outputBytesPerSecond":16384}}`},
+			want: map[string]model.TenantQuota{
+				"acme":   {FileStreams: 2147483647, FileBytesPerSecond: 1 << 20, OutputBytesPerSecond: 16 << 10},
+				"globex": {FileStreams: 1, FileBytesPerSecond: 1 << 20, OutputBytesPerSecond: 2147483647},
+			}},
+		{name: "no streams", env: map[string]string{"TENANT_FILE_STREAMS": "0"}, invalid: "TENANT_FILE_STREAMS"},
+		{name: "above the maximum", env: map[string]string{"TENANT_FILE_BYTES_PER_SECOND": "2147483648"}, invalid: "TENANT_FILE_BYTES_PER_SECOND"},
+		{name: "a tenant's own above the maximum", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"outputBytesPerSecond":2147483648}}`}, invalid: "TENANT_QUOTAS"},
+		{name: "a tenant's own no whole number", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"fileStreams":1.5}}`}, invalid: "TENANT_QUOTAS"},
+		{name: "less than a file chunk a second", env: map[string]string{"TENANT_FILE_BYTES_PER_SECOND": "1048575"}, invalid: "TENANT_FILE_BYTES_PER_SECOND"},
+		{name: "less than an output chunk a second", env: map[string]string{"TENANT_OUTPUT_BYTES_PER_SECOND": "16383"}, invalid: "TENANT_OUTPUT_BYTES_PER_SECOND"},
+		{name: "no number", env: map[string]string{"TENANT_FILE_STREAMS": "many"}, invalid: "TENANT_FILE_STREAMS"},
+		{name: "a tenant's own below the minimum", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"fileStreams":0}}`}, invalid: "TENANT_QUOTAS"},
+		{name: "a field it does not know", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"streams":2}}`}, invalid: "TENANT_QUOTAS"},
+		{name: "two tenants refused, the first by name named", env: map[string]string{"TENANT_QUOTAS": `{"zeta":{"fileStreams":0},"acme":{"fileStreams":0}}`},
+			invalid: `fileStreams of tenant "acme"`},
+		{name: "a tenant's own null", env: map[string]string{"TENANT_QUOTAS": `{"acme":null}`}, invalid: "TENANT_QUOTAS"},
+		{name: "a field null", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"fileStreams":null}}`}, invalid: "TENANT_QUOTAS"},
+		{name: "an empty tenant", env: map[string]string{"TENANT_QUOTAS": `{"":{"fileStreams":2}}`}, invalid: "TENANT_QUOTAS"},
+		{name: "no JSON object", env: map[string]string{"TENANT_QUOTAS": `acme=2`}, invalid: "TENANT_QUOTAS"},
+		{name: "a closing brace too many", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"fileStreams":2}}}`}, invalid: "TENANT_QUOTAS"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			for k, v := range c.env {
+				t.Setenv(k, v)
+			}
+			v := &pkgconfig.Validator{}
+			cfg := Load(v)
+			if c.invalid != "" {
+				assert.Contains(t, strings.Join(v.Missing(), ","), c.invalid)
+				return
+			}
+			require.Empty(t, v.Missing())
+			for tenant, want := range c.want {
+				assert.Equal(t, want, cfg.TenantQuotas.Of(tenant), tenant)
+			}
+		})
+	}
+}
+
+// The chart's defaults, minimums and maximum of the quotas, in its values,
+// its schema and its own helper, are the ones execution-controller has and
+// accepts.
+func TestTenantQuotasMatchTheChart(t *testing.T) {
+	// field is a quota field's schema; the tenants field's
+	// additionalProperties holds each tenant's own fields.
+	type field struct {
+		Minimum              int `json:"minimum"`
+		Maximum              int `json:"maximum"`
+		AdditionalProperties struct {
+			Properties map[string]struct {
+				Minimum int `json:"minimum"`
+				Maximum int `json:"maximum"`
+			} `json:"properties"`
+		} `json:"additionalProperties"`
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json"))
+	require.NoError(t, err)
+	var schema struct {
+		Properties struct {
+			Execution struct {
+				Properties struct {
+					TenantQuotas struct {
+						Properties map[string]field `json:"properties"`
+					} `json:"tenantQuotas"`
+				} `json:"properties"`
+			} `json:"execution"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	quotas := schema.Properties.Execution.Properties.TenantQuotas.Properties
+	own := quotas["tenants"].AdditionalProperties.Properties
+	helpers, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "templates", "_helpers.tpl"))
+	require.NoError(t, err)
+	values, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.yaml"))
+	require.NoError(t, err)
+
+	fields := []struct {
+		key      string
+		min, def int
+	}{
+		{"fileStreams", minTenantFileStreams, defaultTenantFileStreams},
+		{"fileBytesPerSecond", minTenantFileBytesPerSecond, defaultTenantFileBytesPerSecond},
+		{"outputBytesPerSecond", minTenantOutputBytesPerSecond, defaultTenantOutputBytesPerSecond},
+	}
+	for _, f := range fields {
+		for where, got := range map[string][2]int{
+			"execution.tenantQuotas." + f.key:             {quotas[f.key].Minimum, quotas[f.key].Maximum},
+			"execution.tenantQuotas.tenants.<t>." + f.key: {own[f.key].Minimum, own[f.key].Maximum},
+		} {
+			assert.Equal(t, [2]int{f.min, maxQuota}, got, "values.schema.json's %s takes what execution-controller takes", where)
+		}
+		assert.Contains(t, string(values), fmt.Sprintf("    %s: %d\n", f.key, f.def), "values.yaml's execution.tenantQuotas.%s is execution-controller's default", f.key)
+	}
+	assert.Contains(t, string(helpers), fmt.Sprintf(`$out := dict "fileStreams" %d "fileBytesPerSecond" %d "outputBytesPerSecond" %d`,
+		defaultTenantFileStreams, defaultTenantFileBytesPerSecond, defaultTenantOutputBytesPerSecond), "_helpers.tpl's quota defaults are execution-controller's")
+	assert.Contains(t, string(helpers), fmt.Sprintf(`$mins := dict "fileStreams" %d "fileBytesPerSecond" %d "outputBytesPerSecond" %d`,
+		minTenantFileStreams, minTenantFileBytesPerSecond, minTenantOutputBytesPerSecond), "_helpers.tpl's quota minimums are execution-controller's")
+	assert.Contains(t, string(helpers), fmt.Sprintf("$max := %d", maxQuota), "_helpers.tpl's quota maximum is execution-controller's")
 }
