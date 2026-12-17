@@ -18,8 +18,9 @@ if TYPE_CHECKING:
 
 
 class CandidateSpecUploaderPort(Protocol):
-    def upload(self, release_id: str, unique_id: str, spec: dict) -> str:
-        """Store a node's validation spec document and return its s3:// URI."""
+    def upload(self, tenant_id: str, release_id: str, unique_id: str, spec: dict) -> str:
+        """Store a node's validation spec document in its tenant's folder and
+        return its s3:// URI."""
         ...
 
 

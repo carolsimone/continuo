@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -99,7 +100,7 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	//    rel_probe so the derived changed set is exactly {rel_probe}.
 	allProjects := baselineProjects(t, ctx, clients)
 	require.NotEmpty(t, allProjects,
-		"no baseline manifests under s3://%s/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
+		"no baseline manifests under s3://%s/tenants/default/projects/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
 
 	changedImageTag := allProjects[changedProject].imageTag
 	require.NotEmpty(t, changedImageTag,
@@ -291,7 +292,7 @@ func changeParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *te
 	require.NotEmpty(t, head.Metadata[stampMetadataKey], "the worker stamped the file when the compile leg staged it out")
 	_, err = clients.s3Client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(e2eS3Bucket), Key: aws.String(key), Metadata: head.Metadata,
-		Body: strings.NewReader("a parse cache whose code was changed after the worker stamped it"),
+		Body: bytes.NewReader(sealTenantFile(t, key, []byte("a parse cache whose code was changed after the worker stamped it"))),
 	})
 	require.NoError(t, err, "change parse cache prod artifact s3://%s/%s", e2eS3Bucket, key)
 	t.Logf("changed parse cache prod artifact s3://%s/%s, its stamp kept", e2eS3Bucket, key)
@@ -300,12 +301,12 @@ func changeParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *te
 // parseCacheProdKey is the object key of the prod-context partial-parse file
 // of the project's image named by imageDigest, which the compile leg writes
 // and execution-controller reads for a release that names its image's digest:
-// <project>/parse-cache/sha256-<hex>/partial_parse.msgpack (see
-// execution-controller/service/artifacts.ParseCacheProdURI).
+// tenants/default/projects/<project>/parse-cache/sha256-<hex>/partial_parse.msgpack
+// (see execution-controller/service/artifacts.ParseCacheProdURI).
 func parseCacheProdKey(t *testing.T, project, imageDigest string) string {
 	t.Helper()
 	require.NotEmpty(t, imageDigest, "the release names its image's digest, so the cache sits under it")
-	return fmt.Sprintf("%s/parse-cache/%s/partial_parse.msgpack", project, strings.ReplaceAll(imageDigest, ":", "-"))
+	return projectFileKey(fmt.Sprintf("%s/parse-cache/%s/partial_parse.msgpack", project, strings.ReplaceAll(imageDigest, ":", "-")))
 }
 
 // deleteParseCacheProdArtifact removes the prod-context partial-parse file of
@@ -399,7 +400,7 @@ func TestE2E_ReleasePromote_GatedIntraProjectUpstream(t *testing.T) {
 	}
 	allProjects := baselineProjects(t, ctx, clients)
 	require.NotEmpty(t, allProjects,
-		"no baseline manifests under s3://%s/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
+		"no baseline manifests under s3://%s/tenants/default/projects/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
 
 	changedImageTag := allProjects[changedProject].imageTag
 	require.NotEmpty(t, changedImageTag,
@@ -494,7 +495,7 @@ func TestE2E_ReleasePromote_GatedCrossProjectUpstream(t *testing.T) {
 	}
 	allProjects := baselineProjects(t, ctx, clients)
 	require.NotEmpty(t, allProjects,
-		"no baseline manifests under s3://%s/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
+		"no baseline manifests under s3://%s/tenants/default/projects/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
 
 	changedImageTag := allProjects[changedProject].imageTag
 	require.NotEmpty(t, changedImageTag,
@@ -572,7 +573,7 @@ func TestE2E_ReleasePromote_BootstrapSkipsValidation(t *testing.T) {
 
 	allProjects := baselineProjects(t, ctx, clients)
 	require.NotEmpty(t, allProjects,
-		"no baseline manifests under s3://%s/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
+		"no baseline manifests under s3://%s/tenants/default/projects/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
 
 	changedImageTag := allProjects[changedProject].imageTag
 	require.NotEmpty(t, changedImageTag, "image_tag missing for %s", changedProject)
@@ -628,7 +629,7 @@ func TestE2E_ReleasePromote_PerProjectLeavesOthersIntact(t *testing.T) {
 
 	allProjects := baselineProjects(t, ctx, clients)
 	require.NotEmpty(t, allProjects,
-		"no baseline manifests under s3://%s/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
+		"no baseline manifests under s3://%s/tenants/default/projects/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
 
 	changedImageTag := allProjects[changedProject].imageTag
 	require.NotEmpty(t, changedImageTag, "image_tag missing for %s", changedProject)
@@ -731,9 +732,10 @@ type projectInfo struct {
 }
 
 // canonicalManifestS3URI returns the full s3:// URI for a per-release manifest,
-// mirroring the CanonicalManifestKey convention in release-controller.
+// mirroring the CanonicalManifestKey convention in release-controller: in the
+// folder of the e2e tenant's projects.
 func canonicalManifestS3URI(project, releaseID string) string {
-	return fmt.Sprintf("s3://%s/%s/%s/manifest.json", e2eS3Bucket, project, releaseID)
+	return fmt.Sprintf("s3://%s/%s", e2eS3Bucket, projectFileKey(project+"/"+releaseID+"/manifest.json"))
 }
 
 // baselineProjects loads every project's baseline manifest from S3 (written by
@@ -746,26 +748,26 @@ func baselineProjects(t *testing.T, ctx context.Context, clients *testClients) m
 	// Re-establish the per-project image pointers a prior release test may
 	// have mutated, so readProjectImageTag below sees the full baseline.
 	seedBaselineProductionPointers(t, ctx, clients)
-	// Discover all projects by listing objects under their baseline prefix.
-	// The bucket also accumulates candidate-sql/* and code-bundles/* artifacts
-	// across e2e runs, which sort lexicographically before service-*/... keys,
-	// so a single unpaginated call can silently miss the baseline manifests
-	// once the bucket crosses the 1000-key page size. Paginate fully.
+	// Discover all projects by listing the folder of the e2e tenant's
+	// projects, which accumulates every release's files across e2e runs, so a
+	// single unpaginated call can silently miss the baseline manifests once
+	// the folder crosses the 1000-key page size. Paginate fully.
 	projects := map[string]projectInfo{}
+	projectsFolder := projectFileKey("")
 	paginator := s3.NewListObjectsV2Paginator(clients.s3Client, &s3.ListObjectsV2Input{
-		Bucket: aws.String(e2eS3Bucket),
+		Bucket: aws.String(e2eS3Bucket), Prefix: aws.String(projectsFolder),
 	})
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(ctx)
 		require.NoError(t, err, "list S3 objects for baseline discovery")
 		for _, obj := range page.Contents {
 			key := aws.ToString(obj.Key)
-			// Match <project>/e2e-baseline/manifest.json
+			// Match tenants/default/projects/<project>/e2e-baseline/manifest.json
 			suffix := "/" + e2eBaselineReleaseID + "/manifest.json"
 			if !strings.HasSuffix(key, suffix) {
 				continue
 			}
-			project := strings.TrimSuffix(key, suffix)
+			project := strings.TrimSuffix(strings.TrimPrefix(key, projectsFolder), suffix)
 			if strings.Contains(project, "/") {
 				continue // skip keys with extra path segments
 			}
@@ -802,7 +804,8 @@ func readProjectImageTag(t *testing.T, ctx context.Context, clients *testClients
 	return tag
 }
 
-// getS3Object downloads an object body from the e2e bucket.
+// getS3Object downloads an object body from the e2e bucket, opened when it
+// sits in a tenant's sealed folder (openTenantFile).
 func getS3Object(t *testing.T, ctx context.Context, clients *testClients, key string) []byte {
 	t.Helper()
 	resp, err := clients.s3Client.GetObject(ctx, &s3.GetObjectInput{
@@ -813,11 +816,12 @@ func getS3Object(t *testing.T, ctx context.Context, clients *testClients, key st
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err, "read S3 object %s", key)
-	return body
+	return openTenantFile(t, key, body)
 }
 
-// getS3ObjectIfPresent downloads an object body from the e2e bucket, or
-// returns nil when the bucket holds no object at key.
+// getS3ObjectIfPresent downloads an object body from the e2e bucket, opened
+// when it sits in a tenant's sealed folder, or returns nil when the bucket
+// holds no object at key.
 func getS3ObjectIfPresent(t *testing.T, ctx context.Context, clients *testClients, key string) []byte {
 	t.Helper()
 	resp, err := clients.s3Client.GetObject(ctx, &s3.GetObjectInput{
@@ -832,12 +836,12 @@ func getS3ObjectIfPresent(t *testing.T, ctx context.Context, clients *testClient
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err, "read S3 object %s", key)
-	return body
+	return openTenantFile(t, key, body)
 }
 
 // baselineExtrasKey is the key of a project's baseline compile-extras.json.
 func baselineExtrasKey(project string) string {
-	return project + "/" + e2eBaselineReleaseID + "/compile-extras.json"
+	return projectFileKey(project + "/" + e2eBaselineReleaseID + "/compile-extras.json")
 }
 
 // copyBaselineExtras copies a project's baseline compile-extras.json beside
@@ -850,7 +854,7 @@ func copyBaselineExtras(t *testing.T, ctx context.Context, clients *testClients,
 	if extras == nil {
 		return
 	}
-	key := project + "/" + releaseID + "/compile-extras.json"
+	key := projectFileKey(project + "/" + releaseID + "/compile-extras.json")
 	putS3Object(t, ctx, clients, key, extras)
 	t.Cleanup(func() {
 		_, err := clients.s3Client.DeleteObject(context.Background(), &s3.DeleteObjectInput{

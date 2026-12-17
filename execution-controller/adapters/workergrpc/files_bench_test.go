@@ -10,16 +10,21 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	s3adapter "github.com/carolsimone/continuo/execution-controller/adapters/s3"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/objectstore/objectstoretest"
+	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 )
 
 // The benchmarks of this file time the worker port's file and live output
 // paths as a worker uses them: real gRPC over mutual TLS, the attempt and its
-// Run intent in the real execution database, the files in a memory store and
-// the live output in the Redis of make test-go. Each moves the bytes of one
+// Run intent in the real execution database, the files sealed in a memory
+// store, as execution-controller stores a tenant's files, and the live output
+// in the Redis of make test-go. Each moves the bytes of one
 // file or one container's output per iteration, so a change to the path
 // shows as time per byte.
 //
@@ -39,20 +44,37 @@ import (
 // the settings accept.
 var benchQuota = withQuotas(model.TenantQuota{FileStreams: 1<<31 - 1, FileBytesPerSecond: 1<<31 - 1, OutputBytesPerSecond: 1<<31 - 1}, nil)
 
+// startSealedBenchFiles serves the worker port with every tenant held to
+// benchQuota and the files sealed in a memory store, as execution-controller
+// keeps them, and returns the sealed store.
+func startSealedBenchFiles(b *testing.B) (*harness, *sealed.Store) {
+	b.Helper()
+	keys, err := sealed.NewKeys(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		b.Fatal(err)
+	}
+	var store *sealed.Store
+	h, _, _ := startFilesWith(b, func(_ ports.FileStore, mem *objectstoretest.Memory) ports.FileStore {
+		store = sealed.NewStore(mem, keys)
+		return s3adapter.NewFileStore(store)
+	}, benchQuota)
+	return h, store
+}
+
 // parseCacheBytes is the size of the parse cache the fetch benchmark serves:
 // the large parse cache of the worker baseline's W4 workload.
 const parseCacheBytes = 48 << 20
 
 // BenchmarkFetch_AParseCache times a worker's Fetch of a 48 MiB parse cache.
 func BenchmarkFetch_AParseCache(b *testing.B) {
-	h, mem, _ := startFilesWith(b, nil, benchQuota)
+	h, store := startSealedBenchFiles(b)
 	cert := h.register(b, "worker")
 	d := assignWithFiles(b, h.db)
 	ref, err := objectstore.ParseRef(parseCacheAt)
 	if err != nil {
 		b.Fatal(err)
 	}
-	if err := mem.Put(context.Background(), ref, bytes.Repeat([]byte("p"), parseCacheBytes), "application/octet-stream"); err != nil {
+	if err := store.Put(context.Background(), ref, bytes.Repeat([]byte("p"), parseCacheBytes), "application/octet-stream"); err != nil {
 		b.Fatal(err)
 	}
 	client := h.dial(b, cert)
@@ -74,7 +96,7 @@ const manifestBytes = 8 << 20
 // an output its Run's recipe names, in chunks of
 // workerprotocol.FileChunkBytes.
 func BenchmarkDeliver_AManifest(b *testing.B) {
-	h, _, _ := startFilesWith(b, nil, benchQuota)
+	h, _ := startSealedBenchFiles(b)
 	cert := h.register(b, "worker")
 	d := assignWithFiles(b, h.db)
 	client := h.dial(b, cert)

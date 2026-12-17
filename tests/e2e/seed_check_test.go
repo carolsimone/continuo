@@ -62,7 +62,7 @@ func stageResults(detail map[string]any, stage string) map[string]map[string]any
 // every seed check file of releaseID.
 func requireNoSeedCheckFiles(t *testing.T, ctx context.Context, clients *testClients, releaseID string) {
 	t.Helper()
-	prefix := compileleg.SeedChecksPrefix(releaseID)
+	prefix := compileleg.SeedChecksPrefix(e2eTenant, releaseID)
 	require.Eventually(t, func() bool {
 		out, err := clients.s3Client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
 			Bucket: aws.String(e2eS3Bucket), Prefix: aws.String(prefix),

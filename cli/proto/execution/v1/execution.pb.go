@@ -1276,6 +1276,96 @@ func (x *ReadLogHeader) GetComplete() bool {
 	return false
 }
 
+// ReadStoredFileRequest names the file to read.
+type ReadStoredFileRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadStoredFileRequest) Reset() {
+	*x = ReadStoredFileRequest{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadStoredFileRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadStoredFileRequest) ProtoMessage() {}
+
+func (x *ReadStoredFileRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadStoredFileRequest.ProtoReflect.Descriptor instead.
+func (*ReadStoredFileRequest) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ReadStoredFileRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+// ReadStoredFileChunk is the next part of the file's bytes.
+type ReadStoredFileChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadStoredFileChunk) Reset() {
+	*x = ReadStoredFileChunk{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadStoredFileChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadStoredFileChunk) ProtoMessage() {}
+
+func (x *ReadStoredFileChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadStoredFileChunk.ProtoReflect.Descriptor instead.
+func (*ReadStoredFileChunk) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ReadStoredFileChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 // EraseTenantRequest names the tenant to erase. tenant_id must be the caller's
 // own tenant: it confirms which tenant the admin means.
 type EraseTenantRequest struct {
@@ -1290,7 +1380,7 @@ type EraseTenantRequest struct {
 
 func (x *EraseTenantRequest) Reset() {
 	*x = EraseTenantRequest{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[17]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1302,7 +1392,7 @@ func (x *EraseTenantRequest) String() string {
 func (*EraseTenantRequest) ProtoMessage() {}
 
 func (x *EraseTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[17]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1315,7 +1405,7 @@ func (x *EraseTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EraseTenantRequest.ProtoReflect.Descriptor instead.
 func (*EraseTenantRequest) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{17}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *EraseTenantRequest) GetTenantId() string {
@@ -1350,7 +1440,7 @@ type AttemptRef struct {
 
 func (x *AttemptRef) Reset() {
 	*x = AttemptRef{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[18]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1362,7 +1452,7 @@ func (x *AttemptRef) String() string {
 func (*AttemptRef) ProtoMessage() {}
 
 func (x *AttemptRef) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[18]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1375,7 +1465,7 @@ func (x *AttemptRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttemptRef.ProtoReflect.Descriptor instead.
 func (*AttemptRef) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{18}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AttemptRef) GetTaskId() string {
@@ -1405,7 +1495,7 @@ type EraseAttemptsRequest struct {
 
 func (x *EraseAttemptsRequest) Reset() {
 	*x = EraseAttemptsRequest{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[19]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1417,7 +1507,7 @@ func (x *EraseAttemptsRequest) String() string {
 func (*EraseAttemptsRequest) ProtoMessage() {}
 
 func (x *EraseAttemptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[19]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1430,7 +1520,7 @@ func (x *EraseAttemptsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EraseAttemptsRequest.ProtoReflect.Descriptor instead.
 func (*EraseAttemptsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{19}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *EraseAttemptsRequest) GetAttempts() []*AttemptRef {
@@ -1466,7 +1556,7 @@ type PrecedentRef struct {
 
 func (x *PrecedentRef) Reset() {
 	*x = PrecedentRef{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[20]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1478,7 +1568,7 @@ func (x *PrecedentRef) String() string {
 func (*PrecedentRef) ProtoMessage() {}
 
 func (x *PrecedentRef) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[20]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1491,7 +1581,7 @@ func (x *PrecedentRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrecedentRef.ProtoReflect.Descriptor instead.
 func (*PrecedentRef) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{20}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PrecedentRef) GetReleaseId() string {
@@ -1521,7 +1611,7 @@ type ErasePrecedentsRequest struct {
 
 func (x *ErasePrecedentsRequest) Reset() {
 	*x = ErasePrecedentsRequest{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[21]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1533,7 +1623,7 @@ func (x *ErasePrecedentsRequest) String() string {
 func (*ErasePrecedentsRequest) ProtoMessage() {}
 
 func (x *ErasePrecedentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[21]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1546,7 +1636,7 @@ func (x *ErasePrecedentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasePrecedentsRequest.ProtoReflect.Descriptor instead.
 func (*ErasePrecedentsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{21}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ErasePrecedentsRequest) GetPrecedents() []*PrecedentRef {
@@ -1586,7 +1676,7 @@ type FailedLogErasureResult struct {
 
 func (x *FailedLogErasureResult) Reset() {
 	*x = FailedLogErasureResult{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[22]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1598,7 +1688,7 @@ func (x *FailedLogErasureResult) String() string {
 func (*FailedLogErasureResult) ProtoMessage() {}
 
 func (x *FailedLogErasureResult) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[22]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1611,7 +1701,7 @@ func (x *FailedLogErasureResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailedLogErasureResult.ProtoReflect.Descriptor instead.
 func (*FailedLogErasureResult) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{22}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *FailedLogErasureResult) GetFailedLogCopies() int64 {
@@ -1725,7 +1815,11 @@ const file_proto_execution_v1_execution_proto_rawDesc = "" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1b\n" +
 	"\tworker_up\x18\x02 \x01(\bR\bworkerUp\x12\x1a\n" +
 	"\blocation\x18\x03 \x01(\tR\blocation\x12\x1a\n" +
-	"\bcomplete\x18\x04 \x01(\bR\bcomplete\"b\n" +
+	"\bcomplete\x18\x04 \x01(\bR\bcomplete\")\n" +
+	"\x15ReadStoredFileRequest\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\")\n" +
+	"\x13ReadStoredFileChunk\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"b\n" +
 	"\x12EraseTenantRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
@@ -1756,7 +1850,9 @@ const file_proto_execution_v1_execution_proto_rawDesc = "" +
 	"\vListWorkers\x12 .execution.v1.ListWorkersRequest\x1a!.execution.v1.ListWorkersResponse\x12^\n" +
 	"\x0fRunWorkerChecks\x12$.execution.v1.RunWorkerChecksRequest\x1a%.execution.v1.RunWorkerChecksResponse\x12L\n" +
 	"\vWatchOutput\x12 .execution.v1.WatchOutputRequest\x1a\x19.execution.v1.OutputEvent0\x01\x12H\n" +
-	"\aReadLog\x12\x1c.execution.v1.ReadLogRequest\x1a\x1d.execution.v1.ReadLogResponse0\x012\xa3\x02\n" +
+	"\aReadLog\x12\x1c.execution.v1.ReadLogRequest\x1a\x1d.execution.v1.ReadLogResponse0\x012m\n" +
+	"\x0fStoredFileQuery\x12Z\n" +
+	"\x0eReadStoredFile\x12#.execution.v1.ReadStoredFileRequest\x1a!.execution.v1.ReadStoredFileChunk0\x012\xa3\x02\n" +
 	"\x10FailedLogErasure\x12U\n" +
 	"\vEraseTenant\x12 .execution.v1.EraseTenantRequest\x1a$.execution.v1.FailedLogErasureResult\x12Y\n" +
 	"\rEraseAttempts\x12\".execution.v1.EraseAttemptsRequest\x1a$.execution.v1.FailedLogErasureResult\x12]\n" +
@@ -1774,7 +1870,7 @@ func file_proto_execution_v1_execution_proto_rawDescGZIP() []byte {
 	return file_proto_execution_v1_execution_proto_rawDescData
 }
 
-var file_proto_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_proto_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_proto_execution_v1_execution_proto_goTypes = []any{
 	(*ListWorkersRequest)(nil),      // 0: execution.v1.ListWorkersRequest
 	(*RunWorkerChecksRequest)(nil),  // 1: execution.v1.RunWorkerChecksRequest
@@ -1793,51 +1889,55 @@ var file_proto_execution_v1_execution_proto_goTypes = []any{
 	(*ReadLogRequest)(nil),          // 14: execution.v1.ReadLogRequest
 	(*ReadLogResponse)(nil),         // 15: execution.v1.ReadLogResponse
 	(*ReadLogHeader)(nil),           // 16: execution.v1.ReadLogHeader
-	(*EraseTenantRequest)(nil),      // 17: execution.v1.EraseTenantRequest
-	(*AttemptRef)(nil),              // 18: execution.v1.AttemptRef
-	(*EraseAttemptsRequest)(nil),    // 19: execution.v1.EraseAttemptsRequest
-	(*PrecedentRef)(nil),            // 20: execution.v1.PrecedentRef
-	(*ErasePrecedentsRequest)(nil),  // 21: execution.v1.ErasePrecedentsRequest
-	(*FailedLogErasureResult)(nil),  // 22: execution.v1.FailedLogErasureResult
-	(*timestamppb.Timestamp)(nil),   // 23: google.protobuf.Timestamp
+	(*ReadStoredFileRequest)(nil),   // 17: execution.v1.ReadStoredFileRequest
+	(*ReadStoredFileChunk)(nil),     // 18: execution.v1.ReadStoredFileChunk
+	(*EraseTenantRequest)(nil),      // 19: execution.v1.EraseTenantRequest
+	(*AttemptRef)(nil),              // 20: execution.v1.AttemptRef
+	(*EraseAttemptsRequest)(nil),    // 21: execution.v1.EraseAttemptsRequest
+	(*PrecedentRef)(nil),            // 22: execution.v1.PrecedentRef
+	(*ErasePrecedentsRequest)(nil),  // 23: execution.v1.ErasePrecedentsRequest
+	(*FailedLogErasureResult)(nil),  // 24: execution.v1.FailedLogErasureResult
+	(*timestamppb.Timestamp)(nil),   // 25: google.protobuf.Timestamp
 }
 var file_proto_execution_v1_execution_proto_depIdxs = []int32{
 	4,  // 0: execution.v1.ListWorkersResponse.workers:type_name -> execution.v1.Worker
-	23, // 1: execution.v1.ListWorkersResponse.read_at:type_name -> google.protobuf.Timestamp
-	23, // 2: execution.v1.Worker.connected_since:type_name -> google.protobuf.Timestamp
-	23, // 3: execution.v1.Worker.disconnected_since:type_name -> google.protobuf.Timestamp
-	23, // 4: execution.v1.Worker.renewed_at:type_name -> google.protobuf.Timestamp
+	25, // 1: execution.v1.ListWorkersResponse.read_at:type_name -> google.protobuf.Timestamp
+	25, // 2: execution.v1.Worker.connected_since:type_name -> google.protobuf.Timestamp
+	25, // 3: execution.v1.Worker.disconnected_since:type_name -> google.protobuf.Timestamp
+	25, // 4: execution.v1.Worker.renewed_at:type_name -> google.protobuf.Timestamp
 	5,  // 5: execution.v1.Worker.checks:type_name -> execution.v1.WorkerCheck
-	23, // 6: execution.v1.WorkerCheck.checked_at:type_name -> google.protobuf.Timestamp
+	25, // 6: execution.v1.WorkerCheck.checked_at:type_name -> google.protobuf.Timestamp
 	8,  // 7: execution.v1.OutputEvent.printed:type_name -> execution.v1.OutputPrinted
 	9,  // 8: execution.v1.OutputEvent.container_started:type_name -> execution.v1.ContainerStarted
 	10, // 9: execution.v1.OutputEvent.container_ended:type_name -> execution.v1.ContainerEnded
 	11, // 10: execution.v1.OutputEvent.accepted:type_name -> execution.v1.AttemptAccepted
 	12, // 11: execution.v1.OutputEvent.connection:type_name -> execution.v1.WorkerConnectionState
 	13, // 12: execution.v1.OutputEvent.ended:type_name -> execution.v1.AttemptEnded
-	23, // 13: execution.v1.ContainerStarted.at:type_name -> google.protobuf.Timestamp
-	23, // 14: execution.v1.ContainerEnded.at:type_name -> google.protobuf.Timestamp
-	23, // 15: execution.v1.AttemptAccepted.at:type_name -> google.protobuf.Timestamp
-	23, // 16: execution.v1.WorkerConnectionState.down_since:type_name -> google.protobuf.Timestamp
+	25, // 13: execution.v1.ContainerStarted.at:type_name -> google.protobuf.Timestamp
+	25, // 14: execution.v1.ContainerEnded.at:type_name -> google.protobuf.Timestamp
+	25, // 15: execution.v1.AttemptAccepted.at:type_name -> google.protobuf.Timestamp
+	25, // 16: execution.v1.WorkerConnectionState.down_since:type_name -> google.protobuf.Timestamp
 	16, // 17: execution.v1.ReadLogResponse.header:type_name -> execution.v1.ReadLogHeader
-	18, // 18: execution.v1.EraseAttemptsRequest.attempts:type_name -> execution.v1.AttemptRef
-	20, // 19: execution.v1.ErasePrecedentsRequest.precedents:type_name -> execution.v1.PrecedentRef
+	20, // 18: execution.v1.EraseAttemptsRequest.attempts:type_name -> execution.v1.AttemptRef
+	22, // 19: execution.v1.ErasePrecedentsRequest.precedents:type_name -> execution.v1.PrecedentRef
 	0,  // 20: execution.v1.WorkerQuery.ListWorkers:input_type -> execution.v1.ListWorkersRequest
 	1,  // 21: execution.v1.WorkerQuery.RunWorkerChecks:input_type -> execution.v1.RunWorkerChecksRequest
 	6,  // 22: execution.v1.WorkerQuery.WatchOutput:input_type -> execution.v1.WatchOutputRequest
 	14, // 23: execution.v1.WorkerQuery.ReadLog:input_type -> execution.v1.ReadLogRequest
-	17, // 24: execution.v1.FailedLogErasure.EraseTenant:input_type -> execution.v1.EraseTenantRequest
-	19, // 25: execution.v1.FailedLogErasure.EraseAttempts:input_type -> execution.v1.EraseAttemptsRequest
-	21, // 26: execution.v1.FailedLogErasure.ErasePrecedents:input_type -> execution.v1.ErasePrecedentsRequest
-	3,  // 27: execution.v1.WorkerQuery.ListWorkers:output_type -> execution.v1.ListWorkersResponse
-	2,  // 28: execution.v1.WorkerQuery.RunWorkerChecks:output_type -> execution.v1.RunWorkerChecksResponse
-	7,  // 29: execution.v1.WorkerQuery.WatchOutput:output_type -> execution.v1.OutputEvent
-	15, // 30: execution.v1.WorkerQuery.ReadLog:output_type -> execution.v1.ReadLogResponse
-	22, // 31: execution.v1.FailedLogErasure.EraseTenant:output_type -> execution.v1.FailedLogErasureResult
-	22, // 32: execution.v1.FailedLogErasure.EraseAttempts:output_type -> execution.v1.FailedLogErasureResult
-	22, // 33: execution.v1.FailedLogErasure.ErasePrecedents:output_type -> execution.v1.FailedLogErasureResult
-	27, // [27:34] is the sub-list for method output_type
-	20, // [20:27] is the sub-list for method input_type
+	17, // 24: execution.v1.StoredFileQuery.ReadStoredFile:input_type -> execution.v1.ReadStoredFileRequest
+	19, // 25: execution.v1.FailedLogErasure.EraseTenant:input_type -> execution.v1.EraseTenantRequest
+	21, // 26: execution.v1.FailedLogErasure.EraseAttempts:input_type -> execution.v1.EraseAttemptsRequest
+	23, // 27: execution.v1.FailedLogErasure.ErasePrecedents:input_type -> execution.v1.ErasePrecedentsRequest
+	3,  // 28: execution.v1.WorkerQuery.ListWorkers:output_type -> execution.v1.ListWorkersResponse
+	2,  // 29: execution.v1.WorkerQuery.RunWorkerChecks:output_type -> execution.v1.RunWorkerChecksResponse
+	7,  // 30: execution.v1.WorkerQuery.WatchOutput:output_type -> execution.v1.OutputEvent
+	15, // 31: execution.v1.WorkerQuery.ReadLog:output_type -> execution.v1.ReadLogResponse
+	18, // 32: execution.v1.StoredFileQuery.ReadStoredFile:output_type -> execution.v1.ReadStoredFileChunk
+	24, // 33: execution.v1.FailedLogErasure.EraseTenant:output_type -> execution.v1.FailedLogErasureResult
+	24, // 34: execution.v1.FailedLogErasure.EraseAttempts:output_type -> execution.v1.FailedLogErasureResult
+	24, // 35: execution.v1.FailedLogErasure.ErasePrecedents:output_type -> execution.v1.FailedLogErasureResult
+	28, // [28:36] is the sub-list for method output_type
+	20, // [20:28] is the sub-list for method input_type
 	20, // [20:20] is the sub-list for extension type_name
 	20, // [20:20] is the sub-list for extension extendee
 	0,  // [0:20] is the sub-list for field type_name
@@ -1866,9 +1966,9 @@ func file_proto_execution_v1_execution_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_execution_v1_execution_proto_rawDesc), len(file_proto_execution_v1_execution_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   23,
+			NumMessages:   25,
 			NumExtensions: 0,
-			NumServices:   2,
+			NumServices:   3,
 		},
 		GoTypes:           file_proto_execution_v1_execution_proto_goTypes,
 		DependencyIndexes: file_proto_execution_v1_execution_proto_depIdxs,

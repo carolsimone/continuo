@@ -51,6 +51,7 @@ import (
 	pkgmessageprocessing "github.com/carolsimone/continuo/pkg/messageprocessing"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	pkgretention "github.com/carolsimone/continuo/pkg/retention"
@@ -227,11 +228,22 @@ func main() {
 	// through it. Static S3 keys
 	// when both are set; otherwise the SDK's default credential chain (IAM
 	// role, workload identity).
-	objectStore, err := objectstore.New(ctx, objectstore.ConfigFromS3(cfg.S3))
+	objectClient, err := objectstore.New(ctx, objectstore.ConfigFromS3(cfg.S3))
 	if err != nil {
 		logger.Error("object storage client", "error", err)
 		os.Exit(1)
 	}
+	// Every read and write goes through the sealed store over the client, so
+	// a file in a tenant's sealed folder (a failed log, a run result, a node's
+	// compiled SQL, a source overlay) is sealed with the tenant's key, and
+	// every other object (agent-remediation's own artifacts, a contract
+	// bundle) is kept as it is.
+	objectKeys, err := sealed.NewKeys(cfg.ObjectEncryptionKey)
+	if err != nil {
+		logger.Error("Failed to read the install key of the tenants' files", "error", err)
+		os.Exit(1)
+	}
+	objectStore := sealed.NewStore(objectClient, objectKeys)
 	evidenceReader := s3.NewEvidenceReader(objectStore)
 	artifactWriter := s3.NewArtifactWriter(objectStore, cfg.S3.Bucket)
 	bundleReader := s3.NewCandidateSourceReader(objectStore)

@@ -1,6 +1,10 @@
+import base64
 import logging
 import os
 import pytest
+
+# An install key: standard base64 of 32 bytes.
+_OBJECT_KEY = base64.b64encode(bytes([1]) * 32).decode()
 
 
 def test_validate_raises_listing_all_missing(monkeypatch):
@@ -8,7 +12,7 @@ def test_validate_raises_listing_all_missing(monkeypatch):
     required = [
         "REDIS_URL", "REDIS_PASSWORD",
         "S3_ENDPOINT_URL", "S3_BUCKET", "S3_ENV", "AWS_DEFAULT_REGION",
-        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "OBJECT_ENCRYPTION_KEY",
     ]
     for key in required:
         monkeypatch.delenv(key, raising=False)
@@ -33,6 +37,7 @@ def test_validate_passes_when_all_required_set(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "minioadmin")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "minioadmin")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _OBJECT_KEY)
 
     from config.config import validate
     validate()  # must not raise
@@ -85,6 +90,7 @@ def test_validate_rejects_unsupported_engine(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "minioadmin")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "minioadmin")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _OBJECT_KEY)
     monkeypatch.setenv("WAREHOUSE_ENGINE", "snowflake")
 
     from config.config import validate
@@ -170,6 +176,7 @@ def test_validate_requires_system_relations_for_the_configured_engine(monkeypatc
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "minioadmin")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "minioadmin")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _OBJECT_KEY)
     monkeypatch.setenv("WAREHOUSE_ENGINE", "trino")
 
     from config import config
@@ -254,6 +261,7 @@ def test_validate_rejects_an_unknown_log_level(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "minioadmin")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "minioadmin")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _OBJECT_KEY)
     monkeypatch.setenv("LOG_LEVEL", "verbose")
 
     from config.config import validate
@@ -277,6 +285,7 @@ def test_validate_accepts_password_files(monkeypatch, tmp_path):
         path.write_text("value\n")
         monkeypatch.delenv(name, raising=False)
         monkeypatch.setenv(f"{name}_FILE", str(path))
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _OBJECT_KEY)
 
     from config.config import validate
     validate()  # must not raise
@@ -286,6 +295,7 @@ def test_validate_names_a_credential_with_neither_form(monkeypatch, tmp_path):
     _set_non_credential_env(monkeypatch)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "key")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "secret")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _OBJECT_KEY)
     monkeypatch.delenv("REDIS_PASSWORD", raising=False)
     monkeypatch.delenv("REDIS_PASSWORD_FILE", raising=False)
 
@@ -303,6 +313,7 @@ def test_validate_rejects_a_url_with_credentials(monkeypatch, url):
     monkeypatch.setenv("REDIS_PASSWORD", "redis-pw")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "key")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "secret")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _OBJECT_KEY)
     monkeypatch.setenv("REDIS_URL", url)
 
     from config.config import validate
@@ -334,6 +345,7 @@ def test_validate_rejects_an_unknown_redis_acl_mode(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "minioadmin")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "minioadmin")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _OBJECT_KEY)
     monkeypatch.setenv("REDIS_ACL_MODE", "percomponent")
 
     from config.config import validate
@@ -377,6 +389,7 @@ def test_validate_refuses_a_bad_metrics_port(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "minioadmin")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "minioadmin")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _OBJECT_KEY)
     monkeypatch.setenv("METRICS_PORT", "abc")
 
     from config.config import validate
@@ -418,8 +431,44 @@ def test_validate_refuses_a_bad_ontology_switch(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "minioadmin")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "minioadmin")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _OBJECT_KEY)
     monkeypatch.setenv("ONTOLOGY_ENABLED", "yes")
 
     from config.config import validate
     with pytest.raises(RuntimeError, match="ONTOLOGY_ENABLED"):
         validate()
+
+
+def _set_required(monkeypatch):
+    for key, value in {
+        "REDIS_URL": "redis://redis:6379", "REDIS_PASSWORD": "redis-pw",
+        "S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "continuo", "S3_ENV": "local",
+        "AWS_DEFAULT_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "minioadmin", "AWS_SECRET_ACCESS_KEY": "minioadmin",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+
+@pytest.mark.parametrize("value", ["not base64!", base64.b64encode(bytes(16)).decode(), base64.b64encode(bytes(33)).decode()])
+def test_validate_refuses_an_install_key_that_is_no_key_of_32_bytes(monkeypatch, value):
+    """The install key the tenants' sealed files are keyed from is standard base64 of
+    32 bytes; any other value stops the boot, and the error never quotes it."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", value)
+    monkeypatch.delenv("OBJECT_ENCRYPTION_KEY_FILE", raising=False)
+    from config.config import validate
+    with pytest.raises(RuntimeError, match="OBJECT_ENCRYPTION_KEY") as exc_info:
+        validate()
+    assert value not in str(exc_info.value)
+
+
+def test_the_install_key_is_read_from_its_file(monkeypatch, tmp_path):
+    """The install key is a credential: given as the variable or in the file
+    OBJECT_ENCRYPTION_KEY_FILE names, as the chart mounts it."""
+    _set_required(monkeypatch)
+    path = tmp_path / "key"
+    path.write_text(_OBJECT_KEY + "\n")
+    monkeypatch.delenv("OBJECT_ENCRYPTION_KEY", raising=False)
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY_FILE", str(path))
+    from config.config import object_encryption_key, validate
+    validate()
+    assert object_encryption_key() == bytes([1]) * 32

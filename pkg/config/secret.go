@@ -21,6 +21,7 @@ var CredentialVars = []string{
 	"GITHUB_TOKEN",
 	"GITHUB_APP_PRIVATE_KEY",
 	"AUTH_OIDC_CLIENT_SECRET",
+	"OBJECT_ENCRYPTION_KEY",
 }
 
 // Secret is one credential, given as the environment variable <Name> or as a

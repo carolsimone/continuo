@@ -83,7 +83,7 @@ The `dbt_upload` package provides three subcommands for compiling dbt projects a
 | Command   | What it does |
 |-----------|-------------|
 | `compile` | Run `dbt compile` for each project as its image compiles it: in `/app/build/<project>/staged-project`, a copy of the dbt base image's `/project` (its shared macros) with the project's files over it, through `continuo-dbt` as the compile Job's `compile` container runs it, writing the manifest and the compiled code archive (`compiled-code.tar`) to `/app/build/<project>/` |
-| `upload`  | Filter manifests (keep models, seeds, snapshots, tests and operations, strip `local_stub`), write each project's `compile-extras.json` with `/compile_extras.py` and the Python that runs dbt, and upload both to `<project>/<release_id>/` in S3, with each node's compiled code under `<project>/<release_id>/compiled/`, one object per member of the archive `continuo-dbt` wrote at compile time, so a validation Job can read a node of this release |
+| `upload`  | Filter manifests (keep models, seeds, snapshots, tests and operations, strip `local_stub`), write each project's `compile-extras.json` with `/compile_extras.py` and the Python that runs dbt, and upload both to `tenants/default/projects/<project>/<release_id>/` in S3, with each node's compiled code under `tenants/default/projects/<project>/<release_id>/compiled/`, one object per member of the archive `continuo-dbt` wrote at compile time, so a validation Job can read a node of this release. Every file it uploads is sealed with the install key in `OBJECT_ENCRYPTION_KEY` (`dbt_upload/sealed_object.py`, a byte-for-byte copy of topology-controller's), as execution-controller seals a compile's outputs; without the key it stops before it uploads anything |
 | `load`    | Compile + upload in one step (primary workflow) |
 
 ### Usage
@@ -144,6 +144,13 @@ targets:
 2. Values in `targets.yaml`
 3. If neither is set, the CLI exits with a clear error
 
+**The install key.** `upload` and `load` seal every file with the install key
+in `OBJECT_ENCRYPTION_KEY` (standard base64 of 32 bytes), the key the stack's
+components open those files with; with no key they stop with
+`OBJECT_ENCRYPTION_KEY is required: the baseline's files are sealed with it`.
+docker-compose hands the container the key `scripts/ensure-dev-env.sh` wrote
+into the repository's `.env`. For another target, pass that install's key.
+
 ### Targeting MinIO (local dev)
 
 MinIO credentials are baked into `targets.yaml`. No extra setup needed:
@@ -164,6 +171,7 @@ docker exec dbt-compile-and-load \
 ```
 AWS_ACCESS_KEY_ID=<your-hetzner-access-key>
 AWS_SECRET_ACCESS_KEY=<your-hetzner-secret-key>
+OBJECT_ENCRYPTION_KEY=<the install key of that install>
 ```
 
 2. Run with `--target hetzner`:
@@ -256,7 +264,7 @@ docker exec \
 ## Producing a release for continuo
 
 `dbt_upload` compiles a dbt project and uploads its filtered manifest to the
-canonical S3 key `s3://<bucket>/<project>/<release_id>/manifest.json`. Uploading
+canonical S3 key `s3://<bucket>/tenants/<tenant>/projects/<project>/<release_id>/manifest.json`. Uploading
 the manifest is one step of shipping a change through continuo's
 release check; it does not, by itself, promote anything. To register the change,
 build and push the project image, upload the manifest, then `POST /api/v1/releases`

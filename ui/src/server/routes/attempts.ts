@@ -1,8 +1,8 @@
 import { Router, type Response } from 'express';
 import * as grpc from '@grpc/grpc-js';
-import { getLogObject } from '../clients/s3';
 import type { LogRead, ReadLogRequest } from '../clients/execution-client';
 import { grpcDetails } from './grpc-status';
+import { serveStoredFile } from './stored-files';
 
 // MAX_ATTEMPT is the largest attempt number the log route reads.
 const MAX_ATTEMPT = 2147483647;
@@ -29,26 +29,19 @@ function readLogStatus(code: number | undefined): number {
 
 // createAttemptsRouter serves the logs of attempts under /api/attempts.
 // readLog is execution-controller's ReadLog; without it the routes that read
-// a log from the customer's bucket answer 503.
-export function createAttemptsRouter(readLog?: (req: ReadLogRequest) => LogRead) {
+// a log from the customer's bucket answer 503. readStoredFile is
+// execution-controller's ReadStoredFile; without it the route that reads
+// continuo's copy of a failed attempt's log answers 503.
+export function createAttemptsRouter(
+  readLog?: (req: ReadLogRequest) => LogRead,
+  readStoredFile?: (key: string) => Promise<string>,
+) {
   const router = Router();
 
   // GET /api/attempts/:id/logs?key= — continuo's copy of a failed attempt's
-  // log, read from object storage at the S3 key the attempt reports
-  // (log_s3_key).
-  router.get('/:id/logs', async (req, res) => {
-    const key = req.query.key as string;
-    if (!key) {
-      return res.status(400).json({ error: 'key query param is required' });
-    }
-    try {
-      const content = await getLogObject(key);
-      res.setHeader('Content-Type', 'text/plain');
-      res.send(content);
-    } catch (err: any) {
-      res.status(502).json({ error: 'Failed to fetch log from storage' });
-    }
-  });
+  // log, at the S3 key or address the attempt reports (log_s3_key), read
+  // through execution-controller, which opens it with its tenant's key.
+  router.get('/:id/logs', serveStoredFile(readStoredFile));
 
   // GET /api/attempts/:taskId/:attempt/log — the full log of a production
   // attempt continuo keeps no copy of, a succeeded one's, by its task and

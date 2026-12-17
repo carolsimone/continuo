@@ -57,7 +57,7 @@ func recipeKinds(t *testing.T) map[string]recipe.Recipe {
 		p.ValidationOp = string(op)
 		if op == pkg_model.ValidationOpCheckSeed {
 			p.NodeType = pkg_model.NodeTypeDbtSeed
-			p.CandidateArtifactURI = "s3://continuo-artifacts/seed-checks/rel123/service-1/seed.service_1.orders.json"
+			p.CandidateArtifactURI = "s3://continuo-artifacts/tenants/default/seed-checks/rel123/service-1/seed.service_1.orders.json"
 		}
 		r, err = validationRecipe(p)
 		add("validation "+string(op), r, err)
@@ -76,7 +76,7 @@ func recipeKinds(t *testing.T) map[string]recipe.Recipe {
 		ProjectName:         "core",
 		ImageTag:            "abc123",
 		ReleaseID:           "rel-1",
-		ManifestS3URI:       "s3://continuo/core/rel-1/manifest.json",
+		ManifestS3URI:       "s3://continuo/tenants/default/projects/core/rel-1/manifest.json",
 		CandidateSchema:     "_candidate_rel1",
 		ParseProdS3URI:      "s3://continuo/core/rel-1/parse/prod.msgpack",
 		ParseCandidateS3URI: "s3://continuo/core/rel-1/parse/candidate.msgpack",

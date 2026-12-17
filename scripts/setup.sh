@@ -193,7 +193,7 @@ echo "Starting dbt-compile-and-load..."
 docker compose up -d dbt-compile-and-load
 echo "Compiling and uploading dbt manifests to MinIO S3..."
 docker exec dbt-compile-and-load uv run python -m dbt_upload load --projects-dir /app/projects --target minio --release-id e2e-baseline
-echo "✓ dbt manifests compiled and uploaded to MinIO S3 (key: <project>/e2e-baseline/manifest.json)"
+echo "✓ dbt manifests compiled and uploaded, sealed, to MinIO S3 (key: tenants/default/projects/<project>/e2e-baseline/manifest.json)"
 
 # The e2e writes release-controller's production pointers from the per-project
 # image tags in tests/e2e/.image-tags (seedBaselineProductionPointers) and reads

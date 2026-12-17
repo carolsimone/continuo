@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/assert"
@@ -75,10 +74,11 @@ func TestTaskRecipe_NamesTheParseCacheOfTheImagesDigestOrTag(t *testing.T) {
 	t.Setenv("S3_BUCKET", "continuo")
 	const digest = "sha256:6553655365536553655365536553655365536553655365536553655365536553"
 	for want, image := range map[string]string{
-		"s3://continuo/service-1/parse-cache/sha256-" + digest[len("sha256:"):] + "/partial_parse.msgpack": digest,
-		artifacts.ParseCacheProdURI("continuo", "service-1", "3f9c2a7e1b0d", ""):                           "",
+		"s3://continuo/tenants/acme/projects/service-1/parse-cache/sha256-" + digest[len("sha256:"):] + "/partial_parse.msgpack": digest,
+		"s3://continuo/tenants/acme/projects/service-1/parse-cache/3f9c2a7e1b0d/partial_parse.msgpack":                           "",
 	} {
 		spec := attemptSpec(pkg_model.NodeTypeDbtModel, "3f9c2a7e1b0d")
+		spec.TenantID = "acme"
 		spec.ImageDigest = image
 
 		plan, err := testBuilder().TaskRecipe(spec)
@@ -110,6 +110,7 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
 
 	p := validationParams()
+	p.TenantID = "acme"
 	p.ReleaseID = "rel123"
 	p.ProjectName = "service-1"
 	command := []string{"dbt", "seed", "--select", p.TableName}
@@ -122,7 +123,7 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 	assert.Equal(t, []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
 		CacheKey:  "parse-cache/service-1/candidate/rel123",
 		StampName: recipe.StampName{Release: "rel123", Path: "service-1/partial_parse.candidate.msgpack"}}}, plan.inputs)
-	assert.Equal(t, artifacts.ParseCacheCandidateURI("continuo", "service-1", "rel123"), plan.files["parse-cache"].Location)
+	assert.Equal(t, "s3://continuo/tenants/acme/projects/service-1/rel123/partial_parse.candidate.msgpack", plan.files["parse-cache"].Location)
 	main := r.Main()
 	for name := range envMap(main.Env) {
 		assert.False(t, strings.HasPrefix(name, "AWS_") || strings.HasPrefix(name, "S3_"),
@@ -187,7 +188,7 @@ func TestTheLoginIsTheSameInEveryDbtContainer(t *testing.T) {
 	require.NoError(t, err)
 
 	p := validationParams()
-	p.ManifestS3URI = "s3://bucket/svc/rel/manifest.json"
+	p.ManifestS3URI = "s3://bucket/tenants/default/projects/svc/rel/manifest.json"
 	compile, err := compileRecipe(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	require.NoError(t, err)
 

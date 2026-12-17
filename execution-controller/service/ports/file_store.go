@@ -56,6 +56,13 @@ var ErrFileNotStored = errors.New("no file is stored at the location")
 // object: trying again cannot pass.
 var ErrFileLocationInvalid = errors.New("the location names no object")
 
+// ErrFileUnreadable is the error, wrapped, of a stored file that does not
+// open with its tenant's key: a file of a tenant's sealed folder whose bytes
+// were changed, cut short or sealed with another key. Trying again cannot
+// pass. Version returns it for a stored size no sealed file has, and the body
+// Open returns fails with it at the first part that does not open.
+var ErrFileUnreadable = errors.New("the stored file does not open with its tenant's key")
+
 // ErrFileArchiveInvalid is the error, wrapped, of an archive WriteFolder
 // cannot keep member by member: trying again cannot pass.
 var ErrFileArchiveInvalid = errors.New("the archive is no tar archive of plain files")

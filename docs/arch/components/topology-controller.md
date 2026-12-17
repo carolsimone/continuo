@@ -8,6 +8,7 @@ It consumes `release.requested:v1`, downloads the artifact named by each of the 
 No node list and no contract travels on the stream.
 It generates the ODCS contract of every dbt model, seed and snapshot it keeps and checks it, and it checks every Python contract, with the pinned `continuo-contracts` library (0.5.0), the same code the producer CI's `continuo-contracts dbt check`, `continuo-runtime validate` and `pack` run, and both outcomes of a parse name that library's version.
 Beside each dbt manifest it also reads the `compile-extras.json` the compile Job wrote (see "Compile extras"), and it computes every dbt node's `content_hash` itself (see "Content hash").
+A dbt manifest and its compile extras sit in the folder of the tenant's projects, sealed with the tenant's key, and a Python node's validation spec sits in the tenant's `candidate-sql/` folder, sealed the same way: topology-controller opens the first and seals the second with a key derived from the install key (see "Sealed files").
 With the install's ontology switch on it also reads the manifest of kind `ontology`, fills in the stored contracts of the projects the ontology declares and checks them against it (see "Ontology").
 
 The component runs a single Redis consumer.
@@ -25,7 +26,7 @@ The runtime stage only copies the venv and the component code and runs as the nu
 None.
 Does not own Postgres or Neo4j.
 
-Writes each python node's validation spec to S3 at `candidate-sql/<release_id>/candidate_<unique_id>.json` (a dbt node gets none: its validation reads the compiled SQL its project's compile Job stored) — plus one code-bundle contract document per release at `code-bundles/<release_id>/bundle.json`, plus one topology artifact per release at `tenants/default/topologies/<release_id>/topology.json.gz` (gzipped canonical JSON of every node, the `unknown-external` nodes included; format in `docs/arch/01-topology.md`), plus one contract bundle per release that parses ok at `tenants/default/topologies/<release_id>/contracts.json.gz` (written once, never rewritten; see "Contract bundle").
+Writes each python node's validation spec to S3, sealed with its tenant's key, at `tenants/<tenant>/candidate-sql/<release_id>/candidate_<unique_id>.json` (a dbt node gets none: its validation reads the compiled SQL its project's compile Job stored) — plus one code-bundle contract document per release at `code-bundles/<release_id>/bundle.json`, plus one topology artifact per release at `tenants/default/topologies/<release_id>/topology.json.gz` (gzipped canonical JSON of every node, the `unknown-external` nodes included; format in `docs/arch/01-topology.md`), plus one contract bundle per release that parses ok at `tenants/default/topologies/<release_id>/contracts.json.gz` (written once, never rewritten; see "Contract bundle").
 An `unknown-external` node has no candidate object and no code-bundle entry: it exists only in the topology artifact.
 Does not own the bucket; the S3 bucket is shared with `execution-controller` (logs) and `release-controller` (which reads topology artifacts and deletes the validation specs, the code bundle, the topology artifact and the contract bundle of a run its retention prunes that was never promoted).
 S3 writes are the only durable side-effect of the candidate parse; the in-memory cross-project registry is rebuilt from scratch for each `release.requested:v1` message and persisted nowhere.
@@ -39,7 +40,7 @@ S3 writes are the only durable side-effect of the candidate parse; the in-memory
 | `release.requested:v1` (read at `continuo:release.requested:v1`) | `topology-controller-release-requested` | Triggers a per-release load of each project's dbt manifest or Python bundle, named by an explicit list of S3 object keys; consumed as a consumer group (`xreadgroup`) |
 
 `release.requested:v1` required message field:
-- `payload`: JSON `{release_id, manifest_keys, image_tags, image_digests}` where `image_tags` maps each project name to the image tag its nodes run under (assembled by `release-controller` at activation), `image_digests` maps each project whose image has a digest to that digest (an absent or null `image_digests` names none; any other shape than an object of strings is a permanent decode error) and `manifest_keys` is a list of `{project, s3_uri, kind}` entries — one per project — each `s3_uri` an `s3://bucket/<project>/<release_id>/manifest.json` (dbt) or `s3://bucket/<project>/<release_id>/odcs-bundle.json` (python) URI.
+- `payload`: JSON `{release_id, manifest_keys, image_tags, image_digests}` where `image_tags` maps each project name to the image tag its nodes run under (assembled by `release-controller` at activation), `image_digests` maps each project whose image has a digest to that digest (an absent or null `image_digests` names none; any other shape than an object of strings is a permanent decode error) and `manifest_keys` is a list of `{project, s3_uri, kind}` entries — one per project — each `s3_uri` an `s3://bucket/tenants/<tenant>/projects/<project>/<release_id>/manifest.json` (dbt, sealed) or `s3://bucket/<project>/<release_id>/odcs-bundle.json` (python) URI.
   `kind` is `"dbt"`, `"python"` or `"ontology"` and selects the parser for that entry (an `ontology` entry's `s3_uri` is `s3://bucket/<project>/<release_id>/ontology.yaml` and it is read by no parser: see "Ontology"); a producer that predates python support omits it, which defaults to `"dbt"`.
   A missing/invalid payload, one missing `release_id`/`manifest_keys`, an entry with a missing/empty `project`, or entries whose keys span more than one bucket, is treated as a payload-decode error; the message is **not ACKed** and will be replayed.
   A request with no `image_tags` is not a decode error either: the handler publishes a `failed` result with `failure_kind=internal` whose detail names the missing field.
@@ -382,7 +383,7 @@ It declares no node, so the handler takes it out of the set before any manifest 
 
 **Compile extras.**
 A dbt manifest does not carry a seed's file bytes, its CSV header, the `flags` block of `dbt_project.yml` or the versions of the installed dbt packages.
-The compile Job writes them to `compile-extras.json` and uploads it beside the manifest, at `<project>/<release_id>/compile-extras.json` (see `components/execution-controller.md`).
+The compile Job writes them to `compile-extras.json` and uploads it beside the manifest, at `tenants/<tenant>/projects/<project>/<release_id>/compile-extras.json`, sealed (see `components/execution-controller.md`).
 The document is `{version: 1, project, release_id, seeds: {<seed unique_id>: {sha256, header, column_types}}, project_flags, packages}`.
 topology-controller fetches it inside the `download` stage, from the same prefix as each dbt manifest.
 A missing object (404, `NoSuchKey`, `NotFound`) means no extras and logs one INFO line.
@@ -411,14 +412,14 @@ Once the release is promoted, `run-controller` sends the timeout with every disp
 `release-controller` diffs `content_hash` against the live release to derive the changed-node set for the validation gate, detecting model SQL, seed CSV, snapshot, compiled SQL, macro, function, unit test, project hook and config changes uniformly — a macro edit, a `var()` that changes the compiled SQL or a config change re-validates every node that depends on it even when those nodes' own `.sql` is untouched.
 
 topology-controller writes no SQL for validation.
-A python node's validation spec is the object its validation Job fetches to build that node: `PythonSpecBuilder` (`service/python_spec.py`) uploads it to `candidate-sql/<release_id>/candidate_<unique_id>.json`, timed as one run of the `candidate_upload` stage.
+A python node's validation spec is the object its validation Job fetches to build that node: `PythonSpecBuilder` (`service/python_spec.py`) uploads it to `tenants/<tenant>/candidate-sql/<release_id>/candidate_<unique_id>.json`, timed as one run of the `candidate_upload` stage.
 Neither the topology artifact nor the stream names the key, because `release-controller` derives the same key from the release id, unique id and node type (`pkg/topologyartifact.CandidateObjectKey`, which gives a key only for a python node type).
 The spec is `{reads, output_columns, config}`, where `reads` is the node's declared read queries (from its contract, sorted by read name) exactly as written, never pointed at any schema: the validation runtime points each read at the candidate schema itself, from the table list release-controller sends.
 `output_columns` and `config` are the contract's declared output shape and physical-layout config, carried through unchanged.
 A `python-csv` node has no SQL reads (`dependency_sqls` is always empty, so `reads` uploads as `[]`); its spec instead gains a `csv_source` key holding the contract's `csv_source` uri verbatim, so the validation runner range-fetches the file's header and checks it against `output_columns` instead of running a SELECT.
 The `csv_source` key is present only for a `python-csv` node.
 A dbt node gets no candidate object.
-Its validation reads the compiled SQL its project's compile Job stored beside the manifest (`<project>/<release_id>/compiled/<unique_id>.sql`, named by dbt's own unique_id), exactly as dbt wrote it, with production schema names.
+Its validation reads the compiled SQL its project's compile Job stored beside the manifest (`tenants/<tenant>/projects/<project>/<release_id>/compiled/<unique_id>.sql`, named by dbt's own unique_id), exactly as dbt wrote it, with production schema names.
 So each dbt node of the topology artifact carries `manifest_unique_id` (its unique_id in its project's manifest, such as `model.shop.orders`; a dbt test's equals its `unique_id`) and `manifest_release_id` (the release whose compile Job wrote the manifest the node was read from: the release itself for its own project, an earlier release for a project read from production, taken from the manifest's S3 key), from which `release-controller` builds the node's `candidate_artifact_uri`.
 A dbt seed and an `unknown-external` node have nothing to build from SQL.
 `ManifestNode.compiled_code` is dbt's compiled code of a dbt node (empty for a seed and a python node); it feeds the code bundle.
@@ -468,6 +469,8 @@ Build an S3 source scoped to that bucket + the explicit key list
 The handler logs the download ("candidate: downloading manifests", with the count manifest_count() reports),
   then list_manifests() downloads exactly the listed keys (no S3 listing) and records each file's size
     For a dbt entry it also downloads <same prefix>/compile-extras.json
+    A file in a tenant's sealed folder (a dbt manifest, its compile extras) is opened in place right after its download
+      does not open → UnreadableStoredFileError → publish status=failed, failure_kind=internal, ACK
       404 / NoSuchKey / NotFound → no extras (INFO)
       403 / AccessDenied / Forbidden → no extras (WARNING naming the key and the s3:ListBucket grant)
       any other S3 error → propagates: not ACKed (a connection error or 5xx pauses the consumer)
@@ -625,7 +628,7 @@ Pass 3 — Resolve every node's deps before building anything
 Pass 4 — Upload each python node's validation spec to S3, and shape the topology
   (reached only once every node above resolved cleanly)
   For each python node: PythonSpecBuilder.build(node) uploads
-    {reads, output_columns, config[, csv_source]} to candidate-sql/<release_id>/candidate_<unique_id>.json,
+    {reads, output_columns, config[, csv_source]} to tenants/<tenant>/candidate-sql/<release_id>/candidate_<unique_id>.json,
     the reads being the node's declared read queries exactly as its contract writes them
     (the validation runtime points them at the candidate schema itself)
     A dbt node gets no candidate object: its validation reads the compiled SQL its project's
@@ -792,15 +795,24 @@ In `shared` nothing is checked.
 
 | Operation | Description |
 |---|---|
-| `download_file` | Download each artifact (dbt `manifest.json` or Python `odcs-bundle.json`) named in `manifest_keys` to a temp path; no S3 listing is performed |
-| `download_file` | Download the `compile-extras.json` beside each dbt manifest (`<project>/<release_id>/compile-extras.json`). A 404 means no extras (INFO), a 403 means no extras (WARNING), any other error leaves the message unacknowledged (a connection error or 5xx pauses the consumer) |
-| `PutObject` | Upload the validation spec for each python node to `candidate-sql/<release_id>/candidate_<unique_id>.json`; failure is fatal and aborts the load. A dbt node and an `unknown-external` node have no candidate object. |
+| `download_file` | Download each artifact (dbt `manifest.json` or Python `odcs-bundle.json`) named in `manifest_keys` to a temp path; no S3 listing is performed. A file in a tenant's sealed folder (a dbt manifest, at `tenants/<tenant>/projects/<project>/<release_id>/manifest.json`) is opened with the tenant's key right after its download, so every reader of the temp file reads its plaintext; a contract bundle or an ontology file a team's CI uploads, at `<project>/<release_id>/`, is read as it is |
+| `download_file` | Download the `compile-extras.json` beside each dbt manifest (`tenants/<tenant>/projects/<project>/<release_id>/compile-extras.json`), opened with the tenant's key like the manifest. A 404 means no extras (INFO), a 403 means no extras (WARNING), any other error leaves the message unacknowledged (a connection error or 5xx pauses the consumer) |
+| `PutObject` | Upload the validation spec for each python node to `tenants/<tenant>/candidate-sql/<release_id>/candidate_<unique_id>.json`, sealed with the tenant's key (the default tenant's, `DEFAULT_TENANT_ID`), each upload with a salt of its own; failure is fatal and aborts the load. A dbt node and an `unknown-external` node have no candidate object. |
 | `PutObject` | Upload one code-bundle contract document per release to `code-bundles/<release_id>/bundle.json`; failure is fatal and aborts the load |
 | `GetObject`, then a conditional `PutObject` | Read the release's contract bundle key, `tenants/default/topologies/<release_id>/contracts.json.gz`. With no object there, upload the gzipped bundle with `If-None-Match: *` (`Content-Type: application/gzip`, no `Content-Encoding`). An object already there, or one a `412`/`409` answer says another writer stored, is kept, its bytes are hashed and the end of its JSON is read for its `summary.by_family`. A 404 is the only answer read as a missing object, so the read needs `s3:GetObject` and `s3:ListBucket` on `tenants/` |
 | `PutObject` | Upload one gzipped topology artifact per release to `tenants/default/topologies/<release_id>/topology.json.gz`; failure aborts the load |
 
 For every upload above, and the contract bundle's read, a connection error or an S3 5xx is an infrastructure error: the consumer pauses and retries the message.
 Any other error publishes `status=failed, failure_kind=internal`.
+
+### Sealed files
+
+The files of a tenant's sealed folders (`logs/`, `run-results/`, `projects/`, `seed-checks/` and `candidate-sql/` under `tenants/<tenant>/`) are stored as continuo sealed objects v1 (see `04-component-ownership.md`, "Object Storage Convention").
+`adapters/sealed_object.py` (`SealedObjects`, `is_sealed_key`) is the Python twin of `pkg/objectstore/sealed` and `pkg/tenantfiles.Sealed`: it seals and opens a whole object in memory with the `cryptography` package, and the test vectors `tests/fixtures/sealed_object_vectors.json` and `sealed_keys_v1.json`, copies of the Go package's, hold it to the Go code.
+`dbt/dbt_upload/sealed_object.py` is a byte-for-byte copy of it, which `TestSealedObjectPythonCopiesMatch` in `pkg/deploycheck` checks.
+`S3Source` opens a sealed manifest or compile extras in place right after it downloads it; one that does not open with the tenant's key (changed, cut off, sealed under another key, or stored there in plain text) raises `UnreadableStoredFileError` (`service/errors.py`), and the handler fails the release with `failure_kind=internal` and ACKs, since every redelivery meets the same object.
+`CandidateSpecUploader` seals each Python node's validation spec before its `PutObject`, in the default tenant's folder (`DEFAULT_TENANT_ID`), where release-controller keeps every release check.
+`OBJECT_ENCRYPTION_KEY` (or `OBJECT_ENCRYPTION_KEY_FILE`), a credential read through `config.secrets.read_secret`, holds the install key, the standard base64 of 32 bytes: `config.object_encryption_key()` raises `RuntimeError` for any other value, without quoting it, and `config.validate()` calls it, so a missing or malformed key stops the process at startup.
 
 ## Consumer Reliability
 

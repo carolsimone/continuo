@@ -63,7 +63,7 @@ func seedLeg(t *testing.T, db *sqlx.DB, mode model.Mode, broken bool, edits ...f
 	cmd := command.ValidationDeployTask{TenantID: legTenant, ReleaseID: legRelease, NodeID: "model.shop.orders", ProjectName: "shop", ReleaseProject: "shop",
 		SchemaName: "public", TableName: "orders", NodeType: "dbt-model", ImageTag: "sha-orders",
 		JobName: string(mode) + "-" + uuid.NewString()[:8], CandidateSchema: "_candidate_rel_legs_1",
-		CandidateArtifactURI: "s3://continuo/shop/rel-legs-1/compiled/model.shop.orders.sql"}
+		CandidateArtifactURI: "s3://continuo/tenants/acme/projects/shop/rel-legs-1/compiled/model.shop.orders.sql"}
 	for _, edit := range edits {
 		edit(&cmd)
 	}
@@ -89,7 +89,7 @@ func seedLeg(t *testing.T, db *sqlx.DB, mode model.Mode, broken bool, edits ...f
 		d = model.NewTableCheckDeployment(cmd, nil, time.Now())
 	default:
 		cmd.NodeID, cmd.SchemaName, cmd.TableName, cmd.NodeType = "shop", "", "", ""
-		cmd.ManifestS3URI = "s3://continuo/shop/rel-legs-1/manifest.json"
+		cmd.ManifestS3URI = "s3://continuo/tenants/acme/projects/shop/rel-legs-1/manifest.json"
 		if broken {
 			cmd = command.ValidationDeployTask{TenantID: legTenant, ReleaseID: legRelease, NodeID: cmd.NodeID}
 		}
@@ -156,11 +156,11 @@ func TestLaunch_HandsEachLegsNodeToTheTenantsWorker(t *testing.T) {
 			require.NoError(t, json.Unmarshal(intent.Files, &files))
 			switch c.mode {
 			case model.ModeValidation:
-				assert.Equal(t, "s3://continuo/shop/rel-legs-1/compiled/model.shop.orders.sql", files[model.CandidateInput]["location"])
+				assert.Equal(t, "s3://continuo/tenants/acme/projects/shop/rel-legs-1/compiled/model.shop.orders.sql", files[model.CandidateInput]["location"])
 			case model.ModeSeedBuild:
-				assert.Equal(t, "s3://continuo/shop/rel-legs-1/partial_parse.candidate.msgpack", files[model.ParseCacheInput]["location"])
+				assert.Equal(t, "s3://continuo/tenants/acme/projects/shop/rel-legs-1/partial_parse.candidate.msgpack", files[model.ParseCacheInput]["location"])
 			default:
-				assert.Equal(t, map[string]any{"location": "s3://continuo/shop/rel-legs-1/compiled/", "output": true, "folder": true},
+				assert.Equal(t, map[string]any{"location": "s3://continuo/tenants/acme/projects/shop/rel-legs-1/compiled/", "output": true, "folder": true},
 					files[model.CompiledCodeOutput], "the compiled code archive is kept member by member in the folder")
 			}
 			assert.Zero(t, outboxCountByType(t, db, c.completed), "nothing is published until the worker answers")

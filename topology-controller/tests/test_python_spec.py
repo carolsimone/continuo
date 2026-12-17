@@ -25,7 +25,7 @@ def _python_node(**overrides) -> ManifestNode:
 def _uploaded_spec(node: ManifestNode) -> dict:
     uploader = MagicMock()
     uploader.upload.return_value = "s3://x"
-    PythonSpecBuilder(uploader).build(node, release_id="rel-1", timings=_timings())
+    PythonSpecBuilder(uploader).build(node, tenant_id="acme", release_id="rel-1", timings=_timings())
     return uploader.upload.call_args.kwargs["spec"]
 
 
@@ -34,7 +34,7 @@ def test_the_spec_carries_the_declared_reads_as_written_the_columns_and_the_conf
     query as its contract writes it (a read of a table another node builds and a
     self-reference included), plus the declared output shape and physical layout."""
     uploader = MagicMock()
-    uploader.upload.return_value = "s3://continuo/candidate-sql/rel-1/candidate_test_schema.py_metrics.json"
+    uploader.upload.return_value = "s3://continuo/tenants/acme/candidate-sql/rel-1/candidate_test_schema.py_metrics.json"
     node = _python_node(
         dependency_sqls=[
             "select id from test_schema.users",
@@ -44,10 +44,10 @@ def test_the_spec_carries_the_declared_reads_as_written_the_columns_and_the_conf
         config={"indexes": [{"columns": ["id"], "unique": True}]},
     )
 
-    assert PythonSpecBuilder(uploader).build(node, release_id="rel-1", timings=_timings()) is None
+    assert PythonSpecBuilder(uploader).build(node, tenant_id="acme", release_id="rel-1", timings=_timings()) is None
 
     called = uploader.upload.call_args.kwargs
-    assert (called["release_id"], called["unique_id"]) == ("rel-1", "test_schema.py_metrics")
+    assert (called["tenant_id"], called["release_id"], called["unique_id"]) == ("acme", "rel-1", "test_schema.py_metrics")
     assert called["spec"] == {
         "reads": ["select id from test_schema.users", "SELECT count(*) FROM test_schema.py_metrics"],
         "output_columns": [{"name": "id", "type": "INTEGER", "nullable": False}],
@@ -80,7 +80,7 @@ def test_a_model_nodes_spec_has_no_csv_source_key():
 def test_the_builder_times_the_upload_without_reading_memory():
     memory = ScriptedMemoryProbe(0)
     timings = _timings(clock=FakeClock(step=1.0), memory=memory)
-    PythonSpecBuilder(MagicMock()).build(_python_node(), release_id="rel-1", timings=timings)
+    PythonSpecBuilder(MagicMock()).build(_python_node(), tenant_id="acme", release_id="rel-1", timings=timings)
     upload = timings.stages[Stage.CANDIDATE_UPLOAD]
     assert (upload.runs, upload.seconds, upload.counts) == (1, 1.0, {"nodes": 1})
     assert memory.calls == 0

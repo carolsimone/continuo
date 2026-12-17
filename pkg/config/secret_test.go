@@ -257,7 +257,7 @@ func TestCredentialVarsAreTheClosedList(t *testing.T) {
 	want := []string{
 		"POSTGRES_PASSWORD", "REDIS_PASSWORD", "NEO4J_PASSWORD",
 		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "LLM_API_KEY",
-		"GITHUB_TOKEN", "GITHUB_APP_PRIVATE_KEY", "AUTH_OIDC_CLIENT_SECRET",
+		"GITHUB_TOKEN", "GITHUB_APP_PRIVATE_KEY", "AUTH_OIDC_CLIENT_SECRET", "OBJECT_ENCRYPTION_KEY",
 	}
 	if strings.Join(CredentialVars, ",") != strings.Join(want, ",") {
 		t.Fatalf("CredentialVars = %v", CredentialVars)

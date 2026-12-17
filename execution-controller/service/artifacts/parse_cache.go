@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 // ParseCacheProdURI is the canonical S3 URI of the prod-context partial-parse
@@ -23,13 +24,14 @@ import (
 // image is named by its digest when the release named one, written with "-"
 // for ":" (sha256-<hex>) so the key holds no colon, and by its tag otherwise,
 // so two images that share a tag never share a cache.
-func ParseCacheProdURI(bucket, project, imageTag, imageDigest string) string {
-	return "s3://" + bucket + "/" + parseCacheProdKey(project, imageTag, imageDigest)
+func ParseCacheProdURI(bucket, tenant, project, imageTag, imageDigest string) string {
+	return "s3://" + bucket + "/" + tenantfiles.ProjectKey(tenant, parseCacheProdPath(project, imageTag, imageDigest))
 }
 
-// parseCacheProdKey is the key, in the bucket, of the prod-context parse
-// cache of project's image, which its stamp name names too.
-func parseCacheProdKey(project, imageTag, imageDigest string) string {
+// parseCacheProdPath is the path, in the folder of the tenant's projects, of
+// the prod-context parse cache of project's image, which its stamp name names
+// too.
+func parseCacheProdPath(project, imageTag, imageDigest string) string {
 	return project + "/parse-cache/" + ParseCacheImage(imageTag, imageDigest) + "/partial_parse.msgpack"
 }
 
@@ -46,8 +48,8 @@ func ParseCacheImage(imageTag, imageDigest string) string {
 // ParseCacheCandidateURI is the canonical S3 URI of the candidate-context
 // partial-parse artifact — a sibling of the release's manifest.json, because
 // DBT_TARGET_SCHEMA embeds the per-release candidate schema.
-func ParseCacheCandidateURI(bucket, project, releaseID string) string {
-	return "s3://" + bucket + "/" + project + "/" + releaseID + "/partial_parse.candidate.msgpack"
+func ParseCacheCandidateURI(bucket, tenant, project, releaseID string) string {
+	return "s3://" + bucket + "/" + tenantfiles.ProjectKey(tenant, project+"/"+releaseID+"/partial_parse.candidate.msgpack")
 }
 
 // The stamp names of the files a compile Job produces that the worker stamps,
@@ -61,7 +63,7 @@ func ParseCacheCandidateURI(bucket, project, releaseID string) string {
 // ParseCacheProdStampName is the stamp name of the prod-context parse cache of
 // project's image (ParseCacheProdURI).
 func ParseCacheProdStampName(project, imageTag, imageDigest string) recipe.StampName {
-	return recipe.StampName{Path: parseCacheProdKey(project, imageTag, imageDigest)}
+	return recipe.StampName{Path: parseCacheProdPath(project, imageTag, imageDigest)}
 }
 
 // ParseCacheCandidateStampName is the stamp name of the candidate-context parse
@@ -90,24 +92,27 @@ func CompiledCodeStampName(project, releaseID string) recipe.StampName {
 }
 
 // CompiledSQLStampName is the stamp name of the node's compiled SQL stored at
-// uri, s3://<bucket>/<project>/<release_id>/compiled/<member>: the member of
-// the compiled code archive of the project and release whose compile stored
-// it, which is not the validating release for a node of a project that
-// release does not compile. A uri of another shape is an error, never an
-// empty name: an input continuo's runtime reads with no stamp name goes
-// unchecked.
+// uri, s3://<bucket>/tenants/<tenant>/projects/<project>/<release_id>/compiled/<member>:
+// the member of the compiled code archive of the project and release whose
+// compile stored it, which is not the validating release for a node of a
+// project that release does not compile. A uri of another shape is an error,
+// never an empty name: an input continuo's runtime reads with no stamp name
+// goes unchecked.
 func CompiledSQLStampName(uri string) (recipe.StampName, error) {
 	key, ok := strings.CutPrefix(uri, "s3://")
 	parts := strings.Split(key, "/")
-	if !ok || len(parts) != 5 || parts[3] != CompiledFolder || slices.Contains(parts, "") {
-		return recipe.StampName{}, fmt.Errorf("%q is no place of a node's compiled SQL, s3://<bucket>/<project>/<release_id>/%s/<file>", uri, CompiledFolder)
+	if !ok || len(parts) != 8 || parts[1]+"/" != tenantfiles.Root || parts[3] != tenantfiles.ProjectsFolder || parts[6] != CompiledFolder ||
+		slices.Contains(parts, "") {
+		return recipe.StampName{}, fmt.Errorf("%q is no place of a node's compiled SQL, s3://<bucket>/%s<tenant>/projects/<project>/<release_id>/%s/<file>",
+			uri, tenantfiles.Root, CompiledFolder)
 	}
-	return CompiledCodeStampName(parts[1], parts[2]).Member(parts[4]), nil
+	return CompiledCodeStampName(parts[4], parts[5]).Member(parts[7]), nil
 }
 
 // ManifestURI is the canonical S3 URI of a release's compiled manifest.json,
-// stored by execution-controller from the compile Job's output the worker
-// stages out, and later fetched by topology-controller.
-func ManifestURI(bucket, project, releaseID string) string {
-	return "s3://" + bucket + "/" + project + "/" + releaseID + "/manifest.json"
+// in the folder of its tenant's projects, stored by execution-controller from
+// the compile Job's output the worker stages out, and later fetched by
+// topology-controller.
+func ManifestURI(bucket, tenant, project, releaseID string) string {
+	return "s3://" + bucket + "/" + tenantfiles.ProjectKey(tenant, project+"/"+releaseID+"/manifest.json")
 }

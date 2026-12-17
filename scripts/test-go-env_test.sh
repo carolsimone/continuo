@@ -27,7 +27,7 @@ if [ "$1" = port ]; then
   echo "0.0.0.0:$host"
   exit 0
 fi
-printf 'ports %s %s %s %s\n' "$PG_HOST_PORT" "$REDIS_HOST_PORT" "$NEO4J_HOST_PORT" "$NEO4J_HTTP_HOST_PORT" >> "$STUB_LOG"
+printf 'ports %s %s %s %s %s %s\n' "$PG_HOST_PORT" "$REDIS_HOST_PORT" "$NEO4J_HOST_PORT" "$NEO4J_HTTP_HOST_PORT" "$MINIO_HOST_PORT" "$MINIO_CONSOLE_HOST_PORT" >> "$STUB_LOG"
 if [ "$1" = up ] && [ -n "${STUB_FAILING_JOB:-}" ] && [ "${!#}" = "$STUB_FAILING_JOB" ]; then
   exit 3
 fi
@@ -35,7 +35,7 @@ exit 0
 STUB
 cat > "$tmp/bin/go" <<'STUB'
 #!/usr/bin/env bash
-env | grep -E '^(POSTGRES_PORT|REDIS_ADDR|NEO4J_URI|RELEASE_TEST_PG_DSN|CGO_ENABLED|TESTCONTAINERS_RYUK_DISABLED)=' >> "$STUB_LOG"
+env | grep -E '^(POSTGRES_PORT|REDIS_ADDR|NEO4J_URI|MINIO_TEST_ENDPOINT|RELEASE_TEST_PG_DSN|CGO_ENABLED|TESTCONTAINERS_RYUK_DISABLED)=' >> "$STUB_LOG"
 printf 'go %s\n' "$*" >> "$STUB_LOG"
 STUB
 chmod +x "$tmp/bin/compose" "$tmp/bin/go" "$tmp/bin/probe"
@@ -51,13 +51,13 @@ own(){ printf '%s\n' "$@" > "$tmp/own"; }
 busy; own
 run(){
   : > "$tmp/log"
-  env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT -u CGO_ENABLED -u TESTCONTAINERS_RYUK_DISABLED \
+  env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT -u MINIO_HOST_PORT -u MINIO_CONSOLE_HOST_PORT -u CGO_ENABLED -u TESTCONTAINERS_RYUK_DISABLED \
     PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_BUSY="$tmp/busy" STUB_OWN="$tmp/own" TEST_PORTS_PROBE="$tmp/bin/probe" \
     make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" "$@" >"$tmp/out" 2>&1
   rc=$?
 }
 logged(){ grep -qxF "$1" "$tmp/log"; }
-# remembered: the four ports the ports file holds, in one line.
+# remembered: the six ports the ports file holds, in one line.
 remembered(){ sed -n 's/^[A-Z0-9_]* ?= //p' "$ports_file" | paste -sd' ' -; }
 
 run test-go COMPONENT=pkg
@@ -65,16 +65,18 @@ assert "test-go passes" "[ $rc -eq 0 ]"
 assert "the default Postgres port reaches the tests" "logged POSTGRES_PORT=5432"
 assert "the default Redis port reaches the tests" "logged REDIS_ADDR=localhost:6379"
 assert "the default Neo4j port reaches the tests" "logged NEO4J_URI=bolt://localhost:7687"
-assert "compose gets the default host ports" "logged 'ports 5432 6379 7687 7474'"
+assert "the default MinIO port reaches the tests" "logged MINIO_TEST_ENDPOINT=http://localhost:9000"
+assert "compose gets the default host ports" "logged 'ports 5432 6379 7687 7474 9000 9001'"
 
-ports=(PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474)
+ports=(PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474 MINIO_HOST_PORT=29000 MINIO_CONSOLE_HOST_PORT=29001)
 run test-go COMPONENT=pkg "${ports[@]}"
 assert "test-go passes on other ports" "[ $rc -eq 0 ]"
 assert "another Postgres port reaches the tests" "logged POSTGRES_PORT=25432"
 assert "another Redis port reaches the tests" "logged REDIS_ADDR=localhost:26379"
 assert "another Neo4j port reaches the tests" "logged NEO4J_URI=bolt://localhost:27687"
-assert "compose gets every other host port" "logged 'ports 25432 26379 27687 27474'"
-assert "no compose call keeps the default ports" "! logged 'ports 5432 6379 7687 7474'"
+assert "another MinIO port reaches the tests" "logged MINIO_TEST_ENDPOINT=http://localhost:29000"
+assert "compose gets every other host port" "logged 'ports 25432 26379 27687 27474 29000 29001'"
+assert "no compose call keeps the default ports" "! logged 'ports 5432 6379 7687 7474 9000 9001'"
 
 run test-go COMPONENT=release-controller "${ports[@]}"
 assert "release-controller's own DSN follows the Postgres port" \
@@ -93,7 +95,7 @@ assert "on macOS go test builds without cgo" "logged CGO_ENABLED=0"
 run test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Linux
 assert "on Linux go test keeps the host's cgo" "! grep -q '^CGO_ENABLED=' \"$tmp/log\""
 : > "$tmp/log"
-env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT CGO_ENABLED=1 \
+env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT -u MINIO_HOST_PORT -u MINIO_CONSOLE_HOST_PORT CGO_ENABLED=1 \
   PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" \
   make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Darwin >"$tmp/out" 2>&1
 assert "a CGO_ENABLED the caller sets wins on macOS" "logged CGO_ENABLED=1"
@@ -106,7 +108,7 @@ assert "on macOS go test runs with the testcontainers reaper off" "logged TESTCO
 run test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Linux
 assert "on Linux go test keeps the testcontainers reaper on" "! grep -q '^TESTCONTAINERS_RYUK_DISABLED=' \"$tmp/log\""
 : > "$tmp/log"
-env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT TESTCONTAINERS_RYUK_DISABLED=false \
+env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT -u MINIO_HOST_PORT -u MINIO_CONSOLE_HOST_PORT TESTCONTAINERS_RYUK_DISABLED=false \
   PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" \
   make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Darwin >"$tmp/out" 2>&1
 assert "a TESTCONTAINERS_RYUK_DISABLED the caller sets wins on macOS" "logged TESTCONTAINERS_RYUK_DISABLED=false"
@@ -138,7 +140,7 @@ assert "a later run without ports uses the remembered Redis port" "logged REDIS_
 run test-go COMPONENT=pkg SKIP_DEPS=1 PG_HOST_PORT=35432
 assert "a port named on the command line wins over the remembered one" "logged POSTGRES_PORT=35432"
 : > "$tmp/log"
-env -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT PG_HOST_PORT=45432 \
+env -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT -u MINIO_HOST_PORT -u MINIO_CONSOLE_HOST_PORT PG_HOST_PORT=45432 \
   PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_BUSY="$tmp/busy" STUB_OWN="$tmp/own" TEST_PORTS_PROBE="$tmp/bin/probe" \
   make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" test-go COMPONENT=pkg SKIP_DEPS=1 >"$tmp/out" 2>&1
 assert "a port set in the environment wins over the remembered one" "logged POSTGRES_PORT=45432"
@@ -146,8 +148,8 @@ rm -f "$ports_file"
 
 run test-deps-up
 assert "test-deps-up passes" "[ $rc -eq 0 ]"
-assert "the data dependencies start" "logged 'compose up -d postgres neo4j redis'"
-for job in migrations streams-init; do
+assert "the data dependencies start" "logged 'compose up -d postgres neo4j redis minio'"
+for job in migrations streams-init minio-init; do
   assert "$job is removed first, so a job left running cannot block the run" "logged 'compose rm -fsv $job'"
   assert "$job is rebuilt before it runs" "logged 'compose up --build --exit-code-from $job --abort-on-container-exit $job'"
 done
@@ -163,13 +165,13 @@ assert "a job that fails stops the jobs after it" "! grep -q 'streams-init' \"$t
 # With no port named, nothing remembered and the defaults in use (another
 # worktree's stack holds them), test-deps-up picks free ports itself, starts the
 # stack on them, remembers them and names them in one line.
-rm -f "$ports_file"; busy 5432 6379 7687 7474
+rm -f "$ports_file"; busy 5432 6379 7687 7474 9000 9001
 run test-deps-up
 assert "test-deps-up passes with the defaults in use" "[ $rc -eq 0 ]"
 chosen="$(remembered)"
-assert "the ports it remembers are no default" "[ -n \"\$chosen\" ] && [ \"\$chosen\" != '5432 6379 7687 7474' ]"
+assert "the ports it remembers are no default" "[ -n \"\$chosen\" ] && [ \"\$chosen\" != '5432 6379 7687 7474 9000 9001' ]"
 assert "compose gets the ports it remembers" "logged \"ports \$chosen\""
-assert "no compose call gets a port in use" "! logged 'ports 5432 6379 7687 7474'"
+assert "no compose call gets a port in use" "! logged 'ports 5432 6379 7687 7474 9000 9001'"
 assert "one line names the ports it chose" "[ \$(grep -c '^test ports:' \"$tmp/out\") -eq 1 ]"
 run test-go COMPONENT=pkg SKIP_DEPS=1
 assert "a later run in the worktree uses the ports it chose" "logged POSTGRES_PORT=\${chosen%% *}"
@@ -181,7 +183,7 @@ assert "a later run that starts nothing leaves the remembered ports alone" "[ \"
 rm -f "$ports_file"
 run test-go COMPONENT=pkg
 chosen="$(remembered)"
-assert "test-go passes with the defaults in use" "[ $rc -eq 0 ] && [ \"\$chosen\" != '5432 6379 7687 7474' ]"
+assert "test-go passes with the defaults in use" "[ $rc -eq 0 ] && [ \"\$chosen\" != '5432 6379 7687 7474 9000 9001' ]"
 assert "test-go gives the tests the Postgres port it chose" "logged POSTGRES_PORT=\${chosen%% *}"
 assert "test-go gives the tests the Neo4j port it chose" "logged NEO4J_URI=bolt://localhost:\$(echo \$chosen | cut -d' ' -f3)"
 assert "test-go starts the stack on the ports it chose" "logged \"ports \$chosen\""
@@ -190,25 +192,25 @@ assert "test-go starts the stack on the ports it chose" "logged \"ports \$chosen
 rm -f "$ports_file"
 run test-deps-up PG_HOST_PORT=5432
 assert "a named port in use is kept" "[ $rc -eq 0 ] && [ \"\$(remembered | cut -d' ' -f1)\" = 5432 ]"
-assert "the ports not named are chosen" "[ \"\$(remembered)\" != '5432 6379 7687 7474' ] && logged \"ports \$(remembered)\""
+assert "the ports not named are chosen" "[ \"\$(remembered)\" != '5432 6379 7687 7474 9000 9001' ] && logged \"ports \$(remembered)\""
 
 # A stack already running in the worktree is reused on its remembered ports,
 # though those are in use too.
-printf 'PG_HOST_PORT ?= 25432\nREDIS_HOST_PORT ?= 26379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\n' > "$ports_file"
-busy 5432 6379 7687 7474 25432 26379 27687 27474
-own "postgres 5432 25432" "redis 6379 26379" "neo4j 7687 27687" "neo4j 7474 27474"
+printf 'PG_HOST_PORT ?= 25432\nREDIS_HOST_PORT ?= 26379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\nMINIO_HOST_PORT ?= 29000\nMINIO_CONSOLE_HOST_PORT ?= 29001\n' > "$ports_file"
+busy 5432 6379 7687 7474 9000 9001 25432 26379 27687 27474 29000 29001
+own "postgres 5432 25432" "redis 6379 26379" "neo4j 7687 27687" "neo4j 7474 27474" "minio 9000 29000" "minio 9001 29001"
 run test-deps-up
-assert "a stack that runs in the worktree is reused" "[ $rc -eq 0 ] && logged 'ports 25432 26379 27687 27474'"
-assert "its ports stay remembered" "[ \"\$(remembered)\" = '25432 26379 27687 27474' ]"
+assert "a stack that runs in the worktree is reused" "[ $rc -eq 0 ] && logged 'ports 25432 26379 27687 27474 29000 29001'"
+assert "its ports stay remembered" "[ \"\$(remembered)\" = '25432 26379 27687 27474 29000 29001' ]"
 
 # A compose project named on the command line is the project whose stack is
 # reused, as it is for the compose calls of the recipe.
-printf 'PG_HOST_PORT ?= 25432\nREDIS_HOST_PORT ?= 26379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\n' > "$ports_file"
-busy 25432 26379 27687 27474
-own "postgres 5432 25432" "redis 6379 26379" "neo4j 7687 27687" "neo4j 7474 27474"
+printf 'PG_HOST_PORT ?= 25432\nREDIS_HOST_PORT ?= 26379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\nMINIO_HOST_PORT ?= 29000\nMINIO_CONSOLE_HOST_PORT ?= 29001\n' > "$ports_file"
+busy 25432 26379 27687 27474 29000 29001
+own "postgres 5432 25432" "redis 6379 26379" "neo4j 7687 27687" "neo4j 7474 27474" "minio 9000 29000" "minio 9001 29001"
 STUB_PROJECT=custom run test-deps-up COMPOSE_PROJECT_NAME=custom
-assert "the stack of the named compose project is reused" "[ $rc -eq 0 ] && logged 'ports 25432 26379 27687 27474'"
-assert "the compose project named is not another stack's" "[ \"\$(remembered)\" = '25432 26379 27687 27474' ]"
+assert "the stack of the named compose project is reused" "[ $rc -eq 0 ] && logged 'ports 25432 26379 27687 27474 29000 29001'"
+assert "the compose project named is not another stack's" "[ \"\$(remembered)\" = '25432 26379 27687 27474 29000 29001' ]"
 
 # With no free port at all, test-deps-up fails before it starts anything.
 rm -f "$ports_file"; own
@@ -223,7 +225,8 @@ busy
 
 compose="${ROOT}/docker-compose.yml"
 for mapping in '${PG_HOST_PORT:-5432}:5432' '${REDIS_HOST_PORT:-6379}:6379' \
-  '${NEO4J_HOST_PORT:-7687}:7687' '${NEO4J_HTTP_HOST_PORT:-7474}:7474'; do
+  '${NEO4J_HOST_PORT:-7687}:7687' '${NEO4J_HTTP_HOST_PORT:-7474}:7474' \
+  '${MINIO_HOST_PORT:-9000}:9000' '${MINIO_CONSOLE_HOST_PORT:-9001}:9001'; do
   assert "docker-compose.yml publishes $mapping" "grep -qF '\"$mapping\"' \"$compose\""
 done
 

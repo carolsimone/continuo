@@ -65,8 +65,8 @@ func TestAdvanceQueue_OtherProjectsIncluded_ImageTagsAssembledOnRelease(t *testi
 	deps.Bucket = "bucket"
 
 	// Pre-seed two other projects' production pointers.
-	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/svc-b/rOLD1/manifest.json", release.Image{Tag: "tag-b-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
-	store.SeedProductionPointer(release.NewProductionPointer("svc-c", "rOLD2", "s3://bucket/svc-c/rOLD2/manifest.json", release.Image{Tag: "tag-c-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/tenants/default/projects/svc-b/rOLD1/manifest.json", release.Image{Tag: "tag-b-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-c", "rOLD2", "s3://bucket/tenants/default/projects/svc-c/rOLD2/manifest.json", release.Image{Tag: "tag-c-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
 	in := validRelease()
 	in.ReleaseID = "rNEW"
@@ -107,9 +107,9 @@ func TestAdvanceQueue_OtherProjectsIncluded_ImageTagsAssembledOnRelease(t *testi
 func TestAdvanceQueue_AssemblesEachProjectsImageDigest(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "bucket"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/svc-b/rOLD1/manifest.json",
+	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/tenants/default/projects/svc-b/rOLD1/manifest.json",
 		release.Image{Tag: "tag-b-old", Digest: "sha256:b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"}, release.ManifestKindDbt, time.Unix(0, 0)))
-	store.SeedProductionPointer(release.NewProductionPointer("svc-c", "rOLD2", "s3://bucket/svc-c/rOLD2/manifest.json",
+	store.SeedProductionPointer(release.NewProductionPointer("svc-c", "rOLD2", "s3://bucket/tenants/default/projects/svc-c/rOLD2/manifest.json",
 		release.Image{Tag: "tag-c-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
 	in := validRelease()
@@ -150,7 +150,7 @@ func TestAdvanceQueue_ACompileRequestWithoutADigestNamesNone(t *testing.T) {
 func TestAdvanceQueue_ReleaseRequestedCarriesTheImageDigests(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rOld", "s3://b/svc-dbt/rOld/manifest.json",
+	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rOld", "s3://b/tenants/default/projects/svc-dbt/rOld/manifest.json",
 		release.Image{Tag: "t-old", Digest: "sha256:b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	in := validRelease()
 	in.Project = "svc-py"
@@ -204,8 +204,8 @@ func TestAdvanceQueue_ProdSeeded_AllProjectsCovered_Proceeds(t *testing.T) {
 	seedProd(t, deps, store, "rProd", topology, time.Unix(0, 0).UTC())
 
 	// svc-b and svc-c are covered by pointers; svc-a is the changed project.
-	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/svc-b/rOLD1/manifest.json", release.Image{Tag: "tag-b-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
-	store.SeedProductionPointer(release.NewProductionPointer("svc-c", "rOLD2", "s3://bucket/svc-c/rOLD2/manifest.json", release.Image{Tag: "tag-c-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/tenants/default/projects/svc-b/rOLD1/manifest.json", release.Image{Tag: "tag-b-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-c", "rOLD2", "s3://bucket/tenants/default/projects/svc-c/rOLD2/manifest.json", release.Image{Tag: "tag-c-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
@@ -230,7 +230,7 @@ func TestUncoveredProdProjects_IgnoresUnknownExternalNodes(t *testing.T) {
 		{UniqueID: "raw.orders", SchemaName: "raw", TableName: "orders", ResolvedRelationID: "raw.orders", NodeType: "unknown-external", UpstreamUniqueIDs: []string{}},
 		{UniqueID: "b", ProjectName: "svc-b", NodeType: "dbt-model", UpstreamUniqueIDs: []string{"raw.orders"}},
 	}, time.Unix(0, 0).UTC())
-	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/svc-b/rOLD1/manifest.json", release.Image{Tag: "tag-b-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/tenants/default/projects/svc-b/rOLD1/manifest.json", release.Image{Tag: "tag-b-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
@@ -282,7 +282,7 @@ func TestAdvanceQueue_NoQueued_DoesNothing(t *testing.T) {
 func TestAdvanceQueue_PythonRelease_SkipsCompile_EmitsReleaseRequested(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rOld", "s3://b/svc-dbt/rOld/manifest.json", release.Image{Tag: "t-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rOld", "s3://b/tenants/default/projects/svc-dbt/rOld/manifest.json", release.Image{Tag: "t-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
 	in := validRelease()
 	in.Project = "svc-py"
@@ -320,7 +320,7 @@ func TestAdvanceQueue_PythonRelease_SkipsCompile_EmitsReleaseRequested(t *testin
 	}
 	assert.Equal(t, map[string]string{"svc-py": "python", "svc-dbt": "dbt"}, byProject)
 	assert.Equal(t, "s3://b/svc-py/rPy/odcs-bundle.json", uris["svc-py"])
-	assert.Equal(t, "s3://b/svc-dbt/rOld/manifest.json", uris["svc-dbt"])
+	assert.Equal(t, "s3://b/tenants/default/projects/svc-dbt/rOld/manifest.json", uris["svc-dbt"])
 	assert.Equal(t, map[string]string{"svc-py": "img:1", "svc-dbt": "t-old"}, releaseRequestedImageTags(t, entries[0].Payload),
 		"release.requested carries the check's assembled image tags: topology-controller joins exactly these onto every node")
 }
@@ -331,7 +331,7 @@ func TestAdvanceQueue_PythonRelease_SkipsCompile_EmitsReleaseRequested(t *testin
 func TestAdvanceQueue_AnOntologyReleaseGoesStraightToParsing(t *testing.T) {
 	deps, store := ontologyDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rOld", "s3://b/svc-dbt/rOld/manifest.json", release.Image{Tag: "t-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rOld", "s3://b/tenants/default/projects/svc-dbt/rOld/manifest.json", release.Image{Tag: "t-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	store.SeedRelease(releasecheck.NewCandidate("rOnt", "company-ontology", release.Image{Tag: "img:1"}, false, false, "acme/ontology", "cafebabe",
 		release.ManifestKindOntology, deps.Clock.Now()))
 
@@ -361,7 +361,7 @@ func TestAdvanceQueue_AnOntologyReleaseGoesStraightToParsing(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"company-ontology": "ontology", "svc-dbt": "dbt"}, kinds)
 	assert.Equal(t, "s3://b/company-ontology/rOnt/ontology.yaml", uris["company-ontology"])
-	assert.Equal(t, "s3://b/svc-dbt/rOld/manifest.json", uris["svc-dbt"])
+	assert.Equal(t, "s3://b/tenants/default/projects/svc-dbt/rOld/manifest.json", uris["svc-dbt"])
 }
 
 func TestAdvanceQueue_DbtRelease_StillCompiles(t *testing.T) {
@@ -448,7 +448,7 @@ func TestAdvanceQueue_FixVerifiesTheRejectedReleasesCandidate(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
 	store.SeedRelease(verifiedOriginal("rO", deps.Clock.Now()))
-	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "rProd", "s3://b/svc-a/rProd/manifest.json", release.Image{Tag: "tag-a-prod"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "rProd", "s3://b/tenants/default/projects/svc-a/rProd/manifest.json", release.Image{Tag: "tag-a-prod"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
 	store.SeedRelease(releasecheck.NewFix("rVerify", "svc-b", release.Image{Tag: "img:1"}, "rO", 1, 1, "", release.ManifestKindPython, deps.Clock.Now()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
@@ -457,7 +457,7 @@ func TestAdvanceQueue_FixVerifiesTheRejectedReleasesCandidate(t *testing.T) {
 	require.Len(t, entries, 1)
 	require.Equal(t, streams.ReleaseRequestedV1, entries[0].StreamName)
 	uris := manifestKeyURIs(t, entries[0].Payload)
-	assert.Equal(t, "s3://b/svc-a/rO/manifest.json", uris["svc-a"],
+	assert.Equal(t, "s3://b/tenants/default/projects/svc-a/rO/manifest.json", uris["svc-a"],
 		"svc-a must be assembled from the rejected release's candidate, not from its production pointer")
 	assert.Equal(t, "s3://b/svc-b/rVerify/odcs-bundle.json", uris["svc-b"], "the fix's own project is its own delta")
 
@@ -496,7 +496,7 @@ func TestAdvanceQueue_FixTakesTheRejectedReleasesImageDigestWithItsTag(t *testin
 				original = verifiedOriginal("rO", deps.Clock.Now())
 			}
 			store.SeedRelease(original)
-			store.SeedProductionPointer(release.NewProductionPointer("svc-a", "rProd", "s3://b/svc-a/rProd/manifest.json",
+			store.SeedProductionPointer(release.NewProductionPointer("svc-a", "rProd", "s3://b/tenants/default/projects/svc-a/rProd/manifest.json",
 				release.Image{Tag: "tag-a-prod", Digest: "sha256:b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"}, release.ManifestKindDbt, time.Unix(0, 0)))
 			store.SeedRelease(releasecheck.NewFix("rVerify", "svc-b", release.Image{Tag: "img:1"}, "rO", 1, 1, "",
 				release.ManifestKindPython, deps.Clock.Now()))
@@ -520,7 +520,7 @@ func TestAdvanceQueue_FixTakesTheRejectedReleasesImageDigestWithItsTag(t *testin
 func TestAdvanceQueue_FixVerifyingAnUnknownRelease_FallsBackToProd(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "rProd", "s3://b/svc-a/rProd/manifest.json", release.Image{Tag: "tag-a-prod"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "rProd", "s3://b/tenants/default/projects/svc-a/rProd/manifest.json", release.Image{Tag: "tag-a-prod"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
 	store.SeedRelease(releasecheck.NewFix("rVerify2", "svc-b", release.Image{Tag: "img:1"}, "rGone", 1, 1, "", release.ManifestKindPython, deps.Clock.Now()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
@@ -528,7 +528,7 @@ func TestAdvanceQueue_FixVerifyingAnUnknownRelease_FallsBackToProd(t *testing.T)
 	entries := outboxEntries(store)
 	require.Len(t, entries, 1)
 	uris := manifestKeyURIs(t, entries[0].Payload)
-	assert.Equal(t, "s3://b/svc-a/rProd/manifest.json", uris["svc-a"])
+	assert.Equal(t, "s3://b/tenants/default/projects/svc-a/rProd/manifest.json", uris["svc-a"])
 
 	r, _ := store.GetRelease("rVerify2")
 	assert.Equal(t, "tag-a-prod", r.ImageTags()["svc-a"])
@@ -630,7 +630,7 @@ func assertKindChangeRejectedAtActivation(t *testing.T, store *fakeStore, releas
 func TestAdvanceQueue_AnOntologyCheckOfAServiceNowReleasedAsDbtIsRejectedAtActivation(t *testing.T) {
 	deps, store := ontologyDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
-	row := release.NewProductionPointer("svc-x", "rDbt", "s3://b/svc-x/rDbt/manifest.json", release.Image{Tag: "t-dbt"}, release.ManifestKindDbt, time.Unix(0, 0))
+	row := release.NewProductionPointer("svc-x", "rDbt", "s3://b/tenants/default/projects/svc-x/rDbt/manifest.json", release.Image{Tag: "t-dbt"}, release.ManifestKindDbt, time.Unix(0, 0))
 	store.SeedProductionPointer(row)
 	store.SeedRelease(releasecheck.NewCandidate("rOnt", "svc-x", release.Image{Tag: "img:1"}, false, false, "acme/ontology", "cafebabe",
 		release.ManifestKindOntology, deps.Clock.Now()))

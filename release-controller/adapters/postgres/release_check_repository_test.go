@@ -787,10 +787,10 @@ func TestReleaseCheckRepository_DeleteFinishedBefore_DeletesCandidateSQLPrefixes
 
 		got := fd.prefixes()
 		assert.Equal(t, []string{
-			"candidate-sql/prune-a/",
-			"candidate-sql/prune-b/",
 			"code-bundles/prune-a/",
 			"code-bundles/prune-b/",
+			"tenants/default/candidate-sql/prune-a/",
+			"tenants/default/candidate-sql/prune-b/",
 			"tenants/default/topologies/prune-a/contracts.json.gz",
 			"tenants/default/topologies/prune-a/topology.json.gz",
 			"tenants/default/topologies/prune-b/contracts.json.gz",
@@ -825,7 +825,7 @@ func TestReleaseCheckRepository_DeleteFinishedBefore_DeletesCandidateSQLPrefixes
 		n, err := postgres.NewReleaseCheckRepository(db, fd).DeleteFinishedBefore(ctx, cutoff, []string{"keep-c"})
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
-		assert.Equal(t, []string{"candidate-sql/prune-promoted/", "code-bundles/prune-promoted/"}, fd.prefixes(),
+		assert.Equal(t, []string{"code-bundles/prune-promoted/", "tenants/default/candidate-sql/prune-promoted/"}, fd.prefixes(),
 			"a promoted check's artifact records a topology that ran in production and is kept")
 	})
 }

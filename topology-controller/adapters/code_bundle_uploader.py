@@ -2,7 +2,7 @@
 
 One JSON object per release at code-bundles/<release_id>/bundle.json. The
 release-scoped subfolder keeps prefix deletes exact: release-controller prunes
-code-bundles/<id>/ alongside candidate-sql/<id>/, and a flat key would let a
+code-bundles/<id>/ alongside tenants/<tenant>/candidate-sql/<id>/, and a flat key would let a
 prefix delete of rel-1 also match rel-10.
 """
 import json

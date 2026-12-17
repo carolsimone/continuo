@@ -35,6 +35,6 @@ func TestValidationNodesInOrder_CarriesEachNodesCandidateTables(t *testing.T) {
 	in := map[string]bool{"analytics.orders": true, "analytics.stg_orders": true}
 	got := validationNodesInOrder("b", "rel-1", topo, ids, in, release.ValidationPlan{Rebuilt: map[string]bool{"analytics.orders": true}}, nil)
 	assert.Equal(t, [][2]string{{"analytics", "stg_orders"}}, got[0]["candidate_tables"])
-	assert.Equal(t, "s3://b/s/rel-1/compiled/model.s.orders.sql", got[0]["candidate_artifact_uri"])
+	assert.Equal(t, "s3://b/tenants/default/projects/s/rel-1/compiled/model.s.orders.sql", got[0]["candidate_artifact_uri"])
 	assert.Equal(t, [][2]string{}, got[1]["candidate_tables"])
 }

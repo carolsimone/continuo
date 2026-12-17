@@ -455,7 +455,7 @@ func TestHandleCompileResult_Fix_Failed_NoReleaseRejected_FinishedEmitted(t *tes
 // candidate topology it writes.
 func TestHandleCompileResult_OKReleaseRequestedCarriesAssembledImageTags(t *testing.T) {
 	d, fakes := newTestDeps(t)
-	fakes.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOld", "s3://continuo/svc-b/rOld/manifest.json", release.Image{Tag: "tag-b"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	fakes.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOld", "s3://continuo/tenants/default/projects/svc-b/rOld/manifest.json", release.Image{Tag: "tag-b"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	putCompilingRelease(t, fakes, d, "rel-c-tags")
 
 	require.NoError(t, handlers.HandleCompileResult(ctx(t), d, handlers.HandleCompileResultInput{

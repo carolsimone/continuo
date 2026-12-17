@@ -138,7 +138,7 @@ def make_uploader(uri=""):
 
 
 # The URI the spec uploader of build_handler answers when a test gives none.
-_SPEC_URI = "s3://continuo/candidate-sql/rel-1/candidate_test_schema.py_metrics.json"
+_SPEC_URI = "s3://continuo/tenants/default/candidate-sql/rel-1/candidate_test_schema.py_metrics.json"
 
 
 def build_handler(source, publisher, *, spec_uploader=None, store=None, dialect="postgres",
@@ -267,7 +267,7 @@ def client_error(code: str, status: int, operation: str) -> botocore.exceptions.
 
 
 class FakeS3:
-    """The two calls the S3 adapters make, put_object and get_object, over a dict.
+    """The calls the S3 adapters make, put_object, get_object and download_file, over a dict.
     A key that is not there answers the way S3 does: a ClientError whose code is
     NoSuchKey (404). A put stores its body, replacing what the key held, and a put
     with IfNoneMatch="*" on a key that is there answers 412 PreconditionFailed and
@@ -307,6 +307,17 @@ class FakeS3:
         if (Bucket, Key) not in self.objects:
             raise client_error("NoSuchKey", 404, "GetObject")
         return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
+
+    def download_file(self, Bucket: str, Key: str, Filename: str) -> None:
+        """Write the object's body to the file Filename, as boto3 does; a key that is
+        not there answers 404 and writes nothing."""
+        self.gets.append({"Bucket": Bucket, "Key": Key})
+        if self._get_error is not None:
+            raise self._get_error
+        if (Bucket, Key) not in self.objects:
+            raise client_error("404", 404, "HeadObject")
+        with open(Filename, "wb") as f:
+            f.write(self.objects[(Bucket, Key)])
 
     def put_object(self, *, Bucket: str, Key: str, Body: bytes, **kwargs) -> dict:
         self.puts.append({"Bucket": Bucket, "Key": Key, "Body": Body, **kwargs})

@@ -7,6 +7,7 @@
 package workerfiles
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -52,9 +53,12 @@ type Opened struct {
 
 // Open opens the input file of the attempt for worker, unless the worker's
 // copy is current: have names the version the worker keeps, empty when it
-// keeps none. An error is a store or a database that failed, or a file
-// stored again while it was opened, which the worker tries again; the caller
-// closes Body.
+// keeps none. A file that does not open with its tenant's key
+// (ports.ErrFileUnreadable), told by its size or its first bytes, is refused,
+// since trying again cannot pass; a later part of it that does not open fails
+// Body's read with that error. An error is a store or a database that failed,
+// or a file stored again while it was opened, which the worker tries again;
+// the caller closes Body.
 func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, file, have string) (Opened, error) {
 	place, refused, err := s.place(ctx, worker, attempt, file, false)
 	if err != nil || refused != "" {
@@ -66,6 +70,8 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 		return Opened{Absent: true}, nil
 	case errors.Is(err, ports.ErrFileLocationInvalid):
 		return Opened{Refused: invalidPlace(file, attempt, err)}, nil
+	case errors.Is(err, ports.ErrFileUnreadable):
+		return Opened{Refused: unreadable(file, attempt, err)}, nil
 	case err != nil:
 		return Opened{}, fmt.Errorf("read the version of input %s of attempt %s: %w", file, attempt, err)
 	case stored < 0:
@@ -96,7 +102,21 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 		return Opened{}, fmt.Errorf("input %s of attempt %s was stored again while it was opened (version %s with stamp %q, then %s with stamp %q)",
 			file, attempt, version, stamp, again, stampAgain)
 	}
-	return Opened{Version: version, Size: size, Stamp: stamp, Body: body}, nil
+	// The first read opens the file's first part, so a file that does not
+	// open with its tenant's key is refused before the worker is told its
+	// size.
+	first := bufio.NewReader(body)
+	if _, err := first.Peek(1); errors.Is(err, ports.ErrFileUnreadable) {
+		_ = body.Close()
+		return Opened{Refused: unreadable(file, attempt, err)}, nil
+	}
+	return Opened{Version: version, Size: size, Stamp: stamp, Body: readCloser{Reader: first, Closer: body}}, nil
+}
+
+// readCloser reads from Reader and closes Closer.
+type readCloser struct {
+	io.Reader
+	io.Closer
 }
 
 // Store stores everything body holds as the output file of the attempt for
@@ -136,6 +156,12 @@ func (s *Service) Store(ctx context.Context, worker workerconn.Identity, attempt
 		return "", "", fmt.Errorf("store output %s of attempt %s: %w", file, attempt, err)
 	}
 	return place.Location, "", nil
+}
+
+// unreadable is the refusal of a file that does not open with its tenant's
+// key, which trying again cannot fix.
+func unreadable(file string, attempt uuid.UUID, err error) string {
+	return fmt.Sprintf("file %q of attempt %s does not open with its tenant's key: %v", file, attempt, err)
 }
 
 // invalidPlace is the refusal of a file whose place names no object, which

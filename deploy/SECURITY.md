@@ -73,6 +73,15 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   login's rule comes from the stream contract, and a component refuses to start
   when its login reaches keys outside its own. `credentials.redis.mode:
   shared`, for a Redis with no ACL users, gives this up for Redis.
+- **Each tenant's stored files encrypted with its own key.** The failed-log
+  copies, run results, release files and validation specs continuo keeps in
+  its bucket sit in their tenant's folder, encrypted with AES-256-GCM under a
+  key derived from the tenant's key, itself derived from one install key, so
+  the bucket's access key alone reads none of them. Only execution-controller,
+  remediation, agent-remediation and topology-controller hold the install key,
+  and each refuses to start without it; the ui reads stored files through
+  execution-controller and holds no storage credential
+  ([The install key](continuo/README.md#the-install-key)).
 
 ## What the operator owns
 
@@ -98,6 +107,11 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   there; the worker refuses any other recipe before it creates a Job. Narrow
   the starting file to your images and commands; continuo's side cannot
   change the ConfigMap in your cluster.
+- **The install key's backup** — the chart generates the install key once
+  and keeps it in the Secret `<release>-object-encryption`, or reads the one
+  `objectEncryption.existingSecret` names. The encrypted files open only with
+  it: back it up, and keep it when you move the install. A lost key loses
+  every encrypted file, and the key cannot be rotated.
 - **Datastore hardening and backups** — bundled datastores are
   quickstart-grade (single instance, no backups); production datastores,
   their TLS, HA, and backup story are yours.

@@ -139,7 +139,7 @@ func TestE2E_Remediation_ParseFailureProposesFix(t *testing.T) {
 	// production pointer at it, so the assembled set the parse leg reads
 	// carries the broken node.
 	brokenReleaseID := releaseID + "-src"
-	baselineKey := fmt.Sprintf("%s/%s/manifest.json", parseFixBrokenProject, e2eBaselineReleaseID)
+	baselineKey := projectFileKey(fmt.Sprintf("%s/%s/manifest.json", parseFixBrokenProject, e2eBaselineReleaseID))
 	doc, err := decodeJSONDoc(getS3Object(t, ctx, clients, baselineKey))
 	require.NoError(t, err)
 	var filePath string
@@ -160,7 +160,7 @@ func TestE2E_Remediation_ParseFailureProposesFix(t *testing.T) {
 	body, err := json.Marshal(doc)
 	require.NoError(t, err)
 	putS3Object(t, ctx, clients,
-		fmt.Sprintf("%s/%s/manifest.json", parseFixBrokenProject, brokenReleaseID), body)
+		projectFileKey(fmt.Sprintf("%s/%s/manifest.json", parseFixBrokenProject, brokenReleaseID)), body)
 	copyBaselineExtras(t, ctx, clients, parseFixBrokenProject, brokenReleaseID)
 	pinProductionPointer(t, ctx, clients, parseFixBrokenProject, brokenReleaseID, broken.imageTag)
 	// Put the pointer back so no later test parses the broken manifest. Deferred, so it

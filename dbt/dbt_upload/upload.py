@@ -10,8 +10,34 @@ import boto3
 
 from dbt_upload.compile import COMPILED_CODE_ARCHIVE
 from dbt_upload.paths import build_dir
+from dbt_upload.sealed_object import SealedObjects
 
 logger = logging.getLogger(__name__)
+
+# The tenant the baseline belongs to: release-controller keeps every release
+# check in the default tenant's folder.
+DEFAULT_TENANT = "default"
+
+
+def project_key(project: str, release_id: str, name: str) -> str:
+    """The key of a release file of project: in the folder of the default
+    tenant's projects, a sealed folder (pkg/tenantfiles), as execution-controller
+    stores a compile's outputs: tenants/default/projects/<project>/<release_id>/<name>."""
+    return f"tenants/{DEFAULT_TENANT}/projects/{project}/{release_id}/{name}"
+
+
+def objects_from_env() -> SealedObjects:
+    """The sealed objects of the install key in OBJECT_ENCRYPTION_KEY (standard base64
+    of 32 bytes), which every file the baseline writes is sealed with. Raises
+    ValueError without it."""
+    encoded = os.environ.get("OBJECT_ENCRYPTION_KEY", "")
+    if not encoded:
+        raise ValueError("OBJECT_ENCRYPTION_KEY is required: the baseline's files are sealed with it")
+    return SealedObjects.from_base64(encoded)
+
+
+def _put_sealed(s3_client, objects: SealedObjects, bucket: str, key: str, body: bytes) -> None:
+    s3_client.put_object(Bucket=bucket, Key=key, Body=objects.seal(key, body))
 
 
 def filter_manifest(project_dir: str) -> None:
@@ -52,14 +78,15 @@ def upload_manifest(
     project_dir: str,
     env: str,
     bucket: str,
+    objects: SealedObjects,
     release_id: str = "",
 ) -> bool:
     """Upload the manifest in the project's build directory to S3 at the
-    canonical key. Returns True on success.
+    canonical key, sealed. Returns True on success.
 
-    Writes to <project_name>/<release_id>/manifest.json — the same path that
-    release-controller's Go CanonicalManifestKey function constructs. The
-    release_id already namespaces the path, so no version suffix is needed.
+    Writes to tenants/default/projects/<project_name>/<release_id>/manifest.json —
+    the same key release-controller's Go CanonicalManifestKey function constructs.
+    The release_id already namespaces the path, so no version suffix is needed.
 
     Raises ValueError if release_id is empty.
     """
@@ -73,9 +100,10 @@ def upload_manifest(
         logger.error("manifest.json not found at %s", manifest_path)
         return False
 
-    key = f"{project_name}/{release_id}/manifest.json"
+    key = project_key(project_name, release_id, "manifest.json")
     try:
-        s3_client.upload_file(manifest_path, bucket, key)
+        with open(manifest_path, "rb") as f:
+            _put_sealed(s3_client, objects, bucket, key, f.read())
     except Exception:
         logger.exception("S3 upload failed for %s", project_name)
         return False
@@ -83,10 +111,11 @@ def upload_manifest(
     return True
 
 
-def upload_compiled_code(s3_client, project_dir: str, bucket: str, release_id: str) -> bool:
-    """Store each node's compiled code at
-    <project>/<release_id>/compiled/<unique_id>.sql (.py for a Python model),
-    beside its manifest, where a compile Job's outputs are stored: each member
+def upload_compiled_code(s3_client, project_dir: str, bucket: str, release_id: str, objects: SealedObjects) -> bool:
+    """Store each node's compiled code, sealed, at
+    tenants/default/projects/<project>/<release_id>/compiled/<unique_id>.sql (.py
+    for a Python model), beside its manifest, where a compile Job's outputs are
+    stored: each member
     of the archive continuo-dbt wrote in the project's build directory when it
     compiled the project (compile_project), as the compile Job's compile
     container writes it, is stored as an object of its own, as
@@ -96,14 +125,14 @@ def upload_compiled_code(s3_client, project_dir: str, bucket: str, release_id: s
     """
     project_name = os.path.basename(project_dir)
     archive = os.path.join(build_dir(project_dir), COMPILED_CODE_ARCHIVE)
-    prefix = f"{project_name}/{release_id}/compiled/"
+    prefix = project_key(project_name, release_id, "compiled/")
     try:
         with tarfile.open(archive, mode="r:") as tf:
             for member in tf.getmembers():
                 body = tf.extractfile(member)
                 if not member.isfile() or body is None:
                     raise ValueError(f"member {member.name!r} of {archive} is no file")
-                s3_client.put_object(Bucket=bucket, Key=prefix + member.name, Body=body.read())
+                _put_sealed(s3_client, objects, bucket, prefix + member.name, body.read())
     except Exception:
         logger.exception("Storing the compiled code of %s failed", project_name)
         return False
@@ -187,15 +216,17 @@ def write_compile_extras(project_dir: str, release_id: str) -> str:
     return out
 
 
-def upload_compile_extras(s3_client, project_dir: str, bucket: str, release_id: str) -> bool:
-    """Upload the compile-extras.json in the project's build directory to
-    <project_name>/<release_id>/compile-extras.json, beside the manifest, where
-    topology-controller reads it. Returns True on success."""
+def upload_compile_extras(s3_client, project_dir: str, bucket: str, release_id: str, objects: SealedObjects) -> bool:
+    """Upload the compile-extras.json in the project's build directory, sealed, to
+    tenants/default/projects/<project_name>/<release_id>/compile-extras.json,
+    beside the manifest, where topology-controller reads it. Returns True on
+    success."""
     project_name = os.path.basename(project_dir)
     extras_path = os.path.join(build_dir(project_dir), "compile-extras.json")
-    key = f"{project_name}/{release_id}/compile-extras.json"
+    key = project_key(project_name, release_id, "compile-extras.json")
     try:
-        s3_client.upload_file(extras_path, bucket, key)
+        with open(extras_path, "rb") as f:
+            _put_sealed(s3_client, objects, bucket, key, f.read())
     except Exception:
         logger.exception("S3 upload of compile extras failed for %s", project_name)
         return False
@@ -210,14 +241,18 @@ def upload_projects(
     compile extras.
 
     Manifests are uploaded to the canonical per-release key
-    <project_name>/<release_id>/manifest.json, each node's compiled code beside
-    it under compiled/ (upload_compiled_code), and the compile-extras.json
-    written from each one beside it. A project whose manifest or compile
-    extras cannot be written or uploaded is failed. release_id must be
-    non-empty; upload_manifest raises ValueError otherwise.
+    tenants/default/projects/<project_name>/<release_id>/manifest.json, each
+    node's compiled code beside it under compiled/ (upload_compiled_code), and
+    the compile-extras.json written from each one beside it, every file sealed
+    with the install key in OBJECT_ENCRYPTION_KEY (objects_from_env), as
+    execution-controller stores a compile's outputs. A project whose manifest or
+    compile extras cannot be written or uploaded is failed. release_id must be
+    non-empty; upload_manifest raises ValueError otherwise, and
+    objects_from_env without the key.
 
     Returns (succeeded_dirs, failed_dirs).
     """
+    objects = objects_from_env()
     s3_client = boto3.client(
         "s3",
         endpoint_url=target_config["endpoint_url"],
@@ -243,13 +278,13 @@ def upload_projects(
             continue
 
         if not upload_manifest(
-            s3_client, project_dir, target_config.get("env", ""), bucket,
+            s3_client, project_dir, target_config.get("env", ""), bucket, objects,
             release_id=release_id,
         ):
             failed.append(project_dir)
             continue
 
-        if not upload_compiled_code(s3_client, project_dir, bucket, release_id):
+        if not upload_compiled_code(s3_client, project_dir, bucket, release_id, objects):
             failed.append(project_dir)
             continue
 
@@ -265,7 +300,7 @@ def upload_projects(
             failed.append(project_dir)
             continue
 
-        if upload_compile_extras(s3_client, project_dir, bucket, release_id):
+        if upload_compile_extras(s3_client, project_dir, bucket, release_id, objects):
             succeeded.append(project_dir)
         else:
             failed.append(project_dir)

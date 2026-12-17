@@ -108,8 +108,8 @@ func TestE2E_ReleasePromote_ATimeoutOnlyChangePromotesWithoutValidation(t *testi
 	// the baseline's compile extras beside it, and pin service-2's production
 	// pointer at the copy so the assembled set the release parses carries it.
 	stagedReleaseID := releaseID + "-src"
-	stagedKey := fmt.Sprintf("%s/%s/manifest.json", timeoutOnlyDeclaringProject, stagedReleaseID)
-	baselineKey := fmt.Sprintf("%s/%s/manifest.json", timeoutOnlyDeclaringProject, e2eBaselineReleaseID)
+	stagedKey := projectFileKey(fmt.Sprintf("%s/%s/manifest.json", timeoutOnlyDeclaringProject, stagedReleaseID))
+	baselineKey := projectFileKey(fmt.Sprintf("%s/%s/manifest.json", timeoutOnlyDeclaringProject, e2eBaselineReleaseID))
 	putS3Object(t, ctx, clients, stagedKey, manifestDeclaringTimeout(t, getS3Object(t, ctx, clients, baselineKey)))
 	copyBaselineExtras(t, ctx, clients, timeoutOnlyDeclaringProject, stagedReleaseID)
 	// Put the pointer back and drop the staged manifest so no later test reads

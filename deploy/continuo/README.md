@@ -296,6 +296,44 @@ Every container in this chart, bundled or not, gets:
   and fail closed: leaving one blank fails the render instead of installing
   with an empty password.
 
+### The install key
+
+continuo keeps each tenant's files in that tenant's folder of the bucket
+(`tenants/<tenant>/`), and encrypts the ones that hold its logs and code: the
+copies of failed logs (`logs/`), the run results (`run-results/`), each
+project's manifests, compiled code, compile extras, parse caches and fix
+overlays (`projects/`), the seed check files (`seed-checks/`) and the Python
+validation specs (`candidate-sql/`). Each file is sealed with AES-256-GCM under
+a key derived from its tenant's key, which is derived from one install key. A
+read of the bucket alone shows the content of none of these files. A Python
+project's `odcs-bundle.json` and the ontology file your CI uploads, the code
+bundles (`code-bundles/`), the topology artifacts, contract bundles and
+backups are not encrypted.
+
+- **Generated and kept.** With `objectEncryption.existingSecret` empty (the
+  default), the chart generates a random key of 32 bytes on the first install, in
+  the Secret `<release>-object-encryption` under the key
+  `object-encryption-key`. An upgrade reads it back with a Helm `lookup` and
+  never replaces it, and the Secret carries `helm.sh/resource-policy: keep`, so
+  `helm uninstall` leaves it in place. `NOTES.txt` names it after every install
+  and upgrade.
+- **Back it up.** The encrypted files open only with this key. Copy the Secret
+  somewhere safe, and keep it when you move the install to another namespace or
+  cluster. A lost key loses every encrypted file: failed logs, run results and
+  release files can no longer be read, and each project must be released again.
+  The key cannot be rotated.
+- **Your own Secret.** Set `objectEncryption.existingSecret` to a Secret you
+  manage (External Secrets, Vault, Terraform), holding the standard base64 of 32
+  bytes under `objectEncryption.existingSecretKey` (default
+  `object-encryption-key`); `openssl rand -base64 32` prints one. The chart then
+  renders no Secret of its own.
+- **Who gets it.** The key reaches execution-controller, remediation,
+  agent-remediation and topology-controller as `OBJECT_ENCRYPTION_KEY` (or
+  `OBJECT_ENCRYPTION_KEY_FILE` with `credentials.delivery: file`), and no other
+  component. Each of the four refuses to start without a key of 32 bytes. The ui
+  reads stored files through execution-controller and holds no storage
+  credential.
+
 ## 4. Values reference
 
 | Key | Purpose |
@@ -344,7 +382,8 @@ Every container in this chart, bundled or not, gets:
 | `catalog.contractHistory.retentionDays` | How many days of contract versions catalog keeps (default `0`, which keeps every version; `CONTRACT_HISTORY_RETENTION_DAYS`). Above 0, catalog's retention sweeper deletes a version once its promotion is older than that, never a node's current contract or the version before it. A whole number from 0 to 36500 (100 years): rendering fails on any other value, and catalog refuses to start on it. |
 | `contracts.publish.server.host` / `.port` / `.database` | The warehouse entry (`servers`) of the contract files catalog writes to `tenants/<tenant>/contracts/live/` in the bucket (default empty, 0, empty; `CONTRACTS_SERVER_HOST`, `CONTRACTS_SERVER_PORT`, `CONTRACTS_SERVER_DATABASE`). With a `host`, each file names the warehouse (`type`, `host`, `port`, `database`, and the contract's `schema`), so a catalog tool that reads the folder can bind a contract to its table. The `type` is `postgres`, `trino` or `duckdb`, from `validation.engine`. `database` is the catalog name on `trino`; on `duckdb`, `host`, `port` and `database` name the Postgres that holds the DuckLake catalog, and the entry carries them in its `database`, the path DuckDB attaches the lake with (`ducklake:postgres:dbname=<database> host=<host> port=<port>`), since ODCS's `duckdb` server takes no `host` or `port`. An empty `database` uses `validation.warehouseDatabase`. A `host` that is empty or only blanks is no host: no file carries a `servers` entry, and `port` and `database` are ignored. Blanks around a host or a database are trimmed. With a host, rendering fails unless `port` is a whole number from 1 to 65535 and a database that is not blank resolves. catalog refuses to start on the same values. A change rewrites every file when catalog restarts. |
 | `contracts.ontology.enabled` / `.baseUrl` | The install's ontology (default `false` and empty; `ONTOLOGY_ENABLED`, `ONTOLOGY_BASE_URL`). `enabled` is read by topology-controller and release-controller, which each refuse to start on any value other than `true` or `false`. While it is `false`, release-controller refuses a release of kind `ontology` with HTTP 400, and topology-controller stores each contract without its ontology part and ignores an ontology a release carries. While it is `true`, a release that carries the install's ontology resolves the contracts of the projects the ontology declares and checks them against it. `baseUrl` is read by catalog: empty publishes the ontology links of a contract as stored, each starting with `continuo-ontology:`, and an absolute `http://` or `https://` URL with a host name, no credentials, no query, no fragment and no whitespace is put, with a slash, in front of each link in the live contracts folder and in `continuo node data-contract`. catalog trims one trailing slash and refuses to start on a value that is not empty and not such a URL. The schema refuses more than catalog does: an IPv6 literal, an empty port, an upper-case scheme, a host with a character other than letters, digits, `.`, `_`, `~` and `-`, and a path with a character other than letters, digits, `._~-!$&'()*+,;=:@/` and `%XX` escapes. [docs/ontology.md](../../docs/ontology.md) says what the ontology is and how to bind a contract to it. A change to either restarts every continuo component, and a change to `baseUrl` rewrites every file of the live folder when catalog restarts. |
-| `credentials.delivery` | How the chart hands the credentials (`POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `NEO4J_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `LLM_API_KEY`, `GITHUB_TOKEN`, `GITHUB_APP_PRIVATE_KEY`, `AUTH_OIDC_CLIENT_SECRET`) to the pods. `env` (default): each is an environment variable read from its Secret. `file`: the chart mounts the same Secret keys read-only under `/var/run/secrets/continuo`, one file per variable named after it, and sets `<VAR>_FILE` to the file, so no credential is in the environment; a key the chart knows is empty (`llm.apiKey` or a GitHub key left unset) is left out. Rendering fails on any other value. Install-time only: it shapes the Deployments, and every component reads both forms (see the note below the table). |
+| `credentials.delivery` | How the chart hands the credentials (`POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `NEO4J_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `LLM_API_KEY`, `GITHUB_TOKEN`, `GITHUB_APP_PRIVATE_KEY`, `AUTH_OIDC_CLIENT_SECRET`, `OBJECT_ENCRYPTION_KEY`) to the pods. `env` (default): each is an environment variable read from its Secret. `file`: the chart mounts the same Secret keys read-only under `/var/run/secrets/continuo`, one file per variable named after it, and sets `<VAR>_FILE` to the file, so no credential is in the environment; a key the chart knows is empty (`llm.apiKey` or a GitHub key left unset) is left out. Rendering fails on any other value. Install-time only: it shapes the Deployments, and every component reads both forms (see the note below the table). |
+| `objectEncryption.existingSecret` / `objectEncryption.existingSecretKey` | The install key every tenant's encrypted files are keyed from (see [The install key](#the-install-key)). Empty (default): the chart generates the key on the first install in the Secret `<release>-object-encryption`, keeps it across upgrades and on uninstall. Set: the Secret you manage, holding the standard base64 of 32 bytes under `existingSecretKey` (default `object-encryption-key`). It reaches execution-controller, remediation, agent-remediation and topology-controller as `OBJECT_ENCRYPTION_KEY`, and each refuses to start without it. Back the key up: the encrypted files open only with it. |
 | `credentials.files` | Credentials your company puts in the pod as files of its own (the Vault Agent injector, a Secrets Store CSI volume), per component: `{<component>: {<VAR>: <path>}}`, default `{}`. The chart attaches no Secret for those and sets `<VAR>_FILE` to the path, whatever the delivery; add the pod annotations, ServiceAccount annotations and volumes that put the file there to the component's `components` entry. A component with no enabled `components` entry, or a key that is not one of the credentials above, fails the render. With the Vault Agent injector, a Postgres or Redis password given this way also needs the pod annotation `vault.hashicorp.com/agent-init-first: "true"`, so the file exists before the component's wait init containers read it. Install-time only. |
 | `execution.jobServiceAccount.name` / `.annotations` / `.imagePullSecrets` | The ServiceAccount every Job pod runs under: the worker names it in each Job it creates (`JOB_SERVICE_ACCOUNT` on the shared ConfigMap, which the worker requires at boot). Default name `continuo-job`; a name has at most 63 characters, since it is also the account's `app.kubernetes.io/name` label. The chart creates it with no Role or RoleBinding and with `automountServiceAccountToken: false`, and no Job pod mounts its token. `annotations` go on it; `imagePullSecrets`, when set, replaces the top-level `imagePullSecrets` on it: the pull secrets Job pods pull team images and continuo's own images with. |
 | `worker.id` / `worker.jobCapacity` / `worker.port` / `worker.resources` | The worker the chart installs beside execution-controller (Deployment `worker`, one replica, `Recreate`). `id` (default `worker`) is the worker id its certificate names; `jobCapacity` (default `50`, from 1 to 10000) the Jobs it offers to run at once, which it tells execution-controller in its Hello; `port` (default `50057`) execution-controller's worker port (`WORKER_GRPC_PORT`), on its pod and its Service, where the worker connects with mutual TLS that execution-controller ends itself (a load balancer in front must pass it through unopened); `resources` defaults to requests `50m` / `64Mi`, limits `500m` / `256Mi`. Its health server listens on 8097, or 8098 when `metrics.port` is 8097; `metrics.port` may not equal `worker.port`. The worker registers at its first start and keeps its key and certificate in `<release>-worker-identity`; its Role reaches that Secret and its registration Secret, by name, and no other Secret, and every Job, pod and pod log of the release namespace, for the Jobs it runs ([what it runs](../../docs/arch/components/worker.md#what-it-runs)). Its Jobs run under `execution.jobServiceAccount`, and it deletes a finished one `execution.jobTTLMinutes` after execution-controller stored its exit record. With `networkPolicy.enabled` only the worker reaches the worker port. A `components` entry named `worker` fails the render. To remove a worker, insert its row into execution-controller's deny list: `INSERT INTO worker_removals (tenant_id, worker_id) VALUES ('default', 'worker');` in the `continuo_execution` database. Its live connection closes within seconds, and its next registration, connection and certificate renewal are refused. Delete the row to let it in again. |
@@ -563,12 +602,12 @@ to discard a backup it cancels or that fails. topology-controller's reads on
 | `code-bundles/` (`code-bundles/<release>/bundle.json`) | topology-controller | `s3:PutObject` |
 | | catalog, agent-remediation | `s3:GetObject` |
 | | release-controller | `s3:DeleteObject`, `s3:ListBucket` |
-| `candidate-sql/` (`candidate-sql/<release>/candidate_<node>.json`, a Python node's validation spec) | topology-controller | `s3:PutObject` |
+| `tenants/<tenant>/candidate-sql/` (`tenants/<tenant>/candidate-sql/<release>/candidate_<node>.json`, a Python node's validation spec) | topology-controller | `s3:PutObject` |
 | | execution-controller (a validation's input, which the worker stages in), agent-remediation | `s3:GetObject` |
 | | release-controller | `s3:DeleteObject`, `s3:ListBucket` |
-| `<project>/<release>/compiled/` (each dbt node's compiled code) | execution-controller (the compile Job's compiled code archive, which the worker stages out) | `s3:PutObject` |
+| `tenants/<tenant>/projects/<project>/<release>/compiled/` (each dbt node's compiled code) | execution-controller (the compile Job's compiled code archive, which the worker stages out) | `s3:PutObject` |
 | | execution-controller (a validation's input, which the worker stages in), agent-remediation | `s3:GetObject`, `s3:ListBucket` |
-| `seed-checks/` (`seed-checks/<release>/<project>/<seed>.json`, a copy of each seed of a release check's compile) | execution-controller (the compile Job's outputs and a seed check's input, which the worker stages out and in; the release check's teardown deletes them) | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` |
+| `tenants/<tenant>/seed-checks/` (`tenants/<tenant>/seed-checks/<release>/<project>/<seed>.json`, a copy of each seed of a release check's compile) | execution-controller (the compile Job's outputs and a seed check's input, which the worker stages out and in; the release check's teardown deletes them) | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` |
 | `tenants/<tenant>/backups/catalog/` (the backups) | catalog | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, `s3:AbortMultipartUpload` |
 | `tenants/<tenant>/contracts/live/` (the live contracts folder, `<unique id>.odcs.yaml` and `_index.json`) | catalog | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` |
 
@@ -596,17 +635,17 @@ own key. It writes `<project>/<release>/compile-extras.json` beside the
 manifest of each compile, so its key needs `s3:PutObject` on that key too. A
 key scoped to `*/manifest.json` alone fails the upload of the extras. It also
 stores each node's compiled code beside the manifest, under
-`<project>/<release>/compiled/` (`<unique_id>.sql`, `.py` for a Python model),
-so the key needs `s3:PutObject` on `<project>/<release>/compiled/*` as well;
+`tenants/<tenant>/projects/<project>/<release>/compiled/` (`<unique_id>.sql`, `.py` for a Python model),
+so the key needs `s3:PutObject` on `tenants/<tenant>/projects/<project>/<release>/compiled/*` as well;
 without it every compile leg fails `artifact_upload_failed`. It reads the
 compiled code of the node a validation runs from there, so the key needs
-`s3:GetObject` on `<project>/<release>/compiled/*`, and `s3:ListBucket` on
+`s3:GetObject` on `tenants/<tenant>/projects/<project>/<release>/compiled/*`, and `s3:ListBucket` on
 those prefixes so a missing object reads as 404: the node then fails
 `candidate_object_missing`, which says to release the project again.
 Each compile also copies every seed of its project to
-`seed-checks/<release>/<project>/`, which a changed seed's check reads and the
+`tenants/<tenant>/seed-checks/<release>/<project>/`, which a changed seed's check reads and the
 release check's teardown deletes, so the key needs `s3:PutObject`,
-`s3:GetObject` and `s3:DeleteObject` on `seed-checks/*` and `s3:ListBucket` on
+`s3:GetObject` and `s3:DeleteObject` on `tenants/<tenant>/seed-checks/*` and `s3:ListBucket` on
 that prefix; without `s3:PutObject` every compile leg fails
 `artifact_upload_failed`.
 
@@ -657,8 +696,7 @@ the folder needs only `s3:GetObject` and `s3:ListBucket` on that prefix.
       "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
       "Resource": [
         "arn:aws:s3:::continuo/tenants/*",
-        "arn:aws:s3:::continuo/code-bundles/*",
-        "arn:aws:s3:::continuo/candidate-sql/*"
+        "arn:aws:s3:::continuo/code-bundles/*"
       ]
     },
     {
@@ -674,7 +712,7 @@ the folder needs only `s3:GetObject` and `s3:ListBucket` on that prefix.
       "Resource": "arn:aws:s3:::continuo",
       "Condition": {
         "StringLike": {
-          "s3:prefix": ["tenants/*", "code-bundles/*", "candidate-sql/*"]
+          "s3:prefix": ["tenants/*", "code-bundles/*"]
         }
       }
     }

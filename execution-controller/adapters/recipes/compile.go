@@ -202,7 +202,7 @@ func compilePod(p legParams, compileArgv, parseArgv []string) (legPlan, error) {
 	b.plan.output(recipe.File{ID: model.CompileExtrasOutput, Scratch: sharedScratch, Name: compileExtrasName},
 		workerconn.FilePlace{Location: extrasURI})
 	b.plan.output(recipe.File{ID: model.SeedChecksOutput, Scratch: sharedScratch, Name: seedChecksArchiveName, Archive: true},
-		workerconn.FilePlace{Location: compileleg.SeedChecksFolder(bucket, p.ReleaseID, p.ProjectName), Folder: true})
+		workerconn.FilePlace{Location: compileleg.SeedChecksFolder(bucket, p.TenantID, p.ReleaseID, p.ProjectName), Folder: true})
 
 	if p.CandidateSchema != "" {
 		for _, ctx := range []struct {

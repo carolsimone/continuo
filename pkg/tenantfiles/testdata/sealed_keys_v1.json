@@ -1,0 +1,62 @@
+[
+  {
+    "key": "tenants/acme/logs/task-executions/sales/a/b/d1.log",
+    "sealed": true
+  },
+  {
+    "key": "tenants/acme/run-results/task-executions/sales/a/b/d1.json",
+    "sealed": true
+  },
+  {
+    "key": "tenants/acme/projects/sales/r42/manifest.json",
+    "sealed": true
+  },
+  {
+    "key": "tenants/acme/seed-checks/r42/sales/seed.sales.fx.json",
+    "sealed": true
+  },
+  {
+    "key": "tenants/acme/candidate-sql/r42/candidate_py.score.json",
+    "sealed": true
+  },
+  {
+    "key": "tenants/acme/topologies/r42/topology.json.gz",
+    "sealed": false
+  },
+  {
+    "key": "tenants/acme/backups/catalog/2026-12-17.jsonl.gz",
+    "sealed": false
+  },
+  {
+    "key": "tenants/acme/logs",
+    "sealed": false
+  },
+  {
+    "key": "tenants/acme/logs/",
+    "sealed": false
+  },
+  {
+    "key": "tenants/acme/logsx/a.log",
+    "sealed": false
+  },
+  {
+    "key": "tenants//logs/a.log",
+    "sealed": false
+  },
+  {
+    "key": "logs/task-executions/sales/a/b/d1.log",
+    "sealed": false
+  },
+  {
+    "key": "sales/r42/odcs-bundle.json",
+    "sealed": false
+  },
+  {
+    "key": "remediation/rel-1/try-1/model.sql",
+    "sealed": false
+  },
+  {
+    "key": "",
+    "sealed": false
+  }
+]

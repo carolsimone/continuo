@@ -12,6 +12,7 @@ from config.config import (
     RELEASE_PARSED_STREAM,
     log_level,
     metrics_port,
+    object_encryption_key,
     ontology_enabled,
     redis_acl_mode,
     validate,
@@ -31,6 +32,7 @@ from adapters.redis.consumer import Consumer
 from adapters.redis.error_class import is_infrastructure
 from adapters.redis.fence import check_permission_fence
 from adapters.redis.release_requested_binding import parse_release_requested
+from adapters.sealed_object import SealedObjects
 from adapters.sources.s3 import S3Source
 from adapters.topology_artifact_writer import TopologyArtifactWriter
 from config.secrets import EnvOrFileCredentialProvider, read_secret
@@ -90,7 +92,11 @@ def main() -> None:
         redis_client, RELEASE_PARSED_STREAM, producer=COMPONENT_NAME,
         continuo_contracts=LIBRARY_VERSION,
     )
-    candidate_spec_uploader = CandidateSpecUploader(s3_client, S3_BUCKET)
+    # Every file of a tenant's sealed folders is sealed and opened with a key
+    # derived from the install key; validate() has already refused a missing or
+    # malformed one.
+    sealed_objects = SealedObjects(object_encryption_key())
+    candidate_spec_uploader = CandidateSpecUploader(s3_client, S3_BUCKET, sealed_objects)
     code_bundle_uploader = CodeBundleUploader(s3_client, S3_BUCKET)
     contract_bundle_writer = ContractBundleWriter(s3_client, S3_BUCKET)
     topology_artifact_writer = TopologyArtifactWriter(s3_client, S3_BUCKET)
@@ -113,7 +119,8 @@ def main() -> None:
 
     def handle_release_requested(fields: dict) -> None:
         message = parse_release_requested(fields, S3_BUCKET)
-        source = S3Source(bucket=message.bucket, env=S3_ENV, s3_client=s3_client, keys=message.requests)
+        source = S3Source(bucket=message.bucket, env=S3_ENV, s3_client=s3_client, keys=message.requests,
+                          objects=sealed_objects)
         # Cleanup is owned by CandidateManifestHandler.handle() via its own finally block.
         CandidateManifestHandler(
             source=source,

@@ -5,7 +5,9 @@ import tempfile
 
 from botocore.exceptions import ClientError
 
+from adapters.sealed_object import SealedObjects, Unreadable, is_sealed_key
 from domain.model import ManifestFile, ManifestKind, ManifestRequest
+from service.errors import UnreadableStoredFileError
 
 logger = logging.getLogger(__name__)
 
@@ -33,13 +35,21 @@ class S3Source:
 
     image_tag is left empty here; the candidate handler joins the release
     request's per-project image tags onto the nodes.
+
+    A file in a tenant's sealed folder (a dbt manifest and its compile extras,
+    which the compile stores in the folder of the tenant's projects) is opened
+    with the tenant's key as soon as it is downloaded, so every reader of the
+    local file reads its plaintext; one that does not open raises
+    UnreadableStoredFileError. Every other file (a contract bundle or an
+    ontology a team's CI uploads) is read as it is.
     """
 
-    def __init__(self, bucket: str, env: str, s3_client, keys: list[ManifestRequest]) -> None:
+    def __init__(self, bucket: str, env: str, s3_client, keys: list[ManifestRequest], objects: SealedObjects) -> None:
         self._bucket = bucket
         self._env = env
         self._s3 = s3_client
         self._keys = keys
+        self._objects = objects
         self._tmpdir = tempfile.TemporaryDirectory()
 
     def manifest_count(self) -> int:
@@ -49,7 +59,7 @@ class S3Source:
         result = []
         for request in self._keys:
             local_path = os.path.join(self._tmpdir.name, request.key.replace("/", "_"))
-            self._s3.download_file(self._bucket, request.key, local_path)
+            self._download(request.key, local_path)
             result.append(ManifestFile(
                 path=local_path, image_tag="",
                 declared_project=request.project, kind=request.kind,
@@ -58,6 +68,21 @@ class S3Source:
                 extras_path=self._download_extras(request) if request.kind == ManifestKind.DBT else "",
             ))
         return result
+
+    def _download(self, key: str, local_path: str) -> None:
+        """Download the object at key to local_path, opened in place when it sits in
+        a tenant's sealed folder."""
+        self._s3.download_file(self._bucket, key, local_path)
+        if not is_sealed_key(key):
+            return
+        with open(local_path, "rb") as f:
+            sealed = f.read()
+        try:
+            plain = self._objects.open(key, sealed)
+        except Unreadable as exc:
+            raise UnreadableStoredFileError(f"{key} does not open with its tenant's key: {exc}") from exc
+        with open(local_path, "wb") as f:
+            f.write(plain)
 
     def _download_extras(self, request: ManifestRequest) -> str:
         """Fetch the extras object beside the request's manifest and return its
@@ -68,7 +93,7 @@ class S3Source:
         local_path = os.path.join(self._tmpdir.name, key.replace("/", "_"))
         fields = {"project": request.project, "key": key}
         try:
-            self._s3.download_file(self._bucket, key, local_path)
+            self._download(key, local_path)
         except ClientError as exc:
             code = str(exc.response.get("Error", {}).get("Code", ""))
             if code in _ABSENT_CODES:

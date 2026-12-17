@@ -5,9 +5,10 @@ no SELECT to shape that table from, so its spec declares the node's output
 columns and physical-layout config, and the read queries the validation runtime
 bind-checks. The reads are the node's declared read queries exactly as its
 contract writes them: the runtime points each read at the release's own tables
-itself. The spec lives at the key release-controller derives from the release
-id, the node's unique_id and its node_type (pkg/topologyartifact.CandidateObjectKey),
-so the topology carries no reference to it.
+itself. The spec lives at the key release-controller derives from the tenant,
+the release id, the node's unique_id and its node_type
+(pkg/topologyartifact.CandidateObjectKey), so the topology carries no reference
+to it.
 
 A dbt node has no spec: its validation Job reads dbt's own compiled SQL.
 """
@@ -20,8 +21,9 @@ class PythonSpecBuilder:
     def __init__(self, uploader: CandidateSpecUploaderPort) -> None:
         self._uploader = uploader
 
-    def build(self, node: ManifestNode, *, release_id: str, timings: ReleaseTimings) -> None:
-        """Upload the spec of the Python node `node` of release `release_id`, timed
+    def build(self, node: ManifestNode, *, tenant_id: str, release_id: str, timings: ReleaseTimings) -> None:
+        """Upload the spec of the Python node `node` of tenant `tenant_id`'s
+        release `release_id`, timed
         as one run of the candidate_upload stage that reads no memory. Raises on
         upload failure; the caller never publishes a release whose specs did not
         land."""
@@ -36,6 +38,7 @@ class PythonSpecBuilder:
             spec["csv_source"] = node.csv_source
         with timings.stage(Stage.CANDIDATE_UPLOAD, sample_memory=False, nodes=1):
             self._uploader.upload(
+                tenant_id=tenant_id,
                 release_id=release_id,
                 unique_id=node.unique_id,
                 spec=spec,

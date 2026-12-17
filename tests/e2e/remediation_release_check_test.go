@@ -65,7 +65,7 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 	//    is pulled in only as a descendant.
 	allProjects := baselineProjects(t, ctx, clients)
 	require.NotEmpty(t, allProjects,
-		"no baseline manifests under s3://%s/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
+		"no baseline manifests under s3://%s/tenants/default/projects/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
 	changedImageTag := allProjects[changedProject].imageTag
 	require.NotEmpty(t, changedImageTag, "image_tag missing for %s — setup.sh must seed the production pointers", changedProject)
 

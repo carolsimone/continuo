@@ -69,6 +69,11 @@ type Config struct {
 	Postgres pkgconfig.PostgresConfig
 	// S3 is where terminal Jobs' logs and structured results are uploaded.
 	S3 pkgconfig.S3Config
+	// ObjectEncryptionKey is the install key every tenant's files in S3 are
+	// sealed with keys derived from (OBJECT_ENCRYPTION_KEY): the failed-log
+	// copies, run results and every file the worker stages. The component
+	// refuses to start without it.
+	ObjectEncryptionKey []byte
 
 	// Retention sweeper: processed execution_outbox rows are deleted after
 	// RetentionDays, message_processing dedup rows after the longer of
@@ -160,6 +165,8 @@ func Load(v *pkgconfig.Validator) Config {
 		Redis:    pkgconfig.LoadRedis(v),
 		Postgres: pkgconfig.LoadPostgres(v),
 		S3:       pkgconfig.LoadS3(v),
+
+		ObjectEncryptionKey: pkgconfig.LoadObjectEncryptionKey(v),
 
 		RetentionDays:             envInt("RETENTION_DAYS", 7),
 		RetentionSweepIntervalMin: envInt("RETENTION_SWEEP_INTERVAL_MINUTES", 60),

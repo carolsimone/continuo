@@ -218,7 +218,7 @@ func TestValidationRequestedHandler_ThreadsTheCandidateTables(t *testing.T) {
 		Nodes: []events.ValidationNode{{
 			NodeID: "core.orders", ProjectName: "s", SchemaName: "core", TableName: "orders",
 			NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t",
-			CandidateArtifactURI: "s3://b/s/rel/compiled/model.s.orders.sql",
+			CandidateArtifactURI: "s3://b/tenants/default/projects/s/rel/compiled/model.s.orders.sql",
 			CandidateTables:      [][2]string{{"core", "stg_orders"}},
 		}},
 	}

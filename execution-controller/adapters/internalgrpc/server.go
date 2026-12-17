@@ -1,5 +1,6 @@
 // Package internalgrpc serves execution-controller's internal port: the
-// gRPC server the ui reads (execution.v1.WorkerQuery) and an admin's
+// gRPC server the ui reads (execution.v1.WorkerQuery, and
+// execution.v1.StoredFileQuery for the files continuo stores) and an admin's
 // `continuo erase` calls (execution.v1.FailedLogErasure), plain-text inside
 // the cluster, which no worker reaches. Every instance answers the same,
 // since each reads the database. Each unary call carries the caller's
@@ -45,6 +46,7 @@ const (
 type Server struct {
 	executionv1.UnimplementedWorkerQueryServer
 	executionv1.UnimplementedFailedLogErasureServer
+	executionv1.UnimplementedStoredFileQueryServer
 	grpcServer       *grpc.Server
 	listener         net.Listener
 	workers          repository.WorkerStatusReader
@@ -52,6 +54,7 @@ type Server struct {
 	reads            *logreads.Service
 	checks           ports.WorkerCheckRequests
 	failedLogErasure *failedlogerasure.Service
+	files            ports.FileStore
 	logger           *slog.Logger
 	// stopping ends once Shutdown starts, and with it every watch the port
 	// serves, so a shutdown does not wait for watches to end on their own.
@@ -108,9 +111,11 @@ func NewServer(addr string, workers repository.WorkerStatusReader, logger *slog.
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: keepaliveTime, Timeout: keepaliveTimeout}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: keepaliveMinTime, PermitWithoutStream: true}),
 		grpc.ChainUnaryInterceptor(identity.UnaryServerInterceptor()),
+		grpc.ChainStreamInterceptor(identity.StreamServerInterceptor()),
 	)
 	executionv1.RegisterWorkerQueryServer(s.grpcServer, s)
 	executionv1.RegisterFailedLogErasureServer(s.grpcServer, s)
+	executionv1.RegisterStoredFileQueryServer(s.grpcServer, s)
 	return s, nil
 }
 

@@ -1661,7 +1661,7 @@ pins this list to the components whose source imports a Redis client.
 {{- end -}}
 
 {{- define "continuo.s3.credentialComponents" -}}
-["run-controller","catalog","topology-controller","execution-controller","release-controller","remediation","agent-remediation","ui","agent-chat","worker"]
+["run-controller","catalog","topology-controller","execution-controller","release-controller","remediation","agent-remediation","agent-chat","worker"]
 {{- end -}}
 
 {{- define "continuo.auth.issuerUrl" -}}
@@ -1782,6 +1782,8 @@ capabilities:
   {{- default (include "continuo.credentialsSecretName" .root) $v.llm.existingSecret -}}
 {{- else if or (eq .ref "githubToken") (eq .ref "githubAppPrivateKey") -}}
   {{- default (include "continuo.credentialsSecretName" .root) $v.github.existingSecret -}}
+{{- else if eq .ref "objectEncryption" -}}
+  {{- default (include "continuo.objectEncryptionSecretName" .root) $v.objectEncryption.existingSecret -}}
 {{- else -}}
 {{- fail (printf "unknown secretEnv ref %q" .ref) -}}
 {{- end -}}
@@ -1832,6 +1834,8 @@ capabilities:
   {{- if $v.github.existingSecret -}}{{ $v.github.existingSecretTokenKey }}{{- else -}}github-token{{- end -}}
 {{- else if eq .ref "githubAppPrivateKey" -}}
   {{- if $v.github.existingSecret -}}{{ $v.github.existingSecretAppPrivateKeyKey }}{{- else -}}github-app-private-key{{- end -}}
+{{- else if eq .ref "objectEncryption" -}}
+  {{- if $v.objectEncryption.existingSecret -}}{{ $v.objectEncryption.existingSecretKey }}{{- else -}}object-encryption-key{{- end -}}
 {{- else -}}
 {{- fail (printf "unknown secretEnv ref %q" .ref) -}}
 {{- end -}}
@@ -1842,7 +1846,7 @@ capabilities:
 {{/* The variables continuo's components read as credentials, each also as
      <VAR>_FILE (a path to a file holding the value). JSON list. */}}
 {{- define "continuo.credentialVariables" -}}
-["POSTGRES_PASSWORD","REDIS_PASSWORD","NEO4J_PASSWORD","AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","LLM_API_KEY","GITHUB_TOKEN","GITHUB_APP_PRIVATE_KEY","AUTH_OIDC_CLIENT_SECRET"]
+["POSTGRES_PASSWORD","REDIS_PASSWORD","NEO4J_PASSWORD","AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","LLM_API_KEY","GITHUB_TOKEN","GITHUB_APP_PRIVATE_KEY","AUTH_OIDC_CLIENT_SECRET","OBJECT_ENCRYPTION_KEY"]
 {{- end -}}
 
 {{/* Directory a pod in file delivery mounts its credential files at, one file
@@ -1957,6 +1961,25 @@ user {{ $login.username }} on #{{ get $.passwords $name | sha256sum }} {{ $rule 
 
 {{/* The Secret the chart generates the bundled datastores' login passwords
      into, kept across upgrades. */}}
+{{/* The Secret the chart generates the install key in, when
+     objectEncryption.existingSecret names none. */}}
+{{- define "continuo.objectEncryptionSecretName" -}}
+{{- printf "%s-object-encryption" (include "continuo.fullname" .) -}}
+{{- end -}}
+
+{{/* The install key: the one the live Secret holds (lookup), so an upgrade
+     never replaces it, else a new one, standard base64 of 32 random bytes.
+     `helm template` cannot lookup and shows a fresh one, which is harmless.
+     Call: include "continuo.objectEncryptionKey" (dict "root" $ "secretName" "x") */}}
+{{- define "continuo.objectEncryptionKey" -}}
+{{- $existing := lookup "v1" "Secret" .root.Release.Namespace .secretName -}}
+{{- if and $existing (hasKey $existing.data "object-encryption-key") -}}
+{{- index $existing.data "object-encryption-key" | b64dec -}}
+{{- else -}}
+{{- randBytes 32 -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "continuo.loginsSecretName" -}}
 {{- printf "%s-logins" (include "continuo.fullname" .) -}}
 {{- end -}}

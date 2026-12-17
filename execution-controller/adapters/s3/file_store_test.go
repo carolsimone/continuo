@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const parseCacheURI = "s3://continuo-artifacts/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
+const parseCacheURI = "s3://continuo-artifacts/tenants/default/projects/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
 
 func TestTheFileStoreReadsAFileWithItsVersionAndWritesOne(t *testing.T) {
 	mem := objectstoretest.NewMemory(defaultBucket)
@@ -52,8 +52,8 @@ type failing struct{}
 
 func (failing) Read([]byte) (int, error) { return 0, errors.New("the worker's connection broke") }
 
-// A body that fails stores nothing, and a location that is no object is
-// refused.
+// A body that fails stores nothing, and a location that is no object, a key
+// in the tenants' folder that names no tenant included, is refused.
 func TestTheFileStoreStoresNothingOfAFailedBody(t *testing.T) {
 	mem := objectstoretest.NewMemory(defaultBucket)
 	store := NewFileStore(mem)
@@ -65,6 +65,12 @@ func TestTheFileStoreStoresNothingOfAFailedBody(t *testing.T) {
 	_, _, _, err = store.Version(context.Background(), "s3://bucket-only")
 	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
 	_, err = store.Open(context.Background(), "s3://bucket/")
+	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
+	noTenant := "s3://" + defaultBucket + "/tenants//projects/sales/r42/manifest.json"
+	require.ErrorIs(t, store.Write(context.Background(), noTenant, strings.NewReader("x"), ""), ports.ErrFileLocationInvalid)
+	_, _, _, err = store.Version(context.Background(), noTenant)
+	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
+	_, err = store.Open(context.Background(), noTenant)
 	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
 }
 
@@ -82,7 +88,7 @@ func tarOf(t *testing.T, members ...[2]string) []byte {
 	return buf.Bytes()
 }
 
-const compiledFolder = "s3://continuo-artifacts/sales/rel-1/compiled/"
+const compiledFolder = "s3://continuo-artifacts/tenants/default/projects/sales/rel-1/compiled/"
 
 // An archive written to a folder is kept as one object per member, under the
 // member's name, which a validation reads as the node's compiled SQL.

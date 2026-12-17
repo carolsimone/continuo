@@ -215,7 +215,7 @@ func TestExit_ACompileWhoseOutputWasNotStoredFailsAtTheStageOutStep(t *testing.T
 			{Name: recipe.StageOutContainer, Terminated: true, StartedAt: &start, FinishedAt: &start},
 		},
 		Files: []model.FileEnd{
-			{File: model.ManifestOutput, Output: true, State: pkgmodel.WorkerFileStateStored, Location: "s3://continuo/sales/r/manifest.json"},
+			{File: model.ManifestOutput, Output: true, State: pkgmodel.WorkerFileStateStored, Location: "s3://continuo/tenants/default/projects/sales/r/manifest.json"},
 			{File: model.CompiledCodeOutput, Output: true, State: pkgmodel.WorkerFileStateMissing,
 				Detail: "storing it took longer than 2m0s"},
 		}}

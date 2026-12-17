@@ -65,13 +65,16 @@ func (b *Builder) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error) {
 			CacheKey:  "parse-cache/" + params.ProjectName + "/" + image,
 			StampName: artifacts.ParseCacheProdStampName(params.ProjectName, params.ImageTag, params.ImageDigest)}}
 		plan.Files = map[string]workerconn.FilePlace{model.ParseCacheInput: {
-			Location: artifacts.ParseCacheProdURI(bucket, params.ProjectName, params.ImageTag, params.ImageDigest)}}
+			Location: artifacts.ParseCacheProdURI(bucket, params.TenantID, params.ProjectName, params.ImageTag, params.ImageDigest)}}
 	}
 	return plan, nil
 }
 
 // taskParams are what the Job of one attempt of a task is built from.
 type taskParams struct {
+	// TenantID is the tenant whose worker runs the Job, whose folder holds
+	// the project's parse cache.
+	TenantID     string
 	JobName      string
 	TaskID       string
 	RunID        string
@@ -137,6 +140,7 @@ func checkedTaskParams(spec deploy.JobSpec) (taskParams, error) {
 // attempt.
 func taskParamsOf(spec deploy.JobSpec, nodeType pkg_model.NodeType) taskParams {
 	return taskParams{
+		TenantID:        spec.TenantID,
 		JobName:         spec.JobName,
 		TaskID:          spec.TaskID,
 		RunID:           spec.RunID,

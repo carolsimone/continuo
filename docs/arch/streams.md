@@ -859,12 +859,12 @@ execution-controller names the validation Job's table
 (`TABLE_NAME`) by `relation_name` when it is present, else by `table_name`.
 `candidate_artifact_uri` is the `s3://` object the node's validation Job
 stages: for a dbt model, snapshot or test the compiled SQL its project's
-compile Job stored (`<project>/<manifest_release_id>/compiled/<manifest_unique_id>.sql`,
+compile Job stored (`tenants/<tenant>/projects/<project>/<manifest_release_id>/compiled/<manifest_unique_id>.sql`,
 as dbt wrote it, with production schema names; empty when the topology names
 neither field), for a python node its validation spec
-(`candidate-sql/<release_id>/candidate_<unique_id>.json`), for a dbt seed
+(`tenants/<tenant>/candidate-sql/<release_id>/candidate_<unique_id>.json`), for a dbt seed
 the seed check file the release check's own compile Job wrote
-(`seed-checks/<release_id>/<project>/<manifest_unique_id>.json`: its CSV
+(`tenants/<tenant>/seed-checks/<release_id>/<project>/<manifest_unique_id>.json`: its CSV
 text, delimiter and declared column types), and empty for a seed of a
 project the check did not compile.
 `candidate_tables` (always present, `[]` when empty) lists, as

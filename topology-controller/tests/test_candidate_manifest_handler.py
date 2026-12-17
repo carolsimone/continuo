@@ -14,6 +14,7 @@ from service import candidate_manifest_handler
 from service.candidate_manifest_handler import CandidateManifestHandler
 from service.compile_extras import seed_columns_hash
 from service.contract_validation import ContractValidator
+from service.errors import UnreadableStoredFileError
 from service.ports import CandidatePublisherPort, ManifestSourcePort
 from service.python_spec import PythonSpecBuilder
 from service.release_timings import ReleaseOutcome, Stage
@@ -939,7 +940,7 @@ def test_an_empty_kind_fails_the_release_rather_than_parsing_as_dbt():
 def test_a_python_node_is_published_as_a_python_node(tmp_path):
     publisher = MagicMock()
     store = ReleaseStore()
-    spec_uploader = make_uploader("s3://continuo/candidate-sql/rel-1/candidate_test_schema.py_metrics.json")
+    spec_uploader = make_uploader("s3://continuo/tenants/default/candidate-sql/rel-1/candidate_test_schema.py_metrics.json")
     source = source_of(bundle_file(tmp_path, [python_node()]))
 
     build_handler(source, publisher, spec_uploader=spec_uploader, store=store).handle(release_id="rel-1")
@@ -1657,3 +1658,30 @@ def test_python_and_test_nodes_carry_no_seed_reload_field(tmp_path):
     assert {n["node_type"] for n in carriers} == {"python-node", "dbt-test"}
     for n in carriers:
         assert not {"materialized", "full_refresh", "seed_columns"} & n.keys(), n["unique_id"]
+
+
+class _UnreadableSource:
+    """A source whose release file, stored in a tenant's sealed folder, does not open
+    with the tenant's key."""
+
+    def manifest_count(self) -> int:
+        return 1
+
+    def list_manifests(self):
+        raise UnreadableStoredFileError("tenants/default/projects/sales/r42/manifest.json does not open with its tenant's key")
+
+    def cleanup(self) -> None:
+        pass
+
+
+def test_a_release_file_that_does_not_open_fails_the_release_as_internal():
+    """A manifest stored sealed that does not open is the same object on every
+    redelivery, and no fault of the team's source: the release fails as internal,
+    naming the file, instead of being read again and again."""
+    publisher = MagicMock()
+
+    build_handler(_UnreadableSource(), publisher, image_tags={"sales": "reg/sales:abc"}).handle(release_id="r42")
+
+    kw = _failed_kwargs(publisher)
+    assert kw["failure_kind"] == ParseFailureKind.INTERNAL
+    assert "tenants/default/projects/sales/r42/manifest.json" in kw["detail"]

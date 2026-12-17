@@ -15,17 +15,18 @@ import (
 // without the parse-export leg and without a source overlay.
 func compileParams() legParams {
 	return legParams{
-		JobName: "compile-core-rel-1", ReleaseID: "rel-1", NodeID: "core",
+		TenantID: "default",
+		JobName:  "compile-core-rel-1", ReleaseID: "rel-1", NodeID: "core",
 		ProjectName: "core", ImageTag: "abc123",
-		ManifestS3URI: "s3://continuo/core/rel-1/manifest.json",
+		ManifestS3URI: "s3://continuo/tenants/default/projects/core/rel-1/manifest.json",
 	}
 }
 
 // withParseLeg adds the parse-export leg to p.
 func withParseLeg(p legParams) legParams {
 	p.CandidateSchema = "_candidate_rel_1"
-	p.ParseProdS3URI = "s3://continuo/core/parse-cache/abc123/partial_parse.msgpack"
-	p.ParseCandidateS3URI = "s3://continuo/core/rel-1/partial_parse.candidate.msgpack"
+	p.ParseProdS3URI = "s3://continuo/tenants/default/projects/core/parse-cache/abc123/partial_parse.msgpack"
+	p.ParseCandidateS3URI = "s3://continuo/tenants/default/projects/core/rel-1/partial_parse.candidate.msgpack"
 	return p
 }
 
@@ -186,7 +187,7 @@ func TestCompilePod_RespectsS3SidecarImageEnv(t *testing.T) {
 func TestCompilePod_EmptyImageTagErrors(t *testing.T) {
 	c := testBuilder()
 	p := legParams{JobName: "x", ProjectName: "core", NodeID: "core",
-		ManifestS3URI: "s3://b/core/rel-1/manifest.json"}
+		ManifestS3URI: "s3://b/tenants/default/projects/core/rel-1/manifest.json"}
 	require.Error(t, legErr(c, compileLeg, p))
 }
 
@@ -251,8 +252,8 @@ func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testi
 	plan, err := compilePod(withParseLeg(compileParams()), []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	require.NoError(t, err)
 	for id, want := range map[string]string{
-		"parse-cache-prod":      "parse-prod-target/partial_parse.msgpack s3://continuo/core/parse-cache/abc123/partial_parse.msgpack",
-		"parse-cache-candidate": "parse-candidate-target/partial_parse.msgpack s3://continuo/core/rel-1/partial_parse.candidate.msgpack",
+		"parse-cache-prod":      "parse-prod-target/partial_parse.msgpack s3://continuo/tenants/default/projects/core/parse-cache/abc123/partial_parse.msgpack",
+		"parse-cache-candidate": "parse-candidate-target/partial_parse.msgpack s3://continuo/tenants/default/projects/core/rel-1/partial_parse.candidate.msgpack",
 	} {
 		i := slices.IndexFunc(plan.outputs, func(f recipe.File) bool { return f.ID == id })
 		require.GreaterOrEqual(t, i, 0, id)
@@ -322,9 +323,9 @@ func TestBesideManifest_RefusesAURIThatNamesNoManifest(t *testing.T) {
 }
 
 func TestBesideManifest_ReplacesTheLastSegment(t *testing.T) {
-	got, err := besideManifest("s3://continuo/core/rel-1/manifest.json", "compile-extras.json")
+	got, err := besideManifest("s3://continuo/tenants/default/projects/core/rel-1/manifest.json", "compile-extras.json")
 	require.NoError(t, err)
-	assert.Equal(t, "s3://continuo/core/rel-1/compile-extras.json", got)
+	assert.Equal(t, "s3://continuo/tenants/default/projects/core/rel-1/compile-extras.json", got)
 }
 
 // A manifest URI that does not end in /manifest.json gives the compiled code no

@@ -43,9 +43,9 @@ import (
 )
 
 const (
-	parseCacheAt   = "s3://continuo-artifacts/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
-	manifestAt     = "s3://continuo-artifacts/sales/r42/manifest.json"
-	compiledCodeAt = "s3://continuo-artifacts/sales/r42/compiled/"
+	parseCacheAt   = "s3://continuo/tenants/default/projects/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
+	manifestAt     = "s3://continuo/tenants/default/projects/sales/r42/manifest.json"
+	compiledCodeAt = "s3://continuo/tenants/default/projects/sales/r42/compiled/"
 )
 
 // startFiles serves the worker port with the workers' files kept in a
@@ -81,7 +81,7 @@ func startFilesWith(t testing.TB, wrap func(ports.FileStore, *objectstoretest.Me
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	mem := objectstoretest.NewMemory("continuo-artifacts")
+	mem := objectstoretest.NewMemory("continuo")
 	var store ports.FileStore = s3adapter.NewFileStore(mem)
 	if wrap != nil {
 		store = wrap(store, mem)
@@ -141,7 +141,9 @@ func assignWithFilesOf(t testing.TB, db *sqlx.DB, tenant string) *model.Deployme
 // fetch asks for one input and returns the answer's header and its bytes.
 func fetch(t testing.TB, client workerv1.WorkerConnectionClient, attempt, file, have string) (*workerv1.FetchHeader, []byte) {
 	t.Helper()
-	down, err := client.Fetch(context.Background(), &workerv1.FetchRequest{Attempt: attempt, File: file, Have: have})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	down, err := client.Fetch(ctx, &workerv1.FetchRequest{Attempt: attempt, File: file, Have: have})
 	require.NoError(t, err)
 	first, err := down.Recv()
 	require.NoError(t, err)

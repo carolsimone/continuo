@@ -257,7 +257,7 @@ func TestHandleValidationResult_AllOK_Promotes(t *testing.T) {
 	pointer := store.GetProductionPointer("svc-a")
 	require.NotNil(t, pointer)
 	assert.Equal(t, "rA", pointer.ReleaseID())
-	assert.Equal(t, "s3://continuo/svc-a/rA/manifest.json", pointer.ManifestS3Key())
+	assert.Equal(t, "s3://continuo/tenants/default/projects/svc-a/rA/manifest.json", pointer.ManifestS3Key())
 	assert.Equal(t, release.Image{Tag: "sha-a", Digest: testImageDigest}, pointer.Image())
 }
 
@@ -697,9 +697,9 @@ func TestHandleValidationResult_Rejected_CarriesCandidateArtifactURIAndProvenanc
 		byID[pn.NodeID] = pn.CandidateArtifactURI
 		runResultsByID[pn.NodeID] = pn.RunResultsURI
 	}
-	assert.Equal(t, "s3://continuo/svc-a/rA/compiled/model.svc_a.a.sql", byID["a"],
+	assert.Equal(t, "s3://continuo/tenants/default/projects/svc-a/rA/compiled/model.svc_a.a.sql", byID["a"],
 		"ok nodes must also carry candidate_artifact_uri (pointer, not inline content)")
-	assert.Equal(t, "s3://continuo/candidate-sql/rA/candidate_b.json", byID["b"],
+	assert.Equal(t, "s3://continuo/tenants/default/candidate-sql/rA/candidate_b.json", byID["b"],
 		"failing node must carry candidate_artifact_uri")
 	assert.Equal(t, "run-results/rA/b.json", runResultsByID["b"],
 		"failing node must carry run_results_uri through to %s", streams.ReleaseRejectedV1)

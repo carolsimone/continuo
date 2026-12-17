@@ -60,7 +60,8 @@ func setRequiredEnv(t *testing.T) {
 		"REDIS_HOST": "r", "REDIS_PORT": "6379", "REDIS_PASSWORD": "p",
 		"POSTGRES_HOST": "h", "POSTGRES_DB": "d", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "pw",
 		"S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "b", "AWS_DEFAULT_REGION": "us-east-1",
-		"CONTINUO_DBT_IMAGE": "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"CONTINUO_DBT_IMAGE":    "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"OBJECT_ENCRYPTION_KEY": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
 	} {
 		t.Setenv(k, v)
 	}
@@ -115,8 +116,9 @@ func TestLoad_Defaults(t *testing.T) {
 		"REDIS_HOST": "r", "REDIS_PORT": "6379", "REDIS_PASSWORD": "p",
 		"POSTGRES_HOST": "h", "POSTGRES_DB": "d", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "pw",
 		"S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "b", "AWS_DEFAULT_REGION": "us-east-1",
-		"DB_SSLMODE":         "require",
-		"CONTINUO_DBT_IMAGE": "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"DB_SSLMODE":            "require",
+		"CONTINUO_DBT_IMAGE":    "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"OBJECT_ENCRYPTION_KEY": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
 	} {
 		t.Setenv(k, v)
 	}
@@ -542,4 +544,19 @@ func TestTenantQuotasMatchTheChart(t *testing.T) {
 	assert.Contains(t, string(helpers), fmt.Sprintf(`$mins := dict "fileStreams" %d "fileBytesPerSecond" %d "outputBytesPerSecond" %d`,
 		minTenantFileStreams, minTenantFileBytesPerSecond, minTenantOutputBytesPerSecond), "_helpers.tpl's quota minimums are execution-controller's")
 	assert.Contains(t, string(helpers), fmt.Sprintf("$max := %d", maxQuota), "_helpers.tpl's quota maximum is execution-controller's")
+}
+
+// The tenants' sealed files are read and written with keys derived from the
+// install key, so the component refuses to start without it, or with a value
+// that is no such key, rather than store a tenant's file plain.
+func TestLoad_RequiresTheInstallKey(t *testing.T) {
+	for _, value := range []string{"", "AQEB"} {
+		setRequiredEnv(t)
+		t.Setenv("OBJECT_ENCRYPTION_KEY", value)
+		t.Setenv("OBJECT_ENCRYPTION_KEY_FILE", "")
+		v := &pkgconfig.Validator{}
+		Load(v)
+		assert.Len(t, v.Missing(), 1, "value %q", value)
+		assert.Contains(t, strings.Join(v.Missing(), ","), "OBJECT_ENCRYPTION_KEY", "value %q", value)
+	}
 }
