@@ -315,7 +315,7 @@ func tenantQuotas(v *pkgconfig.Validator) model.TenantQuotas {
 			name string
 			got  *int
 			min  int
-			set  *int
+			into *int
 		}{
 			{"fileStreams", q.FileStreams, minTenantFileStreams, &quota.FileStreams},
 			{"fileBytesPerSecond", q.FileBytesPerSecond, minTenantFileBytesPerSecond, &quota.FileBytesPerSecond},
@@ -327,7 +327,7 @@ func tenantQuotas(v *pkgconfig.Validator) model.TenantQuotas {
 			if *f.got < f.min || *f.got > maxQuota {
 				return invalid(fmt.Sprintf("%s of tenant %q must be a whole number from %d to %d", f.name, tenant, f.min, maxQuota))
 			}
-			*f.set = *f.got
+			*f.into = *f.got
 		}
 		own[tenant] = quota
 	}

@@ -405,7 +405,8 @@ type chunkReader struct {
 	take    func(n int) error
 }
 
-// takePending tells take of the bytes the reader starts with.
+// takePending tells take of the bytes in pending: the first chunk's, which
+// the reader starts with, and each chunk's Read receives after it.
 func (r *chunkReader) takePending() error {
 	if r.take == nil {
 		return nil

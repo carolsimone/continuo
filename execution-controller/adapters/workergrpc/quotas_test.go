@@ -48,7 +48,7 @@ func TestOneTenantsFullStreamsHoldNoOtherTenantsFilesBack(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, mem.Put(context.Background(), ref, bytes.Repeat([]byte("p"), 48<<20), "application/octet-stream"))
 
-	holdCtx, release := context.WithCancel(context.Background())
+	holdCtx, release := context.WithTimeout(context.Background(), 30*time.Second)
 	defer release()
 	hold, err := defaultClient.Fetch(holdCtx, &workerv1.FetchRequest{Attempt: held.ID().String(), File: "parse-cache"})
 	require.NoError(t, err)
@@ -57,8 +57,10 @@ func TestOneTenantsFullStreamsHoldNoOtherTenantsFilesBack(t *testing.T) {
 	require.NotNil(t, first.GetHeader(), "the held fetch took the default tenant's one stream")
 
 	waiting := make(chan []byte, 1)
+	waitingCtx, cancelWaiting := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelWaiting()
 	go func() {
-		data, err := fetchAll(context.Background(), defaultClient, held.ID().String(), "parse-cache")
+		data, err := fetchAll(waitingCtx, defaultClient, held.ID().String(), "parse-cache")
 		if err == nil {
 			waiting <- data
 		}
@@ -122,9 +124,11 @@ func TestOneTenantsFullStreamsHoldNoOtherTenantsDeliveriesBack(t *testing.T) {
 	held, globex := assignWithFiles(t, h.db), assignWithFilesOf(t, h.db, "globex")
 	ref, err := objectstore.ParseRef(parseCacheAt)
 	require.NoError(t, err)
-	require.NoError(t, mem.Put(context.Background(), ref, bytes.Repeat([]byte("p"), 8<<20), "application/octet-stream"))
+	// 48 MiB, more than gRPC's flow control lets the server send ahead, so
+	// the held fetch cannot end while the test reads none of it.
+	require.NoError(t, mem.Put(context.Background(), ref, bytes.Repeat([]byte("p"), 48<<20), "application/octet-stream"))
 
-	holdCtx, release := context.WithCancel(context.Background())
+	holdCtx, release := context.WithTimeout(context.Background(), 30*time.Second)
 	defer release()
 	hold, err := defaultClient.Fetch(holdCtx, &workerv1.FetchRequest{Attempt: held.ID().String(), File: "parse-cache"})
 	require.NoError(t, err)
@@ -133,7 +137,9 @@ func TestOneTenantsFullStreamsHoldNoOtherTenantsDeliveriesBack(t *testing.T) {
 	require.NotNil(t, first.GetHeader(), "the held fetch took the default tenant's one stream")
 
 	waiting := make(chan error, 1)
-	go func() { waiting <- deliverManifest(context.Background(), defaultClient, held.ID().String()) }()
+	waitingCtx, cancelWaiting := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelWaiting()
+	go func() { waiting <- deliverFile(waitingCtx, defaultClient, manifestOf(held), []byte(`{"nodes": {}}`)) }()
 	select {
 	case err := <-waiting:
 		t.Fatalf("the default tenant's delivery did not wait for its stream: %v", err)
@@ -142,7 +148,7 @@ func TestOneTenantsFullStreamsHoldNoOtherTenantsDeliveriesBack(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	require.NoError(t, deliverManifest(ctx, globexClient, globex.ID().String()),
+	require.NoError(t, deliverFile(ctx, globexClient, manifestOf(globex), []byte(`{"nodes": {}}`)),
 		"globex's delivery does not wait for the default tenant's stream")
 
 	release()
@@ -154,20 +160,35 @@ func TestOneTenantsFullStreamsHoldNoOtherTenantsDeliveriesBack(t *testing.T) {
 	}
 }
 
-// deliverManifest delivers a small manifest for attempt, from a goroutine of
-// its own: it returns an error for a refusal or a broken call, and fails no
-// test.
-func deliverManifest(ctx context.Context, client workerv1.WorkerConnectionClient, attempt string) error {
+// manifestOf is the first chunk of a delivery of d's manifest, with its
+// stamp.
+func manifestOf(d *model.Deployment) *workerv1.FileChunk {
+	return &workerv1.FileChunk{Attempt: d.ID().String(), Kind: workerprotocol.FileKindOutput, File: "manifest",
+		Stamps: []*workerv1.FileStamp{{Stamp: fakeStamp("manifest")}}}
+}
+
+// logOf is the first chunk of a delivery of d's log.
+func logOf(d *model.Deployment) *workerv1.FileChunk {
+	return &workerv1.FileChunk{Attempt: d.ID().String(), Kind: workerprotocol.FileKindLog}
+}
+
+// deliverFile delivers data after the chunk first, in chunks of
+// workerprotocol.FileChunkBytes, from a goroutine of its own: it returns an
+// error for a refusal or a broken call, and fails no test.
+func deliverFile(ctx context.Context, client workerv1.WorkerConnectionClient, first *workerv1.FileChunk, data []byte) error {
 	up, err := client.Deliver(ctx)
 	if err != nil {
 		return err
 	}
-	if err := up.Send(&workerv1.FileChunk{Attempt: attempt, Kind: workerprotocol.FileKindOutput, File: "manifest",
-		Stamps: []*workerv1.FileStamp{{Stamp: fakeStamp("manifest")}}}); err != nil {
+	if err := up.Send(first); err != nil {
 		return err
 	}
-	if err := up.Send(&workerv1.FileChunk{Data: []byte(`{"nodes": {}}`)}); err != nil {
-		return err
+	for len(data) > 0 {
+		n := min(len(data), workerprotocol.FileChunkBytes)
+		if err := up.Send(&workerv1.FileChunk{Data: data[:n]}); err != nil {
+			return err
+		}
+		data = data[n:]
 	}
 	stored, err := up.CloseAndRecv()
 	if err != nil {
@@ -177,6 +198,66 @@ func deliverManifest(ctx context.Context, client workerv1.WorkerConnectionClient
 		return errors.New(stored.GetRefused())
 	}
 	return nil
+}
+
+// The default tenant's delivery of 3 MiB, an output or a log, at a file rate
+// of 1 MiB a second, waits two seconds for its rate, while globex's delivery
+// of its own, started while the default tenant's runs, ends at once.
+func TestATenantsDeliveriesAboveItsRateWaitWhileAnotherTenantsDoNot(t *testing.T) {
+	slow := unlimited
+	slow.FileBytesPerSecond = workerprotocol.FileChunkBytes
+	// quota is a limiter of each case's own, so no case starts with a bucket
+	// another emptied.
+	quota := func() workergrpc.Option { return withQuotas(unlimited, map[string]model.TenantQuota{"default": slow}) }
+	cases := []struct {
+		name  string
+		start func(t *testing.T) (h *harness, loud, quiet *workerv1.FileChunk)
+	}{
+		{"an output", func(t *testing.T) (*harness, *workerv1.FileChunk, *workerv1.FileChunk) {
+			h, _, _ := startFilesWith(t, nil, quota())
+			return h, manifestOf(assignWithFiles(t, h.db)), manifestOf(assignWithFilesOf(t, h.db, "globex"))
+		}},
+		{"a log", func(t *testing.T) (*harness, *workerv1.FileChunk, *workerv1.FileChunk) {
+			h, _, _ := startWork(t, quota())
+			return h, logOf(assignToWorker(t, h.db)), logOf(assignToWorkerOf(t, h.db, "globex"))
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, loud, quiet := c.start(t)
+			defaultClient := h.dial(t, h.register(t, "worker"))
+			globexClient := h.dial(t, h.registerAs(t, "globex", "worker"))
+			data := bytes.Repeat([]byte("d"), 3*workerprotocol.FileChunkBytes)
+
+			type delivered struct {
+				took time.Duration
+				err  error
+			}
+			timed := func(client workerv1.WorkerConnectionClient, first *workerv1.FileChunk) delivered {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				start := time.Now()
+				err := deliverFile(ctx, client, first, data)
+				return delivered{took: time.Since(start), err: err}
+			}
+			loudDone := make(chan delivered, 1)
+			go func() { loudDone <- timed(defaultClient, loud) }()
+			time.Sleep(100 * time.Millisecond)
+			got := timed(globexClient, quiet)
+			require.NoError(t, got.err)
+			assert.Less(t, got.took, time.Second, "globex's delivery does not wait for the default tenant's rate")
+			select {
+			case <-loudDone:
+				t.Fatal("the default tenant's delivery ended before globex's, so it never waited for its rate")
+			default:
+			}
+
+			got = <-loudDone
+			require.NoError(t, got.err, "the default tenant's delivery is stored once its rate lets it move")
+			assert.GreaterOrEqual(t, got.took, 1800*time.Millisecond,
+				"the default tenant's second and third MiB each wait a second for its rate of 1 MiB a second")
+		})
+	}
 }
 
 // The default tenant's fetch of a 3 MiB parse cache, at a file rate of 1 MiB
@@ -241,15 +322,17 @@ func TestATenantsOutputAboveItsRateWaitsWhileAnotherTenantsDoesNot(t *testing.T)
 		took time.Duration
 		err  error
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	loudDone := make(chan sent, 1)
 	go func() {
 		start := time.Now()
-		err := sendOutput(context.Background(), defaultClient, loud, 192<<10)
+		err := sendOutput(ctx, defaultClient, loud, 192<<10)
 		loudDone <- sent{took: time.Since(start), err: err}
 	}()
 	time.Sleep(100 * time.Millisecond)
 	start := time.Now()
-	require.NoError(t, sendOutput(context.Background(), globexClient, quiet, 128<<10))
+	require.NoError(t, sendOutput(ctx, globexClient, quiet, 128<<10))
 	assert.Less(t, time.Since(start), 900*time.Millisecond, "globex's output does not wait for the default tenant's rate")
 	select {
 	case <-loudDone:

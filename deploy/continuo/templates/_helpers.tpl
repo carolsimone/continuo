@@ -2356,20 +2356,23 @@ values.schema.json does.
 {{- $q := $e.tenantQuotas | default dict -}}
 {{- $mins := dict "fileStreams" 1 "fileBytesPerSecond" 1048576 "outputBytesPerSecond" 16384 -}}
 {{- $max := 2147483647 -}}
-{{- $out := dict "fileStreams" (int64 (default 16 $q.fileStreams)) "fileBytesPerSecond" (int64 (default 1073741824 $q.fileBytesPerSecond)) "outputBytesPerSecond" (int64 (default 67108864 $q.outputBytesPerSecond)) -}}
+{{- $out := dict "fileStreams" 16 "fileBytesPerSecond" 1073741824 "outputBytesPerSecond" 67108864 -}}
 {{- range $key, $min := $mins -}}
-{{- $v := int64 (get $out $key) -}}
-{{- if or (lt $v (int64 $min)) (gt $v (int64 $max)) -}}
-{{- fail (printf "execution.tenantQuotas.%s=%v must be a whole number from %d to %d" $key (get $out $key) $min $max) -}}
+{{- if hasKey $q $key -}}
+{{- $raw := get $q $key -}}
+{{- if or (ne (float64 $raw) (float64 (int64 $raw))) (lt (int64 $raw) (int64 $min)) (gt (int64 $raw) (int64 $max)) -}}
+{{- fail (printf "execution.tenantQuotas.%s=%v must be a whole number from %d to %d" $key $raw $min $max) -}}
+{{- end -}}
+{{- $_ := set $out $key (int64 $raw) -}}
 {{- end -}}
 {{- end -}}
 {{- $tenants := $q.tenants | default dict -}}
 {{- range $tenant, $own := $tenants -}}
 {{- range $key, $min := $mins -}}
 {{- if hasKey $own $key -}}
-{{- $v := int64 (get $own $key) -}}
-{{- if or (lt $v (int64 $min)) (gt $v (int64 $max)) -}}
-{{- fail (printf "execution.tenantQuotas.tenants.%s.%s=%v must be a whole number from %d to %d" $tenant $key (get $own $key) $min $max) -}}
+{{- $raw := get $own $key -}}
+{{- if or (ne (float64 $raw) (float64 (int64 $raw))) (lt (int64 $raw) (int64 $min)) (gt (int64 $raw) (int64 $max)) -}}
+{{- fail (printf "execution.tenantQuotas.tenants.%s.%s=%v must be a whole number from %d to %d" $tenant $key $raw $min $max) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

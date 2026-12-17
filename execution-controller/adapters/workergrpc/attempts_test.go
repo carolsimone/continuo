@@ -50,7 +50,7 @@ func (noStops) AttemptStopped() {}
 
 // startWork serves a worker port that sends intents and takes the worker's
 // reports.
-func startWork(t testing.TB) (*harness, wakeSignal, *objectstoretest.Memory) {
+func startWork(t testing.TB, extra ...workergrpc.Option) (*harness, wakeSignal, *objectstoretest.Memory) {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
@@ -64,7 +64,7 @@ func startWork(t testing.TB) (*harness, wakeSignal, *objectstoretest.Memory) {
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},
-		[]workergrpc.Option{workergrpc.WithReports(reports)})
+		append([]workergrpc.Option{workergrpc.WithReports(reports)}, extra...))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = h.sessions.Run(ctx) }()

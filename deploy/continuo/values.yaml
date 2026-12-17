@@ -574,10 +574,12 @@ execution:
   # leaves out taken from the defaults above it, for example
   # {acme: {fileStreams: 4, fileBytesPerSecond: 104857600}}. The defaults give
   # a worker room for its own file streams (worker.files.streams) and its reads
-  # of logs, at rates no single tenant reaches today. Keep fileBytesPerSecond
-  # high enough for a tenant's largest outputs to move within two minutes:
-  # the worker waits that long for an attempt's outputs, and an output it
-  # could not store fails the attempt at its stage-out step. Reaches
+  # of logs, at rates no single tenant reaches today. Size fileStreams and
+  # fileBytesPerSecond for all the files a tenant's attempts store at the
+  # same time, outputs and failed-log copies: the worker waits two minutes
+  # for an attempt's files, an output it could not store in that time fails
+  # the attempt at its stage-out step, and a failed-log copy it could not
+  # store is left out of the attempt's exit record. Reaches
   # execution-controller as TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND,
   # TENANT_OUTPUT_BYTES_PER_SECOND and TENANT_QUOTAS (JSON) on the shared
   # ConfigMap; a value below its minimum or above 2147483647 fails the

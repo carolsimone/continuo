@@ -1509,7 +1509,17 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.t
 grep -q 'TENANT_FILE_STREAMS: "4"' "${tmp}/quotas-set.yaml" \
   && grep -q 'TENANT_QUOTAS: "{\\"acme\\":{\\"fileBytesPerSecond\\":2097152}}"' "${tmp}/quotas-set.yaml" \
   || { echo "FAIL: execution.tenantQuotas does not reach the shared ConfigMap"; exit 1; }
-for bad in execution.tenantQuotas.tenants.acme.fileStreams=0 execution.tenantQuotas.fileBytesPerSecond=1048575 \
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.tenantQuotas.fileStreams=1 \
+  --set execution.tenantQuotas.fileBytesPerSecond=1048576 --set execution.tenantQuotas.outputBytesPerSecond=2147483647 \
+  --set execution.tenantQuotas.tenants.acme.fileStreams=2147483647 --set execution.tenantQuotas.tenants.acme.outputBytesPerSecond=16384 \
+  > "${tmp}/quotas-ends.yaml"
+grep -q 'TENANT_FILE_STREAMS: "1"' "${tmp}/quotas-ends.yaml" \
+  && grep -q 'TENANT_FILE_BYTES_PER_SECOND: "1048576"' "${tmp}/quotas-ends.yaml" \
+  && grep -q 'TENANT_OUTPUT_BYTES_PER_SECOND: "2147483647"' "${tmp}/quotas-ends.yaml" \
+  && grep -q 'TENANT_QUOTAS: "{\\"acme\\":{\\"fileStreams\\":2147483647,\\"outputBytesPerSecond\\":16384}}"' "${tmp}/quotas-ends.yaml" \
+  || { echo "FAIL: the quotas' minimums and maximum do not render as set"; exit 1; }
+for bad in execution.tenantQuotas.fileStreams=0 execution.tenantQuotas.fileStreams=1.5 \
+  execution.tenantQuotas.tenants.acme.fileStreams=0 execution.tenantQuotas.fileBytesPerSecond=1048575 \
   execution.tenantQuotas.outputBytesPerSecond=2147483648; do
   if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$bad" > /dev/null 2>&1; then
     echo "FAIL: ${bad} must fail the render"; exit 1
