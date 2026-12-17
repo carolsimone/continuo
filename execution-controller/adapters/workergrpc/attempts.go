@@ -14,6 +14,7 @@ import (
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/carolsimone/continuo/execution-controller/service/quotas"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
@@ -207,6 +208,11 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 	if err != nil {
 		return err
 	}
+	release, err := s.fileStream(ctx, id.TenantID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	refuse := func(why string) error {
 		why = refusal(why)
 		log.Warn("File refused", "attempt", clip(first.GetAttempt()), "kind", clip(first.GetKind()), "file", clip(first.GetFile()), "reason", why)
@@ -233,6 +239,9 @@ func (s *Server) deliverLog(stream workerv1.WorkerConnection_DeliverServer, log 
 	if s.reports == nil {
 		return refuse("this worker port takes no files")
 	}
+	if err := s.fileBytes(stream.Context(), id.TenantID, quotas.DirectionDeliver, len(first.GetData())); err != nil {
+		return err
+	}
 	data := append([]byte(nil), first.GetData()...)
 	for {
 		chunk, err := stream.Recv()
@@ -244,6 +253,9 @@ func (s *Server) deliverLog(stream workerv1.WorkerConnection_DeliverServer, log 
 		}
 		if len(data)+len(chunk.GetData()) > workerprotocol.MaxFileBytes {
 			return refuse(fmt.Sprintf("the file is larger than %d bytes", workerprotocol.MaxFileBytes))
+		}
+		if err := s.fileBytes(stream.Context(), id.TenantID, quotas.DirectionDeliver, len(chunk.GetData())); err != nil {
+			return err
 		}
 		data = append(data, chunk.GetData()...)
 	}
@@ -267,7 +279,7 @@ func (s *Server) deliverReadLog(stream workerv1.WorkerConnection_DeliverServer, 
 	if s.answers == nil {
 		return refuse("this worker port reads no logs")
 	}
-	body := &chunkReader{stream: stream, pending: first.GetData(), done: false}
+	body := &chunkReader{stream: stream, pending: first.GetData(), done: false, take: s.deliveredBytes(id.TenantID)}
 	refused, err := s.answers.Answer(stream.Context(), id, first.GetFile(), first.GetProblem(), body)
 	switch {
 	case refused != "":
@@ -356,7 +368,8 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 		}
 		chunk = next
 	}
-	body := &chunkReader{stream: stream, pending: chunk.GetData(), done: len(chunk.GetData()) == 0}
+	body := &chunkReader{stream: stream, pending: chunk.GetData(), done: len(chunk.GetData()) == 0,
+		take: s.deliveredBytes(id.TenantID)}
 	location, refused, err := s.files.Store(stream.Context(), id, attempt, first.GetFile(), body, stamps)
 	switch {
 	case refused != "":
@@ -376,12 +389,44 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 // chunkReader reads the bytes of a Deliver call's chunks as they arrive,
 // failing with errOutputTooLarge past workerprotocol.MaxOutputBytes and with
 // errStampsAfterData on a chunk that carries stamps. done is set once the
-// call ended.
+// call ended. take, when set, waits until the tenant's quota lets n bytes
+// move: Read calls it for the bytes it returns, except those PayAhead already
+// let move (paid).
 type chunkReader struct {
 	stream  workerv1.WorkerConnection_DeliverServer
 	pending []byte
 	read    int64
 	done    bool
+	take    func(ctx context.Context, n int) error
+	paid    int64
+}
+
+var _ ports.PacedReader = (*chunkReader)(nil)
+
+// deliveredBytes is a chunkReader's take for a delivery of tenant's worker:
+// it waits until tenant's quota lets n bytes move.
+func (s *Server) deliveredBytes(tenant string) func(ctx context.Context, n int) error {
+	return func(ctx context.Context, n int) error { return s.fileBytes(ctx, tenant, quotas.DirectionDeliver, n) }
+}
+
+// PayAhead waits until the tenant's quota lets the next n bytes move, a file
+// chunk at a time, or until ctx ends, so Read waits for none of them.
+func (r *chunkReader) PayAhead(ctx context.Context, n int64) error {
+	if r.take == nil {
+		return nil
+	}
+	for n > 0 {
+		piece := workerprotocol.FileChunkBytes
+		if n < int64(piece) {
+			piece = int(n)
+		}
+		if err := r.take(ctx, piece); err != nil {
+			return err
+		}
+		r.paid += int64(piece)
+		n -= int64(piece)
+	}
+	return nil
 }
 
 func (r *chunkReader) Read(p []byte) (int, error) {
@@ -402,12 +447,31 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 		}
 		r.pending = chunk.GetData()
 	}
-	n := copy(p, r.pending)
+	n := min(len(p), len(r.pending))
+	if err := r.pay(n); err != nil {
+		return 0, err
+	}
+	copy(p, r.pending[:n])
 	r.pending = r.pending[n:]
 	if r.read += int64(n); r.read > workerprotocol.MaxOutputBytes {
 		return 0, errOutputTooLarge
 	}
 	return n, nil
+}
+
+// pay waits until the tenant's quota lets the n bytes Read returns move,
+// spending first what PayAhead already let move.
+func (r *chunkReader) pay(n int) error {
+	if r.take == nil {
+		return nil
+	}
+	if r.paid >= int64(n) {
+		r.paid -= int64(n)
+		return nil
+	}
+	rest := int64(n) - r.paid
+	r.paid = 0
+	return r.take(r.stream.Context(), int(rest))
 }
 
 // Fetch sends a worker one input of one of its attempts: a header (absent,
@@ -430,6 +494,11 @@ func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnect
 	if err != nil {
 		return header(&workerv1.FetchHeader{Refused: fmt.Sprintf("attempt %q is no attempt id", clip(req.GetAttempt()))})
 	}
+	release, err := s.fileStream(ctx, id.TenantID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	opened, err := s.files.Open(ctx, id, attempt, req.GetFile(), req.GetHave())
 	switch {
 	case err != nil:
@@ -451,6 +520,9 @@ func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnect
 	for sent := int64(0); ; {
 		n, readErr := io.ReadFull(opened.Body, buf)
 		if n > 0 {
+			if err := s.fileBytes(ctx, id.TenantID, quotas.DirectionFetch, n); err != nil {
+				return err
+			}
 			if err := stream.Send(&workerv1.FetchChunk{Body: &workerv1.FetchChunk_Data{Data: buf[:n]}}); err != nil {
 				return err
 			}

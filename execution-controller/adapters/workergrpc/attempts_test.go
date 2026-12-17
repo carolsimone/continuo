@@ -50,7 +50,7 @@ func (noStops) AttemptStopped() {}
 
 // startWork serves a worker port that sends intents and takes the worker's
 // reports.
-func startWork(t *testing.T) (*harness, wakeSignal, *objectstoretest.Memory) {
+func startWork(t testing.TB, extra ...workergrpc.Option) (*harness, wakeSignal, *objectstoretest.Memory) {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
@@ -64,7 +64,7 @@ func startWork(t *testing.T) (*harness, wakeSignal, *objectstoretest.Memory) {
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},
-		[]workergrpc.Option{workergrpc.WithReports(reports)})
+		append([]workergrpc.Option{workergrpc.WithReports(reports)}, extra...))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = h.sessions.Run(ctx) }()
@@ -73,11 +73,17 @@ func startWork(t *testing.T) (*harness, wakeSignal, *objectstoretest.Memory) {
 
 // assignToWorker stores an attempt of tenant default handed to its worker, with
 // its unnumbered Run intent.
-func assignToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
+func assignToWorker(t testing.TB, db *sqlx.DB) *model.Deployment {
+	t.Helper()
+	return assignToWorkerOf(t, db, "default")
+}
+
+// assignToWorkerOf is assignToWorker for tenant's worker, named worker.
+func assignToWorkerOf(t testing.TB, db *sqlx.DB, tenant string) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
 	repo := postgres.NewDeploymentsRepository(db, slog.Default())
-	d := model.NewDeployment(command.DeployTask{TenantID: "default", TaskID: uuid.NewString(), RunID: uuid.NewString(),
+	d := model.NewDeployment(command.DeployTask{TenantID: tenant, TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
 		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1"}, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, d))
@@ -85,7 +91,7 @@ func assignToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 	require.NoError(t, d.AssignToWorker("worker", time.Now().Add(15*time.Minute)))
 	require.NoError(t, repo.Save(ctx, d))
 	require.NoError(t, postgres.NewWorkerIntentRepository(db).AddRun(ctx, domain.RunIntent{
-		Identity: domain.Identity{TenantID: "default", WorkerID: "worker"}, Attempt: d.ID(), StartBy: *d.StartBy(),
+		Identity: domain.Identity{TenantID: tenant, WorkerID: "worker"}, Attempt: d.ID(), StartBy: *d.StartBy(),
 		Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: d.JobName(), Kind: recipe.KindTask,
 			StartTimeoutSeconds: 900, DeadlineSeconds: 4500},
 			Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Profile: recipe.ProfileBase}}},
@@ -94,7 +100,7 @@ func assignToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 }
 
 // recvIntent reads messages until an intent arrives, skipping heartbeats.
-func recvIntent(t *testing.T, stream workerv1.WorkerConnection_AttemptsClient) *workerv1.Intent {
+func recvIntent(t testing.TB, stream workerv1.WorkerConnection_AttemptsClient) *workerv1.Intent {
 	t.Helper()
 	for {
 		m, err := stream.Recv()
@@ -105,7 +111,7 @@ func recvIntent(t *testing.T, stream workerv1.WorkerConnection_AttemptsClient) *
 	}
 }
 
-func recvExitStored(t *testing.T, stream workerv1.WorkerConnection_AttemptsClient) *workerv1.ExitStored {
+func recvExitStored(t testing.TB, stream workerv1.WorkerConnection_AttemptsClient) *workerv1.ExitStored {
 	t.Helper()
 	for {
 		m, err := stream.Recv()
@@ -118,7 +124,7 @@ func recvExitStored(t *testing.T, stream workerv1.WorkerConnection_AttemptsClien
 
 // connectWithoutSnapshot says Hello and takes Welcome; the worker's snapshot
 // is left to the test.
-func connectWithoutSnapshot(t *testing.T, h *harness, cert *tls.Certificate, doneUpTo uint64) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc) {
+func connectWithoutSnapshot(t testing.TB, h *harness, cert *tls.Certificate, doneUpTo uint64) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	stream, err := h.dial(t, cert).Attempts(ctx)
@@ -145,7 +151,7 @@ func snapshotOf(attempt string, accepted uint64) *workerv1.FromWorker {
 
 // connectHolding connects and sends the snapshot of a worker that holds the
 // attempts listed.
-func connectHolding(t *testing.T, h *harness, cert *tls.Certificate, doneUpTo uint64, listed ...*model.Deployment) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc) {
+func connectHolding(t testing.TB, h *harness, cert *tls.Certificate, doneUpTo uint64, listed ...*model.Deployment) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc) {
 	t.Helper()
 	stream, cancel := connectWithoutSnapshot(t, h, cert, doneUpTo)
 	for _, d := range listed {
@@ -156,7 +162,7 @@ func connectHolding(t *testing.T, h *harness, cert *tls.Certificate, doneUpTo ui
 }
 
 // connect connects and sends the snapshot of a worker that holds nothing.
-func connect(t *testing.T, h *harness, cert *tls.Certificate, doneUpTo uint64) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc) {
+func connect(t testing.TB, h *harness, cert *tls.Certificate, doneUpTo uint64) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc) {
 	t.Helper()
 	return connectHolding(t, h, cert, doneUpTo)
 }
@@ -216,7 +222,7 @@ func (dropRecipes) WorkerJobRecipe(_ model.Mode, job command.WorkerJob) (recipe.
 // assignSeedToWorker stores an attempt of tenant default's seed
 // analytics.fx_rates on a late-binding warehouse, whose operator acknowledged
 // bi.fx_rates_report, handed to its worker.
-func assignSeedToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
+func assignSeedToWorker(t testing.TB, db *sqlx.DB) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
 	repo := postgres.NewDeploymentsRepository(db, slog.Default())
@@ -432,7 +438,7 @@ func TestASnapshotThatLeavesOutAnAcceptedAttemptFailsItAndSendsItsStop(t *testin
 }
 
 // lastStatusReport is the attempt report execution-controller wrote last.
-func lastStatusReport(t *testing.T, db *sqlx.DB) pkgevents.TaskStatusReport {
+func lastStatusReport(t testing.TB, db *sqlx.DB) pkgevents.TaskStatusReport {
 	t.Helper()
 	var payload []byte
 	require.NoError(t, db.Get(&payload, `SELECT payload FROM execution_outbox WHERE event_type = $1 ORDER BY created_at DESC LIMIT 1`,
@@ -494,7 +500,7 @@ func TestStopAndClaimIntentsReachTheWorkerWithTheirAttempt(t *testing.T) {
 // claimedAttempt stores an acknowledged attempt of tenant default that
 // execution-controller lost its record of and rebuilt waiting for the worker,
 // with its Claim.
-func claimedAttempt(t *testing.T, db *sqlx.DB) *model.Deployment {
+func claimedAttempt(t testing.TB, db *sqlx.DB) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
 	d := model.NewClaimedDeployment(command.DeployTask{TenantID: "default", TaskID: uuid.NewString(), RunID: uuid.NewString(),

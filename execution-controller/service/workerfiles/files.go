@@ -106,7 +106,9 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 // (workerconn.FilePlace.Folder) is a tar archive whose members are stored
 // each as a file of its own in that folder, each beside its own stamp; an
 // archive that cannot be kept so is refused. An error is a store, a database
-// or a body that failed, which the worker tries again.
+// or a body that failed, which the worker tries again. body reaches the store
+// as it is, never wrapped, so a ports.PacedReader keeps pacing each member
+// before it takes its share of the store's memory.
 func (s *Service) Store(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, file string, body io.Reader,
 	stamps map[string]string) (location, refused string, err error) {
 	place, refused, err := s.place(ctx, worker, attempt, file, true)
@@ -114,7 +116,7 @@ func (s *Service) Store(ctx context.Context, worker workerconn.Identity, attempt
 		return "", refused, err
 	}
 	if place.Folder {
-		stored, err := s.deps.Store.WriteFolder(ctx, place.Location, body, stamps)
+		stored, err := s.deps.Store.WriteFolder(ctx, worker.TenantID, place.Location, body, stamps)
 		switch {
 		case errors.Is(err, ports.ErrFileArchiveInvalid):
 			return "", fmt.Sprintf("output %s of attempt %s is no archive execution-controller can keep member by member: %v", file, attempt, err), nil

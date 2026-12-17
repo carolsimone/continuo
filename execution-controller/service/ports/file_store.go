@@ -32,8 +32,21 @@ type FileStore interface {
 	// member, and data other than zero padding after them are
 	// ErrFileArchiveInvalid; the members stored before it stay. An archive
 	// whose reading fails returns that error, wrapped, which trying again can
-	// pass.
-	WriteFolder(ctx context.Context, location string, archive io.Reader, stamps map[string]string) (int, error)
+	// pass. tenant is the tenant whose worker delivered the archive: the
+	// members of the archives being stored share the memory they are held in,
+	// the tenant holding the least of it served first. When archive is a
+	// PacedReader, each member's bytes are let move before the member takes
+	// its share of that memory, so a tenant that waits for its quota holds
+	// none of it.
+	WriteFolder(ctx context.Context, tenant, location string, archive io.Reader, stamps map[string]string) (int, error)
+}
+
+// PacedReader is a reader whose bytes move at a pace, such as a delivery
+// over its tenant's file rate: PayAhead waits until the next n bytes may move,
+// or until ctx ends, so that reading them after does not wait.
+type PacedReader interface {
+	io.Reader
+	PayAhead(ctx context.Context, n int64) error
 }
 
 // ErrFileNotStored is the error, wrapped, of a file no object is stored for.

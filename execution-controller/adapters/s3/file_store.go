@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -136,11 +137,14 @@ func (s *FileStore) Write(ctx context.Context, location string, body io.Reader, 
 
 // WriteFolder implements ports.FileStore: it reads the tar archive member by
 // member and stores each one as an object of its own under location, its stamp
-// in the object's metadata, up to memberWriters at once. An archive is whole
+// in the object's metadata, up to memberWriters at once. A member of a
+// ports.PacedReader waits for its bytes to be let move before it takes its
+// share of the memory budget, so it holds none while its tenant's quota
+// holds it back. An archive is whole
 // only when its two end markers follow its last member and nothing but zero
 // padding follows them up to the end of the delivery. A delivery that fails
 // while it is read is an error to try again, never an invalid archive.
-func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io.Reader, stamps map[string]string) (int, error) {
+func (s *FileStore) WriteFolder(ctx context.Context, tenant, location string, archive io.Reader, stamps map[string]string) (int, error) {
 	if !strings.HasSuffix(location, "/") {
 		return 0, fmt.Errorf("%w: %s is no folder", ports.ErrFileLocationInvalid, location)
 	}
@@ -186,21 +190,28 @@ func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io
 		case <-ctx.Done():
 			continue
 		}
-		held, err := s.budget.acquire(ctx, h.Size)
+		if paced, ok := archive.(ports.PacedReader); ok {
+			if err := paced.PayAhead(ctx, h.Size); err != nil {
+				<-writers
+				fail(err)
+				break
+			}
+		}
+		held, err := s.budget.acquire(ctx, tenant, h.Size)
 		if err != nil {
 			<-writers
 			continue
 		}
 		body := make([]byte, h.Size)
 		if _, err := io.ReadFull(tr, body); err != nil {
-			s.budget.release(held)
+			s.budget.release(tenant, held)
 			<-writers
 			fail(ar.cause(fmt.Errorf("%w: read member %q: %v", ports.ErrFileArchiveInvalid, h.Name, err)))
 			break
 		}
 		wg.Add(1)
 		go func(name string) {
-			defer func() { s.budget.release(held); <-writers; wg.Done() }()
+			defer func() { s.budget.release(tenant, held); <-writers; wg.Done() }()
 			if err := s.objects.Put(ctx, ref, body, "application/octet-stream", stamped(stamps[name])...); err != nil {
 				fail(fmt.Errorf("store member %s of %s: %w", name, location, err))
 				return
@@ -296,55 +307,109 @@ func (a *archiveReader) end(before int64) error {
 
 // byteBudget is a number of bytes the archives being stored share: a member
 // takes its size from it before it is read and gives it back once stored.
-// Members take it in turn, so a large member waiting for enough of it is not
-// overtaken by smaller ones that come after it.
+// Waiters are served in turn: the tenant holding the least of the budget
+// first, so one tenant's large archives never keep another tenant's waiting
+// behind every member of theirs, and in arrival order within a tenant. The
+// waiter served next waits until enough of the budget is free, so a large
+// member is overtaken only by the members of a tenant that holds less of the
+// budget than its own, never by later members of its own tenant or of one
+// holding as much.
 type byteBudget struct {
-	turn    chan struct{}
 	mu      sync.Mutex
 	limit   int64
 	held    int64
-	changed chan struct{}
+	heldBy  map[string]int64
+	waiting []*budgetWaiter
+}
+
+// budgetWaiter is a member waiting for n bytes of tenant's; granted closes
+// once it holds them.
+type budgetWaiter struct {
+	tenant  string
+	n       int64
+	granted chan struct{}
 }
 
 func newByteBudget(limit int64) *byteBudget {
-	return &byteBudget{turn: make(chan struct{}, 1), limit: limit, changed: make(chan struct{})}
+	return &byteBudget{limit: limit, heldBy: map[string]int64{}}
 }
 
-// acquire takes n bytes of the budget, waiting for its turn and then until
-// they are free, or until ctx ends, and returns how many it took: n, or the
-// whole budget when n is more.
-func (b *byteBudget) acquire(ctx context.Context, n int64) (int64, error) {
+// acquire takes n bytes of the budget for tenant, waiting for its turn and
+// then until they are free, or until ctx ends, and returns how many it took:
+// n, or the whole budget when n is more.
+func (b *byteBudget) acquire(ctx context.Context, tenant string, n int64) (int64, error) {
 	n = min(n, b.limit)
+	b.mu.Lock()
+	w := &budgetWaiter{tenant: tenant, n: n, granted: make(chan struct{})}
+	b.waiting = append(b.waiting, w)
+	// The newcomer may be the one served next, its tenant holding the least.
+	b.serve()
+	b.mu.Unlock()
 	select {
-	case b.turn <- struct{}{}:
+	case <-w.granted:
+		return n, nil
 	case <-ctx.Done():
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		select {
+		case <-w.granted:
+			// Served while it gave up: it gives the bytes back.
+			b.give(tenant, n)
+		default:
+			b.waiting = slices.DeleteFunc(b.waiting, func(o *budgetWaiter) bool { return o == w })
+		}
+		b.serve()
 		return 0, ctx.Err()
 	}
-	defer func() { <-b.turn }()
-	for {
-		b.mu.Lock()
-		if b.held+n <= b.limit {
-			b.held += n
-			b.mu.Unlock()
-			return n, nil
-		}
-		changed := b.changed
-		b.mu.Unlock()
-		select {
-		case <-changed:
-		case <-ctx.Done():
-			return 0, ctx.Err()
-		}
+}
+
+// release gives n bytes of tenant's back to the budget and serves the
+// waiters it lets in.
+func (b *byteBudget) release(tenant string, n int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.give(tenant, n)
+	b.serve()
+}
+
+// take and give count n bytes held by tenant; the caller holds mu.
+func (b *byteBudget) take(tenant string, n int64) {
+	b.held += n
+	b.heldBy[tenant] += n
+}
+
+func (b *byteBudget) give(tenant string, n int64) {
+	b.held -= n
+	if b.heldBy[tenant] -= n; b.heldBy[tenant] <= 0 {
+		delete(b.heldBy, tenant)
 	}
 }
 
-// release gives n bytes back to the budget and wakes every waiter.
-func (b *byteBudget) release(n int64) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.held -= n
-	close(b.changed)
-	b.changed = make(chan struct{})
+// serve grants the budget to waiters in turn while the next one's bytes are
+// free; the caller holds mu.
+func (b *byteBudget) serve() {
+	for len(b.waiting) > 0 {
+		next := b.next()
+		w := b.waiting[next]
+		if b.held+w.n > b.limit {
+			return
+		}
+		b.waiting = slices.Delete(b.waiting, next, next+1)
+		b.take(w.tenant, w.n)
+		close(w.granted)
+	}
+}
+
+// next is the index of the waiter served next: the earliest waiter of the
+// tenant that holds the least of the budget; the caller holds mu.
+func (b *byteBudget) next() int {
+	best := 0
+	for i, w := range b.waiting {
+		if b.heldBy[w.tenant] < b.heldBy[b.waiting[best].tenant] {
+			best = i
+		}
+	}
+	return best
 }
 
 // plainFileName reports whether name names a file in a folder and nothing
