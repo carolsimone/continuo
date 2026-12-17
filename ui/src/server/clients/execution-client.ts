@@ -55,11 +55,13 @@ export interface LogRead {
 }
 
 // ExecutionClient reads execution-controller's internal port: its
-// WorkerQuery service, which lists each worker's connection, serves the
-// live output of the attempts that run, and reads an attempt's full log
-// from the customer's bucket through its worker.
+// WorkerQuery service, which lists each worker's connection and the last
+// result of each of its checks, asks a worker to run its checks again,
+// serves the live output of the attempts that run, and reads an attempt's
+// full log from the customer's bucket through its worker.
 export interface ExecutionClient {
   listWorkers: (request: Record<string, never>) => Promise<any>;
+  runWorkerChecks: (request: { tenant_id: string; worker_id: string }) => Promise<any>;
   watchOutput: (request: WatchOutputRequest) => OutputWatch;
   readLog: (request: ReadLogRequest) => LogRead;
 }
@@ -75,6 +77,13 @@ export function createExecutionClient(address: string, deadlineMs = LIST_WORKERS
     listWorkers: (request) =>
       new Promise((resolve, reject) =>
         stub.listWorkers(request, { deadline: Date.now() + deadlineMs }, (err: any, res: any) =>
+          err ? reject(err) : resolve(res)
+        )
+      ),
+    // A request only records the ask, so it gets the same short deadline.
+    runWorkerChecks: (request) =>
+      new Promise((resolve, reject) =>
+        stub.runWorkerChecks(request, { deadline: Date.now() + deadlineMs }, (err: any, res: any) =>
           err ? reject(err) : resolve(res)
         )
       ),

@@ -146,8 +146,16 @@ message ToWorker {
     // Send the full log of one attempt, which lies in the customer's bucket,
     // with Deliver (kind read_log), for a person who opens it.
     ReadLog read_log = 9;
+    // Run every check again now: a person asked for it on the worker page.
+    RunChecks run_checks = 10;
   }
 }
+
+// RunChecks asks the worker to run every one of its checks again now, the
+// start-up checks and the check of the customer's bucket. The worker answers
+// with CheckResults, once a check starts and again once it ends; a run already
+// going is followed by one more.
+message RunChecks {}
 
 // ReadLog asks the worker for the full log of one attempt: the copy it wrote
 // into the customer's bucket, which the attempt's exit record names
@@ -181,19 +189,42 @@ message Hello {
   // The highest intent number the worker has acted on; every lower one was
   // acted on too.
   uint64 done_up_to = 6;
-  // The results of the worker's start-up checks.
+  // The results of the worker's checks.
   CheckResults checks = 7;
 }
 
 message CheckResults {
-  // True when every start-up check passed and the worker takes work.
+  // True when the worker takes work: every start-up check has passed at once
+  // since the worker started, and the customer's bucket, the policy file and
+  // the clock pass now.
   bool ready = 1;
-  // The first start-up check that failed, empty when none did.
+  // The first check, in the order of the worker_check vocabulary
+  // (pkg/streams/contract.yaml), that keeps the worker from taking work;
+  // empty when the worker is ready.
   string failed_check = 2;
   // The worker's clock minus execution-controller's database clock, as the
   // worker measured it from execution-controller's heartbeats: positive when
   // the worker's clock is ahead. Unset until the worker has measured one.
   google.protobuf.Duration clock_offset = 3;
+  // The last result of each check, in the order of the worker_check
+  // vocabulary.
+  repeated CheckResult results = 4;
+}
+
+// CheckResult is the last result of one of the worker's checks.
+message CheckResult {
+  // The check, a word of the worker_check vocabulary.
+  string check = 1;
+  // True when the check passed the last time it ran.
+  bool passed = 2;
+  // Why the check failed the last time it ran, or why it has not run yet;
+  // empty when it passed. Never a secret: the names of projects, roles,
+  // images and namespaces, and the text Kubernetes or the warehouse gave.
+  string problem = 3;
+  // When the check last ended; unset until it has run once.
+  google.protobuf.Timestamp checked_at = 4;
+  // True while the check runs again.
+  bool running = 5;
 }
 
 message Welcome {

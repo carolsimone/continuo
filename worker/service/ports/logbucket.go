@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 	"io"
 
 	"github.com/carolsimone/continuo/worker/domain/attempt"
@@ -86,20 +87,18 @@ type LogCopies interface {
 	Release(attemptID string)
 }
 
-// Check is a check whose failure makes the worker not ready: it refuses every
-// new Run as not_ready, naming the check and the problem.
+// Check is a check whose failure makes the worker not ready whenever it
+// fails, the check of the customer's bucket (log_bucket): the worker refuses
+// every new Run as not_ready, naming the check and the problem.
 type Check interface {
-	// Name is the check's name in the worker's check results.
-	Name() string
-	// Problem says why the check fails, nil while it passes.
-	Problem() error
-	// Changed receives a value after Problem changes; at most one waits.
+	// Result is the check's last result.
+	Result() checks.Result
+	// Changed receives a value after Result changes; at most one waits.
 	Changed() <-chan struct{}
+	// RunAgain runs the check again now: a person asked for it on the
+	// worker page.
+	RunAgain()
 }
-
-// BucketCheck is the name of the check of the customer's bucket (start-up
-// check 6) in the worker's check results and on its /ready endpoint.
-const BucketCheck = "log_bucket"
 
 // LogReads answers execution-controller's ReadLog: it sends the full log of
 // one attempt from the customer's bucket with answer.

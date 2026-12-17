@@ -76,6 +76,23 @@ describe('createApp gating', () => {
     expect(read.body.workers[0].worker_id).toBe('worker');
   });
 
+  it('oidc mode: only an operator asks a worker to run its checks again', async () => {
+    const store = new SessionStore(new FakeRedis(), 3600, 7200);
+    const viewerSid = await store.create({ userId: 'i|v', email: 'v@c.com', name: 'V', role: 'viewer' });
+    const operatorSid = await store.create({ userId: 'i|o', email: 'o@c.com', name: 'O', role: 'operator' });
+    const asked: any[] = [];
+    const execution = { listWorkers: async () => ({}), runWorkerChecks: async (r: any) => { asked.push(r); return {}; } };
+    const app = createApp(fakeGrpc, fakeGraph, oidcModeAuth(store), undefined, undefined, false, undefined, undefined, undefined, undefined, undefined, false, execution as any);
+    const denied = await request(app).post('/api/workers/default/worker/checks')
+      .set('Cookie', `${SESSION_COOKIE}=${viewerSid}`).set('Origin', 'http://app.local:8090');
+    expect(denied.status).toBe(403);
+    expect(asked).toEqual([]);
+    const done = await request(app).post('/api/workers/default/worker/checks')
+      .set('Cookie', `${SESSION_COOKIE}=${operatorSid}`).set('Origin', 'http://app.local:8090');
+    expect(done.status).toBe(202);
+    expect(asked).toEqual([{ tenant_id: 'default', worker_id: 'worker' }]);
+  });
+
   it('mounts /api/v1 behind the guard', async () => {
     const store = new SessionStore(new FakeRedis(), 3600, 7200);
     const app = createApp(fakeGrpc, fakeGraph, oidcModeAuth(store));

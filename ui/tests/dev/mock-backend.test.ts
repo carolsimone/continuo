@@ -65,7 +65,7 @@ describe('the mock of the ui API', () => {
     ]);
   });
 
-  it('serves the workers page: a connected worker, a disconnected one and one whose lease ran out', async () => {
+  it('serves the workers page: a connected worker, one not ready, a disconnected one and one whose lease ran out', async () => {
     const res = await request(app).get('/api/workers');
     expect(res.status).toBe(200);
     expect(res.body.read_at).toBe('2026-12-05T12:00:00.000Z');
@@ -74,11 +74,23 @@ describe('the mock of the ui API', () => {
     ]);
     expect(rows).toEqual([
       ['acme', 'analytics', true, null, 0.4, 0],
+      ['acme', 'reporting', true, null, -0.2, 0],
       ['acme', 'finance', false, '2026-12-05T11:20:00.000Z', null, 0],
       ['globex', 'warehouse', false, null, -12.3, 1],
     ]);
     expect(res.body.workers[0].version).toBe('0.27.0');
     expect(res.body.workers[0].held_by_instance).toBe('execution-controller-0');
+    expect(res.body.workers[0].checks.every((c: any) => c.passed)).toBe(true);
+    expect([res.body.workers[1].ready, res.body.workers[1].failed_check]).toEqual([false, 'warehouse']);
+    expect(res.body.workers[1].checks.find((c: any) => c.check === 'warehouse').problem).toContain('do not share the candidate schemas');
+  });
+
+  it('runs a worker\'s checks again, and answers 404 for a worker it does not hold', async () => {
+    const before = (await request(app).get('/api/workers')).body.workers[0].checks[0].checked_at;
+    expect((await request(app).post('/api/workers/acme/analytics/checks')).status).toBe(202);
+    const after = (await request(app).get('/api/workers')).body.workers[0].checks[0].checked_at;
+    expect(new Date(after).getTime()).toBeGreaterThan(new Date(before).getTime());
+    expect((await request(app).post('/api/workers/acme/nobody/checks')).status).toBe(404);
   });
 
   it('serves a running attempt\'s live output: its start, then a line at a time, from a cursor too', async () => {

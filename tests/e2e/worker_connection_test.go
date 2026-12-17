@@ -43,6 +43,25 @@ func waitForWorkerConnected(t *testing.T, ctx context.Context, clients *testClie
 	return last
 }
 
+// waitForWorkerReady waits until the worker holds its lease and reports
+// itself ready: a worker pod that just started takes work only once its first
+// run of the start-up checks passed, which starts check Jobs, so a test that
+// restarted the worker waits for this before it, or the next test, starts
+// work.
+func waitForWorkerReady(t *testing.T, ctx context.Context, clients *testClients, timeout time.Duration) workerLease {
+	t.Helper()
+	var last workerLease
+	pollUntilDescribed(t, ctx, timeout, time.Second, func() (bool, error) {
+		l, err := readWorkerLease(ctx, clients)
+		if err != nil {
+			return false, err
+		}
+		last = l
+		return l.HeldBy.Valid && l.ValidUntilFuture && l.Ready, nil
+	}, func() string { return "the worker never reported itself ready: " + last.String() })
+	return last
+}
+
 // TestE2E_Worker_RegistersConnectsAndKeepsItsIdentity proves the worker
 // connection on a fresh install, with no Jobs:
 //
@@ -72,6 +91,7 @@ func TestE2E_Worker_RegistersConnectsAndKeepsItsIdentity(t *testing.T) {
 	cert := workerCertificate(t, ctx)
 	require.NotEmpty(t, cert, "the worker keeps its certificate in worker-identity")
 
+	workerReadyWhenDone(t)
 	out, err := kubectlOut(ctx, "delete", "pod", "-l", "app=worker", "--wait=true")
 	require.NoError(t, err, out)
 	reconnected := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)

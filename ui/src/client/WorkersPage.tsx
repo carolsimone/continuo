@@ -1,10 +1,10 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import PageHeader from './PageHeader';
 import { readJson } from './read-json';
 import { formatDate } from './detail-page-helpers';
-import { clockOffsetOff, clockOffsetText, versionText } from './worker-helpers';
-import type { WorkerDTO, WorkersResponse } from './types';
+import { checkLabel, checkState, clockOffsetOff, clockOffsetText, isStartUpCheck, isWatched, versionText } from './worker-helpers';
+import type { WorkerCheckDTO, WorkerDTO, WorkersResponse } from './types';
 
 // How often the page reads the workers again.
 const POLL_MS = 10_000;
@@ -36,6 +36,108 @@ function Facts({ items }: { items: string[] }) {
   );
 }
 
+// STATE_PILL is the pill class of each state a check shows.
+const STATE_PILL: Record<string, string> = {
+  Passed: 'pill-sm--succeeded',
+  Failed: 'pill-sm--failed',
+  Running: 'pill-sm--running',
+  'Not run yet': 'pill-sm--muted',
+};
+
+// CheckRow is one check of a worker: its name, its state, when it last ended
+// and, when it failed, why, cut to one line with a toggle to read it whole.
+function CheckRow({ check: c }: { check: WorkerCheckDTO }) {
+  const [open, setOpen] = useState(false);
+  const watched = isWatched(c.check);
+  const state = checkState(c, watched);
+  let when = c.checked_at ? formatDate(c.checked_at) : 'never';
+  if (watched) when = 'watched';
+  return (
+    <tr className="worker-check">
+      <td>{checkLabel(c.check)}</td>
+      <td><span className={`pill-sm ${STATE_PILL[state]}`}>{state}</span></td>
+      <td className="nodes-ts">{when}</td>
+      <td className="nodes-reason">
+        {c.problem ? (
+          <>
+            <span className={open ? 'nodes-error-full nodes-error-full--visible' : 'nodes-error-short'} title={c.problem}>{c.problem}</span>
+            {' '}
+            <button type="button" className="btn btn--compact btn--secondary" onClick={() => setOpen(!open)}>{open ? 'less' : 'more'}</button>
+          </>
+        ) : <span className="nodes-dash">—</span>}
+      </td>
+    </tr>
+  );
+}
+
+// RecheckButton asks the worker to run every check again: Asking… while the
+// request goes, Asked for 3 s once execution-controller recorded it, and the
+// error below the row when it did not.
+function RecheckButton({ worker: w }: { worker: WorkerDTO }) {
+  const [state, setState] = useState<'idle' | 'loading' | 'success'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const ask = async () => {
+    setState('loading');
+    setError(null);
+    try {
+      const r = await fetch(`/api/workers/${encodeURIComponent(w.tenant_id)}/${encodeURIComponent(w.worker_id)}/checks`, { method: 'POST' });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(body.error || `the request was refused (${r.status})`);
+      }
+      setState('success');
+      timer.current = setTimeout(() => setState('idle'), 3000);
+    } catch (e: any) {
+      setState('idle');
+      setError(e.message);
+    }
+  };
+  const label = { idle: '↻ Run checks again', loading: 'Asking…', success: 'Asked' }[state];
+  return (
+    <>
+      <div className="worker-card__actions">
+        <button type="button" className={`btn btn--secondary${state === 'loading' ? ' is-loading' : ''}${state === 'success' ? ' is-success' : ''}`}
+          disabled={state === 'loading'} onClick={ask}
+          title={w.connected ? 'The worker runs every check again now; the results show here within a minute'
+            : 'The worker runs every check again when it next connects'}>
+          {label}
+        </button>
+      </div>
+      {error && (
+        <div className="info-strip info-strip--error">
+          <span className="info-strip__icon" aria-hidden="true">⚠</span>Could not ask the worker to run its checks again: {error}
+        </div>
+      )}
+    </>
+  );
+}
+
+// readiness is the notice of a worker's checks: one that keeps it from work
+// names the check and its problem, and a start-up check that failed after the
+// worker was ready says the worker still takes work.
+function Readiness({ worker: w }: { worker: WorkerDTO }) {
+  if (!w.ready) {
+    const failed = (w.checks ?? []).find((c) => c.check === w.failed_check);
+    const why = failed?.problem ? `: ${failed.problem}` : '';
+    return (
+      <div className="info-strip info-strip--warning">
+        <span className="info-strip__icon" aria-hidden="true">⚠</span>
+        Takes no work: check {checkLabel(w.failed_check)} failed{why}. Runs sent to it fail worker_not_ready and are tried again.
+      </div>
+    );
+  }
+  const failed = (w.checks ?? []).filter((c) => !c.passed && !c.running && isStartUpCheck(c.check));
+  if (failed.length === 0) return null;
+  return (
+    <div className="info-strip info-strip--warning">
+      <span className="info-strip__icon" aria-hidden="true">⚠</span>
+      {failed.map((c) => checkLabel(c.check)).join(', ')} failed when checked again. The worker still takes work; a Job that meets the same problem fails on its own.
+    </div>
+  );
+}
+
 function WorkerCard({ worker: w }: { worker: WorkerDTO }) {
   const offsetOff = clockOffsetOff(w.clock_offset_seconds);
   const details = [
@@ -51,9 +153,26 @@ function WorkerCard({ worker: w }: { worker: WorkerDTO }) {
         <span className={`pill-sm ${w.connected ? 'pill-sm--succeeded' : 'pill-sm--failed'}`}>
           {w.connected ? 'Connected' : 'Disconnected'}
         </span>
+        {w.connected && (
+          <span className={`pill-sm ${w.ready ? 'pill-sm--succeeded' : 'pill-sm--failed'}`} title="whether the worker takes work">
+            {w.ready ? 'Ready' : 'Not ready'}
+          </span>
+        )}
       </div>
       <Facts items={connectionFacts(w)} />
       <Facts items={details} />
+      {w.connected && <Readiness worker={w} />}
+      {(w.checks ?? []).length > 0 && (
+        <table className="nodes-table worker-checks">
+          <thead>
+            <tr><th>Check</th><th>Result</th><th>Last run</th><th>Problem</th></tr>
+          </thead>
+          <tbody>
+            {w.checks.map((c) => <CheckRow key={c.check} check={c} />)}
+          </tbody>
+        </table>
+      )}
+      <RecheckButton worker={w} />
       {offsetOff && (
         <div className="info-strip info-strip--warning">
           <span className="info-strip__icon" aria-hidden="true">⚠</span>
@@ -72,8 +191,9 @@ function WorkerCard({ worker: w }: { worker: WorkerDTO }) {
 
 // WorkersPage lists each worker's connection as execution-controller records
 // it: connected or since when not, from which address, its version, its clock
-// offset and the instance holding its connection. It reads them again every
-// 10 s.
+// offset and the instance holding its connection, whether it takes work, and
+// the last result of each of its checks, with a button that asks it to run
+// them again. It reads them again every 10 s.
 export default function WorkersPage() {
   const navigate = useNavigate();
   const [workers, setWorkers] = useState<WorkerDTO[]>([]);

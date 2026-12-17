@@ -1,7 +1,8 @@
 # The worker, as the chart installs it: one replica, the Recreate strategy,
 # and a ServiceAccount whose Role reaches its two Secrets and its policy
-# ConfigMap (worker-policy.yaml), each by name, and the Jobs it runs attempts
-# in, their pods and the pods' logs.
+# ConfigMap (worker-policy.yaml), each by name, the Jobs it runs attempts and
+# its checks in, their pods and the pods' logs, and the namespace's
+# ResourceQuotas.
 # scripts/worker-pki.sh creates the Secrets. Its connection to the compose
 # execution-controller tunnels through the forward proxy worker-proxy, a
 # compose service whose tunnelling port is published on the docker bridge's
@@ -52,6 +53,10 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["continuo-worker-policy"]
     verbs: ["get", "list", "watch"]
+  # The namespace's ResourceQuotas, which the quota check reads.
+  - apiGroups: [""]
+    resources: ["resourcequotas"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -164,6 +169,13 @@ spec:
               value: "localhost:5001/continuo-dbt:latest"
             - name: CONTINUO_IMAGES
               value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0"
+            # The validation runtime the start-up checks run: the images
+            # check pulls it, and the warehouse check signs in with it with
+            # each project's login. The engine is the compose Postgres's.
+            - name: VALIDATION_IMAGE
+              value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0"
+            - name: WAREHOUSE_ENGINE
+              value: "postgres"
             # Every image a Job of the e2e runs lies in the local registry.
             - name: WORKER_ALLOWED_IMAGES
               value: "localhost:5001"

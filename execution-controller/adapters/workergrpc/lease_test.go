@@ -19,6 +19,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/execution-controller/adapters/workergrpc"
+	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
@@ -27,6 +28,7 @@ import (
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // connect opens a control stream showing cert, says Hello for workerID and
@@ -374,4 +376,66 @@ func TestTheCertificateIsRenewedOnTheConnection(t *testing.T) {
 	assert.Equal(t, "worker", renewed.Subject.CommonName)
 	assert.Equal(t, []string{"default"}, renewed.Subject.Organization)
 	assert.Equal(t, "default", issued.GetTenantId())
+}
+
+// A person's request that a worker run its checks again reaches the worker
+// at once as RunChecks, through the request's notification; the results the
+// worker then reports are stored, each check's with its time.
+func TestACheckRequestReachesTheWorkerAndItsNewResultsAreStored(t *testing.T) {
+	db, cleanup := ectest.SetupPostgres(t)
+	t.Cleanup(cleanup)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	waker, err := pkgoutbox.NewPostgresWaker(ctx, pkgconfig.LoadPostgres(&pkgconfig.Validator{}).DSN, postgres.WorkerCheckRequestsChannel, logger)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = waker.Close() })
+	requests := postgres.NewWorkerCheckRequests(db)
+	h := serve(t, db, newWorkerPKI(t), "ec-test", "", []workerconn.Option{workerconn.WithCheckRequests(requests, waker)})
+	runDone := make(chan struct{})
+	go func() { _ = h.sessions.Run(ctx); close(runDone) }()
+	t.Cleanup(func() { cancel(); <-runDone })
+	cert := h.register(t, "worker")
+	stream, _, _ := h.connect(t, cert, "worker")
+	require.NoError(t, stream.Send(snapshotDone()))
+
+	require.NoError(t, requests.Request(ctx, domain.Identity{TenantID: "default", WorkerID: "worker"}))
+	got := make(chan *workerv1.ToWorker, 16)
+	go func() {
+		for {
+			m, err := stream.Recv()
+			if err != nil {
+				return
+			}
+			got <- m
+		}
+	}()
+	deadline := time.After(5 * time.Second)
+	for found := false; !found; {
+		select {
+		case m := <-got:
+			found = m.GetRunChecks() != nil
+		case <-deadline:
+			t.Fatal("RunChecks never reached the worker")
+		}
+	}
+
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Checks{Checks: &workerv1.CheckResults{
+		Ready: true, Results: []*workerv1.CheckResult{
+			{Check: "kubernetes_permissions", Passed: true, CheckedAt: timestamppb.New(at)},
+			{Check: "warehouse", Problem: "the login of sales (warehouse) cannot reach the warehouse", CheckedAt: timestamppb.New(at)},
+			{Check: "no_such_check", Passed: true},
+			{Check: "warehouse", Passed: true, CheckedAt: timestamppb.New(at)},
+		}}}}))
+	require.Eventually(t, func() bool {
+		statuses, _, err := postgres.NewWorkerConnectionRepository(db).Statuses(ctx)
+		return err == nil && len(statuses) == 1 && len(statuses[0].Checks) == 2
+	}, 5*time.Second, 20*time.Millisecond, "the reported checks were never stored")
+	statuses, _, err := postgres.NewWorkerConnectionRepository(db).Statuses(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []domain.CheckResult{
+		{Check: model.WorkerCheckKubernetesPermissions, Passed: true, CheckedAt: at},
+		{Check: model.WorkerCheckWarehouse, Problem: "the login of sales (warehouse) cannot reach the warehouse", CheckedAt: at},
+	}, statuses[0].Checks, "a check of no worker_check word, and a second result of a check, are left out")
 }

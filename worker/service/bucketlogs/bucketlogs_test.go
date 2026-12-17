@@ -3,6 +3,7 @@ package bucketlogs_test
 import (
 	"context"
 	"errors"
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"log/slog"
 	"strings"
 	"testing"
@@ -11,7 +12,6 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/service/bucketlogs"
-	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/carolsimone/continuo/worker/service/ports/logbuckettest"
 	"github.com/carolsimone/continuo/worker/service/ports/logfollowertest"
 	"github.com/carolsimone/continuo/worker/service/ports/spooltest"
@@ -137,9 +137,11 @@ func TestABucketThatRefusesWritesKeepsTheLogOnDiskUntilItTakesThem(t *testing.T)
 	assert.Equal(t, "s3://acme-logs/continuo/"+key, loc)
 	assert.False(t, complete, "the bucket holds no copy")
 	assert.True(t, r.spool.Holds(key), "the worker's disk holds it")
-	assert.Equal(t, ports.BucketCheck, r.s.Name())
+	result := r.s.Result()
+	assert.Equal(t, model.WorkerCheckLogBucket, result.Check)
+	assert.False(t, result.Passed)
+	assert.Contains(t, result.Problem, "AccessDenied")
 	require.Error(t, r.s.Problem())
-	assert.Contains(t, r.s.Problem().Error(), "AccessDenied")
 
 	r.bucket.Mend()
 	r.run(t)
@@ -147,6 +149,35 @@ func TestABucketThatRefusesWritesKeepsTheLogOnDiskUntilItTakesThem(t *testing.T)
 	obj, _ := r.bucket.Object(key)
 	assert.Equal(t, "first line\nlast line\n", obj)
 	require.Eventually(t, func() bool { return !r.spool.Holds(key) && r.s.Problem() == nil }, wait, time.Millisecond)
+}
+
+// A person who asks for the checks again gets the bucket check run again at
+// once, though it passes: its time moves and the change is signalled.
+func TestTheBucketCheckRunsAgainWhenAsked(t *testing.T) {
+	r := newRig(t)
+	r.run(t)
+	require.Eventually(t, func() bool { return r.s.Result().Passed }, wait, time.Millisecond)
+	first := r.s.Result().CheckedAt
+	drainChanged(r.s)
+	r.s.RunAgain()
+	require.Eventually(t, func() bool { return r.s.Result().CheckedAt.After(first) }, wait, time.Millisecond)
+	assert.True(t, r.s.Result().Passed)
+	select {
+	case <-r.s.Changed():
+	case <-time.After(wait):
+		t.Fatal("a check that ran again was not signalled")
+	}
+}
+
+// drainChanged empties the service's change signal.
+func drainChanged(s *bucketlogs.Service) {
+	for {
+		select {
+		case <-s.Changed():
+		default:
+			return
+		}
+	}
 }
 
 // A bucket that stops taking writes while a container prints: the upload is

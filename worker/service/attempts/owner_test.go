@@ -587,6 +587,8 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 	set(&base.DeadlineGrace, cfg.DeadlineGrace)
 	set(&base.StopWarn, cfg.StopWarn)
 	set(&base.StopPoll, cfg.StopPoll)
+	set(&base.FirstChecksWait, cfg.FirstChecksWait)
+	set(&base.StartByMargin, cfg.StartByMargin)
 	if cfg.CreateTries > 0 {
 		base.CreateTries = cfg.CreateTries
 	}

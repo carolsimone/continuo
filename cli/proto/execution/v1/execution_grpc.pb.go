@@ -19,9 +19,10 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	WorkerQuery_ListWorkers_FullMethodName = "/execution.v1.WorkerQuery/ListWorkers"
-	WorkerQuery_WatchOutput_FullMethodName = "/execution.v1.WorkerQuery/WatchOutput"
-	WorkerQuery_ReadLog_FullMethodName     = "/execution.v1.WorkerQuery/ReadLog"
+	WorkerQuery_ListWorkers_FullMethodName     = "/execution.v1.WorkerQuery/ListWorkers"
+	WorkerQuery_RunWorkerChecks_FullMethodName = "/execution.v1.WorkerQuery/RunWorkerChecks"
+	WorkerQuery_WatchOutput_FullMethodName     = "/execution.v1.WorkerQuery/WatchOutput"
+	WorkerQuery_ReadLog_FullMethodName         = "/execution.v1.WorkerQuery/ReadLog"
 )
 
 // WorkerQueryClient is the client API for WorkerQuery service.
@@ -38,6 +39,13 @@ type WorkerQueryClient interface {
 	// removed (a removed worker is cut off on purpose), ordered by tenant and
 	// worker id.
 	ListWorkers(ctx context.Context, in *ListWorkersRequest, opts ...grpc.CallOption) (*ListWorkersResponse, error)
+	// RunWorkerChecks asks the worker to run every one of its checks again, for
+	// a person on the worker page: the execution-controller instance that holds
+	// the worker's lease sends it RunChecks, now or when it next connects, and
+	// the worker reports the new results, which ListWorkers then shows. It
+	// answers NOT_FOUND for a worker execution-controller has never seen, or
+	// one that was removed, and INVALID_ARGUMENT for an empty tenant or worker.
+	RunWorkerChecks(ctx context.Context, in *RunWorkerChecksRequest, opts ...grpc.CallOption) (*RunWorkerChecksResponse, error)
 	// WatchOutput sends the live output of one production attempt, found by its
 	// task and attempt number: first every entry the live buffer holds after
 	// the cursor `after` (all of them when it is empty), then each new entry as
@@ -77,6 +85,16 @@ func (c *workerQueryClient) ListWorkers(ctx context.Context, in *ListWorkersRequ
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListWorkersResponse)
 	err := c.cc.Invoke(ctx, WorkerQuery_ListWorkers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workerQueryClient) RunWorkerChecks(ctx context.Context, in *RunWorkerChecksRequest, opts ...grpc.CallOption) (*RunWorkerChecksResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RunWorkerChecksResponse)
+	err := c.cc.Invoke(ctx, WorkerQuery_RunWorkerChecks_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +153,13 @@ type WorkerQueryServer interface {
 	// removed (a removed worker is cut off on purpose), ordered by tenant and
 	// worker id.
 	ListWorkers(context.Context, *ListWorkersRequest) (*ListWorkersResponse, error)
+	// RunWorkerChecks asks the worker to run every one of its checks again, for
+	// a person on the worker page: the execution-controller instance that holds
+	// the worker's lease sends it RunChecks, now or when it next connects, and
+	// the worker reports the new results, which ListWorkers then shows. It
+	// answers NOT_FOUND for a worker execution-controller has never seen, or
+	// one that was removed, and INVALID_ARGUMENT for an empty tenant or worker.
+	RunWorkerChecks(context.Context, *RunWorkerChecksRequest) (*RunWorkerChecksResponse, error)
 	// WatchOutput sends the live output of one production attempt, found by its
 	// task and attempt number: first every entry the live buffer holds after
 	// the cursor `after` (all of them when it is empty), then each new entry as
@@ -172,6 +197,9 @@ type UnimplementedWorkerQueryServer struct{}
 
 func (UnimplementedWorkerQueryServer) ListWorkers(context.Context, *ListWorkersRequest) (*ListWorkersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListWorkers not implemented")
+}
+func (UnimplementedWorkerQueryServer) RunWorkerChecks(context.Context, *RunWorkerChecksRequest) (*RunWorkerChecksResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RunWorkerChecks not implemented")
 }
 func (UnimplementedWorkerQueryServer) WatchOutput(*WatchOutputRequest, grpc.ServerStreamingServer[OutputEvent]) error {
 	return status.Error(codes.Unimplemented, "method WatchOutput not implemented")
@@ -218,6 +246,24 @@ func _WorkerQuery_ListWorkers_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkerQuery_RunWorkerChecks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RunWorkerChecksRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerQueryServer).RunWorkerChecks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkerQuery_RunWorkerChecks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerQueryServer).RunWorkerChecks(ctx, req.(*RunWorkerChecksRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _WorkerQuery_WatchOutput_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(WatchOutputRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -250,6 +296,10 @@ var WorkerQuery_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListWorkers",
 			Handler:    _WorkerQuery_ListWorkers_Handler,
+		},
+		{
+			MethodName: "RunWorkerChecks",
+			Handler:    _WorkerQuery_RunWorkerChecks_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

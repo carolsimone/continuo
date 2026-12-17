@@ -36,7 +36,7 @@ It provides:
   ui holds the GitHub App write credential, reads each changed file's corrected content from S3, and records the PR result back to agent-remediation over gRPC.
   Each pull request's `pr_state` is rendered as a chip — `merged` green and `rejected` red (terminal outcomes mirrored from GitHub by agent-remediation's PR-outcome reconciler), `open` indigo, `opening` and `failed` grey — prefixed by its owning project in small muted type when the fix is split across projects; a group's chips share one wrapping row so a fix split across many projects stays one compact cell.
   The release detail page carries a lightweight back-link to any associated fix.
-- a workers page (`/workers`, a **Workers** button in the dashboard header): one card per worker that is not removed, with its connection, read from `execution-controller`'s internal port through `GET /api/workers`
+- a workers page (`/workers`, a **Workers** button in the dashboard header): one card per worker that is not removed, with its connection, whether it takes work and the last result of each of its checks, read from `execution-controller`'s internal port through `GET /api/workers`, and a button that asks the worker to run its checks again (`POST /api/workers/:tenant/:worker/checks`)
 - a live output panel on the node's page and in the run's view: while an attempt runs, what its containers print, line by line, with its progress (accepted, each container started and ended) and whether its worker's connection is down, relayed over `/ws/attempt-output` from `execution-controller`'s internal port (`WatchOutput`)
 - a chat panel backed by `/ws/chat` (enabled only when `CHAT_BRIDGE_ENABLED=true`): an operator-only WebSocket (WS) endpoint that relays browser messages over a bidirectional gRPC stream to `agent-chat`, which runs the LLM (Large Language Model) tool-use loop; the WebSocket upgrade is operator-only and the endpoint is gated off by default
 
@@ -544,7 +544,8 @@ The Create PR route requires the GitHub App to be provisioned (`GITHUB_APP_ID`, 
 
 | Route | Method | Auth | Backend |
 |---|---|---|---|
-| `/api/workers` | GET | authenticated (viewer or operator) | `ListWorkers` → execution-controller's internal port (`execution.v1.WorkerQuery`). Responds `{ workers, read_at }`, each worker `{ tenant_id, worker_id, connected, connected_since, disconnected_since, from_address, version, clock_offset_seconds, held_by_instance, ready, failed_check, takeovers, renewed_at }`: timestamps as ISO strings or `null`, `takeovers` a number, and `clock_offset_seconds` `null` until the worker reported one. A gRPC failure is answered through `sendGrpcError`. |
+| `/api/workers` | GET | authenticated (viewer or operator) | `ListWorkers` → execution-controller's internal port (`execution.v1.WorkerQuery`). Responds `{ workers, read_at }`, each worker `{ tenant_id, worker_id, connected, connected_since, disconnected_since, from_address, version, clock_offset_seconds, held_by_instance, ready, failed_check, takeovers, renewed_at, checks }`: timestamps as ISO strings or `null`, `takeovers` a number, `clock_offset_seconds` `null` until the worker reported one, and `checks` each check's `{ check, passed, problem, checked_at, running }`, `checked_at` `null` while it has not run. A gRPC failure is answered through `sendGrpcError`. |
+| `/api/workers/:tenant/:worker/checks` | POST | operator | `RunWorkerChecks` → execution-controller's internal port: records a request that the worker run every check again, which the instance holding its lease sends it now or at its next connection. Responds 202 `{ requested: true }`; `NOT_FOUND` (a worker execution-controller does not know) is 404, any other gRPC failure answered through `sendGrpcError`. |
 
 #### WebSockets
 
@@ -626,6 +627,7 @@ WebSocket frames are translated to `ClientEvent` proto messages on the request s
 | Method | Route that calls it |
 |---|---|
 | `ListWorkers` (a 5-second deadline, shorter than the page's 10-second poll) | `GET /api/workers` |
+| `RunWorkerChecks` (a 5-second deadline) | `POST /api/workers/:tenant/:worker/checks` |
 | `WatchOutput` (server streaming, no deadline: it lasts while the attempt runs and the viewer stays; cancelled when the socket closes) | `/ws/attempt-output` |
 | `ReadLog` (server streaming, no deadline of its own: execution-controller ends it when the worker does not answer; cancelled when the reader leaves) | `GET /api/attempts/:taskId/:attempt/log`, `GET /api/attempts/:attemptId/log` |
 
@@ -749,7 +751,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
 | Release check leg logs | continuo's copy of a failed node's log in S3 (via `dbt_log_uri` from per-node results); a node with none but an `attempt_id` through `ReadLog`, from the customer's bucket |
 | Remediation fixes (list + detail, incl. PR state) | `agent-remediation.ListFixes` / `GetFix` |
 | Every changed file's corrected content, for PR creation | S3 (one `GetObject` per edit's `content_uri`, from the claim's `edits` list) |
-| Every worker's connection (connected or disconnected since, source address, version, clock offset, the instance holding it, takeovers) | `execution-controller.ListWorkers` (internal port) |
+| Every worker's connection (connected or disconnected since, source address, version, clock offset, the instance holding it, takeovers), whether it takes work and each check's last result | `execution-controller.ListWorkers` (internal port) |
 | Login session records | Redis `continuo:uisession:<id>` keys (oidc mode) |
 
 ## What It Writes
@@ -1001,6 +1003,9 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   Tick it to let the load drop it.") and sends the ticked ones as `acknowledged_dependents`.
 - `RunSourcePickerDialog`: modal for choosing `metadata_source` (`latest` or `release_of_run`) before calling `POST /api/nodes/:project/:schema/:table/run` with the page's selected `operation` (for Full refresh, the pick opens `FullRefreshConfirmDialog` before anything is sent)
 - `WorkersPage` (route `/workers`, opened by the **Workers** button in the dashboard header, since the dashboard keeps five tabs): reads `GET /api/workers` on load and every 10 s and shows one card per worker (`worker-helpers.ts` words each line): the worker id and tenant with a Connected or Disconnected pill; `Connected since <time> · from <address>`, `Disconnected since <time>` (with `· last from <address>`), or `No working connection · lease last renewed <time>` when the instance that held the connection stopped renewing it; the version (`not a release build` when empty); the clock offset (`<n> s ahead of continuo`, `<n> s behind continuo`, `in step with continuo` under 0.05 s, `not reported yet`); and the instance holding the connection.
+  A connected worker carries a Ready or Not ready pill; a worker that takes no work shows a warning strip naming the check and its problem (`Takes no work: check Warehouse logins failed: …`), and one whose start-up check failed again while it takes work a strip saying it still takes work.
+  A table lists each check (`checkLabel` words it: Kubernetes permissions, Images, Warehouse logins, Namespace quota, Customer bucket, Policy file, Clock) with its state (`Passed`, `Failed`, `Running`, `Not run yet`), when it last ran (`watched` for the policy file and the clock, `never` before a run) and its problem, cut to one line with a `more` toggle.
+  The `↻ Run checks again` button posts `POST /api/workers/:tenant/:worker/checks` (`Asking…`, then `Asked` for 3 s); a refusal, such as a viewer's 403, shows as an error strip below it.
   A disconnected worker's card has a red rail, a clock offset over 10 s either way and any takeover show as warning strips, and a failed read shows as an error strip; an empty list says `No worker has connected yet.`
 - `RemediationPage`: the Remediation tab surface.
   Lists all fixes from `/api/remediation/fixes`, grouped by (release, round) as described under the Remediation tab above; each try row is expandable to a detail card showing diff, rationale, confidence, `source_resolved`, and origin (release + the nodes the try resolves).

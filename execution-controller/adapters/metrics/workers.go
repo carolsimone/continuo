@@ -27,13 +27,16 @@ type WorkerCollector struct {
 	takeovers   *prometheus.Desc
 	clockOffset *prometheus.Desc
 	refusals    *prometheus.Desc
+	ready       *prometheus.Desc
+	check       *prometheus.Desc
 }
 
 // NewWorkerCollector registers the workers' series on reg, read through
 // source: continuo_worker_connected, continuo_worker_disconnects_total,
 // continuo_worker_offline_seconds, continuo_worker_lease_age_seconds,
-// continuo_worker_takeovers_total, continuo_worker_clock_offset_seconds and
-// continuo_worker_refused_attempts_total.
+// continuo_worker_takeovers_total, continuo_worker_clock_offset_seconds,
+// continuo_worker_refused_attempts_total, continuo_worker_ready and
+// continuo_worker_check.
 func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatusReader) *WorkerCollector {
 	labels := []string{"tenant", "worker"}
 	c := &WorkerCollector{source: source,
@@ -52,6 +55,12 @@ func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatus
 		refusals: prometheus.NewDesc("continuo_worker_refused_attempts_total",
 			"Attempts the worker refused, by the worker_refusal word of the rule, counted when execution-controller stored the refused exit record.",
 			[]string{"tenant", "worker", "rule"}, nil),
+		ready: prometheus.NewDesc("continuo_worker_ready",
+			"1 while the worker reports itself ready (it takes work: every start-up check has passed at once since it started, and its bucket, policy file and clock pass), 0 otherwise, as it last reported on its current or last connection.",
+			labels, nil),
+		check: prometheus.NewDesc("continuo_worker_check",
+			"The last result of each of the worker's checks, as it last reported it: 1 passed, 0 failed or not run yet.",
+			[]string{"tenant", "worker", "check"}, nil),
 	}
 	reg.Register(c)
 	return c
@@ -59,7 +68,7 @@ func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatus
 
 // Describe sends the descriptors of every workers' series.
 func (c *WorkerCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{c.connected, c.disconnects, c.offline, c.leaseAge, c.takeovers, c.clockOffset, c.refusals} {
+	for _, d := range []*prometheus.Desc{c.connected, c.disconnects, c.offline, c.leaseAge, c.takeovers, c.clockOffset, c.refusals, c.ready, c.check} {
 		ch <- d
 	}
 }
@@ -97,6 +106,18 @@ func (c *WorkerCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 		if s.ClockOffset.Known {
 			ch <- prometheus.MustNewConstMetric(c.clockOffset, prometheus.GaugeValue, s.ClockOffset.Seconds, tenant, worker)
+		}
+		ready := 0.0
+		if s.Ready {
+			ready = 1
+		}
+		ch <- prometheus.MustNewConstMetric(c.ready, prometheus.GaugeValue, ready, tenant, worker)
+		for _, res := range s.Checks {
+			passed := 0.0
+			if res.Passed {
+				passed = 1
+			}
+			ch <- prometheus.MustNewConstMetric(c.check, prometheus.GaugeValue, passed, tenant, worker, string(res.Check))
 		}
 	}
 }

@@ -17,6 +17,14 @@ service WorkerQuery {
   // worker id.
   rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
 
+  // RunWorkerChecks asks the worker to run every one of its checks again, for
+  // a person on the worker page: the execution-controller instance that holds
+  // the worker's lease sends it RunChecks, now or when it next connects, and
+  // the worker reports the new results, which ListWorkers then shows. It
+  // answers NOT_FOUND for a worker execution-controller has never seen, or
+  // one that was removed, and INVALID_ARGUMENT for an empty tenant or worker.
+  rpc RunWorkerChecks(RunWorkerChecksRequest) returns (RunWorkerChecksResponse);
+
   // WatchOutput sends the live output of one production attempt, found by its
   // task and attempt number: first every entry the live buffer holds after
   // the cursor `after` (all of them when it is empty), then each new entry as
@@ -46,6 +54,13 @@ service WorkerQuery {
 }
 
 message ListWorkersRequest {}
+
+message RunWorkerChecksRequest {
+  string tenant_id = 1;
+  string worker_id = 2;
+}
+
+message RunWorkerChecksResponse {}
 
 message ListWorkersResponse {
   repeated Worker workers = 1;
@@ -84,7 +99,7 @@ message Worker {
   // connection; empty while none does.
   string held_by_instance = 10;
   // The readiness the worker reported on its current or last connection, and
-  // the first start-up check that failed, empty when none did.
+  // the first check that keeps it from taking work, empty while it is ready.
   bool ready = 11;
   string failed_check = 12;
   // How many times a connection of the worker kept sending messages after a
@@ -92,6 +107,25 @@ message Worker {
   uint64 takeovers = 13;
   // When the worker's lease was last taken or renewed.
   google.protobuf.Timestamp renewed_at = 14;
+  // The last result of each of the worker's checks, as it reported them on
+  // its current or last connection, in the order of the worker_check
+  // vocabulary; none before it reported any.
+  repeated WorkerCheck checks = 15;
+}
+
+// WorkerCheck is the last result of one of a worker's checks.
+message WorkerCheck {
+  // The check, a word of the worker_check vocabulary.
+  string check = 1;
+  // True when the check passed the last time it ran.
+  bool passed = 2;
+  // Why the check failed, or why it has not run yet; empty when it passed.
+  string problem = 3;
+  // When the check last ended; unset until it ran once, and for the policy
+  // file and the clock, which the worker watches rather than runs.
+  google.protobuf.Timestamp checked_at = 4;
+  // True while the check runs again.
+  bool running = 5;
 }
 
 message WatchOutputRequest {

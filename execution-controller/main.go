@@ -478,11 +478,27 @@ func main() {
 		os.Exit(1)
 	}
 	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return intentWaker.CloseContext(ctx) })
+	// A person's request that a worker run its checks again (the worker page)
+	// wakes every instance; the one that holds the worker's lease takes it and
+	// sends the worker RunChecks. Each renewal takes them too, which catches a
+	// lost notification.
+	checkRequestWaker, err := pkgoutbox.NewPostgresWaker(ctx, cfg.Postgres.DSN, postgres.WorkerCheckRequestsChannel, logger)
+	if errors.Is(err, context.Canceled) {
+		logger.Info("Shutdown requested while waiting for the worker check request listener")
+		os.Exit(0)
+	}
+	if err != nil {
+		logger.Error("Failed to listen for worker check request notifications", "error", err)
+		os.Exit(1)
+	}
+	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return checkRequestWaker.CloseContext(ctx) })
+	workerCheckRequests := postgres.NewWorkerCheckRequests(pgDB)
 	workerConnections := postgres.NewWorkerConnectionRepository(pgDB)
 	workerSessions := workerconn.NewSessions(workerConnections,
 		domainworkerconn.NewJudge(cfg.Version, workerprotocol.ProtocolVersion), instance, logger,
 		workerconn.WithRemovalSignal(removalWaker),
-		workerconn.WithIntents(postgres.NewWorkerIntentSender(pgDB), intentWaker))
+		workerconn.WithIntents(postgres.NewWorkerIntentSender(pgDB), intentWaker),
+		workerconn.WithCheckRequests(workerCheckRequests, checkRequestWaker))
 	// The workers' progress, exit records and logs settle the attempts they
 	// run.
 	workerReports := workerreports.New(workerreports.Deps{
@@ -618,7 +634,8 @@ func main() {
 		Store: postgres.NewFailedLogErasureStore(pgDB, logger), Objects: s3adapter.NewFailedLogObjects(objectStore), Logger: logger,
 	})
 	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger,
-		internalgrpc.WithLiveOutput(liveOutput), internalgrpc.WithLogReads(logReads), internalgrpc.WithFailedLogErasure(failedLogErasure))
+		internalgrpc.WithLiveOutput(liveOutput), internalgrpc.WithLogReads(logReads), internalgrpc.WithCheckRequests(workerCheckRequests),
+		internalgrpc.WithFailedLogErasure(failedLogErasure))
 	if err != nil {
 		logger.Error("Failed to open the internal port", "port", cfg.InternalGRPCPort, "error", err)
 		os.Exit(1)

@@ -4,6 +4,7 @@ package redis_test
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,7 +34,7 @@ func TestLegRequestBindings_TwoTenantsMayShareAReleaseID(t *testing.T) {
 	ctx := context.Background()
 
 	for i, c := range []struct{ tenant, project string }{{"acme", "finance"}, {"globex", "sales"}} {
-		id := func(n int) string { return []string{"700", "701"}[i] + "-" + string(rune('0'+n)) }
+		id := func(n int) string { return []string{"700", "701"}[i] + "-" + strconv.Itoa(n) }
 		require.NoError(t, compile(ctx, tenantXMessage(t, id(0), c.tenant, map[string]any{
 			"release_id": releaseID, "project": c.project, "image_tag": "sha-compile", "bucket": "continuo",
 		})), c.tenant)

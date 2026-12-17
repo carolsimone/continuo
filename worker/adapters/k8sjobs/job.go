@@ -53,6 +53,9 @@ type Settings struct {
 	// container with a secret role (WORKER_MASK_PATTERNS), Go regular
 	// expressions; none sets no value.
 	MaskPatterns []string
+	// CheckPoll is how often RunCheckJob reads a check Job's pod; 3 seconds
+	// when unset.
+	CheckPoll time.Duration
 }
 
 // Steps is how the worker's stage-in and stage-out steps run in a Job's pod:

@@ -12,7 +12,7 @@ const CONNECTED: WorkerDTO = {
   connected_since: '2026-12-06T09:00:00Z', disconnected_since: null,
   from_address: '10.0.0.7:41234', version: '0.27.0', clock_offset_seconds: 2.14,
   held_by_instance: 'execution-controller-0', ready: true, failed_check: '',
-  takeovers: 0, renewed_at: '2026-12-06T10:00:00Z',
+  takeovers: 0, renewed_at: '2026-12-06T10:00:00Z', checks: [],
 };
 const DISCONNECTED: WorkerDTO = {
   ...CONNECTED, worker_id: 'finance', connected: false,
@@ -84,6 +84,67 @@ describe('WorkersPage', () => {
     const warnings = Array.from(card.querySelectorAll('.info-strip--warning')).map((e) => e.textContent);
     expect(warnings.some((t) => t?.includes('12.3 s behind continuo') && t.includes('more than 10 s off'))).toBe(true);
     expect(warnings).toContainEqual(expect.stringContaining("Taken over 1 time: two processes held the worker's key"));
+  });
+
+  it('shows each check with its state, its last run and its problem, and why the worker takes no work', async () => {
+    const notReady: WorkerDTO = {
+      ...CONNECTED, ready: false, failed_check: 'warehouse',
+      checks: [
+        { check: 'kubernetes_permissions', passed: true, problem: '', checked_at: '2026-12-06T09:59:00Z', running: false },
+        { check: 'images', passed: false, problem: 'not checked yet', checked_at: null, running: true },
+        { check: 'warehouse', passed: false, problem: 'the login of sales (warehouse) cannot reach the warehouse: password authentication failed', checked_at: '2026-12-06T09:59:30Z', running: false },
+        { check: 'policy_file', passed: true, problem: '', checked_at: null, running: false },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn(() => answer({ workers: [notReady] })));
+    const { container } = renderPage();
+    expect(await screen.findByText('analytics')).toBeInTheDocument();
+    const card = container.querySelector('.worker-card')!;
+    expect(Array.from(card.querySelectorAll('.worker-card__header .pill-sm')).map((e) => e.textContent)).toEqual(['acme', 'Connected', 'Not ready']);
+    const warning = card.querySelector('.info-strip--warning')!.textContent!;
+    expect(warning).toContain('Takes no work: check Warehouse logins failed: the login of sales (warehouse) cannot reach the warehouse');
+    expect(warning).toContain('worker_not_ready');
+    const rows = Array.from(card.querySelectorAll('tr.worker-check')).map((r) => Array.from(r.querySelectorAll('td')).map((td) => td.textContent));
+    expect(rows[0].slice(0, 3)).toEqual(['Kubernetes permissions', 'Passed', new Date('2026-12-06T09:59:00Z').toLocaleString()]);
+    expect(rows[1].slice(0, 3)).toEqual(['Images', 'Running', 'never']);
+    expect(rows[2].slice(0, 2)).toEqual(['Warehouse logins', 'Failed']);
+    expect(rows[2][3]).toContain('password authentication failed');
+    expect(rows[3].slice(0, 3)).toEqual(['Policy file', 'Passed', 'watched']);
+  });
+
+  it('says a check that failed again leaves the worker taking work', async () => {
+    const ready: WorkerDTO = { ...CONNECTED, checks: [
+      { check: 'quota', passed: false, problem: 'the ResourceQuota team allows 10 pods', checked_at: '2026-12-06T09:59:00Z', running: false },
+    ] };
+    vi.stubGlobal('fetch', vi.fn(() => answer({ workers: [ready] })));
+    const { container } = renderPage();
+    expect(await screen.findByText('analytics')).toBeInTheDocument();
+    const card = container.querySelector('.worker-card')!;
+    expect(Array.from(card.querySelectorAll('.worker-card__header .pill-sm')).map((e) => e.textContent)).toContain('Ready');
+    expect(card.querySelector('.info-strip--warning')!.textContent).toContain('Namespace quota failed when checked again. The worker still takes work');
+  });
+
+  it('asks the worker to run its checks again from its button, and shows a refusal below it', async () => {
+    const posts: string[] = [];
+    let refuse = false;
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push(url);
+        return refuse ? answer({ error: 'operator role required' }, false, 403) : answer({ requested: true }, true, 202);
+      }
+      return answer({ workers: [CONNECTED] });
+    }));
+    const { container } = renderPage();
+    const button = await screen.findByRole('button', { name: '↻ Run checks again' });
+    fireEvent.click(button);
+    expect(await screen.findByRole('button', { name: 'Asked' })).toBeInTheDocument();
+    expect(posts).toEqual(['/api/workers/acme/analytics/checks']);
+
+    refuse = true;
+    await act(async () => { await new Promise((r) => setTimeout(r, 3100)); });
+    fireEvent.click(await screen.findByRole('button', { name: '↻ Run checks again' }));
+    expect(await screen.findByText(/operator role required/)).toBeInTheDocument();
+    expect(container.querySelector('.worker-card .info-strip--error')).toBeTruthy();
   });
 
   it('shows an empty state when no worker has connected', async () => {

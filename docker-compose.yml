@@ -675,6 +675,12 @@ services:
       # names them.
       - CONTINUO_DBT_IMAGE=${CONTINUO_DBT_IMAGE_BY_DIGEST:-localhost:5001/continuo-dbt:latest}
       - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0}
+      # The validation runtime the start-up checks run (the images check
+      # pulls it, the warehouse check signs in with it), and the warehouse
+      # engine they check: the local stack's Postgres, as
+      # execution-controller's WAREHOUSE_ENGINE says.
+      - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0}
+      - WAREHOUSE_ENGINE=postgres
       # Every image a Job runs here lies in the local registry.
       - WORKER_ALLOWED_IMAGES=localhost:5001
       # Each local project's secret roles, which scripts/setup.sh writes into

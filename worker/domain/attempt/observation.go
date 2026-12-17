@@ -154,6 +154,13 @@ var startErrors = map[string]pkgmodel.WorkerEnding{
 	"CreateContainerError":     pkgmodel.WorkerEndingCreateFailed,
 }
 
+// IsStartError reports whether reason, a container's waiting reason, is a
+// start condition Kubernetes never resolves by itself.
+func IsStartError(reason string) bool {
+	_, ok := startErrors[reason]
+	return ok
+}
+
 // createContainerConfigError is the waiting reason of a container the kubelet
 // could not configure: a Secret or ConfigMap it reads is missing, or its
 // image's user cannot be run under runAsNonRoot (imageUserText).
