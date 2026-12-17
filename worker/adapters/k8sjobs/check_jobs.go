@@ -33,13 +33,13 @@ const defaultCheckPoll = 3 * time.Second
 var _ ports.CheckJobs = (*Jobs)(nil)
 
 // CheckJobOf returns the check Job r describes, named name: the worker's
-// check label, the Job network label (recipe.JobNetworkLabel), which puts
-// its pod under the Job network policy every Job of the worker runs under,
-// and the Job's name on the Job and its pod, beside app=dbt-job, the label
-// every Job of the worker carries; no retry inside Kubernetes; r's deadline as the Job's active deadline; a
-// time-to-live of 10 minutes once finished; and the pod every Job of the
-// worker runs (podSpec), each container leaving the end of its log as its
-// termination message when it fails, which mask masked in the pod.
+// check label, the Job network label (recipe.JobNetworkLabel), which puts its
+// pod under the Job network policy every Job of the worker runs under, and the
+// Job's name on the Job and its pod, beside app=dbt-job, the label of a
+// task's Job; no retry inside Kubernetes; r's deadline as the Job's active
+// deadline; a time-to-live of 10 minutes once finished; and the pod every Job
+// of the worker runs (podSpec), each container leaving the end of its log as
+// its termination message when it fails, which mask masked in the pod.
 func CheckJobOf(s Settings, r recipe.Recipe, name string, now time.Time) *batchv1.Job {
 	labels := map[string]string{checks.JobLabel: s.WorkerID, recipe.JobNetworkLabel: s.WorkerID, checkJobLabel: name,
 		"app": "dbt-job", "continuo.dev/check": r.Job.Kind}

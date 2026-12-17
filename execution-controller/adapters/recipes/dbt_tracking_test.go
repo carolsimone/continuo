@@ -23,7 +23,7 @@ func TestEveryDbtContainerRunsWithDbtsUsageTrackingOff(t *testing.T) {
 	require.NotEmpty(t, files)
 	dbtContainers := 0
 	for _, f := range files {
-		raw, err := os.ReadFile(f)
+		raw, err := os.ReadFile(f) //nolint:gosec // G304: one of this package's golden files, listed by the glob above.
 		require.NoError(t, err)
 		r, err := recipe.Decode(raw)
 		require.NoError(t, err, f)

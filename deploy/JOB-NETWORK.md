@@ -142,8 +142,8 @@ endpoint private, let only the addresses that need it reach it (on EKS,
 ## How the worker proves the policy holds
 
 The worker's network policy check (the start-up check `network_policy`) runs a
-check Job, under the policy's rules, that tries three addresses at once, each
-for at most 5 seconds:
+check Job, under the very policy every Job runs under, that tries three
+addresses at once:
 
 - the worker's file port, which it must reach: this proves that the pod's own
   network and DNS work;
@@ -152,7 +152,13 @@ for at most 5 seconds:
 - the worker's status port on the worker's own pod, which it must not reach.
 
 The API server and the status port always answer when nothing stands in the
-way, so a connection to either proves the policy is not in force. Until the
+way, so a connection to either proves the policy is not in force. A network
+plugin may police a new pod only a moment after it starts (kindnet about a
+second later), so the check tries each address again every second, each try
+for at most 5 seconds, until it finds what the policy says or 30 seconds have
+passed; only an address it still reaches then counts as reached. Some plugins
+leave that first moment open: a Job's pod could connect anywhere before the
+policy applies to it. Until the
 check passes, the worker takes no work: every Run fails `worker_not_ready`,
 naming the check, and run-controller tries it again. The worker page shows the
 check and its problem, `continuo_worker_check{check="network_policy"}` is 0,

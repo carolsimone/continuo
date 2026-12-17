@@ -1826,7 +1826,7 @@ sequenceDiagram
   PG-->>EC2: notification wakes the connections it holds
   Note over EC2,PG: 1 tx: lock the lease row at its epoch, number the unsent intents from last_intent
   EC2->>W: Intent(number, epoch, Run: attempt, start_by, recipe)
-  W->>K: create the Job (labels + continuo.dev/worker, notes, the stage-in init container first) or adopt the attempt's own Job of that name (same labels, same attempt)
+  W->>K: create the Job (labels + continuo.dev/worker and continuo.dev/job-network, notes, the stage-in init container first) or adopt the attempt's own Job of that name (same labels, same attempt)
   W->>EC2: Progress(attempt, accepted_intent, done_up_to)
   EC2->>PG: done_up_to rises, deployed_at set
   J->>W: stage-in: GET /files/token (the parse-cache link, only for a pod of this Job, until its deadline)

@@ -10,11 +10,13 @@ assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; fi
 
 # Stub answers.
 #   KINDNET_DS  1 when the cluster runs the DaemonSet kube-system/kindnet
-#   CAN_LIST    what kubectl auth can-i answers for kindnet listing NetworkPolicies
+#   CAN_LIST    what kubectl auth can-i answers for kindnet listing NetworkPolicies:
+#               yes, no, or error, when the question itself fails
 kubectl(){
   case "$*" in
     "-n kube-system get daemonset kindnet") [ "$KINDNET_DS" = 1 ] ;;
     "auth can-i list networkpolicies.networking.k8s.io --all-namespaces --as=system:serviceaccount:kube-system:kindnet")
+      if [ "$CAN_LIST" = error ]; then echo "error: the server is unreachable" >&2; return 1; fi
       echo "$CAN_LIST"; [ "$CAN_LIST" = yes ] ;;
     *) echo "unexpected kubectl $*" >&2; return 2 ;;
   esac
@@ -26,5 +28,7 @@ KINDNET_DS=1 CAN_LIST=yes
 assert "a kindnet that lists NetworkPolicies enforces them" '! kindnet_enforces_no_network_policy'
 KINDNET_DS=0 CAN_LIST=no
 assert "a cluster without kindnet runs another network plugin, which this does not judge" '! kindnet_enforces_no_network_policy'
+KINDNET_DS=1 CAN_LIST=error
+assert "a question that fails judges nothing" '! kindnet_enforces_no_network_policy'
 
 exit "$fail"

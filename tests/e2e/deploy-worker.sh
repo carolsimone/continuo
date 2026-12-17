@@ -13,6 +13,7 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/registry.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/kindnet.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tenants.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -191,6 +192,7 @@ for ns in default "${E2E_SECOND_TENANT}"; do
     kubectl rollout status deployment/worker -n "${ns}" --timeout=300s || {
         log_error "the worker's rollout in ${ns} did not complete"
         kubectl logs -l app=worker -n "${ns}" --tail=50 || true
+        kindnet_report "${ns}"
         exit 1
     }
 done

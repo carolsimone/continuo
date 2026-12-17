@@ -85,7 +85,7 @@ class JobPodsTest(unittest.TestCase):
         got = failures(render([DNS, FILES, POSTGRES, status]))
         self.assertTrue(any("-> worker:8097 is allowed, want refused" in f for f in got), got)
 
-    def test_a_check_job_under_other_rules_than_every_job_fails(self):
+    def test_a_check_job_under_a_policy_of_its_own_with_other_rules_fails(self):
         got = failures(render([DNS, FILES, POSTGRES], check_egress=[DNS, FILES]))
         self.assertTrue(any("runs under other egress policies" in f for f in got), got)
 

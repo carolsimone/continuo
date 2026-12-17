@@ -50,11 +50,11 @@ func TestACheckJobIsTheWorkersOwnAndRunsUnderMask(t *testing.T) {
 	assert.Len(t, images.Spec.Template.Spec.Containers, 3, "the three images start together")
 }
 
-// The network policy check's Job carries the labels of every check Job,
-// app=dbt-job and the worker's check label, so the Job network policy limits
-// its pod as it limits the pod of every Job of the worker, and no worker
-// label, so the attempt owner never sees it; its pod meets the Restricted Pod
-// Security Standard.
+// The network policy check's Job carries the labels of every check Job, the
+// worker's check label and app=dbt-job, and the Job network label, so the Job
+// network policy limits its pod as it limits the pod of every Job of the
+// worker, and no worker label, so the attempt owner never sees it; its pod
+// meets the Restricted Pod Security Standard.
 func TestTheNetworkPolicyCheckJobIsLabelledAsEveryCheckJob(t *testing.T) {
 	job := k8sjobs.CheckJobOf(goldenSettings(t), checks.NetworkJob(checks.Network{Image: "w@sha256:1",
 		FileAddress: "worker.analytics.svc:8099", StatusAddress: "10.244.0.5:8097"}), "worker-check-0123456789", time.Now())

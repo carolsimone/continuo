@@ -125,9 +125,13 @@ const nonrootUID = int64(65532)
 // recipe's last container succeeded. Each step's links work until the Job's
 // deadline.
 func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.Time) *batchv1.Job {
-	labels := map[string]string{recipe.WorkerLabel: s.WorkerID}
-	maps.Copy(labels, r.Job.Labels)
-	labels[recipe.JobNetworkLabel] = s.WorkerID
+	labels := maps.Clone(r.Job.Labels)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	for _, label := range recipe.WorkerSetLabels {
+		labels[label] = s.WorkerID
+	}
 	podLabels := maps.Clone(labels)
 	backoffLimit, ttl := int32(0), jobTTL(s)
 	deadline := int64(r.Job.DeadlineSeconds)

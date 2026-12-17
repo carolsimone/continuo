@@ -77,6 +77,18 @@ if ! kind get clusters 2>/dev/null | grep -q "^${CLUSTER_NAME}$"; then
     KIND_PID=$!
 else
     echo "Kind cluster '${CLUSTER_NAME}' already exists."
+    # A cluster an older kind created may run a kindnet that enforces no
+    # NetworkPolicy: the e2e worker's network policy check would then keep it
+    # from work for good. Judge it now, before the images build, through a
+    # kubeconfig of its own.
+    cluster_kubeconfig="$(mktemp "${TMPDIR:-/tmp}/kind-kubeconfig.XXXXXX")"
+    kind get kubeconfig --name "${CLUSTER_NAME}" > "${cluster_kubeconfig}"
+    if KUBECONFIG="${cluster_kubeconfig}" kindnet_enforces_no_network_policy; then
+        rm -f "${cluster_kubeconfig}"
+        echo "Error: kind cluster '${CLUSTER_NAME}' runs a kindnet that enforces no NetworkPolicy, since a kind older than ${KIND_MIN_FOR_NETWORK_POLICY} created it. Delete it and run setup again: kind delete cluster --name ${CLUSTER_NAME} && bash scripts/setup.sh" >&2
+        exit 1
+    fi
+    rm -f "${cluster_kubeconfig}"
 fi
 
 # Build the stack's images while the kind cluster creates: every image of
@@ -128,13 +140,6 @@ fi
 # real cause.
 echo "Exporting kubeconfig for kind cluster '${CLUSTER_NAME}'..."
 kind export kubeconfig --name ${CLUSTER_NAME}
-# A cluster this run found, which an older kind created, may run a kindnet that
-# enforces no NetworkPolicy: the e2e worker's network policy check would then
-# keep it from work for good.
-if kindnet_enforces_no_network_policy; then
-    echo "Error: kind cluster '${CLUSTER_NAME}' runs a kindnet that enforces no NetworkPolicy, since a kind older than ${KIND_MIN_FOR_NETWORK_POLICY} created it. Delete it and run setup again: kind delete cluster --name ${CLUSTER_NAME} && bash scripts/setup.sh" >&2
-    exit 1
-fi
 # The worker runs in kind as a Deployment, not as a Job, so its image is loaded
 # into the node directly. execution-controller and the worker's forward proxy
 # (tests/e2e/worker-proxy) run in docker-compose.

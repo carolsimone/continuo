@@ -329,7 +329,7 @@ func runStep(step string) int {
 	case "check-network":
 		// The step prints its own verdict as its last line, which the worker
 		// reads as the container's termination message.
-		return netcheck.Run(ctx, os.Args[2:], os.Getenv, netcheck.DialTimeout, os.Stdout)
+		return netcheck.Run(ctx, os.Args[2:], os.Getenv, netcheck.DefaultTiming, os.Stdout)
 	default:
 		_, _ = fmt.Fprintf(os.Stderr, "worker: unknown step %q; run with no argument, or as stage-in, stage-out, check-sql or check-network\n", step)
 		return 2

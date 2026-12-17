@@ -57,6 +57,10 @@ const WorkerLabel = "continuo.dev/worker"
 // never sets it.
 const JobNetworkLabel = "continuo.dev/job-network"
 
+// WorkerSetLabels are the labels the worker sets on every Job it creates, and
+// on its pod, each naming the worker; Check refuses a recipe that sets one.
+var WorkerSetLabels = []string{WorkerLabel, JobNetworkLabel}
+
 // The labels that name the attempt a task's or a release check leg's Job
 // runs: AppLabel=JobApp on each, TaskLabel and AttemptLabel on a task's
 // attempt (the task's id and the attempt's number), ModeLabel on a release
@@ -329,7 +333,7 @@ func (r Recipe) Check() error {
 	if r.Job.DeadlineSeconds == 0 {
 		problems = append(problems, errors.New("the Job has no deadline"))
 	}
-	for _, label := range []string{WorkerLabel, JobNetworkLabel} {
+	for _, label := range WorkerSetLabels {
 		if _, set := r.Job.Labels[label]; set {
 			problems = append(problems, fmt.Errorf("the recipe sets the label %s, which the worker sets itself", label))
 		}

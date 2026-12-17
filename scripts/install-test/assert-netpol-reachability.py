@@ -126,8 +126,8 @@ WORKER_PORT = 50057
 # Deployment's HTTP_PORT).
 WORKER_STATUS_PORT = 8097
 
-# The labels of the pods of the worker's Jobs and of its check Jobs, which the
-# Job network policy selects.
+# The labels that say which part of the worker owns a pod: one of its Jobs, or
+# one of its check Jobs.
 WORKER_LABEL = "continuo.dev/worker"
 WORKER_CHECK_LABEL = "continuo.dev/worker-check"
 # The label the worker puts on the pod of every Job and every check Job, which
@@ -983,9 +983,8 @@ def main(argv):
     if "worker" in facts.workloads:
         # The stage steps of the worker's Jobs read and write files on the
         # worker's file port, and the network policy check's Job reaches it:
-        # a pod of one of its Jobs (labelled continuo.dev/worker) or of its
-        # check Jobs (continuo.dev/worker-check) reaches it, and no other pod
-        # does.
+        # a pod of one of its Jobs or of its check Jobs, each labelled
+        # continuo.dev/job-network, reaches it, and no other pod does.
         worker = facts.pod("worker")
         job_pod = Pod(facts.namespace, {"app": "dbt-job", WORKER_LABEL: "worker", JOB_NETWORK_LABEL: "worker"},
                       "a pod of the worker's Job")
