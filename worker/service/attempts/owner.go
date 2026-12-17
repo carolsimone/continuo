@@ -128,6 +128,9 @@ type Owner struct {
 	rules rules.Rules
 	// policy is the customer's policy file every Run's recipe must also pass.
 	policy ports.Policy
+	// pause is the customer's pause switch: while it is on, every new Run is
+	// refused not_ready.
+	pause ports.Pause
 	// record writes the local record (local_record.go); logger by default.
 	record *slog.Logger
 	// refusals counts every Run the owner refuses, by its rule.
@@ -247,6 +250,13 @@ func WithRules(r rules.Rules) Option { return func(o *Owner) { o.rules = r } }
 // refuses every such Run not_ready.
 func WithPolicy(p ports.Policy) Option { return func(o *Owner) { o.policy = p } }
 
+// WithPause refuses every Run that is not sent again as not_ready, naming the
+// pause, while p says the customer paused the worker or the worker cannot
+// tell whether they did. The Jobs the owner follows run on, and Stops,
+// StopRuns and Claims are acted on as usual. Without it the owner is never
+// paused.
+func WithPause(p ports.Pause) Option { return func(o *Owner) { o.pause = p } }
+
 // WithRecord writes the local record (local_record.go), the line of every
 // recipe received and every decision taken on one, with l, each line at its
 // own level, from Info to Error. Without it the owner writes the record with
@@ -276,7 +286,7 @@ func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals 
 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
-	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, live: noLiveOutput{},
+	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, pause: notPaused{}, live: noLiveOutput{},
 		copies: noLogCopies{}, bucket: noCheck{}, startUp: noStartUpChecks{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
@@ -302,6 +312,12 @@ func (noPolicy) Current() (policy.File, error) {
 }
 
 func (noPolicy) Changed() <-chan struct{} { return nil }
+
+// notPaused is the pause switch of an owner given none: it is never on.
+type notPaused struct{}
+
+func (notPaused) Paused() error            { return nil }
+func (notPaused) Changed() <-chan struct{} { return nil }
 
 // noLogCopies is the bucket copy service of an owner given none: it copies
 // nothing.
@@ -596,15 +612,18 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // record has the record sent again, and one of the attempt whose Job the
 // worker follows is reported accepted and creates no Job, even once that Job
 // is gone from Kubernetes. Any other Run of a run a StopRun stopped is refused
-// with run_fenced; one that arrives while the worker's clock is more than
-// workerprotocol.ClockOffsetLimit off the database's, with clock_off, since
-// the worker cannot judge its start-by time; one that arrives after its
-// start-by time, by the worker's own clock, with start_by_passed; and one
-// whose recipe the worker cannot follow or that breaks one of its rules, with
-// the rule: none creates a Job, and no creation try starts after the start-by
-// time (create). A Run of another attempt that names a Job the worker holds
-// is name_taken, with no creation try. A Run whose creation the worker's stop
-// cuts is left unanswered, to be sent again to the restarted worker.
+// with run_fenced; one that arrives while the customer paused the worker,
+// with not_ready naming the pause; one that arrives while the worker's clock
+// is more than workerprotocol.ClockOffsetLimit off the database's, with
+// clock_off, since the worker cannot judge its start-by time; one that
+// arrives while another check keeps the worker from work, with not_ready
+// naming it; one that arrives after its start-by time, by the worker's own
+// clock, with start_by_passed; and one whose recipe the worker cannot follow
+// or that breaks one of its rules, with the rule: none creates a Job, and no
+// creation try starts after the start-by time (create). A Run of another
+// attempt that names a Job the worker holds is name_taken, with no creation
+// try. A Run whose creation the worker's stop cuts is left unanswered, to be
+// sent again to the restarted worker.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	recordLog := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
 	recordLog.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
@@ -639,6 +658,14 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 			Refusal: pkgmodel.WorkerRefusalRunFenced, PlatformText: "run " + runID + " was stopped before this Run reached the worker"})
 		return
 	}
+	// The customer's pause is named before the clock and every other check,
+	// as the connector names it first (checks.Judge): the customer decided
+	// that the worker takes no new Run.
+	pause := checks.Pause(o.pause.Paused())
+	if !pause.Passed {
+		o.refuseNotReady(recordLog, number, run.Attempt, pause)
+		return
+	}
 	if reading := o.clock.Read(); reading.Off() {
 		recordLog.Warn("Refusing a Run while the worker's clock is off", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalClockOff, "clock", reading.String())
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
@@ -647,14 +674,11 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	}
 	file, missing := o.policy.Current()
 	// The connector reports the same judgement (checks.Judge names the check
-	// checks.Blocker names), with the clock last, which is refused above as
-	// clock_off: while the clock is within its limit, a not_ready refusal
-	// names the check the worker reports failed.
+	// checks.Blocker names), with the pause first and the clock last, which are
+	// refused above: while the worker is not paused and its clock is within its
+	// limit, a not_ready refusal names the check the worker reports failed.
 	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), checks.PolicyFile(missing)); blocked {
-		recordLog.Warn("Refusing a Run while one of the worker's checks keeps it from taking work", "event", eventRecipeRefused,
-			"rule", pkgmodel.WorkerRefusalNotReady, "check", string(blocker.Check), "problem", blocker.Problem)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
-			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(blocker)})
+		o.refuseNotReady(recordLog, number, run.Attempt, blocker)
 		return
 	}
 	if now := o.now(); !run.StartBy.IsZero() && now.After(run.StartBy) {
@@ -812,6 +836,16 @@ func (o *Owner) savedByAFailedTry(ctx context.Context, run *protocol.Run) (time.
 // noJob answers, with rec, a Run the worker acted on without creating a
 // Job, or a Claim of an attempt it knows nothing of (noJobs).
 func (o *Owner) noJob(rec attempt.Record) { o.noJobs([]attempt.Record{rec}) }
+
+// refuseNotReady answers the Run of intent number, of the attempt att, with a
+// record refused not_ready, naming the check r that keeps the worker from
+// work, and writes the refusal in the local record through recordLog.
+func (o *Owner) refuseNotReady(recordLog *slog.Logger, number uint64, att string, r checks.Result) {
+	recordLog.Warn("Refusing a Run while one of the worker's checks keeps it from taking work", "event", eventRecipeRefused,
+		"rule", pkgmodel.WorkerRefusalNotReady, "check", string(r.Check), "problem", r.Problem)
+	o.noJob(attempt.Record{Attempt: att, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+		Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(r)})
+}
 
 // noJobs answers, with recs, intents the worker acted on without creating a
 // Job: a Run that got none, a Claim of an attempt it knows nothing of, or the

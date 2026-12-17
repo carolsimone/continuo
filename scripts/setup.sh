@@ -271,6 +271,13 @@ kubectl apply -n default -f tests/e2e/k8s/worker-policy.yaml || {
   echo "Error: failed to create the worker's policy file"; exit 1
 }
 
+# The worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP), whose key paused
+# is the customer's pause switch, off.
+echo "Creating the worker's settings..."
+kubectl apply -n default -f tests/e2e/k8s/worker-settings.yaml || {
+  echo "Error: failed to create the worker's settings"; exit 1
+}
+
 # Resolve the API server address reachable from inside docker containers
 KUBE_IP=$(docker exec ${CLUSTER_NAME}-control-plane kubectl get endpoints kubernetes -n default -o jsonpath='{.subsets[0].addresses[0].ip}')
 KUBE_PORT=$(docker exec ${CLUSTER_NAME}-control-plane kubectl get endpoints kubernetes -n default -o jsonpath='{.subsets[0].ports[0].port}')

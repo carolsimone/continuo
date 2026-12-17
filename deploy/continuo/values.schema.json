@@ -685,6 +685,10 @@
             }
           }
         },
+        "paused": {
+          "type": "boolean",
+          "description": "The customer's pause switch, which the chart writes into the ConfigMap <fullname>-worker-settings (key paused) and the worker watches by name. While true, the worker takes no new Run (each fails worker_not_ready, naming the pause, and is tried again) and its running Jobs finish; a change applies within seconds, with no restart."
+        },
         "proxy": {
           "type": "object",
           "additionalProperties": false,

@@ -50,6 +50,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/adapters/k8spolicy"
 	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
+	"github.com/carolsimone/continuo/worker/adapters/k8ssettings"
 	"github.com/carolsimone/continuo/worker/adapters/logbucket"
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/adapters/netcheck"
@@ -168,6 +169,19 @@ func main() {
 		_, err := policies.Current()
 		return err
 	})
+	// The customer's pause switch, the key paused of the worker's settings
+	// ConfigMap, which the worker watches by name, so a change applies within
+	// seconds, with no restart. While it is on, or the worker cannot read it,
+	// the owner refuses every new Run not_ready and the connector reports the
+	// worker not ready, naming the check pause, while the Jobs already running
+	// finish. /ready leaves the pause out: a paused worker is a healthy pod,
+	// so a `helm upgrade --wait` or `kubectl rollout status` that pauses it
+	// ends.
+	pause := k8ssettings.New(clientset, cfg.Namespace, cfg.SettingsConfigMap, logger)
+	if err := pause.Watch(ctx); err != nil {
+		logger.Error("Failed to watch the settings ConfigMap", "config_map", cfg.SettingsConfigMap, "error", err)
+		os.Exit(1)
+	}
 	// The customer's bucket: every container's full log goes there as the
 	// container prints it, and while the bucket cannot be written the worker
 	// keeps the log on its own disk, is not ready (start-up check 6, which
@@ -196,7 +210,8 @@ func main() {
 	// every one has passed at once the worker takes no work, and /ready names
 	// the one that keeps it from work (checks.Blocker).
 	startUp := startupchecks.New(startupchecks.Config{Namespace: cfg.Namespace,
-		Objects:     checks.Objects{IdentitySecret: cfg.IdentitySecret, RegistrationSecret: cfg.RegistrationSecret, PolicyConfigMap: cfg.PolicyConfigMap},
+		Objects: checks.Objects{IdentitySecret: cfg.IdentitySecret, RegistrationSecret: cfg.RegistrationSecret, PolicyConfigMap: cfg.PolicyConfigMap,
+			SettingsConfigMap: cfg.SettingsConfigMap},
 		JobCapacity: cfg.JobCapacity,
 		Warehouse: checks.Warehouse{Engine: cfg.WarehouseEngine, WorkerID: cfg.WorkerID,
 			Images: checks.Images{Worker: cfg.Image, ContinuoDbt: cfg.Rules.ContinuoDbt, Validation: cfg.ValidationImage}},
@@ -215,13 +230,14 @@ func main() {
 	}
 	// The connector notes each heartbeat's clock offset on gauge, and the owner
 	// refuses every Run with clock_off while it is more than
-	// workerprotocol.ClockOffsetLimit off.
+	// workerprotocol.ClockOffsetLimit off, unless the customer paused the
+	// worker, which it names instead.
 	gauge := &clock.Gauge{}
 	// The worker's own metrics count each refusal by its rule, the owner's
 	// refused Runs and the files service's refused inputs alike.
 	observed := workermetrics.New(metricsReg)
 	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger, attempts.WithClock(gauge),
-		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithRefusals(observed),
+		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithPause(pause), attempts.WithRefusals(observed),
 		attempts.WithLogCopies(copies), attempts.WithBucketCheck(copies), attempts.WithStartUpChecks(startUp),
 		// The local record is written whatever LOG_LEVEL says: a company's
 		// security tools read every line of it.
@@ -238,7 +254,7 @@ func main() {
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
 		connector.WithObserver(observed), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge),
-		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithBucketCheck(copies), connector.WithStartUpChecks(startUp),
+		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithPause(pause), connector.WithBucketCheck(copies), connector.WithStartUpChecks(startUp),
 		connector.WithLogReads(logreads.New(bucket, logSpool, logger)))
 	// The files the Jobs read and write move through the worker: the copies
 	// of the inputs that never change, and the outputs it holds until it hands

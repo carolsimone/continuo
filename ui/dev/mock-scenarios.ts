@@ -4,6 +4,8 @@
 // run always reads as started a few minutes ago.
 import type { GraphEdge, GraphNode, ScheduleGraph } from '../src/client/types';
 import type { AttemptStatus, RunStatus, TaskStatus } from '../src/server/generated/vocabulary.gen';
+import { WORKER_CHECKS } from '../src/server/generated/vocabulary.gen';
+import { isWatched } from '../src/client/worker-helpers';
 import {
   DAILY_GRAPH,
   DORMANT_NODE_GRAPH,
@@ -95,8 +97,8 @@ export interface MockWorker {
 // checksOf is the results of every check of the worker_check vocabulary,
 // each passed at at, except those failing names with its problem.
 function checksOf(at: Date, failing: Record<string, string> = {}): MockCheck[] {
-  return ['kubernetes_permissions', 'images', 'warehouse', 'quota', 'network_policy', 'log_bucket', 'policy_file', 'clock'].map((check) => {
-    const watched = check === 'policy_file' || check === 'clock';
+  return WORKER_CHECKS.map((check) => {
+    const watched = isWatched(check);
     const problem = failing[check] ?? '';
     return { check, passed: problem === '', problem, checkedAt: watched ? null : at };
   });

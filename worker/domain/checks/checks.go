@@ -7,9 +7,10 @@
 // quota leaves and the Job network policy. Each keeps the worker from taking
 // work until every start-up check has passed at once since the worker started
 // (Board.Proven); after that a failed one is reported and the worker keeps
-// taking work. The customer's bucket, the policy file and the clock keep the
-// worker from taking work whenever they fail. A start-up check the worker's
-// settings switch off (Off) never runs and never keeps it from work.
+// taking work. The customer's pause, the customer's bucket, the policy file
+// and the clock keep the worker from taking work whenever they fail. A
+// start-up check the worker's settings switch off (Off) never runs and never
+// keeps it from work.
 package checks
 
 import (
@@ -66,6 +67,18 @@ func PolicyFile(problem error) Result {
 		return Fail(model.WorkerCheckPolicyFile, problem.Error(), time.Time{})
 	}
 	return Pass(model.WorkerCheckPolicyFile, time.Time{})
+}
+
+// Pause is the result of the pause check: passed while the customer has not
+// paused the worker (problem nil), failed naming problem otherwise: the
+// customer paused it, or the worker cannot tell whether they did. The worker
+// watches the switch rather than runs it, so the result carries no time. The
+// problem is bounded like every check's.
+func Pause(problem error) Result {
+	if problem != nil {
+		return Fail(model.WorkerCheckPause, bounded(problem.Error(), maxProblemBytes), time.Time{})
+	}
+	return Pass(model.WorkerCheckPause, time.Time{})
 }
 
 // StartUpChecks are the start-up checks, in vocabulary order.
@@ -185,8 +198,9 @@ type Report struct {
 
 // Judge returns the report of the start-up checks of board beside others, the
 // results of the checks that keep the worker from taking work whenever they
-// fail (the customer's bucket, the policy file and the clock): its blocker is
-// the one Blocker names, and Results lists every result in vocabulary order.
+// fail (the pause, the customer's bucket, the policy file and the clock): its
+// blocker is the one Blocker names, and Results lists every result in
+// vocabulary order.
 func Judge(board Board, others ...Result) Report {
 	all := append(board.Results(), others...)
 	ordered := make([]Result, 0, len(all))
@@ -224,8 +238,12 @@ func Blocker(board Board, others ...Result) (Result, bool) {
 // RefusalText is the text of a not_ready refusal while r keeps the worker
 // from taking work: "worker not ready, check warehouse failed: <problem>", or,
 // for a check that has not ended a run yet, "worker not ready, check
-// warehouse has not run to its end yet".
+// warehouse has not run to its end yet". The pause is the customer's decision,
+// not a check that failed: "worker not ready: paused by the customer (...)".
 func RefusalText(r Result) string {
+	if r.Check == model.WorkerCheckPause {
+		return "worker not ready: " + r.Problem
+	}
 	if r.CheckedAt.IsZero() && r.Problem == NotCheckedYet {
 		return "worker not ready, check " + string(r.Check) + " has not run to its end yet"
 	}

@@ -2,6 +2,7 @@ package checks_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,7 +91,7 @@ func TestResultsAreListedInVocabularyOrder(t *testing.T) {
 	b := checks.NewBoard()
 	passAll(&b)
 	report := checks.Judge(b, checks.Pass(model.WorkerCheckClock, at), checks.Pass(model.WorkerCheckLogBucket, at),
-		checks.Pass(model.WorkerCheckPolicyFile, at))
+		checks.Pass(model.WorkerCheckPolicyFile, at), checks.Pause(nil))
 	var got []model.WorkerCheck
 	for _, r := range report.Results {
 		got = append(got, r.Check)
@@ -253,4 +254,59 @@ func TestTheBlockerNeverNamesACheckSwitchedOff(t *testing.T) {
 	assert.True(t, blocked)
 	assert.Equal(t, model.WorkerCheckQuota, blocker.Check)
 	assert.Equal(t, []model.WorkerCheck{model.WorkerCheckQuota}, b.Failed())
+}
+
+// The pause check passes while the customer has not paused the worker, and
+// fails naming the pause, or why the worker cannot tell, with no time: the
+// worker watches the switch rather than runs it.
+func TestThePauseCheckNamesThePause(t *testing.T) {
+	assert.Equal(t, checks.Pass(model.WorkerCheckPause, time.Time{}), checks.Pause(nil))
+	assert.Equal(t, checks.Fail(model.WorkerCheckPause, "paused by the customer (the key paused of ConfigMap continuo-worker-settings is true)", time.Time{}),
+		checks.Pause(errors.New("paused by the customer (the key paused of ConfigMap continuo-worker-settings is true)")))
+}
+
+// A pause keeps the worker from work before and after its start-up checks
+// have passed at once, and is named before every other check that keeps it
+// from work: the customer's decision is the reason a Run is refused.
+func TestAPauseStopsWorkAndIsNamedFirst(t *testing.T) {
+	paused := checks.Pause(errors.New("paused by the customer"))
+	proven := checks.NewBoard()
+	passAll(&proven)
+	for name, tc := range map[string]struct {
+		board  checks.Board
+		others []checks.Result
+	}{
+		"a proven board":                    {board: proven},
+		"a board whose checks have not run": {board: checks.NewBoard()},
+		"a failed bucket, policy file, clock": {board: proven, others: []checks.Result{
+			checks.Fail(model.WorkerCheckLogBucket, "denied", at), checks.PolicyFile(errors.New("missing")),
+			checks.Fail(model.WorkerCheckClock, "off", at)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			others := append([]checks.Result{paused}, tc.others...)
+			blocker, blocked := checks.Blocker(tc.board, others...)
+			require.True(t, blocked)
+			assert.Equal(t, model.WorkerCheckPause, blocker.Check)
+			report := checks.Judge(tc.board, others...)
+			assert.False(t, report.Ready)
+			assert.Equal(t, blocker, report.Blocker)
+			assert.Equal(t, model.WorkerCheckPause, report.Results[0].Check, "the pause is listed first")
+		})
+	}
+	assert.True(t, checks.Judge(proven, checks.Pause(nil)).Ready, "a worker not paused takes work")
+}
+
+// A Run refused while the worker is paused says so plainly: it is the
+// customer's decision, not a check that failed.
+func TestARefusalForThePauseSaysTheWorkerIsPaused(t *testing.T) {
+	assert.Equal(t, "worker not ready: paused by the customer (the key paused of ConfigMap continuo-worker-settings is true)",
+		checks.RefusalText(checks.Pause(errors.New("paused by the customer (the key paused of ConfigMap continuo-worker-settings is true)"))))
+}
+
+// The pause's problem is bounded like every check's, so a long text a port
+// returns never reaches a refusal, a log or the stored results whole.
+func TestThePausesProblemIsBounded(t *testing.T) {
+	r := checks.Pause(errors.New(strings.Repeat("x", 5000)))
+	assert.LessOrEqual(t, len(r.Problem), 2000)
+	assert.True(t, strings.HasSuffix(r.Problem, "…"))
 }

@@ -882,8 +882,8 @@ func (x *Hello) GetChecks() *CheckResults {
 type CheckResults struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True when the worker takes work: every start-up check has passed at once
-	// since the worker started, and the customer's bucket, the policy file and
-	// the clock pass now.
+	// since the worker started, its customer has not paused it, and the
+	// customer's bucket, the policy file and the clock pass now.
 	Ready bool `protobuf:"varint,1,opt,name=ready,proto3" json:"ready,omitempty"`
 	// The first check, in the order of the worker_check vocabulary
 	// (pkg/streams/contract.yaml), that keeps the worker from taking work;

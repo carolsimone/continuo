@@ -21,7 +21,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var checkObjects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy"}
+var checkObjects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy",
+	SettingsConfigMap: "continuo-worker-settings"}
 
 // newStartUpChecks returns the worker's start-up checks over fakes, which ask
 // a Kubernetes that answers through access, running until the test ends.
@@ -72,9 +73,9 @@ func TestHelloCarriesEveryChecksResult(t *testing.T) {
 		names = append(names, r.Check)
 	}
 	assert.Equal(t, pkgmodel.WorkerChecks(), names)
-	assert.Equal(t, "cannot create jobs in namespace analytics", hello.Results[0].Problem)
-	assert.True(t, hello.Results[1].Passed, "the images passed")
-	assert.False(t, hello.Results[1].CheckedAt.IsZero())
+	assert.Equal(t, "cannot create jobs in namespace analytics", resultOf(hello.Results, pkgmodel.WorkerCheckKubernetesPermissions).Problem)
+	assert.True(t, resultOf(hello.Results, pkgmodel.WorkerCheckImages).Passed, "the images passed")
+	assert.False(t, resultOf(hello.Results, pkgmodel.WorkerCheckImages).CheckedAt.IsZero())
 }
 
 // RunChecks from execution-controller runs every start-up check and the bucket
@@ -91,7 +92,7 @@ func TestRunChecksRunsEveryCheckAgainAndReportsIt(t *testing.T) {
 	run(t, h)
 	hello := recvHello(t, s)
 	require.True(t, hello.Ready)
-	before := hello.Results[0].CheckedAt
+	before := resultOf(hello.Results, pkgmodel.WorkerCheckKubernetesPermissions).CheckedAt
 	bucketBefore := bucket.Result().CheckedAt
 
 	access.Deny(checks.Access{Verb: "list", Resource: "resourcequotas"})
@@ -101,10 +102,10 @@ func TestRunChecksRunsEveryCheckAgainAndReportsIt(t *testing.T) {
 		if c := nextChecks(t, s, 50*time.Millisecond); c != nil {
 			last = c
 		}
-		return last != nil && last.Results[0].CheckedAt.After(before) && !last.Results[0].Running
+		return last != nil && resultOf(last.Results, pkgmodel.WorkerCheckKubernetesPermissions).CheckedAt.After(before) && !resultOf(last.Results, pkgmodel.WorkerCheckKubernetesPermissions).Running
 	}, 5*time.Second, time.Millisecond, "the checks' new results never arrived")
 	assert.True(t, last.Ready, "a failed re-check does not stop work once the worker was ready")
-	assert.Equal(t, "cannot list resourcequotas in namespace analytics", last.Results[0].Problem)
+	assert.Equal(t, "cannot list resourcequotas in namespace analytics", resultOf(last.Results, pkgmodel.WorkerCheckKubernetesPermissions).Problem)
 	assert.Eventually(t, func() bool { return bucket.Result().CheckedAt.After(bucketBefore) }, 5*time.Second, time.Millisecond,
 		"the bucket check ran again too")
 }
@@ -128,4 +129,15 @@ func TestHelloCarriesACheckThatIsOff(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []checks.Result{checks.NetworkPolicyOff()}, off)
+}
+
+// resultOf returns the result of check c among results, the zero Result when
+// it is not there.
+func resultOf(results []checks.Result, c pkgmodel.WorkerCheck) checks.Result {
+	for _, r := range results {
+		if r.Check == c {
+			return r
+		}
+	}
+	return checks.Result{}
 }

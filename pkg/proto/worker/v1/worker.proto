@@ -195,8 +195,8 @@ message Hello {
 
 message CheckResults {
   // True when the worker takes work: every start-up check has passed at once
-  // since the worker started, and the customer's bucket, the policy file and
-  // the clock pass now.
+  // since the worker started, its customer has not paused it, and the
+  // customer's bucket, the policy file and the clock pass now.
   bool ready = 1;
   // The first check, in the order of the worker_check vocabulary
   // (pkg/streams/contract.yaml), that keeps the worker from taking work;

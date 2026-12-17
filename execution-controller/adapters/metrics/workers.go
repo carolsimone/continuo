@@ -56,7 +56,7 @@ func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatus
 			"Attempts the worker refused, by the worker_refusal word of the rule, counted when execution-controller stored the refused exit record.",
 			[]string{"tenant", "worker", "rule"}, nil),
 		ready: prometheus.NewDesc("continuo_worker_ready",
-			"1 while the worker reports itself ready (it takes work: every start-up check has passed at once since it started, and its bucket, policy file and clock pass), 0 otherwise, as it last reported on its current or last connection.",
+			"1 while the worker reports itself ready (it takes work: every start-up check has passed at once since it started, its customer has not paused it, and its bucket, policy file and clock pass), 0 otherwise, as it last reported on its current or last connection.",
 			labels, nil),
 		check: prometheus.NewDesc("continuo_worker_check",
 			"The last result of each of the worker's checks, as it last reported it: 1 passed, 0 failed or not run yet; a check its settings switch off has no series.",

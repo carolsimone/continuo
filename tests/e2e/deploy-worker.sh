@@ -89,9 +89,9 @@ fi
 # Secrets with the worker's WORKER_SECRET_ROLES for them (warehouse-logins.sh),
 # the worker's registration and identity Secrets of any tenant but default
 # (whose come with the worker PKI above), the Job ServiceAccount, the
-# customer's policy file, the Job network policy and the worker itself, which connects to
-# execution-controller's worker port through worker-proxy at the docker
-# bridge's gateway.
+# customer's policy file, the worker's settings, the Job network policy and
+# the worker itself, which connects to execution-controller's worker port
+# through worker-proxy at the docker bridge's gateway.
 deploy_worker() {
     local tenant=$1 ns=$2
     log_info "Deploying the worker of tenant ${tenant} into namespace ${ns}..."
@@ -146,6 +146,13 @@ deploy_worker() {
     # chart's starting file for e2e's registry, plus e2e's own dbt commands.
     kubectl apply -n "${ns}" -f worker-policy.yaml || {
         log_error "Failed to apply the worker's policy file in ${ns}"
+        exit 1
+    }
+
+    # The worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP), whose key
+    # paused is the customer's pause switch, off.
+    kubectl apply -n "${ns}" -f worker-settings.yaml || {
+        log_error "Failed to apply the worker's settings in ${ns}"
         exit 1
     }
 

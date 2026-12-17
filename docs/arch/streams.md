@@ -597,8 +597,9 @@ stream:
   `images`, `warehouse`, `quota` and `network_policy` (a check Job proves
   the cluster enforces the Job network policy), each of which keeps the
   worker from work until every one has passed at once since it started, and
-  `log_bucket`, `policy_file` and `clock`, which keep it from work whenever
-  they fail; declaration order is the order the worker lists them in and
+  `pause` (the customer's pause switch, listed first), `log_bucket`,
+  `policy_file` and `clock`, which keep it from work whenever they fail;
+  declaration order is the order the worker lists them in and
   the first failed one is the check a `not_ready` refusal names.
   A check the worker's settings switch off (`network_policy`, with
   `WORKER_JOB_NETWORK_POLICY` off) never runs, never keeps the worker from

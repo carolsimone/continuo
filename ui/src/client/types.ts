@@ -741,10 +741,10 @@ export interface RebasePreview {
 
 // WorkerCheckDTO is the last result of one of a worker's checks: check is a
 // word of the worker_check vocabulary, checked_at when it last ended (null
-// until it ran, for the policy file and the clock, which the worker watches
-// rather than runs, and for a check that is off), running is true while it
-// runs again, and off is true for a check the worker's settings switch off,
-// whose problem says why.
+// until it ran, for the pause, the policy file and the clock, which the
+// worker watches rather than runs, and for a check that is off), running is
+// true while it runs again, and off is true for a check the worker's settings
+// switch off, whose problem says why.
 export interface WorkerCheckDTO {
   check: WorkerCheck;
   passed: boolean;

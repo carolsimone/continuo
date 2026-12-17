@@ -13,7 +13,7 @@ The NetworkPolicies that limit where the pod of a worker's Job, and of its check
 _Avoid_: firewall, egress rules (alone), sandbox
 
 **Paused worker**:
-A worker its tenant has paused: its running Jobs finish, and it starts no new one.
+A worker its tenant has paused with its pause switch (the key `paused` of its settings ConfigMap): its running Jobs finish, it takes no new Run, and its own check Jobs keep their schedule.
 _Avoid_: drained worker, disabled worker, suspended worker
 
 **Snapshot**:
