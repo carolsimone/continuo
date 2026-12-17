@@ -27,15 +27,15 @@ fi
 # Generate the developer-local .env before any compose command reads it.
 bash "$(dirname "${BASH_SOURCE[0]}")/ensure-dev-env.sh"
 
-# kind_too_old: kind is missing, or older than KIND_MIN_FOR_NETWORK_POLICY,
-# the first kind whose network plugin enforces NetworkPolicy.
+# kind_too_old: kind is missing, or older than KIND_VERSION, the kind that
+# built KIND_NODE_IMAGE.
 kind_too_old() {
     local have
     have="$(kind version 2>/dev/null | awk '{print $2}')"
-    [ "$(printf '%s\n%s\n' "$KIND_MIN_FOR_NETWORK_POLICY" "$have" | sort -V | head -1)" != "$KIND_MIN_FOR_NETWORK_POLICY" ]
+    [ "$(printf '%s\n%s\n' "$KIND_VERSION" "$have" | sort -V | head -1)" != "$KIND_VERSION" ]
 }
 
-# Install kind if it is missing or older than KIND_MIN_FOR_NETWORK_POLICY
+# Install kind if it is missing or older than KIND_VERSION
 if kind_too_old; then
     if [[ "$(uname)" == "Darwin" ]]; then
         if command -v brew &> /dev/null && brew list kind &> /dev/null; then
@@ -60,7 +60,7 @@ if kind_too_old; then
         sudo chmod +x /usr/local/bin/kind
     fi
     if kind_too_old; then
-        echo "Error: $(command -v kind) is $(kind version 2>/dev/null), older than ${KIND_MIN_FOR_NETWORK_POLICY}, whose network plugin enforces NetworkPolicy: remove it, or put the kind just installed first on PATH" >&2
+        echo "Error: $(command -v kind) is $(kind version 2>/dev/null), older than ${KIND_VERSION}, which built the node image ${KIND_NODE_IMAGE}: remove it, or put the kind just installed first on PATH" >&2
         exit 1
     fi
 fi

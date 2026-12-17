@@ -106,7 +106,7 @@ REGISTRY_HOSTS_DIR="/etc/containerd/certs.d"
 # registry_enable_hosts_dir makes a kind node's containerd read
 # REGISTRY_HOSTS_DIR. containerd 2.2 and later read it when the CRI plugin's
 # config_path is empty, which is what kind's node images leave it; containerd
-# 2.1 (in kindest/node:v1.34.0) reads no hosts folder then. So a node whose
+# 2.1 reads no hosts folder then. So a node whose
 # effective config does not name the folder gets the CRI plugin's registry
 # table, with config_path set to it, at the end of its config file, in the
 # key its config version uses, and containerd restarts to read it (running

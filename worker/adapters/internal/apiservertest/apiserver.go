@@ -241,7 +241,7 @@ type versions struct {
 }
 
 // KubernetesVersion is the Kubernetes version the API server runs, the e2e
-// kind cluster's (KUBERNETES_VERSION, such as v1.34.0).
+// kind cluster's (KUBERNETES_VERSION, such as v1.37.0).
 func KubernetesVersion(t testing.TB) string {
 	t.Helper()
 	v, err := readVersions()
