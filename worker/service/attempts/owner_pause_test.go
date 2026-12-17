@@ -7,6 +7,7 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/carolsimone/continuo/worker/service/ports/pausetest"
@@ -80,7 +81,7 @@ func TestAPauseLetsARunningJobFinish(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerEndingNone, rec.Ending, "the Job ended on its own")
 	assert.Empty(t, rec.Refusal)
 	require.NotNil(t, jobs.job("job-1").sealed, "the record is sealed on its Job")
-	assert.Zero(t, jobs.job("job-1").deletes, "the pause deletes no Job")
+	assert.True(t, jobs.holds("job-1"), "the pause deletes no Job: it stays for its debugging window")
 }
 
 // A Run sent again for a Job the worker follows is answered as before while
@@ -118,5 +119,23 @@ func TestAStopEndsItsAttemptWhilePaused(t *testing.T) {
 	rec := r.nextExit(t)
 	assert.Equal(t, "a-1", rec.Attempt)
 	assert.Equal(t, pkgmodel.WorkerEndingStopped, rec.Ending)
-	assert.GreaterOrEqual(t, jobs.job("job-1").deletes, 1, "the stopped attempt's Job is deleted")
+	assert.False(t, jobs.holds("job-1"), "the stopped attempt's Job is deleted")
+}
+
+// The pause is named before a clock that is off: the customer's decision is
+// why the worker takes no new Run, whatever its clock says, and the
+// connector reports the failed check pause in the same state.
+func TestThePauseIsNamedBeforeAClockThatIsOff(t *testing.T) {
+	jobs := newFakeJobs()
+	pause := pausetest.NewFake(pauseSource)
+	pause.Pause()
+	var gauge clock.Gauge
+	now := time.Now()
+	gauge.Note(now, now.Add(15*time.Second))
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithPause(pause), attempts.WithClock(&gauge))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
+	assert.Equal(t, "worker not ready: paused by the customer (the key paused of ConfigMap continuo-worker-settings is true)", rec.PlatformText)
+	assert.False(t, jobs.holds("job-1"))
 }

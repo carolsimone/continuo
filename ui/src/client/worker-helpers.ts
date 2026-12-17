@@ -72,3 +72,13 @@ export function isWatched(check: string): boolean {
 export function isStartUpCheck(check: string): boolean {
   return START_UP_CHECKS.has(check);
 }
+
+// PAUSE is the check of the customer's pause switch, the first word of the
+// worker_check vocabulary.
+const PAUSE: WorkerCheck = 'pause';
+
+// isPaused reports whether the customer's pause switch keeps the worker from
+// new work: the first check that keeps it from work is the pause.
+export function isPaused(w: { ready: boolean; failed_check: string }): boolean {
+  return !w.ready && w.failed_check === PAUSE;
+}

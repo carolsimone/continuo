@@ -612,9 +612,12 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // record has the record sent again, and one of the attempt whose Job the
 // worker follows is reported accepted and creates no Job, even once that Job
 // is gone from Kubernetes. Any other Run of a run a StopRun stopped is refused
-// with run_fenced; one that arrives while the worker's clock is more than
-// workerprotocol.ClockOffsetLimit off the database's, with clock_off, since
-// the worker cannot judge its start-by time; one that arrives after its
+// with run_fenced; one that arrives while the customer paused the worker,
+// with not_ready naming the pause; one that arrives while the worker's clock
+// is more than workerprotocol.ClockOffsetLimit off the database's, with
+// clock_off, since the worker cannot judge its start-by time; one that
+// arrives while another check keeps the worker from work, with not_ready
+// naming it; one that arrives after its
 // start-by time, by the worker's own clock, with start_by_passed; and one
 // whose recipe the worker cannot follow or that breaks one of its rules, with
 // the rule: none creates a Job, and no creation try starts after the start-by
@@ -655,6 +658,14 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 			Refusal: pkgmodel.WorkerRefusalRunFenced, PlatformText: "run " + runID + " was stopped before this Run reached the worker"})
 		return
 	}
+	// The customer's pause is named before the clock and every other check,
+	// as the connector names it first (checks.Judge): the customer decided
+	// that the worker takes no new Run.
+	pause := checks.Pause(o.pause.Paused())
+	if !pause.Passed {
+		o.refuseNotReady(recordLog, number, run.Attempt, pause)
+		return
+	}
 	if reading := o.clock.Read(); reading.Off() {
 		recordLog.Warn("Refusing a Run while the worker's clock is off", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalClockOff, "clock", reading.String())
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
@@ -666,11 +677,8 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// checks.Blocker names), with the clock last, which is refused above as
 	// clock_off: while the clock is within its limit, a not_ready refusal
 	// names the check the worker reports failed.
-	if blocker, blocked := checks.Blocker(o.startUp.Board(), checks.Pause(o.pause.Paused()), o.bucket.Result(), checks.PolicyFile(missing)); blocked {
-		recordLog.Warn("Refusing a Run while one of the worker's checks keeps it from taking work", "event", eventRecipeRefused,
-			"rule", pkgmodel.WorkerRefusalNotReady, "check", string(blocker.Check), "problem", blocker.Problem)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
-			Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(blocker)})
+	if blocker, blocked := checks.Blocker(o.startUp.Board(), pause, o.bucket.Result(), checks.PolicyFile(missing)); blocked {
+		o.refuseNotReady(recordLog, number, run.Attempt, blocker)
 		return
 	}
 	if now := o.now(); !run.StartBy.IsZero() && now.After(run.StartBy) {
@@ -828,6 +836,16 @@ func (o *Owner) savedByAFailedTry(ctx context.Context, run *protocol.Run) (time.
 // noJob answers, with rec, a Run the worker acted on without creating a
 // Job, or a Claim of an attempt it knows nothing of (noJobs).
 func (o *Owner) noJob(rec attempt.Record) { o.noJobs([]attempt.Record{rec}) }
+
+// refuseNotReady answers the Run of intent number, of the attempt att, with a
+// record refused not_ready, naming the check r that keeps the worker from
+// work, and writes the refusal in the local record through recordLog.
+func (o *Owner) refuseNotReady(recordLog *slog.Logger, number uint64, att string, r checks.Result) {
+	recordLog.Warn("Refusing a Run while one of the worker's checks keeps it from taking work", "event", eventRecipeRefused,
+		"rule", pkgmodel.WorkerRefusalNotReady, "check", string(r.Check), "problem", r.Problem)
+	o.noJob(attempt.Record{Attempt: att, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+		Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(r)})
+}
 
 // noJobs answers, with recs, intents the worker acted on without creating a
 // Job: a Run that got none, a Claim of an attempt it knows nothing of, or the

@@ -556,6 +556,13 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			return false
 		}
 	}
+	// tell queues the check results now, when they differ from what the
+	// connection was last told.
+	tell := func(now protocol.CheckResults) {
+		if changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
+			told = now
+		}
+	}
 	renew := renewal{id: id}
 	c.askRenewal(&renew, queue)
 	ticker := time.NewTicker(c.cfg.Heartbeat)
@@ -567,10 +574,7 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			silence.Reset(c.cfg.Silence)
 			switch {
 			case m.Heartbeat != nil:
-				now := c.noteClock(m.Heartbeat.SentAt)
-				if changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
-					told = now
-				}
+				tell(c.noteClock(m.Heartbeat.SentAt))
 			case m.Intent != nil:
 				if err := c.takeIntent(ctx, *m.Intent); err != nil {
 					return true, err
@@ -591,21 +595,13 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 				c.bucket.RunAgain()
 			}
 		case <-c.policy.Changed():
-			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
-				told = now
-			}
+			tell(c.checks(c.clock.Read()))
 		case <-c.pause.Changed():
-			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
-				told = now
-			}
+			tell(c.checks(c.clock.Read()))
 		case <-c.bucket.Changed():
-			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
-				told = now
-			}
+			tell(c.checks(c.clock.Read()))
 		case <-c.startUp.Changed():
-			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
-				told = now
-			}
+			tell(c.checks(c.clock.Read()))
 		case m := <-c.attempts.Out():
 			if !queue(m) {
 				c.logger.Warn("The send queue is full; a progress message is lost, and an exit record is sent again later")

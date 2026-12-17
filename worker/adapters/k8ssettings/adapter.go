@@ -23,6 +23,10 @@ import (
 // PausedKey is the key of the ConfigMap that holds the pause switch.
 const PausedKey = "paused"
 
+// noRunMessage is what the worker logs when its pause switch starts to keep
+// it from new Runs, or why it does changes.
+const noRunMessage = "The worker takes no new Run; the Jobs already running finish"
+
 // errMissing is why the worker cannot tell whether it is paused while its
 // settings ConfigMap is missing.
 var errMissing = errors.New("the ConfigMap is missing")
@@ -57,9 +61,21 @@ func New(client kubernetes.Interface, namespace, name string, logger *slog.Logge
 // Watch lists and watches the ConfigMap until ctx ends, and returns once its
 // handler has read the first list, so Paused answers from it from then on. It
 // fails when ctx ends first, or when the first list is not read within
-// listWait, naming the grants the worker's Role must give.
+// listWait, naming the grants the worker's Role must give. A ConfigMap the
+// first list does not hold reaches no handler, so Watch logs it here.
 func (w *Watcher) Watch(ctx context.Context) error {
-	return configmapwatch.Watch(ctx, w.client, w.namespace, w.name, "settings ConfigMap", w.listWait, w.read)
+	if err := configmapwatch.Watch(ctx, w.client, w.namespace, w.name, "settings ConfigMap", w.listWait, w.read); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	missing := !w.seen
+	w.seen = true
+	err := w.err
+	w.mu.Unlock()
+	if missing {
+		w.logger.Warn(noRunMessage, "problem", err.Error())
+	}
+	return nil
 }
 
 // read takes the pause switch cm, the ConfigMap as the watch delivers it,
@@ -73,7 +89,7 @@ func (w *Watcher) read(cm *corev1.ConfigMap) {
 	w.mu.Unlock()
 	switch {
 	case err != nil && (first || was == nil || was.Error() != err.Error()):
-		w.logger.Warn("The worker takes no new Run; the Jobs already running finish", "problem", err.Error())
+		w.logger.Warn(noRunMessage, "problem", err.Error())
 	case err == nil && was != nil && !first:
 		w.logger.Info("The worker is not paused; it takes Runs again", "config_map", w.name)
 	}

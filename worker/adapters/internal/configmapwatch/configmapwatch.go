@@ -29,9 +29,9 @@ const ListWait = time.Minute
 // it is deleted. It returns once read has handled the first list, so the
 // reader answers from the ConfigMap from then on. It fails when ctx ends
 // first, or when the first list is not read within listWait, naming the
-// grants the worker's Role must give; what names the ConfigMap in its errors,
-// such as "policy ConfigMap".
-func Watch(ctx context.Context, client kubernetes.Interface, namespace, name, what string, listWait time.Duration,
+// grants the worker's Role must give. called is what its errors call the
+// ConfigMap, such as "policy ConfigMap".
+func Watch(ctx context.Context, client kubernetes.Interface, namespace, name, called string, listWait time.Duration,
 	read func(*corev1.ConfigMap)) error {
 	factory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(namespace),
 		informers.WithTweakListOptions(func(o *metav1.ListOptions) {
@@ -44,7 +44,7 @@ func Watch(ctx context.Context, client kubernetes.Interface, namespace, name, wh
 		DeleteFunc: func(any) { read(nil) },
 	})
 	if err != nil {
-		return fmt.Errorf("watch the %s %s: %w", what, name, err)
+		return fmt.Errorf("watch the %s %s: %w", called, name, err)
 	}
 	factory.Start(ctx.Done())
 	listed, cancel := context.WithTimeout(ctx, listWait)
@@ -53,10 +53,10 @@ func Watch(ctx context.Context, client kubernetes.Interface, namespace, name, wh
 	// handler has read the first list, so the reader answers from it.
 	if !cache.WaitForCacheSync(listed.Done(), handled.HasSynced) {
 		if ctx.Err() != nil {
-			return fmt.Errorf("the %s %s was never listed: %w", what, name, ctx.Err())
+			return fmt.Errorf("the %s %s was never listed: %w", called, name, ctx.Err())
 		}
 		return fmt.Errorf("the %s %s in %s was not listed within %s: the worker's Role must allow get, list and watch on it",
-			what, name, namespace, listWait)
+			called, name, namespace, listWait)
 	}
 	return nil
 }

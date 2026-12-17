@@ -765,7 +765,7 @@ type WorkerCheck string
 const (
 	// WorkerCheckPause — the customer has not paused the worker - the key paused of the worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP) is false or absent; it fails while the customer paused the worker (the key is true) and while the worker cannot tell whether they did (the ConfigMap is missing, or the key holds no boolean), and while it fails the worker takes no new Run and its running Jobs finish. It comes first, so a Run refused while the worker is paused names the pause.
 	WorkerCheckPause WorkerCheck = "pause"
-	// WorkerCheckKubernetesPermissions — the worker may do in its namespace what it does there (create, read, watch, change and delete Jobs; read pods and their logs; read and update its two Secrets; read its policy ConfigMap; list ResourceQuotas), as Kubernetes answers a SelfSubjectAccessReview of each.
+	// WorkerCheckKubernetesPermissions — the worker may do in its namespace what it does there (create, read, watch, change and delete Jobs; read pods and their logs; read and update its two Secrets; read its policy and settings ConfigMaps; list ResourceQuotas), as Kubernetes answers a SelfSubjectAccessReview of each.
 	WorkerCheckKubernetesPermissions WorkerCheck = "kubernetes_permissions"
 	// WorkerCheckImages — a check Job pulls and runs continuo's images the worker's Jobs run (the worker's own, continuo-dbt's and the validation runtime's).
 	WorkerCheckImages WorkerCheck = "images"

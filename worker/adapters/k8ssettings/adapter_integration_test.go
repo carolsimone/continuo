@@ -3,14 +3,19 @@
 package k8ssettings_test
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"os"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/worker/adapters/internal/apiservertest"
 	"github.com/carolsimone/continuo/worker/adapters/k8ssettings"
 	"github.com/carolsimone/continuo/worker/service/ports/pausetest"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -81,4 +86,44 @@ func newSource(t *testing.T) pausetest.Source {
 // and watch its settings ConfigMap by name.
 func TestTheAdapterKeepsThePauseContract(t *testing.T) {
 	pausetest.RunContract(t, newSource)
+}
+
+// logLines is a log the test reads: every line the adapter wrote, as text.
+type logLines struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logLines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *logLines) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+// A worker that starts while its settings ConfigMap is missing logs that it
+// takes no new Run and why, and logs that it takes Runs again once the
+// ConfigMap appears with the pause off.
+func TestAMissingConfigMapAtStartIsLoggedAndItsArrivalToo(t *testing.T) {
+	ns := apiservertest.Namespace("settings")
+	cfg := apiservertest.WorkerConfig(t, ns, map[string]string{"continuo.worker.settingsConfigMapName": configMap}, nil, nil)
+	client, err := kubernetes.NewForConfig(cfg)
+	require.NoError(t, err)
+	logs := &logLines{}
+	w := k8ssettings.New(client, ns, configMap, slog.New(slog.NewTextHandler(logs, nil)))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	require.NoError(t, w.Watch(ctx))
+	assert.Contains(t, logs.String(), "The worker takes no new Run")
+	assert.Contains(t, logs.String(), "the ConfigMap is missing")
+
+	s := source{Watcher: w, admin: apiservertest.Admin(t), ns: ns}
+	s.Unpause(t)
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "The worker is not paused; it takes Runs again") },
+		10*time.Second, 20*time.Millisecond, "the ConfigMap that arrived with the pause off was never logged")
 }

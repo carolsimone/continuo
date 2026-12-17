@@ -93,8 +93,8 @@ export interface MockWorker {
 // checksOf is the results of every check of the worker_check vocabulary,
 // each passed at at, except those failing names with its problem.
 function checksOf(at: Date, failing: Record<string, string> = {}): MockCheck[] {
-  return ['kubernetes_permissions', 'images', 'warehouse', 'quota', 'log_bucket', 'policy_file', 'clock'].map((check) => {
-    const watched = check === 'policy_file' || check === 'clock';
+  return ['pause', 'kubernetes_permissions', 'images', 'warehouse', 'quota', 'log_bucket', 'policy_file', 'clock'].map((check) => {
+    const watched = check === 'pause' || check === 'policy_file' || check === 'clock';
     const problem = failing[check] ?? '';
     return { check, passed: problem === '', problem, checkedAt: watched ? null : at };
   });

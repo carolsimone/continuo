@@ -85,10 +85,15 @@ describe('the mock of the ui API', () => {
     expect(res.body.workers[1].checks.find((c: any) => c.check === 'warehouse').problem).toContain('do not share the candidate schemas');
   });
 
+  // runAt is when the worker's Kubernetes permissions check last ran: a check
+  // the worker runs, unlike the pause it watches.
+  const runAt = (checks: { check: string; checked_at: string | null }[]) =>
+    checks.find((c) => c.check === 'kubernetes_permissions')!.checked_at!;
+
   it('runs a worker\'s checks again, and answers 404 for a worker it does not hold', async () => {
-    const before = (await request(app).get('/api/workers')).body.workers[0].checks[0].checked_at;
+    const before = runAt((await request(app).get('/api/workers')).body.workers[0].checks);
     expect((await request(app).post('/api/workers/acme/analytics/checks')).status).toBe(202);
-    const after = (await request(app).get('/api/workers')).body.workers[0].checks[0].checked_at;
+    const after = runAt((await request(app).get('/api/workers')).body.workers[0].checks);
     expect(new Date(after).getTime()).toBeGreaterThan(new Date(before).getTime());
     expect((await request(app).post('/api/workers/acme/nobody/checks')).status).toBe(404);
   });
