@@ -165,17 +165,49 @@ func workerRefusal(ctx context.Context, pod string, number uint64) (string, bool
 	return "", false, lines.Err()
 }
 
+// workerRefusalWait bounds how long waitForWorkerRefusal waits: a worker pod
+// that just started holds every Run until its first run of the start-up
+// checks ends, at most 3 minutes (the attempt owner's FirstChecksWait), and
+// only then refuses it.
+const workerRefusalWait = 4 * time.Minute
+
 // waitForWorkerRefusal waits until the worker pod logged that it refused the
-// recipe of intent number, and returns the error it logged.
+// recipe of intent number, and returns the error it logged. It logs how long
+// the refusal took, and on a timeout what the pod logged of its start-up
+// checks and its refusals.
 func waitForWorkerRefusal(t *testing.T, ctx context.Context, pod string, number uint64) string {
 	t.Helper()
 	var refusal string
-	pollUntil(t, ctx, time.Minute, time.Second, func() (bool, error) {
+	start := time.Now()
+	pollUntilDescribed(t, ctx, workerRefusalWait, time.Second, func() (bool, error) {
 		got, ok, err := workerRefusal(ctx, pod, number)
 		refusal = got
 		return ok, err
-	}, fmt.Sprintf("worker pod %s never refused the recipe of intent %d", pod, number))
+	}, func() string {
+		return fmt.Sprintf("worker pod %s never refused the recipe of intent %d; what it logged of its checks and refusals:\n%s",
+			pod, number, workerLogAbout(ctx, pod, "check", "Refus", "Holding intents"))
+	})
+	t.Logf("worker pod %s refused intent %d %s after the test began to wait", pod, number, time.Since(start).Round(time.Second))
 	return refusal
+}
+
+// workerLogAbout returns the lines of the worker pod's log that hold one of
+// words, for a test that failed to say what the worker did.
+func workerLogAbout(ctx context.Context, pod string, words ...string) string {
+	out, err := exec.CommandContext(ctx, "kubectl", "logs", pod, "-n", "default").Output() //nolint:gosec // the pod's name is one the test read from Kubernetes
+	if err != nil {
+		return fmt.Sprintf("(kubectl logs %s: %v)", pod, err)
+	}
+	var kept []string
+	for _, line := range strings.Split(string(out), "\n") {
+		for _, w := range words {
+			if strings.Contains(line, w) {
+				kept = append(kept, line)
+				break
+			}
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 // TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry
