@@ -279,10 +279,7 @@ func (s *Server) deliverReadLog(stream workerv1.WorkerConnection_DeliverServer, 
 	if s.answers == nil {
 		return refuse("this worker port reads no logs")
 	}
-	body := &chunkReader{stream: stream, pending: first.GetData(), done: false, take: s.deliveredBytes(stream.Context(), id.TenantID)}
-	if err := body.takePending(); err != nil {
-		return err
-	}
+	body := &chunkReader{stream: stream, pending: first.GetData(), done: false, take: s.deliveredBytes(id.TenantID)}
 	refused, err := s.answers.Answer(stream.Context(), id, first.GetFile(), first.GetProblem(), body)
 	switch {
 	case refused != "":
@@ -372,10 +369,7 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 		chunk = next
 	}
 	body := &chunkReader{stream: stream, pending: chunk.GetData(), done: len(chunk.GetData()) == 0,
-		take: s.deliveredBytes(stream.Context(), id.TenantID)}
-	if err := body.takePending(); err != nil {
-		return err
-	}
+		take: s.deliveredBytes(id.TenantID)}
 	location, refused, err := s.files.Store(stream.Context(), id, attempt, first.GetFile(), body, stamps)
 	switch {
 	case refused != "":
@@ -395,29 +389,44 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 // chunkReader reads the bytes of a Deliver call's chunks as they arrive,
 // failing with errOutputTooLarge past workerprotocol.MaxOutputBytes and with
 // errStampsAfterData on a chunk that carries stamps. done is set once the
-// call ended. take, when set, is told the size of each chunk before its bytes
-// are read, and waits as the tenant's quota asks.
+// call ended. take, when set, waits until the tenant's quota lets n bytes
+// move: Read calls it for the bytes it returns, except those Ahead already
+// let move (paid).
 type chunkReader struct {
 	stream  workerv1.WorkerConnection_DeliverServer
 	pending []byte
 	read    int64
 	done    bool
-	take    func(n int) error
+	take    func(ctx context.Context, n int) error
+	paid    int64
 }
 
-// takePending tells take of the bytes in pending: the first chunk's, which
-// the reader starts with, and each chunk's Read receives after it.
-func (r *chunkReader) takePending() error {
+var _ ports.PacedReader = (*chunkReader)(nil)
+
+// deliveredBytes is a chunkReader's take for a delivery of tenant's worker:
+// it waits until tenant's quota lets n bytes move.
+func (s *Server) deliveredBytes(tenant string) func(ctx context.Context, n int) error {
+	return func(ctx context.Context, n int) error { return s.fileBytes(ctx, tenant, quotas.DirectionDeliver, n) }
+}
+
+// Ahead waits until the tenant's quota lets the next n bytes move, a file
+// chunk at a time, or until ctx ends, so Read waits for none of them.
+func (r *chunkReader) Ahead(ctx context.Context, n int64) error {
 	if r.take == nil {
 		return nil
 	}
-	return r.take(len(r.pending))
-}
-
-// deliveredBytes is a chunkReader's take for a delivery of tenant's worker:
-// it waits until tenant's quota lets the chunk's bytes move.
-func (s *Server) deliveredBytes(ctx context.Context, tenant string) func(n int) error {
-	return func(n int) error { return s.fileBytes(ctx, tenant, quotas.DirectionDeliver, n) }
+	for n > 0 {
+		piece := workerprotocol.FileChunkBytes
+		if n < int64(piece) {
+			piece = int(n)
+		}
+		if err := r.take(ctx, piece); err != nil {
+			return err
+		}
+		r.paid += int64(piece)
+		n -= int64(piece)
+	}
+	return nil
 }
 
 func (r *chunkReader) Read(p []byte) (int, error) {
@@ -437,16 +446,32 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 			return 0, errStampsAfterData
 		}
 		r.pending = chunk.GetData()
-		if err := r.takePending(); err != nil {
-			return 0, err
-		}
 	}
-	n := copy(p, r.pending)
+	n := min(len(p), len(r.pending))
+	if err := r.pay(n); err != nil {
+		return 0, err
+	}
+	copy(p, r.pending[:n])
 	r.pending = r.pending[n:]
 	if r.read += int64(n); r.read > workerprotocol.MaxOutputBytes {
 		return 0, errOutputTooLarge
 	}
 	return n, nil
+}
+
+// pay waits until the tenant's quota lets the n bytes Read returns move,
+// spending first what Ahead already let move.
+func (r *chunkReader) pay(n int) error {
+	if r.take == nil {
+		return nil
+	}
+	if r.paid >= int64(n) {
+		r.paid -= int64(n)
+		return nil
+	}
+	rest := int64(n) - r.paid
+	r.paid = 0
+	return r.take(r.stream.Context(), int(rest))
 }
 
 // Fetch sends a worker one input of one of its attempts: a header (absent,

@@ -142,3 +142,20 @@ func TestLimiter_APieceLargerThanASecondsWorthMovesInTurns(t *testing.T) {
 	require.NoError(t, l.FileBytes(context.Background(), "acme", DirectionFetch, 3<<20))
 	assert.Equal(t, []time.Duration{time.Second, time.Second}, clock.slept())
 }
+
+// A byte-quota wait that ends with its context is counted for the time it
+// lasted, so a tenant whose transfers time out while they wait still shows
+// its waits.
+func TestLimiter_AWaitCutShortIsCountedForTheTimeItLasted(t *testing.T) {
+	metrics := fakes.NewFakeQuotaMetrics()
+	l, clock := limiterOf(model.NewTenantQuotas(model.TenantQuota{FileStreams: 1, FileBytesPerSecond: 1 << 20, OutputBytesPerSecond: 1 << 30}, nil), metrics)
+	l.sleep = func(ctx context.Context, d time.Duration) error {
+		_ = clock.sleep(ctx, d/2)
+		return context.Canceled
+	}
+
+	err := l.FileBytes(context.Background(), "acme", DirectionDeliver, 2<<20)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 500*time.Millisecond, metrics.WaitedOf("acme", QuotaFileBytes), "the half second it waited before its context ended")
+}

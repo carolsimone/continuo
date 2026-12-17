@@ -135,18 +135,21 @@ func (l *Limiter) OutputBytes(ctx context.Context, tenant string, n int) error {
 }
 
 // take spends n tokens of b, a second's worth at a time, sleeping as long as
-// b needs to hold each, and counts the time slept as a wait of quota.
+// b needs to hold each, and counts the time each sleep lasted as a wait of
+// quota, a sleep its context cut short included.
 func (l *Limiter) take(ctx context.Context, tenant, quota string, b *rate.Limiter, n int) error {
 	for n > 0 {
 		piece := min(n, b.Burst())
 		now := l.now()
 		r := b.ReserveN(now, piece)
 		if delay := r.DelayFrom(now); delay > 0 {
-			if err := l.sleep(ctx, delay); err != nil {
-				r.CancelAt(l.now())
+			err := l.sleep(ctx, delay)
+			woke := l.now()
+			l.metrics.Waited(tenant, quota, woke.Sub(now))
+			if err != nil {
+				r.CancelAt(woke)
 				return err
 			}
-			l.metrics.Waited(tenant, quota, delay)
 		}
 		n -= piece
 	}

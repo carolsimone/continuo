@@ -3,6 +3,7 @@
 package workergrpc_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -258,6 +259,54 @@ func TestATenantsDeliveriesAboveItsRateWaitWhileAnotherTenantsDoNot(t *testing.T
 				"the default tenant's second and third MiB each wait a second for its rate of 1 MiB a second")
 		})
 	}
+}
+
+// compiledCodeOf is the first chunk of a delivery of d's compiled code, an
+// archive kept in a folder, with the stamp of its one member.
+func compiledCodeOf(d *model.Deployment, member string) *workerv1.FileChunk {
+	return &workerv1.FileChunk{Attempt: d.ID().String(), Kind: workerprotocol.FileKindOutput, File: "compiled-code",
+		Stamps: []*workerv1.FileStamp{{Member: member, Stamp: fakeStamp(member)}}}
+}
+
+// archiveOf is a tar archive of one member of size bytes.
+func archiveOf(t *testing.T, member string, size int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: member, Mode: 0o644, Size: int64(size), Typeflag: tar.TypeReg}))
+	_, err := tw.Write(bytes.Repeat([]byte("c"), size))
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+	return buf.Bytes()
+}
+
+// The default tenant's archive of one 60 MiB member, at a file rate of 1 MiB
+// a second, waits for its rate before its member takes any of the memory
+// archives are held in, so globex's archive, delivered meanwhile, is stored
+// at once rather than after the default tenant's minute.
+func TestATenantWaitingForItsFileRateHoldsNoOtherTenantsArchivesBack(t *testing.T) {
+	slow := unlimited
+	slow.FileBytesPerSecond = workerprotocol.FileChunkBytes
+	h, mem, _ := startFilesWith(t, nil, withQuotas(unlimited, map[string]model.TenantQuota{"default": slow}))
+	defaultClient := h.dial(t, h.register(t, "worker"))
+	globexClient := h.dial(t, h.registerAs(t, "globex", "worker"))
+	loud, quiet := assignWithFiles(t, h.db), assignWithFilesOf(t, h.db, "globex")
+
+	loudCtx, stopLoud := context.WithCancel(context.Background())
+	defer stopLoud()
+	go func() {
+		_ = deliverFile(loudCtx, defaultClient, compiledCodeOf(loud, "big.sql"), archiveOf(t, "big.sql", 60<<20))
+	}()
+	time.Sleep(500 * time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, deliverFile(ctx, globexClient, compiledCodeOf(quiet, "small.sql"), archiveOf(t, "small.sql", 8<<20)),
+		"globex's archive is not kept waiting by the default tenant's, which waits for its rate")
+	ref, err := objectstore.ParseRef(compiledCodeAt + "small.sql")
+	require.NoError(t, err)
+	_, err = mem.Stat(context.Background(), ref)
+	assert.NoError(t, err, "globex's member is stored")
 }
 
 // The default tenant's fetch of a 3 MiB parse cache, at a file rate of 1 MiB

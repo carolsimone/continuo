@@ -305,6 +305,22 @@ func tenantQuotas(v *pkgconfig.Validator) model.TenantQuotas {
 	if err := dec.Decode(&read); err != nil || read == nil || !nothingFollows(dec) {
 		return invalid("expected a JSON object of tenant to an object of fileStreams, fileBytesPerSecond and outputBytesPerSecond")
 	}
+	// A null decodes as a field left out; it is refused instead, so a tenant
+	// never gets the defaults from a value that names none.
+	var shape map[string]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &shape); err != nil {
+		return invalid("expected a JSON object of tenant to an object of fileStreams, fileBytesPerSecond and outputBytesPerSecond")
+	}
+	for tenant, fields := range shape {
+		if fields == nil {
+			return invalid(fmt.Sprintf("the quota of tenant %q is null, not an object", tenant))
+		}
+		for name, value := range fields {
+			if string(value) == "null" {
+				return invalid(fmt.Sprintf("%s of tenant %q is null, not a whole number", name, tenant))
+			}
+		}
+	}
 	own := make(map[string]model.TenantQuota, len(read))
 	for tenant, q := range read {
 		if tenant == "" {

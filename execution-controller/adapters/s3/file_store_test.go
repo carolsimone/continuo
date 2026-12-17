@@ -508,6 +508,91 @@ func TestTheBudgetServesTheTenantHoldingTheLeastFirst(t *testing.T) {
 	}
 }
 
+// A member that arrives when its tenant holds the least of the budget is
+// served at once while its bytes are free, though another tenant's larger
+// member waits for more than is free.
+func TestTheBudgetServesAnArrivalAtOnceWhenItsTenantHoldsTheLeast(t *testing.T) {
+	ctx := context.Background()
+	budget := newByteBudget(64)
+	_, err := budget.acquire(ctx, "acme", 48)
+	require.NoError(t, err)
+	go func() { _, _ = budget.acquire(ctx, "acme", 32) }()
+	require.Eventually(t, func() bool { return waitersOf(budget) == 1 }, 5*time.Second, time.Millisecond)
+
+	short, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	n, err := budget.acquire(short, "globex", 8)
+	require.NoError(t, err, "globex holds none of the budget and its 8 bytes are free")
+	assert.Equal(t, int64(8), n)
+}
+
+// pacedArchive is an archive delivered over its tenant's file rate: its
+// first member's header reads at once, and every byte after it only once
+// Ahead let it move, which waits until gate closes.
+type pacedArchive struct {
+	r    io.Reader
+	gate chan struct{}
+	read int64
+	paid int64
+}
+
+func (p *pacedArchive) Ahead(ctx context.Context, n int64) error {
+	select {
+	case <-p.gate:
+		p.paid += n
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (p *pacedArchive) Read(b []byte) (int, error) {
+	if p.read >= 512 && p.read-512 >= p.paid {
+		<-p.gate
+	}
+	n, err := p.r.Read(b)
+	p.read += int64(n)
+	return n, err
+}
+
+var _ ports.PacedReader = (*pacedArchive)(nil)
+
+// An archive whose tenant waits for its file rate holds none of the memory
+// budget while it waits: another tenant's archive is stored meanwhile, and
+// the waiting archive is stored once its bytes may move.
+func TestAnArchiveWaitingForItsQuotaHoldsNoneOfTheBudget(t *testing.T) {
+	mem := objectstoretest.NewMemory(defaultBucket)
+	store := NewFileStore(mem)
+	slow := &pacedArchive{r: bytes.NewReader(tarOf(t, [2]string{"big.sql", strings.Repeat("b", 60<<20)})), gate: make(chan struct{})}
+	var once sync.Once
+	open := func() { once.Do(func() { close(slow.gate) }) }
+	t.Cleanup(open)
+	slowDone := make(chan error, 1)
+	go func() {
+		_, err := store.WriteFolder(context.Background(), "acme", compiledFolder, slow, nil)
+		slowDone <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stored, err := store.WriteFolder(ctx, "globex", compiledFolder, bytes.NewReader(tarOf(t, [2]string{"small.sql", strings.Repeat("s", 8<<20)})), nil)
+	require.NoError(t, err, "globex's archive is not kept waiting by acme's, which waits for its quota")
+	assert.Equal(t, 1, stored)
+
+	open()
+	select {
+	case err := <-slowDone:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("acme's archive was never stored once its bytes could move")
+	}
+	ref, err := objectstore.ParseRef(compiledFolder + "big.sql")
+	require.NoError(t, err)
+	_, err = mem.Stat(context.Background(), ref)
+	assert.NoError(t, err, "acme's member is stored")
+}
+
 // waitersOf is how many members wait for budget.
 func waitersOf(budget *byteBudget) int {
 	budget.mu.Lock()
