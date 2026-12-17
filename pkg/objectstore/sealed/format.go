@@ -13,7 +13,8 @@
 // in its info, and the file key HKDF-SHA256 of the tenant key with the
 // object's salt and its key (never its bucket) in its info, so an object
 // reads back only from the key it was sealed for, with its own tenant's key,
-// whole and in order.
+// whole and in order. Only a key in a tenant's folder (pkg/tenantfiles) is
+// sealed: any other is tenantfiles.ErrNotATenantKey.
 package sealed
 
 import (
@@ -31,6 +32,8 @@ import (
 	"io"
 	"math"
 	"strings"
+
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 // The sizes of the format.
@@ -52,17 +55,12 @@ const (
 	keyBytes    = 32
 	tenantInfo  = "continuo tenant key v1\x00"
 	objectInfo  = "continuo object v1\x00"
-	tenantsRoot = "tenants/"
 )
 
 // ErrUnreadable is the error, wrapped, of an object that is no sealed object
 // the key it is read from and its tenant's key open: changed, cut off, out
 // of order, or sealed for another key, tenant or install key.
 var ErrUnreadable = errors.New("the object is no sealed object of its key")
-
-// ErrNotATenantKey is the error of a key outside a tenant's folder: only a
-// key tenants/<tenant>/<rest> is sealed.
-var ErrNotATenantKey = errors.New("the key is in no tenant's folder")
 
 // Keys holds the install key and derives each tenant's key from it.
 type Keys struct {
@@ -85,20 +83,6 @@ func ParseKeys(encoded string) (*Keys, error) {
 		return nil, fmt.Errorf("the install key is no base64: %w", err)
 	}
 	return NewKeys(install)
-}
-
-// TenantOf is the tenant whose folder key is in: key is
-// tenants/<tenant>/<rest>, neither empty.
-func TenantOf(key string) (string, error) {
-	rest, ok := strings.CutPrefix(key, tenantsRoot)
-	if !ok {
-		return "", fmt.Errorf("%w: %q", ErrNotATenantKey, key)
-	}
-	tenant, inside, ok := strings.Cut(rest, "/")
-	if !ok || tenant == "" || inside == "" {
-		return "", fmt.Errorf("%w: %q", ErrNotATenantKey, key)
-	}
-	return tenant, nil
 }
 
 // SealedSize is the stored size of a file of plain bytes.
@@ -128,7 +112,7 @@ func PlainSize(size int64) (int64, error) {
 // fileAEAD is the AES-256-GCM of the file key of key, under its tenant's
 // key, for salt.
 func (k *Keys) fileAEAD(key string, salt []byte) (cipher.AEAD, error) {
-	tenant, err := TenantOf(key)
+	tenant, err := tenantfiles.TenantOf(key)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +251,7 @@ func (s *writer) seal(last bool) error {
 // before belongs to the object's first segments, and the object as a whole
 // is unread.
 func (k *Keys) NewReader(r io.Reader, key string) (io.Reader, error) {
-	if _, err := TenantOf(key); err != nil {
+	if _, err := tenantfiles.TenantOf(key); err != nil {
 		return nil, err
 	}
 	return &reader{keys: k, key: key, r: bufio.NewReaderSize(r, SegmentBytes+1)}, nil

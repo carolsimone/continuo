@@ -185,7 +185,7 @@ func TestHandleSeedBuildResult_OKKeepsEachBuiltSeedInTheValidationLegAsItsSeedCh
 
 	seed := nodeByID(t, nodes, "seed.core.fx")
 	assert.Equal(t, "check_seed", seed["validation_op"])
-	assert.Equal(t, "s3://continuo/seed-checks/rel-seed-ok/svc-fin/seed.core.fx.json", seed["candidate_artifact_uri"])
+	assert.Equal(t, "s3://continuo/tenants/default/seed-checks/rel-seed-ok/svc-fin/seed.core.fx.json", seed["candidate_artifact_uri"])
 	assert.Empty(t, seed["upstream_node_ids"])
 
 	model := nodeByID(t, nodes, "model.fin.report")
@@ -743,7 +743,7 @@ func TestHandleSeedBuildResult_ANodeBuiltFromItsProductionShapeWaitsForNothing(t
 		{UniqueID: "model.core.up", ProjectName: "svc-core", NodeType: "dbt-model", SchemaName: "schema_core", TableName: "up",
 			ResolvedRelationID: "schema_core.up", ContentHash: "h-up", UpstreamUniqueIDs: []string{"model.core.top"}},
 	}
-	store.SeedProductionPointer(release.NewProductionPointer("svc-core", "prev", "s3://continuo/svc-core/prev/manifest.json", release.Image{Tag: "sha-core"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-core", "prev", "s3://continuo/tenants/default/projects/svc-core/prev/manifest.json", release.Image{Tag: "sha-core"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	seedProd(t, deps, store, "prev", prod, time.Unix(50, 0).UTC())
 	topo := append(release.Topology{}, prod...)
 	topo = append(topo,

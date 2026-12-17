@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 // SchemaVersion is the only document schema_version this build writes and
@@ -259,14 +260,21 @@ func Decode(gz []byte, wantSHA256 string) (Document, error) {
 }
 
 // CandidateObjectKey is the S3 key of the validation spec topology-controller
-// writes for a Python node, which the node's validation Job fetches. Every other
-// node returns "": a dbt node's validation Job reads the compiled SQL its
-// project's compile Job stored, and a dbt seed, an unknown-external node and a
-// node type this build does not know have no candidate object.
-func CandidateObjectKey(releaseID, uniqueID, nodeType string) string {
+// writes for a Python node of tenant's release, which the node's validation
+// Job fetches: tenants/<tenant>/candidate-sql/<release>/candidate_<id>.json.
+// Every other node returns "": a dbt node's validation Job reads the compiled
+// SQL its project's compile Job stored, and a dbt seed, an unknown-external
+// node and a node type this build does not know have no candidate object.
+func CandidateObjectKey(tenant, releaseID, uniqueID, nodeType string) string {
 	t := model.NodeType(nodeType)
 	if !t.IsValid() || t.Runtime() != model.NodeRuntimePython {
 		return ""
 	}
-	return fmt.Sprintf("candidate-sql/%s/candidate_%s.json", releaseID, uniqueID)
+	return tenantfiles.Key(tenant, fmt.Sprintf("candidate-sql/%s/candidate_%s.json", releaseID, uniqueID))
+}
+
+// CandidateObjectsPrefix is the prefix of every validation spec of tenant's
+// release, which release-controller's retention deletes with the release.
+func CandidateObjectsPrefix(tenant, releaseID string) string {
+	return tenantfiles.Key(tenant, "candidate-sql/"+releaseID+"/")
 }

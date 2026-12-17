@@ -147,7 +147,7 @@ func TestHandleReceiveCandidate_OntologyConflictsAre409(t *testing.T) {
 	t.Run("a dbt project released as the ontology", func(t *testing.T) {
 		deps, releases := newRetryRemediationDeps(now)
 		deps.OntologyEnabled = true
-		seedProductionPointer(t, deps, release.NewProductionPointer("core", "rel-0", "s3://b/core/rel-0/manifest.json", release.Image{Tag: "img:1"},
+		seedProductionPointer(t, deps, release.NewProductionPointer("core", "rel-0", "s3://b/tenants/default/projects/core/rel-0/manifest.json", release.Image{Tag: "img:1"},
 			release.ManifestKindDbt, now))
 		in := validRelease()
 		in.Kind = "ontology"

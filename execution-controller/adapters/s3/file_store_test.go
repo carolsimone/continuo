@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const parseCacheURI = "s3://continuo-artifacts/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
+const parseCacheURI = "s3://continuo-artifacts/tenants/default/projects/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
 
 func TestTheFileStoreReadsAFileWithItsVersionAndWritesOne(t *testing.T) {
 	mem := objectstoretest.NewMemory(defaultBucket)
@@ -82,7 +82,7 @@ func tarOf(t *testing.T, members ...[2]string) []byte {
 	return buf.Bytes()
 }
 
-const compiledFolder = "s3://continuo-artifacts/sales/rel-1/compiled/"
+const compiledFolder = "s3://continuo-artifacts/tenants/default/projects/sales/rel-1/compiled/"
 
 // An archive written to a folder is kept as one object per member, under the
 // member's name, which a validation reads as the node's compiled SQL.

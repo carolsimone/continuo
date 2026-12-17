@@ -9,6 +9,7 @@ import (
 	"math"
 
 	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 // Inner is the object store a Store seals into: the client main builds, or
@@ -26,7 +27,8 @@ type Inner interface {
 // Store is an object store of tenants' folders whose every object is sealed
 // with its tenant's key: it seals what it writes and opens what it reads, and
 // tells an object's plaintext size. It takes only keys in a tenant's folder,
-// tenants/<tenant>/<rest>, and refuses any other with ErrNotATenantKey. An
+// tenants/<tenant>/<rest>, and refuses any other with
+// tenantfiles.ErrNotATenantKey. An
 // adapter of a tenant's files takes it in place of the client, role by role.
 type Store struct {
 	inner Inner
@@ -51,7 +53,7 @@ func NewStore(inner Inner, keys *Keys) *Store {
 // Get implements objectstore.Reader: the plaintext of the object at ref,
 // objectstore.ErrTooLarge when it is over maxBytes.
 func (s *Store) Get(ctx context.Context, ref objectstore.Ref, maxBytes int64) ([]byte, error) {
-	if _, err := TenantOf(ref.Key); err != nil {
+	if _, err := tenantfiles.TenantOf(ref.Key); err != nil {
 		return nil, err
 	}
 	limit := int64(math.MaxInt64 - 1)
@@ -98,7 +100,7 @@ func (s *Store) Put(ctx context.Context, ref objectstore.Ref, body []byte, conte
 // plaintext, which fails with ErrUnreadable at the first segment that does
 // not open; Close closes the object's stream.
 func (s *Store) GetStream(ctx context.Context, ref objectstore.Ref) (io.ReadCloser, error) {
-	if _, err := TenantOf(ref.Key); err != nil {
+	if _, err := tenantfiles.TenantOf(ref.Key); err != nil {
 		return nil, err
 	}
 	body, err := s.inner.GetStream(ctx, ref)
@@ -119,7 +121,7 @@ func (s *Store) GetStream(ctx context.Context, ref objectstore.Ref) (io.ReadClos
 // OpenWriter implements objectstore.StreamWriter: what is written is sealed
 // as it goes, and Close writes the last segment and completes the object.
 func (s *Store) OpenWriter(ctx context.Context, ref objectstore.Ref, contentType string, opts ...objectstore.WriteOption) (objectstore.ObjectWriter, error) {
-	if _, err := TenantOf(ref.Key); err != nil {
+	if _, err := tenantfiles.TenantOf(ref.Key); err != nil {
 		return nil, err
 	}
 	object, err := s.inner.OpenWriter(ctx, ref, contentType, opts...)
@@ -170,7 +172,7 @@ func (w *sealingWriter) Abort() error {
 // Stat implements objectstore.Stater: the object's version and metadata, and
 // its plaintext size.
 func (s *Store) Stat(ctx context.Context, ref objectstore.Ref) (objectstore.Version, error) {
-	if _, err := TenantOf(ref.Key); err != nil {
+	if _, err := tenantfiles.TenantOf(ref.Key); err != nil {
 		return objectstore.Version{}, err
 	}
 	v, err := s.inner.Stat(ctx, ref)

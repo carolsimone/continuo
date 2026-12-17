@@ -133,6 +133,9 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 // fields of a task's Job a node's leg still needs and the leg's own (the
 // release and node, the candidate schema, the node's compiled SQL).
 type legParams struct {
+	// TenantID is the tenant of the release check, whose folder holds the
+	// leg's files.
+	TenantID  string
 	JobName   string
 	ReleaseID string
 	NodeID    string
@@ -232,6 +235,7 @@ func legParamsOf(mode model.Mode, spec deploy.ValidationJobSpec) (legParams, err
 		return legParams{}, fmt.Errorf("invalid node type %q: %w", spec.NodeType, errors.Join(err, events.ErrPermanent))
 	}
 	p := legParams{
+		TenantID:             spec.TenantID,
 		JobName:              spec.JobName,
 		ReleaseID:            spec.ReleaseID,
 		NodeID:               spec.NodeID,
@@ -271,6 +275,7 @@ func compileParamsOf(spec deploy.ValidationJobSpec) (legParams, error) {
 		}
 	}
 	return legParams{
+		TenantID:            spec.TenantID,
 		JobName:             spec.JobName,
 		ReleaseID:           spec.ReleaseID,
 		NodeID:              spec.NodeID,
@@ -594,7 +599,7 @@ func seedBuildPod(p legParams, command []string, partialParsePath, engine string
 			Name: path.Base(partialParsePath), Optional: true,
 			CacheKey:  "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,
 			StampName: artifacts.ParseCacheCandidateStampName(p.ProjectName, p.ReleaseID)},
-			artifacts.ParseCacheCandidateURI(bucket, p.ProjectName, p.ReleaseID))
+			artifacts.ParseCacheCandidateURI(bucket, p.TenantID, p.ProjectName, p.ReleaseID))
 	}
 
 	if p.DependentsCheck != nil {
@@ -664,6 +669,7 @@ func overlayContainer() recipe.Container {
 // tables it may use. It builds no node, so it names no node type.
 func tableCheckParamsOf(spec deploy.ValidationJobSpec) legParams {
 	return legParams{
+		TenantID:    spec.TenantID,
 		JobName:     spec.JobName,
 		ReleaseID:   spec.ReleaseID,
 		NodeID:      spec.NodeID,

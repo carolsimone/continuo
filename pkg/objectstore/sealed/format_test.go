@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 // acmeLog is a key of the tenant acme's folder.
@@ -149,13 +150,10 @@ func TestOnlyAKeyInATenantsFolderIsSealed(t *testing.T) {
 	keys := keysOf(t, 1)
 	for _, key := range []string{"logs/task-executions/sales/x.log", "tenants/", "tenants//x.log", "tenants/acme", "tenants/acme/", ""} {
 		_, err := keys.NewWriter(io.Discard, key)
-		assert.ErrorIs(t, err, sealed.ErrNotATenantKey, "writing %q", key)
+		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey, "writing %q", key)
 		_, err = keys.NewReader(bytes.NewReader(nil), key)
-		assert.ErrorIs(t, err, sealed.ErrNotATenantKey, "reading %q", key)
+		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey, "reading %q", key)
 	}
-	tenant, err := sealed.TenantOf(acmeLog)
-	require.NoError(t, err)
-	assert.Equal(t, "acme", tenant)
 }
 
 // The install key is 32 bytes, read from base64; any other value is refused.

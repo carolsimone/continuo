@@ -17,10 +17,10 @@ import (
 )
 
 // vectorsPath is the file of test vectors every implementation of the format
-// reads: topology-controller's tests read it from their own folder, and
-// dbt's tests read their copy of it, which TestSealedObjectPythonCopiesMatch
-// in pkg/deploycheck holds to this one.
-var vectorsPath = filepath.Join("..", "..", "..", "topology-controller", "tests", "data", "sealed_object_vectors.json")
+// reads: topology-controller's and dbt's tests read their copies of it, which
+// TestSharedFixtures_PythonCopiesAreIdentical in pkg/streams holds to this
+// one.
+var vectorsPath = filepath.Join("testdata", "sealed_object_vectors.json")
 
 // vectors is the file's content. A sealed object is given whole when it is
 // small, and by its size and SHA-256 always; its plaintext is plain_size

@@ -13,6 +13,7 @@ import (
 
 func validationParams() legParams {
 	return legParams{
+		TenantID:             "default",
 		JobName:              "validate-orders-rel123",
 		ReleaseID:            "rel123",
 		NodeID:               "svc.orders",
@@ -22,7 +23,7 @@ func validationParams() legParams {
 		NodeType:             pkg_model.NodeTypeDbtModel,
 		ImageTag:             "abc-1714300000",
 		CandidateSchema:      "_candidate_rel_123",
-		CandidateArtifactURI: "s3://continuo-artifacts/service-1/rel123/compiled/model.service_1.orders.sql",
+		CandidateArtifactURI: "s3://continuo-artifacts/tenants/default/projects/service-1/rel123/compiled/model.service_1.orders.sql",
 		CandidateTables:      [][2]string{{"analytics", "stg_orders"}},
 		// ValidationOp/ProdSchema intentionally empty here -> defaults exercised.
 	}

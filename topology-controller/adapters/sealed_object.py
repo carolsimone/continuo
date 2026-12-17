@@ -1,7 +1,7 @@
 """continuo sealed object v1: a tenant's files, encrypted with its own key.
 
-The format is pkg/objectstore/sealed's (Go), and tests/data/sealed_object_vectors.json
-holds both to the same bytes. An object is a header and then segments:
+The format is pkg/objectstore/sealed's (Go), and the shared test vectors
+(tests/fixtures/sealed_object_vectors.json) hold both to the same bytes. An object is a header and then segments:
 
     header   b"CSO1" | segment size, big-endian uint32 | salt (32) | nonce prefix (7)   47 bytes
     segment  AES-256-GCM(file key, nonce = prefix | index, big-endian uint32 | last, plaintext, AAD = header)

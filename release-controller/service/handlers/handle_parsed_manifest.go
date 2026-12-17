@@ -765,7 +765,7 @@ func validationNodesInOrder(bucket, releaseID string, topo release.Topology, val
 			"table_name":             n.TableName,
 			"image_tag":              n.ImageTag,
 			"upstream_node_ids":      plan.WaitsFor(topo, id, inSet),
-			"candidate_artifact_uri": candidateArtifactURI(bucket, releaseID, n),
+			"candidate_artifact_uri": candidateArtifactURI(bucket, releaseTenant, releaseID, n),
 			"candidate_tables":       plan.CandidateTables(byID, id),
 			"validation_op":          string(op),
 			"prod_schema":            prodSchema,

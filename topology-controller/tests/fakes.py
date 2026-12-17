@@ -138,7 +138,7 @@ def make_uploader(uri=""):
 
 
 # The URI the spec uploader of build_handler answers when a test gives none.
-_SPEC_URI = "s3://continuo/candidate-sql/rel-1/candidate_test_schema.py_metrics.json"
+_SPEC_URI = "s3://continuo/tenants/default/candidate-sql/rel-1/candidate_test_schema.py_metrics.json"
 
 
 def build_handler(source, publisher, *, spec_uploader=None, store=None, dialect="postgres",

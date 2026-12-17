@@ -342,7 +342,7 @@ def test_the_handler_gets_a_spec_builder_over_the_spec_uploader(monkeypatch):
         criticality="CORE", node_type=NodeType.PYTHON_NODE, runtime=Runtime.PYTHON,
     )
     timings = ReleaseTimings("rel-1", FakeClock(), ScriptedMemoryProbe(0))
-    captured["spec_builder"].build(node, release_id="rel-1", timings=timings)
+    captured["spec_builder"].build(node, tenant_id="default", release_id="rel-1", timings=timings)
     assert spec_uploader.upload.call_args.kwargs["unique_id"] == "s.py"
 
 

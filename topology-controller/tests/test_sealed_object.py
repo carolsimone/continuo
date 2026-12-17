@@ -1,7 +1,8 @@
 """continuo sealed object v1, held to Go's by the shared test vectors.
 
-tests/data/sealed_object_vectors.json is the file pkg/objectstore/sealed's
-Go tests write and read: each vector here must seal to the exact bytes Go
+tests/fixtures/sealed_object_vectors.json is a copy of the file
+pkg/objectstore/sealed's Go tests write and read (testdata/), kept identical
+by TestSharedFixtures_PythonCopiesAreIdentical: each vector here must seal to the exact bytes Go
 sealed, open to its plaintext, and each refused vector must be refused.
 """
 
@@ -25,7 +26,7 @@ from adapters.sealed_object import (
     tenant_of,
 )
 
-VECTORS = json.loads((pathlib.Path(__file__).parent / "data" / "sealed_object_vectors.json").read_text())
+VECTORS = json.loads((pathlib.Path(__file__).parent / "fixtures" / "sealed_object_vectors.json").read_text())
 ACME_LOG = "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log"
 
 

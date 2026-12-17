@@ -237,6 +237,7 @@ func TestKey(t *testing.T) {
 }
 
 type candidateKeyCase struct {
+	TenantID  string `json:"tenant_id"`
 	ReleaseID string `json:"release_id"`
 	UniqueID  string `json:"unique_id"`
 	NodeType  string `json:"node_type"`
@@ -255,7 +256,7 @@ func loadCandidateKeyCases(t *testing.T) []candidateKeyCase {
 
 func TestCandidateObjectKey_MatchesGoldenFixture(t *testing.T) {
 	for _, c := range loadCandidateKeyCases(t) {
-		assert.Equal(t, c.Key, topologyartifact.CandidateObjectKey(c.ReleaseID, c.UniqueID, c.NodeType), "%s %s", c.NodeType, c.UniqueID)
+		assert.Equal(t, c.Key, topologyartifact.CandidateObjectKey(c.TenantID, c.ReleaseID, c.UniqueID, c.NodeType), "%s %s", c.NodeType, c.UniqueID)
 	}
 }
 

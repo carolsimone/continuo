@@ -939,7 +939,7 @@ def test_an_empty_kind_fails_the_release_rather_than_parsing_as_dbt():
 def test_a_python_node_is_published_as_a_python_node(tmp_path):
     publisher = MagicMock()
     store = ReleaseStore()
-    spec_uploader = make_uploader("s3://continuo/candidate-sql/rel-1/candidate_test_schema.py_metrics.json")
+    spec_uploader = make_uploader("s3://continuo/tenants/default/candidate-sql/rel-1/candidate_test_schema.py_metrics.json")
     source = source_of(bundle_file(tmp_path, [python_node()]))
 
     build_handler(source, publisher, spec_uploader=spec_uploader, store=store).handle(release_id="rel-1")

@@ -686,7 +686,7 @@ class CandidateManifestHandler:
             # release-controller would derive a key to an object that is not there.
             try:
                 if node.runtime == Runtime.PYTHON:
-                    self._spec_builder.build(node, release_id=release_id, timings=self._timings)
+                    self._spec_builder.build(node, tenant_id=DEFAULT_TENANT_ID, release_id=release_id, timings=self._timings)
             except Exception as exc:
                 self._reject_internal_unless_infra(release_id, exc)
                 return

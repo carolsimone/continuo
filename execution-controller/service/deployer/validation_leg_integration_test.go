@@ -136,7 +136,7 @@ func requestedXMessage(t *testing.T, msgID, releaseID, candidateSchema string, n
 	imageTags := map[string]string{}
 	for i := range nodes {
 		if nodes[i].CandidateArtifactURI == "" {
-			nodes[i].CandidateArtifactURI = "s3://continuo/" + nodes[i].ProjectName + "/" + releaseID + "/compiled/" + nodes[i].UniqueID + ".sql"
+			nodes[i].CandidateArtifactURI = "s3://continuo/tenants/" + legTenant + "/projects/" + nodes[i].ProjectName + "/" + releaseID + "/compiled/" + nodes[i].UniqueID + ".sql"
 		}
 	}
 	for _, n := range nodes {

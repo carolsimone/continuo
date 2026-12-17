@@ -45,7 +45,7 @@ func (f fakeRecipes) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error)
 		StartTimeoutSeconds: 900, DeadlineSeconds: 4500}, Scratch: []string{"parse-cache"},
 		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/dbt@sha256:aa", Profile: recipe.ProfileBase}},
 		Inputs:     []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true}}},
-		Files: map[string]workerconn.FilePlace{"parse-cache": {Location: "s3://continuo-artifacts/sales/parse-cache/v1/partial_parse.msgpack"}}}
+		Files: map[string]workerconn.FilePlace{"parse-cache": {Location: "s3://continuo-artifacts/tenants/default/projects/sales/parse-cache/v1/partial_parse.msgpack"}}}
 	if f.unplaced {
 		plan.Files = nil
 	}
@@ -176,12 +176,12 @@ func TestLaunch_HandsADbtRunToTheWorkerWhileTheWorkerIsOffline(t *testing.T) {
 	assert.Equal(t, "dbt-job", r.Main().Name)
 	assert.Equal(t, "parse-cache", r.Inputs[0].ID, "the recipe names the parse cache by its id")
 	assert.NotContains(t, string(intent.Recipe), "s3://", "the recipe never says where a file is stored")
-	assert.JSONEq(t, `{"parse-cache": {"location": "s3://continuo-artifacts/sales/parse-cache/v1/partial_parse.msgpack"}}`,
+	assert.JSONEq(t, `{"parse-cache": {"location": "s3://continuo-artifacts/tenants/default/projects/sales/parse-cache/v1/partial_parse.msgpack"}}`,
 		string(intent.Files), "the Run intent keeps where execution-controller keeps it")
 	place, found, err := postgres.NewWorkerIntentRepository(db).RunFile(context.Background(), worker, id, "parse-cache")
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, workerconn.FilePlace{Location: "s3://continuo-artifacts/sales/parse-cache/v1/partial_parse.msgpack"}, place)
+	assert.Equal(t, workerconn.FilePlace{Location: "s3://continuo-artifacts/tenants/default/projects/sales/parse-cache/v1/partial_parse.msgpack"}, place)
 	_, found, err = postgres.NewWorkerIntentRepository(db).RunFile(context.Background(), workerconn.Identity{TenantID: worker.TenantID, WorkerID: "other"}, id, "parse-cache")
 	require.NoError(t, err)
 	assert.False(t, found, "another worker reads no place of this worker's Run")

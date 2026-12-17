@@ -271,7 +271,7 @@ def test_every_python_spec_lands_at_the_key_release_controller_derives():
         )
 
         PythonSpecBuilder(CandidateSpecUploader(s3, "continuo")).build(
-            node, release_id=case["release_id"],
+            node, tenant_id=case["tenant_id"], release_id=case["release_id"],
             timings=ReleaseTimings("rel-1", FakeClock(), ScriptedMemoryProbe(0)),
         )
 

@@ -17,8 +17,8 @@ class CandidateSpecUploader:
         self._s3 = s3_client
         self._bucket = bucket
 
-    def upload(self, release_id: str, unique_id: str, spec: dict) -> str:
-        key = candidate_object_key(release_id, unique_id, "json")
+    def upload(self, tenant_id: str, release_id: str, unique_id: str, spec: dict) -> str:
+        key = candidate_object_key(tenant_id, release_id, unique_id, "json")
         body = json.dumps(spec, sort_keys=True, indent=2).encode("utf-8")
         self._s3.put_object(Bucket=self._bucket, Key=key, Body=body)
         return f"s3://{self._bucket}/{key}"

@@ -23,7 +23,7 @@ type AssembledSet struct {
 func AssembleManifestSet(existing []*release.ProductionPointer, bucket, changedProject, releaseID string, image release.Image, changedKind release.ManifestKind) AssembledSet {
 	keys := []release.ManifestKey{{
 		Project: changedProject,
-		S3URI:   CanonicalManifestKey(bucket, changedProject, releaseID, changedKind),
+		S3URI:   CanonicalManifestKey(bucket, releaseTenant, changedProject, releaseID, changedKind),
 		Kind:    changedKind,
 	}}
 	images := map[string]release.Image{changedProject: image}
@@ -67,7 +67,7 @@ func applyVerifiedReleaseOverride(set AssembledSet, bucket string, fix, original
 	if project == "" || project == fix.ChangedProject() {
 		return set
 	}
-	key := CanonicalManifestKey(bucket, project, original.ID(), original.ManifestKind())
+	key := CanonicalManifestKey(bucket, releaseTenant, project, original.ID(), original.ManifestKind())
 	replaced := false
 	for i, k := range set.ManifestKeys {
 		if k.Project != project {

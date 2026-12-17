@@ -29,7 +29,7 @@ func TestAssembleManifestSet_ReplacesChangedProjectAndMergesOthers(t *testing.T)
 	// The changed project gets the fresh canonical key; the other keeps its stored key.
 	require.ElementsMatch(t, []release.ManifestKey{
 		{Project: "service-1", S3URI: "k1", Kind: release.ManifestKindDbt},
-		{Project: "service-2", S3URI: "s3://my-bucket/service-2/rNEW/manifest.json", Kind: release.ManifestKindDbt},
+		{Project: "service-2", S3URI: "s3://my-bucket/tenants/default/projects/service-2/rNEW/manifest.json", Kind: release.ManifestKindDbt},
 	}, result.ManifestKeys)
 
 	// Image tags are updated correctly.
@@ -47,21 +47,21 @@ func TestAssembleManifestSet_NoExistingProjects(t *testing.T) {
 		release.ManifestKindDbt)
 
 	assert.Equal(t, []release.ManifestKey{
-		{Project: "svc-a", S3URI: "s3://bucket/svc-a/r1/manifest.json", Kind: release.ManifestKindDbt},
+		{Project: "svc-a", S3URI: "s3://bucket/tenants/default/projects/svc-a/r1/manifest.json", Kind: release.ManifestKindDbt},
 	}, result.ManifestKeys)
 	assert.Equal(t, map[string]string{"svc-a": "img-1"}, release.ImageTags(result.Images))
 }
 
 func TestAssembleManifestSet_ThreadsKinds(t *testing.T) {
 	existing := []*release.ProductionPointer{
-		release.NewProductionPointer("svc-dbt", "rOld", "s3://b/svc-dbt/rOld/manifest.json", release.Image{Tag: "t1"}, release.ManifestKindDbt, time.Unix(0, 0)),
+		release.NewProductionPointer("svc-dbt", "rOld", "s3://b/tenants/default/projects/svc-dbt/rOld/manifest.json", release.Image{Tag: "t1"}, release.ManifestKindDbt, time.Unix(0, 0)),
 		release.NewProductionPointer("svc-py-old", "rOld2", "s3://b/svc-py-old/rOld2/odcs-bundle.json", release.Image{Tag: "t2"}, release.ManifestKindPython, time.Unix(0, 0)),
 	}
 	set := handlers.AssembleManifestSet(existing, "b", "svc-py", "rNew", release.Image{Tag: "t3"}, release.ManifestKindPython)
 
 	require.Len(t, set.ManifestKeys, 3)
 	assert.Equal(t, release.ManifestKey{Project: "svc-py", S3URI: "s3://b/svc-py/rNew/odcs-bundle.json", Kind: release.ManifestKindPython}, set.ManifestKeys[0])
-	assert.Contains(t, set.ManifestKeys, release.ManifestKey{Project: "svc-dbt", S3URI: "s3://b/svc-dbt/rOld/manifest.json", Kind: release.ManifestKindDbt})
+	assert.Contains(t, set.ManifestKeys, release.ManifestKey{Project: "svc-dbt", S3URI: "s3://b/tenants/default/projects/svc-dbt/rOld/manifest.json", Kind: release.ManifestKindDbt})
 	assert.Contains(t, set.ManifestKeys, release.ManifestKey{Project: "svc-py-old", S3URI: "s3://b/svc-py-old/rOld2/odcs-bundle.json", Kind: release.ManifestKindPython})
 }
 
@@ -76,7 +76,7 @@ func TestAssembleManifestSet_CarriesTheOntologyPointerOnEveryRelease(t *testing.
 
 	set := handlers.AssembleManifestSet(existing, "b", "svc-dbt", "rNew", release.Image{Tag: "t2"}, release.ManifestKindDbt)
 	assert.Equal(t, []release.ManifestKey{
-		{Project: "svc-dbt", S3URI: "s3://b/svc-dbt/rNew/manifest.json", Kind: release.ManifestKindDbt},
+		{Project: "svc-dbt", S3URI: "s3://b/tenants/default/projects/svc-dbt/rNew/manifest.json", Kind: release.ManifestKindDbt},
 		{Project: "company-ontology", S3URI: "s3://b/company-ontology/rOnt/ontology.yaml", Kind: release.ManifestKindOntology},
 	}, set.ManifestKeys)
 

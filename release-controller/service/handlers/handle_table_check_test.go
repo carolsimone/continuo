@@ -145,7 +145,7 @@ func TestHandleTableCheckResult_BuildsFromItsCodeATableProductionLacks(t *testin
 	b := byID["finance.table_b"]
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromSQL), b["validation_op"])
 	assert.Equal(t, "finance", b["project_name"], "finance's login builds its own table")
-	assert.Equal(t, "s3://continuo/finance/rel-finance/compiled/model.finance.table_b.sql", b["candidate_artifact_uri"],
+	assert.Equal(t, "s3://continuo/tenants/default/projects/finance/rel-finance/compiled/model.finance.table_b.sql", b["candidate_artifact_uri"],
 		"its code is its live release's compiled SQL")
 	assert.Equal(t, []any{"other.table_xx"}, b["upstream_node_ids"])
 	assert.Equal(t, []any{[]any{"other", "table_xx"}}, b["candidate_tables"])

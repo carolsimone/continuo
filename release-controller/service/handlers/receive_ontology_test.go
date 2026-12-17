@@ -154,7 +154,7 @@ func TestReceiveCandidate_RefusesAKindChangeToOrFromOntology(t *testing.T) {
 // and a dbt release for a dbt project is untouched.
 func TestReceiveCandidate_NodeKindsKeepWorkingNextToTheOntologyRules(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
-	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rel-1", "s3://b/svc-dbt/rel-1/manifest.json", release.Image{Tag: "img:1"},
+	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rel-1", "s3://b/tenants/default/projects/svc-dbt/rel-1/manifest.json", release.Image{Tag: "img:1"},
 		release.ManifestKindDbt, time.Unix(0, 0)))
 	store.SeedProductionPointer(release.NewProductionPointer("svc-py", "rel-1", "s3://b/svc-py/rel-1/odcs-bundle.json", release.Image{Tag: "img:1"},
 		release.ManifestKindPython, time.Unix(0, 0)))
@@ -225,7 +225,7 @@ func TestReceiveFix_RefusesOntology(t *testing.T) {
 func TestHandleParsedManifest_AnOntologyReleasePromotesWithNothingToValidate(t *testing.T) {
 	deps, store := ontologyDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "prev", "s3://continuo/svc-a/prev/manifest.json", release.Image{Tag: "sha-a"},
+	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "prev", "s3://continuo/tenants/default/projects/svc-a/prev/manifest.json", release.Image{Tag: "sha-a"},
 		release.ManifestKindDbt, time.Unix(0, 0)))
 	topo := release.Topology{
 		{UniqueID: "a", ProjectName: "svc-a", ContentHash: "h_a"},

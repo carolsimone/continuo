@@ -18,9 +18,10 @@ import (
 // compile gets "", and its check confirms only that its table holds no row. A
 // Python node reads the validation spec topology-controller writes under a key
 // derived from the check id and the node (topologyartifact.CandidateObjectKey).
-// An unknown-external node and a dbt node whose topology names no manifest id
-// or manifest release get "".
-func candidateArtifactURI(bucket, releaseID string, n release.Node) string {
+// Each of these sits in the release's tenant's folder. An unknown-external
+// node and a dbt node whose topology names no manifest id or manifest release
+// get "".
+func candidateArtifactURI(bucket, tenant, releaseID string, n release.Node) string {
 	t := pkg_model.NodeType(n.NodeType)
 	if !t.IsValid() || t.IsExternal() {
 		return ""
@@ -29,15 +30,15 @@ func candidateArtifactURI(bucket, releaseID string, n release.Node) string {
 		if n.ManifestUniqueID == "" || n.ManifestReleaseID != releaseID {
 			return ""
 		}
-		return compileleg.SeedCheckURI(bucket, releaseID, n.ProjectName, n.ManifestUniqueID)
+		return compileleg.SeedCheckURI(bucket, tenant, releaseID, n.ProjectName, n.ManifestUniqueID)
 	}
 	if t.Runtime() == pkg_model.NodeRuntimeDbt {
 		if n.ManifestUniqueID == "" || n.ManifestReleaseID == "" {
 			return ""
 		}
-		return CompiledCodeKey(bucket, n.ProjectName, n.ManifestReleaseID, n.ManifestUniqueID)
+		return CompiledCodeKey(bucket, tenant, n.ProjectName, n.ManifestReleaseID, n.ManifestUniqueID)
 	}
-	key := topologyartifact.CandidateObjectKey(releaseID, n.UniqueID, n.NodeType)
+	key := topologyartifact.CandidateObjectKey(tenant, releaseID, n.UniqueID, n.NodeType)
 	if key == "" {
 		return ""
 	}

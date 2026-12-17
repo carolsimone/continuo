@@ -13,6 +13,7 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 // runStoreContract holds a sealed.Store over the store newInner returns to
@@ -137,15 +138,15 @@ func runStoreContract(t *testing.T, newInner func(t *testing.T) sealed.Inner) {
 	t.Run("a key outside a tenant's folder is refused and nothing is stored", func(t *testing.T) {
 		store, inner, dir := setup(t)
 		ref := objectstore.Ref{Key: "contract/" + dir + "plain.log"}
-		assert.ErrorIs(t, store.Put(ctx, ref, []byte("x"), "text/plain"), sealed.ErrNotATenantKey)
+		assert.ErrorIs(t, store.Put(ctx, ref, []byte("x"), "text/plain"), tenantfiles.ErrNotATenantKey)
 		_, err := store.OpenWriter(ctx, ref, "text/plain")
-		assert.ErrorIs(t, err, sealed.ErrNotATenantKey)
+		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
 		_, err = store.Get(ctx, ref, 10)
-		assert.ErrorIs(t, err, sealed.ErrNotATenantKey)
+		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
 		_, err = store.GetStream(ctx, ref)
-		assert.ErrorIs(t, err, sealed.ErrNotATenantKey)
+		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
 		_, err = store.Stat(ctx, ref)
-		assert.ErrorIs(t, err, sealed.ErrNotATenantKey)
+		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
 		_, err = inner.Stat(ctx, ref)
 		assert.ErrorIs(t, err, objectstore.ErrNotFound)
 	})

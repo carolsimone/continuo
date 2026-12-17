@@ -40,7 +40,8 @@ func TestSeedBuildPod_EmptyImageTagErrors(t *testing.T) {
 // of a fix to a team's seed CSV.
 func seedOverlayParams() legParams {
 	return legParams{
-		JobName: "seedbuild-fx-verify", ReleaseID: "verify-rel-1-core-a1", NodeID: "seed.core.fx",
+		TenantID: "default",
+		JobName:  "seedbuild-fx-verify", ReleaseID: "verify-rel-1-core-a1", NodeID: "seed.core.fx",
 		ProjectName: "core", SchemaName: "analytics", TableName: "fx",
 		NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "abc123",
 		CandidateSchema:  "_candidate_verify_rel_1",
@@ -175,7 +176,8 @@ func TestSeedBuildPod_NoOverlayIsTheOrdinarySeedBuild(t *testing.T) {
 // analytics.seed_fx_rates_eur, loaded into the candidate schema.
 func seedBuildParams() legParams {
 	return legParams{
-		JobName: "seedbuild-fx-rates", ReleaseID: "rel-1", NodeID: "analytics.seed_fx_rates_eur",
+		TenantID: "default",
+		JobName:  "seedbuild-fx-rates", ReleaseID: "rel-1", NodeID: "analytics.seed_fx_rates_eur",
 		ProjectName: "analytics", SchemaName: "analytics", TableName: "seed_fx_rates_eur",
 		NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "abc123",
 		CandidateSchema: "_candidate_rel_1",

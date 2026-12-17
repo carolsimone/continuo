@@ -76,7 +76,7 @@ func TestAdvanceQueue_AQueuedOntologyCheckIsRejectedAtActivationWhileTheSwitchIs
 func TestHandleParsedManifest_AParsingOntologyCheckIsRejectedWhileTheSwitchIsOff(t *testing.T) {
 	deps, store := ontologyDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "prev", "s3://continuo/svc-a/prev/manifest.json", release.Image{Tag: "sha-a"},
+	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "prev", "s3://continuo/tenants/default/projects/svc-a/prev/manifest.json", release.Image{Tag: "sha-a"},
 		release.ManifestKindDbt, time.Unix(0, 0)))
 	topo := release.Topology{
 		{UniqueID: "a", ProjectName: "svc-a", ContentHash: "h_a"},

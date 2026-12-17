@@ -43,9 +43,9 @@ import (
 )
 
 const (
-	parseCacheAt   = "s3://continuo-artifacts/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
-	manifestAt     = "s3://continuo-artifacts/sales/r42/manifest.json"
-	compiledCodeAt = "s3://continuo-artifacts/sales/r42/compiled/"
+	parseCacheAt   = "s3://continuo-artifacts/tenants/default/projects/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
+	manifestAt     = "s3://continuo-artifacts/tenants/default/projects/sales/r42/manifest.json"
+	compiledCodeAt = "s3://continuo-artifacts/tenants/default/projects/sales/r42/compiled/"
 )
 
 // startFiles serves the worker port with the workers' files kept in a

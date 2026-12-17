@@ -1,0 +1,114 @@
+{
+  "format": "continuo sealed object v1",
+  "install_key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+  "sealed": [
+    {
+      "name": "an empty file",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "salt": "1010101010101010101010101010101010101010101010101010101010101010",
+      "nonce_prefix": "30303030303030",
+      "plain_size": 0,
+      "sealed_size": 63,
+      "sealed_sha256": "a23d8230dd9b44b3b673a97f16c0db878a5045339036badc04a8a739987b9f42",
+      "sealed": "Q1NPMQABAAAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEDAwMDAwMDDiqkUcgW2om+PBIxHS1mDc"
+    },
+    {
+      "name": "one byte",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "salt": "1111111111111111111111111111111111111111111111111111111111111111",
+      "nonce_prefix": "31313131313131",
+      "plain_size": 1,
+      "sealed_size": 64,
+      "sealed_sha256": "e7407146e94253f14e521d5d16c001a30190f918aedd49aa2bc03aaba4f51d66",
+      "sealed": "Q1NPMQABAAARERERERERERERERERERERERERERERERERERERERERETExMTExMTHpinj6QWbUTFRN5uuwDooPYw=="
+    },
+    {
+      "name": "a hundred bytes",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "salt": "1212121212121212121212121212121212121212121212121212121212121212",
+      "nonce_prefix": "32323232323232",
+      "plain_size": 100,
+      "sealed_size": 163,
+      "sealed_sha256": "234e150c5111f0b163a969b688395cc0b99e99c4914e9957d3abc6d44de26b7e",
+      "sealed": "Q1NPMQABAAASEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEjIyMjIyMjJSWzy55Powvlaw7YSwob1kCEThqeY1PND6PZ/TMTiQA5J3ktgTHcXTM0PRPwb9HIwV7KRBHDXtyRvrd5duKe0SQLfGyer3B9NMVWGeJYg0ur2SNsO44zMMtgJbzb/rts3PvwlUA6ihkegGUsGHfKNpNPkduQ=="
+    },
+    {
+      "name": "one full segment",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "salt": "1313131313131313131313131313131313131313131313131313131313131313",
+      "nonce_prefix": "33333333333333",
+      "plain_size": 65520,
+      "sealed_size": 65583,
+      "sealed_sha256": "849446d2a263252e93a87a6d9af514cff1a8382d4a3d4fa3285015ff80fc29b2"
+    },
+    {
+      "name": "one segment and a byte",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "salt": "1414141414141414141414141414141414141414141414141414141414141414",
+      "nonce_prefix": "34343434343434",
+      "plain_size": 65521,
+      "sealed_size": 65600,
+      "sealed_sha256": "40379b09cf3205e50db33e7b5c820b8a3cb8978c4c891a1dbc149e71ef543f33"
+    },
+    {
+      "name": "two segments and ten bytes",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "salt": "1515151515151515151515151515151515151515151515151515151515151515",
+      "nonce_prefix": "35353535353535",
+      "plain_size": 131050,
+      "sealed_size": 131145,
+      "sealed_sha256": "164a95da93e74c9ef593580b7e0b66e53553966ec10db30bc046eafb41279ad4"
+    }
+  ],
+  "refused": [
+    {
+      "name": "a changed byte",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "plain_size": 0,
+      "sealed": "Q1NPMQABAAASEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEjIyMjIyMjJSWzy55Powvlaw7YSwob1kCEThqeY1PND6PZ/TMTiQA5J3ktgTHcXTM0PRPwb9HIwV7KRBHDXtyRvrd5duKe0SQLfGyer3B9NMVWGeJYg0ur2SNsO44zMMtgJbzb/rts3OvwlUA6ihkegGUsGHfKNpNPkduQ=="
+    },
+    {
+      "name": "a changed header",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "plain_size": 0,
+      "sealed": "Q1NPMQAAAAASEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEjIyMjIyMjJSWzy55Powvlaw7YSwob1kCEThqeY1PND6PZ/TMTiQA5J3ktgTHcXTM0PRPwb9HIwV7KRBHDXtyRvrd5duKe0SQLfGyer3B9NMVWGeJYg0ur2SNsO44zMMtgJbzb/rts3PvwlUA6ihkegGUsGHfKNpNPkduQ=="
+    },
+    {
+      "name": "a cut-off end",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "plain_size": 0,
+      "sealed": "Q1NPMQABAAASEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEjIyMjIyMjJSWzy55Powvlaw7YSwob1kCEThqeY1PND6PZ/TMTiQA5J3ktgTHcXTM0PRPwb9HIwV7KRBHDXtyRvrd5duKe0SQLfGyer3B9NMVWGeJYg0ur2SNsO44zMMtgJbzb/rts3PvwlUA6ihkegGUsGHfKNpNPkd"
+    },
+    {
+      "name": "only a header",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "plain_size": 0,
+      "sealed": "Q1NPMQABAAASEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEjIyMjIyMjI="
+    },
+    {
+      "name": "no sealed object",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "plain_size": 0,
+      "sealed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiYw=="
+    },
+    {
+      "name": "another tenant's folder",
+      "key": "tenants/globex/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "plain_size": 0,
+      "sealed": "Q1NPMQABAAASEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEjIyMjIyMjJSWzy55Powvlaw7YSwob1kCEThqeY1PND6PZ/TMTiQA5J3ktgTHcXTM0PRPwb9HIwV7KRBHDXtyRvrd5duKe0SQLfGyer3B9NMVWGeJYg0ur2SNsO44zMMtgJbzb/rts3PvwlUA6ihkegGUsGHfKNpNPkduQ=="
+    },
+    {
+      "name": "another key",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d2.log",
+      "plain_size": 0,
+      "sealed": "Q1NPMQABAAASEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEjIyMjIyMjJSWzy55Powvlaw7YSwob1kCEThqeY1PND6PZ/TMTiQA5J3ktgTHcXTM0PRPwb9HIwV7KRBHDXtyRvrd5duKe0SQLfGyer3B9NMVWGeJYg0ur2SNsO44zMMtgJbzb/rts3PvwlUA6ihkegGUsGHfKNpNPkduQ=="
+    },
+    {
+      "name": "another install key",
+      "key": "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log",
+      "install_key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=",
+      "plain_size": 0,
+      "sealed": "Q1NPMQABAAASEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEjIyMjIyMjJSWzy55Powvlaw7YSwob1kCEThqeY1PND6PZ/TMTiQA5J3ktgTHcXTM0PRPwb9HIwV7KRBHDXtyRvrd5duKe0SQLfGyer3B9NMVWGeJYg0ur2SNsO44zMMtgJbzb/rts3PvwlUA6ihkegGUsGHfKNpNPkduQ=="
+    }
+  ]
+}

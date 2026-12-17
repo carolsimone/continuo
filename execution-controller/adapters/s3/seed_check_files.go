@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/pkg/compileleg"
 	"github.com/carolsimone/continuo/pkg/objectstore"
@@ -23,9 +24,10 @@ func NewSeedCheckFiles(objects objectstore.PrefixDeleter) *SeedCheckFiles {
 	return &SeedCheckFiles{objects: objects}
 }
 
-// DeleteRelease deletes every object under seed-checks/<releaseID>/.
-func (s *SeedCheckFiles) DeleteRelease(ctx context.Context, releaseID string) error {
-	prefix := compileleg.SeedChecksPrefix(releaseID)
+// DeleteRelease deletes every object under
+// tenants/<tenant>/seed-checks/<release>/.
+func (s *SeedCheckFiles) DeleteRelease(ctx context.Context, check model.ReleaseCheckKey) error {
+	prefix := compileleg.SeedChecksPrefix(check.TenantID, check.ReleaseID)
 	if err := s.objects.DeletePrefix(ctx, prefix); err != nil {
 		return fmt.Errorf("delete the seed check files under %s: %w", prefix, err)
 	}

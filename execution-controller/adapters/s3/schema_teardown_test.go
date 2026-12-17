@@ -33,7 +33,7 @@ func (noSchemaJobs) DropSchema(context.Context, uow.UnitOfWork, model.ReleaseChe
 
 func storedSeedChecks(t *testing.T, mem *objectstoretest.Memory) []string {
 	t.Helper()
-	objects, err := mem.List(context.Background(), "seed-checks/")
+	objects, err := mem.List(context.Background(), "tenants/acme/seed-checks/")
 	require.NoError(t, err)
 	keys := []string{}
 	for _, o := range objects {
@@ -46,8 +46,8 @@ func seededMemory(t *testing.T) *objectstoretest.Memory {
 	t.Helper()
 	mem := objectstoretest.NewMemory("continuo")
 	for _, uri := range []string{
-		"s3://continuo/seed-checks/rel-1/core/seed.core.fx.json",
-		"s3://continuo/seed-checks/rel-2/core/seed.core.fx.json",
+		"s3://continuo/tenants/acme/seed-checks/rel-1/core/seed.core.fx.json",
+		"s3://continuo/tenants/acme/seed-checks/rel-2/core/seed.core.fx.json",
 	} {
 		ref, err := objectstore.ParseRef(uri)
 		require.NoError(t, err)
@@ -65,14 +65,14 @@ func TestSchemaTeardown_DeletesTheReleasesSeedCheckFiles(t *testing.T) {
 
 	require.NoError(t, h.Handle(context.Background(), nil, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-1"}, "_candidate_rel_1"))
 
-	assert.Equal(t, []string{"seed-checks/rel-2/core/seed.core.fx.json"}, storedSeedChecks(t, mem))
+	assert.Equal(t, []string{"tenants/acme/seed-checks/rel-2/core/seed.core.fx.json"}, storedSeedChecks(t, mem))
 }
 
 // A delete the store fails is returned, so the teardown message is delivered
 // again and the delete is tried again.
 func TestSchemaTeardown_ADeleteThatFailsIsReturned(t *testing.T) {
 	mem := seededMemory(t)
-	mem.FailDeletePrefix("seed-checks/rel-1/", errors.New("store down"))
+	mem.FailDeletePrefix("tenants/acme/seed-checks/rel-1/", errors.New("store down"))
 	h := handlers.NewSchemaTeardownHandler(noSchemaJobs{}, s3adapter.NewSeedCheckFiles(mem))
 
 	err := h.Handle(context.Background(), nil, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-1"}, "_candidate_rel_1")
