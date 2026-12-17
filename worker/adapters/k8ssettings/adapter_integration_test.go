@@ -150,3 +150,16 @@ func TestAWorkerThatStartsPausedReadsThePauseBeforeWatchReturns(t *testing.T) {
 	assert.Equal(t, "paused by the customer (the key paused of ConfigMap worker-settings is true)", w.Paused().Error())
 	assert.Equal(t, 1, strings.Count(logs.String(), "The worker takes no new Run"), "the pause is logged once")
 }
+
+// A pause written under the ConfigMap's binaryData pauses the worker too, as
+// the API server delivers it to the watch.
+func TestAPauseUnderBinaryDataPausesTheWorker(t *testing.T) {
+	s := newSource(t).(source)
+	_, err := s.admin.CoreV1().ConfigMaps(s.ns).Create(context.Background(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: configMap},
+		BinaryData: map[string][]byte{k8ssettings.PausedKey: []byte("true")}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		err := s.Paused()
+		return err != nil && err.Error() == "paused by the customer (the key paused of ConfigMap worker-settings is true)"
+	}, 10*time.Second, 20*time.Millisecond, "the pause under binaryData never paused the worker")
+}

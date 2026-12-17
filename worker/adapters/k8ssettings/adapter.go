@@ -105,7 +105,7 @@ func (w *Watcher) pauseOf(cm *corev1.ConfigMap) error {
 	if cm == nil {
 		return &ports.PauseError{Source: source(w.name), Err: errMissing}
 	}
-	paused, err := pausedOf(cm.Data)
+	paused, err := pausedOf(cm.Data, cm.BinaryData)
 	switch {
 	case err != nil:
 		return &ports.PauseError{Source: source(w.name), Err: err}
@@ -115,14 +115,19 @@ func (w *Watcher) pauseOf(cm *corev1.ConfigMap) error {
 	return nil
 }
 
-// pausedOf reads the pause switch of the ConfigMap's data: the key paused
-// holds a boolean as strconv.ParseBool reads one (true, false, t, f, 1, 0,
-// and their capitalised forms), with any spaces around it left out; a ConfigMap
-// with no such key is not paused, the chart's default.
-func pausedOf(data map[string]string) (bool, error) {
+// pausedOf reads the pause switch of the ConfigMap's data and binaryData,
+// which Kubernetes keeps from holding the same key: the key paused, in
+// either, holds a boolean as strconv.ParseBool reads one (true, false, t, f,
+// 1, 0, and their capitalised forms), with any spaces around it left out; a
+// ConfigMap with no such key is not paused, the chart's default.
+func pausedOf(data map[string]string, binary map[string][]byte) (bool, error) {
 	value, ok := data[PausedKey]
 	if !ok {
-		return false, nil
+		raw, inBinary := binary[PausedKey]
+		if !inBinary {
+			return false, nil
+		}
+		value = string(raw)
 	}
 	paused, err := strconv.ParseBool(strings.TrimSpace(value))
 	if err != nil {

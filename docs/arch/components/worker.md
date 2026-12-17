@@ -504,7 +504,7 @@ The chart writes `worker.policy` into the ConfigMap `<fullname>-worker-policy` w
 
 The customer can stop continuo's work in its cluster with one setting, the pause switch: the key `paused` of the worker's settings ConfigMap, which `WORKER_SETTINGS_CONFIGMAP` names (`adapters/k8ssettings`, `ports.Pause`).
 The worker watches the ConfigMap by name, as it watches its policy ConfigMap (`adapters/internal/configmapwatch`), so a change applies within seconds, with no restart.
-It reads the key as `strconv.ParseBool` reads a boolean (`true`, `false`, `t`, `f`, `1`, `0` and their capitalised forms), with any spaces around it left out; a ConfigMap with no key `paused` is not paused.
+It reads the key, under `data` or under `binaryData`, as `strconv.ParseBool` reads a boolean (`true`, `false`, `t`, `f`, `1`, `0` and their capitalised forms), with any spaces around it left out; a ConfigMap with no key `paused` is not paused.
 The pause check (`pause`, the first word of the `worker_check` vocabulary) fails while the key reads true, with the problem `paused by the customer (the key paused of ConfigMap continuo-worker-settings is true)`, and while the worker cannot tell whether its customer paused it: the ConfigMap is missing, or its key holds no boolean (`the worker cannot tell whether its customer paused it (the key paused of ConfigMap continuo-worker-settings): its value "yes" is no boolean (true or false)`).
 While it fails:
 - the attempt owner refuses every Run that is not sent again with `not_ready` and creates no Job, its platform text `worker not ready: ` and the problem (`checks.RefusalText`), which execution-controller fails `worker_not_ready` and run-controller tries again, each try counting against the task's retries;
