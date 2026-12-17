@@ -62,7 +62,7 @@ func (f *pgFixture) run(t *testing.T, tenant, status string) uuid.UUID {
 
 // attempt stores attempt n of task taskID (created when absent) in tenant's
 // run runID, in status, holding a whole failure text when withText is set.
-func (f *pgFixture) attempt(t *testing.T, tenant string, runID, taskID uuid.UUID, n int, status string, withText bool) failuretext.AttemptRef {
+func (f *pgFixture) attempt(t *testing.T, tenant string, runID, taskID uuid.UUID, n int32, status string, withText bool) failuretext.AttemptRef {
 	t.Helper()
 	_, err := f.db.Exec(`
 		INSERT INTO tasks (tenant_id, task_id, run_id, project_name, schema_name, table_name, job_name, status, max_retries)
@@ -80,7 +80,7 @@ func (f *pgFixture) attempt(t *testing.T, tenant string, runID, taskID uuid.UUID
 		VALUES ($1, $2, $3, 'job', $4, 'task', 'dbt_error', $5, $6, $7)`,
 		tenant, taskID, n, status, message, logKey, results)
 	require.NoError(t, err)
-	return failuretext.AttemptRef{TaskID: taskID, Attempt: int32(n)}
+	return failuretext.AttemptRef{TaskID: taskID, Attempt: n}
 }
 
 // storedAttempt is what a test reads back of an attempt row.

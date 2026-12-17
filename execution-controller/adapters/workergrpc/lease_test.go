@@ -129,7 +129,7 @@ func TestTheNewerConnectionHoldsTheLeaseAndTheOlderInstanceCloses(t *testing.T) 
 	row := a.lease(t, "worker")
 	require.NotNil(t, row.HeldBy)
 	assert.Equal(t, "ec-b", *row.HeldBy, "closing the older connection leaves the newer lease")
-	assert.Equal(t, int64(second), row.Epoch)
+	assert.EqualValues(t, second, row.Epoch)
 	assert.Zero(t, a.takeovers(t, "worker"))
 	assert.Contains(t, a.logs.String(), "a newer connection holds the worker's lease")
 	assert.Equal(t, map[string]int64{"replaced": 1}, a.disconnects(t, "worker", 1),

@@ -55,8 +55,9 @@ func BenchmarkLiveOutputLatency(b *testing.B) {
 	if addr == "" {
 		testdeps.Unavailable(b, "REDIS_ADDR not set — skipping the live output benchmark")
 	}
-	client := goredis.NewClient(&goredis.Options{Addr: addr, Username: "continuo_execution_controller",
-		Password: "local-continuo_execution_controller", PoolSize: attempts + viewers + 10})
+	const login = "continuo_execution_controller"
+	client := goredis.NewClient(&goredis.Options{Addr: addr, Username: login, Password: "local-" + login,
+		PoolSize: attempts + viewers + 10})
 	b.Cleanup(func() { _ = client.Close() })
 	worker := workerconn.Identity{TenantID: "bench", WorkerID: "w1"}
 
@@ -85,10 +86,14 @@ func BenchmarkLiveOutputLatency(b *testing.B) {
 			go func() {
 				defer watching.Done()
 				_ = svc.Watch(ctx, tasks[v*attempts/viewers], 0, "", func(e model.WatchEvent) error {
-					if e.Entry == nil || e.Entry.Kind != model.OutputPrinted || len(e.Entry.Data) < 8 {
+					if e.Entry == nil || e.Entry.Kind != model.OutputPrinted {
 						return nil
 					}
-					took := time.Since(time.Unix(0, int64(binary.BigEndian.Uint64(e.Entry.Data))))
+					var written int64
+					if _, err := binary.Decode(e.Entry.Data, binary.BigEndian, &written); err != nil {
+						return nil
+					}
+					took := time.Since(time.Unix(0, written))
 					mu.Lock()
 					latencies = append(latencies, took)
 					mu.Unlock()
@@ -105,7 +110,10 @@ func BenchmarkLiveOutputLatency(b *testing.B) {
 				defer writing.Done()
 				chunk := make([]byte, chunkBytes)
 				for n := range chunksEach {
-					binary.BigEndian.PutUint64(chunk, uint64(time.Now().UnixNano()))
+					if _, err := binary.Encode(chunk, binary.BigEndian, time.Now().UnixNano()); err != nil {
+						b.Error(err)
+						return
+					}
 					p := model.OutputPiece{Container: "dbt-job", Kind: model.OutputPrinted, Offset: uint64(n * chunkBytes), Data: chunk}
 					if err := svc.Take(context.Background(), ids[i], p); err != nil {
 						b.Error(err)

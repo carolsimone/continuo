@@ -1,5 +1,14 @@
 version: "2"
 
+run:
+  # golangci-lint reads a Go file only when the tags it sets satisfy the file's
+  # //go:build line, so the integration tests (//go:build integration), which
+  # `make test-go` runs with -tags integration, need the tag here to be linted.
+  # TestGolangciLintReadsEveryBuildTag in pkg/deploycheck fails a build tag of a
+  # tracked Go file that this list lacks.
+  build-tags:
+    - integration
+
 linters:
   # `standard` = the default set: errcheck, govet, ineffassign, staticcheck, unused.
   default: standard

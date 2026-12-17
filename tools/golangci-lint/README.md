@@ -23,7 +23,14 @@ The module is no member of `go.work`, so every `go` command in this folder runs 
 A second run on a warm cache builds nothing.
 `lint-go.sh` runs that binary in each module, with the workspace on for the `go.work` members and off for `cli`.
 Nothing is installed, and a golangci-lint on the machine's `PATH` is never used.
-`ci-sharded.yml` writes no GitHub Actions cache (`TestCIShardedWritesNoActionsCache`), so each run of its `checks` job builds the tool, which adds about 25 seconds to `lint-go.sh --ci` on a GitHub-hosted runner.
+`ci-sharded.yml` writes no GitHub Actions cache (`TestCIShardedWritesNoActionsCache`), so each run of its `checks` job builds the tool once, in about 25 seconds on a GitHub-hosted runner.
+That build happens in `make guards`, whose `scripts/lint-go-tagged-files_test.sh` runs `lint-go.sh` first, and `lint-go.sh --ci` then finds the tool in Go's build cache.
+
+## Which files it reads
+
+golangci-lint reads a Go file only when the build tags it sets satisfy the file's `//go:build` line.
+`run.build-tags` in `.golangci.yml` sets `integration`, so the integration tests (`//go:build integration`, which `make test-go` runs with `-tags integration`) are linted like every other file.
+It does not set `tools`, the tag of `tools.go` here, which no build compiles.
 
 ## Updating it
 
@@ -39,3 +46,5 @@ Then `TestGolangciLintVersionComesFromItsModule` fails, and `go.work` moves firs
 * `TestGolangciLintVersionComesFromItsModule` in `pkg/deploycheck` holds the module to the rules above: the `tool` line, a direct requirement, a `go` line that `go.work`'s Go version can build, no `go.work` membership, and no version pinned in `scripts/lint-go.sh`.
 * `TestEveryGoModuleIsListedForDependabot` and `TestGolangciLintHasItsOwnDependabotGroup` in `pkg/deploycheck` hold `.github/dependabot.yml` to it.
 * `scripts/lint-go_test.sh` runs `lint-go.sh` against stub `go` and golangci-lint commands.
+* `scripts/lint-go-tagged-files_test.sh` runs `lint-go.sh` with the real Go toolchain, golangci-lint and `.golangci.yml` on a throwaway module: a finding in a `//go:build integration` test file fails the lint, and the module passes once the finding is gone.
+* `TestGolangciLintReadsEveryBuildTag` in `pkg/deploycheck` fails a build tag that a tracked Go file names and that `run.build-tags` lacks, unless `tagsTheLintSkips` in that test lists it with the reason.

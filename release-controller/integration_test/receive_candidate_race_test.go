@@ -43,21 +43,21 @@ func TestIntegration_ConcurrentFirstSubmissionsOfOneIDHaveOneWinner(t *testing.T
 		close(start)
 		wg.Wait()
 
-		winner := -1
-		for i, err := range errs {
-			if err == nil {
-				require.Equal(t, -1, winner, "round %d: both submissions were accepted", round)
-				winner = i
+		winner := ""
+		for i, tag := range tags {
+			if errs[i] == nil {
+				require.Empty(t, winner, "round %d: both submissions were accepted", round)
+				winner = tag
 				continue
 			}
-			require.ErrorIs(t, err, handlers.ErrReleaseIDConflict, "round %d", round)
+			require.ErrorIs(t, errs[i], handlers.ErrReleaseIDConflict, "round %d", round)
 		}
-		require.NotEqual(t, -1, winner, "round %d: neither submission was accepted: %v", round, errs)
+		require.NotEmpty(t, winner, "round %d: neither submission was accepted: %v", round, errs)
 
 		r, err := deps.NewUoW().ReleaseCheckRepo().Get(context.Background(), "race-1")
 		require.NoError(t, err)
 		require.NotNil(t, r)
-		assert.Equal(t, tags[winner], r.ImageTags()["service-1"], "round %d", round)
+		assert.Equal(t, winner, r.ImageTags()["service-1"], "round %d", round)
 		assert.Len(t, r.Transitions(), 1, "round %d: the loser must not rewrite the winner's history", round)
 	}
 }

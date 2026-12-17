@@ -631,6 +631,11 @@ test-topology:
 # GOTOOLCHAIN gives way to it, cli lints with the workspace off and every other
 # module with it on, and a tool module that does not build, a go.work that
 # names no Go version or a Go version that cannot start fails before linting.
+# lint-go-tagged-files_test.sh, unlike the others, uses no stub: it runs
+# lint-go.sh with the real Go toolchain, golangci-lint and .golangci.yml on a
+# throwaway module: a finding in a //go:build integration
+# test file fails the lint, and the module passes once it is gone. It builds
+# golangci-lint into Go's build cache, where lint-go.sh finds it next.
 # security-scan_test.sh runs the vulnerability scan over a one-module fixture
 # with stub go, govulncheck and uv: a SARIF report whose rebase failed is
 # deleted from the upload, a rebased one is kept, neither changes the scan's
@@ -738,6 +743,7 @@ guards:
 	bash scripts/sarif-rebase_test.sh
 	bash scripts/security-scan_test.sh
 	bash scripts/lint-go_test.sh
+	bash scripts/lint-go-tagged-files_test.sh
 	bash scripts/e2e-shards_test.sh
 	bash scripts/refresh-e2e-durations_test.sh
 	bash scripts/ci-sharded-gate_test.sh

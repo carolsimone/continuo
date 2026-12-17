@@ -144,13 +144,15 @@ func TestCheckLoginAcceptsALoginThatMayNotPing(t *testing.T) {
 	}
 }
 
-// migrationClient signs in as continuo_redis_migrate. The compose Redis signs in
+// migrationClient signs in as continuo_redis_migrate, with the password
+// local-<login> the compose Redis gives each login. The compose Redis signs in
 // every login with the rules the streams generator writes
 // (compose/redis-users.acl).
 func migrationClient(t *testing.T) *goredis.Client {
 	t.Helper()
+	const login = "continuo_redis_migrate"
 	migrate := goredis.NewClient(&goredis.Options{
-		Addr: os.Getenv("REDIS_ADDR"), Username: "continuo_redis_migrate", Password: "local-continuo_redis_migrate",
+		Addr: os.Getenv("REDIS_ADDR"), Username: login, Password: "local-" + login,
 	})
 	t.Cleanup(func() { _ = migrate.Close() })
 	return migrate

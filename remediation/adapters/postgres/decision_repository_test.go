@@ -5,7 +5,6 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -33,14 +32,6 @@ func remediationMigrationDir() (string, error) {
 	// thisFile = <repo>/remediation/adapters/postgres/decision_repository_test.go
 	repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(thisFile))))
 	return filepath.Join(repoRoot, "db", "migration", "remediation"), nil
-}
-
-// getEnvOrDefault returns the env var value or fallback default.
-func getEnvOrDefault(key, defaultVal string) string {
-	if val := os.Getenv(key); val != "" {
-		return val
-	}
-	return defaultVal
 }
 
 // newTestDB boots a PostgreSQL testcontainer, applies the remediation
