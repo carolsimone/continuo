@@ -49,14 +49,22 @@ func TestAMappingWithOtherKeysIsAnotherLogin(t *testing.T) {
 	assert.Len(t, checks.Logins(m), 2)
 }
 
-func TestTheWorkersCandidateSchemaFitsPostgresAndIsItsOwn(t *testing.T) {
-	assert.Equal(t, "_candidate_worker_acme_eu_1", checks.Warehouse{WorkerID: "acme-eu-1"}.Schema())
-	long := strings.Repeat("a", 60) + "-1"
-	other := strings.Repeat("a", 60) + "-2"
-	s := checks.Warehouse{WorkerID: long}.Schema()
-	assert.LessOrEqual(t, len(s), 63)
-	assert.Regexp(t, `^_candidate_[A-Za-z0-9_]+$`, s)
-	assert.NotEqual(t, s, checks.Warehouse{WorkerID: other}.Schema())
+// The worker's candidate schema names its tenant and its id, with a hash of
+// both, so the workers of two tenants that share a warehouse never share one,
+// whatever their ids; it fits Postgres' 63 bytes and the check-sql rule.
+func TestTheWorkersCandidateSchemaIsItsTenantsAndFitsPostgres(t *testing.T) {
+	acme := checks.Warehouse{Tenant: "acme", WorkerID: "eu-1"}.Schema()
+	assert.Regexp(t, `^_candidate_worker_acme_eu_1_[0-9a-f]{8}$`, acme)
+	assert.Equal(t, acme, checks.Warehouse{Tenant: "acme", WorkerID: "eu-1"}.Schema(), "a worker keeps its schema")
+	assert.NotEqual(t, acme, checks.Warehouse{Tenant: "globex", WorkerID: "eu-1"}.Schema(), "two tenants' workers of one id")
+	assert.NotEqual(t, checks.Warehouse{Tenant: "a-b", WorkerID: "c"}.Schema(), checks.Warehouse{Tenant: "a", WorkerID: "b-c"}.Schema(),
+		"a dash that moves between the tenant and the id")
+	long := checks.Warehouse{Tenant: strings.Repeat("t", 63), WorkerID: strings.Repeat("a", 60) + "-1"}
+	other := long
+	other.WorkerID = strings.Repeat("a", 60) + "-2"
+	assert.LessOrEqual(t, len(long.Schema()), 63)
+	assert.Regexp(t, `^_candidate_[A-Za-z0-9_]+$`, long.Schema())
+	assert.NotEqual(t, long.Schema(), other.Schema())
 }
 
 func TestOnDuckDBOrWithOneLoginOnlyTheReachIsChecked(t *testing.T) {
@@ -80,7 +88,8 @@ func names(r recipe.Recipe) []string {
 }
 
 func TestWithTwoLoginsTheFirstWarehouseLoginBuildsAndEveryOtherReadsIt(t *testing.T) {
-	p := checks.PlanWarehouse(checks.Warehouse{Engine: "postgres", WorkerID: "w-1", Images: images}, checks.Logins(roles))
+	w := checks.Warehouse{Engine: "postgres", Tenant: "acme", WorkerID: "w-1", Images: images}
+	p := checks.PlanWarehouse(w, checks.Logins(roles))
 	require.True(t, p.Shared)
 	assert.Equal(t, 2, p.Logins(), "the creator is no other login")
 
@@ -92,12 +101,12 @@ func TestWithTwoLoginsTheFirstWarehouseLoginBuildsAndEveryOtherReadsIt(t *testin
 		assert.Equal(t, []string{"/continuo-bin/mask", "--", "continuo-runtime", "validation-op"}, c.Command, "%s runs under mask", c.Name)
 		assert.Equal(t, images.Validation, c.Image)
 	}
-	assert.Equal(t, []string{"worker", "check-sql", "/check", "_candidate_worker_w_1"}, create.Containers[1].Command)
+	assert.Equal(t, []string{"worker", "check-sql", "/check", w.Schema()}, create.Containers[1].Command)
 	assert.Equal(t, images.Worker, create.Containers[1].Image)
 	assert.Empty(t, create.Containers[1].Roles, "the worker's own step carries no role")
 	build := create.Main()
 	assert.Contains(t, build.Env, recipe.EnvVar{Name: "VALIDATION_OP", Value: "build_from_sql"})
-	assert.Contains(t, build.Env, recipe.EnvVar{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_worker_w_1"})
+	assert.Contains(t, build.Env, recipe.EnvVar{Name: "DBT_TARGET_SCHEMA", Value: w.Schema()})
 	assert.Contains(t, build.Env, recipe.EnvVar{Name: "CANDIDATE_SQL_PATH", Value: "/check/create.sql"})
 	assert.ElementsMatch(t, []string{"continuo-bin", "tmp-mask-setup", "check", "tmp-reach", "tmp-drop-earlier", "tmp-create"}, create.Scratch)
 
@@ -150,16 +159,17 @@ func TestALoginThatCannotReachTheWarehouseIsNamedWithTheWarehousesWords(t *testi
 }
 
 func TestAMissingShareNamesTheLoginTheGrantAndTheGuide(t *testing.T) {
-	p := checks.PlanWarehouse(checks.Warehouse{Engine: "postgres", WorkerID: "w", Images: images}, checks.Logins(roles))
+	w := checks.Warehouse{Engine: "postgres", Tenant: "acme", WorkerID: "w", Images: images}
+	p := checks.PlanWarehouse(w, checks.Logins(roles))
 	create := ok(recipe.MaskSetupContainer, "check-sql", "reach", "drop-earlier", "create")
 	require.True(t, p.Created(create))
 	denied := ok(recipe.MaskSetupContainer, "check-sql", "reach")
-	denied.Containers = append(denied.Containers, ended("read", 2, "ERROR op=build_from_sql on schema _candidate_worker_w: permission denied for table worker_check"))
+	denied.Containers = append(denied.Containers, ended("read", 2, "ERROR op=build_from_sql on schema "+w.Schema()+": permission denied for table worker_check"))
 	problem := p.WarehouseProblem(create, []checks.JobOutcome{ok(recipe.MaskSetupContainer, "check-sql", "reach", "read"), denied},
 		ok(recipe.MaskSetupContainer, "drop"))
-	assert.Equal(t, "the login of sales (warehouse_verify) cannot build a table in candidate schema _candidate_worker_w"+
+	assert.Equal(t, "the login of sales (warehouse_verify) cannot build a table in candidate schema "+w.Schema()+
 		" that reads the table the login of crm (warehouse) built there, so the logins do not share the candidate schemas"+
-		" (the grant of deploy/WAREHOUSE-LOGINS.md): ERROR op=build_from_sql on schema _candidate_worker_w: permission denied for table worker_check", problem)
+		" (the grant of deploy/WAREHOUSE-LOGINS.md): ERROR op=build_from_sql on schema "+w.Schema()+": permission denied for table worker_check", problem)
 }
 
 func TestAContainerThatCannotStartAndAJobThatDidNotEndAreNamed(t *testing.T) {
@@ -180,11 +190,12 @@ func TestEveryLoginThatReachedAndSharedPassesTheCheck(t *testing.T) {
 }
 
 func TestAFailedDropIsNamed(t *testing.T) {
-	p := checks.PlanWarehouse(checks.Warehouse{Engine: "postgres", WorkerID: "w", Images: images}, checks.Logins(roles))
+	w := checks.Warehouse{Engine: "postgres", Tenant: "acme", WorkerID: "w", Images: images}
+	p := checks.PlanWarehouse(w, checks.Logins(roles))
 	read := ok(recipe.MaskSetupContainer, "check-sql", "reach", "read")
 	drop := ok(recipe.MaskSetupContainer)
-	drop.Containers = append(drop.Containers, ended("drop", 2, "must be owner of schema _candidate_worker_w"))
-	assert.Equal(t, "the login of crm (warehouse) cannot drop the worker's candidate schema _candidate_worker_w: must be owner of schema _candidate_worker_w",
+	drop.Containers = append(drop.Containers, ended("drop", 2, "must be owner of schema "+w.Schema()))
+	assert.Equal(t, "the login of crm (warehouse) cannot drop the worker's candidate schema "+w.Schema()+": must be owner of schema "+w.Schema(),
 		p.WarehouseProblem(ok(recipe.MaskSetupContainer, "check-sql", "reach", "drop-earlier", "create"), []checks.JobOutcome{read, read}, drop))
 }
 

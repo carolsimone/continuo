@@ -184,15 +184,16 @@ func main() {
 	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckLogBucket), time.Second, func(context.Context) error { return copies.Problem() })
 	// The start-up checks: the worker's Kubernetes permissions, continuo's
 	// images, the warehouse logins it maps and its namespace's quota, each in
-	// check Jobs or calls of its own. Until every one has passed at once the
-	// worker takes no work, and /ready names the one that keeps it from work
-	// (checks.Blocker).
+	// check Jobs or calls of its own; the warehouse check builds in the
+	// candidate schema of the tenant the worker's certificate names. Until
+	// every one has passed at once the worker takes no work, and /ready names
+	// the one that keeps it from work (checks.Blocker).
 	startUp := startupchecks.New(startupchecks.Config{Namespace: cfg.Namespace,
 		Objects:     checks.Objects{IdentitySecret: cfg.IdentitySecret, RegistrationSecret: cfg.RegistrationSecret, PolicyConfigMap: cfg.PolicyConfigMap},
 		JobCapacity: cfg.JobCapacity,
 		Warehouse: checks.Warehouse{Engine: cfg.WarehouseEngine, WorkerID: cfg.WorkerID,
 			Images: checks.Images{Worker: cfg.Image, ContinuoDbt: cfg.Rules.ContinuoDbt, Validation: cfg.ValidationImage}},
-		Roles: cfg.Rules.SecretRoles}, jobs, k8saccess.New(clientset, cfg.Namespace, cfg.WorkerID), logger)
+		Roles: cfg.Rules.SecretRoles}, jobs, k8saccess.New(clientset, cfg.Namespace, cfg.WorkerID), secrets, logger)
 	lifecycleManager.Go(func() { startUp.Run(ctx) })
 	for _, c := range checks.StartUpChecks() {
 		liveReg.AddDependencyProbe(string(c), time.Second, func(context.Context) error {

@@ -13,6 +13,7 @@ import (
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/ports/accesstest"
 	"github.com/carolsimone/continuo/worker/service/ports/checkjobstest"
+	"github.com/carolsimone/continuo/worker/service/ports/identitytest"
 	"github.com/carolsimone/continuo/worker/service/ports/logbuckettest"
 	"github.com/carolsimone/continuo/worker/service/ports/policytest"
 	"github.com/carolsimone/continuo/worker/service/startupchecks"
@@ -28,7 +29,7 @@ func newStartUpChecks(t *testing.T, access *accesstest.Fake) *startupchecks.Serv
 	t.Helper()
 	s := startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: checkObjects, JobCapacity: 8,
 		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "worker"}, RecheckEvery: time.Hour, RetryEvery: time.Hour},
-		checkjobstest.NewFake(), access, slog.New(slog.DiscardHandler))
+		checkjobstest.NewFake(), access, identitytest.NewRegistered(t, "default"), slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()

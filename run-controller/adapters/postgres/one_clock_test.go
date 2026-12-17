@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+	"github.com/lib/pq/pqerror"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -387,6 +388,6 @@ func assertNotNullViolation(t *testing.T, err error, column string) {
 	if !assert.ErrorAs(t, err, &pqErr, "a row without %s is refused", column) {
 		return
 	}
-	assert.Equal(t, pq.ErrorCode("23502"), pqErr.Code, "not_null_violation")
+	assert.Equal(t, pqerror.NotNullViolation, pqErr.Code)
 	assert.Equal(t, column, pqErr.Column)
 }

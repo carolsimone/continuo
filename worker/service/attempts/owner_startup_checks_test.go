@@ -13,6 +13,7 @@ import (
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports/accesstest"
 	"github.com/carolsimone/continuo/worker/service/ports/checkjobstest"
+	"github.com/carolsimone/continuo/worker/service/ports/identitytest"
 	"github.com/carolsimone/continuo/worker/service/startupchecks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +28,8 @@ func startUpChecks(t *testing.T, jobs *checkjobstest.Fake, retry time.Duration) 
 	s := startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: checkObjects, JobCapacity: 8,
 		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "worker", Images: checks.Images{Worker: "w@sha256:1", ContinuoDbt: "d@sha256:2",
 			Validation: "v@sha256:3"}},
-		RetryEvery: retry, RecheckEvery: time.Hour}, jobs, accesstest.NewFake(checkObjects), slog.New(slog.DiscardHandler))
+		RetryEvery: retry, RecheckEvery: time.Hour}, jobs, accesstest.NewFake(checkObjects), identitytest.NewRegistered(t, "default"),
+		slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()

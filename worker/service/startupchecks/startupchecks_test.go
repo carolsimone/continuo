@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/carolsimone/continuo/worker/service/ports/accesstest"
 	"github.com/carolsimone/continuo/worker/service/ports/checkjobstest"
+	"github.com/carolsimone/continuo/worker/service/ports/identitytest"
 	"github.com/carolsimone/continuo/worker/service/startupchecks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,17 +39,18 @@ func roles(projects ...string) secretroles.Map {
 type rig struct {
 	jobs   *checkjobstest.Fake
 	access *accesstest.Fake
+	ids    *identitytest.Memory
 	s      *startupchecks.Service
 }
 
 func newRig(t *testing.T, engine string, projects ...string) rig {
 	t.Helper()
-	r := rig{jobs: checkjobstest.NewFake(), access: accesstest.NewFake(objects)}
+	r := rig{jobs: checkjobstest.NewFake(), access: accesstest.NewFake(objects), ids: identitytest.NewRegistered(t, "acme")}
 	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
 		Warehouse: checks.Warehouse{Engine: engine, WorkerID: "w", Images: checks.Images{Worker: "worker@sha256:1",
 			ContinuoDbt: "dbt@sha256:2", Validation: "runtime@sha256:3"}},
 		Roles: roles(projects...), RetryEvery: 30 * time.Millisecond, RecheckEvery: 200 * time.Millisecond},
-		r.jobs, r.access, slog.New(slog.DiscardHandler))
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
 	return r
 }
 
@@ -140,7 +142,7 @@ func TestRunAgainRunsEveryCheckNowAndSignalsEachStep(t *testing.T) {
 	r := newRig(t, "duckdb", "sales")
 	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
 		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, Roles: roles("sales"), RecheckEvery: time.Hour},
-		r.jobs, r.access, slog.New(slog.DiscardHandler))
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
 	r.run(t)
 	r.firstRun(t)
 	before := r.result(model.WorkerCheckQuota).CheckedAt
@@ -177,7 +179,8 @@ func TestACreatorThatCannotBuildLeavesTheOtherLoginsToTheReach(t *testing.T) {
 	r.run(t)
 	r.firstRun(t)
 	warehouse := r.result(model.WorkerCheckWarehouse)
-	assert.Equal(t, "the login of crm (warehouse) cannot build a table in the worker's candidate schema _candidate_worker_w: permission denied for database warehouse; "+
+	assert.Equal(t, "the login of crm (warehouse) cannot build a table in the worker's candidate schema "+
+		checks.Warehouse{Tenant: "acme", WorkerID: "w"}.Schema()+": permission denied for database warehouse; "+
 		"whether the logins share the candidate schemas is not checked until the login of crm (warehouse) builds the first table", warehouse.Problem)
 	for _, ran := range r.jobs.Ran() {
 		if strings.HasPrefix(ran.Job.Kind, "warehouse-") && ran.Job.Kind != "warehouse-create" && ran.Job.Kind != "warehouse-drop" {
@@ -204,7 +207,7 @@ func TestARunAskedForBeforeTheWorkerIsReadyProvesNothingUntilItEnds(t *testing.T
 	r := newRig(t, "duckdb", "sales")
 	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
 		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, Roles: roles("sales"), RetryEvery: time.Hour, RecheckEvery: time.Hour},
-		r.jobs, r.access, slog.New(slog.DiscardHandler))
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
 	r.access.Fail(errors.New("the API server does not answer"))
 	r.run(t)
 	r.firstRun(t)
@@ -231,4 +234,61 @@ func TestARunAskedForBeforeTheWorkerIsReadyProvesNothingUntilItEnds(t *testing.T
 	require.Eventually(t, func() bool { return !r.result(model.WorkerCheckImages).Running }, wait, 5*time.Millisecond)
 	assert.False(t, r.result(model.WorkerCheckImages).Passed)
 	assert.False(t, r.s.Board().Proven(), "the images failed in the run asked for")
+}
+
+// The warehouse check builds in the candidate schema of the worker's tenant,
+// which the worker's certificate names, so the workers of two tenants that
+// share a warehouse never drop each other's.
+func TestTheWarehouseCheckBuildsInTheSchemaOfTheWorkersTenant(t *testing.T) {
+	r := newRig(t, "postgres", "crm", "sales")
+	r.run(t)
+	r.firstRun(t)
+	require.True(t, r.result(model.WorkerCheckWarehouse).Passed, r.result(model.WorkerCheckWarehouse).Problem)
+	var schemas []string
+	for _, ran := range r.jobs.Ran() {
+		if ran.Job.Kind != "warehouse-create" {
+			continue
+		}
+		for _, e := range ran.Main().Env {
+			if e.Name == "DBT_TARGET_SCHEMA" {
+				schemas = append(schemas, e.Value)
+			}
+		}
+	}
+	assert.Equal(t, []string{checks.Warehouse{Tenant: "acme", WorkerID: "w"}.Schema()}, schemas)
+}
+
+// A worker that has not registered yet knows no tenant: its warehouse check
+// waits for the certificate, and runs once the worker registered.
+func TestTheWarehouseCheckWaitsForTheWorkersCertificate(t *testing.T) {
+	r := newRig(t, "duckdb", "sales")
+	r.ids = &identitytest.Memory{}
+	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
+		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, Roles: roles("sales"), RetryEvery: time.Hour, RecheckEvery: time.Hour,
+		IdentityPoll: 5 * time.Millisecond, IdentityWait: time.Minute},
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+	registered := identitytest.Registered(t, "acme")
+	r.run(t)
+	time.Sleep(50 * time.Millisecond)
+	assert.True(t, r.result(model.WorkerCheckWarehouse).Running, "the check waits for the certificate")
+	require.NoError(t, r.ids.Save(context.Background(), registered))
+	r.firstRun(t)
+	assert.True(t, r.result(model.WorkerCheckWarehouse).Passed, r.result(model.WorkerCheckWarehouse).Problem)
+}
+
+// A worker that has registered by no end of the wait fails its warehouse
+// check, naming why, and runs it again at the next retry.
+func TestAWorkerThatHasNotRegisteredFailsTheWarehouseCheck(t *testing.T) {
+	r := newRig(t, "duckdb", "sales")
+	r.ids = &identitytest.Memory{}
+	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
+		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, Roles: roles("sales"), RetryEvery: time.Hour, RecheckEvery: time.Hour,
+		IdentityPoll: 5 * time.Millisecond, IdentityWait: 30 * time.Millisecond},
+		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+	r.run(t)
+	r.firstRun(t)
+	warehouse := r.result(model.WorkerCheckWarehouse)
+	assert.False(t, warehouse.Passed)
+	assert.Equal(t, "the worker has no certificate yet: it checks the warehouse once it registered with execution-controller", warehouse.Problem)
+	assert.True(t, r.result(model.WorkerCheckImages).Passed, "the other checks run as before")
 }

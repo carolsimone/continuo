@@ -6,6 +6,8 @@ import (
 
 	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
 	"github.com/carolsimone/continuo/worker/domain/identity"
+	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/identitytest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -94,4 +96,10 @@ func TestTheFileLinkKeyIsMadeOnceAndKept(t *testing.T) {
 
 	_, err = k8ssecrets.New(client, "ns", "missing", "worker-registration").FileLinkKey(ctx, newKey)
 	require.ErrorContains(t, err, "ns/missing")
+}
+
+func TestTheAdapterKeepsTheIdentityContract(t *testing.T) {
+	identitytest.RunContract(t, func(*testing.T) ports.IdentityStore {
+		return k8ssecrets.New(fake.NewClientset(secret("worker-identity", nil)), "ns", "worker-identity", "worker-registration")
+	})
 }

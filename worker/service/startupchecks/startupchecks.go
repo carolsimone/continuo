@@ -33,7 +33,8 @@ type Config struct {
 	// JobCapacity is the Job capacity the worker offers (WORKER_JOB_CAPACITY).
 	JobCapacity uint32
 	// Warehouse is the engine, the worker's id and continuo's images the
-	// check Jobs run; Roles the projects' secret roles (WORKER_SECRET_ROLES).
+	// check Jobs run (its tenant comes from the worker's certificate); Roles
+	// the projects' secret roles (WORKER_SECRET_ROLES).
 	Warehouse checks.Warehouse
 	Roles     secretroles.Map
 	// RetryEvery is how often a failed check runs again while the worker has
@@ -47,6 +48,11 @@ type Config struct {
 	// CallTimeout bounds the Kubernetes calls of the permissions and quota
 	// checks. Default 30 seconds.
 	CallTimeout time.Duration
+	// IdentityWait is the longest the warehouse check waits for the worker's
+	// certificate, which names its tenant, and IdentityPoll how often it reads
+	// the identity store meanwhile. Defaults 2 minutes and 1 second.
+	IdentityWait time.Duration
+	IdentityPoll time.Duration
 }
 
 func (c Config) withDefaults() Config {
@@ -62,15 +68,22 @@ func (c Config) withDefaults() Config {
 	if c.CallTimeout <= 0 {
 		c.CallTimeout = 30 * time.Second
 	}
+	if c.IdentityWait <= 0 {
+		c.IdentityWait = 2 * time.Minute
+	}
+	if c.IdentityPoll <= 0 {
+		c.IdentityPoll = time.Second
+	}
 	return c
 }
 
 // Service runs the start-up checks; it implements ports.StartUpChecks.
 type Service struct {
-	cfg    Config
-	jobs   ports.CheckJobs
-	access ports.KubernetesAccess
-	logger *slog.Logger
+	cfg        Config
+	jobs       ports.CheckJobs
+	access     ports.KubernetesAccess
+	identities ports.IdentityStore
+	logger     *slog.Logger
 	now    func() time.Time
 	// slots bounds the check Jobs that run at once.
 	slots chan struct{}
@@ -84,11 +97,12 @@ type Service struct {
 
 var _ ports.StartUpChecks = (*Service)(nil)
 
-// New returns a Service whose checks run their check Jobs through jobs and ask
-// Kubernetes through access.
-func New(cfg Config, jobs ports.CheckJobs, access ports.KubernetesAccess, logger *slog.Logger) *Service {
+// New returns a Service whose checks run their check Jobs through jobs, ask
+// Kubernetes through access and read the worker's tenant from the certificate
+// identities holds.
+func New(cfg Config, jobs ports.CheckJobs, access ports.KubernetesAccess, identities ports.IdentityStore, logger *slog.Logger) *Service {
 	cfg = cfg.withDefaults()
-	return &Service{cfg: cfg, jobs: jobs, access: access, logger: logger, now: time.Now,
+	return &Service{cfg: cfg, jobs: jobs, access: access, identities: identities, logger: logger, now: time.Now,
 		slots: make(chan struct{}, cfg.JobsAtOnce), board: checks.NewBoard(),
 		changed: make(chan struct{}, 1), again: make(chan struct{}, 1), first: make(chan struct{})}
 }
@@ -244,10 +258,49 @@ func (s *Service) quota(ctx context.Context) string {
 	return checks.QuotaProblem(quotas, s.cfg.JobCapacity)
 }
 
+// noCertificate is the warehouse check's problem while the worker has not
+// registered: its candidate schema names its tenant, which only its
+// certificate names.
+const noCertificate = "the worker has no certificate yet: it checks the warehouse once it registered with execution-controller"
+
+// tenant returns the tenant the worker's certificate names, reading the
+// identity store every IdentityPoll until the worker registered, at most
+// IdentityWait, or why it cannot tell.
+func (s *Service) tenant(ctx context.Context) (string, string) {
+	deadline := s.now().Add(s.cfg.IdentityWait)
+	for {
+		id, err := s.identities.Load(ctx)
+		switch {
+		case err != nil:
+			return "", "cannot read the worker's identity: " + err.Error()
+		case len(id.Certificate) > 0:
+			tenant, err := id.Tenant()
+			if err != nil {
+				return "", "cannot read the worker's tenant: " + err.Error()
+			}
+			return tenant, ""
+		case !s.now().Before(deadline):
+			return "", noCertificate
+		}
+		select {
+		case <-ctx.Done():
+			return "", noCertificate
+		case <-time.After(s.cfg.IdentityPoll):
+		}
+	}
+}
+
 // warehouse signs in with every warehouse login the worker maps and, when
-// the plan says so, proves that they share the candidate schemas.
+// the plan says so, proves that they share the candidate schemas of the
+// worker's tenant.
 func (s *Service) warehouse(ctx context.Context) string {
-	plan := checks.PlanWarehouse(s.cfg.Warehouse, checks.Logins(s.cfg.Roles))
+	tenant, problem := s.tenant(ctx)
+	if problem != "" {
+		return problem
+	}
+	w := s.cfg.Warehouse
+	w.Tenant = tenant
+	plan := checks.PlanWarehouse(w, checks.Logins(s.cfg.Roles))
 	var create, drop checks.JobOutcome
 	read := false
 	if plan.Shared {

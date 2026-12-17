@@ -154,7 +154,7 @@ func TestE2E_Worker_StartUpChecksHoldWorkUntilTheyPass(t *testing.T) {
 	})
 	for _, want := range []string{
 		"the login of " + checksLockedProject + " (warehouse) cannot reach the warehouse", "password authentication failed",
-		"the login of " + checksUnsharedProject + " (warehouse_verify) cannot build a table in candidate schema _candidate_worker_worker",
+		"the login of " + checksUnsharedProject + " (warehouse_verify) cannot build a table in candidate schema _candidate_worker_default_worker_",
 		"do not share the candidate schemas", "deploy/WAREHOUSE-LOGINS.md",
 	} {
 		require.Contains(t, warehouse.Problem, want, "the warehouse check names each broken login and why")

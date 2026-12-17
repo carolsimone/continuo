@@ -105,27 +105,30 @@ func loginKey(m secretroles.Mapping) string {
 }
 
 // Warehouse is what the warehouse check's Jobs need from the worker's
-// settings: the engine, continuo's images and the worker's id, which names
-// its candidate schema.
+// settings: the engine, continuo's images, and the worker's tenant and id,
+// which name its candidate schema.
 type Warehouse struct {
 	Engine   string
+	Tenant   string
 	WorkerID string
 	Images   Images
 }
 
 // Schema is the worker's own candidate schema, in which the warehouse check
-// builds its tables: _candidate_worker_<id>, with each '-' of the id as '_'.
-// An id that would make the name longer than 63 bytes, the longest name
-// Postgres keeps, keeps its first 36 bytes and gains the first 8 hex digits
-// of its SHA-256, so two workers never share one.
+// builds its tables: _candidate_worker_<tenant>_<id>_<hash>, with each '-' as
+// '_' and the tenant and id cut to their first 36 bytes together, so the name
+// fits the 63 bytes Postgres keeps. The hash, the first 8 hex digits of the
+// SHA-256 of the tenant and the id, keeps the schemas of two workers apart
+// whatever their tenants and ids, so the workers of two tenants that share a
+// warehouse never drop each other's.
 func (w Warehouse) Schema() string {
-	id := strings.ReplaceAll(w.WorkerID, "-", "_")
-	const prefix, longest = "_candidate_worker_", 63
-	if len(prefix)+len(id) <= longest {
-		return prefix + id
+	const prefix, readable = "_candidate_worker_", 36
+	name := strings.ReplaceAll(w.Tenant+"_"+w.WorkerID, "-", "_")
+	if len(name) > readable {
+		name = name[:readable]
 	}
-	sum := sha256.Sum256([]byte(w.WorkerID))
-	return prefix + id[:36] + "_" + hex.EncodeToString(sum[:4])
+	sum := sha256.Sum256([]byte(w.Tenant + "\x00" + w.WorkerID))
+	return prefix + name + "_" + hex.EncodeToString(sum[:4])
 }
 
 // The table the first login builds in the worker's candidate schema, the
