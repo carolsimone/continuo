@@ -138,11 +138,12 @@ spec:
     # A Job keeps the pod template and the deadline it was created with: the
     # worker's own changes are its notes and labels on the Job and its
     # time-to-live, so a worker that is broken cannot take a Job outside the
-    # rules after its creation (a suspended Job's template takes new labels
-    # and annotations, an AppArmor one among them).
+    # rules after its creation (a suspended Job's template takes new
+    # scheduling settings, labels and annotations, an AppArmor one among
+    # them).
     - expression: >-
         request.operation != 'UPDATE' || (object.spec.template == oldObject.spec.template &&
-        object.spec.?activeDeadlineSeconds.orValue(0) == oldObject.spec.?activeDeadlineSeconds.orValue(0))
+        object.spec.?activeDeadlineSeconds.orValue(-1) == oldObject.spec.?activeDeadlineSeconds.orValue(-1))
       message: "a Job's pod template and deadline do not change once it exists"
     # The Job ServiceAccount, with no token.
     - expression: >-
@@ -166,12 +167,13 @@ spec:
         'the Job names Secrets that worker.secretRoles maps to no role of ' +
         (variables.project == '' ? 'its project: it names no project (continuo-worker/project)' : 'its project ' + variables.project) + ': ' +
         variables.unmappedSecrets.join(', ')
-    # A deadline, at most the longest.
+    # A deadline, of at least a second and at most the longest.
     - expression: >-
-        request.operation != 'CREATE' || (has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= variables.maxDeadlineSeconds)
+        request.operation != 'CREATE' || (has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds > 0 &&
+        object.spec.activeDeadlineSeconds <= variables.maxDeadlineSeconds)
       messageExpression: >-
         'the Job has ' + (has(object.spec.activeDeadlineSeconds) ? 'a deadline of ' + string(object.spec.activeDeadlineSeconds) + ' seconds' : 'no deadline') +
-        ': every Job has one, of at most ' + string(variables.maxDeadlineSeconds) + ' seconds (worker.recipes.maxDeadlineSeconds)'
+        ': every Job has one, of 1 to ' + string(variables.maxDeadlineSeconds) + ' seconds (worker.recipes.maxDeadlineSeconds)'
     # Images by sha256 digest, from the repositories the worker allows.
     - expression: >-
         request.operation != 'CREATE' || (variables.undigestedImages.size() == 0)

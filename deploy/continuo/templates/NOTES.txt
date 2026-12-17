@@ -248,11 +248,14 @@ WORKER ADMISSION POLICY LEFT OUT
 
 WORKER ADMISSION POLICY
   Kubernetes refuses every Job created in namespace "{{ .Release.Namespace }}" that
-  breaks the worker's rules, whoever creates it (worker.admissionPolicy, the
-  policy {{ include "continuo.worker.admissionPolicyName" . }}). The chart's own setup Jobs are
-  left out. A Job another tool of yours creates here (a CronJob's, or
+  breaks the worker's rules, whoever creates it, and any later change to a
+  Job's pod template or deadline (worker.admissionPolicy, the policy
+  {{ include "continuo.worker.admissionPolicyName" . }}). The chart's own setup Jobs are left
+  out. A Job another tool of yours creates here (a CronJob's, or
   CloudNativePG's when it bootstraps a cluster) is refused when it breaks a
-  rule: run it in another namespace, or set worker.admissionPolicy.mode=off.
+  rule, and so is a tool's change to a Job's pod template or deadline (Kueue
+  starting a suspended Job on chosen nodes): run such a tool's Jobs in
+  another namespace, or set worker.admissionPolicy.mode=off.
 {{- end }}
 
 {{- if .Release.IsUpgrade }}

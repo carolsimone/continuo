@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/internal/apiservertest"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/domain/checks"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/stretchr/testify/assert"
@@ -46,6 +48,11 @@ const policyTemplate = "templates/worker/admission-policy.yaml"
 // chartRelease is the release name the tests render the chart under.
 const chartRelease = "continuo"
 
+// longestDeadline is the longest deadline, in seconds, of the golden
+// settings and of the chart values the tests render the policy with
+// (worker.recipes.maxDeadlineSeconds).
+const longestDeadline = 612000
+
 // goldenImages are continuo's images the check Jobs run, as the golden
 // settings name them: by digest, under continuo's own repository.
 var goldenImages = checks.Images{Worker: goldenImage, ContinuoDbt: goldenContinuoDbt, Validation: goldenRuntime}
@@ -54,7 +61,7 @@ var goldenImages = checks.Images{Worker: goldenImage, ContinuoDbt: goldenContinu
 // with: those that give the worker the golden settings (goldenSettings).
 // continuo's own repository is ghcr.io/carolsimone, the team image prefix the
 // Docker Hub namespace acme, the one more repository registry.acme.com, the
-// longest deadline 612000 seconds, the Job ServiceAccount continuo-job (the
+// longest deadline longestDeadline, the Job ServiceAccount continuo-job (the
 // chart's default) and each project's secret roles goldenSecretRoles.
 func policyValues(t testing.TB) []string {
 	t.Helper()
@@ -63,7 +70,7 @@ func policyValues(t testing.TB) []string {
 		"--set", "global.imageRepositoryPrefix=carolsimone",
 		"--set", "global.teamImagePrefix=acme",
 		"--set-json", `worker.recipes.allowedImages=["registry.acme.com"]`,
-		"--set", "worker.recipes.maxDeadlineSeconds=612000",
+		"--set", "worker.recipes.maxDeadlineSeconds=" + strconv.Itoa(longestDeadline),
 		"--set-json", "worker.secretRoles=" + secretRolesValues(t, goldenSecretRoles),
 	}
 }
@@ -325,8 +332,12 @@ func TestTheAdmissionPolicyRefusesAJobThatBreaksARuleWhoeverCreatesIt(t *testing
 		{"no deadline", "the Job has no deadline", func(j *batchv1.Job) {
 			j.Spec.ActiveDeadlineSeconds = nil
 		}},
-		{"a deadline over the longest", "a deadline of 612001 seconds: every Job has one, of at most 612000 seconds", func(j *batchv1.Job) {
-			over := int64(612001)
+		{"a deadline of no second", fmt.Sprintf("a deadline of 0 seconds: every Job has one, of 1 to %d seconds", longestDeadline), func(j *batchv1.Job) {
+			none := int64(0)
+			j.Spec.ActiveDeadlineSeconds = &none
+		}},
+		{"a deadline over the longest", fmt.Sprintf("a deadline of %d seconds: every Job has one, of 1 to %d seconds", longestDeadline+1, longestDeadline), func(j *batchv1.Job) {
+			over := int64(longestDeadline + 1)
 			j.Spec.ActiveDeadlineSeconds = &over
 		}},
 		{"an emptyDir with no size limit", "neither an emptyDir with a sizeLimit nor a Secret: parse-cache", func(j *batchv1.Job) {
@@ -388,26 +399,33 @@ func TestTheAdmissionPolicyRefusesAJobThatBreaksARuleWhoeverCreatesIt(t *testing
 	}
 }
 
-// The longest deadline the worker allows is one the admission policy allows
-// too: a Job whose deadline is exactly worker.recipes.maxDeadlineSeconds is
-// admitted, as the worker's rules let it run, and a second more is refused.
-func TestTheAdmissionPolicyAdmitsADeadlineOfExactlyTheLongest(t *testing.T) {
+// The admission policy and the worker agree on the deadlines they allow, up to
+// the longest the chart gives the worker (WORKER_MAX_DEADLINE_SECONDS): a Job
+// whose deadline is exactly that long, or a second, is admitted, and one a
+// second longer, or of no second, is refused, by the policy and by the worker
+// alike (a recipe it can follow, recipe.Check, that keeps its rules,
+// rules.Rules.Check).
+func TestTheAdmissionPolicyAndTheWorkerAgreeOnTheLongestDeadline(t *testing.T) {
 	f := newPolicyFixture(t)
-	for deadline, admitted := range map[int64]bool{612000: true, 612001: false} {
-		job := dbtRunJob(t, f.ns, func(j *batchv1.Job) { j.Spec.ActiveDeadlineSeconds = &deadline })
+	longest, err := strconv.Atoi(workerSetting(t, f.ns, "WORKER_MAX_DEADLINE_SECONDS"))
+	require.NoError(t, err)
+	require.Equal(t, longestDeadline, longest, "the chart gives the worker the longest deadline of its values")
+	worker := rules.Rules{AllowedImages: []string{"acme"}, MaxDeadlineSeconds: longestDeadline}
+	for deadline, admitted := range map[uint32]bool{1: true, longestDeadline: true, 0: false, longestDeadline + 1: false} {
+		seconds := int64(deadline)
+		job := dbtRunJob(t, f.ns, func(j *batchv1.Job) { j.Spec.ActiveDeadlineSeconds = &seconds })
 		err := dryRun(f.worker, job)
-		assert.Equal(t, admitted, err == nil, "a deadline of %d seconds: %v", deadline, err)
+		assert.Equal(t, admitted, err == nil, "the policy and a deadline of %d seconds: %v", deadline, err)
+		r := recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: "deadline", Kind: recipe.KindTask, StartTimeoutSeconds: 60,
+			DeadlineSeconds: deadline}, Containers: []recipe.Container{{Name: "c", Image: "acme/sales@" + digest, Profile: recipe.ProfileBase}}}
+		refusal, refused := worker.Check(r)
+		assert.Equal(t, admitted, r.Check() == nil && !refused, "the worker and a deadline of %d seconds: %v, %s", deadline, r.Check(), refusal.Text)
 	}
-	worker := rules.Rules{AllowedImages: []string{"acme"}, MaxDeadlineSeconds: 612000}
-	r := recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: "deadline", Kind: recipe.KindTask, StartTimeoutSeconds: 60, DeadlineSeconds: 612000},
-		Containers: []recipe.Container{{Name: "c", Image: "acme/sales@" + digest, Profile: recipe.ProfileBase}}}
-	refusal, refused := worker.Check(r)
-	assert.False(t, refused, "the worker's rules let a Job of the longest deadline run: %s", refusal.Text)
 }
 
-// workerAllowedImages is WORKER_ALLOWED_IMAGES as the chart gives it to the
-// worker, rendered for namespace ns with the golden values and args.
-func workerAllowedImages(t testing.TB, ns string, args ...string) []string {
+// workerSetting is the value of the variable name the chart gives the worker,
+// rendered for namespace ns with the golden values and args.
+func workerSetting(t testing.TB, ns, name string, args ...string) string {
 	t.Helper()
 	out := renderChart(t, ns, append(append(policyValues(t), "--show-only", "templates/worker/deployment.yaml"), args...)...)
 	for _, doc := range documents(t, out) {
@@ -417,13 +435,20 @@ func workerAllowedImages(t testing.TB, ns string, args ...string) []string {
 			continue
 		}
 		for _, e := range d.Spec.Template.Spec.Containers[0].Env {
-			if e.Name == "WORKER_ALLOWED_IMAGES" {
-				return strings.Split(e.Value, ",")
+			if e.Name == name {
+				return e.Value
 			}
 		}
 	}
-	t.Fatal("the chart gives the worker no WORKER_ALLOWED_IMAGES")
-	return nil
+	t.Fatalf("the chart gives the worker no %s", name)
+	return ""
+}
+
+// workerAllowedImages is WORKER_ALLOWED_IMAGES as the chart gives it to the
+// worker, rendered for namespace ns with the golden values and args.
+func workerAllowedImages(t testing.TB, ns string, args ...string) []string {
+	t.Helper()
+	return strings.Split(workerSetting(t, ns, "WORKER_ALLOWED_IMAGES", args...), ",")
 }
 
 // The chart's admission policy reads an image reference as the worker does
@@ -464,7 +489,7 @@ func TestTheAdmissionPolicyReadsAnImageAsTheWorkerDoes(t *testing.T) {
 			_, err := admin.CoreV1().Namespaces().Create(context.Background(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{})
 			require.NoError(t, err)
 			installPolicy(t, ns, args...)
-			worker := rules.Rules{AllowedImages: workerAllowedImages(t, ns, args...), MaxDeadlineSeconds: 612000}
+			worker := rules.Rules{AllowedImages: workerAllowedImages(t, ns, args...), MaxDeadlineSeconds: longestDeadline}
 			for _, image := range images {
 				r := recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: "image", Kind: recipe.KindTask, StartTimeoutSeconds: 60, DeadlineSeconds: 60},
 					Containers: []recipe.Container{{Name: "c", Image: image, Profile: recipe.ProfileBase}}}
@@ -655,6 +680,9 @@ func TestTheAdmissionPolicyHoldsAJobToKubernetesRestrictedStandard(t *testing.T)
 		"a startup probe of a host": "probe or lifecycle handler names a host", "a preStop handler of a host": "probe or lifecycle handler names a host",
 		"a postStart handler of a host": "probe or lifecycle handler names a host",
 	}
+	for name := range says {
+		require.Contains(t, variants, name, "the test names a rule for a variant it does not have")
+	}
 	for name, change := range variants {
 		t.Run(name, func(t *testing.T) {
 			job := dbtRunJob(t, f.ns, change)
@@ -734,8 +762,9 @@ func TestTheAdmissionPolicyChecksOnlyTheReleasesNamespace(t *testing.T) {
 
 // A Job keeps the pod template and the deadline it was created with: once a
 // Job the admission policy admitted exists, a change to its deadline, or to
-// its pod template while it is suspended (when Kubernetes lets labels and
-// annotations of the template change, an AppArmor annotation among them), is
+// its pod template while it is suspended (when Kubernetes lets the
+// scheduling settings, labels and annotations of the template change, an
+// AppArmor annotation among them), is
 // refused whoever makes it, so a worker that is broken cannot take a Job
 // outside the rules after its creation. The worker's own changes, its notes
 // and labels on the Job and its time-to-live, are admitted.
@@ -749,7 +778,7 @@ func TestTheAdmissionPolicyKeepsAJobsPodTemplateAndDeadline(t *testing.T) {
 	_, err := f.worker.BatchV1().Jobs(f.ns).Create(ctx, job, metav1.CreateOptions{})
 	require.NoError(t, err, "the worker creates a suspended Job that keeps the rules")
 	refused := map[string]string{
-		"a deadline over the longest": `{"spec":{"activeDeadlineSeconds":612001}}`,
+		"a deadline over the longest": fmt.Sprintf(`{"spec":{"activeDeadlineSeconds":%d}}`, longestDeadline+1),
 		"a shorter deadline":          `{"spec":{"activeDeadlineSeconds":60}}`,
 		"no deadline":                 `{"spec":{"activeDeadlineSeconds":null}}`,
 		"an AppArmor annotation unconfined on the pod template": `{"spec":{"template":{"metadata":{"annotations":` +
@@ -773,4 +802,68 @@ func TestTheAdmissionPolicyKeepsAJobsPodTemplateAndDeadline(t *testing.T) {
 		_, err := f.worker.BatchV1().Jobs(f.ns).Patch(ctx, job.Name, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
 		assert.NoError(t, err, "the worker changes %s", name)
 	}
+}
+
+// A Job an execution-controller of an earlier version created before the
+// admission policy existed, which breaks the rules of a creation (no worker
+// label, no project note, its token left to the ServiceAccount), takes every
+// change the worker makes to a Job once the policy is in place: the worker
+// adopts it (k8sjobs.Jobs.Adopt: its label, notes and time-to-live) and notes
+// on it when its record was stored (MarkStored), and the garbage collector
+// takes the finalizer of a foreground deletion off it, since the rules of a
+// creation are not checked again on an update; its deadline still cannot
+// change.
+func TestTheAdmissionPolicyLetsTheWorkerChangeAJobCreatedBeforeIt(t *testing.T) {
+	ns := apiservertest.Namespace("policy")
+	cfg := apiservertest.WorkerConfig(t, ns, nil, []string{"continuo-job"}, nil)
+	worker, err := kubernetes.NewForConfig(cfg)
+	require.NoError(t, err)
+	admin := apiservertest.Admin(t)
+	ctx := context.Background()
+	labels := map[string]string{"app": "dbt-job", "task-id": "t-1", "attempt": "1"}
+	earlier := dbtRunJob(t, ns, func(j *batchv1.Job) {
+		j.Name = "job-e"
+		j.Labels, j.Annotations = labels, nil
+		j.Spec.Template.Labels = labels
+		j.Spec.Template.Spec.AutomountServiceAccountToken = nil
+		suspended := true
+		j.Spec.Suspend = &suspended
+	})
+	_, err = admin.BatchV1().Jobs(ns).Create(ctx, earlier, metav1.CreateOptions{})
+	require.NoError(t, err, "with no policy yet, an earlier execution-controller creates a Job that breaks the worker's rules")
+	policy := installPolicy(t, ns)
+
+	jobs := k8sjobs.New(worker, goldenSettingsIn(t, ns))
+	_, adopted, err := jobs.Adopt(ctx, "a-1", 7, protocol.AdoptableJob{Name: "job-e", Labels: labels})
+	require.NoError(t, err, "the worker adopts the Job")
+	require.True(t, adopted)
+	require.NoError(t, jobs.MarkStored(ctx, "job-e", goldenNow), "the worker notes when the Job's record was stored")
+	for _, patch := range []string{`{"metadata":{"finalizers":["foregroundDeletion"]}}`, `{"metadata":{"finalizers":null}}`} {
+		_, err := admin.BatchV1().Jobs(ns).Patch(ctx, "job-e", types.MergePatchType, []byte(patch), metav1.PatchOptions{})
+		require.NoError(t, err, "the finalizer of a foreground deletion comes and goes")
+	}
+	_, err = worker.BatchV1().Jobs(ns).Patch(ctx, "job-e", types.MergePatchType, []byte(`{"spec":{"activeDeadlineSeconds":60}}`), metav1.PatchOptions{})
+	require.Error(t, err, "the worker changes the deadline")
+	assert.Contains(t, err.Error(), policy)
+}
+
+// Every rule of the admission policy but one is a rule of a creation, which
+// an update leaves out (request.operation != 'CREATE'), and the one other is
+// the rule of an update, which a creation leaves out: a rule added without
+// its guard would refuse the worker's notes on a Job created before it.
+func TestEveryRuleOfTheAdmissionPolicyNamesTheOperationItChecks(t *testing.T) {
+	policy, _ := renderedPolicy(t, apiservertest.Namespace("policy"))
+	updates := 0
+	for i, v := range policy.Spec.Validations {
+		switch {
+		case strings.HasPrefix(v.Expression, "request.operation != 'UPDATE' || ("):
+			updates++
+		default:
+			assert.True(t, strings.HasPrefix(v.Expression, "request.operation != 'CREATE' || ("),
+				"validation %d is checked on an update too: %s", i, v.Expression)
+		}
+	}
+	assert.Equal(t, 1, updates, "one rule checks an update")
+	assert.ElementsMatch(t, []admissionv1.OperationType{admissionv1.Create, admissionv1.Update},
+		policy.Spec.MatchConstraints.ResourceRules[0].Operations)
 }
