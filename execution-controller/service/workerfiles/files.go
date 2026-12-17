@@ -114,7 +114,7 @@ func (s *Service) Store(ctx context.Context, worker workerconn.Identity, attempt
 		return "", refused, err
 	}
 	if place.Folder {
-		stored, err := s.deps.Store.WriteFolder(ctx, place.Location, body, stamps)
+		stored, err := s.deps.Store.WriteFolder(ctx, worker.TenantID, place.Location, body, stamps)
 		switch {
 		case errors.Is(err, ports.ErrFileArchiveInvalid):
 			return "", fmt.Sprintf("output %s of attempt %s is no archive execution-controller can keep member by member: %v", file, attempt, err), nil

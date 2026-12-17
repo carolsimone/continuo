@@ -31,6 +31,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
+	"github.com/carolsimone/continuo/execution-controller/service/quotas"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
@@ -511,7 +512,8 @@ func main() {
 	runWorker("log_read_requests", func(ctx context.Context) error { return logReadRelay.Requests(ctx, logReads.Take) })
 	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions,
 		workergrpc.DefaultPacing(), logger, workergrpc.WithReports(workerReports), workergrpc.WithFiles(workerFiles),
-		workergrpc.WithLiveOutput(liveOutput), workergrpc.WithLogReads(logReads))
+		workergrpc.WithLiveOutput(liveOutput), workergrpc.WithLogReads(logReads),
+		workergrpc.WithQuotas(quotas.New(cfg.TenantQuotas, ecmetrics.NewQuotas(metricsReg))))
 	if err != nil {
 		logger.Error("Failed to open the worker port", "port", cfg.WorkerGRPCPort, "error", err)
 		os.Exit(1)

@@ -10,9 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/pkg/warehouse"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 )
 
 // ComponentName names this component as the producer of the dead letters its
@@ -29,6 +31,27 @@ const defaultMaxConcurrentJobs = 50
 // minTenantJobShare is the smallest Job share TENANT_JOB_SHARES may give a
 // tenant, the chart's execution.tenantJobShares minimum.
 const minTenantJobShare = 1
+
+// Each tenant's quota on the worker port when TENANT_FILE_STREAMS,
+// TENANT_FILE_BYTES_PER_SECOND and TENANT_OUTPUT_BYTES_PER_SECOND are unset,
+// the chart's execution.tenantQuotas defaults: room for a worker's own file
+// streams (worker.files.streams, 8) and its reads of logs (4), and rates no
+// single tenant reaches today.
+const (
+	defaultTenantFileStreams          = 16
+	defaultTenantFileBytesPerSecond   = 1 << 30
+	defaultTenantOutputBytesPerSecond = 64 << 20
+)
+
+// The smallest quota a tenant may have, the chart's execution.tenantQuotas
+// minimums: one file stream, and rates of at least one chunk of a file
+// (workerprotocol.FileChunkBytes) and of output (OutputChunkBytes) a second,
+// so a chunk never waits longer than a second for the rate.
+const (
+	minTenantFileStreams          = 1
+	minTenantFileBytesPerSecond   = workerprotocol.FileChunkBytes
+	minTenantOutputBytesPerSecond = workerprotocol.OutputChunkBytes
+)
 
 // The worker port, the internal port and the folder of the worker PKI when
 // WORKER_GRPC_PORT, INTERNAL_GRPC_PORT and WORKER_PKI_DIR are unset.
@@ -60,6 +83,11 @@ type Config struct {
 	// Jobs the tenant may run at once by its own setting. A tenant it does not
 	// name gets MaxConcurrentJobs.
 	TenantJobShares map[string]int
+	// TenantQuotas is each tenant's quota on the worker port: its own
+	// (TENANT_QUOTAS), each field it leaves out, and every other tenant's
+	// whole quota, taken from TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND
+	// and TENANT_OUTPUT_BYTES_PER_SECOND.
+	TenantQuotas model.TenantQuotas
 	// JobStartTimeout is how long the worker has, from a launch, to create
 	// the attempt's Job, and how long its pod may then take to start any
 	// container; the recipe carries it as the Job's start timeout.
@@ -137,6 +165,7 @@ func Load(v *pkgconfig.Validator) Config {
 		HTTPPort:              envInt("HTTP_PORT", 8084),
 		MaxConcurrentJobs:     maxConcurrentJobs(v),
 		TenantJobShares:       tenantJobShares(v),
+		TenantQuotas:          tenantQuotas(v),
 		JobStartTimeout:       wholeSecondsInRange(v, "JOB_START_TIMEOUT_SECONDS", pkgconfig.DefaultJobStartTimeout, pkgconfig.MinJobStartTimeout, pkgconfig.MaxJobStartTimeout),
 		ErrorMessageMaxLength: envInt("ERROR_MESSAGE_MAX_LENGTH", 4096),
 
@@ -242,6 +271,86 @@ func tenantJobShares(v *pkgconfig.Validator) map[string]int {
 		shares[tenant] = share
 	}
 	return shares
+}
+
+// tenantQuotas reads every tenant's quota from TENANT_FILE_STREAMS,
+// TENANT_FILE_BYTES_PER_SECOND and TENANT_OUTPUT_BYTES_PER_SECOND, and each
+// tenant's own from TENANT_QUOTAS: one JSON object, with nothing after it, of
+// tenant to an object of fileStreams, fileBytesPerSecond and
+// outputBytesPerSecond, each whole number at least its minimum, each one it
+// leaves out taken from the first three. Any other value is a validation
+// failure naming the key.
+func tenantQuotas(v *pkgconfig.Validator) model.TenantQuotas {
+	def := model.TenantQuota{
+		FileStreams:          int(quotaSetting(v, "TENANT_FILE_STREAMS", defaultTenantFileStreams, minTenantFileStreams)),
+		FileBytesPerSecond:   quotaSetting(v, "TENANT_FILE_BYTES_PER_SECOND", defaultTenantFileBytesPerSecond, minTenantFileBytesPerSecond),
+		OutputBytesPerSecond: quotaSetting(v, "TENANT_OUTPUT_BYTES_PER_SECOND", defaultTenantOutputBytesPerSecond, minTenantOutputBytesPerSecond),
+	}
+	raw := strings.TrimSpace(os.Getenv("TENANT_QUOTAS"))
+	if raw == "" {
+		return model.NewTenantQuotas(def, nil)
+	}
+	type quotaJSON struct {
+		FileStreams          *int64 `json:"fileStreams"`
+		FileBytesPerSecond   *int64 `json:"fileBytesPerSecond"`
+		OutputBytesPerSecond *int64 `json:"outputBytesPerSecond"`
+	}
+	var read map[string]quotaJSON
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	invalid := func(why string) model.TenantQuotas {
+		v.Add(fmt.Sprintf("TENANT_QUOTAS (invalid value %q: %s)", raw, why))
+		return model.NewTenantQuotas(def, nil)
+	}
+	if err := dec.Decode(&read); err != nil || read == nil || !nothingFollows(dec) {
+		return invalid("expected a JSON object of tenant to an object of fileStreams, fileBytesPerSecond and outputBytesPerSecond")
+	}
+	own := make(map[string]model.TenantQuota, len(read))
+	for tenant, q := range read {
+		if tenant == "" {
+			return invalid("a quota names no tenant")
+		}
+		quota := def
+		for _, f := range []struct {
+			name string
+			got  *int64
+			min  int64
+			set  func(int64)
+		}{
+			{"fileStreams", q.FileStreams, minTenantFileStreams, func(n int64) { quota.FileStreams = int(n) }},
+			{"fileBytesPerSecond", q.FileBytesPerSecond, minTenantFileBytesPerSecond, func(n int64) { quota.FileBytesPerSecond = n }},
+			{"outputBytesPerSecond", q.OutputBytesPerSecond, minTenantOutputBytesPerSecond, func(n int64) { quota.OutputBytesPerSecond = n }},
+		} {
+			if f.got == nil {
+				continue
+			}
+			if *f.got < f.min || *f.got > maxQuota {
+				return invalid(fmt.Sprintf("%s of tenant %q must be a whole number from %d to %d", f.name, tenant, f.min, int64(maxQuota)))
+			}
+			f.set(*f.got)
+		}
+		own[tenant] = quota
+	}
+	return model.NewTenantQuotas(def, own)
+}
+
+// maxQuota is the largest quota value execution-controller takes: a token
+// bucket holds a second's worth of a rate as an int32-safe count.
+const maxQuota = 1<<31 - 1
+
+// quotaSetting reads key as a whole number from min to maxQuota, def when it
+// is unset; any other value is a validation failure naming key.
+func quotaSetting(v *pkgconfig.Validator, key string, def, min int64) int64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < min || n > maxQuota {
+		v.Add(fmt.Sprintf("%s (invalid value %q: expected a whole number from %d to %d)", key, raw, min, int64(maxQuota)))
+		return def
+	}
+	return n
 }
 
 // nothingFollows reports whether dec has read the whole input: no value, and

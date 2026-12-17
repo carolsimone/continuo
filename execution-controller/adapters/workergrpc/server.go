@@ -22,6 +22,7 @@ import (
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 	"github.com/carolsimone/continuo/execution-controller/service/logreads"
+	"github.com/carolsimone/continuo/execution-controller/service/quotas"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
@@ -98,8 +99,11 @@ type Server struct {
 	// answers takes the workers' answers to the reads of logs.
 	answers *logreads.Service
 	output  *liveoutput.Service
-	logger  *slog.Logger
-	pacing  Pacing
+	// quotas holds each tenant's worker to its tenant's quota on the file
+	// and live output calls; nil holds none.
+	quotas *quotas.Limiter
+	logger *slog.Logger
+	pacing Pacing
 
 	stopping chan struct{}
 	stopOnce sync.Once

@@ -32,8 +32,10 @@ type FileStore interface {
 	// member, and data other than zero padding after them are
 	// ErrFileArchiveInvalid; the members stored before it stay. An archive
 	// whose reading fails returns that error, wrapped, which trying again can
-	// pass.
-	WriteFolder(ctx context.Context, location string, archive io.Reader, stamps map[string]string) (int, error)
+	// pass. tenant is the tenant whose worker delivered the archive: the
+	// members of the archives being stored share the memory they are held in,
+	// the tenant holding the least of it served first.
+	WriteFolder(ctx context.Context, tenant, location string, archive io.Reader, stamps map[string]string) (int, error)
 }
 
 // ErrFileNotStored is the error, wrapped, of a file no object is stored for.

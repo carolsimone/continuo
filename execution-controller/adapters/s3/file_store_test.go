@@ -91,7 +91,7 @@ func TestTheFileStoreKeepsEachMemberOfAnArchiveAsAnObjectOfItsOwn(t *testing.T) 
 	store := NewFileStore(mem)
 	ctx := context.Background()
 
-	stored, err := store.WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t,
+	stored, err := store.WriteFolder(ctx, "acme", compiledFolder, bytes.NewReader(tarOf(t,
 		[2]string{"model.sales.fct_orders.sql", "select 1"},
 		[2]string{"model.sales.scores.py", "def model(dbt, session): ..."},
 		[2]string{"model.sales.café.sql", "select 'é'"})), nil)
@@ -108,7 +108,7 @@ func TestTheFileStoreKeepsEachMemberOfAnArchiveAsAnObjectOfItsOwn(t *testing.T) 
 		assert.Equal(t, want, string(got), name)
 	}
 
-	none, err := store.WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t)), nil)
+	none, err := store.WriteFolder(ctx, "acme", compiledFolder, bytes.NewReader(tarOf(t)), nil)
 	require.NoError(t, err)
 	assert.Zero(t, none, "an empty archive keeps nothing")
 }
@@ -136,7 +136,7 @@ func TestTheFileStoreKeepsEachStampBesideItsFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, stamp, "a file written again without a stamp keeps none of the earlier one")
 
-	_, err = store.WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t,
+	_, err = store.WriteFolder(ctx, "acme", compiledFolder, bytes.NewReader(tarOf(t,
 		[2]string{"model.sales.fct_orders.sql", "select 1"},
 		[2]string{"model.sales.dim.sql", "select 2"})), map[string]string{"model.sales.fct_orders.sql": "s-orders"})
 	require.NoError(t, err)
@@ -168,7 +168,7 @@ func TestTheFileStoreRefusesAnArchiveWhoseMemberIsNoPlainFile(t *testing.T) {
 			require.NoError(t, tw.WriteHeader(&tar.Header{Name: member, Mode: 0o644, Size: 1, Typeflag: tar.TypeReg}))
 			_, _ = tw.Write([]byte("x"))
 			require.NoError(t, tw.Close())
-			_, err := store.WriteFolder(ctx, compiledFolder, &buf, nil)
+			_, err := store.WriteFolder(ctx, "acme", compiledFolder, &buf, nil)
 			require.ErrorIs(t, err, ports.ErrFileArchiveInvalid)
 		})
 	}
@@ -178,20 +178,20 @@ func TestTheFileStoreRefusesAnArchiveWhoseMemberIsNoPlainFile(t *testing.T) {
 	tw := tar.NewWriter(&buf)
 	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "link.sql", Linkname: "/etc/passwd", Typeflag: tar.TypeSymlink}))
 	require.NoError(t, tw.Close())
-	_, err := store.WriteFolder(ctx, compiledFolder, &buf, nil)
+	_, err := store.WriteFolder(ctx, "acme", compiledFolder, &buf, nil)
 	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid, "a link is no regular file")
 
-	_, err = store.WriteFolder(ctx, compiledFolder, strings.NewReader("not a tar archive at all, but text long enough to need a header"), nil)
+	_, err = store.WriteFolder(ctx, "acme", compiledFolder, strings.NewReader("not a tar archive at all, but text long enough to need a header"), nil)
 	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid)
 
-	_, err = store.WriteFolder(ctx, "s3://continuo-artifacts/sales/rel-1/compiled", bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"})), nil)
+	_, err = store.WriteFolder(ctx, "acme", "s3://continuo-artifacts/sales/rel-1/compiled", bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"})), nil)
 	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
 
 	mem := objectstoretest.NewMemory(defaultBucket)
 	ref, err := objectstore.ParseRef(compiledFolder + "a.sql")
 	require.NoError(t, err)
 	mem.FailPut(ref, errors.New("store down"))
-	_, err = NewFileStore(mem).WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"})), nil)
+	_, err = NewFileStore(mem).WriteFolder(ctx, "acme", compiledFolder, bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"})), nil)
 	require.ErrorContains(t, err, "store down")
 	require.NotErrorIs(t, err, ports.ErrFileArchiveInvalid)
 }
@@ -259,7 +259,7 @@ func TestTheFileStoreHoldsAtMostItsWritersMembersAtOnce(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		stored, err = NewFileStore(gated).WriteFolder(context.Background(), compiledFolder, archive, nil)
+		stored, err = NewFileStore(gated).WriteFolder(context.Background(), "acme", compiledFolder, archive, nil)
 	}()
 	require.Eventually(t, func() bool { gated.mu.Lock(); defer gated.mu.Unlock(); return gated.now == memberWriters },
 		5*time.Second, 5*time.Millisecond, "every writer is busy")
@@ -286,7 +286,7 @@ func TestTheFileStoreHoldsAtMostItsWritersMembersAtOnce(t *testing.T) {
 	done = make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err = NewFileStore(gated).WriteFolder(context.Background(), compiledFolder,
+		_, err = NewFileStore(gated).WriteFolder(context.Background(), "acme", compiledFolder,
 			bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"}, [2]string{"b.sql", "x"}, [2]string{"../c.sql", "x"})), nil)
 	}()
 	require.Eventually(t, func() bool { gated.mu.Lock(); defer gated.mu.Unlock(); return gated.now == 2 },
@@ -320,7 +320,7 @@ func TestTheFileStoreRefusesAnArchiveCutShortOrWithDataAfterItsEnd(t *testing.T)
 		"data after the padding":          append(append(append([]byte{}, whole...), make([]byte, 600)...), 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(body), nil)
+			_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, "acme", compiledFolder, bytes.NewReader(body), nil)
 			require.ErrorIs(t, err, ports.ErrFileArchiveInvalid)
 		})
 	}
@@ -330,18 +330,18 @@ func TestTheFileStoreRefusesAnArchiveCutShortOrWithDataAfterItsEnd(t *testing.T)
 	at := bytes.Index(withLongName, record)
 	require.Positive(t, at, "the long name is kept in an extended header")
 	cut := (at + len(record) + 511) / 512 * 512
-	_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder,
+	_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, "acme", compiledFolder,
 		bytes.NewReader(withLongName[:cut]), nil)
 	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid, "an archive cut after a member's extended header is refused")
 	crafted := append(append(whole[:len(whole)-endMarkerBytes:len(whole)-endMarkerBytes], longNameHeader(t, 1024)...),
 		make([]byte, 1024)...)
-	_, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(crafted), nil)
+	_, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, "acme", compiledFolder, bytes.NewReader(crafted), nil)
 	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid, "a long-name record of zeros with no member after it is refused")
 	padded := append(append([]byte{}, whole...), make([]byte, 8192)...)
-	stored, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(padded), nil)
+	stored, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, "acme", compiledFolder, bytes.NewReader(padded), nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, stored)
-	stored, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(withLongName), nil)
+	stored, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, "acme", compiledFolder, bytes.NewReader(withLongName), nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, stored, "a whole archive with an extended header is kept")
 }
@@ -388,7 +388,7 @@ func TestTheFileStoreTriesAgainAnArchiveWhoseDeliveryBroke(t *testing.T) {
 	whole := tarOf(t, [2]string{"a.sql", strings.Repeat("x", 4096)}, [2]string{"b.sql", "select 2"})
 	padded := append(append([]byte{}, whole...), make([]byte, 4096)...)
 	for _, at := range []int{100, 1024, 5000, len(whole) + 1000} {
-		_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(context.Background(), compiledFolder,
+		_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(context.Background(), "acme", compiledFolder,
 			&brokenAfter{r: bytes.NewReader(padded), n: at}, nil)
 		require.ErrorIs(t, err, errConnectionBroke, "broken after %d bytes", at)
 		require.NotErrorIs(t, err, ports.ErrFileArchiveInvalid, "broken after %d bytes", at)
@@ -415,7 +415,7 @@ func TestConcurrentArchivesShareOneMemoryBudget(t *testing.T) {
 	t.Cleanup(func() { once.Do(func() { close(gated.release) }) })
 	for _, prefix := range []string{"a", "b"} {
 		go func() {
-			_, err := store.WriteFolder(context.Background(), compiledFolder, bytes.NewReader(archive(prefix)), nil)
+			_, err := store.WriteFolder(context.Background(), "acme", compiledFolder, bytes.NewReader(archive(prefix)), nil)
 			errs <- err
 		}()
 	}
@@ -450,23 +450,87 @@ func TestConcurrentArchivesShareOneMemoryBudget(t *testing.T) {
 func TestTheBudgetServesItsWaitersInTurn(t *testing.T) {
 	ctx := context.Background()
 	budget := newByteBudget(10)
-	held, err := budget.acquire(ctx, 5)
+	held, err := budget.acquire(ctx, "acme", 5)
 	require.NoError(t, err)
 	large := make(chan error, 1)
-	go func() { _, err := budget.acquire(ctx, 10); large <- err }()
-	require.Eventually(t, func() bool { return len(budget.turn) == 1 }, 5*time.Second, time.Millisecond,
-		"the large member holds the turn")
+	go func() { _, err := budget.acquire(ctx, "acme", 10); large <- err }()
+	require.Eventually(t, func() bool { return budget.waiters() == 1 }, 5*time.Second, time.Millisecond,
+		"the large member waits")
 
 	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
-	_, err = budget.acquire(short, 1)
+	_, err = budget.acquire(short, "acme", 1)
 	require.ErrorIs(t, err, context.DeadlineExceeded, "a small member waits behind the large one")
 
-	budget.release(held)
+	budget.release("acme", held)
 	select {
 	case err := <-large:
 		require.NoError(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the large member never got the budget")
 	}
+}
+
+// The tenants waiting for the budget are served in turn, the one holding the
+// least of it first: while acme's archives hold the whole budget and more of
+// acme's members wait, the bytes acme gives back go first to the member of
+// globex that waits, so acme's large archives never keep globex's waiting
+// behind every member of theirs.
+func TestTheBudgetServesTheTenantHoldingTheLeastFirst(t *testing.T) {
+	ctx := context.Background()
+	budget := newByteBudget(10)
+	first, err := budget.acquire(ctx, "acme", 5)
+	require.NoError(t, err)
+	_, err = budget.acquire(ctx, "acme", 5)
+	require.NoError(t, err)
+
+	acme := make(chan error, 1)
+	go func() { _, err := budget.acquire(ctx, "acme", 5); acme <- err }()
+	require.Eventually(t, func() bool { return budget.waiters() == 1 }, 5*time.Second, time.Millisecond)
+	globex := make(chan error, 1)
+	go func() { _, err := budget.acquire(ctx, "globex", 5); globex <- err }()
+	require.Eventually(t, func() bool { return budget.waiters() == 2 }, 5*time.Second, time.Millisecond,
+		"globex's member waits behind acme's")
+
+	budget.release("acme", first)
+	select {
+	case err := <-globex:
+		require.NoError(t, err, "globex, holding none of the budget, is served before acme")
+	case <-acme:
+		t.Fatal("acme's member took the bytes while globex, holding none, waited")
+	case <-time.After(5 * time.Second):
+		t.Fatal("no waiter was served")
+	}
+	select {
+	case <-acme:
+		t.Fatal("acme's member got bytes the budget no longer had")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// A waiter that gives up leaves the queue, and the waiters after it are
+// served.
+func TestAWaiterThatGivesUpLeavesTheQueue(t *testing.T) {
+	ctx := context.Background()
+	budget := newByteBudget(10)
+	held, err := budget.acquire(ctx, "acme", 10)
+	require.NoError(t, err)
+	short, cancel := context.WithCancel(ctx)
+	gaveUp := make(chan error, 1)
+	go func() { _, err := budget.acquire(short, "acme", 10); gaveUp <- err }()
+	require.Eventually(t, func() bool { return budget.waiters() == 1 }, 5*time.Second, time.Millisecond)
+	served := make(chan error, 1)
+	go func() { _, err := budget.acquire(ctx, "globex", 4); served <- err }()
+	require.Eventually(t, func() bool { return budget.waiters() == 2 }, 5*time.Second, time.Millisecond)
+
+	cancel()
+	require.ErrorIs(t, <-gaveUp, context.Canceled)
+	budget.release("acme", held)
+	select {
+	case err := <-served:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter after the one that gave up was never served")
+	}
+	assert.Zero(t, budget.waiters())
 }

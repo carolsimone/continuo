@@ -90,7 +90,7 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-func newCA(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey, []byte, []byte) {
+func newCA(t testing.TB) (*x509.Certificate, *ecdsa.PrivateKey, []byte, []byte) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -106,7 +106,7 @@ func newCA(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey, []byte, []byte) 
 	return cert, key, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 }
 
-func serverCert(t *testing.T, ca *x509.Certificate, caKey *ecdsa.PrivateKey) ([]byte, []byte) {
+func serverCert(t testing.TB, ca *x509.Certificate, caKey *ecdsa.PrivateKey) ([]byte, []byte) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -139,7 +139,7 @@ func maxAge(d time.Duration) func(*workergrpc.Pacing) {
 	return func(p *workergrpc.Pacing) { p.MaxAge = func() time.Duration { return d } }
 }
 
-func newWorkerPKI(t *testing.T) workerPKI {
+func newWorkerPKI(t testing.TB) workerPKI {
 	t.Helper()
 	ca, caKey, caPEM, caKeyPEM := newCA(t)
 	certPEM, keyPEM := serverCert(t, ca, caKey)
@@ -152,7 +152,7 @@ func newWorkerPKI(t *testing.T) workerPKI {
 	return workerPKI{authority: authority, tls: tlsCfg, pool: pool}
 }
 
-func start(t *testing.T, version string, opts ...func(*workergrpc.Pacing)) *harness {
+func start(t testing.TB, version string, opts ...func(*workergrpc.Pacing)) *harness {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
@@ -160,13 +160,13 @@ func start(t *testing.T, version string, opts ...func(*workergrpc.Pacing)) *harn
 }
 
 // serve starts the worker port of the instance named instance on db.
-func serve(t *testing.T, db *sqlx.DB, p workerPKI, instance, version string, sessionOpts []workerconn.Option, opts ...func(*workergrpc.Pacing)) *harness {
+func serve(t testing.TB, db *sqlx.DB, p workerPKI, instance, version string, sessionOpts []workerconn.Option, opts ...func(*workergrpc.Pacing)) *harness {
 	t.Helper()
 	return serveWith(t, db, p, instance, version, sessionOpts, nil, opts...)
 }
 
 // serveWith is serve, the worker port built with serverOpts.
-func serveWith(t *testing.T, db *sqlx.DB, p workerPKI, instance, version string, sessionOpts []workerconn.Option,
+func serveWith(t testing.TB, db *sqlx.DB, p workerPKI, instance, version string, sessionOpts []workerconn.Option,
 	serverOpts []workergrpc.Option, opts ...func(*workergrpc.Pacing)) *harness {
 	t.Helper()
 	logs := &syncBuffer{}
@@ -196,7 +196,7 @@ func serveWith(t *testing.T, db *sqlx.DB, p workerPKI, instance, version string,
 
 // dial opens a connection that trusts the worker certificate authority and
 // shows cert when it is set.
-func (h *harness) dial(t *testing.T, cert *tls.Certificate) workerv1.WorkerConnectionClient {
+func (h *harness) dial(t testing.TB, cert *tls.Certificate) workerv1.WorkerConnectionClient {
 	t.Helper()
 	cfg := &tls.Config{RootCAs: h.caPool, ServerName: "localhost", MinVersion: tls.VersionTLS13}
 	if cert != nil {
@@ -210,14 +210,14 @@ func (h *harness) dial(t *testing.T, cert *tls.Certificate) workerv1.WorkerConne
 
 // register makes a key, registers the worker of the tenant default with it
 // and returns the key pair the worker then shows.
-func (h *harness) register(t *testing.T, workerID string) *tls.Certificate {
+func (h *harness) register(t testing.TB, workerID string) *tls.Certificate {
 	t.Helper()
 	return h.registerAs(t, "default", workerID)
 }
 
 // registerAs registers the worker workerID with the standing token of
 // tenant, and returns the key pair it then shows.
-func (h *harness) registerAs(t *testing.T, tenant, workerID string) *tls.Certificate {
+func (h *harness) registerAs(t testing.TB, tenant, workerID string) *tls.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -253,13 +253,13 @@ type leaseRow struct {
 	FromAddress       *string    `db:"from_address"`
 }
 
-func (h *harness) lease(t *testing.T, workerID string) leaseRow {
+func (h *harness) lease(t testing.TB, workerID string) leaseRow {
 	t.Helper()
 	return h.leaseOf(t, "default", workerID)
 }
 
 // leaseOf is the lease of tenant's worker workerID.
-func (h *harness) leaseOf(t *testing.T, tenant, workerID string) leaseRow {
+func (h *harness) leaseOf(t testing.TB, tenant, workerID string) leaseRow {
 	t.Helper()
 	var r leaseRow
 	require.NoError(t, h.db.Get(&r, `SELECT held_by_instance, epoch, valid_until, disconnected_since, from_address
@@ -270,7 +270,7 @@ func (h *harness) leaseOf(t *testing.T, tenant, workerID string) leaseRow {
 // disconnects returns how many connections of the worker ended, by reason,
 // once that many have ended in all; it fails when they do not within 5
 // seconds.
-func (h *harness) disconnects(t *testing.T, workerID string, want int) map[string]int64 {
+func (h *harness) disconnects(t testing.TB, workerID string, want int) map[string]int64 {
 	t.Helper()
 	got := map[string]int64{}
 	require.Eventually(t, func() bool {
@@ -536,7 +536,7 @@ type monitoredRow struct {
 	RenewedAt   *time.Time `db:"renewed_at"`
 }
 
-func (h *harness) monitored(t *testing.T, workerID string) monitoredRow {
+func (h *harness) monitored(t testing.TB, workerID string) monitoredRow {
 	t.Helper()
 	var r monitoredRow
 	require.NoError(t, h.db.Get(&r, `SELECT version, clock_offset_seconds, ready, failed_check, renewed_at

@@ -457,6 +457,59 @@
           },
           "description": "Each tenant's Job share, by tenant: the most Jobs one tenant may run at once. A tenant it does not name gets maxConcurrentJobs; a tenant's Job capacity is the smaller of its share and the capacity its worker offers. Reaches execution-controller as TENANT_JOB_SHARES."
         },
+        "tenantQuotas": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Each tenant's quota on execution-controller's worker port: file streams at once, file bytes a second and live output bytes a second. A tenant over its quota waits. tenants gives a tenant its own quota, each field it leaves out taken from the defaults. Reaches execution-controller as TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND, TENANT_OUTPUT_BYTES_PER_SECOND and TENANT_QUOTAS.",
+          "properties": {
+            "fileStreams": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "File streams (Fetch and Deliver calls) a tenant's worker may hold open at once."
+            },
+            "fileBytesPerSecond": {
+              "type": "integer",
+              "minimum": 1048576,
+              "maximum": 2147483647,
+              "description": "Bytes of files a second a tenant's worker may move, at least one file chunk."
+            },
+            "outputBytesPerSecond": {
+              "type": "integer",
+              "minimum": 16384,
+              "maximum": 2147483647,
+              "description": "Bytes of live output a second a tenant's containers may send, at least one output chunk."
+            },
+            "tenants": {
+              "type": "object",
+              "propertyNames": {
+                "minLength": 1
+              },
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "fileStreams": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "fileBytesPerSecond": {
+                    "type": "integer",
+                    "minimum": 1048576,
+                    "maximum": 2147483647
+                  },
+                  "outputBytesPerSecond": {
+                    "type": "integer",
+                    "minimum": 16384,
+                    "maximum": 2147483647
+                  }
+                }
+              },
+              "description": "A tenant's own quota, by tenant; each field it leaves out is taken from the defaults."
+            }
+          }
+        },
         "startTimeoutMinutes": {
           "type": "integer",
           "minimum": 1,

@@ -32,7 +32,7 @@ import (
 // connect opens a control stream showing cert, says Hello for workerID and
 // returns the stream once welcomed, with the epoch Welcome carries, after
 // reading the heartbeat that follows Welcome.
-func (h *harness) connect(t *testing.T, cert *tls.Certificate, workerID string) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc, uint64) {
+func (h *harness) connect(t testing.TB, cert *tls.Certificate, workerID string) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc, uint64) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -51,7 +51,7 @@ func (h *harness) connect(t *testing.T, cert *tls.Certificate, workerID string) 
 
 // ends reads stream until it ends, failing when it is still open after
 // within, and returns every message it read before.
-func ends(t *testing.T, stream workerv1.WorkerConnection_AttemptsClient, within time.Duration) []*workerv1.ToWorker {
+func ends(t testing.TB, stream workerv1.WorkerConnection_AttemptsClient, within time.Duration) []*workerv1.ToWorker {
 	t.Helper()
 	type result struct {
 		msgs []*workerv1.ToWorker
@@ -79,7 +79,7 @@ func ends(t *testing.T, stream workerv1.WorkerConnection_AttemptsClient, within 
 	return nil
 }
 
-func (h *harness) takeovers(t *testing.T, workerID string) int64 {
+func (h *harness) takeovers(t testing.TB, workerID string) int64 {
 	t.Helper()
 	var n int64
 	require.NoError(t, h.db.Get(&n, `SELECT takeovers FROM worker_connections WHERE tenant_id = 'default' AND worker_id = $1`, workerID))
@@ -104,7 +104,7 @@ func beat(ctx context.Context, stream workerv1.WorkerConnection_AttemptsClient) 
 
 // twoInstances serves two execution-controller instances, ec-a and ec-b, on
 // one database, sharing one worker certificate authority.
-func twoInstances(t *testing.T, opts ...func(*workergrpc.Pacing)) (*harness, *harness) {
+func twoInstances(t testing.TB, opts ...func(*workergrpc.Pacing)) (*harness, *harness) {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)

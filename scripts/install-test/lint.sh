@@ -1490,6 +1490,27 @@ if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set executio
   echo "FAIL: a tenant share of 0 must fail the render"; exit 1
 fi
 
+# execution.tenantQuotas reaches execution-controller through the shared
+# ConfigMap: the three defaults as numbers and each tenant's own as JSON; a
+# value below its minimum fails the install, and values without the key get
+# execution-controller's defaults.
+echo "--- execution.tenantQuotas reaches the ConfigMap; values below their minimums are refused"
+for render in defaults execution-null; do
+  grep -q 'TENANT_FILE_STREAMS: "16"' "${tmp}/${render}.yaml" \
+    && grep -q 'TENANT_FILE_BYTES_PER_SECOND: "1073741824"' "${tmp}/${render}.yaml" \
+    && grep -q 'TENANT_OUTPUT_BYTES_PER_SECOND: "67108864"' "${tmp}/${render}.yaml" \
+    && grep -q 'TENANT_QUOTAS: "{}"' "${tmp}/${render}.yaml" \
+    || { echo "FAIL: the ${render} render does not set the tenants' default quotas"; exit 1; }
+done
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.tenantQuotas.fileStreams=4 \
+  --set execution.tenantQuotas.tenants.acme.fileBytesPerSecond=2097152 > "${tmp}/quotas-set.yaml"
+grep -q 'TENANT_FILE_STREAMS: "4"' "${tmp}/quotas-set.yaml" \
+  && grep -q 'TENANT_QUOTAS: "{\\"acme\\":{\\"fileBytesPerSecond\\":2097152}}"' "${tmp}/quotas-set.yaml" \
+  || { echo "FAIL: execution.tenantQuotas does not reach the shared ConfigMap"; exit 1; }
+if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.tenantQuotas.tenants.acme.fileStreams=0 > /dev/null 2>&1; then
+  echo "FAIL: a tenant's quota of 0 file streams must fail the render"; exit 1
+fi
+
 # execution.startTimeoutMinutes reaches execution-controller through the shared
 # ConfigMap in seconds; a value outside 1-120 fails the render, and values
 # without the key (as `helm upgrade --reuse-values` can produce) render the

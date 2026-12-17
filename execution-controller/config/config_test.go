@@ -2,6 +2,8 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -413,4 +415,88 @@ func TestTenantJobSharesMinimumMatchesTheChart(t *testing.T) {
 	got := schema.Properties.Execution.Properties.TenantJobShares.AdditionalProperties
 	assert.Equal(t, "integer", got.Type)
 	assert.Equal(t, minTenantJobShare, got.Minimum)
+}
+
+// TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND and
+// TENANT_OUTPUT_BYTES_PER_SECOND are every tenant's quota on the worker port,
+// and TENANT_QUOTAS a tenant's own, each field it leaves out taken from them;
+// a value execution-controller cannot honour stops it at boot, naming the key.
+func TestLoad_TenantQuotas(t *testing.T) {
+	def := model.TenantQuota{FileStreams: 16, FileBytesPerSecond: 1 << 30, OutputBytesPerSecond: 64 << 20}
+	cases := []struct {
+		name    string
+		env     map[string]string
+		want    map[string]model.TenantQuota
+		invalid string
+	}{
+		{name: "unset", want: map[string]model.TenantQuota{"acme": def}},
+		{name: "defaults set", env: map[string]string{"TENANT_FILE_STREAMS": "4", "TENANT_FILE_BYTES_PER_SECOND": "2097152",
+			"TENANT_OUTPUT_BYTES_PER_SECOND": "32768"},
+			want: map[string]model.TenantQuota{"acme": {FileStreams: 4, FileBytesPerSecond: 2 << 20, OutputBytesPerSecond: 32 << 10}}},
+		{name: "a tenant's own", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"fileStreams":2},"globex":{"fileBytesPerSecond":1048576,"outputBytesPerSecond":16384}}`},
+			want: map[string]model.TenantQuota{
+				"acme":    {FileStreams: 2, FileBytesPerSecond: 1 << 30, OutputBytesPerSecond: 64 << 20},
+				"globex":  {FileStreams: 16, FileBytesPerSecond: 1 << 20, OutputBytesPerSecond: 16 << 10},
+				"initech": def,
+			}},
+		{name: "no streams", env: map[string]string{"TENANT_FILE_STREAMS": "0"}, invalid: "TENANT_FILE_STREAMS"},
+		{name: "less than a file chunk a second", env: map[string]string{"TENANT_FILE_BYTES_PER_SECOND": "1048575"}, invalid: "TENANT_FILE_BYTES_PER_SECOND"},
+		{name: "less than an output chunk a second", env: map[string]string{"TENANT_OUTPUT_BYTES_PER_SECOND": "16383"}, invalid: "TENANT_OUTPUT_BYTES_PER_SECOND"},
+		{name: "no number", env: map[string]string{"TENANT_FILE_STREAMS": "many"}, invalid: "TENANT_FILE_STREAMS"},
+		{name: "a tenant's own below the minimum", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"fileStreams":0}}`}, invalid: "TENANT_QUOTAS"},
+		{name: "a field it does not know", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"streams":2}}`}, invalid: "TENANT_QUOTAS"},
+		{name: "an empty tenant", env: map[string]string{"TENANT_QUOTAS": `{"":{"fileStreams":2}}`}, invalid: "TENANT_QUOTAS"},
+		{name: "no JSON object", env: map[string]string{"TENANT_QUOTAS": `acme=2`}, invalid: "TENANT_QUOTAS"},
+		{name: "a closing brace too many", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"fileStreams":2}}}`}, invalid: "TENANT_QUOTAS"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			for k, v := range c.env {
+				t.Setenv(k, v)
+			}
+			v := &pkgconfig.Validator{}
+			cfg := Load(v)
+			if c.invalid != "" {
+				assert.Contains(t, strings.Join(v.Missing(), ","), c.invalid)
+				return
+			}
+			require.Empty(t, v.Missing())
+			for tenant, want := range c.want {
+				assert.Equal(t, want, cfg.TenantQuotas.Of(tenant), tenant)
+			}
+		})
+	}
+}
+
+// The chart's defaults and minimums of the quotas are the ones
+// execution-controller has and accepts.
+func TestTenantQuotasMatchTheChart(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json"))
+	require.NoError(t, err)
+	var schema struct {
+		Properties struct {
+			Execution struct {
+				Properties struct {
+					TenantQuotas struct {
+						Properties map[string]struct {
+							Minimum int64 `json:"minimum"`
+						} `json:"properties"`
+					} `json:"tenantQuotas"`
+				} `json:"properties"`
+			} `json:"execution"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	minimums := schema.Properties.Execution.Properties.TenantQuotas.Properties
+	assert.Equal(t, int64(minTenantFileStreams), minimums["fileStreams"].Minimum)
+	assert.Equal(t, int64(minTenantFileBytesPerSecond), minimums["fileBytesPerSecond"].Minimum)
+	assert.Equal(t, int64(minTenantOutputBytesPerSecond), minimums["outputBytesPerSecond"].Minimum)
+
+	values, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.yaml"))
+	require.NoError(t, err)
+	for key, want := range map[string]int64{"fileStreams": defaultTenantFileStreams, "fileBytesPerSecond": defaultTenantFileBytesPerSecond,
+		"outputBytesPerSecond": defaultTenantOutputBytesPerSecond} {
+		assert.Contains(t, string(values), fmt.Sprintf("    %s: %d\n", key, want), "values.yaml's execution.tenantQuotas.%s is execution-controller's default", key)
+	}
 }

@@ -562,6 +562,28 @@ execution:
   # the shared ConfigMap; a share below 1 fails the install, and
   # execution-controller refuses to start on a value it cannot read.
   tenantJobShares: {}
+  # Each tenant's quota on execution-controller's worker port, on every
+  # execution-controller instance, so one tenant's large files or loud Jobs
+  # never slow another's: how many file streams (a worker's Fetch and Deliver
+  # calls) the tenant's worker may hold open at once (fileStreams, at least 1),
+  # and how many bytes a second its files (fileBytesPerSecond, at least
+  # 1048576, one file chunk) and its containers' live output
+  # (outputBytesPerSecond, at least 16384, one output chunk) may move. A
+  # tenant over its quota waits: its worker's streams slow down, nothing is
+  # refused. tenants gives a tenant its own quota, by tenant, each field it
+  # leaves out taken from the defaults above it, for example
+  # {acme: {fileStreams: 4, fileBytesPerSecond: 104857600}}. The defaults give
+  # a worker room for its own file streams (worker.files.streams) and its reads
+  # of logs, at rates no single tenant reaches today. Reaches
+  # execution-controller as TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND,
+  # TENANT_OUTPUT_BYTES_PER_SECOND and TENANT_QUOTAS (JSON) on the shared
+  # ConfigMap; a value below its minimum fails the install, and
+  # execution-controller refuses to start on a value it cannot read.
+  tenantQuotas:
+    fileStreams: 16
+    fileBytesPerSecond: 1073741824
+    outputBytesPerSecond: 67108864
+    tenants: {}
   # Start timeout: how long a Job's pod may take, after the Job is created,
   # to start any container, init or main — waiting for a node, pulling
   # images, mounting Secrets. Work a container does once it runs does not
