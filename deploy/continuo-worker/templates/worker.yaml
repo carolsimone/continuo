@@ -1,0 +1,44 @@
+{{- /* The worker alone, connecting out to execution-controller's worker port
+       (worker.executionController): every object comes from the library
+       chart continuo-lib, which the chart continuo renders its worker from
+       too. */}}
+{{- include "continuo.worker.assertSecretNamesOutsideApiPrefix" . }}
+{{- include "continuo.jobNetwork.assert" . }}
+{{ include "continuo.objects.worker" . }}
+---
+{{ include "continuo.objects.workerIdentitySecret" . }}
+{{- if not (dig "registration" "existingSecret" "" (.Values.worker | default dict)) }}
+{{- $data := include "continuo.worker.registrationData" . | fromJson }}
+---
+# What the worker needs to register and to trust execution-controller: its
+# registration token and the worker certificate authority
+# (worker.registration.token, worker.registration.caCert).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "continuo.worker.registrationSecretName" . }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "continuo.labels" . | nindent 4 }}
+    app.kubernetes.io/name: worker
+type: Opaque
+data:
+  token: {{ get $data "token" | quote }}
+  ca.crt: {{ get $data "ca.crt" | quote }}
+{{- else }}
+{{- include "continuo.worker.registrationData" . }}
+{{- end }}
+---
+{{ include "continuo.objects.workerPolicy" . }}
+---
+{{ include "continuo.objects.workerSettings" . }}
+---
+{{ include "continuo.objects.jobServiceAccount" . }}
+{{- if eq (include "continuo.jobNetwork.enabled" .) "true" }}
+---
+{{ include "continuo.objects.jobNetwork" . }}
+{{- end }}
+{{- if eq (include "continuo.worker.admissionPolicyInstalled" .) "true" }}
+---
+{{ include "continuo.objects.workerAdmissionPolicy" . }}
+{{- end }}

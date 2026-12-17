@@ -70,9 +70,10 @@ var (
 	// (KUBERNETES_VERSION), the version the API server here runs, and the
 	// etcd it keeps its objects in (ETCD_VERSION).
 	versionsFile = filepath.Join(repositoryRoot, "scripts", "lib", "versions.sh")
-	// chartWorkerTemplate is the chart's template of the worker, which holds
+	// chartWorkerTemplate is the file of the worker's objects in the library
+	// chart continuo-lib, which both charts render the worker from: it holds
 	// the worker's Role.
-	chartWorkerTemplate = filepath.Join(repositoryRoot, "deploy", "continuo", "templates", "worker", "deployment.yaml")
+	chartWorkerTemplate = filepath.Join(repositoryRoot, "deploy", "continuo", "charts", "continuo-lib", "templates", "_worker-objects.tpl")
 )
 
 // serverFiles is where the API server's certificate, keys and token file are

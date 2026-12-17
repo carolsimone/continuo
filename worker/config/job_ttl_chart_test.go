@@ -14,12 +14,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The chart's execution.jobTTLMinutes accepts the range the worker accepts
-// and defaults to the worker's default, in its schema, its values and the
-// helper that renders JOB_TTL_SECONDS (whose default a release without the key
-// gets): a value the chart allows but the worker refused would render and
-// then stop the worker at startup, and an install without the key would keep
-// finished Jobs for another time than one that never set it.
+// The chart's execution.jobTTLMinutes, and worker.jobTTLMinutes of the chart
+// of the worker alone, accept the range the worker accepts and default to the
+// worker's default, in the schema, the values and the helper that renders
+// JOB_TTL_SECONDS (whose default a release without the key gets): a value a
+// chart allows but the worker refused would render and then stop the worker at
+// startup, and an install without the key would keep finished Jobs for another
+// time than one that never set it.
 func TestJobTTLRangeAndDefaultMatchTheChart(t *testing.T) {
 	chart := filepath.Join("..", "..", "deploy", "continuo")
 	rawSchema, err := os.ReadFile(filepath.Join(chart, "values.schema.json")) //nolint:gosec // G304: a fixed file of the repository's chart
@@ -66,4 +67,17 @@ func TestJobTTLRangeAndDefaultMatchTheChart(t *testing.T) {
 	assert.Equal(t, defaultJobTTL, minutes(helper[1]), "_helpers.tpl default")
 	assert.Equal(t, minJobTTL, minutes(helper[2]), "_helpers.tpl minimum")
 	assert.Equal(t, maxJobTTL, minutes(helper[3]), "_helpers.tpl maximum")
+
+	// The chart of the worker alone renders JOB_TTL_SECONDS from
+	// worker.jobTTLMinutes with a helper of its own, held to the same range
+	// and default; pkg/deploycheck's TestTheWorkerChartsSharedValuesHaveTheMainChartsSchema
+	// holds that value's schema and default to execution.jobTTLMinutes.
+	rawWorkerHelpers, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo-worker", "templates", "_helpers.tpl")) //nolint:gosec // G304: a fixed file of the repository's chart
+	require.NoError(t, err)
+	workerHelper := regexp.MustCompile(`(?s)define "continuo\.worker\.jobTTLSeconds".*?\$m := (\d+) -}}.*?\(lt \$m (\d+)\) \(gt \$m (\d+)\)`).
+		FindStringSubmatch(string(rawWorkerHelpers))
+	require.NotNil(t, workerHelper, "continuo-worker's _helpers.tpl defines continuo.worker.jobTTLSeconds with a default and a range check")
+	assert.Equal(t, defaultJobTTL, minutes(workerHelper[1]), "continuo-worker default")
+	assert.Equal(t, minJobTTL, minutes(workerHelper[2]), "continuo-worker minimum")
+	assert.Equal(t, maxJobTTL, minutes(workerHelper[3]), "continuo-worker maximum")
 }

@@ -18,7 +18,7 @@ import (
 // are exactly those, so the chart never installs an engine the worker would
 // refuse to start on, and the worker knows no engine the chart cannot run.
 func TestTheWorkersEnginesAreTheCharts(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "templates", "_helpers.tpl")) //nolint:gosec // G304: a fixed file of the repository's chart
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "charts", "continuo-lib", "templates", "_common.tpl")) //nolint:gosec // G304: a fixed file of the repository's chart
 	require.NoError(t, err)
 	helper := regexp.MustCompile(`(?s)define "continuo\.validation\.image".*?\$supported := list ((?:"[a-z]+" ?)+)`).FindSubmatch(raw)
 	require.NotNil(t, helper, "the continuo.validation.image helper lists its engines")

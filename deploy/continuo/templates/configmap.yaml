@@ -55,7 +55,7 @@ data:
   CONTINUO_DBT_IMAGE: {{ include "continuo.image" (dict "root" . "name" "dbt") | quote }}
   {{- /* The ServiceAccount every Job pod runs under: a name, holding no
          permission (templates/rbac.yaml). */}}
-  JOB_SERVICE_ACCOUNT: {{ (include "continuo.execution.jobServiceAccount" . | fromJson).name | quote }}
+  JOB_SERVICE_ACCOUNT: {{ (include "continuo.worker.jobServiceAccount" . | fromJson).name | quote }}
   TASK_MAX_RETRIES: {{ include "continuo.runs.taskMaxRetries" . | quote }}
   TASK_TIMEOUT_SECONDS: {{ include "continuo.runs.taskTimeoutSeconds" . | quote }}
   CATALOG_BACKUP_ENABLED: {{ include "continuo.catalog.backup.enabled" . | quote }}

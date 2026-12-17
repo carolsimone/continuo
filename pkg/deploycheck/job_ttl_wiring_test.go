@@ -13,8 +13,9 @@ const jobTTLKey = "JOB_TTL_SECONDS"
 
 // The finished-Job TTL reaches the worker on every deployment path, and its
 // configuration reads it: the chart's shared ConfigMap (rendered from
-// execution.jobTTLMinutes), which the chart's worker Deployment reads whole,
-// the worker service in compose, the e2e cluster's worker Deployment and
+// execution.jobTTLMinutes), which the worker Deployment of the library chart
+// continuo-lib reads whole, the ConfigMap of the chart of the worker alone
+// (rendered from worker.jobTTLMinutes), the worker service in compose, the e2e cluster's worker Deployment and
 // worker/config/config.go. Its range and default are pinned to the chart's by
 // TestJobTTLRangeAndDefaultMatchTheChart in worker/config.
 func TestJobTTLReachesEveryDeploymentPath(t *testing.T) {
@@ -22,9 +23,13 @@ func TestJobTTLReachesEveryDeploymentPath(t *testing.T) {
 	if !strings.Contains(cm, "\n  "+jobTTLKey+`: {{ include "continuo.execution.jobTTLSeconds" . | quote }}`) {
 		t.Errorf("templates/configmap.yaml does not set %s from execution.jobTTLMinutes", jobTTLKey)
 	}
-	chartWorker := readRepoFile(t, "deploy", "continuo", "templates", "worker", "deployment.yaml")
+	chartWorker := readRepoFile(t, "deploy", "continuo", "charts", "continuo-lib", "templates", "_worker-objects.tpl")
 	if !regexp.MustCompile(`envFrom:\s*\n\s*- configMapRef:\s*\n\s*name: \{\{ include "continuo\.configMapName" \. \}\}`).MatchString(chartWorker) {
-		t.Errorf("templates/worker/deployment.yaml does not read the shared ConfigMap, which carries %s", jobTTLKey)
+		t.Errorf("charts/continuo-lib/templates/_worker-objects.tpl does not have the worker read its chart's ConfigMap, which carries %s", jobTTLKey)
+	}
+	workerChartCM := readRepoFile(t, "deploy", "continuo-worker", "templates", "configmap.yaml")
+	if !strings.Contains(workerChartCM, "\n  "+jobTTLKey+`: {{ include "continuo.worker.jobTTLSeconds" . | quote }}`) {
+		t.Errorf("deploy/continuo-worker/templates/configmap.yaml does not set %s from worker.jobTTLMinutes", jobTTLKey)
 	}
 	compose := readRepoFile(t, "docker-compose.yml")
 	block := regexp.MustCompile(`(?ms)^  worker:\n(.*?)(?:^  \S|\z)`).FindStringSubmatch(compose)

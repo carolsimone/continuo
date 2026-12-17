@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Deploys the e2e suite's two workers into the kind cluster: the worker of the
-# tenant default in the namespace default, and the worker of the suite's second
-# tenant (tenants.sh) in a namespace of its own, named after it. Each runs from
-# the images scripts/setup.sh or provision-k8s-test-env.sh put there (no
-# rebuild): the
-# Job images in the local registry, recorded in tests/e2e/.image-digests, and
-# the worker's own image, loaded into the kind nodes. The worker connects out
-# to the compose execution-controller's worker port through the forward proxy
+# tenant default in the namespace default, from k8s/worker-deployment.yaml,
+# and the worker of the suite's second tenant (tenants.sh) in a namespace of
+# its own, named after it, installed with the chart deploy/continuo-worker as
+# a customer installs it in its own cluster. Each runs from the images
+# scripts/setup.sh or provision-k8s-test-env.sh put there (no rebuild): the
+# Job images in the local registry, recorded in tests/e2e/.image-digests; the
+# tenant default's worker runs its own image as loaded into the kind nodes,
+# the second tenant's the registry's copy, by digest. Each connects out to the
+# compose execution-controller's worker port through the forward proxy
 # worker-proxy, a compose service published only on the docker bridge's
-# gateway, where a pod reaches it (HTTPS_PROXY in k8s/worker-deployment.yaml).
+# gateway, where a pod reaches it.
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
@@ -23,9 +25,10 @@ K8S_DIR="${SCRIPT_DIR}/k8s"
 
 log_info "Deploying the worker for E2E tests..."
 
-# helm renders the worker's admission policy from the chart (below).
+# helm renders the tenant default's admission policy from the chart, and
+# installs the second tenant's worker with the chart continuo-worker (below).
 command -v helm >/dev/null || {
-    log_error "helm is not installed: deploy-worker.sh renders the worker's admission policy from the chart with helm template"
+    log_error "helm is not installed: deploy-worker.sh renders the worker's admission policy from the chart and installs the chart continuo-worker"
     exit 1
 }
 
@@ -111,23 +114,17 @@ apply_admission_policy() {
         | kubectl apply -f -
 }
 
-# deploy_worker deploys the worker of tenant into namespace ns, with what it
-# and its Jobs need there, and restarts it: the namespace, the Secret the Job
-# pods read their S3 keys from, each project's warehouse logins and their
-# Secrets with the worker's WORKER_SECRET_ROLES for them (warehouse-logins.sh),
-# the worker's admission policy for ns, the worker's registration and
-# identity Secrets of any tenant but default (whose come with the worker PKI
-# above), the Job ServiceAccount, the customer's policy file, the worker's
-# settings, the Job network policy and the worker itself, which connects to
-# execution-controller's worker port through worker-proxy at the docker
-# bridge's gateway.
-deploy_worker() {
-    local tenant=$1 ns=$2
-    log_info "Deploying the worker of tenant ${tenant} into namespace ${ns}..."
+# prepare_namespace makes namespace ns ready for a worker and its Jobs: the
+# namespace itself, no ResourceQuota a killed test run left behind, and the
+# Secret the Job pods read their S3 keys from. It prints each project's
+# WORKER_SECRET_ROLES (warehouse-logins.sh), whose logins and Secrets it
+# creates there.
+prepare_namespace() {
+    local ns=$1
     # A namespace cleanup-worker.sh is still deleting takes no new object.
     if [ "$(kubectl get namespace "${ns}" -o jsonpath='{.status.phase}' 2>/dev/null)" = Terminating ]; then
         log_info "Waiting for namespace ${ns} to finish deleting..."
-        kubectl wait --for=delete "namespace/${ns}" --timeout=180s || {
+        kubectl wait --for=delete "namespace/${ns}" --timeout=180s >&2 || {
             log_error "namespace ${ns} is still being deleted"
             exit 1
         }
@@ -141,20 +138,33 @@ deploy_worker() {
     # ResourceQuota, which forbids every new pod in the namespace, and delete
     # it when they end. Delete one a killed test run left behind, or no pod
     # could start here, the worker's included.
-    kubectl delete resourcequota e2e-no-pods -n "${ns}" --ignore-not-found=true
+    kubectl delete resourcequota e2e-no-pods -n "${ns}" --ignore-not-found=true >&2
 
     # A python project's csv_source role maps the MinIO keys of this Secret; a
     # Job pod referencing a missing Secret never starts.
-    kubectl apply -n "${ns}" -f job-s3-secret.yaml || {
+    kubectl apply -n "${ns}" -f job-s3-secret.yaml >&2 || {
         log_error "Failed to apply the Job S3 Secret in ${ns}"
         exit 1
     }
 
-    local roles
-    roles="$(NAMESPACE="${ns}" bash "${SCRIPT_DIR}/warehouse-logins.sh")" || {
+    NAMESPACE="${ns}" bash "${SCRIPT_DIR}/warehouse-logins.sh" || {
         log_error "Failed to create the warehouse logins of ${ns}"
         exit 1
     }
+}
+
+# deploy_worker deploys the worker of the tenant default into namespace ns
+# from k8s/worker-deployment.yaml, with what it and its Jobs need there, and
+# restarts it: the namespace (prepare_namespace), the worker's admission
+# policy for ns, the Job ServiceAccount, the customer's policy file, the
+# worker's settings, the Job network policy and the worker itself, which
+# connects to execution-controller's worker port through worker-proxy at the
+# docker bridge's gateway. Its registration and identity Secrets come with the
+# worker PKI above.
+deploy_worker() {
+    local ns=$1 roles
+    log_info "Deploying the worker of tenant default into namespace ${ns}..."
+    roles="$(prepare_namespace "${ns}")" || exit 1
 
     # Before the worker starts, so every Job it creates, its start-up check
     # Jobs included, meets the policy.
@@ -162,13 +172,6 @@ deploy_worker() {
         log_error "Failed to apply the worker's admission policy for ${ns}"
         exit 1
     }
-
-    if [ "${tenant}" != default ]; then
-        bash "${REPO_ROOT}/scripts/worker-pki.sh" register "${pki_dir}" "${tenant}" "${ns}" || {
-            log_error "Failed to apply the Secrets of tenant ${tenant}'s worker"
-            exit 1
-        }
-    fi
 
     # Every Job pod runs under this ServiceAccount (JOB_SERVICE_ACCOUNT), which
     # holds no permission and mounts no token; a Job whose ServiceAccount is
@@ -215,8 +218,103 @@ deploy_worker() {
     }
 }
 
-deploy_worker default default
-deploy_worker "${E2E_SECOND_TENANT}" "${E2E_SECOND_TENANT}"
+# pinned_worker_chart DIR makes a copy of deploy/continuo-worker in DIR, its
+# links followed, that records the digest of each continuo image the local
+# registry holds, as the release workflow records the published ones
+# (scripts/release/pin-image-digests.sh): the worker's, continuo-dbt's and
+# s3-sidecar's, at the tag latest, and the validation runtime's at its tag,
+# each read from the setup's record, where they lie under their published
+# names (continuo_job_image_target). Installed with global.imageRegistry
+# localhost:5001, global.imageRepositoryPrefix ghcr.io/carolsimone and
+# global.imageTag latest, it names each image by digest, as an install of the
+# published chart does, and its admission policy installs in the default mode
+# auto. It prints the copy's path.
+pinned_worker_chart() {
+    local dir=$1 chart="$1/continuo-worker"
+    rm -rf "${chart}"
+    cp -RL "${REPO_ROOT}/deploy/continuo-worker" "${chart}" || return 1
+    awk -v prefix="${REGISTRY_HOST}/${CONTINUO_IMAGE_REPOSITORY}/continuo-" '
+        BEGIN { print "images:" }
+        $0 !~ /^#/ && NF == 3 && index($2, prefix) == 1 {
+            name = substr($2, length(prefix) + 1); tag = name
+            sub(/:.*/, "", name); sub(/^[^:]*:/, "", tag); sub(/^.*@/, "", $3)
+            printf "  %s:\n    tag: %s\n    digest: %s\n", name, tag, $3
+        }' "${SCRIPT_DIR}/.image-digests" > "${chart}/files/image-digests.yaml" || return 1
+    echo "${chart}"
+}
+
+# install_worker_chart installs the worker of tenant into namespace ns with the
+# chart continuo-worker (pinned_worker_chart), as a customer installs it in a
+# cluster of its own: the namespace (prepare_namespace), the Secret of the
+# bucket its logs go to (k8s/worker-log-bucket-secret.yaml), and the chart,
+# with the address of the compose execution-controller's worker port, which
+# it reaches through worker-proxy, the tenant's standing registration token
+# and the worker certificate authority from the worker PKI above, each
+# project's secret roles, the policy file of k8s/worker-policy.yaml, the
+# compose MinIO's bucket and the Job network's destinations. A namespace whose
+# worker an older run applied by hand, outside the chart, is deleted first,
+# with its admission policy, so the chart owns every object it installs.
+install_worker_chart() {
+    local tenant=$1 ns=$2 roles chart release
+    log_info "Installing the worker of tenant ${tenant} into namespace ${ns} with the chart continuo-worker..."
+    release="$(kubectl get deployment worker -n "${ns}" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}' 2>/dev/null)" || release=""
+    if kubectl get deployment worker -n "${ns}" >/dev/null 2>&1 && [ -z "${release}" ]; then
+        log_info "Namespace ${ns} holds a worker applied outside the chart; deleting it..."
+        kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy "continuo-worker-jobs.${ns}" --ignore-not-found=true
+        kubectl delete namespace "${ns}" --wait=true --timeout=180s || {
+            log_error "namespace ${ns} is still being deleted"
+            exit 1
+        }
+    fi
+    roles="$(prepare_namespace "${ns}")" || exit 1
+
+    kubectl apply -n "${ns}" -f worker-log-bucket-secret.yaml || {
+        log_error "Failed to apply the Secret of the worker's log bucket in ${ns}"
+        exit 1
+    }
+
+    chart="$(pinned_worker_chart "${work_dir}")" || {
+        log_error "Failed to copy and pin the chart continuo-worker"
+        exit 1
+    }
+    # The policy file of k8s/worker-policy.yaml, whose key policy.yaml holds
+    # it, as the chart's worker.policy.
+    awk 'f { print } /^  policy\.yaml: \|$/ { f = 1; print "worker:"; print "  policy:" }' worker-policy.yaml \
+        > "${work_dir}/worker-policy-values.yaml"
+    helm upgrade --install continuo "${chart}" --namespace "${ns}" \
+        -f "${work_dir}/worker-policy-values.yaml" \
+        --set global.imageRegistry="${REGISTRY_HOST}" \
+        --set global.imageRepositoryPrefix="${CONTINUO_IMAGE_REPOSITORY}" \
+        --set global.imageTag=latest \
+        --set global.teamImagePrefix="${REGISTRY_HOST}" \
+        --set validation.imageTag="${VALIDATION_IMAGE_REF##*:}" \
+        --set-json "worker.recipes.allowedImages=[\"${REGISTRY_HOST}\"]" \
+        --set worker.executionController.address=execution-controller:50057 \
+        --set worker.proxy.httpsProxy="http://${DOCKER_BRIDGE_IP}:3128" \
+        --set-file worker.registration.token="${pki_dir}/token.${tenant}" \
+        --set-file worker.registration.caCert="${pki_dir}/ca.crt" \
+        --set-json "worker.secretRoles=${roles}" \
+        --set-json 'worker.maskPatterns=["e2e-mask-marker-[0-9]+"]' \
+        --set worker.logBucket.bucket=continuo-worker-logs \
+        --set worker.logBucket.endpointUrl="http://${DOCKER_BRIDGE_IP}:9000" \
+        --set worker.logBucket.existingSecret=continuo-worker-log-bucket \
+        --set-json "networkPolicy.jobs.destinations=[{\"cidr\":\"${DOCKER_BRIDGE_IP}/32\",\"ports\":[5432,9000]}]" || {
+        log_error "Failed to install the chart continuo-worker in ${ns}"
+        exit 1
+    }
+    # A rollout restart, so the worker runs the image setup.sh or
+    # provision-k8s-test-env.sh last pushed under its tag.
+    kubectl rollout restart deployment/worker -n "${ns}" || {
+        log_error "Failed to restart the worker in ${ns}"
+        exit 1
+    }
+}
+
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/deploy-worker.XXXXXX")"
+trap 'rm -rf "${work_dir}"' EXIT
+
+deploy_worker default
+install_worker_chart "${E2E_SECOND_TENANT}" "${E2E_SECOND_TENANT}"
 
 # `rollout status` returns once the new pod is Ready and the old one is gone,
 # so no test reads a worker pod that is stopping. A worker pod is Ready once
@@ -226,7 +324,7 @@ for ns in default "${E2E_SECOND_TENANT}"; do
     log_info "Waiting for the worker's rollout in ${ns} to complete (timeout: 300s)..."
     kubectl rollout status deployment/worker -n "${ns}" --timeout=300s || {
         log_error "the worker's rollout in ${ns} did not complete"
-        kubectl logs -l app=worker -n "${ns}" --tail=50 || true
+        kubectl logs deployment/worker -n "${ns}" --tail=50 || true
         kindnet_report "${ns}"
         exit 1
     }

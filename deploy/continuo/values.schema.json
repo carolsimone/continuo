@@ -103,6 +103,12 @@
   "properties": {
     "nameOverride": {"type": "string"},
     "fullnameOverride": {"type": "string"},
+    "continuo-lib": {
+      "type": "object",
+      "description": "Helm's own key for the library chart continuo-lib (charts/continuo-lib), which holds the templates this chart shares with continuo-worker. Helm writes it with the global block; it takes no setting.",
+      "additionalProperties": false,
+      "properties": {"global": {"type": "object"}}
+    },
 
     "global": {
       "type": "object",

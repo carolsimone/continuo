@@ -1,0 +1,582 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "continuo-worker",
+  "description": "Structural/type validation for deploy/continuo-worker values.yaml. Each key the chart continuo also has holds the same schema there (pkg/deploycheck's TestTheWorkerChartsSharedValuesHaveTheMainChartsSchema). Rules across keys, and the keys the install needs (worker.executionController.address, the registration, worker.logBucket.bucket), are checked at render time by the templates, which name the value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "global",
+    "validation",
+    "networkPolicy",
+    "worker"
+  ],
+  "definitions": {
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "ipRange": {
+      "type": "string",
+      "description": "An IPv4 or IPv6 range with its prefix length, e.g. 10.20.0.0/16, or 0.0.0.0/0 and ::/0 for every address.",
+      "pattern": "^(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/(?:3[0-2]|[12]?[0-9])|[0-9A-Fa-f:]*:[0-9A-Fa-f:]*/(?:12[0-8]|1[01][0-9]|[1-9]?[0-9]))$"
+    },
+    "secretRoleMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "secret"
+      ],
+      "description": "The Secret one secret role maps to: with keys only those keys reach the container, each as its environment name; without, every key. values are plain environment values that come with the role.",
+      "properties": {
+        "secret": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+        },
+        "keys": {
+          "type": "object",
+          "description": "Environment name to the key of the Secret the container receives as it.",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "pattern": "^\\.?[-_a-zA-Z0-9][-._a-zA-Z0-9]*$"
+          }
+        },
+        "values": {
+          "type": "object",
+          "description": "Environment name to a plain value the container receives with the role.",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "tcpPorts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      }
+    }
+  },
+  "properties": {
+    "nameOverride": {
+      "type": "string"
+    },
+    "fullnameOverride": {
+      "type": "string"
+    },
+    "continuo-lib": {
+      "type": "object",
+      "description": "Helm's own key for the library chart continuo-lib (charts/continuo-lib), which holds the templates this chart shares with the chart continuo. Helm writes it with the global block; it takes no setting.",
+      "additionalProperties": false,
+      "properties": {
+        "global": {
+          "type": "object"
+        }
+      }
+    },
+    "imagePullSecrets": {
+      "$ref": "#/definitions/imagePullSecrets",
+      "description": "Image pull secrets put on every ServiceAccount the chart creates. Install-time only."
+    },
+    "global": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "imageRegistry": {
+          "type": "string"
+        },
+        "imageRepositoryPrefix": {
+          "type": "string"
+        },
+        "imageTag": {
+          "type": "string"
+        },
+        "imagePullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        },
+        "logLevel": {
+          "type": "string"
+        },
+        "teamImagePrefix": {
+          "type": "string"
+        },
+        "terminationGracePeriodSeconds": {
+          "type": "integer",
+          "minimum": 20,
+          "description": "Pod-level SIGTERM-to-SIGKILL window. Floored at 20s: the largest SHUTDOWN_GRACE default in the code is 15s (pkg/lifecycle's own drain+teardown budget), so anything at or below that leaves zero headroom for the kubelet to deliver SIGTERM and for the process to actually exit before the grace period expires, guaranteeing a mid-teardown SIGKILL. 20s leaves 5s of genuine headroom above that default; raise SHUTDOWN_GRACE and this value together if a component needs a longer budget."
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "type": "string",
+          "description": "continuo-python-runtime-<engine> image name. Not an enum: new engines are added by publishing a new adapter image, not by editing this chart."
+        },
+        "imageTag": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Tag of the external continuo-python-runtime-<engine> image; versioned independently of the chart appVersion. Optional: an unmodified release upgraded from before this key existed (e.g. `helm upgrade --reuse-values`) omits it entirely, and _helpers.tpl's `continuo.validation.image` falls back to the chart's current default. Present-but-empty (`\"\"`) is still rejected here (minLength) and, where the schema cannot see the merged value, by the same helper."
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "jobs": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The Job network policy: where the pods of the worker's Jobs and check Jobs may connect besides DNS and the worker's file port (deploy/JOB-NETWORK.md).",
+          "properties": {
+            "destinations": {
+              "type": "array",
+              "description": "Each entry gives TCP ports and either cidr, an address range outside the cluster, or podLabels and namespace, pods of the cluster. The chart's templates also check each cidr as written, cut the loopback, link-local and cloud metadata ranges and apiServerAddresses out of it, and name the entry in an error.",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "cidr",
+                      "ports"
+                    ],
+                    "properties": {
+                      "cidr": {
+                        "$ref": "#/definitions/ipRange"
+                      },
+                      "ports": {
+                        "$ref": "#/definitions/tcpPorts"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "ports"
+                    ],
+                    "anyOf": [
+                      {
+                        "required": [
+                          "podLabels"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "namespace"
+                        ]
+                      }
+                    ],
+                    "properties": {
+                      "namespace": {
+                        "type": "string",
+                        "description": "The namespace of the pods; the release namespace when unset.",
+                        "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+                      },
+                      "podLabels": {
+                        "type": "object",
+                        "description": "Labels the pods carry; every pod of the namespace when unset.",
+                        "minProperties": 1,
+                        "propertyNames": {
+                          "pattern": "^([a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$"
+                        },
+                        "additionalProperties": {
+                          "type": "string",
+                          "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]{0,61})?[A-Za-z0-9])?$"
+                        }
+                      },
+                      "ports": {
+                        "$ref": "#/definitions/tcpPorts"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "apiServerAddresses": {
+              "type": "array",
+              "description": "The Kubernetes API server's own addresses, as its EndpointSlice lists them, each a range such as 172.20.0.10/32; the chart cuts each out of every cidr destination that holds it.",
+              "items": {
+                "$ref": "#/definitions/ipRange"
+              }
+            }
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "podAnnotations": {
+          "type": "boolean"
+        },
+        "scrapeNamespaceSelector": {
+          "type": "object"
+        }
+      }
+    },
+    "worker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "executionController": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "execution-controller's worker port on the control plane, which the worker connects out to.",
+          "properties": {
+            "address": {
+              "type": "string",
+              "description": "host:port, with no scheme or path (EXECUTION_CONTROLLER_ADDR). Required: the render fails while it is empty."
+            },
+            "serverName": {
+              "type": "string",
+              "pattern": "^$|^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$",
+              "description": "The name execution-controller's certificate carries (EXECUTION_CONTROLLER_SERVER_NAME); execution-controller when empty."
+            }
+          }
+        },
+        "registration": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The worker's registration token and the worker certificate authority, both from the control plane's operator: token and caCert, which the chart writes into <release>-worker-registration, or existingSecret, a Secret with the keys token and ca.crt.",
+          "properties": {
+            "token": {
+              "type": "string"
+            },
+            "caCert": {
+              "type": "string",
+              "description": "The worker certificate authority's certificate, PEM."
+            },
+            "existingSecret": {
+              "type": "string",
+              "description": "A Secret of your own with token and ca.crt; set it with pki.existingSecret."
+            }
+          }
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+          "description": "The worker's id, which its certificate names."
+        },
+        "jobCapacity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "How many Jobs the worker offers to run at once."
+        },
+        "resources": {
+          "type": "object"
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The files the worker's Jobs read and write through the worker: the cache of the inputs that never change, the transfers that run at once and the size of the worker's file folder.",
+          "properties": {
+            "cacheBytes": {
+              "type": "integer",
+              "minimum": 67108864,
+              "maximum": 1099511627776,
+              "description": "How many bytes the copies of the inputs that never change may take (WORKER_FILE_CACHE_BYTES)."
+            },
+            "bufferBytes": {
+              "type": "integer",
+              "minimum": 67108864,
+              "maximum": 1099511627776,
+              "description": "How many bytes the inputs the worker buffers on its disk to check their stamps may take at once (WORKER_FILE_BUFFER_BYTES)."
+            },
+            "streams": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256,
+              "description": "How many file transfers between the worker and execution-controller run at once (WORKER_FILE_STREAMS)."
+            },
+            "diskSizeLimit": {
+              "type": "string",
+              "pattern": "^[0-9]+(Ki|Mi|Gi|Ti)$",
+              "description": "The size limit of the worker's file folder, an emptyDir."
+            }
+          }
+        },
+        "recipes": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The worker's rules for the recipes execution-controller hands it: the repositories their images may come from, the longest deadline and the size of each scratch folder.",
+          "properties": {
+            "allowedImages": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+(?::[0-9]+)?|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?:[0-9]+|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*|[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*|[a-z0-9]+(?:(?:_|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+)/?$"
+              },
+              "description": "Repositories a recipe's images may come from besides continuo's own and the team image prefix: a registry host, a host and a path, or a Docker Hub namespace, with no tag or digest (WORKER_ALLOWED_IMAGES)."
+            },
+            "maxDeadlineSeconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 612000,
+              "description": "The longest deadline a recipe may give its Job, in seconds (WORKER_MAX_DEADLINE_SECONDS)."
+            },
+            "scratchSizeLimit": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*(Mi|Gi|Ti)$",
+              "description": "The size limit of each scratch folder of a Job, an emptyDir, from 64Mi to 1Ti (WORKER_SCRATCH_SIZE_LIMIT)."
+            }
+          }
+        },
+        "maskPatterns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Extra patterns, Go regular expressions, that mask masks in every line a container with a secret role prints, beside the values of its Secrets (WORKER_MASK_PATTERNS). A pattern that does not compile, or that matches an empty text, stops the worker at start-up."
+        },
+        "secretRoles": {
+          "type": "object",
+          "description": "Each project's secret roles, by the name the project releases under: the Secret the worker attaches for each role a container of the project's Jobs names (WORKER_SECRET_ROLES). A container that names a role its project does not map is refused (unknown_secret_role); there is no default login.",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "warehouse": {
+                "$ref": "#/definitions/secretRoleMapping",
+                "description": "The project's own warehouse login."
+              },
+              "warehouse_verify": {
+                "$ref": "#/definitions/secretRoleMapping",
+                "description": "The project's login that reads what the project reads and creates only in the candidate schemas, which a fix's release check runs the fix's code with."
+              },
+              "csv_source": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/secretRoleMapping"
+                  },
+                  {
+                    "required": [
+                      "keys"
+                    ],
+                    "properties": {
+                      "keys": {
+                        "minProperties": 1
+                      }
+                    }
+                  }
+                ],
+                "description": "The store a python-csv node reads its CSV source from: the keys of its Secret it gives by name, never the whole Secret, and its endpoint and region as values."
+              },
+              "api_secret": {
+                "type": "array",
+                "description": "The continuo-api-<name> Secrets the project's Python nodes may name.",
+                "items": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^continuo-api-[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                }
+              }
+            }
+          }
+        },
+        "policy": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "The customer's policy file, which the worker reads from the ConfigMap <fullname>-worker-policy: for each secret role, the image repositories that may receive it and the commands each may run, each the words a command starts with. An allow list: a role it does not name goes to no container. Null: the starting file, each role to every repository the worker allows images from with the commands continuo's own recipes run (files/worker-policy.yaml). Set: written as it is, whole.",
+          "additionalProperties": false,
+          "required": [
+            "roles"
+          ],
+          "properties": {
+            "roles": {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "warehouse",
+                  "warehouse_verify",
+                  "csv_source",
+                  "api_secret"
+                ]
+              },
+              "additionalProperties": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "image",
+                    "commands"
+                  ],
+                  "properties": {
+                    "image": {
+                      "type": "string",
+                      "pattern": "^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+(?::[0-9]+)?|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?:[0-9]+|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*|[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*|[a-z0-9]+(?:(?:_|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+)/?$"
+                    },
+                    "commands": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "admissionPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Kubernetes' own second check of the worker's rules: a ValidatingAdmissionPolicy, bound to the release's namespace, on every Job created there. It needs Kubernetes 1.30 or later.",
+          "properties": {
+            "mode": {
+              "enum": [
+                "auto",
+                "on",
+                "off",
+                true,
+                false
+              ],
+              "description": "auto installs the policy on Kubernetes 1.30 or later when the chart names continuo's images by digest (the published chart does), and leaves it out on an older cluster or with a chart that names them by tag, saying why in the install notes; on installs it whatever the chart's record of digests, and stops the install on an older cluster; off leaves it out. An unquoted on or off is read as true or false, which mean the same."
+            }
+          }
+        },
+        "paused": {
+          "type": "boolean",
+          "description": "The customer's pause switch, which the chart writes into the ConfigMap <fullname>-worker-settings (key paused) and the worker watches by name. While true, the worker takes no new Run (each fails worker_not_ready, naming the pause, and is tried again) and its running Jobs finish; a change applies within seconds, with no restart."
+        },
+        "proxy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The forward proxy of the worker's connection to execution-controller.",
+          "properties": {
+            "httpsProxy": {
+              "type": "string",
+              "pattern": "^((http://)?([^\\s/@?#]+@)?(\\[[0-9a-fA-F:.]+\\]|[^\\s/@:?#\\[\\]]+):([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/?)?$",
+              "description": "HTTPS_PROXY: http://host:port, or http://user:password@host:port, of a proxy that answers CONNECT; empty: the worker dials directly."
+            },
+            "noProxy": {
+              "type": "string",
+              "description": "NO_PROXY: the hosts, domains, addresses and CIDR ranges the worker reaches directly, comma-separated."
+            }
+          }
+        },
+        "logBucket": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The customer's bucket the worker writes every full log into (WORKER_LOG_BUCKET, WORKER_LOG_PREFIX).",
+          "properties": {
+            "bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9.-]*$",
+              "description": "The bucket's name; empty for the install's own bucket."
+            },
+            "prefix": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The folder of the logs in the bucket."
+            },
+            "endpointUrl": {
+              "type": "string",
+              "description": "With bucket set: the endpoint of an S3-compatible store; empty for AWS S3."
+            },
+            "region": {
+              "type": "string",
+              "description": "With bucket set: the bucket's region; empty for us-east-1."
+            },
+            "existingSecret": {
+              "type": "string",
+              "description": "With bucket set: a Secret with access-key-id and secret-access-key; empty for the default credential chain."
+            }
+          }
+        },
+        "jobServiceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The ServiceAccount every Job pod runs under: the worker names it in each Job it creates. The chart creates it with no Role or RoleBinding and with its token not mounted, and no Job pod mounts one. Reaches the worker as JOB_SERVICE_ACCOUNT.",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+              "description": "The ServiceAccount's name, a Kubernetes name of at most 63 characters (lowercase letters, digits, '-' and '.'), since the chart also puts it in the account's app.kubernetes.io/name label; unset is continuo-job."
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Annotations on the Job ServiceAccount."
+            },
+            "imagePullSecrets": {
+              "$ref": "#/definitions/imagePullSecrets",
+              "description": "When set, replaces the top-level imagePullSecrets on the Job ServiceAccount: the pull secrets Job pods pull team images and continuo's own images with."
+            }
+          }
+        },
+        "jobTTLMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10080,
+          "description": "How long a finished Job the worker ran and its pod stay on the cluster once execution-controller stored its exit record, before the worker deletes them (JOB_TTL_SECONDS, in seconds)."
+        }
+      }
+    }
+  }
+}

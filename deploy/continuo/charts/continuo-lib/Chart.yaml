@@ -1,0 +1,9 @@
+apiVersion: v2
+name: continuo-lib
+description: >-
+  The templates the charts continuo and continuo-worker share: the worker's
+  Kubernetes objects, its Job network policy and admission policy, and the
+  helpers both charts name images, labels and address ranges with. A library
+  chart renders nothing itself.
+type: library
+version: 0.1.0

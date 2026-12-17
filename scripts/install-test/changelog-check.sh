@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Fails a PR that changes the continuo chart's user-facing surface (values.yaml,
-# values.schema.json, Chart.yaml, templates/**) without also updating
-# CHANGELOG.md, a PR whose CHANGELOG.md change adds a line under an
-# already released version (changelog-placement-check.sh), a PR that
+# Fails a PR that changes a chart's user-facing surface (values.yaml,
+# values.schema.json, Chart.yaml, templates/**, charts/**) without also
+# updating that chart's CHANGELOG.md: deploy/continuo, and deploy/continuo-worker,
+# whose surface also holds the library chart both render their worker from
+# (deploy/continuo/charts/continuo-lib), so a change to it names itself in
+# both CHANGELOG.md files. It also fails a PR whose CHANGELOG.md change adds a
+# line under an already released version (changelog-placement-check.sh), a PR that
 # changes the generated Redis rules (deploy/redis-acl-rules.acl) without a
 # CHANGELOG.md line that says "Redis rule", and a PR that moves
 # topology-controller's continuo-contracts pin (topology-controller/pyproject.toml)
@@ -61,37 +64,42 @@ if grep -Eq '^\+[^#+][^#]*continuo-contracts' <<<"$pin_diff"; then
   fi
 fi
 
-# Two-commit diff (not three-dot): compares tree contents directly, so it
-# works even when BASE_SHA was fetched as a disconnected shallow object with
-# no shared history graph to compute a merge-base from.
-changed="$(git diff --name-only "${BASE_SHA}" HEAD -- deploy/continuo)"
-
-if [ -z "$changed" ]; then
-  echo "No deploy/continuo changes in this PR; nothing to check."
-  exit 0
-fi
-
-echo "deploy/continuo files changed in this PR:"
-echo "$changed"
-
-if grep -q '^deploy/continuo/CHANGELOG\.md$' <<<"$changed"; then
-  if ! bash scripts/install-test/changelog-placement-check.sh; then
-    exit 1
+# check_chart CHART PATHSPEC...: fails when the files PATHSPEC names (the
+# chart's own folder, and for continuo-worker the library chart it renders
+# from) changed without the chart's CHANGELOG.md. Two-commit diff (not
+# three-dot): compares tree contents directly, so it works even when BASE_SHA
+# was fetched as a disconnected shallow object with no shared history graph to
+# compute a merge-base from.
+check_chart(){
+  local chart=$1 changed surface
+  shift
+  changed="$(git diff --name-only "${BASE_SHA}" HEAD -- "$@")"
+  if [ -z "$changed" ]; then
+    echo "No ${chart} changes in this PR; nothing to check."
+    return 0
   fi
-  echo "CHANGELOG.md updated alongside chart changes. OK."
-  exit 0
-fi
+  echo "${chart} files changed in this PR:"
+  echo "$changed"
+  if grep -qx "${chart}/CHANGELOG\.md" <<<"$changed"; then
+    CHANGELOG="${chart}/CHANGELOG.md" bash scripts/install-test/changelog-placement-check.sh || return 1
+    echo "${chart}/CHANGELOG.md updated alongside chart changes. OK."
+    return 0
+  fi
+  surface="$(grep -Ev "^${chart}/(CHANGELOG\.md|README\.md|\.kube-linter\.yaml)\$" <<<"$changed" || true)"
+  if [ -z "$surface" ]; then
+    echo "Only meta files (README/kube-linter config) changed; no changelog entry required."
+    return 0
+  fi
+  echo "::error::${chart} changed without a CHANGELOG.md entry:"
+  echo "$surface"
+  echo
+  echo "Add an entry under '## [Unreleased]' in ${chart}/CHANGELOG.md" \
+       "describing the change (Added/Changed/Removed/Breaking), then decide" \
+       "the chart's semver bump per AGENTS.md's Helm chart versioning section."
+  return 1
+}
 
-surface="$(grep -Ev '^deploy/continuo/(CHANGELOG\.md|README\.md|\.kube-linter\.yaml)$' <<<"$changed" || true)"
-if [ -z "$surface" ]; then
-  echo "Only meta files (README/kube-linter config) changed; no changelog entry required."
-  exit 0
-fi
-
-echo "::error::deploy/continuo changed without a CHANGELOG.md entry:"
-echo "$surface"
-echo
-echo "Add an entry under '## [Unreleased]' in deploy/continuo/CHANGELOG.md" \
-     "describing the change (Added/Changed/Removed/Breaking), then decide" \
-     "the chart's semver bump per AGENTS.md's Helm chart versioning section."
-exit 1
+status=0
+check_chart deploy/continuo deploy/continuo || status=1
+check_chart deploy/continuo-worker deploy/continuo-worker deploy/continuo/charts/continuo-lib || status=1
+exit "$status"

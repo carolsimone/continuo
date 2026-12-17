@@ -1,0 +1,40 @@
+# Worker settings that both charts take, deploy/continuo and
+# deploy/continuo-worker: lint-worker-chart.sh renders each chart with them and
+# assert-worker-chart.py holds the two renders of the worker to each other.
+global:
+  teamImagePrefix: registry.acme.com/teams
+networkPolicy:
+  jobs:
+    destinations:
+      - {cidr: 10.20.0.0/16, ports: [5432]}
+      - {namespace: trino, podLabels: {app: trino}, ports: [8080]}
+    apiServerAddresses: ["10.20.0.1/32"]
+metrics:
+  scrapeNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: monitoring
+worker:
+  id: acme-eu
+  jobCapacity: 20
+  recipes:
+    allowedImages: ["registry.acme.com/python"]
+    scratchSizeLimit: 20Gi
+  maskPatterns: ["acme-token-[0-9a-f]+"]
+  secretRoles:
+    sales:
+      warehouse: {secret: warehouse-sales}
+      warehouse_verify: {secret: warehouse-verify-sales}
+      csv_source:
+        secret: sales-s3
+        keys: {AWS_ACCESS_KEY_ID: access-key-id, AWS_SECRET_ACCESS_KEY: secret-access-key}
+      api_secret: [continuo-api-fx]
+  paused: true
+  proxy:
+    httpsProxy: http://proxy.acme.internal:3128
+    noProxy: .acme.internal
+  logBucket:
+    bucket: acme-continuo-logs
+    prefix: logs
+    endpointUrl: https://s3.eu-central-1.amazonaws.com
+    region: eu-central-1
+    existingSecret: continuo-logs-bucket

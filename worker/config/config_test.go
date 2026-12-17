@@ -590,10 +590,10 @@ func TestTheChartAcceptsExactlyTheAllowedImagesTheWorkerAccepts(t *testing.T) {
 	pattern := chartRecipes(t).AllowedImages.Items.Pattern
 	require.NotEmpty(t, pattern)
 	chart := regexp.MustCompile(pattern)
-	helpers, err := os.ReadFile("../../deploy/continuo/templates/_helpers.tpl")
+	helpers, err := os.ReadFile("../../deploy/continuo/charts/continuo-lib/templates/_worker.tpl")
 	require.NoError(t, err)
 	_, defined, found := strings.Cut(string(helpers), "{{- define \"continuo.worker.repositoryPattern\" -}}\n")
-	require.True(t, found, "_helpers.tpl defines continuo.worker.repositoryPattern")
+	require.True(t, found, "continuo-lib's _worker.tpl defines continuo.worker.repositoryPattern")
 	defined, _, _ = strings.Cut(defined, "\n{{- end -}}")
 	assert.Equal(t, pattern, defined, "the chart checks the repositories it adds itself with the schema's pattern")
 
@@ -657,15 +657,16 @@ func TestTheLargestDeadlineCapIsTheCharts(t *testing.T) {
 }
 
 // The chart's worker.recipes.scratchSizeLimit is checked against the range
-// the worker accepts (continuo.worker.scratchSizeLimit in _helpers.tpl, in
+// the worker accepts (continuo.worker.scratchSizeLimit in the library chart
+// continuo-lib's _worker.tpl, which both charts render the worker from, in
 // Mi), and its default, in the helper and in values.yaml, is the worker's own
 // default, so the chart renders no limit the worker refuses at startup and an
 // unset key means the same size on both sides.
 func TestTheChartsScratchSizeLimitIsTheWorkers(t *testing.T) {
-	helpers, err := os.ReadFile("../../deploy/continuo/templates/_helpers.tpl")
+	helpers, err := os.ReadFile("../../deploy/continuo/charts/continuo-lib/templates/_worker.tpl")
 	require.NoError(t, err)
 	define := regexp.MustCompile(`(?s)\{\{- define "continuo\.worker\.scratchSizeLimit" -\}\}(.*?)\{\{- end -\}\}\n\n`).FindSubmatch(helpers)
-	require.NotNil(t, define, "_helpers.tpl defines continuo.worker.scratchSizeLimit")
+	require.NotNil(t, define, "continuo-lib's _worker.tpl defines continuo.worker.scratchSizeLimit")
 	bounds := regexp.MustCompile(`\(lt \$mi ([0-9]+)\) \(gt \$mi ([0-9]+)\)`).FindSubmatch(define[1])
 	require.NotNil(t, bounds, "the helper checks the limit's range in Mi")
 	lower, err := strconv.ParseInt(string(bounds[1]), 10, 64)

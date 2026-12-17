@@ -169,12 +169,14 @@ func levelIsInfo(opts ast.Expr) bool {
 }
 
 // TestChartLogLevelsMatchTheComponents pins the level list the chart's
-// continuo.logLevel helper (deploy/continuo/templates/_helpers.tpl) accepts to
+// continuo.logLevel helper (the library chart continuo-lib's
+// deploy/continuo/charts/continuo-lib/templates/_common.tpl, which both charts
+// render) accepts to
 // the LOG_LEVEL names the components accept. A name the chart rendered and the
 // components refused would stop every component at startup; one the components
 // accept and the chart refuses could not be installed.
 func TestChartLogLevelsMatchTheComponents(t *testing.T) {
-	path := filepath.Join(repoRootFromTest(t), "deploy", "continuo", "templates", "_helpers.tpl")
+	path := filepath.Join(repoRootFromTest(t), "deploy", "continuo", "charts", "continuo-lib", "templates", "_common.tpl")
 	src, err := os.ReadFile(path) //nolint:gosec // G304: path is built from the repo root and fixed segments
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)

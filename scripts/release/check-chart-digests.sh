@@ -5,7 +5,9 @@
 # continuo image by a tag alone.
 #
 # It renders the package with its default values, as `helm install --version`
-# does, and with each engine the chart supports, and fails when a reference to
+# does (with its example values too, for continuo-worker, whose own values
+# leave out what every install sets), and with each engine the chart supports
+# (render_chart in lib/images.sh), and fails when a reference to
 # an image of continuo-images.txt or to a continuo-python-runtime-<engine> image
 # lacks @sha256:<64 hex>. It also fails when the package's record
 # (files/image-digests.yaml) lacks an image of continuo-images.txt, so an image
@@ -28,7 +30,8 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-chart-digests.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 tar -xzf "$PACKAGE" -C "$tmp"
-chart="$tmp/continuo"
+# The package holds one folder, the chart's name: continuo or continuo-worker.
+chart="$tmp/$(tar -tzf "$PACKAGE" | awk -F/ 'NR == 1 { print $1 }')"
 names="$(continuo_images)"
 engines="$(supported_engines "$chart")"
 
@@ -38,14 +41,9 @@ for name in $names; do
     || problems+=("files/image-digests.yaml records no digest for continuo-${name}")
 done
 
-helm template continuo "$chart" > "$tmp/render"
-# An engine other than the bundled Postgres's needs a destination of the Job
-# network policy (networkPolicy.jobs.destinations), or the render fails; the
-# images it names do not depend on it.
+render_chart "$chart" > "$tmp/render"
 for eng in $engines; do
-  helm template continuo "$chart" --set "validation.engine=${eng}" \
-    --set validation.createWarehouseSecret=false \
-    --set-json 'networkPolicy.jobs.destinations=[{"cidr":"10.0.0.0/8","ports":[443]}]' >> "$tmp/render"
+  render_chart "$chart" "$eng" >> "$tmp/render"
 done
 pattern="${PREFIX}/continuo-($(printf '%s\n' $names | paste -sd'|' -)|python-runtime-[a-z0-9-]+)[:@][^\"' ]*"
 refs="$(grep -oE "$pattern" "$tmp/render" | sort -u || true)"

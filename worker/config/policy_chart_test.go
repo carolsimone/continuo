@@ -38,7 +38,8 @@ func startingCommands(t *testing.T) map[string][][]string {
 
 // startingFile is the chart's starting policy file as the chart renders it
 // for the repositories repos: each role goes to every one of them, with the
-// role's starting commands (continuo.worker.policy in _helpers.tpl).
+// role's starting commands (continuo.worker.policy in the library chart
+// continuo-lib's _worker.tpl).
 func startingFile(t *testing.T, repos ...string) policy.File {
 	t.Helper()
 	roles := map[string][]policy.Entry{}

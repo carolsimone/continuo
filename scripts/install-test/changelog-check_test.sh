@@ -33,18 +33,23 @@ Intro of 0.2.0. **MINOR.**
 
 First release.'
 
-# new_repo NAME: a repository whose base commit holds the chart, a
-# topology-controller that pins continuo-contracts 0.2.0, and BASE_CHANGELOG;
-# sets $repo, $base and $out.
+# new_repo NAME: a repository whose base commit holds the chart continuo with
+# its library chart continuo-lib, the chart continuo-worker, a
+# topology-controller that pins continuo-contracts 0.2.0, and BASE_CHANGELOG
+# as each chart's CHANGELOG.md; sets $repo, $base and $out.
 new_repo(){
   repo="$tmp/$1"; out="$tmp/$1.out"
   git init -q -b main "$repo"
-  mkdir -p "$repo/scripts/install-test" "$repo/deploy/continuo/templates" "$repo/topology-controller"
+  mkdir -p "$repo/scripts/install-test" "$repo/deploy/continuo/templates" "$repo/topology-controller" \
+    "$repo/deploy/continuo/charts/continuo-lib/templates" "$repo/deploy/continuo-worker/templates"
   cp "$HERE/changelog-check.sh" "$HERE/changelog-placement-check.sh" "$repo/scripts/install-test/"
   printf 'a: 1\n' > "$repo/deploy/continuo/values.yaml"
   printf 'user continuo_x on ~continuo:a -@all +ping\n' > "$repo/deploy/redis-acl-rules.acl"
   printf 'dependencies = [\n    "sqlglot>=30.30.0",\n    "continuo-contracts==0.2.0",\n]\n' > "$repo/topology-controller/pyproject.toml"
   printf '%s\n' "$BASE_CHANGELOG" > "$repo/deploy/continuo/CHANGELOG.md"
+  printf '{{- define "lib.x" -}}1{{- end -}}\n' > "$repo/deploy/continuo/charts/continuo-lib/templates/_x.tpl"
+  printf 'b: 1\n' > "$repo/deploy/continuo-worker/values.yaml"
+  printf '%s\n' "$BASE_CHANGELOG" > "$repo/deploy/continuo-worker/CHANGELOG.md"
   base="$(commit base)"
 }
 # edit_changelog SED-ARGS...: edits the repository's CHANGELOG.md with sed.
@@ -54,6 +59,13 @@ edit_changelog(){
 }
 touch_rules(){ printf 'user continuo_x on ~continuo:a -@all +ping +xadd\n' > "$repo/deploy/redis-acl-rules.acl"; }
 touch_chart(){ printf 'a: 2\n' > "$repo/deploy/continuo/values.yaml"; }
+touch_worker_chart(){ printf 'b: 2\n' > "$repo/deploy/continuo-worker/values.yaml"; }
+touch_lib(){ printf '{{- define "lib.x" -}}2{{- end -}}\n' > "$repo/deploy/continuo/charts/continuo-lib/templates/_x.tpl"; }
+# edit_worker_changelog SED-ARGS...: edits continuo-worker's CHANGELOG.md with sed.
+edit_worker_changelog(){
+  local f="$repo/deploy/continuo-worker/CHANGELOG.md"
+  sed "$@" "$f" > "$f.new" && mv "$f.new" "$f"
+}
 # pin_contracts VERSION: moves topology-controller's continuo-contracts pin.
 pin_contracts(){
   local f="$repo/topology-controller/pyproject.toml"
@@ -233,6 +245,36 @@ new_repo no-entry
 touch_chart
 commit pr >/dev/null; check "$base"
 assert "a chart change without a CHANGELOG.md entry fails" "[ $rc -ne 0 ] && grep -q 'without a CHANGELOG.md entry' \"$out\""
+
+# continuo-worker keeps its own CHANGELOG.md, and the library chart both
+# charts render their worker from belongs to both.
+new_repo worker-entry
+touch_worker_chart; edit_worker_changelog "$ADD_UNRELEASED"
+commit pr >/dev/null; check "$base"
+assert "a continuo-worker change with a line under its own [Unreleased] passes" "[ $rc -eq 0 ]"
+
+new_repo worker-no-entry
+touch_worker_chart; edit_changelog "$ADD_UNRELEASED"
+commit pr >/dev/null; check "$base"
+assert "a continuo-worker change with only continuo's CHANGELOG.md fails, naming the chart" \
+  "[ $rc -ne 0 ] && grep -q 'deploy/continuo-worker changed without a CHANGELOG.md entry' \"$out\""
+
+new_repo worker-released
+touch_worker_chart; edit_worker_changelog "$ADD_RELEASED"
+commit pr >/dev/null; check "$base"
+assert "a bullet under a released section of continuo-worker's CHANGELOG.md fails, naming the file" \
+  "[ $rc -ne 0 ] && grep -qF 'deploy/continuo-worker/CHANGELOG.md line 16 adds' \"$out\""
+
+new_repo lib-both
+touch_lib; edit_changelog "$ADD_UNRELEASED"; edit_worker_changelog "$ADD_UNRELEASED"
+commit pr >/dev/null; check "$base"
+assert "a change to the library chart with a line in both CHANGELOG.md files passes" "[ $rc -eq 0 ]"
+
+new_repo lib-one
+touch_lib; edit_changelog "$ADD_UNRELEASED"
+commit pr >/dev/null; check "$base"
+assert "a change to the library chart with only continuo's CHANGELOG.md fails, naming continuo-worker" \
+  "[ $rc -ne 0 ] && grep -q 'deploy/continuo-worker changed without a CHANGELOG.md entry' \"$out\" && grep -q 'continuo-lib' \"$out\""
 
 new_repo untouched
 printf 'x\n' > "$repo/README.md"
