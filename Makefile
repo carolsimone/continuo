@@ -727,6 +727,7 @@ guards:
 	bash scripts/check-workflows_test.sh
 	bash scripts/check-read-retention.sh
 	bash scripts/check-read-retention_test.sh
+	bash scripts/ensure-dev-env_test.sh
 	bash scripts/deploy/last-deployed-commit_test.sh
 	bash scripts/install-test/changelog-check_test.sh
 	bash scripts/install-test/check-datastore-images-anon-pullable_test.sh

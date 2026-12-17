@@ -161,6 +161,10 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment: &execution-controller-environment
+      # The install key the tenants' sealed files are keyed from
+      # (scripts/ensure-dev-env.sh generates it into .env); empty, the
+      # component refuses to start.
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       - METRICS_PORT=9464
       # Redis
       - REDIS_HOST=redis
@@ -424,6 +428,10 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
+      # The install key the tenants' sealed files are keyed from
+      # (scripts/ensure-dev-env.sh generates it into .env); empty, the
+      # component refuses to start.
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       - METRICS_PORT=9464
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
@@ -472,6 +480,10 @@ services:
       egress-proxy:
         condition: service_started
     environment:
+      # The install key the tenants' sealed files are keyed from
+      # (scripts/ensure-dev-env.sh generates it into .env); empty, the
+      # component refuses to start.
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       - METRICS_PORT=9464
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
@@ -1022,16 +1034,18 @@ services:
       retries: 5
 
   # One-shot bucket provisioner: creates the continuo bucket and installs the
-  # 30-day expiry lifecycle rules. `mc ilm import` replaces the full rule set,
+  # 30-day expiry lifecycle rules, on the default tenant's failed-log copies
+  # (tenants/default/logs/) and Python candidate specs
+  # (tenants/default/candidate-sql/). `mc ilm import` replaces the full rule set,
   # so re-running the service is idempotent. Components that read or write S3 at
   # startup depend on this completing, not merely on minio being healthy.
   #
-  # There is no age rule on code-bundles/ or tenants/: they hold the code bundle
-  # and topology artifact of the live release, which external consumers read
-  # (docs/read-contract.md), and an age rule cannot tell a live release from an
-  # old one. release-controller deletes a release's objects when its retention
-  # prunes the release, and never for the live release or a release a production
-  # pointer names.
+  # There is no age rule on code-bundles/ or on tenants/ as a whole: they hold
+  # the code bundle and topology artifact of the live release, which external
+  # consumers read (docs/read-contract.md), and an age rule cannot tell a live
+  # release from an old one. release-controller deletes a release's objects when
+  # its retention prunes the release, and never for the live release or a
+  # release a production pointer names.
   # scripts/check-read-retention.sh fails a rule on either prefix.
   minio-init:
     image: ghcr.io/carolsimone/continuo-mc:2025.7.21
@@ -1050,8 +1064,8 @@ services:
         mc ilm import local/continuo <<'EOF'
         {
           "Rules": [
-            {"ID": "expire-candidate-sql-30d", "Filter": {"Prefix": "candidate-sql/"}, "Status": "Enabled", "Expiration": {"Days": 30}},
-            {"ID": "expire-logs-30d", "Filter": {"Prefix": "logs/"}, "Status": "Enabled", "Expiration": {"Days": 30}}
+            {"ID": "expire-candidate-sql-30d", "Filter": {"Prefix": "tenants/default/candidate-sql/"}, "Status": "Enabled", "Expiration": {"Days": 30}},
+            {"ID": "expire-logs-30d", "Filter": {"Prefix": "tenants/default/logs/"}, "Status": "Enabled", "Expiration": {"Days": 30}}
           ]
         }
         EOF
@@ -1062,6 +1076,10 @@ services:
       dockerfile: Dockerfile.dev
     container_name: topology-controller
     environment:
+      # The install key the tenants' sealed files are keyed from
+      # (scripts/ensure-dev-env.sh generates it into .env); empty, the
+      # component refuses to start.
+      OBJECT_ENCRYPTION_KEY: ${OBJECT_ENCRYPTION_KEY:-}
       REDIS_URL: redis://redis:6379
       REDIS_USERNAME: continuo_topology_controller
       REDIS_PASSWORD: local-continuo_topology_controller
@@ -1107,6 +1125,10 @@ services:
       postgres:
         condition: service_started
     environment:
+      # The install key the tenants' sealed files are keyed from, which the
+      # baseline seals its files with; scripts/ensure-dev-env.sh generates it
+      # into .env.
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
       - POSTGRES_DB=continuo_dbt

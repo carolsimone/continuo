@@ -22,7 +22,12 @@ import boto3
 import pytest
 
 from dbt_upload.paths import build_dir
+from dbt_upload.sealed_object import SealedObjects
 from dbt_upload.upload import filter_manifest, upload_manifest
+
+# The install key the baseline seals its files with in these tests.
+_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+_OBJECTS = SealedObjects.from_base64(_KEY)
 
 PROJECTS_DIR = "/app/projects"
 S3_ENDPOINT = os.getenv("S3_ENDPOINT_URL", "http://minio:9000")
@@ -200,6 +205,7 @@ def test_upload_projects_fails_a_project_whose_compile_extras_time_out(tmp_path,
         "endpoint_url": "http://minio:9000", "access_key_id": "test",
         "secret_access_key": "test", "region": "us-east-1", "bucket": "continuo",
     }
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _KEY)
     with patch("dbt_upload.upload.boto3.client", return_value=MagicMock()):
         succeeded, failed = upload.upload_projects([str(project_dir)], target_config, release_id="rel")
 
@@ -236,8 +242,9 @@ def test_write_compile_extras_runs_the_script_with_the_dbt_interpreter(tmp_path,
 
 
 def test_upload_compile_extras_writes_beside_the_manifest(tmp_path, build_root):
-    """upload_compile_extras puts the project's compile-extras.json at
-    <project>/<release_id>/compile-extras.json, beside the manifest."""
+    """upload_compile_extras puts the project's compile-extras.json, sealed, at
+    tenants/default/projects/<project>/<release_id>/compile-extras.json, beside the
+    manifest."""
     from unittest.mock import MagicMock
     from dbt_upload.upload import upload_compile_extras
 
@@ -247,10 +254,10 @@ def test_upload_compile_extras_writes_beside_the_manifest(tmp_path, build_root):
     extras.write_text("{}")
     mock_s3 = MagicMock()
 
-    assert upload_compile_extras(mock_s3, str(project_dir), "continuo", "rel-abc") is True
-    mock_s3.upload_file.assert_called_once_with(
-        str(extras), "continuo", "service-2/rel-abc/compile-extras.json"
-    )
+    assert upload_compile_extras(mock_s3, str(project_dir), "continuo", "rel-abc", _OBJECTS) is True
+    put = mock_s3.put_object.call_args.kwargs
+    assert (put["Bucket"], put["Key"]) == ("continuo", "tenants/default/projects/service-2/rel-abc/compile-extras.json")
+    assert _OBJECTS.open(put["Key"], put["Body"]) == b"{}"
 
 
 def test_upload_projects_fails_a_project_whose_compile_extras_cannot_be_written(tmp_path, monkeypatch, build_root):
@@ -272,6 +279,7 @@ def test_upload_projects_fails_a_project_whose_compile_extras_cannot_be_written(
         "endpoint_url": "http://minio:9000", "access_key_id": "test",
         "secret_access_key": "test", "region": "us-east-1", "bucket": "continuo",
     }
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _KEY)
     with patch("dbt_upload.upload.boto3.client", return_value=MagicMock()):
         succeeded, failed = upload.upload_projects([str(project_dir)], target_config, release_id="rel")
 
@@ -284,13 +292,13 @@ def test_upload_manifest_canonical_key(tmp_path, build_root):
 
     The authoritative owner of the manifest layout is the Go function
     CanonicalManifestKey in
-    release-controller/project/handlers/manifest_layout.go, which builds
-    s3://<bucket>/<project>/<release_id>/manifest.json. release-controller
-    derives the key it reads from (bucket, project, release_id), so the Python
-    writer must produce the exact same <project>/<release_id>/manifest.json key
-    object (the s3:// scheme + bucket are supplied to boto3 separately as the
-    Bucket argument). If either side changes the layout, this test fails before
-    the two can silently diverge.
+    release-controller/service/handlers/manifest_layout.go, which builds
+    s3://<bucket>/tenants/default/projects/<project>/<release_id>/manifest.json.
+    release-controller derives the key it reads from (bucket, tenant, project,
+    release_id), so the Python writer must produce the exact same key (the s3://
+    scheme + bucket are supplied to boto3 separately as the Bucket argument), and
+    seal what it stores there. If either side changes the layout, this test fails
+    before the two can silently diverge.
     """
     from unittest.mock import MagicMock
 
@@ -304,16 +312,15 @@ def test_upload_manifest_canonical_key(tmp_path, build_root):
 
     mock_s3 = MagicMock()
 
-    result = upload_manifest(mock_s3, str(project_dir), "local", bucket, release_id=release_id)
+    result = upload_manifest(mock_s3, str(project_dir), "local", bucket, _OBJECTS, release_id=release_id)
 
     assert result is True
-    # boto3 upload_file(filename, bucket, key) — assert the exact (bucket, key) pair.
-    args, _ = mock_s3.upload_file.call_args
-    _filename, called_bucket, called_key = args
-    assert called_bucket == bucket
-    assert called_key == f"{project}/{release_id}/manifest.json"
+    put = mock_s3.put_object.call_args.kwargs
+    assert put["Bucket"] == bucket
+    assert put["Key"] == f"tenants/default/projects/{project}/{release_id}/manifest.json"
+    assert _OBJECTS.open(put["Key"], put["Body"]) == b'{"nodes": {}}'
     # Exactly one upload — no sidecar.
-    assert mock_s3.upload_file.call_count == 1
+    assert mock_s3.put_object.call_count == 1
 
 
 def test_upload_manifest_empty_release_id_raises():
@@ -323,7 +330,7 @@ def test_upload_manifest_empty_release_id_raises():
     mock_s3 = MagicMock()
 
     with pytest.raises(ValueError, match="release_id is required"):
-        upload_manifest(mock_s3, "/some/project-dir", "local", "continuo", release_id="")
+        upload_manifest(mock_s3, "/some/project-dir", "local", "continuo", _OBJECTS, release_id="")
 
 
 def test_upload_manifest_release_mode_no_version_lookup(tmp_path, build_root):
@@ -336,7 +343,7 @@ def test_upload_manifest_release_mode_no_version_lookup(tmp_path, build_root):
 
     mock_s3 = MagicMock()
 
-    upload_manifest(mock_s3, str(project_dir), "local", "continuo", release_id="rel-abc")
+    upload_manifest(mock_s3, str(project_dir), "local", "continuo", _OBJECTS, release_id="rel-abc")
 
     mock_s3.get_paginator.assert_not_called()
 
@@ -351,11 +358,11 @@ def test_upload_manifest_no_sidecar(tmp_path, build_root):
 
     mock_s3 = MagicMock()
 
-    upload_manifest(mock_s3, str(project_dir), "local", "continuo", release_id="rel-abc")
+    upload_manifest(mock_s3, str(project_dir), "local", "continuo", _OBJECTS, release_id="rel-abc")
 
-    upload_calls = [str(c) for c in mock_s3.upload_file.call_args_list]
-    assert not any("project_metadata.json" in c for c in upload_calls), \
-        f"project_metadata.json must NOT be uploaded; calls={upload_calls}"
+    upload_keys = [c.kwargs["Key"] for c in mock_s3.put_object.call_args_list]
+    assert not any("project_metadata.json" in k for k in upload_keys), \
+        f"project_metadata.json must NOT be uploaded; keys={upload_keys}"
 
 
 def test_upload_manifest_missing_manifest_returns_false(tmp_path, build_root):
@@ -367,16 +374,16 @@ def test_upload_manifest_missing_manifest_returns_false(tmp_path, build_root):
 
     mock_s3 = MagicMock()
 
-    result = upload_manifest(mock_s3, str(project_dir), "local", "continuo", release_id="rel-abc")
+    result = upload_manifest(mock_s3, str(project_dir), "local", "continuo", _OBJECTS, release_id="rel-abc")
 
     assert result is False
-    mock_s3.upload_file.assert_not_called()
+    mock_s3.put_object.assert_not_called()
 
 
 def test_upload_projects_release_mode_no_image_tag_required(tmp_path, monkeypatch, build_root):
     """With release_id set and IMAGE_TAG_PER_PROJECT empty, every project still
-    uploads to <project>/<release_id>/manifest.json, with its compile-extras.json
-    beside it and no other sidecar."""
+    uploads to tenants/default/projects/<project>/<release_id>/manifest.json, with
+    its compile-extras.json beside it and no other sidecar."""
     from unittest.mock import MagicMock, patch
     from dbt_upload import upload
     from dbt_upload.upload import upload_projects
@@ -401,6 +408,7 @@ def test_upload_projects_release_mode_no_image_tag_required(tmp_path, monkeypatc
         project_dirs.append(str(d))
 
     monkeypatch.setenv("IMAGE_TAG_PER_PROJECT", "")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _KEY)
 
     target_config = {
         "endpoint_url": "http://minio:9000",
@@ -420,16 +428,14 @@ def test_upload_projects_release_mode_no_image_tag_required(tmp_path, monkeypatc
     assert failed == []
     assert succeeded == project_dirs
 
-    upload_calls = [str(c) for c in mock_s3.upload_file.call_args_list]
+    upload_keys = [c.kwargs["Key"] for c in mock_s3.put_object.call_args_list]
     for name in projects:
-        assert any(
-            f"{name}/rel-xyz/manifest.json" in c for c in upload_calls
-        ), f"missing canonical manifest for {name}; calls={upload_calls}"
-        assert any(
-            f"{name}/rel-xyz/compile-extras.json" in c for c in upload_calls
-        ), f"missing compile extras for {name}; calls={upload_calls}"
-    assert not any("project_metadata.json" in c for c in upload_calls), \
-        f"no sidecar on the release path; calls={upload_calls}"
+        assert f"tenants/default/projects/{name}/rel-xyz/manifest.json" in upload_keys, \
+            f"missing canonical manifest for {name}; keys={upload_keys}"
+        assert f"tenants/default/projects/{name}/rel-xyz/compile-extras.json" in upload_keys, \
+            f"missing compile extras for {name}; keys={upload_keys}"
+    assert not any("project_metadata.json" in k for k in upload_keys), \
+        f"no sidecar on the release path; keys={upload_keys}"
 
 
 # ---------------------------------------------------------------------------
@@ -476,12 +482,12 @@ def test_upload_and_read_back_canonical(s3):
 
     project_dir = os.path.join(PROJECTS_DIR, "service-1")
     assert compile_project(project_dir), "compile_project returned False"
-    assert upload_manifest(s3, project_dir, S3_ENV, S3_BUCKET, release_id="test-rel-001"), \
+    assert upload_manifest(s3, project_dir, S3_ENV, S3_BUCKET, _OBJECTS, release_id="test-rel-001"), \
         "upload_manifest returned False"
 
-    key = "service-1/test-rel-001/manifest.json"
+    key = "tenants/default/projects/service-1/test-rel-001/manifest.json"
     response = s3.get_object(Bucket=S3_BUCKET, Key=key)
-    content = json.loads(response["Body"].read())
+    content = json.loads(_OBJECTS.open(key, response["Body"].read()))
 
     assert "nodes" in content
     node_names = [n["name"] for n in content["nodes"].values()]
@@ -498,36 +504,38 @@ def test_all_valid_projects_upload_canonical(s3):
     for name in valid:
         project_dir = os.path.join(PROJECTS_DIR, name)
         assert compile_project(project_dir), f"{name} failed to compile"
-        assert upload_manifest(s3, project_dir, S3_ENV, S3_BUCKET, release_id=release_id), \
+        assert upload_manifest(s3, project_dir, S3_ENV, S3_BUCKET, _OBJECTS, release_id=release_id), \
             f"{name} failed to upload"
 
     for name in valid:
-        key = f"{name}/{release_id}/manifest.json"
+        key = f"tenants/default/projects/{name}/{release_id}/manifest.json"
         response = s3.get_object(Bucket=S3_BUCKET, Key=key)
-        content = json.loads(response["Body"].read())
+        content = json.loads(_OBJECTS.open(key, response["Body"].read()))
         assert "nodes" in content, f"manifest missing nodes for {name}"
 
 
 @pytest.mark.integration
-def test_load_uploads_compile_extras_beside_the_manifest(s3, request):
+def test_load_uploads_compile_extras_beside_the_manifest(s3, request, monkeypatch):
     """`load` compiles a project and uploads its compile-extras.json, written by
     /compile_extras.py with the Python that runs dbt, beside its manifest."""
     from dbt_upload.cli import main
 
     release_id = "test-rel-compile-extras"
     project_dir = os.path.join(PROJECTS_DIR, "service-1")
-    keys = [f"service-1/{release_id}/manifest.json", f"service-1/{release_id}/compile-extras.json"]
+    folder = f"tenants/default/projects/service-1/{release_id}/"
+    keys = [folder + "manifest.json", folder + "compile-extras.json"]
     request.addfinalizer(lambda: [s3.delete_object(Bucket=S3_BUCKET, Key=key) for key in keys])
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", _KEY)
     assert main(["load", project_dir, "--target", "minio", "--release-id", release_id]) == 0
 
-    response = s3.get_object(Bucket=S3_BUCKET, Key=f"service-1/{release_id}/compile-extras.json")
-    extras = json.loads(response["Body"].read())
+    response = s3.get_object(Bucket=S3_BUCKET, Key=folder + "compile-extras.json")
+    extras = json.loads(_OBJECTS.open(folder + "compile-extras.json", response["Body"].read()))
     assert extras["version"] == 1
     assert extras["project"] == "service-1"
     assert extras["release_id"] == release_id
     assert "dbt-core" in extras["packages"]
     assert any(seed_id.startswith("seed.") for seed_id in extras["seeds"]), extras["seeds"]
-    s3.head_object(Bucket=S3_BUCKET, Key=f"service-1/{release_id}/manifest.json")
+    s3.head_object(Bucket=S3_BUCKET, Key=folder + "manifest.json")
 
 
 def _stored_under(s3, prefix):
@@ -541,7 +549,7 @@ def compiled_release(s3, request):
     """A release id of its own and the prefix its compiled code is stored
     under, emptied after the test."""
     release_id = f"test-rel-compiled-{uuid.uuid4().hex[:8]}"
-    prefix = f"service-1/{release_id}/compiled/"
+    prefix = f"tenants/default/projects/service-1/{release_id}/compiled/"
     def empty():
         for key in _stored_under(s3, prefix):
             s3.delete_object(Bucket=S3_BUCKET, Key=key)
@@ -564,8 +572,9 @@ def _archive(path, members):
 def test_upload_compiled_code_stores_each_nodes_compiled_code_beside_the_manifest(s3, build_root, compiled_release):
     """A baseline release stores each member of the compiled code archive
     continuo-dbt wrote when it compiled the project where a compile Job's
-    outputs are stored, <project>/<release>/compiled/, so a validation Job of a
-    later release can read a production node's compiled SQL."""
+    outputs are stored, tenants/default/projects/<project>/<release>/compiled/,
+    sealed, so a validation Job of a later release can read a production node's
+    compiled SQL."""
     from dbt_upload import upload
 
     release_id, prefix = compiled_release
@@ -575,9 +584,9 @@ def test_upload_compiled_code_stores_each_nodes_compiled_code_beside_the_manifes
         "model.svc.scores.py": b"def model(dbt, session): ...",
     })
 
-    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id) is True
+    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id, _OBJECTS) is True
 
-    assert _stored_under(s3, prefix) == {
+    assert {key: _OBJECTS.open(key, body) for key, body in _stored_under(s3, prefix).items()} == {
         prefix + "model.svc.orders.sql": b"select 1",
         prefix + "model.svc.scores.py": b"def model(dbt, session): ...",
     }
@@ -591,10 +600,10 @@ def test_upload_compiled_code_fails_when_the_compile_wrote_no_archive(s3, build_
 
     release_id, prefix = compiled_release
     (build_root / "service-1").mkdir(parents=True)
-    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id) is False
+    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id, _OBJECTS) is False
 
     (build_root / "service-1" / "compiled-code.tar").write_text("not a tar archive")
-    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id) is False
+    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id, _OBJECTS) is False
     assert "Storing the compiled code of service-1 failed" in caplog.text
     assert _stored_under(s3, prefix) == {}
 
@@ -610,4 +619,21 @@ def test_upload_compiled_code_fails_when_a_member_cannot_be_stored(s3, build_roo
     _archive(build_root / "service-1" / "compiled-code.tar", {"model.svc.orders.sql": b"select 1"})
 
     assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), f"no-such-bucket-{uuid.uuid4().hex[:8]}",
-                                       release_id) is False
+                                       release_id, _OBJECTS) is False
+
+
+def test_the_baseline_is_not_written_without_the_install_key(tmp_path, monkeypatch, build_root):
+    """Every file the baseline writes sits in the default tenant's sealed folder,
+    so without OBJECT_ENCRYPTION_KEY nothing is written."""
+    from unittest.mock import MagicMock, patch
+    from dbt_upload.upload import upload_projects
+
+    monkeypatch.delenv("OBJECT_ENCRYPTION_KEY", raising=False)
+    mock_s3 = MagicMock()
+    with patch("dbt_upload.upload.boto3.client", return_value=mock_s3), \
+            pytest.raises(ValueError, match="OBJECT_ENCRYPTION_KEY"):
+        upload_projects([str(tmp_path / "service-1")], {
+            "endpoint_url": "http://minio:9000", "access_key_id": "test",
+            "secret_access_key": "test", "region": "us-east-1", "bucket": "continuo",
+        }, release_id="rel")
+    mock_s3.put_object.assert_not_called()

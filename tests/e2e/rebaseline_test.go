@@ -67,7 +67,7 @@ func TestE2E_RebaselineRelease_AdoptsSeedsAndValidatesNothing(t *testing.T) {
 
 	allProjects := baselineProjects(t, ctx, clients)
 	require.NotEmpty(t, allProjects,
-		"no baseline manifests under s3://%s/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
+		"no baseline manifests under s3://%s/tenants/default/projects/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
 	imageTag := allProjects[rebaselineProject].imageTag
 	require.NotEmpty(t, imageTag, "image_tag missing for %s", rebaselineProject)
 	var prodNodes []map[string]string

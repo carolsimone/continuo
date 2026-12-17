@@ -601,13 +601,14 @@ func putODCSBundle(t *testing.T, ctx context.Context, clients *testClients, proj
 	return key
 }
 
-// putS3Object uploads an object into the e2e bucket.
+// putS3Object uploads an object into the e2e bucket, sealed when key is in a
+// tenant's sealed folder (sealTenantFile).
 func putS3Object(t *testing.T, ctx context.Context, clients *testClients, key string, body []byte) {
 	t.Helper()
 	_, err := clients.s3Client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(e2eS3Bucket),
 		Key:    aws.String(key),
-		Body:   bytes.NewReader(body),
+		Body:   bytes.NewReader(sealTenantFile(t, key, body)),
 	})
 	require.NoError(t, err, "put S3 object %s", key)
 }

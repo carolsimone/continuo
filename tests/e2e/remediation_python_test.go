@@ -393,7 +393,7 @@ func rejectPythonFixtureRelease(
 	// project is unknown to production, so its single node is a changed node.
 	allProjects := baselineProjects(t, ctx, clients)
 	require.NotEmpty(t, allProjects,
-		"no baseline manifests under s3://%s/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
+		"no baseline manifests under s3://%s/tenants/default/projects/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
 	var prodNodes []map[string]string
 	for svc, si := range allProjects {
 		for _, n := range si.nodes {
@@ -620,6 +620,9 @@ func tailOfLog(ctx context.Context, clients *testClients, uri string, n int) str
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
+	if err == nil {
+		body, err = openTenantFileBytes(key, body)
+	}
 	if err != nil {
 		return fmt.Sprintf("(cannot read %s: %v)", key, err)
 	}
