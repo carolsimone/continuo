@@ -1177,14 +1177,40 @@ for notes in install-1.30 install-off; do
     echo "FAIL: the ${notes} notes say the admission policy is left out"; exit 1
   fi
 done
+# An upgrade that installs the policy says that Kubernetes now refuses every
+# Job of the namespace that breaks the worker's rules, and how to keep another
+# tool's Job; an install, and an upgrade that leaves it out, say nothing of it.
+admission_upgrade_note='WORKER ADMISSION POLICY'
+helm template continuo "$notes_chart" --kube-version 1.30.0 --is-upgrade --show-only templates/probe.yaml > "${tmp}/notes-upgrade-1.30.txt" \
+  || { echo "FAIL: rendering NOTES.txt as an upgrade on Kubernetes 1.30 failed"; exit 1; }
+grep -qxF "$admission_upgrade_note" <(sed 's/^    //' "${tmp}/notes-upgrade-1.30.txt") \
+  && grep -qF 'run it in another namespace, or set worker.admissionPolicy.mode=off' "${tmp}/notes-upgrade-1.30.txt" \
+  || { echo "FAIL: the upgrade notes on Kubernetes 1.30 do not say that the admission policy refuses another tool's Job"; exit 1; }
+for notes in install-1.30 upgrade install-off; do
+  if sed 's/^    //' "${tmp}/notes-${notes}.txt" | grep -qxF "$admission_upgrade_note"; then
+    echo "FAIL: the ${notes} notes carry the admission policy upgrade note"; exit 1
+  fi
+done
 names=$(for ns in team-a team-b; do
   helm template continuo "$CHART" --kube-version 1.30.0 --namespace "$ns" --show-only templates/worker/admission-policy.yaml \
-    | grep -E '^  (name|policyName): ' | sort -u
+    | { grep -E '^  (name|policyName): ' || true; } | sort -u
 done | sort -u)
 [ "$names" = "$(printf '  name: continuo-worker-jobs.team-a\n  name: continuo-worker-jobs.team-b\n  policyName: continuo-worker-jobs.team-a\n  policyName: continuo-worker-jobs.team-b')" ] \
   || { echo "FAIL: the installs of two namespaces must keep two admission policies, each bound by its own name:"; echo "$names"; exit 1; }
-helm template continuo "$CHART" --kube-version 1.30.0 > "${tmp}/admission-policy.yaml"
-"${KUBE_LINTER[@]}" lint --config "${CHART}/.kube-linter.yaml" "${tmp}/admission-policy.yaml"
+# The topologies above render at ${KUBE_VERSION}, where auto leaves the policy
+# out, so helm lint and kube-linter see it here, in every topology, at 1.30.
+for entry in "${renders[@]}"; do
+  name="${entry%%:*}"
+  values="${entry#*:}"
+  args=(--kube-version 1.30.0)
+  if [ -n "$values" ]; then
+    args+=(-f "$values")
+  fi
+  helm lint "$CHART" "${args[@]}" || { echo "FAIL: helm lint (${name}) on Kubernetes 1.30, with the admission policy"; exit 1; }
+  helm template continuo "$CHART" "${args[@]}" --show-only templates/worker/admission-policy.yaml > "${tmp}/admission-policy-${name}.yaml" \
+    || { echo "FAIL: rendering the admission policy (${name}) on Kubernetes 1.30 failed"; exit 1; }
+  "${KUBE_LINTER[@]}" lint --config "${CHART}/.kube-linter.yaml" "${tmp}/admission-policy-${name}.yaml"
+done
 
 # An upgrading operator is told once to upgrade with empty databases, which
 # five databases to drop, and to release each Python project with kind python

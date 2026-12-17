@@ -94,9 +94,9 @@ fi
 # ns, rendered from the chart (deploy/continuo/templates/worker/
 # admission-policy.yaml) with the settings of the e2e worker: the images of
 # the local registry (WORKER_ALLOWED_IMAGES=localhost:5001), the chart's Job
-# ServiceAccount continuo-job and longest deadline, which the worker's
-# manifest names too, and the secret roles roles, the worker's
-# WORKER_SECRET_ROLES. Kubernetes then checks every Job created in ns, whoever
+# ServiceAccount continuo-job, which the worker's manifest names too, the
+# chart's longest deadline, which is the worker's default, and the secret
+# roles roles, the worker's WORKER_SECRET_ROLES. Kubernetes then checks every Job created in ns, whoever
 # creates it, as an install of the chart does.
 apply_admission_policy() {
     local ns=$1 roles=$2

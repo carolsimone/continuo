@@ -29,6 +29,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/kubernetes"
@@ -260,13 +261,13 @@ func TestTheAdmissionPolicyAdmitsEveryJobTheWorkerBuilds(t *testing.T) {
 	}
 }
 
-// brokenJob is the Job of the golden recipe dbt-run, of project sales, in
-// namespace ns, as the worker builds it, broken by breaks.
-func brokenJob(t testing.TB, ns string, breaks func(*batchv1.Job)) *batchv1.Job {
+// dbtRunJob is the Job of the golden recipe dbt-run, of project sales, in
+// namespace ns, as the worker builds it, then changed by change.
+func dbtRunJob(t testing.TB, ns string, change func(*batchv1.Job)) *batchv1.Job {
 	t.Helper()
 	job := k8sjobs.JobOf(goldenSettingsIn(t, ns), readGoldenRecipe(t, "dbt-run"), goldenAttempt, goldenIntent, goldenNow)
-	if breaks != nil {
-		breaks(job)
+	if change != nil {
+		change(job)
 	}
 	return job
 }
@@ -364,10 +365,10 @@ func TestTheAdmissionPolicyRefusesAJobThatBreaksARuleWhoeverCreatesIt(t *testing
 				LocalObjectReference: corev1.LocalObjectReference{Name: "warehouse-crm"}}})
 		}},
 		{"a Secret on a Job that names no project", "it names no project (continuo-worker/project): ", func(j *batchv1.Job) {
-			delete(j.Annotations, "continuo-worker/project")
+			delete(j.Annotations, projectNote)
 		}},
 		{"a project the worker's settings do not name", "maps to no role of its project finance: ", func(j *batchv1.Job) {
-			j.Annotations["continuo-worker/project"] = "finance"
+			j.Annotations[projectNote] = "finance"
 		}},
 		{"a privileged container", "Restricted settings: privileged containers: dbt-job", func(j *batchv1.Job) {
 			privileged := true
@@ -378,13 +379,30 @@ func TestTheAdmissionPolicyRefusesAJobThatBreaksARuleWhoeverCreatesIt(t *testing
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			for who, cs := range map[string]kubernetes.Interface{"the worker": f.worker, "an admin": f.admin} {
-				err := dryRun(cs, brokenJob(t, f.ns, c.breaks))
+				err := dryRun(cs, dbtRunJob(t, f.ns, c.breaks))
 				require.Error(t, err, "created by %s", who)
 				assert.Contains(t, err.Error(), f.policy, "created by %s: the refusal is the policy's", who)
 				assert.Contains(t, err.Error(), c.says, "created by %s", who)
 			}
 		})
 	}
+}
+
+// The longest deadline the worker allows is one the admission policy allows
+// too: a Job whose deadline is exactly worker.recipes.maxDeadlineSeconds is
+// admitted, as the worker's rules let it run, and a second more is refused.
+func TestTheAdmissionPolicyAdmitsADeadlineOfExactlyTheLongest(t *testing.T) {
+	f := newPolicyFixture(t)
+	for deadline, admitted := range map[int64]bool{612000: true, 612001: false} {
+		job := dbtRunJob(t, f.ns, func(j *batchv1.Job) { j.Spec.ActiveDeadlineSeconds = &deadline })
+		err := dryRun(f.worker, job)
+		assert.Equal(t, admitted, err == nil, "a deadline of %d seconds: %v", deadline, err)
+	}
+	worker := rules.Rules{AllowedImages: []string{"acme"}, MaxDeadlineSeconds: 612000}
+	r := recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: "deadline", Kind: recipe.KindTask, StartTimeoutSeconds: 60, DeadlineSeconds: 612000},
+		Containers: []recipe.Container{{Name: "c", Image: "acme/sales@" + digest, Profile: recipe.ProfileBase}}}
+	refusal, refused := worker.Check(r)
+	assert.False(t, refused, "the worker's rules let a Job of the longest deadline run: %s", refusal.Text)
 }
 
 // workerAllowedImages is WORKER_ALLOWED_IMAGES as the chart gives it to the
@@ -451,7 +469,7 @@ func TestTheAdmissionPolicyReadsAnImageAsTheWorkerDoes(t *testing.T) {
 				r := recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: "image", Kind: recipe.KindTask, StartTimeoutSeconds: 60, DeadlineSeconds: 60},
 					Containers: []recipe.Container{{Name: "c", Image: image, Profile: recipe.ProfileBase}}}
 				refusal, refused := worker.Check(r)
-				err := dryRun(admin, brokenJob(t, ns, func(j *batchv1.Job) { mainContainer(j).Image = image }))
+				err := dryRun(admin, dbtRunJob(t, ns, func(j *batchv1.Job) { mainContainer(j).Image = image }))
 				assert.Equal(t, !refused, err == nil, "%s: the worker says %q, the policy says %v", image, refusal.Text, err)
 			}
 		})
@@ -616,9 +634,30 @@ func TestTheAdmissionPolicyHoldsAJobToKubernetesRestrictedStandard(t *testing.T)
 			mainContainer(j).Lifecycle = &corev1.Lifecycle{PostStart: &corev1.LifecycleHandler{TCPSocket: probe("10.0.0.1", true).TCPSocket}}
 		},
 	}
+	// The rule the policy names when it refuses each variant the standard
+	// forbids: the first of its validations the variant breaks, so each
+	// validation is shown to refuse on its own.
+	says := map[string]string{
+		"hostNetwork": "network, process or IPC namespace", "hostPID": "network, process or IPC namespace",
+		"hostIPC": "network, process or IPC namespace", "the pod's hostProcess": "Windows HostProcess",
+		"privileged": "privileged containers: dbt-job", "an init container privileged": "privileged containers: stage-in",
+		"allowPrivilegeEscalation unset": "allowPrivilegeEscalation", "allowPrivilegeEscalation true": "allowPrivilegeEscalation",
+		"no capability dropped": "drop ALL capabilities", "capabilities dropped but not ALL": "drop ALL capabilities",
+		"capabilities all dropped in lower case": "drop ALL capabilities", "NET_RAW added": "drop ALL capabilities",
+		"the pod's runAsNonRoot false": "runAsNonRoot", "a container's runAsNonRoot false": "runAsNonRoot",
+		"runAsNonRoot set nowhere": "runAsNonRoot", "the pod's runAsUser 0": "runAsUser to 0", "a container's runAsUser 0": "runAsUser to 0",
+		"the pod's seccomp profile Unconfined": "seccomp profile", "seccomp profile set nowhere for a container": "seccomp profile",
+		"a container's seccomp profile Unconfined": "seccomp profile", "the pod's AppArmor profile Unconfined": "AppArmor profile",
+		"a container's AppArmor profile Unconfined": "AppArmor profile", "an AppArmor annotation unconfined": "AppArmor profile",
+		"the pod's SELinux type spc_t": "SELinux", "a container's SELinux user": "SELinux", "a container's SELinux role": "SELinux",
+		"procMount Unmasked": "procMount", "an unsafe sysctl": "sysctl outside the safe set", "a host port": "host port",
+		"a liveness probe of a host": "probe or lifecycle handler names a host", "a readiness probe of a host": "probe or lifecycle handler names a host",
+		"a startup probe of a host": "probe or lifecycle handler names a host", "a preStop handler of a host": "probe or lifecycle handler names a host",
+		"a postStart handler of a host": "probe or lifecycle handler names a host",
+	}
 	for name, change := range variants {
 		t.Run(name, func(t *testing.T) {
-			job := brokenJob(t, f.ns, change)
+			job := dbtRunJob(t, f.ns, change)
 			allowed, why := restrictedAt(t, version, &job.Spec.Template)
 			valid := job.DeepCopy()
 			valid.Namespace = free
@@ -626,11 +665,13 @@ func TestTheAdmissionPolicyHoldsAJobToKubernetesRestrictedStandard(t *testing.T)
 			err := dryRun(f.admin, job)
 			if allowed {
 				assert.NoError(t, err, "Kubernetes' Restricted standard allows the pod, and the policy refuses it")
-			} else {
-				require.Error(t, err, "Kubernetes' Restricted standard forbids the pod (%s), and the policy admits it", why)
-				assert.Contains(t, err.Error(), f.policy)
-				assert.Contains(t, err.Error(), "Restricted settings")
+				return
 			}
+			require.Error(t, err, "Kubernetes' Restricted standard forbids the pod (%s), and the policy admits it", why)
+			require.Contains(t, says, name, "the test names no rule for a variant the standard forbids")
+			assert.Contains(t, err.Error(), f.policy)
+			assert.Contains(t, err.Error(), "Restricted settings: ")
+			assert.Contains(t, err.Error(), says[name])
 		})
 	}
 }
@@ -655,7 +696,7 @@ func chartJobs(t testing.TB, ns string, args ...string) []*batchv1.Job {
 
 // The chart's own setup Jobs (db-init-migrate, streams-init and
 // minio-bucket-init), which mount the install's own Secrets, are left out of
-// the admission policy when Helm creates them with the operator's rights, in
+// the admission policy when Helm creates them with an admin's rights, in
 // both the bundled and the BYO topology, where they are hooks; the worker's
 // ServiceAccount creating one of them is refused all the same.
 func TestTheAdmissionPolicyLeavesOutTheChartsSetupJobsUnlessTheWorkerCreatesOne(t *testing.T) {
@@ -685,8 +726,51 @@ func TestTheAdmissionPolicyChecksOnlyTheReleasesNamespace(t *testing.T) {
 	other := apiservertest.Namespace("other")
 	_, err := f.admin.CoreV1().Namespaces().Create(context.Background(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: other}}, metav1.CreateOptions{})
 	require.NoError(t, err)
-	job := brokenJob(t, other, func(j *batchv1.Job) { j.Spec.Template.Spec.AutomountServiceAccountToken = nil })
+	job := dbtRunJob(t, other, func(j *batchv1.Job) { j.Spec.Template.Spec.AutomountServiceAccountToken = nil })
 	assert.NoError(t, dryRun(f.admin, job))
 	job.Namespace = f.ns
 	assert.Error(t, dryRun(f.admin, job), "the same Job in the release's namespace")
+}
+
+// A Job keeps the pod template and the deadline it was created with: once a
+// Job the admission policy admitted exists, a change to its deadline, or to
+// its pod template while it is suspended (when Kubernetes lets labels and
+// annotations of the template change, an AppArmor annotation among them), is
+// refused whoever makes it, so a worker that is broken cannot take a Job
+// outside the rules after its creation. The worker's own changes, its notes
+// and labels on the Job and its time-to-live, are admitted.
+func TestTheAdmissionPolicyKeepsAJobsPodTemplateAndDeadline(t *testing.T) {
+	f := newPolicyFixture(t)
+	ctx := context.Background()
+	job := dbtRunJob(t, f.ns, func(j *batchv1.Job) {
+		suspended := true
+		j.Spec.Suspend = &suspended
+	})
+	_, err := f.worker.BatchV1().Jobs(f.ns).Create(ctx, job, metav1.CreateOptions{})
+	require.NoError(t, err, "the worker creates a suspended Job that keeps the rules")
+	refused := map[string]string{
+		"a deadline over the longest": `{"spec":{"activeDeadlineSeconds":612001}}`,
+		"a shorter deadline":          `{"spec":{"activeDeadlineSeconds":60}}`,
+		"no deadline":                 `{"spec":{"activeDeadlineSeconds":null}}`,
+		"an AppArmor annotation unconfined on the pod template": `{"spec":{"template":{"metadata":{"annotations":` +
+			`{"container.apparmor.security.beta.kubernetes.io/dbt-job":"unconfined"}}}}}`,
+		"a label on the pod template": `{"spec":{"template":{"metadata":{"labels":{"extra":"yes"}}}}}`,
+	}
+	for name, patch := range refused {
+		for who, cs := range map[string]kubernetes.Interface{"the worker": f.worker, "an admin": f.admin} {
+			_, err := cs.BatchV1().Jobs(f.ns).Patch(ctx, job.Name, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
+			require.Error(t, err, "%s: %s changes the Job", name, who)
+			assert.Contains(t, err.Error(), f.policy, "%s, by %s: the refusal is the policy's", name, who)
+			assert.Contains(t, err.Error(), "pod template and deadline", "%s, by %s", name, who)
+		}
+	}
+	admitted := map[string]string{
+		"a note of the worker":   `{"metadata":{"annotations":{"continuo-worker/exit-stored-at":"2026-12-09T10:00:00Z"}}}`,
+		"the worker's label":     `{"metadata":{"labels":{"continuo.dev/worker":"worker"}}}`,
+		"the Job's time-to-live": `{"spec":{"ttlSecondsAfterFinished":3600}}`,
+	}
+	for name, patch := range admitted {
+		_, err := f.worker.BatchV1().Jobs(f.ns).Patch(ctx, job.Name, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
+		assert.NoError(t, err, "the worker changes %s", name)
+	}
 }

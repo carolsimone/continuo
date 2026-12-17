@@ -2928,6 +2928,13 @@ auto
 {{- and (eq (include "continuo.worker.enabled" .) "true") (or (eq $mode "on") (and (eq $mode "auto") $served)) -}}
 {{- end -}}
 
+{{/* "true" when the worker renders and worker.admissionPolicy.mode is auto on
+     a cluster that does not serve the policy, so the chart leaves it out and
+     the install notes say so. */}}
+{{- define "continuo.worker.admissionPolicyLeftOut" -}}
+{{- and (eq (include "continuo.worker.enabled" .) "true") (eq (include "continuo.worker.admissionPolicyMode" .) "auto") (ne (include "continuo.worker.admissionPolicyServed" .) "true") -}}
+{{- end -}}
+
 {{/* The name of the worker's admission policy and of its binding, both
      cluster-wide: <fullname>-worker-jobs.<namespace>, so the installs of two
      namespaces keep two policies. */}}

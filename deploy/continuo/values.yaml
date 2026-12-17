@@ -790,13 +790,14 @@ worker:
   # continuo-worker/project the worker writes; a Job of no project gets no
   # Secret); has no deadline, or one over recipes.maxDeadlineSeconds; or runs
   # an image not named by a sha256 digest, or from outside the repositories
-  # the worker allows. The chart's own setup Jobs (db-init-migrate,
-  # streams-init, minio-bucket-init) are left out, unless the worker creates
-  # one: run any other Job of yours in another namespace. The policy and its
-  # binding are cluster-wide objects, named <fullname>-worker-jobs.<namespace>,
-  # so installing them needs the right to create them. The policy needs
-  # Kubernetes 1.30 or later, and the chart reads the version of the cluster
-  # it installs on (helm template: --kube-version).
+  # the worker allows. A Job keeps the pod template and the deadline it was
+  # created with: a change to either is refused. The chart's own setup Jobs
+  # (db-init-migrate, streams-init, minio-bucket-init) are left out, unless
+  # the worker creates one: run any other Job of yours in another namespace.
+  # The policy and its binding are cluster-wide objects, named
+  # <fullname>-worker-jobs.<namespace>, so installing them needs the right to
+  # create them. The policy needs Kubernetes 1.30 or later, and the chart reads
+  # the version of the cluster it installs on (helm template: --kube-version).
   #   auto: installs it on Kubernetes 1.30 or later; on an older cluster it is
   #     left out, and the install notes say so.
   #   on: installs it; the install stops on a cluster older than 1.30.
