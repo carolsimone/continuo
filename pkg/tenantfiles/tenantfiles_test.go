@@ -51,3 +51,14 @@ func TestOnlyTheFilesOfATenantsSealedFoldersAreSealed(t *testing.T) {
 		assert.Equal(t, c.Sealed, tenantfiles.Sealed(c.Key), "%q", c.Key)
 	}
 }
+
+// A key in the tenants' folder that names no tenant is refused; a tenant's
+// key, sealed folder or not, and a key outside the tenants' folder pass.
+func TestCheckKeyRefusesAKeyInTheTenantsFolderThatNamesNoTenant(t *testing.T) {
+	for _, key := range []string{"tenants//logs/x.log", "tenants/", "tenants/acme", "tenants/acme/"} {
+		assert.ErrorIs(t, tenantfiles.CheckKey(key), tenantfiles.ErrNotATenantKey, "%q", key)
+	}
+	for _, key := range []string{"tenants/acme/logs/x.log", "tenants/acme/topologies/r1/topology.json.gz", "code-bundles/r1/bundle.json", "sales/r1/odcs-bundle.json"} {
+		assert.NoError(t, tenantfiles.CheckKey(key), "%q", key)
+	}
+}

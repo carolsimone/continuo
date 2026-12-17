@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"strings"
 
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/tenantfiles"
@@ -52,10 +51,8 @@ var (
 // tenants//logs/x.log, is tenantfiles.ErrNotATenantKey: a file meant for a
 // tenant's sealed folder is never kept plain for want of its tenant.
 func isSealed(key string) (bool, error) {
-	if strings.HasPrefix(key, tenantfiles.Root) {
-		if _, err := tenantfiles.TenantOf(key); err != nil {
-			return false, err
-		}
+	if err := tenantfiles.CheckKey(key); err != nil {
+		return false, err
 	}
 	return tenantfiles.Sealed(key), nil
 }

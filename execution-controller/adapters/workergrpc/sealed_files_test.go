@@ -53,7 +53,9 @@ func TestTheWorkerFetchesASealedFileAsItsPlaintextAndDeliversOneSealed(t *testin
 	assert.Equal(t, parseCache, data, "the worker gets the plaintext")
 
 	manifest := []byte(`{"nodes": {"model.sales.fct_orders": {}}}`)
-	require.NoError(t, deliverFile(context.Background(), client, manifestOf(d), manifest))
+	deliverCtx, cancelDeliver := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelDeliver()
+	require.NoError(t, deliverFile(deliverCtx, client, manifestOf(d), manifest))
 	stored, err := objectstore.ParseRef(manifestAt)
 	require.NoError(t, err)
 	raw, err := minio.Get(context.Background(), stored, 1<<20)

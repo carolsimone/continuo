@@ -56,6 +56,16 @@ func TenantOf(key string) (string, error) {
 	return tenant, nil
 }
 
+// CheckKey refuses, with ErrNotATenantKey, a key in Root that names no
+// tenant, such as tenants//logs/x.log; any other key passes.
+func CheckKey(key string) error {
+	if !strings.HasPrefix(key, Root) {
+		return nil
+	}
+	_, err := TenantOf(key)
+	return err
+}
+
 // Sealed reports whether the object at key is kept sealed: a file in one of
 // a tenant's sealed folders, tenants/<tenant>/<folder>/<rest>.
 func Sealed(key string) bool {

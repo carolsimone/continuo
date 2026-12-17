@@ -52,8 +52,8 @@ type failing struct{}
 
 func (failing) Read([]byte) (int, error) { return 0, errors.New("the worker's connection broke") }
 
-// A body that fails stores nothing, and a location that is no object is
-// refused.
+// A body that fails stores nothing, and a location that is no object, a key
+// in the tenants' folder that names no tenant included, is refused.
 func TestTheFileStoreStoresNothingOfAFailedBody(t *testing.T) {
 	mem := objectstoretest.NewMemory(defaultBucket)
 	store := NewFileStore(mem)
@@ -65,6 +65,12 @@ func TestTheFileStoreStoresNothingOfAFailedBody(t *testing.T) {
 	_, _, _, err = store.Version(context.Background(), "s3://bucket-only")
 	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
 	_, err = store.Open(context.Background(), "s3://bucket/")
+	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
+	noTenant := "s3://" + defaultBucket + "/tenants//projects/sales/r42/manifest.json"
+	require.ErrorIs(t, store.Write(context.Background(), noTenant, strings.NewReader("x"), ""), ports.ErrFileLocationInvalid)
+	_, _, _, err = store.Version(context.Background(), noTenant)
+	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
+	_, err = store.Open(context.Background(), noTenant)
 	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
 }
 

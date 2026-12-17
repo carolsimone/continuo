@@ -84,10 +84,8 @@ func parseLocation(location string) (objectstore.Ref, error) {
 	if err != nil {
 		return objectstore.Ref{}, err
 	}
-	if strings.HasPrefix(ref.Key, tenantfiles.Root) {
-		if _, err := tenantfiles.TenantOf(ref.Key); err != nil {
-			return objectstore.Ref{}, fmt.Errorf("%w: %s: %v", ports.ErrFileLocationInvalid, location, err)
-		}
+	if err := tenantfiles.CheckKey(ref.Key); err != nil {
+		return objectstore.Ref{}, fmt.Errorf("%w: %s: %v", ports.ErrFileLocationInvalid, location, err)
 	}
 	return ref, nil
 }
