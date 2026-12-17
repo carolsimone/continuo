@@ -74,7 +74,7 @@ func (p *storedFilesPort) read(t *testing.T, key string) ([]byte, error) {
 func TestTheUiReadsAStoredFileAsItsText(t *testing.T) {
 	p := newStoredFilesPort(t)
 	ctx := context.Background()
-	logKey := "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log"
+	logKey := "tenants/default/logs/task-executions/sales/analytics/fct_orders/d1.log"
 	log := bytes.Repeat([]byte("Database Error in model fct_orders: relation analytics.orders does not exist\n"), 100_000)
 	require.NoError(t, p.files.Put(ctx, objectstore.Ref{Key: logKey}, log, "text/plain"))
 	diffKey := "remediation/rel-1/try-1/model.sales.fct_orders.diff"
@@ -93,11 +93,11 @@ func TestTheUiReadsAStoredFileAsItsText(t *testing.T) {
 // a tenant's sealed folder that does not open is DATA_LOSS.
 func TestTheUiIsToldWhyAStoredFileCannotBeRead(t *testing.T) {
 	p := newStoredFilesPort(t)
-	plainAtSealedKey := "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d2.log"
+	plainAtSealedKey := "tenants/default/logs/task-executions/sales/analytics/fct_orders/d2.log"
 	require.NoError(t, p.objects.Put(context.Background(), objectstore.Ref{Key: plainAtSealedKey}, []byte("plain text"), "text/plain"))
 
 	for key, want := range map[string]codes.Code{
-		"tenants/acme/logs/task-executions/sales/analytics/fct_orders/missing.log": codes.NotFound,
+		"tenants/default/logs/task-executions/sales/analytics/fct_orders/missing.log": codes.NotFound,
 		"":                         codes.InvalidArgument,
 		"s3://other-bucket/secret": codes.InvalidArgument,
 		"tenants//logs/task-executions/sales/analytics/fct_orders/d3.log": codes.InvalidArgument,
@@ -106,6 +106,21 @@ func TestTheUiIsToldWhyAStoredFileCannotBeRead(t *testing.T) {
 		_, err := p.read(t, key)
 		assert.Equal(t, want, status.Code(err), "%q: %v", key, err)
 	}
+}
+
+// The ui acts for the default tenant, so a file of another tenant's folder is
+// NOT_FOUND though it is stored, the answer a missing file gets, and is never
+// opened.
+func TestTheUiReadsNoOtherTenantsFile(t *testing.T) {
+	p := newStoredFilesPort(t)
+	key := "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log"
+	require.NoError(t, p.files.Put(context.Background(), objectstore.Ref{Key: key}, []byte("acme's log"), "text/plain"))
+	requests := p.objects.Requests()
+
+	_, err := p.read(t, key)
+	assert.Equal(t, codes.NotFound, status.Code(err), "%v", err)
+	assert.NotContains(t, err.Error(), "acme's log")
+	assert.Equal(t, requests, p.objects.Requests(), "the file is never read")
 }
 
 // A stored file whose body the store cuts short, as a dropped connection

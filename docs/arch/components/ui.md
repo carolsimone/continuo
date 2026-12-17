@@ -708,6 +708,7 @@ On the `/api/v1` routes release-controller's failures are translated to the stab
 
 The ui reaches no object storage: it has no S3 client, and the chart gives it no S3 credential.
 Every file continuo stores that a page shows (a failed-log copy, a fix's edits and diff) is read through `execution-controller`'s `ReadStoredFile` (see "gRPC to `execution-controller`'s internal port"), which opens a file of a tenant's sealed folder with the tenant's key, so the ui holds no key either.
+The ui acts for the tenant `default`, so it reads that tenant's files and files in no tenant's folder; a file of another tenant's folder answers 404, as a missing one does.
 The server always builds that client, at `EXECUTION_CONTROLLER_GRPC_ADDR` (default `localhost:20058`); an app built without one (`createApp` with no `ExecutionClient`) answers the log routes 503 and fails each project's file read of Create PR.
 
 ### Redis (`REDIS_URL`, `AUTH_MODE=oidc` only)

@@ -62,3 +62,19 @@ func TestCheckKeyRefusesAKeyInTheTenantsFolderThatNamesNoTenant(t *testing.T) {
 		assert.NoError(t, tenantfiles.CheckKey(key), "%q", key)
 	}
 }
+
+// A request reads its own tenant's files and files in no tenant's folder,
+// never another tenant's, and nothing in the tenants' folder without a
+// tenant.
+func TestATenantReadsItsOwnFilesAndFilesOfNoTenant(t *testing.T) {
+	for key, want := range map[string]bool{
+		"tenants/acme/logs/task-executions/x.log":     true,
+		"tenants/acme/topologies/r1/topology.json.gz": true,
+		"tenants/globex/logs/task-executions/x.log":   false,
+		"tenants//logs/x.log":                         false,
+		"remediation/fix-1/model.sales.orders.sql":    true,
+	} {
+		assert.Equal(t, want, tenantfiles.Readable(key, "acme"), "%q", key)
+	}
+	assert.False(t, tenantfiles.Readable("tenants/acme/logs/x.log", ""), "no tenant reads no tenant's file")
+}

@@ -66,6 +66,16 @@ func CheckKey(key string) error {
 	return err
 }
 
+// Readable reports whether a request that acts for tenant may read the object
+// at key: a key in tenant's own folder, or a key in no tenant's folder.
+func Readable(key, tenant string) bool {
+	owner, err := TenantOf(key)
+	if err != nil {
+		return !strings.HasPrefix(key, Root)
+	}
+	return tenant != "" && owner == tenant
+}
+
 // Sealed reports whether the object at key is kept sealed: a file in one of
 // a tenant's sealed folders, tenants/<tenant>/<folder>/<rest>.
 func Sealed(key string) bool {

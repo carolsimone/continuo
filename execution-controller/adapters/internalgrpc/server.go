@@ -111,6 +111,7 @@ func NewServer(addr string, workers repository.WorkerStatusReader, logger *slog.
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: keepaliveTime, Timeout: keepaliveTimeout}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: keepaliveMinTime, PermitWithoutStream: true}),
 		grpc.ChainUnaryInterceptor(identity.UnaryServerInterceptor()),
+		grpc.ChainStreamInterceptor(identity.StreamServerInterceptor()),
 	)
 	executionv1.RegisterWorkerQueryServer(s.grpcServer, s)
 	executionv1.RegisterFailedLogErasureServer(s.grpcServer, s)

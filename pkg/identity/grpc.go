@@ -83,3 +83,23 @@ func UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		return handler(ctx, req)
 	}
 }
+
+// StreamServerInterceptor places the initiating-user Identity and the tenant
+// the request acts for on the context of every stream a server serves, as
+// UnaryServerInterceptor does for a unary call: the tenant is always
+// events.DefaultTenantID.
+func StreamServerInterceptor() grpc.StreamServerInterceptor {
+	return func(srv interface{}, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		ctx := stream.Context()
+		ctx = WithTenant(withIdentity(ctx, FromIncomingContext(ctx)), events.DefaultTenantID)
+		return handler(srv, &streamWithContext{ServerStream: stream, ctx: ctx})
+	}
+}
+
+// streamWithContext is a server stream whose Context is ctx.
+type streamWithContext struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s *streamWithContext) Context() context.Context { return s.ctx }

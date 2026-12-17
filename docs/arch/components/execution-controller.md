@@ -514,6 +514,7 @@ The chart sets the port from `execution.internalGrpcPort` (a value equal to `wor
   Every instance answers the same.
 - **`ReadStoredFile`** (`execution.v1.StoredFileQuery`) sends a file continuo stores, named by its key in continuo's bucket (`key`, a bare key, never an `s3://` address, so no other bucket is read), as chunks of its bytes of up to 1 MiB each (`ReadStoredFileChunk.data`); a file of no bytes sends none.
   It reads through the same `ports.FileStore` as the workers' files, over the sealed store, so a file in a tenant's sealed folder is sent as its plaintext, opened with its tenant's key, and any other file as it is stored.
+  It reads only a file of the caller's tenant's folder (the tenant `identity.StreamServerInterceptor` places on the call, always `default`) or of no tenant's folder (`tenantfiles.Readable`): a file of another tenant's folder is `NOT_FOUND`, the answer a missing file gets, and is never opened.
   A key that holds no file is `NOT_FOUND`, an empty key, an address, a key that names no object or a key in the tenants' folder that names no tenant `INVALID_ARGUMENT`, a sealed file that does not open with its tenant's key `DATA_LOSS` (logged as `A stored file does not open with its tenant's key`), and a read that fails `UNAVAILABLE`; a port built without a file store (`WithStoredFiles`) answers `UNIMPLEMENTED`.
   Every instance answers the same.
 
@@ -543,7 +544,7 @@ Failed-log erasure, which an admin starts with `continuo erase` (flow 24 of `03-
 `EraseTenant` goes through the caller's tenant's deployments 100 at a time; for each it deletes the failed-log copy and the result block from continuo's bucket, then blanks the failure message and log addresses in `facts`, `error_message`, `dbt_log_uri`, `run_results_uri` and the same text in `last_report`, in one statement that saves only an ended row.
 It holds no transaction across the deletes, so the same call finishes a failed-log erasure that stopped.
 `EraseTenant` is refused with `FAILED_PRECONDITION` while a worker of the tenant is connected or a deployment of the tenant has not ended; `EraseAttempts` (the production deployment of each `<task id>/<attempt>`) and `ErasePrecedents` (every release check leg deployment of each named release and node) are refused while a named one has not ended.
-The internal server runs `pkg/identity.UnaryServerInterceptor`, so each call carries its caller's user id and tenant.
+The internal server runs `pkg/identity.UnaryServerInterceptor` and `pkg/identity.StreamServerInterceptor`, so each call, unary or stream, carries its caller's user id and tenant.
 A call with `dry_run` set makes the same checks, counts and changes nothing; a second call counts 0; each call that changed something, or that an error stopped once it had begun, logs one `failed-log erasure` line with `tenant_id`, `named`, `failed_log_copies`, `failure_messages`, `failure_lines`, `reason`, the caller's `user_id` and, when an error stopped it, `stopped_by`.
 
 ## Outbound Interfaces

@@ -10,6 +10,8 @@ import (
 
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/carolsimone/continuo/pkg/identity"
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 // storedFileChunkBytes is the most bytes of a stored file one message
@@ -42,7 +44,10 @@ func WithStoredFiles(files ports.FileStore) Option {
 
 // ReadStoredFile implements executionv1.StoredFileQueryServer: it sends the
 // file at the key in continuo's bucket, a chunk at a time, opened with its
-// tenant's key when it sits in a sealed folder.
+// tenant's key when it sits in a sealed folder. It reads only a file of the
+// caller's tenant's folder, or one in no tenant's folder: a file of another
+// tenant's folder is NOT_FOUND, as a missing one is, so the call tells nothing
+// of it.
 func (s *Server) ReadStoredFile(req *executionv1.ReadStoredFileRequest, stream executionv1.StoredFileQuery_ReadStoredFileServer) error {
 	if s.files == nil {
 		return status.Error(codes.Unimplemented, "this port reads no stored files")
@@ -50,6 +55,9 @@ func (s *Server) ReadStoredFile(req *executionv1.ReadStoredFileRequest, stream e
 	key := req.GetKey()
 	if key == "" || strings.Contains(key, "://") {
 		return status.Error(codes.InvalidArgument, "the key is a key in continuo's bucket, not empty and no address")
+	}
+	if tenantfiles.CheckKey(key) == nil && !tenantfiles.Readable(key, identity.TenantFromContext(stream.Context())) {
+		return status.Errorf(codes.NotFound, "no file is stored at %s", key)
 	}
 	body, err := s.files.Open(stream.Context(), key)
 	switch {
