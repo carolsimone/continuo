@@ -337,6 +337,10 @@ services:
       # The base URL of the ontology links a published contract carries: the
       # chart's contracts.ontology.baseUrl. Empty publishes each link as stored.
       - ONTOLOGY_BASE_URL=
+      # catalog reads no install key: the e2e suite runs in this container
+      # (docker exec catalog go test /app/tests/e2e/...) and opens and seals the
+      # tenants' files with the stack's key (tests/e2e/tenant_files_test.go).
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       # Application
       - GRPC_PORT=50052
       - HTTP_PORT=8087

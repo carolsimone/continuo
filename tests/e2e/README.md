@@ -127,9 +127,11 @@ loader. A test reads and writes MinIO objects as the components do, through the
 helpers of `tenant_files_test.go`: `openTenantFile` opens what it reads from a
 tenant's sealed folder, `sealTenantFile` seals what it stores there, and
 `requireStoredSealed` checks that an object is stored sealed and that none of
-its plaintext shows. They take the key from `OBJECT_ENCRYPTION_KEY` and, when it
-is unset, from the `OBJECT_ENCRYPTION_KEY=` line of the repository's `.env`, and
-fail the test when neither holds one. Every e2e release is the default tenant's,
+its plaintext shows. They take the key from `OBJECT_ENCRYPTION_KEY`, which
+docker-compose.yml sets on the `catalog` container the suite runs in (catalog
+itself reads no key), and, when it is unset, as on a run from the host, from the
+`OBJECT_ENCRYPTION_KEY=` line of the repository's `.env`, and fail the test when
+neither holds one. Every e2e release is the default tenant's,
 so its files sit under `tenants/default/` (`projectFileKey`).
 
 Or use the convenience target (assumes kind cluster and images already exist):
