@@ -429,7 +429,7 @@ func (f *fakeTaskCollection) SaveAttempt(_ context.Context, a run.Attempt, _ tim
 
 // AddAttempts stores the attempts as the real adapter inserts them; a second
 // attempt of one number is an error, as the primary key makes it.
-func (f *fakeTaskCollection) AddAttempts(_ context.Context, attempts []run.Attempt, _ time.Time) error {
+func (f *fakeTaskCollection) AddAttempts(_ context.Context, attempts []run.Attempt) error {
 	for _, a := range attempts {
 		k := attemptKey{a.TaskID, a.Number}
 		if _, ok := f.attemptRows[k]; ok {

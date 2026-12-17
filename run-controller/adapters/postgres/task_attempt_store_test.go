@@ -243,7 +243,7 @@ func TestTaskAttempts_ANewAttemptWithoutADispatchTimeIsRefused(t *testing.T) {
 		assertNotNullViolation(t, err, "dispatched_at")
 	})
 	attemptTx(t, db, func(ctx context.Context, _ *sqlx.Tx, tasks run.TaskCollection) {
-		err := tasks.AddAttempts(ctx, []run.Attempt{{TaskID: ids[0], Number: 0, JobName: "job-a", Status: run.AttemptDispatched}}, at)
+		err := tasks.AddAttempts(ctx, []run.Attempt{{TaskID: ids[0], Number: 0, JobName: "job-a", Status: run.AttemptDispatched}})
 		assertNotNullViolation(t, err, "dispatched_at")
 	})
 }

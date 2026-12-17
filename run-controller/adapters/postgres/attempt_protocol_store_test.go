@@ -44,7 +44,7 @@ func TestTaskAttempts_AddAttemptsWritesDispatchedAttemptsDueAfterTheirDispatch(t
 		require.NoError(t, tasks.AddAttempts(ctx, []run.Attempt{
 			{TaskID: ids[0], Number: 0, JobName: "job-a", Status: run.AttemptDispatched, DispatchedAt: &stamped, NextCheckIn: 5 * time.Minute},
 			{TaskID: ids[1], Number: 1, JobName: "job-b-r1", Status: run.AttemptDispatched, DispatchedAt: &stamped, NextCheckIn: 5 * time.Minute},
-		}, stamped))
+		}))
 
 		assert.Equal(t, map[string]string{ids[0].String() + "/0": "dispatched", ids[1].String() + "/1": "dispatched"},
 			attemptStatuses(t, tx, ids...))
@@ -69,7 +69,7 @@ func TestTaskAttempts_SaveSetsTheNextCheckAfterTheSave(t *testing.T) {
 
 	attemptTx(t, db, func(ctx context.Context, tx *sqlx.Tx, tasks run.TaskCollection) {
 		a := run.Attempt{TaskID: ids[0], JobName: "job-a", Status: run.AttemptDispatched, DispatchedAt: &dispatched, NextCheckIn: 5 * time.Minute}
-		require.NoError(t, tasks.AddAttempts(ctx, []run.Attempt{a}, dispatched))
+		require.NoError(t, tasks.AddAttempts(ctx, []run.Attempt{a}))
 
 		a.Status, a.NextCheckIn = run.AttemptRunning, 30*time.Minute
 		require.NoError(t, tasks.SaveAttempt(ctx, a, running))

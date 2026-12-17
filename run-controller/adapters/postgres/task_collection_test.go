@@ -179,7 +179,7 @@ func TestTaskCollection_StoresTheDispatchSpecAndReadsItBack(t *testing.T) {
 		tasks := u.TaskCollection(tenant)
 		require.NoError(t, tasks.BulkCreate(ctx, []run.Task{seed, view}))
 		require.NoError(t, tasks.AddAttempts(ctx, []run.Attempt{{TaskID: seed.TaskID, Number: 0, JobName: seed.JobName,
-			Status: run.AttemptDispatched, DispatchedAt: &now}}, now))
+			Status: run.AttemptDispatched, DispatchedAt: &now}}))
 	})
 	_, err = db.Exec(`UPDATE task_attempts SET next_check_at = $2::timestamptz - interval '1 second' WHERE task_id = $1`, seed.TaskID, time.Now())
 	require.NoError(t, err)

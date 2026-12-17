@@ -819,7 +819,7 @@ func (r *Run) dispatchAttemptZero(ctx context.Context, tasks TaskCollection, rea
 		attempts = append(attempts, firstAttempt(t.taskID, t.jobName, &at, timeout))
 		events = append(events, r.dispatchEvent(t.taskID, 0, t.node, t.jobName, t.spec, timeout))
 	}
-	if err := tasks.AddAttempts(ctx, attempts, now); err != nil {
+	if err := tasks.AddAttempts(ctx, attempts); err != nil {
 		return nil, fmt.Errorf("add the first attempts of %d ready tasks: %w", len(attempts), err)
 	}
 	return events, nil
@@ -913,7 +913,7 @@ func (r *Run) endTime(now time.Time) time.Time {
 	if r.startedAt != nil {
 		return latest(now, r.createdAt, *r.startedAt)
 	}
-	return latest(now, r.createdAt)
+	return r.startTime(now)
 }
 
 // latest returns the latest of times.

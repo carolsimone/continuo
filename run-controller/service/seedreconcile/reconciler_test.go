@@ -238,7 +238,7 @@ func (f *fakeTasks) BulkCreate(_ context.Context, tasks []run.Task) error {
 	return nil
 }
 
-func (f *fakeTasks) AddAttempts(_ context.Context, attempts []run.Attempt, _ time.Time) error {
+func (f *fakeTasks) AddAttempts(_ context.Context, attempts []run.Attempt) error {
 	f.attempts = append(f.attempts, attempts...)
 	return nil
 }

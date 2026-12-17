@@ -620,20 +620,20 @@ func (r *TaskCollection) LoadAttempt(ctx context.Context, taskID uuid.UUID, atte
 	return loadAttempt(ctx, r.tx, r.tenantID, taskID, attempt)
 }
 
-func (r *TaskCollection) SaveAttempt(ctx context.Context, a run.Attempt, at time.Time) error {
-	return saveAttempt(ctx, r.tx, r.tenantID, a, at)
+func (r *TaskCollection) SaveAttempt(ctx context.Context, a run.Attempt, savedAt time.Time) error {
+	return saveAttempt(ctx, r.tx, r.tenantID, a, savedAt)
 }
 
 func (r *TaskCollection) FailureReasons(ctx context.Context, taskID uuid.UUID) ([]model.FailureReason, error) {
 	return failureReasons(ctx, r.tx, r.tenantID, taskID)
 }
 
-func (r *TaskCollection) AddAttempts(ctx context.Context, attempts []run.Attempt, at time.Time) error {
-	return addAttempts(ctx, r.tx, r.tenantID, attempts, at)
+func (r *TaskCollection) AddAttempts(ctx context.Context, attempts []run.Attempt) error {
+	return addAttempts(ctx, r.tx, r.tenantID, attempts)
 }
 
-func (r *TaskCollection) RequestStops(ctx context.Context, runID uuid.UUID, at time.Time) ([]run.StopTarget, error) {
-	return requestStops(ctx, r.tx, r.tenantID, runID, at)
+func (r *TaskCollection) RequestStops(ctx context.Context, runID uuid.UUID, cancelledAt time.Time) ([]run.StopTarget, error) {
+	return requestStops(ctx, r.tx, r.tenantID, runID, cancelledAt)
 }
 
 // GetByNode reads the task of run runID that runs node, in the bound

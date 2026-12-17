@@ -67,7 +67,7 @@ func (t *rebaseTasks) BulkCreate(_ context.Context, tasks []run.Task) error {
 	return nil
 }
 
-func (t *rebaseTasks) AddAttempts(_ context.Context, attempts []run.Attempt, _ time.Time) error {
+func (t *rebaseTasks) AddAttempts(_ context.Context, attempts []run.Attempt) error {
 	t.attempts = append(t.attempts, attempts...)
 	return nil
 }

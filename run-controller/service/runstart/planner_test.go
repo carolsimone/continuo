@@ -155,7 +155,7 @@ func (s *sourceTasks) BulkCreate(_ context.Context, tasks []run.Task) error {
 	return nil
 }
 
-func (s *sourceTasks) AddAttempts(_ context.Context, attempts []run.Attempt, _ time.Time) error {
+func (s *sourceTasks) AddAttempts(_ context.Context, attempts []run.Attempt) error {
 	s.attempts = append(s.attempts, attempts...)
 	return nil
 }

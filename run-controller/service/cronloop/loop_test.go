@@ -287,7 +287,7 @@ func (t *dispatchedTasks) BulkCreate(_ context.Context, tasks []run.Task) error 
 	t.created = append(t.created, tasks...)
 	return nil
 }
-func (t *dispatchedTasks) AddAttempts(context.Context, []run.Attempt, time.Time) error { return nil }
+func (t *dispatchedTasks) AddAttempts(context.Context, []run.Attempt) error { return nil }
 func (t *dispatchedTasks) TakeLeases(_ context.Context, claims []run.LeaseClaim) ([]uuid.UUID, error) {
 	ids := make([]uuid.UUID, 0, len(claims))
 	for _, c := range claims {

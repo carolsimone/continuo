@@ -14,6 +14,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/runplan"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/carolsimone/continuo/run-controller/service/attemptreconcile"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
@@ -25,18 +26,23 @@ import (
 // database's, so a time the database stamped, or compared with its own clock,
 // shows as a gap of an hour or more: run-controller writes every time of a
 // runs or task_attempts row from its own clock, and compares those times only
-// with its own clock.
+// with its own clock. A test that runs a reconcile pass sets its clock behind
+// the database's: the rows the other tests of the shared database write are
+// then never due or stalled on it, so none of them can take its row's place
+// under a scan's limit.
 
 // setClock is a run-controller clock the test sets: it reads the time the test
-// last set.
+// last set, in UTC and truncated to the microsecond, as ports.SystemClock reads
+// times (TestOneClock_TheTestClockReadsTimesAsTheSystemClockDoes holds it to
+// that).
 type setClock struct{ now time.Time }
 
 func (c *setClock) Now() time.Time { return c.now }
 
-// set moves the clock to at and returns it.
+// set moves the clock to at and returns the time it now reads.
 func (c *setClock) set(at time.Time) time.Time {
-	c.now = at
-	return at
+	c.now = at.UTC().Truncate(time.Microsecond)
+	return c.now
 }
 
 // clockFrom returns a clock set offset away from the database's clock.
@@ -44,7 +50,22 @@ func clockFrom(t *testing.T, db *sqlx.DB, offset time.Duration) *setClock {
 	t.Helper()
 	var now time.Time
 	require.NoError(t, db.Get(&now, `SELECT now()`))
-	return &setClock{now: now.UTC().Add(offset).Truncate(time.Microsecond)}
+	c := &setClock{}
+	c.set(now.Add(offset))
+	return c
+}
+
+// The test clock reads times as run-controller's own clock does: in UTC and
+// truncated to the microsecond a timestamptz column keeps, so a time it reads
+// is the time a row stores.
+func TestOneClock_TheTestClockReadsTimesAsTheSystemClockDoes(t *testing.T) {
+	set := &setClock{}
+	set.set(time.Date(2026, 12, 17, 12, 0, 0, 123456789, time.FixedZone("CET", 3600)))
+	for name, clock := range map[string]ports.Clock{"system": ports.SystemClock{}, "set": set} {
+		now := clock.Now()
+		assert.Equal(t, time.UTC, now.Location(), "the %s clock reads UTC", name)
+		assert.Zero(t, now.Nanosecond()%int(time.Microsecond), "the %s clock reads whole microseconds", name)
+	}
 }
 
 // oneNodeSchedule stores the one-clock schedule, one model, as release rel-1
@@ -90,8 +111,8 @@ func attemptTimesOf(t *testing.T, db *sqlx.DB, tenant string, runID uuid.UUID, n
 	return row
 }
 
-// at asserts that got holds the time want.
-func at(t *testing.T, want time.Time, got *time.Time, column string) {
+// assertTime asserts that got holds the time want.
+func assertTime(t *testing.T, want time.Time, got *time.Time, column string) {
 	t.Helper()
 	if !assert.NotNil(t, got, "%s is NULL", column) {
 		return
@@ -137,9 +158,9 @@ func TestOneClock_ARunEndedByAClockAheadOfTheDatabaseEndsAtThatClocksTime(t *tes
 
 	row := runTimesOf(t, db, f.r.RunID())
 	assert.Equal(t, string(run.RunStatusSucceeded), row.Status)
-	at(t, created, &row.CreatedAt, "created_at")
-	at(t, created, row.StartedAt, "started_at")
-	at(t, ended, row.CompletedAt, "completed_at")
+	assertTime(t, created, &row.CreatedAt, "created_at")
+	assertTime(t, created, row.StartedAt, "started_at")
+	assertTime(t, ended, row.CompletedAt, "completed_at")
 }
 
 // Two run-controller replicas read two clocks. A run one replica created and
@@ -151,7 +172,8 @@ func TestOneClock_ARunStartedAndEndedByAReplicaBehindItsCreatorKeepsItsTimesInOr
 	tenant := oneNodeSchedule(t, db)
 	creator := clockFrom(t, db, time.Hour)
 	created := creator.Now()
-	other := &setClock{now: created.Add(-time.Second)}
+	other := &setClock{}
+	other.set(created.Add(-time.Second))
 	r, err := run.NewPendingRun(tenant, uuid.New(), "one-clock", run.KindCron, nil, identity.SystemUserID, model.OperationRun,
 		run.ReleaseStamp{ReleaseID: "rel-1", PromotionSeq: 1}, created)
 	require.NoError(t, err)
@@ -182,61 +204,54 @@ func TestOneClock_ARunStartedAndEndedByAReplicaBehindItsCreatorKeepsItsTimesInOr
 
 	row := runTimesOf(t, db, r.RunID())
 	assert.Equal(t, string(run.RunStatusSucceeded), row.Status)
-	at(t, created, &row.CreatedAt, "created_at")
-	at(t, created, row.StartedAt, "started_at")
-	at(t, created, row.CompletedAt, "completed_at")
+	assertTime(t, created, &row.CreatedAt, "created_at")
+	assertTime(t, created, row.StartedAt, "started_at")
+	assertTime(t, created, row.CompletedAt, "completed_at")
 }
 
 // Every time run-controller writes on an attempt is its clock's: the dispatch
 // of attempt 0 and of a retry, each report, a question and a stop request, and
 // the next check each of them moves, which is its window after that time.
 func TestOneClock_AnAttemptsTimesAreRunControllersClock(t *testing.T) {
-	ctx := context.Background()
 	db := newTestDB(t)
 	tenant := oneNodeSchedule(t, db)
-	clock := clockFrom(t, db, time.Hour)
+	clock := clockFrom(t, db, -time.Hour)
 	start := clock.Now()
 	f := statusFlow{db: db, tenant: tenant, r: startScheduleRunOn(t, db, clock, tenant, "one-clock", model.OperationRun)}
 	task := run.TaskIDFor(tenant, f.r.RunID(), oneClockKey)
 
 	first := attemptTimesOf(t, db, tenant, f.r.RunID(), 0)
-	at(t, start, &first.DispatchedAt, "attempt 0 dispatched_at")
+	assertTime(t, start, &first.DispatchedAt, "attempt 0 dispatched_at")
 	assert.Nil(t, first.LastReportAt, "no report yet")
-	at(t, start.Add(5*time.Minute), first.NextCheckAt, "attempt 0 next_check_at")
+	assertTime(t, start.Add(5*time.Minute), first.NextCheckAt, "attempt 0 next_check_at")
 
 	running := clock.set(start.Add(time.Minute))
 	f.reportOn(t, clock, run.AttemptReport{TaskID: task, Attempt: 0, Status: run.AttemptRunning})
 	first = attemptTimesOf(t, db, tenant, f.r.RunID(), 0)
-	at(t, running, first.LastReportAt, "attempt 0 last_report_at")
-	at(t, running.Add(30*time.Minute), first.NextCheckAt, "attempt 0 next_check_at once running")
+	assertTime(t, running, first.LastReportAt, "attempt 0 last_report_at")
+	assertTime(t, running.Add(30*time.Minute), first.NextCheckAt, "attempt 0 next_check_at once running")
 
 	failed := clock.set(start.Add(2 * time.Minute))
 	f.reportOn(t, clock, run.AttemptReport{TaskID: task, Attempt: 0, Status: run.AttemptFailed,
 		FailureReason: model.FailureReasonOOMKilled})
 	first = attemptTimesOf(t, db, tenant, f.r.RunID(), 0)
-	at(t, failed, first.LastReportAt, "attempt 0 last_report_at once failed")
+	assertTime(t, failed, first.LastReportAt, "attempt 0 last_report_at once failed")
 	assert.Nil(t, first.NextCheckAt, "an ended attempt is never asked about")
 	retry := attemptTimesOf(t, db, tenant, f.r.RunID(), 1)
-	at(t, failed, &retry.DispatchedAt, "attempt 1 dispatched_at")
-	at(t, failed.Add(5*time.Minute), retry.NextCheckAt, "attempt 1 next_check_at")
+	assertTime(t, failed, &retry.DispatchedAt, "attempt 1 dispatched_at")
+	assertTime(t, failed.Add(5*time.Minute), retry.NextCheckAt, "attempt 1 next_check_at")
 
 	asked := clock.set(failed.Add(5 * time.Minute))
 	passOn(t, db, clock, tenant, noRunMetricsWithCancelling{})
 	retry = attemptTimesOf(t, db, tenant, f.r.RunID(), 1)
 	assert.Equal(t, 1, retry.ChecksSent, "the retry was due, so it was asked about")
-	at(t, asked.Add(10*time.Minute), retry.NextCheckAt, "attempt 1 next_check_at once asked")
+	assertTime(t, asked.Add(10*time.Minute), retry.NextCheckAt, "attempt 1 next_check_at once asked")
 
 	cancelled := clock.set(asked.Add(time.Minute))
-	inUoWOn(t, db, clock, func(u *postgres.PostgresUnitOfWork) {
-		r, err := u.Run().LoadRunForUpdate(ctx, tenant, f.r.RunID())
-		require.NoError(t, err)
-		_, err = r.Cancel(ctx, u.TaskCollection(tenant), "alice", "", u.Clock().Now())
-		require.NoError(t, err)
-		require.NoError(t, u.Run().SaveRun(ctx, r))
-	})
+	cancelRunOn(t, db, clock, f.r)
 	retry = attemptTimesOf(t, db, tenant, f.r.RunID(), 1)
-	at(t, cancelled, retry.StopRequestedAt, "attempt 1 stop_requested_at")
-	at(t, cancelled.Add(5*time.Minute), retry.NextCheckAt, "attempt 1 next_check_at once asked to stop")
+	assertTime(t, cancelled, retry.StopRequestedAt, "attempt 1 stop_requested_at")
+	assertTime(t, cancelled.Add(5*time.Minute), retry.NextCheckAt, "attempt 1 next_check_at once asked to stop")
 }
 
 // The attempt 0 a refusal stores, never dispatched, is stored at the refusal's
@@ -266,21 +281,20 @@ func TestOneClock_ARefusedAttemptIsStoredAtRunControllersTime(t *testing.T) {
 	})
 
 	a := attemptTimesOf(t, db, tenant, r.RunID(), 0)
-	at(t, refused, &a.DispatchedAt, "dispatched_at")
-	at(t, refused, a.LastReportAt, "last_report_at")
+	assertTime(t, refused, &a.DispatchedAt, "dispatched_at")
+	assertTime(t, refused, a.LastReportAt, "last_report_at")
 	assert.Nil(t, a.NextCheckAt)
 	row := runTimesOf(t, db, r.RunID())
 	assert.Equal(t, string(run.RunStatusFailed), row.Status, "with its one task refused, the run fails at once")
-	at(t, refused, row.CompletedAt, "completed_at")
+	assertTime(t, refused, row.CompletedAt, "completed_at")
 }
 
 // An attempt is asked about once run-controller's clock reaches its next
 // check, and not a second before; a stop is asked again the same way.
 func TestOneClock_AnAttemptIsDueAtItsNextCheckOnRunControllersClock(t *testing.T) {
-	ctx := context.Background()
 	db := newTestDB(t)
 	tenant := oneNodeSchedule(t, db)
-	clock := clockFrom(t, db, time.Hour)
+	clock := clockFrom(t, db, -time.Hour)
 	start := clock.Now()
 	f := statusFlow{db: db, tenant: tenant, r: startScheduleRunOn(t, db, clock, tenant, "one-clock", model.OperationRun)}
 
@@ -292,13 +306,7 @@ func TestOneClock_AnAttemptIsDueAtItsNextCheckOnRunControllersClock(t *testing.T
 	assert.Equal(t, 1, attemptTimesOf(t, db, tenant, f.r.RunID(), 0).ChecksSent, "at its check, the attempt is asked about")
 
 	cancelled := clock.set(start.Add(6 * time.Minute))
-	inUoWOn(t, db, clock, func(u *postgres.PostgresUnitOfWork) {
-		r, err := u.Run().LoadRunForUpdate(ctx, tenant, f.r.RunID())
-		require.NoError(t, err)
-		_, err = r.Cancel(ctx, u.TaskCollection(tenant), "alice", "", u.Clock().Now())
-		require.NoError(t, err)
-		require.NoError(t, u.Run().SaveRun(ctx, r))
-	})
+	cancelRunOn(t, db, clock, f.r)
 	clock.set(cancelled.Add(5*time.Minute - time.Second))
 	passOn(t, db, clock, tenant, noRunMetricsWithCancelling{})
 	assert.Equal(t, 0, attemptTimesOf(t, db, tenant, f.r.RunID(), 0).ChecksSent, "a second before its check, the stop is not asked again")
@@ -312,7 +320,7 @@ func TestOneClock_AnAttemptIsDueAtItsNextCheckOnRunControllersClock(t *testing.T
 func TestOneClock_ARunStallsFiveMinutesAfterItsLastProgressOnRunControllersClock(t *testing.T) {
 	db := newTestDB(t)
 	tenant := oneNodeSchedule(t, db)
-	clock := clockFrom(t, db, time.Hour)
+	clock := clockFrom(t, db, -time.Hour)
 	start := clock.Now()
 	f := statusFlow{db: db, tenant: tenant, r: startScheduleRunOn(t, db, clock, tenant, "one-clock", model.OperationRun)}
 	// A defect leaves the run's one task undispatched, so nothing is in flight.
@@ -335,7 +343,6 @@ func TestOneClock_ARunStallsFiveMinutesAfterItsLastProgressOnRunControllersClock
 // run-controller's clock. The clock is thirty days behind the database's, so
 // the cancels other tests of the shared database make are never overdue on it.
 func TestOneClock_ACancelIsOverdueFifteenMinutesAfterItOnRunControllersClock(t *testing.T) {
-	ctx := context.Background()
 	db := newTestDB(t)
 	tenant := oneNodeSchedule(t, db)
 	clock := clockFrom(t, db, -30*24*time.Hour)
@@ -343,13 +350,7 @@ func TestOneClock_ACancelIsOverdueFifteenMinutesAfterItOnRunControllersClock(t *
 	f.reportOn(t, clock, run.AttemptReport{TaskID: run.TaskIDFor(tenant, f.r.RunID(), oneClockKey), Attempt: 0,
 		Status: run.AttemptRunning})
 	cancelled := clock.Now()
-	inUoWOn(t, db, clock, func(u *postgres.PostgresUnitOfWork) {
-		r, err := u.Run().LoadRunForUpdate(ctx, tenant, f.r.RunID())
-		require.NoError(t, err)
-		_, err = r.Cancel(ctx, u.TaskCollection(tenant), "alice", "", u.Clock().Now())
-		require.NoError(t, err)
-		require.NoError(t, u.Run().SaveRun(ctx, r))
-	})
+	cancelRunOn(t, db, clock, f.r)
 
 	seen := &cancellingSeen{}
 	clock.set(cancelled.Add(attemptreconcile.CancelOverdueAfter))

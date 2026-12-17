@@ -714,8 +714,15 @@ func inUoWOn(t *testing.T, db *sqlx.DB, clock ports.Clock, fn func(u *postgres.P
 // cancelRun cancels r through its aggregate.
 func cancelRun(t *testing.T, db *sqlx.DB, r *run.Run) {
 	t.Helper()
+	cancelRunOn(t, db, ports.SystemClock{}, r)
+}
+
+// cancelRunOn cancels r through its aggregate, by a run-controller whose clock
+// is clock.
+func cancelRunOn(t *testing.T, db *sqlx.DB, clock ports.Clock, r *run.Run) {
+	t.Helper()
 	ctx := context.Background()
-	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
+	inUoWOn(t, db, clock, func(u *postgres.PostgresUnitOfWork) {
 		loaded, err := u.Run().LoadRunForUpdate(ctx, r.TenantID(), r.RunID())
 		require.NoError(t, err)
 		_, err = loaded.Cancel(ctx, u.TaskCollection(loaded.TenantID()), "user", "", u.Clock().Now())

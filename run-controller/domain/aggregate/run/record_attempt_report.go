@@ -223,7 +223,7 @@ func (r *Run) dispatchNextAttempt(ctx context.Context, tasks TaskCollection, gra
 	dispatchedAt := now
 	if err := tasks.AddAttempts(ctx, []Attempt{{TaskID: taskID, Number: next, JobName: jobName,
 		Status: AttemptDispatched, DispatchedAt: &dispatchedAt, NextCheckIn: NextCheckAfter(AttemptDispatched, 0),
-		Timeout: timeout}}, now); err != nil {
+		Timeout: timeout}}); err != nil {
 		return nil, fmt.Errorf("add attempt %d of task %s: %w", next, taskID, err)
 	}
 	if err := r.moveTask(ctx, tasks, taskID, TaskStatusDispatched, next, now); err != nil {

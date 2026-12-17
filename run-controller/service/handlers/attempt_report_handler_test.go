@@ -168,9 +168,9 @@ func (f *fakeTaskStatusTaskCollection) SaveAttempt(_ context.Context, a run.Atte
 	f.attemptRows[statusAttemptKey{a.TaskID, a.Number}] = a
 	return nil
 }
-func (f *fakeTaskStatusTaskCollection) AddAttempts(ctx context.Context, attempts []run.Attempt, at time.Time) error {
+func (f *fakeTaskStatusTaskCollection) AddAttempts(ctx context.Context, attempts []run.Attempt) error {
 	for _, a := range attempts {
-		if err := f.SaveAttempt(ctx, a, at); err != nil {
+		if err := f.SaveAttempt(ctx, a, time.Time{}); err != nil {
 			return err
 		}
 	}
