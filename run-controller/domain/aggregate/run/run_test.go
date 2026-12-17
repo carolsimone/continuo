@@ -399,6 +399,7 @@ func (f *fakeTaskCollection) LoadAttempt(_ context.Context, id uuid.UUID, attemp
 	a, ok := f.attemptRows[attemptKey{id, attempt}]
 	return a, ok, nil
 }
+
 // FailureReasons returns the reason of each stored failed attempt of the
 // task, in attempt order.
 func (f *fakeTaskCollection) FailureReasons(_ context.Context, id uuid.UUID) ([]model.FailureReason, error) {
@@ -420,7 +421,7 @@ func (f *fakeTaskCollection) FailureReasons(_ context.Context, id uuid.UUID) ([]
 	return out, nil
 }
 
-func (f *fakeTaskCollection) SaveAttempt(_ context.Context, a run.Attempt) error {
+func (f *fakeTaskCollection) SaveAttempt(_ context.Context, a run.Attempt, _ time.Time) error {
 	f.attemptRows[attemptKey{a.TaskID, a.Number}] = a
 	f.saves = append(f.saves, a)
 	return nil
@@ -428,7 +429,7 @@ func (f *fakeTaskCollection) SaveAttempt(_ context.Context, a run.Attempt) error
 
 // AddAttempts stores the attempts as the real adapter inserts them; a second
 // attempt of one number is an error, as the primary key makes it.
-func (f *fakeTaskCollection) AddAttempts(_ context.Context, attempts []run.Attempt) error {
+func (f *fakeTaskCollection) AddAttempts(_ context.Context, attempts []run.Attempt, _ time.Time) error {
 	for _, a := range attempts {
 		k := attemptKey{a.TaskID, a.Number}
 		if _, ok := f.attemptRows[k]; ok {
@@ -493,7 +494,7 @@ func (f *fakeTaskCollection) BeginStop(_ context.Context, runID uuid.UUID, by st
 
 // RequestStops asks the current attempt of each stopping task to stop when it
 // is open, and returns those attempts; with unansweredStops it asks none.
-func (f *fakeTaskCollection) RequestStops(_ context.Context, runID uuid.UUID) ([]run.StopTarget, error) {
+func (f *fakeTaskCollection) RequestStops(_ context.Context, runID uuid.UUID, _ time.Time) ([]run.StopTarget, error) {
 	f.stopRequests = append(f.stopRequests, runID)
 	if f.unansweredStops {
 		return nil, nil
@@ -897,8 +898,8 @@ func TestCancel_MovesTasksInFlightToStoppingAndTheRunToCancelling(t *testing.T) 
 // cancelled with completed_at at the cancel.
 func TestCancel_ARunWithNothingInFlightIsCancelledAtOnce(t *testing.T) {
 	tc := newFakeTaskCollection()
-	r := runningRunWithProjection(t, tc, uuid.New(), uuid.New())
 	now := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)
+	r := dispatchedRun(t, tc, now.Add(-time.Hour), uuid.New(), uuid.New())
 
 	events, err := r.Cancel(context.Background(), tc, "alice", "bad data", now)
 

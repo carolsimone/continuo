@@ -459,7 +459,7 @@ func TestLeaseWaker_SkipsARunThatIsNotRunning(t *testing.T) {
 	cancelByID(t, db, cancelled.tenant, cancelled.r.RunID(), "alice", "not needed")
 	// A cancel ends a run's pending tasks, so only a defect leaves a cancelling
 	// run with a task still waiting.
-	_, err := db.Exec(`UPDATE runs SET status = 'cancelling', cancelled_at = now() WHERE run_id = $1`, stuck.r.RunID())
+	_, err := db.Exec(`UPDATE runs SET status = 'cancelling', cancelled_at = $2 WHERE run_id = $1`, stuck.r.RunID(), time.Now())
 	require.NoError(t, err)
 	cron.report(t, keyA, 0, run.AttemptSucceeded, "")
 	metrics := &leaseMetrics{}
@@ -518,8 +518,8 @@ func TestFailStalled_AWaitBehindAnOlderWaiterGrantedTheNodeIsNotFailed(t *testin
 	cron := lf.cronHoldingTableA(t)
 	older := lf.startSingleNode(t, lf.tableA)
 	younger := lf.startSingleNode(t, lf.tableA)
-	_, err := db.Exec(`UPDATE runs SET last_progress_at = now() - interval '10 minutes' WHERE run_id = $1`,
-		younger.r.RunID())
+	_, err := db.Exec(`UPDATE runs SET last_progress_at = $2 WHERE run_id = $1`,
+		younger.r.RunID(), time.Now().Add(-10*time.Minute))
 	require.NoError(t, err)
 	listed := stalledRunsOf(t, db, lf.tenant, run.StallAfter)
 	require.NotContains(t, listed, younger.r.RunID(), "the cron task holding table_a is in flight")
@@ -588,7 +588,7 @@ func TestAttemptReconcile_GrantsAFreedNodeBeforeItLooksForStalledRuns(t *testing
 // run.StallAfter.
 func waitedTenMinutes(t *testing.T, db *sqlx.DB, runID, taskID uuid.UUID) {
 	t.Helper()
-	_, err := db.Exec(`UPDATE runs SET last_progress_at = now() - interval '10 minutes' WHERE run_id = $1`, runID)
+	_, err := db.Exec(`UPDATE runs SET last_progress_at = $2 WHERE run_id = $1`, runID, time.Now().Add(-10*time.Minute))
 	require.NoError(t, err)
 	_, err = db.Exec(`UPDATE tasks SET lease_wait_since = now() - interval '10 minutes' WHERE task_id = $1`, taskID)
 	require.NoError(t, err)
@@ -674,8 +674,8 @@ func TestAttemptReconcile_GrantsTheWaiterBeyondTheWakersLimitInsteadOfFailingIt(
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM node_leases WHERE tenant_id = $1`, tenant)
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM run_controller_outbox WHERE aggregate_id = ANY($1)`, pq.Array(runIDs))
 	})
-	_, err := db.Exec(`UPDATE runs SET last_progress_at = now() - interval '10 minutes' WHERE run_id = ANY($1)`,
-		pq.Array(runIDs))
+	_, err := db.Exec(`UPDATE runs SET last_progress_at = $2 WHERE run_id = ANY($1)`,
+		pq.Array(runIDs), time.Now().Add(-10*time.Minute))
 	require.NoError(t, err)
 	metrics := &leaseMetrics{}
 	waker := leasewaker.New(scopedUoW(db, tenant), testTaskDefaults, metrics, discardLogger())
@@ -710,7 +710,7 @@ func staleWaitOn(t *testing.T, db *sqlx.DB, tenant, table string, since time.Tim
 	t.Helper()
 	runID, ids := pendingTasks(t, db, tenant, table)
 	waitSince(t, db, ids[table], since)
-	_, err := db.Exec(`UPDATE runs SET last_progress_at = now() - interval '10 minutes' WHERE run_id = $1`, runID)
+	_, err := db.Exec(`UPDATE runs SET last_progress_at = $2 WHERE run_id = $1`, runID, time.Now().Add(-10*time.Minute))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM run_controller_outbox WHERE aggregate_id = $1`, runID)
@@ -777,8 +777,8 @@ func TestFailStalled_AWaitBehindAnOlderWaiterOfACancellingRunIsGranted(t *testin
 	cancellingRun, cancellingTask := staleWaitOn(t, db, tenant, table, since)
 	// A cancel ends a run's pending tasks, so only a defect leaves a cancelling
 	// run with a task still waiting.
-	_, err := db.Exec(`UPDATE runs SET status = 'cancelling', cancelled_at = now(), last_progress_at = now()
-		WHERE run_id = $1`, cancellingRun)
+	_, err := db.Exec(`UPDATE runs SET status = 'cancelling', cancelled_at = $2, last_progress_at = $2
+		WHERE run_id = $1`, cancellingRun, time.Now())
 	require.NoError(t, err)
 	waitingRun, waitingTask := staleWaitOn(t, db, tenant, table, since.Add(time.Minute))
 
@@ -828,10 +828,10 @@ func newGrantFailingQueue(t *testing.T, db *sqlx.DB, idle time.Duration) grantFa
 	})
 	since := time.Now().UTC().Add(-time.Hour)
 	q.headRun, q.headTask = staleWaitOn(t, db, q.tenant, q.table, since)
-	_, err := db.Exec(`INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status) VALUES ((SELECT tenant_id FROM tasks WHERE task_id = $1), $1, 0, $2, 'failed')`, q.headTask, q.table)
+	_, err := db.Exec(`INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at) VALUES ((SELECT tenant_id FROM tasks WHERE task_id = $1), $1, 0, $2, 'failed', $3)`, q.headTask, q.table, time.Now())
 	require.NoError(t, err)
-	_, err = db.Exec(`UPDATE runs SET last_progress_at = now() - make_interval(secs => $2::float8) WHERE run_id = $1`,
-		q.headRun, idle.Seconds())
+	_, err = db.Exec(`UPDATE runs SET last_progress_at = $2 WHERE run_id = $1`,
+		q.headRun, time.Now().Add(-idle))
 	require.NoError(t, err)
 	q.nextRun, q.nextTask = staleWaitOn(t, db, q.tenant, q.table, since.Add(time.Minute))
 	return q

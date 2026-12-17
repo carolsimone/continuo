@@ -37,22 +37,22 @@ type TaskCollection interface {
 	LoadAttempt(ctx context.Context, taskID uuid.UUID, attempt int32) (Attempt, bool, error)
 
 	// SaveAttempt inserts the attempt or replaces the stored one with the same
-	// (task, number). A new attempt with no DispatchedAt is stamped with the
-	// database clock; a stored dispatch time is never changed. The attempt's
-	// last report time is the database clock and never moves backwards. Its
-	// next check is NextCheckIn after the database clock when that is set,
-	// unchanged when it is not, and cleared once the attempt is final.
-	SaveAttempt(ctx context.Context, a Attempt) error
+	// (task, number), at at, run-controller's time of the save. A new attempt
+	// is stored with its DispatchedAt, which it must carry; a stored dispatch
+	// time is never changed. The attempt's last report time is at and never
+	// moves backwards. Its next check is NextCheckIn after at when that is
+	// set, unchanged when it is not, and cleared once the attempt is final.
+	SaveAttempt(ctx context.Context, a Attempt, at time.Time) error
 
 	// FailureReasons returns the failure reason of every failed attempt of
 	// the task, in attempt order, as the transaction sees them (an attempt
 	// SaveAttempt just stored as failed included).
 	FailureReasons(ctx context.Context, taskID uuid.UUID) ([]model.FailureReason, error)
 
-	// AddAttempts inserts the attempts run-controller has just dispatched, in one
-	// statement: each with its DispatchedAt (the database clock when nil), no
-	// report yet, and its first check NextCheckIn after the database clock.
-	AddAttempts(ctx context.Context, attempts []Attempt) error
+	// AddAttempts inserts the attempts run-controller has just dispatched at
+	// at, its own time, in one statement: each with its DispatchedAt, which it
+	// must carry, no report yet, and its first check NextCheckIn after at.
+	AddAttempts(ctx context.Context, attempts []Attempt, at time.Time) error
 
 	// HasFailed reports whether any task in the given run ended FAILED or
 	// CANCELLED — a terminal unsuccessful task. Pending and running tasks do
@@ -160,11 +160,11 @@ type TaskCollection interface {
 	GrantableWaits(ctx context.Context, runID uuid.UUID) ([]LeaseWait, error)
 
 	// RequestStops asks the current attempt of each stopping task of the
-	// given run to stop, when that attempt is open (dispatched, queued or
-	// running): it is stamped stop_requested_at with the database clock, its
-	// re-send count restarts at 0 and its next check is NextStopCheckAfter(0)
-	// after the database clock. It returns those attempts.
-	RequestStops(ctx context.Context, runID uuid.UUID) ([]StopTarget, error)
+	// given run to stop at at, run-controller's time of the cancel, when that
+	// attempt is open (dispatched, queued or running): its stop is requested
+	// at at, its re-send count restarts at 0 and its next check is
+	// NextStopCheckAfter(0) after at. It returns those attempts.
+	RequestStops(ctx context.Context, runID uuid.UUID, at time.Time) ([]StopTarget, error)
 }
 
 // TaskAttemptState is one task as an attempt report or a lease grant reads it:

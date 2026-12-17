@@ -249,11 +249,11 @@ func insertAttemptRow(t testing.TB, db *sqlx.DB, row storedAttempt) {
 	t.Helper()
 	_, err := db.Exec(`
 		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, started_at, finished_at, execution_seconds,
-		                           error_message, log_s3_key, run_results_uri, failure_class, failure_reason)
-		VALUES ((SELECT tenant_id FROM tasks WHERE task_id = $1), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		                           error_message, log_s3_key, run_results_uri, failure_class, failure_reason, dispatched_at)
+		VALUES ((SELECT tenant_id FROM tasks WHERE task_id = $1), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		row.TaskID, row.Attempt, fmt.Sprintf("job-%s-%d", row.TaskID.String()[:8], row.Attempt), row.Status,
 		row.StartedAt, row.FinishedAt, row.ExecutionSeconds,
-		row.ErrorMessage, row.LogS3Key, row.RunResultsURI, row.FailureClass, row.FailureReason)
+		row.ErrorMessage, row.LogS3Key, row.RunResultsURI, row.FailureClass, row.FailureReason, time.Now())
 	require.NoError(t, err)
 }
 
@@ -678,8 +678,8 @@ func TestNodeRunRepository_ListNodes_ExactTableMatch(t *testing.T) {
 func historyTask(t *testing.T, db *sqlx.DB, tenant, project, schema, table string) {
 	t.Helper()
 	runID := uuid.New()
-	_, err := db.Exec(`INSERT INTO runs (tenant_id, run_id, schedule_name, status, operation)
-		VALUES ($1, $2, 'history', 'succeeded', 'run')`, tenant, runID)
+	_, err := db.Exec(`INSERT INTO runs (tenant_id, run_id, schedule_name, status, operation, created_at)
+		VALUES ($1, $2, 'history', 'succeeded', 'run', $3)`, tenant, runID, time.Now())
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO tasks (tenant_id, task_id, run_id, project_name, schema_name, table_name,
 	                                    job_name, status, max_retries, operation, node_key)

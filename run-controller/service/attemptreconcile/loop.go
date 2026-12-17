@@ -79,12 +79,15 @@ func (l *Loop) Run(ctx context.Context, interval time.Duration) {
 // cancelling run whose stops are unanswered, runs beforeStall and then fails
 // every stalled run, or grants its waiting tasks their free nodes, and sets
 // the cancelling gauges, each question and stall check in a transaction of its
-// own under the tenant of its attempt or run. A failed beforeStall is logged
+// own under the tenant of its attempt or run. Each scan, lock and check reads
+// run-controller's clock as it runs, and compares only the times run-controller
+// wrote on that clock. A failed beforeStall is logged
 // and the stall scan still runs. Two passes at once cost at most a repeated
 // question, which execution-controller answers twice.
 func (l *Loop) Pass(ctx context.Context) error {
-	reader := l.newUoW().Attempts()
-	due, err := reader.DueAttempts(ctx, DueLimit)
+	u := l.newUoW()
+	reader := u.Attempts()
+	due, err := reader.DueAttempts(ctx, u.Clock().Now(), DueLimit)
 	if err != nil {
 		return err
 	}
@@ -94,12 +97,12 @@ func (l *Loop) Pass(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
-	stops, err := reader.DueStops(ctx, StopLimit)
+	stops, err := reader.DueStops(ctx, u.Clock().Now(), StopLimit)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
 	l.runBeforeStall(ctx)
-	stalled, err := reader.StalledRuns(ctx, run.StallAfter, StalledLimit)
+	stalled, err := reader.StalledRuns(ctx, u.Clock().Now(), run.StallAfter, StalledLimit)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -113,7 +116,7 @@ func (l *Loop) Pass(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
-	total, overdue, err := reader.CountCancelling(ctx, CancelOverdueAfter)
+	total, overdue, err := reader.CountCancelling(ctx, u.Clock().Now(), CancelOverdueAfter)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -136,12 +139,13 @@ func (l *Loop) runBeforeStall(ctx context.Context) {
 // next check to its next window, both under the attempt's tenant.
 func (l *Loop) ask(ctx context.Context, key repository.AttemptKey) error {
 	return l.inTx(ctx, func(u uow.UnitOfWork) error {
-		q, found, err := u.Attempts().LockQuestion(ctx, key)
+		now := u.Clock().Now()
+		q, found, err := u.Attempts().LockQuestion(ctx, key, now)
 		if err != nil || !found {
 			return err
 		}
 		dispatch, next := q.Dispatch(l.tasks)
-		if err := u.Attempts().MarkQuestioned(ctx, key, next); err != nil {
+		if err := u.Attempts().MarkQuestioned(ctx, key, now, next); err != nil {
 			return err
 		}
 		if err := u.Outbox().Append(ctx, []run.DomainEvent{dispatch}, uuid.Nil); err != nil {
@@ -159,13 +163,14 @@ func (l *Loop) ask(ctx context.Context, key repository.AttemptKey) error {
 // is also logged as an error, with the attempts it waits for.
 func (l *Loop) resendStop(ctx context.Context, ref repository.RunRef) error {
 	return l.inTx(ctx, func(u uow.UnitOfWork) error {
-		q, found, err := u.Attempts().LockStops(ctx, ref)
+		now := u.Clock().Now()
+		q, found, err := u.Attempts().LockStops(ctx, ref, now)
 		if err != nil || !found {
 			return err
 		}
 		for _, t := range q.Attempts {
 			key := repository.AttemptKey{TenantID: ref.TenantID, TaskID: t.TaskID, Attempt: t.Attempt}
-			if err := u.Attempts().MarkQuestioned(ctx, key, run.NextStopCheckAfter(t.ChecksSent+1)); err != nil {
+			if err := u.Attempts().MarkQuestioned(ctx, key, now, run.NextStopCheckAfter(t.ChecksSent+1)); err != nil {
 				return err
 			}
 		}
@@ -173,7 +178,7 @@ func (l *Loop) resendStop(ctx context.Context, ref repository.RunRef) error {
 			return fmt.Errorf("append the cancel of run %s again: %w", ref.RunID, err)
 		}
 		waiting := stopTargets(q.Attempts)
-		if waited := u.Clock().Now().Sub(q.CancelledAt); waited > CancelOverdueAfter {
+		if waited := now.Sub(q.CancelledAt); waited > CancelOverdueAfter {
 			l.logger.Error("A cancelling run is still waiting for attempts to stop", "tenant_id", ref.TenantID,
 				"run_id", ref.RunID, "schedule_name", q.ScheduleName, "waiting", waited.String(), "attempts", waiting)
 			return nil

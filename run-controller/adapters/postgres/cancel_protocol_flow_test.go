@@ -65,7 +65,7 @@ func (f statusFlow) stopRequested(t *testing.T, key string, n int32) bool {
 // A cancel of a run with an attempt in flight saves the run cancelling, with
 // no completed_at, its task in flight stopping, its pending tasks cancelled
 // and counted terminal, and the stop of the running attempt requested, due
-// five minutes after the database clock; it writes one outbox row.
+// five minutes after the cancel; it writes one outbox row.
 func TestCancel_SavesTheRunCancellingWithItsStoppingTasksAndRequestedStops(t *testing.T) {
 	db := newTestDB(t)
 	tenant := storeFailureSchedule(t, db)

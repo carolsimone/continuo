@@ -23,9 +23,9 @@ func readRun(t *testing.T, db *sqlx.DB, tenant, scheduleName string, releaseID *
 	t.Helper()
 	runID := uuid.New()
 	_, err := db.Exec(`
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status, release_id, promotion_seq, completed_at)
-		VALUES ($7, $1, $2, $3, $4, $5, CASE WHEN $6 THEN now() END)`,
-		runID, scheduleName, status, releaseID, promotionSeq, completed, tenant)
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, release_id, promotion_seq, completed_at, created_at)
+		VALUES ($7, $1, $2, $3, $4, $5, CASE WHEN $6 THEN $8::timestamptz END, $8)`,
+		runID, scheduleName, status, releaseID, promotionSeq, completed, tenant, time.Now())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = db.Exec(`DELETE FROM runs WHERE run_id = $1`, runID)

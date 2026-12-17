@@ -45,9 +45,9 @@ func (p plantedFailureTexts) PlantAttempt(t *testing.T, tenantID string, runID u
 		ON CONFLICT (tenant_id, task_id) DO NOTHING`, tenantID, a.Ref.TaskID, runID)
 	require.NoError(t, err)
 	_, err = p.tx.Exec(`
-		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, error_message, log_s3_key, run_results_uri)
-		VALUES ($1, $2, $3, 'job', $4, NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''))`,
-		tenantID, a.Ref.TaskID, a.Ref.Attempt, string(a.Status), a.Text.Message, a.Text.LogKey, a.Text.RunResultsURI)
+		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, error_message, log_s3_key, run_results_uri, dispatched_at)
+		VALUES ($1, $2, $3, 'job', $4, NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), $8)`,
+		tenantID, a.Ref.TaskID, a.Ref.Attempt, string(a.Status), a.Text.Message, a.Text.LogKey, a.Text.RunResultsURI, time.Now())
 	require.NoError(t, err)
 }
 

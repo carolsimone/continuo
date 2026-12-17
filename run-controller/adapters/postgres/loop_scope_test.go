@@ -52,18 +52,18 @@ type scopedAttempts struct {
 	tenants []string
 }
 
-func (a scopedAttempts) DueAttempts(ctx context.Context, limit int) ([]repository.AttemptKey, error) {
-	all, err := a.AttemptRepository.DueAttempts(ctx, limit)
+func (a scopedAttempts) DueAttempts(ctx context.Context, now time.Time, limit int) ([]repository.AttemptKey, error) {
+	all, err := a.AttemptRepository.DueAttempts(ctx, now, limit)
 	return keep(all, func(k repository.AttemptKey) string { return k.TenantID }, a.tenants), err
 }
 
-func (a scopedAttempts) StalledRuns(ctx context.Context, idle time.Duration, limit int) ([]repository.RunRef, error) {
-	all, err := a.AttemptRepository.StalledRuns(ctx, idle, limit)
+func (a scopedAttempts) StalledRuns(ctx context.Context, now time.Time, idle time.Duration, limit int) ([]repository.RunRef, error) {
+	all, err := a.AttemptRepository.StalledRuns(ctx, now, idle, limit)
 	return keep(all, func(r repository.RunRef) string { return r.TenantID }, a.tenants), err
 }
 
-func (a scopedAttempts) DueStops(ctx context.Context, limit int) ([]repository.RunRef, error) {
-	all, err := a.AttemptRepository.DueStops(ctx, limit)
+func (a scopedAttempts) DueStops(ctx context.Context, now time.Time, limit int) ([]repository.RunRef, error) {
+	all, err := a.AttemptRepository.DueStops(ctx, now, limit)
 	return keep(all, func(r repository.RunRef) string { return r.TenantID }, a.tenants), err
 }
 

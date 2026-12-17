@@ -24,8 +24,8 @@ func newSchemaTaskOf(t *testing.T, db *sqlx.DB, tenant string) uuid.UUID {
 	t.Helper()
 	scheduleID, taskID := uuid.New(), uuid.New()
 	_, err := db.Exec(`
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status)
-		VALUES ($3, $1, $2, 'running')`, scheduleID, "schema-"+scheduleID.String(), tenant)
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at)
+		VALUES ($3, $1, $2, 'running', $4)`, scheduleID, "schema-"+scheduleID.String(), tenant, time.Now())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = db.Exec(`DELETE FROM runs WHERE run_id = $1`, scheduleID)
@@ -39,8 +39,8 @@ func newSchemaTaskOf(t *testing.T, db *sqlx.DB, tenant string) uuid.UUID {
 
 func insertAttempt(db *sqlx.DB, taskID uuid.UUID, attempt int, status string) error {
 	_, err := db.Exec(`
-		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status)
-		VALUES ((SELECT tenant_id FROM tasks WHERE task_id = $1), $1, $2, $3, $4)`, taskID, attempt, "job-name", status)
+		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at)
+		VALUES ((SELECT tenant_id FROM tasks WHERE task_id = $1), $1, $2, $3, $4, $5)`, taskID, attempt, "job-name", status, time.Now())
 	return err
 }
 
@@ -64,8 +64,8 @@ func TestTaskAttemptsSchema_AnAttemptNeedsItsTask(t *testing.T) {
 	db := newTestDB(t)
 
 	_, err := db.Exec(`
-		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status)
-		VALUES ('default', $1, 0, 'job-name', 'running')`, uuid.New())
+		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at)
+		VALUES ('default', $1, 0, 'job-name', 'running', $2)`, uuid.New(), time.Now())
 
 	require.Error(t, err)
 	assert.Equal(t, "23503", pqCode(t, err))
@@ -82,25 +82,19 @@ func TestTaskAttemptsSchema_AttemptIsNeverNegative(t *testing.T) {
 	assert.Equal(t, "23514", pqCode(t, err))
 }
 
-// An attempt inserted with only its identity is stamped dispatched by the
-// database clock, has sent no check and is not yet due; the due index covers
-// the three open statuses.
+// An attempt inserted with only its identity and its dispatch time has sent no
+// check and is not yet due; the due index covers the three open statuses.
 func TestTaskAttemptsSchema_DefaultsAndTheDueIndex(t *testing.T) {
 	db := newTestDB(t)
 	taskID := newSchemaTask(t, db)
 	require.NoError(t, insertAttempt(db, taskID, 0, "dispatched"))
 
 	var row struct {
-		DispatchedAt *time.Time `db:"dispatched_at"`
-		ChecksSent   int        `db:"checks_sent"`
-		NextCheckAt  *time.Time `db:"next_check_at"`
-		DBNow        time.Time  `db:"db_now"`
+		ChecksSent  int        `db:"checks_sent"`
+		NextCheckAt *time.Time `db:"next_check_at"`
 	}
 	require.NoError(t, db.Get(&row, `
-		SELECT dispatched_at, checks_sent, next_check_at, now() AS db_now
-		FROM task_attempts WHERE task_id = $1 AND attempt = 0`, taskID))
-	require.NotNil(t, row.DispatchedAt)
-	assert.WithinDuration(t, row.DBNow, *row.DispatchedAt, 5*time.Second)
+		SELECT checks_sent, next_check_at FROM task_attempts WHERE task_id = $1 AND attempt = 0`, taskID))
 	assert.Zero(t, row.ChecksSent)
 	assert.Nil(t, row.NextCheckAt)
 

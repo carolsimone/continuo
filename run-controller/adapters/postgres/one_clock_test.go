@@ -371,7 +371,7 @@ func TestOneClock_TheDatabaseStampsNoTimeOfARunOrAnAttempt(t *testing.T) {
 
 	runID := uuid.New()
 	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM runs WHERE run_id = $1`, runID) })
-	_, err := db.Exec(`INSERT INTO runs (tenant_id, run_id, schedule_name, status) VALUES ($1, $2, 'one-clock', 'pending')`,
+	_, err := db.Exec(`INSERT INTO runs (tenant_id, run_id, schedule_name, status) VALUES ($1, $2, 'one-clock', 'succeeded')`,
 		tenant, runID)
 	assertNotNullViolation(t, err, "created_at")
 

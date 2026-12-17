@@ -25,8 +25,8 @@ func insertOutageRun(t *testing.T, db *sqlx.DB, tenant string, rebuildOf map[top
 	t.Helper()
 	runID := uuid.New()
 	_, err := db.Exec(`
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status)
-		VALUES ($1, $2, $3, 'running')`, tenant, runID, "outages-"+runID.String()[:8])
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at)
+		VALUES ($1, $2, $3, 'running', $4)`, tenant, runID, "outages-"+runID.String()[:8], time.Now())
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM runs WHERE tenant_id = $1 AND run_id = $2`, tenant, runID) })
 	for key, seed := range rebuildOf {

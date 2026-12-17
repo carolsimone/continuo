@@ -50,7 +50,7 @@ func runStatusOf(t *testing.T, runID string) string {
 // attempt would, and releases its tasks' node leases.
 func endCancelled(t *testing.T, runID string) {
 	t.Helper()
-	_, err := runControllerDB.Exec(`UPDATE runs SET status = 'cancelled', completed_at = now() WHERE run_id = $1`, runID)
+	_, err := runControllerDB.Exec(`UPDATE runs SET status = 'cancelled', completed_at = $2 WHERE run_id = $1`, runID, time.Now())
 	require.NoError(t, err)
 	releaseLeasesOf(t, runControllerDB, uuid.MustParse(runID))
 }
@@ -162,7 +162,7 @@ func TestStartRun_ARefusedCallStoresNothing(t *testing.T) {
 func TestStartRun_TheSameRequestIDInTwoTenantsIsTwoRuns(t *testing.T) {
 	ctx := context.Background()
 	other := newEdgeTenant(t, runControllerDB)
-	_, err := runControllerDB.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE tenant_id = $1 AND run_id = $2`, other.id, other.runID)
+	_, err := runControllerDB.Exec(`UPDATE runs SET status = 'failed', completed_at = $3 WHERE tenant_id = $1 AND run_id = $2`, other.id, other.runID, time.Now())
 	require.NoError(t, err)
 	releaseLeasesOf(t, runControllerDB, other.runID)
 	const schedule = "rs-two-tenants"

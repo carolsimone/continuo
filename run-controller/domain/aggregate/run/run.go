@@ -445,7 +445,8 @@ func (c changeSet) IsPlannedDirty() bool           { return c.plannedDirty }
 // order, with its spec and its node's timeout (TaskTimeout). The run records
 // the plan: planned_at, the total task count, the inherited, refused and
 // skipped tasks as terminal, init status completed, status running,
-// started_at and its progress clock. A plan without a pending task leaves
+// started_at and its progress clock. It starts, and is planned, at now, or at
+// its creation when now is before it (startTime). A plan without a pending task leaves
 // nothing to run, so the run finalizes succeeded at once; a plan whose every
 // task it would run was refused or skipped finalizes failed at once.
 //
@@ -569,10 +570,10 @@ func (r *Run) Start(
 	total := num.ClampInt32(len(built))
 	r.totalTaskCount = &total
 	r.terminalTaskCount = terminal
-	planned := now
+	started := r.startTime(now)
+	planned := started
 	r.plannedAt = &planned
 	r.status = RunStatusRunning
-	started := now
 	r.startedAt = &started
 	r.changes.totalTaskCountDirty = true
 	r.changes.terminalTaskCountDirty = true
@@ -621,20 +622,20 @@ type refusedTask struct {
 
 // refuse stores attempt 0 of each refused task, in the order given: failed in
 // the class of its refusal, naming the refusal as its reason and the task's
-// plan reason as its error message, never dispatched and finished at now. It
-// records a TaskRefused for each.
+// plan reason as its error message, never dispatched, stored and finished at
+// now. It records a TaskRefused for each.
 func (r *Run) refuse(ctx context.Context, tasks TaskCollection, refusals []refusedTask, now time.Time) ([]DomainEvent, error) {
 	events := make([]DomainEvent, 0, len(refusals))
 	for _, rt := range refusals {
 		reason, class := string(rt.reason), string(rt.reason.Class())
-		finished := now
+		stored, finished := now, now
 		a := Attempt{TaskID: rt.task.TaskID, Number: 0, JobName: rt.task.JobName, Status: AttemptFailed,
-			FailureClass: &class, FailureReason: &reason, FinishedAt: &finished}
+			FailureClass: &class, FailureReason: &reason, DispatchedAt: &stored, FinishedAt: &finished}
 		if rt.task.PlanReason != "" {
 			detail := rt.task.PlanReason
 			a.ErrorMessage = &detail
 		}
-		if err := tasks.SaveAttempt(ctx, a); err != nil {
+		if err := tasks.SaveAttempt(ctx, a, now); err != nil {
 			return nil, fmt.Errorf("store the refused attempt of %s: %w", rt.task.NodeKey, err)
 		}
 		events = append(events, TaskRefused{ID: r.runID, TenantID: r.tenantID, TaskID: rt.task.TaskID,
@@ -654,7 +655,8 @@ func (r *Run) refuse(ctx context.Context, tasks TaskCollection, refusals []refus
 // With a task stopping, r becomes cancelling: it stays active, starts nothing
 // more, and ends cancelled on the report that ends its last task
 // (RecordAttemptReport). With nothing in flight, r ends cancelled at once,
-// completed at now, and RunFinalized is recorded with it.
+// completed at now or, when now is before r's start, at its start (endTime),
+// and RunFinalized is recorded with it.
 //
 // Cancel refuses a run that has ended (ErrAlreadyTerminal) and a run that is
 // already cancelling (ErrAlreadyCancelling), before it touches a task. It
@@ -678,7 +680,7 @@ func (r *Run) Cancel(
 		return nil, fmt.Errorf("stop the tasks of run %s: %w", r.runID, err)
 	}
 	if counts.Stopping > 0 {
-		targets, err := tasks.RequestStops(ctx, r.runID)
+		targets, err := tasks.RequestStops(ctx, r.runID, now)
 		if err != nil {
 			return nil, fmt.Errorf("ask the attempts of run %s to stop: %w", r.runID, err)
 		}
@@ -714,7 +716,7 @@ func (r *Run) Cancel(
 	// The cancel path persists the run through cancelDirty (Changes), which
 	// writes completed_at with the status; completedDirty stays clear.
 	r.status = RunStatusCancelled
-	completedAt := now
+	completedAt := r.endTime(now)
 	r.completedAt = &completedAt
 	return append(events, RunFinalized{ID: r.runID, Name: r.scheduleName, Outcome: RunStatusCancelled}), nil
 }
@@ -817,7 +819,7 @@ func (r *Run) dispatchAttemptZero(ctx context.Context, tasks TaskCollection, rea
 		attempts = append(attempts, firstAttempt(t.taskID, t.jobName, &at, timeout))
 		events = append(events, r.dispatchEvent(t.taskID, 0, t.node, t.jobName, t.spec, timeout))
 	}
-	if err := tasks.AddAttempts(ctx, attempts); err != nil {
+	if err := tasks.AddAttempts(ctx, attempts, now); err != nil {
 		return nil, fmt.Errorf("add the first attempts of %d ready tasks: %w", len(attempts), err)
 	}
 	return events, nil
@@ -896,9 +898,38 @@ func (r *Run) MarkDispatchTerminal(benign bool, failure RunFailureReason, reason
 	return append(evts, side), nil
 }
 
+// startTime is when a run started at now on run-controller's clock starts: now,
+// or its creation when now is before it, as a replica whose clock is behind
+// the one that created the run reads.
+func (r *Run) startTime(now time.Time) time.Time {
+	return latest(now, r.createdAt)
+}
+
+// endTime is when a run ended at now on run-controller's clock ends: now, or
+// its start (its creation when it never started) when now is before it, as a
+// replica whose clock is behind the one that started the run reads. So a run's
+// creation, start and end never go backwards, as the runs table checks.
+func (r *Run) endTime(now time.Time) time.Time {
+	if r.startedAt != nil {
+		return latest(now, r.createdAt, *r.startedAt)
+	}
+	return latest(now, r.createdAt)
+}
+
+// latest returns the latest of times.
+func latest(first time.Time, rest ...time.Time) time.Time {
+	out := first
+	for _, t := range rest {
+		if t.After(out) {
+			out = t
+		}
+	}
+	return out
+}
+
 func (r *Run) finalize(outcome RunStatus, now time.Time) []DomainEvent {
 	r.status = outcome
-	completedAt := now
+	completedAt := r.endTime(now)
 	r.completedAt = &completedAt
 	r.changes.statusDirty = true
 	r.changes.completedDirty = true

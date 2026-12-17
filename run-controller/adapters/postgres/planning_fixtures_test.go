@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/identity"
@@ -177,10 +178,10 @@ func succeedWithAttempts(tb testing.TB, db *sqlx.DB, runID uuid.UUID) {
 	_, err := db.Exec(`UPDATE tasks SET status = 'succeeded' WHERE run_id = $1`, runID)
 	require.NoError(tb, err)
 	_, err = db.Exec(`
-		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, started_at, finished_at, execution_seconds)
-		SELECT tenant_id, task_id, 0, job_name, 'succeeded', now(), now(), 1 + row_number() OVER (ORDER BY node_key)
+		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at, started_at, finished_at, execution_seconds)
+		SELECT tenant_id, task_id, 0, job_name, 'succeeded', $2, $2, $2, 1 + row_number() OVER (ORDER BY node_key)
 		FROM tasks WHERE run_id = $1
 		ON CONFLICT (tenant_id, task_id, attempt) DO UPDATE SET status = EXCLUDED.status, started_at = EXCLUDED.started_at,
-			finished_at = EXCLUDED.finished_at, execution_seconds = EXCLUDED.execution_seconds, next_check_at = NULL`, runID)
+			finished_at = EXCLUDED.finished_at, execution_seconds = EXCLUDED.execution_seconds, next_check_at = NULL`, runID, time.Now())
 	require.NoError(tb, err)
 }

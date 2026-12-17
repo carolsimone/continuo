@@ -101,7 +101,7 @@ func (r *RunRepository) SaveRun(ctx context.Context, rn *run.Run) error {
 		if at == nil {
 			return fmt.Errorf("cancel save: aggregate marked cancel-dirty without a cancelled_at")
 		}
-		if err := r.CancelTx(ctx, r.tx, rn.TenantID(), rn.RunID(), rn.Status(), by, reason, *at); err != nil {
+		if err := r.CancelTx(ctx, r.tx, rn.TenantID(), rn.RunID(), rn.Status(), by, reason, *at, rn.CompletedAt()); err != nil {
 			if errors.Is(err, ErrRunNotCancellable) {
 				return run.ErrAlreadyTerminal
 			}
@@ -140,10 +140,11 @@ func (r *RunRepository) SaveRun(ctx context.Context, rn *run.Run) error {
 		v := string(rn.Status())
 		fields.Status = &v
 	}
-	// A completed transition stamps completed_at = NOW() alongside the new
-	// status, and the reason a run failed without a failed task.
+	// A completed transition writes the run's completed_at, on run-controller's
+	// clock, alongside the new status, and the reason a run failed without a
+	// failed task.
 	if ch.IsCompletedDirty() {
-		fields.CompletedAtNow = true
+		fields.CompletedAt = rn.CompletedAt()
 		if reason := rn.FailureReason(); reason != nil {
 			v := string(*reason)
 			fields.FailureReason = &v

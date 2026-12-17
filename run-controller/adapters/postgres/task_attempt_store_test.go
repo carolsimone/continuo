@@ -38,8 +38,8 @@ func newRunWithTasks(t *testing.T, db *sqlx.DB, n int) (uuid.UUID, []uuid.UUID) 
 	t.Helper()
 	scheduleID := uuid.New()
 	_, err := db.Exec(`
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status)
-		VALUES ('default', $1, $2, 'running')`, scheduleID, "attempts-"+scheduleID.String())
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at)
+		VALUES ('default', $1, $2, 'running', $3)`, scheduleID, "attempts-"+scheduleID.String(), time.Now())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = db.Exec(`DELETE FROM runs WHERE run_id = $1`, scheduleID)
@@ -90,7 +90,7 @@ func TestTaskAttempts_SaveThenLoadRoundTripsEveryField(t *testing.T) {
 	}
 
 	attemptTx(t, db, func(ctx context.Context, _ *sqlx.Tx, tasks run.TaskCollection) {
-		require.NoError(t, tasks.SaveAttempt(ctx, want))
+		require.NoError(t, tasks.SaveAttempt(ctx, want, *at(5)))
 
 		got, found, err := tasks.LoadAttempt(ctx, ids[0], 1)
 		require.NoError(t, err)
@@ -131,10 +131,15 @@ func TestAttemptRepository_StoresTheDependentsCheckFindings(t *testing.T) {
 	}
 	none := &seedreload.Findings{DropSemantics: "restrict", Completeness: "partial"}
 
+	saved := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+
 	attemptTx(t, db, func(ctx context.Context, tx *sqlx.Tx, tasks run.TaskCollection) {
-		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], Number: 0, JobName: "job-0", Status: run.AttemptSucceeded, DependentsCheck: findings}))
-		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], Number: 1, JobName: "job-1", Status: run.AttemptFailed, DependentsCheck: none}))
-		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[1], Number: 0, JobName: "job-0", Status: run.AttemptRunning}))
+		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], Number: 0, JobName: "job-0", Status: run.AttemptSucceeded,
+			DispatchedAt: &saved, DependentsCheck: findings}, saved))
+		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], Number: 1, JobName: "job-1", Status: run.AttemptFailed,
+			DispatchedAt: &saved, DependentsCheck: none}, saved))
+		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[1], Number: 0, JobName: "job-0", Status: run.AttemptRunning,
+			DispatchedAt: &saved}, saved))
 
 		got, found, err := tasks.LoadAttempt(ctx, ids[0], 0)
 		require.NoError(t, err)
@@ -157,7 +162,8 @@ func TestAttemptRepository_StoresTheDependentsCheckFindings(t *testing.T) {
 }
 
 // A second save of the same (task, attempt) replaces the facts, keeps the
-// first dispatch time and never moves last_report_at backwards.
+// first dispatch time and never moves last_report_at backwards; each save
+// stamps last_report_at with its own time.
 func TestTaskAttempts_SaveReplacesTheRowAndKeepsItsDispatchTime(t *testing.T) {
 	db := newTestDB(t)
 	_, ids := newRunWithTasks(t, db, 1)
@@ -168,21 +174,19 @@ func TestTaskAttempts_SaveReplacesTheRowAndKeepsItsDispatchTime(t *testing.T) {
 		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{
 			TaskID: ids[0], Number: 0, JobName: "job-a", Status: run.AttemptRunning,
 			DispatchedAt: &first, ErrorMessage: ptr("first"), LogS3Key: ptr("logs/first"),
-		}))
+		}, first))
 		var reported time.Time
 		require.NoError(t, tx.Get(&reported, `SELECT last_report_at FROM task_attempts WHERE task_id = $1`, ids[0]))
-		var dbNow time.Time
-		require.NoError(t, tx.Get(&dbNow, `SELECT now()`))
-		assert.True(t, dbNow.Equal(reported), "last_report_at is the database clock")
+		assert.True(t, first.Equal(reported), "last_report_at is the save's time: %v", reported)
 
-		future := dbNow.Add(time.Hour)
+		future := later.Add(time.Hour)
 		_, err := tx.Exec(`UPDATE task_attempts SET last_report_at = $2 WHERE task_id = $1`, ids[0], future)
 		require.NoError(t, err)
 
 		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{
 			TaskID: ids[0], Number: 0, JobName: "job-b", Status: run.AttemptFailed,
 			DispatchedAt: &later, ErrorMessage: ptr("second"), ExitCode: ptr(int32(1)),
-		}))
+		}, later))
 
 		got, found, err := tasks.LoadAttempt(ctx, ids[0], 0)
 		require.NoError(t, err)
@@ -206,37 +210,41 @@ func TestTaskAttempts_SaveClearsTheNextCheckOnlyOnceFinal(t *testing.T) {
 	db := newTestDB(t)
 	_, ids := newRunWithTasks(t, db, 1)
 
+	at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+
 	attemptTx(t, db, func(ctx context.Context, tx *sqlx.Tx, tasks run.TaskCollection) {
-		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], JobName: "job-a", Status: run.AttemptDispatched}))
-		_, err := tx.Exec(`UPDATE task_attempts SET next_check_at = now() + interval '1 minute' WHERE task_id = $1`, ids[0])
+		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], JobName: "job-a", Status: run.AttemptDispatched,
+			DispatchedAt: &at}, at))
+		_, err := tx.Exec(`UPDATE task_attempts SET next_check_at = $2 WHERE task_id = $1`, ids[0], at.Add(time.Minute))
 		require.NoError(t, err)
 
-		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], JobName: "job-a", Status: run.AttemptRunning}))
+		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], JobName: "job-a", Status: run.AttemptRunning,
+			DispatchedAt: &at}, at))
 		var due *time.Time
 		require.NoError(t, tx.Get(&due, `SELECT next_check_at FROM task_attempts WHERE task_id = $1`, ids[0]))
 		assert.NotNil(t, due, "a running attempt keeps its next check")
 
-		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], JobName: "job-a", Status: run.AttemptSucceeded}))
+		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], JobName: "job-a", Status: run.AttemptSucceeded,
+			DispatchedAt: &at}, at))
 		require.NoError(t, tx.Get(&due, `SELECT next_check_at FROM task_attempts WHERE task_id = $1`, ids[0]))
 		assert.Nil(t, due, "a final attempt has no next check")
 	})
 }
 
-// An attempt saved without a dispatch time is stamped by the database clock.
-func TestTaskAttempts_DispatchedAtDefaultsToTheDatabaseClock(t *testing.T) {
+// The database stamps no dispatch time: a new attempt saved without one is
+// refused, whether saved alone or added at its dispatch.
+func TestTaskAttempts_ANewAttemptWithoutADispatchTimeIsRefused(t *testing.T) {
 	db := newTestDB(t)
 	_, ids := newRunWithTasks(t, db, 1)
+	at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
 
-	attemptTx(t, db, func(ctx context.Context, tx *sqlx.Tx, tasks run.TaskCollection) {
-		require.NoError(t, tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], Number: 0, JobName: "job-a", Status: run.AttemptDispatched}))
-
-		got, found, err := tasks.LoadAttempt(ctx, ids[0], 0)
-		require.NoError(t, err)
-		require.True(t, found)
-		var dbNow time.Time
-		require.NoError(t, tx.Get(&dbNow, `SELECT now()`))
-		require.NotNil(t, got.DispatchedAt)
-		assert.True(t, dbNow.Equal(*got.DispatchedAt), "dispatched_at %v is not the database clock %v", got.DispatchedAt, dbNow)
+	attemptTx(t, db, func(ctx context.Context, _ *sqlx.Tx, tasks run.TaskCollection) {
+		err := tasks.SaveAttempt(ctx, run.Attempt{TaskID: ids[0], Number: 0, JobName: "job-a", Status: run.AttemptDispatched}, at)
+		assertNotNullViolation(t, err, "dispatched_at")
+	})
+	attemptTx(t, db, func(ctx context.Context, _ *sqlx.Tx, tasks run.TaskCollection) {
+		err := tasks.AddAttempts(ctx, []run.Attempt{{TaskID: ids[0], Number: 0, JobName: "job-a", Status: run.AttemptDispatched}}, at)
+		assertNotNullViolation(t, err, "dispatched_at")
 	})
 }
 
@@ -254,8 +262,8 @@ func TestTaskAttempts_LoadOfAnAbsentAttemptReportsNone(t *testing.T) {
 }
 
 // A cancel asks the current attempt of each stopping task of its run to stop,
-// when that attempt is open: it is stamped stop_requested_at, its re-send
-// count restarts and its next check is five minutes after the database clock.
+// when that attempt is open: its stop is requested at the cancel's time, its
+// re-send count restarts and its next check is five minutes after the cancel.
 // The attempt keeps the status it last reported. An ended attempt, the attempt
 // of a task that is not stopping and an attempt of another run are left as
 // they are.
@@ -269,6 +277,9 @@ func TestTaskAttempts_RequestStopsAsksTheCurrentOpenAttemptOfEachStoppingTask(t 
 	_, err = conn.Exec(`UPDATE tasks SET attempt = 1 WHERE task_id = $1`, ids[0])
 	require.NoError(t, err)
 
+	dispatched := time.Date(2026, 10, 21, 8, 0, 0, 0, time.UTC)
+	cancelled := dispatched.Add(2 * time.Hour)
+
 	attemptTx(t, conn, func(ctx context.Context, tx *sqlx.Tx, tasks run.TaskCollection) {
 		for _, a := range []run.Attempt{
 			{TaskID: ids[0], Number: 0, JobName: "j0", Status: run.AttemptFailed},
@@ -278,14 +289,15 @@ func TestTaskAttempts_RequestStopsAsksTheCurrentOpenAttemptOfEachStoppingTask(t 
 			{TaskID: ids[3], Number: 0, JobName: "j3", Status: run.AttemptSucceeded},
 			{TaskID: others[0], Number: 0, JobName: "j4", Status: run.AttemptRunning},
 		} {
-			require.NoError(t, tasks.SaveAttempt(ctx, a))
+			a.DispatchedAt = &dispatched
+			require.NoError(t, tasks.SaveAttempt(ctx, a, dispatched))
 		}
 		all := []uuid.UUID{ids[0], ids[1], ids[2], ids[3], others[0]}
-		_, err := tx.Exec(`UPDATE task_attempts SET next_check_at = now() - interval '1 hour', checks_sent = 3
-			WHERE task_id = ANY($1) AND status NOT IN ('succeeded', 'failed', 'stopped')`, pq.Array(all))
+		_, err := tx.Exec(`UPDATE task_attempts SET next_check_at = $2, checks_sent = 3
+			WHERE task_id = ANY($1) AND status NOT IN ('succeeded', 'failed', 'stopped')`, pq.Array(all), cancelled.Add(-time.Hour))
 		require.NoError(t, err)
 
-		targets, err := tasks.RequestStops(ctx, runID)
+		targets, err := tasks.RequestStops(ctx, runID, cancelled)
 
 		require.NoError(t, err)
 		want := []run.StopTarget{
@@ -296,27 +308,28 @@ func TestTaskAttempts_RequestStopsAsksTheCurrentOpenAttemptOfEachStoppingTask(t 
 		assert.Equal(t, want, targets)
 
 		var rows []struct {
-			Key       string   `db:"key"`
-			Status    string   `db:"status"`
-			Requested bool     `db:"requested"`
-			DueIn     *float64 `db:"due_in"`
-			Checks    int      `db:"checks_sent"`
+			Key       string     `db:"key"`
+			Status    string     `db:"status"`
+			Requested *time.Time `db:"stop_requested_at"`
+			DueIn     *float64   `db:"due_in"`
+			Checks    int        `db:"checks_sent"`
 		}
 		require.NoError(t, tx.Select(&rows, `
-			SELECT task_id::text || '/' || attempt AS key, status, stop_requested_at IS NOT NULL AS requested,
-			       EXTRACT(EPOCH FROM next_check_at - now())::float8 AS due_in, checks_sent
-			FROM task_attempts WHERE task_id = ANY($1)`, pq.Array(all)))
+			SELECT task_id::text || '/' || attempt AS key, status, stop_requested_at,
+			       EXTRACT(EPOCH FROM next_check_at - $2::timestamptz)::float8 AS due_in, checks_sent
+			FROM task_attempts WHERE task_id = ANY($1)`, pq.Array(all), cancelled))
 		require.Len(t, rows, 6)
 		requested := map[string]bool{ids[0].String() + "/1": true, ids[1].String() + "/0": true}
 		for _, r := range rows {
 			if requested[r.Key] {
-				assert.True(t, r.Requested, "%s is asked to stop", r.Key)
+				require.NotNil(t, r.Requested, "%s is asked to stop", r.Key)
+				assert.True(t, cancelled.Equal(*r.Requested), "%s is asked to stop at the cancel's time: %v", r.Key, r.Requested)
 				require.NotNil(t, r.DueIn, r.Key)
-				assert.InDelta(t, (5 * time.Minute).Seconds(), *r.DueIn, 1, "%s is next asked about five minutes after the database clock", r.Key)
+				assert.InDelta(t, (5 * time.Minute).Seconds(), *r.DueIn, 0.001, "%s is next asked about five minutes after the cancel", r.Key)
 				assert.Zero(t, r.Checks, "%s counts its re-sends from the stop", r.Key)
 				continue
 			}
-			assert.False(t, r.Requested, "%s is not asked to stop", r.Key)
+			assert.Nil(t, r.Requested, "%s is not asked to stop", r.Key)
 			if r.DueIn != nil {
 				assert.Less(t, *r.DueIn, 0.0, "%s keeps its next check", r.Key)
 				assert.Equal(t, 3, r.Checks, "%s keeps its question count", r.Key)

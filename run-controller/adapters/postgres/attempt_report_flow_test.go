@@ -45,14 +45,15 @@ func (f statusFlow) reportOn(t *testing.T, clock ports.Clock, rep run.AttemptRep
 	require.NoError(t, u.Commit())
 }
 
-// dueIn reads how long after the database clock the attempt n of the run's
-// task at key is next asked about; nil when it has no next check.
+// dueIn reads how long after the present, on the test's clock, which is
+// run-controller's here, the attempt n of the run's task at key is next asked
+// about; nil when it has no next check.
 func (f statusFlow) dueIn(t *testing.T, key string, n int32) *time.Duration {
 	t.Helper()
 	var secs *float64
 	require.NoError(t, f.db.Get(&secs, `
-		SELECT EXTRACT(EPOCH FROM next_check_at - now())::float8 FROM task_attempts WHERE task_id = $1 AND attempt = $2`,
-		run.TaskIDFor(f.tenant, f.r.RunID(), topology.NodeKey(key)), n))
+		SELECT EXTRACT(EPOCH FROM next_check_at - $3::timestamptz)::float8 FROM task_attempts WHERE task_id = $1 AND attempt = $2`,
+		run.TaskIDFor(f.tenant, f.r.RunID(), topology.NodeKey(key)), n, time.Now()))
 	if secs == nil {
 		return nil
 	}
@@ -69,7 +70,7 @@ func (f statusFlow) outboxRows(t *testing.T) int {
 }
 
 // Creating a run stores attempt 0 of each ready task dispatched, due for its
-// first check five minutes after the database clock, and the task dispatched.
+// first check five minutes after the dispatch, and the task dispatched.
 func TestStart_StoresAttemptZeroOfEveryReadyTaskDueInFiveMinutes(t *testing.T) {
 	db := newTestDB(t)
 	tenant := storeFailureSchedule(t, db)
@@ -159,14 +160,14 @@ func TestAttemptReport_AControlPlaneOutageIsRetriedWithoutUsingTheBudget(t *test
 }
 
 // The answer to a question about a long attempt moves its next check to 30
-// minutes after the database clock and nothing else.
+// minutes after the answer and nothing else.
 func TestAttemptReport_AnEqualRankReportMovesOnlyTheNextCheck(t *testing.T) {
 	db := newTestDB(t)
 	tenant := storeFailureSchedule(t, db)
 	f := statusFlow{db: db, tenant: tenant, r: startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)}
 	f.report(t, "e2e_schema.ftable_a", 0, run.AttemptRunning, "")
-	_, err := db.Exec(`UPDATE task_attempts SET next_check_at = now() + interval '1 minute' WHERE task_id = $1`,
-		run.TaskIDFor(tenant, f.r.RunID(), "e2e_schema.ftable_a"))
+	_, err := db.Exec(`UPDATE task_attempts SET next_check_at = $2::timestamptz + interval '1 minute' WHERE task_id = $1`,
+		run.TaskIDFor(tenant, f.r.RunID(), "e2e_schema.ftable_a"), time.Now())
 	require.NoError(t, err)
 
 	f.report(t, "e2e_schema.ftable_a", 0, run.AttemptRunning, "")

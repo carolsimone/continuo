@@ -55,7 +55,7 @@ func (h *builtHarness) finished(t *testing.T, name string, stamp run.ReleaseStam
 	rn, err := run.NewPendingRun(pkgevents.DefaultTenantID, uuid.New(), name, run.KindCron, nil, identity.SystemUserID, model.OperationRun, stamp, time.Now())
 	require.NoError(t, err)
 	id := h.saveRun(t, rn)
-	_, err = h.db.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE run_id = $1`, id)
+	_, err = h.db.Exec(`UPDATE runs SET status = 'failed', completed_at = $2 WHERE run_id = $1`, id, time.Now())
 	require.NoError(t, err)
 	_, err = h.db.Exec(`
 		INSERT INTO tasks (tenant_id, task_id, run_id, project_name, schema_name, table_name, job_name, status, max_retries, node_key)

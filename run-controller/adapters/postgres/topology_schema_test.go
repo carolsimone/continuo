@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -141,11 +142,11 @@ func TestTopologySchema_RunReleaseIDIsOptional(t *testing.T) {
 	})
 	_, err := db.Exec(`
 		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at)
-		VALUES ('default', $1, $2, 'succeeded', now())`, without, "rel-null-"+without.String()[:8])
+		VALUES ('default', $1, $2, 'succeeded', $3::timestamptz)`, without, "rel-null-"+without.String()[:8], time.Now())
 	require.NoError(t, err)
 	_, err = db.Exec(`
 		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at, release_id)
-		VALUES ('default', $1, $2, 'succeeded', now(), 'rel-x')`, with, "rel-set-"+with.String()[:8])
+		VALUES ('default', $1, $2, 'succeeded', $3::timestamptz, 'rel-x')`, with, "rel-set-"+with.String()[:8], time.Now())
 	require.NoError(t, err)
 
 	var got []sql.NullString

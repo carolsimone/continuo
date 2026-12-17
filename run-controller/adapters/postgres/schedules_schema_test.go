@@ -150,8 +150,8 @@ func TestRunsSchema_OneRunPerScheduledSlot(t *testing.T) {
 	slot := time.Date(2026, 10, 28, 2, 0, 0, 0, time.UTC)
 	insertRun := func(tenantID, schedule string, scheduledFor any) error {
 		_, err := db.Exec(`
-			INSERT INTO runs (tenant_id, run_id, schedule_name, status, scheduled_for)
-			VALUES ($1, $2, $3, 'succeeded', $4)`, tenantID, uuid.New(), schedule, scheduledFor)
+			INSERT INTO runs (tenant_id, run_id, schedule_name, status, scheduled_for, created_at)
+			VALUES ($1, $2, $3, 'succeeded', $4, $5)`, tenantID, uuid.New(), schedule, scheduledFor, time.Now())
 		return err
 	}
 	require.NoError(t, insertRun(tenant, "nightly", slot))

@@ -49,9 +49,9 @@ func indexOf[T comparable](items []T, item T) int {
 func (f statusFlow) makeDue(t *testing.T) {
 	t.Helper()
 	_, err := f.db.Exec(`
-		UPDATE task_attempts a SET next_check_at = now() - interval '1 second'
+		UPDATE task_attempts a SET next_check_at = $2
 		FROM tasks t WHERE t.task_id = a.task_id AND t.run_id = $1
-		  AND a.status IN ('dispatched', 'queued', 'running')`, f.r.RunID())
+		  AND a.status IN ('dispatched', 'queued', 'running')`, f.r.RunID(), time.Now().Add(-time.Second))
 	require.NoError(t, err)
 }
 
@@ -64,19 +64,19 @@ func TestAttemptRepository_DueAttemptsAreTheOpenDueAttemptsOfActiveRuns(t *testi
 	f := statusFlow{db: db, tenant: tenant, r: startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)}
 	repo := postgres.NewAttemptRepository(db, nil)
 
-	due, err := repo.DueAttempts(ctx, 500)
+	due, err := repo.DueAttempts(ctx, time.Now(), 500)
 	require.NoError(t, err)
 	assert.NotContains(t, due, f.keyOf("e2e_schema.ftable_a", 0), "dispatched under five minutes ago")
 
 	f.makeDue(t)
 	f.report(t, "e2e_schema.ftable_b", 0, run.AttemptSucceeded, "")
-	due, err = repo.DueAttempts(ctx, 500)
+	due, err = repo.DueAttempts(ctx, time.Now(), 500)
 	require.NoError(t, err)
 	assert.Contains(t, due, f.keyOf("e2e_schema.ftable_a", 0))
 	assert.NotContains(t, due, f.keyOf("e2e_schema.ftable_b", 0), "an ended attempt is never asked about")
 
 	cancelRun(t, db, f.r)
-	due, err = repo.DueAttempts(ctx, 500)
+	due, err = repo.DueAttempts(ctx, time.Now(), 500)
 	require.NoError(t, err)
 	assert.NotContains(t, due, f.keyOf("e2e_schema.ftable_a", 0), "nothing of a cancelled run is asked about with a dispatch")
 }
@@ -92,8 +92,8 @@ func TestAttemptRepository_DueAttemptsSpanEveryTenant(t *testing.T) {
 	other := storeShape(t, db, shape)
 	f := statusFlow{db: db, tenant: mine, r: startScheduleRun(t, db, mine, "e2e-schedule-failure", model.OperationRun)}
 	g := statusFlow{db: db, tenant: other, r: startScheduleRun(t, db, other, shape.schedule(), model.OperationRun)}
-	_, err := db.Exec(`UPDATE task_attempts a SET next_check_at = now() - interval '1 hour'
-		FROM tasks t WHERE t.task_id = a.task_id AND t.run_id = $1`, g.r.RunID())
+	_, err := db.Exec(`UPDATE task_attempts a SET next_check_at = $2
+		FROM tasks t WHERE t.task_id = a.task_id AND t.run_id = $1`, g.r.RunID(), time.Now().Add(-time.Hour))
 	require.NoError(t, err)
 	f.makeDue(t)
 	var taskIDs []uuid.UUID
@@ -105,7 +105,7 @@ func TestAttemptRepository_DueAttemptsSpanEveryTenant(t *testing.T) {
 		theirs = append(theirs, repository.AttemptKey{TenantID: other, TaskID: id, Attempt: 0})
 	}
 
-	due, err := postgres.NewAttemptRepository(db, nil).DueAttempts(ctx, 500)
+	due, err := postgres.NewAttemptRepository(db, nil).DueAttempts(ctx, time.Now(), 500)
 	require.NoError(t, err)
 
 	ours := f.keyOf("e2e_schema.ftable_a", 0)
@@ -115,11 +115,11 @@ func TestAttemptRepository_DueAttemptsSpanEveryTenant(t *testing.T) {
 		assert.Less(t, indexOf(due, key), indexOf(due, ours), "an attempt due longer comes first, whatever its tenant")
 	}
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
-		q, found, err := u.Attempts().LockQuestion(ctx, theirs[0])
+		q, found, err := u.Attempts().LockQuestion(ctx, theirs[0], u.Clock().Now())
 		require.NoError(t, err)
 		require.True(t, found, "a listed attempt is locked under the tenant it is named with")
 		assert.Equal(t, g.r.RunID(), q.RunID)
-		_, found, err = u.Attempts().LockQuestion(ctx, repository.AttemptKey{TenantID: mine, TaskID: theirs[0].TaskID, Attempt: theirs[0].Attempt})
+		_, found, err = u.Attempts().LockQuestion(ctx, repository.AttemptKey{TenantID: mine, TaskID: theirs[0].TaskID, Attempt: theirs[0].Attempt}, u.Clock().Now())
 		require.NoError(t, err)
 		assert.False(t, found, "no other tenant can lock it")
 	})
@@ -143,7 +143,7 @@ func TestAttemptRepository_LockQuestionCarriesTheAttemptsDispatch(t *testing.T) 
 	declared := 5400
 
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
-		q, found, err := u.Attempts().LockQuestion(ctx, f.keyOf("e2e_schema.ftable_a", 0))
+		q, found, err := u.Attempts().LockQuestion(ctx, f.keyOf("e2e_schema.ftable_a", 0), u.Clock().Now())
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, run.Question{
@@ -171,7 +171,7 @@ func TestAttemptRepository_LockQuestionCarriesTheNodesImageDigest(t *testing.T) 
 	f.makeDue(t)
 
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
-		q, found, err := u.Attempts().LockQuestion(ctx, f.keyOf("e2e_schema.ftable_a", 0))
+		q, found, err := u.Attempts().LockQuestion(ctx, f.keyOf("e2e_schema.ftable_a", 0), u.Clock().Now())
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, digest, q.Node.ImageDigest)
@@ -195,14 +195,15 @@ func TestAttemptRepository_LockQuestionSkipsAnAttemptAnotherTransactionHolds(t *
 
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
 		start := time.Now()
-		_, found, err := u.Attempts().LockQuestion(ctx, key)
+		_, found, err := u.Attempts().LockQuestion(ctx, key, u.Clock().Now())
 		require.NoError(t, err)
 		assert.False(t, found)
 		assert.Less(t, time.Since(start), 2*time.Second, "the lock is skipped, not waited for")
 	})
 }
 
-// A question is counted and moves the next check on the database clock.
+// A question is counted and moves the next check its window after the
+// question, on run-controller's clock.
 func TestAttemptRepository_MarkQuestionedCountsTheQuestionAndMovesTheNextCheck(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
@@ -211,7 +212,7 @@ func TestAttemptRepository_MarkQuestionedCountsTheQuestionAndMovesTheNextCheck(t
 	key := f.keyOf("e2e_schema.ftable_a", 0)
 
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
-		require.NoError(t, u.Attempts().MarkQuestioned(ctx, key, 10*time.Minute))
+		require.NoError(t, u.Attempts().MarkQuestioned(ctx, key, u.Clock().Now(), 10*time.Minute))
 	})
 
 	var checks int
@@ -234,18 +235,18 @@ func TestAttemptRepository_StalledRunsHaveNothingInFlightAndNoRecentProgress(t *
 	_, err := db.Exec(`UPDATE tasks SET status = 'pending', dispatched_at = NULL WHERE run_id = $1`, idle.RunID())
 	require.NoError(t, err)
 	waiting.report(t, "e2e_schema.ftable_a", 0, run.AttemptQueued, "")
-	_, err = db.Exec(`UPDATE runs SET last_progress_at = now() - interval '10 minutes' WHERE run_id = ANY($1)`,
-		pq.Array([]uuid.UUID{idle.RunID(), waiting.r.RunID()}))
+	_, err = db.Exec(`UPDATE runs SET last_progress_at = $2 WHERE run_id = ANY($1)`,
+		pq.Array([]uuid.UUID{idle.RunID(), waiting.r.RunID()}), time.Now().Add(-10*time.Minute))
 	require.NoError(t, err)
 
 	repo := postgres.NewAttemptRepository(db, nil)
-	got, err := repo.StalledRuns(ctx, 5*time.Minute, 500)
+	got, err := repo.StalledRuns(ctx, time.Now(), 5*time.Minute, 500)
 	require.NoError(t, err)
 	assert.Contains(t, got, repository.RunRef{TenantID: idleTenant, RunID: idle.RunID()}, "a stalled run is named with its tenant")
 	assert.NotContains(t, got, waiting.ref(), "a run waiting for Job capacity is never stalled")
 	assert.NotContains(t, got, repository.RunRef{TenantID: tenant, RunID: idle.RunID()}, "a run is named with its own tenant only")
 
-	got, err = repo.StalledRuns(ctx, 15*time.Minute, 500)
+	got, err = repo.StalledRuns(ctx, time.Now(), 15*time.Minute, 500)
 	require.NoError(t, err)
 	assert.NotContains(t, got, repository.RunRef{TenantID: idleTenant, RunID: idle.RunID()}, "a run that moved within the idle time is not stalled")
 }
@@ -260,19 +261,19 @@ func TestAttemptRepository_DueAttemptsSkipStopRequestedAttempts(t *testing.T) {
 	f := statusFlow{db: db, tenant: tenant, r: startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)}
 	f.makeDue(t)
 	asked, other := f.keyOf("e2e_schema.ftable_a", 0), f.keyOf("e2e_schema.ftable_b", 0)
-	_, err := db.Exec(`UPDATE task_attempts SET stop_requested_at = now() WHERE task_id = $1 AND attempt = $2`, asked.TaskID, asked.Attempt)
+	_, err := db.Exec(`UPDATE task_attempts SET stop_requested_at = $3 WHERE task_id = $1 AND attempt = $2`, asked.TaskID, asked.Attempt, time.Now())
 	require.NoError(t, err)
 
-	due, err := postgres.NewAttemptRepository(db, nil).DueAttempts(ctx, 500)
+	due, err := postgres.NewAttemptRepository(db, nil).DueAttempts(ctx, time.Now(), 500)
 	require.NoError(t, err)
 	assert.NotContains(t, due, asked)
 	assert.Contains(t, due, other)
 
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
-		_, found, err := u.Attempts().LockQuestion(ctx, asked)
+		_, found, err := u.Attempts().LockQuestion(ctx, asked, u.Clock().Now())
 		require.NoError(t, err)
 		assert.False(t, found, "a stop-requested attempt cannot be locked for a dispatch question")
-		_, found, err = u.Attempts().LockQuestion(ctx, other)
+		_, found, err = u.Attempts().LockQuestion(ctx, other, u.Clock().Now())
 		require.NoError(t, err)
 		assert.True(t, found)
 	})
@@ -285,8 +286,8 @@ func TestAttemptRepository_StalledRunsCoverACancellingRunWithNothingStopping(t *
 	tenant := storeFailureSchedule(t, db)
 	nothingStopping, _ := insertTasks(t, db, tenant, map[string]run.TaskStatus{"ftable_a": run.TaskStatusCancelled, "ftable_b": run.TaskStatusSucceeded})
 	stillStopping, _ := insertTasks(t, db, tenant, map[string]run.TaskStatus{"ftable_a": run.TaskStatusStopping, "ftable_b": run.TaskStatusCancelled})
-	_, err := db.Exec(`UPDATE runs SET status = 'cancelling', last_progress_at = now() - interval '10 minutes'
-		WHERE run_id = ANY($1)`, pq.Array([]uuid.UUID{nothingStopping, stillStopping}))
+	_, err := db.Exec(`UPDATE runs SET status = 'cancelling', last_progress_at = $2
+		WHERE run_id = ANY($1)`, pq.Array([]uuid.UUID{nothingStopping, stillStopping}), time.Now().Add(-10*time.Minute))
 	require.NoError(t, err)
 
 	got := stalledRunsOf(t, db, tenant, 5*time.Minute)
@@ -304,7 +305,7 @@ func leaseWaitRun(t *testing.T, db *sqlx.DB, tenant, table string) uuid.UUID {
 	_, err := db.Exec(`UPDATE tasks SET wait_reason = 'node_lease', lease_wait_since = now() - interval '10 minutes'
 		WHERE task_id = $1`, ids[table])
 	require.NoError(t, err)
-	_, err = db.Exec(`UPDATE runs SET last_progress_at = now() - interval '10 minutes' WHERE run_id = $1`, runID)
+	_, err = db.Exec(`UPDATE runs SET last_progress_at = $2 WHERE run_id = $1`, runID, time.Now().Add(-10*time.Minute))
 	require.NoError(t, err)
 	return runID
 }
@@ -336,7 +337,7 @@ func TestStalledRuns_ALeaseWaitBehindAnInFlightHolderIsNotStalled(t *testing.T) 
 // tenant's runs idle for longer than idle.
 func stalledRunsOf(t *testing.T, db *sqlx.DB, tenant string, idle time.Duration) []uuid.UUID {
 	t.Helper()
-	refs, err := postgres.NewAttemptRepository(db, nil).StalledRuns(context.Background(), idle, 500)
+	refs, err := postgres.NewAttemptRepository(db, nil).StalledRuns(context.Background(), time.Now(), idle, 500)
 	require.NoError(t, err)
 	return runIDsOf(tenant, refs)
 }
@@ -402,9 +403,9 @@ func TestStalledRuns_ALeaseWaitOnAFreeNodeIsListedAndGrantedUnderTheLock(t *test
 func (f statusFlow) makeStopsDue(t *testing.T, ago time.Duration) {
 	t.Helper()
 	_, err := f.db.Exec(`
-		UPDATE task_attempts a SET next_check_at = now() - make_interval(secs => $2::float8)
+		UPDATE task_attempts a SET next_check_at = $2
 		FROM tasks t WHERE t.task_id = a.task_id AND t.run_id = $1
-		  AND a.status IN ('dispatched', 'queued', 'running')`, f.r.RunID(), ago.Seconds())
+		  AND a.status IN ('dispatched', 'queued', 'running')`, f.r.RunID(), time.Now().Add(-ago))
 	require.NoError(t, err)
 }
 
@@ -424,20 +425,20 @@ func TestAttemptRepository_DueStopsAreCancellingRunsWithAQuietStop(t *testing.T)
 	repo := postgres.NewAttemptRepository(db, nil)
 
 	f.makeStopsDue(t, time.Minute)
-	got, err := repo.DueStops(ctx, 500)
+	got, err := repo.DueStops(ctx, time.Now(), 500)
 	require.NoError(t, err)
 	assert.NotContains(t, got, f.ref(), "a running run is asked about with dispatches, not a cancel")
 
 	cancelRun(t, db, f.r)
 	cancelRun(t, db, g.r)
-	got, err = repo.DueStops(ctx, 500)
+	got, err = repo.DueStops(ctx, time.Now(), 500)
 	require.NoError(t, err)
 	assert.NotContains(t, got, f.ref(), "the stops were requested just now: the first re-send is five minutes away")
 	assert.NotContains(t, got, g.ref())
 
 	f.makeStopsDue(t, time.Hour)
 	g.makeStopsDue(t, 2*time.Hour)
-	got, err = repo.DueStops(ctx, 500)
+	got, err = repo.DueStops(ctx, time.Now(), 500)
 	require.NoError(t, err)
 	require.Contains(t, got, f.ref(), "a due cancel is named with its run's tenant")
 	require.Contains(t, got, g.ref(), "and so is another tenant's")
@@ -452,11 +453,11 @@ func TestAttemptRepository_DueStopsAreCancellingRunsWithAQuietStop(t *testing.T)
 	cancelRun(t, db, second.r)
 	first.makeStopsDue(t, time.Hour)
 	second.makeStopsDue(t, 30*24*time.Hour)
-	got, err = repo.DueStops(ctx, 500)
+	got, err = repo.DueStops(ctx, time.Now(), 500)
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{second.r.RunID(), first.r.RunID()}, runIDsOf(pairTenant, got), "the longest due first")
 
-	only, err := repo.DueStops(ctx, 1)
+	only, err := repo.DueStops(ctx, time.Now(), 1)
 	require.NoError(t, err)
 	assert.Equal(t, []repository.RunRef{second.ref()}, only, "the limit keeps the longest due")
 }
@@ -507,7 +508,7 @@ func TestAttemptRepository_LockStopsCarriesTheRunsCancelAndItsOpenStops(t *testi
 	f.makeStopsDue(t, time.Minute)
 
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
-		_, found, err := u.Attempts().LockStops(ctx, f.ref())
+		_, found, err := u.Attempts().LockStops(ctx, f.ref(), u.Clock().Now())
 		require.NoError(t, err)
 		assert.False(t, found, "a running run has no stop to send again")
 	})
@@ -517,7 +518,7 @@ func TestAttemptRepository_LockStopsCarriesTheRunsCancelAndItsOpenStops(t *testi
 	jobA, _, _ := f.task(t, "e2e_schema.ftable_a")
 	jobB, _, _ := f.task(t, "e2e_schema.ftable_b")
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
-		_, found, err := u.Attempts().LockStops(ctx, f.ref())
+		_, found, err := u.Attempts().LockStops(ctx, f.ref(), u.Clock().Now())
 		require.NoError(t, err)
 		assert.False(t, found, "no stop is due yet")
 	})
@@ -532,10 +533,10 @@ func TestAttemptRepository_LockStopsCarriesTheRunsCancelAndItsOpenStops(t *testi
 		{TaskID: b.TaskID, Attempt: 0, JobName: jobB, ChecksSent: 2, Timeout: testTaskDefaults.Timeout}}
 	slices.SortFunc(want, func(x, y run.StopTarget) int { return strings.Compare(x.TaskID.String(), y.TaskID.String()) })
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
-		_, found, err := u.Attempts().LockStops(ctx, repository.RunRef{TenantID: "stops-" + uuid.NewString(), RunID: f.r.RunID()})
+		_, found, err := u.Attempts().LockStops(ctx, repository.RunRef{TenantID: "stops-" + uuid.NewString(), RunID: f.r.RunID()}, u.Clock().Now())
 		require.NoError(t, err)
 		assert.False(t, found, "another tenant has no stop of the run to send")
-		q, found, err := u.Attempts().LockStops(ctx, f.ref())
+		q, found, err := u.Attempts().LockStops(ctx, f.ref(), u.Clock().Now())
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, f.r.RunID(), q.RunID)
@@ -548,7 +549,7 @@ func TestAttemptRepository_LockStopsCarriesTheRunsCancelAndItsOpenStops(t *testi
 	_, err = db.Exec(`UPDATE task_attempts SET status = 'stopped', next_check_at = NULL WHERE task_id = $1 AND attempt = 0`, a.TaskID)
 	require.NoError(t, err)
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
-		q, found, err := u.Attempts().LockStops(ctx, f.ref())
+		q, found, err := u.Attempts().LockStops(ctx, f.ref(), u.Clock().Now())
 		require.NoError(t, err)
 		require.True(t, found)
 		require.Len(t, q.Attempts, 1, "an attempt that answered is not named")
@@ -575,7 +576,7 @@ func TestAttemptRepository_LockStopsSkipsARunWhoseAttemptsAreHeld(t *testing.T) 
 
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
 		start := time.Now()
-		q, found, err := u.Attempts().LockStops(ctx, f.ref())
+		q, found, err := u.Attempts().LockStops(ctx, f.ref(), u.Clock().Now())
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Less(t, time.Since(start), 2*time.Second, "the lock is skipped, not waited for")
@@ -592,17 +593,17 @@ func TestAttemptRepository_CountCancellingCountsTheOverdue(t *testing.T) {
 	db := newTestDB(t)
 	tenant := storeFailureSchedule(t, db)
 	repo := postgres.NewAttemptRepository(db, nil)
-	total0, overdue0, err := repo.CountCancelling(ctx, 15*time.Minute)
+	total0, overdue0, err := repo.CountCancelling(ctx, time.Now(), 15*time.Minute)
 	require.NoError(t, err)
 
 	fresh, _ := insertTasks(t, db, tenant, map[string]run.TaskStatus{"ftable_a": run.TaskStatusStopping})
 	old, _ := insertTasks(t, db, tenant, map[string]run.TaskStatus{"ftable_a": run.TaskStatusStopping})
-	_, err = db.Exec(`UPDATE runs SET status = 'cancelling', cancelled_at = now() WHERE run_id = $1`, fresh)
+	_, err = db.Exec(`UPDATE runs SET status = 'cancelling', cancelled_at = $2 WHERE run_id = $1`, fresh, time.Now())
 	require.NoError(t, err)
-	_, err = db.Exec(`UPDATE runs SET status = 'cancelling', cancelled_at = now() - interval '16 minutes' WHERE run_id = $1`, old)
+	_, err = db.Exec(`UPDATE runs SET status = 'cancelling', cancelled_at = $2 WHERE run_id = $1`, old, time.Now().Add(-16*time.Minute))
 	require.NoError(t, err)
 
-	total, overdue, err := repo.CountCancelling(ctx, 15*time.Minute)
+	total, overdue, err := repo.CountCancelling(ctx, time.Now(), 15*time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, total0+2, total)
 	assert.Equal(t, overdue0+1, overdue)
@@ -748,7 +749,7 @@ func TestAttemptRepository_TheStoredTimeoutOutlivesReportsAndMayBeAbsent(t *test
 	cancelRun(t, db, f.r)
 	f.makeStopsDue(t, time.Minute)
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
-		q, found, err := u.Attempts().LockStops(ctx, f.ref())
+		q, found, err := u.Attempts().LockStops(ctx, f.ref(), u.Clock().Now())
 		require.NoError(t, err)
 		require.True(t, found)
 		timeouts := map[uuid.UUID]time.Duration{}

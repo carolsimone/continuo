@@ -24,7 +24,7 @@ func insertSeedRun(t *testing.T, db *sqlx.DB, tenant string, status run.RunStatu
 	id := uuid.New()
 	_, err := db.Exec(`
 		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at, kind)
-		VALUES ($4, $1, $2, $3, now(), 'promote_seed')`, id, "promote-seed-"+id.String()[:8], string(status), tenant)
+		VALUES ($4, $1, $2, $3, $5::timestamptz, 'promote_seed')`, id, "promote-seed-"+id.String()[:8], string(status), tenant, time.Now())
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM runs WHERE run_id = $1`, id) })
 	return id
@@ -216,7 +216,7 @@ func TestMaterializationRepository_DeleteAbsentFromKeepsARowWhoseBuildIsInFlight
 				Key: "raw.orders", AttemptContentHash: "h1", AttemptRunID: runID, AttemptState: seeds.AttemptInFlight,
 			}, got["raw.orders"], "the build request of the absent node survives")
 
-			_, err = db.Exec(`UPDATE runs SET status = 'succeeded', completed_at = now() WHERE run_id = $1`, runID)
+			_, err = db.Exec(`UPDATE runs SET status = 'succeeded', completed_at = $2 WHERE run_id = $1`, runID, time.Now())
 			require.NoError(t, err)
 			deleted, err = repo.DeleteAbsentFrom(ctx, tenant, "rel-2")
 			require.NoError(t, err)
@@ -248,7 +248,7 @@ func TestMaterializations_DeleteAbsentFromKeepsACancellingRunsRequest(t *testing
 	require.NoError(t, err)
 	assert.Contains(t, got, topology.NodeKey("raw.orders"))
 
-	_, err = db.Exec(`UPDATE runs SET status = 'cancelled', completed_at = now() WHERE run_id = $1`, runID)
+	_, err = db.Exec(`UPDATE runs SET status = 'cancelled', completed_at = $2 WHERE run_id = $1`, runID, time.Now())
 	require.NoError(t, err)
 	deleted, err = repo.DeleteAbsentFrom(ctx, tenant, "rel-2")
 	require.NoError(t, err)

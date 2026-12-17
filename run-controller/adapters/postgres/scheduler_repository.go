@@ -262,19 +262,24 @@ func (r *RunRepository) GetByID(ctx context.Context, tenantID string, runID uuid
 }
 
 // CancelTx writes the cancel of a run within an existing transaction. status
-// is cancelling (the run waits for its stops) or cancelled (the run has ended,
-// so completed_at is stamped too); any other status is refused. Every instant
-// it writes is cancelledAt, the one the aggregate produced, keeping the
+// is cancelling (the run waits for its stops, and completedAt is nil) or
+// cancelled (the run has ended, so completed_at is completedAt, which a
+// cancelled run must carry); any other status is refused. Every instant it
+// writes is one the aggregate produced on run-controller's clock, keeping the
 // persisted row equal to the value returned to the caller. A run in any
 // terminal status (run.TerminalRunStatuses) is left untouched and
 // reported as ErrRunNotCancellable.
 func (r *RunRepository) CancelTx(ctx context.Context, tx *sqlx.Tx, tenantID string, runID uuid.UUID, status run.RunStatus,
-	cancelledBy, reason string, cancelledAt time.Time) error {
-	var completedAt *time.Time
+	cancelledBy, reason string, cancelledAt time.Time, completedAt *time.Time) error {
 	switch status {
 	case run.RunStatusCancelling:
+		if completedAt != nil {
+			return fmt.Errorf("cancel run %s: a cancelling run has not ended", runID)
+		}
 	case run.RunStatusCancelled:
-		completedAt = &cancelledAt
+		if completedAt == nil {
+			return fmt.Errorf("cancel run %s: a cancelled run carries no end time", runID)
+		}
 	default:
 		return fmt.Errorf("cancel run %s: status %q is not a cancel", runID, status)
 	}
@@ -473,25 +478,6 @@ func (r *RunRepository) UpdateStatusTx(ctx context.Context, tx *sqlx.Tx, tenantI
 	return nil
 }
 
-// FinalizeRunTx sets status and completed_at for a terminal-state transition.
-func (r *RunRepository) FinalizeRunTx(ctx context.Context, tx *sqlx.Tx, tenantID string, id uuid.UUID, status string) error {
-	res, err := tx.ExecContext(ctx,
-		`UPDATE runs SET status = $2, completed_at = NOW() WHERE tenant_id = $3 AND run_id = $1`,
-		id, status, tenantID,
-	)
-	if err != nil {
-		return fmt.Errorf("finalize run status: %w", err)
-	}
-	rows, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if rows == 0 {
-		return fmt.Errorf("run row not found for id %s: %w", id, ErrNotFound)
-	}
-	return nil
-}
-
 // RunRowUpdate carries the runs columns a SaveRun must persist in
 // one statement. Each pointer field is nil when the corresponding column is not
 // dirty; a non-nil pointer means "write this value". This lets the repository
@@ -509,8 +495,9 @@ type RunRowUpdate struct {
 	PlannedAt *time.Time
 	// FailureReason is why the run failed when no task of it failed.
 	FailureReason *string
-	// CompletedAtNow, when true, sets completed_at = NOW() (terminal transition).
-	CompletedAtNow bool
+	// CompletedAt is when the run ended, on run-controller's clock (terminal
+	// transition).
+	CompletedAt *time.Time
 }
 
 // UpdateRunRowTx applies every dirty column in fields as a single parameterised
@@ -547,8 +534,8 @@ func (r *RunRepository) UpdateRunRowTx(ctx context.Context, tx *sqlx.Tx, tenantI
 	if fields.FailureReason != nil {
 		add("failure_reason", *fields.FailureReason)
 	}
-	if fields.CompletedAtNow {
-		setClauses = append(setClauses, "completed_at = NOW()")
+	if fields.CompletedAt != nil {
+		add("completed_at", *fields.CompletedAt)
 	}
 
 	if len(setClauses) == 0 {

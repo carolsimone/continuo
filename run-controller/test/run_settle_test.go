@@ -140,7 +140,7 @@ func TestSettle_ACancellingRunIsLeftAlone(t *testing.T) {
 	releaseID := "rel-" + uuid.NewString()[:8]
 	h.storeRelease(t, releaseID, promotedNode("raw", "settle_cancelling", "dbt-model"))
 	cancelling, _ := h.legacyRun(t, releaseID, "settle_cancelling")
-	_, err := db.Exec(`UPDATE runs SET status = 'cancelling', cancelled_at = now(), cancelled_by = 'alice' WHERE run_id = $1`, cancelling)
+	_, err := db.Exec(`UPDATE runs SET status = 'cancelling', cancelled_at = $2::timestamptz, cancelled_by = 'alice' WHERE run_id = $1`, cancelling, time.Now())
 	require.NoError(t, err)
 	newUoW := func() uow.UnitOfWork { return ownRuns{UnitOfWork: h.factory(), ids: []uuid.UUID{cancelling}} }
 
