@@ -806,6 +806,44 @@ worker:
   #         - image: registry.acme.com/sales
   #           commands: [[dbt, compile], [dbt, parse], [dbt, seed]]
   policy: null
+  # Kubernetes' own second check of the worker's rules: a
+  # ValidatingAdmissionPolicy that Kubernetes applies to every Job created in
+  # the release's namespace, whoever creates it, so a worker that is broken,
+  # or broken into, still cannot create a Job outside the rules. It refuses a
+  # Job that does not run under the Job ServiceAccount
+  # (execution.jobServiceAccount) with automountServiceAccountToken false;
+  # breaks Kubernetes' Restricted pod settings; mounts anything but emptyDir
+  # folders with a size limit and Secrets; names a Secret that secretRoles
+  # does not map for the project the Job names (the note
+  # continuo-worker/project the worker writes; a Job of no project gets no
+  # Secret); has no deadline (or one of 0), or one over
+  # recipes.maxDeadlineSeconds; or runs an image not named by a sha256 digest,
+  # or from outside the repositories the worker allows. A Job keeps the pod
+  # template and the deadline it was created with: a change to either is
+  # refused. The chart's own setup Jobs (db-init-migrate, streams-init,
+  # minio-bucket-init) are left out when whoever creates one may delete the
+  # policy's binding, as whoever installs the chart may, and the worker never
+  # is: run any other Job of yours in another namespace.
+  # The policy and its binding are cluster-wide objects, named
+  # <fullname>-worker-jobs.<namespace>, so the identity that runs Helm needs
+  # the right to create and delete them: an upgrade's setup Jobs are left out
+  # only for an identity that may delete the binding. The policy needs
+  # Kubernetes 1.30 or later, and the chart reads the version of the cluster
+  # it installs on (helm template: --kube-version).
+  #   auto: installs it on Kubernetes 1.30 or later when the chart names
+  #     continuo's images by digest, as the published chart does; on an older
+  #     cluster, or with a chart that names them by tag (one from the source
+  #     tree, whose files/image-digests.yaml records no digest), the policy
+  #     would refuse the worker's own Jobs, so it is left out, and the install
+  #     notes say why.
+  #   on: installs it, whatever the chart's record of digests; the install
+  #     stops on a cluster older than 1.30. With continuo's images named by
+  #     tag, the policy refuses the worker's own Jobs.
+  #   off: leaves it out.
+  # on and off may be written with or without quotes. Read by the chart alone:
+  # it decides which objects the chart installs.
+  admissionPolicy:
+    mode: auto
   # The customer's pause switch. While true, the worker takes no new Run: each
   # Run continuo sends fails at once as worker_not_ready, naming the pause
   # ("worker not ready: paused by the customer"), and run-controller tries it

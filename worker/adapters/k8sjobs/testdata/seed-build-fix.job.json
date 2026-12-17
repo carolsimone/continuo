@@ -18,6 +18,7 @@
       "continuo-worker/deadline-seconds": "2700",
       "continuo-worker/inputs": "[{\"id\":\"overlay\"},{\"id\":\"parse-cache\",\"optional\":true}]",
       "continuo-worker/intent": "1041",
+      "continuo-worker/project": "sales",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }

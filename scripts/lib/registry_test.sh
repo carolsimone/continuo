@@ -297,7 +297,7 @@ echo "stale line" >"$RECORD"
 push_job_images "$RECORD" service-1:t1 service-2:t2 >/dev/null 2>&1; rc=$?
 assert "push_job_images succeeds" "[ $rc -eq 0 ]"
 assert "the validation image is pulled before it is pushed" "called 'docker pull ${runtime}'"
-for src in service-1:t1 service-2:t2 service-1:seed-defects service-1:seed-own-load continuo-dbt:latest s3-sidecar:latest "$runtime"; do
+for src in service-1:t1 service-2:t2 service-1:seed-defects service-1:seed-own-load continuo-dbt:latest s3-sidecar:latest continuo-worker:latest "$runtime"; do
   assert "${src} is pushed under its own name" "called 'docker push localhost:5001/${src}'"
   assert "${src} is recorded" "grep -q '^${src} localhost:5001/${src} localhost:5001/' '$RECORD'"
 done
@@ -307,7 +307,7 @@ for src in continuo-e2e-py-probe:latest continuo-e2e-py-probe:mismatch continuo-
   assert "${src} is recorded under its content tag" \
     "grep -q '^${src} localhost:5001/${repo}:${id:0:12} localhost:5001/${repo}@sha256:' '$RECORD'"
 done
-assert "the record holds one line per image after its header" "[ \"\$(grep -vc '^#' '$RECORD')\" -eq 10 ]"
+assert "the record holds one line per image after its header" "[ \"\$(grep -vc '^#' '$RECORD')\" -eq 11 ]"
 assert "the record replaces the earlier one" "! grep -q 'stale line' '$RECORD'"
 assert "the record's header names its columns" "grep -q '^# <source image> <image by tag> <image by digest>$' '$RECORD'"
 
@@ -468,7 +468,8 @@ reset_stubs
 printf '%s\n' "# <source image> <image by tag> <image by digest>" \
   "s3-sidecar:latest ${REGISTRY_HOST}/s3-sidecar:latest ${REGISTRY_HOST}/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})" \
   "continuo-dbt:latest ${REGISTRY_HOST}/continuo-dbt:latest ${REGISTRY_HOST}/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})" \
-  "${VALIDATION_IMAGE_REF} ${REGISTRY_HOST}/${VALIDATION_IMAGE_REF} ${REGISTRY_HOST}/${VALIDATION_IMAGE_REF%:*}@sha256:$(printf 'c%.0s' {1..64})" >"$RECORD"
+  "${VALIDATION_IMAGE_REF} ${REGISTRY_HOST}/${VALIDATION_IMAGE_REF} ${REGISTRY_HOST}/${VALIDATION_IMAGE_REF%:*}@sha256:$(printf 'c%.0s' {1..64})" \
+  "continuo-worker:latest ${REGISTRY_HOST}/continuo-worker:latest ${REGISTRY_HOST}/continuo-worker@sha256:$(printf 'd%.0s' {1..64})" >"$RECORD"
 : >"$ENV_FILE"
 registry_compose_env "$RECORD" "$ENV_FILE" >/dev/null 2>&1; rc=$?
 assert "compose env succeeds with a record naming continuo's Job images" "[ $rc -eq 0 ]"
@@ -482,8 +483,9 @@ done <<IMAGES
 S3_SIDECAR_IMAGE_BY_DIGEST s3-sidecar:latest
 CONTINUO_DBT_IMAGE_BY_DIGEST continuo-dbt:latest
 VALIDATION_IMAGE_BY_DIGEST ${VALIDATION_IMAGE_REF}
+WORKER_IMAGE_BY_DIGEST continuo-worker:latest
 IMAGES
-for env in "S3_SIDECAR_IMAGE=" "CONTINUO_DBT_IMAGE=" "VALIDATION_IMAGE=" "CONTINUO_IMAGES="; do
+for env in "S3_SIDECAR_IMAGE=" "CONTINUO_DBT_IMAGE=" "VALIDATION_IMAGE=" "CONTINUO_IMAGES=" "WORKER_IMAGE="; do
   assert "docker-compose.yml names no ${env%=} by tag alone" \
     "! grep -qE '^[[:space:]]*- ${env}localhost:5001/' '${HERE}/../../docker-compose.yml'"
 done

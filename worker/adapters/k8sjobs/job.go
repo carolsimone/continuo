@@ -91,7 +91,22 @@ const (
 	// claimed, which an execution-controller of an earlier version created:
 	// its pods carry no worker label, so the watch's copy holds none of them.
 	annotationAdopted = "continuo-worker/adopted"
+	// annotationProject names the project whose secret roles the worker
+	// mapped for the Job's containers (recipe.Job.Project), on every Job of a
+	// recipe that names one, a check Job's included. The chart's admission
+	// policy reads it: a Job gets only the Secrets worker.secretRoles maps for
+	// the project it names, and a Job that names none gets no Secret.
+	annotationProject = "continuo-worker/project"
 )
+
+// withProject adds the note of the project r names to annotations, and
+// nothing when r names none.
+func withProject(annotations map[string]string, r recipe.Recipe) map[string]string {
+	if r.Job.Project != "" {
+		annotations[annotationProject] = r.Job.Project
+	}
+	return annotations
+}
 
 // stageRoot is where the stage steps mount each scratch folder they move a
 // file in or out of: <stageRoot>/<scratch folder>.
@@ -113,13 +128,13 @@ const nonrootUID = int64(65532)
 
 // JobOf returns the Job r describes for attempt, created at now for Run
 // intent intent: its labels, the worker's label and the Job network label
-// (recipe.JobNetworkLabel) on the Job and its pod,
-// the worker's notes, no retry inside Kubernetes, the recipe's deadline as
-// the Job's active deadline, Kubernetes' own time-to-live a week past the
-// worker's debugging window, a pod that never restarts and runs under the Job
-// ServiceAccount with no token mounted and Kubernetes' Restricted settings,
-// an emptyDir for each scratch folder, and each container with the security
-// context of its profile. A recipe with inputs gets the stage-in step first;
+// (recipe.JobNetworkLabel) on the Job and its pod, the worker's notes (the
+// project r names among them), no retry inside Kubernetes, the recipe's
+// deadline as the Job's active deadline, Kubernetes' own time-to-live a week
+// past the worker's debugging window, a pod that never restarts and runs under
+// the Job ServiceAccount with no token mounted and Kubernetes' Restricted
+// settings, an emptyDir for each scratch folder, and each container with the
+// security context of its profile. A recipe with inputs gets the stage-in step first;
 // one with outputs runs every container of its own as an init container and
 // gets the stage-out step as the pod's main container, so it runs once the
 // recipe's last container succeeded. Each step's links work until the Job's
@@ -151,7 +166,7 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.
 	expires := now.Add(time.Duration(r.Job.DeadlineSeconds) * time.Second)
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: r.Job.Name, Namespace: s.Namespace, Labels: labels, Annotations: annotations,
+			Name: r.Job.Name, Namespace: s.Namespace, Labels: labels, Annotations: withProject(annotations, r),
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &backoffLimit,

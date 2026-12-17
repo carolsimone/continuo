@@ -36,10 +36,11 @@ var _ ports.CheckJobs = (*Jobs)(nil)
 // check label, the Job network label (recipe.JobNetworkLabel), which puts its
 // pod under the Job network policy every Job of the worker runs under, and the
 // Job's name on the Job and its pod, beside app=dbt-job, the label of a
-// task's Job; no retry inside Kubernetes; r's deadline as the Job's active
-// deadline; a time-to-live of 10 minutes once finished; and the pod every Job
-// of the worker runs (podSpec), each container leaving the end of its log as
-// its termination message when it fails, which mask masked in the pod.
+// task's Job; the note of the project r names, when it names one; no retry
+// inside Kubernetes; r's deadline as the Job's active deadline; a time-to-live
+// of 10 minutes once finished; and the pod every Job of the worker runs
+// (podSpec), each container leaving the end of its log as its termination
+// message when it fails, which mask masked in the pod.
 func CheckJobOf(s Settings, r recipe.Recipe, name string, now time.Time) *batchv1.Job {
 	labels := map[string]string{checks.JobLabel: s.WorkerID, recipe.JobNetworkLabel: s.WorkerID, checkJobLabel: name,
 		"app": "dbt-job", "continuo.dev/check": r.Job.Kind}
@@ -52,7 +53,7 @@ func CheckJobOf(s Settings, r recipe.Recipe, name string, now time.Time) *batchv
 		spec.Containers[i].TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError
 	}
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: s.Namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: s.Namespace, Labels: labels, Annotations: withProject(map[string]string{}, r)},
 		Spec: batchv1.JobSpec{BackoffLimit: &backoffLimit, TTLSecondsAfterFinished: &ttl, ActiveDeadlineSeconds: &deadline,
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: spec}},
 	}
