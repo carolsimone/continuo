@@ -74,6 +74,7 @@ def _common_monkeypatches(monkeypatch):
     monkeypatch.setattr(main.redis, "from_url", lambda *a, **kw: object())
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "key")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "secret")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
     # The fake Redis client answers no command, so the permission fence stays
     # off whatever REDIS_ACL_MODE the test process inherits (the compose
     # container sets perComponent); the fence's own test sets it.

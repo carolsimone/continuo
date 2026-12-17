@@ -6,8 +6,13 @@ from unittest.mock import MagicMock
 import pytest
 from botocore.exceptions import ClientError
 
+from adapters.sealed_object import SealedObjects
 from adapters.sources.s3 import S3Source
 from domain.model import ManifestKind, ManifestRequest
+
+# The keys these tests read sit in no tenant's sealed folder, so the sources
+# read them as they are.
+_OBJECTS = SealedObjects(bytes(32))
 
 
 def _make_s3_source(keys=None, file_content='{"nodes": {}}'):
@@ -23,7 +28,7 @@ def _make_s3_source(keys=None, file_content='{"nodes": {}}'):
             f.write(file_content)
 
     mock_s3.download_file.side_effect = fake_download
-    return S3Source(bucket="continuo", env="local", s3_client=mock_s3, keys=keys or [])
+    return S3Source(bucket="continuo", env="local", s3_client=mock_s3, keys=keys or [], objects=_OBJECTS)
 
 
 def test_s3_source_returns_one_file_per_key():
@@ -71,7 +76,7 @@ def test_s3_source_no_list_objects_call():
     mock_s3.download_file.side_effect = fake_download
     source = S3Source(
         bucket="b", env="e", s3_client=mock_s3,
-        keys=[ManifestRequest(project="svc", key="k/manifest.json")],
+        keys=[ManifestRequest(project="svc", key="k/manifest.json")], objects=_OBJECTS,
     )
     try:
         source.list_manifests()
@@ -97,7 +102,7 @@ def test_s3_source_downloads_correct_keys():
         ManifestRequest(project="svc-a", key="svc-a/r1/manifest.json"),
         ManifestRequest(project="svc-b", key="svc-b/r1/manifest.json"),
     ]
-    source = S3Source(bucket="my-bucket", env="local", s3_client=mock_s3, keys=keys)
+    source = S3Source(bucket="my-bucket", env="local", s3_client=mock_s3, keys=keys, objects=_OBJECTS)
     try:
         source.list_manifests()
     finally:
@@ -234,7 +239,7 @@ def test_s3_source_records_each_files_size():
 def _source(download, keys):
     s3 = MagicMock()
     s3.download_file.side_effect = download
-    return S3Source(bucket="continuo", env="local", s3_client=s3, keys=keys), s3
+    return S3Source(bucket="continuo", env="local", s3_client=s3, keys=keys, objects=_OBJECTS), s3
 
 
 def _write(_bucket, _key, filename):

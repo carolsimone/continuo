@@ -21,11 +21,13 @@ from adapters.sealed_object import (
     NotATenantKey,
     SealedObjects,
     Unreadable,
+    is_sealed_key,
     plain_size,
     sealed_size,
     tenant_of,
 )
 
+SEALED_KEYS = json.loads((pathlib.Path(__file__).parent / "fixtures" / "sealed_keys_v1.json").read_text())
 VECTORS = json.loads((pathlib.Path(__file__).parent / "fixtures" / "sealed_object_vectors.json").read_text())
 ACME_LOG = "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log"
 
@@ -103,3 +105,10 @@ def test_the_tenant_is_read_from_the_key():
 def test_the_install_key_is_thirty_two_bytes(encoded):
     with pytest.raises(ValueError):
         SealedObjects.from_base64(encoded)
+
+
+@pytest.mark.parametrize("case", SEALED_KEYS, ids=lambda c: c["key"] or "empty")
+def test_only_the_files_of_a_tenants_sealed_folders_are_sealed(case):
+    """The rule pkg/tenantfiles.Sealed follows: the fixture is a copy of the one its
+    Go test reads."""
+    assert is_sealed_key(case["key"]) is case["sealed"]

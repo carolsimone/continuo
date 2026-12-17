@@ -1,6 +1,9 @@
 package tenantfiles_test
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,28 +36,18 @@ func TestAKeyInNoTenantsFolderNamesNoTenant(t *testing.T) {
 
 // The files of a tenant's sealed folders are sealed, and no other key is: a
 // tenant's topologies and backups, and every key outside a tenant's folder,
-// are kept as they are.
+// are kept as they are. The cases are a fixture topology-controller's tests
+// read too (tests/fixtures/sealed_keys_v1.json), so its rule is this one.
 func TestOnlyTheFilesOfATenantsSealedFoldersAreSealed(t *testing.T) {
-	for _, key := range []string{
-		"tenants/acme/logs/task-executions/sales/a/b/d1.log",
-		"tenants/acme/run-results/task-executions/sales/a/b/d1.json",
-		"tenants/acme/projects/sales/r42/manifest.json",
-		"tenants/acme/seed-checks/r42/sales/seed.sales.fx.json",
-		"tenants/acme/candidate-sql/r42/candidate_py.score.json",
-	} {
-		assert.True(t, tenantfiles.Sealed(key), "%q is sealed", key)
+	raw, err := os.ReadFile(filepath.Join("testdata", "sealed_keys_v1.json"))
+	require.NoError(t, err)
+	var cases []struct {
+		Key    string `json:"key"`
+		Sealed bool   `json:"sealed"`
 	}
-	for _, key := range []string{
-		"tenants/acme/topologies/r42/topology.json.gz",
-		"tenants/acme/backups/catalog/2026-12-17.jsonl.gz",
-		"tenants/acme/logs",
-		"tenants/acme/logsx/a.log",
-		"tenants//logs/a.log",
-		"logs/task-executions/sales/a/b/d1.log",
-		"sales/r42/odcs-bundle.json",
-		"remediation/rel-1/try-1/model.sql",
-		"",
-	} {
-		assert.False(t, tenantfiles.Sealed(key), "%q is not sealed", key)
+	require.NoError(t, json.Unmarshal(raw, &cases))
+	require.NotEmpty(t, cases)
+	for _, c := range cases {
+		assert.Equal(t, c.Sealed, tenantfiles.Sealed(c.Key), "%q", c.Key)
 	}
 }

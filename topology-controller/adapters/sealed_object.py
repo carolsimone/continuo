@@ -39,6 +39,10 @@ SEGMENT_PLAIN_BYTES = SEGMENT_BYTES - TAG_BYTES
 TENANT_INFO = b"continuo tenant key v1\x00"
 OBJECT_INFO = b"continuo object v1\x00"
 TENANTS_ROOT = "tenants/"
+# The folders, in a tenant's folder, whose files are kept sealed
+# (pkg/tenantfiles.Sealed): the failed-log copies, the run results, the files of
+# the tenant's projects, the seed check files and the Python candidate specs.
+SEALED_FOLDERS = ("logs", "run-results", "projects", "seed-checks", "candidate-sql")
 
 
 class Unreadable(Exception):
@@ -58,6 +62,18 @@ def tenant_of(key: str) -> str:
     if not sep or not tenant or not inside:
         raise NotATenantKey(f"the key {key!r} is in no tenant's folder")
     return tenant
+
+
+def is_sealed_key(key: str) -> bool:
+    """Whether the object at key is kept sealed: a file in one of a tenant's sealed
+    folders, tenants/<tenant>/<folder>/<rest>. Every other key is kept as it is."""
+    try:
+        tenant_of(key)
+    except NotATenantKey:
+        return False
+    inside = key[len(TENANTS_ROOT):].partition("/")[2]
+    folder, sep, rest = inside.partition("/")
+    return bool(sep) and bool(rest) and folder in SEALED_FOLDERS
 
 
 def sealed_size(plain: int) -> int:

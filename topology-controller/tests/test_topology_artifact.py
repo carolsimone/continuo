@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from adapters.candidate_spec_uploader import CandidateSpecUploader
+from adapters.sealed_object import SealedObjects
 from adapters.topology_artifact_writer import TopologyArtifactWriter
 from domain.contract_vocabulary import NODE_TYPE_RUNTIME
 from domain.model import ManifestNode, NodeType, Runtime, TopologyArtifactRef
@@ -270,7 +271,7 @@ def test_every_python_spec_lands_at_the_key_release_controller_derives():
             identity=case["unique_id"],
         )
 
-        PythonSpecBuilder(CandidateSpecUploader(s3, "continuo")).build(
+        PythonSpecBuilder(CandidateSpecUploader(s3, "continuo", SealedObjects(bytes(32)))).build(
             node, tenant_id=case["tenant_id"], release_id=case["release_id"],
             timings=ReleaseTimings("rel-1", FakeClock(), ScriptedMemoryProbe(0)),
         )

@@ -34,7 +34,7 @@ from service.contract_bundle import (
 )
 from service.contract_validation import ContractValidator
 from service.contracts_library import LIBRARY_VERSION
-from service.errors import ContractGenerationError
+from service.errors import ContractGenerationError, UnreadableStoredFileError
 from service.manifest_parsers import parser_for
 from service.ontology_binding import ReleaseOntology, bind_contract, load_release_ontology, ontology_envelope
 from service.python_spec import PythonSpecBuilder
@@ -417,7 +417,13 @@ class CandidateManifestHandler:
             extra={"release_id": release_id, "manifests": self._source.manifest_count()},
         )
         with self._timings.stage(Stage.DOWNLOAD) as record:
-            manifests = self._source.list_manifests()
+            try:
+                manifests = self._source.list_manifests()
+            except UnreadableStoredFileError as exc:
+                # The same object answers every redelivery, so the release
+                # fails now rather than being read again and again.
+                self._fail(release_id, ParseFailureKind.INTERNAL, str(exc))
+                return
             record.add(manifests=len(manifests), bytes=sum(m.size_bytes for m in manifests))
         # The ontology declares no node: it never reaches the parse loop below.
         ontology_files = [mf for mf in manifests if mf.kind == ManifestKind.ONTOLOGY]
