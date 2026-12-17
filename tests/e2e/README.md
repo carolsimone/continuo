@@ -368,6 +368,8 @@ kind pulls every image a Job runs from a local registry, so each image has a reg
 
 ## Test Structure
 
+Tests in one shard run one after another on one stack, so each cleans up what it leaves. `cleanupTestData` (`cleanup.go`) deletes every attempt execution-controller holds and every task Job, a run's that no test owns included. A promotion whose seeds changed starts a promote-seed run that holds its seeds' write leases; its attempts, deleted under it, would stay in flight in run-controller for 30 minutes and keep every later run of those seeds waiting. So the cleanup first waits up to 5 minutes for every promote-seed run to end and fails, naming the runs, when one has not; the tests that promote a release wait for its promote-seed runs too (`waitForPromoteSeedRunsToEnd`). A task that times out waiting to succeed names the run and task that hold the lease it waits for (`leaseWaits`).
+
 | File | Purpose |
 |------|---------|
 | `system_test.go` | `TestE2E_HappyPath_FullTopologyExecution` — 6-node `ftable_*` topology through every component |

@@ -531,9 +531,29 @@ func waitForTasksToSucceed(t *testing.T, ctx context.Context, clients *testClien
 		}
 		return done, nil
 	}, func() string {
-		return fmt.Sprintf("timeout waiting for the tasks %v of run %s to succeed: %v", tables, runID, statuses)
+		return fmt.Sprintf("timeout waiting for the tasks %v of run %s to succeed: %v; lease waits: %v", tables, runID, statuses,
+			leaseWaits(ctx, clients, runID))
 	})
 	t.Logf("✅ tasks %v of run %s succeeded", tables, runID)
+}
+
+// leaseWaits describes each task of runID that waits for a node's write
+// lease, with the run, its kind and the task that hold the lease, so a
+// timeout names what keeps the task from starting.
+func leaseWaits(ctx context.Context, clients *testClients, runID uuid.UUID) []string {
+	var waits []string
+	if err := clients.runControllerDB.SelectContext(ctx, &waits, `
+		SELECT t.table_name || ' waits for ' || coalesce(t.node_key, '?') || ', held by run ' || coalesce(l.run_id::text, 'none')
+		       || coalesce(' (' || r.kind || ', ' || r.status || '), task ' || h.table_name || ' ' || h.status, '')
+		  FROM tasks t
+		  LEFT JOIN node_leases l ON l.tenant_id = t.tenant_id AND l.node_key = t.node_key
+		  LEFT JOIN runs r ON r.tenant_id = l.tenant_id AND r.run_id = l.run_id
+		  LEFT JOIN tasks h ON h.tenant_id = l.tenant_id AND h.task_id = l.task_id
+		 WHERE t.run_id = $1 AND t.wait_reason = 'node_lease'
+		 ORDER BY t.table_name`, runID); err != nil {
+		return []string{"(could not read: " + err.Error() + ")"}
+	}
+	return waits
 }
 
 // runTaskStatus reads the status of runID's task of table, "" when it has none.
