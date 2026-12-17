@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
@@ -24,13 +25,14 @@ import (
 // previously processed release as fresh.
 var tableCheckDedupNamespace = uuid.MustParse("3e9d5b17-6a42-4c8e-9f21-7b0a4d6c8e53")
 
-// tableCheckDedupKey maps a release_id to the deterministic UUID used as the
+// tableCheckDedupKey maps a release check, its tenant and its release, to the
+// deterministic UUID used as the
 // outbox_entry_id override in message_processing. A release asks one table
-// check, so dedup is per-release: a redelivery (even with a fresh Redis
+// check, so dedup is per release check: a redelivery (even with a fresh Redis
 // message_id) collides on this key and is skipped, so each project's table
 // check deployment is enqueued exactly once.
-func tableCheckDedupKey(releaseID string) uuid.UUID {
-	return uuid.NewSHA1(tableCheckDedupNamespace, []byte("table-check-requested:"+releaseID))
+func tableCheckDedupKey(check model.ReleaseCheckKey) uuid.UUID {
+	return uuid.NewSHA1(tableCheckDedupNamespace, []byte("table-check-requested:"+check.String()))
 }
 
 // NewTableCheckRequestedBinding returns a pkg/redis.MessageHandler that parses
@@ -75,7 +77,7 @@ func NewTableCheckRequestedBinding(
 			}
 		}()
 
-		dedupKey := tableCheckDedupKey(evt.ReleaseID)
+		dedupKey := tableCheckDedupKey(evt.ReleaseCheck())
 		msgProcID, dup, err := messageprocessing.DedupWithOutboxEntryID(
 			ctx, u.MessageProcessingRepo(), logger,
 			pkgredis.DedupMessageID(ctx, msg), streams.TableCheckRequestedV1, payload,

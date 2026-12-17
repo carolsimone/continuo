@@ -46,16 +46,23 @@ func (r *fakeDepRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*
 }
 
 func (r *fakeDepRepo) Save(context.Context, *model.Deployment) error { return nil }
-func (r *fakeDepRepo) GetByReleaseNode(context.Context, string, string, model.Mode) (*model.Deployment, error) {
+
+// legCheck is the release check of release under legTenant, the tenant of
+// these tests' legs.
+func legCheck(release string) model.ReleaseCheckKey {
+	return model.ReleaseCheckKey{TenantID: legTenant, ReleaseID: release}
+}
+
+func (r *fakeDepRepo) GetByReleaseNode(context.Context, model.ReleaseCheckKey, string, model.Mode) (*model.Deployment, error) {
 	return nil, nil
 }
-func (r *fakeDepRepo) PendingValidationCount(_ context.Context, _ string, _ model.Mode) (int, error) {
+func (r *fakeDepRepo) PendingValidationCount(_ context.Context, _ model.ReleaseCheckKey, _ model.Mode) (int, error) {
 	return r.pending, nil
 }
-func (r *fakeDepRepo) ListValidationResults(_ context.Context, _ string, _ model.Mode) ([]*model.Deployment, error) {
+func (r *fakeDepRepo) ListValidationResults(_ context.Context, _ model.ReleaseCheckKey, _ model.Mode) ([]*model.Deployment, error) {
 	return r.results, nil
 }
-func (r *fakeDepRepo) ListValidationByRelease(context.Context, string, model.Mode) ([]*model.Deployment, error) {
+func (r *fakeDepRepo) ListValidationByRelease(context.Context, model.ReleaseCheckKey, model.Mode) ([]*model.Deployment, error) {
 	return nil, nil
 }
 
@@ -66,8 +73,10 @@ type fakeAggRepo struct {
 	won bool
 }
 
-func (r *fakeAggRepo) LockRelease(context.Context, string, model.Mode) error { return nil }
-func (r *fakeAggRepo) ClaimEmission(context.Context, string, model.Mode, time.Time) (bool, error) {
+func (r *fakeAggRepo) LockRelease(context.Context, model.ReleaseCheckKey, model.Mode) error {
+	return nil
+}
+func (r *fakeAggRepo) ClaimEmission(context.Context, model.ReleaseCheckKey, model.Mode, time.Time) (bool, error) {
 	return r.won, nil
 }
 
@@ -125,7 +134,7 @@ func TestEmitValidationAggregate_IncludesCandidateSchema(t *testing.T) {
 		outboxRepo,
 		aggRepo,
 		validation.DedupNamespace,
-		"rel",
+		model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel"},
 		time.Now(),
 	)
 	require.NoError(t, err)
@@ -166,7 +175,7 @@ func TestEmitValidationAggregate_CarriesDecisionOnly(t *testing.T) {
 		outboxRepo,
 		aggRepo,
 		validation.DedupNamespace,
-		"rel",
+		model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel"},
 		time.Now(),
 	)
 	require.NoError(t, err)
@@ -190,17 +199,19 @@ func (*fakeDepRepo) HasAttemptAfter(context.Context, string, int) (bool, error) 
 	panic("HasAttemptAfter not used by these tests")
 }
 
-func (r *fakeDepRepo) LockSchemaDrop(context.Context, string) (bool, error) { return false, nil }
+func (r *fakeDepRepo) LockSchemaDrop(context.Context, string, string) (bool, error) {
+	return false, nil
+}
 
 func (r *fakeDepRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *fakeDepRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
-	return "", "", false, nil
+func (r *fakeDepRepo) CandidateSchemaOwner(context.Context, model.ReleaseCheckKey) (string, bool, error) {
+	return "", false, nil
 }
 
-func (r *fakeDepRepo) CompiledProject(context.Context, string) (string, bool, error) {
+func (r *fakeDepRepo) CompiledProject(context.Context, model.ReleaseCheckKey) (string, bool, error) {
 	return "", false, nil
 }
 
@@ -234,7 +245,7 @@ func TestEmitValidationAggregate_ARefusedNodeGivesTheSameSentenceInAnyOrder(t *t
 	for _, results := range [][]*model.Deployment{{a, b}, {b, a}} {
 		outboxRepo := &captureOutbox{}
 		require.NoError(t, validation.EmitValidationAggregateIfComplete(context.Background(), &fakeDepRepo{results: results},
-			outboxRepo, &fakeAggRepo{won: true}, validation.DedupNamespace, "rel", time.Now()))
+			outboxRepo, &fakeAggRepo{won: true}, validation.DedupNamespace, legCheck("rel"), time.Now()))
 		require.NotNil(t, outboxRepo.last)
 		var entry struct {
 			Payload map[string]any `json:"payload"`
@@ -252,7 +263,7 @@ func TestEmitValidationAggregate_ARefusedNodeWithNoSentenceStillSaysRecipeRefuse
 	outboxRepo := &captureOutbox{}
 	require.NoError(t, validation.EmitValidationAggregateIfComplete(context.Background(),
 		&fakeDepRepo{results: []*model.Deployment{refusedNode(t, "model.a", "")}}, outboxRepo, &fakeAggRepo{won: true},
-		validation.DedupNamespace, "rel", time.Now()))
+		validation.DedupNamespace, legCheck("rel"), time.Now()))
 	require.NotNil(t, outboxRepo.last)
 	var entry struct {
 		Payload map[string]any `json:"payload"`

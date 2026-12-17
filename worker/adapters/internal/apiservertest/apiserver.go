@@ -239,7 +239,7 @@ type versions struct {
 // readVersions reads KUBERNETES_VERSION and ETCD_VERSION from the versions
 // file.
 func readVersions() (versions, error) {
-	raw, err := os.ReadFile(versionsFile)
+	raw, err := os.ReadFile(versionsFile) //nolint:gosec // G304: a fixed file under the repository root
 	if err != nil {
 		return versions{}, fmt.Errorf("read the Kubernetes and etcd versions: %w", err)
 	}
@@ -428,7 +428,7 @@ var templateExpr = regexp.MustCompile(`\{\{[^}]*\}\}`)
 // "secret-name" too.
 func ChartWorkerRules(t testing.TB, names map[string]string) []rbacv1.PolicyRule {
 	t.Helper()
-	raw, err := os.ReadFile(chartWorkerTemplate)
+	raw, err := os.ReadFile(chartWorkerTemplate) //nolint:gosec // G304: a fixed file under the repository root
 	require.NoError(t, err)
 	role := regexp.MustCompile(`(?m)^kind: Role$`)
 	for _, doc := range strings.Split(string(raw), "\n---\n") {

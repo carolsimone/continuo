@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 )
@@ -15,17 +16,17 @@ import (
 // upgrade, takes the project of the release's newest compile, the project it
 // released. A request with neither, such as a Python release's, is refused
 // for good: no Job of its leg could name a login.
-func releasingProject(ctx context.Context, u uow.UnitOfWork, named, releaseID string) (string, error) {
+func releasingProject(ctx context.Context, u uow.UnitOfWork, named string, check model.ReleaseCheckKey) (string, error) {
 	if named != "" {
 		return named, nil
 	}
-	project, found, err := u.DeploymentsRepo().CompiledProject(ctx, releaseID)
+	project, found, err := u.DeploymentsRepo().CompiledProject(ctx, check)
 	if err != nil {
 		return "", err
 	}
 	if !found {
 		return "", fmt.Errorf("release check %s: the request names no releasing project, and no compile of it names one: %w",
-			releaseID, pkgevents.ErrPermanent)
+			check, pkgevents.ErrPermanent)
 	}
 	return project, nil
 }

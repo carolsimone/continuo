@@ -62,8 +62,8 @@ func insertTasks(t *testing.T, db *sqlx.DB, tenant string, statuses map[string]r
 	t.Helper()
 	runID := uuid.New()
 	_, err := db.Exec(`
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status, release_id, promotion_seq)
-		VALUES ($3, $1, $2, 'running', 'rel-1', 1)`, runID, "graph-"+runID.String()[:8], tenant)
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, release_id, promotion_seq, created_at)
+		VALUES ($3, $1, $2, 'running', 'rel-1', 1, $4)`, runID, "graph-"+runID.String()[:8], tenant, time.Now())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM runs WHERE run_id = $1`, runID)

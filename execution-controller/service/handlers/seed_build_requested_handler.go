@@ -48,7 +48,7 @@ func (h *SeedBuildRequestedHandler) Handle(
 	msgProcID uuid.UUID,
 ) error {
 	now := time.Now()
-	project, err := releasingProject(ctx, u, evt.Project, evt.ReleaseID)
+	project, err := releasingProject(ctx, u, evt.Project, evt.ReleaseCheck())
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func (h *SeedBuildRequestedHandler) Handle(
 	}
 	h.logger.Info("enqueued seed-build deployments",
 		"release_id", evt.ReleaseID, "seed_count", len(evt.Seeds))
-	return createCandidateSchema(ctx, u, h.schemas, evt.TenantID, project, evt.ReleaseID, evt.CandidateSchema, model.ModeSeedBuild)
+	return createCandidateSchema(ctx, u, h.schemas, evt.ReleaseCheck(), project, evt.CandidateSchema, model.ModeSeedBuild)
 }
 
 // overlayOf is the overlay of proposed source files a seed's Job lays over

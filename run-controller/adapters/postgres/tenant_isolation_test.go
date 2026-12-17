@@ -40,8 +40,8 @@ func tenantRunOn(t *testing.T, db *sqlx.DB, tenant, releaseID, status string) uu
 	t.Helper()
 	runID := uuid.New()
 	_, err := db.Exec(`
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status, release_id, promotion_seq)
-		VALUES ($1, $2, $3, $4, $5, 1)`, tenant, runID, "tenants-"+runID.String()[:8], status, releaseID)
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, release_id, promotion_seq, created_at)
+		VALUES ($1, $2, $3, $4, $5, 1, $6)`, tenant, runID, "tenants-"+runID.String()[:8], status, releaseID, time.Now())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM run_controller_outbox WHERE aggregate_id = $1`, runID)
@@ -352,8 +352,8 @@ func TestAttemptReconcile_FailsAStalledRunOfEachTenantUnderItsTenant(t *testing.
 	for _, tenant := range tenants {
 		runID := tenantRun(t, db, tenant, "running")
 		taskID := tenantTask(t, db, tenant, runID, table, run.TaskStatusPending)
-		_, err := db.Exec(`UPDATE runs SET last_progress_at = now() - interval '10 minutes' WHERE tenant_id = $1 AND run_id = $2`,
-			tenant, runID)
+		_, err := db.Exec(`UPDATE runs SET last_progress_at = $3::timestamptz - interval '10 minutes' WHERE tenant_id = $1 AND run_id = $2`,
+			tenant, runID, time.Now())
 		require.NoError(t, err)
 		runs[tenant] = stalled{runID: runID, taskID: taskID}
 	}

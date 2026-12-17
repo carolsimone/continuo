@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -54,15 +55,15 @@ func (f *pgFixture) run(t *testing.T, tenant, status string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	_, err := f.db.Exec(`
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status)
-		VALUES ($1, $2, $3, $4)`, tenant, id, "failed-log erasure-"+id.String()[:8], status)
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at)
+		VALUES ($1, $2, $3, $4, $5)`, tenant, id, "failed-log erasure-"+id.String()[:8], status, time.Now())
 	require.NoError(t, err)
 	return id
 }
 
 // attempt stores attempt n of task taskID (created when absent) in tenant's
 // run runID, in status, holding a whole failure text when withText is set.
-func (f *pgFixture) attempt(t *testing.T, tenant string, runID, taskID uuid.UUID, n int, status string, withText bool) failuretext.AttemptRef {
+func (f *pgFixture) attempt(t *testing.T, tenant string, runID, taskID uuid.UUID, n int32, status string, withText bool) failuretext.AttemptRef {
 	t.Helper()
 	_, err := f.db.Exec(`
 		INSERT INTO tasks (tenant_id, task_id, run_id, project_name, schema_name, table_name, job_name, status, max_retries)
@@ -76,11 +77,11 @@ func (f *pgFixture) attempt(t *testing.T, tenant string, runID, taskID uuid.UUID
 	}
 	_, err = f.db.Exec(`
 		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, failure_class, failure_reason,
-		                           error_message, log_s3_key, run_results_uri)
-		VALUES ($1, $2, $3, 'job', $4, 'task', 'dbt_error', $5, $6, $7)`,
-		tenant, taskID, n, status, message, logKey, results)
+		                           error_message, log_s3_key, run_results_uri, dispatched_at)
+		VALUES ($1, $2, $3, 'job', $4, 'task', 'dbt_error', $5, $6, $7, $8)`,
+		tenant, taskID, n, status, message, logKey, results, time.Now())
 	require.NoError(t, err)
-	return failuretext.AttemptRef{TaskID: taskID, Attempt: int32(n)}
+	return failuretext.AttemptRef{TaskID: taskID, Attempt: n}
 }
 
 // storedAttempt is what a test reads back of an attempt row.

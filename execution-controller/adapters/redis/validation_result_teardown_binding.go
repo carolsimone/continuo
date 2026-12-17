@@ -51,6 +51,6 @@ func NewValidationResultTeardownBinding(drop SchemaDrop, logger *slog.Logger) pk
 			logger.Info("validation.result teardown: no candidate_schema, skipping", "release_id", dto.ReleaseID)
 			return nil
 		}
-		return dropSchema(ctx, drop, logger, "validation.result teardown", dto.ReleaseID, dto.CandidateSchema)
+		return dropSchema(ctx, drop, logger, "validation.result teardown", msg, dto.ReleaseID, dto.CandidateSchema)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -175,8 +174,8 @@ func TestFenceSkipsSharedMode(t *testing.T) {
 }
 
 // generatedRulesFile is the machine-readable copy of the generated Redis rules,
-// one entry per login.
-var generatedRulesFile = filepath.Join("..", "..", "deploy", "continuo", "files", "redis-acl-rules.json")
+// one entry per login, from this package's folder.
+const generatedRulesFile = "../../deploy/continuo/files/redis-acl-rules.json"
 
 // Every login the rules generator emits passes the fence: the probe key lies
 // outside each of their key patterns.

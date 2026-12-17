@@ -3,6 +3,7 @@ package test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -119,8 +120,8 @@ func TestRunService_AnotherTenantsRunDoesNotExist(t *testing.T) {
 	ctx := context.Background()
 	runID := uuid.New()
 	_, err := runControllerDB.ExecContext(ctx, `
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status) VALUES ('acme', $1, $2, 'running')`,
-		runID, "acme-"+runID.String()[:8])
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at) VALUES ('acme', $1, $2, 'running', $3)`,
+		runID, "acme-"+runID.String()[:8], time.Now())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = runControllerDB.Exec(`DELETE FROM runs WHERE tenant_id = 'acme' AND run_id = $1`, runID)

@@ -73,7 +73,7 @@ func TestRepo_ADeploymentKeepsItsTenant(t *testing.T) {
 		require.NoError(t, db.Get(&column, `SELECT tenant_id FROM deployments WHERE id = $1`, leg.ID()))
 		assert.Equal(t, "globex", column, "%s leg's row", mode)
 
-		read, err := repo.GetByReleaseNode(ctx, releaseID, leg.ValidationCommand().NodeID, mode)
+		read, err := repo.GetByReleaseNode(ctx, leg.ReleaseCheck(), leg.ValidationCommand().NodeID, mode)
 		require.NoError(t, err)
 		assert.Equal(t, "globex", read.TenantID(), "%s leg read back", mode)
 		assert.Equal(t, "globex", read.ValidationCommand().TenantID, "%s leg's command read back", mode)

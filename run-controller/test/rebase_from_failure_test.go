@@ -36,7 +36,7 @@ func rebaseTasks(t *testing.T, runID string) []rebaseTask {
 // releases its tasks' node leases.
 func finishRun(t *testing.T, runID string) {
 	t.Helper()
-	_, err := runControllerDB.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE run_id = $1`, runID)
+	_, err := runControllerDB.Exec(`UPDATE runs SET status = 'failed', completed_at = $2 WHERE run_id = $1`, runID, time.Now())
 	require.NoError(t, err)
 	releaseLeasesOf(t, runControllerDB, uuid.MustParse(runID))
 }
@@ -74,8 +74,8 @@ func TestRebaseFromFailure(t *testing.T) {
 	finishRun(t, srcID)
 	at := time.Now().UTC().Add(-time.Hour)
 	_, err = runControllerDB.Exec(`
-		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, started_at, finished_at, execution_seconds)
-		SELECT tenant_id, task_id, 0, job_name, 'succeeded', $2, $2, 42.5 FROM tasks WHERE run_id = $1 AND node_key = 'mart.rff_y'`, srcID, at)
+		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at, started_at, finished_at, execution_seconds)
+		SELECT tenant_id, task_id, 0, job_name, 'succeeded', $2, $2, $2, 42.5 FROM tasks WHERE run_id = $1 AND node_key = 'mart.rff_y'`, srcID, at)
 	require.NoError(t, err)
 
 	live := promoteRelease(t, runControllerDB, nodes("sha256:rff_y-fixed", "sha256:rff_q-changed")...)

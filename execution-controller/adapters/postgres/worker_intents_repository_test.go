@@ -247,6 +247,37 @@ func TestWorkerIntents_AStopIsSentForAnAttemptThatEnded(t *testing.T) {
 	assert.Empty(t, listed[0].Recipe.Job.Name, "a Stop carries no recipe")
 }
 
+// An intent is about an attempt of its worker's own tenant: one written for
+// globex's worker that names acme's attempt is refused, so no worker can be
+// sent another tenant's Run, Stop, Claim or StopRun, whatever the code that
+// writes it does.
+func TestWorkerIntents_AnIntentNamesOnlyAnAttemptOfItsWorkersTenant(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	d := handedAttempt(t, db)
+	globex := workerconn.Identity{TenantID: "globex", WorkerID: acmeWorker.WorkerID}
+	repo := postgres.NewWorkerIntentRepository(db)
+
+	run := runIntent(d)
+	run.Identity = globex
+	assert.Error(t, repo.AddRun(ctx, run), "a Run")
+	assert.Error(t, repo.AddStop(ctx, globex, d.ID()), "a Stop")
+	assert.Error(t, repo.AddClaim(ctx, globex, d.ID()), "a Claim")
+	assert.Error(t, repo.AddStopRun(ctx, globex, uuid.New(), []uuid.UUID{uuid.New(), d.ID()}), "a StopRun")
+
+	var written int
+	require.NoError(t, db.Get(&written, `SELECT count(*) FROM worker_intents
+		WHERE tenant_id = 'globex' OR deployment_id = $1 OR $1 = ANY(attempts)`, d.ID()))
+	assert.Zero(t, written)
+
+	// acme's own worker is still written each.
+	require.NoError(t, repo.AddRun(ctx, runIntent(d)))
+	require.NoError(t, repo.AddStop(ctx, acmeWorker, d.ID()))
+	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, uuid.New(), []uuid.UUID{uuid.New(), d.ID()}),
+		"a StopRun may name an attempt execution-controller holds no row of")
+}
+
 // A Claim is sent while its attempt awaits its result, and written once.
 func TestWorkerIntents_AClaimIsSentWhileTheAttemptAwaitsItsResult(t *testing.T) {
 	db, cleanup := setupPostgres(t)

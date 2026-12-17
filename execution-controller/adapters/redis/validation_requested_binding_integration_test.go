@@ -102,6 +102,12 @@ type validationNode struct {
 // naming legTenant, matching the outbox publisher and ParseValidationRequested.
 func validationRequestedXMessage(t *testing.T, msgID, releaseID string, nodeIDs ...string) goredis.XMessage {
 	t.Helper()
+	return payloadXMessage(t, msgID, validationRequestedBody(releaseID, nodeIDs...))
+}
+
+// validationRequestedBody is the body of a validation.requested:v1 entry
+// that carries the given nodes for a release.
+func validationRequestedBody(releaseID string, nodeIDs ...string) map[string]any {
 	nodes := make([]validationNode, 0, len(nodeIDs))
 	for _, id := range nodeIDs {
 		nodes = append(nodes, validationNode{
@@ -113,7 +119,7 @@ func validationRequestedXMessage(t *testing.T, msgID, releaseID string, nodeIDs 
 			ImageTag:    "sha-abc",
 		})
 	}
-	body := map[string]interface{}{
+	return map[string]any{
 		"release_id":        releaseID,
 		"project":           "shop",
 		"mode":              "validation",
@@ -121,7 +127,6 @@ func validationRequestedXMessage(t *testing.T, msgID, releaseID string, nodeIDs 
 		"node_ids_in_order": nodeIDs,
 		"candidate_schema":  "_candidate_" + releaseID,
 	}
-	return payloadXMessage(t, msgID, body)
 }
 
 func TestValidationRequestedBinding_HappyPath_EnqueuesAllNodes(t *testing.T) {

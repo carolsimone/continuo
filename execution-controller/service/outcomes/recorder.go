@@ -21,7 +21,7 @@ import (
 // NodeOutcome is one candidate Job's terminal result.
 type NodeOutcome struct {
 	Mode            model.Mode // ModeValidation, ModeSeedBuild or ModeCompile
-	ReleaseID       string
+	Check           model.ReleaseCheckKey
 	NodeID          string
 	Outcome         string // "ok" or "failed"
 	DBTLogURI       string
@@ -41,7 +41,7 @@ func NewRecorder(logger *slog.Logger) *Recorder {
 	return &Recorder{logger: logger, now: time.Now}
 }
 
-// Record persists in.Outcome on the (release, node, mode) deployments row and
+// Record persists in.Outcome on the (release check, node, mode) deployments row and
 // settles the leg: unblocks or skips downstream nodes, emits the per-node
 // result, and emits the leg's aggregate once every node has settled. It runs on
 // u — the caller's already-open unit of work — and never begins, commits or
@@ -53,18 +53,18 @@ func NewRecorder(logger *slog.Logger) *Recorder {
 // missing row (sql.ErrNoRows) is logged and ignored: the release it belonged to
 // is no longer tracked here.
 func (r *Recorder) Record(ctx context.Context, u uow.UnitOfWork, in NodeOutcome) error {
-	dep, err := u.DeploymentsRepo().GetByReleaseNode(ctx, in.ReleaseID, in.NodeID, in.Mode)
+	dep, err := u.DeploymentsRepo().GetByReleaseNode(ctx, in.Check, in.NodeID, in.Mode)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			r.logger.Warn("candidate outcome: no matching deployment",
-				"mode", in.Mode, "release_id", in.ReleaseID, "node_id", in.NodeID)
+				"mode", in.Mode, "tenant", in.Check.TenantID, "release_id", in.Check.ReleaseID, "node_id", in.NodeID)
 			return nil
 		}
 		return fmt.Errorf("get %s deployment: %w", in.Mode, err)
 	}
 	if dep.HasOutcome() {
 		r.logger.Info("candidate outcome already recorded — treating as redelivery",
-			"mode", in.Mode, "release_id", in.ReleaseID, "node_id", in.NodeID)
+			"mode", in.Mode, "tenant", in.Check.TenantID, "release_id", in.Check.ReleaseID, "node_id", in.NodeID)
 		return nil
 	}
 
@@ -77,5 +77,5 @@ func (r *Recorder) Record(ctx context.Context, u uow.UnitOfWork, in NodeOutcome)
 	}
 
 	return validation.SettleLegNodeTerminal(ctx, u.DeploymentsRepo(), u.OutboxRepo(), u.ValidationAggregateRepo(),
-		in.Mode, in.ReleaseID, in.NodeID, in.Outcome, now)
+		in.Mode, in.Check, in.NodeID, in.Outcome, now)
 }

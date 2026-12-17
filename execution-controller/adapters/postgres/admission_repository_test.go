@@ -366,10 +366,10 @@ func TestAdmission_ReserveNext_KeepsEachTenantWithinItsRoom(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
 	now := time.Now()
-	var acme, globex []uuid.UUID
+	var acme []uuid.UUID
 	for i := range 5 {
 		acme = append(acme, seedProductionOf(t, db, "acme", uuid.New(), now.Add(-time.Duration(10-i)*time.Minute)))
-		globex = append(globex, seedProductionOf(t, db, "globex", uuid.New(), now.Add(-time.Duration(10-i)*time.Minute)))
+		seedProductionOf(t, db, "globex", uuid.New(), now.Add(-time.Duration(10-i)*time.Minute))
 	}
 	initech := seedProductionOf(t, db, "initech", uuid.New(), now.Add(-time.Minute))
 	rooms := model.ClaimRooms{Tenants: []model.TenantRoom{{Tenant: "acme", Room: 2}, {Tenant: "globex", Held: 7, Room: 0}}, Others: 1}

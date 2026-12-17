@@ -56,13 +56,13 @@ func TestLegResults_TheCombinedResultIsStoredUnderTheLegsTenant(t *testing.T) {
 	ctx := context.Background()
 	cases := map[model.Mode]func(dep *fakeDepRepo, out *captureOutbox) error{
 		model.ModeValidation: func(dep *fakeDepRepo, out *captureOutbox) error {
-			return validation.EmitValidationAggregateIfComplete(ctx, dep, out, &fakeAggRepo{won: true}, validation.DedupNamespace, "rel", time.Now())
+			return validation.EmitValidationAggregateIfComplete(ctx, dep, out, &fakeAggRepo{won: true}, validation.DedupNamespace, legCheck("rel"), time.Now())
 		},
 		model.ModeSeedBuild: func(dep *fakeDepRepo, out *captureOutbox) error {
-			return validation.EmitSeedBuildAggregateIfComplete(ctx, dep, out, &fakeAggRepo{won: true}, "rel", time.Now())
+			return validation.EmitSeedBuildAggregateIfComplete(ctx, dep, out, &fakeAggRepo{won: true}, legCheck("rel"), time.Now())
 		},
 		model.ModeCompile: func(dep *fakeDepRepo, out *captureOutbox) error {
-			return validation.SettleCompileNodeTerminal(ctx, dep, out, &fakeAggRepo{won: true}, "rel", "shop", "ok", time.Now())
+			return validation.SettleCompileNodeTerminal(ctx, dep, out, &fakeAggRepo{won: true}, legCheck("rel"), "shop", "ok", time.Now())
 		},
 	}
 	for mode, emit := range cases {
@@ -89,7 +89,7 @@ func TestLegResults_EveryPerNodeRowIsStoredUnderTheLegsTenant(t *testing.T) {
 
 	require.NoError(t, validation.SettleNodeTerminal(context.Background(),
 		newChainDepRepo(log, failed, blocked), out, &orderedAggRepo{won: true, log: log},
-		validation.DedupNamespace, "rel", "node.a", "failed", time.Now()))
+		validation.DedupNamespace, legCheck("rel"), "node.a", "failed", time.Now()))
 
 	require.Len(t, out.all, 3, "the failed node's row, the skipped node's row and the combined result")
 	for _, e := range out.all {

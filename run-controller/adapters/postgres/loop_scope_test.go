@@ -7,6 +7,7 @@ import (
 
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
 	repository "github.com/carolsimone/continuo/run-controller/domain/repository"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/carolsimone/continuo/run-controller/service/uow"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
@@ -26,8 +27,13 @@ type tenantsOnly struct {
 // scopedUoW returns a unit-of-work factory over db whose loop scans keep only
 // the rows of tenants.
 func scopedUoW(db *sqlx.DB, tenants ...string) func() uow.UnitOfWork {
+	return scopedUoWOn(db, ports.SystemClock{}, tenants...)
+}
+
+// scopedUoWOn is scopedUoW for a run-controller whose clock is clock.
+func scopedUoWOn(db *sqlx.DB, clock ports.Clock, tenants ...string) func() uow.UnitOfWork {
 	return func() uow.UnitOfWork {
-		return tenantsOnly{PostgresUnitOfWork: newPlanningUoW(db), db: db, tenants: tenants}
+		return tenantsOnly{PostgresUnitOfWork: newUoWOn(db, clock), db: db, tenants: tenants}
 	}
 }
 
@@ -46,18 +52,18 @@ type scopedAttempts struct {
 	tenants []string
 }
 
-func (a scopedAttempts) DueAttempts(ctx context.Context, limit int) ([]repository.AttemptKey, error) {
-	all, err := a.AttemptRepository.DueAttempts(ctx, limit)
+func (a scopedAttempts) DueAttempts(ctx context.Context, now time.Time, limit int) ([]repository.AttemptKey, error) {
+	all, err := a.AttemptRepository.DueAttempts(ctx, now, limit)
 	return keep(all, func(k repository.AttemptKey) string { return k.TenantID }, a.tenants), err
 }
 
-func (a scopedAttempts) StalledRuns(ctx context.Context, idle time.Duration, limit int) ([]repository.RunRef, error) {
-	all, err := a.AttemptRepository.StalledRuns(ctx, idle, limit)
+func (a scopedAttempts) StalledRuns(ctx context.Context, now time.Time, idle time.Duration, limit int) ([]repository.RunRef, error) {
+	all, err := a.AttemptRepository.StalledRuns(ctx, now, idle, limit)
 	return keep(all, func(r repository.RunRef) string { return r.TenantID }, a.tenants), err
 }
 
-func (a scopedAttempts) DueStops(ctx context.Context, limit int) ([]repository.RunRef, error) {
-	all, err := a.AttemptRepository.DueStops(ctx, limit)
+func (a scopedAttempts) DueStops(ctx context.Context, now time.Time, limit int) ([]repository.RunRef, error) {
+	all, err := a.AttemptRepository.DueStops(ctx, now, limit)
 	return keep(all, func(r repository.RunRef) string { return r.TenantID }, a.tenants), err
 }
 

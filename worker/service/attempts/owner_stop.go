@@ -238,8 +238,8 @@ func (o *Owner) listUntilAnswered(ctx context.Context, log *slog.Logger) ([]port
 // whose Job finished, keeps its own result too: its Job is not deleted, and
 // its pods are waited for. Any other is judged stopped, the judgement noted
 // on its Job, and its Job deleted, unless the worker ended it itself and
-// deleted its Job already: its own judgement stands, and its pods are waited
-// for.
+// deleted its Job already, or deletes it now: its own judgement stands, and
+// its pods are waited for.
 func (o *Owner) beginStop(ctx context.Context, log *slog.Logger, h *held) bool {
 	if obs, err := o.jobs.ObserveLive(ctx, h.name); err == nil {
 		switch {
@@ -253,10 +253,10 @@ func (o *Owner) beginStop(ctx context.Context, log *slog.Logger, h *held) bool {
 	}
 	judged := o.judge(h, attempt.Judged{Ending: pkgmodel.WorkerEndingStopped, Text: stopText})
 	o.mu.Lock()
-	deleted := h.deleted
+	deleted := h.deleted || h.deleting
 	o.mu.Unlock()
 	if deleted {
-		log.Info("The worker already ended the attempt and deleted its Job; the stop waits for its pods", "job_name", h.name, "ending", judged.Ending)
+		log.Info("The worker already ended the attempt and deletes or deleted its Job; the stop waits for its pods", "job_name", h.name, "ending", judged.Ending)
 		return true
 	}
 	log.Warn("Stopping an attempt; its Job is deleted", "job_name", h.name, "ending", judged.Ending)

@@ -131,7 +131,7 @@ func TestWorkerConnections_ReleaseClearsTheLeaseOfItsOwnEpochOnly(t *testing.T) 
 	row = readLease(t, db, acmeWorker)
 	require.NotNil(t, row.HeldBy)
 	assert.Equal(t, "ec-2", *row.HeldBy)
-	assert.Equal(t, int64(second.Epoch), row.Epoch)
+	assert.EqualValues(t, second.Epoch, row.Epoch)
 }
 
 func removeWorker(t *testing.T, db *sqlx.DB, id workerconn.Identity) {
@@ -508,7 +508,7 @@ func TestWorkerConnections_TakeDuringAReleaseRecordsTheSpell(t *testing.T) {
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.Exec(`UPDATE worker_connections SET held_by_instance = NULL, valid_until = NULL,
 		disconnected_since = now() WHERE tenant_id = $1 AND worker_id = $2 AND epoch = $3`,
-		acmeWorker.TenantID, acmeWorker.WorkerID, int64(old.Epoch))
+		acmeWorker.TenantID, acmeWorker.WorkerID, old.Epoch)
 	require.NoError(t, err)
 
 	taken := make(chan error, 1)

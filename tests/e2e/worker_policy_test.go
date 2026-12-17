@@ -105,7 +105,8 @@ func workerChecks(ctx context.Context, clients *testClients) (bool, string, erro
 		FailedCheck string `db:"failed_check"`
 	}
 	err := clients.executionDB.GetContext(ctx, &row,
-		`SELECT ready, coalesce(failed_check, '') AS failed_check FROM worker_connections LIMIT 1`)
+		`SELECT ready, coalesce(failed_check, '') AS failed_check FROM worker_connections
+		  WHERE tenant_id = 'default' AND worker_id = 'worker'`)
 	return row.Ready, row.FailedCheck, err
 }
 

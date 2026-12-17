@@ -47,10 +47,10 @@ type fakeAttempts struct {
 	calls *[]string
 }
 
-func (f *fakeAttempts) DueAttempts(context.Context, int) ([]repository.AttemptKey, error) {
+func (f *fakeAttempts) DueAttempts(context.Context, time.Time, int) ([]repository.AttemptKey, error) {
 	return f.due, nil
 }
-func (f *fakeAttempts) StalledRuns(_ context.Context, idle time.Duration, _ int) ([]repository.RunRef, error) {
+func (f *fakeAttempts) StalledRuns(_ context.Context, _ time.Time, idle time.Duration, _ int) ([]repository.RunRef, error) {
 	if idle != run.StallAfter {
 		panic("a run is stalled after run.StallAfter")
 	}
@@ -59,24 +59,24 @@ func (f *fakeAttempts) StalledRuns(_ context.Context, idle time.Duration, _ int)
 	}
 	return f.stalled, nil
 }
-func (f *fakeAttempts) LockQuestion(_ context.Context, key repository.AttemptKey) (run.Question, bool, error) {
+func (f *fakeAttempts) LockQuestion(_ context.Context, key repository.AttemptKey, _ time.Time) (run.Question, bool, error) {
 	f.lockQuestions++
 	q, ok := f.questions[key]
 	return q, ok, nil
 }
-func (f *fakeAttempts) MarkQuestioned(_ context.Context, key repository.AttemptKey, next time.Duration) error {
+func (f *fakeAttempts) MarkQuestioned(_ context.Context, key repository.AttemptKey, _ time.Time, next time.Duration) error {
 	f.marked[key] = next
 	return nil
 }
 
-func (f *fakeAttempts) DueStops(context.Context, int) ([]repository.RunRef, error) {
+func (f *fakeAttempts) DueStops(context.Context, time.Time, int) ([]repository.RunRef, error) {
 	return f.dueStops, nil
 }
-func (f *fakeAttempts) LockStops(_ context.Context, ref repository.RunRef) (run.StopQuestion, bool, error) {
+func (f *fakeAttempts) LockStops(_ context.Context, ref repository.RunRef, _ time.Time) (run.StopQuestion, bool, error) {
 	q, ok := f.stops[ref]
 	return q, ok, nil
 }
-func (f *fakeAttempts) CountCancelling(_ context.Context, overdueAfter time.Duration) (int, int, error) {
+func (f *fakeAttempts) CountCancelling(_ context.Context, _ time.Time, overdueAfter time.Duration) (int, int, error) {
 	f.overdueAfter = overdueAfter
 	return f.cancelling[0], f.cancelling[1], nil
 }

@@ -70,11 +70,11 @@ type fakeJobs struct {
 	createDelay time.Duration
 	savedButErr bool
 	changes     chan string
-	// judgeErr makes every Judge fail; judges counts the calls; judgeDelay
-	// makes each Judge take that long.
-	judgeErr   error
-	judges     int
-	judgeDelay time.Duration
+	// judgeErr makes every Judge fail; judges counts the calls.
+	judgeErr error
+	judges   int
+	// judgeHeld and judgeRelease hold the next Judge call (holdNextJudge).
+	judgeHeld, judgeRelease chan struct{}
 	// podsOutliveDelete makes a deleted Job keep its pods, as Kubernetes does
 	// while they terminate: the Job is deleting until the test shows its pods
 	// finished.
@@ -181,12 +181,26 @@ func (f *fakeJobs) ObserveLive(_ context.Context, name string) (attempt.Observat
 	return j.live, nil
 }
 
+// holdNextJudge holds the next Judge call before it notes anything, as a
+// slow Kubernetes API would: held is closed once the call waits, and the call
+// goes on once the test closes release. Every other call goes straight on.
+func (f *fakeJobs) holdNextJudge() (held, release chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.judgeHeld, f.judgeRelease = make(chan struct{}), make(chan struct{})
+	return f.judgeHeld, f.judgeRelease
+}
+
 // Judge notes the judgement on the Job.
 func (f *fakeJobs) Judge(_ context.Context, name string, judged attempt.Judged) error {
 	f.mu.Lock()
-	delay := f.judgeDelay
+	held, release := f.judgeHeld, f.judgeRelease
+	f.judgeHeld, f.judgeRelease = nil, nil
 	f.mu.Unlock()
-	time.Sleep(delay)
+	if held != nil {
+		close(held)
+		<-release
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.judges++

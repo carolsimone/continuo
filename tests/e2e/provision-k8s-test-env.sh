@@ -4,6 +4,7 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/registry.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/stack-images.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tenants.sh"
 
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -112,7 +113,7 @@ cd "${K8S_DIR}"
 # warehouse logins and their Secrets come with the worker (deploy-worker.sh,
 # warehouse-logins.sh), once the compose Postgres runs.
 log_info "Creating Job S3 Secret..."
-kubectl apply -f job-s3-secret.yaml || {
+kubectl apply -n default -f job-s3-secret.yaml || {
     log_error "Failed to apply Job S3 Secret"
     exit 1
 }
@@ -121,7 +122,7 @@ kubectl apply -f job-s3-secret.yaml || {
 # holds no permission and mounts no token; a Job whose ServiceAccount is
 # missing gets no pod.
 log_info "Creating the Job ServiceAccount..."
-kubectl apply -f job-service-account.yaml || {
+kubectl apply -n default -f job-service-account.yaml || {
     log_error "Failed to apply the Job ServiceAccount"
     exit 1
 }
@@ -147,7 +148,7 @@ kubectl delete configmap dbt-commands -n default --ignore-not-found=true
 # execution-controller reads compose/worker-pki, which worker-pki.sh writes
 # from a kept Secret, when its process starts.
 log_info "Applying the worker PKI and the worker's Secrets..."
-bash "${REPO_ROOT}/scripts/worker-pki.sh" apply "${REPO_ROOT}/compose/worker-pki" default || {
+bash "${REPO_ROOT}/scripts/worker-pki.sh" apply "${REPO_ROOT}/compose/worker-pki" default "${E2E_SECOND_TENANT}" || {
     log_error "Failed to apply the worker's Secrets"
     exit 1
 }
@@ -155,7 +156,7 @@ bash "${REPO_ROOT}/scripts/worker-pki.sh" apply "${REPO_ROOT}/compose/worker-pki
 # The customer's policy file the worker reads (WORKER_POLICY_CONFIGMAP): the
 # chart's starting file for e2e's registry, plus e2e's own dbt commands.
 log_info "Applying the worker's policy file..."
-kubectl apply -f worker-policy.yaml || {
+kubectl apply -n default -f worker-policy.yaml || {
     log_error "Failed to apply the worker's policy file"
     exit 1
 }
@@ -163,8 +164,8 @@ kubectl apply -f worker-policy.yaml || {
 # The worker, which connects to execution-controller's worker port through
 # worker-proxy at the docker bridge's gateway.
 log_info "Deploying the worker..."
-# shellcheck disable=SC2016 # envsubst reads the variable's name, not its value.
-envsubst '${DOCKER_BRIDGE_IP}' < worker-deployment.yaml | registry_pin_refs "${REPO_ROOT}/tests/e2e/.image-digests" | kubectl apply -f - || {
+# shellcheck disable=SC2016 # envsubst reads the variables' names, not their values.
+WORKER_NAMESPACE=default envsubst '${DOCKER_BRIDGE_IP} ${WORKER_NAMESPACE}' < worker-deployment.yaml | registry_pin_refs "${REPO_ROOT}/tests/e2e/.image-digests" | kubectl apply -f - || {
     log_error "Failed to apply the worker manifest"
     exit 1
 }

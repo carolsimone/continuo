@@ -620,8 +620,8 @@ func (r *TaskCollection) LoadAttempt(ctx context.Context, taskID uuid.UUID, atte
 	return loadAttempt(ctx, r.tx, r.tenantID, taskID, attempt)
 }
 
-func (r *TaskCollection) SaveAttempt(ctx context.Context, at run.Attempt) error {
-	return saveAttempt(ctx, r.tx, r.tenantID, at)
+func (r *TaskCollection) SaveAttempt(ctx context.Context, a run.Attempt, savedAt time.Time) error {
+	return saveAttempt(ctx, r.tx, r.tenantID, a, savedAt)
 }
 
 func (r *TaskCollection) FailureReasons(ctx context.Context, taskID uuid.UUID) ([]model.FailureReason, error) {
@@ -632,8 +632,8 @@ func (r *TaskCollection) AddAttempts(ctx context.Context, attempts []run.Attempt
 	return addAttempts(ctx, r.tx, r.tenantID, attempts)
 }
 
-func (r *TaskCollection) RequestStops(ctx context.Context, runID uuid.UUID) ([]run.StopTarget, error) {
-	return requestStops(ctx, r.tx, r.tenantID, runID)
+func (r *TaskCollection) RequestStops(ctx context.Context, runID uuid.UUID, cancelledAt time.Time) ([]run.StopTarget, error) {
+	return requestStops(ctx, r.tx, r.tenantID, runID, cancelledAt)
 }
 
 // GetByNode reads the task of run runID that runs node, in the bound

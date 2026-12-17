@@ -23,7 +23,7 @@ import (
 
 const (
 	ownNeo4jImage    = "neo4j:5.26.28-community"
-	ownNeo4jPassword = "own-neo4j-pass"
+	ownNeo4jPassword = "own-neo4j-pass" //nolint:gosec // G101: the password of the throwaway container this file starts
 )
 
 var ownNeo4jContainer struct {

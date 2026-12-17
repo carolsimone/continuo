@@ -339,7 +339,8 @@ func TestRunRepository_GetActiveRun(t *testing.T) {
 		require.NoError(t, repo.Create(ctx, runRow))
 		tx, err := db.BeginTxx(ctx, nil)
 		require.NoError(t, err)
-		require.NoError(t, repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, schedID, run.RunStatusCancelled, "test", "", time.Now().UTC()))
+		cancelledAt := time.Now().UTC()
+		require.NoError(t, repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, schedID, run.RunStatusCancelled, "test", "", cancelledAt, &cancelledAt))
 		require.NoError(t, tx.Commit())
 
 		result, err := repo.GetActiveRun(ctx, pkgevents.DefaultTenantID, "post-cancel")

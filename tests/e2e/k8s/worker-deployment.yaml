@@ -9,20 +9,22 @@
 # gateway, so every e2e run proves the worker behind a proxy.
 # tests/e2e/deploy-worker.sh and provision-k8s-test-env.sh apply this file
 # through envsubst, which writes the docker bridge's gateway, where a pod
-# reaches the host, as DOCKER_BRIDGE_IP.
+# reaches the host, as DOCKER_BRIDGE_IP, and the namespace the worker runs in
+# as WORKER_NAMESPACE: default for the worker of the tenant default, and the
+# second tenant's own namespace for its worker (deploy-worker.sh).
 # Its file port is on the Service worker, where the stage steps of its Jobs
 # read and write files.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: worker
-  namespace: default
+  namespace: ${WORKER_NAMESPACE}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: worker
-  namespace: default
+  namespace: ${WORKER_NAMESPACE}
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
@@ -60,7 +62,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: worker
-  namespace: default
+  namespace: ${WORKER_NAMESPACE}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -68,13 +70,13 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: worker
-    namespace: default
+    namespace: ${WORKER_NAMESPACE}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: worker
-  namespace: default
+  namespace: ${WORKER_NAMESPACE}
   labels:
     app: worker
 spec:
@@ -124,7 +126,7 @@ spec:
             - name: HTTPS_PROXY
               value: "http://${DOCKER_BRIDGE_IP}:3128"
             - name: K8S_NAMESPACE
-              value: "default"
+              value: "${WORKER_NAMESPACE}"
             - name: WORKER_IDENTITY_SECRET
               value: "worker-identity"
             - name: WORKER_REGISTRATION_SECRET
@@ -151,7 +153,7 @@ spec:
             - name: WORKER_FILE_PORT
               value: "8099"
             - name: WORKER_FILE_URL
-              value: "http://worker.default.svc:8099"
+              value: "http://worker.${WORKER_NAMESPACE}.svc:8099"
             - name: WORKER_FILE_DIR
               value: "/worker-files"
             # continuo's own images the worker's rules know, as
@@ -239,7 +241,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: worker
-  namespace: default
+  namespace: ${WORKER_NAMESPACE}
 spec:
   # A worker that is not ready takes no new Run, while the Jobs already
   # running still hand it their files.

@@ -348,6 +348,9 @@ func promotePythonContractRelease(t *testing.T, ctx context.Context, clients *te
 	// image; on success the release promotes and the topology swaps.
 	waitForReleasePromoted(t, ctx, clients, releaseID, budget.promoted)
 	waitForTopologySwap(t, ctx, clients, releaseID, swapNode, budget.swapped)
+	// The promotion may plan promote-seed runs of the seeds whose hashes it
+	// carries; the next test must not find them active.
+	waitForPromoteSeedRunsToEnd(t, ctx, clients, releaseID, promoteSeedRunWait)
 
 	return releaseID, cleanup
 }

@@ -1,5 +1,5 @@
 // Package validation holds the shared, infrastructure-free gate that emits the
-// per-release validation.result:v1 (kind=complete) aggregate once every
+// per-release-check validation.result:v1 (kind=complete) aggregate once every
 // mode=validation node for a release has reached a terminal outcome. It is
 // used by two call sites:
 // the deploy dispatcher (when a node fails AT dispatch) and outcomes.Recorder
@@ -105,7 +105,7 @@ var seedBuildEmit = emitConfig{
 }
 
 // compileEmit is the compile leg's emitConfig. It emits compile.completed:v1
-// once the per-release compile node settles, scoped to ModeCompile so it never
+// once the per-release-check compile node settles, scoped to ModeCompile so it never
 // interferes with the co-existing validation/seed-build legs of the same release.
 var compileEmit = emitConfig{
 	streamName: streams.CompileCompletedV1,
@@ -125,9 +125,9 @@ var tableCheckEmit = emitConfig{
 }
 
 // EmitValidationAggregateIfComplete emits validation.result:v1 (kind=complete)
-// for releaseID once every mode=validation row for that release has reached a terminal
+// for the release check check once every mode=validation row of it has reached a terminal
 // outcome. It is a no-op while any node is still pending. It first takes a
-// per-release transaction advisory lock so the count -> claim -> emit sequence
+// per-release-check transaction advisory lock so the count -> claim -> emit sequence
 // is serialized across concurrent transactions, then the sentinel ClaimEmission
 // ensures exactly one of the racing callers writes the outbox row; losers return
 // without emitting. Together they make emission exactly-once — never zero, never
@@ -145,12 +145,12 @@ func EmitValidationAggregateIfComplete(
 	outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository,
 	namespace uuid.UUID,
-	releaseID string,
+	check model.ReleaseCheckKey,
 	now time.Time,
 ) error {
 	cfg := validationEmit
 	cfg.namespace = namespace // caller threads the single immutable source explicitly
-	// Serialize the whole count -> claim -> emit sequence per (release, leg).
+	// Serialize the whole count -> claim -> emit sequence per (release check, leg).
 	// Without this lock, two overlapping last-node terminals (e.g. the
 	// dispatcher's fail-before-start path (FailLegBeforeStart) racing outcomes.Recorder's
 	// settle, or two replicas) can each read the other node as still pending
@@ -158,19 +158,19 @@ func EmitValidationAggregateIfComplete(
 	// "validating" with no aggregate emitted. The advisory lock is
 	// transaction-scoped: the second caller blocks here until the first
 	// commits, then sees pending==0 and either wins the sentinel or loses cleanly.
-	if err := aggRepo.LockRelease(ctx, releaseID, cfg.mode); err != nil {
+	if err := aggRepo.LockRelease(ctx, check, cfg.mode); err != nil {
 		return fmt.Errorf("lock release for aggregate gate: %w", err)
 	}
-	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, cfg, releaseID, now)
+	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, cfg, check, now)
 }
 
 // EmitSeedBuildAggregateIfComplete is the seed-build leg's equivalent of
 // EmitValidationAggregateIfComplete: it emits seed.build.completed:v1 for
-// releaseID once every mode=seed_build row for that release has reached a
+// the release check check once every mode=seed_build row of it has reached a
 // terminal outcome, scoped entirely to ModeSeedBuild so a co-existing validation
 // leg for the same release never affects it. Seeds are flat roots (no in-leg
 // upstreams), so there is no gating to propagate — the gate is just
-// count -> claim -> emit under the per-(release, leg) advisory lock. Unlike the
+// count -> claim -> emit under the per-(release check, leg) advisory lock. Unlike the
 // validation aggregate, the emission does NOT trigger any candidate-schema
 // teardown: the candidate schema must survive into the validation leg.
 func EmitSeedBuildAggregateIfComplete(
@@ -178,17 +178,17 @@ func EmitSeedBuildAggregateIfComplete(
 	depRepo repository.DeploymentRepository,
 	outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository,
-	releaseID string,
+	check model.ReleaseCheckKey,
 	now time.Time,
 ) error {
-	if err := aggRepo.LockRelease(ctx, releaseID, seedBuildEmit.mode); err != nil {
+	if err := aggRepo.LockRelease(ctx, check, seedBuildEmit.mode); err != nil {
 		return fmt.Errorf("lock release for seed-build aggregate gate: %w", err)
 	}
-	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, seedBuildEmit, releaseID, now)
+	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, seedBuildEmit, check, now)
 }
 
 // emitAggregateIfComplete is the post-lock body of the aggregate-emit gate. It
-// assumes the per-release advisory lock is ALREADY held (taken by the public
+// assumes the per-release-check advisory lock is ALREADY held (taken by the public
 // wrapper or by SettleNodeTerminal) and must never take it itself, so a settle
 // that already locked once does not double-lock. It counts pending nodes, claims
 // the emission sentinel, and writes the outbox row for the leg's completion
@@ -200,10 +200,10 @@ func emitAggregateIfComplete(
 	outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository,
 	cfg emitConfig,
-	releaseID string,
+	check model.ReleaseCheckKey,
 	now time.Time,
 ) error {
-	return emitAggregate(ctx, depRepo, outboxRepo, aggRepo, cfg, releaseID, SchemaFailure{}, now)
+	return emitAggregate(ctx, depRepo, outboxRepo, aggRepo, cfg, check, SchemaFailure{}, now)
 }
 
 // emitAggregate is emitAggregateIfComplete for a leg whose candidate schema
@@ -219,10 +219,10 @@ func emitAggregate(
 	outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository,
 	cfg emitConfig,
-	releaseID string, schemaFailure SchemaFailure,
+	check model.ReleaseCheckKey, schemaFailure SchemaFailure,
 	now time.Time,
 ) error {
-	pending, err := depRepo.PendingValidationCount(ctx, releaseID, cfg.mode)
+	pending, err := depRepo.PendingValidationCount(ctx, check, cfg.mode)
 	if err != nil {
 		return fmt.Errorf("pending %s count: %w", cfg.mode, err)
 	}
@@ -230,7 +230,7 @@ func emitAggregate(
 		return nil
 	}
 
-	won, err := aggRepo.ClaimEmission(ctx, releaseID, cfg.mode, now)
+	won, err := aggRepo.ClaimEmission(ctx, check, cfg.mode, now)
 	if err != nil {
 		return fmt.Errorf("claim %s aggregate emission: %w", cfg.mode, err)
 	}
@@ -238,12 +238,12 @@ func emitAggregate(
 		return nil
 	}
 
-	results, err := depRepo.ListValidationResults(ctx, releaseID, cfg.mode)
+	results, err := depRepo.ListValidationResults(ctx, check, cfg.mode)
 	if err != nil {
 		return fmt.Errorf("list %s results: %w", cfg.mode, err)
 	}
 	if len(results) == 0 {
-		return fmt.Errorf("the %s leg of release %s has no settled node to report", cfg.mode, releaseID)
+		return fmt.Errorf("the %s leg of release %s has no settled node to report", cfg.mode, check)
 	}
 
 	perNode := make([]map[string]any, 0, len(results))
@@ -295,7 +295,7 @@ func emitAggregate(
 	// Every node of a leg came from one leg request, so they share its
 	// candidate schema and its tenant.
 	first := results[0]
-	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
+	result := aggregatePayload(cfg.mode, check.ReleaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
 	switch {
 	case schemaFailure.Message != "":
 		// Every node was skipped, so the leg already failed; the result says
@@ -317,12 +317,12 @@ func emitAggregate(
 	if err != nil {
 		return fmt.Errorf("marshal aggregate payload: %w", err)
 	}
-	payload, err := outbox.WrapTenant(first.TenantID(), body)
+	payload, err := outbox.WrapTenant(check.TenantID, body)
 	if err != nil {
-		return fmt.Errorf("store the %s result of release %s under its tenant: %w", cfg.mode, releaseID, err)
+		return fmt.Errorf("store the %s result of release %s under its tenant: %w", cfg.mode, check, err)
 	}
 
-	aggID := uuid.NewSHA1(cfg.namespace, []byte("release:"+releaseID))
+	aggID := uuid.NewSHA1(cfg.namespace, []byte("release:"+check.String()))
 	return outboxRepo.Create(ctx, &outbox.Entry{
 		AggregateType: "release",
 		AggregateID:   aggID,

@@ -249,7 +249,7 @@ func TestRunRepository_CancelTx(t *testing.T) {
 	defer tx.Rollback()
 
 	cancelledAt := time.Now().UTC().Truncate(time.Microsecond)
-	require.NoError(t, repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, id, run.RunStatusCancelled, "test-user", "test reason", cancelledAt))
+	require.NoError(t, repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, id, run.RunStatusCancelled, "test-user", "test reason", cancelledAt, &cancelledAt))
 	require.NoError(t, tx.Commit())
 
 	got, err := repo.GetByID(ctx, pkgevents.DefaultTenantID, id)
@@ -259,9 +259,9 @@ func TestRunRepository_CancelTx(t *testing.T) {
 	assert.Equal(t, "test-user", *got.CancelledBy)
 	assert.Equal(t, "test reason", *got.CancellationReason)
 	assert.NotNil(t, got.CompletedAt, "CancelTx must stamp completed_at (cancellation is terminal)")
-	// CancelTx persists the supplied instant verbatim to both cancelled_at and
-	// completed_at (one timestamp per logical event), so the stored row equals
-	// the value the caller produced.
+	// CancelTx persists the supplied instants verbatim to cancelled_at and
+	// completed_at, so the stored row equals the values the caller produced;
+	// here the run ends at its cancel.
 	require.NotNil(t, got.CancelledAt)
 	assert.True(t, got.CancelledAt.Equal(cancelledAt), "cancelled_at must equal the supplied instant")
 	assert.True(t, got.CompletedAt.Equal(cancelledAt), "completed_at must equal the supplied instant")
@@ -270,7 +270,7 @@ func TestRunRepository_CancelTx(t *testing.T) {
 	tx2, err := db.BeginTxx(ctx, nil)
 	require.NoError(t, err)
 	defer tx2.Rollback()
-	assert.ErrorIs(t, repo.CancelTx(ctx, tx2, pkgevents.DefaultTenantID, id, run.RunStatusCancelled, "test-user", "duplicate", time.Now().UTC()), postgres.ErrRunNotCancellable)
+	assert.ErrorIs(t, repo.CancelTx(ctx, tx2, pkgevents.DefaultTenantID, id, run.RunStatusCancelled, "test-user", "duplicate", cancelledAt, &cancelledAt), postgres.ErrRunNotCancellable)
 }
 
 // A cancel that waits for its stops writes the run cancelling with who
@@ -291,8 +291,12 @@ func TestRunRepository_CancelTx_CancellingLeavesCompletedAtNull(t *testing.T) {
 	require.NoError(t, err)
 	defer tx.Rollback()
 	cancelledAt := time.Now().UTC().Truncate(time.Microsecond)
-	require.NoError(t, repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, id, run.RunStatusCancelling, "test-user", "test reason", cancelledAt))
-	assert.Error(t, repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, id, run.RunStatusFailed, "test-user", "", cancelledAt),
+	assert.Error(t, repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, id, run.RunStatusCancelling, "test-user", "test reason", cancelledAt, &cancelledAt),
+		"a cancelling run has not ended")
+	assert.Error(t, repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, id, run.RunStatusCancelled, "test-user", "test reason", cancelledAt, nil),
+		"a cancelled run carries its end time")
+	require.NoError(t, repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, id, run.RunStatusCancelling, "test-user", "test reason", cancelledAt, nil))
+	assert.Error(t, repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, id, run.RunStatusFailed, "test-user", "", cancelledAt, nil),
 		"a cancel writes only cancelling or cancelled")
 	require.NoError(t, tx.Commit())
 
@@ -339,7 +343,8 @@ func TestRunRepository_CancelTx_RefusesEveryTerminalStatus(t *testing.T) {
 			tx, err := db.BeginTxx(ctx, nil)
 			require.NoError(t, err)
 			defer tx.Rollback()
-			err = repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, id, run.RunStatusCancelled, "test-user", "table test", time.Now().UTC())
+			at := time.Now().UTC()
+			err = repo.CancelTx(ctx, tx, pkgevents.DefaultTenantID, id, run.RunStatusCancelled, "test-user", "table test", at, &at)
 			require.NoError(t, tx.Commit())
 
 			got, getErr := repo.GetByID(ctx, pkgevents.DefaultTenantID, id)

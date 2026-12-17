@@ -39,6 +39,6 @@ func NewReleaseCheckFinishedTeardownBinding(drop SchemaDrop, logger *slog.Logger
 			logger.Warn("release check teardown: bad payload", "message_id", msg.ID, "error", err)
 			return nil
 		}
-		return dropSchema(ctx, drop, logger, "release check teardown", dto.CheckID, dto.CandidateSchema)
+		return dropSchema(ctx, drop, logger, "release check teardown", msg, dto.CheckID, dto.CandidateSchema)
 	}
 }

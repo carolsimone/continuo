@@ -218,7 +218,7 @@ What each series measures:
   The counter and the log line are emitted once the transaction that failed the run has committed, so a run whose commit fails counts nothing.
   The counter is held in the process, so each `run-controller` replica counts the runs it failed.
 - `continuo_runs_cancelling` is the number of runs that are `cancelling` — cancelled, with attempts execution-controller has not yet reported stopped — and `continuo_runs_cancelling_overdue` the number of those whose cancel is more than 15 minutes old.
-  `run-controller`'s attempt reconcile reads both from `runs`, on the database clock, on every 60-second pass, across every tenant.
+  `run-controller`'s attempt reconcile reads both from `runs`, against the pass's time on its own clock, on every 60-second pass, across every tenant.
   A run stays overdue while an attempt of it has not answered its stop — for instance one whose worker stays offline, or whose pod does not stop in the worker's cluster; each re-send of such a run's cancel is logged at ERROR with the attempts it waits for.
 - `continuo_run_cancel_seconds` observes, for each run a report ends `cancelled`, the time from the run's cancel (`cancelled_at`) to that report, once the transaction that ended the run has committed.
   Buckets run from 1 s to 1 h.

@@ -77,7 +77,7 @@ func TestRunRepository_ASecondRunOfASlotIsSlotTakenAndTheTransactionGoesOn(t *te
 	slot := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 	first := cronRunOf(t, tenant, slot)
 	saveRuns(t, postgres.NewPostgresUnitOfWork(db, ports.SystemClock{}, discardLogger(), nil), first)
-	_, err := db.Exec(`UPDATE runs SET status = 'succeeded', completed_at = now() WHERE tenant_id = $1 AND run_id = $2`, tenant, first.RunID())
+	_, err := db.Exec(`UPDATE runs SET status = 'succeeded', completed_at = $3 WHERE tenant_id = $1 AND run_id = $2`, tenant, first.RunID(), time.Now())
 	require.NoError(t, err)
 
 	u := postgres.NewPostgresUnitOfWork(db, ports.SystemClock{}, discardLogger(), nil)

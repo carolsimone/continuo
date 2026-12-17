@@ -63,39 +63,39 @@ func StoreOf(u uow.UnitOfWork) Store {
 }
 
 // CreateSchema writes the first try of the schema Job that creates the
-// candidate schema of releaseID (a release, or a fix's release check), run
-// with the login of project, the releasing project, for the worker of
-// tenantID. The rows of the leg gates waits for it (model.ModeValidation or
-// model.ModeSeedBuild), held behind their gate. The try waits for the
+// candidate schema of the release check check (of a release, or of a fix),
+// run with the login of project, the releasing project, for the worker of the
+// check's tenant. The rows of the leg gates waits for it (model.ModeValidation
+// or model.ModeSeedBuild), held behind their gate. The try waits for the
 // dispatcher's claim, which hands it to the worker (Launch).
-func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, project, releaseID, schema string, gates model.Mode) error {
-	return s.start(ctx, StoreOf(u), model.ModeSchemaCreate, command.WorkerJob{TenantID: tenantID, Project: project, ReleaseID: releaseID,
+func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, check model.ReleaseCheckKey, project, schema string, gates model.Mode) error {
+	return s.start(ctx, StoreOf(u), model.ModeSchemaCreate, command.WorkerJob{TenantID: check.TenantID, Project: project, ReleaseID: check.ReleaseID,
 		CandidateSchema: schema, Gates: string(gates), Try: 1})
 }
 
 // DropSchema writes the first try of the schema Job that drops schema, the
-// candidate schema of releaseID, run with the login of the releasing project
-// that created it, for the worker of the tenant whose release check used it,
+// candidate schema of the release check check, run with the login of the
+// releasing project that created it, for the worker of the check's tenant,
 // unless a drop of that schema is already under way. A release check of which
 // this install holds no row that used a candidate schema created none here,
 // so nothing is dropped. The try waits for the dispatcher's claim, which
 // hands it to the worker (Launch).
-func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) error {
+func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, check model.ReleaseCheckKey, schema string) error {
 	st := StoreOf(u)
-	tenantID, project, found, err := st.Deployments.CandidateSchemaOwner(ctx, releaseID)
+	project, found, err := st.Deployments.CandidateSchemaOwner(ctx, check)
 	if err != nil {
 		return err
 	}
 	if !found {
 		s.deps.Logger.Info("No release check of this install used the candidate schema; nothing to drop",
-			"release_id", releaseID, "candidate_schema", schema)
+			"tenant", check.TenantID, "release_id", check.ReleaseID, "candidate_schema", schema)
 		return nil
 	}
-	busy, err := st.Deployments.LockSchemaDrop(ctx, schema)
+	busy, err := st.Deployments.LockSchemaDrop(ctx, check.TenantID, schema)
 	if err != nil || busy {
 		return err
 	}
-	return s.start(ctx, st, model.ModeSchemaDrop, command.WorkerJob{TenantID: tenantID, Project: project, ReleaseID: releaseID,
+	return s.start(ctx, st, model.ModeSchemaDrop, command.WorkerJob{TenantID: check.TenantID, Project: project, ReleaseID: check.ReleaseID,
 		CandidateSchema: schema, Try: 1})
 }
 
@@ -231,7 +231,7 @@ func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, mes
 	if d.Mode() != model.ModeSchemaCreate {
 		return nil
 	}
-	return validation.OpenSchemaGate(ctx, st.Deployments, job.ReleaseID, model.Mode(job.Gates), s.now())
+	return validation.OpenSchemaGate(ctx, st.Deployments, d.ReleaseCheck(), model.Mode(job.Gates), s.now())
 }
 
 // afterFailedTry writes the schema Job's next try when it has one left and
@@ -256,6 +256,6 @@ func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deploym
 	}
 	s.deps.Logger.Error("Creating a candidate schema failed and is not tried again; its leg fails", "candidate_schema", job.CandidateSchema,
 		"release_id", job.ReleaseID, "leg", job.Gates, "tries", job.Try, "refused", refused, "message", message)
-	return validation.FailSchemaGate(ctx, st.Deployments, st.Outbox, st.Aggregates, job.ReleaseID, model.Mode(job.Gates),
+	return validation.FailSchemaGate(ctx, st.Deployments, st.Outbox, st.Aggregates, d.ReleaseCheck(), model.Mode(job.Gates),
 		validation.SchemaFailure{Message: message, Refused: refused}, s.now())
 }

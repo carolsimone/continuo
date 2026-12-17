@@ -103,7 +103,7 @@ func (r *Run) RecordAttemptReport(
 		// and each re-send of it set.
 		a.NextCheckIn = 0
 	}
-	if err := tasks.SaveAttempt(ctx, a); err != nil {
+	if err := tasks.SaveAttempt(ctx, a, now); err != nil {
 		return nil, "", fmt.Errorf("save attempt %d: %w", a.Number, err)
 	}
 	if !changed || rep.Attempt != task.Attempt {
@@ -220,8 +220,10 @@ func (r *Run) dispatchNextAttempt(ctx context.Context, tasks TaskCollection, gra
 		return nil, fmt.Errorf("name attempt %d of task %s: %w", next, taskID, err)
 	}
 	timeout := TaskTimeout(node, d)
+	dispatchedAt := now
 	if err := tasks.AddAttempts(ctx, []Attempt{{TaskID: taskID, Number: next, JobName: jobName,
-		Status: AttemptDispatched, NextCheckIn: NextCheckAfter(AttemptDispatched, 0), Timeout: timeout}}); err != nil {
+		Status: AttemptDispatched, DispatchedAt: &dispatchedAt, NextCheckIn: NextCheckAfter(AttemptDispatched, 0),
+		Timeout: timeout}}); err != nil {
 		return nil, fmt.Errorf("add attempt %d of task %s: %w", next, taskID, err)
 	}
 	if err := r.moveTask(ctx, tasks, taskID, TaskStatusDispatched, next, now); err != nil {

@@ -31,8 +31,8 @@ func executionControllerRedis(t *testing.T) *goredis.Client {
 	if addr == "" {
 		testdeps.Unavailable(t, "REDIS_ADDR not set — skipping the live buffer's Redis tests")
 	}
-	c := goredis.NewClient(&goredis.Options{Addr: addr, Username: "continuo_execution_controller",
-		Password: "local-continuo_execution_controller"})
+	const login = "continuo_execution_controller"
+	c := goredis.NewClient(&goredis.Options{Addr: addr, Username: login, Password: "local-" + login})
 	t.Cleanup(func() { _ = c.Close() })
 	if err := c.Ping(context.Background()).Err(); err != nil {
 		testdeps.Unavailable(t, "Redis at %s does not answer as execution-controller's login: %v", addr, err)

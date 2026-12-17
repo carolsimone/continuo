@@ -60,11 +60,11 @@ func legLogger() *slog.Logger {
 // leg's gate opens in the request's own transaction.
 type schemaAlreadyThere struct{}
 
-func (schemaAlreadyThere) CreateSchema(ctx context.Context, u uow.UnitOfWork, _, _, releaseID, _ string, gates model.Mode) error {
-	return validation.OpenSchemaGate(ctx, u.DeploymentsRepo(), releaseID, gates, time.Now())
+func (schemaAlreadyThere) CreateSchema(ctx context.Context, u uow.UnitOfWork, check model.ReleaseCheckKey, _, _ string, gates model.Mode) error {
+	return validation.OpenSchemaGate(ctx, u.DeploymentsRepo(), check, gates, time.Now())
 }
 
-func (schemaAlreadyThere) DropSchema(context.Context, uow.UnitOfWork, string, string) error {
+func (schemaAlreadyThere) DropSchema(context.Context, uow.UnitOfWork, model.ReleaseCheckKey, string) error {
 	return nil
 }
 
@@ -90,7 +90,7 @@ func recordNodeOutcome(t *testing.T, db *sqlx.DB, releaseID, nodeID, outcome str
 	ctx := context.Background()
 	require.NoError(t, u.Begin(ctx))
 	err := outcomes.NewRecorder(logger).Record(ctx, u, outcomes.NodeOutcome{
-		Mode: model.ModeValidation, ReleaseID: releaseID, NodeID: nodeID,
+		Mode: model.ModeValidation, Check: model.ReleaseCheckKey{TenantID: legTenant, ReleaseID: releaseID}, NodeID: nodeID,
 		Outcome: outcome, DBTLogURI: "s3://logs/" + releaseID + "/" + nodeID,
 	})
 	if err != nil {

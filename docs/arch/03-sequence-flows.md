@@ -23,7 +23,7 @@ sequenceDiagram
   alt selection refused — ErrEmptySelection (no live release, or no node of the schedule in it), ErrInvalidNodeType, ErrNoTests (operation=test)
     Note over ST,PG: NewPendingRun + SaveRun — runs INSERT stamped with the live release and scheduled_for = the slot<br/>Run.MarkDispatchTerminal → status=skipped (ErrNoTests) or status=failed with failure_reason empty_selection / invalid_node_type, refusal logged at WARN<br/>no task rows, no outbox row
   else selection planned
-    Note over ST,PG: NewPendingRun + SaveRun — runs INSERT, kind=cron, initiated by system, operation run, release_id + promotion_seq, scheduled_for = the slot<br/>ON CONFLICT on uq_runs_scheduled_for: a slot that already has its run inserts nothing, and the fire goes on to move the next fire<br/>Planner.Start → Run.Start: one tasks row per planned task (task_id = TaskIDFor(tenant, run, node_key),<br/>node_key, job_name, image_tag, operation, max_retries = TASK_MAX_RETRIES), all in one COPY<br/>a run that writes its nodes (every operation but test): each ready task claims its node's write lease, in node-key order<br/>a task that gets none stays pending, waiting, with no attempt and no dispatch (Flow 9a)<br/>each other ready task made dispatched with dispatched_at, attempt 0 of each added to task_attempts<br/>(one INSERT … SELECT FROM unnest, status dispatched, first check due 5 min later on the database clock)<br/>each recorded as TaskDispatched, in key order, with its node's timeout (declared, else TASK_TIMEOUT_SECONDS)<br/>runs: planned_at, total_task_count, status=RUNNING, started_at, last_progress_at<br/>run_controller_outbox: one task.dispatch:v1 row (pkg/events.TaskDispatch, attempt 0, known_status dispatched) per task dispatched, written by pkg/outbox.CreateAll in one statement
+    Note over ST,PG: NewPendingRun + SaveRun — runs INSERT, kind=cron, initiated by system, operation run, release_id + promotion_seq, scheduled_for = the slot<br/>ON CONFLICT on uq_runs_scheduled_for: a slot that already has its run inserts nothing, and the fire goes on to move the next fire<br/>Planner.Start → Run.Start: one tasks row per planned task (task_id = TaskIDFor(tenant, run, node_key),<br/>node_key, job_name, image_tag, operation, max_retries = TASK_MAX_RETRIES), all in one COPY<br/>a run that writes its nodes (every operation but test): each ready task claims its node's write lease, in node-key order<br/>a task that gets none stays pending, waiting, with no attempt and no dispatch (Flow 9a)<br/>each other ready task made dispatched with dispatched_at, attempt 0 of each added to task_attempts<br/>(one INSERT … SELECT FROM unnest, status dispatched, first check due 5 min after the dispatch, on run-controller's clock)<br/>each recorded as TaskDispatched, in key order, with its node's timeout (declared, else TASK_TIMEOUT_SECONDS)<br/>runs: planned_at, total_task_count, status=RUNNING, started_at, last_progress_at<br/>run_controller_outbox: one task.dispatch:v1 row (pkg/events.TaskDispatch, attempt 0, known_status dispatched) per task dispatched, written by pkg/outbox.CreateAll in one statement
   end
   Note over ST,PG: Schedule.Fired(slot) → next_fire_at moves to the first slot after it<br/>Save at the row's own version, which a fire keeps
   ST->>PG: commit
@@ -491,10 +491,10 @@ sequenceDiagram
   participant EC as execution-controller
 
   loop every 60 s
-    L->>PG: DueAttempts — open attempts (dispatched, queued, running) not asked to stop, with next_check_at ≤ now(), of a pending or running run, whose node the run's release holds (≤ 500, longest due first)
+    L->>PG: DueAttempts — open attempts (dispatched, queued, running) not asked to stop, with next_check_at ≤ the pass's time on run-controller's clock, of a pending or running run, whose node the run's release holds (≤ 500, longest due first)
     loop each due attempt, one transaction each
       L->>PG: LockQuestion — the attempt FOR UPDATE SKIP LOCKED, still open, due and of an active run, with its task, run and node in the run's release
-      Note over L,PG: Question.Dispatch → the attempt's TaskDispatched again, known_status = the attempt's status<br/>MarkQuestioned — checks_sent + 1, next_check_at = now() + the next window<br/>run_controller_outbox: one task.dispatch:v1
+      Note over L,PG: Question.Dispatch → the attempt's TaskDispatched again, known_status = the attempt's status<br/>MarkQuestioned — checks_sent + 1, next_check_at = the question's time + the next window<br/>run_controller_outbox: one task.dispatch:v1
     end
     L->>R: (relay) publish task.dispatch:v1 per question
     R->>EC: consume task.dispatch:v1
@@ -512,9 +512,9 @@ sequenceDiagram
     loop each stalled run, one transaction each
       Note over L,PG: LoadRunForUpdate, Run.FailStalled re-checks under the lock<br/>a running run's waiting task next in line for a free node: GrantableWaits, Run.GrantLease (as the waker grants), SaveRun, task.dispatch:v1 → the run is not stalled<br/>after the commit: continuo_node_lease_wait_seconds, logged<br/>otherwise a cancelling run → cancelled, no failure_reason<br/>any other: pending, undispatched tasks → skipped (counted terminal), runs → failed, failure_reason stalled, completed_at<br/>after the commit: continuo_runs_stalled_total + 1, logged at ERROR<br/>a grant that errors rolls the check back and is tried once more in a new transaction<br/>failing again, Run.FailStalledWithoutGrants ends a run idle for 10 min, logged at ERROR with the grant error, and leaves a younger one for the next pass
     end
-    L->>PG: DueStops — cancelling runs with an open stop-requested attempt whose next_check_at ≤ now(), ≤ 100
+    L->>PG: DueStops — cancelling runs with an open stop-requested attempt whose next_check_at ≤ the pass's time on run-controller's clock, ≤ 100
     loop each such run, one transaction each
-      Note over L,PG: LockStops — its open stop-requested attempts FOR UPDATE SKIP LOCKED<br/>MarkQuestioned each — checks_sent + 1, next_check_at = now() + the next stop window<br/>run_controller_outbox: run.cancelled:v1 naming those attempts, each with its timeout
+      Note over L,PG: LockStops — its open stop-requested attempts FOR UPDATE SKIP LOCKED<br/>MarkQuestioned each — checks_sent + 1, next_check_at = the re-send's time + the next stop window<br/>run_controller_outbox: run.cancelled:v1 naming those attempts, each with its timeout
     end
     L->>PG: CountCancelling → continuo_runs_cancelling, continuo_runs_cancelling_overdue
   end
@@ -523,7 +523,7 @@ sequenceDiagram
 Step by step:
 
 1. **Due attempts.**
-   `AttemptRepository.DueAttempts` reads, through `idx_task_attempts_due`, up to 500 `dispatched`, `queued` or `running` attempts that were not asked to stop and whose `next_check_at` has passed on the database clock, whose run is `pending` or `running` and whose node the run's release holds for the tenant, longest due first, across every tenant; the rest wait for the next pass.
+   `AttemptRepository.DueAttempts` reads, through `idx_task_attempts_due`, up to 500 `dispatched`, `queued` or `running` attempts that were not asked to stop and whose `next_check_at` is at or before the pass's time on `run-controller`'s clock, whose run is `pending` or `running` and whose node the run's release holds for the tenant, longest due first, across every tenant; the rest wait for the next pass.
 2. **Lock.**
    For each, a transaction of its own, under the tenant of its attempt: `LockQuestion` locks the attempt (`FOR UPDATE SKIP LOCKED`) and re-checks that it is still open, due and of an active run, reading its task, its run and its node in the run's release; an attempt another transaction holds, or that no longer qualifies, is skipped.
 3. **Ask.**

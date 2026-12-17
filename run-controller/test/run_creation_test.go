@@ -136,7 +136,7 @@ func TestRunCreation(t *testing.T) {
 		require.NoError(t, err)
 		_, err = db.Exec(`UPDATE tasks SET status = CASE node_key WHEN 'raw.derived_a' THEN 'succeeded' ELSE 'failed' END, attempt = 2 WHERE run_id = $1`, srcID)
 		require.NoError(t, err)
-		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE run_id = $1`, srcID)
+		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = $2 WHERE run_id = $1`, srcID, time.Now())
 		require.NoError(t, err)
 		releaseLeasesOf(t, db, srcID)
 		live := promoteRelease(t, db,
@@ -148,7 +148,7 @@ func TestRunCreation(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, source, h.stampOf(t, rerunID))
 		assert.Equal(t, createdRun{Status: run.RunStatusRunning, Planned: true, Tasks: 2, Dispatch: []string{"mart.derived_b"}}, h.created(t, rerunID))
-		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE run_id = $1`, rerunID)
+		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = $2 WHERE run_id = $1`, rerunID, time.Now())
 		require.NoError(t, err)
 		releaseLeasesOf(t, db, rerunID)
 
@@ -199,7 +199,7 @@ func TestRunCreation_DerivedRunsNeedOneConnection(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec(`UPDATE tasks SET status = CASE node_key WHEN 'raw.pool_a' THEN 'succeeded' ELSE 'failed' END, attempt = 2 WHERE run_id = $1`, srcID)
 	require.NoError(t, err)
-	_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE run_id = $1`, srcID)
+	_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = $2 WHERE run_id = $1`, srcID, time.Now())
 	require.NoError(t, err)
 	releaseLeasesOf(t, db, srcID)
 	changedA := scheduledNode("raw", "pool_a", "dbt-model", "pool-derived")
@@ -214,7 +214,7 @@ func TestRunCreation_DerivedRunsNeedOneConnection(t *testing.T) {
 	t.Run("rerun", func(t *testing.T) {
 		rerunID, err := h.rerun(ctx, srcID, alice)
 		require.NoError(t, err)
-		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE run_id = $1`, rerunID)
+		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = $2 WHERE run_id = $1`, rerunID, time.Now())
 		require.NoError(t, err)
 		releaseLeasesOf(t, db, rerunID)
 	})
@@ -227,7 +227,7 @@ func TestRunCreation_DerivedRunsNeedOneConnection(t *testing.T) {
 		rebaseID = id
 		_, err = db.Exec(`UPDATE tasks SET status = 'failed', attempt = 2 WHERE run_id = $1 AND node_key = 'mart.pool_b'`, rebaseID)
 		require.NoError(t, err)
-		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE run_id = $1`, rebaseID)
+		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = $2 WHERE run_id = $1`, rebaseID, time.Now())
 		require.NoError(t, err)
 		releaseLeasesOf(t, db, rebaseID)
 	})
@@ -298,7 +298,7 @@ func TestRunCommands_NeedOneConnection(t *testing.T) {
 	})
 	t.Run("StartSingleNodeRun from a snapshot", func(t *testing.T) {
 		require.NotEqual(t, uuid.Nil, started, "the StartRun subtest started the run")
-		_, err := db.Exec(`UPDATE runs SET status = 'cancelled', completed_at = now() WHERE run_id = $1`, started)
+		_, err := db.Exec(`UPDATE runs SET status = 'cancelled', completed_at = $2 WHERE run_id = $1`, started, time.Now())
 		require.NoError(t, err)
 		releaseLeasesOf(t, db, started)
 		res, err := cmds.StartSingleNodeRun(ctx, svchandlers.StartSingleNodeRunCommand{

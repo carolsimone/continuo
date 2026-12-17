@@ -11,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/events"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/carolsimone/continuo/run-controller/service/handlers"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,8 +29,15 @@ func (f statusFlow) report(t *testing.T, key string, n int32, status run.Attempt
 
 func (f statusFlow) reportWith(t *testing.T, rep run.AttemptReport) {
 	t.Helper()
+	f.reportOn(t, ports.SystemClock{}, rep)
+}
+
+// reportOn delivers rep as reportWith does, to a run-controller whose clock is
+// clock.
+func (f statusFlow) reportOn(t *testing.T, clock ports.Clock, rep run.AttemptReport) {
+	t.Helper()
 	ctx := context.Background()
-	u := newPlanningUoW(f.db)
+	u := newUoWOn(f.db, clock)
 	require.NoError(t, u.Begin(ctx))
 	defer u.Rollback()
 	require.NoError(t, handlers.NewAttemptReportHandler(testTaskDefaults, noRunMetrics{}, noRunMetrics{}, warehouse.SchemaBound, discardLogger()).Handle(ctx, u,
@@ -37,14 +45,15 @@ func (f statusFlow) reportWith(t *testing.T, rep run.AttemptReport) {
 	require.NoError(t, u.Commit())
 }
 
-// dueIn reads how long after the database clock the attempt n of the run's
-// task at key is next asked about; nil when it has no next check.
+// dueIn reads how long after the present, on the test's clock, which is
+// run-controller's here, the attempt n of the run's task at key is next asked
+// about; nil when it has no next check.
 func (f statusFlow) dueIn(t *testing.T, key string, n int32) *time.Duration {
 	t.Helper()
 	var secs *float64
 	require.NoError(t, f.db.Get(&secs, `
-		SELECT EXTRACT(EPOCH FROM next_check_at - now())::float8 FROM task_attempts WHERE task_id = $1 AND attempt = $2`,
-		run.TaskIDFor(f.tenant, f.r.RunID(), topology.NodeKey(key)), n))
+		SELECT EXTRACT(EPOCH FROM next_check_at - $3::timestamptz)::float8 FROM task_attempts WHERE task_id = $1 AND attempt = $2`,
+		run.TaskIDFor(f.tenant, f.r.RunID(), topology.NodeKey(key)), n, time.Now()))
 	if secs == nil {
 		return nil
 	}
@@ -61,7 +70,7 @@ func (f statusFlow) outboxRows(t *testing.T) int {
 }
 
 // Creating a run stores attempt 0 of each ready task dispatched, due for its
-// first check five minutes after the database clock, and the task dispatched.
+// first check five minutes after the dispatch, and the task dispatched.
 func TestStart_StoresAttemptZeroOfEveryReadyTaskDueInFiveMinutes(t *testing.T) {
 	db := newTestDB(t)
 	tenant := storeFailureSchedule(t, db)
@@ -151,14 +160,14 @@ func TestAttemptReport_AControlPlaneOutageIsRetriedWithoutUsingTheBudget(t *test
 }
 
 // The answer to a question about a long attempt moves its next check to 30
-// minutes after the database clock and nothing else.
+// minutes after the answer and nothing else.
 func TestAttemptReport_AnEqualRankReportMovesOnlyTheNextCheck(t *testing.T) {
 	db := newTestDB(t)
 	tenant := storeFailureSchedule(t, db)
 	f := statusFlow{db: db, tenant: tenant, r: startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)}
 	f.report(t, "e2e_schema.ftable_a", 0, run.AttemptRunning, "")
-	_, err := db.Exec(`UPDATE task_attempts SET next_check_at = now() + interval '1 minute' WHERE task_id = $1`,
-		run.TaskIDFor(tenant, f.r.RunID(), "e2e_schema.ftable_a"))
+	_, err := db.Exec(`UPDATE task_attempts SET next_check_at = $2::timestamptz + interval '1 minute' WHERE task_id = $1`,
+		run.TaskIDFor(tenant, f.r.RunID(), "e2e_schema.ftable_a"), time.Now())
 	require.NoError(t, err)
 
 	f.report(t, "e2e_schema.ftable_a", 0, run.AttemptRunning, "")

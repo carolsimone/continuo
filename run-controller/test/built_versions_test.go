@@ -153,8 +153,8 @@ func (h *builtHarness) legacyRun(t *testing.T, releaseID, table string) (uuid.UU
 	t.Helper()
 	runID, taskID := uuid.New(), uuid.New()
 	_, err := h.db.Exec(`
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status, total_task_count, release_id, promotion_seq)
-		VALUES ('default', $1, $2, 'running', 1, $3, 1)`, runID, "legacy-"+runID.String()[:8], releaseID)
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, total_task_count, release_id, promotion_seq, created_at)
+		VALUES ('default', $1, $2, 'running', 1, $3, 1, $4)`, runID, "legacy-"+runID.String()[:8], releaseID, time.Now())
 	require.NoError(t, err)
 	_, err = h.db.Exec(`
 		INSERT INTO tasks (tenant_id, task_id, run_id, project_name, schema_name, table_name, job_name, status, max_retries, image_tag, node_key)
@@ -307,7 +307,7 @@ func TestBuiltVersions(t *testing.T) {
 		sourceID := h.manualRun(t, "built-rerun", model.OperationRun)
 		_, err := db.Exec(`UPDATE tasks SET status = 'failed', attempt = 2 WHERE run_id = $1`, sourceID)
 		require.NoError(t, err)
-		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE run_id = $1`, sourceID)
+		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = $2 WHERE run_id = $1`, sourceID, time.Now())
 		require.NoError(t, err)
 		releaseLeasesOf(t, db, sourceID)
 		changed := scheduledNode("raw", "rerun_orders", "dbt-model", "built-rerun")
