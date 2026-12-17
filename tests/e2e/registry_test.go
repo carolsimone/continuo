@@ -2,7 +2,6 @@ package e2e
 
 import (
 	"context"
-	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -15,7 +14,9 @@ import (
 // TestE2E_Registry_AJobNamedByDigestStartsInKind runs a Job whose image is
 // service-1's dbt image named by the digest the local registry gave it
 // (scripts/lib/registry.sh), and checks that the pod ran that very image: kind
-// pulls from the registry, so a Job can name an image image@sha256:….
+// pulls from the registry, so a Job can name an image image@sha256:…. The Job,
+// made by hand, keeps the worker's rules (ruleKeepingJob), as the worker's
+// admission policy in the namespace default requires of every Job.
 func TestE2E_Registry_AJobNamedByDigestStartsInKind(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -41,30 +42,8 @@ func TestE2E_Registry_AJobNamedByDigestStartsInKind(t *testing.T) {
 			t.Logf("delete Job %s: %v: %s", job, err, out)
 		}
 	})
-	manifest := fmt.Sprintf(`apiVersion: batch/v1
-kind: Job
-metadata:
-  name: %[1]s
-  namespace: default
-  labels:
-    app: e2e-image-by-digest
-spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: 180
-  ttlSecondsAfterFinished: 300
-  template:
-    metadata:
-      labels:
-        app: e2e-image-by-digest
-    spec:
-      restartPolicy: Never
-      containers:
-        - name: by-digest
-          image: %[2]s
-          imagePullPolicy: Always
-          command: ["dbt", "--version"]
-`, job, image.ByDigest)
-	out, err := kubectlApply(ctx, []byte(manifest))
+	labels := map[string]string{"app": "e2e-image-by-digest"}
+	out, err := kubectlApply(ctx, manifest(t, ruleKeepingJob(job, "default", image.ByDigest, labels, false)))
 	require.NoError(t, err, "apply Job %s: %s", job, out)
 
 	// The Job ends succeeded or failed (backoffLimit 0), so the wait stops at

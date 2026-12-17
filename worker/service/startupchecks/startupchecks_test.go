@@ -23,7 +23,8 @@ import (
 
 const wait = 5 * time.Second
 
-var objects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy"}
+var objects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy",
+	SettingsConfigMap: "continuo-worker-settings"}
 
 func roles(projects ...string) secretroles.Map {
 	m := secretroles.Map{}

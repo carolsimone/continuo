@@ -53,6 +53,12 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["continuo-worker-policy"]
     verbs: ["get", "list", "watch"]
+  # The worker's settings ConfigMap (worker-settings.yaml), whose key paused
+  # is the customer's pause switch, read and watched by name.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["continuo-worker-settings"]
+    verbs: ["get", "list", "watch"]
   # The namespace's ResourceQuotas, which the quota check reads.
   - apiGroups: [""]
     resources: ["resourcequotas"]
@@ -145,11 +151,13 @@ spec:
               value: "9464"
             - name: LOG_LEVEL
               value: "INFO"
-            # The stage steps of the worker's Jobs run its own image, which
-            # provision-k8s-test-env.sh loads into every kind node, and reach
-            # its file port through the Service worker.
+            # The stage steps of the worker's Jobs, and its start-up checks,
+            # run its own image from the local registry, by the digest setup
+            # recorded (registry_pin_refs), as the worker's admission policy
+            # requires of every Job's image, and reach its file port through
+            # the Service worker.
             - name: WORKER_IMAGE
-              value: "continuo-worker:latest"
+              value: "localhost:5001/continuo-worker:latest"
             - name: WORKER_FILE_PORT
               value: "8099"
             - name: WORKER_FILE_URL
@@ -192,6 +200,11 @@ spec:
             # which the worker watches by name.
             - name: WORKER_POLICY_CONFIGMAP
               value: "continuo-worker-policy"
+            # The worker's settings ConfigMap (worker-settings.yaml), whose key
+            # paused is the customer's pause switch, which the worker watches
+            # by name.
+            - name: WORKER_SETTINGS_CONFIGMAP
+              value: "continuo-worker-settings"
             # The customer's bucket the worker writes every full log into:
             # the compose MinIO's bucket continuo-worker-logs (minio-init
             # creates it), reached at MinIO's port published on the docker

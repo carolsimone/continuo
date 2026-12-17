@@ -695,6 +695,21 @@
             }
           }
         },
+        "admissionPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Kubernetes' own second check of the worker's rules: a ValidatingAdmissionPolicy, bound to the release's namespace, on every Job created there. It needs Kubernetes 1.30 or later.",
+          "properties": {
+            "mode": {
+              "enum": ["auto", "on", "off", true, false],
+              "description": "auto installs the policy on Kubernetes 1.30 or later when the chart names continuo's images by digest (the published chart does), and leaves it out on an older cluster or with a chart that names them by tag, saying why in the install notes; on installs it whatever the chart's record of digests, and stops the install on an older cluster; off leaves it out. An unquoted on or off is read as true or false, which mean the same."
+            }
+          }
+        },
+        "paused": {
+          "type": "boolean",
+          "description": "The customer's pause switch, which the chart writes into the ConfigMap <fullname>-worker-settings (key paused) and the worker watches by name. While true, the worker takes no new Run (each fails worker_not_ready, naming the pause, and is tried again) and its running Jobs finish; a change applies within seconds, with no restart."
+        },
         "proxy": {
           "type": "object",
           "additionalProperties": false,

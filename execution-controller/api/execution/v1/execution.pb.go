@@ -391,8 +391,9 @@ type WorkerCheck struct {
 	Passed bool `protobuf:"varint,2,opt,name=passed,proto3" json:"passed,omitempty"`
 	// Why the check failed, or why it has not run yet; empty when it passed.
 	Problem string `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
-	// When the check last ended; unset until it ran once, and for the policy
-	// file and the clock, which the worker watches rather than runs.
+	// When the check last ended; unset until it ran once, and for the pause,
+	// the policy file and the clock, which the worker watches rather than
+	// runs.
 	CheckedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=checked_at,json=checkedAt,proto3" json:"checked_at,omitempty"`
 	// True while the check runs again.
 	Running       bool `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`

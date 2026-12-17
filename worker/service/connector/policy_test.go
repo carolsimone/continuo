@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/connector"
@@ -46,7 +47,7 @@ func TestAMissingPolicyFileMakesTheWorkerNotReady(t *testing.T) {
 	c = nextChecks(t, s, 5*time.Second)
 	require.NotNil(t, c, "a file that goes from unreadable to missing changes the check's problem, which the worker page shows")
 	assert.Equal(t, "policy_file", c.FailedCheck)
-	assert.Contains(t, c.Results[1].Problem, "is missing")
+	assert.Contains(t, resultOf(c.Results, pkgmodel.WorkerCheckPolicyFile).Problem, "is missing")
 
 	file.Missing()
 	assert.Nil(t, nextChecks(t, s, 200*time.Millisecond), "a change that leaves the checks as they were is not reported again")

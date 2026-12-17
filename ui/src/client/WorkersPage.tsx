@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import PageHeader from './PageHeader';
 import { readJson } from './read-json';
 import { formatDate } from './detail-page-helpers';
-import { checkLabel, checkState, clockOffsetOff, clockOffsetText, isStartUpCheck, isWatched, versionText } from './worker-helpers';
+import { checkLabel, checkState, clockOffsetOff, clockOffsetText, isPaused, isStartUpCheck, isWatched, versionText } from './worker-helpers';
 import type { WorkerCheckDTO, WorkerDTO, WorkersResponse } from './types';
 
 // How often the page reads the workers again.
@@ -115,12 +115,21 @@ function RecheckButton({ worker: w }: { worker: WorkerDTO }) {
 }
 
 // readiness is the notice of a worker's checks: one that keeps it from work
-// names the check and its problem, and a start-up check that failed after the
-// worker was ready says the worker still takes work.
+// names the check and its problem, the pause says the Jobs already running
+// finish, and a start-up check that failed after the worker was ready says the
+// worker still takes work.
 function Readiness({ worker: w }: { worker: WorkerDTO }) {
   if (!w.ready) {
     const failed = (w.checks ?? []).find((c) => c.check === w.failed_check);
     const why = failed?.problem ? `: ${failed.problem}` : '';
+    if (isPaused(w)) {
+      return (
+        <div className="info-strip info-strip--warning">
+          <span className="info-strip__icon" aria-hidden="true">⚠</span>
+          Takes no new work{why}. The Jobs already running finish; Runs sent to it fail worker_not_ready and are tried again.
+        </div>
+      );
+    }
     return (
       <div className="info-strip info-strip--warning">
         <span className="info-strip__icon" aria-hidden="true">⚠</span>
@@ -155,7 +164,7 @@ function WorkerCard({ worker: w }: { worker: WorkerDTO }) {
         </span>
         {w.connected && (
           <span className={`pill-sm ${w.ready ? 'pill-sm--succeeded' : 'pill-sm--failed'}`} title="whether the worker takes work">
-            {w.ready ? 'Ready' : 'Not ready'}
+            {w.ready ? 'Ready' : isPaused(w) ? 'Paused' : 'Not ready'}
           </span>
         )}
       </div>

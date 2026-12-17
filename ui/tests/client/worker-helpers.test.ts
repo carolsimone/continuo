@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clockOffsetText, clockOffsetOff, versionText } from '../../src/client/worker-helpers';
+import { checkLabel, clockOffsetText, clockOffsetOff, isPaused, isStartUpCheck, isWatched, versionText } from '../../src/client/worker-helpers';
 
 describe('clockOffsetText', () => {
   it('says how far ahead or behind continuo the worker clock is, with one decimal', () => {
@@ -30,5 +30,21 @@ describe('versionText', () => {
   it('names the version, or a build that is no release', () => {
     expect(versionText('0.27.0')).toBe('0.27.0');
     expect(versionText('')).toBe('not a release build');
+  });
+});
+
+describe('the pause check', () => {
+  it('is named the pause switch, and the worker watches it rather than runs it', () => {
+    expect(checkLabel('pause')).toBe('Pause switch');
+    expect(isWatched('pause')).toBe(true);
+    expect(isStartUpCheck('pause')).toBe(false);
+  });
+});
+
+describe('isPaused', () => {
+  it('is true only while the pause is the check that keeps the worker from work', () => {
+    expect(isPaused({ ready: false, failed_check: 'pause' })).toBe(true);
+    expect(isPaused({ ready: false, failed_check: 'policy_file' })).toBe(false);
+    expect(isPaused({ ready: true, failed_check: '' })).toBe(false);
   });
 });

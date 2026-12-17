@@ -112,6 +112,27 @@ describe('WorkersPage', () => {
     expect(rows[3].slice(0, 3)).toEqual(['Policy file', 'Passed', 'watched']);
   });
 
+  it('says a paused worker takes no new work while its running Jobs finish', async () => {
+    const paused: WorkerDTO = {
+      ...CONNECTED, ready: false, failed_check: 'pause',
+      checks: [
+        { check: 'pause', passed: false, problem: 'paused by the customer (the key paused of ConfigMap continuo-worker-settings is true)', checked_at: null, running: false },
+        { check: 'policy_file', passed: true, problem: '', checked_at: null, running: false },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn(() => answer({ workers: [paused] })));
+    const { container } = renderPage();
+    expect(await screen.findByText('analytics')).toBeInTheDocument();
+    const card = container.querySelector('.worker-card')!;
+    expect(Array.from(card.querySelectorAll('.worker-card__header .pill-sm')).map((e) => e.textContent)).toEqual(['acme', 'Connected', 'Paused']);
+    const warning = card.querySelector('.info-strip--warning')!.textContent!;
+    expect(warning).toContain('Takes no new work: paused by the customer (the key paused of ConfigMap continuo-worker-settings is true).');
+    expect(warning).toContain('The Jobs already running finish');
+    expect(warning).toContain('worker_not_ready');
+    const rows = Array.from(card.querySelectorAll('tr.worker-check')).map((r) => Array.from(r.querySelectorAll('td')).map((td) => td.textContent));
+    expect(rows[0].slice(0, 3)).toEqual(['Pause switch', 'Failed', 'watched']);
+  });
+
   it('says a check that failed again leaves the worker taking work', async () => {
     const ready: WorkerDTO = { ...CONNECTED, checks: [
       { check: 'quota', passed: false, problem: 'the ResourceQuota team allows 10 pods', checked_at: '2026-12-06T09:59:00Z', running: false },

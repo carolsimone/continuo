@@ -670,12 +670,15 @@ services:
       # is stored.
       - JOB_SERVICE_ACCOUNT=continuo-job
       - JOB_TTL_SECONDS=1800
-      # The stage steps of the worker's Jobs run the worker's prod image and
-      # reach its file port here. A Job pod in kind reaches this container
-      # through its node's address, which no link of a Job accepts, so here a
-      # dbt task runs without its parse cache (parse_cache degraded); the e2e
-      # suite runs the worker in kind, where staging works.
-      - WORKER_IMAGE=continuo-worker:latest
+      # The stage steps of the worker's Jobs run the worker's prod image, by
+      # the digest written into .env (registry_compose_env), so the worker's
+      # admission policy, which tests/e2e/deploy-worker.sh applies in kind's
+      # default namespace, admits their Jobs, and reach its file port here. A
+      # Job pod in kind reaches this container through its node's address,
+      # which no link of a Job accepts, so here a dbt task runs without its
+      # parse cache (parse_cache degraded); the e2e suite runs the worker in
+      # kind, where staging works.
+      - WORKER_IMAGE=${WORKER_IMAGE_BY_DIGEST:-localhost:5001/continuo-worker:latest}
       - WORKER_FILE_PORT=8099
       - WORKER_FILE_URL=http://worker:8099
       - WORKER_FILE_DIR=/tmp/worker-files
@@ -707,6 +710,11 @@ services:
       # namespace, which scripts/setup.sh applies from
       # tests/e2e/k8s/worker-policy.yaml and the worker watches by name.
       - WORKER_POLICY_CONFIGMAP=continuo-worker-policy
+      # The worker's settings ConfigMap, in kind's default namespace, which
+      # scripts/setup.sh applies from tests/e2e/k8s/worker-settings.yaml: its
+      # key paused is the customer's pause switch, which the worker watches
+      # by name.
+      - WORKER_SETTINGS_CONFIGMAP=continuo-worker-settings
       # The customer's bucket the worker writes every full log into: here
       # the compose MinIO's bucket continuo-worker-logs, which minio-init
       # creates, beside continuo's own bucket.

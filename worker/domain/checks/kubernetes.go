@@ -34,13 +34,15 @@ type Objects struct {
 	IdentitySecret     string
 	RegistrationSecret string
 	PolicyConfigMap    string
+	SettingsConfigMap  string
 }
 
 // Needed are the accesses the worker needs in its namespace: the Jobs it runs
 // (create, get, list, watch, patch for its notes and adoptions, delete),
 // their pods and the pods' logs, its identity Secret (get, update), its
-// registration Secret (get), its policy ConfigMap (get, list, watch) and the
-// namespace's ResourceQuotas (list), which the quota check reads.
+// registration Secret (get), its policy and settings ConfigMaps (get, list,
+// watch) and the namespace's ResourceQuotas (list), which the quota check
+// reads.
 func Needed(o Objects) []Access {
 	var out []Access
 	for _, v := range []string{"create", "get", "list", "watch", "patch", "delete"} {
@@ -53,8 +55,10 @@ func Needed(o Objects) []Access {
 		Access{Verb: "get", Resource: "secrets", Name: o.IdentitySecret},
 		Access{Verb: "update", Resource: "secrets", Name: o.IdentitySecret},
 		Access{Verb: "get", Resource: "secrets", Name: o.RegistrationSecret})
-	for _, v := range []string{"get", "list", "watch"} {
-		out = append(out, Access{Verb: v, Resource: "configmaps", Name: o.PolicyConfigMap})
+	for _, name := range []string{o.PolicyConfigMap, o.SettingsConfigMap} {
+		for _, v := range []string{"get", "list", "watch"} {
+			out = append(out, Access{Verb: v, Resource: "configmaps", Name: name})
+		}
 	}
 	return append(out, Access{Verb: "list", Resource: "resourcequotas"})
 }

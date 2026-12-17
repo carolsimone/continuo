@@ -2707,6 +2707,12 @@ worker port.
 {{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-policy") -}}
 {{- end -}}
 
+{{/* The worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP), whose key
+     paused is the customer's pause switch, <fullname>-worker-settings. */}}
+{{- define "continuo.worker.settingsConfigMapName" -}}
+{{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-settings") -}}
+{{- end -}}
+
 {{/* The customer's policy file (worker.policy), as YAML. An operator's file
      is written as it is set, whole: Helm would merge a default map of roles
      into it. Unset or null, it is the starting file: each role of
@@ -2905,12 +2911,13 @@ has nothing to connect to otherwise.
 {{/* Fails the render when the chart records continuo's image digests (a
      published chart, or one a deploy pinned: files/image-digests.yaml) and an
      image a worker's Job runs (the validation runtime, continuo-dbt,
-     s3-sidecar) still renders by tag alone, since the worker refuses every
-     such Job image_without_digest. The source tree's empty record names every
-     image by tag, and renders. */}}
+     s3-sidecar, and the worker's own image, which its stage steps and its
+     start-up checks run) still renders by tag alone, since the worker refuses
+     every such Job image_without_digest, and the admission policy every Job
+     that runs one. The source tree's empty record names every image by tag,
+     and renders. */}}
 {{- define "continuo.worker.jobImagesPinned" -}}
-{{- $recorded := (.Files.Get "files/image-digests.yaml" | fromYaml).images | default dict -}}
-{{- if $recorded -}}
+{{- if eq (include "continuo.imageDigestsRecorded" .) "true" -}}
 {{- if not .Values.global.imageRegistry -}}
 {{- fail "global.imageRegistry is empty (side-loaded images), so continuo's images are named by tag alone, and the worker refuses every Job that runs one of them image_without_digest: push the images to a registry the cluster pulls from and set global.imageRegistry" -}}
 {{- end -}}
@@ -2918,7 +2925,7 @@ has nothing to connect to otherwise.
 {{- if not (contains "@sha256:" $validation) -}}
 {{- fail (printf "validation.imageTag=%q names the validation image %s by tag alone (this chart records a digest only for its default tag), and the worker refuses every Job that runs it image_without_digest: set validation.imageTag to \"<tag>@sha256:<digest>\", the digest your registry reports for that tag, or drop the override" (toString .Values.validation.imageTag) $validation) -}}
 {{- end -}}
-{{- range $name := list "dbt" "s3-sidecar" -}}
+{{- range $name := list "dbt" "s3-sidecar" "worker" -}}
 {{- $ref := include "continuo.image" (dict "root" $ "name" $name) -}}
 {{- if not (contains "@sha256:" $ref) -}}
 {{- fail (printf "global.imageTag=%q names continuo's image %s by tag alone (this chart records digests for another tag), and the worker refuses every Job that runs it image_without_digest: install the chart of that version, which records its digests, or drop the override" (toString $.Values.global.imageTag) $ref) -}}
@@ -2950,4 +2957,90 @@ has nothing to connect to otherwise.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{/* worker.admissionPolicy.mode as on, off or auto. YAML reads an unquoted on
+     and off as true and false, so those name on and off too. Any other value
+     fails the render, which values.schema.json refuses first. */}}
+{{- define "continuo.worker.admissionPolicyMode" -}}
+{{- $mode := dig "admissionPolicy" "mode" "auto" (.Values.worker | default dict) | toString -}}
+{{- if has $mode (list "on" "true") -}}
+on
+{{- else if has $mode (list "off" "false") -}}
+off
+{{- else if eq $mode "auto" -}}
+auto
+{{- else -}}
+{{- fail (printf "worker.admissionPolicy.mode=%q is not auto, on or off" $mode) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* "true" when the cluster the chart renders for serves a
+     ValidatingAdmissionPolicy: Kubernetes 1.30 or later, where
+     admissionregistration.k8s.io/v1 serves it. helm install and upgrade read
+     the cluster's version; helm template reads --kube-version. */}}
+{{- define "continuo.worker.admissionPolicyServed" -}}
+{{- semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version -}}
+{{- end -}}
+
+{{/* "true" when the chart records continuo's image digests
+     (files/image-digests.yaml), as a published chart and one a deploy pinned
+     do; the source tree's record is empty, and names every image by tag. With
+     a record, an image renders by digest at the tag the record names, and
+     continuo.worker.jobImagesPinned fails the render when an image a worker's
+     Job runs renders by tag alone. */}}
+{{- define "continuo.imageDigestsRecorded" -}}
+{{- not (empty ((.Files.Get "files/image-digests.yaml" | fromYaml).images)) -}}
+{{- end -}}
+
+{{/* "true" when the chart installs the worker's admission policy: the
+     worker renders and worker.admissionPolicy.mode is on, or auto on a
+     cluster that serves the policy with a chart that records continuo's
+     image digests. on fails the render on a cluster that does not serve the
+     policy. */}}
+{{- define "continuo.worker.admissionPolicyInstalled" -}}
+{{- $mode := include "continuo.worker.admissionPolicyMode" . -}}
+{{- $served := eq (include "continuo.worker.admissionPolicyServed" .) "true" -}}
+{{- if and (eq $mode "on") (not $served) -}}
+{{- fail (printf "worker.admissionPolicy.mode is on, and the cluster runs Kubernetes %s, which serves no ValidatingAdmissionPolicy: the worker's admission policy needs Kubernetes 1.30 or later. Set the mode to auto, which leaves the policy out on this cluster, or to off." .Capabilities.KubeVersion.Version) -}}
+{{- end -}}
+{{- $recorded := eq (include "continuo.imageDigestsRecorded" .) "true" -}}
+{{- and (eq (include "continuo.worker.enabled" .) "true") (or (eq $mode "on") (and (eq $mode "auto") $served $recorded)) -}}
+{{- end -}}
+
+{{/* "true" when the worker renders and worker.admissionPolicy.mode is auto,
+     and the chart leaves the policy out, which the install notes say: on a
+     cluster that does not serve the policy, or with a chart that names
+     continuo's images by tag, whose own Jobs the policy would refuse. */}}
+{{- define "continuo.worker.admissionPolicyLeftOut" -}}
+{{- and (eq (include "continuo.worker.enabled" .) "true") (eq (include "continuo.worker.admissionPolicyMode" .) "auto") (ne (include "continuo.worker.admissionPolicyInstalled" .) "true") -}}
+{{- end -}}
+
+{{/* The name of the worker's admission policy and of its binding, both
+     cluster-wide: <fullname>-worker-jobs.<namespace>, so the installs of two
+     namespaces keep two policies. */}}
+{{- define "continuo.worker.admissionPolicyName" -}}
+{{- printf "%s.%s" (include "continuo.worker.secretName" (dict "root" . "suffix" "worker-jobs")) .Release.Namespace -}}
+{{- end -}}
+
+{{/* The Secrets worker.secretRoles maps for each project, as JSON: the
+     Secret of each role it maps (warehouse, warehouse_verify, csv_source)
+     and its api_secret list, each once, in name order. A project that maps
+     no Secret is left out. */}}
+{{- define "continuo.worker.secretsByProject" -}}
+{{- $out := dict -}}
+{{- range $project, $roles := (dig "secretRoles" dict (.Values.worker | default dict) | default dict) -}}
+{{- $secrets := list -}}
+{{- range $role, $mapping := ($roles | default dict) -}}
+{{- if kindIs "map" $mapping -}}
+{{- with get $mapping "secret" }}{{ $secrets = append $secrets (toString .) }}{{ end -}}
+{{- else if kindIs "slice" $mapping -}}
+{{- range $mapping }}{{ $secrets = append $secrets (toString .) }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- if $secrets -}}
+{{- $_ := set $out $project ($secrets | uniq | sortAlpha) -}}
+{{- end -}}
+{{- end -}}
+{{- $out | toJson -}}
 {{- end -}}
