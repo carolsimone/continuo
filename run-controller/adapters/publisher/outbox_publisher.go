@@ -65,12 +65,13 @@ func (p *OutboxPublisher) PublishBatch(ctx context.Context, entries []*outbox.En
 		cmds[i] = pipe.XAdd(ctx, args)
 	}
 	_, _ = pipe.Exec(ctx)
-	for i, cmd := range cmds {
+	for i, entry := range entries {
+		cmd := cmds[i]
 		if cmd == nil {
 			continue // encode failure already recorded
 		}
 		if err := cmd.Err(); err != nil {
-			errs[i] = fmt.Errorf("xadd to %s: %w", entries[i].StreamName, pkgredis.MissingStreamError(pkgredis.Key(entries[i].StreamName), err))
+			errs[i] = fmt.Errorf("xadd to %s: %w", entry.StreamName, pkgredis.MissingStreamError(pkgredis.Key(entry.StreamName), err))
 		}
 	}
 	return errs

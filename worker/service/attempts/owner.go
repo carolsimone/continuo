@@ -177,6 +177,10 @@ type held struct {
 	// Kubernetes then removes the Job with its pods, so the Job is not
 	// deleted again, whatever an older copy of it still shows.
 	deleted bool
+	// deleting is true while endJudged notes the judgement on the Job and
+	// deletes it: a Stop and a check that both find the Job due leave it to
+	// the one that came first, so the Job is deleted once.
+	deleting bool
 	// running is the main container's start, nil until it was reported.
 	running *protocol.ContainerRunning
 	// seenStarted is true once a read showed a container of the attempt
@@ -935,8 +939,23 @@ func (o *Owner) end(ctx context.Context, h *held, j attempt.Judged) {
 // endJudged notes the judgement on the Job, then deletes the Job. Nothing is
 // deleted while the note cannot be written, so a restarted worker ends the
 // attempt with what it reads there; both are tried again at the next check
-// while a live read shows the Job due (ensureDeleted).
+// while a live read shows the Job due (ensureDeleted). It does nothing while
+// another call deletes the Job (deleting) or once the Job was deleted, so the
+// Job is deleted, and its job_deleted line written, once.
 func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
+	o.mu.Lock()
+	if h.deleting || h.deleted {
+		o.mu.Unlock()
+		return
+	}
+	h.deleting = true
+	o.mu.Unlock()
+	deleted := false
+	defer func() {
+		o.mu.Lock()
+		h.deleting, h.deleted = false, deleted
+		o.mu.Unlock()
+	}()
 	if err := o.jobs.Judge(ctx, h.name, judged); err != nil {
 		o.logger.Warn("Noting the judgement on the Job failed; it is noted and the Job deleted at a later read that shows the Job still due", "job_name", h.name, "error", err)
 		return
@@ -946,22 +965,20 @@ func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
 		return
 	}
 	o.record.Info("Job deleted", "event", eventJobDeleted, "job_name", h.name, "attempt", h.attempt, "why", judged.Ending)
-	o.mu.Lock()
-	h.deleted = true
-	o.mu.Unlock()
+	deleted = true
 }
 
 // deleteDue reports whether obs shows the Job of the attempt h, which the
 // worker judged, standing while the worker's own Delete has not gone
 // through (the note or the Delete failed, or a restarted worker found the
-// judgement on the Job and has not deleted it yet), and the attempt not
-// decided: a container that exited already leaves its Job to end on its
-// own, its record kept with the judgement.
+// judgement on the Job and has not deleted it yet) and is not under way, and
+// the attempt not decided: a container that exited already leaves its Job to
+// end on its own, its record kept with the judgement.
 func (o *Owner) deleteDue(h *held, obs attempt.Observation) bool {
 	o.mu.Lock()
-	judged, deleted := h.judged, h.deleted
+	judged, deleted, deleting := h.judged, h.deleted, h.deleting
 	o.mu.Unlock()
-	return judged != nil && !deleted && obs.JobPresent && !obs.JobDeleting && !obs.Decided()
+	return judged != nil && !deleted && !deleting && obs.JobPresent && !obs.JobDeleting && !obs.Decided()
 }
 
 // ensureDeleted notes the judgement on the Job of the attempt h and deletes

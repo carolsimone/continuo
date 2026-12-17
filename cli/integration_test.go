@@ -25,6 +25,12 @@ import (
 // cliBinary is set by TestMain once at the start of all integration tests
 var cliBinary string
 
+// cliCommand returns the command that runs the CLI binary TestMain built, with
+// --endpoint endpoint and then args.
+func cliCommand(endpoint string, args ...string) *exec.Cmd {
+	return exec.Command(cliBinary, append([]string{"--endpoint", endpoint}, args...)...) //nolint:gosec // G204: cliBinary is the binary TestMain built
+}
+
 // ---------------------------------------------------------------------------
 // TestMain: build the binary once for all integration tests
 // ---------------------------------------------------------------------------
@@ -39,7 +45,7 @@ func TestMain(m *testing.M) {
 
 	// Build the binary once
 	binPath := filepath.Join(tmpDir, "continuo")
-	cmd := exec.Command("go", "build", "-o", binPath, "./cmd/continuo")
+	cmd := exec.Command("go", "build", "-o", binPath, "./cmd/continuo") //nolint:gosec // G204: binPath is a file in the folder MkdirTemp just made
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		panic(err)
@@ -172,7 +178,7 @@ func serveRun(t *testing.T, srv runv1.RunServiceServer) string {
 func TestCLI_ScheduleRunAgainstInProcessServer(t *testing.T) {
 	endpoint := serveRun(t, &stubRunServer{startResp: &runv1.StartRunResponse{RunId: "run_integ_1"}})
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "run", "daily_ingest").Output()
+	out, err := cliCommand(endpoint, "schedule", "run", "daily_ingest").Output()
 	require.NoError(t, err)
 
 	var payload map[string]string
@@ -188,7 +194,7 @@ func TestCLI_ScheduleRunRetriesOnUnavailableWithOneRequestID(t *testing.T) {
 	srv := &stubRunServer{startResp: &runv1.StartRunResponse{RunId: "run_integ_2"}, startFailures: 2}
 	endpoint := serveRun(t, srv)
 
-	cmd := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "run", "daily_ingest")
+	cmd := cliCommand(endpoint, "schedule", "run", "daily_ingest")
 	cmd.Env = append(os.Environ(), "CONTINUO_REQUEST_ID=")
 	out, err := cmd.Output()
 	require.NoError(t, err)
@@ -206,7 +212,7 @@ func TestCLI_RequestIDComesFromTheEnvironmentWhenSet(t *testing.T) {
 	srv := &stubRunServer{startResp: &runv1.StartRunResponse{RunId: "run_integ_3"}}
 	endpoint := serveRun(t, srv)
 
-	cmd := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "run", "daily_ingest")
+	cmd := cliCommand(endpoint, "schedule", "run", "daily_ingest")
 	cmd.Env = append(os.Environ(), "CONTINUO_REQUEST_ID=5d21c0de-7b4d-4e8f-9a1b-2c3d4e5f6a7b")
 	_, err := cmd.Output()
 	require.NoError(t, err)
@@ -229,7 +235,7 @@ func TestCLI_ScheduleListAgainstInProcessServer(t *testing.T) {
 		},
 	})
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "list").Output()
+	out, err := cliCommand(endpoint, "schedule", "list").Output()
 	require.NoError(t, err)
 
 	var payload map[string]json.RawMessage
@@ -266,7 +272,7 @@ func TestCLI_ScheduleGraphAgainstInProcessServer(t *testing.T) {
 		},
 	})
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "graph", "test_schedule").Output()
+	out, err := cliCommand(endpoint, "schedule", "graph", "test_schedule").Output()
 	require.NoError(t, err)
 
 	var payload map[string]json.RawMessage
@@ -314,7 +320,7 @@ func TestCLI_ScheduleSetCronAgainstInProcessServer(t *testing.T) {
 	}
 	endpoint := serveRun(t, srv)
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "set-cron", "daily", "0 2 * * *", "Europe/Paris").Output()
+	out, err := cliCommand(endpoint, "schedule", "set-cron", "daily", "0 2 * * *", "Europe/Paris").Output()
 	require.NoError(t, err)
 
 	var payload map[string]any
@@ -343,7 +349,7 @@ func TestCLI_ScheduleSetCronSavesOnceMoreAfterAStaleVersion(t *testing.T) {
 	}
 	endpoint := serveRun(t, srv)
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "set-cron", "daily", "0 2 * * *", "UTC").Output()
+	out, err := cliCommand(endpoint, "schedule", "set-cron", "daily", "0 2 * * *", "UTC").Output()
 	require.NoError(t, err)
 
 	var payload map[string]any
@@ -364,7 +370,7 @@ func TestCLI_ScheduleSetCronExitsFourOnASecondStaleVersion(t *testing.T) {
 	}
 	endpoint := serveRun(t, srv)
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "set-cron", "daily", "0 2 * * *", "UTC").Output()
+	out, err := cliCommand(endpoint, "schedule", "set-cron", "daily", "0 2 * * *", "UTC").Output()
 
 	assert.Equal(t, 4, exitCodeOf(t, err))
 	var env struct {
@@ -390,7 +396,7 @@ func TestCLI_SchedulePauseExitsFourOnAStaleVersionWithoutRetrying(t *testing.T) 
 	}
 	endpoint := serveRun(t, srv)
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "pause", "daily").Output()
+	out, err := cliCommand(endpoint, "schedule", "pause", "daily").Output()
 
 	assert.Equal(t, 4, exitCodeOf(t, err))
 	var env struct {
@@ -410,7 +416,7 @@ func TestCLI_ScheduleRemoveCronAgainstInProcessServer(t *testing.T) {
 	srv := &stubRunServer{}
 	endpoint := serveRun(t, srv)
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "remove-cron", "e2e-schedule").Output()
+	out, err := cliCommand(endpoint, "schedule", "remove-cron", "e2e-schedule").Output()
 	require.NoError(t, err)
 
 	var payload map[string]any
@@ -423,7 +429,7 @@ func TestCLI_ScheduleRemoveCronAgainstInProcessServer(t *testing.T) {
 func TestCLI_ScheduleSetCronWithAnUnquotedCronExitsTwo(t *testing.T) {
 	endpoint := serveRun(t, &stubRunServer{})
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "schedule", "set-cron", "daily", "0", "1", "*", "*", "*", "UTC").Output()
+	out, err := cliCommand(endpoint, "schedule", "set-cron", "daily", "0", "1", "*", "*", "*", "UTC").Output()
 
 	assert.Equal(t, 2, exitCodeOf(t, err))
 	assert.Contains(t, string(out), "quote")
@@ -432,7 +438,7 @@ func TestCLI_ScheduleSetCronWithAnUnquotedCronExitsTwo(t *testing.T) {
 func TestCLI_RunShowAgainstInProcessServer(t *testing.T) {
 	endpoint := serveRun(t, &stubRunServer{})
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "run", "show", integRunID).Output()
+	out, err := cliCommand(endpoint, "run", "show", integRunID).Output()
 	require.NoError(t, err)
 
 	var payload struct {
@@ -452,7 +458,7 @@ func TestCLI_RunShowAgainstInProcessServer(t *testing.T) {
 func TestCLI_RunShowOfAnUnknownRunExitsNotFound(t *testing.T) {
 	endpoint := serveRun(t, &stubRunServer{})
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "run", "show", "22222222-2222-4222-8222-222222222222").Output()
+	out, err := cliCommand(endpoint, "run", "show", "22222222-2222-4222-8222-222222222222").Output()
 
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)
@@ -465,7 +471,7 @@ func TestCLI_RunRebaseAgainstInProcessServer(t *testing.T) {
 	endpoint := serveRun(t, srv)
 	const requestID = "5d21c0de-7b4d-4e8f-9a1b-2c3d4e5f6a7b"
 
-	cmd := exec.Command(cliBinary, "--endpoint", endpoint, "run", "rebase", integRunID, "rel-9", "true")
+	cmd := cliCommand(endpoint, "run", "rebase", integRunID, "rel-9", "true")
 	cmd.Env = append(os.Environ(), "CONTINUO_REQUEST_ID="+requestID)
 	out, err := cmd.Output()
 	require.NoError(t, err)
@@ -481,7 +487,7 @@ func TestCLI_RunRebaseAgainstInProcessServer(t *testing.T) {
 func TestCLI_RunRebaseOfAMovedReleaseExitsConflictAndSaysPreviewAgain(t *testing.T) {
 	endpoint := serveRun(t, &stubRunServer{rebaseExpected: "rel-10"})
 
-	out, err := exec.Command(cliBinary, "--endpoint", endpoint, "run", "rebase", integRunID, "rel-9").Output()
+	out, err := cliCommand(endpoint, "run", "rebase", integRunID, "rel-9").Output()
 
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)
@@ -492,7 +498,7 @@ func TestCLI_RunRebaseOfAMovedReleaseExitsConflictAndSaysPreviewAgain(t *testing
 func TestCLI_RunRebaseWithoutAReleaseIDExitsUsage(t *testing.T) {
 	endpoint := serveRun(t, &stubRunServer{})
 
-	_, err := exec.Command(cliBinary, "--endpoint", endpoint, "run", "rebase", integRunID).Output()
+	_, err := cliCommand(endpoint, "run", "rebase", integRunID).Output()
 
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)

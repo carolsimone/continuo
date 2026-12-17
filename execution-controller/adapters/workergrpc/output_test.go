@@ -36,8 +36,8 @@ func startOutput(t *testing.T) (*harness, *ecredis.LiveOutputBuffer) {
 	if addr == "" {
 		testdeps.Unavailable(t, "REDIS_ADDR not set — skipping the live output tests")
 	}
-	client := goredis.NewClient(&goredis.Options{Addr: addr, Username: "continuo_execution_controller",
-		Password: "local-continuo_execution_controller"})
+	const login = "continuo_execution_controller"
+	client := goredis.NewClient(&goredis.Options{Addr: addr, Username: login, Password: "local-" + login})
 	t.Cleanup(func() { _ = client.Close() })
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)

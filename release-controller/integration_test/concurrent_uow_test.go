@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestIntegration_ConcurrentReceiveAndAdvance_NoTxCollision(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			in := validRelease()
-			in.ReleaseID = "r" + string(rune('A'+i))
+			in.ReleaseID = fmt.Sprintf("r%c", 'A'+i)
 			errs <- handlers.ReceiveCandidate(context.Background(), deps, in)
 		}(i)
 		go func() {
