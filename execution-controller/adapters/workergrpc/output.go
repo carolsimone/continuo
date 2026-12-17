@@ -68,6 +68,9 @@ func (s *Server) Output(stream workerv1.WorkerConnection_OutputServer) error {
 		if err != nil {
 			return err
 		}
+		if err := s.outputBytes(ctx, id.TenantID, len(m.GetData())); err != nil {
+			return err
+		}
 		var pieces []model.OutputPiece
 		if len(m.GetData()) > 0 {
 			pieces = append(pieces, model.OutputPiece{Container: container, Kind: model.OutputPrinted, Offset: m.GetOffset(), Data: m.GetData()})

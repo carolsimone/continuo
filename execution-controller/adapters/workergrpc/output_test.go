@@ -30,7 +30,7 @@ import (
 // startOutput starts a worker port that takes live output into the Redis
 // of make test-go, logged in as execution-controller, over the attempts of
 // the test's Postgres; it returns the buffer, to read what the port took.
-func startOutput(t *testing.T) (*harness, *ecredis.LiveOutputBuffer) {
+func startOutput(t testing.TB, extra ...workergrpc.Option) (*harness, *ecredis.LiveOutputBuffer) {
 	t.Helper()
 	addr := os.Getenv("REDIS_ADDR")
 	if addr == "" {
@@ -44,7 +44,7 @@ func startOutput(t *testing.T) (*harness, *ecredis.LiveOutputBuffer) {
 	buffer := ecredis.NewLiveOutputBuffer(client, 2<<20, time.Minute)
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	live := liveoutput.New(liveoutput.Config{}, buffer, postgres.NewAttemptWatchReader(db), quiet)
-	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0", nil, []workergrpc.Option{workergrpc.WithLiveOutput(live)})
+	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0", nil, append([]workergrpc.Option{workergrpc.WithLiveOutput(live)}, extra...))
 	return h, buffer
 }
 

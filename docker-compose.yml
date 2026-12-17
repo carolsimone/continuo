@@ -176,6 +176,10 @@ services:
       - POSTGRES_PASSWORD=local-continuo_execution_controller
       - MAX_CONCURRENT_JOBS=50
       - TENANT_JOB_SHARES={}
+      - TENANT_FILE_STREAMS=16
+      - TENANT_FILE_BYTES_PER_SECOND=1073741824
+      - TENANT_OUTPUT_BYTES_PER_SECOND=67108864
+      - TENANT_QUOTAS={}
       # A pod has 1 minute to start a container, the lowest value the
       # component accepts; the chart default is 15 minutes. The start-timeout
       # and node-deadline e2e tests each wait out this value (a Job's deadline
