@@ -778,6 +778,20 @@ worker:
   #         - image: registry.acme.com/sales
   #           commands: [[dbt, compile], [dbt, parse], [dbt, seed]]
   policy: null
+  # The customer's pause switch. While true, the worker takes no new Run: each
+  # Run continuo sends fails at once as worker_not_ready, naming the pause
+  # ("worker not ready: paused by the customer"), and run-controller tries it
+  # again, each try counting against the task's retries. The Jobs already
+  # running finish, and their results reach continuo as usual. The worker
+  # shows on the worker page as taking no work, with the failed check pause,
+  # while Kubernetes still counts its pod Ready, so a `helm upgrade --wait`
+  # that pauses it ends. The chart writes it into the ConfigMap
+  # <fullname>-worker-settings (key paused), which the worker watches by name:
+  # a change applies within seconds, with no restart, and so does
+  # `kubectl patch configmap <fullname>-worker-settings -p
+  # '{"data":{"paused":"true"}}'`. While that ConfigMap is missing, or its key
+  # holds no boolean, the worker takes no new Run either.
+  paused: false
   # The forward proxy the worker's connection to execution-controller goes
   # through. The worker tunnels through it with CONNECT, unopened, and trusts
   # only the worker certificate authority: a proxy that inspects the traffic

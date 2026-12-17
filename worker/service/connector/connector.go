@@ -85,6 +85,9 @@ type Connector struct {
 	// not ready; noPolicy, which holds none, when the connector was given
 	// none.
 	policy ports.Policy
+	// pause is the customer's pause switch, which makes the worker not ready
+	// while it is on; one that is never on when the connector was given none.
+	pause ports.Pause
 	// bucket is the check of the customer's bucket, whose failure makes the
 	// worker not ready; one that always passes when the connector was given
 	// none.
@@ -130,6 +133,11 @@ func WithClock(gauge *clock.Gauge) Option { return func(c *Connector) { c.clock 
 // WithPolicy reports the worker not ready, naming the check policy_file,
 // while p holds no policy file, in Hello and as soon as p changes.
 func WithPolicy(p ports.Policy) Option { return func(c *Connector) { c.policy = p } }
+
+// WithPause reports the worker not ready, naming the check pause, while p says
+// the customer paused it or the worker cannot tell whether they did, in Hello
+// and as soon as p changes.
+func WithPause(p ports.Pause) Option { return func(c *Connector) { c.pause = p } }
 
 // WithBucketCheck reports the worker not ready, naming the check log_bucket,
 // while check fails (the customer's bucket cannot be written), in Hello and
@@ -177,7 +185,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, bucket: passingCheck{}, startUp: noStartUpChecks{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
+		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, pause: notPaused{}, bucket: passingCheck{}, startUp: noStartUpChecks{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
 		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}, stamps: &stamp.Keyring{}}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
@@ -586,6 +594,10 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
 				told = now
 			}
+		case <-c.pause.Changed():
+			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
+				told = now
+			}
 		case <-c.bucket.Changed():
 			if now := c.checks(c.clock.Read()); changed(told, now) && queue(protocol.Outgoing{Checks: &now}) {
 				told = now
@@ -817,16 +829,16 @@ func (c *Connector) noteClock(dbTime time.Time) protocol.CheckResults {
 }
 
 // checks is the worker's check results while its clock reads r: the start-up
-// checks as their service holds them, the customer's bucket as its check
-// says, the policy file as the policy port holds it and the clock, judged
-// together (checks.Judge).
+// checks as their service holds them, the pause as its switch says, the
+// customer's bucket as its check says, the policy file as the policy port
+// holds it and the clock, judged together (checks.Judge).
 func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
 	_, policyProblem := c.policy.Current()
 	clockCheck := checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})
 	if r.Off() {
 		clockCheck = checks.Fail(pkgmodel.WorkerCheckClock, "the clock is "+r.String()+", more than "+workerprotocol.ClockOffsetLimit.String()+" off", time.Time{})
 	}
-	report := checks.Judge(c.startUp.Board(), c.bucket.Result(), checks.PolicyFile(policyProblem), clockCheck)
+	report := checks.Judge(c.startUp.Board(), checks.Pause(c.pause.Paused()), c.bucket.Result(), checks.PolicyFile(policyProblem), clockCheck)
 	return protocol.CheckResults{Ready: report.Ready, FailedCheck: string(report.Blocker.Check),
 		ClockOffset: r.Offset, ClockOffsetKnown: r.Known, Results: report.Results}
 }
@@ -863,3 +875,9 @@ func (noPolicy) Current() (policy.File, error) {
 }
 
 func (noPolicy) Changed() <-chan struct{} { return nil }
+
+// notPaused is the pause switch of a connector given none: it is never on.
+type notPaused struct{}
+
+func (notPaused) Paused() error            { return nil }
+func (notPaused) Changed() <-chan struct{} { return nil }

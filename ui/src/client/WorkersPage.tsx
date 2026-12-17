@@ -115,12 +115,21 @@ function RecheckButton({ worker: w }: { worker: WorkerDTO }) {
 }
 
 // readiness is the notice of a worker's checks: one that keeps it from work
-// names the check and its problem, and a start-up check that failed after the
-// worker was ready says the worker still takes work.
+// names the check and its problem, the pause says the Jobs already running
+// finish, and a start-up check that failed after the worker was ready says the
+// worker still takes work.
 function Readiness({ worker: w }: { worker: WorkerDTO }) {
   if (!w.ready) {
     const failed = (w.checks ?? []).find((c) => c.check === w.failed_check);
     const why = failed?.problem ? `: ${failed.problem}` : '';
+    if (w.failed_check === 'pause') {
+      return (
+        <div className="info-strip info-strip--warning">
+          <span className="info-strip__icon" aria-hidden="true">⚠</span>
+          Takes no new work{why}. The Jobs already running finish; Runs sent to it fail worker_not_ready and are tried again.
+        </div>
+      );
+    }
     return (
       <div className="info-strip info-strip--warning">
         <span className="info-strip__icon" aria-hidden="true">⚠</span>
@@ -155,7 +164,7 @@ function WorkerCard({ worker: w }: { worker: WorkerDTO }) {
         </span>
         {w.connected && (
           <span className={`pill-sm ${w.ready ? 'pill-sm--succeeded' : 'pill-sm--failed'}`} title="whether the worker takes work">
-            {w.ready ? 'Ready' : 'Not ready'}
+            {w.ready ? 'Ready' : w.failed_check === 'pause' ? 'Paused' : 'Not ready'}
           </span>
         )}
       </div>

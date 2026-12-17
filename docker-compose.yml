@@ -691,6 +691,11 @@ services:
       # namespace, which scripts/setup.sh applies from
       # tests/e2e/k8s/worker-policy.yaml and the worker watches by name.
       - WORKER_POLICY_CONFIGMAP=continuo-worker-policy
+      # The worker's settings ConfigMap, in kind's default namespace, which
+      # scripts/setup.sh applies from tests/e2e/k8s/worker-settings.yaml: its
+      # key paused is the customer's pause switch, which the worker watches
+      # by name.
+      - WORKER_SETTINGS_CONFIGMAP=continuo-worker-settings
       # The customer's bucket the worker writes every full log into: here
       # the compose MinIO's bucket continuo-worker-logs, which minio-init
       # creates, beside continuo's own bucket.

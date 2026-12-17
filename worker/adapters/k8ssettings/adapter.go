@@ -1,0 +1,131 @@
+// Package k8ssettings reads the worker's settings ConfigMap, which the
+// worker watches by name (configmapwatch), so a change applies within seconds
+// with no restart. Its key paused is the customer's pause switch. The
+// worker's Role lets it get, list and watch that one ConfigMap.
+package k8ssettings
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/carolsimone/continuo/worker/adapters/internal/configmapwatch"
+	"github.com/carolsimone/continuo/worker/service/ports"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes"
+)
+
+// PausedKey is the key of the ConfigMap that holds the pause switch.
+const PausedKey = "paused"
+
+// errMissing is why the worker cannot tell whether it is paused while its
+// settings ConfigMap is missing.
+var errMissing = errors.New("the ConfigMap is missing")
+
+// Watcher is the pause switch as the worker last read it from its settings
+// ConfigMap.
+type Watcher struct {
+	client    kubernetes.Interface
+	namespace string
+	name      string
+	logger    *slog.Logger
+
+	// listWait is how long Watch waits for the first list of the ConfigMap.
+	listWait time.Duration
+
+	mu  sync.Mutex
+	err error
+	// seen is true once the watch delivered the ConfigMap, or its absence.
+	seen    bool
+	changed chan struct{}
+}
+
+var _ ports.Pause = (*Watcher)(nil)
+
+// New returns the watcher of the ConfigMap of the name in the namespace,
+// which cannot tell whether the worker is paused until Watch has read it.
+func New(client kubernetes.Interface, namespace, name string, logger *slog.Logger) *Watcher {
+	return &Watcher{client: client, namespace: namespace, name: name, logger: logger, listWait: configmapwatch.ListWait,
+		changed: make(chan struct{}, 1), err: &ports.PauseError{Source: source(name), Err: errMissing}}
+}
+
+// Watch lists and watches the ConfigMap until ctx ends, and returns once its
+// handler has read the first list, so Paused answers from it from then on. It
+// fails when ctx ends first, or when the first list is not read within
+// listWait, naming the grants the worker's Role must give.
+func (w *Watcher) Watch(ctx context.Context) error {
+	return configmapwatch.Watch(ctx, w.client, w.namespace, w.name, "settings ConfigMap", w.listWait, w.read)
+}
+
+// read takes the pause switch cm, the ConfigMap as the watch delivers it,
+// holds; nil is a deleted ConfigMap. It logs each change of the switch, and
+// signals Changed.
+func (w *Watcher) read(cm *corev1.ConfigMap) {
+	err := w.pauseOf(cm)
+	w.mu.Lock()
+	was, first := w.err, !w.seen
+	w.err, w.seen = err, true
+	w.mu.Unlock()
+	switch {
+	case err != nil && (first || was == nil || was.Error() != err.Error()):
+		w.logger.Warn("The worker takes no new Run; the Jobs already running finish", "problem", err.Error())
+	case err == nil && was != nil && !first:
+		w.logger.Info("The worker is not paused; it takes Runs again", "config_map", w.name)
+	}
+	select {
+	case w.changed <- struct{}{}:
+	default:
+	}
+}
+
+// pauseOf is the state of the switch cm holds: nil while the worker is not
+// paused, a *ports.PauseError otherwise; nil cm is a deleted ConfigMap.
+func (w *Watcher) pauseOf(cm *corev1.ConfigMap) error {
+	if cm == nil {
+		return &ports.PauseError{Source: source(w.name), Err: errMissing}
+	}
+	paused, err := pausedOf(cm.Data)
+	switch {
+	case err != nil:
+		return &ports.PauseError{Source: source(w.name), Err: err}
+	case paused:
+		return &ports.PauseError{Source: source(w.name)}
+	}
+	return nil
+}
+
+// pausedOf reads the pause switch of the ConfigMap's data: the key paused
+// holds a boolean as strconv.ParseBool reads one (true, false, 1, 0, and
+// their capitalised forms), with any spaces around it left out; a ConfigMap
+// with no such key is not paused, the chart's default.
+func pausedOf(data map[string]string) (bool, error) {
+	value, ok := data[PausedKey]
+	if !ok {
+		return false, nil
+	}
+	paused, err := strconv.ParseBool(strings.TrimSpace(value))
+	if err != nil {
+		return false, fmt.Errorf("its value %q is no boolean (true or false)", value)
+	}
+	return paused, nil
+}
+
+// source names the switch of the ConfigMap of the name, as a PauseError
+// names it.
+func source(name string) string { return "the key " + PausedKey + " of ConfigMap " + name }
+
+// Paused returns nil while the worker is not paused, and otherwise a
+// *ports.PauseError that says why it takes no new Run.
+func (w *Watcher) Paused() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.err
+}
+
+// Changed receives a value after Paused changes, at most one waiting.
+func (w *Watcher) Changed() <-chan struct{} { return w.changed }

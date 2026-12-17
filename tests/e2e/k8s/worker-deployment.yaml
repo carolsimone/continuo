@@ -53,6 +53,12 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["continuo-worker-policy"]
     verbs: ["get", "list", "watch"]
+  # The worker's settings ConfigMap (worker-settings.yaml), whose key paused
+  # is the customer's pause switch, read and watched by name.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["continuo-worker-settings"]
+    verbs: ["get", "list", "watch"]
   # The namespace's ResourceQuotas, which the quota check reads.
   - apiGroups: [""]
     resources: ["resourcequotas"]
@@ -192,6 +198,11 @@ spec:
             # which the worker watches by name.
             - name: WORKER_POLICY_CONFIGMAP
               value: "continuo-worker-policy"
+            # The worker's settings ConfigMap (worker-settings.yaml), whose key
+            # paused is the customer's pause switch, which the worker watches
+            # by name.
+            - name: WORKER_SETTINGS_CONFIGMAP
+              value: "continuo-worker-settings"
             # The customer's bucket the worker writes every full log into:
             # the compose MinIO's bucket continuo-worker-logs (minio-init
             # creates it), reached at MinIO's port published on the docker

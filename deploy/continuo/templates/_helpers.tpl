@@ -2644,6 +2644,12 @@ worker port.
 {{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-policy") -}}
 {{- end -}}
 
+{{/* The worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP), whose key
+     paused is the customer's pause switch, <fullname>-worker-settings. */}}
+{{- define "continuo.worker.settingsConfigMapName" -}}
+{{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-settings") -}}
+{{- end -}}
+
 {{/* The customer's policy file (worker.policy), as YAML. An operator's file
      is written as it is set, whole: Helm would merge a default map of roles
      into it. Unset or null, it is the starting file: each role of

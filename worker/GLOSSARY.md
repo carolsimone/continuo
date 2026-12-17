@@ -9,7 +9,7 @@ The tenant's own list, kept in its own cluster, of which images may receive each
 _Avoid_: policy (alone), rules file, allow list (alone)
 
 **Paused worker**:
-A worker its tenant has paused: its running Jobs finish, and it starts no new one.
+A worker its tenant has paused with its pause switch (the key `paused` of its settings ConfigMap): its running Jobs finish, it takes no new Run, and its own check Jobs keep their schedule.
 _Avoid_: drained worker, disabled worker, suspended worker
 
 **Snapshot**:

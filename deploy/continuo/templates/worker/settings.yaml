@@ -1,0 +1,18 @@
+{{- if eq (include "continuo.worker.enabled" .) "true" }}
+# The worker's settings the customer changes while it runs. Its key paused
+# (worker.paused) is the customer's pause switch: while it is "true" the
+# worker takes no new Run, each failing worker_not_ready, and the Jobs
+# already running finish. The worker watches this ConfigMap by name and
+# applies a change within seconds, with no restart; no checksum of it is on
+# the worker's pod, so changing it rolls no pod.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "continuo.worker.settingsConfigMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "continuo.labels" . | nindent 4 }}
+    app.kubernetes.io/name: worker
+data:
+  paused: {{ dig "paused" false (.Values.worker | default dict) | toString | quote }}
+{{- end }}

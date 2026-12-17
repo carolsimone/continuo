@@ -1,9 +1,7 @@
 // Package k8spolicy reads the customer's policy file from its ConfigMap,
-// which the worker watches by name through the Kubernetes API (a list and a
-// watch with a metadata.name field selector), so a change applies within
-// seconds with no restart: the kubelet refreshes a mounted ConfigMap only
-// after a minute or more. The worker's Role lets it get, list and watch that
-// one ConfigMap and no other.
+// which the worker watches by name (configmapwatch), so a change applies
+// within seconds with no restart. The worker's Role lets it get, list and
+// watch that one ConfigMap.
 package k8spolicy
 
 import (
@@ -17,24 +15,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/carolsimone/continuo/worker/adapters/internal/configmapwatch"
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/fields"
-	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/cache"
 )
 
 // Key is the key of the ConfigMap that holds the policy file.
 const Key = "policy.yaml"
-
-// listWait is how long Watch waits for the first list of the ConfigMap: the
-// API server answers it in a moment, so a list still missing then is one it
-// refuses, most likely for a Role that does not allow it.
-const listWait = time.Minute
 
 // noFileMessage is what the worker logs while it has no policy file.
 const noFileMessage = "The worker has no policy file; it refuses every Run as not ready until it has one"
@@ -138,40 +128,17 @@ var _ ports.Policy = (*Watcher)(nil)
 // New returns the watcher of the ConfigMap of the name in the namespace,
 // which holds no file until Watch has read it.
 func New(client kubernetes.Interface, namespace, name string, logger *slog.Logger) *Watcher {
-	return &Watcher{client: client, namespace: namespace, name: name, logger: logger, listWait: listWait, changed: make(chan struct{}, 1),
+	return &Watcher{client: client, namespace: namespace, name: name, logger: logger, listWait: configmapwatch.ListWait, changed: make(chan struct{}, 1),
 		err: &ports.PolicyError{Source: source(name)}}
 }
 
 // Watch lists and watches the ConfigMap until ctx ends, and returns once its
 // handler has read the first list, so Current answers with its file from
-// then on. It fails when
-// ctx ends first, or when the first list is not read within listWait,
-// naming the grants the worker's Role must give.
+// then on. It fails when ctx ends first, or when the first list is not read
+// within listWait, naming the grants the worker's Role must give.
 func (w *Watcher) Watch(ctx context.Context) error {
-	factory := informers.NewSharedInformerFactoryWithOptions(w.client, 0, informers.WithNamespace(w.namespace),
-		informers.WithTweakListOptions(func(o *metav1.ListOptions) {
-			o.FieldSelector = fields.OneTermEqualSelector("metadata.name", w.name).String()
-		}))
-	informer := factory.Core().V1().ConfigMaps().Informer()
-	handled, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(obj any) { w.read(obj) },
-		UpdateFunc: func(_, obj any) { w.read(obj) },
-		DeleteFunc: func(any) { w.read(nil) },
-	})
-	if err != nil {
-		return fmt.Errorf("watch the policy ConfigMap %s: %w", w.name, err)
-	}
-	factory.Start(ctx.Done())
-	listed, cancel := context.WithTimeout(ctx, w.listWait)
-	defer cancel()
-	// The handler's own HasSynced, not the informer's: it is true once the
-	// handler has read the first list, so Current answers with its file.
-	if !cache.WaitForCacheSync(listed.Done(), handled.HasSynced) {
-		if ctx.Err() != nil {
-			return fmt.Errorf("the policy ConfigMap %s was never listed: %w", w.name, ctx.Err())
-		}
-		return fmt.Errorf("the policy ConfigMap %s in %s was not listed within %s: the worker's Role must allow get, list and watch on it",
-			w.name, w.namespace, w.listWait)
+	if err := configmapwatch.Watch(ctx, w.client, w.namespace, w.name, "policy ConfigMap", w.listWait, w.read); err != nil {
+		return err
 	}
 	if _, err := w.Current(); err != nil {
 		w.logger.Warn(noFileMessage, "problem", err.Error())
@@ -179,11 +146,10 @@ func (w *Watcher) Watch(ctx context.Context) error {
 	return nil
 }
 
-// read takes the file obj, the ConfigMap as the watch delivers it, holds; nil
+// read takes the file cm, the ConfigMap as the watch delivers it, holds; nil
 // is a deleted ConfigMap. It logs each change of whether the worker has a
 // file, and signals Changed.
-func (w *Watcher) read(obj any) {
-	cm, _ := obj.(*corev1.ConfigMap)
+func (w *Watcher) read(cm *corev1.ConfigMap) {
 	file, err := w.fileOf(cm)
 	w.mu.Lock()
 	had := w.err == nil

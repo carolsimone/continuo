@@ -37,6 +37,7 @@ func setRequired(t *testing.T) {
 	t.Setenv("WORKER_ALLOWED_IMAGES", "ghcr.io/carolsimone,acme")
 	t.Setenv("WORKER_SECRET_ROLES", "")
 	t.Setenv("WORKER_POLICY_CONFIGMAP", "continuo-worker-policy")
+	t.Setenv("WORKER_SETTINGS_CONFIGMAP", "continuo-worker-settings")
 	t.Setenv("WORKER_LOG_BUCKET", "acme-continuo-logs")
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0@sha256:9d07")
 	t.Setenv("WAREHOUSE_ENGINE", "postgres")
@@ -675,6 +676,21 @@ func TestLoad_TheNameOfThePolicyConfigMapIsRequired(t *testing.T) {
 	v = &pkgconfig.Validator{}
 	config.Load(v)
 	assert.Contains(t, v.Missing(), "WORKER_POLICY_CONFIGMAP")
+}
+
+// The worker reads the customer's pause switch from the ConfigMap
+// WORKER_SETTINGS_CONFIGMAP names, a setting every install sets: with none it
+// stops at startup, naming the variable.
+func TestLoad_TheNameOfTheSettingsConfigMapIsRequired(t *testing.T) {
+	setRequired(t)
+	v := &pkgconfig.Validator{}
+	assert.Equal(t, "continuo-worker-settings", config.Load(v).SettingsConfigMap)
+	assert.Empty(t, v.Missing())
+
+	t.Setenv("WORKER_SETTINGS_CONFIGMAP", "")
+	v = &pkgconfig.Validator{}
+	config.Load(v)
+	assert.Contains(t, v.Missing(), "WORKER_SETTINGS_CONFIGMAP")
 }
 
 // WORKER_MASK_PATTERNS is a JSON list of Go regular expressions, the extra
