@@ -46,6 +46,7 @@ type Memory struct {
 	defaultBucket    string
 	objects          map[objectstore.Ref]stored
 	failGet          map[objectstore.Ref]error
+	cutStream        map[objectstore.Ref]cut
 	failPut          map[objectstore.Ref]error
 	failDeleteObject map[objectstore.Ref]error
 	failDeletePrefix map[string]error
@@ -85,6 +86,7 @@ func NewMemory(defaultBucket string) *Memory {
 		defaultBucket:    defaultBucket,
 		objects:          map[objectstore.Ref]stored{},
 		failGet:          map[objectstore.Ref]error{},
+		cutStream:        map[objectstore.Ref]cut{},
 		failPut:          map[objectstore.Ref]error{},
 		failDeleteObject: map[objectstore.Ref]error{},
 		failDeletePrefix: map[string]error{},
@@ -206,7 +208,33 @@ func (m *Memory) GetStream(_ context.Context, ref objectstore.Ref) (io.ReadClose
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", objectstore.ErrNotFound, ref)
 	}
-	return io.NopCloser(bytes.NewReader(bytes.Clone(obj.body))), nil
+	body := bytes.Clone(obj.body)
+	if c, ok := m.cutStream[ref]; ok {
+		return io.NopCloser(io.MultiReader(bytes.NewReader(body[:min(c.after, len(body))]), failingReader{c.err})), nil
+	}
+	return io.NopCloser(bytes.NewReader(body)), nil
+}
+
+// cut is where a stream of an object fails: after its first after bytes,
+// with err.
+type cut struct {
+	after int
+	err   error
+}
+
+// failingReader fails every read with err.
+type failingReader struct{ err error }
+
+func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
+
+// CutStream makes every later GetStream of ref (resolved against the default
+// bucket) read the object's first after bytes and then fail with err, as a
+// connection that drops mid-body does. Like the other failure settings it is
+// outside the contract test: a real store cannot be made to fail on demand.
+func (m *Memory) CutStream(ref objectstore.Ref, after int, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cutStream[m.resolve(ref)] = cut{after: after, err: err}
 }
 
 // List implements objectstore.Lister over the default bucket, in key order.

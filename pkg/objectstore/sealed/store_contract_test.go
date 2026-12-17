@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"io"
+	"math"
 	"strings"
 	"testing"
 
@@ -100,6 +101,16 @@ func runStoreContract(t *testing.T, newInner func(t *testing.T) sealed.Inner) {
 		got, err := store.Get(ctx, ref, 100)
 		require.NoError(t, err)
 		assert.Len(t, got, 100)
+	})
+
+	t.Run("an unusable read limit is refused, as the client refuses it", func(t *testing.T) {
+		store, _, dir := setup(t)
+		ref := objectstore.Ref{Key: dir + "log.log"}
+		require.NoError(t, store.Put(ctx, ref, plainOf(100), "text/plain"))
+		for _, limit := range []int64{0, -1, math.MaxInt64} {
+			_, err := store.Get(ctx, ref, limit)
+			assert.ErrorContains(t, err, "is not usable", "limit %d", limit)
+		}
 	})
 
 	t.Run("a missing file is not found", func(t *testing.T) {

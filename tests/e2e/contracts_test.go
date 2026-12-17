@@ -290,14 +290,14 @@ func TestE2E_DbtContracts_AnInvalidContractIsRejected(t *testing.T) {
 	// service-2's production pointer at it, so the assembled set the parse leg
 	// reads carries the invalid contract.
 	pinnedReleaseID := releaseID + "-src"
-	baselineKey := fmt.Sprintf("%s/%s/manifest.json", dbtContractsPinnedProject, e2eBaselineReleaseID)
+	baselineKey := projectFileKey(fmt.Sprintf("%s/%s/manifest.json", dbtContractsPinnedProject, e2eBaselineReleaseID))
 	doc, err := decodeJSONDoc(getS3Object(t, ctx, clients, baselineKey))
 	require.NoError(t, err)
 	filePath := setModelCriticality(t, doc, dbtInvalidContractNodeID, dbtInvalidCriticality)
 	body, err := json.Marshal(doc)
 	require.NoError(t, err)
 	putS3Object(t, ctx, clients,
-		fmt.Sprintf("%s/%s/manifest.json", dbtContractsPinnedProject, pinnedReleaseID), body)
+		projectFileKey(fmt.Sprintf("%s/%s/manifest.json", dbtContractsPinnedProject, pinnedReleaseID)), body)
 	copyBaselineExtras(t, ctx, clients, dbtContractsPinnedProject, pinnedReleaseID)
 	pinProductionPointer(t, ctx, clients, dbtContractsPinnedProject, pinnedReleaseID, pinned.imageTag)
 	// Put the pointer back so no later test parses the doctored manifest.
@@ -385,7 +385,7 @@ func TestE2E_DbtContracts_ASeedWithAnUndeclaredHeaderColumnIsRejected(t *testing
 	// service-1's production pointer at it, so the assembled set the parse leg
 	// reads holds a seed whose header and declared columns differ.
 	pinnedReleaseID := releaseID + "-src"
-	baselineKey := fmt.Sprintf("%s/%s/manifest.json", dbtSeedHeaderPinnedProject, e2eBaselineReleaseID)
+	baselineKey := projectFileKey(fmt.Sprintf("%s/%s/manifest.json", dbtSeedHeaderPinnedProject, e2eBaselineReleaseID))
 	doc, err := decodeJSONDoc(getS3Object(t, ctx, clients, baselineKey))
 	require.NoError(t, err)
 	seedManifestID, filePath := dropDeclaredColumn(t, doc, dbtSeedHeaderNodeID, dbtSeedHeaderColumn)
@@ -394,7 +394,7 @@ func TestE2E_DbtContracts_ASeedWithAnUndeclaredHeaderColumnIsRejected(t *testing
 	body, err := json.Marshal(doc)
 	require.NoError(t, err)
 	putS3Object(t, ctx, clients,
-		fmt.Sprintf("%s/%s/manifest.json", dbtSeedHeaderPinnedProject, pinnedReleaseID), body)
+		projectFileKey(fmt.Sprintf("%s/%s/manifest.json", dbtSeedHeaderPinnedProject, pinnedReleaseID)), body)
 	copyBaselineExtras(t, ctx, clients, dbtSeedHeaderPinnedProject, pinnedReleaseID)
 	pinProductionPointer(t, ctx, clients, dbtSeedHeaderPinnedProject, pinnedReleaseID, pinned.imageTag)
 	// Put the pointer back so no later test parses the doctored manifest.

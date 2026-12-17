@@ -16,6 +16,22 @@ import (
 // carries, well under maxMessageBytes.
 const storedFileChunkBytes = 1 << 20
 
+// fill reads body into buf until buf is full or the read fails, and returns
+// how many bytes it read and the error the read ended with: io.EOF only when
+// the body ended, so a body cut short (io.ErrUnexpectedEOF from the store)
+// stays an error.
+func fill(body io.Reader, buf []byte) (int, error) {
+	n := 0
+	for n < len(buf) {
+		m, err := body.Read(buf[n:])
+		n += m
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
 // WithStoredFiles makes the port serve reads of the files continuo stores
 // (ReadStoredFile) through files, the store execution-controller keeps them
 // in, which opens a file of a tenant's sealed folder with the tenant's key.
@@ -48,14 +64,14 @@ func (s *Server) ReadStoredFile(req *executionv1.ReadStoredFileRequest, stream e
 	defer func() { _ = body.Close() }()
 	buf := make([]byte, storedFileChunkBytes)
 	for {
-		n, readErr := io.ReadFull(body, buf)
+		n, readErr := fill(body, buf)
 		if n > 0 {
 			if err := stream.Send(&executionv1.ReadStoredFileChunk{Data: buf[:n]}); err != nil {
 				return err
 			}
 		}
 		switch {
-		case errors.Is(readErr, io.EOF), errors.Is(readErr, io.ErrUnexpectedEOF):
+		case readErr == io.EOF: //nolint:errorlint // io.EOF is the one error that ends a body whole, never wrapped
 			return nil
 		case errors.Is(readErr, ports.ErrFileUnreadable):
 			s.logger.Error("A stored file does not open with its tenant's key", "key", key, "error", readErr)

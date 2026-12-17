@@ -63,7 +63,9 @@ func NewStore(inner Inner, keys *Keys) *Store {
 }
 
 // Get implements objectstore.Reader: the plaintext of the object at ref,
-// objectstore.ErrTooLarge when it is over maxBytes.
+// objectstore.ErrTooLarge when it is over maxBytes. An unusable maxBytes (not
+// positive, or math.MaxInt64) is refused before any read, as the client
+// refuses it.
 func (s *Store) Get(ctx context.Context, ref objectstore.Ref, maxBytes int64) ([]byte, error) {
 	sealed, err := isSealed(ref.Key)
 	if err != nil {
@@ -72,8 +74,11 @@ func (s *Store) Get(ctx context.Context, ref objectstore.Ref, maxBytes int64) ([
 	if !sealed {
 		return s.inner.Get(ctx, ref, maxBytes)
 	}
+	if maxBytes <= 0 || maxBytes == math.MaxInt64 {
+		return nil, fmt.Errorf("objectstore: read limit %d is not usable", maxBytes)
+	}
 	limit := int64(math.MaxInt64 - 1)
-	if maxBytes > 0 && maxBytes < (math.MaxInt64-1)/2 {
+	if maxBytes < (math.MaxInt64-1)/2 {
 		limit = SealedSize(maxBytes)
 	}
 	raw, err := s.inner.Get(ctx, ref, limit)

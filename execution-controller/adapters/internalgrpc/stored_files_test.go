@@ -108,6 +108,18 @@ func TestTheUiIsToldWhyAStoredFileCannotBeRead(t *testing.T) {
 	}
 }
 
+// A stored file whose body the store cuts short, as a dropped connection
+// does, is UNAVAILABLE, never answered whole with the part that arrived.
+func TestAStoredFileCutShortIsUnavailable(t *testing.T) {
+	p := newStoredFilesPort(t)
+	ref := objectstore.Ref{Key: "remediation/fix-1/model.sales.fct_orders.sql"}
+	require.NoError(t, p.objects.Put(context.Background(), ref, bytes.Repeat([]byte("s"), 100), "text/plain"))
+	p.objects.CutStream(ref, 10, io.ErrUnexpectedEOF)
+
+	_, err := p.read(t, ref.Key)
+	assert.Equal(t, codes.Unavailable, status.Code(err), "%v", err)
+}
+
 // dialInternal is a client connection to the internal port at addr.
 func dialInternal(t *testing.T, addr string) *grpc.ClientConn {
 	t.Helper()
