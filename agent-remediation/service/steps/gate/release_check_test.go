@@ -147,6 +147,7 @@ func (r *rig) build() {
 
 func triggerOf() remediation.Trigger {
 	return remediation.Trigger{
+		TenantID:  "acme",
 		ReleaseID: "rel-1",
 		Round:     1,
 		Nodes: []remediation.TriggerNode{
@@ -247,12 +248,12 @@ func TestSubmit_DbtProjectSubmitsAnOverlayOfTheEditsContent(t *testing.T) {
 		VerifiesReleaseID: "rel-1",
 		Round:             1,
 		Try:               2,
-		SourceOverlayURI:  "s3://artifacts/sales/verify-rel-1-sales-r1-t2/source-overlay.tar.gz",
+		SourceOverlayURI:  "s3://artifacts/tenants/acme/projects/sales/verify-rel-1-sales-r1-t2/source-overlay.tar.gz",
 	}, r.checks.submitted[0])
 
 	require.Len(t, r.artifacts.writes, 1)
 	w := r.artifacts.writes[0]
-	assert.Equal(t, "sales/verify-rel-1-sales-r1-t2/source-overlay.tar.gz", w.key)
+	assert.Equal(t, "tenants/acme/projects/sales/verify-rel-1-sales-r1-t2/source-overlay.tar.gz", w.key, "the overlay sits in the folder of its tenant's projects")
 	assert.Equal(t, "application/gzip", w.contentType)
 	// The overlay holds each edit's content as the artifact stored it, at its
 	// path within the project's directory.

@@ -24,12 +24,13 @@ type Inner interface {
 	objectstore.PrefixDeleter
 }
 
-// Store is an object store of tenants' folders whose every object is sealed
-// with its tenant's key: it seals what it writes and opens what it reads, and
-// tells an object's plaintext size. It takes only keys in a tenant's folder,
-// tenants/<tenant>/<rest>, and refuses any other with
-// tenantfiles.ErrNotATenantKey. An
-// adapter of a tenant's files takes it in place of the client, role by role.
+// Store is an object store whose objects in a tenant's sealed folders
+// (tenantfiles.Sealed) are sealed with that tenant's key: it seals what it
+// writes there and opens what it reads there, and tells such an object's
+// plaintext size. Every other key, such as a tenant's topologies or a bundle a
+// team's CI uploads, it reads and writes as the client does. A component
+// reaches object storage through it in place of the client, role by role, so
+// the folder a file sits in decides whether it is sealed.
 type Store struct {
 	inner Inner
 	keys  *Keys
@@ -53,8 +54,8 @@ func NewStore(inner Inner, keys *Keys) *Store {
 // Get implements objectstore.Reader: the plaintext of the object at ref,
 // objectstore.ErrTooLarge when it is over maxBytes.
 func (s *Store) Get(ctx context.Context, ref objectstore.Ref, maxBytes int64) ([]byte, error) {
-	if _, err := tenantfiles.TenantOf(ref.Key); err != nil {
-		return nil, err
+	if !tenantfiles.Sealed(ref.Key) {
+		return s.inner.Get(ctx, ref, maxBytes)
 	}
 	limit := int64(math.MaxInt64 - 1)
 	if maxBytes > 0 && maxBytes < (math.MaxInt64-1)/2 {
@@ -78,9 +79,12 @@ func (s *Store) Get(ctx context.Context, ref objectstore.Ref, maxBytes int64) ([
 	return plain, nil
 }
 
-// Put implements objectstore.Writer: it stores body sealed, its write options
-// (the metadata) as they are.
+// Put implements objectstore.Writer: it stores body, sealed in a sealed
+// folder, its write options (the metadata) as they are.
 func (s *Store) Put(ctx context.Context, ref objectstore.Ref, body []byte, contentType string, opts ...objectstore.WriteOption) error {
+	if !tenantfiles.Sealed(ref.Key) {
+		return s.inner.Put(ctx, ref, body, contentType, opts...)
+	}
 	var buf bytes.Buffer
 	buf.Grow(int(SealedSize(int64(len(body)))))
 	w, err := s.keys.NewWriter(&buf, ref.Key)
@@ -97,11 +101,11 @@ func (s *Store) Put(ctx context.Context, ref objectstore.Ref, body []byte, conte
 }
 
 // GetStream implements objectstore.StreamReader: a reader of the object's
-// plaintext, which fails with ErrUnreadable at the first segment that does
-// not open; Close closes the object's stream.
+// plaintext, which, in a sealed folder, fails with ErrUnreadable at the first
+// segment that does not open; Close closes the object's stream.
 func (s *Store) GetStream(ctx context.Context, ref objectstore.Ref) (io.ReadCloser, error) {
-	if _, err := tenantfiles.TenantOf(ref.Key); err != nil {
-		return nil, err
+	if !tenantfiles.Sealed(ref.Key) {
+		return s.inner.GetStream(ctx, ref)
 	}
 	body, err := s.inner.GetStream(ctx, ref)
 	if err != nil {
@@ -118,11 +122,12 @@ func (s *Store) GetStream(ctx context.Context, ref objectstore.Ref) (io.ReadClos
 	}{r, body}, nil
 }
 
-// OpenWriter implements objectstore.StreamWriter: what is written is sealed
-// as it goes, and Close writes the last segment and completes the object.
+// OpenWriter implements objectstore.StreamWriter: in a sealed folder what is
+// written is sealed as it goes, and Close writes the last segment and
+// completes the object.
 func (s *Store) OpenWriter(ctx context.Context, ref objectstore.Ref, contentType string, opts ...objectstore.WriteOption) (objectstore.ObjectWriter, error) {
-	if _, err := tenantfiles.TenantOf(ref.Key); err != nil {
-		return nil, err
+	if !tenantfiles.Sealed(ref.Key) {
+		return s.inner.OpenWriter(ctx, ref, contentType, opts...)
 	}
 	object, err := s.inner.OpenWriter(ctx, ref, contentType, opts...)
 	if err != nil {
@@ -172,8 +177,8 @@ func (w *sealingWriter) Abort() error {
 // Stat implements objectstore.Stater: the object's version and metadata, and
 // its plaintext size.
 func (s *Store) Stat(ctx context.Context, ref objectstore.Ref) (objectstore.Version, error) {
-	if _, err := tenantfiles.TenantOf(ref.Key); err != nil {
-		return objectstore.Version{}, err
+	if !tenantfiles.Sealed(ref.Key) {
+		return s.inner.Stat(ctx, ref)
 	}
 	v, err := s.inner.Stat(ctx, ref)
 	if err != nil {

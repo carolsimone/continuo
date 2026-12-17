@@ -46,6 +46,7 @@ import (
 	pkgmessageprocessing "github.com/carolsimone/continuo/pkg/messageprocessing"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	pkgretention "github.com/carolsimone/continuo/pkg/retention"
@@ -250,15 +251,23 @@ func main() {
 	// execution-controller never connects to the warehouse.
 	workerJobs := workerjobs.New(workerjobs.Deps{Recipes: recipeBuilder, Logger: logger})
 
-	// The log uploader writes through the shared object-storage client as its
-	// objectstore.Writer role. Static S3 keys when both are set; otherwise the
-	// SDK's default credential chain (IAM role, workload identity).
+	// The object-storage client: static S3 keys when both are set; otherwise
+	// the SDK's default credential chain (IAM role, workload identity). Every
+	// read and write goes through the sealed store over it, so a file in a
+	// tenant's sealed folder is sealed with a key derived from the install
+	// key, and every other object is kept as it is.
 	objectStore, err := objectstore.New(ctx, objectstore.ConfigFromS3(cfg.S3))
 	if err != nil {
 		logger.Error("Failed to build the object-storage client", "error", err)
 		os.Exit(1)
 	}
-	logUploader := s3adapter.NewLogUploader(objectStore)
+	objectKeys, err := sealed.NewKeys(cfg.ObjectEncryptionKey)
+	if err != nil {
+		logger.Error("Failed to read the install key of the tenants' files", "error", err)
+		os.Exit(1)
+	}
+	tenantFiles := sealed.NewStore(objectStore, objectKeys)
+	logUploader := s3adapter.NewLogUploader(tenantFiles)
 
 	cancelledRunsRepo := postgres.NewCancelledRunsRepository(pgDB)
 
@@ -276,7 +285,7 @@ func main() {
 	validationReqHandler := handlers.NewValidationRequestedHandler(logger, workerJobs)
 	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger, workerJobs)
 	schemaDrop := redis.NewSchemaDrop(uowFactory, handlers.NewSchemaTeardownHandler(workerJobs,
-		s3adapter.NewSeedCheckFiles(objectStore)))
+		s3adapter.NewSeedCheckFiles(tenantFiles)))
 	compileReqHandler := handlers.NewCompileRequestedHandler(logger)
 	tableCheckReqHandler := handlers.NewTableCheckRequestedHandler(logger)
 
@@ -509,7 +518,7 @@ func main() {
 	// The files the workers' Jobs read and write: the worker asks for each
 	// input and hands over each output by the id its Run's recipe gives it,
 	// and only execution-controller knows where each one is stored.
-	workerFiles := workerfiles.New(workerfiles.Deps{NewUoW: uowFactory, Store: s3adapter.NewFileStore(objectStore), Logger: logger})
+	workerFiles := workerfiles.New(workerfiles.Deps{NewUoW: uowFactory, Store: s3adapter.NewFileStore(tenantFiles), Logger: logger})
 	workerRegistrar := workerconn.NewRegistrar(workerPort.Tokens, workerPort.Authority, workerConnections, workerCertificateLifetime)
 	// The live buffer has a Redis client of its own: a watch's read waits on
 	// its connection for the next entry, which must never hold a connection
@@ -631,7 +640,7 @@ func main() {
 	// through the object-storage client's Deleter role and blanks the
 	// failure text of the deployments, one statement at a time.
 	failedLogErasure := failedlogerasure.New(failedlogerasure.Deps{
-		Store: postgres.NewFailedLogErasureStore(pgDB, logger), Objects: s3adapter.NewFailedLogObjects(objectStore), Logger: logger,
+		Store: postgres.NewFailedLogErasureStore(pgDB, logger), Objects: s3adapter.NewFailedLogObjects(tenantFiles), Logger: logger,
 	})
 	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger,
 		internalgrpc.WithLiveOutput(liveOutput), internalgrpc.WithLogReads(logReads), internalgrpc.WithCheckRequests(workerCheckRequests),

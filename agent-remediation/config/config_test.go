@@ -28,6 +28,7 @@ func setBaseEnv(t *testing.T) {
 	t.Setenv("REDIS_PASSWORD", "r")
 	t.Setenv("S3_ENDPOINT_URL", "http://localhost:9000")
 	t.Setenv("S3_BUCKET", "b")
+	t.Setenv("OBJECT_ENCRYPTION_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
 	t.Setenv("AWS_DEFAULT_REGION", "us-east-1")
 	t.Setenv("LLM_PROVIDER", "anthropic")
 	t.Setenv("LLM_MODEL", "claude-sonnet-4-6")

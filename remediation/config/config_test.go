@@ -30,6 +30,7 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("REDIS_PASSWORD", "continuo")
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
 	t.Setenv("S3_BUCKET", "continuo")
+	t.Setenv("OBJECT_ENCRYPTION_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
 	t.Setenv("AWS_DEFAULT_REGION", "us-east-1")
 }
 

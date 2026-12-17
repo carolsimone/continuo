@@ -2,13 +2,16 @@
 // every key under tenants/<tenant>/, the files of the tenant's projects under
 // tenants/<tenant>/projects/, so no project name meets the tenant's other
 // folders (topologies/, backups/, logs/, run-results/, seed-checks/,
-// candidate-sql/). topology-controller's adapters/candidate_object_key.py and
-// dbt/dbt_upload write the same keys.
+// candidate-sql/). The files of the sealed folders (Sealed) are kept sealed
+// with the tenant's key (pkg/objectstore/sealed). topology-controller's
+// adapters (candidate_object_key.py, sealed_object.py) and dbt/dbt_upload
+// write the same keys and seal the same folders.
 package tenantfiles
 
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -17,6 +20,12 @@ const Root = "tenants/"
 
 // projects is the folder, in a tenant's folder, of its projects' files.
 const projects = "projects/"
+
+// sealedFolders are the folders, in a tenant's folder, whose files are kept
+// sealed: the failed-log copies, the run results, the files of the tenant's
+// projects (manifests, compile extras, compiled code, parse caches, source
+// overlays), the seed check files and the Python candidate specs.
+var sealedFolders = []string{"logs", "run-results", "projects", "seed-checks", "candidate-sql"}
 
 // ErrNotATenantKey is the error of a key in no tenant's folder.
 var ErrNotATenantKey = errors.New("the key is in no tenant's folder")
@@ -45,4 +54,15 @@ func TenantOf(key string) (string, error) {
 		return "", fmt.Errorf("%w: %q", ErrNotATenantKey, key)
 	}
 	return tenant, nil
+}
+
+// Sealed reports whether the object at key is kept sealed: a file in one of
+// a tenant's sealed folders, tenants/<tenant>/<folder>/<rest>.
+func Sealed(key string) bool {
+	if _, err := TenantOf(key); err != nil {
+		return false
+	}
+	_, inside, _ := strings.Cut(strings.TrimPrefix(key, Root), "/")
+	folder, rest, ok := strings.Cut(inside, "/")
+	return ok && rest != "" && slices.Contains(sealedFolders, folder)
 }

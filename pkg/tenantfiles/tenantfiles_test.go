@@ -30,3 +30,31 @@ func TestAKeyInNoTenantsFolderNamesNoTenant(t *testing.T) {
 		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey, "%q", key)
 	}
 }
+
+// The files of a tenant's sealed folders are sealed, and no other key is: a
+// tenant's topologies and backups, and every key outside a tenant's folder,
+// are kept as they are.
+func TestOnlyTheFilesOfATenantsSealedFoldersAreSealed(t *testing.T) {
+	for _, key := range []string{
+		"tenants/acme/logs/task-executions/sales/a/b/d1.log",
+		"tenants/acme/run-results/task-executions/sales/a/b/d1.json",
+		"tenants/acme/projects/sales/r42/manifest.json",
+		"tenants/acme/seed-checks/r42/sales/seed.sales.fx.json",
+		"tenants/acme/candidate-sql/r42/candidate_py.score.json",
+	} {
+		assert.True(t, tenantfiles.Sealed(key), "%q is sealed", key)
+	}
+	for _, key := range []string{
+		"tenants/acme/topologies/r42/topology.json.gz",
+		"tenants/acme/backups/catalog/2026-12-17.jsonl.gz",
+		"tenants/acme/logs",
+		"tenants/acme/logsx/a.log",
+		"tenants//logs/a.log",
+		"logs/task-executions/sales/a/b/d1.log",
+		"sales/r42/odcs-bundle.json",
+		"remediation/rel-1/try-1/model.sql",
+		"",
+	} {
+		assert.False(t, tenantfiles.Sealed(key), "%q is not sealed", key)
+	}
+}

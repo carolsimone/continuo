@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 	"github.com/carolsimone/continuo/remediation/service/ports"
 )
 
@@ -31,8 +32,9 @@ func NewLogReader(objects objectstore.Reader) *LogReader {
 // Fetch returns the object at uri as a string. A log that cannot be read for
 // good yields the bare ports.ErrLogNotFound, which the classifier compares by
 // identity and classifies without the log (unknown:log_unavailable): a uri
-// that names no object (an empty one included), a missing object, and an
-// object larger than maxLogBytes. Any other error is returned with its cause,
+// that names no object (an empty one included), a missing object, an object
+// larger than maxLogBytes, and an object in a tenant's sealed folder that does
+// not open with the tenant's key (sealed.ErrUnreadable). Any other error is returned with its cause,
 // so the message is retried.
 func (r *LogReader) Fetch(ctx context.Context, uri string) (string, error) {
 	ref, err := objectstore.ParseRef(uri)
@@ -41,7 +43,7 @@ func (r *LogReader) Fetch(ctx context.Context, uri string) (string, error) {
 	}
 	body, err := r.objects.Get(ctx, ref, maxLogBytes)
 	switch {
-	case errors.Is(err, objectstore.ErrNotFound), errors.Is(err, objectstore.ErrTooLarge):
+	case errors.Is(err, objectstore.ErrNotFound), errors.Is(err, objectstore.ErrTooLarge), errors.Is(err, sealed.ErrUnreadable):
 		return "", ports.ErrLogNotFound
 	case err != nil:
 		return "", err

@@ -60,7 +60,8 @@ func setRequiredEnv(t *testing.T) {
 		"REDIS_HOST": "r", "REDIS_PORT": "6379", "REDIS_PASSWORD": "p",
 		"POSTGRES_HOST": "h", "POSTGRES_DB": "d", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "pw",
 		"S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "b", "AWS_DEFAULT_REGION": "us-east-1",
-		"CONTINUO_DBT_IMAGE": "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"CONTINUO_DBT_IMAGE":    "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"OBJECT_ENCRYPTION_KEY": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
 	} {
 		t.Setenv(k, v)
 	}
@@ -115,8 +116,9 @@ func TestLoad_Defaults(t *testing.T) {
 		"REDIS_HOST": "r", "REDIS_PORT": "6379", "REDIS_PASSWORD": "p",
 		"POSTGRES_HOST": "h", "POSTGRES_DB": "d", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "pw",
 		"S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "b", "AWS_DEFAULT_REGION": "us-east-1",
-		"DB_SSLMODE":         "require",
-		"CONTINUO_DBT_IMAGE": "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"DB_SSLMODE":            "require",
+		"CONTINUO_DBT_IMAGE":    "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"OBJECT_ENCRYPTION_KEY": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
 	} {
 		t.Setenv(k, v)
 	}

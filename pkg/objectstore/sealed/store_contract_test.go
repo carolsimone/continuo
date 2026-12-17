@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
-	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 // runStoreContract holds a sealed.Store over the store newInner returns to
@@ -22,11 +22,12 @@ import (
 // with the same assertions.
 func runStoreContract(t *testing.T, newInner func(t *testing.T) sealed.Inner) {
 	ctx := context.Background()
-	// folder is a folder of the tenant acme that no other run writes.
+	// folder is a folder of the tenant acme's projects, a sealed folder, that
+	// no other run writes.
 	folder := func(t *testing.T) string {
 		b := make([]byte, 8)
 		_, _ = rand.Read(b)
-		return "tenants/acme/contract/" + hex.EncodeToString(b) + "/"
+		return "tenants/acme/projects/contract-" + hex.EncodeToString(b) + "/"
 	}
 	setup := func(t *testing.T) (*sealed.Store, sealed.Inner, string) {
 		inner := newInner(t)
@@ -135,20 +136,39 @@ func runStoreContract(t *testing.T, newInner func(t *testing.T) sealed.Inner) {
 		assert.ErrorIs(t, err, sealed.ErrUnreadable)
 	})
 
-	t.Run("a key outside a tenant's folder is refused and nothing is stored", func(t *testing.T) {
+	t.Run("a key outside the sealed folders is kept as it is", func(t *testing.T) {
 		store, inner, dir := setup(t)
-		ref := objectstore.Ref{Key: "contract/" + dir + "plain.log"}
-		assert.ErrorIs(t, store.Put(ctx, ref, []byte("x"), "text/plain"), tenantfiles.ErrNotATenantKey)
-		_, err := store.OpenWriter(ctx, ref, "text/plain")
-		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
-		_, err = store.Get(ctx, ref, 10)
-		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
-		_, err = store.GetStream(ctx, ref)
-		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
-		_, err = store.Stat(ctx, ref)
-		assert.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
-		_, err = inner.Stat(ctx, ref)
-		assert.ErrorIs(t, err, objectstore.ErrNotFound)
+		suffix := strings.TrimPrefix(dir, "tenants/acme/projects/")
+		for _, key := range []string{"contract/" + suffix + "odcs-bundle.json", "tenants/acme/topologies/" + suffix + "topology.json"} {
+			ref := objectstore.Ref{Key: key}
+			body := []byte(`{"plain": true}`)
+			require.NoError(t, store.Put(ctx, ref, body, "application/json"))
+			raw, err := inner.Get(ctx, ref, 1<<20)
+			require.NoError(t, err)
+			assert.Equal(t, body, raw, "%s is stored as written", key)
+			got, err := store.Get(ctx, ref, 1<<20)
+			require.NoError(t, err)
+			assert.Equal(t, body, got)
+			v, err := store.Stat(ctx, ref)
+			require.NoError(t, err)
+			assert.Equal(t, int64(len(body)), v.Size)
+
+			streamed := objectstore.Ref{Key: key + ".streamed"}
+			w, err := store.OpenWriter(ctx, streamed, "application/json")
+			require.NoError(t, err)
+			_, err = w.Write(body)
+			require.NoError(t, err)
+			require.NoError(t, w.Close())
+			r, err := store.GetStream(ctx, streamed)
+			require.NoError(t, err)
+			got, err = io.ReadAll(r)
+			require.NoError(t, err)
+			require.NoError(t, r.Close())
+			assert.Equal(t, body, got)
+			raw, err = inner.Get(ctx, streamed, 1<<20)
+			require.NoError(t, err)
+			assert.Equal(t, body, raw)
+		}
 	})
 
 	t.Run("delete and delete by prefix remove sealed objects", func(t *testing.T) {
