@@ -553,8 +553,9 @@ func TestWorkerConnections_TakeRecordsTheJobCapacityTheWorkerOffers(t *testing.T
 }
 
 // The check results of a Hello are stored when its connection takes the
-// lease, each check's with its time and a check not run with none, and a
-// report replaces them; Statuses reads them back in order.
+// lease, each check's with its time, a check not run with none and a check
+// that is off as off, and a report replaces them; Statuses reads them back in
+// order.
 func TestWorkerConnections_TakeAndReportStoreTheCheckResults(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -564,6 +565,7 @@ func TestWorkerConnections_TakeAndReportStoreTheCheckResults(t *testing.T) {
 	first := []workerconn.CheckResult{
 		{Check: pkgmodel.WorkerCheckKubernetesPermissions, Passed: true, CheckedAt: at},
 		{Check: pkgmodel.WorkerCheckWarehouse, Problem: "not checked yet", Running: true},
+		{Check: pkgmodel.WorkerCheckNetworkPolicy, Off: true, Problem: "switched off: no Job network policy"},
 	}
 	lease, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1",
 		CheckReport: workerconn.CheckReport{FailedCheck: "warehouse", Checks: first}}, 45*time.Second)

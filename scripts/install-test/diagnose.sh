@@ -3,6 +3,7 @@
 # the CI log; never fails itself.
 set -uo pipefail
 NS="${NS:-continuo}"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/kindnet.sh"
 
 echo "=== pods ==="
 kubectl -n "$NS" get pods -o wide
@@ -29,4 +30,5 @@ for p in $(kubectl -n "$NS" get pods -o json | jq -r '
 done
 echo "=== helm status ==="
 helm -n "$NS" status continuo || true
+kindnet_report "$NS"
 exit 0

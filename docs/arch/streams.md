@@ -594,14 +594,20 @@ stream:
   `refused`.
 - **`worker_check`** (`model.WorkerCheck`) — one of the checks a worker
   reports about itself: the start-up checks `kubernetes_permissions`,
-  `images`, `warehouse` and `quota`, each of which keeps the worker from
-  work until every one has passed at once since it started, and `pause`
-  (the customer's pause switch, listed first), `log_bucket`, `policy_file`
-  and `clock`, which keep it from work whenever they fail; declaration order is the order the worker lists them in and
+  `images`, `warehouse`, `quota` and `network_policy` (a check Job proves
+  the cluster enforces the Job network policy), each of which keeps the
+  worker from work until every one has passed at once since it started, and
+  `pause` (the customer's pause switch, listed first), `log_bucket`,
+  `policy_file` and `clock`, which keep it from work whenever they fail;
+  declaration order is the order the worker lists them in and
   the first failed one is the check a `not_ready` refusal names.
+  A check the worker's settings switch off (`network_policy`, with
+  `WORKER_JOB_NETWORK_POLICY` off) never runs, never keeps the worker from
+  work and travels with `off` set and the reason as its problem.
   It travels as `check` on each `CheckResult` of the worker protocol's
   `CheckResults` and as `failed_check`, and execution-controller exports it
-  as the label `check` of `continuo_worker_check`.
+  as the label `check` of `continuo_worker_check`, but for a check that is
+  off.
 - **`worker_file_state`** (`model.WorkerFileState`) — what became of one file an attempt's recipe names: for an input the worker stages into the pod, `staged`, `absent` (the store holds no file where execution-controller keeps it: the Job runs without an optional input and does not start without a required one), `refused` (the worker refused it because it does not match its stamp, `stamp_mismatch`: the Job runs without an optional one and does not start without a required one) or `failed` (the worker or execution-controller could not be reached in time, or the file could not be written); for an output it stages out of the pod, `stored` (execution-controller stored it where it keeps it) or `missing` (the containers did not write it, the stage-out step did not run, or storing it took longer than the wait).
   It travels as `state` on each `FileEnd` of the `Exit` message, and execution-controller records a dbt task's parse cache from it.
 

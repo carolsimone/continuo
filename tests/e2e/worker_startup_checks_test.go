@@ -24,16 +24,19 @@ const (
 
 // unbrokenStartUpChecks are the start-up checks the test leaves passing while
 // it breaks the warehouse logins.
-var unbrokenStartUpChecks = []model.WorkerCheck{model.WorkerCheckKubernetesPermissions, model.WorkerCheckImages, model.WorkerCheckQuota}
+var unbrokenStartUpChecks = []model.WorkerCheck{model.WorkerCheckKubernetesPermissions, model.WorkerCheckImages, model.WorkerCheckQuota,
+	model.WorkerCheckNetworkPolicy}
 
 // storedCheck is one check result as execution-controller stored it from the
-// worker's last report (worker_connections.checks).
+// worker's last report (worker_connections.checks): off for a check the
+// worker's settings switch off.
 type storedCheck struct {
 	Check     string     `json:"check"`
 	Passed    bool       `json:"passed"`
 	Problem   string     `json:"problem"`
 	CheckedAt *time.Time `json:"checked_at"`
 	Running   bool       `json:"running"`
+	Off       bool       `json:"off"`
 }
 
 // workerReport reads the worker's readiness, the check that keeps it from
@@ -203,7 +206,7 @@ func TestE2E_Worker_StartUpChecksHoldWorkUntilTheyPass(t *testing.T) {
 			return false, err
 		}
 		for _, c := range []model.WorkerCheck{model.WorkerCheckKubernetesPermissions, model.WorkerCheckImages,
-			model.WorkerCheckWarehouse, model.WorkerCheckQuota, model.WorkerCheckLogBucket} {
+			model.WorkerCheckWarehouse, model.WorkerCheckQuota, model.WorkerCheckNetworkPolicy, model.WorkerCheckLogBucket} {
 			r := checks[string(c)]
 			if r.CheckedAt == nil || !r.CheckedAt.After(before.Add(-2*time.Second)) || !r.Passed {
 				return false, nil

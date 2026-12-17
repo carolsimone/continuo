@@ -74,7 +74,8 @@ func TestCompilePod_TheCompileContainerRunsTheCompileCommandThroughContinuoDbt(t
 	assert.Equal(t, []recipe.EnvVar{
 		{Name: "DBT_TARGET_PATH", Value: "/compile-target"},
 		{Name: "DBT_LOG_PATH", Value: "/dbt-target/compile-log"},
-	}, compile.Env, "dbt writes its target and its log only into scratch folders")
+		{Name: "DO_NOT_TRACK", Value: "1"}, {Name: "DBT_SEND_ANONYMOUS_USAGE_STATS", Value: "false"},
+	}, compile.Env, "dbt writes its target and its log only into scratch folders, and sends no usage event")
 	assert.Equal(t, wantLogin(), compile.Roles)
 	assert.Equal(t, []string{"compile-target /compile-target", "dbt-target /dbt-target", "continuo-bin /continuo-bin ro"}, mountsOf(compile),
 		"without an overlay the compile container reads nothing another container wrote but the worker's copy of continuo-dbt")
@@ -217,6 +218,7 @@ func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testi
 		assert.Equal(t, maskedCommand("dbt", "parse"), export.Command)
 		assert.Equal(t, slices.Concat(ctx.schema, target, []recipe.EnvVar{
 			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-log"},
+			{Name: "DO_NOT_TRACK", Value: "1"}, {Name: "DBT_SEND_ANONYMOUS_USAGE_STATS", Value: "false"},
 		}), export.Env, ctx.name)
 		assert.Equal(t, wantLogin(), export.Roles, ctx.name)
 		assert.Equal(t, mounts, mountsOf(export), ctx.name)
@@ -228,6 +230,7 @@ func TestCompilePod_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testi
 			{Name: "DBT_LOG_LEVEL_FILE", Value: "debug"},
 			{Name: "DBT_LOG_FILE_MAX_BYTES", Value: "0"},
 			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-rehearsal-log"},
+			{Name: "DO_NOT_TRACK", Value: "1"}, {Name: "DBT_SEND_ANONYMOUS_USAGE_STATS", Value: "false"},
 		}), rehearsal.Env, "%s: the whole debug log stays in one dbt.log, which dbt would otherwise roll over at 10 MB, in a folder no other container writes", ctx.name)
 		assert.Equal(t, wantLogin(), rehearsal.Roles, ctx.name)
 		assert.Equal(t, mounts, mountsOf(rehearsal), ctx.name)

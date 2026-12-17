@@ -32,6 +32,7 @@ const CHECK_LABELS: Record<WorkerCheck, string> = {
   images: 'Images',
   warehouse: 'Warehouse logins',
   quota: 'Namespace quota',
+  network_policy: 'Job network policy',
   log_bucket: 'Customer bucket',
   policy_file: 'Policy file',
   clock: 'Clock',
@@ -45,15 +46,17 @@ export function checkLabel(check: string): string {
 
 // START_UP_CHECKS are the start-up checks: they keep the worker from taking
 // work until every one of them has passed at once since the worker started.
-const START_UP_CHECKS: ReadonlySet<string> = new Set<WorkerCheck>(['kubernetes_permissions', 'images', 'warehouse', 'quota']);
+const START_UP_CHECKS: ReadonlySet<string> = new Set<WorkerCheck>(['kubernetes_permissions', 'images', 'warehouse', 'quota', 'network_policy']);
 
 // WATCHED_CHECKS are the checks the worker watches rather than runs: they
 // have no time of a last run.
 const WATCHED_CHECKS: ReadonlySet<string> = new Set<WorkerCheck>(['pause', 'policy_file', 'clock']);
 
-// checkState is the word a check's result shows: running, passed, failed or
-// not run yet (a check that failed with no time has not ended a run).
-export function checkState(c: { passed: boolean; running: boolean; checked_at: string | null; problem: string }, watched: boolean): string {
+// checkState is the word a check's result shows: off (the worker's settings
+// switch it off), running, passed, failed or not run yet (a check that failed
+// with no time has not ended a run).
+export function checkState(c: { passed: boolean; running: boolean; checked_at: string | null; problem: string; off: boolean }, watched: boolean): string {
+  if (c.off) return 'Off';
   if (c.running) return 'Running';
   if (c.passed) return 'Passed';
   if (c.checked_at === null && !watched) return 'Not run yet';

@@ -14,6 +14,7 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/registry.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/versions.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/kindnet.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tenants.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -116,9 +117,10 @@ apply_admission_policy() {
 # Secrets with the worker's WORKER_SECRET_ROLES for them (warehouse-logins.sh),
 # the worker's admission policy for ns, the worker's registration and
 # identity Secrets of any tenant but default (whose come with the worker PKI
-# above), the Job ServiceAccount, the customer's policy file and the worker
-# itself, which connects to execution-controller's worker port through
-# worker-proxy at the docker bridge's gateway.
+# above), the Job ServiceAccount, the customer's policy file, the worker's
+# settings, the Job network policy and the worker itself, which connects to
+# execution-controller's worker port through worker-proxy at the docker
+# bridge's gateway.
 deploy_worker() {
     local tenant=$1 ns=$2
     log_info "Deploying the worker of tenant ${tenant} into namespace ${ns}..."
@@ -190,6 +192,15 @@ deploy_worker() {
         exit 1
     }
 
+    # The Job network policy, which kind's kindnet enforces: Job pods reach
+    # only DNS, the worker's file port and the compose Postgres and MinIO at
+    # the docker bridge's gateway, so the worker's network policy check passes.
+    # shellcheck disable=SC2016 # envsubst reads the variables' names, not their values.
+    WORKER_NAMESPACE="${ns}" envsubst '${DOCKER_BRIDGE_IP} ${WORKER_NAMESPACE}' < job-network-policy.yaml | kubectl apply -f - || {
+        log_error "Failed to apply the Job network policy in ${ns}"
+        exit 1
+    }
+
     # shellcheck disable=SC2016 # envsubst reads the variables' names, not their values.
     WORKER_SECRET_ROLES="${roles}" WORKER_NAMESPACE="${ns}" envsubst '${DOCKER_BRIDGE_IP} ${WORKER_SECRET_ROLES} ${WORKER_NAMESPACE}' < worker-deployment.yaml | registry_pin_refs "${SCRIPT_DIR}/.image-digests" | kubectl apply -f - || {
         log_error "Failed to apply the worker manifest in ${ns}"
@@ -216,6 +227,7 @@ for ns in default "${E2E_SECOND_TENANT}"; do
     kubectl rollout status deployment/worker -n "${ns}" --timeout=300s || {
         log_error "the worker's rollout in ${ns} did not complete"
         kubectl logs -l app=worker -n "${ns}" --tail=50 || true
+        kindnet_report "${ns}"
         exit 1
     }
 done

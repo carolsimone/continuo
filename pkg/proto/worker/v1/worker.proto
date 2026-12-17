@@ -217,14 +217,18 @@ message CheckResult {
   string check = 1;
   // True when the check passed the last time it ran.
   bool passed = 2;
-  // Why the check failed the last time it ran, or why it has not run yet;
-  // empty when it passed. Never a secret: the names of projects, roles,
-  // images and namespaces, and the text Kubernetes or the warehouse gave.
+  // Why the check failed the last time it ran, why it has not run yet, or,
+  // for a check that is off, why it is off; empty when it passed. Never a
+  // secret: the names of projects, roles, images and namespaces, addresses,
+  // and the text Kubernetes or the warehouse gave.
   string problem = 3;
   // When the check last ended; unset until it has run once.
   google.protobuf.Timestamp checked_at = 4;
   // True while the check runs again.
   bool running = 5;
+  // True for a check the worker's settings switch off: it never runs, never
+  // keeps the worker from taking work, and passed is false.
+  bool off = 6;
 }
 
 message Welcome {

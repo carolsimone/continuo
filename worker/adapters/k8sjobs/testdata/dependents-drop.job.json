@@ -4,6 +4,7 @@
     "namespace": "continuo-jobs",
     "labels": {
       "app": "continuo-dependents-drop",
+      "continuo.dev/job-network": "worker",
       "continuo.dev/worker": "worker"
     },
     "annotations": {
@@ -22,6 +23,7 @@
       "metadata": {
         "labels": {
           "app": "continuo-dependents-drop",
+          "continuo.dev/job-network": "worker",
           "continuo.dev/worker": "worker"
         }
       },

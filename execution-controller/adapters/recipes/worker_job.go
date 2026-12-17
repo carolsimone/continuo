@@ -82,9 +82,9 @@ func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recip
 		}
 		p, err = schemaJobPod(op, job.CandidateSchema)
 		kind, startTimeout, end = recipe.KindSchema, b.startTimeout, b.jobDeadline(mode, 0)
-		// app=continuo-schema-op is the label installed clusters select on:
-		// the chart's NetworkPolicy lets these pods reach the bundled
-		// warehouse by it.
+		// app=continuo-schema-op names the Job's kind to an operator; the
+		// chart's NetworkPolicies select the pods of every Job of the worker
+		// by the worker's own label, continuo.dev/worker.
 		labels = map[string]string{"app": "continuo-schema-op", "schema-op": op,
 			"candidate-schema": labelValue(job.CandidateSchema)}
 	case model.ModeDependentsDrop:

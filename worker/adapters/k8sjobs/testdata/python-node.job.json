@@ -5,6 +5,7 @@
     "labels": {
       "app": "dbt-job",
       "attempt": "1",
+      "continuo.dev/job-network": "worker",
       "continuo.dev/worker": "worker",
       "project_name": "crm",
       "run-id": "9a1b4f20-0000-4000-8000-000000000002",
@@ -31,6 +32,7 @@
         "labels": {
           "app": "dbt-job",
           "attempt": "1",
+          "continuo.dev/job-network": "worker",
           "continuo.dev/worker": "worker",
           "project_name": "crm",
           "run-id": "9a1b4f20-0000-4000-8000-000000000002",

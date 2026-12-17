@@ -83,6 +83,7 @@ describe('the mock of the ui API', () => {
     expect(res.body.workers[0].checks.every((c: any) => c.passed)).toBe(true);
     expect([res.body.workers[1].ready, res.body.workers[1].failed_check]).toEqual([false, 'warehouse']);
     expect(res.body.workers[1].checks.find((c: any) => c.check === 'warehouse').problem).toContain('do not share the candidate schemas');
+    expect(res.body.workers[2].checks.find((c: any) => c.check === 'network_policy')).toMatchObject({ off: true, passed: false });
   });
 
   // runAt is when the worker's Kubernetes permissions check last ran: a check

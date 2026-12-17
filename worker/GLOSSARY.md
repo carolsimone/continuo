@@ -8,6 +8,10 @@ The worker runs each attempt's Job in its own cluster, following the recipe exec
 The tenant's own list, kept in its own cluster, of which images may receive each secret role and which commands they may run. Anything it does not list is refused.
 _Avoid_: policy (alone), rules file, allow list (alone)
 
+**Job network policy**:
+The NetworkPolicy that limits where the pod of a worker's Job, and of its check Jobs, may connect: the cluster's DNS, the worker's file port and the warehouse, never the Kubernetes API server or a cloud metadata address. It selects every pod the worker labels `continuo.dev/job-network`, so the worker's network policy check runs under it and proves the cluster enforces it.
+_Avoid_: firewall, egress rules (alone), sandbox
+
 **Paused worker**:
 A worker its tenant has paused with its pause switch (the key `paused` of its settings ConfigMap): its running Jobs finish, it takes no new Run, and its own check Jobs keep their schedule.
 _Avoid_: drained worker, disabled worker, suspended worker

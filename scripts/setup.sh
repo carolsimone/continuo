@@ -8,6 +8,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/versions.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/registry.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/stack-images.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/kindnet.sh"
 
 # Ensure 'docker compose' plugin is available (macOS/Colima ships only the
 # standalone docker-compose binary; CI runners ship only the plugin).
@@ -26,24 +27,41 @@ fi
 # Generate the developer-local .env before any compose command reads it.
 bash "$(dirname "${BASH_SOURCE[0]}")/ensure-dev-env.sh"
 
-# Install kind if not present
-if ! command -v kind &> /dev/null; then
-    echo "Installing kind ${KIND_VERSION}..."
+# kind_too_old: kind is missing, or older than KIND_VERSION, the kind that
+# built KIND_NODE_IMAGE.
+kind_too_old() {
+    local have
+    have="$(kind version 2>/dev/null | awk '{print $2}')"
+    [ "$(printf '%s\n%s\n' "$KIND_VERSION" "$have" | sort -V | head -1)" != "$KIND_VERSION" ]
+}
+
+# Install kind if it is missing or older than KIND_VERSION
+if kind_too_old; then
     if [[ "$(uname)" == "Darwin" ]]; then
-        if command -v brew &> /dev/null; then
+        if command -v brew &> /dev/null && brew list kind &> /dev/null; then
+            echo "Upgrading Homebrew's kind..."
+            brew upgrade kind
+        elif command -v brew &> /dev/null; then
+            echo "Installing Homebrew's kind..."
             brew install kind
         else
+            echo "Installing kind ${KIND_VERSION}..."
             sudo curl -Lo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-darwin-arm64
             sudo chmod +x /usr/local/bin/kind
         fi
     else
         # Linux (CI runners, etc.)
+        echo "Installing kind ${KIND_VERSION}..."
         case "$(uname -m)" in
             aarch64|arm64) kind_arch=arm64 ;;
             *) kind_arch=amd64 ;;
         esac
         sudo curl -Lo /usr/local/bin/kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-${kind_arch}"
         sudo chmod +x /usr/local/bin/kind
+    fi
+    if kind_too_old; then
+        echo "Error: $(command -v kind) is $(kind version 2>/dev/null), older than ${KIND_VERSION}, which built the node image ${KIND_NODE_IMAGE}: remove it, or put the kind just installed first on PATH" >&2
+        exit 1
     fi
 fi
 
@@ -59,6 +77,18 @@ if ! kind get clusters 2>/dev/null | grep -q "^${CLUSTER_NAME}$"; then
     KIND_PID=$!
 else
     echo "Kind cluster '${CLUSTER_NAME}' already exists."
+    # A cluster an older kind created may run a kindnet that enforces no
+    # NetworkPolicy: the e2e worker's network policy check would then keep it
+    # from work for good. Judge it now, before the images build, through a
+    # kubeconfig of its own.
+    cluster_kubeconfig="$(mktemp "${TMPDIR:-/tmp}/kind-kubeconfig.XXXXXX")"
+    kind get kubeconfig --name "${CLUSTER_NAME}" > "${cluster_kubeconfig}"
+    if KUBECONFIG="${cluster_kubeconfig}" kindnet_enforces_no_network_policy; then
+        rm -f "${cluster_kubeconfig}"
+        echo "Error: kind cluster '${CLUSTER_NAME}' runs a kindnet that enforces no NetworkPolicy, since a kind older than ${KIND_MIN_FOR_NETWORK_POLICY} created it. Delete it and run setup again: kind delete cluster --name ${CLUSTER_NAME} && bash scripts/setup.sh" >&2
+        exit 1
+    fi
+    rm -f "${cluster_kubeconfig}"
 fi
 
 # Build the stack's images while the kind cluster creates: every image of

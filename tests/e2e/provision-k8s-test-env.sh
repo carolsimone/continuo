@@ -169,6 +169,15 @@ kubectl apply -n default -f worker-settings.yaml || {
     exit 1
 }
 
+# The Job network policy, which kind's kindnet enforces, so the worker's
+# network policy check passes.
+log_info "Applying the Job network policy..."
+# shellcheck disable=SC2016 # envsubst reads the variables' names, not their values.
+WORKER_NAMESPACE=default envsubst '${DOCKER_BRIDGE_IP} ${WORKER_NAMESPACE}' < job-network-policy.yaml | kubectl apply -f - || {
+    log_error "Failed to apply the Job network policy"
+    exit 1
+}
+
 # The worker, which connects to execution-controller's worker port through
 # worker-proxy at the docker bridge's gateway.
 log_info "Deploying the worker..."

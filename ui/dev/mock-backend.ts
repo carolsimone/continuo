@@ -449,7 +449,7 @@ function workerQueryHandlers(state: MockState): Record<string, Handler> {
         failed_check: w.failedCheck,
         takeovers: String(w.takeovers),
         renewed_at: timestamp(w.renewedAt),
-        checks: w.checks.map((c) => ({ check: c.check, passed: c.passed, problem: c.problem, checked_at: c.checkedAt ? timestamp(c.checkedAt) : null, running: false })),
+        checks: w.checks.map((c) => ({ check: c.check, passed: c.passed, problem: c.problem, checked_at: c.checkedAt ? timestamp(c.checkedAt) : null, running: false, off: Boolean(c.off) })),
       })),
     }),
   };

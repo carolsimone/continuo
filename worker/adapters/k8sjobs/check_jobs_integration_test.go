@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/adapters/internal/apiservertest"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/domain/checks"
@@ -191,4 +192,35 @@ func TestOneCheckJobSendsTheseRequests(t *testing.T) {
 	assert.Equal(t, 1, got["delete jobs"])
 	assert.GreaterOrEqual(t, got["list pods"], 1)
 	assert.Equal(t, []string{"create jobs", "delete jobs", "list pods"}, slices.Sorted(maps.Keys(got)), "no other request")
+}
+
+// The API server accepts the network policy check's Job from the worker's
+// account under the chart's Role, and the verdict its container leaves as its
+// termination message is the check's problem.
+func TestTheNetworkPolicyCheckJobIsOneTheAPIServerAccepts(t *testing.T) {
+	c := newCheckCluster(t)
+	verdict := "a Job pod reached the Kubernetes API server at 10.96.0.1:443: this cluster does not enforce network policies, " +
+		"the worker's namespace has no Job network policy, or a destination of the Job network policy holds that address"
+	c.Next(t, checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"network": {Exit: 1, Message: verdict + "\n"}}})
+
+	o, err := c.RunCheckJob(context.Background(), checks.NetworkJob(checks.Network{Image: "w@sha256:1",
+		FileAddress: "worker.checks.svc:8099", StatusAddress: "10.244.0.5:8097"}))
+	require.NoError(t, err)
+	assert.Empty(t, o.Problem, "the Job was created and its pod ran")
+	assert.Equal(t, verdict, checks.NetworkProblem(o))
+	assert.Empty(t, c.Left(t))
+	// The Job and its pod carry the labels of every check Job, the Job
+	// network label, which the Job network policy selects as it selects the
+	// pod of every Job of the worker, and never the worker's own label, so no
+	// attempt's watch sees them.
+	jobs, err := c.admin.BatchV1().Jobs(c.settings.Namespace).List(context.Background(), metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, jobs.Items, 1)
+	for _, labels := range []map[string]string{jobs.Items[0].Labels, jobs.Items[0].Spec.Template.Labels} {
+		assert.Equal(t, "worker", labels[checks.JobLabel])
+		assert.Equal(t, "worker", labels[recipe.JobNetworkLabel])
+		assert.Equal(t, "dbt-job", labels["app"])
+		assert.Equal(t, "network-policy", labels["continuo.dev/check"])
+		assert.NotContains(t, labels, recipe.WorkerLabel)
+	}
 }

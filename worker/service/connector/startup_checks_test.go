@@ -110,6 +110,27 @@ func TestRunChecksRunsEveryCheckAgainAndReportsIt(t *testing.T) {
 		"the bucket check ran again too")
 }
 
+// A check the worker's settings switch off reaches execution-controller as
+// off, with its reason, and keeps the worker from no work.
+func TestHelloCarriesACheckThatIsOff(t *testing.T) {
+	startUp := newStartUpChecks(t, accesstest.NewFake(checkObjects))
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.DiscardHandler),
+		connector.WithPolicy(holdingPolicy(t)), connector.WithStartUpChecks(startUp))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+
+	hello := recvHello(t, s)
+	assert.True(t, hello.Ready, "a check that is off keeps the worker from no work")
+	var off []checks.Result
+	for _, r := range hello.Results {
+		if r.Off {
+			off = append(off, r)
+		}
+	}
+	assert.Equal(t, []checks.Result{checks.NetworkPolicyOff()}, off)
+}
+
 // resultOf returns the result of check c among results, the zero Result when
 // it is not there.
 func resultOf(results []checks.Result, c pkgmodel.WorkerCheck) checks.Result {

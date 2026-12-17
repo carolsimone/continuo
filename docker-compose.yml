@@ -683,6 +683,10 @@ services:
       # parse cache (parse_cache degraded); the e2e suite runs the worker in
       # kind, where staging works.
       - WORKER_IMAGE=${WORKER_IMAGE_BY_DIGEST:-localhost:5001/continuo-worker:latest}
+      # No Job network policy limits the Jobs of this worker, which runs
+      # outside the cluster, with no pod address: its network policy check is
+      # off.
+      - WORKER_JOB_NETWORK_POLICY=off
       - WORKER_FILE_PORT=8099
       - WORKER_FILE_URL=http://worker:8099
       - WORKER_FILE_DIR=/tmp/worker-files

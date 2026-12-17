@@ -197,7 +197,7 @@ Its gRPC callers are `ui` and the `continuo` CLI (including the subprocess `agen
 | the pods of the worker's Jobs (their `stage-in` and `stage-out` steps, the worker's own image) | `GET /files/<token>` (read an input) and `PUT /files/<token>` (hand over an output) on the worker's file port (`WORKER_FILE_PORT`, default 8099; the chart's Service `worker`), plain HTTP inside the worker's own cluster, each through a link that names the Job, the file and the direction and holds until the Job's deadline (see `components/worker.md`, "Staging") |
 
 > The worker refuses a link from any pod but one of the link's Job that is not finished.
-In a Kubernetes install with `networkPolicy.enabled` the NetworkPolicy `<release>-allow-worker-files` admits only pods labelled `continuo.dev/worker` to the file port.
+In a Kubernetes install with `networkPolicy.enabled` the NetworkPolicy `<release>-allow-worker-files` admits only pods labelled `continuo.dev/job-network` (the pods of the worker's Jobs and of its check Jobs, the network policy check's among them) to the file port, and the Job network policy (`<release>-job-egress`) lets those pods reach only the cluster's DNS, this port, the bundled Postgres and `networkPolicy.jobs.destinations` (`deploy/JOB-NETWORK.md`).
 
 ### Calls to `release-controller`
 

@@ -173,12 +173,13 @@ func (s *Server) ListWorkers(ctx context.Context, _ *executionv1.ListWorkersRequ
 }
 
 // checksToProto is a worker's check results as the internal port carries
-// them: a time unset while its check has not run.
+// them: a time unset while its check has not run, and a check that is off
+// marked off.
 func checksToProto(results []workerconn.CheckResult) []*executionv1.WorkerCheck {
 	out := make([]*executionv1.WorkerCheck, 0, len(results))
 	for _, r := range results {
 		out = append(out, &executionv1.WorkerCheck{Check: string(r.Check), Passed: r.Passed, Problem: r.Problem,
-			CheckedAt: timestampOrNil(r.CheckedAt), Running: r.Running})
+			CheckedAt: timestampOrNil(r.CheckedAt), Running: r.Running, Off: r.Off})
 	}
 	return out
 }

@@ -687,7 +687,8 @@ func checksFromProto(c *workerv1.CheckResults) domain.CheckReport {
 	}
 	var results []domain.CheckResult
 	for _, res := range c.GetResults() {
-		out := domain.CheckResult{Check: model.WorkerCheck(res.GetCheck()), Passed: res.GetPassed(), Problem: res.GetProblem(), Running: res.GetRunning()}
+		out := domain.CheckResult{Check: model.WorkerCheck(res.GetCheck()), Passed: res.GetPassed(), Problem: res.GetProblem(), Running: res.GetRunning(),
+			Off: res.GetOff()}
 		if res.GetCheckedAt() != nil {
 			out.CheckedAt = res.GetCheckedAt().AsTime()
 		}
@@ -697,11 +698,12 @@ func checksFromProto(c *workerv1.CheckResults) domain.CheckReport {
 	return r
 }
 
-// failedChecks names the checks of r whose last result failed.
+// failedChecks names the checks of r whose last result failed; a check that
+// is off never runs, so it never failed.
 func failedChecks(r domain.CheckReport) []string {
 	var out []string
 	for _, c := range r.Checks {
-		if !c.Passed {
+		if !c.Passed && !c.Off {
 			out = append(out, string(c.Check))
 		}
 	}

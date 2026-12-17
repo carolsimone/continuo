@@ -49,6 +49,11 @@ renders=(
   "redis-shared:scripts/install-test/values-redis-shared.yaml"
 )
 
+# The renders whose warehouse is not the bundled Postgres name a destination of
+# the Job network policy, without which they fail (networkPolicy.jobs).
+wh_dest_file=scripts/install-test/values-warehouse-destination.yaml
+wh_dest=(-f "$wh_dest_file")
+
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/lint.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -78,10 +83,81 @@ uv run --project scripts scripts/install-test/test-component-controls.py -v
 # networkPolicy.enabled=true); the checker reads what to expect from the
 # render's allowlist and datastores. The egress variants are checked with the
 # egress renders below.
-for f in defaults byo-example byo-inline byo-secret; do
-  echo "--- network policy reachability (${f})"
-  uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/${f}.yaml" continuo
+# Each topology's values go to the checker too (--values): it reads the Job
+# network policy's destinations from them (networkPolicy.jobs).
+for entry in "${renders[@]:0:4}"; do
+  name="${entry%%:*}"
+  values="${entry#*:}"
+  echo "--- network policy reachability (${name})"
+  uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/${name}.yaml" continuo \
+    ${values:+--values "$values"}
 done
+
+# The Job network policy: the pods of the worker's Jobs and check Jobs reach
+# only DNS, the worker's file port, the bundled Postgres and
+# networkPolicy.jobs.destinations, with the loopback, link-local and cloud
+# metadata ranges and networkPolicy.jobs.apiServerAddresses cut out of every
+# range; values-job-network.yaml sets every kind of destination over the
+# BYO topology. The checker's own tests run on hand-made renders.
+echo "--- the Job network policy (values-job-network.yaml)"
+uv run --project scripts scripts/install-test/test-assert-netpol-reachability.py -v
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" -f scripts/install-test/values-byo-inline.yaml \
+  -f scripts/install-test/values-job-network.yaml > "${tmp}/job-network.yaml"
+"${KUBE_LINTER[@]}" lint --config "${CHART}/.kube-linter.yaml" "${tmp}/job-network.yaml"
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/job-network.yaml" continuo \
+  --values scripts/install-test/values-byo-inline.yaml --values scripts/install-test/values-job-network.yaml
+# job_network_fails <expected message part> <helm args...>: the render fails,
+# naming the setting.
+job_network_fails() {
+  local want="$1"; shift
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "$@" > /dev/null 2> "${tmp}/job-network.err"; then
+    echo "FAIL: rendering with $* must fail: ${want}"; exit 1
+  fi
+  grep -qF "$want" "${tmp}/job-network.err" || { echo "FAIL: unexpected error for $*:"; cat "${tmp}/job-network.err"; exit 1; }
+}
+# A warehouse anywhere but the bundled Postgres needs a destination.
+job_network_fails "networkPolicy.jobs.destinations is empty, but the warehouse is not the bundled Postgres" \
+  -f scripts/install-test/values-byo-inline.yaml --set-json 'networkPolicy.jobs.destinations=[]'
+job_network_fails "validation.engine=\"trino\"" --set validation.engine=trino --set validation.createWarehouseSecret=false
+# A range no Job pod may reach is no destination.
+job_network_fails "lies inside 169.254.0.0/16" --set-json 'networkPolicy.jobs.destinations=[{"cidr":"169.254.169.254/32","ports":[80]}]'
+job_network_fails "lies inside 172.18.0.0/16 (an address of the Kubernetes API server" \
+  --set-json 'networkPolicy.jobs.destinations=[{"cidr":"172.18.0.2/32","ports":[6443]}]' \
+  --set-json 'networkPolicy.jobs.apiServerAddresses=["172.18.0.0/16"]'
+job_network_fails "lies inside 64:ff9b::a9fe:0/112" --set-json 'networkPolicy.jobs.destinations=[{"cidr":"64:ff9b::a9fe:a9fe/128","ports":[80]}]'
+# An IPv4-mapped IPv6 range stands for IPv4 addresses, and the API server
+# refuses one in an except list: the IPv4 address is written instead.
+job_network_fails "lies inside ::ffff:0:0/96" --set-json 'networkPolicy.jobs.destinations=[{"cidr":"::ffff:a00:0/104","ports":[5432]}]'
+job_network_fails "is an IPv4-mapped IPv6 address; write the IPv4 address itself" \
+  --set-json 'networkPolicy.jobs.destinations=[{"cidr":"::/0","ports":[443]}]' \
+  --set-json 'networkPolicy.jobs.apiServerAddresses=["::ffff:ac12:2/128"]'
+# The NAT64 form of an IPv4 API server address is no destination either.
+job_network_fails "lies inside 64:ff9b::ac12:2/128 (the NAT64 form of an address of the Kubernetes API server" \
+  --set-json 'networkPolicy.jobs.destinations=[{"cidr":"64:ff9b::ac12:2/128","ports":[443]}]' \
+  --set-json 'networkPolicy.jobs.apiServerAddresses=["172.18.0.2/32"]'
+# An API server range that holds the IPv4-mapped range, rather than lying
+# inside it, renders, cut out of a wide IPv6 destination.
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
+  --set-json 'networkPolicy.jobs.destinations=[{"cidr":"::/0","ports":[443]}]' \
+  --set-json 'networkPolicy.jobs.apiServerAddresses=["::/64"]' > "${tmp}/api-wide.yaml" 2> "${tmp}/api-wide.err" \
+  || { echo "FAIL: an apiServerAddresses entry of ::/64 must render:"; cat "${tmp}/api-wide.err"; exit 1; }
+grep -qF -- '- "::/64"' "${tmp}/api-wide.yaml" \
+  || { echo "FAIL: the render cuts no ::/64 out of the ::/0 destination"; exit 1; }
+# The templates name a malformed entry even past the schema.
+job_network_fails "has an empty ports list" --skip-schema-validation \
+  --set-json 'networkPolicy.jobs.destinations=[{"cidr":"10.0.0.0/8","ports":[]}]'
+job_network_fails "names neither a cidr nor pods" --skip-schema-validation --set-json 'networkPolicy.jobs.destinations=[{"ports":[5432]}]'
+job_network_fails "networkPolicy.jobs.apiServerAddresses entry" --skip-schema-validation \
+  --set-json 'networkPolicy.jobs.apiServerAddresses=["10.0.0.1"]'
+# With networkPolicy off the chart installs no Job network policy, tells the
+# worker so, and asks for no destination.
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" -f scripts/install-test/values-byo-inline.yaml \
+  --set networkPolicy.enabled=false --set-json 'networkPolicy.jobs.destinations=[]' > "${tmp}/job-network-off.yaml"
+if grep -q 'job-egress' "${tmp}/job-network-off.yaml"; then
+  echo "FAIL: networkPolicy.enabled=false must render no Job network policy"; exit 1
+fi
+grep -A1 'name: WORKER_JOB_NETWORK_POLICY' "${tmp}/job-network-off.yaml" | grep -q 'value: "off"' \
+  || { echo "FAIL: networkPolicy.enabled=false must set the worker's WORKER_JOB_NETWORK_POLICY to off"; exit 1; }
 
 # streams-init creates every Redis stream and consumer group before the
 # components need them. With a BYO Redis (it exists already) it is a pre-install
@@ -525,7 +601,7 @@ mc_checksum() {
 base="$(mc_checksum)"
 [ -n "$base" ] || { echo "FAIL: no checksum/config on the topology-controller pod template"; exit 1; }
 [ "$(mc_checksum)" = "$base" ] || { echo "FAIL: checksum/config is unstable across identical renders — every upgrade would roll every pod"; exit 1; }
-engine_changed="$(mc_checksum --set validation.engine=trino --set validation.createWarehouseSecret=false)"
+engine_changed="$(mc_checksum --set validation.engine=trino --set validation.createWarehouseSecret=false "${wh_dest[@]}")"
 [ "$engine_changed" != "$base" ] || { echo "FAIL: changing validation.engine leaves the topology-controller pod template identical — an engine change would not roll it, so it would keep the dialect it resolved at boot"; exit 1; }
 loglevel_changed="$(mc_checksum --set global.logLevel=DEBUG)"
 [ "$loglevel_changed" != "$base" ] || { echo "FAIL: changing a shared ConfigMap value leaves the pod template identical"; exit 1; }
@@ -2184,14 +2260,14 @@ refuse_render 'predates python-csv validation support' --set "validation.imageTa
 # engine outside the list fails the render, naming the list.
 echo "--- validation.engine=duckdb renders the duckdb runtime image and WAREHOUSE_ENGINE"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set validation.engine=duckdb \
-  --set validation.createWarehouseSecret=false > "${tmp}/duckdb.yaml"
+  --set validation.createWarehouseSecret=false "${wh_dest[@]}" > "${tmp}/duckdb.yaml"
 grep -qF 'value: "ghcr.io/carolsimone/continuo-python-runtime-duckdb:v0.20.0"' "${tmp}/duckdb.yaml" \
   || { echo "FAIL: validation.engine=duckdb does not run the continuo-python-runtime-duckdb image at the default tag"; exit 1; }
 grep -qxF '  WAREHOUSE_ENGINE: "duckdb"' "${tmp}/duckdb.yaml" \
   || { echo "FAIL: validation.engine=duckdb does not publish WAREHOUSE_ENGINE \"duckdb\" on the shared ConfigMap"; exit 1; }
-refuse_render 'POSTGRES_* keys, which the "duckdb" engine library does not read' --set validation.engine=duckdb
+refuse_render 'POSTGRES_* keys, which the "duckdb" engine library does not read' --set validation.engine=duckdb "${wh_dest[@]}"
 refuse_render 'only postgres, trino, duckdb have a published continuo-python-runtime image' \
-  --set validation.engine=snowflake --set validation.createWarehouseSecret=false
+  --set validation.engine=snowflake --set validation.createWarehouseSecret=false "${wh_dest[@]}"
 # The gate reads validation.engine and validation.imageTag, so a components
 # entry that sets VALIDATION_IMAGE itself, to anything but the placeholder the
 # chart fills from them, would run a runner the gate never saw: refused, in env
@@ -2296,7 +2372,7 @@ uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}
 # addresses take 443, 8080 and 8443. A datastore port that is not one fails the
 # render while the agents' egress policy renders, and only then.
 echo "--- egress: the agents reach an external datastore on its port; the proxy reaches private addresses on allowPrivate ports"
-ext_logins=(-f scripts/install-test/values-external-logins.yaml)
+ext_logins=(-f scripts/install-test/values-external-logins.yaml "${wh_dest[@]}")
 egress_byo=("${ext_logins[@]}" --set postgresql.enabled=false --set externalDatabase.host=pg.example.internal
   --set externalDatabase.password=probe --set redis.enabled=false
   --set externalRedis.host=redis.example.internal --set externalRedis.password=probe)
@@ -2304,13 +2380,13 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "${egress_byo[@]}
   --set externalDatabase.port=6543 --set-json 'externalRedis.port=6380' \
   --set-json 'egress.privateDomains=["git.corp.example:8443"]' --set-json 'egress.allowedDomains=["api.example.com:8080"]' \
   > "${tmp}/egress-ports.yaml"
-uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ports.yaml" continuo
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ports.yaml" continuo --values "$wh_dest_file"
 # An external Postgres running as a pod of another namespace: the agents reach
 # the pods of every namespace on its port, which a network plugin that matches
 # no pod by ipBlock still admits.
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "${ext_logins[@]}" --set postgresql.enabled=false \
   --set externalDatabase.host=pg-rw.databases.svc --set externalDatabase.password=probe > "${tmp}/egress-pg-pod.yaml"
-uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-pg-pod.yaml" continuo
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-pg-pod.yaml" continuo --values "$wh_dest_file"
 # An external Postgres or Redis whose host is an IP address outside the private
 # ranges is a direct destination on its configured port: a /32 or /128 rule in
 # the agents' egress policy, and the address in NO_PROXY. One at a private
@@ -2328,14 +2404,14 @@ grep -q '^            cidr: "2001:db8::5/128"$' "${tmp}/egress-ds-public.yaml" \
 grep -A1 'name: NO_PROXY' "${tmp}/egress-ds-public.yaml" | grep -q ',203\.0\.113\.5,2001:db8::5"' \
   || { echo "FAIL: an external datastore at a public IP address must be in NO_PROXY"; exit 1; }
 uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-ds-public.yaml"
-uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ds-public.yaml" continuo
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ds-public.yaml" continuo --values "$wh_dest_file"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   "${ext_logins[@]}" --set postgresql.enabled=false --set externalDatabase.host=10.0.0.5 --set externalDatabase.password=probe \
   > "${tmp}/egress-ds-private.yaml"
 if grep -q 'cidr: 10.0.0.5/32' "${tmp}/egress-ds-private.yaml"; then
   echo "FAIL: an external Postgres at a private address is admitted by the private-range rule and needs no rule of its own"; exit 1
 fi
-uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ds-private.yaml" continuo
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ds-private.yaml" continuo --values "$wh_dest_file"
 refuse_render 'externalDatabase.host="100.100.100.200": its host 100.100.100.200 lies in' \
   "${ext_logins[@]}" --set postgresql.enabled=false --set externalDatabase.host=100.100.100.200 --set externalDatabase.password=probe
 refuse_render 'externalRedis.host="169.254.169.254": its host 169.254.169.254 lies in' \

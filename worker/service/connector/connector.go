@@ -746,7 +746,8 @@ func changed(told, now protocol.CheckResults) bool {
 
 // sameResult reports whether a and b say the same of a check.
 func sameResult(a, b checks.Result) bool {
-	return a.Check == b.Check && a.Passed == b.Passed && a.Problem == b.Problem && a.CheckedAt.Equal(b.CheckedAt) && a.Running == b.Running
+	return a.Check == b.Check && a.Passed == b.Passed && a.Problem == b.Problem && a.CheckedAt.Equal(b.CheckedAt) && a.Running == b.Running &&
+		a.Off == b.Off
 }
 
 // renewal is the state of the certificate renewal of one connection: the

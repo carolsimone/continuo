@@ -5,6 +5,7 @@
     "labels": {
       "app": "dbt-job",
       "attempt": "2",
+      "continuo.dev/job-network": "worker",
       "continuo.dev/worker": "worker",
       "project_name": "sales",
       "run-id": "9a1b4f20-0000-4000-8000-000000000002",
@@ -31,6 +32,7 @@
         "labels": {
           "app": "dbt-job",
           "attempt": "2",
+          "continuo.dev/job-network": "worker",
           "continuo.dev/worker": "worker",
           "project_name": "sales",
           "run-id": "9a1b4f20-0000-4000-8000-000000000002",
@@ -301,6 +303,14 @@
               {
                 "name": "DBT_LOG_PATH",
                 "value": "/dbt-logs"
+              },
+              {
+                "name": "DO_NOT_TRACK",
+                "value": "1"
+              },
+              {
+                "name": "DBT_SEND_ANONYMOUS_USAGE_STATS",
+                "value": "false"
               }
             ],
             "resources": {},

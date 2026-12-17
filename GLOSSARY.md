@@ -243,7 +243,7 @@ One of the checks a worker runs before it takes work, such as whether it can rea
 _Avoid_: health check, readiness probe, pre-flight (agent-remediation's checks of a draft)
 
 **Check Job**:
-A short Job a worker runs for one of its start-up checks, built from its own settings, never from a recipe: it pulls continuo's images, or signs in to the warehouse with a project's login. It is deleted once read, and no attempt runs in it.
+A short Job a worker runs for one of its start-up checks, built from its own settings, never from a recipe: it pulls continuo's images, signs in to the warehouse with a project's login, or tries what a Job pod may and may not reach. It is deleted once read, and no attempt runs in it.
 _Avoid_: probe Job (a view probe is another Job), test Job, attempt
 
 **Adopted Job**:

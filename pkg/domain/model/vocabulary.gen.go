@@ -757,7 +757,7 @@ func (v WorkerRefusal) IsValid() bool {
 	return false
 }
 
-// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse and quota are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, policy_file and clock keep the worker from taking work whenever they fail.
+// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, policy_file and clock keep the worker from taking work whenever they fail. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason.
 // Values come from the vocabulary "worker_check" in contract.yaml, in
 // declaration order.
 type WorkerCheck string
@@ -773,6 +773,8 @@ const (
 	WorkerCheckWarehouse WorkerCheck = "warehouse"
 	// WorkerCheckQuota — the ResourceQuotas of the worker's namespace leave room, in pods and Jobs, for the Job capacity the worker offers.
 	WorkerCheckQuota WorkerCheck = "quota"
+	// WorkerCheckNetworkPolicy — a check Job, labelled as every check Job is, reaches the worker's file port and fails to reach the Kubernetes API server and the worker's status port, which proves that the cluster enforces the Job network policy; off while the worker's settings say no Job network policy is installed (WORKER_JOB_NETWORK_POLICY).
+	WorkerCheckNetworkPolicy WorkerCheck = "network_policy"
 	// WorkerCheckLogBucket — the worker writes and deletes a small object in the customer's bucket, and no write of a log was refused since.
 	WorkerCheckLogBucket WorkerCheck = "log_bucket"
 	// WorkerCheckPolicyFile — the customer's policy file is in its ConfigMap and reads.
@@ -789,6 +791,7 @@ func WorkerChecks() []WorkerCheck {
 		WorkerCheckImages,
 		WorkerCheckWarehouse,
 		WorkerCheckQuota,
+		WorkerCheckNetworkPolicy,
 		WorkerCheckLogBucket,
 		WorkerCheckPolicyFile,
 		WorkerCheckClock,
@@ -807,6 +810,8 @@ func (v WorkerCheck) IsValid() bool {
 	case WorkerCheckWarehouse:
 		return true
 	case WorkerCheckQuota:
+		return true
+	case WorkerCheckNetworkPolicy:
 		return true
 	case WorkerCheckLogBucket:
 		return true

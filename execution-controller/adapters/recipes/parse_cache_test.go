@@ -49,6 +49,7 @@ func TestDbtTaskPod_TheDbtContainerRunsTheCommandWithItsEnvAndScratchFolders(t *
 				{Name: "JOB_NAME", Value: params.JobName},
 				{Name: "DBT_TARGET_PATH", Value: "/project/target"},
 				{Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
+				{Name: "DO_NOT_TRACK", Value: "1"}, {Name: "DBT_SEND_ANONYMOUS_USAGE_STATS", Value: "false"},
 			}, main.Env)
 			assert.Equal(t, wantLogin(), main.Roles, "the dbt container names the project's login, and no storage keys")
 		})
@@ -141,6 +142,7 @@ func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {
 		{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
 		{Name: "DBT_TARGET_PATH", Value: "/work/project/target"},
 		{Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
+		{Name: "DO_NOT_TRACK", Value: "1"}, {Name: "DBT_SEND_ANONYMOUS_USAGE_STATS", Value: "false"},
 	}, main.Env)
 	assert.Equal(t, wantLogin(), main.Roles, "the dbt container names the project's login")
 }

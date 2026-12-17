@@ -706,6 +706,7 @@ guards:
 	bash scripts/check-validation-image-pin.sh
 	bash scripts/check-validation-image-pin_test.sh
 	bash scripts/lib/registry_test.sh
+	bash scripts/lib/kindnet_test.sh
 	bash scripts/lib/stack-images_test.sh
 	bash scripts/check-stack-images.sh
 	bash scripts/check-stack-images_test.sh

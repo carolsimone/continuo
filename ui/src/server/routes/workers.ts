@@ -4,7 +4,8 @@ import { sendGrpcError } from './grpc-status';
 import { toISO } from './timestamp';
 
 // checkToJson renders the last result of one of a worker's checks: its time
-// as an ISO string, null while the check has not run.
+// as an ISO string, null while the check has not run, and off true for a
+// check the worker's settings switch off.
 function checkToJson(c: any) {
   return {
     check: c.check ?? '',
@@ -12,6 +13,7 @@ function checkToJson(c: any) {
     problem: c.problem ?? '',
     checked_at: toISO(c.checked_at),
     running: Boolean(c.running),
+    off: Boolean(c.off),
   };
 }
 

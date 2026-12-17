@@ -147,3 +147,23 @@ func TestWorkerCollector_ExportsReadinessAndEachCheck(t *testing.T) {
 		t.Errorf("a check the worker did not report is exported:\n%s", body)
 	}
 }
+
+// A check the worker's settings switch off never runs, so it has no result to
+// export and no series: an alert on a check at 0 never fires for it.
+func TestWorkerCollector_ExportsNoSeriesForACheckThatIsOff(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reg := pkgmetrics.New("execution-controller")
+	NewWorkerCollector(reg, statuses{at: now, rows: []workerconn.Status{
+		{Identity: workerconn.Identity{TenantID: "acme", WorkerID: "worker"}, Connected: true, RenewedAt: now,
+			CheckReport: workerconn.CheckReport{Ready: true, Checks: []workerconn.CheckResult{
+				{Check: pkgmodel.WorkerCheckQuota, Passed: true, CheckedAt: now},
+				{Check: pkgmodel.WorkerCheckNetworkPolicy, Off: true, Problem: "switched off: no Job network policy"}}}},
+	}})
+
+	body := scrape(reg)
+
+	requireLines(t, body, `continuo_worker_check{check="quota",component="execution-controller",tenant="acme",worker="worker"} 1`)
+	if strings.Contains(body, `continuo_worker_check{check="network_policy"`) {
+		t.Errorf("a check that is off is exported:\n%s", body)
+	}
+}

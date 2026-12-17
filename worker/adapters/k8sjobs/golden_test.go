@@ -145,6 +145,20 @@ func TestTheJobOfEachGoldenRecipeIsItsGoldenJob(t *testing.T) {
 	}
 }
 
+// Every Job the worker builds, and its pod, carries the worker's label and the
+// Job network label, both naming the worker: the worker watches its Jobs by
+// the one, and the Job network policy limits every pod that carries the other.
+func TestEveryJobAndItsPodCarryTheJobNetworkLabel(t *testing.T) {
+	settings := goldenSettings(t)
+	for _, name := range goldenCases(t) {
+		job := k8sjobs.JobOf(settings, readGoldenRecipe(t, name), "attempt-1", 1, goldenNow)
+		for _, labels := range []map[string]string{job.Labels, job.Spec.Template.Labels} {
+			assert.Equal(t, settings.WorkerID, labels[recipe.WorkerLabel], name)
+			assert.Equal(t, settings.WorkerID, labels[recipe.JobNetworkLabel], name)
+		}
+	}
+}
+
 // Whatever a recipe asks for, the Job the worker builds from it keeps the
 // worker's fixed rules: a Job in the worker's namespace that Kubernetes never
 // retries, a pod with no host network, process or IPC namespace, no host port

@@ -1,4 +1,5 @@
 {{- if .Values.networkPolicy.enabled }}
+{{- include "continuo.jobNetwork.assert" . }}
 {{- $instance := .Release.Name }}
 # Default-deny ingress for every pod in the release; the documents below
 # re-open exactly the edges the release's workloads need. With egress.enabled the
@@ -7,7 +8,9 @@
 # them), an external Postgres or Redis, the in-cluster addresses of other
 # namespaces they are given, and their direct destinations, and nothing else;
 # egress-proxy reaches DNS, public addresses on its allowlisted ports and
-# private ones only for entries that allow them.
+# private ones only for entries that allow them. The Job network policy
+# restricts the egress of the pods of the worker's Jobs and check Jobs (see
+# networkPolicy.jobs).
 # Every other pod's egress stays open (DNS, the Kubernetes API, external
 # datastores, GitHub).
 # In-cluster encryption in transit is a service mesh's job — this chart is
@@ -48,16 +51,13 @@ spec:
                 values: [run-controller, execution-controller,
                          release-controller, remediation, agent-remediation,
                          agent-chat, dead-letter-controller, db-init-migrate]
+        # The pods of the worker's Jobs, of every kind (tasks, release check
+        # legs, schema Jobs and dependents drops), and of its check Jobs, each
+        # labelled continuo.dev/job-network, reach the bundled warehouse.
         - podSelector:
-            matchLabels:
-              app: dbt-job
-        # Schema Jobs (the worker's pods of the validation image running
-        # ensure_schema/drop_schema on a candidate schema) carry
-        # app=continuo-schema-op — never app=dbt-job — and must reach the
-        # warehouse to run their DDL.
-        - podSelector:
-            matchLabels:
-              app: continuo-schema-op
+            matchExpressions:
+              - key: continuo.dev/job-network
+                operator: Exists
       ports:
         - port: 5432
 {{- end }}
@@ -354,9 +354,10 @@ spec:
       ports:
         - port: {{ include "continuo.worker.port" . }}
 ---
-# The pods of the worker's Jobs (labelled continuo.dev/worker) reach the
-# worker's file port, where their stage steps read and write files. No other
-# pod is admitted to it.
+# The pods of the worker's Jobs reach the worker's file port, where their
+# stage steps read and write files, and so do the pods of its check Jobs: the
+# network policy check's Job must reach it. Both carry the label
+# continuo.dev/job-network; no other pod is admitted to the port.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -374,10 +375,38 @@ spec:
     - from:
         - podSelector:
             matchExpressions:
-              - key: continuo.dev/worker
+              - key: continuo.dev/job-network
                 operator: Exists
       ports:
         - port: {{ include "continuo.worker.filePort" . }}
+---
+# The Job network policy: the pods of the worker's Jobs, which run the teams'
+# code, and of its check Jobs may connect only to the cluster's DNS, the
+# worker's file port, the bundled Postgres and networkPolicy.jobs.destinations,
+# never to the Kubernetes API server or a cloud metadata address
+# (continuo.jobNetwork.egress). The worker labels every pod of both kinds
+# continuo.dev/job-network, so the network policy check's Job runs under this
+# very policy: without it, the check's pod reaches the API server and the
+# worker takes no work.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "continuo.fullname" . }}-job-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "continuo.labels" . | nindent 4 }}
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: >-
+      The worker creates the Jobs and check Jobs whose pods this policy
+      selects; no chart workload carries their label.
+spec:
+  podSelector:
+    matchExpressions:
+      - key: continuo.dev/job-network
+        operator: Exists
+  policyTypes: ["Egress"]
+  egress:
+    {{- include "continuo.jobNetwork.egress" . | nindent 4 }}
 {{- end }}
 ---
 # The ui reaches execution-controller's internal port, where it reads the

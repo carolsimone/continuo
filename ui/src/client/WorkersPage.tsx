@@ -42,10 +42,12 @@ const STATE_PILL: Record<string, string> = {
   Failed: 'pill-sm--failed',
   Running: 'pill-sm--running',
   'Not run yet': 'pill-sm--muted',
+  Off: 'pill-sm--muted',
 };
 
 // CheckRow is one check of a worker: its name, its state, when it last ended
-// and, when it failed, why, cut to one line with a toggle to read it whole.
+// and, when it failed or is off, why, cut to one line with a toggle to read it
+// whole.
 function CheckRow({ check: c }: { check: WorkerCheckDTO }) {
   const [open, setOpen] = useState(false);
   const watched = isWatched(c.check);
@@ -137,7 +139,7 @@ function Readiness({ worker: w }: { worker: WorkerDTO }) {
       </div>
     );
   }
-  const failed = (w.checks ?? []).filter((c) => !c.passed && !c.running && isStartUpCheck(c.check));
+  const failed = (w.checks ?? []).filter((c) => !c.passed && !c.running && !c.off && isStartUpCheck(c.check));
   if (failed.length === 0) return null;
   return (
     <div className="info-strip info-strip--warning">

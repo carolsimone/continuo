@@ -90,10 +90,10 @@ describe('WorkersPage', () => {
     const notReady: WorkerDTO = {
       ...CONNECTED, ready: false, failed_check: 'warehouse',
       checks: [
-        { check: 'kubernetes_permissions', passed: true, problem: '', checked_at: '2026-12-06T09:59:00Z', running: false },
-        { check: 'images', passed: false, problem: 'not checked yet', checked_at: null, running: true },
-        { check: 'warehouse', passed: false, problem: 'the login of sales (warehouse) cannot reach the warehouse: password authentication failed', checked_at: '2026-12-06T09:59:30Z', running: false },
-        { check: 'policy_file', passed: true, problem: '', checked_at: null, running: false },
+        { check: 'kubernetes_permissions', passed: true, problem: '', checked_at: '2026-12-06T09:59:00Z', running: false, off: false },
+        { check: 'images', passed: false, problem: 'not checked yet', checked_at: null, running: true, off: false },
+        { check: 'warehouse', passed: false, problem: 'the login of sales (warehouse) cannot reach the warehouse: password authentication failed', checked_at: '2026-12-06T09:59:30Z', running: false, off: false },
+        { check: 'policy_file', passed: true, problem: '', checked_at: null, running: false, off: false },
       ],
     };
     vi.stubGlobal('fetch', vi.fn(() => answer({ workers: [notReady] })));
@@ -135,7 +135,7 @@ describe('WorkersPage', () => {
 
   it('says a check that failed again leaves the worker taking work', async () => {
     const ready: WorkerDTO = { ...CONNECTED, checks: [
-      { check: 'quota', passed: false, problem: 'the ResourceQuota team allows 10 pods', checked_at: '2026-12-06T09:59:00Z', running: false },
+      { check: 'quota', passed: false, problem: 'the ResourceQuota team allows 10 pods', checked_at: '2026-12-06T09:59:00Z', running: false, off: false },
     ] };
     vi.stubGlobal('fetch', vi.fn(() => answer({ workers: [ready] })));
     const { container } = renderPage();
@@ -143,6 +143,33 @@ describe('WorkersPage', () => {
     const card = container.querySelector('.worker-card')!;
     expect(Array.from(card.querySelectorAll('.worker-card__header .pill-sm')).map((e) => e.textContent)).toContain('Ready');
     expect(card.querySelector('.info-strip--warning')!.textContent).toContain('Namespace quota failed when checked again. The worker still takes work');
+  });
+
+  it('counts the network policy check as a start-up check: failed again, it leaves the worker taking work', async () => {
+    const ready: WorkerDTO = { ...CONNECTED, checks: [
+      { check: 'network_policy', passed: false, problem: 'a Job pod reached the Kubernetes API server at 10.96.0.1:443', checked_at: '2026-12-06T09:59:00Z', running: false, off: false },
+    ] };
+    vi.stubGlobal('fetch', vi.fn(() => answer({ workers: [ready] })));
+    const { container } = renderPage();
+    expect(await screen.findByText('analytics')).toBeInTheDocument();
+    const card = container.querySelector('.worker-card')!;
+    expect(card.querySelector('.info-strip--warning')!.textContent).toContain('Job network policy failed when checked again. The worker still takes work');
+  });
+
+  it('shows a check that is off, with why, and counts it as no failure', async () => {
+    const reason = 'switched off: the install puts no Job network policy in the worker\'s namespace (WORKER_JOB_NETWORK_POLICY is off), so nothing limits what a Job pod reaches';
+    const ready: WorkerDTO = { ...CONNECTED, checks: [
+      { check: 'quota', passed: true, problem: '', checked_at: '2026-12-06T09:59:00Z', running: false, off: false },
+      { check: 'network_policy', passed: false, problem: reason, checked_at: null, running: false, off: true },
+    ] };
+    vi.stubGlobal('fetch', vi.fn(() => answer({ workers: [ready] })));
+    const { container } = renderPage();
+    expect(await screen.findByText('analytics')).toBeInTheDocument();
+    const card = container.querySelector('.worker-card')!;
+    const rows = Array.from(card.querySelectorAll('tr.worker-check')).map((r) => Array.from(r.querySelectorAll('td')).map((td) => td.textContent));
+    expect(rows[1].slice(0, 3)).toEqual(['Job network policy', 'Off', 'never']);
+    expect(rows[1][3]).toContain('nothing limits what a Job pod reaches');
+    expect(card.querySelector('.info-strip--warning')).toBeNull();
   });
 
   it('asks the worker to run its checks again from its button, and shows a refusal below it', async () => {

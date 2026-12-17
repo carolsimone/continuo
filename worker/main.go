@@ -15,7 +15,9 @@
 // stage step of a Job's pod (adapters/stage): it moves the files its
 // environment lists through the worker's file port, and exits. Run as "worker
 // check-sql <folder> <schema>", it writes the SQL the warehouse check's Jobs
-// build from, and exits.
+// build from, and exits. Run as "worker check-network <file address> <status
+// address>", it is the network policy check's step (adapters/netcheck): it
+// tries what a Job pod may and may not reach, prints its verdict, and exits.
 package main
 
 import (
@@ -23,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	nethttp "net/http"
 	"net/url"
 	"os"
@@ -50,6 +53,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/k8ssettings"
 	"github.com/carolsimone/continuo/worker/adapters/logbucket"
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
+	"github.com/carolsimone/continuo/worker/adapters/netcheck"
 	"github.com/carolsimone/continuo/worker/adapters/stage"
 	"github.com/carolsimone/continuo/worker/config"
 	"github.com/carolsimone/continuo/worker/domain/checks"
@@ -197,9 +201,12 @@ func main() {
 	lifecycleManager.Go(func() { copies.Run(ctx) })
 	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckLogBucket), time.Second, func(context.Context) error { return copies.Problem() })
 	// The start-up checks: the worker's Kubernetes permissions, continuo's
-	// images, the warehouse logins it maps and its namespace's quota, each in
-	// check Jobs or calls of its own; the warehouse check builds in the
-	// candidate schema of the tenant the worker's certificate names. Until
+	// images, the warehouse logins it maps, its namespace's quota and, while
+	// the install puts the Job network policy in its namespace, that policy,
+	// each in check Jobs or calls of its own; the warehouse check builds in
+	// the candidate schema of the tenant the worker's certificate names, and
+	// the network policy check's Job tries the worker's file port, at the
+	// address the Jobs reach it, and its status port, on its own pod. Until
 	// every one has passed at once the worker takes no work, and /ready names
 	// the one that keeps it from work (checks.Blocker).
 	startUp := startupchecks.New(startupchecks.Config{Namespace: cfg.Namespace,
@@ -208,7 +215,10 @@ func main() {
 		JobCapacity: cfg.JobCapacity,
 		Warehouse: checks.Warehouse{Engine: cfg.WarehouseEngine, WorkerID: cfg.WorkerID,
 			Images: checks.Images{Worker: cfg.Image, ContinuoDbt: cfg.Rules.ContinuoDbt, Validation: cfg.ValidationImage}},
-		Roles: cfg.Rules.SecretRoles}, jobs, k8saccess.New(clientset, cfg.Namespace, cfg.WorkerID), secrets, logger)
+		Roles:         cfg.Rules.SecretRoles,
+		NetworkPolicy: cfg.JobNetworkPolicy,
+		Network: checks.Network{Image: cfg.Image, FileAddress: cfg.FileAddress(),
+			StatusAddress: net.JoinHostPort(cfg.PodIP, cfg.HTTPPort)}}, jobs, k8saccess.New(clientset, cfg.Namespace, cfg.WorkerID), secrets, logger)
 	lifecycleManager.Go(func() { startUp.Run(ctx) })
 	for _, c := range checks.StartUpChecks() {
 		liveReg.AddDependencyProbe(string(c), time.Second, func(context.Context) error {
@@ -301,8 +311,10 @@ func main() {
 }
 
 // runStep runs the step a Job's pod names, and returns its exit code: 0 once
-// it moved its files, or wrote the warehouse check's SQL (check-sql), 1 when
-// it failed, and 2 for a step this binary does not know.
+// it moved its files, wrote the warehouse check's SQL (check-sql) or found the
+// pod limited as the Job network policy says (check-network), 1 when it
+// failed, and 2 for a step this binary does not know or arguments check-network
+// cannot read.
 func runStep(step string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -314,8 +326,12 @@ func runStep(step string) int {
 		err = stage.Out(ctx, os.Stdout)
 	case "check-sql":
 		err = stage.CheckSQL(os.Args[2:])
+	case "check-network":
+		// The step prints its own verdict as its last line, which the worker
+		// reads as the container's termination message.
+		return netcheck.Run(ctx, os.Args[2:], os.Getenv, netcheck.DefaultTiming, os.Stdout)
 	default:
-		_, _ = fmt.Fprintf(os.Stderr, "worker: unknown step %q; run with no argument, or as stage-in, stage-out or check-sql\n", step)
+		_, _ = fmt.Fprintf(os.Stderr, "worker: unknown step %q; run with no argument, or as stage-in, stage-out, check-sql or check-network\n", step)
 		return 2
 	}
 	if err != nil {

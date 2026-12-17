@@ -127,21 +127,26 @@ func jobTTL(s Settings) int32 {
 const nonrootUID = int64(65532)
 
 // JobOf returns the Job r describes for attempt, created at now for Run
-// intent intent: its labels and the worker's label on the Job and its pod,
-// the worker's notes (the project r names among them), no retry inside
-// Kubernetes, the recipe's deadline as
-// the Job's active deadline, Kubernetes' own time-to-live a week past the
-// worker's debugging window, a pod that never restarts and runs under the Job
-// ServiceAccount with no token mounted and Kubernetes' Restricted settings,
-// an emptyDir for each scratch folder, and each container with the security
-// context of its profile. A recipe with inputs gets the stage-in step first;
+// intent intent: its labels, the worker's label and the Job network label
+// (recipe.JobNetworkLabel) on the Job and its pod, the worker's notes (the
+// project r names among them), no retry inside Kubernetes, the recipe's
+// deadline as the Job's active deadline, Kubernetes' own time-to-live a week
+// past the worker's debugging window, a pod that never restarts and runs under
+// the Job ServiceAccount with no token mounted and Kubernetes' Restricted
+// settings, an emptyDir for each scratch folder, and each container with the
+// security context of its profile. A recipe with inputs gets the stage-in step first;
 // one with outputs runs every container of its own as an init container and
 // gets the stage-out step as the pod's main container, so it runs once the
 // recipe's last container succeeded. Each step's links work until the Job's
 // deadline.
 func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.Time) *batchv1.Job {
-	labels := map[string]string{recipe.WorkerLabel: s.WorkerID}
-	maps.Copy(labels, r.Job.Labels)
+	labels := maps.Clone(r.Job.Labels)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	for _, label := range recipe.WorkerSetLabels {
+		labels[label] = s.WorkerID
+	}
 	podLabels := maps.Clone(labels)
 	backoffLimit, ttl := int32(0), jobTTL(s)
 	deadline := int64(r.Job.DeadlineSeconds)

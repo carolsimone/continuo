@@ -72,10 +72,11 @@ checks:
     # for every Deployment/StatefulSet controller; the rendered manifests rely
     # on that documented default rather than repeating it on every container.
     - "restart-policy"
-    # allow-postgresql/allow-minio NetworkPolicies select ingress from
-    # `app: dbt-job` — the label execution-controller stamps on the dbt Job
-    # pods it creates dynamically at runtime (see
-    # execution-controller/AGENTS.md). Those pods are never part of this chart's own rendered
-    # manifest, so kube-linter's static podSelector match always (correctly)
-    # finds nothing; the rule is validated against the live cluster instead.
+    # allow-postgresql, allow-worker-files and allow-minio select ingress from
+    # the pods of the worker's Jobs and check Jobs (`continuo.dev/job-network`,
+    # `app: dbt-job`), which the worker creates at runtime (see
+    # worker/AGENTS.md). Those pods are never part of this
+    # chart's own rendered manifest, so kube-linter's static podSelector match
+    # always (correctly) finds nothing; the rule is validated against the live
+    # cluster instead.
     - "dangling-networkpolicypeer-podselector"

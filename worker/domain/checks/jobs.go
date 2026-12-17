@@ -13,8 +13,9 @@ import (
 
 // A check Job is a short Job the worker builds from its own settings, never
 // from a recipe continuo's side sent, to run one of its start-up checks: it
-// pulls continuo's images, or signs in to the warehouse with a project's
-// login. It is described as a recipe.Recipe, whose Job.Name the adapter
+// pulls continuo's images, signs in to the warehouse with a project's login,
+// or tries what a Job pod may reach (the network policy check). It is
+// described as a recipe.Recipe, whose Job.Name the adapter
 // replaces with a name of its own, and runs under the same pod settings as
 // every Job of the worker (the Job ServiceAccount, the Restricted settings,
 // each container with a secret role under mask).

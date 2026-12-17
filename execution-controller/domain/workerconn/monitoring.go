@@ -33,13 +33,16 @@ type CheckResult struct {
 	Check model.WorkerCheck
 	// Passed is true when the check passed the last time it ran.
 	Passed bool
-	// Problem says why the check failed, or why it has not run yet; empty
-	// when it passed.
+	// Problem says why the check failed, why it has not run yet, or why it
+	// is off; empty when it passed.
 	Problem string
 	// CheckedAt is when the check last ended, zero until it ran once.
 	CheckedAt time.Time
 	// Running is true while the check runs.
 	Running bool
+	// Off is true for a check the worker's settings switch off: it never
+	// runs and never keeps the worker from taking work.
+	Off bool
 }
 
 // OneResultPerCheck is results with one result per check: the first the
