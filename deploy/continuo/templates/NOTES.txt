@@ -9,6 +9,15 @@ MAINTENANCE MODE IS ON
     helm upgrade {{ .Release.Name }} <chart> --reuse-values --set maintenance.enabled=false
 {{- end }}
 
+{{- if not .Values.objectEncryption.existingSecret }}
+
+INSTALL KEY
+  The tenants' stored files (failed-log copies, run results, the files the
+  worker stages) are encrypted with the install key in the Secret
+  {{ include "continuo.objectEncryptionSecretName" . }}, which the chart
+  generated and keeps on uninstall. Back it up: the files open only with it.
+{{- end }}
+
 {{- if .Release.IsUpgrade }}
 
 UPGRADE NOTES

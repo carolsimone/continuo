@@ -318,6 +318,135 @@ var WorkerQuery_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	StoredFileQuery_ReadStoredFile_FullMethodName = "/execution.v1.StoredFileQuery/ReadStoredFile"
+)
+
+// StoredFileQueryClient is the client API for StoredFileQuery service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// StoredFileQuery reads the files continuo stores, for the ui: a failed
+// attempt's log copy, a release check leg's dbt log, a fix's edit and diff. It
+// is served on execution-controller's internal port, which no worker
+// reaches. A file in a tenant's sealed folder is opened with the tenant's key
+// (pkg/objectstore/sealed), so the ui holds no key and no S3 client.
+type StoredFileQueryClient interface {
+	// ReadStoredFile sends the file stored at key, a key in continuo's bucket
+	// (no s3:// address, so no other bucket is read), as chunks of its bytes; a
+	// file of no bytes sends none. It answers NOT_FOUND for a key that holds no
+	// file, INVALID_ARGUMENT for an empty key, an address or a key that names no
+	// object, and DATA_LOSS for a file in a tenant's sealed folder that does not
+	// open with the tenant's key.
+	ReadStoredFile(ctx context.Context, in *ReadStoredFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadStoredFileChunk], error)
+}
+
+type storedFileQueryClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewStoredFileQueryClient(cc grpc.ClientConnInterface) StoredFileQueryClient {
+	return &storedFileQueryClient{cc}
+}
+
+func (c *storedFileQueryClient) ReadStoredFile(ctx context.Context, in *ReadStoredFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadStoredFileChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &StoredFileQuery_ServiceDesc.Streams[0], StoredFileQuery_ReadStoredFile_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReadStoredFileRequest, ReadStoredFileChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type StoredFileQuery_ReadStoredFileClient = grpc.ServerStreamingClient[ReadStoredFileChunk]
+
+// StoredFileQueryServer is the server API for StoredFileQuery service.
+// All implementations must embed UnimplementedStoredFileQueryServer
+// for forward compatibility.
+//
+// StoredFileQuery reads the files continuo stores, for the ui: a failed
+// attempt's log copy, a release check leg's dbt log, a fix's edit and diff. It
+// is served on execution-controller's internal port, which no worker
+// reaches. A file in a tenant's sealed folder is opened with the tenant's key
+// (pkg/objectstore/sealed), so the ui holds no key and no S3 client.
+type StoredFileQueryServer interface {
+	// ReadStoredFile sends the file stored at key, a key in continuo's bucket
+	// (no s3:// address, so no other bucket is read), as chunks of its bytes; a
+	// file of no bytes sends none. It answers NOT_FOUND for a key that holds no
+	// file, INVALID_ARGUMENT for an empty key, an address or a key that names no
+	// object, and DATA_LOSS for a file in a tenant's sealed folder that does not
+	// open with the tenant's key.
+	ReadStoredFile(*ReadStoredFileRequest, grpc.ServerStreamingServer[ReadStoredFileChunk]) error
+	mustEmbedUnimplementedStoredFileQueryServer()
+}
+
+// UnimplementedStoredFileQueryServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedStoredFileQueryServer struct{}
+
+func (UnimplementedStoredFileQueryServer) ReadStoredFile(*ReadStoredFileRequest, grpc.ServerStreamingServer[ReadStoredFileChunk]) error {
+	return status.Error(codes.Unimplemented, "method ReadStoredFile not implemented")
+}
+func (UnimplementedStoredFileQueryServer) mustEmbedUnimplementedStoredFileQueryServer() {}
+func (UnimplementedStoredFileQueryServer) testEmbeddedByValue()                         {}
+
+// UnsafeStoredFileQueryServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to StoredFileQueryServer will
+// result in compilation errors.
+type UnsafeStoredFileQueryServer interface {
+	mustEmbedUnimplementedStoredFileQueryServer()
+}
+
+func RegisterStoredFileQueryServer(s grpc.ServiceRegistrar, srv StoredFileQueryServer) {
+	// If the following call panics, it indicates UnimplementedStoredFileQueryServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&StoredFileQuery_ServiceDesc, srv)
+}
+
+func _StoredFileQuery_ReadStoredFile_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ReadStoredFileRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(StoredFileQueryServer).ReadStoredFile(m, &grpc.GenericServerStream[ReadStoredFileRequest, ReadStoredFileChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type StoredFileQuery_ReadStoredFileServer = grpc.ServerStreamingServer[ReadStoredFileChunk]
+
+// StoredFileQuery_ServiceDesc is the grpc.ServiceDesc for StoredFileQuery service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var StoredFileQuery_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "execution.v1.StoredFileQuery",
+	HandlerType: (*StoredFileQueryServer)(nil),
+	Methods:     []grpc.MethodDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "ReadStoredFile",
+			Handler:       _StoredFileQuery_ReadStoredFile_Handler,
+			ServerStreams: true,
+		},
+	},
+	Metadata: "proto/execution/v1/execution.proto",
+}
+
+const (
 	FailedLogErasure_EraseTenant_FullMethodName     = "/execution.v1.FailedLogErasure/EraseTenant"
 	FailedLogErasure_EraseAttempts_FullMethodName   = "/execution.v1.FailedLogErasure/EraseAttempts"
 	FailedLogErasure_ErasePrecedents_FullMethodName = "/execution.v1.FailedLogErasure/ErasePrecedents"

@@ -1,0 +1,114 @@
+package internalgrpc_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+
+	"github.com/carolsimone/continuo/execution-controller/adapters/internalgrpc"
+	s3adapter "github.com/carolsimone/continuo/execution-controller/adapters/s3"
+	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
+	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/objectstore/objectstoretest"
+	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
+)
+
+// storedFilesPort serves the internal port's stored-file reads over the
+// sealed store execution-controller keeps its files in, here over a store in
+// memory, with a client of it.
+type storedFilesPort struct {
+	files   *sealed.Store
+	objects *objectstoretest.Memory
+	client  executionv1.StoredFileQueryClient
+}
+
+func newStoredFilesPort(t *testing.T) *storedFilesPort {
+	t.Helper()
+	keys, err := sealed.NewKeys(bytes.Repeat([]byte{9}, 32))
+	require.NoError(t, err)
+	p := &storedFilesPort{objects: objectstoretest.NewMemory("continuo")}
+	p.files = sealed.NewStore(p.objects, keys)
+	srv, err := internalgrpc.NewServer("127.0.0.1:0", statuses{}, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		internalgrpc.WithStoredFiles(s3adapter.NewFileStore(p.files)))
+	require.NoError(t, err)
+	go func() { _ = srv.Start() }()
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+	p.client = executionv1.NewStoredFileQueryClient(dialInternal(t, srv.Addr()))
+	return p
+}
+
+// read is the file the port sends for key, or the call's error.
+func (p *storedFilesPort) read(t *testing.T, key string) ([]byte, error) {
+	t.Helper()
+	stream, err := p.client.ReadStoredFile(context.Background(), &executionv1.ReadStoredFileRequest{Key: key})
+	require.NoError(t, err)
+	var got []byte
+	for {
+		chunk, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return got, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		got = append(got, chunk.GetData()...)
+	}
+}
+
+// The ui reads a failed log stored sealed in its tenant's folder as its text,
+// larger than one message included, and one of agent-remediation's own
+// artifacts, kept plain, as it is.
+func TestTheUiReadsAStoredFileAsItsText(t *testing.T) {
+	p := newStoredFilesPort(t)
+	ctx := context.Background()
+	logKey := "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d1.log"
+	log := bytes.Repeat([]byte("Database Error in model fct_orders: relation analytics.orders does not exist\n"), 100_000)
+	require.NoError(t, p.files.Put(ctx, objectstore.Ref{Key: logKey}, log, "text/plain"))
+	diffKey := "remediation/rel-1/try-1/model.sales.fct_orders.diff"
+	require.NoError(t, p.files.Put(ctx, objectstore.Ref{Key: diffKey}, []byte("-select 1\n+select 2\n"), "text/plain"))
+
+	got, err := p.read(t, logKey)
+	require.NoError(t, err)
+	assert.Equal(t, log, got, "the sealed log reads as its text")
+	got, err = p.read(t, diffKey)
+	require.NoError(t, err)
+	assert.Equal(t, "-select 1\n+select 2\n", string(got), "a plain artifact reads as it is")
+}
+
+// A key that holds no file is NOT_FOUND, an empty key or an address is
+// INVALID_ARGUMENT, and a file in a tenant's sealed folder that does not open
+// is DATA_LOSS.
+func TestTheUiIsToldWhyAStoredFileCannotBeRead(t *testing.T) {
+	p := newStoredFilesPort(t)
+	plainAtSealedKey := "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d2.log"
+	require.NoError(t, p.objects.Put(context.Background(), objectstore.Ref{Key: plainAtSealedKey}, []byte("plain text"), "text/plain"))
+
+	for key, want := range map[string]codes.Code{
+		"tenants/acme/logs/task-executions/sales/analytics/fct_orders/missing.log": codes.NotFound,
+		"":                         codes.InvalidArgument,
+		"s3://other-bucket/secret": codes.InvalidArgument,
+		plainAtSealedKey:           codes.DataLoss,
+	} {
+		_, err := p.read(t, key)
+		assert.Equal(t, want, status.Code(err), "%q: %v", key, err)
+	}
+}
+
+// dialInternal is a client connection to the internal port at addr.
+func dialInternal(t *testing.T, addr string) *grpc.ClientConn {
+	t.Helper()
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}

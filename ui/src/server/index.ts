@@ -12,7 +12,6 @@ import { resolveGithubAppCommitAuthorResolver } from './github/commit-author';
 import { normalizePemPrivateKey } from './github/private-key';
 import { githubWebBaseUrl } from './github/web-base';
 import { createApp } from './app';
-import { assertS3Config } from './clients/s3';
 import { chatRoute } from './ws/chat';
 import { attemptOutputRoute } from './ws/attempt-output';
 import { attachWebSockets, type WsRoute } from './ws/upgrade';
@@ -49,10 +48,6 @@ async function main() {
   const authConfig = loadAuthConfig(process.env);
   const ciAuth = loadCiAuthConfig(process.env, authConfig.mode);
   const auth = await buildAuth(authConfig, ciAuth);
-
-  // Fail fast on missing S3 credentials too: without this the first log fetch
-  // would fail mid-request instead of the misconfiguration surfacing at boot.
-  assertS3Config();
 
   const client = createGrpcClient(RUN_CONTROLLER_GRPC_ADDR);
   const graphClient = createGrpcGraphClient(CATALOG_GRPC_ADDR);

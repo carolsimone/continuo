@@ -124,4 +124,40 @@ describe('proto wire: execution.proto', () => {
     expect(run, 'missing rpc method: RunWorkerChecks').toBeTruthy();
     expect(run.requestDeserialize(run.requestSerialize({ tenant_id: 'acme', worker_id: 'edge-1' }))).toMatchObject({ tenant_id: 'acme', worker_id: 'edge-1' });
   });
+
+  // A stored file reaches the routes as its text, put together from the
+  // chunks execution-controller sends, and a file it does not hold rejects
+  // with the call's status.
+  it('reads a stored file sent in chunks, and rejects a missing one with its status', async () => {
+    const PROTO_DIR = path.join(process.cwd(), 'proto');
+    const def = protoLoader.loadSync(path.join(PROTO_DIR, 'execution/v1/execution.proto'), {
+      keepCase: true, longs: String, enums: String, defaults: true, oneofs: true, includeDirs: [PROTO_DIR],
+    });
+    const pkg = grpc.loadPackageDefinition(def) as any;
+    const server = new grpc.Server();
+    const keys: string[] = [];
+    server.addService(pkg.execution.v1.StoredFileQuery.service, {
+      readStoredFile: (call: any) => {
+        keys.push(call.request.key);
+        if (call.request.key === 'tenants/default/logs/missing.log') {
+          call.emit('error', { code: grpc.status.NOT_FOUND, details: 'no file is stored there' });
+          return;
+        }
+        call.write({ data: Buffer.from('Database Error in model ') });
+        call.write({ data: Buffer.from('fct_orders\n') });
+        call.end();
+      },
+    });
+    const port = await new Promise<number>((resolve, reject) =>
+      server.bindAsync('127.0.0.1:0', grpc.ServerCredentials.createInsecure(), (err, p) => (err ? reject(err) : resolve(p))),
+    );
+    try {
+      const client = createExecutionClient(`127.0.0.1:${port}`);
+      await expect(client.readStoredFile('tenants/default/logs/d1.log')).resolves.toBe('Database Error in model fct_orders\n');
+      await expect(client.readStoredFile('tenants/default/logs/missing.log')).rejects.toMatchObject({ code: grpc.status.NOT_FOUND });
+      expect(keys).toEqual(['tenants/default/logs/d1.log', 'tenants/default/logs/missing.log']);
+    } finally {
+      server.forceShutdown();
+    }
+  });
 });

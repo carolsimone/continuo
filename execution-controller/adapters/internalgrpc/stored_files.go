@@ -1,0 +1,69 @@
+package internalgrpc
+
+import (
+	"errors"
+	"io"
+	"strings"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
+)
+
+// storedFileChunkBytes is the most bytes of a stored file one message
+// carries, well under maxMessageBytes.
+const storedFileChunkBytes = 1 << 20
+
+// WithStoredFiles makes the port serve reads of the files continuo stores
+// (ReadStoredFile) through files, the store execution-controller keeps them
+// in, which opens a file of a tenant's sealed folder with the tenant's key.
+// Without it ReadStoredFile is UNIMPLEMENTED.
+func WithStoredFiles(files ports.FileStore) Option {
+	return func(s *Server) { s.files = files }
+}
+
+// ReadStoredFile implements executionv1.StoredFileQueryServer: it sends the
+// file at the key in continuo's bucket, a chunk at a time, opened with its
+// tenant's key when it sits in a sealed folder.
+func (s *Server) ReadStoredFile(req *executionv1.ReadStoredFileRequest, stream executionv1.StoredFileQuery_ReadStoredFileServer) error {
+	if s.files == nil {
+		return status.Error(codes.Unimplemented, "this port reads no stored files")
+	}
+	key := req.GetKey()
+	if key == "" || strings.Contains(key, "://") {
+		return status.Error(codes.InvalidArgument, "the key is a key in continuo's bucket, not empty and no address")
+	}
+	body, err := s.files.Open(stream.Context(), key)
+	switch {
+	case errors.Is(err, ports.ErrFileNotStored):
+		return status.Errorf(codes.NotFound, "no file is stored at %s", key)
+	case errors.Is(err, ports.ErrFileLocationInvalid):
+		return status.Errorf(codes.InvalidArgument, "%s names no object", key)
+	case err != nil:
+		s.logger.Error("Opening a stored file for the ui failed", "key", key, "error", err)
+		return status.Error(codes.Unavailable, "execution-controller could not read the file; read it again")
+	}
+	defer func() { _ = body.Close() }()
+	buf := make([]byte, storedFileChunkBytes)
+	for {
+		n, readErr := io.ReadFull(body, buf)
+		if n > 0 {
+			if err := stream.Send(&executionv1.ReadStoredFileChunk{Data: buf[:n]}); err != nil {
+				return err
+			}
+		}
+		switch {
+		case errors.Is(readErr, io.EOF), errors.Is(readErr, io.ErrUnexpectedEOF):
+			return nil
+		case errors.Is(readErr, sealed.ErrUnreadable):
+			s.logger.Error("A stored file does not open with its tenant's key", "key", key, "error", readErr)
+			return status.Errorf(codes.DataLoss, "%s does not open with its tenant's key", key)
+		case readErr != nil:
+			s.logger.Error("Reading a stored file for the ui failed", "key", key, "error", readErr)
+			return status.Error(codes.Unavailable, "execution-controller could not read the file; read it again")
+		}
+	}
+}

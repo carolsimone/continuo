@@ -231,6 +231,31 @@ message ReadLogHeader {
   bool complete = 4;
 }
 
+// StoredFileQuery reads the files continuo stores, for the ui: a failed
+// attempt's log copy, a release check leg's dbt log, a fix's edit and diff. It
+// is served on execution-controller's internal port, which no worker
+// reaches. A file in a tenant's sealed folder is opened with the tenant's key
+// (pkg/objectstore/sealed), so the ui holds no key and no S3 client.
+service StoredFileQuery {
+  // ReadStoredFile sends the file stored at key, a key in continuo's bucket
+  // (no s3:// address, so no other bucket is read), as chunks of its bytes; a
+  // file of no bytes sends none. It answers NOT_FOUND for a key that holds no
+  // file, INVALID_ARGUMENT for an empty key, an address or a key that names no
+  // object, and DATA_LOSS for a file in a tenant's sealed folder that does not
+  // open with the tenant's key.
+  rpc ReadStoredFile(ReadStoredFileRequest) returns (stream ReadStoredFileChunk);
+}
+
+// ReadStoredFileRequest names the file to read.
+message ReadStoredFileRequest {
+  string key = 1;
+}
+
+// ReadStoredFileChunk is the next part of the file's bytes.
+message ReadStoredFileChunk {
+  bytes data = 1;
+}
+
 // FailedLogErasure removes, for good, failed-log copies and the failure
 // messages and failure lines taken from them (failed-log erasure): every one
 // of the caller's tenant, or those of the attempts or failure precedents an

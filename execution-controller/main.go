@@ -518,7 +518,10 @@ func main() {
 	// The files the workers' Jobs read and write: the worker asks for each
 	// input and hands over each output by the id its Run's recipe gives it,
 	// and only execution-controller knows where each one is stored.
-	workerFiles := workerfiles.New(workerfiles.Deps{NewUoW: uowFactory, Store: s3adapter.NewFileStore(tenantFiles), Logger: logger})
+	// One file store serves the workers' files and the ui's reads of stored
+	// files, so the archive memory budget it holds is one.
+	fileStore := s3adapter.NewFileStore(tenantFiles)
+	workerFiles := workerfiles.New(workerfiles.Deps{NewUoW: uowFactory, Store: fileStore, Logger: logger})
 	workerRegistrar := workerconn.NewRegistrar(workerPort.Tokens, workerPort.Authority, workerConnections, workerCertificateLifetime)
 	// The live buffer has a Redis client of its own: a watch's read waits on
 	// its connection for the next entry, which must never hold a connection
@@ -644,7 +647,7 @@ func main() {
 	})
 	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger,
 		internalgrpc.WithLiveOutput(liveOutput), internalgrpc.WithLogReads(logReads), internalgrpc.WithCheckRequests(workerCheckRequests),
-		internalgrpc.WithFailedLogErasure(failedLogErasure))
+		internalgrpc.WithFailedLogErasure(failedLogErasure), internalgrpc.WithStoredFiles(fileStore))
 	if err != nil {
 		logger.Error("Failed to open the internal port", "port", cfg.InternalGRPCPort, "error", err)
 		os.Exit(1)

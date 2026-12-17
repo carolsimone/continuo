@@ -1,40 +1,47 @@
 import request from 'supertest';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import express from 'express';
-
-vi.mock('../../src/server/clients/s3', () => ({
-  getLogObject: vi.fn(),
-}));
-
-import { getLogObject } from '../../src/server/clients/s3';
+import * as grpc from '@grpc/grpc-js';
 import { createAttemptsRouter } from '../../src/server/routes/attempts';
 
-const app = express();
-app.use('/api/attempts', createAttemptsRouter());
+// appReading serves the attempts routes with readStoredFile as
+// execution-controller's ReadStoredFile.
+function appReading(readStoredFile?: (key: string) => Promise<string>) {
+  const app = express();
+  app.use('/api/attempts', createAttemptsRouter(undefined, readStoredFile));
+  return app;
+}
 
 describe('GET /api/attempts/:id/logs', () => {
-  beforeEach(() => {
-    vi.resetAllMocks();
-  });
-
   it('returns 400 when key param is missing', async () => {
-    const res = await request(app).get('/api/attempts/some-id/logs');
+    const res = await request(appReading(vi.fn())).get('/api/attempts/some-id/logs');
     expect(res.status).toBe(400);
   });
 
-  it('streams log content as text/plain', async () => {
-    (getLogObject as any).mockResolvedValue('FATAL: dbt model failed\nline 2');
-    const key = encodeURIComponent('logs/task-executions/svc/sc/tbl/uuid.log');
-    const res = await request(app).get(`/api/attempts/some-id/logs?key=${key}`);
+  it('sends the log copy execution-controller reads as text/plain, by its key', async () => {
+    const readStoredFile = vi.fn().mockResolvedValue('FATAL: dbt model failed\nline 2');
+    const key = encodeURIComponent('s3://continuo/tenants/default/logs/task-executions/svc/sc/tbl/uuid.log');
+    const res = await request(appReading(readStoredFile)).get(`/api/attempts/some-id/logs?key=${key}`);
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/text\/plain/);
     expect(res.text).toContain('FATAL: dbt model failed');
-    expect(getLogObject).toHaveBeenCalledWith('logs/task-executions/svc/sc/tbl/uuid.log');
+    expect(readStoredFile).toHaveBeenCalledWith('tenants/default/logs/task-executions/svc/sc/tbl/uuid.log');
   });
 
-  it('returns 502 when S3 fetch fails', async () => {
-    (getLogObject as any).mockRejectedValue(new Error('NoSuchKey'));
-    const res = await request(app).get('/api/attempts/id/logs?key=some/key.log');
+  it('returns 404 for a log execution-controller holds no file for', async () => {
+    const readStoredFile = vi.fn().mockRejectedValue(Object.assign(new Error('no file'), { code: grpc.status.NOT_FOUND }));
+    const res = await request(appReading(readStoredFile)).get('/api/attempts/id/logs?key=some/key.log');
+    expect(res.status).toBe(404);
+  });
+
+  it('returns 502 when the read fails otherwise', async () => {
+    const readStoredFile = vi.fn().mockRejectedValue(Object.assign(new Error('does not open'), { code: grpc.status.DATA_LOSS }));
+    const res = await request(appReading(readStoredFile)).get('/api/attempts/id/logs?key=some/key.log');
     expect(res.status).toBe(502);
+  });
+
+  it('returns 503 without execution-controller to read through', async () => {
+    const res = await request(appReading()).get('/api/attempts/id/logs?key=some/key.log');
+    expect(res.status).toBe(503);
   });
 });

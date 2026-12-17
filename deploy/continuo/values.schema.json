@@ -337,6 +337,16 @@
       }
     },
 
+    "objectEncryption": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The install key every tenant's sealed files are keyed from, which reaches execution-controller, remediation, agent-remediation and topology-controller as OBJECT_ENCRYPTION_KEY. Empty existingSecret: the chart generates it on the first install, in the Secret <release>-object-encryption, and keeps it across upgrades and on uninstall.",
+      "properties": {
+        "existingSecret": {"type": "string", "description": "A Secret you manage that holds the key, standard base64 of 32 bytes, under existingSecretKey."},
+        "existingSecretKey": {"type": "string", "minLength": 1}
+      }
+    },
+
     "imagePullSecrets": {
       "$ref": "#/definitions/imagePullSecrets",
       "description": "Image pull secrets put on every ServiceAccount the chart creates. Install-time only."

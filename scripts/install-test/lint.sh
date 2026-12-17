@@ -1531,6 +1531,31 @@ for bad in execution.tenantQuotas.fileStreams=0 execution.tenantQuotas.fileStrea
     || { echo "FAIL: ${bad} failed the render without the chart's quota message:"; cat "${tmp}/quotas.err"; exit 1; }
 done
 
+# objectEncryption: with no existingSecret the chart generates the install key
+# (standard base64 of 32 bytes) in a Secret it keeps on uninstall; with one, it
+# renders none and reads the named Secret. Either way the key reaches exactly
+# the four components that seal or open the tenants' files, and the ui, which
+# reads them through execution-controller, gets no S3 credentials.
+echo "--- objectEncryption: the install key reaches the four components that seal files, from a kept Secret or the operator's"
+consumers_of() { awk '/^kind: Deployment/{d=1} /^  name: /{if(d){name=$2; d=0}} /name: OBJECT_ENCRYPTION_KEY$/{print name}' "$1" | sort | tr '\n' ' '; }
+want_consumers="agent-remediation execution-controller remediation topology-controller "
+[ "$(consumers_of "${tmp}/defaults.yaml")" = "$want_consumers" ] \
+  || { echo "FAIL: OBJECT_ENCRYPTION_KEY reaches $(consumers_of "${tmp}/defaults.yaml"), not ${want_consumers}"; exit 1; }
+awk '/^kind: Secret/{s=1} s&&/name: continuo-object-encryption$/{f=1} f&&/helm.sh\/resource-policy: keep/{k=1} f&&/object-encryption-key:/{print $2; exit} /^---/{s=0}' "${tmp}/defaults.yaml" > "${tmp}/object-key"
+[ -s "${tmp}/object-key" ] && [ "$(tr -d '"' < "${tmp}/object-key" | base64 -d 2>/dev/null | wc -c | tr -d ' ')" = 32 ] \
+  || { echo "FAIL: the default render generates no install key of 32 bytes in continuo-object-encryption"; exit 1; }
+grep -B12 'object-encryption-key:' "${tmp}/defaults.yaml" | grep -q 'helm.sh/resource-policy: keep' \
+  || { echo "FAIL: the generated install key's Secret is not kept on uninstall"; exit 1; }
+awk '/^kind: Deployment/{d=1} /^  name: /{if(d){name=$2; d=0}} name=="ui"&&/name: AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)$/{print}' "${tmp}/defaults.yaml" | grep -q . \
+  && { echo "FAIL: the ui gets S3 credentials, though it reads stored files through execution-controller"; exit 1; }
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set objectEncryption.existingSecret=my-object-key \
+  --set objectEncryption.existingSecretKey=key > "${tmp}/object-key-existing.yaml"
+grep -q 'name: continuo-object-encryption$' "${tmp}/object-key-existing.yaml" \
+  && { echo "FAIL: an existingSecret still renders the generated install key's Secret"; exit 1; }
+[ "$(grep -A4 'name: OBJECT_ENCRYPTION_KEY$' "${tmp}/object-key-existing.yaml" | grep -c 'name: "my-object-key"')" = 4 ] \
+  && [ "$(grep -A4 'name: OBJECT_ENCRYPTION_KEY$' "${tmp}/object-key-existing.yaml" | grep -c 'key: "key"')" = 4 ] \
+  || { echo "FAIL: the four components do not read the install key from objectEncryption.existingSecret"; exit 1; }
+
 # execution.startTimeoutMinutes reaches execution-controller through the shared
 # ConfigMap in seconds; a value outside 1-120 fails the render, and values
 # without the key (as `helm upgrade --reuse-values` can produce) render the
