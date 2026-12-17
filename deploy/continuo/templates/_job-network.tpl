@@ -17,32 +17,37 @@ destination: those no pod reaches directly ("continuo.egress.neverDirect": the
 unspecified network, loopback, link-local, where cloud metadata services answer,
 169.254.169.254 among them, the other cloud metadata addresses and IPv4-mapped
 IPv6 addresses), and the NAT64 forms (64:ff9b::/96) of its IPv4 ranges. A JSON
-list of {cidr, what, except}. except is false for the IPv4-mapped range, which
-the chart refuses a destination inside but writes into no except list: a
-connection to such an address leaves the pod as IPv4, to the IPv4 address it
-stands for, which the IPv4 ranges here cut, and the API server refuses an
-IPv4-mapped range in an except list. */}}
+list of {cidr, what}. */}}
 {{- define "continuo.jobNetwork.never" -}}
-{{- $out := list -}}
-{{- range include "continuo.egress.neverDirect" . | fromJsonArray -}}
-{{- $out = append $out (dict "cidr" .cidr "what" .what "except" (ne .cidr "::ffff:0:0/96")) -}}
-{{- end -}}
-{{- range list
+{{- concat (include "continuo.egress.neverDirect" . | fromJsonArray) (list
     (dict "cidr" "64:ff9b::/104" "what" "NAT64 of the unspecified network")
     (dict "cidr" "64:ff9b::7f00:0/104" "what" "NAT64 of loopback")
     (dict "cidr" "64:ff9b::a9fe:0/112" "what" "NAT64 of link-local, where cloud metadata services answer")
     (dict "cidr" "64:ff9b::6464:64c8/128" "what" "NAT64 of a cloud metadata address")
-    (dict "cidr" "64:ff9b::a83f:8110/128" "what" "NAT64 of a cloud metadata address") -}}
-{{- $out = append $out (set . "except" true) -}}
+    (dict "cidr" "64:ff9b::a83f:8110/128" "what" "NAT64 of a cloud metadata address"))
+  | toJson -}}
 {{- end -}}
-{{- $out | toJson -}}
+
+{{/* "true" when a range parsed by "continuo.egress.parseCidr" lies inside the
+IPv4-mapped range ::ffff:0:0/96. Its addresses stand for IPv4 ones: a
+connection to such an address leaves the pod as IPv4, to the IPv4 address it
+stands for, and the API server takes such a range in no except list.
+Call: include "continuo.jobNetwork.ipv4Mapped" $parsed */}}
+{{- define "continuo.jobNetwork.ipv4Mapped" -}}
+{{- $mapped := include "continuo.egress.parseCidr" "::ffff:0:0/96" | fromJson -}}
+{{- if and (include "continuo.egress.cidrsOverlap" (dict "a" . "b" $mapped)) (ge (int .prefix) 96) -}}true{{- end -}}
 {{- end -}}
 
 {{/* The ranges the chart cuts out of every cidr destination, as a JSON list of
-{cidr, what, except, parsed}: "continuo.jobNetwork.never" and each range of
-networkPolicy.jobs.apiServerAddresses. The render fails, naming the entry, on
-an address that is not a range by the rules of "continuo.egress.parseCidr",
-and on an IPv4-mapped one, which no except list may hold. */}}
+{cidr, what, inExcept, parsed}: "continuo.jobNetwork.never" and each range of
+networkPolicy.jobs.apiServerAddresses, an IPv4 one with its NAT64 form
+("continuo.jobNetwork.nat64"), through which a pod on a cluster with NAT64
+reaches it. inExcept is false for the IPv4-mapped
+range ("continuo.jobNetwork.ipv4Mapped"): the chart refuses a destination
+inside it but writes it into no except list, and the IPv4 ranges here cut the
+addresses it stands for. The render fails, naming the entry, on an address
+that is not a range by the rules of "continuo.egress.parseCidr", and on one
+inside the IPv4-mapped range, which no except list may hold. */}}
 {{- define "continuo.jobNetwork.cut" -}}
 {{- $jobs := (.Values.networkPolicy | default dict).jobs | default dict -}}
 {{- $servers := $jobs.apiServerAddresses | default list -}}
@@ -51,20 +56,42 @@ and on an IPv4-mapped one, which no except list may hold. */}}
 {{- end -}}
 {{- $out := list -}}
 {{- range include "continuo.jobNetwork.never" . | fromJsonArray -}}
-{{- $out = append $out (set . "parsed" (include "continuo.egress.parseCidr" .cidr | fromJson)) -}}
+{{- $c := include "continuo.egress.parseCidr" .cidr | fromJson -}}
+{{- $out = append $out (dict "cidr" .cidr "what" .what "inExcept" (not (include "continuo.jobNetwork.ipv4Mapped" $c)) "parsed" $c) -}}
 {{- end -}}
-{{- $mapped := include "continuo.egress.parseCidr" "::ffff:0:0/96" | fromJson -}}
 {{- range $server := $servers -}}
 {{- $c := include "continuo.egress.parseCidr" $server | fromJson -}}
 {{- if $c.problem -}}
 {{- fail (printf "networkPolicy.jobs.apiServerAddresses entry %q %s; write each address of the API server as a range such as 172.20.0.10/32" (toString $server) $c.problem) -}}
 {{- end -}}
-{{- if include "continuo.egress.cidrsOverlap" (dict "a" $c "b" $mapped) -}}
+{{- if include "continuo.jobNetwork.ipv4Mapped" $c -}}
 {{- fail (printf "networkPolicy.jobs.apiServerAddresses entry %q is an IPv4-mapped IPv6 address; write the IPv4 address itself, such as 172.20.0.10/32" (toString $server)) -}}
 {{- end -}}
-{{- $out = append $out (dict "cidr" (lower $server) "what" "an address of the Kubernetes API server (networkPolicy.jobs.apiServerAddresses)" "except" true "parsed" $c) -}}
+{{- $out = append $out (dict "cidr" (lower $server) "what" "an address of the Kubernetes API server (networkPolicy.jobs.apiServerAddresses)" "inExcept" true "parsed" $c) -}}
+{{- if eq (int $c.family) 4 -}}
+{{- $form := include "continuo.jobNetwork.nat64" $server -}}
+{{- $out = append $out (dict "cidr" $form "what" "the NAT64 form of an address of the Kubernetes API server (networkPolicy.jobs.apiServerAddresses)" "inExcept" true "parsed" (include "continuo.egress.parseCidr" $form | fromJson)) -}}
+{{- end -}}
 {{- end -}}
 {{- $out | toJson -}}
+{{- end -}}
+
+{{/* The NAT64 form of an IPv4 range written a.b.c.d/p, with no address bit set
+past p: the range of the well-known NAT64 prefix 64:ff9b::/96 that stands for
+its addresses, 64:ff9b::<a.b.c.d as two groups>/(96+p), in canonical form.
+Call: include "continuo.jobNetwork.nat64" "172.20.0.10/32" */}}
+{{- define "continuo.jobNetwork.nat64" -}}
+{{- $parts := splitList "/" . -}}
+{{- $o := splitList "." (first $parts) -}}
+{{- $hi := add (mul (atoi (index $o 0)) 256) (atoi (index $o 1)) -}}
+{{- $lo := add (mul (atoi (index $o 2)) 256) (atoi (index $o 3)) -}}
+{{- $address := "64:ff9b::" -}}
+{{- if $hi -}}
+{{- $address = printf "64:ff9b::%x:%x" $hi $lo -}}
+{{- else if $lo -}}
+{{- $address = printf "64:ff9b::%x" $lo -}}
+{{- end -}}
+{{- printf "%s/%d" $address (add 96 (atoi (last $parts))) -}}
 {{- end -}}
 
 {{/* The destinations of networkPolicy.jobs.destinations, checked and as the
@@ -125,7 +152,7 @@ Call: include "continuo.jobNetwork.destinations" $ | fromJsonArray */}}
 {{- if le (int .parsed.prefix) (int $c.prefix) -}}
 {{- fail (printf "%s: its cidr %q lies inside %s (%s), which no Job pod may reach" $shown $entry.cidr .cidr .what) -}}
 {{- end -}}
-{{- if .except -}}
+{{- if .inExcept -}}
 {{- $except = append $except .cidr -}}
 {{- end -}}
 {{- end -}}

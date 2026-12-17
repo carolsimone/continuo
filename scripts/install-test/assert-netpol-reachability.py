@@ -42,7 +42,8 @@ policy in the render, a pod made to satisfy it.
     the worker's file port (WORKER_FILE_PORT), the bundled Postgres on 5432,
     and each destination of networkPolicy.jobs in the values given with
     --values: a cidr on its ports, less the ranges no Job pod may reach
-    (JOB_NEVER) and networkPolicy.jobs.apiServerAddresses, or the pods its
+    (JOB_NEVER) and networkPolicy.jobs.apiServerAddresses with the NAT64 form
+    of each IPv4 one (nat64), or the pods its
     namespace and podLabels name, on its ports; nothing else, so never the
     worker's status port, an API server address or a cloud metadata address.
     Every one of them runs under the same rules, so the worker's network
@@ -60,6 +61,11 @@ namespace and port in the facts above. An address whose host is an IP address
 one its NO_PROXY covers, because egress-proxy never admits an IP address.
 A pod is never matched by an ipBlock here, so a rule reaches pods only through
 its pod and namespace selectors.
+
+Every ipBlock of every NetworkPolicy in the render must be one the API server
+takes: a range, of no IPv4-mapped IPv6 address, each of its exceptions a
+strict subset of it (ipblock_failures), so a render the API server would
+refuse fails here before any cluster sees it.
 
 Usage: assert-netpol-reachability.py <rendered-manifest.yaml> [release-name]
            [--direct CIDR=PORT[,PORT...]]... [--values FILE]...
@@ -206,10 +212,12 @@ UNROUTED = [ipaddress.ip_network(n) for n in (
     "::/96", "::ffff:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001:db8::/32",
     "fe00::/9", "fec0::/10", "ff00::/8")]
 
-# The ranges no Job pod may reach, which the chart cuts out of every cidr
-# destination of networkPolicy.jobs: unspecified, loopback, link-local, the
+# The ranges no Job pod may reach: unspecified, loopback, link-local, the
 # cloud metadata addresses, IPv4-mapped IPv6 and the NAT64 forms of the IPv4
-# ones.
+# ones. The chart cuts each out of every cidr destination of
+# networkPolicy.jobs, but for IPv4-mapped IPv6, which the API server takes in
+# no except list: a connection to such an address leaves the pod as IPv4, to
+# the IPv4 address it stands for (Address), which the IPv4 ranges cut.
 JOB_NEVER = [ipaddress.ip_network(n) for n in (
     "0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "100.100.100.200/32", "168.63.129.16/32",
     "::/128", "::1/128", "fe80::/10", "fd00:ec2::/32", "fd20:ce::254/128", "::ffff:0:0/96",
@@ -251,10 +259,26 @@ class Address:
 
     def __init__(self, address):
         self.written = ipaddress.ip_address(address)
-        self.ip = getattr(self.written, "ipv4_mapped", None) or self.written
+        self.ip = ipv4_mapped(self.written) or self.written
 
     def __str__(self):
         return str(self.written)
+
+
+# The well-known NAT64 prefix (RFC 6052), under which a NAT64 gateway stands
+# for each IPv4 address with an IPv6 one.
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def nat64(net):
+    """The NAT64 form of an IPv4 range under the well-known prefix."""
+    return ipaddress.ip_network((int(NAT64.network_address) | int(net.network_address), 96 + net.prefixlen))
+
+
+def ipv4_mapped(address):
+    """The IPv4 address an IPv4-mapped IPv6 address (::ffff:a.b.c.d) stands
+    for; None for any other address."""
+    return getattr(address, "ipv4_mapped", None)
 
 
 def in_any(ip, networks):
@@ -499,7 +523,10 @@ class Facts:
         self.worker_status_port = int(worker_env.get("HTTP_PORT") or WORKER_STATUS_PORT)
         jobs = ((values or {}).get("networkPolicy") or {}).get("jobs") or {}
         self.job_destinations = [JobDestination(e) for e in jobs.get("destinations") or []]
-        self.api_servers = [ipaddress.ip_network(a) for a in jobs.get("apiServerAddresses") or []]
+        # The API server's addresses, and the NAT64 form of each IPv4 one,
+        # through which a pod on a cluster with NAT64 reaches it.
+        listed = [ipaddress.ip_network(a) for a in jobs.get("apiServerAddresses") or []]
+        self.api_servers = listed + [nat64(n) for n in listed if n.version == 4]
         self.ports = compute_probe_ports(self)
 
     def unproxied_addresses(self):
@@ -761,27 +788,37 @@ def ipblock_failures(docs):
                     if block is None:
                         continue
                     where = f"policy {name} {direction}[{i}].{peers_key}[{j}].ipBlock"
-                    try:
-                        cidr = ipaddress.ip_network(block["cidr"], strict=False)
-                    except ValueError as e:
-                        failures.append(f"{where}: cidr {block['cidr']!r} is no range ({e})")
+                    cidr, problem = taken_range(block["cidr"])
+                    if problem:
+                        failures.append(f'{where}: cidr "{block["cidr"]}" {problem}')
+                    if cidr is None:
                         continue
-                    if getattr(cidr.network_address, "ipv4_mapped", None) is not None:
-                        failures.append(f'{where}: cidr "{block["cidr"]}" is an IPv4-mapped IPv6 range, which the API '
-                                        "server refuses")
                     for k, written in enumerate(block.get("except") or []):
-                        try:
-                            ex = ipaddress.ip_network(written, strict=False)
-                        except ValueError as e:
-                            failures.append(f"{where}.except[{k}] {written!r} is no range ({e})")
-                            continue
-                        if getattr(ex.network_address, "ipv4_mapped", None) is not None:
-                            failures.append(f'{where}.except[{k}] "{written}" is an IPv4-mapped IPv6 range, which the '
-                                            "API server refuses")
-                        if ex.version != cidr.version or not ex.subnet_of(cidr) or ex.prefixlen <= cidr.prefixlen:
+                        ex, problem = taken_range(written)
+                        if problem:
+                            failures.append(f'{where}.except[{k}] "{written}" {problem}')
+                        if ex is not None and (ex.version != cidr.version or not ex.subnet_of(cidr)
+                                               or ex.prefixlen <= cidr.prefixlen):
                             failures.append(f'{where}.except[{k}] "{written}" is not a strict subset of the cidr '
                                             f'"{block["cidr"]}", which the API server refuses')
     return failures
+
+
+def taken_range(written):
+    """The range written, and why the API server refuses it as an ipBlock's
+    cidr or except, empty when it takes it: it is no range, has an address bit
+    set past its prefix length, has a prefix length with a leading zero, or is
+    an IPv4-mapped IPv6 range. The range is None when it is not one."""
+    _, _, length = str(written).rpartition("/")
+    if len(length) > 1 and length.startswith("0"):
+        return None, "has a prefix length with a leading zero, which the API server refuses"
+    try:
+        net = ipaddress.ip_network(written)
+    except ValueError as e:
+        return None, f"is no range the API server takes ({e})"
+    if ipv4_mapped(net.network_address) is not None:
+        return net, "is an IPv4-mapped IPv6 range, which the API server refuses"
+    return net, ""
 
 
 def job_pods(facts):

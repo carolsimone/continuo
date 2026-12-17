@@ -101,13 +101,14 @@ class JobPodsTest(unittest.TestCase):
         self.assertTrue(any("is refused, want allowed" in f and "app=warehouse" in f for f in got), got)
 
 
-# The IPv6 ranges the chart cuts out of a wide IPv6 destination: those no Job
-# pod may reach that the API server takes in an except list (it refuses an
-# IPv4-mapped range, which a connection never leaves a pod as).
+# The IPv6 ranges no Job pod may reach that an except list may hold: every
+# one but the IPv4-mapped range, which the API server takes in no except list
+# and which a connection never leaves a pod as.
 IPV6_CUT = ["::/128", "::1/128", "fe80::/10", "fd00:ec2::/32", "fd20:ce::254/128", "64:ff9b::/104",
             "64:ff9b::7f00:0/104", "64:ff9b::a9fe:0/112", "64:ff9b::6464:64c8/128", "64:ff9b::a83f:8110/128"]
 WIDE_BOTH = {"networkPolicy": {"jobs": {"destinations": [{"cidr": "0.0.0.0/0", "ports": [443]},
                                                          {"cidr": "::/0", "ports": [443]}]}}}
+WIDE_BOTH_API = {"networkPolicy": {"jobs": {**WIDE_BOTH["networkPolicy"]["jobs"], "apiServerAddresses": ["172.18.0.2/32"]}}}
 
 
 def https6(cut):
@@ -115,14 +116,28 @@ def https6(cut):
 
 
 class WideIPv6Test(unittest.TestCase):
-    def test_a_wide_ipv6_range_cut_as_the_chart_cuts_it_passes(self):
+    def test_a_wide_ipv6_range_with_every_range_no_job_pod_may_reach_cut_passes(self):
+        # Among the probes, ::ffff:169.254.169.254 leaves the pod as IPv4, to
+        # 169.254.169.254, which the IPv4 range's cut refuses, though the IPv6
+        # range cuts no IPv4-mapped address.
         self.assertEqual(failures(render([DNS, FILES, POSTGRES, https(), https6(IPV6_CUT)]), WIDE_BOTH), [])
 
-    def test_an_ipv4_mapped_address_is_judged_as_the_ipv4_address_it_stands_for(self):
-        # ::ffff:169.254.169.254 leaves the pod as IPv4 to 169.254.169.254,
-        # which the IPv4 range's cut refuses, whatever the IPv6 range admits.
-        got = failures(render([DNS, FILES, POSTGRES, https(), https6(IPV6_CUT)]), WIDE_BOTH)
-        self.assertFalse(any("::ffff:" in f for f in got), got)
+    def test_an_ipv4_mapped_address_goes_where_its_ipv4_address_goes(self):
+        # An IPv4 range that keeps link-local admits 169.254.169.254, and so
+        # ::ffff:169.254.169.254, whatever the IPv6 range cuts.
+        keeps = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["0.0.0.0/8", "127.0.0.0/8", "100.100.100.200/32",
+                                                                    "168.63.129.16/32"]}}],
+                 "ports": [{"protocol": "TCP", "port": 443}]}
+        got = failures(render([DNS, FILES, POSTGRES, keeps, https6(IPV6_CUT)]), WIDE_BOTH)
+        self.assertTrue(any("-> ::ffff:169.254.169.254:443 is allowed, want refused" in f for f in got), got)
+
+    def test_a_wide_ipv6_range_that_keeps_the_nat64_form_of_an_api_server_address_fails(self):
+        got = failures(render([DNS, FILES, POSTGRES, https("172.18.0.2/32"), https6(IPV6_CUT)]), WIDE_BOTH_API)
+        self.assertTrue(any("-> 64:ff9b::ac12:2:443 is allowed, want refused" in f for f in got), got)
+
+    def test_a_wide_ipv6_range_with_the_nat64_form_of_an_api_server_address_cut_passes(self):
+        cut = IPV6_CUT + ["64:ff9b::ac12:2/128"]
+        self.assertEqual(failures(render([DNS, FILES, POSTGRES, https("172.18.0.2/32"), https6(cut)]), WIDE_BOTH_API), [])
 
     def test_a_wide_ipv6_range_that_keeps_a_nat64_form_fails(self):
         cut = [c for c in IPV6_CUT if c != "64:ff9b::7f00:0/104"]
@@ -138,7 +153,7 @@ class IPBlockTest(unittest.TestCase):
         rule = {"to": [{"ipBlock": {"cidr": cidr, "except": list(excepts)}}], "ports": [{"protocol": "TCP", "port": 443}]}
         return checker.ipblock_failures(render([DNS, FILES, POSTGRES, rule]))
 
-    def test_the_blocks_the_chart_writes_pass(self):
+    def test_blocks_the_api_server_takes_pass(self):
         docs = render([DNS, FILES, POSTGRES, https("172.18.0.2/32"), https6(IPV6_CUT)])
         self.assertEqual(checker.ipblock_failures(docs), [])
 
@@ -157,6 +172,18 @@ class IPBlockTest(unittest.TestCase):
     def test_an_except_as_wide_as_its_cidr_fails(self):
         got = self.ipblock("10.0.0.0/8", "10.0.0.0/8")
         self.assertTrue(any("strict subset" in f for f in got), got)
+
+    def test_a_cidr_with_bits_past_its_prefix_length_fails(self):
+        got = self.ipblock("10.0.0.1/8")
+        self.assertTrue(any('"10.0.0.1/8"' in f and "host bits set" in f for f in got), got)
+
+    def test_an_except_with_bits_past_its_prefix_length_fails(self):
+        got = self.ipblock("10.0.0.0/8", "10.0.0.1/24")
+        self.assertTrue(any('"10.0.0.1/24"' in f and "host bits set" in f for f in got), got)
+
+    def test_a_prefix_length_with_a_leading_zero_fails(self):
+        got = self.ipblock("10.0.0.0/08")
+        self.assertTrue(any('"10.0.0.0/08"' in f and "leading zero" in f for f in got), got)
 
     def test_an_except_of_the_other_family_fails(self):
         got = self.ipblock("::/0", "10.0.0.0/8")

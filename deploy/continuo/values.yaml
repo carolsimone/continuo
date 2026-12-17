@@ -1154,17 +1154,18 @@ networkPolicy:
     # set past it; 0.0.0.0/0 and ::/0 stand for every address. The chart cuts
     # out of every cidr the unspecified, loopback and link-local ranges, the
     # cloud metadata addresses (169.254.169.254, 100.100.100.200,
-    # 168.63.129.16, fd00:ec2::/32, fd20:ce::254, and their NAT64 forms) and
-    # each range of apiServerAddresses that lies inside it, and fails the
-    # render on a cidr that lies wholly inside one of them or inside the
-    # IPv4-mapped range ::ffff:0:0/96 (write an IPv4 address as itself). A
-    # pod of the cluster is reached through podLabels or namespace, not a cidr:
-    # network plugins differ on whether a range admits a pod's address. A pod
-    # destination in the release namespace still needs its own ingress rule,
-    # since the chart denies ingress to every pod there. While the warehouse
-    # is anywhere but the bundled Postgres (postgresql.enabled false, or
-    # validation.engine not postgres), an empty list fails the render, since a
-    # Job pod could reach no warehouse.
+    # 168.63.129.16, fd00:ec2::/32, fd20:ce::254) and the ranges of
+    # apiServerAddresses that lie inside it, every IPv4 range with its NAT64
+    # form under 64:ff9b::/96. It fails the render on a cidr that lies wholly
+    # inside one of them or inside the IPv4-mapped range ::ffff:0:0/96 (write
+    # an IPv4 address as itself). The chart knows no other NAT64 prefix
+    # (deploy/JOB-NETWORK.md). A pod of the cluster is reached through
+    # podLabels or namespace, not a cidr: network plugins differ on whether a
+    # range admits a pod's address. A pod destination in the release namespace
+    # still needs its own ingress rule, since the chart denies ingress to every
+    # pod there. While the warehouse is anywhere but the bundled Postgres
+    # (postgresql.enabled false, or validation.engine not postgres), an empty
+    # list fails the render, since a Job pod could reach no warehouse.
     destinations: []
     # The Kubernetes API server's own addresses, each a range such as
     # 172.20.0.10/32: the addresses its EndpointSlice lists (kubectl get
@@ -1173,7 +1174,9 @@ networkPolicy:
     # NetworkPolicy judges a connection by the address a Service sends it to,
     # so the API server's Service address (such as 10.96.0.1) cuts nothing.
     # Needed only while a cidr destination holds the API server's address: the
-    # worker's network policy check then names the API server it reached.
+    # worker's network policy check then names the API server it reached. An
+    # IPv4-mapped IPv6 address (::ffff:a.b.c.d) fails the render: write the
+    # IPv4 address itself.
     apiServerAddresses: []
 
 egress:

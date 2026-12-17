@@ -97,8 +97,8 @@ type Service struct {
 	now        func() time.Time
 	// slots bounds the check Jobs that run at once.
 	slots chan struct{}
-	// runs are the start-up checks the service runs: every one its settings
-	// do not switch off.
+	// runs are the start-up checks the service runs, in vocabulary order:
+	// every one its settings do not switch off.
 	runs []model.WorkerCheck
 
 	mu      sync.Mutex
@@ -137,12 +137,6 @@ func switchedOff(cfg Config) []checks.Result {
 	return []checks.Result{checks.NetworkPolicyOff()}
 }
 
-// startUp are the start-up checks the service runs, in vocabulary order:
-// every one but the checks that are off.
-func (s *Service) startUp() []model.WorkerCheck {
-	return s.runs
-}
-
 // Board implements ports.StartUpChecks.
 func (s *Service) Board() checks.Board {
 	s.mu.Lock()
@@ -170,11 +164,11 @@ func (s *Service) Run(ctx context.Context) {
 	if err := s.jobs.DeleteCheckJobs(ctx); err != nil && ctx.Err() == nil {
 		s.logger.Warn("Deleting the check Jobs an earlier worker left failed; each ends at its own deadline", "error", err)
 	}
-	s.round(ctx, s.startUp())
+	s.round(ctx, s.runs)
 	close(s.first)
 	for {
 		board := s.Board()
-		wait, due := s.cfg.RecheckEvery, s.startUp()
+		wait, due := s.cfg.RecheckEvery, s.runs
 		if !board.Proven() {
 			wait, due = s.cfg.RetryEvery, board.Failed()
 		}
@@ -185,7 +179,7 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-s.again:
 			timer.Stop()
-			due = s.startUp()
+			due = s.runs
 			s.logger.Info("Running every start-up check again, as a person asked")
 		case <-timer.C:
 		}

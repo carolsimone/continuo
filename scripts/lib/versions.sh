@@ -6,8 +6,9 @@
 # server and etcd at these versions.
 # shellcheck disable=SC2034  # read by the scripts that source this file
 
-# The kind release setup.sh installs when kind is missing, or older than
-# KIND_MIN_FOR_NETWORK_POLICY.
+# The kind release setup.sh downloads when kind is missing, or older than
+# KIND_MIN_FOR_NETWORK_POLICY, on Linux and on a Mac without Homebrew; on a
+# Mac with Homebrew it installs or upgrades Homebrew's kind instead.
 KIND_VERSION="v0.30.0"
 # The oldest kind whose own network plugin, kindnet, enforces NetworkPolicy,
 # which the e2e worker's network policy check needs: on a cluster that

@@ -36,18 +36,21 @@ kind_too_old() {
 
 # Install kind if it is missing or older than KIND_MIN_FOR_NETWORK_POLICY
 if kind_too_old; then
-    echo "Installing kind ${KIND_VERSION}..."
     if [[ "$(uname)" == "Darwin" ]]; then
         if command -v brew &> /dev/null && brew list kind &> /dev/null; then
+            echo "Upgrading Homebrew's kind..."
             brew upgrade kind
         elif command -v brew &> /dev/null; then
+            echo "Installing Homebrew's kind..."
             brew install kind
         else
+            echo "Installing kind ${KIND_VERSION}..."
             sudo curl -Lo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-darwin-arm64
             sudo chmod +x /usr/local/bin/kind
         fi
     else
         # Linux (CI runners, etc.)
+        echo "Installing kind ${KIND_VERSION}..."
         case "$(uname -m)" in
             aarch64|arm64) kind_arch=arm64 ;;
             *) kind_arch=amd64 ;;

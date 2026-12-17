@@ -359,8 +359,9 @@ func TestTheNetworkPolicyCheckOffNeverRunsAndNeverKeepsTheWorkerFromWork(t *test
 	r.run(t)
 	r.firstRun(t)
 	r.s.RunAgain()
-	// The images check runs a Job in every round: three rounds after the
-	// first, a person's among them, have ended once it ran four times.
+	// The images check starts a Job in every round, and the rounds run one
+	// after another: once it started four times, two rounds after the first,
+	// a person's among them, have ended.
 	require.Eventually(t, func() bool {
 		rounds := 0
 		for _, ran := range r.jobs.Ran() {
