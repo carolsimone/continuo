@@ -188,7 +188,7 @@ jobs:
         run: helm registry login ghcr.io -u "$HELM_USER" --password-stdin <<< "$HELM_PASSWORD"
 
       # Each chart is pinned, packaged and checked before either is pushed, so
-      # a release publishes both charts or neither.
+      # a chart that fails its check stops the release with neither published.
       - name: Record the digest of every continuo image in each chart
         env:
           OWNER: ${{ github.repository_owner }}

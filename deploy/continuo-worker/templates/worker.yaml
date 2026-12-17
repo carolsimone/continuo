@@ -37,6 +37,10 @@ data:
 {{- if eq (include "continuo.jobNetwork.enabled" .) "true" }}
 ---
 {{ include "continuo.objects.jobNetwork" . }}
+{{- with include "continuo.objects.metricsScrape" . }}
+---
+{{ . }}
+{{- end }}
 {{- end }}
 {{- if eq (include "continuo.worker.admissionPolicyInstalled" .) "true" }}
 ---

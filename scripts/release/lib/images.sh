@@ -28,18 +28,24 @@ supported_engines(){
 }
 
 # render_chart CHART [ENGINE] renders CHART as `helm install` would with its
-# defaults, plus, for a chart whose values leave out what every install sets
-# (deploy/continuo-worker), its example values (values.example.yaml). With
-# ENGINE it renders for that warehouse engine, with a destination of the Job
-# network policy (networkPolicy.jobs.destinations), which a warehouse outside
-# the chart needs, and, in the chart continuo, without the warehouse Secret it
-# builds for its bundled Postgres alone (validation.createWarehouseSecret).
+# defaults, by the chart's name (Chart.yaml): continuo-worker with its
+# example values (values.example.yaml) too, since its own values leave out
+# what every install sets. With ENGINE it renders for that warehouse engine,
+# with a destination of the Job network policy (networkPolicy.jobs.destinations),
+# which a warehouse outside the chart needs, and, for continuo, without the
+# warehouse Secret it builds for its bundled Postgres alone
+# (validation.createWarehouseSecret).
 render_chart(){
-  local chart=$1 eng=${2:-} args=()
-  if [ -f "$chart/values.example.yaml" ]; then args+=(-f "$chart/values.example.yaml"); fi
+  local chart=$1 eng=${2:-} name args=()
+  name="$(awk '$1 == "name:" { print $2; exit }' "$chart/Chart.yaml")"
+  case "$name" in
+    continuo-worker) args+=(-f "$chart/values.example.yaml") ;;
+    continuo) ;;
+    *) echo "ERROR: render_chart knows no chart named '${name}' ($chart/Chart.yaml)" >&2; return 1 ;;
+  esac
   if [ -n "$eng" ]; then
     args+=(--set "validation.engine=${eng}" --set-json 'networkPolicy.jobs.destinations=[{"cidr":"10.0.0.0/8","ports":[443]}]')
-    if grep -qE '^  createWarehouseSecret:' "$chart/values.yaml"; then args+=(--set validation.createWarehouseSecret=false); fi
+    if [ "$name" = continuo ]; then args+=(--set validation.createWarehouseSecret=false); fi
   fi
   helm template continuo "$chart" ${args[@]+"${args[@]}"}
 }

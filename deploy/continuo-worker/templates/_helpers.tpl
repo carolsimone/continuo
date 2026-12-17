@@ -19,9 +19,7 @@ prefix fails the render: a python-api node's data contract may name any
 Secret that starts with it. */}}
 {{- define "continuo.fullname" -}}
 {{- $name := default .Release.Name .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
-{{- if or (eq $name "continuo-api") (hasPrefix "continuo-api-" $name) -}}
-{{- fail (printf "the chart fullname %q (the release name, or fullnameOverride) is inside the reserved \"continuo-api-\" prefix: every Secret the chart creates is named <fullname>-<suffix>, and a python-api node's data contract may name any Secret starting with \"continuo-api-\", so it could receive the worker's registration token. Choose a release name or fullnameOverride that neither equals \"continuo-api\" nor starts with \"continuo-api-\"." $name) -}}
-{{- end -}}
+{{- include "continuo.assertFullnameOutsideApiPrefix" (dict "name" $name "holds" "the worker's registration token") -}}
 {{- $name -}}
 {{- end -}}
 
@@ -102,35 +100,20 @@ none, so worker.logBucket.bucket is required. */}}
 {{- define "continuo.worker.installBucketProjection" -}}
 {{- end -}}
 
-{{/* The Job ServiceAccount (worker.jobServiceAccount), as JSON: its name
-(continuo-job when unset), annotations, the pull secrets it carries
-(worker.jobServiceAccount.imagePullSecrets when set, else the top-level
-imagePullSecrets) and the setting that sets it. The name may not be the
-namespace's default ServiceAccount or the worker's own. */}}
+{{/* The Job ServiceAccount (worker.jobServiceAccount), as JSON
+(continuo.jobServiceAccountOf). It may not be the worker's own ServiceAccount
+either. */}}
 {{- define "continuo.worker.jobServiceAccount" -}}
-{{- $cfg := dig "jobServiceAccount" dict (.Values.worker | default dict) | default dict -}}
-{{- $name := $cfg.name | default "continuo-job" -}}
-{{- if has $name (list "default" "worker") -}}
-{{- fail (printf "worker.jobServiceAccount.name=%q names a ServiceAccount the chart cannot create for Job pods (the namespace's default, or the worker's own): choose a name of its own (unset is continuo-job)" $name) -}}
+{{- $sa := include "continuo.jobServiceAccountOf" (dict "root" . "cfg" (dig "jobServiceAccount" dict (.Values.worker | default dict)) "setting" "worker.jobServiceAccount") | fromJson -}}
+{{- if eq $sa.name "worker" -}}
+{{- fail "worker.jobServiceAccount.name=\"worker\" names the worker's own ServiceAccount, which holds its Role: Job pods would run with the worker's rights. Choose a name of its own (unset is continuo-job)" -}}
 {{- end -}}
-{{- $pullSecrets := .Values.imagePullSecrets | default list -}}
-{{- if hasKey $cfg "imagePullSecrets" -}}
-{{- $pullSecrets = $cfg.imagePullSecrets | default list -}}
-{{- end -}}
-{{- dict "name" $name "annotations" ($cfg.annotations | default dict) "imagePullSecrets" $pullSecrets "setting" "worker.jobServiceAccount" | toJson -}}
+{{- $sa | toJson -}}
 {{- end -}}
 
-{{/* JOB_TTL_SECONDS: worker.jobTTLMinutes in seconds, how long a finished
-Job and its pod stay once execution-controller stored its exit record; 30
-minutes when unset. A value outside 1 to 10080 fails the render. */}}
+{{/* JOB_TTL_SECONDS from worker.jobTTLMinutes (continuo.jobTTLSeconds). */}}
 {{- define "continuo.worker.jobTTLSeconds" -}}
-{{- $w := .Values.worker | default dict -}}
-{{- $m := 30 -}}
-{{- if hasKey $w "jobTTLMinutes" -}}{{- $m = int $w.jobTTLMinutes -}}{{- end -}}
-{{- if or (lt $m 1) (gt $m 10080) -}}
-{{- fail (printf "worker.jobTTLMinutes=%v must be a whole number of minutes from 1 to 10080" $w.jobTTLMinutes) -}}
-{{- end -}}
-{{- mul $m 60 -}}
+{{- include "continuo.jobTTLSeconds" (dict "block" (.Values.worker | default dict) "setting" "worker.jobTTLMinutes") -}}
 {{- end -}}
 
 {{/* WORKER_MAX_DEADLINE_SECONDS: worker.recipes.maxDeadlineSeconds. The
@@ -148,6 +131,12 @@ are the control plane's settings, which this chart cannot read. */}}
 {{/* The port the worker serves /metrics on (metrics.port, 9464 when unset). */}}
 {{- define "continuo.metrics.port" -}}
 {{- (.Values.metrics | default dict).port | default 9464 | int -}}
+{{- end -}}
+
+{{/* The components that serve /metrics, which
+continuo.objects.metricsScrape admits scrapers to: the worker alone. */}}
+{{- define "continuo.metrics.components" -}}
+["worker"]
 {{- end -}}
 
 {{/* "true" when the worker's pod carries the prometheus.io annotations
@@ -172,25 +161,13 @@ reach the warehouse. */}}
 {{- end -}}
 
 {{/* Fails the render on a Secret the chart is told to use whose name lies
-inside the reserved "continuo-api-" prefix, which a python-api node's data
-contract may name: the registration Secret, the logs bucket's Secret and the
-Secret of each project's role but api_secret, which lists those Secrets. */}}
+inside the reserved "continuo-api-" prefix (continuo.assertOutsideApiPrefix):
+the registration Secret, the logs bucket's Secret and the Secret of each
+project's role but api_secret, which lists those Secrets. */}}
 {{- define "continuo.worker.assertSecretNamesOutsideApiPrefix" -}}
 {{- $w := .Values.worker | default dict -}}
 {{- $names := dict
       "worker.registration.existingSecret" (dig "registration" "existingSecret" "" $w)
       "worker.logBucket.existingSecret" (dig "logBucket" "existingSecret" "" $w) -}}
-{{- range $project, $roles := (dig "secretRoles" dict $w | default dict) -}}
-{{- range $role, $mapping := ($roles | default dict) -}}
-{{- if kindIs "map" $mapping -}}
-{{- $_ := set $names (printf "worker.secretRoles.%s.%s.secret" $project $role) (get $mapping "secret" | default "") -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- range $key := keys $names | sortAlpha -}}
-{{- $name := get $names $key | default "" | toString -}}
-{{- if hasPrefix "continuo-api-" $name -}}
-{{- fail (printf "%s=%q is inside the reserved \"continuo-api-\" prefix: a python-api node's data contract may name any Secret starting with \"continuo-api-\", so it could receive these credentials. Rename the Secret outside that prefix." $key $name) -}}
-{{- end -}}
-{{- end -}}
+{{- include "continuo.assertOutsideApiPrefix" (merge $names (include "continuo.worker.secretRoleSecrets" . | fromJson)) -}}
 {{- end -}}

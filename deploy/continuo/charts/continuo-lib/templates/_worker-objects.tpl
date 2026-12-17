@@ -26,8 +26,10 @@ they read values only that chart has:
 - continuo.worker.maxDeadlineSeconds: WORKER_MAX_DEADLINE_SECONDS.
 - continuo.worker.setupJobNames: a JSON list of the app.kubernetes.io/name of
   the chart's own setup Jobs, which the admission policy leaves out.
-- continuo.metrics.port, continuo.metrics.podAnnotations: the metrics port and
-  whether pods carry prometheus.io annotations.
+- continuo.metrics.port, continuo.metrics.podAnnotations,
+  continuo.metrics.components: the metrics port, whether pods carry
+  prometheus.io annotations, and the components that serve /metrics (a JSON
+  list), which continuo.objects.metricsScrape admits scrapers to.
 - continuo.jobNetwork.chartEgress: the Job network policy's rule for the
   chart's own warehouse, or nothing.
 */}}
@@ -501,7 +503,8 @@ spec:
 ---
 # The Job network policy: the pods of the worker's Jobs, which run the teams'
 # code, and of its check Jobs may connect only to the cluster's DNS, the
-# worker's file port, the bundled Postgres and networkPolicy.jobs.destinations,
+# worker's file port, the chart's own warehouse (continuo.jobNetwork.chartEgress)
+# and networkPolicy.jobs.destinations,
 # never to the Kubernetes API server or a cloud metadata address
 # (continuo.jobNetwork.egress). The worker labels every pod of both kinds
 # continuo.dev/job-network, so the network policy check's Job runs under this
@@ -800,4 +803,38 @@ spec:
     namespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+{{- end -}}
+
+{{/* The NetworkPolicy that admits the namespaces
+metrics.scrapeNamespaceSelector names to the metrics port of every component
+the chart serves metrics from (continuo.metrics.components, which each chart
+defines: the worker alone in continuo-worker), and to no other port. Empty
+while the selector is: the chart then admits no scraper. */}}
+{{- define "continuo.objects.metricsScrape" -}}
+{{- with (.Values.metrics | default dict).scrapeNamespaceSelector -}}
+# Admits the namespaces metrics.scrapeNamespaceSelector names to the metrics
+# port of every component in continuo.metrics.components, and to no other port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "continuo.fullname" $ }}-allow-metrics-scrape
+  namespace: {{ $.Release.Namespace | quote }}
+  labels:
+    {{- include "continuo.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: {{ include "continuo.metrics.components" $ }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            {{- toYaml . | nindent 12 }}
+      ports:
+        - port: {{ include "continuo.metrics.port" $ }}
+{{- end -}}
 {{- end -}}

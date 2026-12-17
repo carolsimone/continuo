@@ -35,7 +35,7 @@ package(){
       done
     } > "$tmp/${chart}/files/image-digests.yaml"
   fi
-  helm package "$tmp/${chart}" --version 9.9.9 --app-version v9.9.9 -d "$tmp/pkg" >/dev/null 2>&1
+  helm package "$tmp/${chart}" --version 9.9.9 --app-version v9.9.9 -d "$tmp/pkg" >/dev/null
   echo "$tmp/pkg/${chart}-9.9.9.tgz"
 }
 check(){ bash "$S" "$1" carolsimone >"$tmp/out" 2>&1; rc=$?; }

@@ -58,10 +58,14 @@ for entry in "${renders[@]}"; do
 done
 
 echo "--- continuo-worker renders the worker's objects alone, each as continuo renders its own worker"
+# The checker's own tests run on hand-made renders.
+uv run --project scripts scripts/install-test/test-assert-worker-chart.py
 # The admission policy renders in both (mode on), and every worker setting
-# both charts take is set (values-worker-settings.yaml); continuo-worker adds
-# its connection, continuo its bundled datastores.
+# both charts take is set (values-worker-settings.yaml), the metrics scrapers
+# included; continuo-worker adds its connection, continuo its bundled
+# datastores.
 render agree --kube-version 1.31.0 -f "$EXAMPLE" -f "$SETTINGS" --set worker.admissionPolicy.mode=on
+"${KUBE_LINTER[@]}" lint --config "${MAIN}/.kube-linter.yaml" "${tmp}/agree.yaml"
 helm template continuo "$MAIN" --namespace acme --kube-version 1.31.0 -f "$SETTINGS" --set worker.admissionPolicy.mode=on \
   > "${tmp}/main-agree.yaml"
 uv run --project scripts scripts/install-test/assert-worker-chart.py "${tmp}/agree.yaml" "${tmp}/main-agree.yaml"
@@ -83,8 +87,33 @@ has "${tmp}/settings.yaml" \
   'name: WORKER_JOB_NETWORK_POLICY' 'value: "on"' \
   'name: continuo-worker-registration' 'token: "cmVwbGFjZS13aXRoLXlvdXItcmVnaXN0cmF0aW9uLXRva2Vu"' \
   'paused: "true"'
-grep -qF 'kind: ValidatingAdmissionPolicy' "${tmp}/example.yaml" \
-  && { echo "FAIL: the admission policy renders on Kubernetes ${KUBE_VERSION}, which serves none"; exit 1; }
+# The namespaces metrics.scrapeNamespaceSelector names reach the worker's
+# metrics port.
+has "${tmp}/settings.yaml" 'name: continuo-allow-metrics-scrape' 'values: ["worker"]' 'kubernetes.io/metadata.name: monitoring'
+
+echo "--- the admission policy by worker.admissionPolicy.mode"
+# auto leaves it out below 1.30, and on 1.30 or later with a chart that
+# records no digest (the source tree's); on and a chart that records digests
+# install it; off leaves it out.
+no_policy() {
+  grep -qF 'kind: ValidatingAdmissionPolicy' "$1" && { echo "FAIL: $(basename "$1") renders the admission policy: $2"; exit 1; }
+  return 0
+}
+no_policy "${tmp}/example.yaml" "Kubernetes ${KUBE_VERSION} serves none"
+no_policy "${tmp}/settings.yaml" "mode auto with a chart that records no digest"
+render mode-off --kube-version 1.31.0 -f "$EXAMPLE" --set worker.admissionPolicy.mode=off
+no_policy "${tmp}/mode-off.yaml" "mode off"
+has "${tmp}/agree.yaml" 'kind: ValidatingAdmissionPolicy' 'kind: ValidatingAdmissionPolicyBinding' 'name: continuo-worker-jobs.acme'
+pinned="${tmp}/pinned-chart"
+cp -RL "$CHART" "$pinned"
+{
+  echo "images:"
+  for name in worker dbt s3-sidecar; do printf '  %s:\n    tag: v9.9.9\n    digest: sha256:%064d\n' "$name" 1; done
+  printf '  python-runtime-postgres:\n    tag: %s\n    digest: sha256:%064d\n' "$(sed -nE 's/^  imageTag: "?([^"]+)"?$/\1/p' "${CHART}/values.yaml")" 2
+} > "${pinned}/files/image-digests.yaml"
+helm template continuo "$pinned" --namespace acme --kube-version 1.31.0 -f "$EXAMPLE" --set global.imageTag=v9.9.9 > "${tmp}/auto-pinned.yaml"
+has "${tmp}/auto-pinned.yaml" 'kind: ValidatingAdmissionPolicy' 'continuo-worker:v9.9.9@sha256:'
+"${KUBE_LINTER[@]}" lint --config "${MAIN}/.kube-linter.yaml" "${tmp}/auto-pinned.yaml"
 render server-name --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.executionController.serverName=continuo-workers.acme.example
 has "${tmp}/server-name.yaml" 'value: "continuo-workers.acme.example"'
 # With a Secret of the customer's own, the chart writes none, and the worker

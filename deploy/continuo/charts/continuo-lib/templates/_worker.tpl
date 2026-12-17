@@ -266,3 +266,83 @@ auto
 {{- $out | toJson -}}
 {{- end -}}
 
+{{/* JOB_TTL_SECONDS: how long a finished Job the worker ran and its pod stay
+once execution-controller stored its exit record, before the worker deletes
+them, in seconds, from the block's jobTTLMinutes (30 when the key is absent,
+so a release upgraded with --reuse-values from a chart without it renders).
+A value outside 1 to 10080 fails the render, naming the setting. Each chart
+names its block: the chart continuo's execution, continuo-worker's worker.
+Call: include "continuo.jobTTLSeconds" (dict "block" $block "setting" "execution.jobTTLMinutes") */}}
+{{- define "continuo.jobTTLSeconds" -}}
+{{- $m := 30 -}}
+{{- if hasKey .block "jobTTLMinutes" -}}{{- $m = int .block.jobTTLMinutes -}}{{- end -}}
+{{- if or (lt $m 1) (gt $m 10080) -}}
+{{- fail (printf "%s=%v must be a whole number of minutes from 1 to 10080" .setting .block.jobTTLMinutes) -}}
+{{- end -}}
+{{- mul $m 60 -}}
+{{- end -}}
+
+{{/* The Job ServiceAccount, from the block cfg the setting names (the chart
+continuo's execution.jobServiceAccount, continuo-worker's
+worker.jobServiceAccount), as JSON: its name (continuo-job when unset, so a
+release upgraded with --reuse-values still names the account the chart
+creates), its annotations, the pull secrets it carries (cfg.imagePullSecrets
+when set, else the top-level imagePullSecrets) and the setting. The
+namespace's default ServiceAccount, which the chart cannot create, fails the
+render; each chart refuses the names of its own ServiceAccounts itself.
+Call: include "continuo.jobServiceAccountOf" (dict "root" $ "cfg" $cfg "setting" "execution.jobServiceAccount") | fromJson */}}
+{{- define "continuo.jobServiceAccountOf" -}}
+{{- $cfg := .cfg | default dict -}}
+{{- $name := $cfg.name | default "continuo-job" -}}
+{{- if eq $name "default" -}}
+{{- fail (printf "%s.name=\"default\" names the namespace's default ServiceAccount, which the chart cannot create: choose a name of its own (unset is continuo-job)" .setting) -}}
+{{- end -}}
+{{- $pullSecrets := .root.Values.imagePullSecrets | default list -}}
+{{- if hasKey $cfg "imagePullSecrets" -}}
+{{- $pullSecrets = $cfg.imagePullSecrets | default list -}}
+{{- end -}}
+{{- dict "name" $name "annotations" ($cfg.annotations | default dict) "imagePullSecrets" $pullSecrets "setting" .setting | toJson -}}
+{{- end -}}
+
+{{/* The Secret each project's role maps in worker.secretRoles (each role but
+api_secret, which lists continuo-api- Secrets on purpose), as a dict from its
+setting, worker.secretRoles.<project>.<role>.secret, to the Secret's name,
+for continuo.assertOutsideApiPrefix. */}}
+{{- define "continuo.worker.secretRoleSecrets" -}}
+{{- $names := dict -}}
+{{- range $project, $roles := (dig "secretRoles" dict (.Values.worker | default dict) | default dict) -}}
+{{- range $role, $mapping := ($roles | default dict) -}}
+{{- if kindIs "map" $mapping -}}
+{{- $_ := set $names (printf "worker.secretRoles.%s.%s.secret" $project $role) (get $mapping "secret" | default "") -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $names | toJson -}}
+{{- end -}}
+
+{{/* Fails the render on the first name, in setting order, inside the reserved
+"continuo-api-" prefix: a python-api node's data contract may name any Secret
+that starts with it (secret_ref), which the worker attaches to the node's pod
+when its project's api_secret role lists it, so a Secret the chart is told to
+use for credentials must not carry it. names maps each setting to the name it
+holds. Call: include "continuo.assertOutsideApiPrefix" $names */}}
+{{- define "continuo.assertOutsideApiPrefix" -}}
+{{- range $key := keys . | sortAlpha -}}
+{{- $name := get $ $key | default "" | toString -}}
+{{- if hasPrefix "continuo-api-" $name -}}
+{{- fail (printf "%s=%q is inside the reserved \"continuo-api-\" prefix: a python-api node's data contract may name any Secret starting with \"continuo-api-\", so it could receive these credentials. Rename the Secret outside that prefix." $key $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Fails the render when a chart's fullname (the release name, or
+fullnameOverride) lies inside the reserved "continuo-api-" prefix: every
+Secret the chart creates is named <fullname>-<suffix>, so a python-api node's
+data contract could name one and receive what it holds.
+Call: include "continuo.assertFullnameOutsideApiPrefix" (dict "name" $name "holds" "the chart's datastore and platform credentials") */}}
+{{- define "continuo.assertFullnameOutsideApiPrefix" -}}
+{{- if or (eq .name "continuo-api") (hasPrefix "continuo-api-" .name) -}}
+{{- fail (printf "the chart fullname %q (the release name, or fullnameOverride) is inside the reserved \"continuo-api-\" prefix: every Secret the chart creates is named <fullname>-<suffix>, and a python-api node's data contract may name any Secret starting with \"continuo-api-\", so it could receive %s. Choose a release name or fullnameOverride that neither equals \"continuo-api\" nor starts with \"continuo-api-\"." .name .holds) -}}
+{{- end -}}
+{{- end -}}
+

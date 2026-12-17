@@ -149,7 +149,7 @@
         "imageTag": {
           "type": "string",
           "minLength": 1,
-          "description": "Tag of the external continuo-python-runtime-<engine> image; versioned independently of the chart appVersion. Optional: an unmodified release upgraded from before this key existed (e.g. `helm upgrade --reuse-values`) omits it entirely, and _helpers.tpl's `continuo.validation.image` falls back to the chart's current default. Present-but-empty (`\"\"`) is still rejected here (minLength) and, where the schema cannot see the merged value, by the same helper."
+          "description": "Tag of the control plane's continuo-python-runtime-<engine> image, \"vX.Y.Z\" or \"vX.Y.Z@sha256:<digest>\"; unset, continuo.validation.image (charts/continuo-lib) uses the chart's default."
         }
       }
     },
@@ -292,7 +292,7 @@
             },
             "existingSecret": {
               "type": "string",
-              "description": "A Secret of your own with token and ca.crt; set it with pki.existingSecret."
+              "description": "A Secret of yours in the release's namespace with the keys token and ca.crt, in place of token and caCert."
             }
           }
         },
@@ -524,7 +524,7 @@
             "bucket": {
               "type": "string",
               "pattern": "^[a-z0-9.-]*$",
-              "description": "The bucket's name; empty for the install's own bucket."
+              "description": "The bucket's name (WORKER_LOG_BUCKET). Required: the render fails while it is empty."
             },
             "prefix": {
               "type": "string",

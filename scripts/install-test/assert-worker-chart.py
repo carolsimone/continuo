@@ -4,31 +4,39 @@
 
 WORKER_RENDER is `helm template` of continuo-worker, MAIN_RENDER of continuo,
 both with the same worker settings (the worker block, the images, the
-warehouse engine, the Job ServiceAccount and the Job network's destinations;
-lint-worker-chart.sh renders them). It fails, naming what differs, unless:
+warehouse engine, the Job ServiceAccount, the Job network's destinations and
+the metrics scrapers; lint-worker-chart.sh renders them). It fails, naming
+what differs, unless:
 
 - continuo-worker renders the worker's objects alone: the Deployment, Service,
   ServiceAccount, Role and RoleBinding worker, its identity, registration,
   policy, settings and config objects, the Job ServiceAccount, the two
   NetworkPolicies of the Job network and, when the main render has them, the
-  admission policy and its binding, and nothing of the control plane;
+  metrics scrape NetworkPolicy and the admission policy and its binding, and
+  nothing of the control plane;
 - each of those objects is the one the chart continuo renders for its own
   worker, but for what the two charts set apart on purpose: the worker's
   connection (EXECUTION_CONTROLLER_ADDR), the ConfigMap the worker reads its
   settings from (whose keys hold the values of the chart continuo's shared
   ConfigMap), the chart's labels, the Job network policy's rule for the chart
-  continuo's bundled Postgres, the admission policy's exemption of the chart
-  continuo's setup Jobs, and the setting its message names for the Job
-  ServiceAccount (execution.jobServiceAccount, worker.jobServiceAccount).
-"""
+  continuo's bundled Postgres, the components the scrape NetworkPolicy admits
+  scrapers to (the worker alone in continuo-worker), the admission policy's
+  exemption of the chart continuo's setup Jobs, and the setting its message
+  names for the Job ServiceAccount (execution.jobServiceAccount,
+  worker.jobServiceAccount).
 
+test-assert-worker-chart.py runs check() on hand-made renders.
+"""
 import argparse
 import copy
 import difflib
 import json
+import logging
 import sys
 
 import yaml
+
+logger = logging.getLogger("assert-worker-chart")
 
 SETTINGS_KEYS = (
     "WAREHOUSE_ENGINE",
@@ -39,11 +47,28 @@ SETTINGS_KEYS = (
     "JOB_SERVICE_ACCOUNT",
     "CONTINUO_VERSION",
 )
-
-
-def load(path):
-    with open(path) as f:
-        return [d for d in yaml.safe_load_all(f) if d]
+# The worker's objects both charts render, by kind and name, for a release
+# named continuo.
+SHARED = {
+    ("Deployment", "worker"),
+    ("Service", "worker"),
+    ("ServiceAccount", "worker"),
+    ("Role", "worker"),
+    ("RoleBinding", "worker"),
+    ("Secret", "continuo-worker-identity"),
+    ("ConfigMap", "continuo-worker-policy"),
+    ("ConfigMap", "continuo-worker-settings"),
+    ("ServiceAccount", "continuo-job"),
+    ("NetworkPolicy", "continuo-allow-worker-files"),
+    ("NetworkPolicy", "continuo-job-egress"),
+}
+# The objects both charts render only with some settings.
+SHARED_WHEN_RENDERED = {
+    ("NetworkPolicy", "continuo-allow-metrics-scrape"),
+}
+# The objects continuo-worker renders and the chart continuo does not.
+OWN = {("Secret", "continuo-worker-registration"), ("ConfigMap", "continuo-worker-config")}
+SCRAPE = ("NetworkPolicy", "continuo-allow-metrics-scrape")
 
 
 def key(doc):
@@ -61,69 +86,66 @@ def strip_meta(doc):
     return doc
 
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("worker")
-    p.add_argument("main")
-    a = p.parse_args()
-    worker = {key(d): d for d in load(a.worker)}
-    main_docs = {key(d): d for d in load(a.main)}
+def without_chart_differences(k, worker, main):
+    """The two charts' renders of object k, less what they set apart on purpose."""
+    w, m = strip_meta(worker), strip_meta(main)
+    if k == ("Deployment", "worker"):
+        for d in (w, m):
+            c = d["spec"]["template"]["spec"]["containers"][0]
+            c["env"] = [e for e in c["env"] if e["name"] != "EXECUTION_CONTROLLER_ADDR"]
+            c.pop("envFrom", None)
+    if k == ("NetworkPolicy", "continuo-job-egress"):
+        m["spec"]["egress"] = [r for r in m["spec"]["egress"]
+                               if not any((p.get("podSelector") or {}).get("matchLabels", {}).get("app.kubernetes.io/name") == "postgresql"
+                                          for p in r.get("to", []))]
+    if k == SCRAPE:
+        for d in (w, m):
+            for expr in d["spec"]["podSelector"].get("matchExpressions", []):
+                expr["values"] = ["<the chart's components>"]
+    if k[0] == "ValidatingAdmissionPolicy":
+        m["spec"].pop("matchConditions", None)
+        for v in m["spec"]["validations"]:
+            if "messageExpression" in v:
+                v["messageExpression"] = v["messageExpression"].replace("(execution.jobServiceAccount)", "(worker.jobServiceAccount)")
+    return w, m
+
+
+def check(worker_docs, main_docs):
+    """Returns the problems of a continuo-worker render held to a continuo
+    render with the same worker settings, each a sentence; none when it holds."""
+    worker = {key(d): d for d in worker_docs}
+    main = {key(d): d for d in main_docs}
     problems = []
 
-    shared = {
-        ("Deployment", "worker"),
-        ("Service", "worker"),
-        ("ServiceAccount", "worker"),
-        ("Role", "worker"),
-        ("RoleBinding", "worker"),
-        ("Secret", "continuo-worker-identity"),
-        ("ConfigMap", "continuo-worker-policy"),
-        ("ConfigMap", "continuo-worker-settings"),
-        ("ServiceAccount", "continuo-job"),
-        ("NetworkPolicy", "continuo-allow-worker-files"),
-        ("NetworkPolicy", "continuo-job-egress"),
-    }
-    for k in list(main_docs):
-        if k[0] in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"):
-            shared.add(k)
-    own = {("Secret", "continuo-worker-registration"), ("ConfigMap", "continuo-worker-config")}
-    want = shared | own
+    shared = set(SHARED)
+    shared |= {k for k in main if k in SHARED_WHEN_RENDERED or k[0] in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding")}
+    want = shared | OWN
     got = set(worker)
     if got != want:
         problems.append(f"continuo-worker renders {sorted(got - want)} beyond the worker's objects, "
                         f"and lacks {sorted(want - got)}")
 
     for k in sorted(shared & got):
-        if k not in main_docs:
+        if k not in main:
             problems.append(f"the chart continuo renders no {k}")
             continue
-        w, m = strip_meta(worker[k]), strip_meta(main_docs[k])
-        if k == ("Deployment", "worker"):
-            for d in (w, m):
-                c = d["spec"]["template"]["spec"]["containers"][0]
-                c["env"] = [e for e in c["env"] if e["name"] != "EXECUTION_CONTROLLER_ADDR"]
-                c.pop("envFrom", None)
-        if k == ("NetworkPolicy", "continuo-job-egress"):
-            m["spec"]["egress"] = [r for r in m["spec"]["egress"]
-                                   if not any((p.get("podSelector") or {}).get("matchLabels", {}).get("app.kubernetes.io/name") == "postgresql"
-                                              for p in r.get("to", []))]
-        if k[0] == "ValidatingAdmissionPolicy":
-            m["spec"].pop("matchConditions", None)
-            for v in m["spec"]["validations"]:
-                if "messageExpression" in v:
-                    v["messageExpression"] = v["messageExpression"].replace("(execution.jobServiceAccount)", "(worker.jobServiceAccount)")
+        w, m = without_chart_differences(k, worker[k], main[k])
         if w != m:
             diff = difflib.unified_diff(json.dumps(m, indent=1, sort_keys=True).splitlines(),
                                         json.dumps(w, indent=1, sort_keys=True).splitlines(),
                                         "continuo", "continuo-worker", lineterm="", n=2)
             problems.append(f"{k} differs between the two charts:\n" + "\n".join(diff))
 
-    cm = worker.get(("ConfigMap", "continuo-worker-config"), {}).get("data", {})
-    main_cm = next((d for d in main_docs.values() if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "continuo-config"), {})
+    if SCRAPE in worker:
+        values = [e.get("values") for e in worker[SCRAPE]["spec"]["podSelector"].get("matchExpressions", [])]
+        if values != [["worker"]]:
+            problems.append(f"continuo-worker's scrape NetworkPolicy admits scrapers to {values}, not to the worker alone")
+
+    cm = (worker.get(("ConfigMap", "continuo-worker-config")) or {}).get("data") or {}
+    main_cm = (main.get(("ConfigMap", "continuo-config")) or {}).get("data") or {}
     for name in SETTINGS_KEYS:
-        if cm.get(name) != (main_cm.get("data") or {}).get(name):
-            problems.append(f"{name} is {cm.get(name)!r} in continuo-worker's ConfigMap and "
-                            f"{(main_cm.get('data') or {}).get(name)!r} in continuo's")
+        if cm.get(name) != main_cm.get(name):
+            problems.append(f"{name} is {cm.get(name)!r} in continuo-worker's ConfigMap and {main_cm.get(name)!r} in continuo's")
     if set(cm) != set(SETTINGS_KEYS):
         problems.append(f"continuo-worker's ConfigMap holds {sorted(cm)}, not {sorted(SETTINGS_KEYS)}")
     dep = worker.get(("Deployment", "worker"))
@@ -131,11 +153,27 @@ def main():
         c = dep["spec"]["template"]["spec"]["containers"][0]
         if c.get("envFrom") != [{"configMapRef": {"name": "continuo-worker-config"}}]:
             problems.append(f"the worker reads {c.get('envFrom')}, not continuo-worker-config")
+    return problems
 
+
+def load(path):
+    with open(path) as f:
+        return [d for d in yaml.safe_load_all(f) if d]
+
+
+def main():
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(message)s")
+    p = argparse.ArgumentParser()
+    p.add_argument("worker")
+    p.add_argument("main")
+    a = p.parse_args()
+    worker_docs = load(a.worker)
+    problems = check(worker_docs, load(a.main))
     if problems:
-        print("FAIL: deploy/continuo-worker:\n" + "\n".join("- " + p for p in problems))
+        logger.error("FAIL: deploy/continuo-worker:\n%s", "\n".join("- " + p for p in problems))
         sys.exit(1)
-    print(f"continuo-worker renders the worker's {len(got)} objects, each as continuo renders its own")
+    logger.info("continuo-worker renders the worker's %d objects, each as continuo renders its own", len(worker_docs))
 
 
-main()
+if __name__ == "__main__":
+    main()

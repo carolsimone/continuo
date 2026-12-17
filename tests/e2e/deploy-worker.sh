@@ -252,8 +252,8 @@ pinned_worker_chart() {
 # and the worker certificate authority from the worker PKI above, each
 # project's secret roles, the policy file of k8s/worker-policy.yaml, the
 # compose MinIO's bucket and the Job network's destinations. A namespace whose
-# worker an older run applied by hand, outside the chart, is deleted first,
-# with its admission policy, so the chart owns every object it installs.
+# worker Deployment no Helm release owns is deleted first, with its admission
+# policy, so the chart owns every object it installs.
 install_worker_chart() {
     local tenant=$1 ns=$2 roles chart release
     log_info "Installing the worker of tenant ${tenant} into namespace ${ns} with the chart continuo-worker..."

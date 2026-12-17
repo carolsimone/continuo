@@ -19,10 +19,9 @@ const e2eWorkerDeployScript = "tests/e2e/deploy-worker.sh"
 var workerDeployCommand = regexp.MustCompile(`worker-deployment\.yaml|deploy/continuo-worker`)
 
 // The e2e workers are deployed by tests/e2e/deploy-worker.sh alone, and
-// tests/e2e/provision-k8s-test-env.sh (make e2e-setup) runs it: a second copy
-// of its steps drifts from it, as provision-k8s-test-env.sh's own copy did,
-// whose worker never started. A comment may name the manifest; a command of
-// any other script under tests/e2e may not.
+// tests/e2e/provision-k8s-test-env.sh (make e2e-setup) runs it, so no second
+// copy of its steps can drift from it. A comment may name the manifest; a
+// command of any other script under tests/e2e may not.
 func TestOnlyDeployWorkerShDeploysTheE2EWorkers(t *testing.T) {
 	root := repoRoot(t)
 	var scripts []string
