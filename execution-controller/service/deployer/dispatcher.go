@@ -520,7 +520,7 @@ func (d *Dispatcher) failLeg(ctx context.Context, repo repository.DeploymentRepo
 	if err := repo.Save(ctx, dep); err != nil {
 		return err
 	}
-	return validation.SettleLegNodeTerminal(ctx, repo, outboxRepo, aggRepo, dep.Mode(), dep.ReleaseID(), dep.NodeID(), "failed", now)
+	return validation.SettleLegNodeTerminal(ctx, repo, outboxRepo, aggRepo, dep.Mode(), dep.ReleaseCheck(), dep.NodeID(), "failed", now)
 }
 
 // creationFailureReason is why a production attempt could not be handed to

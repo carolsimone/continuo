@@ -55,7 +55,7 @@ func TestExecutionSchemaMatchesContract(t *testing.T) {
 		"a Run intent keeps where each file of its recipe is kept, NULL when it names none")
 	require.Equal(t, "0", *columns("worker_connections")["last_intent"].Default)
 	require.ElementsMatch(t, []string{"scope", "created_at"}, names(columns("admission_capacity")))
-	require.ElementsMatch(t, []string{"release_id", "aggregate_emitted_at", "mode"}, names(columns("validation_aggregates")))
+	require.ElementsMatch(t, []string{"tenant_id", "release_id", "aggregate_emitted_at", "mode"}, names(columns("validation_aggregates")))
 
 	require.Equal(t, "13", *columns("execution_outbox")["max_retries"].Default)
 	require.Equal(t, "NO", columns("deployments")["mode"].Nullable)

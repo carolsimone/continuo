@@ -76,26 +76,26 @@ func (r *stubDeploymentsRepo) Save(_ context.Context, d *model.Deployment) error
 	r.saved = append(r.saved, d)
 	return nil
 }
-func (r *stubDeploymentsRepo) GetByReleaseNode(_ context.Context, releaseID, nodeID string, mode model.Mode) (*model.Deployment, error) {
-	d, ok := r.byKey[depKey(releaseID, nodeID, mode)]
+func (r *stubDeploymentsRepo) GetByReleaseNode(_ context.Context, check model.ReleaseCheckKey, nodeID string, mode model.Mode) (*model.Deployment, error) {
+	d, ok := r.byKey[depKey(check.ReleaseID, nodeID, mode)]
 	if !ok {
 		return nil, sql.ErrNoRows
 	}
 	return d, nil
 }
-func (r *stubDeploymentsRepo) PendingValidationCount(context.Context, string, model.Mode) (int, error) {
+func (r *stubDeploymentsRepo) PendingValidationCount(context.Context, model.ReleaseCheckKey, model.Mode) (int, error) {
 	return 0, nil
 }
-func (r *stubDeploymentsRepo) ListValidationResults(_ context.Context, releaseID string, mode model.Mode) ([]*model.Deployment, error) {
+func (r *stubDeploymentsRepo) ListValidationResults(_ context.Context, check model.ReleaseCheckKey, mode model.Mode) ([]*model.Deployment, error) {
 	var out []*model.Deployment
 	for _, d := range r.byKey {
-		if d.ReleaseID() == releaseID && d.Mode() == mode {
+		if d.ReleaseCheck() == check && d.Mode() == mode {
 			out = append(out, d)
 		}
 	}
 	return out, nil
 }
-func (r *stubDeploymentsRepo) ListValidationByRelease(context.Context, string, model.Mode) ([]*model.Deployment, error) {
+func (r *stubDeploymentsRepo) ListValidationByRelease(context.Context, model.ReleaseCheckKey, model.Mode) ([]*model.Deployment, error) {
 	return nil, nil
 }
 
@@ -103,8 +103,8 @@ func (r *stubDeploymentsRepo) ListValidationByRelease(context.Context, string, m
 // leg's completion event is written only when the claim is won.
 type stubAggRepo struct{}
 
-func (*stubAggRepo) LockRelease(context.Context, string, model.Mode) error { return nil }
-func (*stubAggRepo) ClaimEmission(context.Context, string, model.Mode, time.Time) (bool, error) {
+func (*stubAggRepo) LockRelease(context.Context, model.ReleaseCheckKey, model.Mode) error { return nil }
+func (*stubAggRepo) ClaimEmission(context.Context, model.ReleaseCheckKey, model.Mode, time.Time) (bool, error) {
 	return true, nil
 }
 
@@ -136,7 +136,7 @@ func TestRecord_ValidationOutcomeIsSavedAndSettled(t *testing.T) {
 	u := &fakes.FakeUnitOfWork{Deployments: repo, Outbox: entries, ValidationAggregate: &stubAggRepo{}}
 
 	err := outcomes.NewRecorder(discardLogger()).Record(context.Background(), u, outcomes.NodeOutcome{
-		Mode: model.ModeValidation, ReleaseID: "rel-1", NodeID: "svc.tbl", Outcome: "ok", DBTLogURI: "logs/x.log",
+		Mode: model.ModeValidation, Check: model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-1"}, NodeID: "svc.tbl", Outcome: "ok", DBTLogURI: "logs/x.log",
 	})
 	require.NoError(t, err)
 	require.NotNil(t, dep.OutcomeAt())
@@ -159,7 +159,7 @@ func TestRecord_SecondCallIsIdempotent(t *testing.T) {
 	entries := &fakes.FakeOutboxRepository{}
 	u := &fakes.FakeUnitOfWork{Deployments: repo, Outbox: entries, ValidationAggregate: &stubAggRepo{}}
 	require.NoError(t, outcomes.NewRecorder(discardLogger()).Record(context.Background(), u, outcomes.NodeOutcome{
-		Mode: model.ModeValidation, ReleaseID: "rel-1", NodeID: "svc.tbl", Outcome: "failed",
+		Mode: model.ModeValidation, Check: model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-1"}, NodeID: "svc.tbl", Outcome: "failed",
 	}))
 	assert.Empty(t, entries.Entries(), "redelivery must not re-settle")
 	assert.Empty(t, repo.saved, "redelivery must not re-Save")
@@ -171,7 +171,7 @@ func TestRecord_UnknownReleaseNodeIsNoOp(t *testing.T) {
 	u := &fakes.FakeUnitOfWork{Deployments: repo, Outbox: entries, ValidationAggregate: &stubAggRepo{}}
 
 	err := outcomes.NewRecorder(discardLogger()).Record(context.Background(), u, outcomes.NodeOutcome{
-		Mode: model.ModeValidation, ReleaseID: "rel-unknown", NodeID: "svc.tbl", Outcome: "ok",
+		Mode: model.ModeValidation, Check: model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-unknown"}, NodeID: "svc.tbl", Outcome: "ok",
 	})
 	require.NoError(t, err, "an unknown (release,node) row is logged and ignored, not errored")
 	assert.Empty(t, repo.saved)
@@ -203,7 +203,7 @@ func TestRecord_SeedBuildOutcomeSettlesAggregateWhenComplete(t *testing.T) {
 	u := &fakes.FakeUnitOfWork{Deployments: repo, Outbox: entries, ValidationAggregate: agg}
 
 	err := outcomes.NewRecorder(discardLogger()).Record(context.Background(), u, outcomes.NodeOutcome{
-		Mode: model.ModeSeedBuild, ReleaseID: "rel-1", NodeID: "seed.shop.fx", Outcome: "ok", DBTLogURI: "s3://logs/fx",
+		Mode: model.ModeSeedBuild, Check: model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-1"}, NodeID: "seed.shop.fx", Outcome: "ok", DBTLogURI: "s3://logs/fx",
 	})
 	require.NoError(t, err)
 	require.Len(t, repo.saved, 1)
@@ -237,7 +237,7 @@ func TestRecord_CompileOutcomeCarriesFailedContainer(t *testing.T) {
 	u := &fakes.FakeUnitOfWork{Deployments: repo, Outbox: entries, ValidationAggregate: agg}
 
 	err := outcomes.NewRecorder(discardLogger()).Record(context.Background(), u, outcomes.NodeOutcome{
-		Mode: model.ModeCompile, ReleaseID: "rel-1", NodeID: "model.shop.fx",
+		Mode: model.ModeCompile, Check: model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-1"}, NodeID: "model.shop.fx",
 		Outcome: "failed", DBTLogURI: "s3://logs/fx", FailedContainer: "parse-prod",
 	})
 	require.NoError(t, err)
@@ -259,7 +259,7 @@ func (*stubDeploymentsRepo) HasAttemptAfter(context.Context, string, int) (bool,
 	panic("HasAttemptAfter not used by these tests")
 }
 
-func (r *stubDeploymentsRepo) LockSchemaDrop(context.Context, string) (bool, error) {
+func (r *stubDeploymentsRepo) LockSchemaDrop(context.Context, string, string) (bool, error) {
 	return false, nil
 }
 
@@ -267,11 +267,11 @@ func (r *stubDeploymentsRepo) LockOfflineTry(context.Context, uuid.UUID) (model.
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *stubDeploymentsRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
-	return "", "", false, nil
+func (r *stubDeploymentsRepo) CandidateSchemaOwner(context.Context, model.ReleaseCheckKey) (string, bool, error) {
+	return "", false, nil
 }
 
-func (r *stubDeploymentsRepo) CompiledProject(context.Context, string) (string, bool, error) {
+func (r *stubDeploymentsRepo) CompiledProject(context.Context, model.ReleaseCheckKey) (string, bool, error) {
 	return "", false, nil
 }
 

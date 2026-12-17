@@ -20,17 +20,17 @@ var legEmits = map[model.Mode]emitConfig{
 // OpenSchemaGate queues every row of release's leg (model.ModeValidation or
 // model.ModeSeedBuild) held for its candidate schema, which now exists, as
 // it would have queued without the gate.
-func OpenSchemaGate(ctx context.Context, repo repository.DeploymentRepository, releaseID string, leg model.Mode, now time.Time) error {
-	return eachGatedRow(ctx, repo, releaseID, leg, func(d *model.Deployment) error { return d.OpenGate(now) })
+func OpenSchemaGate(ctx context.Context, repo repository.DeploymentRepository, check model.ReleaseCheckKey, leg model.Mode, now time.Time) error {
+	return eachGatedRow(ctx, repo, check, leg, func(d *model.Deployment) error { return d.OpenGate(now) })
 }
 
 // eachGatedRow changes each row of release's leg held for its candidate
 // schema with change, and saves it.
-func eachGatedRow(ctx context.Context, repo repository.DeploymentRepository, releaseID string, leg model.Mode,
+func eachGatedRow(ctx context.Context, repo repository.DeploymentRepository, check model.ReleaseCheckKey, leg model.Mode,
 	change func(*model.Deployment) error) error {
-	rows, err := repo.ListValidationByRelease(ctx, releaseID, leg)
+	rows, err := repo.ListValidationByRelease(ctx, check, leg)
 	if err != nil {
-		return fmt.Errorf("list the %s rows of release %s: %w", leg, releaseID, err)
+		return fmt.Errorf("list the %s rows of release %s: %w", leg, check, err)
 	}
 	for _, d := range rows {
 		if d.Status() != model.StatusGated {
@@ -62,7 +62,7 @@ type SchemaFailure struct {
 // when it did, and carries the message, or a sentence that says the schema
 // Job failed when it has none, as its error_detail.
 func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
-	aggRepo repository.ValidationAggregateRepository, releaseID string, leg model.Mode, failure SchemaFailure, now time.Time) error {
+	aggRepo repository.ValidationAggregateRepository, check model.ReleaseCheckKey, leg model.Mode, failure SchemaFailure, now time.Time) error {
 	if failure.Message == "" && failure.Refused {
 		failure.Message = "the worker refused the recipe of the schema Job that creates the candidate schema"
 	} else if failure.Message == "" {
@@ -72,11 +72,11 @@ func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, o
 	if !ok {
 		return fmt.Errorf("the %s leg waits for no candidate schema", leg)
 	}
-	if err := aggRepo.LockRelease(ctx, releaseID, cfg.mode); err != nil {
+	if err := aggRepo.LockRelease(ctx, check, cfg.mode); err != nil {
 		return fmt.Errorf("lock release for the failed schema gate: %w", err)
 	}
 	var skipped []*model.Deployment
-	if err := eachGatedRow(ctx, repo, releaseID, leg, func(d *model.Deployment) error {
+	if err := eachGatedRow(ctx, repo, check, leg, func(d *model.Deployment) error {
 		skipped = append(skipped, d)
 		return d.SkipForSchema(failure.Message, now)
 	}); err != nil {
@@ -85,10 +85,10 @@ func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, o
 	if leg == model.ModeValidation {
 		for _, d := range skipped {
 			if err := emitPerNodeResult(ctx, outboxRepo, d.TenantID(),
-				perNodeResultPayload(releaseID, d.NodeID(), d.Outcome(), "", "", "", 0, "")); err != nil {
+				perNodeResultPayload(check.ReleaseID, d.NodeID(), d.Outcome(), "", "", "", 0, "")); err != nil {
 				return err
 			}
 		}
 	}
-	return emitAggregate(ctx, repo, outboxRepo, aggRepo, cfg, releaseID, failure, now)
+	return emitAggregate(ctx, repo, outboxRepo, aggRepo, cfg, check, failure, now)
 }

@@ -171,7 +171,7 @@ func TestDispatcher_ASchemaJobsFirstTryWaitsForItsTenantsJobCapacity(t *testing.
 	disp := newTestDispatcherWith(db, 50, deployer.DispatcherConfig{Worker: path, TenantJobShares: map[string]int{"acme": 2}}, admissionFactory)
 	u := postgres.NewPostgresUnitOfWork(db, testLogger())
 	require.NoError(t, u.Begin(context.Background()))
-	require.NoError(t, jobs.CreateSchema(context.Background(), u, "acme", "sales", "rel-1", "_candidate_rel_1", model.ModeValidation))
+	require.NoError(t, jobs.CreateSchema(context.Background(), u, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-1"}, "sales", "_candidate_rel_1", model.ModeValidation))
 	require.NoError(t, u.Commit())
 	schemaJobsDueNow(t, db)
 	schemaJob := func() string {

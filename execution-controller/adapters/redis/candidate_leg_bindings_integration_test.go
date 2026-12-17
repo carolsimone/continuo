@@ -31,9 +31,15 @@ const legTenant = "acme"
 // writes it: body as the "payload" field beside an envelope naming legTenant.
 func payloadXMessage(t *testing.T, msgID string, body map[string]any) goredis.XMessage {
 	t.Helper()
+	return tenantXMessage(t, msgID, legTenant, body)
+}
+
+// tenantXMessage is payloadXMessage with an envelope that names tenant.
+func tenantXMessage(t *testing.T, msgID, tenant string, body map[string]any) goredis.XMessage {
+	t.Helper()
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
-	fields, err := pkgevents.ReleaseLegFields("event-"+msgID, legTenant, "release-controller", time.Now(), raw)
+	fields, err := pkgevents.ReleaseLegFields("event-"+msgID, tenant, "release-controller", time.Now(), raw)
 	require.NoError(t, err)
 	return goredis.XMessage{ID: msgID, Values: fields}
 }

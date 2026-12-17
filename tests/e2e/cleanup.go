@@ -4,15 +4,34 @@ import (
 	"context"
 	"os/exec"
 	"testing"
+	"time"
 
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/jmoiron/sqlx"
 )
 
-// cleanupTestData removes all test data from all systems
+// promoteSeedRunWait is how long the cleanup waits for a promote-seed run to
+// end before it deletes anything.
+const promoteSeedRunWait = 5 * time.Minute
+
+// cleanupTestData removes all test data from all systems.
+//
+// It deletes every attempt execution-controller holds and every task Job, a
+// run's that no test owns included. A promotion whose seeds changed starts a
+// promote-seed run, which holds the write leases of its seeds: deleted under
+// it, its attempts stay in flight in run-controller, which asks about an
+// acknowledged attempt only after 30 minutes, and every later run of those
+// seeds waits on the leases. So the cleanup first waits for every promote-seed
+// run to end, and fails, naming the runs, when one has not ended by then.
 func cleanupTestData(t *testing.T, ctx context.Context, clients *testClients, scheduleName string) {
 	t.Log("Cleaning up test data...")
+
+	waitForPromoteSeedRunsToEnd(t, ctx, clients, "", promoteSeedRunWait)
+	if active, err := activePromoteSeedRuns(ctx, clients, ""); err == nil && len(active) > 0 {
+		t.Fatalf("cleanup: promote-seed run(s) still active after %s, whose attempts and Jobs the cleanup would delete: %v",
+			promoteSeedRunWait, active)
+	}
 
 	// Clean Redis streams before Postgres dedup tables: deleting message_processing
 	// while a consumer still has pending messages re-enables those messages and

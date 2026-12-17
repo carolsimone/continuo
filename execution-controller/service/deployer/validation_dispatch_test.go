@@ -71,7 +71,7 @@ func (r *fakeDeploymentRepo) Save(_ context.Context, d *model.Deployment) error 
 // fetches the just-settled node right after the dispatcher Saves its terminal
 // outcome). A miss returns sql.ErrNoRows, matching the real repository's
 // contract — it never returns (nil, nil).
-func (r *fakeDeploymentRepo) GetByReleaseNode(_ context.Context, _ string, nodeID string, _ model.Mode) (*model.Deployment, error) {
+func (r *fakeDeploymentRepo) GetByReleaseNode(_ context.Context, _ model.ReleaseCheckKey, nodeID string, _ model.Mode) (*model.Deployment, error) {
 	for i := len(r.saved) - 1; i >= 0; i-- {
 		if r.saved[i].NodeID() == nodeID {
 			return r.saved[i], nil
@@ -79,14 +79,14 @@ func (r *fakeDeploymentRepo) GetByReleaseNode(_ context.Context, _ string, nodeI
 	}
 	return nil, sql.ErrNoRows
 }
-func (r *fakeDeploymentRepo) PendingValidationCount(context.Context, string, model.Mode) (int, error) {
+func (r *fakeDeploymentRepo) PendingValidationCount(context.Context, model.ReleaseCheckKey, model.Mode) (int, error) {
 	r.calls = append(r.calls, "PendingValidationCount")
 	return r.pending, r.pendingErr
 }
-func (r *fakeDeploymentRepo) ListValidationResults(context.Context, string, model.Mode) ([]*model.Deployment, error) {
+func (r *fakeDeploymentRepo) ListValidationResults(context.Context, model.ReleaseCheckKey, model.Mode) ([]*model.Deployment, error) {
 	return r.results, r.resultsErr
 }
-func (r *fakeDeploymentRepo) ListValidationByRelease(context.Context, string, model.Mode) ([]*model.Deployment, error) {
+func (r *fakeDeploymentRepo) ListValidationByRelease(context.Context, model.ReleaseCheckKey, model.Mode) ([]*model.Deployment, error) {
 	return nil, nil
 }
 
@@ -103,13 +103,13 @@ type fakeAggRepo struct {
 	calls []string
 }
 
-func (r *fakeAggRepo) LockRelease(context.Context, string, model.Mode) error {
+func (r *fakeAggRepo) LockRelease(context.Context, model.ReleaseCheckKey, model.Mode) error {
 	r.lockCalls++
 	r.calls = append(r.calls, "LockRelease")
 	return r.lockErr
 }
 
-func (r *fakeAggRepo) ClaimEmission(context.Context, string, model.Mode, time.Time) (bool, error) {
+func (r *fakeAggRepo) ClaimEmission(context.Context, model.ReleaseCheckKey, model.Mode, time.Time) (bool, error) {
 	r.claimCalls++
 	r.calls = append(r.calls, "ClaimEmission")
 	return r.won, r.claimErr
@@ -199,10 +199,10 @@ func (r *chainDeploymentRepo) Save(_ context.Context, d *model.Deployment) error
 	r.nodes[d.NodeID()] = d
 	return nil
 }
-func (r *chainDeploymentRepo) GetByReleaseNode(_ context.Context, _ string, nodeID string, _ model.Mode) (*model.Deployment, error) {
+func (r *chainDeploymentRepo) GetByReleaseNode(_ context.Context, _ model.ReleaseCheckKey, nodeID string, _ model.Mode) (*model.Deployment, error) {
 	return r.nodes[nodeID], nil
 }
-func (r *chainDeploymentRepo) PendingValidationCount(context.Context, string, model.Mode) (int, error) {
+func (r *chainDeploymentRepo) PendingValidationCount(context.Context, model.ReleaseCheckKey, model.Mode) (int, error) {
 	count := 0
 	for _, d := range r.nodes {
 		if !d.HasOutcome() {
@@ -211,14 +211,14 @@ func (r *chainDeploymentRepo) PendingValidationCount(context.Context, string, mo
 	}
 	return count, nil
 }
-func (r *chainDeploymentRepo) ListValidationResults(_ context.Context, _ string, _ model.Mode) ([]*model.Deployment, error) {
+func (r *chainDeploymentRepo) ListValidationResults(_ context.Context, _ model.ReleaseCheckKey, _ model.Mode) ([]*model.Deployment, error) {
 	out := make([]*model.Deployment, 0, len(r.nodes))
 	for _, d := range r.nodes {
 		out = append(out, d)
 	}
 	return out, nil
 }
-func (r *chainDeploymentRepo) ListValidationByRelease(_ context.Context, _ string, _ model.Mode) ([]*model.Deployment, error) {
+func (r *chainDeploymentRepo) ListValidationByRelease(_ context.Context, _ model.ReleaseCheckKey, _ model.Mode) ([]*model.Deployment, error) {
 	out := make([]*model.Deployment, 0, len(r.nodes))
 	for _, d := range r.nodes {
 		out = append(out, d)
@@ -303,7 +303,7 @@ func TestDispatcher_DispatchValidation_FailAtDispatch_SkipsDescendant_EmitsAggre
 // tests exercise the gate's count -> lock -> claim -> emit logic in isolation.
 func emitAggregate(repo repository.DeploymentRepository, outboxRepo outbox.Repository, agg repository.ValidationAggregateRepository, releaseID string, now time.Time) error {
 	return validation.EmitValidationAggregateIfComplete(
-		context.Background(), repo, outboxRepo, agg, validation.DedupNamespace, releaseID, now)
+		context.Background(), repo, outboxRepo, agg, validation.DedupNamespace, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: releaseID}, now)
 }
 
 // legRowBody returns the JSON body of a leg result row, which stores it under
@@ -495,13 +495,15 @@ func (*chainDeploymentRepo) HasAttemptAfter(context.Context, string, int) (bool,
 	panic("HasAttemptAfter not used by these tests")
 }
 
-func (r *fakeDeploymentRepo) LockSchemaDrop(context.Context, string) (bool, error) { return false, nil }
+func (r *fakeDeploymentRepo) LockSchemaDrop(context.Context, string, string) (bool, error) {
+	return false, nil
+}
 
 func (r *fakeDeploymentRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *chainDeploymentRepo) LockSchemaDrop(context.Context, string) (bool, error) {
+func (r *chainDeploymentRepo) LockSchemaDrop(context.Context, string, string) (bool, error) {
 	return false, nil
 }
 
@@ -509,19 +511,19 @@ func (r *chainDeploymentRepo) LockOfflineTry(context.Context, uuid.UUID) (model.
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *fakeDeploymentRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
-	return "", "", false, nil
-}
-
-func (r *fakeDeploymentRepo) CompiledProject(context.Context, string) (string, bool, error) {
+func (r *fakeDeploymentRepo) CandidateSchemaOwner(context.Context, model.ReleaseCheckKey) (string, bool, error) {
 	return "", false, nil
 }
 
-func (r *chainDeploymentRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
-	return "", "", false, nil
+func (r *fakeDeploymentRepo) CompiledProject(context.Context, model.ReleaseCheckKey) (string, bool, error) {
+	return "", false, nil
 }
 
-func (r *chainDeploymentRepo) CompiledProject(context.Context, string) (string, bool, error) {
+func (r *chainDeploymentRepo) CandidateSchemaOwner(context.Context, model.ReleaseCheckKey) (string, bool, error) {
+	return "", false, nil
+}
+
+func (r *chainDeploymentRepo) CompiledProject(context.Context, model.ReleaseCheckKey) (string, bool, error) {
 	return "", false, nil
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"fmt"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/pkg/events"
@@ -15,21 +16,21 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// SchemaDrop has the candidate schema of releaseID (a release, or a fix's
-// release check) dropped: it writes the drop, handed to the worker, and
-// returns once that is committed, never waiting for the drop itself
+// SchemaDrop has the candidate schema of the release check check (of a
+// release, or of a fix) dropped: it writes the drop, handed to the worker,
+// and returns once that is committed, never waiting for the drop itself
 // (NewSchemaDrop).
-type SchemaDrop func(ctx context.Context, releaseID, schema string) error
+type SchemaDrop func(ctx context.Context, check model.ReleaseCheckKey, schema string) error
 
 // NewSchemaDrop returns the SchemaDrop that writes the drop in a transaction
 // of its own through teardown.
 func NewSchemaDrop(uowFactory func() uow.UnitOfWork, teardown *handlers.SchemaTeardownHandler) SchemaDrop {
-	return func(ctx context.Context, releaseID, schema string) error {
+	return func(ctx context.Context, check model.ReleaseCheckKey, schema string) error {
 		u := uowFactory()
 		if err := u.Begin(ctx); err != nil {
 			return fmt.Errorf("begin uow: %w", err)
 		}
-		if err := teardown.Handle(ctx, u, releaseID, schema); err != nil {
+		if err := teardown.Handle(ctx, u, check, schema); err != nil {
 			_ = u.Rollback()
 			return err
 		}
@@ -37,9 +38,13 @@ func NewSchemaDrop(uowFactory func() uow.UnitOfWork, teardown *handlers.SchemaTe
 	}
 }
 
-// dropSchema has candidateSchema dropped once a teardown stream
+// dropSchema has candidateSchema, the candidate schema of the release check
+// of releaseID of the tenant msg names, dropped once a teardown stream
 // (release.rejected:v1, release.promoted:v1, release_check.finished:v1 or
 // validation.result:v1) names it; a message that names none drops nothing.
+// A message whose envelope names no tenant, as release-controller writes
+// release.rejected:v1 and release_check.finished:v1, is the tenant default's
+// (pkgredis.TenantOf).
 // A drop that cannot be written is returned, so the message is delivered
 // again; the drop itself, which the worker runs, is tried again later when it
 // fails.
@@ -47,12 +52,13 @@ func NewSchemaDrop(uowFactory func() uow.UnitOfWork, teardown *handlers.SchemaTe
 // label is a short human-readable name used only in log messages (e.g.
 // "release-rejected teardown"); it must not be a raw stream-name literal — pass
 // a descriptive tag instead so the no-inlined-stream-names lint stays green.
-func dropSchema(ctx context.Context, drop SchemaDrop, logger *slog.Logger, label, releaseID, candidateSchema string) error {
+func dropSchema(ctx context.Context, drop SchemaDrop, logger *slog.Logger, label string, msg goredis.XMessage, releaseID, candidateSchema string) error {
+	check := model.ReleaseCheckKey{TenantID: pkgredis.TenantOf(msg), ReleaseID: releaseID}
 	if candidateSchema == "" {
-		logger.Info("teardown: no candidate_schema, skipping", "binding", label, "release_id", releaseID)
+		logger.Info("teardown: no candidate_schema, skipping", "binding", label, "tenant", check.TenantID, "release_id", releaseID)
 		return nil
 	}
-	if err := drop(ctx, releaseID, candidateSchema); err != nil {
+	if err := drop(ctx, check, candidateSchema); err != nil {
 		return fmt.Errorf("%s: write the drop of candidate schema %s: %w", label, candidateSchema, err)
 	}
 	return nil
@@ -83,7 +89,7 @@ func NewReleaseRejectedTeardownBinding(drop SchemaDrop, logger *slog.Logger) pkg
 				"binding", label, "message_id", msg.ID, "error", err)
 			return nil
 		}
-		return dropSchema(ctx, drop, logger, label, dto.ReleaseID, dto.CandidateSchema)
+		return dropSchema(ctx, drop, logger, label, msg, dto.ReleaseID, dto.CandidateSchema)
 	}
 }
 
@@ -107,7 +113,7 @@ func NewReleasePromotedTeardownBinding(drop SchemaDrop, logger *slog.Logger) pkg
 				"binding", label, "message_id", msg.ID, "error", err)
 			return nil
 		}
-		return dropSchema(ctx, drop, logger, label, p.ReleaseID, p.CandidateSchema)
+		return dropSchema(ctx, drop, logger, label, msg, p.ReleaseID, p.CandidateSchema)
 	}
 }
 

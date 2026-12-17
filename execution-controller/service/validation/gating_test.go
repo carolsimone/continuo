@@ -61,10 +61,10 @@ func (r *chainDepRepo) Save(_ context.Context, d *model.Deployment) error {
 	r.nodes[d.NodeID()] = d
 	return nil
 }
-func (r *chainDepRepo) GetByReleaseNode(_ context.Context, _ string, nodeID string, _ model.Mode) (*model.Deployment, error) {
+func (r *chainDepRepo) GetByReleaseNode(_ context.Context, _ model.ReleaseCheckKey, nodeID string, _ model.Mode) (*model.Deployment, error) {
 	return r.nodes[nodeID], nil
 }
-func (r *chainDepRepo) PendingValidationCount(context.Context, string, model.Mode) (int, error) {
+func (r *chainDepRepo) PendingValidationCount(context.Context, model.ReleaseCheckKey, model.Mode) (int, error) {
 	// Mirrors the production query (deployments_repository.go PendingValidationCount):
 	// every row whose outcome is not yet recorded, whatever its status.
 	count := 0
@@ -75,14 +75,14 @@ func (r *chainDepRepo) PendingValidationCount(context.Context, string, model.Mod
 	}
 	return count, nil
 }
-func (r *chainDepRepo) ListValidationResults(_ context.Context, _ string, _ model.Mode) ([]*model.Deployment, error) {
+func (r *chainDepRepo) ListValidationResults(_ context.Context, _ model.ReleaseCheckKey, _ model.Mode) ([]*model.Deployment, error) {
 	out := make([]*model.Deployment, 0, len(r.nodes))
 	for _, d := range r.nodes {
 		out = append(out, d)
 	}
 	return out, nil
 }
-func (r *chainDepRepo) ListValidationByRelease(_ context.Context, _ string, _ model.Mode) ([]*model.Deployment, error) {
+func (r *chainDepRepo) ListValidationByRelease(_ context.Context, _ model.ReleaseCheckKey, _ model.Mode) ([]*model.Deployment, error) {
 	out := make([]*model.Deployment, 0, len(r.nodes))
 	for _, d := range r.nodes {
 		out = append(out, d)
@@ -122,11 +122,11 @@ type orderedAggRepo struct {
 	log *callLog
 }
 
-func (r *orderedAggRepo) LockRelease(context.Context, string, model.Mode) error {
+func (r *orderedAggRepo) LockRelease(context.Context, model.ReleaseCheckKey, model.Mode) error {
 	r.log.record("LockRelease")
 	return nil
 }
-func (r *orderedAggRepo) ClaimEmission(context.Context, string, model.Mode, time.Time) (bool, error) {
+func (r *orderedAggRepo) ClaimEmission(context.Context, model.ReleaseCheckKey, model.Mode, time.Time) (bool, error) {
 	r.log.record("ClaimEmission")
 	return r.won, nil
 }
@@ -191,7 +191,7 @@ func TestSettleNodeTerminal_FailureSkipsTransitiveDescendants_EmitsFailedAggrega
 
 	err := validation.SettleNodeTerminal(
 		context.Background(), repo, outboxRepo, agg,
-		validation.DedupNamespace, "rel", "a1", "failed", time.Now())
+		validation.DedupNamespace, legCheck("rel"), "a1", "failed", time.Now())
 	require.NoError(t, err)
 
 	assert.Equal(t, model.StatusSkipped, repo.statusOf("a2"), "a2 skipped — upstream a1 failed")
@@ -215,7 +215,7 @@ func TestSettleNodeTerminal_LocksBeforePropagationAndEmit(t *testing.T) {
 
 	require.NoError(t, validation.SettleNodeTerminal(
 		context.Background(), repo, outboxRepo, agg,
-		validation.DedupNamespace, "rel", "a1", "failed", time.Now()))
+		validation.DedupNamespace, legCheck("rel"), "a1", "failed", time.Now()))
 
 	require.NotEmpty(t, log.events)
 	assert.Equal(t, "LockRelease", log.events[0], "lock taken before any propagation/emit work")
@@ -247,7 +247,7 @@ func TestSettleNodeTerminal_MultiUpstreamConvergesSequentially(t *testing.T) {
 	markOk(t, a1)
 	require.NoError(t, validation.SettleNodeTerminal(
 		context.Background(), repo, outboxRepo, agg,
-		validation.DedupNamespace, "rel", "a1", "ok", time.Now()))
+		validation.DedupNamespace, legCheck("rel"), "a1", "ok", time.Now()))
 	assert.Equal(t, model.StatusBlocked, repo.statusOf("c"), "c blocked — b1 not yet ok")
 
 	// b1 reaches a terminal ok outcome and settles. Now both upstreams are ok, so
@@ -255,7 +255,7 @@ func TestSettleNodeTerminal_MultiUpstreamConvergesSequentially(t *testing.T) {
 	markOk(t, b1)
 	require.NoError(t, validation.SettleNodeTerminal(
 		context.Background(), repo, outboxRepo, agg,
-		validation.DedupNamespace, "rel", "b1", "ok", time.Now()))
+		validation.DedupNamespace, legCheck("rel"), "b1", "ok", time.Now()))
 	assert.Equal(t, model.StatusPending, repo.statusOf("c"), "c unblocked once both upstreams ok")
 }
 
@@ -274,7 +274,7 @@ func TestSettleNodeTerminal_EmitsPerNodeProjectionRow(t *testing.T) {
 
 	err := validation.SettleNodeTerminal(
 		context.Background(), repo, outboxRepo, agg,
-		validation.DedupNamespace, "rel-1", "node.a", "ok", time.Now())
+		validation.DedupNamespace, legCheck("rel-1"), "node.a", "ok", time.Now())
 	require.NoError(t, err)
 
 	require.NotNil(t, outboxRepo.last, "expected a per-node projection outbox row")
@@ -305,7 +305,7 @@ func TestSettleNodeTerminal_PerNodeRowNamesTheAttemptWhoseLogTheBucketHolds(t *t
 	outboxRepo := &captureOutbox{}
 
 	require.NoError(t, validation.SettleNodeTerminal(context.Background(), newChainDepRepo(&callLog{}, a, b), outboxRepo,
-		&orderedAggRepo{won: true, log: &callLog{}}, validation.DedupNamespace, "rel-1", "node.a", "ok", time.Now()))
+		&orderedAggRepo{won: true, log: &callLog{}}, validation.DedupNamespace, legCheck("rel-1"), "node.a", "ok", time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
 	var p map[string]any
@@ -327,7 +327,7 @@ func TestSettleNodeTerminal_PerNodeRowCarriesTheRunDuration(t *testing.T) {
 
 	require.NoError(t, validation.SettleNodeTerminal(
 		context.Background(), repo, outboxRepo, agg,
-		validation.DedupNamespace, "rel-1", "node.a", "ok", time.Now()))
+		validation.DedupNamespace, legCheck("rel-1"), "node.a", "ok", time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
 	var p map[string]any
@@ -361,7 +361,7 @@ func TestSettleNodeTerminal_PerNodeRowOmitsAnUnmeasurableDuration(t *testing.T) 
 
 			require.NoError(t, validation.SettleNodeTerminal(
 				context.Background(), repo, outboxRepo, agg,
-				validation.DedupNamespace, "rel-1", tc.node.NodeID(), tc.outcome, time.Now()))
+				validation.DedupNamespace, legCheck("rel-1"), tc.node.NodeID(), tc.outcome, time.Now()))
 
 			var found bool
 			for _, e := range outboxRepo.all {
@@ -398,7 +398,7 @@ func TestSettleNodeTerminal_FailureEmitsSkippedProjectionForDescendants(t *testi
 
 	err := validation.SettleNodeTerminal(
 		context.Background(), repo, outboxRepo, agg,
-		validation.DedupNamespace, "rel", "a1", "failed", time.Now())
+		validation.DedupNamespace, legCheck("rel"), "a1", "failed", time.Now())
 	require.NoError(t, err)
 
 	assert.Equal(t, model.StatusSkipped, repo.statusOf("a2"), "a2 skipped — upstream a1 failed")
@@ -458,16 +458,16 @@ func TestSettleNodeTerminal_PerNodeUsesDistinctAggregateID(t *testing.T) {
 	markOk(t, a)
 	require.NoError(t, validation.SettleNodeTerminal(
 		context.Background(), repo, outboxRepo, agg,
-		validation.DedupNamespace, "rel-2", "node.a", "ok", time.Now()))
+		validation.DedupNamespace, legCheck("rel-2"), "node.a", "ok", time.Now()))
 
 	// Settle node.b: its per-node row is emitted, and since nothing remains
 	// pending the aggregate gate also fires the terminal row.
 	markOk(t, b)
 	require.NoError(t, validation.SettleNodeTerminal(
 		context.Background(), repo, outboxRepo, agg,
-		validation.DedupNamespace, "rel-2", "node.b", "ok", time.Now()))
+		validation.DedupNamespace, legCheck("rel-2"), "node.b", "ok", time.Now()))
 
-	wantTerminalAggID := uuid.NewSHA1(validation.DedupNamespace, []byte("release:rel-2"))
+	wantTerminalAggID := uuid.NewSHA1(validation.DedupNamespace, []byte("release:"+legTenant+"/rel-2"))
 
 	var nodeAggIDs []uuid.UUID
 	var completeRows int
@@ -501,17 +501,19 @@ func (*chainDepRepo) HasAttemptAfter(context.Context, string, int) (bool, error)
 	panic("HasAttemptAfter not used by these tests")
 }
 
-func (r *chainDepRepo) LockSchemaDrop(context.Context, string) (bool, error) { return false, nil }
+func (r *chainDepRepo) LockSchemaDrop(context.Context, string, string) (bool, error) {
+	return false, nil
+}
 
 func (r *chainDepRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
 	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
-func (r *chainDepRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
-	return "", "", false, nil
+func (r *chainDepRepo) CandidateSchemaOwner(context.Context, model.ReleaseCheckKey) (string, bool, error) {
+	return "", false, nil
 }
 
-func (r *chainDepRepo) CompiledProject(context.Context, string) (string, bool, error) {
+func (r *chainDepRepo) CompiledProject(context.Context, model.ReleaseCheckKey) (string, bool, error) {
 	return "", false, nil
 }
 
@@ -539,7 +541,7 @@ func TestSettleNodeTerminal_AFailedNodesRowCarriesItsFailureMessage(t *testing.T
 		log := &callLog{}
 		outboxRepo := &captureOutbox{}
 		require.NoError(t, validation.SettleNodeTerminal(context.Background(), newChainDepRepo(log, failed, passed), outboxRepo,
-			&orderedAggRepo{won: true, log: log}, validation.DedupNamespace, "rel-1", node, map[string]string{"seed.fx": "failed", "node.ok": "ok"}[node], time.Now()))
+			&orderedAggRepo{won: true, log: log}, validation.DedupNamespace, legCheck("rel-1"), node, map[string]string{"seed.fx": "failed", "node.ok": "ok"}[node], time.Now()))
 		var p map[string]any
 		require.NotEmpty(t, outboxRepo.all, node)
 		require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.all[0]), &p), "the settled node's row comes first")
@@ -558,7 +560,7 @@ func TestSettleNodeTerminal_ANodeThatFailedBeforeItsRuntimeCarriesTheWorkersMess
 	log := &callLog{}
 	outboxRepo := &captureOutbox{}
 	require.NoError(t, validation.SettleNodeTerminal(context.Background(), newChainDepRepo(log, failed), outboxRepo,
-		&orderedAggRepo{won: true, log: log}, validation.DedupNamespace, "rel-1", "seed.fx", "failed", time.Now()))
+		&orderedAggRepo{won: true, log: log}, validation.DedupNamespace, legCheck("rel-1"), "seed.fx", "failed", time.Now()))
 	var p map[string]any
 	require.NotEmpty(t, outboxRepo.all)
 	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.all[0]), &p))

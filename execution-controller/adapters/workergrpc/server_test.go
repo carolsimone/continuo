@@ -38,7 +38,16 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
-const token = "standing-token"
+// token registers a worker for the tenant default, and globexToken one for
+// the tenant globex.
+const (
+	token       = "standing-token"
+	globexToken = "globex-standing-token"
+)
+
+// tokenOf is the standing token of each tenant the harness registers workers
+// for.
+var tokenOf = map[string]string{"default": token, "globex": globexToken}
 
 // harness is one execution-controller instance's worker port, served on a
 // real gRPC connection over TLS, with its leases in Postgres.
@@ -164,7 +173,9 @@ func serveWith(t *testing.T, db *sqlx.DB, p workerPKI, instance, version string,
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := postgres.NewWorkerConnectionRepository(db)
 	sessions := workerconn.NewSessions(repo, domain.NewJudge(version, 1), instance, logger, sessionOpts...)
-	registrar := workerconn.NewRegistrar(pki.NewStandingToken(token, "default"), p.authority, repo, time.Hour)
+	tokens, err := pki.NewStandingTokens(tokenOf)
+	require.NoError(t, err)
+	registrar := workerconn.NewRegistrar(tokens, p.authority, repo, time.Hour)
 	pacing := workergrpc.DefaultPacing()
 	for _, o := range opts {
 		o(&pacing)
@@ -197,22 +208,29 @@ func (h *harness) dial(t *testing.T, cert *tls.Certificate) workerv1.WorkerConne
 	return workerv1.NewWorkerConnectionClient(conn)
 }
 
-// register makes a key, registers the worker with it and returns the key
-// pair the worker then shows.
+// register makes a key, registers the worker of the tenant default with it
+// and returns the key pair the worker then shows.
 func (h *harness) register(t *testing.T, workerID string) *tls.Certificate {
+	t.Helper()
+	return h.registerAs(t, "default", workerID)
+}
+
+// registerAs registers the worker workerID with the standing token of
+// tenant, and returns the key pair it then shows.
+func (h *harness) registerAs(t *testing.T, tenant, workerID string) *tls.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
 	require.NoError(t, err)
 	resp, err := h.dial(t, nil).Register(context.Background(), &workerv1.RegisterRequest{
-		WorkerId: workerID, Token: token,
+		WorkerId: workerID, Token: tokenOf[tenant],
 		CertificateRequest: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}),
 	})
 	require.NoError(t, err)
 	reg := resp.GetRegistered()
 	require.NotNil(t, reg, "registration refused: %v", resp.GetRefusal())
-	assert.Equal(t, "default", reg.GetTenantId())
+	assert.Equal(t, tenant, reg.GetTenantId())
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	require.NoError(t, err)
 	pair, err := tls.X509KeyPair(reg.GetCertificate(), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
@@ -237,9 +255,15 @@ type leaseRow struct {
 
 func (h *harness) lease(t *testing.T, workerID string) leaseRow {
 	t.Helper()
+	return h.leaseOf(t, "default", workerID)
+}
+
+// leaseOf is the lease of tenant's worker workerID.
+func (h *harness) leaseOf(t *testing.T, tenant, workerID string) leaseRow {
+	t.Helper()
 	var r leaseRow
 	require.NoError(t, h.db.Get(&r, `SELECT held_by_instance, epoch, valid_until, disconnected_since, from_address
-		FROM worker_connections WHERE tenant_id = 'default' AND worker_id = $1`, workerID))
+		FROM worker_connections WHERE tenant_id = $1 AND worker_id = $2`, tenant, workerID))
 	return r
 }
 
@@ -304,6 +328,32 @@ func TestAWorkerRegistersConnectsAndHoldsItsLease(t *testing.T) {
 	welcome, err = stream2.Recv()
 	require.NoError(t, err)
 	assert.Equal(t, uint64(2), welcome.GetWelcome().GetAccepted().GetEpoch())
+}
+
+// Each tenant's standing token registers a worker for that tenant, so
+// globex's worker and the default tenant's, both named worker, are two
+// workers, each holding a lease of its own.
+func TestAWorkerRegistersForTheTenantItsTokenNames(t *testing.T) {
+	h := start(t, "0.27.0")
+	defaultCert := h.register(t, "worker")
+	globexCert := h.registerAs(t, "globex", "worker")
+
+	for _, cert := range []*tls.Certificate{defaultCert, globexCert} {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stream, err := h.dial(t, cert).Attempts(ctx)
+		require.NoError(t, err)
+		require.NoError(t, stream.Send(hello("worker", 1)))
+		welcome, err := stream.Recv()
+		require.NoError(t, err)
+		require.NotNil(t, welcome.GetWelcome().GetAccepted(), "welcome: %v", welcome)
+		assert.Equal(t, uint64(1), welcome.GetWelcome().GetAccepted().GetEpoch(), "each tenant's worker takes its own lease")
+	}
+	for _, tenant := range []string{"default", "globex"} {
+		row := h.leaseOf(t, tenant, "worker")
+		require.NotNil(t, row.HeldBy, tenant)
+		assert.Equal(t, int64(1), row.Epoch, tenant)
+	}
 }
 
 // Register is the only call accepted without a worker certificate (K64).

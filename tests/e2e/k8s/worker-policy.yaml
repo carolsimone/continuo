@@ -5,15 +5,14 @@
 # service-1 runs dbt as customname-dbt), as an install whose dbt-commands file
 # renames dbt lists them. TestTheE2EPolicyFileIsTheStartingFilePlusE2EsDbtCommands
 # in worker/config holds it to both. The worker watches it by name
-# (WORKER_POLICY_CONFIGMAP); tests/e2e/deploy-worker.sh and
-# provision-k8s-test-env.sh apply it, and
+# (WORKER_POLICY_CONFIGMAP); tests/e2e/deploy-worker.sh, in the namespace of
+# each worker it deploys, and provision-k8s-test-env.sh apply it, and
 # TestE2E_Worker_ThePolicyFileDecidesWhatARoleRuns replaces, deletes and
 # restores it.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: continuo-worker-policy
-  namespace: default
 data:
   policy.yaml: |
     roles:

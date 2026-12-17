@@ -67,16 +67,16 @@ func (r *stubDeploymentsRepo) Save(_ context.Context, d *model.Deployment) error
 	r.saved = append(r.saved, d)
 	return nil
 }
-func (r *stubDeploymentsRepo) GetByReleaseNode(_ context.Context, _, _ string, _ model.Mode) (*model.Deployment, error) {
+func (r *stubDeploymentsRepo) GetByReleaseNode(_ context.Context, _ model.ReleaseCheckKey, _ string, _ model.Mode) (*model.Deployment, error) {
 	return nil, nil
 }
-func (r *stubDeploymentsRepo) PendingValidationCount(_ context.Context, _ string, _ model.Mode) (int, error) {
+func (r *stubDeploymentsRepo) PendingValidationCount(_ context.Context, _ model.ReleaseCheckKey, _ model.Mode) (int, error) {
 	return 0, nil
 }
-func (r *stubDeploymentsRepo) ListValidationResults(_ context.Context, _ string, _ model.Mode) ([]*model.Deployment, error) {
+func (r *stubDeploymentsRepo) ListValidationResults(_ context.Context, _ model.ReleaseCheckKey, _ model.Mode) ([]*model.Deployment, error) {
 	return nil, nil
 }
-func (r *stubDeploymentsRepo) ListValidationByRelease(_ context.Context, _ string, _ model.Mode) ([]*model.Deployment, error) {
+func (r *stubDeploymentsRepo) ListValidationByRelease(_ context.Context, _ model.ReleaseCheckKey, _ model.Mode) ([]*model.Deployment, error) {
 	return nil, nil
 }
 
@@ -215,7 +215,7 @@ func (n *notifiedIntents) Notify(_ context.Context, id workerconn.Identity) erro
 	return nil
 }
 
-func (r *stubDeploymentsRepo) LockSchemaDrop(context.Context, string) (bool, error) {
+func (r *stubDeploymentsRepo) LockSchemaDrop(context.Context, string, string) (bool, error) {
 	return false, nil
 }
 
@@ -227,23 +227,23 @@ func (r *stubDeploymentsRepo) LockOfflineTry(context.Context, uuid.UUID) (model.
 // drop, as "<release>/<schema>/<leg>", and stores nothing.
 type recordedSchemas struct{ created, dropped, projects []string }
 
-func (r *recordedSchemas) CreateSchema(_ context.Context, _ uow.UnitOfWork, _, project, releaseID, schema string, gates model.Mode) error {
-	r.created = append(r.created, releaseID+"/"+schema+"/"+string(gates))
+func (r *recordedSchemas) CreateSchema(_ context.Context, _ uow.UnitOfWork, check model.ReleaseCheckKey, project, schema string, gates model.Mode) error {
+	r.created = append(r.created, check.ReleaseID+"/"+schema+"/"+string(gates))
 	r.projects = append(r.projects, project)
 	return nil
 }
 
-func (r *recordedSchemas) DropSchema(_ context.Context, _ uow.UnitOfWork, releaseID, schema string) error {
-	r.dropped = append(r.dropped, releaseID+"/"+schema)
+func (r *recordedSchemas) DropSchema(_ context.Context, _ uow.UnitOfWork, check model.ReleaseCheckKey, schema string) error {
+	r.dropped = append(r.dropped, check.ReleaseID+"/"+schema)
 	return nil
 }
 
-func (r *stubDeploymentsRepo) CandidateSchemaOwner(context.Context, string) (string, string, bool, error) {
-	return "", "", false, nil
+func (r *stubDeploymentsRepo) CandidateSchemaOwner(context.Context, model.ReleaseCheckKey) (string, bool, error) {
+	return "", false, nil
 }
 
-func (r *stubDeploymentsRepo) CompiledProject(_ context.Context, releaseID string) (string, bool, error) {
-	p, ok := r.compiledProjects[releaseID]
+func (r *stubDeploymentsRepo) CompiledProject(_ context.Context, check model.ReleaseCheckKey) (string, bool, error) {
+	p, ok := r.compiledProjects[check.ReleaseID]
 	return p, ok, nil
 }
 

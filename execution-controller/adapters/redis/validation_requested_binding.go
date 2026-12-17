@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
@@ -24,13 +25,14 @@ import (
 // previously processed release as fresh.
 var validationDedupNamespace = uuid.MustParse("c4f8e1a0-2b3d-4e5f-9a8b-7c6d5e4f3a2b")
 
-// validationDedupKey maps a release_id to the deterministic UUID used as the
+// validationDedupKey maps a release check, its tenant and its release, to the
+// deterministic UUID used as the
 // outbox_entry_id override in message_processing. One validation.requested:v1
-// message carries every node for a release, so dedup is per-release: a
+// message carries every node for a release, so dedup is per release check: a
 // redelivery (even with a fresh Redis message_id) collides on this key and is
 // skipped, so the release's nodes are enqueued exactly once.
-func validationDedupKey(releaseID string) uuid.UUID {
-	return uuid.NewSHA1(validationDedupNamespace, []byte("validation-requested:"+releaseID))
+func validationDedupKey(check model.ReleaseCheckKey) uuid.UUID {
+	return uuid.NewSHA1(validationDedupNamespace, []byte("validation-requested:"+check.String()))
 }
 
 // NewValidationRequestedBinding returns a pkg/redis.MessageHandler that parses
@@ -88,7 +90,7 @@ func NewValidationRequestedBinding(
 			}
 		}()
 
-		dedupKey := validationDedupKey(evt.ReleaseID)
+		dedupKey := validationDedupKey(evt.ReleaseCheck())
 		msgProcID, dup, err := messageprocessing.DedupWithOutboxEntryID(
 			ctx, u.MessageProcessingRepo(), logger,
 			pkgredis.DedupMessageID(ctx, msg), streams.ValidationRequestedV1, payload,

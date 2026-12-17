@@ -23,11 +23,11 @@ import (
 // itself is workerjobs' and tested there.
 type noSchemaJobs struct{}
 
-func (noSchemaJobs) CreateSchema(context.Context, uow.UnitOfWork, string, string, string, string, model.Mode) error {
+func (noSchemaJobs) CreateSchema(context.Context, uow.UnitOfWork, model.ReleaseCheckKey, string, string, model.Mode) error {
 	return nil
 }
 
-func (noSchemaJobs) DropSchema(context.Context, uow.UnitOfWork, string, string) error {
+func (noSchemaJobs) DropSchema(context.Context, uow.UnitOfWork, model.ReleaseCheckKey, string) error {
 	return nil
 }
 
@@ -63,7 +63,7 @@ func TestSchemaTeardown_DeletesTheReleasesSeedCheckFiles(t *testing.T) {
 	mem := seededMemory(t)
 	h := handlers.NewSchemaTeardownHandler(noSchemaJobs{}, s3adapter.NewSeedCheckFiles(mem))
 
-	require.NoError(t, h.Handle(context.Background(), nil, "rel-1", "_candidate_rel_1"))
+	require.NoError(t, h.Handle(context.Background(), nil, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-1"}, "_candidate_rel_1"))
 
 	assert.Equal(t, []string{"seed-checks/rel-2/core/seed.core.fx.json"}, storedSeedChecks(t, mem))
 }
@@ -75,7 +75,7 @@ func TestSchemaTeardown_ADeleteThatFailsIsReturned(t *testing.T) {
 	mem.FailDeletePrefix("seed-checks/rel-1/", errors.New("store down"))
 	h := handlers.NewSchemaTeardownHandler(noSchemaJobs{}, s3adapter.NewSeedCheckFiles(mem))
 
-	err := h.Handle(context.Background(), nil, "rel-1", "_candidate_rel_1")
+	err := h.Handle(context.Background(), nil, model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel-1"}, "_candidate_rel_1")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "store down")

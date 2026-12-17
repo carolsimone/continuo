@@ -685,6 +685,9 @@ func TestE2E_ReleasePromote_PerProjectLeavesOthersIntact(t *testing.T) {
 	assertValidationRequestedNodes(t, ctx, validationTap, releaseID, []string{probeUniqueID})
 	waitForReleasePromoted(t, ctx, clients, releaseID, 10*time.Minute)
 	waitForTopologySwap(t, ctx, clients, releaseID, probeUniqueID, 2*time.Minute)
+	// The promotion may plan promote-seed runs of service-1's seeds; the next
+	// test must not find them active.
+	waitForPromoteSeedRunsToEnd(t, ctx, clients, releaseID, promoteSeedRunWait)
 
 	// Anti-amputation assertion: service-2 and service-3 nodes must still be
 	// active in the Neo4j topology. A node the swap retired would still match by

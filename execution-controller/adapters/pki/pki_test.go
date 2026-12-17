@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,19 +124,47 @@ func TestIdentityOf_RefusesACertificateWithoutAWorkerName(t *testing.T) {
 	}
 }
 
-func TestStandingToken_AcceptsOnlyItsTokenForItsTenant(t *testing.T) {
-	tok := pki.NewStandingToken("s3cret-token", "default")
+func TestStandingTokens_AcceptEachTenantsTokenForThatTenantOnly(t *testing.T) {
+	tokens, err := pki.NewStandingTokens(map[string]string{"default": "s3cret-token", "globex": "globex-token"})
+	require.NoError(t, err)
 
-	tenant, ok := tok.TenantOf("s3cret-token")
-	assert.True(t, ok)
-	assert.Equal(t, "default", tenant)
-	for _, wrong := range []string{"", "s3cret-toke", "s3cret-token ", "S3CRET-TOKEN"} {
-		_, ok := tok.TenantOf(wrong)
+	for token, want := range map[string]string{"s3cret-token": "default", "globex-token": "globex"} {
+		tenant, ok := tokens.TenantOf(token)
+		assert.True(t, ok, token)
+		assert.Equal(t, want, tenant, token)
+	}
+	for _, wrong := range []string{"", "s3cret-toke", "s3cret-token ", "S3CRET-TOKEN", "globex", "default"} {
+		_, ok := tokens.TenantOf(wrong)
 		assert.False(t, ok, wrong)
 	}
 }
 
-func TestLoadWorkerPort_ReadsTheFolderAndNamesAMissingFile(t *testing.T) {
+func TestNewStandingTokens_RefusesATokenThatNamesNoOneTenant(t *testing.T) {
+	for name, byTenant := range map[string]map[string]string{
+		"no token":                       {},
+		"an empty token":                 {"default": "tok", "globex": ""},
+		"one token for two tenants":      {"default": "tok", "globex": "tok"},
+		"an empty tenant":                {"": "tok"},
+		"a capital letter":               {"Globex": "tok"},
+		"a slash":                        {"globex/eu": "tok"},
+		"a dot":                          {"globex.eu": "tok"},
+		"a leading hyphen":               {"-globex": "tok"},
+		"a trailing hyphen":              {"globex-": "tok"},
+		"longer than a DNS label allows": {strings.Repeat("a", 64): "tok"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := pki.NewStandingTokens(byTenant)
+			assert.Error(t, err)
+		})
+	}
+	_, err := pki.NewStandingTokens(map[string]string{strings.Repeat("a", 63): "tok", "globex-eu-2": "tok2"})
+	assert.NoError(t, err, "a lowercase DNS label of up to 63 characters names a tenant")
+}
+
+// workerPKIDir writes a worker PKI folder with every file but the tokens:
+// the authority, and execution-controller's certificate it signed.
+func workerPKIDir(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	caCert, caKey := testCA(t)
 	authority, err := pki.LoadAuthority(caCert, caKey)
@@ -146,26 +175,79 @@ func TestLoadWorkerPort_ReadsTheFolderAndNamesAMissingFile(t *testing.T) {
 	require.NoError(t, err)
 	keyDER, err := x509.MarshalPKCS8PrivateKey(serverKey)
 	require.NoError(t, err)
-	write := func(name string, b []byte) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), b, 0o600)) }
-	write("ca.crt", caCert)
-	write("ca.key", caKey)
-	write("tls.crt", serverCert)
-	write("tls.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+	writeFile(t, dir, "ca.crt", caCert)
+	writeFile(t, dir, "ca.key", caKey)
+	writeFile(t, dir, "tls.crt", serverCert)
+	writeFile(t, dir, "tls.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+	return dir
+}
 
-	_, err = pki.LoadWorkerPort(dir, "default")
+func writeFile(t *testing.T, dir, name string, b []byte) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), b, 0o600))
+}
+
+func TestLoadWorkerPort_ReadsTheFolderAndNamesAMissingFile(t *testing.T) {
+	dir := workerPKIDir(t)
+
+	_, err := pki.LoadWorkerPort(dir, "default")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "token")
 
-	write("token", []byte("  \n"))
+	writeFile(t, dir, "token", []byte("  \n"))
 	_, err = pki.LoadWorkerPort(dir, "default")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "empty")
 
-	write("token", []byte("tok\n"))
+	writeFile(t, dir, "token", []byte("tok\n"))
 	port, err := pki.LoadWorkerPort(dir, "default")
 	require.NoError(t, err)
-	tenant, ok := port.Token.TenantOf("tok")
+	tenant, ok := port.Tokens.TenantOf("tok")
 	assert.True(t, ok)
 	assert.Equal(t, "default", tenant)
 	assert.Equal(t, tls.VerifyClientCertIfGiven, port.TLS.ClientAuth)
+}
+
+// A Secret mounted as a folder holds one file per key beside the folders
+// Kubernetes keeps its versions in (..data and a timestamped one): each file
+// token.<tenant> is that tenant's standing token, and the rest are not
+// tokens.
+func TestLoadWorkerPort_ReadsEachTenantsTokenFile(t *testing.T) {
+	dir := workerPKIDir(t)
+	writeFile(t, dir, "token", []byte("default-token\n"))
+	writeFile(t, dir, "token.globex", []byte("globex-token\n"))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "..data"), 0o700))
+	writeFile(t, filepath.Join(dir, "..data"), "token.initech", []byte("never-read"))
+
+	port, err := pki.LoadWorkerPort(dir, "default")
+	require.NoError(t, err)
+
+	for token, want := range map[string]string{"default-token": "default", "globex-token": "globex"} {
+		tenant, ok := port.Tokens.TenantOf(token)
+		assert.True(t, ok, token)
+		assert.Equal(t, want, tenant)
+	}
+	_, ok := port.Tokens.TenantOf("never-read")
+	assert.False(t, ok, "a file under a folder of the mount is no token")
+}
+
+func TestLoadWorkerPort_RefusesATenantsTokenFileItCannotUse(t *testing.T) {
+	for name, c := range map[string]struct {
+		file, token, mentions string
+	}{
+		"an empty token":                 {file: "token.globex", token: " \n", mentions: "token.globex"},
+		"a tenant name it cannot carry":  {file: "token.Globex", token: "globex-token", mentions: "token.Globex"},
+		"the token of another tenant":    {file: "token.globex", token: "default-token", mentions: "token.globex"},
+		"the default tenant named again": {file: "token.default", token: "other-token", mentions: "token.default"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := workerPKIDir(t)
+			writeFile(t, dir, "token", []byte("default-token"))
+			writeFile(t, dir, c.file, []byte(c.token))
+
+			_, err := pki.LoadWorkerPort(dir, "default")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.mentions)
+		})
+	}
 }

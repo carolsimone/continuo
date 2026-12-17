@@ -66,6 +66,31 @@ func New(deps Deps) *Service { return &Service{deps: deps, now: time.Now} }
 // execution-controller does not hold.
 var errNotTheWorkers = errors.New("not an attempt of this worker")
 
+// heldByOther is errNotTheWorkers for an attempt that execution-controller
+// holds for another worker, owner: one of another tenant, or another worker
+// of the reporting worker's own tenant.
+type heldByOther struct{ owner workerconn.Identity }
+
+// ownerName names the worker that holds the attempt, as tenant/worker.
+func (e heldByOther) ownerName() string { return e.owner.TenantID + "/" + e.owner.WorkerID }
+
+func (e heldByOther) Error() string {
+	return fmt.Sprintf("%s: it is %s's", errNotTheWorkers, e.ownerName())
+}
+
+func (e heldByOther) Unwrap() error { return errNotTheWorkers }
+
+// heldBy names, as tenant/worker, the worker that holds the attempt a report
+// was refused for, and "" for an attempt execution-controller holds no row
+// of, so the warning about a refused report says whose attempt was named.
+func heldBy(err error) string {
+	var other heldByOther
+	if !errors.As(err, &other) {
+		return ""
+	}
+	return other.ownerName()
+}
+
 // withTx runs fn in one transaction, committed when fn returns nil and rolled
 // back otherwise.
 func (s *Service) withTx(ctx context.Context, fn func(uow.UnitOfWork) error) error {
@@ -90,8 +115,9 @@ func (s *Service) withTx(ctx context.Context, fn func(uow.UnitOfWork) error) err
 }
 
 // inTx runs fn on the attempt id names, locked, in one transaction, when it
-// is an attempt of the worker of id; it returns errNotTheWorkers, and runs
-// nothing, otherwise. A nil error from fn commits.
+// is an attempt of the worker of id. Otherwise it runs nothing and returns
+// errNotTheWorkers: as heldByOther, naming the worker that holds it, for an
+// attempt another worker holds. A nil error from fn commits.
 func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID,
 	fn func(uow.UnitOfWork, *model.Deployment) error) error {
 	return s.withTx(ctx, func(u uow.UnitOfWork) error {
@@ -103,7 +129,7 @@ func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt 
 			return err
 		}
 		if d.TenantID() != worker.TenantID || d.WorkerID() != worker.WorkerID {
-			return errNotTheWorkers
+			return heldByOther{owner: workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()}}
 		}
 		return fn(u, d)
 	})
@@ -150,7 +176,7 @@ func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p wo
 	})
 	if errors.Is(err, errNotTheWorkers) {
 		s.deps.Logger.Warn("A worker reported progress of an attempt that is not its own; it changes nothing",
-			"tenant", worker.TenantID, "worker", worker.WorkerID, "attempt", p.Attempt)
+			"tenant", worker.TenantID, "worker", worker.WorkerID, "attempt", p.Attempt, "held_by", heldBy(err))
 		return nil
 	}
 	if err != nil {
@@ -250,7 +276,7 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 	})
 	if errors.Is(err, errNotTheWorkers) {
 		s.deps.Logger.Warn("A worker sent the exit record of an attempt that is not its own; it is not stored",
-			"tenant", worker.TenantID, "worker", worker.WorkerID, "attempt", attempt)
+			"tenant", worker.TenantID, "worker", worker.WorkerID, "attempt", attempt, "held_by", heldBy(err))
 		return nil
 	}
 	if err != nil {
@@ -527,7 +553,7 @@ func (s *Service) settleLeg(ctx context.Context, u uow.UnitOfWork, d *model.Depl
 		outcome = "ok"
 	}
 	f := d.Facts()
-	in := outcomes.NodeOutcome{Mode: d.Mode(), ReleaseID: d.ReleaseID(), NodeID: d.NodeID(), Outcome: outcome,
+	in := outcomes.NodeOutcome{Mode: d.Mode(), Check: d.ReleaseCheck(), NodeID: d.NodeID(), Outcome: outcome,
 		DBTLogURI: f.LogKey, RunResultsURI: f.RunResultsKey}
 	if d.Mode() == model.ModeCompile {
 		in.FailedContainer = f.FailedContainer

@@ -43,7 +43,7 @@ func TestEmitSeedBuildAggregate_AllOk_EmitsStatusOk(t *testing.T) {
 	aggRepo := &fakeAggRepo{won: true}
 
 	err := validation.EmitSeedBuildAggregateIfComplete(
-		context.Background(), depRepo, outboxRepo, aggRepo, "rel", time.Now(),
+		context.Background(), depRepo, outboxRepo, aggRepo, legCheck("rel"), time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, outboxRepo.last, "expected a seed.build.completed:v1 outbox entry")
@@ -62,7 +62,7 @@ func TestEmitSeedBuildAggregate_AnyFailed_EmitsStatusFailed(t *testing.T) {
 	aggRepo := &fakeAggRepo{won: true}
 
 	err := validation.EmitSeedBuildAggregateIfComplete(
-		context.Background(), depRepo, outboxRepo, aggRepo, "rel", time.Now(),
+		context.Background(), depRepo, outboxRepo, aggRepo, legCheck("rel"), time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, outboxRepo.last)
@@ -94,7 +94,7 @@ func TestEmitSeedBuildAggregate_CarriesEachNodesRunDuration(t *testing.T) {
 	outboxRepo := &captureOutbox{}
 
 	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(
-		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, legCheck("rel"), time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
 	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
@@ -116,7 +116,7 @@ func TestEmitSeedBuildAggregate_ANodeThatNeverStartedCarriesNoDuration(t *testin
 	outboxRepo := &captureOutbox{}
 
 	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(
-		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, legCheck("rel"), time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
 	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
@@ -140,7 +140,7 @@ func TestEmitSeedBuildAggregate_ASkewedOutcomeCarriesNoDuration(t *testing.T) {
 	outboxRepo := &captureOutbox{}
 
 	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(
-		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, legCheck("rel"), time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
 	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
@@ -174,7 +174,7 @@ func TestSeedBuildAggregate_ScopedToMode(t *testing.T) {
 
 	// Seed-build leg: only the seed row counts -> status ok despite the failed validation row.
 	err := validation.EmitSeedBuildAggregateIfComplete(
-		context.Background(), repo, outboxRepo, aggRepo, "rel", time.Now(),
+		context.Background(), repo, outboxRepo, aggRepo, legCheck("rel"), time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, outboxRepo.last)
@@ -188,7 +188,7 @@ func TestSeedBuildAggregate_ScopedToMode(t *testing.T) {
 	outbox2 := &captureOutbox{}
 	err = validation.EmitValidationAggregateIfComplete(
 		context.Background(), repo, outbox2, &fakeAggRepo{won: true},
-		validation.DedupNamespace, "rel", time.Now(),
+		validation.DedupNamespace, legCheck("rel"), time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, outbox2.last)
@@ -243,18 +243,18 @@ func (r *modeScopedDepRepo) LockAcceptedOnWorker(context.Context, string, string
 }
 
 func (r *modeScopedDepRepo) Save(context.Context, *model.Deployment) error { return nil }
-func (r *modeScopedDepRepo) GetByReleaseNode(context.Context, string, string, model.Mode) (*model.Deployment, error) {
+func (r *modeScopedDepRepo) GetByReleaseNode(context.Context, model.ReleaseCheckKey, string, model.Mode) (*model.Deployment, error) {
 	return nil, nil
 }
-func (r *modeScopedDepRepo) PendingValidationCount(_ context.Context, _ string, mode model.Mode) (int, error) {
+func (r *modeScopedDepRepo) PendingValidationCount(_ context.Context, _ model.ReleaseCheckKey, mode model.Mode) (int, error) {
 	// Every row in this fake is terminal, so nothing is pending for either mode.
 	_ = r.byMode[mode]
 	return 0, nil
 }
-func (r *modeScopedDepRepo) ListValidationResults(_ context.Context, _ string, mode model.Mode) ([]*model.Deployment, error) {
+func (r *modeScopedDepRepo) ListValidationResults(_ context.Context, _ model.ReleaseCheckKey, mode model.Mode) ([]*model.Deployment, error) {
 	return r.byMode[mode], nil
 }
-func (r *modeScopedDepRepo) ListValidationByRelease(_ context.Context, _ string, mode model.Mode) ([]*model.Deployment, error) {
+func (r *modeScopedDepRepo) ListValidationByRelease(_ context.Context, _ model.ReleaseCheckKey, mode model.Mode) ([]*model.Deployment, error) {
 	return r.byMode[mode], nil
 }
 
@@ -278,7 +278,7 @@ func TestSeedBuildAggregate_CarriesEachNodesDependentsCheckFindings(t *testing.T
 	outboxRepo := &captureOutbox{}
 
 	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(
-		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, legCheck("rel"), time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
 	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
@@ -300,7 +300,7 @@ func TestSeedBuildAggregate_FindingsDoNotChangeAFailedLegOrAnOkOne(t *testing.T)
 	outboxRepo := &captureOutbox{}
 
 	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(context.Background(),
-		&fakeDepRepo{pending: 0, results: []*model.Deployment{ok, bad}}, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+		&fakeDepRepo{pending: 0, results: []*model.Deployment{ok, bad}}, outboxRepo, &fakeAggRepo{won: true}, legCheck("rel"), time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
 	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
@@ -327,7 +327,7 @@ func TestEmitSeedBuildAggregate_ANodeNamesTheAttemptWhoseLogTheBucketHolds(t *te
 	outboxRepo := &captureOutbox{}
 
 	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(context.Background(),
-		&fakeDepRepo{pending: 0, results: []*model.Deployment{withLog, noLog}}, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+		&fakeDepRepo{pending: 0, results: []*model.Deployment{withLog, noLog}}, outboxRepo, &fakeAggRepo{won: true}, legCheck("rel"), time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
 	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))

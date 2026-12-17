@@ -2,11 +2,14 @@
 # Removes what tests/e2e/deploy-worker.sh and the e2e suite leave in the kind
 # cluster: the worker, its RBAC and the Secrets of the worker connection, the
 # Secret the Job pods read their S3 keys from, the e2e schedule's Jobs and the
-# ResourceQuota a killed test run can leave behind. execution-controller and
-# the worker's forward proxy run in docker-compose and are left running.
+# ResourceQuota a killed test run can leave behind, and the namespace of the
+# suite's second tenant with its worker and everything in it.
+# execution-controller and the worker's forward proxy run in docker-compose
+# and are left running.
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tenants.sh"
 
 log_info "Cleaning up the worker..."
 
@@ -32,5 +35,13 @@ kubectl delete jobs -n default -l schedule=e2e-schedule --ignore-not-found=true 
 # test run leaves it behind.
 log_info "Deleting the e2e-no-pods ResourceQuota..."
 kubectl delete resourcequota e2e-no-pods -n default --ignore-not-found=true || true
+
+# The second tenant's worker runs in a namespace of its own, which holds only
+# what deploy-worker.sh and its Jobs put there. The delete waits until the
+# namespace is gone, so a deploy-worker.sh run right after can create it
+# again.
+log_info "Deleting the namespace of the second tenant's worker..."
+kubectl delete namespace "${E2E_SECOND_TENANT}" --ignore-not-found=true --timeout=120s \
+    || log_warn "namespace ${E2E_SECOND_TENANT} is still being deleted; deploy-worker.sh waits until it is gone before it creates it again"
 
 log_info "Cleanup complete!"

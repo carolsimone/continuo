@@ -833,8 +833,11 @@ worker:
   # run `kubectl rollout restart deployment/execution-controller` (it reads them
   # only at startup), which cuts off every worker certificate the old authority
   # signed. A name: your own Secret with the keys ca.crt, ca.key, tls.crt,
-  # tls.key and token, which execution-controller mounts. Install-time only: it
-  # names a Secret.
+  # tls.key and token, which execution-controller mounts. token registers
+  # workers for the tenant default; to run workers of other tenants, add one
+  # key token.<tenant> for each, its standing token (the tenant a lowercase DNS
+  # label, every token different), and give each such worker its token in its
+  # own registration Secret. Install-time only: it names a Secret.
   pki:
     existingSecret: ""
   # The worker's registration Secret, with the keys token and ca.crt, the same
