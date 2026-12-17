@@ -10,7 +10,8 @@
 set -uo pipefail
 # The lint reads the build tags .golangci.yml names, never tags the caller put
 # in GOFLAGS, and the throwaway repository's go.work, never the caller's. An
-# empty GOFLAGS would fall back to one set with `go env -w`, so it names no tag.
+# empty GOFLAGS would fall back to one set with `go env -w`, so GOFLAGS sets
+# an empty tag list.
 unset GOWORK GOTOOLCHAIN
 export GOFLAGS=-tags=
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

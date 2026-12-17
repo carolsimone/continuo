@@ -631,7 +631,7 @@ test-topology:
 # GOTOOLCHAIN gives way to it, cli lints with the workspace off and every other
 # module with it on, and a tool module that does not build, a go.work that
 # names no Go version or a Go version that cannot start fails before linting.
-# lint-go-tagged-files_test.sh, unlike the tests above, uses no stub: it runs
+# lint-go-tagged-files_test.sh, unlike lint-go_test.sh, uses no stub: it runs
 # lint-go.sh with the real Go toolchain, golangci-lint and .golangci.yml on a
 # throwaway module: a finding in a //go:build integration
 # test file fails the lint, and the module passes once it is gone. It builds

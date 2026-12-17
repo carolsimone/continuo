@@ -14,9 +14,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// tagsTheLintSkips are the build tags golangci-lint is meant not to read, each
+// tagsTheLintSkips are the build tags golangci-lint is meant not to set, each
 // with the reason. Every other tag a tracked Go file names must be in the
-// run.build-tags of .golangci.yml, or golangci-lint never reads that file.
+// run.build-tags of .golangci.yml, so golangci-lint reads that file.
 var tagsTheLintSkips = map[string]string{
 	"tools": "tools/golangci-lint/tools.go is a blank import that makes golangci-lint a direct requirement of its module; no build compiles it",
 }
@@ -110,7 +110,7 @@ func TestTagsTheLintDoesNotRead(t *testing.T) {
 			lintTags: []string{"integration"},
 			want:     map[string][]string{"e2e": {"a.go"}, "slow": {"a.go"}},
 		},
-		"a tag an expression names twice is listed once": {
+		"a file that names a tag twice is listed once under it": {
 			content:  "//go:build e2e || (e2e && linux)\n\npackage a\n",
 			lintTags: []string{"linux"},
 			want:     map[string][]string{"e2e": {"a.go"}},
@@ -141,8 +141,8 @@ func TestTagsTheLintDoesNotRead(t *testing.T) {
 }
 
 // golangci-lint reads only the files whose build constraints the tags it sets
-// satisfy, so a file behind a build tag missing from run.build-tags of
-// .golangci.yml is never linted, locally or in CI.
+// satisfy, so a file behind a tag of the repository's own that run.build-tags
+// of .golangci.yml lacks is never linted, locally or in CI.
 func TestGolangciLintReadsEveryBuildTag(t *testing.T) {
 	root := repoRoot(t)
 	tracked, err := trackedFiles(root)

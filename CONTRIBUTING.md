@@ -168,7 +168,7 @@ these are the ones that most often trip people up:
 ## Before you open a pull request
 
 ```bash
-scripts/lint-go.sh --ci     # go vet, staticcheck, gosec, integration tests included, with go.work's Go version and the golangci-lint version of tools/golangci-lint/go.mod
+scripts/lint-go.sh --ci     # go vet, staticcheck, gosec, over the integration test files too, with go.work's Go version and the golangci-lint version of tools/golangci-lint/go.mod
 make security-scan          # govulncheck, gitleaks, Trivy
 ```
 
