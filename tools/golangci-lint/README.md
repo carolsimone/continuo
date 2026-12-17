@@ -47,4 +47,4 @@ Then `TestGolangciLintVersionComesFromItsModule` fails, and `go.work` moves firs
 * `TestEveryGoModuleIsListedForDependabot` and `TestGolangciLintHasItsOwnDependabotGroup` in `pkg/deploycheck` hold `.github/dependabot.yml` to it.
 * `scripts/lint-go_test.sh` runs `lint-go.sh` against stub `go` and golangci-lint commands.
 * `scripts/lint-go-tagged-files_test.sh` runs `lint-go.sh` with the real Go toolchain, golangci-lint and `.golangci.yml` on a throwaway module: a finding in a `//go:build integration` test file fails the lint, and the module passes once the finding is gone.
-* `TestGolangciLintReadsEveryBuildTag` in `pkg/deploycheck` fails a build tag that a tracked Go file names and that `run.build-tags` lacks, unless `tagsTheLintSkips` in that test lists it with the reason.
+* `TestGolangciLintReadsEveryTaggedFile` in `pkg/deploycheck` evaluates the `//go:build` line of every tracked Go file with the tags of `run.build-tags`, as golangci-lint does, and fails a file whose line they leave unsatisfied, unless the line names a tag that `tagsTheLintSkips` in that test lists with the reason.

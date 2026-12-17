@@ -4,8 +4,8 @@ run:
   # golangci-lint reads a Go file only when the tags it sets satisfy the file's
   # //go:build line, so the integration tests (//go:build integration), which
   # `make test-go` runs with -tags integration, need the tag here to be linted.
-  # TestGolangciLintReadsEveryBuildTag in pkg/deploycheck fails a build tag of a
-  # tracked Go file that this list lacks.
+  # TestGolangciLintReadsEveryTaggedFile in pkg/deploycheck fails a tracked Go
+  # file whose //go:build line this list leaves unsatisfied.
   build-tags:
     - integration
 
