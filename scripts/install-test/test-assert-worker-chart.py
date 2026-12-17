@@ -101,5 +101,18 @@ class CheckTest(unittest.TestCase):
         self.assertTrue(any("not continuo-worker-config" in p for p in problems), problems)
 
 
+class LabelsTest(unittest.TestCase):
+    def test_string_labels_hold(self):
+        worker, _ = renders()
+        self.assertEqual(checker.label_problems(worker), [])
+
+    def test_a_number_or_a_boolean_fails_naming_the_label(self):
+        doc = obj("NetworkPolicy", "123-job-egress", spec={"podSelector": {"matchLabels": {"app.kubernetes.io/instance": 123}}})
+        doc["metadata"]["labels"]["app.kubernetes.io/part-of"] = True
+        problems = checker.label_problems([doc])
+        self.assertIn("NetworkPolicy/123-job-egress spec.podSelector.matchLabels.app.kubernetes.io/instance is 123, not a string", problems)
+        self.assertIn("NetworkPolicy/123-job-egress metadata.labels.app.kubernetes.io/part-of is True, not a string", problems)
+
+
 if __name__ == "__main__":
     unittest.main()

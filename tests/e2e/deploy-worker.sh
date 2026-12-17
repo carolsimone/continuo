@@ -251,21 +251,13 @@ pinned_worker_chart() {
 # it reaches through worker-proxy, the tenant's standing registration token
 # and the worker certificate authority from the worker PKI above, each
 # project's secret roles, the policy file of k8s/worker-policy.yaml, the
-# compose MinIO's bucket and the Job network's destinations. A namespace whose
-# worker Deployment no Helm release owns is deleted first, with its admission
-# policy, so the chart owns every object it installs.
+# compose MinIO's bucket and the Job network's destinations. Helm refuses to
+# take over an object no release of it owns, such as a worker a deploy of
+# k8s/worker-deployment.yaml left in that namespace: the install then stops,
+# naming cleanup-worker.sh, which deletes the namespace.
 install_worker_chart() {
-    local tenant=$1 ns=$2 roles chart release
+    local tenant=$1 ns=$2 roles chart
     log_info "Installing the worker of tenant ${tenant} into namespace ${ns} with the chart continuo-worker..."
-    release="$(kubectl get deployment worker -n "${ns}" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}' 2>/dev/null)" || release=""
-    if kubectl get deployment worker -n "${ns}" >/dev/null 2>&1 && [ -z "${release}" ]; then
-        log_info "Namespace ${ns} holds a worker applied outside the chart; deleting it..."
-        kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy "continuo-worker-jobs.${ns}" --ignore-not-found=true
-        kubectl delete namespace "${ns}" --wait=true --timeout=180s || {
-            log_error "namespace ${ns} is still being deleted"
-            exit 1
-        }
-    fi
     roles="$(prepare_namespace "${ns}")" || exit 1
 
     kubectl apply -n "${ns}" -f worker-log-bucket-secret.yaml || {
@@ -299,7 +291,7 @@ install_worker_chart() {
         --set worker.logBucket.endpointUrl="http://${DOCKER_BRIDGE_IP}:9000" \
         --set worker.logBucket.existingSecret=continuo-worker-log-bucket \
         --set-json "networkPolicy.jobs.destinations=[{\"cidr\":\"${DOCKER_BRIDGE_IP}/32\",\"ports\":[5432,9000]}]" || {
-        log_error "Failed to install the chart continuo-worker in ${ns}"
+        log_error "Failed to install the chart continuo-worker in ${ns}; when Helm names an object it may not take over, run tests/e2e/cleanup-worker.sh, which deletes the namespace ${ns}, and deploy again"
         exit 1
     }
     # A rollout restart, so the worker runs the image setup.sh or

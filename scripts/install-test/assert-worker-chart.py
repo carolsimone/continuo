@@ -1,6 +1,7 @@
 """Checks a render of deploy/continuo-worker, the chart of the worker alone.
 
   assert-worker-chart.py WORKER_RENDER MAIN_RENDER
+  assert-worker-chart.py --labels RENDER
 
 WORKER_RENDER is `helm template` of continuo-worker, MAIN_RENDER of continuo,
 both with the same worker settings (the worker block, the images, the
@@ -25,7 +26,12 @@ what differs, unless:
   names for the Job ServiceAccount (execution.jobServiceAccount,
   worker.jobServiceAccount).
 
-test-assert-worker-chart.py runs check() on hand-made renders.
+With --labels it checks one render alone: every label and selector value is
+a string, as Kubernetes requires, also for a release whose name YAML reads as
+a number or a boolean (123, true).
+
+test-assert-worker-chart.py runs check() and label_problems() on hand-made
+renders.
 """
 import argparse
 import copy
@@ -156,6 +162,29 @@ def check(worker_docs, main_docs):
     return problems
 
 
+def label_problems(docs):
+    """Returns, for each label or selector value of the render that is not a
+    string, a sentence that names the object, the path and the value."""
+    problems = []
+
+    def walk(x, where, path):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                at = f"{path}.{k}" if path else str(k)
+                if k in ("labels", "matchLabels") and isinstance(v, dict):
+                    for label, value in v.items():
+                        if not isinstance(value, str):
+                            problems.append(f"{where} {at}.{label} is {value!r}, not a string")
+                walk(v, where, at)
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                walk(v, where, f"{path}[{i}]")
+
+    for d in docs:
+        walk(d, f"{d['kind']}/{d['metadata']['name']}", "")
+    return problems
+
+
 def load(path):
     with open(path) as f:
         return [d for d in yaml.safe_load_all(f) if d]
@@ -163,6 +192,13 @@ def load(path):
 
 def main():
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(message)s")
+    if sys.argv[1:2] == ["--labels"] and len(sys.argv) == 3:
+        problems = label_problems(load(sys.argv[2]))
+        if problems:
+            logger.error("FAIL: %s:\n%s", sys.argv[2], "\n".join("- " + p for p in problems))
+            sys.exit(1)
+        logger.info("every label and selector value of %s is a string", sys.argv[2])
+        return
     p = argparse.ArgumentParser()
     p.add_argument("worker")
     p.add_argument("main")

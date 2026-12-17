@@ -93,6 +93,14 @@ has "${tmp}/settings.yaml" \
 # metrics port.
 has "${tmp}/settings.yaml" 'name: continuo-allow-metrics-scrape' 'values: ["worker"]' 'kubernetes.io/metadata.name: monitoring'
 
+echo "--- a release whose name YAML reads as a number or a boolean"
+# Kubernetes takes a label or selector value only as a string.
+for release in 123 true; do
+  helm template "$release" "$CHART" --namespace 123 --kube-version 1.31.0 -f "$EXAMPLE" -f "$SETTINGS" \
+    --set worker.admissionPolicy.mode=on > "${tmp}/release-${release}.yaml"
+  uv run --project scripts scripts/install-test/assert-worker-chart.py --labels "${tmp}/release-${release}.yaml"
+done
+
 echo "--- the admission policy by worker.admissionPolicy.mode"
 # auto leaves it out below 1.30, and on 1.30 or later with a chart that
 # records no digest (the source tree's); on and a chart that records digests
