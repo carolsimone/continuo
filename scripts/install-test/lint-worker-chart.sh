@@ -78,6 +78,7 @@ helm template continuo "$MAIN" --namespace acme --kube-version "$KUBE_VERSION" \
 uv run --project scripts scripts/install-test/assert-worker-chart.py "${tmp}/agree-default.yaml" "${tmp}/main-agree-default.yaml"
 
 echo "--- the worker's connection, its registration and its settings"
+# The registration Secret holds the example's token, base64-encoded.
 has "${tmp}/settings.yaml" \
   'name: EXECUTION_CONTROLLER_ADDR' 'value: "workers.continuo.example.com:443"' \
   'name: EXECUTION_CONTROLLER_SERVER_NAME' 'value: "execution-controller"' \
@@ -85,7 +86,8 @@ has "${tmp}/settings.yaml" \
   'name: WORKER_ID' 'value: "acme-eu"' \
   'name: WORKER_LOG_BUCKET' 'value: "acme-continuo-logs"' \
   'name: WORKER_JOB_NETWORK_POLICY' 'value: "on"' \
-  'name: continuo-worker-registration' 'token: "cmVwbGFjZS13aXRoLXlvdXItcmVnaXN0cmF0aW9uLXRva2Vu"' \
+  'name: continuo-worker-registration' \
+  "token: \"$(printf '%s' "$(sed -nE 's/^    token: (.+)$/\1/p' "$EXAMPLE")" | base64)\"" \
   'paused: "true"'
 # The namespaces metrics.scrapeNamespaceSelector names reach the worker's
 # metrics port.
