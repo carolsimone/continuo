@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -290,60 +292,54 @@ func tenantQuotas(v *pkgconfig.Validator) model.TenantQuotas {
 	if raw == "" {
 		return model.NewTenantQuotas(def, nil)
 	}
-	type quotaJSON struct {
-		FileStreams          *int `json:"fileStreams"`
-		FileBytesPerSecond   *int `json:"fileBytesPerSecond"`
-		OutputBytesPerSecond *int `json:"outputBytesPerSecond"`
-	}
-	var read map[string]quotaJSON
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
 	invalid := func(why string) model.TenantQuotas {
 		v.Add(fmt.Sprintf("TENANT_QUOTAS (invalid value %q: %s)", raw, why))
 		return model.NewTenantQuotas(def, nil)
 	}
-	if err := dec.Decode(&read); err != nil || read == nil || !nothingFollows(dec) {
+	var read map[string]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &read); err != nil || read == nil {
 		return invalid("expected a JSON object of tenant to an object of fileStreams, fileBytesPerSecond and outputBytesPerSecond")
 	}
-	// A null decodes as a field left out; it is refused instead, so a tenant
-	// never gets the defaults from a value that names none.
-	var shape map[string]map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &shape); err != nil {
-		return invalid("expected a JSON object of tenant to an object of fileStreams, fileBytesPerSecond and outputBytesPerSecond")
+	// quotaField is one field of a tenant's own quota: its JSON name, its
+	// minimum and where its value goes.
+	type quotaField struct {
+		name string
+		min  int
+		into func(*model.TenantQuota) *int
 	}
-	for tenant, fields := range shape {
-		if fields == nil {
-			return invalid(fmt.Sprintf("the quota of tenant %q is null, not an object", tenant))
-		}
-		for name, value := range fields {
-			if string(value) == "null" {
-				return invalid(fmt.Sprintf("%s of tenant %q is null, not a whole number", name, tenant))
-			}
-		}
+	fields := []quotaField{
+		{"fileStreams", minTenantFileStreams, func(q *model.TenantQuota) *int { return &q.FileStreams }},
+		{"fileBytesPerSecond", minTenantFileBytesPerSecond, func(q *model.TenantQuota) *int { return &q.FileBytesPerSecond }},
+		{"outputBytesPerSecond", minTenantOutputBytesPerSecond, func(q *model.TenantQuota) *int { return &q.OutputBytesPerSecond }},
 	}
 	own := make(map[string]model.TenantQuota, len(read))
-	for tenant, q := range read {
-		if tenant == "" {
+	// Tenants and fields are read in name order, so the failure a value
+	// gives is the same on every start.
+	for _, tenant := range slices.Sorted(maps.Keys(read)) {
+		got := read[tenant]
+		switch {
+		case tenant == "":
 			return invalid("a quota names no tenant")
+		case got == nil:
+			return invalid(fmt.Sprintf("the quota of tenant %q is no object", tenant))
+		}
+		for _, name := range slices.Sorted(maps.Keys(got)) {
+			if !slices.ContainsFunc(fields, func(f quotaField) bool { return f.name == name }) {
+				return invalid(fmt.Sprintf("tenant %q has %q, which is no quota", tenant, name))
+			}
 		}
 		quota := def
-		for _, f := range []struct {
-			name string
-			got  *int
-			min  int
-			into *int
-		}{
-			{"fileStreams", q.FileStreams, minTenantFileStreams, &quota.FileStreams},
-			{"fileBytesPerSecond", q.FileBytesPerSecond, minTenantFileBytesPerSecond, &quota.FileBytesPerSecond},
-			{"outputBytesPerSecond", q.OutputBytesPerSecond, minTenantOutputBytesPerSecond, &quota.OutputBytesPerSecond},
-		} {
-			if f.got == nil {
+		for _, f := range fields {
+			value, ok := got[f.name]
+			if !ok {
 				continue
 			}
-			if *f.got < f.min || *f.got > maxQuota {
+			var n int
+			// A null is refused rather than read as a field left out.
+			if string(value) == "null" || json.Unmarshal(value, &n) != nil || n < f.min || n > maxQuota {
 				return invalid(fmt.Sprintf("%s of tenant %q must be a whole number from %d to %d", f.name, tenant, f.min, maxQuota))
 			}
-			*f.into = *f.got
+			*f.into(&quota) = n
 		}
 		own[tenant] = quota
 	}

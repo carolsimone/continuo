@@ -455,6 +455,8 @@ func TestLoad_TenantQuotas(t *testing.T) {
 		{name: "no number", env: map[string]string{"TENANT_FILE_STREAMS": "many"}, invalid: "TENANT_FILE_STREAMS"},
 		{name: "a tenant's own below the minimum", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"fileStreams":0}}`}, invalid: "TENANT_QUOTAS"},
 		{name: "a field it does not know", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"streams":2}}`}, invalid: "TENANT_QUOTAS"},
+		{name: "two tenants refused, the first by name named", env: map[string]string{"TENANT_QUOTAS": `{"zeta":{"fileStreams":0},"acme":{"fileStreams":0}}`},
+			invalid: `fileStreams of tenant "acme"`},
 		{name: "a tenant's own null", env: map[string]string{"TENANT_QUOTAS": `{"acme":null}`}, invalid: "TENANT_QUOTAS"},
 		{name: "a field null", env: map[string]string{"TENANT_QUOTAS": `{"acme":{"fileStreams":null}}`}, invalid: "TENANT_QUOTAS"},
 		{name: "an empty tenant", env: map[string]string{"TENANT_QUOTAS": `{"":{"fileStreams":2}}`}, invalid: "TENANT_QUOTAS"},

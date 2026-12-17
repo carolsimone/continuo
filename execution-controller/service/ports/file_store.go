@@ -42,11 +42,11 @@ type FileStore interface {
 }
 
 // PacedReader is a reader whose bytes move at a pace, such as a delivery
-// over its tenant's file rate: Ahead waits until the next n bytes may move,
+// over its tenant's file rate: PayAhead waits until the next n bytes may move,
 // or until ctx ends, so that reading them after does not wait.
 type PacedReader interface {
 	io.Reader
-	Ahead(ctx context.Context, n int64) error
+	PayAhead(ctx context.Context, n int64) error
 }
 
 // ErrFileNotStored is the error, wrapped, of a file no object is stored for.

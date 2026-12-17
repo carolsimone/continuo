@@ -27,7 +27,25 @@ import (
 
 // withQuotas holds each tenant to def, or to its own quota in own.
 func withQuotas(def model.TenantQuota, own map[string]model.TenantQuota) workergrpc.Option {
-	return workergrpc.WithQuotas(quotas.New(model.NewTenantQuotas(def, own), fakes.NewFakeQuotaMetrics()))
+	option, _ := countedQuotas(def, own)
+	return option
+}
+
+// countedQuotas is withQuotas, with the metrics that count what each
+// tenant's quota let through and how long it waited.
+func countedQuotas(def model.TenantQuota, own map[string]model.TenantQuota) (workergrpc.Option, *fakes.FakeQuotaMetrics) {
+	metrics := fakes.NewFakeQuotaMetrics()
+	return workergrpc.WithQuotas(quotas.New(model.NewTenantQuotas(def, own), metrics)), metrics
+}
+
+// waitingForItsRate waits until tenant's deliveries have been let through
+// more than one file chunk, which at a rate of one chunk a second means
+// they are waiting for that rate.
+func waitingForItsRate(t *testing.T, metrics *fakes.FakeQuotaMetrics, tenant string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		return metrics.FileBytesOf(tenant, quotas.DirectionDeliver) > workerprotocol.FileChunkBytes
+	}, 10*time.Second, 5*time.Millisecond, "%s's delivery reaches its rate", tenant)
 }
 
 // unlimited is a quota no test reaches but the one it sets.
@@ -201,49 +219,58 @@ func deliverFile(ctx context.Context, client workerv1.WorkerConnectionClient, fi
 	return nil
 }
 
-// The default tenant's delivery of 3 MiB, an output or a log, at a file rate
-// of 1 MiB a second, waits two seconds for its rate, while globex's delivery
-// of its own, started while the default tenant's runs, ends at once.
+// The default tenant's delivery of 3 MiB, an output, a log or an archive, at
+// a file rate of 1 MiB a second, waits two seconds for its rate, while
+// globex's delivery of its own, started while the default tenant's waits,
+// ends at once. Each byte delivered is let through, and counted, once.
 func TestATenantsDeliveriesAboveItsRateWaitWhileAnotherTenantsDoNot(t *testing.T) {
 	slow := unlimited
 	slow.FileBytesPerSecond = workerprotocol.FileChunkBytes
-	// quota is a limiter of each case's own, so no case starts with a bucket
-	// another emptied.
-	quota := func() workergrpc.Option { return withQuotas(unlimited, map[string]model.TenantQuota{"default": slow}) }
+	type delivery struct {
+		first *workerv1.FileChunk
+		data  []byte
+	}
+	plain := bytes.Repeat([]byte("d"), 3*workerprotocol.FileChunkBytes)
 	cases := []struct {
 		name  string
-		start func(t *testing.T) (h *harness, loud, quiet *workerv1.FileChunk)
+		start func(t *testing.T, quota workergrpc.Option) (h *harness, loud, quiet delivery)
 	}{
-		{"an output", func(t *testing.T) (*harness, *workerv1.FileChunk, *workerv1.FileChunk) {
-			h, _, _ := startFilesWith(t, nil, quota())
-			return h, manifestOf(assignWithFiles(t, h.db)), manifestOf(assignWithFilesOf(t, h.db, "globex"))
+		{"an output", func(t *testing.T, quota workergrpc.Option) (*harness, delivery, delivery) {
+			h, _, _ := startFilesWith(t, nil, quota)
+			return h, delivery{manifestOf(assignWithFiles(t, h.db)), plain}, delivery{manifestOf(assignWithFilesOf(t, h.db, "globex")), plain}
 		}},
-		{"a log", func(t *testing.T) (*harness, *workerv1.FileChunk, *workerv1.FileChunk) {
-			h, _, _ := startWork(t, quota())
-			return h, logOf(assignToWorker(t, h.db)), logOf(assignToWorkerOf(t, h.db, "globex"))
+		{"a log", func(t *testing.T, quota workergrpc.Option) (*harness, delivery, delivery) {
+			h, _, _ := startWork(t, quota)
+			return h, delivery{logOf(assignToWorker(t, h.db)), plain}, delivery{logOf(assignToWorkerOf(t, h.db, "globex")), plain}
+		}},
+		{"an archive", func(t *testing.T, quota workergrpc.Option) (*harness, delivery, delivery) {
+			h, _, _ := startFilesWith(t, nil, quota)
+			archive := archiveOf(t, "big.sql", 3*workerprotocol.FileChunkBytes)
+			return h, delivery{compiledCodeOf(assignWithFiles(t, h.db), "big.sql"), archive},
+				delivery{compiledCodeOf(assignWithFilesOf(t, h.db, "globex"), "big.sql"), archive}
 		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			h, loud, quiet := c.start(t)
+			quota, metrics := countedQuotas(unlimited, map[string]model.TenantQuota{"default": slow})
+			h, loud, quiet := c.start(t, quota)
 			defaultClient := h.dial(t, h.register(t, "worker"))
 			globexClient := h.dial(t, h.registerAs(t, "globex", "worker"))
-			data := bytes.Repeat([]byte("d"), 3*workerprotocol.FileChunkBytes)
 
 			type delivered struct {
 				took time.Duration
 				err  error
 			}
-			timed := func(client workerv1.WorkerConnectionClient, first *workerv1.FileChunk) delivered {
+			timed := func(client workerv1.WorkerConnectionClient, d delivery) delivered {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
 				start := time.Now()
-				err := deliverFile(ctx, client, first, data)
+				err := deliverFile(ctx, client, d.first, d.data)
 				return delivered{took: time.Since(start), err: err}
 			}
 			loudDone := make(chan delivered, 1)
 			go func() { loudDone <- timed(defaultClient, loud) }()
-			time.Sleep(100 * time.Millisecond)
+			waitingForItsRate(t, metrics, "default")
 			got := timed(globexClient, quiet)
 			require.NoError(t, got.err)
 			assert.Less(t, got.took, time.Second, "globex's delivery does not wait for the default tenant's rate")
@@ -257,6 +284,10 @@ func TestATenantsDeliveriesAboveItsRateWaitWhileAnotherTenantsDoNot(t *testing.T
 			require.NoError(t, got.err, "the default tenant's delivery is stored once its rate lets it move")
 			assert.GreaterOrEqual(t, got.took, 1800*time.Millisecond,
 				"the default tenant's second and third MiB each wait a second for its rate of 1 MiB a second")
+			for tenant, d := range map[string]delivery{"default": loud, "globex": quiet} {
+				assert.InDelta(t, len(d.data), metrics.FileBytesOf(tenant, quotas.DirectionDeliver), 0,
+					"each byte %s delivered is let through once", tenant)
+			}
 		})
 	}
 }
@@ -287,21 +318,21 @@ func archiveOf(t *testing.T, member string, size int) []byte {
 func TestATenantWaitingForItsFileRateHoldsNoOtherTenantsArchivesBack(t *testing.T) {
 	slow := unlimited
 	slow.FileBytesPerSecond = workerprotocol.FileChunkBytes
-	h, mem, _ := startFilesWith(t, nil, withQuotas(unlimited, map[string]model.TenantQuota{"default": slow}))
+	quota, metrics := countedQuotas(unlimited, map[string]model.TenantQuota{"default": slow})
+	h, mem, _ := startFilesWith(t, nil, quota)
 	defaultClient := h.dial(t, h.register(t, "worker"))
 	globexClient := h.dial(t, h.registerAs(t, "globex", "worker"))
 	loud, quiet := assignWithFiles(t, h.db), assignWithFilesOf(t, h.db, "globex")
+	big, small := archiveOf(t, "big.sql", 60<<20), archiveOf(t, "small.sql", 8<<20)
 
 	loudCtx, stopLoud := context.WithCancel(context.Background())
 	defer stopLoud()
-	go func() {
-		_ = deliverFile(loudCtx, defaultClient, compiledCodeOf(loud, "big.sql"), archiveOf(t, "big.sql", 60<<20))
-	}()
-	time.Sleep(500 * time.Millisecond)
+	go func() { _ = deliverFile(loudCtx, defaultClient, compiledCodeOf(loud, "big.sql"), big) }()
+	waitingForItsRate(t, metrics, "default")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	require.NoError(t, deliverFile(ctx, globexClient, compiledCodeOf(quiet, "small.sql"), archiveOf(t, "small.sql", 8<<20)),
+	require.NoError(t, deliverFile(ctx, globexClient, compiledCodeOf(quiet, "small.sql"), small),
 		"globex's archive is not kept waiting by the default tenant's, which waits for its rate")
 	ref, err := objectstore.ParseRef(compiledCodeAt + "small.sql")
 	require.NoError(t, err)

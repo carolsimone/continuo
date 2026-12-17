@@ -191,7 +191,7 @@ func (s *FileStore) WriteFolder(ctx context.Context, tenant, location string, ar
 			continue
 		}
 		if paced, ok := archive.(ports.PacedReader); ok {
-			if err := paced.Ahead(ctx, h.Size); err != nil {
+			if err := paced.PayAhead(ctx, h.Size); err != nil {
 				<-writers
 				fail(err)
 				break
@@ -311,7 +311,9 @@ func (a *archiveReader) end(before int64) error {
 // first, so one tenant's large archives never keep another tenant's waiting
 // behind every member of theirs, and in arrival order within a tenant. The
 // waiter served next waits until enough of the budget is free, so a large
-// member is not overtaken by smaller ones that come after it.
+// member is overtaken only by the members of a tenant that holds less of the
+// budget than its own, never by later members of its own tenant or of one
+// holding as much.
 type byteBudget struct {
 	mu      sync.Mutex
 	limit   int64

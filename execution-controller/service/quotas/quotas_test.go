@@ -159,3 +159,15 @@ func TestLimiter_AWaitCutShortIsCountedForTheTimeItLasted(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 500*time.Millisecond, metrics.WaitedOf("acme", QuotaFileBytes), "the half second it waited before its context ended")
 }
+
+// A byte-quota wait that lasts longer than its tenant's rate asked for is
+// counted for the time it lasted.
+func TestLimiter_AWaitIsCountedForTheTimeItLasted(t *testing.T) {
+	metrics := fakes.NewFakeQuotaMetrics()
+	l, clock := limiterOf(model.NewTenantQuotas(model.TenantQuota{FileStreams: 1, FileBytesPerSecond: 1 << 20, OutputBytesPerSecond: 1 << 30}, nil), metrics)
+	l.sleep = func(ctx context.Context, d time.Duration) error { return clock.sleep(ctx, 2*d) }
+
+	require.NoError(t, l.FileBytes(context.Background(), "acme", DirectionDeliver, 2<<20))
+
+	assert.Equal(t, 2*time.Second, metrics.WaitedOf("acme", QuotaFileBytes), "the two seconds it slept, not the one second the rate asked for")
+}

@@ -390,7 +390,7 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 // failing with errOutputTooLarge past workerprotocol.MaxOutputBytes and with
 // errStampsAfterData on a chunk that carries stamps. done is set once the
 // call ended. take, when set, waits until the tenant's quota lets n bytes
-// move: Read calls it for the bytes it returns, except those Ahead already
+// move: Read calls it for the bytes it returns, except those PayAhead already
 // let move (paid).
 type chunkReader struct {
 	stream  workerv1.WorkerConnection_DeliverServer
@@ -409,9 +409,9 @@ func (s *Server) deliveredBytes(tenant string) func(ctx context.Context, n int) 
 	return func(ctx context.Context, n int) error { return s.fileBytes(ctx, tenant, quotas.DirectionDeliver, n) }
 }
 
-// Ahead waits until the tenant's quota lets the next n bytes move, a file
+// PayAhead waits until the tenant's quota lets the next n bytes move, a file
 // chunk at a time, or until ctx ends, so Read waits for none of them.
-func (r *chunkReader) Ahead(ctx context.Context, n int64) error {
+func (r *chunkReader) PayAhead(ctx context.Context, n int64) error {
 	if r.take == nil {
 		return nil
 	}
@@ -460,7 +460,7 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 }
 
 // pay waits until the tenant's quota lets the n bytes Read returns move,
-// spending first what Ahead already let move.
+// spending first what PayAhead already let move.
 func (r *chunkReader) pay(n int) error {
 	if r.take == nil {
 		return nil
