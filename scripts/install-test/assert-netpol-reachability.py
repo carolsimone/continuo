@@ -63,9 +63,11 @@ A pod is never matched by an ipBlock here, so a rule reaches pods only through
 its pod and namespace selectors.
 
 Every ipBlock of every NetworkPolicy in the render must be one the API server
-takes: a range, of no IPv4-mapped IPv6 address, each of its exceptions a
-strict subset of it (ipblock_failures), so a render the API server would
-refuse fails here before any cluster sees it.
+takes: a range with a prefix length written as a whole number without a
+leading zero, no IPv6 zone, no address bit set past it and no IPv4-mapped
+IPv6 address, each of its exceptions such a range and a strict subset of it
+(ipblock_failures), so a render the API server would refuse fails here before
+any cluster sees it.
 
 Usage: assert-netpol-reachability.py <rendered-manifest.yaml> [release-name]
            [--direct CIDR=PORT[,PORT...]]... [--values FILE]...
@@ -87,6 +89,7 @@ import importlib.util
 import ipaddress
 import logging
 import os
+import re
 import sys
 
 import yaml
@@ -212,6 +215,16 @@ UNROUTED = [ipaddress.ip_network(n) for n in (
     "::/96", "::ffff:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001:db8::/32",
     "fe00::/9", "fec0::/10", "ff00::/8")]
 
+# The well-known NAT64 prefix (RFC 6052), under which a NAT64 gateway stands
+# for each IPv4 address with an IPv6 one.
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def nat64(net):
+    """The NAT64 form of an IPv4 range under the well-known prefix."""
+    return ipaddress.ip_network((int(NAT64.network_address) | int(net.network_address), 96 + net.prefixlen))
+
+
 # The ranges no Job pod may reach: unspecified, loopback, link-local, the
 # cloud metadata addresses, IPv4-mapped IPv6 and the NAT64 forms of the IPv4
 # ones. The chart cuts each out of every cidr destination of
@@ -220,8 +233,8 @@ UNROUTED = [ipaddress.ip_network(n) for n in (
 # the IPv4 address it stands for (Address), which the IPv4 ranges cut.
 JOB_NEVER = [ipaddress.ip_network(n) for n in (
     "0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "100.100.100.200/32", "168.63.129.16/32",
-    "::/128", "::1/128", "fe80::/10", "fd00:ec2::/32", "fd20:ce::254/128", "::ffff:0:0/96",
-    "64:ff9b::/104", "64:ff9b::7f00:0/104", "64:ff9b::a9fe:0/112", "64:ff9b::6464:64c8/128", "64:ff9b::a83f:8110/128")]
+    "::/128", "::1/128", "fe80::/10", "fd00:ec2::/32", "fd20:ce::254/128", "::ffff:0:0/96")]
+JOB_NEVER += [nat64(n) for n in JOB_NEVER if n.version == 4]
 
 PUBLIC_PROBES = ["140.82.112.5", "8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"]
 PRIVATE_PROBES = ["10.1.2.3", "172.16.0.1", "192.168.1.1", "100.64.0.1", "fd00::1"]
@@ -263,16 +276,6 @@ class Address:
 
     def __str__(self):
         return str(self.written)
-
-
-# The well-known NAT64 prefix (RFC 6052), under which a NAT64 gateway stands
-# for each IPv4 address with an IPv6 one.
-NAT64 = ipaddress.ip_network("64:ff9b::/96")
-
-
-def nat64(net):
-    """The NAT64 form of an IPv4 range under the well-known prefix."""
-    return ipaddress.ip_network((int(NAT64.network_address) | int(net.network_address), 96 + net.prefixlen))
 
 
 def ipv4_mapped(address):
@@ -788,13 +791,13 @@ def ipblock_failures(docs):
                     if block is None:
                         continue
                     where = f"policy {name} {direction}[{i}].{peers_key}[{j}].ipBlock"
-                    cidr, problem = taken_range(block["cidr"])
+                    cidr, problem = ipblock_range(block["cidr"])
                     if problem:
                         failures.append(f'{where}: cidr "{block["cidr"]}" {problem}')
                     if cidr is None:
                         continue
                     for k, written in enumerate(block.get("except") or []):
-                        ex, problem = taken_range(written)
+                        ex, problem = ipblock_range(written)
                         if problem:
                             failures.append(f'{where}.except[{k}] "{written}" {problem}')
                         if ex is not None and (ex.version != cidr.version or not ex.subnet_of(cidr)
@@ -804,14 +807,19 @@ def ipblock_failures(docs):
     return failures
 
 
-def taken_range(written):
+def ipblock_range(written):
     """The range written, and why the API server refuses it as an ipBlock's
-    cidr or except, empty when it takes it: it is no range, has an address bit
-    set past its prefix length, has a prefix length with a leading zero, or is
-    an IPv4-mapped IPv6 range. The range is None when it is not one."""
-    _, _, length = str(written).rpartition("/")
-    if len(length) > 1 and length.startswith("0"):
-        return None, "has a prefix length with a leading zero, which the API server refuses"
+    cidr or except, empty when it takes it: it has no prefix length, one that
+    is no whole number written without a leading zero (a netmask, for one), an
+    IPv6 zone, an address bit set past its prefix length, or is no range, or
+    an IPv4-mapped IPv6 one. The range is None when it is not one."""
+    address, slash, length = str(written).rpartition("/")
+    if not slash or not address:
+        return None, "has no prefix length, which the API server refuses"
+    if not re.fullmatch(r"0|[1-9][0-9]*", length):
+        return None, "has a prefix length that is no whole number written without a leading zero, which the API server refuses"
+    if "%" in address:
+        return None, "names an IPv6 zone, which the API server refuses"
     try:
         net = ipaddress.ip_network(written)
     except ValueError as e:

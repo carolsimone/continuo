@@ -12,20 +12,22 @@ WORKER_JOB_NETWORK_POLICY, which switches its network policy check on. */}}
 {{- if and .Values.networkPolicy.enabled (eq (include "continuo.worker.enabled" .) "true") -}}true{{- end -}}
 {{- end -}}
 
-{{/* The ranges no Job pod may reach, which the chart cuts out of every cidr
-destination: those no pod reaches directly ("continuo.egress.neverDirect": the
-unspecified network, loopback, link-local, where cloud metadata services answer,
-169.254.169.254 among them, the other cloud metadata addresses and IPv4-mapped
-IPv6 addresses), and the NAT64 forms (64:ff9b::/96) of its IPv4 ranges. A JSON
-list of {cidr, what}. */}}
+{{/* The ranges no Job pod may reach: those no pod reaches directly
+("continuo.egress.neverDirect": the unspecified network, loopback, link-local,
+where cloud metadata services answer, 169.254.169.254 among them, the other
+cloud metadata addresses and IPv4-mapped IPv6 addresses), and the NAT64 form
+("continuo.jobNetwork.nat64") of each of its IPv4 ranges. A JSON list of
+{cidr, what}. "continuo.jobNetwork.cut" cuts each out of every cidr
+destination, but for the IPv4-mapped range, which goes into no except list. */}}
 {{- define "continuo.jobNetwork.never" -}}
-{{- concat (include "continuo.egress.neverDirect" . | fromJsonArray) (list
-    (dict "cidr" "64:ff9b::/104" "what" "NAT64 of the unspecified network")
-    (dict "cidr" "64:ff9b::7f00:0/104" "what" "NAT64 of loopback")
-    (dict "cidr" "64:ff9b::a9fe:0/112" "what" "NAT64 of link-local, where cloud metadata services answer")
-    (dict "cidr" "64:ff9b::6464:64c8/128" "what" "NAT64 of a cloud metadata address")
-    (dict "cidr" "64:ff9b::a83f:8110/128" "what" "NAT64 of a cloud metadata address"))
-  | toJson -}}
+{{- $never := include "continuo.egress.neverDirect" . | fromJsonArray -}}
+{{- $out := $never -}}
+{{- range $never -}}
+{{- if regexMatch "^[0-9.]+/[0-9]+$" .cidr -}}
+{{- $out = append $out (dict "cidr" (include "continuo.jobNetwork.nat64" .cidr) "what" (printf "NAT64 of %s" .what)) -}}
+{{- end -}}
+{{- end -}}
+{{- $out | toJson -}}
 {{- end -}}
 
 {{/* "true" when a range parsed by "continuo.egress.parseCidr" lies inside the

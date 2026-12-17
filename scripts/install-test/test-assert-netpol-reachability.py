@@ -181,6 +181,18 @@ class IPBlockTest(unittest.TestCase):
         got = self.ipblock("10.0.0.0/8", "10.0.0.1/24")
         self.assertTrue(any('"10.0.0.1/24"' in f and "host bits set" in f for f in got), got)
 
+    def test_an_address_with_no_prefix_length_fails(self):
+        got = self.ipblock("10.0.0.0")
+        self.assertTrue(any('"10.0.0.0"' in f and "no prefix length" in f for f in got), got)
+
+    def test_a_netmask_for_a_prefix_length_fails(self):
+        got = self.ipblock("10.0.0.0/255.0.0.0")
+        self.assertTrue(any('"10.0.0.0/255.0.0.0"' in f and "whole number" in f for f in got), got)
+
+    def test_an_ipv6_zone_fails(self):
+        got = self.ipblock("::/0", "fe80::1%eth0/128")
+        self.assertTrue(any('"fe80::1%eth0/128"' in f and "zone" in f for f in got), got)
+
     def test_a_prefix_length_with_a_leading_zero_fails(self):
         got = self.ipblock("10.0.0.0/08")
         self.assertTrue(any('"10.0.0.0/08"' in f and "leading zero" in f for f in got), got)

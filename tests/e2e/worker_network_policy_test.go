@@ -187,12 +187,9 @@ func TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited(t *test
 	}, func() string {
 		return fmt.Sprintf("the worker never became ready once the Job network policy was back: %+v", network)
 	})
-	// Asking again runs every start-up check: the warehouse check's Jobs for
-	// each login of e2e's projects among them, 8 at once, so the round takes
-	// longer than the network policy check's own Job. startupchecks' unit
-	// tests hold that a failed check runs again on its own, at its retry
-	// interval (a minute by default), and that the worker is ready once it
-	// passes.
+	// Asking again runs every start-up check, the warehouse check's Jobs for
+	// each login of e2e's projects among them, so the time logged is that of
+	// a whole round.
 	t.Logf("the worker was ready %s after the checks were asked for again", time.Since(asked).Round(time.Second))
 
 	// 4. The setting off: the restarted worker is ready, and its network

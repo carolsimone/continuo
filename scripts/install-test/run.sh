@@ -350,11 +350,7 @@ log_info "the worker's start-up checks passed, its network policy check among th
 # cluster and an API server address (lint.sh's job-network topology), which no
 # mode installs: the API server takes each of its NetworkPolicies.
 log_info "checking that the API server takes the Job network policy of every kind of destination..."
-chart_version=()
-if [ -n "${CHART_VERSION:-}" ]; then
-  chart_version=(--version "${CHART_VERSION}")
-fi
-helm template "$RELEASE" "$CHART" ${chart_version[@]+"${chart_version[@]}"} -n "$NS" \
+helm template "$RELEASE" "$CHART" -n "$NS" "${helm_args[@]}" \
   -f "${FIXTURES}/values-byo-inline.yaml" -f "${FIXTURES}/values-job-network.yaml" \
   --show-only templates/networkpolicy.yaml | kubectl -n "$NS" apply --dry-run=server -f - > /dev/null
 
