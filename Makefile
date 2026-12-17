@@ -197,7 +197,7 @@ GO_TEST_REST := $(filter-out $(GO_TEST_ALONE),$(GO_COMPONENTS) pkg)
 # and writes the file. A goal that only depends on them, such as ci, chooses none
 # and reads what the file remembers, else the defaults.
 #
-# The four ports are the first of these sets in which every port is free: the
+# The six ports are the first of these sets in which every port is free: the
 # ports TEST_PORTS_FILE (.test-ports in the worktree, not tracked) remembers, the
 # defaults, the defaults moved by an offset that the worktree's directory name
 # gives. A port is free when nothing listens on it or when this worktree's own
@@ -212,11 +212,12 @@ GO_TEST_REST := $(filter-out $(GO_TEST_ALONE),$(GO_COMPONENTS) pkg)
 # named alike fail. The script also gets the COMPOSE_PROJECT_NAME set there, so
 # it finds the stack the recipe's compose calls start. Set all four to name a stack by hand:
 #   make test-go COMPONENT=pkg PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 \
-#     NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474
+#     NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474 MINIO_HOST_PORT=29000 \
+#     MINIO_CONSOLE_HOST_PORT=29001
 TEST_PORTS_FILE ?= .test-ports
 test_ports_named = $(if $(filter-out undefined,$(origin $(1))),'$(1)=$($(1))')
 ifneq ($(if $(filter 1,$(SKIP_DEPS)),,$(filter test-deps-up test-go,$(MAKECMDGOALS))),)
-TEST_PORTS_PICKED := $(shell env $(foreach var,PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT COMPOSE_PROJECT_NAME,$(call test_ports_named,$(var))) \
+TEST_PORTS_PICKED := $(shell env $(foreach var,PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT MINIO_HOST_PORT MINIO_CONSOLE_HOST_PORT COMPOSE_PROJECT_NAME,$(call test_ports_named,$(var))) \
   DOCKER_COMPOSE='$(DOCKER_COMPOSE)' bash '$(CURDIR)/scripts/pick-test-ports.sh' '$(TEST_PORTS_FILE)' '$(notdir $(CURDIR))' && echo picked)
 ifneq ($(TEST_PORTS_PICKED),picked)
 $(error the host ports of the test dependencies could not be chosen, see above)
@@ -227,31 +228,33 @@ PG_HOST_PORT ?= 5432
 REDIS_HOST_PORT ?= 6379
 NEO4J_HOST_PORT ?= 7687
 NEO4J_HTTP_HOST_PORT ?= 7474
-export PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT
+MINIO_HOST_PORT ?= 9000
+MINIO_CONSOLE_HOST_PORT ?= 9001
+export PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT MINIO_HOST_PORT MINIO_CONSOLE_HOST_PORT
 
 # Data dependencies for Go tests: Postgres+Neo4j+Redis up, migrated, and holding
-# every stream and consumer group. The only images built are the one-shot jobs'
+# every stream and consumer group, and MinIO up with its buckets (minio-init). The only images built are the one-shot jobs'
 # (the Flyway image, and the dead-letter-controller dev image that runs
 # streams-init). Each job runs the code baked into its image, so each is rebuilt
 # here and a change to it is what the tests exercise. Tests reach these on
 # localhost, at the host ports above.
 .PHONY: test-deps-up
 test-deps-up:
-	$(DOCKER_COMPOSE) up -d postgres neo4j redis
+	$(DOCKER_COMPOSE) up -d postgres neo4j redis minio
 	@# Each migration job is removed before it is started. `compose up <job>`
 	@# attaches to an existing container and waits for it to exit, so a job left
 	@# Running by an interrupted earlier invocation makes this loop block until
 	@# the caller's own timeout fires, with no output naming the cause.
 	@# Recreating gives every run a container that is guaranteed to terminate,
 	@# and `up --exit-code-from` exits non-zero unless the job exited 0.
-	@for f in $(MIGRATION_JOBS); do \
+	@for f in $(MIGRATION_JOBS) minio-init; do \
 	  $(DOCKER_COMPOSE) rm -fsv $$f >/dev/null 2>&1 || true; \
 	  $(DOCKER_COMPOSE) up --build --exit-code-from $$f --abort-on-container-exit $$f || exit 1; \
 	done
 
 .PHONY: test-deps-down
 test-deps-down:
-	$(DOCKER_COMPOSE) rm -fsv postgres neo4j redis $(MIGRATION_JOBS) 2>/dev/null || true
+	$(DOCKER_COMPOSE) rm -fsv postgres neo4j redis minio $(MIGRATION_JOBS) minio-init 2>/dev/null || true
 
 # Run go tests for one component (COMPONENT=x) or all. Brings deps up first; points
 # DB-backed tests at the local Postgres/Neo4j with the FULL per-component env. The
@@ -282,7 +285,8 @@ test-deps-down:
 #
 # The runner is outside the compose network, so Neo4j is addressed by its
 # published port (NEO4J_URI), never by the `neo4j` service name the tests
-# default to. REQUIRE_TEST_DEPS=1 turns a test that cannot reach its
+# default to, and MinIO by MINIO_TEST_ENDPOINT, which only tests read
+# (objectstoretest.MinIO), so no component's own S3 settings change. REQUIRE_TEST_DEPS=1 turns a test that cannot reach its
 # dependency into a failure instead of a skip (pkg/testdeps); without it a
 # misaddressed dependency skips whole suites and the run still exits 0.
 .PHONY: test-go
@@ -311,7 +315,8 @@ test-go: $(if $(filter 1,$(SKIP_DEPS)),,test-deps-up)
 	  (cd $$s && env POSTGRES_HOST=localhost POSTGRES_PORT=$(PG_HOST_PORT) POSTGRES_DB=$$db \
 	     POSTGRES_USER=continuo_svc POSTGRES_PASSWORD=continuo DB_SSLMODE=disable \
 	     NEO4J_HOST=localhost NEO4J_URI=bolt://localhost:$(NEO4J_HOST_PORT) NEO4J_USER=neo4j \
-	     NEO4J_PASSWORD=atlas_password REQUIRE_TEST_DEPS=1 $$extra \
+	     NEO4J_PASSWORD=atlas_password MINIO_TEST_ENDPOINT=http://localhost:$(MINIO_HOST_PORT) \
+	     REQUIRE_TEST_DEPS=1 $$extra \
 	     go test -tags integration -count=1 $$pkgs $(if $(value RUN),-run '$(value RUN)') -timeout 20m) || rc=1; \
 	done; exit $$rc
 
