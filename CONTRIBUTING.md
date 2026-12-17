@@ -58,7 +58,13 @@ base image `continuo-base` included) from `docker-bake.hcl`, and writes the
 kubeconfig into `kubeconfig/`, which docker-compose mounts into the containers that
 call the Kubernetes API. It also runs
 `scripts/ensure-dev-env.sh`, which generates a throwaway `.env` — **no real credentials
-are needed for local development**, and none should ever be committed.
+are needed for local development**, and none should ever be committed. The `.env`
+holds, among others, the stack's install key (`OBJECT_ENCRYPTION_KEY`, a random key
+of 32 bytes for each stack), which execution-controller, remediation,
+agent-remediation, topology-controller and the dbt baseline loader need to start:
+the tenants' files the stack stores open only with it, so a deleted `.env` leaves
+them unreadable until the baseline is loaded and each project released again. The
+script never replaces a key the `.env` already holds.
 
 Run a component's tests inside its container, for example:
 

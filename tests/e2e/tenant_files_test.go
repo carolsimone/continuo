@@ -4,10 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -36,9 +36,9 @@ func projectFileKey(rest string) string {
 // scripts/ensure-dev-env.sh wrote and docker compose hands the components.
 func e2eObjectKeys() (*sealed.Keys, error) {
 	if encoded := os.Getenv("OBJECT_ENCRYPTION_KEY"); encoded != "" {
-		return sealed.ParseKeys(encoded)
+		return keysOfBase64(encoded)
 	}
-	path := filepath.Join("..", "..", ".env")
+	const path = "../../.env"
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("no OBJECT_ENCRYPTION_KEY and no %s (scripts/ensure-dev-env.sh writes it): %w", path, err)
@@ -47,10 +47,20 @@ func e2eObjectKeys() (*sealed.Keys, error) {
 	lines := bufio.NewScanner(f)
 	for lines.Scan() {
 		if encoded, ok := strings.CutPrefix(lines.Text(), "OBJECT_ENCRYPTION_KEY="); ok {
-			return sealed.ParseKeys(encoded)
+			return keysOfBase64(encoded)
 		}
 	}
 	return nil, fmt.Errorf("%s holds no OBJECT_ENCRYPTION_KEY (scripts/ensure-dev-env.sh writes it)", path)
+}
+
+// keysOfBase64 is the keys of an install key written as the stack writes it,
+// standard base64.
+func keysOfBase64(encoded string) (*sealed.Keys, error) {
+	install, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("OBJECT_ENCRYPTION_KEY is no base64: %w", err)
+	}
+	return sealed.NewKeys(install)
 }
 
 // openTenantFileBytes is the plaintext of body, stored at key: opened with the

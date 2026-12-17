@@ -1976,7 +1976,7 @@ user {{ $login.username }} on #{{ get $.passwords $name | sha256sum }} {{ $rule 
 {{- if and $existing (hasKey $existing.data "object-encryption-key") -}}
 {{- index $existing.data "object-encryption-key" | b64dec -}}
 {{- else -}}
-{{- randAlphaNum 32 | b64enc -}}
+{{- randBytes 32 -}}
 {{- end -}}
 {{- end -}}
 

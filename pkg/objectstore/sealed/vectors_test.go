@@ -6,8 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,7 +20,7 @@ import (
 // reads: topology-controller's and dbt's tests read their copies of it, which
 // TestSharedFixtures_PythonCopiesAreIdentical in pkg/streams holds to this
 // one.
-var vectorsPath = filepath.Join("testdata", "sealed_object_vectors.json")
+const vectorsPath = "testdata/sealed_object_vectors.json"
 
 // vectors is the file's content. A sealed object is given whole when it is
 // small, and by its size and SHA-256 always; its plaintext is plain_size
@@ -42,6 +42,16 @@ type vector struct {
 	SealedSize   int    `json:"sealed_size,omitempty"`
 	SealedSHA256 string `json:"sealed_sha256,omitempty"`
 	Object       string `json:"sealed,omitempty"`
+}
+
+// keysOfBase64 is the keys of an install key written as the vectors write
+// it, standard base64.
+func keysOfBase64(encoded string) (*sealed.Keys, error) {
+	install, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, err
+	}
+	return sealed.NewKeys(install)
 }
 
 // patternOf is the plaintext of a vector of n bytes.
@@ -74,11 +84,11 @@ func sealVector(t *testing.T, keys *sealed.Keys, v vector) []byte {
 // Go as for Python.
 func TestTheSealedObjectVectorsHold(t *testing.T) {
 	raw, err := os.ReadFile(vectorsPath)
-	require.NoError(t, err, "run UPDATE_SEALED_VECTORS=1 go test ./objectstore/sealed/ -run TestWriteTheSealedObjectVectors to write the vectors")
+	require.NoError(t, err, "run go test ./objectstore/sealed/ -run TestTheVectorsFileIsTheOneTheFormatWrites -update to write the vectors")
 	var file vectors
 	require.NoError(t, json.Unmarshal(raw, &file))
 	assert.Equal(t, "continuo sealed object v1", file.Format)
-	keys, err := sealed.ParseKeys(file.InstallKey)
+	keys, err := keysOfBase64(file.InstallKey)
 	require.NoError(t, err)
 	require.NotEmpty(t, file.Sealed)
 	for _, v := range file.Sealed {
@@ -102,7 +112,7 @@ func TestTheSealedObjectVectorsHold(t *testing.T) {
 		t.Run(v.Name, func(t *testing.T) {
 			k := keys
 			if v.InstallKey != "" {
-				k, err = sealed.ParseKeys(v.InstallKey)
+				k, err = keysOfBase64(v.InstallKey)
 				require.NoError(t, err)
 			}
 			object, err := base64.StdEncoding.DecodeString(v.Object)
@@ -113,13 +123,16 @@ func TestTheSealedObjectVectorsHold(t *testing.T) {
 	}
 }
 
-// TestWriteTheSealedObjectVectors writes the vectors file when
-// UPDATE_SEALED_VECTORS=1, and does nothing otherwise. The vectors change
-// only with the format.
-func TestWriteTheSealedObjectVectors(t *testing.T) {
-	if os.Getenv("UPDATE_SEALED_VECTORS") != "1" {
-		t.Skip("set UPDATE_SEALED_VECTORS=1 to write the vectors")
-	}
+// update rewrites the vectors file from the format, with
+// go test ./objectstore/sealed/ -run TestTheVectorsFileIsTheOneTheFormatWrites -update
+// The vectors change only with the format.
+var update = flag.Bool("update", false, "rewrite "+vectorsPath+" from the format")
+
+// buildVectors is the vectors file the format writes: sealed objects of the
+// sizes around a segment's edge, with fixed salts and nonce prefixes, and
+// objects the format refuses.
+func buildVectors(t *testing.T) vectors {
+	t.Helper()
 	install := bytes.Repeat([]byte{7}, 32)
 	keys, err := sealed.NewKeys(install)
 	require.NoError(t, err)
@@ -161,7 +174,19 @@ func TestWriteTheSealedObjectVectors(t *testing.T) {
 	refuse("another tenant's folder", "tenants/globex/logs/task-executions/sales/analytics/fct_orders/d1.log", "", object)
 	refuse("another key", "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d2.log", "", object)
 	refuse("another install key", key, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, 32)), object)
-	out, err := json.MarshalIndent(file, "", "  ")
+	return file
+}
+
+// The vectors file is the one the format writes, so a change to the format
+// fails here until the vectors, and the Python copies of them, are rewritten.
+func TestTheVectorsFileIsTheOneTheFormatWrites(t *testing.T) {
+	out, err := json.MarshalIndent(buildVectors(t), "", "  ")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(vectorsPath, append(out, '\n'), 0o644)) //nolint:gosec // G306: a test vectors file, read by tests.
+	out = append(out, '\n')
+	if *update {
+		require.NoError(t, os.WriteFile(vectorsPath, out, 0o644)) //nolint:gosec // G306: a test vectors file, read by tests.
+	}
+	stored, err := os.ReadFile(vectorsPath)
+	require.NoError(t, err)
+	assert.Equal(t, string(out), string(stored), "the format changed: rewrite the vectors with -update, then copy them to the Python tests")
 }

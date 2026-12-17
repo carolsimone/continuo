@@ -195,8 +195,11 @@ Its own inbound gRPC surface (`RemediationFixes`) is described in the inbound in
 | `GetObject` (`ImagePackagesSource.ImagePackages`, `adapters/s3/image_packages_source.go`) | Reads the package list of the rejected release's image of the failing node's project, which a python fix is packed with. The release's contract bundle reference comes from release-controller's `GET /releases/{id}` (`contract_bundle_uri`, `contract_bundle_sha256`). A release that has a contract bundle is answered by it alone: the adapter reads `tenants/<tenant>/topologies/<release_id>/contracts.json.gz` (at most `contractbundle.MaxObjectBytes`), verifies it with `contractbundle.Decode` and takes `provenance.<project>.image_packages`. Only a release with no contract bundle (one rejected before its parse ended) is answered by the producer bundle the project's CI uploaded, `s3://<bucket>/<project>/<release_id>/odcs-bundle.json` (at most 64 MiB, the bucket from the S3 configuration), whose `project` must be the node's and whose `image_packages` is taken. An object that is absent (404), too large, fails its checksum, is not the document it should be, or records no list for the project is `ports.ErrNoImagePackages`, which names the release, the project and why: the `image_packages` step declines the cluster before the model is called. Any other read error, a 403 included, is returned as it is and the runner retries the step, so a role that cannot tell a missing bundle from a forbidden one keeps its remediation retrying, and ends it as a `system_failure` after five failures. With per-pod roles the role needs `s3:GetObject` on both keys and `s3:ListBucket` on the bucket for the prefix `tenants/` and each python project's own prefix, so that a missing object answers 404 and not 403. The runner's `contract_packages` check reads the same source when the evidence holds no list. |
 
 Each object-storage port has its own adapter in `adapters/s3`: `EvidenceReader`, `CandidateSourceReader` and `ImagePackagesSource` over the `objectstore.Reader` role, `ArtifactWriter` over the `objectstore.Writer` role plus the bucket it names in returned URIs.
-All four receive the one `pkg/objectstore` client `main` builds: static credentials when both access keys are set, the AWS SDK's default credential chain otherwise.
-An evidence object over 64 MiB, or a URI that names no object, is treated as missing (`ports.ErrNotFound`).
+All four receive the one sealed store `main` builds over the `pkg/objectstore` client (`pkg/objectstore/sealed.Store`): it opens what it reads from a tenant's sealed folder, and seals what it writes there, with the tenant's key, and reads and writes every other key as the client does.
+So a failed-log copy, a run result or a node's compiled SQL, which execution-controller stores sealed (`tenants/<tenant>/logs/`, `run-results/`, `projects/`), reads as its plaintext, a dbt source overlay is stored sealed (see "Artifact keys"), and agent-remediation's own artifacts (`proposed-fix/…`), a code bundle and a contract bundle are read and written as they are.
+The client signs with static credentials when both access keys are set, and with the AWS SDK's default credential chain otherwise.
+The sealed store derives each tenant's key from the install key (`OBJECT_ENCRYPTION_KEY`, see "Configuration Reference").
+An evidence object over 64 MiB, a URI that names no object, or an object in a tenant's sealed folder that does not open with the tenant's key (`sealed.ErrUnreadable`) is treated as missing (`ports.ErrNotFound`).
 
 ### Outbound HTTP — GitHub Contents API
 
@@ -858,7 +861,7 @@ The gate (`ReleaseCheck.Submit` in `service/steps/gate/release_check.go`) posts 
    - dbt: read each edit's proposed content back from the artifact the prompt
      step wrote, key it by its path RELATIVE to the project's project root, build a
      deterministic gzip tarball (overlay.Build), and write it to
-     <project>/<checkID>/source-overlay.tar.gz. kind=dbt,
+     tenants/<tenant>/projects/<project>/<checkID>/source-overlay.tar.gz, sealed. kind=dbt,
      source_overlay_uri = that object.
    - Read the ORIGINAL release's image (tag and digest) for the project and POST the
      release check under checkID via POST /release-checks.
@@ -915,7 +918,7 @@ The model of the compile and parse types names the shown file it corrects (`targ
 
 **`dbt-validation`.**
 A validation failure carries the node's candidate SQL, and the type uses two calls in its first draft.
-`candidate_sql` reads that SQL from the object `candidate_artifact_uri` names: dbt's own compiled SQL of the node, as its project's compile Job stored it (`<project>/<manifest_release_id>/compiled/<manifest_unique_id>.sql`), with production schema names, since the validation pod points its upstream tables at the candidate schema itself.
+`candidate_sql` reads that SQL from the object `candidate_artifact_uri` names: dbt's own compiled SQL of the node, as its project's compile Job stored it (`tenants/<tenant>/projects/<project>/<manifest_release_id>/compiled/<manifest_unique_id>.sql`), with production schema names, since the validation pod points its upstream tables at the candidate schema itself.
 It declines a python node, a dbt seed (whose candidate artifact is its seed check file, not SQL), a failure with no candidate artifact and one whose artifact cannot be read.
 `code_bundle_source` resolves the node's real source: the release's code bundle first (keyed by `unique_id`, no path mapping needed), then the repository at the trigger's commit on a permanent bundle miss; a read error that is neither a 404 nor over the cap is the step's error, which the runner retries.
 It declines a source that is not a dbt model, a file over the cap and a node whose source, file path, project or the project's repository path is unknown, since the mapping is needed to record the file's repository path on the fix, not only to read it.
@@ -949,7 +952,7 @@ The single-file prompt steps (`dbt-compile`, `dbt-parse`, `seed`, the second cal
 For an upstream fix the `<node_id>` in the key is the **ancestor** being repaired, not any of the nodes that failed.
 The python contract steps, whose answer is a list of files, write one pair per edit under `proposed-fix/<release_id>/<node_id>/round-<r>/try-<t>/edit-<i>.content` and `.diff`.
 
-Release check artifacts are keyed by the release check instead of the try: a packed bundle goes to `<project>/<check_id>/odcs-bundle.json` (the canonical per-check key release-controller reads a Python project's artifact from) and a dbt source overlay to `<project>/<check_id>/source-overlay.tar.gz`.
+Release check artifacts are keyed by the release check instead of the try: a packed bundle goes to `<project>/<check_id>/odcs-bundle.json` (the canonical per-check key release-controller reads a Python project's artifact from) and a dbt source overlay to `tenants/<tenant>/projects/<project>/<check_id>/source-overlay.tar.gz`, in the folder of the remediation's tenant's projects (`pkg/tenantfiles.ProjectKey`), so it is stored sealed with that tenant's key, and the worker stages it into the compile Job through execution-controller, which opens it.
 Both are idempotent on a redelivery, the check id being a pure function of (release, project, round, try) and the overlay's bytes a pure function of its files.
 
 ### Outbox publisher
@@ -1245,6 +1248,7 @@ The signal-driven shutdown calls `Shutdown(cancel, 5*time.Second)` to cancel and
 | `WAREHOUSE_ENGINE` | no | `postgres` | The warehouse engine this install runs, published to every component on the shared ConfigMap from the chart's `validation.engine`. It resolves, through `pkg/warehouse.Dialect`, to the sqlglot dialect the packaging CLI renders a corrected contract's declared reads under, the one topology-controller's own engine→dialect map names (`pkg/warehouse`'s `TestTopologyControllerMapsEveryEngineToItsDialect` reads that map), so a release that component accepts is never packaged here under a dialect it never validated against. An engine with no dialect mapping fails startup rather than packaging under another engine's rules. |
 | `RELEASE_CONTROLLER_URL` | no | `http://release-controller:8088` | release-controller's HTTP root, used to submit the release checks of fixes and poll their status. |
 | `RELEASE_CHECK_TIMEOUT` | no | `20m` | How long a fix awaits the verdict of its release check before the gate ends the try as failed (Go duration). Measured from when that release check left the release queue and started running, so a backlog of other runs never spends it; when no status can be read at all, measured from when the try's fix row was recorded instead. A non-positive value falls back to the default; a value that is not a Go duration at all fails start-up naming the key. |
+| `OBJECT_ENCRYPTION_KEY` | yes | — | The install key every tenant's sealed files are keyed from, a credential (or `OBJECT_ENCRYPTION_KEY_FILE`): the standard base64 of 32 bytes, from the chart's Secret `<release>-object-encryption` or `objectEncryption.existingSecret`. Without it, or with any other value, the component refuses to start, naming the variable and never its value. |
 | `RELEASE_CHECK_POLL_INTERVAL` | no | `15s` | Interval between gate poller passes (Go duration). A non-positive value falls back to the default, so a misconfiguration can never produce a hot loop; a value that is not a Go duration at all fails start-up naming the key. |
 
 ## Key Code Paths

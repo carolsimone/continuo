@@ -156,13 +156,13 @@ func TestOnlyAKeyInATenantsFolderIsSealed(t *testing.T) {
 	}
 }
 
-// The install key is 32 bytes, read from base64; any other value is refused.
+// The install key is 32 bytes; a key of any other length is refused.
 func TestTheInstallKeyIsThirtyTwoBytes(t *testing.T) {
-	_, err := sealed.ParseKeys("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+	_, err := sealed.NewKeys(bytes.Repeat([]byte{1}, 32))
 	require.NoError(t, err)
-	for _, bad := range []string{"", "AQEB", "not base64!", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=="} {
-		_, err := sealed.ParseKeys(bad)
-		assert.Error(t, err, "%q", bad)
+	for _, size := range []int{0, 3, 31, 33} {
+		_, err := sealed.NewKeys(bytes.Repeat([]byte{1}, size))
+		assert.Error(t, err, "%d bytes", size)
 	}
 }
 

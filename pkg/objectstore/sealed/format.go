@@ -25,13 +25,11 @@ import (
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"strings"
 
 	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
@@ -73,16 +71,6 @@ func NewKeys(install []byte) (*Keys, error) {
 		return nil, fmt.Errorf("the install key is %d bytes, not %d", len(install), keyBytes)
 	}
 	return &Keys{install: bytes.Clone(install)}, nil
-}
-
-// ParseKeys returns the keys of the install key encoded, standard base64 of
-// 32 bytes.
-func ParseKeys(encoded string) (*Keys, error) {
-	install, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
-	if err != nil {
-		return nil, fmt.Errorf("the install key is no base64: %w", err)
-	}
-	return NewKeys(install)
 }
 
 // SealedSize is the stored size of a file of plain bytes.
@@ -131,16 +119,20 @@ func (k *Keys) fileAEAD(key string, salt []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// nonceOf is the nonce of the segment index, last or not, of an object
-// whose nonce prefix is prefix.
-func nonceOf(prefix []byte, index uint32, last bool) []byte {
-	nonce := make([]byte, 0, prefixBytes+5)
-	nonce = append(nonce, prefix...)
-	nonce = binary.BigEndian.AppendUint32(nonce, index)
+// nonceBytes is the length of a segment's nonce: the object's nonce prefix,
+// the segment's index and whether it is the last.
+const nonceBytes = prefixBytes + 5
+
+// nonceOf writes into nonce the nonce of the segment index, last or not, of
+// an object whose nonce prefix is prefix, and returns it.
+func nonceOf(nonce *[nonceBytes]byte, prefix []byte, index uint32, last bool) []byte {
+	copy(nonce[:prefixBytes], prefix)
+	binary.BigEndian.PutUint32(nonce[prefixBytes:], index)
+	nonce[nonceBytes-1] = 0
 	if last {
-		return append(nonce, 1)
+		nonce[nonceBytes-1] = 1
 	}
-	return append(nonce, 0)
+	return nonce[:]
 }
 
 // NewWriter returns a writer that seals what it is given into w, as the
@@ -169,17 +161,19 @@ func (k *Keys) newWriter(w io.Writer, key string, salt, prefix []byte) (*writer,
 	header = binary.BigEndian.AppendUint32(header, SegmentBytes)
 	header = append(header, salt...)
 	header = append(header, prefix...)
-	return &writer{w: w, aead: aead, header: header, prefix: prefix, buf: make([]byte, 0, SegmentPlainBytes+1)}, nil
+	return &writer{w: w, aead: aead, header: header, prefix: prefix, buf: make([]byte, 0, SegmentBytes)}, nil
 }
 
 // writer seals into w a segment at a time; buf holds the plaintext not
 // sealed yet, which goes out once more follows it, so the last segment is
-// known when Close comes.
+// known when Close comes. It seals each segment in place, in buf, which
+// holds a segment's plaintext and then its ciphertext.
 type writer struct {
 	w       io.Writer
 	aead    cipher.AEAD
 	header  []byte
 	prefix  []byte
+	nonce   [nonceBytes]byte
 	buf     []byte
 	index   uint32
 	started bool
@@ -235,13 +229,13 @@ func (s *writer) seal(last bool) error {
 		s.err = errors.New("the object holds more segments than the format numbers")
 		return s.err
 	}
-	out := s.aead.Seal(nil, nonceOf(s.prefix, s.index, last), s.buf, s.header)
+	out := s.aead.Seal(s.buf[:0], nonceOf(&s.nonce, s.prefix, s.index, last), s.buf, s.header)
 	if _, err := s.w.Write(out); err != nil {
 		s.err = err
 		return err
 	}
 	s.index++
-	s.buf = s.buf[:0]
+	s.buf = out[:0]
 	return nil
 }
 
@@ -257,18 +251,21 @@ func (k *Keys) NewReader(r io.Reader, key string) (io.Reader, error) {
 	return &reader{keys: k, key: key, r: bufio.NewReaderSize(r, SegmentBytes+1)}, nil
 }
 
-// reader opens a sealed object a segment at a time.
+// reader opens a sealed object a segment at a time, in place, in segment,
+// which holds a segment's ciphertext and then the plaintext Read hands out.
 type reader struct {
-	keys   *Keys
-	key    string
-	r      *bufio.Reader
-	aead   cipher.AEAD
-	header []byte
-	prefix []byte
-	index  uint32
-	plain  []byte
-	done   bool
-	err    error
+	keys    *Keys
+	key     string
+	r       *bufio.Reader
+	aead    cipher.AEAD
+	header  []byte
+	prefix  []byte
+	nonce   [nonceBytes]byte
+	segment []byte
+	index   uint32
+	plain   []byte
+	done    bool
+	err     error
 }
 
 func (o *reader) Read(p []byte) (int, error) {
@@ -296,14 +293,16 @@ func (o *reader) next() error {
 			return err
 		}
 	}
-	segment := make([]byte, SegmentBytes)
-	n, err := io.ReadFull(o.r, segment)
+	if o.segment == nil {
+		o.segment = make([]byte, SegmentBytes)
+	}
+	n, err := io.ReadFull(o.r, o.segment)
 	switch {
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 	case err != nil:
 		return err
 	}
-	segment = segment[:n]
+	segment := o.segment[:n]
 	last := n < SegmentBytes
 	if !last {
 		if _, err := o.r.Peek(1); errors.Is(err, io.EOF) {
@@ -315,7 +314,7 @@ func (o *reader) next() error {
 	if n < tagBytes {
 		return fmt.Errorf("%w: %s ends before its last segment", ErrUnreadable, o.key)
 	}
-	plain, err := o.aead.Open(nil, nonceOf(o.prefix, o.index, last), segment, o.header)
+	plain, err := o.aead.Open(segment[:0], nonceOf(&o.nonce, o.prefix, o.index, last), segment, o.header)
 	if err != nil {
 		return fmt.Errorf("%w: segment %d of %s does not open", ErrUnreadable, o.index, o.key)
 	}

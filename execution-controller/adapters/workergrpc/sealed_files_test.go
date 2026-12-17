@@ -20,7 +20,7 @@ import (
 // startSealedFiles serves the worker port with the workers' files kept as
 // execution-controller keeps them: sealed, in the stack's MinIO. It returns
 // the sealed store and the bare client under it.
-func startSealedFiles(t *testing.T) (*harness, *sealed.Store, *objectstore.Client) {
+func startSealedFiles(t *testing.T) (*harness, *sealed.Store, objectstore.Reader) {
 	t.Helper()
 	minio := objectstoretest.MinIO(t)
 	keys, err := sealed.NewKeys(bytes.Repeat([]byte{9}, 32))

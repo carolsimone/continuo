@@ -25,7 +25,7 @@ import (
 
 // sealedMinIO is the stack's MinIO, bare and behind the sealed store
 // execution-controller reads and writes the tenants' files through.
-func sealedMinIO(t *testing.T) (*sealed.Store, *objectstore.Client) {
+func sealedMinIO(t *testing.T) (*sealed.Store, objectstore.Reader) {
 	t.Helper()
 	minio := objectstoretest.MinIO(t)
 	keys, err := sealed.NewKeys(bytes.Repeat([]byte{9}, 32))
@@ -36,7 +36,7 @@ func sealedMinIO(t *testing.T) (*sealed.Store, *objectstore.Client) {
 // assertStoredSealed checks the object at key in MinIO: in the tenant's
 // folder, a sealed object, none of whose bytes show plain, that reads back
 // through the sealed store as plain.
-func assertStoredSealed(t *testing.T, minio *objectstore.Client, store *sealed.Store, key, tenant string, plain []byte) {
+func assertStoredSealed(t *testing.T, minio objectstore.Reader, store *sealed.Store, key, tenant string, plain []byte) {
 	t.Helper()
 	assert.True(t, strings.HasPrefix(key, "tenants/"+tenant+"/"), "%s sits in tenant %s's folder", key, tenant)
 	raw, err := minio.Get(context.Background(), objectstore.Ref{Key: key}, 1<<24)
