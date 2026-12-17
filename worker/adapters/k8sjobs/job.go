@@ -112,7 +112,8 @@ func jobTTL(s Settings) int32 {
 const nonrootUID = int64(65532)
 
 // JobOf returns the Job r describes for attempt, created at now for Run
-// intent intent: its labels and the worker's label on the Job and its pod,
+// intent intent: its labels, the worker's label and the Job network label
+// (recipe.JobNetworkLabel) on the Job and its pod,
 // the worker's notes, no retry inside Kubernetes, the recipe's deadline as
 // the Job's active deadline, Kubernetes' own time-to-live a week past the
 // worker's debugging window, a pod that never restarts and runs under the Job
@@ -126,6 +127,7 @@ const nonrootUID = int64(65532)
 func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.Time) *batchv1.Job {
 	labels := map[string]string{recipe.WorkerLabel: s.WorkerID}
 	maps.Copy(labels, r.Job.Labels)
+	labels[recipe.JobNetworkLabel] = s.WorkerID
 	podLabels := maps.Clone(labels)
 	backoffLimit, ttl := int32(0), jobTTL(s)
 	deadline := int64(r.Job.DeadlineSeconds)

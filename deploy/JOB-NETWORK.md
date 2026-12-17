@@ -28,11 +28,14 @@ metadata address (169.254.169.254 and its kin), the worker's status and metrics
 ports, continuo's other components and datastores, and the rest of the
 internet.
 
-The chart writes the policy as two NetworkPolicies with the same rules:
-`<release>-job-egress` selects the pods of the worker's Jobs (the label
-`continuo.dev/worker`), and `<release>-check-job-egress` the pods of its check
-Jobs (`continuo.dev/worker-check`), which carry no `continuo.dev/worker` so
-that no attempt ever holds one.
+The chart writes the policy as one NetworkPolicy, `<release>-job-egress`,
+which selects every pod that carries the label `continuo.dev/job-network`. The
+worker gives that label to the pod of every Job it runs and of every check Job,
+so the worker's network policy check runs under the very policy every Job runs
+under: when the policy is missing, the check finds it out. Each pod also
+carries a label that says which part of the worker owns it:
+`continuo.dev/worker` on a Job of a run, `continuo.dev/worker-check` on a check
+Job.
 
 ## Listing your warehouse
 
@@ -66,8 +69,7 @@ networkPolicy:
   The chart denies ingress to every pod of its namespace and admits only the
   edges continuo's components need, so a warehouse there admits Job pods only
   once you add a NetworkPolicy that lets them in (for example one that admits
-  pods with the label `continuo.dev/worker` or `continuo.dev/worker-check` on
-  its port).
+  pods with the label `continuo.dev/job-network` on its port).
 - **A warehouse anywhere but the bundled Postgres needs at least one entry.**
   While `postgresql.enabled` is false, or `validation.engine` is not
   `postgres`, an empty list fails the render, naming the key: a Job pod could
@@ -159,8 +161,8 @@ check again every minute, and the page's button runs it at once.
 
 | The check says | What it means | What to do |
 |---|---|---|
-| `a Job pod reached the Kubernetes API server at …` | The cluster enforces no NetworkPolicy, or a `cidr` entry holds the API server's address | On a network plugin that enforces no NetworkPolicy, see below; otherwise list the API server's addresses in `apiServerAddresses`, or narrow the range |
-| `a Job pod reached the worker's status port at …` | The cluster enforces no NetworkPolicy, or a destination admits the worker's pod | See below, or narrow the destination that admits it |
+| `a Job pod reached the Kubernetes API server at …` | The cluster enforces no NetworkPolicy, the namespace has no `<release>-job-egress`, or a `cidr` entry holds the API server's address | On a network plugin that enforces no NetworkPolicy, see below; apply the chart again when the policy is missing; otherwise list the API server's addresses in `apiServerAddresses`, or narrow the range |
+| `a Job pod reached the worker's status port at …` | The cluster enforces no NetworkPolicy, the namespace has no `<release>-job-egress`, or a destination admits the worker's pod | See below; apply the chart again when the policy is missing; or narrow the destination that admits it |
 | `a Job pod cannot reach the worker's file port at …` | The cluster's DNS, or the worker's file port, is out of a Job pod's reach: often a NetworkPolicy of your own that denies egress | Let Job pods reach DNS and the worker's pod on port 8099 |
 | `the network policy check's Job did not start a container within 2m0s: …` | The check Job could not run, for the reason Kubernetes gives (a quota, an admission policy, no room on the nodes) | Mend what the reason names |
 

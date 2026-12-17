@@ -46,9 +46,10 @@ policy in the render, a pod made to satisfy it.
     of each IPv4 one (nat64), or the pods its
     namespace and podLabels name, on its ports; nothing else, so never the
     worker's status port, an API server address or a cloud metadata address.
-    Every one of them runs under the same rules, so the worker's network
-    policy check, a check Job, proves the rules every Job runs under. While
-    it is off, no egress policy selects them.
+    Every one of them runs under the very same policies (each carries
+    continuo.dev/job-network, which the Job network policy selects), so the
+    worker's network policy check, a check Job, proves the policy every Job
+    runs under. While it is off, no egress policy selects them.
   - no egress policy selects any other workload: their egress stays open.
 The addresses an agent connects to without the proxy are the http(s) URL and
 host:port values of its env and of the shared ConfigMap's *_GRPC_ADDR and
@@ -129,6 +130,9 @@ WORKER_STATUS_PORT = 8097
 # Job network policy selects.
 WORKER_LABEL = "continuo.dev/worker"
 WORKER_CHECK_LABEL = "continuo.dev/worker-check"
+# The label the worker puts on the pod of every Job and every check Job, which
+# the Job network policy selects.
+JOB_NETWORK_LABEL = "continuo.dev/job-network"
 
 REQUIRED_EDGES = [
     ("agent-remediation", "release-controller", 8088,
@@ -335,7 +339,12 @@ def policy_types(spec):
 
 def selecting(policies, pod, kind):
     """The specs of the policies of `kind` (Ingress or Egress) selecting a pod."""
-    return [p["spec"] for p in policies
+    return [p["spec"] for p in selecting_policies(policies, pod, kind)]
+
+
+def selecting_policies(policies, pod, kind):
+    """The policies of `kind` (Ingress or Egress) selecting a pod."""
+    return [p for p in policies
             if p["metadata"].get("namespace", "default") == pod.namespace
             and kind in policy_types(p["spec"])
             and selector_matches(p["spec"].get("podSelector") or {}, pod.labels)]
@@ -835,11 +844,15 @@ def job_pods(facts):
     drop's, and the network policy check's."""
     ns = facts.namespace
     return [
-        Pod(ns, {"app": "dbt-job", WORKER_LABEL: "worker", "task-id": "t", "attempt": "1", "run-id": "r"}, "a pod of a task's Job"),
-        Pod(ns, {"app": "continuo-schema-op", WORKER_LABEL: "worker", "schema-op": "ensure_schema"}, "a pod of a schema Job"),
-        Pod(ns, {"app": "continuo-dependents-drop", WORKER_LABEL: "worker"}, "a pod of a dependents drop"),
-        Pod(ns, {"app": "dbt-job", WORKER_CHECK_LABEL: "worker", "continuo.dev/check-job": "worker-check-0",
-                 "continuo.dev/check": "network-policy"}, "a pod of the network policy check's Job"),
+        Pod(ns, {"app": "dbt-job", WORKER_LABEL: "worker", JOB_NETWORK_LABEL: "worker", "task-id": "t", "attempt": "1",
+                 "run-id": "r"}, "a pod of a task's Job"),
+        Pod(ns, {"app": "continuo-schema-op", WORKER_LABEL: "worker", JOB_NETWORK_LABEL: "worker",
+                 "schema-op": "ensure_schema"}, "a pod of a schema Job"),
+        Pod(ns, {"app": "continuo-dependents-drop", WORKER_LABEL: "worker", JOB_NETWORK_LABEL: "worker"},
+            "a pod of a dependents drop"),
+        Pod(ns, {"app": "dbt-job", WORKER_CHECK_LABEL: "worker", JOB_NETWORK_LABEL: "worker",
+                 "continuo.dev/check-job": "worker-check-0", "continuo.dev/check": "network-policy"},
+            "a pod of the network policy check's Job"),
     ]
 
 
@@ -862,12 +875,15 @@ def job_failures(facts, pods, addresses):
             failures.append(f"no egress policy selects {src}, but the worker's WORKER_JOB_NETWORK_POLICY is on")
     if failures:
         return failures
-    rules = [sorted(yaml.safe_dump(rule, sort_keys=True) for spec in specs for rule in spec.get("egress") or [])
-             for specs in selected]
-    for src, own in zip(sources[1:], rules[1:]):
-        if own != rules[0]:
-            failures.append(f"{src} runs under other egress rules than {sources[0]}: the network policy check, a check "
-                            "Job, would prove rules no Job runs under")
+    # The very same policies: two with equal rules, one per kind of pod, would
+    # let the network policy check pass while the one every Job runs under is
+    # missing.
+    names = [sorted(p["metadata"]["name"] for p in selecting_policies(facts.policies, src, "Egress")) for src in sources]
+    for src, own in zip(sources[1:], names[1:]):
+        if own != names[0]:
+            failures.append(f"{src} runs under other egress policies ({', '.join(own)}) than {sources[0]} "
+                            f"({', '.join(names[0])}): the network policy check, a check Job, would prove policies no Job "
+                            "runs under")
     worker = facts.pod("worker")
     targets = pods + addresses + [Address(str(net.network_address)) for net in facts.api_servers]
     for src in sources:
@@ -971,8 +987,10 @@ def main(argv):
         # check Jobs (continuo.dev/worker-check) reaches it, and no other pod
         # does.
         worker = facts.pod("worker")
-        job_pod = Pod(facts.namespace, {"app": "dbt-job", WORKER_LABEL: "worker"}, "a pod of the worker's Job")
-        check_pod = Pod(facts.namespace, {"app": "dbt-job", WORKER_CHECK_LABEL: "worker"}, "a pod of the worker's check Job")
+        job_pod = Pod(facts.namespace, {"app": "dbt-job", WORKER_LABEL: "worker", JOB_NETWORK_LABEL: "worker"},
+                      "a pod of the worker's Job")
+        check_pod = Pod(facts.namespace, {"app": "dbt-job", WORKER_CHECK_LABEL: "worker", JOB_NETWORK_LABEL: "worker"},
+                        "a pod of the worker's check Job")
         for source, want in ((job_pod, True), (check_pod, True),
                              (Pod(facts.namespace, {"app": "dbt-job"}, "a dbt Job pod of no worker"), False),
                              (facts.pod("ui"), False)):

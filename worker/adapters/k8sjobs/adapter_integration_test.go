@@ -151,6 +151,9 @@ func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
 	assert.True(t, createdAt.Equal(created.CreationTimestamp.Time),
 		"Create returns the Job's own creation time %s, not %s", created.CreationTimestamp.Time, createdAt)
 	assert.Equal(t, s.WorkerID, created.Labels[recipe.WorkerLabel])
+	assert.Equal(t, s.WorkerID, created.Labels[recipe.JobNetworkLabel])
+	assert.Equal(t, s.WorkerID, created.Spec.Template.Labels[recipe.JobNetworkLabel],
+		"the Job network policy limits the pod of every Job of the worker")
 	for k, v := range r.Job.Labels {
 		assert.Equal(t, v, created.Labels[k], "the recipe's label %s", k)
 	}

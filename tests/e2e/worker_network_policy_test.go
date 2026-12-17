@@ -14,30 +14,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// jobNetworkPolicies are the two NetworkPolicies of the e2e Job network policy
-// in the worker's namespace (k8s/job-network-policy.yaml).
-var jobNetworkPolicies = []string{"job-egress", "check-job-egress"}
+// jobNetworkPolicy is the NetworkPolicy of the e2e Job network policy in the
+// worker's namespace (k8s/job-network-policy.yaml), which selects the pods of
+// the worker's Jobs and of its check Jobs alike.
+const jobNetworkPolicy = "job-egress"
 
-// savedJobNetworkPolicies returns the e2e Job network policy as a manifest
-// that applies it again once deleted: its two NetworkPolicies with the fields
-// the API server sets left out.
-func savedJobNetworkPolicies(t *testing.T, ctx context.Context) []byte {
+// savedJobNetworkPolicy returns the e2e Job network policy as a manifest that
+// applies it again once deleted, the fields the API server sets left out.
+func savedJobNetworkPolicy(t *testing.T, ctx context.Context) []byte {
 	t.Helper()
-	out, err := kubectlOut(ctx, append([]string{"get", "networkpolicy", "-o", "json"}, jobNetworkPolicies...)...)
-	require.NoError(t, err, out)
-	var list struct {
-		Items []map[string]any `json:"items"`
+	out, err := kubectlOut(ctx, "get", "networkpolicy", jobNetworkPolicy, "-o", "json")
+	require.NoError(t, err, "deploy-worker.sh applies the Job network policy: %s", out)
+	var policy map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &policy))
+	meta, _ := policy["metadata"].(map[string]any)
+	for _, key := range []string{"resourceVersion", "uid", "creationTimestamp", "generation", "managedFields", "annotations"} {
+		delete(meta, key)
 	}
-	require.NoError(t, json.Unmarshal([]byte(out), &list))
-	require.Len(t, list.Items, len(jobNetworkPolicies), "deploy-worker.sh applies the Job network policy")
-	for _, item := range list.Items {
-		meta, _ := item["metadata"].(map[string]any)
-		for _, key := range []string{"resourceVersion", "uid", "creationTimestamp", "generation", "managedFields", "annotations"} {
-			delete(meta, key)
-		}
-		delete(item, "status")
-	}
-	raw, err := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": list.Items})
+	delete(policy, "status")
+	raw, err := json.Marshal(policy)
 	require.NoError(t, err)
 	return raw
 }
@@ -121,13 +116,13 @@ func TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited(t *test
 	require.NoError(t, err)
 	require.True(t, before[string(model.WorkerCheckNetworkPolicy)].Passed,
 		"the worker's network policy check passes on the e2e cluster: %+v", before[string(model.WorkerCheckNetworkPolicy)])
-	policies := savedJobNetworkPolicies(t, ctx)
+	policy := savedJobNetworkPolicy(t, ctx)
 	// Whatever happens, the policy and the setting are back, and the worker
 	// is ready, for the next test.
 	t.Cleanup(func() {
 		cctx, ccancel := context.WithTimeout(context.Background(), 8*time.Minute)
 		defer ccancel()
-		if out, err := kubectlApply(cctx, policies); err != nil {
+		if out, err := kubectlApply(cctx, policy); err != nil {
 			t.Logf("apply the Job network policy again: %v: %s", err, out)
 		}
 		if err := setWorkerJobNetworkPolicy(cctx, "on"); err != nil {
@@ -138,7 +133,7 @@ func TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited(t *test
 
 	// 1. No Job network policy, as on a cluster that enforces none, and a
 	// worker pod that checks its setup afresh.
-	out, err := kubectlOut(ctx, append([]string{"delete", "networkpolicy", "--wait=true"}, jobNetworkPolicies...)...)
+	out, err := kubectlOut(ctx, "delete", "networkpolicy", jobNetworkPolicy, "--wait=true")
 	require.NoError(t, err, out)
 	out, err = kubectlOut(ctx, "delete", "pod", "-l", "app=worker", "--wait=true")
 	require.NoError(t, err, out)
@@ -154,7 +149,7 @@ func TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited(t *test
 		return fmt.Sprintf("the restarted worker never reported its network policy check failed: %+v", network)
 	})
 	for _, want := range []string{"a Job pod reached the Kubernetes API server at ", " and the worker's status port at ",
-		"this cluster does not enforce network policies"} {
+		"the worker's namespace has no Job network policy"} {
 		require.Contains(t, network.Problem, want, "the network policy check names what a Job pod reached")
 	}
 	pods := workerPods(t, ctx)
@@ -176,7 +171,7 @@ func TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited(t *test
 
 	// 3. The policy again, and the checks asked for again from the worker
 	// page: the worker is ready, its network policy check passed.
-	out, err = kubectlApply(ctx, policies)
+	out, err = kubectlApply(ctx, policy)
 	require.NoError(t, err, out)
 	asked := time.Now()
 	askChecksAgain(t, ctx, clients)

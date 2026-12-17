@@ -200,7 +200,7 @@ func TestOneCheckJobSendsTheseRequests(t *testing.T) {
 func TestTheNetworkPolicyCheckJobIsOneTheAPIServerAccepts(t *testing.T) {
 	c := newCheckCluster(t)
 	verdict := "a Job pod reached the Kubernetes API server at 10.96.0.1:443: this cluster does not enforce network policies, " +
-		"or a destination of the Job network policy holds that address"
+		"the worker's namespace has no Job network policy, or a destination of the Job network policy holds that address"
 	c.Next(t, checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"network": {Exit: 1, Message: verdict + "\n"}}})
 
 	o, err := c.RunCheckJob(context.Background(), checks.NetworkJob(checks.Network{Image: "w@sha256:1",
@@ -209,14 +209,16 @@ func TestTheNetworkPolicyCheckJobIsOneTheAPIServerAccepts(t *testing.T) {
 	assert.Empty(t, o.Problem, "the Job was created and its pod ran")
 	assert.Equal(t, verdict, checks.NetworkProblem(o))
 	assert.Empty(t, c.Left(t))
-	// The Job and its pod carry the labels of every check Job, which the Job
-	// network policy's check-job-egress selects, and never the worker's own,
-	// so no attempt's watch sees them.
+	// The Job and its pod carry the labels of every check Job, the Job
+	// network label, which the Job network policy selects as it selects the
+	// pod of every Job of the worker, and never the worker's own label, so no
+	// attempt's watch sees them.
 	jobs, err := c.admin.BatchV1().Jobs(c.settings.Namespace).List(context.Background(), metav1.ListOptions{})
 	require.NoError(t, err)
 	require.Len(t, jobs.Items, 1)
 	for _, labels := range []map[string]string{jobs.Items[0].Labels, jobs.Items[0].Spec.Template.Labels} {
 		assert.Equal(t, "worker", labels[checks.JobLabel])
+		assert.Equal(t, "worker", labels[recipe.JobNetworkLabel])
 		assert.Equal(t, "dbt-job", labels["app"])
 		assert.Equal(t, "network-policy", labels["continuo.dev/check"])
 		assert.NotContains(t, labels, recipe.WorkerLabel)

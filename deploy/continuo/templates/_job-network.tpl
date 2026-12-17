@@ -1,8 +1,7 @@
 {{/*
 The Job network policy (networkPolicy.jobs): what the pods of the worker's Jobs
-(labelled continuo.dev/worker) and of its check Jobs (labelled
-continuo.dev/worker-check) may connect to. deploy/JOB-NETWORK.md explains it to
-an operator.
+and of its check Jobs, each labelled continuo.dev/job-network, may connect to.
+deploy/JOB-NETWORK.md explains it to an operator.
 */}}
 
 {{/* "true" while the chart installs the Job network policy: networkPolicy is

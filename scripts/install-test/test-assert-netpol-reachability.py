@@ -42,16 +42,21 @@ def https(*cut):
 
 def render(job_egress, check_egress=None, network_policy="on"):
     """A render of a worker, the bundled Postgres and Redis, and the Job
-    network policy's two documents, as the chart writes them."""
+    network policy, as the chart writes it: one document that selects every
+    pod with the Job network label. With check_egress, the policy is two
+    documents instead, one per ownership label: job_egress for the pods of
+    the worker's Jobs (continuo.dev/worker), check_egress for those of its
+    check Jobs (continuo.dev/worker-check)."""
     docs = [
         workload("worker", {"WORKER_JOB_NETWORK_POLICY": network_policy, "WORKER_FILE_PORT": "8099", "HTTP_PORT": "8097"}),
         workload("postgresql"), workload("redis"), workload("ui"),
         {"kind": "ConfigMap", "metadata": {"name": "continuo-config"}, "data": {"METRICS_PORT": "9464"}},
     ]
-    if job_egress is not None:
+    if job_egress is not None and check_egress is None:
+        docs.append(policy("continuo-job-egress", "continuo.dev/job-network", job_egress))
+    elif job_egress is not None:
         docs.append(policy("continuo-job-egress", "continuo.dev/worker", job_egress))
-        docs.append(policy("continuo-check-job-egress", "continuo.dev/worker-check",
-                           job_egress if check_egress is None else check_egress))
+        docs.append(policy("continuo-check-job-egress", "continuo.dev/worker-check", check_egress))
     return docs
 
 
@@ -82,7 +87,13 @@ class JobPodsTest(unittest.TestCase):
 
     def test_a_check_job_under_other_rules_than_every_job_fails(self):
         got = failures(render([DNS, FILES, POSTGRES], check_egress=[DNS, FILES]))
-        self.assertTrue(any("runs under other egress rules" in f for f in got), got)
+        self.assertTrue(any("runs under other egress policies" in f for f in got), got)
+
+    def test_a_check_job_under_a_policy_of_its_own_with_the_same_rules_fails(self):
+        # Deleting the work Jobs' policy alone would leave the network policy
+        # check passing while every Job's egress is open.
+        got = failures(render([DNS, FILES, POSTGRES], check_egress=[DNS, FILES, POSTGRES]))
+        self.assertTrue(any("runs under other egress policies" in f for f in got), got)
 
     def test_a_policy_on_while_the_worker_is_told_off_fails(self):
         got = failures(render([DNS, FILES, POSTGRES], network_policy="off"))

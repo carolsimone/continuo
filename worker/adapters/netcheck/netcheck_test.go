@@ -82,7 +82,7 @@ func TestAPodThatReachesTheAPIServerOrTheStatusPortFailsNamingIt(t *testing.T) {
 	code := netcheck.Run(context.Background(), []string{file, closed(t)}, env(apiServer), time.Second, &out)
 	assert.Equal(t, 1, code)
 	assert.Equal(t, "a Job pod reached the Kubernetes API server at "+apiServer+": this cluster does not enforce network policies, "+
-		"or a destination of the Job network policy holds that address", lastLine(out.String()))
+		"the worker's namespace has no Job network policy, or a destination of the Job network policy holds that address", lastLine(out.String()))
 
 	out.Reset()
 	code = netcheck.Run(context.Background(), []string{file, status}, env(closed(t)), time.Second, &out)

@@ -41,8 +41,9 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   port, the bundled Postgres and the destinations `networkPolicy.jobs` lists;
   never to the Kubernetes API server or a cloud metadata address, which the
   chart cuts out of every range it admits. The worker proves at start-up that
-  the cluster enforces it (its network policy check) and takes no work until
-  it does ([JOB-NETWORK.md](JOB-NETWORK.md)).
+  the cluster enforces it, and that the policy is there (its network policy
+  check runs under the very policy every Job runs under), and takes no work
+  until it does ([JOB-NETWORK.md](JOB-NETWORK.md)).
 - **Pinned images.** Published charts pin every continuo image to the
   release tag via `appVersion`; nothing references `:latest`. Release tags
   must point at commits reachable from `main`, images are retagged (not

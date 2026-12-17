@@ -50,6 +50,13 @@ const (
 // worker lists and watches its Jobs by it.
 const WorkerLabel = "continuo.dev/worker"
 
+// JobNetworkLabel is the label the worker puts on every Job it creates and
+// every check Job it runs, and on their pods, naming itself. The Job network
+// policy selects every pod that carries it, so the network policy check's
+// Job runs under the very policy every Job of the worker runs under. A recipe
+// never sets it.
+const JobNetworkLabel = "continuo.dev/job-network"
+
 // The labels that name the attempt a task's or a release check leg's Job
 // runs: AppLabel=JobApp on each, TaskLabel and AttemptLabel on a task's
 // attempt (the task's id and the attempt's number), ModeLabel on a release
@@ -322,8 +329,10 @@ func (r Recipe) Check() error {
 	if r.Job.DeadlineSeconds == 0 {
 		problems = append(problems, errors.New("the Job has no deadline"))
 	}
-	if _, set := r.Job.Labels[WorkerLabel]; set {
-		problems = append(problems, fmt.Errorf("the recipe sets the label %s, which the worker sets itself", WorkerLabel))
+	for _, label := range []string{WorkerLabel, JobNetworkLabel} {
+		if _, set := r.Job.Labels[label]; set {
+			problems = append(problems, fmt.Errorf("the recipe sets the label %s, which the worker sets itself", label))
+		}
 	}
 	scratch := map[string]bool{}
 	for _, s := range r.Scratch {

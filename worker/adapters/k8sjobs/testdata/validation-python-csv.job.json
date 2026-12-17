@@ -4,6 +4,7 @@
     "namespace": "continuo-jobs",
     "labels": {
       "app": "dbt-job",
+      "continuo.dev/job-network": "worker",
       "continuo.dev/worker": "worker",
       "mode": "validation",
       "node-id": "sales.analytics.fx_csv",
@@ -28,6 +29,7 @@
       "metadata": {
         "labels": {
           "app": "dbt-job",
+          "continuo.dev/job-network": "worker",
           "continuo.dev/worker": "worker",
           "mode": "validation",
           "node-id": "sales.analytics.fx_csv",

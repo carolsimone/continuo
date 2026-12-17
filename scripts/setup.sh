@@ -8,6 +8,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/versions.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/registry.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/stack-images.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/kindnet.sh"
 
 # Ensure 'docker compose' plugin is available (macOS/Colima ships only the
 # standalone docker-compose binary; CI runners ship only the plugin).
@@ -127,6 +128,13 @@ fi
 # real cause.
 echo "Exporting kubeconfig for kind cluster '${CLUSTER_NAME}'..."
 kind export kubeconfig --name ${CLUSTER_NAME}
+# A cluster this run found, which an older kind created, may run a kindnet that
+# enforces no NetworkPolicy: the e2e worker's network policy check would then
+# keep it from work for good.
+if kindnet_enforces_no_network_policy; then
+    echo "Error: kind cluster '${CLUSTER_NAME}' runs a kindnet that enforces no NetworkPolicy, since a kind older than ${KIND_MIN_FOR_NETWORK_POLICY} created it. Delete it and run setup again: kind delete cluster --name ${CLUSTER_NAME} && bash scripts/setup.sh" >&2
+    exit 1
+fi
 # The worker runs in kind as a Deployment, not as a Job, so its image is loaded
 # into the node directly. execution-controller and the worker's forward proxy
 # (tests/e2e/worker-proxy) run in docker-compose.

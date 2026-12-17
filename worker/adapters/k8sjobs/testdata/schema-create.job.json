@@ -5,6 +5,7 @@
     "labels": {
       "app": "continuo-schema-op",
       "candidate-schema": "candidate_e2e_rel_669e6eb5",
+      "continuo.dev/job-network": "worker",
       "continuo.dev/worker": "worker",
       "schema-op": "ensure_schema"
     },
@@ -24,6 +25,7 @@
         "labels": {
           "app": "continuo-schema-op",
           "candidate-schema": "candidate_e2e_rel_669e6eb5",
+          "continuo.dev/job-network": "worker",
           "continuo.dev/worker": "worker",
           "schema-op": "ensure_schema"
         }

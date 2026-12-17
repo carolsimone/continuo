@@ -48,13 +48,14 @@ func TestTheNetworkVerdictNamesEveryAddressAJobPodReachedWrongly(t *testing.T) {
 		"the policy holds": {file: file, apiServer: apiServer, status: status},
 		"the API server is reached": {file: file, apiServer: reached(apiServer), status: status,
 			want: "a Job pod reached the Kubernetes API server at 10.96.0.1:443: this cluster does not enforce network policies, " +
-				"or a destination of the Job network policy holds that address"},
+				"the worker's namespace has no Job network policy, or a destination of the Job network policy holds that address"},
 		"the status port is reached": {file: file, apiServer: apiServer, status: reached(status),
 			want: "a Job pod reached the worker's status port at 10.244.0.5:8097: this cluster does not enforce network policies, " +
-				"or a destination of the Job network policy holds that address"},
+				"the worker's namespace has no Job network policy, or a destination of the Job network policy holds that address"},
 		"both are reached": {file: file, apiServer: reached(apiServer), status: reached(status),
 			want: "a Job pod reached the Kubernetes API server at 10.96.0.1:443 and the worker's status port at 10.244.0.5:8097: " +
-				"this cluster does not enforce network policies, or a destination of the Job network policy holds those addresses"},
+				"this cluster does not enforce network policies, the worker's namespace has no Job network policy, or a destination of " +
+				"the Job network policy holds those addresses"},
 		"the file port is not reached": {file: checks.Reach{Address: file.Address, Err: "dial tcp: lookup worker.analytics.svc: i/o timeout"},
 			apiServer: apiServer, status: status,
 			want: "a Job pod cannot reach the worker's file port at worker.analytics.svc:8099 (dial tcp: lookup worker.analytics.svc: " +
@@ -62,7 +63,7 @@ func TestTheNetworkVerdictNamesEveryAddressAJobPodReachedWrongly(t *testing.T) {
 		"the file port is not reached and the API server is": {file: checks.Reach{Address: file.Address, Err: "connection refused"},
 			apiServer: reached(apiServer), status: status,
 			want: "a Job pod reached the Kubernetes API server at 10.96.0.1:443: this cluster does not enforce network policies, " +
-				"or a destination of the Job network policy holds that address; a Job pod cannot reach the worker's file port at " +
+				"the worker's namespace has no Job network policy, or a destination of the Job network policy holds that address; a Job pod cannot reach the worker's file port at " +
 				"worker.analytics.svc:8099 (connection refused), which every Job's staging needs: the Job network policy, or the " +
 				"cluster's DNS, keeps Job pods from it"},
 		"the pod names no API server": {file: file, apiServer: checks.Reach{}, status: status,
@@ -81,7 +82,7 @@ func TestTheNetworkProblemIsTheVerdictItsContainerPrinted(t *testing.T) {
 			ExitCode: exit, Message: message}}}
 	}
 	verdict := "a Job pod reached the Kubernetes API server at 10.96.0.1:443: this cluster does not enforce network policies, " +
-		"or a destination of the Job network policy holds that address"
+		"the worker's namespace has no Job network policy, or a destination of the Job network policy holds that address"
 
 	for name, tc := range map[string]struct {
 		outcome checks.JobOutcome

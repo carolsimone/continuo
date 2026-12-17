@@ -331,7 +331,7 @@ func TestTheNetworkPolicyCheckRunsItsJobWithTheWorkersAddresses(t *testing.T) {
 func TestAJobPodThatReachesTheAPIServerKeepsTheWorkerFromWork(t *testing.T) {
 	r := newRig(t, "duckdb")
 	verdict := "a Job pod reached the Kubernetes API server at 10.96.0.1:443: this cluster does not enforce network policies, " +
-		"or a destination of the Job network policy holds that address"
+		"the worker's namespace has no Job network policy, or a destination of the Job network policy holds that address"
 	var tries atomic.Int32
 	r.jobs.Answer(func(rec recipe.Recipe) checkjobstest.Behaviour {
 		if rec.Job.Kind == "network-policy" && tries.Add(1) == 1 {

@@ -4,6 +4,7 @@
     "namespace": "continuo-jobs",
     "labels": {
       "app": "dbt-job",
+      "continuo.dev/job-network": "worker",
       "continuo.dev/worker": "worker",
       "mode": "validation",
       "node-id": "sales.analytics.stg_orders",
@@ -27,6 +28,7 @@
       "metadata": {
         "labels": {
           "app": "dbt-job",
+          "continuo.dev/job-network": "worker",
           "continuo.dev/worker": "worker",
           "mode": "validation",
           "node-id": "sales.analytics.stg_orders",

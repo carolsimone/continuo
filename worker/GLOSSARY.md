@@ -9,7 +9,7 @@ The tenant's own list, kept in its own cluster, of which images may receive each
 _Avoid_: policy (alone), rules file, allow list (alone)
 
 **Job network policy**:
-The NetworkPolicies that limit where the pod of a worker's Job, and of its check Jobs, may connect: the cluster's DNS, the worker's file port and the warehouse, never the Kubernetes API server or a cloud metadata address. The worker's network policy check proves the cluster enforces them.
+The NetworkPolicy that limits where the pod of a worker's Job, and of its check Jobs, may connect: the cluster's DNS, the worker's file port and the warehouse, never the Kubernetes API server or a cloud metadata address. It selects every pod the worker labels `continuo.dev/job-network`, so the worker's network policy check runs under it and proves the cluster enforces it.
 _Avoid_: firewall, egress rules (alone), sandbox
 
 **Paused worker**:

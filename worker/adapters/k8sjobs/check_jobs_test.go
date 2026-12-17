@@ -59,11 +59,13 @@ func TestTheNetworkPolicyCheckJobIsLabelledAsEveryCheckJob(t *testing.T) {
 	job := k8sjobs.CheckJobOf(goldenSettings(t), checks.NetworkJob(checks.Network{Image: "w@sha256:1",
 		FileAddress: "worker.analytics.svc:8099", StatusAddress: "10.244.0.5:8097"}), "worker-check-0123456789", time.Now())
 
-	labels := job.Spec.Template.Labels
-	assert.Equal(t, "worker", labels[checks.JobLabel])
-	assert.Equal(t, "dbt-job", labels["app"])
-	assert.Equal(t, "network-policy", labels["continuo.dev/check"])
-	assert.NotContains(t, labels, recipe.WorkerLabel)
+	for _, labels := range []map[string]string{job.Labels, job.Spec.Template.Labels} {
+		assert.Equal(t, "worker", labels[checks.JobLabel])
+		assert.Equal(t, "worker", labels[recipe.JobNetworkLabel], "the Job network policy limits the check's pod as it limits every Job's")
+		assert.Equal(t, "dbt-job", labels["app"])
+		assert.Equal(t, "network-policy", labels["continuo.dev/check"])
+		assert.NotContains(t, labels, recipe.WorkerLabel)
+	}
 	require.Len(t, job.Spec.Template.Spec.Containers, 1)
 	assert.Equal(t, []string{"worker", "check-network", "worker.analytics.svc:8099", "10.244.0.5:8097"},
 		job.Spec.Template.Spec.Containers[0].Command)

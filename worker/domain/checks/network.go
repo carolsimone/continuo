@@ -78,7 +78,8 @@ func NetworkVerdict(file, apiServer, status Reach) string {
 			which = "those addresses"
 		}
 		problems = append([]string{"a Job pod reached " + strings.Join(reached, " and ") +
-			": this cluster does not enforce network policies, or a destination of the Job network policy holds " + which}, problems...)
+			": this cluster does not enforce network policies, the worker's namespace has no Job network policy, or a destination of " +
+			"the Job network policy holds " + which}, problems...)
 	}
 	if !file.Connected {
 		problems = append(problems, "a Job pod cannot reach the worker's file port at "+file.Address+" ("+file.Err+

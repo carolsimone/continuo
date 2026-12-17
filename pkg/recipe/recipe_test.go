@@ -99,6 +99,7 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 		"a relative mount path":           func(r *recipe.Recipe) { r.Containers[0].Mounts[0].Path = "target" },
 		"a scratch folder twice":          func(r *recipe.Recipe) { r.Scratch = append(r.Scratch, "dbt-logs") },
 		"a reserved label":                func(r *recipe.Recipe) { r.Job.Labels[recipe.WorkerLabel] = "w" },
+		"the Job network label":           func(r *recipe.Recipe) { r.Job.Labels[recipe.JobNetworkLabel] = "w" },
 		"no deadline":                     func(r *recipe.Recipe) { r.Job.DeadlineSeconds = 0 },
 		"no start timeout":                func(r *recipe.Recipe) { r.Job.StartTimeoutSeconds = 0 },
 		"the version before secret roles": func(r *recipe.Recipe) { r.Version = 1 },
