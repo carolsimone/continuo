@@ -41,9 +41,6 @@ func (s *Server) ReadStoredFile(req *executionv1.ReadStoredFileRequest, stream e
 		return status.Errorf(codes.NotFound, "no file is stored at %s", key)
 	case errors.Is(err, ports.ErrFileLocationInvalid):
 		return status.Errorf(codes.InvalidArgument, "%s names no object", key)
-	case errors.Is(err, ports.ErrFileUnreadable):
-		s.logger.Error("A stored file does not open with its tenant's key", "key", key, "error", err)
-		return status.Errorf(codes.DataLoss, "%s does not open with its tenant's key", key)
 	case err != nil:
 		s.logger.Error("Opening a stored file for the ui failed", "key", key, "error", err)
 		return status.Error(codes.Unavailable, "execution-controller could not read the file; read it again")

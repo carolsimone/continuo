@@ -22,8 +22,9 @@ import (
 // A failed log execution-controller stored sealed in its tenant's folder is
 // read as its text, through the sealed store remediation reads with, from
 // the stack's MinIO. One at a sealed key that does not open, such as a log
-// stored there in plain text, is unavailable for good, so it is classified
-// without its log instead of being read again and again.
+// stored there in plain text, or a key in the tenants' folder that names no
+// tenant, is unavailable for good, so it is classified without its log
+// instead of being read again and again.
 func TestTheLogReaderReadsASealedFailedLogAsItsText(t *testing.T) {
 	minio := objectstoretest.MinIO(t)
 	keys, err := sealed.NewKeys(bytes.Repeat([]byte{9}, 32))
@@ -47,4 +48,7 @@ func TestTheLogReaderReadsASealedFailedLogAsItsText(t *testing.T) {
 	require.NoError(t, minio.Put(ctx, objectstore.Ref{Key: plain}, []byte(log), "text/plain"))
 	_, err = NewLogReader(store).Fetch(ctx, "s3://"+objectstoretest.MinIOBucket+"/"+plain)
 	assert.ErrorIs(t, err, ports.ErrLogNotFound)
+
+	_, err = NewLogReader(store).Fetch(ctx, "s3://"+objectstoretest.MinIOBucket+"/tenants//logs/task-executions/x.log")
+	assert.ErrorIs(t, err, ports.ErrLogNotFound, "a key in the tenants' folder that names no tenant is no log")
 }

@@ -88,9 +88,9 @@ func TestTheUiReadsAStoredFileAsItsText(t *testing.T) {
 	assert.Equal(t, "-select 1\n+select 2\n", string(got), "a plain artifact reads as it is")
 }
 
-// A key that holds no file is NOT_FOUND, an empty key or an address is
-// INVALID_ARGUMENT, and a file in a tenant's sealed folder that does not open
-// is DATA_LOSS.
+// A key that holds no file is NOT_FOUND, an empty key, an address or a key in
+// the tenants' folder that names no tenant is INVALID_ARGUMENT, and a file in
+// a tenant's sealed folder that does not open is DATA_LOSS.
 func TestTheUiIsToldWhyAStoredFileCannotBeRead(t *testing.T) {
 	p := newStoredFilesPort(t)
 	plainAtSealedKey := "tenants/acme/logs/task-executions/sales/analytics/fct_orders/d2.log"
@@ -100,7 +100,8 @@ func TestTheUiIsToldWhyAStoredFileCannotBeRead(t *testing.T) {
 		"tenants/acme/logs/task-executions/sales/analytics/fct_orders/missing.log": codes.NotFound,
 		"":                         codes.InvalidArgument,
 		"s3://other-bucket/secret": codes.InvalidArgument,
-		plainAtSealedKey:           codes.DataLoss,
+		"tenants//logs/task-executions/sales/analytics/fct_orders/d3.log": codes.InvalidArgument,
+		plainAtSealedKey: codes.DataLoss,
 	} {
 		_, err := p.read(t, key)
 		assert.Equal(t, want, status.Code(err), "%q: %v", key, err)

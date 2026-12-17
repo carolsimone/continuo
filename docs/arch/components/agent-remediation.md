@@ -199,7 +199,7 @@ All four receive the one sealed store `main` builds over the `pkg/objectstore` c
 So a failed-log copy, a run result or a node's compiled SQL, which execution-controller stores sealed (`tenants/<tenant>/logs/`, `run-results/`, `projects/`), reads as its plaintext, a dbt source overlay is stored sealed (see "Artifact keys"), and agent-remediation's own artifacts (`proposed-fix/…`), a code bundle and a contract bundle are read and written as they are.
 The client signs with static credentials when both access keys are set, and with the AWS SDK's default credential chain otherwise.
 The sealed store derives each tenant's key from the install key (`OBJECT_ENCRYPTION_KEY`, see "Configuration Reference").
-An evidence object over 64 MiB, a URI that names no object, or an object in a tenant's sealed folder that does not open with the tenant's key (`sealed.ErrUnreadable`) is treated as missing (`ports.ErrNotFound`).
+An evidence object over 64 MiB, a URI that names no object, an object in a tenant's sealed folder that does not open with the tenant's key (`sealed.ErrUnreadable`), or a key in the tenants' folder that names no tenant (`tenantfiles.ErrNotATenantKey`) is treated as missing (`ports.ErrNotFound`).
 
 ### Outbound HTTP — GitHub Contents API
 

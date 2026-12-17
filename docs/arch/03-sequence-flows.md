@@ -1833,7 +1833,7 @@ sequenceDiagram
   W->>EC2: Fetch(attempt, parse-cache, the version of its copy), one per cache key for all waiting pods
   EC2->>PG: the Run intent's files: where parse-cache is kept
   EC2->>S3: HeadObject (size, entity tag), then GetObject unless the worker's copy is current
-  Note over EC2: the parse cache sits in the tenant's sealed folder: its plaintext size comes from its stored size,<br/>and its bytes are opened with the tenant's key as they are read (one whose size or first segment does not open: refused; a later segment: DATA_LOSS)
+  Note over EC2: the parse cache sits in the tenant's sealed folder: its plaintext size comes from its stored size,<br/>and its bytes are opened with the tenant's key as they are read (one whose size or first segment does not open: refused, a later segment: DATA_LOSS)
   EC2-->>W: FetchHeader(unchanged, absent, or version and plaintext size, with the stamp kept beside the file), then the plaintext in 1 MiB chunks
   W-->>J: the file, from its one disk copy per cache key, once it matches the stamp the worker made of it (else 422, and the parse cache is left out)
   Note over J: writes partial_parse.msgpack into the parse-cache folder, prints staged,<br/>then the recipe's containers run, dbt reading the parse cache

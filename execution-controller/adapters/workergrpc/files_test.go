@@ -141,7 +141,9 @@ func assignWithFilesOf(t testing.TB, db *sqlx.DB, tenant string) *model.Deployme
 // fetch asks for one input and returns the answer's header and its bytes.
 func fetch(t testing.TB, client workerv1.WorkerConnectionClient, attempt, file, have string) (*workerv1.FetchHeader, []byte) {
 	t.Helper()
-	down, err := client.Fetch(context.Background(), &workerv1.FetchRequest{Attempt: attempt, File: file, Have: have})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	down, err := client.Fetch(ctx, &workerv1.FetchRequest{Attempt: attempt, File: file, Have: have})
 	require.NoError(t, err)
 	first, err := down.Recv()
 	require.NoError(t, err)

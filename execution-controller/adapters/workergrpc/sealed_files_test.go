@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,7 +103,9 @@ func TestAFetchedFileThatStopsOpeningEndsInDataLoss(t *testing.T) {
 	raw[sealed.HeaderBytes+sealed.SegmentBytes+5] ^= 1
 	require.NoError(t, minio.Put(context.Background(), ref, raw, "application/octet-stream"))
 
-	down, err := client.Fetch(context.Background(), &workerv1.FetchRequest{Attempt: d.ID().String(), File: "parse-cache"})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	down, err := client.Fetch(ctx, &workerv1.FetchRequest{Attempt: d.ID().String(), File: "parse-cache"})
 	require.NoError(t, err)
 	first, err := down.Recv()
 	require.NoError(t, err)

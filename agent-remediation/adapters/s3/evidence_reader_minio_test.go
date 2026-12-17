@@ -56,4 +56,7 @@ func TestTheEvidenceReaderReadsASealedFailedLogAndAPlainArtifact(t *testing.T) {
 	require.NoError(t, minio.Put(ctx, objectstore.Ref{Key: plain}, []byte(log), "text/plain"))
 	_, err = NewEvidenceReader(store).Fetch(ctx, uri(plain))
 	assert.ErrorIs(t, err, ports.ErrNotFound)
+
+	_, err = NewEvidenceReader(store).Fetch(ctx, uri("tenants//logs/task-executions/x.log"))
+	assert.ErrorIs(t, err, ports.ErrNotFound, "a key in the tenants' folder that names no tenant is no evidence")
 }

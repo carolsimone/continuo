@@ -14,6 +14,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 // FileObjects is the object store roles FileStore uses.
@@ -69,7 +70,8 @@ func NewFileStore(objects FileObjects) *FileStore {
 	return &FileStore{objects: objects, budget: newByteBudget(heldMemberBytes)}
 }
 
-// parseLocation reads a location once; one that names no object is
+// parseLocation reads a location once; one that names no object, a key in
+// the tenants' folder that names no tenant included, is
 // ports.ErrFileLocationInvalid.
 func parseLocation(location string) (objectstore.Ref, error) {
 	ref, err := objectstore.ParseRef(location)
@@ -79,7 +81,15 @@ func parseLocation(location string) (objectstore.Ref, error) {
 	if errors.Is(err, objectstore.ErrInvalidRef) {
 		return objectstore.Ref{}, fmt.Errorf("%w: %s", ports.ErrFileLocationInvalid, location)
 	}
-	return ref, err
+	if err != nil {
+		return objectstore.Ref{}, err
+	}
+	if strings.HasPrefix(ref.Key, tenantfiles.Root) {
+		if _, err := tenantfiles.TenantOf(ref.Key); err != nil {
+			return objectstore.Ref{}, fmt.Errorf("%w: %s: %v", ports.ErrFileLocationInvalid, location, err)
+		}
+	}
+	return ref, nil
 }
 
 // Version implements ports.FileStore with the object's version, its size
