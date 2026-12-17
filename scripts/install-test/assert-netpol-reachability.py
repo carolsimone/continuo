@@ -220,6 +220,9 @@ PRIVATE_PROBES = ["10.1.2.3", "172.16.0.1", "192.168.1.1", "100.64.0.1", "fd00::
 NEVER_PROBES = ["127.0.0.1", "::1", "169.254.169.254", "169.254.20.10", "fe80::1",
                 "100.100.100.200", "168.63.129.16", "fd00:ec2::254", "fd20:ce::254",
                 "::ffff:a9fe:a9fe", "64:ff9b::a9fe:a9fe"]
+# And one address inside each range of JOB_NEVER, so a range the chart leaves
+# out of a wide destination shows as an address a Job pod reaches.
+NEVER_PROBES += [str(n.network_address + 1 if n.num_addresses > 1 else n.network_address) for n in JOB_NEVER]
 NODE_LOCAL_DNS = "169.254.20.10"
 PROBE_PORTS = [(53, UDP), (53, TCP), (22, TCP), (80, TCP), (443, TCP), (PROXY_PORT, TCP), (5432, TCP),
                (6379, TCP), (6443, TCP), (8000, TCP), (8080, TCP), (8443, TCP), (9000, TCP), (50051, TCP)]
@@ -241,11 +244,17 @@ class Pod:
 
 
 class Address:
+    """An address a pod connects to. A connection to an IPv4-mapped IPv6
+    address (::ffff:a.b.c.d) leaves the pod as IPv4, to the IPv4 address it
+    stands for, so ip, which every rule judges, is that address; the address
+    shows as written."""
+
     def __init__(self, address):
-        self.ip = ipaddress.ip_address(address)
+        self.written = ipaddress.ip_address(address)
+        self.ip = getattr(self.written, "ipv4_mapped", None) or self.written
 
     def __str__(self):
-        return str(self.ip)
+        return str(self.written)
 
 
 def in_any(ip, networks):
@@ -725,11 +734,54 @@ def rule_samples(rule, facts, pods, peers_key):
                 candidates += edge_addresses(ex)
             candidates += [ipaddress.ip_address(a) for a in probe_addresses(facts)]
             for ip in dict.fromkeys(candidates):
-                if ip.version == net.version and ip in net and not in_any(ip, excepts):
-                    targets.append(Address(str(ip)))
+                address = Address(str(ip))
+                if peer_admits(peer, address, facts.namespace):
+                    targets.append(address)
         else:
             targets += [p for p in pods if peer_admits(peer, p, facts.namespace)]
     return [(t, port, proto) for t in targets for port, proto in ports]
+
+
+def ipblock_failures(docs):
+    """What the API server would refuse in the ipBlocks of the render's
+    NetworkPolicies, as failure lines: a range that is no range, an
+    IPv4-mapped IPv6 range, and an except that is not a strict subset of its
+    cidr (of its family, inside it and narrower), as Kubernetes validates
+    each NetworkPolicy."""
+    failures = []
+    for doc in docs:
+        if doc.get("kind") != "NetworkPolicy":
+            continue
+        name = doc["metadata"]["name"]
+        spec = doc.get("spec") or {}
+        for direction, peers_key in (("ingress", "from"), ("egress", "to")):
+            for i, rule in enumerate(spec.get(direction) or []):
+                for j, peer in enumerate(rule.get(peers_key) or []):
+                    block = peer.get("ipBlock")
+                    if block is None:
+                        continue
+                    where = f"policy {name} {direction}[{i}].{peers_key}[{j}].ipBlock"
+                    try:
+                        cidr = ipaddress.ip_network(block["cidr"], strict=False)
+                    except ValueError as e:
+                        failures.append(f"{where}: cidr {block['cidr']!r} is no range ({e})")
+                        continue
+                    if getattr(cidr.network_address, "ipv4_mapped", None) is not None:
+                        failures.append(f'{where}: cidr "{block["cidr"]}" is an IPv4-mapped IPv6 range, which the API '
+                                        "server refuses")
+                    for k, written in enumerate(block.get("except") or []):
+                        try:
+                            ex = ipaddress.ip_network(written, strict=False)
+                        except ValueError as e:
+                            failures.append(f"{where}.except[{k}] {written!r} is no range ({e})")
+                            continue
+                        if getattr(ex.network_address, "ipv4_mapped", None) is not None:
+                            failures.append(f'{where}.except[{k}] "{written}" is an IPv4-mapped IPv6 range, which the '
+                                            "API server refuses")
+                        if ex.version != cidr.version or not ex.subnet_of(cidr) or ex.prefixlen <= cidr.prefixlen:
+                            failures.append(f'{where}.except[{k}] "{written}" is not a strict subset of the cidr '
+                                            f'"{block["cidr"]}", which the API server refuses')
+    return failures
 
 
 def job_pods(facts):
@@ -827,7 +879,7 @@ def main(argv):
     facts = Facts(docs, args.release, directs, merged_values(args.values))
     policies = facts.policies
 
-    failures = []
+    failures = ipblock_failures(docs)
     checks = {"edges": 0, "agent": 0, "external": 0, "job": 0}
 
     def check(kind, source, target, port, protocol, got, want, why):

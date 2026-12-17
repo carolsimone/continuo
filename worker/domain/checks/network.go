@@ -40,6 +40,11 @@ func NetworkJob(n Network) recipe.Recipe {
 	return withScratch(r)
 }
 
+// NetworkVerdictExit is the exit code of a check-network step that tried
+// every address and printed its verdict (NetworkVerdict) as its last line;
+// any other exit code but 0 means the step itself failed.
+const NetworkVerdictExit = 1
+
 // Reach is what the check-network step found when it dialled one address.
 type Reach struct {
 	// Address is the host:port dialled, empty when the pod could not name it.
@@ -95,16 +100,15 @@ func NetworkProblem(o JobOutcome) string {
 	if !ok {
 		return job + "ran no container " + networkContainer
 	}
-	if c.Waiting != "" || !c.Ended || c.ExitCode == 0 {
-		if problem := failure(c); problem != "" {
-			return job + "did not run to its end: " + problem
+	if c.Waiting == "" && c.Ended && c.ExitCode == NetworkVerdictExit {
+		if said := messageOf(c.Message); said != "" {
+			return bounded(said, maxProblemBytes)
 		}
-		return ""
 	}
-	if said := messageOf(c.Message); said != "" && c.ExitCode == 1 {
-		return bounded(said, maxProblemBytes)
+	if problem := failure(c); problem != "" {
+		return job + "did not run to its end: " + problem
 	}
-	return job + "did not run to its end: " + failure(c)
+	return ""
 }
 
 // NetworkPolicyOff is the result of the network policy check while the

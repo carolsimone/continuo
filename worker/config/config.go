@@ -409,6 +409,15 @@ func filePort(v *pkgconfig.Validator) string {
 	return port
 }
 
+// FileAddress is the host:port of FileURL, at which the pods of the worker's
+// Jobs reach its file port.
+func (c Config) FileAddress() string {
+	return strings.TrimPrefix(c.FileURL, fileScheme)
+}
+
+// fileScheme is the scheme of the worker's file URL, which fileURL writes.
+const fileScheme = "http://"
+
 // fileURL reads WORKER_FILE_URL, required: the http:// address, with its
 // port and no path, at which the pods of the worker's Jobs reach its file
 // port.
@@ -423,7 +432,7 @@ func fileURL(v *pkgconfig.Validator) string {
 		v.Add(fmt.Sprintf("WORKER_FILE_URL (invalid value %q: expected http://host:port, with no path)", raw))
 		return ""
 	}
-	return "http://" + u.Host
+	return fileScheme + u.Host
 }
 
 // wholeNumber reads the environment variable name, a whole number from lo

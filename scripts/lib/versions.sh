@@ -6,8 +6,14 @@
 # server and etcd at these versions.
 # shellcheck disable=SC2034  # read by the scripts that source this file
 
-# The kind release setup.sh installs when kind is missing.
+# The kind release setup.sh installs when kind is missing, or older than
+# KIND_MIN_FOR_NETWORK_POLICY.
 KIND_VERSION="v0.30.0"
+# The oldest kind whose own network plugin, kindnet, enforces NetworkPolicy,
+# which the e2e worker's network policy check needs: on a cluster that
+# enforces no NetworkPolicy the worker takes no work
+# (tests/e2e/k8s/job-network-policy.yaml).
+KIND_MIN_FOR_NETWORK_POLICY="v0.24.0"
 # The Kubernetes version of the kind cluster's node image. kubectl is supported
 # within one minor version of the cluster, so the CI installs this one.
 KUBERNETES_VERSION="v1.34.0"

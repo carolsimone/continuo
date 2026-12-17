@@ -125,6 +125,12 @@ job_network_fails "lies inside 172.18.0.0/16 (an address of the Kubernetes API s
   --set-json 'networkPolicy.jobs.destinations=[{"cidr":"172.18.0.2/32","ports":[6443]}]' \
   --set-json 'networkPolicy.jobs.apiServerAddresses=["172.18.0.0/16"]'
 job_network_fails "lies inside 64:ff9b::a9fe:0/112" --set-json 'networkPolicy.jobs.destinations=[{"cidr":"64:ff9b::a9fe:a9fe/128","ports":[80]}]'
+# An IPv4-mapped IPv6 range stands for IPv4 addresses, and the API server
+# refuses one in an except list: the IPv4 address is written instead.
+job_network_fails "lies inside ::ffff:0:0/96" --set-json 'networkPolicy.jobs.destinations=[{"cidr":"::ffff:a00:0/104","ports":[5432]}]'
+job_network_fails "is an IPv4-mapped IPv6 address; write the IPv4 address itself" \
+  --set-json 'networkPolicy.jobs.destinations=[{"cidr":"::/0","ports":[443]}]' \
+  --set-json 'networkPolicy.jobs.apiServerAddresses=["::ffff:ac12:2/128"]'
 # The templates name a malformed entry even past the schema.
 job_network_fails "has an empty ports list" --skip-schema-validation \
   --set-json 'networkPolicy.jobs.destinations=[{"cidr":"10.0.0.0/8","ports":[]}]'

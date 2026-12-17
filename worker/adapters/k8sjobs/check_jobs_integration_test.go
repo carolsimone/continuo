@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/adapters/internal/apiservertest"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/domain/checks"
@@ -208,4 +209,16 @@ func TestTheNetworkPolicyCheckJobIsOneTheAPIServerAccepts(t *testing.T) {
 	assert.Empty(t, o.Problem, "the Job was created and its pod ran")
 	assert.Equal(t, verdict, checks.NetworkProblem(o))
 	assert.Empty(t, c.Left(t))
+	// The Job and its pod carry the labels of every check Job, which the Job
+	// network policy's check-job-egress selects, and never the worker's own,
+	// so no attempt's watch sees them.
+	jobs, err := c.admin.BatchV1().Jobs(c.settings.Namespace).List(context.Background(), metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, jobs.Items, 1)
+	for _, labels := range []map[string]string{jobs.Items[0].Labels, jobs.Items[0].Spec.Template.Labels} {
+		assert.Equal(t, "worker", labels[checks.JobLabel])
+		assert.Equal(t, "dbt-job", labels["app"])
+		assert.Equal(t, "network-policy", labels["continuo.dev/check"])
+		assert.NotContains(t, labels, recipe.WorkerLabel)
+	}
 }

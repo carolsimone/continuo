@@ -51,12 +51,22 @@ var network = checks.Network{Image: "worker@sha256:1", FileAddress: "worker.anal
 // policy in its namespace, over fakes whose check Jobs all succeed.
 func newRig(t *testing.T, engine string, projects ...string) rig {
 	t.Helper()
-	r := rig{jobs: checkjobstest.NewFake(), access: accesstest.NewFake(objects), ids: identitytest.NewRegistered(t, "acme")}
-	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
+	return newRigOf(t, rigConfig(engine, projects...))
+}
+
+// rigConfig is the Config of newRig's service: a warehouse of engine, a login
+// of each project, and the network policy check on.
+func rigConfig(engine string, projects ...string) startupchecks.Config {
+	return startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
 		Warehouse: checks.Warehouse{Engine: engine, WorkerID: "w", Images: checks.Images{Worker: "worker@sha256:1",
 			ContinuoDbt: "dbt@sha256:2", Validation: "runtime@sha256:3"}},
-		Roles: roles(projects...), NetworkPolicy: true, Network: network, RetryEvery: 30 * time.Millisecond, RecheckEvery: 200 * time.Millisecond},
-		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+		Roles: roles(projects...), NetworkPolicy: true, Network: network, RetryEvery: 30 * time.Millisecond, RecheckEvery: 200 * time.Millisecond}
+}
+
+func newRigOf(t *testing.T, cfg startupchecks.Config) rig {
+	t.Helper()
+	r := rig{jobs: checkjobstest.NewFake(), access: accesstest.NewFake(objects), ids: identitytest.NewRegistered(t, "acme")}
+	r.s = startupchecks.New(cfg, r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
 	return r
 }
 
@@ -343,15 +353,23 @@ func TestAJobPodThatReachesTheAPIServerKeepsTheWorkerFromWork(t *testing.T) {
 // With the Job network policy off, the network policy check never runs,
 // never keeps the worker from work, and is held as off with its reason.
 func TestTheNetworkPolicyCheckOffNeverRunsAndNeverKeepsTheWorkerFromWork(t *testing.T) {
-	r := newRig(t, "duckdb")
-	r.s = startupchecks.New(startupchecks.Config{Namespace: "analytics", Objects: objects, JobCapacity: 50,
-		Warehouse: checks.Warehouse{Engine: "duckdb", WorkerID: "w"}, NetworkPolicy: false, Network: network,
-		RetryEvery: 30 * time.Millisecond, RecheckEvery: 20 * time.Millisecond},
-		r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+	cfg := rigConfig("duckdb")
+	cfg.NetworkPolicy, cfg.RecheckEvery = false, 20*time.Millisecond
+	r := newRigOf(t, cfg)
 	r.run(t)
 	r.firstRun(t)
 	r.s.RunAgain()
-	time.Sleep(100 * time.Millisecond)
+	// The images check runs a Job in every round: three rounds after the
+	// first, a person's among them, have ended once it ran four times.
+	require.Eventually(t, func() bool {
+		rounds := 0
+		for _, ran := range r.jobs.Ran() {
+			if ran.Job.Kind == "images" {
+				rounds++
+			}
+		}
+		return rounds >= 4
+	}, wait, 5*time.Millisecond, "the checks never ran again")
 
 	assert.True(t, r.s.Board().Proven())
 	assert.Equal(t, checks.NetworkPolicyOff(), r.result(model.WorkerCheckNetworkPolicy))

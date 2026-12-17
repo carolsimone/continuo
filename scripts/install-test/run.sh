@@ -113,8 +113,16 @@ log_info "helm install (${MODE}, images :${IMAGE_TAG})..."
 # --wait-for-jobs: the bundled-mode db-init-migrate Job and the MinIO
 # bucket-init Job are regular resources (not hooks), so plain --wait would
 # report success before they finish.
-helm install "$RELEASE" "$CHART" -n "$NS" "${helm_args[@]}" \
-  --wait --wait-for-jobs --timeout 20m
+# The worker turns Ready only once its start-up checks pass, so a failed check
+# shows as helm's timeout: the worker's log then says which check failed, and
+# why.
+if ! helm install "$RELEASE" "$CHART" -n "$NS" "${helm_args[@]}" \
+  --wait --wait-for-jobs --timeout 20m; then
+  log_error "helm install failed; the pods, and what the worker logged of its start-up checks:"
+  kubectl -n "$NS" get pods >&2 || true
+  kubectl -n "$NS" logs deployment/worker 2>/dev/null | grep -F 'check' | tail -40 >&2 || true
+  exit 1
+fi
 
 kubectl -n "$NS" get pods
 
@@ -345,5 +353,12 @@ worker_log="$(kubectl -n "$NS" logs deployment/worker)"
 grep -qF '"msg":"Every start-up check passed; the worker takes work"' <<<"$worker_log" \
   || { log_error "the worker never logged that every start-up check passed:"; grep -F 'start-up check' <<<"$worker_log" | tail -20 >&2; exit 1; }
 log_info "the worker's start-up checks passed, its network policy check among them"
+
+# The Job network policy of a wide IPv4 and IPv6 destination, pods of the
+# cluster and an API server address (lint.sh's job-network topology), which no
+# mode installs: the API server takes each of its NetworkPolicies.
+log_info "checking that the API server takes the Job network policy of every kind of destination..."
+helm template "$RELEASE" "$CHART" -n "$NS" -f "${FIXTURES}/values-byo-inline.yaml" -f "${FIXTURES}/values-job-network.yaml" \
+  --show-only templates/networkpolicy.yaml | kubectl -n "$NS" apply --dry-run=server -f - > /dev/null
 
 log_info "install-test (${MODE}) OK"

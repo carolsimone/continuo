@@ -68,6 +68,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, 30*time.Minute, cfg.JobTTL, "a finished Job is kept 30 minutes once its exit record is stored")
 	assert.Equal(t, "8099", cfg.FilePort)
 	assert.Equal(t, "http://worker.continuo.svc:8099", cfg.FileURL)
+	assert.Equal(t, "worker.continuo.svc:8099", cfg.FileAddress(), "the network policy check dials the file port at the URL's host:port")
 	assert.Equal(t, "/worker-files", cfg.FileDir)
 	assert.Equal(t, int64(2<<30), cfg.FileCacheBytes)
 	assert.Equal(t, int64(1<<30), cfg.FileBufferBytes)
@@ -320,8 +321,8 @@ func TestLoad_ReadsTheFileSettings(t *testing.T) {
 	v := &pkgconfig.Validator{}
 	cfg := config.Load(v)
 	assert.Empty(t, v.Missing())
-	assert.Equal(t, []any{"9000", "http://10.96.0.12:9000", "/data", int64(1 << 30), int64(512 << 20), 32},
-		[]any{cfg.FilePort, cfg.FileURL, cfg.FileDir, cfg.FileCacheBytes, cfg.FileBufferBytes, cfg.FileStreams})
+	assert.Equal(t, []any{"9000", "http://10.96.0.12:9000", "10.96.0.12:9000", "/data", int64(1 << 30), int64(512 << 20), 32},
+		[]any{cfg.FilePort, cfg.FileURL, cfg.FileAddress(), cfg.FileDir, cfg.FileCacheBytes, cfg.FileBufferBytes, cfg.FileStreams})
 }
 
 func TestLoad_RefusesFileSettingsTheWorkerCannotUse(t *testing.T) {

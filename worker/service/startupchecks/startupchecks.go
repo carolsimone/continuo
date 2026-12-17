@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -96,6 +97,9 @@ type Service struct {
 	now        func() time.Time
 	// slots bounds the check Jobs that run at once.
 	slots chan struct{}
+	// runs are the start-up checks the service runs: every one its settings
+	// do not switch off.
+	runs []model.WorkerCheck
 
 	mu      sync.Mutex
 	board   checks.Board
@@ -111,25 +115,32 @@ var _ ports.StartUpChecks = (*Service)(nil)
 // identities holds.
 func New(cfg Config, jobs ports.CheckJobs, access ports.KubernetesAccess, identities ports.IdentityStore, logger *slog.Logger) *Service {
 	cfg = cfg.withDefaults()
-	var off []checks.Result
-	if !cfg.NetworkPolicy {
-		off = append(off, checks.NetworkPolicyOff())
+	off := switchedOff(cfg)
+	var runs []model.WorkerCheck
+	for _, c := range checks.StartUpChecks() {
+		if !slices.ContainsFunc(off, func(r checks.Result) bool { return r.Check == c }) {
+			runs = append(runs, c)
+		}
 	}
 	return &Service{cfg: cfg, jobs: jobs, access: access, identities: identities, logger: logger, now: time.Now,
-		slots: make(chan struct{}, cfg.JobsAtOnce), board: checks.NewBoard(off...),
+		slots: make(chan struct{}, cfg.JobsAtOnce), board: checks.NewBoard(off...), runs: runs,
 		changed: make(chan struct{}, 1), again: make(chan struct{}, 1), first: make(chan struct{})}
+}
+
+// switchedOff are the results of the start-up checks cfg switches off: the
+// network policy check while the install puts no Job network policy in the
+// worker's namespace.
+func switchedOff(cfg Config) []checks.Result {
+	if cfg.NetworkPolicy {
+		return nil
+	}
+	return []checks.Result{checks.NetworkPolicyOff()}
 }
 
 // startUp are the start-up checks the service runs, in vocabulary order:
 // every one but the checks that are off.
 func (s *Service) startUp() []model.WorkerCheck {
-	var out []model.WorkerCheck
-	for _, c := range checks.StartUpChecks() {
-		if c != model.WorkerCheckNetworkPolicy || s.cfg.NetworkPolicy {
-			out = append(out, c)
-		}
-	}
-	return out
+	return s.runs
 }
 
 // Board implements ports.StartUpChecks.

@@ -76,13 +76,20 @@ networkPolicy:
   list leaves out fails: dbt with its own connection error, the warehouse
   check as `warehouse_unreachable`, a Python node with the error of the client
   it uses.
+- **The bundled MinIO is continuo's own store, which no Job pod reaches.** Every
+  file a Job reads or writes goes through the worker. A python-csv node whose
+  CSV source is a bucket of the bundled MinIO, as in the quickstart, needs an
+  entry for MinIO's pods, which already admit Job pods:
+  `{podLabels: {app.kubernetes.io/name: minio, app.kubernetes.io/instance: <release>}, ports: [9000]}`.
 
 The chart cuts the ranges no Job pod may reach out of every `cidr` entry: the
 unspecified, loopback and link-local ranges, the cloud metadata addresses
 (169.254.169.254, 100.100.100.200, 168.63.129.16, fd00:ec2::/32,
-fd20:ce::254), their IPv4-mapped and NAT64 forms, and the API server's
-addresses you list (below). An entry that lies wholly inside one of them fails
-the render, naming it.
+fd20:ce::254), their NAT64 forms, and the API server's addresses you list
+(below). An entry that lies wholly inside one of them fails the render, naming
+it, and so does one inside `::ffff:0:0/96`: an IPv4-mapped IPv6 address stands
+for an IPv4 address, and a connection to it leaves the pod as IPv4, so write
+the IPv4 address itself.
 
 ## A wide range and the API server
 
@@ -107,7 +114,14 @@ networkPolicy:
 
 The list matters only while a `cidr` entry holds the API server's address on
 one of its ports: a cluster whose API server answers on 6443 (kubeadm, k3s,
-kind) needs none for an entry on port 443. On EKS the API server's addresses
+kind) needs none for an entry on port 443.
+
+An API server that also has a public endpoint (EKS's default) answers at
+public addresses too, which the EndpointSlice does not list and an entry such
+as `{cidr: 0.0.0.0/0, ports: [443]}` holds. The network policy check tries only
+the address Kubernetes gives every container, so it does not see them. Make the
+endpoint private, let only the addresses that need it reach it (on EKS,
+`publicAccessCidrs`), or narrow the range so that it does not hold them. On EKS the API server's addresses
 can change when AWS replaces the control plane's network interfaces: the
 worker runs its network policy check again every 4 hours, and a check that
 fails then raises `WorkerCheckFailed` (`deploy/OBSERVABILITY.md`) without

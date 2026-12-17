@@ -1140,7 +1140,8 @@ networkPolicy:
   jobs:
     # Where Job pods may connect besides DNS, the worker and the bundled
     # Postgres: the warehouse, and whatever else the teams' Jobs read (a
-    # python-csv node's bucket, an API a Python node calls). Each entry gives
+    # python-csv node's bucket, the bundled MinIO's among them, an API a
+    # Python node calls). Each entry gives
     # TCP ports and either an address range outside the cluster or pods of the
     # cluster:
     #   - {cidr: 10.20.0.0/16, ports: [5432]}
@@ -1148,13 +1149,15 @@ networkPolicy:
     #   - {namespace: trino, podLabels: {app: trino}, ports: [8080]}  # pods of another namespace
     #   - {namespace: trino, ports: [8080]}  # every pod of that namespace
     #   - {cidr: 0.0.0.0/0, ports: [443]}  # any address on HTTPS: a cloud warehouse, a bucket, an API
+    #   - {podLabels: {app.kubernetes.io/name: minio, app.kubernetes.io/instance: <release>}, ports: [9000]}  # the bundled MinIO
     # cidr is an IPv4 or IPv6 range with its prefix length and no address bit
     # set past it; 0.0.0.0/0 and ::/0 stand for every address. The chart cuts
     # out of every cidr the unspecified, loopback and link-local ranges, the
     # cloud metadata addresses (169.254.169.254, 100.100.100.200,
-    # 168.63.129.16, fd00:ec2::/32, fd20:ce::254, and their IPv4-mapped and
-    # NAT64 forms) and each range of apiServerAddresses that lies inside it,
-    # and fails the render on a cidr that lies wholly inside one of them. A
+    # 168.63.129.16, fd00:ec2::/32, fd20:ce::254, and their NAT64 forms) and
+    # each range of apiServerAddresses that lies inside it, and fails the
+    # render on a cidr that lies wholly inside one of them or inside the
+    # IPv4-mapped range ::ffff:0:0/96 (write an IPv4 address as itself). A
     # pod of the cluster is reached through podLabels or namespace, not a cidr:
     # network plugins differ on whether a range admits a pod's address. A pod
     # destination in the release namespace still needs its own ingress rule,

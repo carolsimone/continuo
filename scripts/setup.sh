@@ -26,27 +26,21 @@ fi
 # Generate the developer-local .env before any compose command reads it.
 bash "$(dirname "${BASH_SOURCE[0]}")/ensure-dev-env.sh"
 
-# kind's own network plugin, kindnet, enforces NetworkPolicy from kind v0.24.0
-# on. The e2e worker's network policy check needs it: on a cluster that
-# enforces no NetworkPolicy the worker takes no work
-# (tests/e2e/k8s/job-network-policy.yaml).
-KIND_MIN_FOR_NETWORK_POLICY="v0.24.0"
+# kind_too_old: kind is missing, or older than KIND_MIN_FOR_NETWORK_POLICY,
+# the first kind whose network plugin enforces NetworkPolicy.
 kind_too_old() {
     local have
     have="$(kind version 2>/dev/null | awk '{print $2}')"
     [ "$(printf '%s\n%s\n' "$KIND_MIN_FOR_NETWORK_POLICY" "$have" | sort -V | head -1)" != "$KIND_MIN_FOR_NETWORK_POLICY" ]
 }
-if command -v kind &> /dev/null && kind_too_old && [[ "$(uname)" == "Darwin" ]]; then
-    echo "Error: $(kind version) is older than ${KIND_MIN_FOR_NETWORK_POLICY}, whose kindnet enforces NetworkPolicy: run brew upgrade kind" >&2
-    exit 1
-fi
 
-# Install kind if not present, or, on Linux, older than the network plugin
-# needs
-if ! command -v kind &> /dev/null || kind_too_old; then
+# Install kind if it is missing or older than KIND_MIN_FOR_NETWORK_POLICY
+if kind_too_old; then
     echo "Installing kind ${KIND_VERSION}..."
     if [[ "$(uname)" == "Darwin" ]]; then
-        if command -v brew &> /dev/null; then
+        if command -v brew &> /dev/null && brew list kind &> /dev/null; then
+            brew upgrade kind
+        elif command -v brew &> /dev/null; then
             brew install kind
         else
             sudo curl -Lo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-darwin-arm64
@@ -60,6 +54,10 @@ if ! command -v kind &> /dev/null || kind_too_old; then
         esac
         sudo curl -Lo /usr/local/bin/kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-${kind_arch}"
         sudo chmod +x /usr/local/bin/kind
+    fi
+    if kind_too_old; then
+        echo "Error: $(command -v kind) is $(kind version 2>/dev/null), older than ${KIND_MIN_FOR_NETWORK_POLICY}, whose network plugin enforces NetworkPolicy: remove it, or put the kind just installed first on PATH" >&2
+        exit 1
     fi
 fi
 

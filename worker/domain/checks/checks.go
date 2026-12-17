@@ -58,6 +58,12 @@ func Off(c model.WorkerCheck, reason string) Result {
 	return Result{Check: c, Off: true, Problem: reason}
 }
 
+// Failed reports whether the check failed the last time it ran, or has not
+// run yet; a check that is off never fails.
+func (r Result) Failed() bool {
+	return !r.Passed && !r.Off
+}
+
 // PolicyFile is the result of the policy file check: passed when the worker
 // holds a policy file it can follow (problem nil), failed naming problem
 // otherwise. The file is checked whenever the worker reads it, so the result
@@ -180,7 +186,7 @@ func (b Board) Results() []Result {
 func (b Board) Failed() []model.WorkerCheck {
 	var out []model.WorkerCheck
 	for _, r := range b.Results() {
-		if !r.Passed && !r.Off {
+		if r.Failed() {
 			out = append(out, r.Check)
 		}
 	}
@@ -221,7 +227,7 @@ func Judge(board Board, others ...Result) Report {
 // that is off never does. It allocates nothing, as the attempt owner judges
 // every Run with it.
 func Blocker(board Board, others ...Result) (Result, bool) {
-	blocks := func(r Result) bool { return !r.Off && !r.Passed && (!board.proven || !StartUp(r.Check)) }
+	blocks := func(r Result) bool { return r.Failed() && (!board.proven || !StartUp(r.Check)) }
 	for _, c := range model.WorkerChecks() {
 		if r, ok := board.results[c]; ok && blocks(r) {
 			return r, true

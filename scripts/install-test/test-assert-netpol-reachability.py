@@ -101,5 +101,67 @@ class JobPodsTest(unittest.TestCase):
         self.assertTrue(any("is refused, want allowed" in f and "app=warehouse" in f for f in got), got)
 
 
+# The IPv6 ranges the chart cuts out of a wide IPv6 destination: those no Job
+# pod may reach that the API server takes in an except list (it refuses an
+# IPv4-mapped range, which a connection never leaves a pod as).
+IPV6_CUT = ["::/128", "::1/128", "fe80::/10", "fd00:ec2::/32", "fd20:ce::254/128", "64:ff9b::/104",
+            "64:ff9b::7f00:0/104", "64:ff9b::a9fe:0/112", "64:ff9b::6464:64c8/128", "64:ff9b::a83f:8110/128"]
+WIDE_BOTH = {"networkPolicy": {"jobs": {"destinations": [{"cidr": "0.0.0.0/0", "ports": [443]},
+                                                         {"cidr": "::/0", "ports": [443]}]}}}
+
+
+def https6(cut):
+    return {"to": [{"ipBlock": {"cidr": "::/0", "except": cut}}], "ports": [{"protocol": "TCP", "port": 443}]}
+
+
+class WideIPv6Test(unittest.TestCase):
+    def test_a_wide_ipv6_range_cut_as_the_chart_cuts_it_passes(self):
+        self.assertEqual(failures(render([DNS, FILES, POSTGRES, https(), https6(IPV6_CUT)]), WIDE_BOTH), [])
+
+    def test_an_ipv4_mapped_address_is_judged_as_the_ipv4_address_it_stands_for(self):
+        # ::ffff:169.254.169.254 leaves the pod as IPv4 to 169.254.169.254,
+        # which the IPv4 range's cut refuses, whatever the IPv6 range admits.
+        got = failures(render([DNS, FILES, POSTGRES, https(), https6(IPV6_CUT)]), WIDE_BOTH)
+        self.assertFalse(any("::ffff:" in f for f in got), got)
+
+    def test_a_wide_ipv6_range_that_keeps_a_nat64_form_fails(self):
+        cut = [c for c in IPV6_CUT if c != "64:ff9b::7f00:0/104"]
+        got = failures(render([DNS, FILES, POSTGRES, https(), https6(cut)]), WIDE_BOTH)
+        self.assertTrue(any("-> 64:ff9b::7f00:1:443 is allowed, want refused" in f for f in got), got)
+
+
+class IPBlockTest(unittest.TestCase):
+    """The checks the API server makes of each ipBlock, which a render must
+    pass before any cluster sees it."""
+
+    def ipblock(self, cidr, *excepts):
+        rule = {"to": [{"ipBlock": {"cidr": cidr, "except": list(excepts)}}], "ports": [{"protocol": "TCP", "port": 443}]}
+        return checker.ipblock_failures(render([DNS, FILES, POSTGRES, rule]))
+
+    def test_the_blocks_the_chart_writes_pass(self):
+        docs = render([DNS, FILES, POSTGRES, https("172.18.0.2/32"), https6(IPV6_CUT)])
+        self.assertEqual(checker.ipblock_failures(docs), [])
+
+    def test_an_ipv4_mapped_except_fails(self):
+        got = self.ipblock("::/0", "::1/128", "::ffff:0:0/96")
+        self.assertTrue(any('"::ffff:0:0/96"' in f and "IPv4-mapped" in f for f in got), got)
+
+    def test_an_ipv4_mapped_cidr_fails(self):
+        got = self.ipblock("::ffff:10.0.0.0/104")
+        self.assertTrue(any("IPv4-mapped" in f for f in got), got)
+
+    def test_an_except_outside_its_cidr_fails(self):
+        got = self.ipblock("10.0.0.0/8", "192.168.0.0/16")
+        self.assertTrue(any('"192.168.0.0/16"' in f and "strict subset" in f for f in got), got)
+
+    def test_an_except_as_wide_as_its_cidr_fails(self):
+        got = self.ipblock("10.0.0.0/8", "10.0.0.0/8")
+        self.assertTrue(any("strict subset" in f for f in got), got)
+
+    def test_an_except_of_the_other_family_fails(self):
+        got = self.ipblock("::/0", "10.0.0.0/8")
+        self.assertTrue(any("strict subset" in f for f in got), got)
+
+
 if __name__ == "__main__":
     unittest.main()

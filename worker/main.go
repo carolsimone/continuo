@@ -217,7 +217,7 @@ func main() {
 			Images: checks.Images{Worker: cfg.Image, ContinuoDbt: cfg.Rules.ContinuoDbt, Validation: cfg.ValidationImage}},
 		Roles:         cfg.Rules.SecretRoles,
 		NetworkPolicy: cfg.JobNetworkPolicy,
-		Network: checks.Network{Image: cfg.Image, FileAddress: strings.TrimPrefix(cfg.FileURL, "http://"),
+		Network: checks.Network{Image: cfg.Image, FileAddress: cfg.FileAddress(),
 			StatusAddress: net.JoinHostPort(cfg.PodIP, cfg.HTTPPort)}}, jobs, k8saccess.New(clientset, cfg.Namespace, cfg.WorkerID), secrets, logger)
 	lifecycleManager.Go(func() { startUp.Run(ctx) })
 	for _, c := range checks.StartUpChecks() {

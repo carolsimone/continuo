@@ -100,7 +100,7 @@ func workerPageCheck(t *testing.T, ctx context.Context, clients *testClients, ch
 //	and takes no work: every attempt of a run fails infra:worker_not_ready,
 //	naming the check
 //	→ the policy is applied again and the checks are asked for again from
-//	  the worker page's route → the worker is ready within a few minutes, its
+//	  the worker page's route → the worker is ready within a minute, its
 //	  network policy check passed
 //	→ WORKER_JOB_NETWORK_POLICY off → the restarted worker is ready, and its
 //	  network policy check is off, with the reason, in execution-controller
@@ -187,7 +187,10 @@ func TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited(t *test
 	}, func() string {
 		return fmt.Sprintf("the worker never became ready once the Job network policy was back: %+v", network)
 	})
-	t.Logf("the worker was ready %s after the checks were asked for again", time.Since(asked).Round(time.Second))
+	readyAfter := time.Since(asked)
+	t.Logf("the worker was ready %s after the checks were asked for again", readyAfter.Round(time.Second))
+	require.LessOrEqual(t, readyAfter, time.Minute,
+		"once the policy is back, a round of the checks a person asked for makes the worker ready within a minute")
 
 	// 4. The setting off: the restarted worker is ready, and its network
 	// policy check is off, with the reason, in execution-controller and on
