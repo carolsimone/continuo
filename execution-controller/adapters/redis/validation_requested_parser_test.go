@@ -31,7 +31,7 @@ func validationPayload() map[string]any {
 				"schema_name":            "public",
 				"table_name":             "orders",
 				"image_tag":              "sha-abc",
-				"candidate_artifact_uri": "s3://continuo-artifacts/shop/rel-123/compiled/model.shop.orders.sql",
+				"candidate_artifact_uri": "s3://continuo-artifacts/tenants/default/projects/shop/rel-123/compiled/model.shop.orders.sql",
 				"candidate_tables":       [][]string{{"public", "stg_orders"}},
 			},
 			{
@@ -82,7 +82,7 @@ func TestParseValidationRequested_HappyPath(t *testing.T) {
 	assert.Equal(t, "orders", evt.Nodes[0].TableName)
 	assert.Equal(t, pkg_model.NodeTypeDbtModel, evt.Nodes[0].NodeType)
 	assert.Equal(t, "sha-abc", evt.Nodes[0].ImageTag)
-	assert.Equal(t, "s3://continuo-artifacts/shop/rel-123/compiled/model.shop.orders.sql", evt.Nodes[0].CandidateArtifactURI,
+	assert.Equal(t, "s3://continuo-artifacts/tenants/default/projects/shop/rel-123/compiled/model.shop.orders.sql", evt.Nodes[0].CandidateArtifactURI,
 		"candidate_artifact_uri must round-trip from wire payload to ValidationNode")
 	assert.Equal(t, [][2]string{{"public", "stg_orders"}}, evt.Nodes[0].CandidateTables)
 	assert.Empty(t, evt.Nodes[1].CandidateTables)

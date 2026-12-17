@@ -14,7 +14,7 @@ Each trigger is stored under the tenant of the message it answers.
 
 **Runtime**: Go component.
 HTTP `/healthz` on port 8090.
-Depends on Postgres (`continuo_remediation`), Redis, and S3.
+Depends on Postgres (`continuo_remediation`), Redis, and S3, and on the install key the tenants' sealed files are keyed from (`OBJECT_ENCRYPTION_KEY`).
 
 ## Owned Storage
 
@@ -112,8 +112,9 @@ Uncertainty flows to the agent; only confident infra is marked unfixable.
 
 A failure of a fix's release check never reaches this classifier at all: `release.rejected:v1` is candidate-only, so the outcome of a fix's release check travels solely on `release_check.finished:v1` — a stream this component does not consume — and agent-remediation's own gate poller learns the verdict by polling the run it submitted.
 
-A log that cannot be read for good (a URI that names no object, a missing object, or one larger than 64 MiB) is treated as an empty log and classified `unknown:log_unavailable` with `decision=emit`.
-The log reader (`adapters/s3/log_reader.go`, over the `objectstore.Reader` role) reads through the `pkg/objectstore` client `main` builds: static credentials when both access keys are set, the AWS SDK's default credential chain otherwise.
+A log that cannot be read for good (a URI that names no object, a missing object, one larger than 64 MiB, one in a tenant's sealed folder that does not open with the tenant's key, `sealed.ErrUnreadable`, or a key in the tenants' folder that names no tenant, `tenantfiles.ErrNotATenantKey`) is treated as an empty log and classified `unknown:log_unavailable` with `decision=emit`.
+The log reader (`adapters/s3/log_reader.go`, over the `objectstore.Reader` role) reads through the sealed store `main` builds over the `pkg/objectstore` client (`pkg/objectstore/sealed.Store`), so a failed-log copy or a run result, which execution-controller stores sealed in its tenant's folder (`tenants/<tenant>/logs/`, `tenants/<tenant>/run-results/`), reads as its plaintext; the client signs with static credentials when both access keys are set, and with the AWS SDK's default credential chain otherwise.
+The sealed store derives each tenant's key from the install key, `OBJECT_ENCRYPTION_KEY` (or `OBJECT_ENCRYPTION_KEY_FILE`), a credential holding the standard base64 of 32 bytes, which the chart takes from its Secret `<release>-object-encryption` or from `objectEncryption.existingSecret`; without it, or with any other value, the component refuses to start, naming the variable and never its value.
 
 A `duplicate_table` rejection never reaches this table: `ClassifyDuplicateTable` returns a fixed `logic`/`emit` classification directly from the evidence, with no log fetch at all — the rejection happens at parse time, before any Job runs, so there is no dbt log to scan.
 
@@ -227,8 +228,8 @@ Both pass the rejection to `classifyRejectionBody`, which builds the evidence an
     validation's are (step 2c), except the source is topology-controller's
     own failed_nodes report rather than the candidate topology — a failed
     parse never produces one.
-2. Fetch dbt log text from S3 at dbt_log_uri.
-   - If not found: logText = "" (→ unknown:log_unavailable).
+2. Fetch dbt log text from S3 at dbt_log_uri, opened with the tenant's key.
+   - If not found, too large or a sealed log that does not open: logText = "" (→ unknown:log_unavailable).
    - If transient S3 error: return error (message stays in PEL, retried).
 2b. If run_results_uri is set: fetch + parse the structured validation result
     (schema_version/status/message/failures/unique_id) via `pkg/validationresult`,
@@ -357,7 +358,7 @@ Per-node fields (`nodes[]`):
 | `reason` | The matched classifier rule, e.g. `logic:missing_object`, `infra:connection_refused`, or — for a parse failure — `logic:invalid_sql`/`logic:unqualified_reference`. |
 | `error_excerpt` | The classifier's key error line as read, capped at 4 KiB; empty when no log text exists. For a parse failure this is the parser's own detail text (`ClassifyParse`'s excerpt), carried inline because no Job ran and so no log exists. Kept for catalog's failure-precedent case base. |
 | `dbt_log_uri` | S3 URI of the full dbt execution log for this node. Empty for a parse failure, which happens before any Job runs. |
-| `candidate_artifact_uri` | S3 URI of the object the node's validation Job staged — for a dbt node its compiled SQL as its project's compile Job stored it (`<project>/<manifest_release_id>/compiled/<manifest_unique_id>.sql`, dbt's own SQL with production schema names), for a python node its validation spec (omitted for seeds, compile failures, and parse failures — a parse rejection never reaches validation). |
+| `candidate_artifact_uri` | S3 URI of the object the node's validation Job staged — for a dbt node its compiled SQL as its project's compile Job stored it (`tenants/<tenant>/projects/<project>/<manifest_release_id>/compiled/<manifest_unique_id>.sql`, dbt's own SQL with production schema names), for a python node its validation spec (omitted for seeds, compile failures, and parse failures — a parse rejection never reaches validation). |
 | `file_path` | Project-relative source file path. Non-empty for compile failures (extracted from the dbt log) and for seed_build, validation, duplicate_table, and parse failures (threaded from `per_node[].file_path` — from the candidate topology's `OriginalFilePath` for seed_build/validation/duplicate_table, and from topology-controller's own failed-node report for parse; for duplicate_table it is the rename target's file). When present, the agent bypasses the `GetNodeLocation` (catalog) lookup — which is required for correctness, not just economy: that lookup serves the promoted topology, and a rejected release is never promoted. |
 | `project` | Owning dbt project name for the failing node. Non-empty for seed_build, validation, duplicate_table, and parse failures (threaded from `per_node[].project`; from the candidate topology's `ProjectName` for seed_build/validation/duplicate_table, from topology-controller's report for parse; for duplicate_table it is the rename target's project). Empty for compile, where `node_id` is the project. |
 | `node_type` | The failing node's kind (`dbt-model`, `dbt-seed`, `dbt-snapshot`, `python-node`, `python-csv` or `python-api`), threaded from `per_node[].node_type`. Non-empty for validation, duplicate_table, and parse failures. It is what lets the agent decide a python node's handling without a topology lookup of its own: a validation failure on a `python-node` or `python-api` node matches the `python-validation` type and on a `python-csv` node the `csv-validation` type — both repair the ODCS contract file declaring the node and verify the repair with the fix's release check — a parse failure on a `python-node` node matches the `python-parse` type, which repairs the rejected read's SQL in the same ODCS contract file (the trigger's `file_path` names the node's script, which the parser never reads, so the `contract_file` context step locates the file from the node id instead), while the `duplicate-table` type declines a python claimant and a parse failure on a `python-csv` or `python-api` node matches no type and is handed over with the code `no_type` — each with the reason recorded on the try's fix row — because a python node's relation is declared in its ODCS contract file rather than in `file_path`, and a python-csv node's only read is an S3 URI the parser has nothing to reject in. Empty for compile and seed_build. |

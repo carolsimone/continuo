@@ -28,6 +28,9 @@ var (
 // carries only what the domain knows about the work, never how the worker
 // creates the Job.
 type JobSpec struct {
+	// TenantID is the tenant whose worker runs the Job: its files sit in the
+	// tenant's folder.
+	TenantID     string
 	JobName      string
 	TaskID       string
 	RunID        string
@@ -79,6 +82,9 @@ type JobSpec struct {
 // JobSpec it carries no adapter concerns such as the namespace; NodeType stays
 // a string so the domain port does not depend on pkg_model.
 type ValidationJobSpec struct {
+	// TenantID is the tenant of the release check: the leg's files sit in the
+	// tenant's folder.
+	TenantID  string
 	JobName   string
 	ReleaseID string
 	NodeID    string

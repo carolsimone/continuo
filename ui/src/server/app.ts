@@ -18,12 +18,19 @@ import { createRemediationRouter } from './routes/remediation';
 import { createWorkersRouter } from './routes/workers';
 import { createReleaseClient } from './clients/release-client';
 import { maintenanceGate } from './maintenance';
-import { getLogObject } from './clients/s3';
 import type { AppAuth } from './auth/types';
 import type { RemediationClient } from './clients/remediation-client';
 import type { ExecutionClient } from './clients/execution-client';
 import type { PullRequestCreator } from './github/pull-request-creator';
 import type { CommitAuthorResolver } from './github/commit-author';
+
+// readStoredFileOf is execution-controller's ReadStoredFile, or a read that
+// fails at once when the ui has no execution-controller to read through.
+function readStoredFileOf(executionClient?: ExecutionClient): (key: string) => Promise<string> {
+  return executionClient
+    ? executionClient.readStoredFile
+    : () => Promise.reject(new Error('execution-controller is not configured'));
+}
 
 export function createApp(
   client: GrpcClient,
@@ -59,7 +66,7 @@ export function createApp(
   app.use('/api/runs', createRunsRouter(client));
   app.use('/api/nodes', createNodesRouter(client, graphClient));
   app.use('/api/schedules', createSchedulesRouter(client));
-  app.use('/api/attempts', createAttemptsRouter(executionClient?.readLog));
+  app.use('/api/attempts', createAttemptsRouter(executionClient?.readLog, executionClient?.readStoredFile));
   app.use('/api/topology', createTopologyRouter(client));
   app.use('/api/config', createConfigRouter(configFilePath));
   app.use('/api/features', createFeaturesRouter(chatBridgeEnabled, maintenanceEnabled));
@@ -68,11 +75,11 @@ export function createApp(
   app.use('/api/v1', createV1Router(releaseClient, publicUrl));
   app.use('/api/releases', createReleasesRouter(releaseClient, commitAuthorResolver, githubWebBaseUrl));
   app.use('/api/live-release', createLiveReleaseRouter(releaseClient));
-  app.use('/api/logs', createLogsRouter(getLogObject));
+  app.use('/api/logs', createLogsRouter(executionClient?.readStoredFile));
   app.use('/api/release-checks', createReleaseChecksRouter(releaseClient));
   app.use('/api/release-queue', createReleaseQueueRouter(releaseClient));
   if (remediationClient) {
-    app.use('/api/remediation', createRemediationRouter(remediationClient, prCreator, getLogObject, publicUrl));
+    app.use('/api/remediation', createRemediationRouter(remediationClient, prCreator, readStoredFileOf(executionClient), publicUrl));
   }
 
   if (executionClient) {

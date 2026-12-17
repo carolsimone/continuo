@@ -94,7 +94,7 @@ func TestProductionPointerRepository_StoresAnOntologyProject(t *testing.T) {
 	assert.Equal(t, release.ManifestKindOntology, got.ManifestKind())
 
 	_, err = db.ExecContext(ctx, `INSERT INTO production_pointers (project_name, release_id, manifest_s3_key, image_tag, manifest_kind)
-		VALUES ('svc-bogus', 'rel-1', 's3://b/svc-bogus/rel-1/manifest.json', 'img:1', 'bogus')`)
+		VALUES ('svc-bogus', 'rel-1', 's3://b/tenants/default/projects/svc-bogus/rel-1/manifest.json', 'img:1', 'bogus')`)
 	require.Error(t, err, "the constraint accepts only the kinds a release can carry")
 	assert.Contains(t, err.Error(), "production_pointers_manifest_kind_check")
 }

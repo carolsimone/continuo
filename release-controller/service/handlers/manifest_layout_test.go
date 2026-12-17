@@ -9,16 +9,18 @@ import (
 )
 
 func TestCanonicalManifestKey_PerKindArtifactName(t *testing.T) {
-	assert.Equal(t, "s3://b/svc/r1/manifest.json",
-		handlers.CanonicalManifestKey("b", "svc", "r1", release.ManifestKindDbt))
+	assert.Equal(t, "s3://b/tenants/acme/projects/svc/r1/manifest.json",
+		handlers.CanonicalManifestKey("b", "acme", "svc", "r1", release.ManifestKindDbt),
+		"a dbt manifest, which the compile stores sealed, sits in the folder of its tenant's projects")
 }
 
 func TestCanonicalManifestKey_PythonIsTheBundle(t *testing.T) {
 	assert.Equal(t, "s3://b/svc-py/r1/odcs-bundle.json",
-		handlers.CanonicalManifestKey("b", "svc-py", "r1", release.ManifestKindPython))
+		handlers.CanonicalManifestKey("b", "acme", "svc-py", "r1", release.ManifestKindPython),
+		"a bundle the team's CI uploads stays where it uploads it")
 }
 
 func TestCanonicalManifestKey_OntologyIsOntologyYaml(t *testing.T) {
 	assert.Equal(t, "s3://b/company-ontology/r1/ontology.yaml",
-		handlers.CanonicalManifestKey("b", "company-ontology", "r1", release.ManifestKindOntology))
+		handlers.CanonicalManifestKey("b", "acme", "company-ontology", "r1", release.ManifestKindOntology))
 }

@@ -6,7 +6,6 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/events"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
-	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	"github.com/google/uuid"
@@ -19,6 +18,7 @@ func TestCompileRequestedHandler_EnqueuesOneCompileDeployment(t *testing.T) {
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 
 	evt := events.CompileRequested{
+		TenantID:  "default",
 		ReleaseID: "rel-compile-2026",
 		Project:   "finance",
 		ImageTag:  "sha-compile-1",
@@ -47,7 +47,7 @@ func TestCompileRequestedHandler_EnqueuesOneCompileDeployment(t *testing.T) {
 	assert.Equal(t, "sha-compile-1", cmd.ImageTag)
 	assert.NotEmpty(t, cmd.JobName, "handler must populate JobName via BuildValidationJobName")
 	assert.Equal(t,
-		"s3://my-artifacts-bucket/finance/rel-compile-2026/manifest.json",
+		"s3://my-artifacts-bucket/tenants/default/projects/finance/rel-compile-2026/manifest.json",
 		cmd.ManifestS3URI,
 		"ManifestS3URI must be s3://<bucket>/<project>/<release_id>/manifest.json",
 	)
@@ -58,7 +58,7 @@ func TestCompileRequestedHandler_EnqueuesOneCompileDeployment(t *testing.T) {
 func TestCompileRequestedHandler_ThreadsTheImageDigest(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
-	evt := events.CompileRequested{ReleaseID: "rel-1", Project: "finance", ImageTag: "sha-1",
+	evt := events.CompileRequested{TenantID: "default", ReleaseID: "rel-1", Project: "finance", ImageTag: "sha-1",
 		ImageDigest: "sha256:6553655365536553655365536553655365536553655365536553655365536553", Bucket: "b"}
 
 	require.NoError(t, handlers.NewCompileRequestedHandler(discardLogger()).Handle(context.Background(), u, evt, uuid.Nil))
@@ -72,13 +72,13 @@ func TestCompileRequestedHandler_ThreadsTheImageDigest(t *testing.T) {
 func TestCompileRequestedHandler_KeysTheProdParseCacheByTheImagesDigest(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
-	evt := events.CompileRequested{ReleaseID: "rel-1", Project: "finance", ImageTag: "sha-1",
+	evt := events.CompileRequested{TenantID: "default", ReleaseID: "rel-1", Project: "finance", ImageTag: "sha-1",
 		ImageDigest: "sha256:6553655365536553655365536553655365536553655365536553655365536553", Bucket: "b", CandidateSchema: "_candidate_rel_1"}
 
 	require.NoError(t, handlers.NewCompileRequestedHandler(discardLogger()).Handle(context.Background(), u, evt, uuid.Nil))
 
 	require.Len(t, depl.added, 1)
-	assert.Equal(t, "s3://b/finance/parse-cache/sha256-6553655365536553655365536553655365536553655365536553655365536553/partial_parse.msgpack",
+	assert.Equal(t, "s3://b/tenants/default/projects/finance/parse-cache/sha256-6553655365536553655365536553655365536553655365536553655365536553/partial_parse.msgpack",
 		depl.added[0].ValidationCommand().ParseProdS3URI)
 }
 
@@ -87,6 +87,7 @@ func TestCompileRequestedHandler_MsgProcIDNilAllowed(t *testing.T) {
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 
 	evt := events.CompileRequested{
+		TenantID:  "default",
 		ReleaseID: "rel-nil",
 		Project:   "analytics",
 		ImageTag:  "sha-t1",
@@ -105,6 +106,7 @@ func TestCompileRequestedHandler_JobNameDeterministic(t *testing.T) {
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 
 	evt := events.CompileRequested{
+		TenantID:  "default",
 		ReleaseID: "rel-abc",
 		Project:   "shop",
 		ImageTag:  "sha-2",
@@ -125,6 +127,7 @@ func TestCompileRequestedHandler_ThreadsCandidateSchemaAndParseCacheURIs(t *test
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 
 	evt := events.CompileRequested{
+		TenantID:        "acme",
 		ReleaseID:       "rel-parse-1",
 		Project:         "finance",
 		ImageTag:        "sha-parse-1",
@@ -138,14 +141,10 @@ func TestCompileRequestedHandler_ThreadsCandidateSchemaAndParseCacheURIs(t *test
 
 	cmd := depl.added[0].ValidationCommand()
 	assert.Equal(t, "_candidate_rel_parse_1", cmd.CandidateSchema)
-	assert.Equal(t,
-		artifacts.ParseCacheProdURI(evt.Bucket, evt.Project, evt.ImageTag, ""),
-		cmd.ParseProdS3URI,
-	)
-	assert.Equal(t,
-		artifacts.ParseCacheCandidateURI(evt.Bucket, evt.Project, evt.ReleaseID),
-		cmd.ParseCandidateS3URI,
-	)
+	assert.Equal(t, "s3://my-artifacts-bucket/tenants/acme/projects/finance/parse-cache/sha-parse-1/partial_parse.msgpack", cmd.ParseProdS3URI)
+	assert.Equal(t, "s3://my-artifacts-bucket/tenants/acme/projects/finance/rel-parse-1/partial_parse.candidate.msgpack", cmd.ParseCandidateS3URI)
+	assert.Equal(t, "s3://my-artifacts-bucket/tenants/acme/projects/finance/rel-parse-1/manifest.json", cmd.ManifestS3URI,
+		"the compile's files sit in the folder of its tenant's projects")
 }
 
 func TestCompileRequestedHandler_EmptyCandidateSchemaDisablesParseCacheLeg(t *testing.T) {
@@ -153,6 +152,7 @@ func TestCompileRequestedHandler_EmptyCandidateSchemaDisablesParseCacheLeg(t *te
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 
 	evt := events.CompileRequested{
+		TenantID:  "default",
 		ReleaseID: "rel-parse-2",
 		Project:   "finance",
 		ImageTag:  "sha-parse-2",
@@ -175,6 +175,7 @@ func TestCompileRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 
 	evt := events.CompileRequested{
+		TenantID:         "default",
 		ReleaseID:        "verify-rel-1-svc-a1",
 		Project:          "finance",
 		ImageTag:         "sha-verify-1",
@@ -195,7 +196,7 @@ func TestCompileRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 func TestCompileRequestedHandler_CarriesTheReleasingProjectAndTheFixMark(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
-	evt := events.CompileRequested{ReleaseID: "rel-1", Project: "finance", ImageTag: "sha-1", Bucket: "b", Fix: true}
+	evt := events.CompileRequested{TenantID: "default", ReleaseID: "rel-1", Project: "finance", ImageTag: "sha-1", Bucket: "b", Fix: true}
 	require.NoError(t, handlers.NewCompileRequestedHandler(discardLogger()).Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 1)
 	assert.Equal(t, "finance", depl.added[0].ValidationCommand().ReleaseProject)

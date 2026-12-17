@@ -20,6 +20,7 @@ import (
 	"github.com/carolsimone/continuo/agent-remediation/service/ports"
 	"github.com/carolsimone/continuo/agent-remediation/service/runner/step"
 	"github.com/carolsimone/continuo/agent-remediation/service/steps/shared"
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 const nameReleaseCheck flow.StepName = "release_check"
@@ -196,7 +197,7 @@ func (g *ReleaseCheck) Submit(ctx context.Context, in step.GateInput) (step.Gate
 				return step.GateVerdict{}, fmt.Errorf("build source overlay for %s: %w", project, err)
 			}
 			overlayURI, err = g.artifacts.Write(ctx,
-				project+"/"+r.checkID+"/source-overlay.tar.gz", string(tarball), "application/gzip")
+				tenantfiles.ProjectKey(t.TenantID, project+"/"+r.checkID+"/source-overlay.tar.gz"), string(tarball), "application/gzip")
 			if err != nil {
 				return step.GateVerdict{}, fmt.Errorf("write source overlay for %s: %w", project, err)
 			}

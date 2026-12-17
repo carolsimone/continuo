@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Chooses the host ports the test dependencies (Postgres, Redis, Neo4j) publish,
+# Chooses the host ports the test dependencies (Postgres, Redis, Neo4j, MinIO) publish,
 # so two worktrees can run their stacks side by side with no port named.
 #
 # The Makefile runs it before it reads its ports, for `make test-deps-up` and
@@ -8,17 +8,18 @@
 # Usage: bash scripts/pick-test-ports.sh PORTS_FILE WORKTREE_NAME
 #
 # PORTS_FILE is the file the Makefile includes (TEST_PORTS_FILE, .test-ports in
-# the worktree). The script writes it, in the Makefile's syntax, with the four
+# the worktree). The script writes it, in the Makefile's syntax, with the six
 # ports to use, and prints them in one line on standard error.
 #
 # A port the caller named (PG_HOST_PORT, REDIS_HOST_PORT, NEO4J_HOST_PORT,
-# NEO4J_HTTP_HOST_PORT set in the environment) is used as it is and never
+# NEO4J_HTTP_HOST_PORT, MINIO_HOST_PORT, MINIO_CONSOLE_HOST_PORT set in the
+# environment) is used as it is and never
 # checked for use: the caller asked for it. No other port takes its number, and
 # two ports named alike fail. Every other port is the first of these that is
-# usable, the four chosen together, and the ports of the set differ:
+# usable, the six chosen together, and the ports of the set differ:
 #   1. the ports PORTS_FILE remembers, so a later run in the worktree finds its
 #      stack where it left it;
-#   2. the defaults, 5432, 6379, 7687 and 7474;
+#   2. the defaults, 5432, 6379, 7687, 7474, 9000 and 9001;
 #   3. the defaults plus one offset, a multiple of 10 from 10 to 20000: the
 #      offset the worktree's name hashes to, then the 199 after it, so two
 #      worktrees start their search in different places and the same worktree
@@ -46,10 +47,10 @@ set -euo pipefail
 
 # Each port: the variable the Makefile and docker-compose.yml read, the compose
 # service that publishes it, the port inside the container, and its default.
-NAMES=(PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT)
-SERVICES=(postgres redis neo4j neo4j)
-INNER=(5432 6379 7687 7474)
-DEFAULTS=(5432 6379 7687 7474)
+NAMES=(PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT MINIO_HOST_PORT MINIO_CONSOLE_HOST_PORT)
+SERVICES=(postgres redis neo4j neo4j minio minio)
+INNER=(5432 6379 7687 7474 9000 9001)
+DEFAULTS=(5432 6379 7687 7474 9000 9001)
 
 # The offsets are multiples of OFFSET_STEP, OFFSET_SLOTS of them, and TRIES of
 # them are tried before the script gives up.
@@ -202,7 +203,7 @@ choose() {
     how="free ports chosen from the name of the worktree"
   else
     echo "no free host ports for the test dependencies after $TRIES tries: name them, for example" \
-      "make test-deps-up PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474" >&2
+      "make test-deps-up PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474 MINIO_HOST_PORT=29000 MINIO_CONSOLE_HOST_PORT=29001" >&2
     return 1
   fi
 }

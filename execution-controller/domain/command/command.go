@@ -187,6 +187,7 @@ func (WorkerJob) isCommand() {}
 // port consumes. The mapping is a pure field copy — no infrastructure concern.
 func (c DeployTask) ToJobSpec() deploy.JobSpec {
 	return deploy.JobSpec{
+		TenantID:        c.TenantID,
 		JobName:         c.JobName,
 		TaskID:          c.TaskID,
 		RunID:           c.RunID,
@@ -216,6 +217,7 @@ func (c DeployTask) ToJobSpec() deploy.JobSpec {
 // dispatcher, not in the K8s Job pod.
 func (c ValidationDeployTask) ToValidationJobSpec() deploy.ValidationJobSpec {
 	return deploy.ValidationJobSpec{
+		TenantID:             c.TenantID,
 		JobName:              c.JobName,
 		ReleaseID:            c.ReleaseID,
 		NodeID:               c.NodeID,

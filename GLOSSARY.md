@@ -344,6 +344,18 @@ _Avoid_: backend, our side, platform
 One organisation whose nodes, runs and releases continuo keeps apart from every other organisation's.
 _Avoid_: workspace, account, org
 
+**Tenant's folder**:
+The folder `tenants/<tenant>/` of continuo's bucket, which holds every file continuo keeps of one tenant: its topologies, contract bundles and backups, and its sealed folders (failed-log copies, run results, project files, seed check files and Python validation specs).
+_Avoid_: tenant bucket, customer bucket (the tenant's own storage), tenant prefix
+
+**Sealed file**:
+A file in one of a tenant's sealed folders, encrypted with a key derived from that tenant's key and from the key it is stored at. It opens only with its own tenant's key, at its own key, whole and unchanged.
+_Avoid_: encrypted object, ciphertext; sealed record (an exit record is sealed in another sense: written once and never changed)
+
+**Install key**:
+The one secret of an install that every tenant's key, and so every sealed file's key, is derived from. The chart generates it once and keeps it, and only the components that read or write sealed files hold it. A lost install key loses every sealed file.
+_Avoid_: master key, encryption key, tenant key (the key derived from it for one tenant)
+
 **Maintenance mode**:
 A state in which continuo starts no run and accepts no schedule change.
 _Avoid_: freeze, read-only mode

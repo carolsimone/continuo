@@ -74,6 +74,7 @@ def _common_monkeypatches(monkeypatch):
     monkeypatch.setattr(main.redis, "from_url", lambda *a, **kw: object())
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "key")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "secret")
+    monkeypatch.setenv("OBJECT_ENCRYPTION_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
     # The fake Redis client answers no command, so the permission fence stays
     # off whatever REDIS_ACL_MODE the test process inherits (the compose
     # container sets perComponent); the fence's own test sets it.
@@ -342,7 +343,7 @@ def test_the_handler_gets_a_spec_builder_over_the_spec_uploader(monkeypatch):
         criticality="CORE", node_type=NodeType.PYTHON_NODE, runtime=Runtime.PYTHON,
     )
     timings = ReleaseTimings("rel-1", FakeClock(), ScriptedMemoryProbe(0))
-    captured["spec_builder"].build(node, release_id="rel-1", timings=timings)
+    captured["spec_builder"].build(node, tenant_id="default", release_id="rel-1", timings=timings)
     assert spec_uploader.upload.call_args.kwargs["unique_id"] == "s.py"
 
 

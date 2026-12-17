@@ -123,7 +123,7 @@ func TestCompilePod_TheCompileExtrasWriteTheSeedCheckFiles(t *testing.T) {
 	i := slices.IndexFunc(plan.outputs, func(f recipe.File) bool { return f.ID == model.SeedChecksOutput })
 	require.GreaterOrEqual(t, i, 0, "the seed checks archive is an output")
 	assert.Equal(t, recipe.File{ID: model.SeedChecksOutput, Scratch: "shared", Name: "seed-checks.tar", Archive: true}, plan.outputs[i])
-	assert.Equal(t, workerconn.FilePlace{Location: "s3://continuo/seed-checks/rel-1/core/", Output: true, Folder: true},
+	assert.Equal(t, workerconn.FilePlace{Location: "s3://continuo/tenants/default/seed-checks/rel-1/core/", Output: true, Folder: true},
 		plan.files[model.SeedChecksOutput])
 }
 
@@ -131,12 +131,13 @@ func TestCompilePod_TheCompileExtrasWriteTheSeedCheckFiles(t *testing.T) {
 // file the release's compile copied.
 func checkSeedParams() legParams {
 	return legParams{
-		JobName: "validate-fx-rel-1", ReleaseID: "rel-1", NodeID: "core.fx",
+		TenantID: "default",
+		JobName:  "validate-fx-rel-1", ReleaseID: "rel-1", NodeID: "core.fx",
 		ProjectName: "core", SchemaName: "analytics", TableName: "fx",
 		NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "abc123",
 		CandidateSchema:      "_candidate_rel_1",
 		ValidationOp:         string(pkg_model.ValidationOpCheckSeed),
-		CandidateArtifactURI: "s3://continuo/seed-checks/rel-1/core/seed.core.fx.json",
+		CandidateArtifactURI: "s3://continuo/tenants/default/seed-checks/rel-1/core/seed.core.fx.json",
 	}
 }
 
@@ -153,7 +154,7 @@ func TestValidationPod_ASeedsCheckStagesItsSeedCheckFile(t *testing.T) {
 	assert.Equal(t, "/candidate/seed.json", envOf(main, "SEED_CHECK_PATH"))
 	assert.Equal(t, wantLogin(), main.Roles)
 	assert.Equal(t, []recipe.File{{ID: model.CandidateInput, Scratch: "candidate", Name: "seed.json"}}, plan.inputs)
-	assert.Equal(t, "s3://continuo/seed-checks/rel-1/core/seed.core.fx.json", plan.files[model.CandidateInput].Location)
+	assert.Equal(t, "s3://continuo/tenants/default/seed-checks/rel-1/core/seed.core.fx.json", plan.files[model.CandidateInput].Location)
 }
 
 // A seed of a project the release check did not compile has no check file:
@@ -170,7 +171,7 @@ func TestValidationPod_ASeedsCheckWithoutACheckFileStagesNothing(t *testing.T) {
 
 func TestValidationPod_ASeedCheckFileOfAnotherShapeIsRefusedForGood(t *testing.T) {
 	p := checkSeedParams()
-	p.CandidateArtifactURI = "s3://continuo/core/rel-1/compiled/seed.core.fx.json"
+	p.CandidateArtifactURI = "s3://continuo/tenants/default/projects/core/rel-1/compiled/seed.core.fx.json"
 	_, err := validationPod(p)
 	require.ErrorIs(t, err, events.ErrPermanent)
 }

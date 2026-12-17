@@ -101,8 +101,8 @@ func TestValidationDeployTask_ToValidationJobSpec_CarriesParseCacheURIs(t *testi
 		ImageTag:            "sha-abc",
 		JobName:             "compile-svc",
 		CandidateSchema:     "_candidate_rel_123",
-		ParseProdS3URI:      "s3://b/svc/parse-cache/sha-abc/partial_parse.msgpack",
-		ParseCandidateS3URI: "s3://b/svc/rel_123/partial_parse.candidate.msgpack",
+		ParseProdS3URI:      "s3://b/tenants/default/projects/svc/parse-cache/sha-abc/partial_parse.msgpack",
+		ParseCandidateS3URI: "s3://b/tenants/default/projects/svc/rel_123/partial_parse.candidate.msgpack",
 	}
 	spec := c.ToValidationJobSpec()
 	assert.Equal(t, c.ParseProdS3URI, spec.ParseProdS3URI)

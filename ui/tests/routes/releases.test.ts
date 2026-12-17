@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import * as grpc from '@grpc/grpc-js';
 import { createReleasesRouter } from '../../src/server/routes/releases';
 import { createLiveReleaseRouter } from '../../src/server/routes/live-release';
 import { createLogsRouter } from '../../src/server/routes/logs';
@@ -144,6 +145,28 @@ describe('releases router', () => {
     const app = appWith({ client: {}, getLog: vi.fn() });
     const res = await request(app).get('/api/logs');
     expect(res.status).toBe(400);
+  });
+
+  // execution-controller's answer decides the status: no file at the key is
+  // 404, a key that names no object 400, any other failure (a sealed file
+  // that does not open, a read that fails) 502.
+  it.each([
+    [grpc.status.NOT_FOUND, 404],
+    [grpc.status.INVALID_ARGUMENT, 400],
+    [grpc.status.DATA_LOSS, 502],
+    [grpc.status.UNAVAILABLE, 502],
+  ])('answers a read that fails with gRPC code %i with %i', async (code, status) => {
+    const getLog = vi.fn().mockRejectedValue(Object.assign(new Error('read failed'), { code }));
+    const res = await request(appWith({ client: {}, getLog })).get('/api/logs?key=tenants/default/logs/a.log');
+    expect(res.status).toBe(status);
+    expect(res.body.error).toBe('Failed to fetch log from storage');
+  });
+
+  it('503s without execution-controller to read through', async () => {
+    const app = express();
+    app.use('/api/logs', createLogsRouter());
+    const res = await request(app).get('/api/logs?key=tenants/default/logs/a.log');
+    expect(res.status).toBe(503);
   });
 
   it('proxies release detail by id', async () => {

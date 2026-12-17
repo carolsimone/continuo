@@ -20,7 +20,7 @@ import (
 // its manifest.
 const (
 	goldenLegRelease = "rel-669e6eb5"
-	goldenLegFolder  = "s3://continuo-artifacts/sales/rel-669e6eb5"
+	goldenLegFolder  = "s3://continuo-artifacts/tenants/default/projects/sales/rel-669e6eb5"
 )
 
 // goldenValidation is the request of the validation golden files: a dbt
@@ -28,7 +28,8 @@ const (
 func goldenValidation(t *testing.T) deploy.ValidationJobSpec {
 	goldenDbtRun(t)
 	return deploy.ValidationJobSpec{
-		JobName: "validate-sales-fct-orders-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales.analytics.fct_orders",
+		TenantID: "default",
+		JobName:  "validate-sales-fct-orders-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales.analytics.fct_orders",
 		ProjectName: "sales", ReleaseProject: "sales", SchemaName: "analytics", TableName: "fct_orders", NodeType: "dbt-model",
 		ImageTag: "v42", CandidateSchema: "_candidate_e2e_rel_669e6eb5",
 		CandidateArtifactURI: goldenLegFolder + "/compiled/model.sales.fct_orders.sql",
@@ -43,7 +44,8 @@ func goldenValidation(t *testing.T) deploy.ValidationJobSpec {
 func goldenSeedBuild(t *testing.T) deploy.ValidationJobSpec {
 	goldenDbtRun(t)
 	return deploy.ValidationJobSpec{
-		JobName: "seed-build-sales-fx-rates-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales.analytics.fx_rates",
+		TenantID: "default",
+		JobName:  "seed-build-sales-fx-rates-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales.analytics.fx_rates",
 		ProjectName: "sales", ReleaseProject: "sales", SchemaName: "analytics", TableName: "fx_rates", NodeType: "dbt-seed",
 		ImageTag: "v42", ImageDigest: "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
 		CandidateSchema: "_candidate_e2e_rel_669e6eb5",
@@ -57,11 +59,12 @@ func goldenSeedBuild(t *testing.T) deploy.ValidationJobSpec {
 func goldenCompile(t *testing.T) deploy.ValidationJobSpec {
 	goldenDbtRun(t)
 	return deploy.ValidationJobSpec{
-		JobName: "compile-sales-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales", ProjectName: "sales", ReleaseProject: "sales",
+		TenantID: "default",
+		JobName:  "compile-sales-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales", ProjectName: "sales", ReleaseProject: "sales",
 		ImageTag: "v42", ImageDigest: "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
 		CandidateSchema:     "_candidate_e2e_rel_669e6eb5",
 		ManifestS3URI:       goldenLegFolder + "/manifest.json",
-		ParseProdS3URI:      "s3://continuo-artifacts/sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack",
+		ParseProdS3URI:      "s3://continuo-artifacts/tenants/default/projects/sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack",
 		ParseCandidateS3URI: goldenLegFolder + "/partial_parse.candidate.msgpack",
 	}
 }
@@ -108,7 +111,8 @@ var goldenLegs = []struct {
 	{"table-check", model.ModeTableCheck, func(t *testing.T) deploy.ValidationJobSpec {
 		goldenDbtRun(t)
 		return deploy.ValidationJobSpec{
-			JobName: "validate-rel-669e6eb5-table-check-sales-1a2b3c4d", ReleaseID: goldenLegRelease, NodeID: "sales",
+			TenantID: "default",
+			JobName:  "validate-rel-669e6eb5-table-check-sales-1a2b3c4d", ReleaseID: goldenLegRelease, NodeID: "sales",
 			ProjectName: "sales", ReleaseProject: "core",
 			Tables: []string{"analytics.fx_rates", "analytics.fx_rates_latest"},
 		}
@@ -148,19 +152,19 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 			Location: "s3://continuo-artifacts/candidate-sql/rel-669e6eb5/fx_csv.json"}},
 		"validation-from-prod": nil,
 		"validation-seed-check": {model.CandidateInput: {
-			Location: "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"}},
+			Location: "s3://continuo-artifacts/tenants/default/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"}},
 		"table-check": nil,
 		"seed-build": {model.ParseCacheInput: {
-			Location: "s3://continuo-artifacts/sales/rel-669e6eb5/partial_parse.candidate.msgpack"}},
+			Location: "s3://continuo-artifacts/tenants/default/projects/sales/rel-669e6eb5/partial_parse.candidate.msgpack"}},
 		"seed-build-fix": {
-			model.ParseCacheInput: {Location: "s3://continuo-artifacts/sales/rel-669e6eb5/partial_parse.candidate.msgpack"},
+			model.ParseCacheInput: {Location: "s3://continuo-artifacts/tenants/default/projects/sales/rel-669e6eb5/partial_parse.candidate.msgpack"},
 			model.OverlayInput:    {Location: goldenFixOverlay},
 		},
 		"compile": {
 			model.ManifestOutput:            {Location: goldenLegFolder + "/manifest.json", Output: true},
 			model.CompiledCodeOutput:        {Location: goldenLegFolder + "/compiled/", Output: true, Folder: true},
 			model.CompileExtrasOutput:       {Location: goldenLegFolder + "/compile-extras.json", Output: true},
-			model.SeedChecksOutput:          {Location: "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/", Output: true, Folder: true},
+			model.SeedChecksOutput:          {Location: "s3://continuo-artifacts/tenants/default/seed-checks/rel-669e6eb5/sales/", Output: true, Folder: true},
 			model.ParseCacheProdOutput:      {Location: goldenCompile(t).ParseProdS3URI, Output: true},
 			model.ParseCacheCandidateOutput: {Location: goldenLegFolder + "/partial_parse.candidate.msgpack", Output: true},
 		},
@@ -244,7 +248,7 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 func TestAValidationNamesTheCompiledSQLAfterTheReleaseThatCompiledIt(t *testing.T) {
 	spec := goldenValidation(t)
 	spec.ProjectName = "finance"
-	spec.CandidateArtifactURI = "s3://continuo-artifacts/finance/rel-41/compiled/model.finance.fct_revenue.sql"
+	spec.CandidateArtifactURI = "s3://continuo-artifacts/tenants/default/projects/finance/rel-41/compiled/model.finance.fct_revenue.sql"
 	plan, err := goldenBuilder().LegRecipe(model.ModeValidation, spec)
 	require.NoError(t, err)
 	require.Len(t, plan.Recipe.Inputs, 1)
@@ -493,6 +497,6 @@ func goldenSeedCheck(t *testing.T) deploy.ValidationJobSpec {
 	s := goldenValidation(t)
 	s.JobName, s.NodeID, s.TableName, s.NodeType = "validate-sales-fx-rates-669e6eb5", "sales.analytics.fx_rates", "fx_rates", "dbt-seed"
 	s.ValidationOp, s.CandidateTables = "check_seed", nil
-	s.CandidateArtifactURI = "s3://continuo-artifacts/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"
+	s.CandidateArtifactURI = "s3://continuo-artifacts/tenants/default/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"
 	return s
 }

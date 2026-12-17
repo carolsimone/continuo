@@ -1,17 +1,21 @@
 package model
 
-import "fmt"
+import (
+	"fmt"
 
-// LogKey is the object-storage key of d's log: under the node its Job ran,
-// named after the deployment.
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
+)
+
+// LogKey is the object-storage key of d's log: in its tenant's folder, under
+// the node its Job ran, named after the deployment.
 func LogKey(d *Deployment) string {
-	return fmt.Sprintf("logs/task-executions/%s/%s.log", artifactPath(d), d.ID())
+	return tenantfiles.Key(d.TenantID(), fmt.Sprintf("logs/task-executions/%s/%s.log", artifactPath(d), d.ID()))
 }
 
 // RunResultsKey is the object-storage key of the result block d's Job
-// printed.
+// printed, in its tenant's folder.
 func RunResultsKey(d *Deployment) string {
-	return fmt.Sprintf("run-results/task-executions/%s/%s.json", artifactPath(d), d.ID())
+	return tenantfiles.Key(d.TenantID(), fmt.Sprintf("run-results/task-executions/%s/%s.json", artifactPath(d), d.ID()))
 }
 
 // artifactPath files a Job's log and run results under the node it ran,

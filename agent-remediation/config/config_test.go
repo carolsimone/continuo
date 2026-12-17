@@ -28,6 +28,7 @@ func setBaseEnv(t *testing.T) {
 	t.Setenv("REDIS_PASSWORD", "r")
 	t.Setenv("S3_ENDPOINT_URL", "http://localhost:9000")
 	t.Setenv("S3_BUCKET", "b")
+	t.Setenv("OBJECT_ENCRYPTION_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
 	t.Setenv("AWS_DEFAULT_REGION", "us-east-1")
 	t.Setenv("LLM_PROVIDER", "anthropic")
 	t.Setenv("LLM_MODEL", "claude-sonnet-4-6")
@@ -550,4 +551,19 @@ func TestLoad_FilesDirOverride(t *testing.T) {
 	cfg := Load(v)
 	require.Empty(t, v.Missing())
 	assert.Equal(t, "/srv/remediation-files", cfg.FilesDir)
+}
+
+// The tenants' sealed files are read and written with keys derived from the
+// install key, so the component refuses to start without it, or with a value
+// that is no such key, rather than store a tenant's file plain.
+func TestLoad_RequiresTheInstallKey(t *testing.T) {
+	for _, value := range []string{"", "AQEB"} {
+		setBaseEnv(t)
+		t.Setenv("OBJECT_ENCRYPTION_KEY", value)
+		t.Setenv("OBJECT_ENCRYPTION_KEY_FILE", "")
+		v := &pkgconfig.Validator{}
+		Load(v)
+		assert.Len(t, v.Missing(), 1, "value %q", value)
+		assert.Contains(t, strings.Join(v.Missing(), ","), "OBJECT_ENCRYPTION_KEY", "value %q", value)
+	}
 }

@@ -207,7 +207,7 @@ func promoteToProduction(ctx context.Context, d *Deps, u uow.UnitOfWork, r *rele
 	pointer := release.NewProductionPointer(
 		changedProject,
 		releaseID,
-		CanonicalManifestKey(d.Bucket, changedProject, releaseID, r.ManifestKind()),
+		CanonicalManifestKey(d.Bucket, releaseTenant, changedProject, releaseID, r.ManifestKind()),
 		r.Image(changedProject),
 		r.ManifestKind(),
 		now,
@@ -314,7 +314,7 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	for _, n := range topo {
 		op, _ := release.ValidationOpFor(n, rebuilt)
 		factsByNodeID[n.UniqueID] = candidateFacts{
-			artifactURI:  candidateArtifactURI(d.Bucket, r.ID(), n),
+			artifactURI:  candidateArtifactURI(d.Bucket, releaseTenant, r.ID(), n),
 			nodeType:     n.NodeType,
 			filePath:     n.OriginalFilePath,
 			project:      n.ProjectName,

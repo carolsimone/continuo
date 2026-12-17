@@ -58,7 +58,13 @@ base image `continuo-base` included) from `docker-bake.hcl`, and writes the
 kubeconfig into `kubeconfig/`, which docker-compose mounts into the containers that
 call the Kubernetes API. It also runs
 `scripts/ensure-dev-env.sh`, which generates a throwaway `.env` — **no real credentials
-are needed for local development**, and none should ever be committed.
+are needed for local development**, and none should ever be committed. The `.env`
+holds, among others, the stack's install key (`OBJECT_ENCRYPTION_KEY`, a random key
+of 32 bytes for each stack), which execution-controller, remediation,
+agent-remediation, topology-controller and the dbt baseline loader need to start:
+the tenants' files the stack stores open only with it, so a deleted `.env` leaves
+them unreadable until the baseline is loaded and each project released again. The
+script never replaces a key the `.env` already holds.
 
 Run a component's tests inside its container, for example:
 
@@ -77,8 +83,9 @@ and dbt.
 
 The Go tests run on the host. `make test-go` covers every component and `make test-go
 COMPONENT=pkg` one of them. Both first run `make test-deps-up`, which starts Postgres,
-Neo4j and Redis, rebuilds the one-shot jobs that migrate them and create the Redis
-streams, and runs those jobs. On macOS every Go command `make` runs, and `scripts/lint-go.sh`,
+Neo4j, Redis and MinIO, rebuilds the one-shot jobs that migrate them and create the Redis
+streams, and runs those jobs and the one that creates MinIO's buckets. A test reaches MinIO
+at `MINIO_TEST_ENDPOINT`, which `make test-go` sets and only tests read. On macOS every Go command `make` runs, and `scripts/lint-go.sh`,
 `scripts/check-dead-go.sh` and `scripts/check-go-build.sh`, builds without cgo (`CGO_ENABLED=0`, as every image does), so a
 C toolchain that cannot link does not stop them; set `CGO_ENABLED` yourself to override it.
 On macOS `make` also sets `TESTCONTAINERS_RYUK_DISABLED=true`, because the testcontainers
@@ -86,9 +93,9 @@ reaper (Ryuk) dies as it starts under colima; set the variable yourself to overr
 
 Several worktrees can run their stacks side by side. With no port named, `make
 test-deps-up` (and `make test-go`, which runs it) picks free host ports for Postgres,
-Redis and Neo4j itself: the ports `.test-ports` remembers, else the defaults (5432, 6379,
-7687 and 7474), else the defaults moved by an offset that the worktree's directory name
-gives, until all four are free. A port is free when nothing listens on it, or when this
+Redis, Neo4j and MinIO itself: the ports `.test-ports` remembers, else the defaults (5432, 6379,
+7687, 7474, 9000 and 9001), else the defaults moved by an offset that the worktree's directory name
+gives, until all six are free. A port is free when nothing listens on it, or when this
 worktree's own stack publishes it, so a stack that already runs is reused. The command
 prints the ports it chose in one line, such as `test ports: PG_HOST_PORT=5432 …`.
 
@@ -103,7 +110,8 @@ is reused:
 
 ```bash
 make test-go COMPONENT=pkg PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 \
-  NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474
+  NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474 MINIO_HOST_PORT=29000 \
+  MINIO_CONSOLE_HOST_PORT=29001
 ```
 
 Each worktree's compose project is named after its directory, so the stacks share

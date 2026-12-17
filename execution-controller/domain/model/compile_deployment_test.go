@@ -18,7 +18,7 @@ func compileCmd() command.ValidationDeployTask {
 		ProjectName:   "finance",
 		ImageTag:      "sha-compile1",
 		JobName:       "compile-rel-compile-2026-finance",
-		ManifestS3URI: "s3://my-bucket/finance/rel-compile-2026/manifest.json",
+		ManifestS3URI: "s3://my-bucket/tenants/default/projects/finance/rel-compile-2026/manifest.json",
 	}
 }
 

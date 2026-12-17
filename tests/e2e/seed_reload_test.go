@@ -122,7 +122,7 @@ func TestSeedReload_RebuildsTheViewAndStopsOnAViewContinuoDoesNotOwn(t *testing.
 	// ── 1. setup and the release's notice ────────────────────────────────────
 	allProjects := baselineProjects(t, ctx, clients)
 	require.NotEmpty(t, allProjects,
-		"no baseline manifests under s3://%s/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
+		"no baseline manifests under s3://%s/tenants/default/projects/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
 	imageTag := allProjects[seedReloadProject].imageTag
 	require.NotEmpty(t, imageTag, "image_tag missing for %s", seedReloadProject)
 

@@ -35,7 +35,8 @@ func goldenDbtRun(t *testing.T) deploy.JobSpec {
 	t.Setenv("S3_SIDECAR_IMAGE", "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1")
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07")
 	return deploy.JobSpec{
-		JobName: "prod-sales-analytics-fct-orders-3f9c2a-a2", TaskID: "3f9c2a7e-0000-4000-8000-000000000001",
+		TenantID: "default",
+		JobName:  "prod-sales-analytics-fct-orders-3f9c2a-a2", TaskID: "3f9c2a7e-0000-4000-8000-000000000001",
 		RunID: "9a1b4f20-0000-4000-8000-000000000002", ScheduleName: "daily", ProjectName: "sales",
 		SchemaName: "analytics", TableName: "fct_orders", NodeType: "dbt-model", ImageTag: "v42",
 		ImageDigest: "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
@@ -220,7 +221,7 @@ func TestTheRecipeOfADbtTaskNamesTheParseCacheAsAnOptionalInput(t *testing.T) {
 			r.Inputs, c.name)
 		assert.Empty(t, r.Outputs, c.name)
 		assert.Equal(t, map[string]workerconn.FilePlace{model.ParseCacheInput: {
-			Location: "s3://continuo-artifacts/sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack"}},
+			Location: "s3://continuo-artifacts/tenants/default/projects/sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack"}},
 			plan.Files, c.name)
 		for _, rc := range r.Containers {
 			assert.NotContains(t, rc.Roles, csvSourceRole, "%s: container %s reads a store", c.name, rc.Name)

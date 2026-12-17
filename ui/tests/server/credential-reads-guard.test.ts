@@ -15,6 +15,7 @@ const CREDENTIAL_VARS = [
   'GITHUB_TOKEN',
   'GITHUB_APP_PRIVATE_KEY',
   'AUTH_OIDC_CLIENT_SECRET',
+  'OBJECT_ENCRYPTION_KEY',
 ];
 
 const SERVER_DIR = path.resolve(__dirname, '../../src/server');

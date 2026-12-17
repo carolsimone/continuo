@@ -527,7 +527,7 @@ func (r *ReleaseCheckRepository) DeleteFinishedBefore(ctx context.Context, cutof
 	}
 	if r.deleter != nil {
 		for _, p := range pruned {
-			_ = r.deleter.DeletePrefix(ctx, "candidate-sql/"+p.id+"/")
+			_ = r.deleter.DeletePrefix(ctx, topologyartifact.CandidateObjectsPrefix(pkgevents.DefaultTenantID, p.id))
 			_ = r.deleter.DeletePrefix(ctx, "code-bundles/"+p.id+"/")
 			if p.status != string(releasecheck.StatusPromoted) {
 				_ = r.deleter.DeletePrefix(ctx, topologyartifact.Key(pkgevents.DefaultTenantID, p.id))

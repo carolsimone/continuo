@@ -1,3 +1,5 @@
+import base64
+import binascii
 import logging
 import os
 import re
@@ -252,7 +254,25 @@ _REQUIRED = [
 _REQUIRED_SECRETS = [
     "REDIS_PASSWORD",
     "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+    "OBJECT_ENCRYPTION_KEY",
 ]
+
+# The length of the install key the tenants' sealed files are keyed from.
+_OBJECT_KEY_BYTES = 32
+
+
+def object_encryption_key() -> bytes:
+    """The install key every tenant's sealed files are keyed from (OBJECT_ENCRYPTION_KEY,
+    a credential, standard base64 of 32 bytes). Raises RuntimeError, which never quotes
+    the value, for any other value."""
+    encoded = read_secret("OBJECT_ENCRYPTION_KEY").strip()
+    try:
+        key = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        key = b""
+    if len(key) != _OBJECT_KEY_BYTES:
+        raise RuntimeError("OBJECT_ENCRYPTION_KEY is not standard base64 of 32 bytes")
+    return key
 
 
 def validate() -> None:
@@ -262,6 +282,7 @@ def validate() -> None:
     or in its <NAME>_FILE; a credential given both ways, or as an unreadable or
     empty file, raises read_secret's error. Also rejects a REDIS_URL that
     carries credentials (they come from REDIS_USERNAME and REDIS_PASSWORD), an
+    OBJECT_ENCRYPTION_KEY that is no key of 32 bytes, an
     unsupported WAREHOUSE_ENGINE, which is optional but must name an engine
     this component has a SQL dialect and a list of system relations for, a
     LOG_LEVEL that names no level this component logs at, a METRICS_PORT that is
@@ -276,6 +297,7 @@ def validate() -> None:
         raise RuntimeError(
             "REDIS_URL must not carry credentials; set REDIS_USERNAME and REDIS_PASSWORD"
         )
+    object_encryption_key()
     warehouse_dialect()
     warehouse_system_relations()
     log_level()

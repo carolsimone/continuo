@@ -161,6 +161,10 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment: &execution-controller-environment
+      # The install key the tenants' sealed files are keyed from
+      # (scripts/ensure-dev-env.sh generates it into .env); empty, the
+      # component refuses to start.
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       - METRICS_PORT=9464
       # Redis
       - REDIS_HOST=redis
@@ -333,6 +337,10 @@ services:
       # The base URL of the ontology links a published contract carries: the
       # chart's contracts.ontology.baseUrl. Empty publishes each link as stored.
       - ONTOLOGY_BASE_URL=
+      # catalog reads no install key: the e2e suite runs in this container
+      # (docker exec catalog go test /app/tests/e2e/...) and opens and seals the
+      # tenants' files with the stack's key (tests/e2e/tenant_files_test.go).
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       # Application
       - GRPC_PORT=50052
       - HTTP_PORT=8087
@@ -424,6 +432,10 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
+      # The install key the tenants' sealed files are keyed from
+      # (scripts/ensure-dev-env.sh generates it into .env); empty, the
+      # component refuses to start.
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       - METRICS_PORT=9464
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
@@ -472,6 +484,10 @@ services:
       egress-proxy:
         condition: service_started
     environment:
+      # The install key the tenants' sealed files are keyed from
+      # (scripts/ensure-dev-env.sh generates it into .env); empty, the
+      # component refuses to start.
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       - METRICS_PORT=9464
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
@@ -909,8 +925,6 @@ services:
     depends_on:
       run-controller:
         condition: service_started
-      minio-init:
-        condition: service_completed_successfully
       release-controller:
         condition: service_started
       stub-github:
@@ -920,11 +934,6 @@ services:
       - CATALOG_GRPC_ADDR=catalog:50052
       - PORT=8090
       - NODE_ENV=production
-      - S3_ENDPOINT_URL=http://minio:9000
-      - S3_BUCKET=continuo
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - AWS_DEFAULT_REGION=us-east-1
       - RELEASE_CONTROLLER_URL=http://release-controller:8088
       - AUTH_MODE=dev
       - AGENT_CHAT_GRPC_ADDR=agent-chat:50053
@@ -967,8 +976,6 @@ services:
         condition: service_started
       dex:
         condition: service_started
-      minio-init:
-        condition: service_completed_successfully
       release-controller:
         condition: service_started
       stub-github:
@@ -978,11 +985,6 @@ services:
       - CATALOG_GRPC_ADDR=catalog:50052
       - PORT=8090
       - NODE_ENV=production
-      - S3_ENDPOINT_URL=http://minio:9000
-      - S3_BUCKET=continuo
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - AWS_DEFAULT_REGION=us-east-1
       - RELEASE_CONTROLLER_URL=http://release-controller:8088
       - AUTH_MODE=oidc
       - AUTH_OIDC_ISSUER_URL=http://dex:5556/dex
@@ -1018,8 +1020,8 @@ services:
     entrypoint: ["minio"]
     command: ["server", "/bitnami/minio/data", "--console-address", ":9001"]
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "${MINIO_HOST_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_HOST_PORT:-9001}:9001"
     environment:
       - MINIO_ROOT_USER=minioadmin
       - MINIO_ROOT_PASSWORD=minioadmin
@@ -1030,16 +1032,18 @@ services:
       retries: 5
 
   # One-shot bucket provisioner: creates the continuo bucket and installs the
-  # 30-day expiry lifecycle rules. `mc ilm import` replaces the full rule set,
+  # 30-day expiry lifecycle rules, on the default tenant's failed-log copies
+  # (tenants/default/logs/) and Python candidate specs
+  # (tenants/default/candidate-sql/). `mc ilm import` replaces the full rule set,
   # so re-running the service is idempotent. Components that read or write S3 at
   # startup depend on this completing, not merely on minio being healthy.
   #
-  # There is no age rule on code-bundles/ or tenants/: they hold the code bundle
-  # and topology artifact of the live release, which external consumers read
-  # (docs/read-contract.md), and an age rule cannot tell a live release from an
-  # old one. release-controller deletes a release's objects when its retention
-  # prunes the release, and never for the live release or a release a production
-  # pointer names.
+  # There is no age rule on code-bundles/ or on tenants/ as a whole: they hold
+  # the code bundle and topology artifact of the live release, which external
+  # consumers read (docs/read-contract.md), and an age rule cannot tell a live
+  # release from an old one. release-controller deletes a release's objects when
+  # its retention prunes the release, and never for the live release or a
+  # release a production pointer names.
   # scripts/check-read-retention.sh fails a rule on either prefix.
   minio-init:
     image: ghcr.io/carolsimone/continuo-mc:2025.7.21
@@ -1058,8 +1062,8 @@ services:
         mc ilm import local/continuo <<'EOF'
         {
           "Rules": [
-            {"ID": "expire-candidate-sql-30d", "Filter": {"Prefix": "candidate-sql/"}, "Status": "Enabled", "Expiration": {"Days": 30}},
-            {"ID": "expire-logs-30d", "Filter": {"Prefix": "logs/"}, "Status": "Enabled", "Expiration": {"Days": 30}}
+            {"ID": "expire-candidate-sql-30d", "Filter": {"Prefix": "tenants/default/candidate-sql/"}, "Status": "Enabled", "Expiration": {"Days": 30}},
+            {"ID": "expire-logs-30d", "Filter": {"Prefix": "tenants/default/logs/"}, "Status": "Enabled", "Expiration": {"Days": 30}}
           ]
         }
         EOF
@@ -1070,6 +1074,10 @@ services:
       dockerfile: Dockerfile.dev
     container_name: topology-controller
     environment:
+      # The install key the tenants' sealed files are keyed from
+      # (scripts/ensure-dev-env.sh generates it into .env); empty, the
+      # component refuses to start.
+      OBJECT_ENCRYPTION_KEY: ${OBJECT_ENCRYPTION_KEY:-}
       REDIS_URL: redis://redis:6379
       REDIS_USERNAME: continuo_topology_controller
       REDIS_PASSWORD: local-continuo_topology_controller
@@ -1115,6 +1123,10 @@ services:
       postgres:
         condition: service_started
     environment:
+      # The install key the tenants' sealed files are keyed from, which the
+      # baseline seals its files with; scripts/ensure-dev-env.sh generates it
+      # into .env.
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
       - POSTGRES_DB=continuo_dbt

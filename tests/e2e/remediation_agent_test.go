@@ -75,7 +75,7 @@ func TestE2E_AgentRemediation_ProposesFixForRejection(t *testing.T) {
 	//    exactly {ftable_e} — the deliberately-broken node.
 	allProjects := baselineProjects(t, ctx, clients)
 	require.NotEmpty(t, allProjects,
-		"no baseline manifests under s3://%s/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
+		"no baseline manifests under s3://%s/tenants/default/projects/<project>/e2e-baseline/ — setup.sh must run first", e2eS3Bucket)
 
 	changedImageTag := allProjects[changedProject].imageTag
 	require.NotEmpty(t, changedImageTag,
@@ -877,7 +877,7 @@ func getS3ObjectByKey(t *testing.T, ctx context.Context, clients *testClients, k
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err, "read S3 object %s", key)
-	return body
+	return openTenantFile(t, key, body)
 }
 
 // stripS3Prefix strips the "s3://<bucket>/" prefix from a URI and returns the

@@ -24,6 +24,8 @@ var sharedFixtures = []struct{ goPath, pyPath string }{
 	{"pkg/events/testdata/release_requested_v1_empty.json", "topology-controller/tests/fixtures/release_requested_v1_empty.json"},
 	{"pkg/domain/model/testdata/dormant_cases.json", "topology-controller/tests/fixtures/dormant_cases.json"},
 	{"agent-remediation/service/overlay/testdata/overlay_contract_v1.json", "s3-sidecar/tests/fixtures/overlay_contract_v1.json"},
+	{"pkg/objectstore/sealed/testdata/sealed_object_vectors.json", "topology-controller/tests/fixtures/sealed_object_vectors.json"},
+	{"pkg/tenantfiles/testdata/sealed_keys_v1.json", "topology-controller/tests/fixtures/sealed_keys_v1.json"},
 }
 
 // The test reads both copies from the repository checkout, so it runs where

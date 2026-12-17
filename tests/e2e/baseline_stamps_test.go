@@ -71,7 +71,7 @@ func readWorkerStamper(ctx context.Context) (stamp.Stamper, error) {
 // with the key the worker holds now.
 func stampBaselineCompiledSQL(t *testing.T, ctx context.Context, clients *testClients, stamper stamp.Stamper, project string) {
 	t.Helper()
-	prefix := project + "/" + e2eBaselineReleaseID + "/compiled/"
+	prefix := projectFileKey(project + "/" + e2eBaselineReleaseID + "/compiled/")
 	paginator := s3.NewListObjectsV2Paginator(clients.s3Client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(e2eS3Bucket), Prefix: aws.String(prefix),
 	})
@@ -90,7 +90,7 @@ func stampBaselineCompiledSQL(t *testing.T, ctx context.Context, clients *testCl
 			require.NoError(t, err, "stamp s3://%s/%s", e2eS3Bucket, key)
 			_, err = clients.s3Client.PutObject(ctx, &s3.PutObjectInput{
 				Bucket: aws.String(e2eS3Bucket), Key: aws.String(key),
-				Body: bytes.NewReader(body), Metadata: map[string]string{stampMetadataKey: made},
+				Body: bytes.NewReader(sealTenantFile(t, key, body)), Metadata: map[string]string{stampMetadataKey: made},
 			})
 			require.NoError(t, err, "keep the stamp of s3://%s/%s", e2eS3Bucket, key)
 		}

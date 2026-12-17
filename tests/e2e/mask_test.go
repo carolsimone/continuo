@@ -84,6 +84,7 @@ func TestE2E_Masking_APasswordAJobPrintsIsMaskedInEveryCopyOfItsOutput(t *testin
 		return logKey != "", err
 	}, "attempt 0 of "+maskTable+" never stored its log")
 	requireMasked(t, "the stored log "+logKey, storedText(t, ctx, clients, logKey), password)
+	requireStoredSealed(t, ctx, clients, logKey, "password=[MASKED]")
 	require.NotContains(t, message, password, "the failure message holds no password")
 	require.NotContains(t, message, maskMarker, "the failure message holds no marker")
 }
@@ -110,5 +111,5 @@ func storedText(t *testing.T, ctx context.Context, clients *testClients, key str
 	defer out.Body.Close()
 	body, err := io.ReadAll(out.Body)
 	require.NoError(t, err)
-	return strings.TrimSpace(string(body))
+	return strings.TrimSpace(string(openTenantFile(t, key, body)))
 }

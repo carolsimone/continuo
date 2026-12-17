@@ -21,6 +21,10 @@ type Config struct {
 	Postgres pkgconfig.PostgresConfig
 	Redis    pkgconfig.RedisConfig
 	S3       pkgconfig.S3Config
+	// ObjectEncryptionKey is the install key the tenants' sealed files are
+	// keyed from (OBJECT_ENCRYPTION_KEY); the component refuses to start
+	// without it.
+	ObjectEncryptionKey []byte
 
 	LLMProvider string // anthropic | openai | openai-compatible
 	LLMAPIKey   string
@@ -197,6 +201,7 @@ func Load(v *pkgconfig.Validator) Config {
 		Postgres:             pkgconfig.LoadPostgresWithDefaultDB(v, "continuo_agent_remediation"),
 		Redis:                pkgconfig.LoadRedis(v),
 		S3:                   pkgconfig.LoadS3(v),
+		ObjectEncryptionKey:  pkgconfig.LoadObjectEncryptionKey(v),
 		LLMProvider:          llm.Provider,
 		LLMAPIKey:            v.OptionalSecretValue("LLM_API_KEY"),
 		LLMModel:             v.Require("LLM_MODEL"),

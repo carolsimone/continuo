@@ -58,12 +58,16 @@ export interface LogRead {
 // WorkerQuery service, which lists each worker's connection and the last
 // result of each of its checks, asks a worker to run its checks again,
 // serves the live output of the attempts that run, and reads an attempt's
-// full log from the customer's bucket through its worker.
+// full log from the customer's bucket through its worker; and its
+// StoredFileQuery service, which reads a file continuo stores (a failed
+// attempt's log copy, a fix's edit or diff) as its text, opened with its
+// tenant's key when it is sealed, so the ui holds no key and no S3 client.
 export interface ExecutionClient {
   listWorkers: (request: Record<string, never>) => Promise<any>;
   runWorkerChecks: (request: { tenant_id: string; worker_id: string }) => Promise<any>;
   watchOutput: (request: WatchOutputRequest) => OutputWatch;
   readLog: (request: ReadLogRequest) => LogRead;
+  readStoredFile: (key: string) => Promise<string>;
 }
 
 // LIST_WORKERS_DEADLINE_MS bounds one ListWorkers call: shorter than the
@@ -71,8 +75,14 @@ export interface ExecutionClient {
 // shows as an error before the next poll starts.
 const LIST_WORKERS_DEADLINE_MS = 5000;
 
+// READ_STORED_FILE_DEADLINE_MS bounds one ReadStoredFile call: long enough for
+// the largest failed-log copy, short enough that a read execution-controller
+// never ends fails the request instead of holding it open.
+const READ_STORED_FILE_DEADLINE_MS = 60_000;
+
 export function createExecutionClient(address: string, deadlineMs = LIST_WORKERS_DEADLINE_MS): ExecutionClient {
   const stub = new proto.execution.v1.WorkerQuery(address, grpc.credentials.createInsecure());
+  const files = new proto.execution.v1.StoredFileQuery(address, grpc.credentials.createInsecure());
   return {
     listWorkers: (request) =>
       new Promise((resolve, reject) =>
@@ -94,5 +104,13 @@ export function createExecutionClient(address: string, deadlineMs = LIST_WORKERS
     // the worker does not answer, and the route cancels it when the reader
     // leaves.
     readLog: (request) => stub.readLog(request) as LogRead,
+    readStoredFile: (key) =>
+      new Promise((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        const call = files.readStoredFile({ key }, { deadline: Date.now() + READ_STORED_FILE_DEADLINE_MS });
+        call.on('data', (chunk: { data: Buffer }) => chunks.push(chunk.data));
+        call.on('error', reject);
+        call.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      }),
   };
 }

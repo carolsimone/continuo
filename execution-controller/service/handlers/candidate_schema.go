@@ -49,7 +49,7 @@ func NewSchemaTeardownHandler(schemas CandidateSchemas, seedChecks ports.SeedChe
 // Handle deletes the seed check files of the release check check, then
 // writes the drop of schema, its candidate schema, in u's transaction.
 func (h *SchemaTeardownHandler) Handle(ctx context.Context, u uow.UnitOfWork, check model.ReleaseCheckKey, schema string) error {
-	if err := h.seedChecks.DeleteRelease(ctx, check.ReleaseID); err != nil {
+	if err := h.seedChecks.DeleteRelease(ctx, check); err != nil {
 		return err
 	}
 	return h.schemas.DropSchema(ctx, u, check, schema)

@@ -28,6 +28,7 @@ from adapters.code_bundle_uploader import CodeBundleUploader
 from adapters.contract_bundle_writer import ContractBundleWriter
 from adapters.json_log import configure_logging
 from adapters.process import MonotonicClock, ResidentMemoryProbe
+from adapters.sealed_object import SealedObjects
 from adapters.sources.s3 import S3Source
 from adapters.topology_artifact_writer import TopologyArtifactWriter
 from bench.estate import Estate, generate_estate
@@ -106,13 +107,17 @@ def build_handler(
     `ontology_enabled` is the install's ontology switch: it checks the
     estate's contracts only when the estate carries an ontology."""
     publisher = RecordingPublisher()
+    # The estate's files sit outside the tenants' sealed folders, so its digest
+    # stays the one its baselines recorded and the benchmark measures the parse
+    # alone; the key opens nothing.
+    objects = SealedObjects(bytes(32))
     handler = CandidateManifestHandler(
-        source=S3Source(bucket=BUCKET, env=_ENV, s3_client=store, keys=estate.requests),
+        source=S3Source(bucket=BUCKET, env=_ENV, s3_client=store, keys=estate.requests, objects=objects),
         publisher=publisher,
         bundle_uploader=CodeBundleUploader(store, BUCKET),
         artifact_writer=TopologyArtifactWriter(store, BUCKET),
         contract_bundle_writer=ContractBundleWriter(store, BUCKET),
-        spec_builder=PythonSpecBuilder(CandidateSpecUploader(store, BUCKET)),
+        spec_builder=PythonSpecBuilder(CandidateSpecUploader(store, BUCKET, objects)),
         dialect=dialect,
         # The benchmark's dialects are the engines the chart names, so the
         # dialect also picks the engine's system relations.

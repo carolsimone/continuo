@@ -107,7 +107,7 @@ func TestCompilePod_RunsTheProjectsCompileCommand(t *testing.T) {
 	b := newDialectTestBuilder(t, customNameDialectYAML)
 	spec := legRecipeOf(t, b, compileLeg, legParams{
 		JobName: "j4", ReleaseID: "rel1", NodeID: "customname", ProjectName: "customname",
-		ImageTag: "v1", ManifestS3URI: "s3://b/customname/rel1/manifest.json",
+		ImageTag: "v1", ManifestS3URI: "s3://b/tenants/default/projects/customname/rel1/manifest.json",
 	})
 	compile := containerNamed(t, spec, "compile")
 	assert.Equal(t, slices.Concat(maskedCommand("/continuo-bin/continuo-dbt"), archiveSteps,
@@ -129,7 +129,7 @@ func TestCompilePod_DefaultsToThePlainDbtCompile(t *testing.T) {
 	b := newDialectTestBuilder(t, "")
 	spec := legRecipeOf(t, b, compileLeg, legParams{
 		JobName: "j5", ReleaseID: "rel1", NodeID: "svc", ProjectName: "svc",
-		ImageTag: "v1", ManifestS3URI: "s3://b/svc/rel1/manifest.json",
+		ImageTag: "v1", ManifestS3URI: "s3://b/tenants/default/projects/svc/rel1/manifest.json",
 	})
 	command := containerNamed(t, spec, "compile").Command
 	// Past mask's separator, then past continuo-dbt's.

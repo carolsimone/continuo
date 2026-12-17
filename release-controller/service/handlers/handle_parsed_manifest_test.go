@@ -1160,7 +1160,7 @@ func TestHandleParseOK_CrossProjectUpstreamInCandidatePromotes(t *testing.T) {
 	// so AdvanceQueue assembles both image tags. Seed svc-b's production pointer BEFORE AdvanceQueue.
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/svc-b/prev/manifest.json", release.Image{Tag: "sha-b"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/tenants/default/projects/svc-b/prev/manifest.json", release.Image{Tag: "sha-b"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	// Simulate the compile leg completing (Compiling → Parsing).
@@ -1240,8 +1240,8 @@ func TestHandleParseOK_DerivesCandidateArtifactURIPerNode(t *testing.T) {
 		got[n.UniqueID] = n.CandidateArtifactURI
 		op[n.UniqueID] = n.ValidationOp
 	}
-	assert.Equal(t, "s3://continuo/svc-a/rA/compiled/model.svc_a.a1.sql", got["a1"])
-	assert.Equal(t, "s3://continuo/candidate-sql/rA/candidate_a2.json", got["a2"])
+	assert.Equal(t, "s3://continuo/tenants/default/projects/svc-a/rA/compiled/model.svc_a.a1.sql", got["a1"])
+	assert.Equal(t, "s3://continuo/tenants/default/candidate-sql/rA/candidate_a2.json", got["a2"])
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromSQL), op["a1"])
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromColumns), op["a2"])
 }
@@ -1341,7 +1341,7 @@ func TestHandleParseOK_UnknownRelease_DropsWithoutPanic(t *testing.T) {
 func TestHandleParsedManifest_ImageTagsComeFromTheArtifact(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/svc-b/prev/manifest.json", release.Image{Tag: "tag-beta"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/tenants/default/projects/svc-b/prev/manifest.json", release.Image{Tag: "tag-beta"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	in := validRelease()
 	in.ImageTag = "tag-alpha"
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
@@ -1409,7 +1409,7 @@ func TestHandleParsedManifest_Bootstrap_PromotesWithoutValidation(t *testing.T) 
 	pointer := store.GetProductionPointer("svc-a")
 	require.NotNil(t, pointer)
 	assert.Equal(t, "rBoot", pointer.ReleaseID())
-	assert.Equal(t, "s3://continuo/svc-a/rBoot/manifest.json", pointer.ManifestS3Key())
+	assert.Equal(t, "s3://continuo/tenants/default/projects/svc-a/rBoot/manifest.json", pointer.ManifestS3Key())
 	assert.Equal(t, release.Image{Tag: "sha-a", Digest: testImageDigest}, pointer.Image())
 }
 

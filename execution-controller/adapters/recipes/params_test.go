@@ -51,7 +51,7 @@ func TestCompileParamsOf_MapsAllFields(t *testing.T) {
 		CandidateArtifactURI: "s3://continuo/svc/orders.sql",
 		ValidationOp:         string(pkg_model.ValidationOpBuildFromSQL),
 		ProdSchema:           "prod_schema",
-		ManifestS3URI:        "s3://continuo/svc/rel123/manifest.json",
+		ManifestS3URI:        "s3://continuo/tenants/default/projects/svc/rel123/manifest.json",
 		ParseProdS3URI:       "s3://continuo/svc/rel123/parse/prod.msgpack",
 		ParseCandidateS3URI:  "s3://continuo/svc/rel123/parse/candidate.msgpack",
 		SourceOverlayURI:     "s3://continuo/svc/rel123/source-overlay.tar.gz",
@@ -68,7 +68,7 @@ func TestCompileParamsOf_MapsAllFields(t *testing.T) {
 	assert.Equal(t, pkg_model.NodeTypeDbtModel, params.NodeType)
 	assert.Equal(t, "abc123", params.ImageTag)
 	assert.Equal(t, teamDigest, params.ImageDigest)
-	assert.Equal(t, "s3://continuo/svc/rel123/manifest.json", params.ManifestS3URI)
+	assert.Equal(t, "s3://continuo/tenants/default/projects/svc/rel123/manifest.json", params.ManifestS3URI)
 	assert.Equal(t, "candidate_rel123", params.CandidateSchema)
 	assert.Equal(t, "s3://continuo/svc/rel123/parse/prod.msgpack", params.ParseProdS3URI)
 	assert.Equal(t, "s3://continuo/svc/rel123/parse/candidate.msgpack", params.ParseCandidateS3URI)

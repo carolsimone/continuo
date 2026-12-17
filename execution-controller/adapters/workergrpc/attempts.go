@@ -532,6 +532,9 @@ func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnect
 		case errors.Is(readErr, io.EOF), errors.Is(readErr, io.ErrUnexpectedEOF):
 			log.Info("Input sent", "bytes", sent, "version", opened.Version)
 			return nil
+		case errors.Is(readErr, ports.ErrFileUnreadable):
+			log.Error("An input does not open with its tenant's key", "bytes", sent, "error", readErr)
+			return status.Errorf(codes.DataLoss, "the file does not open with its tenant's key after %d bytes", sent)
 		case readErr != nil:
 			log.Error("Reading an input for the worker failed", "error", readErr)
 			return status.Error(codes.Unavailable, "execution-controller could not read the file; fetch it again")

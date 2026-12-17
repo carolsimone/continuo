@@ -83,9 +83,9 @@ func TestLegRecipe_EveryTeamImageContainerOfACompileRunsTheImageByDigest(t *test
 	plan, err := testBuilder().LegRecipe(model.ModeCompile, deploy.ValidationJobSpec{
 		JobName: "compile-core-rel-1", ReleaseID: "rel-1", NodeID: "core", ProjectName: "core", ReleaseProject: "core",
 		ImageTag: "abc123", ImageDigest: teamDigest, CandidateSchema: "_candidate_rel_1",
-		ManifestS3URI:       "s3://continuo/core/rel-1/manifest.json",
-		ParseProdS3URI:      "s3://continuo/core/parse-cache/abc123/partial_parse.msgpack",
-		ParseCandidateS3URI: "s3://continuo/core/rel-1/partial_parse.candidate.msgpack",
+		ManifestS3URI:       "s3://continuo/tenants/default/projects/core/rel-1/manifest.json",
+		ParseProdS3URI:      "s3://continuo/tenants/default/projects/core/parse-cache/abc123/partial_parse.msgpack",
+		ParseCandidateS3URI: "s3://continuo/tenants/default/projects/core/rel-1/partial_parse.candidate.msgpack",
 	})
 	require.NoError(t, err)
 

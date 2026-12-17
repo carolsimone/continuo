@@ -327,6 +327,14 @@ trimmed. The Postgres and Redis passwords are read from the file again for
 every new connection, so a rotated file needs no restart. Postgres keeps open
 sessions across a password change.
 
+The install key, `OBJECT_ENCRYPTION_KEY`, is a credential too, handed the same
+way to the four components that encrypt and decrypt the tenants' stored files:
+execution-controller, remediation, agent-remediation and topology-controller.
+The chart generates it in the Secret `<release>-object-encryption`, or
+`objectEncryption.existingSecret` names a Secret you manage; see
+[The install key](continuo/README.md#the-install-key). It is read once, at start,
+and cannot be rotated.
+
 **External Secrets Operator:** an `ExternalSecret` per login that writes the
 Secret the values name:
 
