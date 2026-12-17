@@ -405,7 +405,7 @@ func TestTheAdmissionPolicyRefusesAJobThatBreaksARuleWhoeverCreatesIt(t *testing
 // second longer, or of no second, is refused, by the policy and by the worker
 // alike (a recipe it can follow, recipe.Check, that keeps its rules,
 // rules.Rules.Check).
-func TestTheAdmissionPolicyAndTheWorkerAgreeOnTheLongestDeadline(t *testing.T) {
+func TestTheAdmissionPolicyAndTheWorkerAgreeOnTheDeadlines(t *testing.T) {
 	f := newPolicyFixture(t)
 	longest, err := strconv.Atoi(workerSetting(t, f.ns, "WORKER_MAX_DEADLINE_SECONDS"))
 	require.NoError(t, err)
@@ -762,12 +762,12 @@ func TestTheAdmissionPolicyChecksOnlyTheReleasesNamespace(t *testing.T) {
 
 // A Job keeps the pod template and the deadline it was created with: once a
 // Job the admission policy admitted exists, a change to its deadline, or to
-// its pod template while it is suspended (when Kubernetes lets the
-// scheduling settings, labels and annotations of the template change, an
-// AppArmor annotation among them), is
-// refused whoever makes it, so a worker that is broken cannot take a Job
-// outside the rules after its creation. The worker's own changes, its notes
-// and labels on the Job and its time-to-live, are admitted.
+// its pod template while it is suspended (when Kubernetes lets the scheduling
+// settings, labels and annotations of the template change, an AppArmor
+// annotation among them), is refused whoever makes it, so a worker that is
+// broken cannot take a Job outside the rules after its creation. The worker's
+// own changes, its notes and labels on the Job and its time-to-live, are
+// admitted.
 func TestTheAdmissionPolicyKeepsAJobsPodTemplateAndDeadline(t *testing.T) {
 	f := newPolicyFixture(t)
 	ctx := context.Background()
@@ -811,8 +811,9 @@ func TestTheAdmissionPolicyKeepsAJobsPodTemplateAndDeadline(t *testing.T) {
 // adopts it (k8sjobs.Jobs.Adopt: its label, notes and time-to-live) and notes
 // on it when its record was stored (MarkStored), and the garbage collector
 // takes the finalizer of a foreground deletion off it, since the rules of a
-// creation are not checked again on an update; its deadline still cannot
-// change.
+// creation are not checked again on an update. Its deadline still cannot
+// change, and a deadline of 0 and no deadline, which only a Job created before
+// the policy can have, never become one another.
 func TestTheAdmissionPolicyLetsTheWorkerChangeAJobCreatedBeforeIt(t *testing.T) {
 	ns := apiservertest.Namespace("policy")
 	cfg := apiservertest.WorkerConfig(t, ns, nil, []string{"continuo-job"}, nil)
@@ -821,16 +822,22 @@ func TestTheAdmissionPolicyLetsTheWorkerChangeAJobCreatedBeforeIt(t *testing.T) 
 	admin := apiservertest.Admin(t)
 	ctx := context.Background()
 	labels := map[string]string{"app": "dbt-job", "task-id": "t-1", "attempt": "1"}
-	earlier := dbtRunJob(t, ns, func(j *batchv1.Job) {
-		j.Name = "job-e"
-		j.Labels, j.Annotations = labels, nil
-		j.Spec.Template.Labels = labels
-		j.Spec.Template.Spec.AutomountServiceAccountToken = nil
-		suspended := true
-		j.Spec.Suspend = &suspended
-	})
-	_, err = admin.BatchV1().Jobs(ns).Create(ctx, earlier, metav1.CreateOptions{})
-	require.NoError(t, err, "with no policy yet, an earlier execution-controller creates a Job that breaks the worker's rules")
+	earlier := func(name string, deadline *int64) *batchv1.Job {
+		return dbtRunJob(t, ns, func(j *batchv1.Job) {
+			j.Name = name
+			j.Labels, j.Annotations = labels, nil
+			j.Spec.Template.Labels = labels
+			j.Spec.Template.Spec.AutomountServiceAccountToken = nil
+			j.Spec.ActiveDeadlineSeconds = deadline
+			suspended := true
+			j.Spec.Suspend = &suspended
+		})
+	}
+	zero, hour := int64(0), int64(3600)
+	for _, job := range []*batchv1.Job{earlier("job-e", &hour), earlier("job-zero", &zero), earlier("job-none", nil)} {
+		_, err := admin.BatchV1().Jobs(ns).Create(ctx, job, metav1.CreateOptions{})
+		require.NoError(t, err, "with no policy yet, an earlier execution-controller creates %s, which breaks the worker's rules", job.Name)
+	}
 	policy := installPolicy(t, ns)
 
 	jobs := k8sjobs.New(worker, goldenSettingsIn(t, ns))
@@ -842,9 +849,15 @@ func TestTheAdmissionPolicyLetsTheWorkerChangeAJobCreatedBeforeIt(t *testing.T) 
 		_, err := admin.BatchV1().Jobs(ns).Patch(ctx, "job-e", types.MergePatchType, []byte(patch), metav1.PatchOptions{})
 		require.NoError(t, err, "the finalizer of a foreground deletion comes and goes")
 	}
-	_, err = worker.BatchV1().Jobs(ns).Patch(ctx, "job-e", types.MergePatchType, []byte(`{"spec":{"activeDeadlineSeconds":60}}`), metav1.PatchOptions{})
-	require.Error(t, err, "the worker changes the deadline")
-	assert.Contains(t, err.Error(), policy)
+	for name, patch := range map[string]string{
+		"job-e":    `{"spec":{"activeDeadlineSeconds":60}}`,
+		"job-zero": `{"spec":{"activeDeadlineSeconds":null}}`,
+		"job-none": `{"spec":{"activeDeadlineSeconds":0}}`,
+	} {
+		_, err := worker.BatchV1().Jobs(ns).Patch(ctx, name, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
+		require.Error(t, err, "the worker changes the deadline of %s: %s", name, patch)
+		assert.Contains(t, err.Error(), policy)
+	}
 }
 
 // Every rule of the admission policy but one is a rule of a creation, which
@@ -856,14 +869,50 @@ func TestEveryRuleOfTheAdmissionPolicyNamesTheOperationItChecks(t *testing.T) {
 	updates := 0
 	for i, v := range policy.Spec.Validations {
 		switch {
-		case strings.HasPrefix(v.Expression, "request.operation != 'UPDATE' || ("):
+		case guarded(v.Expression, "request.operation != 'UPDATE' || ("):
 			updates++
 		default:
-			assert.True(t, strings.HasPrefix(v.Expression, "request.operation != 'CREATE' || ("),
-				"validation %d is checked on an update too: %s", i, v.Expression)
+			assert.True(t, guarded(v.Expression, "request.operation != 'CREATE' || ("),
+				"validation %d is not wholly a rule of a creation: %s", i, v.Expression)
 		}
 	}
 	assert.Equal(t, 1, updates, "one rule checks an update")
 	assert.ElementsMatch(t, []admissionv1.OperationType{admissionv1.Create, admissionv1.Update},
 		policy.Spec.MatchConstraints.ResourceRules[0].Operations)
+}
+
+// guarded reports whether the CEL expression is guard followed by the rest of
+// the rule and the parenthesis that closes guard's, at its very end, so the
+// guard covers the whole rule: `guard a)` is guarded, `guard a) || b` is not.
+// Parentheses inside a quoted text do not count.
+func guarded(expression, guard string) bool {
+	rest, ok := strings.CutPrefix(expression, guard)
+	if !ok {
+		return false
+	}
+	depth := 1
+	var quote rune
+	escaped := false
+	for i, r := range rest {
+		switch {
+		case escaped:
+			escaped = false
+		case quote != 0 && r == '\\':
+			escaped = true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '\'' || r == '"':
+			quote = r
+		case r == '(':
+			depth++
+		case r == ')':
+			depth--
+			if depth == 0 {
+				return i == len(rest)-1
+			}
+		}
+	}
+	return false
 }

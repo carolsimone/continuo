@@ -1184,7 +1184,7 @@ admission_upgrade_note='WORKER ADMISSION POLICY'
 helm template continuo "$notes_chart" --kube-version 1.30.0 --is-upgrade --show-only templates/probe.yaml > "${tmp}/notes-upgrade-1.30.txt" \
   || { echo "FAIL: rendering NOTES.txt as an upgrade on Kubernetes 1.30 failed"; exit 1; }
 grep -qxF "$admission_upgrade_note" <(sed 's/^    //' "${tmp}/notes-upgrade-1.30.txt") \
-  && grep -qF 'set worker.admissionPolicy.mode=off.' "${tmp}/notes-upgrade-1.30.txt" \
+  && grep -qF 'A Job another tool of yours creates here' "${tmp}/notes-upgrade-1.30.txt" \
   || { echo "FAIL: the upgrade notes on Kubernetes 1.30 do not say that the admission policy refuses another tool's Job"; exit 1; }
 for notes in install-1.30 upgrade install-off; do
   if sed 's/^    //' "${tmp}/notes-${notes}.txt" | grep -qxF "$admission_upgrade_note"; then

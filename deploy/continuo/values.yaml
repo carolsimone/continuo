@@ -788,7 +788,8 @@ worker:
   # folders with a size limit and Secrets; names a Secret that secretRoles
   # does not map for the project the Job names (the note
   # continuo-worker/project the worker writes; a Job of no project gets no
-  # Secret); has no deadline, or one over recipes.maxDeadlineSeconds; or runs
+  # Secret); has no deadline (or one of 0), or one over
+  # recipes.maxDeadlineSeconds; or runs
   # an image not named by a sha256 digest, or from outside the repositories
   # the worker allows. A Job keeps the pod template and the deadline it was
   # created with: a change to either is refused. The chart's own setup Jobs
