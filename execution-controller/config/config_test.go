@@ -545,3 +545,18 @@ func TestTenantQuotasMatchTheChart(t *testing.T) {
 		minTenantFileStreams, minTenantFileBytesPerSecond, minTenantOutputBytesPerSecond), "_helpers.tpl's quota minimums are execution-controller's")
 	assert.Contains(t, string(helpers), fmt.Sprintf("$max := %d", maxQuota), "_helpers.tpl's quota maximum is execution-controller's")
 }
+
+// The tenants' sealed files are read and written with keys derived from the
+// install key, so the component refuses to start without it, or with a value
+// that is no such key, rather than store a tenant's file plain.
+func TestLoad_RequiresTheInstallKey(t *testing.T) {
+	for _, value := range []string{"", "AQEB"} {
+		setRequiredEnv(t)
+		t.Setenv("OBJECT_ENCRYPTION_KEY", value)
+		t.Setenv("OBJECT_ENCRYPTION_KEY_FILE", "")
+		v := &pkgconfig.Validator{}
+		Load(v)
+		assert.Len(t, v.Missing(), 1, "value %q", value)
+		assert.Contains(t, strings.Join(v.Missing(), ","), "OBJECT_ENCRYPTION_KEY", "value %q", value)
+	}
+}

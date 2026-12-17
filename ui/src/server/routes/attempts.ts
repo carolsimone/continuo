@@ -2,7 +2,7 @@ import { Router, type Response } from 'express';
 import * as grpc from '@grpc/grpc-js';
 import type { LogRead, ReadLogRequest } from '../clients/execution-client';
 import { grpcDetails } from './grpc-status';
-import { storedFileKey, storedFileStatus } from './stored-files';
+import { serveStoredFile } from './stored-files';
 
 // MAX_ATTEMPT is the largest attempt number the log route reads.
 const MAX_ATTEMPT = 2147483647;
@@ -41,22 +41,7 @@ export function createAttemptsRouter(
   // GET /api/attempts/:id/logs?key= — continuo's copy of a failed attempt's
   // log, at the S3 key or address the attempt reports (log_s3_key), read
   // through execution-controller, which opens it with its tenant's key.
-  router.get('/:id/logs', async (req, res) => {
-    const key = req.query.key as string;
-    if (!key) {
-      return res.status(400).json({ error: 'key query param is required' });
-    }
-    if (!readStoredFile) {
-      return res.status(503).json({ error: 'execution-controller is not configured' });
-    }
-    try {
-      const content = await readStoredFile(storedFileKey(key));
-      res.setHeader('Content-Type', 'text/plain');
-      res.send(content);
-    } catch (err: any) {
-      res.status(storedFileStatus(err?.code)).json({ error: 'Failed to fetch log from storage' });
-    }
-  });
+  router.get('/:id/logs', serveStoredFile(readStoredFile));
 
   // GET /api/attempts/:taskId/:attempt/log — the full log of a production
   // attempt continuo keeps no copy of, a succeeded one's, by its task and

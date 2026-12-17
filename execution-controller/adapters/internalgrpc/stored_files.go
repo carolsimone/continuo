@@ -10,7 +10,6 @@ import (
 
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
-	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 )
 
 // storedFileChunkBytes is the most bytes of a stored file one message
@@ -42,6 +41,9 @@ func (s *Server) ReadStoredFile(req *executionv1.ReadStoredFileRequest, stream e
 		return status.Errorf(codes.NotFound, "no file is stored at %s", key)
 	case errors.Is(err, ports.ErrFileLocationInvalid):
 		return status.Errorf(codes.InvalidArgument, "%s names no object", key)
+	case errors.Is(err, ports.ErrFileUnreadable):
+		s.logger.Error("A stored file does not open with its tenant's key", "key", key, "error", err)
+		return status.Errorf(codes.DataLoss, "%s does not open with its tenant's key", key)
 	case err != nil:
 		s.logger.Error("Opening a stored file for the ui failed", "key", key, "error", err)
 		return status.Error(codes.Unavailable, "execution-controller could not read the file; read it again")
@@ -58,7 +60,7 @@ func (s *Server) ReadStoredFile(req *executionv1.ReadStoredFileRequest, stream e
 		switch {
 		case errors.Is(readErr, io.EOF), errors.Is(readErr, io.ErrUnexpectedEOF):
 			return nil
-		case errors.Is(readErr, sealed.ErrUnreadable):
+		case errors.Is(readErr, ports.ErrFileUnreadable):
 			s.logger.Error("A stored file does not open with its tenant's key", "key", key, "error", readErr)
 			return status.Errorf(codes.DataLoss, "%s does not open with its tenant's key", key)
 		case readErr != nil:

@@ -921,8 +921,6 @@ services:
     depends_on:
       run-controller:
         condition: service_started
-      minio-init:
-        condition: service_completed_successfully
       release-controller:
         condition: service_started
       stub-github:
@@ -932,11 +930,6 @@ services:
       - CATALOG_GRPC_ADDR=catalog:50052
       - PORT=8090
       - NODE_ENV=production
-      - S3_ENDPOINT_URL=http://minio:9000
-      - S3_BUCKET=continuo
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - AWS_DEFAULT_REGION=us-east-1
       - RELEASE_CONTROLLER_URL=http://release-controller:8088
       - AUTH_MODE=dev
       - AGENT_CHAT_GRPC_ADDR=agent-chat:50053
@@ -979,8 +972,6 @@ services:
         condition: service_started
       dex:
         condition: service_started
-      minio-init:
-        condition: service_completed_successfully
       release-controller:
         condition: service_started
       stub-github:
@@ -990,11 +981,6 @@ services:
       - CATALOG_GRPC_ADDR=catalog:50052
       - PORT=8090
       - NODE_ENV=production
-      - S3_ENDPOINT_URL=http://minio:9000
-      - S3_BUCKET=continuo
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - AWS_DEFAULT_REGION=us-east-1
       - RELEASE_CONTROLLER_URL=http://release-controller:8088
       - AUTH_MODE=oidc
       - AUTH_OIDC_ISSUER_URL=http://dex:5556/dex

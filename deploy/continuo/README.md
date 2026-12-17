@@ -300,9 +300,10 @@ project's manifests, compiled code, compile extras, parse caches and fix
 overlays (`projects/`), the seed check files (`seed-checks/`) and the Python
 validation specs (`candidate-sql/`). Each file is sealed with AES-256-GCM under
 a key derived from its tenant's key, which is derived from one install key. A
-read of the bucket alone shows no tenant's logs or code. A Python project's
-`odcs-bundle.json` and the ontology file your CI uploads, the topology
-artifacts, contract bundles and backups are not encrypted.
+read of the bucket alone shows the content of none of these files. A Python
+project's `odcs-bundle.json` and the ontology file your CI uploads, the code
+bundles (`code-bundles/`), the topology artifacts, contract bundles and
+backups are not encrypted.
 
 - **Generated and kept.** With `objectEncryption.existingSecret` empty (the
   default), the chart generates a random key of 32 bytes on the first install, in

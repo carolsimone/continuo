@@ -18,14 +18,14 @@ import (
 // Root is the folder that holds every tenant's folder.
 const Root = "tenants/"
 
-// projects is the folder, in a tenant's folder, of its projects' files.
-const projects = "projects/"
+// ProjectsFolder is the folder, in a tenant's folder, of its projects' files.
+const ProjectsFolder = "projects"
 
 // sealedFolders are the folders, in a tenant's folder, whose files are kept
 // sealed: the failed-log copies, the run results, the files of the tenant's
 // projects (manifests, compile extras, compiled code, parse caches, source
 // overlays), the seed check files and the Python candidate specs.
-var sealedFolders = []string{"logs", "run-results", "projects", "seed-checks", "candidate-sql"}
+var sealedFolders = []string{"logs", "run-results", ProjectsFolder, "seed-checks", "candidate-sql"}
 
 // ErrNotATenantKey is the error of a key in no tenant's folder.
 var ErrNotATenantKey = errors.New("the key is in no tenant's folder")
@@ -39,7 +39,7 @@ func Key(tenant, rest string) string {
 // ProjectKey is the key of the file at rest in the folder of tenant's
 // projects, rest starting with the project: tenants/<tenant>/projects/<rest>.
 func ProjectKey(tenant, rest string) string {
-	return Key(tenant, projects+rest)
+	return Key(tenant, ProjectsFolder+"/"+rest)
 }
 
 // TenantOf is the tenant whose folder key is in: key is

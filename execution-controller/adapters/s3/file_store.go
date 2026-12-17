@@ -13,6 +13,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 )
 
 // FileObjects is the object store roles FileStore uses.
@@ -94,6 +95,8 @@ func (s *FileStore) Version(ctx context.Context, location string) (string, int64
 		return "", 0, "", fmt.Errorf("%w: %s", ports.ErrFileNotStored, location)
 	case errors.Is(err, objectstore.ErrInvalidRef):
 		return "", 0, "", fmt.Errorf("%w: %s", ports.ErrFileLocationInvalid, location)
+	case errors.Is(err, sealed.ErrUnreadable):
+		return "", 0, "", fmt.Errorf("%w: %s: %v", ports.ErrFileUnreadable, location, err)
 	}
 	if err != nil {
 		return "", 0, "", err
@@ -111,7 +114,25 @@ func (s *FileStore) Open(ctx context.Context, location string) (io.ReadCloser, e
 	if errors.Is(err, objectstore.ErrNotFound) {
 		return nil, fmt.Errorf("%w: %s", ports.ErrFileNotStored, location)
 	}
-	return body, err
+	if err != nil {
+		return nil, err
+	}
+	return &openedFile{ReadCloser: body, location: location}, nil
+}
+
+// openedFile is the body of a stored file, whose read of a part that does
+// not open with the tenant's key fails with ports.ErrFileUnreadable.
+type openedFile struct {
+	io.ReadCloser
+	location string
+}
+
+func (f *openedFile) Read(p []byte) (int, error) {
+	n, err := f.ReadCloser.Read(p)
+	if errors.Is(err, sealed.ErrUnreadable) {
+		return n, fmt.Errorf("%w: %s: %v", ports.ErrFileUnreadable, f.location, err)
+	}
+	return n, err
 }
 
 // Write implements ports.FileStore with one streamed upload, its stamp in

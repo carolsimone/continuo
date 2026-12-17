@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strings"
 
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/tenantfiles"
@@ -46,6 +47,19 @@ var (
 	_ objectstore.PrefixDeleter = (*Store)(nil)
 )
 
+// sealing reports whether the object at key is kept sealed. A key in the
+// folder of every tenant's folder that names no tenant, such as
+// tenants//logs/x.log, is tenantfiles.ErrNotATenantKey: a file meant for a
+// tenant's sealed folder is never kept plain for want of its tenant.
+func sealing(key string) (bool, error) {
+	if strings.HasPrefix(key, tenantfiles.Root) {
+		if _, err := tenantfiles.TenantOf(key); err != nil {
+			return false, err
+		}
+	}
+	return tenantfiles.Sealed(key), nil
+}
+
 // NewStore returns the Store that seals into inner with keys.
 func NewStore(inner Inner, keys *Keys) *Store {
 	return &Store{inner: inner, keys: keys}
@@ -54,7 +68,11 @@ func NewStore(inner Inner, keys *Keys) *Store {
 // Get implements objectstore.Reader: the plaintext of the object at ref,
 // objectstore.ErrTooLarge when it is over maxBytes.
 func (s *Store) Get(ctx context.Context, ref objectstore.Ref, maxBytes int64) ([]byte, error) {
-	if !tenantfiles.Sealed(ref.Key) {
+	sealed, err := sealing(ref.Key)
+	if err != nil {
+		return nil, err
+	}
+	if !sealed {
 		return s.inner.Get(ctx, ref, maxBytes)
 	}
 	limit := int64(math.MaxInt64 - 1)
@@ -82,7 +100,11 @@ func (s *Store) Get(ctx context.Context, ref objectstore.Ref, maxBytes int64) ([
 // Put implements objectstore.Writer: it stores body, sealed in a sealed
 // folder, its write options (the metadata) as they are.
 func (s *Store) Put(ctx context.Context, ref objectstore.Ref, body []byte, contentType string, opts ...objectstore.WriteOption) error {
-	if !tenantfiles.Sealed(ref.Key) {
+	sealed, err := sealing(ref.Key)
+	if err != nil {
+		return err
+	}
+	if !sealed {
 		return s.inner.Put(ctx, ref, body, contentType, opts...)
 	}
 	var buf bytes.Buffer
@@ -104,7 +126,11 @@ func (s *Store) Put(ctx context.Context, ref objectstore.Ref, body []byte, conte
 // plaintext, which, in a sealed folder, fails with ErrUnreadable at the first
 // segment that does not open; Close closes the object's stream.
 func (s *Store) GetStream(ctx context.Context, ref objectstore.Ref) (io.ReadCloser, error) {
-	if !tenantfiles.Sealed(ref.Key) {
+	sealed, err := sealing(ref.Key)
+	if err != nil {
+		return nil, err
+	}
+	if !sealed {
 		return s.inner.GetStream(ctx, ref)
 	}
 	body, err := s.inner.GetStream(ctx, ref)
@@ -126,7 +152,11 @@ func (s *Store) GetStream(ctx context.Context, ref objectstore.Ref) (io.ReadClos
 // written is sealed as it goes, and Close writes the last segment and
 // completes the object.
 func (s *Store) OpenWriter(ctx context.Context, ref objectstore.Ref, contentType string, opts ...objectstore.WriteOption) (objectstore.ObjectWriter, error) {
-	if !tenantfiles.Sealed(ref.Key) {
+	sealed, err := sealing(ref.Key)
+	if err != nil {
+		return nil, err
+	}
+	if !sealed {
 		return s.inner.OpenWriter(ctx, ref, contentType, opts...)
 	}
 	object, err := s.inner.OpenWriter(ctx, ref, contentType, opts...)
@@ -177,7 +207,11 @@ func (w *sealingWriter) Abort() error {
 // Stat implements objectstore.Stater: the object's version and metadata, and
 // its plaintext size.
 func (s *Store) Stat(ctx context.Context, ref objectstore.Ref) (objectstore.Version, error) {
-	if !tenantfiles.Sealed(ref.Key) {
+	sealed, err := sealing(ref.Key)
+	if err != nil {
+		return objectstore.Version{}, err
+	}
+	if !sealed {
 		return s.inner.Stat(ctx, ref)
 	}
 	v, err := s.inner.Stat(ctx, ref)

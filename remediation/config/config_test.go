@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
@@ -82,4 +83,19 @@ func TestLoad_ReadsTheRedisPasswordFile(t *testing.T) {
 	v = &pkgconfig.Validator{}
 	Load(v)
 	assert.Contains(t, v.Missing(), "REDIS_PASSWORD")
+}
+
+// The tenants' sealed files are read and written with keys derived from the
+// install key, so the component refuses to start without it, or with a value
+// that is no such key, rather than store a tenant's file plain.
+func TestLoad_RequiresTheInstallKey(t *testing.T) {
+	for _, value := range []string{"", "AQEB"} {
+		setRequiredEnv(t)
+		t.Setenv("OBJECT_ENCRYPTION_KEY", value)
+		t.Setenv("OBJECT_ENCRYPTION_KEY_FILE", "")
+		v := &pkgconfig.Validator{}
+		Load(v)
+		assert.Len(t, v.Missing(), 1, "value %q", value)
+		assert.Contains(t, strings.Join(v.Missing(), ","), "OBJECT_ENCRYPTION_KEY", "value %q", value)
+	}
 }

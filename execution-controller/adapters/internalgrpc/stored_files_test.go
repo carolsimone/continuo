@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,7 +51,9 @@ func newStoredFilesPort(t *testing.T) *storedFilesPort {
 // read is the file the port sends for key, or the call's error.
 func (p *storedFilesPort) read(t *testing.T, key string) ([]byte, error) {
 	t.Helper()
-	stream, err := p.client.ReadStoredFile(context.Background(), &executionv1.ReadStoredFileRequest{Key: key})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stream, err := p.client.ReadStoredFile(ctx, &executionv1.ReadStoredFileRequest{Key: key})
 	require.NoError(t, err)
 	var got []byte
 	for {

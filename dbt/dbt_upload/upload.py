@@ -252,6 +252,7 @@ def upload_projects(
 
     Returns (succeeded_dirs, failed_dirs).
     """
+    objects = objects_from_env()
     s3_client = boto3.client(
         "s3",
         endpoint_url=target_config["endpoint_url"],
@@ -261,7 +262,6 @@ def upload_projects(
     )
 
     bucket = target_config["bucket"]
-    objects = objects_from_env()
 
     succeeded: list[str] = []
     failed: list[str] = []

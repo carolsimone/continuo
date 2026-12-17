@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     p_upload.add_argument(
         "--release-id",
         default="",
-        help="Release ID for canonical S3 key <project>/<release_id>/manifest.json (required)",
+        help="Release ID for the S3 key tenants/default/projects/<project>/<release_id>/manifest.json (required)",
     )
 
     # -- load --
@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     p_load.add_argument(
         "--release-id",
         default="",
-        help="Release ID for canonical S3 key <project>/<release_id>/manifest.json (required)",
+        help="Release ID for the S3 key tenants/default/projects/<project>/<release_id>/manifest.json (required)",
     )
 
     args = parser.parse_args(argv)

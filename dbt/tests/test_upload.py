@@ -624,16 +624,13 @@ def test_upload_compiled_code_fails_when_a_member_cannot_be_stored(s3, build_roo
 
 def test_the_baseline_is_not_written_without_the_install_key(tmp_path, monkeypatch, build_root):
     """Every file the baseline writes sits in the default tenant's sealed folder,
-    so without OBJECT_ENCRYPTION_KEY nothing is written."""
-    from unittest.mock import MagicMock, patch
+    so without OBJECT_ENCRYPTION_KEY the loader stops before it reaches storage:
+    the endpoint below takes no connection, and the error is the key's."""
     from dbt_upload.upload import upload_projects
 
     monkeypatch.delenv("OBJECT_ENCRYPTION_KEY", raising=False)
-    mock_s3 = MagicMock()
-    with patch("dbt_upload.upload.boto3.client", return_value=mock_s3), \
-            pytest.raises(ValueError, match="OBJECT_ENCRYPTION_KEY"):
+    with pytest.raises(ValueError, match="OBJECT_ENCRYPTION_KEY"):
         upload_projects([str(tmp_path / "service-1")], {
-            "endpoint_url": "http://minio:9000", "access_key_id": "test",
+            "endpoint_url": "http://127.0.0.1:9", "access_key_id": "test",
             "secret_access_key": "test", "region": "us-east-1", "bucket": "continuo",
         }, release_id="rel")
-    mock_s3.put_object.assert_not_called()

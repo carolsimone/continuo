@@ -14,6 +14,7 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
+	"github.com/carolsimone/continuo/pkg/tenantfiles"
 )
 
 // runStoreContract holds a sealed.Store over the store newInner returns to
@@ -169,6 +170,21 @@ func runStoreContract(t *testing.T, newInner func(t *testing.T) sealed.Inner) {
 			require.NoError(t, err)
 			assert.Equal(t, body, raw)
 		}
+	})
+
+	t.Run("a key in the tenants' folder that names no tenant is refused", func(t *testing.T) {
+		store, _, dir := setup(t)
+		key := "tenants//logs/task-executions/" + strings.TrimPrefix(dir, "tenants/acme/projects/") + "d1.log"
+		ref := objectstore.Ref{Key: key}
+		require.ErrorIs(t, store.Put(ctx, ref, []byte("a log"), "text/plain"), tenantfiles.ErrNotATenantKey)
+		_, err := store.OpenWriter(ctx, ref, "text/plain")
+		require.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
+		_, err = store.Get(ctx, ref, 1<<20)
+		require.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
+		_, err = store.GetStream(ctx, ref)
+		require.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
+		_, err = store.Stat(ctx, ref)
+		require.ErrorIs(t, err, tenantfiles.ErrNotATenantKey)
 	})
 
 	t.Run("delete and delete by prefix remove sealed objects", func(t *testing.T) {

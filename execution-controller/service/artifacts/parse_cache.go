@@ -101,7 +101,7 @@ func CompiledCodeStampName(project, releaseID string) recipe.StampName {
 func CompiledSQLStampName(uri string) (recipe.StampName, error) {
 	key, ok := strings.CutPrefix(uri, "s3://")
 	parts := strings.Split(key, "/")
-	if !ok || len(parts) != 8 || parts[1]+"/" != tenantfiles.Root || parts[3] != "projects" || parts[6] != CompiledFolder ||
+	if !ok || len(parts) != 8 || parts[1]+"/" != tenantfiles.Root || parts[3] != tenantfiles.ProjectsFolder || parts[6] != CompiledFolder ||
 		slices.Contains(parts, "") {
 		return recipe.StampName{}, fmt.Errorf("%q is no place of a node's compiled SQL, s3://<bucket>/%s<tenant>/projects/<project>/<release_id>/%s/<file>",
 			uri, tenantfiles.Root, CompiledFolder)

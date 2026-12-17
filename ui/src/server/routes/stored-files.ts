@@ -1,4 +1,5 @@
 import * as grpc from '@grpc/grpc-js';
+import type { Request, Response } from 'express';
 
 // storedFileKey is the key in continuo's bucket of raw, a key or its
 // s3://<bucket>/ address: execution-controller's ReadStoredFile takes a key.
@@ -20,4 +21,24 @@ export function storedFileStatus(code: number | undefined): number {
     default:
       return 502;
   }
+}
+
+// serveStoredFile answers GET ...?key= with the text of the file continuo
+// stores at the key (a key or its s3:// address), read through
+// execution-controller's ReadStoredFile (readStoredFile), which opens a file of
+// a tenant's sealed folder with the tenant's key: no key is 400, no
+// readStoredFile 503, and a failed read the status storedFileStatus gives.
+export function serveStoredFile(readStoredFile?: (key: string) => Promise<string>) {
+  return async (req: Request, res: Response) => {
+    const key = (req.query.key as string) || '';
+    if (!key) return res.status(400).json({ error: 'key query param is required' });
+    if (!readStoredFile) return res.status(503).json({ error: 'execution-controller is not configured' });
+    try {
+      const content = await readStoredFile(storedFileKey(key));
+      res.setHeader('Content-Type', 'text/plain');
+      res.send(content);
+    } catch (err: any) {
+      res.status(storedFileStatus(err?.code)).json({ error: 'Failed to fetch log from storage' });
+    }
+  };
 }
