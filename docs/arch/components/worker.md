@@ -245,7 +245,7 @@ The attempt owner (`service/attempts.Owner`) runs every attempt from its Run int
    The worker judges the attempt it follows `stopped` (text: execution-controller asked the worker to stop the attempt), notes it and deletes its Job, then waits, reading the watch's copy of the Job every 500 milliseconds, until no pod of the attempt can run again, which a live read confirms, however long that takes (it logs every 60 seconds that it still waits), before it acts on the next intent, so a Run numbered after a Stop never starts work beside a pod the Stop is still ending.
    The attempt then ends through the normal path, and its exit record says `stopped`.
    An attempt whose container already ended before the Stop reached the worker, by a live read (the main container exited, an init container failed, or the Job finished: `attempt.Observation.Decided`), is not judged and its Job is not deleted: it keeps its own result, and the worker still waits until no pod of it can run.
-   An attempt the worker already ended itself, whose Delete went through or is under way, keeps the word it judged, and its Job is not noted or deleted again: the Stop waits for its pods.
+   An attempt the worker already ended itself keeps the word it judged, and the Stop waits for its pods: a Job whose Delete went through is not noted or deleted again, and one whose Delete is under way is left to that Delete.
    A note or a Delete of the Stop that failed is tried again at each read of its wait, on a live read, as at a check.
    An attempt whose record is sealed has it sent again.
    An attempt the worker does not follow is looked up in Kubernetes (the Jobs are listed until Kubernetes answers): a Job that exists after all is followed and stopped, one whose record is sealed has the record sent, and an attempt of which Kubernetes holds nothing needs nothing, so only the worker's "done up to" moves.
@@ -539,7 +539,7 @@ The lines of a Run (`recipe_received`, `run_sent_again`, `recipe_accepted`, `rec
 | `job_found` | the worker, at start, found a Job of its own whose record is not sealed and follows it: one an earlier worker created, or one a stop's cut creation left in Kubernetes | none |
 | `job_creation_cut` | the worker stopped while it tried to create a Run's Job: Kubernetes may have saved it, and the restarted worker then follows it; the Run is left unanswered and sent again | none |
 | `job_not_created` | a Run's recipe passed the rules but no Job was created | `why`: `name_taken` or `launch_failed`, the record's ending |
-| `job_deleted` | the worker deleted a Job, one line per Job | `why`: the `worker_ending` word it judged the Job by (such as `stopped` or `image_pull_failed`), or `debugging_window_passed` for a Job whose exit record was stored `JOB_TTL_SECONDS` ago |
+| `job_deleted` | the worker deleted a Job | `why`: the `worker_ending` word it judged the Job by (such as `stopped` or `image_pull_failed`), or `debugging_window_passed` for a Job whose exit record was stored `JOB_TTL_SECONDS` ago |
 
 ## Metrics
 

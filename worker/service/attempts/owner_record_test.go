@@ -158,8 +158,9 @@ func TestEveryDeletedJobHasItsLineInTheLocalRecord(t *testing.T) {
 }
 
 // A Job is deleted once, with one job_deleted line, when a Stop judges it while
-// the owner's checks read it: a check that finds the Job judged and standing
-// while the Stop notes its judgement on it leaves the deletion to the Stop.
+// the owner's checks read it: of the Stop and a check that finds the Job
+// judged and standing, the one that starts deleting first deletes it, and the
+// other leaves it.
 func TestAJobAStopDeletesIsDeletedOnceWhileChecksReadIt(t *testing.T) {
 	jobs := newFakeJobs()
 	r := start(t, jobs)
@@ -170,14 +171,17 @@ func TestAJobAStopDeletesIsDeletedOnceWhileChecksReadIt(t *testing.T) {
 	select {
 	case <-held:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the Stop never noted its judgement on the Job")
+		t.Fatal("no one noted the judgement on the Job")
 	}
 	// Ten checks (Check is 10ms) read the judged Job, still standing, while
-	// the Stop's note waits.
+	// the first note waits.
 	time.Sleep(100 * time.Millisecond)
 	close(release)
 	require.Eventually(t, func() bool { return r.owner.DoneUpTo() == 2 }, 5*time.Second, 10*time.Millisecond,
 		"the Stop settles once the Job is gone")
+	// The checks send the exit record once the Job is gone, after any
+	// deletion they started.
+	assert.Equal(t, pkgmodel.WorkerEndingStopped, r.nextExit(t).Ending)
 
 	jobs.mu.Lock()
 	deletes := jobs.jobs["job-1"].deletes
