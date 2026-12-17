@@ -320,7 +320,8 @@ for continuo.assertOutsideApiPrefix. */}}
 {{- $names | toJson -}}
 {{- end -}}
 
-{{/* Fails the render on the first name, in setting order, inside the reserved
+{{/* Fails the render on the first name, in the setting names' alphabetical
+order, inside the reserved
 "continuo-api-" prefix: a python-api node's data contract may name any Secret
 that starts with it (secret_ref), which the worker attaches to the node's pod
 when its project's api_secret role lists it, so a Secret the chart is told to

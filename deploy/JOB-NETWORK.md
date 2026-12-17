@@ -9,14 +9,13 @@ business with: not the Kubernetes API server, not the cloud's metadata service
 (which hands out the node's cloud credentials), not continuo's own components.
 
 With `networkPolicy.enabled` (the default) the chart installs the policy, and
-the worker proves at start-up that your cluster enforces it. Both charts that
-install the worker install the same policy: `continuo`, beside the control
-plane, and `continuo-worker`, the worker alone in your own cluster
-([its guide](continuo-worker/README.md)); what differs between them is said
-where it applies. Until it does, the
-worker takes no work. This guide says what a Job pod reaches, how to list your
-warehouse, what the worker's check reports, and what to do on a cluster whose
-network plugin enforces no NetworkPolicy.
+the worker proves at start-up that your cluster enforces it. Until it does, the
+worker takes no work. Both charts that install the worker install the same
+policy: `continuo`, beside the control plane, and `continuo-worker`, the
+worker alone in your own cluster ([its guide](continuo-worker/README.md));
+what differs between them is said where it applies. This guide says what a
+Job pod reaches, how to list your warehouse, what the worker's check reports,
+and what to do on a cluster whose network plugin enforces no NetworkPolicy.
 
 ## What a Job pod reaches
 

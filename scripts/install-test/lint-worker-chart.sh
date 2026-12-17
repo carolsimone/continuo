@@ -142,6 +142,7 @@ refuse "networkPolicy.jobs.destinations is empty" --kube-version "$KUBE_VERSION"
 refuse "lies inside 169.254.0.0/16" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set-json 'networkPolicy.jobs.destinations=[{"cidr":"169.254.169.254/32","ports":[80]}]'
 refuse "worker.admissionPolicy.mode is on, and the cluster runs Kubernetes v1.29.0" --kube-version 1.29.0 -f "$EXAMPLE" --set worker.admissionPolicy.mode=on
 refuse 'worker.jobServiceAccount.name="worker"' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.jobServiceAccount.name=worker
+refuse 'worker.jobServiceAccount.name="default" names the namespace'"'"'s default ServiceAccount' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.jobServiceAccount.name=default
 refuse 'worker.logBucket.existingSecret="continuo-api-logs" is inside the reserved "continuo-api-" prefix' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.logBucket.existingSecret=continuo-api-logs
 refuse 'is inside the reserved "continuo-api-" prefix' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set fullnameOverride=continuo-api-x
 refuse "/worker/jobTTLMinutes': minimum: got 0, want 1" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.jobTTLMinutes=0

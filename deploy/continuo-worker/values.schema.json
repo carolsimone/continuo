@@ -149,7 +149,7 @@
         "imageTag": {
           "type": "string",
           "minLength": 1,
-          "description": "Tag of the control plane's continuo-python-runtime-<engine> image, \"vX.Y.Z\" or \"vX.Y.Z@sha256:<digest>\"; unset, continuo.validation.image (charts/continuo-lib) uses the chart's default."
+          "description": "Tag of the continuo-python-runtime-<engine> image, as the control plane names it: \"vX.Y.Z\" or \"vX.Y.Z@sha256:<digest>\"; the worker's start-up checks and the Jobs of its recipes run it in this cluster. Unset, continuo.validation.image (charts/continuo-lib) uses the chart's default."
         }
       }
     },

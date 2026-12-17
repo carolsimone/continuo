@@ -809,7 +809,8 @@ spec:
 metrics.scrapeNamespaceSelector names to the metrics port of every component
 the chart serves metrics from (continuo.metrics.components, which each chart
 defines: the worker alone in continuo-worker), and to no other port. Empty
-while the selector is: the chart then admits no scraper. */}}
+while the selector is: with networkPolicy.enabled the chart then admits no
+scraper. */}}
 {{- define "continuo.objects.metricsScrape" -}}
 {{- with (.Values.metrics | default dict).scrapeNamespaceSelector -}}
 # Admits the namespaces metrics.scrapeNamespaceSelector names to the metrics
