@@ -493,7 +493,7 @@ func TestTopologyRepository_PruneReleases(t *testing.T) {
 		runID := uuid.New()
 		_, err := db.Exec(`
 			INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at, release_id)
-			VALUES ($5, $1, $2, $3, now(), $4)`, runID, "prune-"+runID.String()[:8], status, id(name), tenant)
+			VALUES ($5, $1, $2, $3, $6::timestamptz, $4)`, runID, "prune-"+runID.String()[:8], status, id(name), tenant, time.Now())
 		require.NoError(t, err)
 		t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM runs WHERE run_id = $1`, runID) })
 	}

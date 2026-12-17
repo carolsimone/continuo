@@ -52,7 +52,7 @@ func TestTopologyRetention_PrunesOnlyOldUnreferencedReleases(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec(`
 		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at, kind, release_id)
-		VALUES ($2, $1, 'promote-seed-retained', 'running', now(), 'promote_seed', 'rel-referenced')`, uuid.New(), tenant)
+		VALUES ($2, $1, 'promote-seed-retained', 'running', $3::timestamptz, 'promote_seed', 'rel-referenced')`, uuid.New(), tenant, time.Now())
 	require.NoError(t, err)
 
 	pruned, err := topologyretention.NewPruner(factory, logger).Prune(ctx, 7*24*time.Hour, 1000)

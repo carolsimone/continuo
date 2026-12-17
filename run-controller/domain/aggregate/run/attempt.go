@@ -55,10 +55,11 @@ type Attempt struct {
 	FailureClass  *string
 	FailureReason *string
 
-	// DispatchedAt is when the attempt was dispatched. Attempt 0 takes the
-	// task's dispatch time, which run-controller's own clock stamped when it dispatched
-	// the task. A later attempt, or attempt 0 of a task with no dispatch
-	// time, is nil until it is first saved, when the database clock stamps it.
+	// DispatchedAt is when the attempt was dispatched, on run-controller's
+	// clock: attempt 0 takes the task's dispatch time, a retry the time of the
+	// report that failed the attempt before it, and the attempt 0 a refusal
+	// stores, never dispatched, the time of the refusal. Every new attempt
+	// carries it; the database stamps none.
 	DispatchedAt *time.Time
 	QueuedAt     *time.Time
 	StartedAt    *time.Time
@@ -76,9 +77,10 @@ type Attempt struct {
 	// warehouse; nil when the attempt reported none.
 	DependentsCheck *seedreload.Findings
 
-	// NextCheckIn is when, from now on the database clock, run-controller next asks
-	// execution-controller about the attempt; zero when saving it leaves the
-	// stored next check as it is. A final attempt is never asked about.
+	// NextCheckIn is how long after the save, on run-controller's clock,
+	// run-controller next asks execution-controller about the attempt; zero
+	// when saving it leaves the stored next check as it is. A final attempt is
+	// never asked about.
 	NextCheckIn time.Duration
 
 	// Timeout is how long the attempt's container may run, decided once, at

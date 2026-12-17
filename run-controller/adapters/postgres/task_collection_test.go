@@ -181,7 +181,7 @@ func TestTaskCollection_StoresTheDispatchSpecAndReadsItBack(t *testing.T) {
 		require.NoError(t, tasks.AddAttempts(ctx, []run.Attempt{{TaskID: seed.TaskID, Number: 0, JobName: seed.JobName,
 			Status: run.AttemptDispatched, DispatchedAt: &now}}))
 	})
-	_, err = db.Exec(`UPDATE task_attempts SET next_check_at = now() - interval '1 second' WHERE task_id = $1`, seed.TaskID)
+	_, err = db.Exec(`UPDATE task_attempts SET next_check_at = $2::timestamptz - interval '1 second' WHERE task_id = $1`, seed.TaskID, time.Now())
 	require.NoError(t, err)
 
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
@@ -190,7 +190,7 @@ func TestTaskCollection_StoresTheDispatchSpecAndReadsItBack(t *testing.T) {
 		require.True(t, found)
 		assert.Equal(t, seedSpec, state.Spec, "a retry or a grant of the seed reads its spec")
 
-		q, found, err := u.Attempts().LockQuestion(ctx, repository.AttemptKey{TenantID: tenant, TaskID: seed.TaskID, Attempt: 0})
+		q, found, err := u.Attempts().LockQuestion(ctx, repository.AttemptKey{TenantID: tenant, TaskID: seed.TaskID, Attempt: 0}, u.Clock().Now())
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, seedSpec, q.Spec, "a question about the seed's attempt carries its spec")

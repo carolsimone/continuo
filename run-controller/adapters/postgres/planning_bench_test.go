@@ -142,8 +142,8 @@ func BenchmarkReconcileDue(b *testing.B) {
 	r := startScheduleRun(b, db, tenant, dag2000.schedule(), model.OperationRun)
 	_, err := db.Exec(`
 		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at, next_check_at)
-		SELECT tenant_id, task_id, 0, job_name, 'dispatched', now(), now() FROM tasks WHERE run_id = $1
-		ON CONFLICT (tenant_id, task_id, attempt) DO NOTHING`, r.RunID())
+		SELECT tenant_id, task_id, 0, job_name, 'dispatched', $2::timestamptz, $2::timestamptz FROM tasks WHERE run_id = $1
+		ON CONFLICT (tenant_id, task_id, attempt) DO NOTHING`, r.RunID(), time.Now())
 	require.NoError(b, err)
 	_, err = db.Exec(`UPDATE tasks SET status = 'dispatched', dispatched_at = coalesce(dispatched_at, now())
 		WHERE run_id = $1`, r.RunID())
@@ -154,8 +154,8 @@ func BenchmarkReconcileDue(b *testing.B) {
 	for range b.N {
 		b.StopTimer()
 		_, err := db.Exec(`
-			UPDATE task_attempts a SET next_check_at = now() - interval '1 second'
-			FROM tasks t WHERE a.task_id = t.task_id AND t.run_id = $1`, r.RunID())
+			UPDATE task_attempts a SET next_check_at = $2::timestamptz - interval '1 second'
+			FROM tasks t WHERE a.task_id = t.task_id AND t.run_id = $1`, r.RunID(), time.Now())
 		require.NoError(b, err)
 		_, err = db.Exec(`DELETE FROM run_controller_outbox WHERE aggregate_id = $1`, r.RunID())
 		require.NoError(b, err)
@@ -202,8 +202,8 @@ func restoreRun(tb testing.TB, db *sqlx.DB, runID uuid.UUID) {
 	require.NoError(tb, err)
 	_, err = db.Exec(`
 		UPDATE task_attempts a SET status = 'dispatched', finished_at = NULL, failure_class = NULL, failure_reason = NULL,
-		       next_check_at = now() + interval '5 minutes', last_report_at = NULL
-		FROM tasks t WHERE a.task_id = t.task_id AND t.run_id = $1`, runID)
+		       next_check_at = $2::timestamptz + interval '5 minutes', last_report_at = NULL
+		FROM tasks t WHERE a.task_id = t.task_id AND t.run_id = $1`, runID, time.Now())
 	require.NoError(tb, err)
 	_, err = db.Exec(`
 		UPDATE tasks

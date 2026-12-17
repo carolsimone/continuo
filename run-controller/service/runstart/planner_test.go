@@ -145,7 +145,7 @@ func (s *sourceTasks) RunReleasesOf(_ context.Context, taskIDs []uuid.UUID) (map
 	return out, nil
 }
 
-func (s *sourceTasks) SaveAttempt(_ context.Context, a run.Attempt) error {
+func (s *sourceTasks) SaveAttempt(_ context.Context, a run.Attempt, _ time.Time) error {
 	s.attempts = append(s.attempts, a)
 	return nil
 }

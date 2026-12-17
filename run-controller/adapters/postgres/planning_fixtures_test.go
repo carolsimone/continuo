@@ -12,6 +12,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/runplan"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
@@ -125,8 +126,15 @@ func storeShape(tb testing.TB, db *sqlx.DB, s releaseShape) string {
 // its outbox rows are deleted when the test ends.
 func startScheduleRun(tb testing.TB, db *sqlx.DB, tenant, schedule string, op model.Operation) *run.Run {
 	tb.Helper()
+	return startScheduleRunOn(tb, db, ports.SystemClock{}, tenant, schedule, op)
+}
+
+// startScheduleRunOn is startScheduleRun by a run-controller whose clock is
+// clock: the run is created and started at the time clock reads.
+func startScheduleRunOn(tb testing.TB, db *sqlx.DB, clock ports.Clock, tenant, schedule string, op model.Operation) *run.Run {
+	tb.Helper()
 	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	now := clock.Now()
 	r, err := run.NewPendingRun(tenant, uuid.New(), schedule, run.KindCron, nil, identity.SystemUserID, op,
 		run.ReleaseStamp{ReleaseID: "rel-1", PromotionSeq: 1}, now)
 	require.NoError(tb, err)
@@ -135,7 +143,7 @@ func startScheduleRun(tb testing.TB, db *sqlx.DB, tenant, schedule string, op mo
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM runs WHERE run_id = $1`, r.RunID())
 	})
 
-	u := newPlanningUoW(db)
+	u := newUoWOn(db, clock)
 	require.NoError(tb, u.Begin(ctx))
 	defer u.Rollback()
 	g, err := u.Topology().ScheduleGraph(ctx, tenant, "rel-1", schedule)
@@ -170,10 +178,10 @@ func succeedWithAttempts(tb testing.TB, db *sqlx.DB, runID uuid.UUID) {
 	_, err := db.Exec(`UPDATE tasks SET status = 'succeeded' WHERE run_id = $1`, runID)
 	require.NoError(tb, err)
 	_, err = db.Exec(`
-		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, started_at, finished_at, execution_seconds)
-		SELECT tenant_id, task_id, 0, job_name, 'succeeded', now(), now(), 1 + row_number() OVER (ORDER BY node_key)
+		INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at, started_at, finished_at, execution_seconds)
+		SELECT tenant_id, task_id, 0, job_name, 'succeeded', $2, $2, $2, 1 + row_number() OVER (ORDER BY node_key)
 		FROM tasks WHERE run_id = $1
 		ON CONFLICT (tenant_id, task_id, attempt) DO UPDATE SET status = EXCLUDED.status, started_at = EXCLUDED.started_at,
-			finished_at = EXCLUDED.finished_at, execution_seconds = EXCLUDED.execution_seconds, next_check_at = NULL`, runID)
+			finished_at = EXCLUDED.finished_at, execution_seconds = EXCLUDED.execution_seconds, next_check_at = NULL`, runID, time.Now())
 	require.NoError(tb, err)
 }

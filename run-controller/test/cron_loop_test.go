@@ -392,7 +392,7 @@ func TestCronLoop_AnActiveRunConsumesTheSlot(t *testing.T) {
 	assert.True(t, march(12, 1, 0).Equal(c.nextFire(t, "daily")))
 	assert.Equal(t, 1, c.metrics.counted("skipped_active"))
 
-	_, err := runControllerDB.Exec(`UPDATE runs SET status = 'succeeded', completed_at = now() WHERE run_id = $1`, first[0].RunID)
+	_, err := runControllerDB.Exec(`UPDATE runs SET status = 'succeeded', completed_at = $2 WHERE run_id = $1`, first[0].RunID, time.Now())
 	require.NoError(t, err)
 	releaseLeasesOf(t, runControllerDB, first[0].RunID)
 	c.clock.set(march(12, 1, 0))
@@ -482,7 +482,7 @@ func TestCronLoop_ASlotThatHasItsRunIsConsumedWithoutASecondRun(t *testing.T) {
 	existing := uuid.New()
 	_, err := runControllerDB.Exec(`
 		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at, completed_at, kind, initiated_by, scheduled_for)
-		VALUES ($1, $2, 'daily', 'succeeded', $3, now(), 'cron', 'system', $3)`, c.id, existing, slot)
+		VALUES ($1, $2, 'daily', 'succeeded', $3, $4::timestamptz, 'cron', 'system', $3)`, c.id, existing, slot, time.Now())
 	require.NoError(t, err)
 	c.schedule(t, "daily", "0 1 * * *", slot)
 

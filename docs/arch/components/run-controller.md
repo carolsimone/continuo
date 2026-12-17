@@ -191,7 +191,7 @@ See "Seed reloads".
 A planner method that reads the live release takes the topology advisory lock first (`Planner.LiveStamp`), so the release a new run names can be neither replaced as live nor pruned before the run commits.
 `StartRebase` and `PreviewRebase` both select through `Planner.Rebase` → `runplan.Rebase.Preview` (`Select` returns that preview's plan), so a preview and the rebase it confirms select alike on the same release.
 A preview takes the same lock: it waits for, and while it selects holds off, promotions, seed reconcile passes, pruning and run creation.
-The use case then saves the new run row, and `Planner.Start` calls `Run.Start` with the planner's `run.TaskDefaults` (task rows by one `COPY`, each with the install's retry budget; inherited tasks stored `succeeded`; on a run that writes its nodes each ready task claims its node's write lease, and one that gets none stays `pending` and waits for it; each other ready task made `dispatched` and stamped `dispatched_at`, and its attempt 0 added to `task_attempts` by one `INSERT … SELECT FROM unnest` with its first check due 5 minutes later on the database clock), saves the run again with `planned_at` set, and appends its events to `run_controller_outbox`: one `task.dispatch:v1` row per task dispatched, carrying the timeout the node's tasks get (its declared `timeout_seconds` in the run's release, else the install's task timeout).
+The use case then saves the new run row, and `Planner.Start` calls `Run.Start` with the planner's `run.TaskDefaults` (task rows by one `COPY`, each with the install's retry budget; inherited tasks stored `succeeded`; on a run that writes its nodes each ready task claims its node's write lease, and one that gets none stays `pending` and waits for it; each other ready task made `dispatched` and stamped `dispatched_at`, and its attempt 0 added to `task_attempts` by one `INSERT … SELECT FROM unnest` with its first check due 5 minutes after its dispatch, both on run-controller's clock), saves the run again with `planned_at` set, and appends its events to `run_controller_outbox`: one `task.dispatch:v1` row per task dispatched, carrying the timeout the node's tasks get (its declared `timeout_seconds` in the run's release, else the install's task timeout).
 A rerun or rebase source and a `release_of_run` source must name a release, and each of their tasks a `node_key`; otherwise the planner refuses with `runstart.ErrSourceHasNoRelease`.
 
 **Refusals.**
@@ -328,9 +328,9 @@ The foreign key to `tasks` cascades, so a swept task takes its attempts with it.
 | `tenant_id`, `task_id`, `attempt` | `text`, `uuid`, `integer` (CHECK `>= 0`) | The primary key. |
 | `job_name` | `varchar(63)` NOT NULL | The attempt's Kubernetes Job: the task's Job name for attempt 0, `<prefix>-r<attempt>` for a later attempt (`domain.ComputeJobName` over the task's project, schema, table, run id and attempt). |
 | `status` | `varchar(16)` NOT NULL, CHECK `IN ('dispatched','queued','running','succeeded','failed','stopped')` | The attempt's status: the six values of the contract's `attempt_status` vocabulary, which the two task streams carry. `stopped` is an attempt of a cancelled run that execution-controller stopped, recorded from its `stopped` report. It ranks `dispatched` < `queued` < `running` < any final status (`succeeded`, `failed`, `stopped`), and only ever moves up that order. |
-| `stop_requested_at` | `timestamptz` NULL | When `run-controller` asked execution-controller to stop the attempt because its run was cancelled (`TaskCollection.RequestStops`, the database clock); NULL until then. An attempt with it set is never asked about with a dispatch: the cancel's re-send stands in for the question. |
+| `stop_requested_at` | `timestamptz` NULL | When `run-controller` asked execution-controller to stop the attempt because its run was cancelled (`TaskCollection.RequestStops`), at the cancel's time on run-controller's clock; NULL until then. An attempt with it set is never asked about with a dispatch: the cancel's re-send stands in for the question. |
 | `failure_class`, `failure_reason` | `varchar(32)` NULL | Why the attempt failed, as its failed report names them: a `failure_reason` of the contract's vocabulary and the `failure_class` it is filed under. NULL on an attempt that did not fail. |
-| `dispatched_at` | `timestamptz` NOT NULL DEFAULT `now()` | When `run-controller` dispatched the attempt: the task's `dispatched_at` for attempt 0, the database clock when the row is added for a later attempt. |
+| `dispatched_at` | `timestamptz` NOT NULL | When `run-controller` dispatched the attempt, on its own clock (`Attempt.DispatchedAt`): the task's `dispatched_at` for attempt 0, the time of the report that failed the attempt before it for a retry, and the time of the refusal for the attempt 0 a refusal stores, which is never dispatched. The column has no default, so a row written without it is refused. |
 | `queued_at`, `started_at`, `finished_at` | `timestamptz` NULL | Stored as reported by execution-controller (its clock) and only displayed: when it accepted the attempt, when the main container started and when it ended. |
 | `execution_seconds`, `exit_code`, `error_message` | `numeric(10,3)`, `integer`, `text` NULL | The attempt's measured duration, the container's exit code and its error message, as reported. |
 | `log_s3_key` | `varchar(500)` NULL | S3 key of continuo's copy of a failed attempt's log, its long runs of printed rows cut by the worker; NULL for an attempt the worker did not count as failed, whose full log lies only in the customer's bucket. |
@@ -338,11 +338,12 @@ The foreign key to `tasks` cascades, so a swept task takes its attempts with it.
 | `parse_cache` | `varchar(16)` NULL | Whether the Job's team container ran with the hydrated partial-parse cache: `hydrated` / `degraded` / `unknown`. NULL for an attempt that staged no parse cache (e.g. `S3_BUCKET` unset). Taken verbatim from the report's `parse_cache`, which execution-controller derives from the `parse-cache` file of the worker's exit record (`hydrated` once staged, `degraded` with why otherwise). |
 | `parse_cache_reason` | `text` NULL | The degrade reason, set only when `parse_cache='degraded'` (e.g. an S3 fetch failure). |
 | `dependents_check_findings` | `jsonb` NULL | What the attempt's dependents check found in the warehouse, as the report's `dependents_check` carries it: `drop_semantics`, `completeness`, `checked`, `dependents` (each `schema`, `name`, `kind`, `owner`, `depth`, `allowed`) and, on a late-binding warehouse whose operator acknowledged objects, `drops` (each acknowledged object's `schema`, `name`, `kind`, `outcome` `dropped`, `skipped` or `failed`, and a failure's `error`). NULL on an attempt that reported none. |
-| `last_report_at` | `timestamptz` NULL | The database clock at the latest write of the attempt; it never moves backwards. |
+| `last_report_at` | `timestamptz` NULL | `run-controller`'s time of the latest save of the attempt (`TaskCollection.SaveAttempt`: each report it records, and the refusal that stores an attempt); it never moves backwards. NULL on an attempt that was only dispatched. |
 | `timeout_seconds` | `bigint` NULL | How long the attempt's container may run, in seconds, decided at its dispatch (its node's declared timeout in the run's release, else `TASK_TIMEOUT_SECONDS`) and written with the row (`addAttempts`); every question and every cancel sent again carries it. NULL when the attempt stores none, as a refused attempt, which is never dispatched. |
-| `next_check_at`, `checks_sent` | `timestamptz` NULL, `integer` NOT NULL DEFAULT 0 | When `run-controller` next asks execution-controller about the attempt, and how often it has asked. `next_check_at` is set 5 minutes after the database clock when the attempt is dispatched; each report that moves the attempt or its facts without ending it moves it to that status's window (30 minutes for `queued` or `running`); each question moves it to the next window and adds one to `checks_sent` (see "Attempt reconcile"). The stop request of a cancel restarts `checks_sent` at 0 and sets `next_check_at` 5 minutes after the database clock; each re-send of the cancel that names the attempt moves it to the next stop window (10, 20, 40, then every 60 minutes) and adds one to `checks_sent`, and a report of a stopping task's attempt that does not end it leaves `next_check_at` on that schedule. A final status sets it to NULL. The partial index `idx_task_attempts_due` on `next_check_at` covers rows whose status is `dispatched`, `queued` or `running`. |
+| `next_check_at`, `checks_sent` | `timestamptz` NULL, `integer` NOT NULL DEFAULT 0 | When `run-controller` next asks execution-controller about the attempt, and how often it has asked. `next_check_at` is set 5 minutes after the attempt's dispatch; each report that moves the attempt or its facts without ending it moves it to that status's window (30 minutes for `queued` or `running`); each question moves it to the next window and adds one to `checks_sent` (see "Attempt reconcile"). The stop request of a cancel restarts `checks_sent` at 0 and sets `next_check_at` 5 minutes after the cancel; each re-send of the cancel that names the attempt moves it to the next stop window (10, 20, 40, then every 60 minutes) and adds one to `checks_sent`, and a report of a stopping task's attempt that does not end it leaves `next_check_at` on that schedule. A final status sets it to NULL. The partial index `idx_task_attempts_due` on `next_check_at` covers rows whose status is `dispatched`, `queued` or `running`. |
 
-`next_check_at` and `last_report_at` are written from the database clock (`now()`), and the attempt reconcile compares them against it, so a skew between `run-controller`'s pods and Postgres never makes an attempt due early or late.
+Every time `run-controller` writes on an attempt (`dispatched_at`, `last_report_at`, `next_check_at`, `stop_requested_at`) is its own clock's (`ports.Clock`), passed in by the code that writes it, and the attempt reconcile compares `next_check_at` only with its own clock's time (see "Attempt reconcile"): the database's clock decides nothing.
+Two replicas whose clocks differ ask about an attempt at most that difference early or late.
 
 ### `runs` indexes for schedule_name access
 
@@ -1015,6 +1016,9 @@ A cancel writes its status through a statement of its own first, the guarded `Ca
 `started_at` is stamped by `Run.Start`, which moves the run to `running` in the transaction that creates it, and persisted on that save.
 A cron run whose selection was refused finishes without tasks and never enters `running`, so its `started_at` stays NULL while `completed_at` is set — the `valid_timestamps` CHECK tolerates a NULL `started_at`.
 
+Every time of a `runs` row is `run-controller`'s clock's (`ports.Clock`): `created_at` when the aggregate is created, `started_at` and `planned_at` at `Run.Start`, `completed_at` when the run ends (`UpdateRunRowTx` and `CancelTx` write the aggregate's `CompletedAt`), and the database's clock stamps none; `created_at` has no default, so a row written without it is refused.
+Two replicas read two clocks, so the aggregate keeps the order the `valid_timestamps` CHECK holds (`created_at <= started_at <= completed_at`) whatever their skew: a run starts at its creation when the clock that starts it reads a time before it (`Run.startTime`), and a run ends at its start when the clock that ends it, by a report, a stall or a cancel, reads a time before it (`Run.endTime`).
+
 ### A plan with nothing to execute
 
 `Run.Start` stores inherited tasks at `succeeded` and counts them as terminal at once; execution-controller never sees them.
@@ -1034,13 +1038,13 @@ A cancel stops a run's work and ends the run only once that work has stopped.
 2. `TaskCollection.BeginStop` (one `UPDATE … RETURNING`) stamps every task that has not ended with `cancelled_by` and the cancel's instant as `cancelled_at`, and moves it: a `dispatched`, `queued` or `running` task whose current attempt is open (`dispatched`, `queued` or `running` in `task_attempts`) becomes `stopping`; every other one — a `pending` task, or a task in flight with no open current attempt — becomes `cancelled` and counts terminal, since no attempt of it could answer a stop.
    A task that `succeeded`, `failed`, was `skipped` or was `cancelled` keeps its status.
    A pending task stops waiting for a node lease (`wait_reason` and `lease_wait_since` are cleared), and `BeginStop` releases the write lease of each task it cancels; a `stopping` task keeps its lease until the report that ends it.
-3. When a task became `stopping`, `TaskCollection.RequestStops` asks the current attempt of each one to stop: it stamps `stop_requested_at` with the database clock, restarts `checks_sent` at 0 and sets `next_check_at` 5 minutes later (`run.NextStopCheckAfter(0)`).
+3. When a task became `stopping`, `TaskCollection.RequestStops` asks the current attempt of each one to stop at the cancel's time on `run-controller`'s clock: it stamps `stop_requested_at` with that time, restarts `checks_sent` at 0 and sets `next_check_at` 5 minutes after it (`run.NextStopCheckAfter(0)`).
    A stopping task with no attempt to ask fails the cancel with `ErrStopUnanswerable`, so the transaction rolls back rather than leave a run no report would end.
 4. The run records `cancelled_at`, `cancelled_by` and `cancellation_reason`, with the single `ports.Clock.Now()` instant the handler passed in, and a `RunCancelled` event naming no attempt.
 5. With a task `stopping`, the run becomes `cancelling`: `completed_at` stays NULL and the progress clock is stamped.
-   With nothing in flight, the run becomes `cancelled` at once, `completed_at` equal to `cancelled_at`, and records `RunFinalized{Outcome: cancelled}`.
+   With nothing in flight, the run becomes `cancelled` at once, `completed_at` at the cancel's time or, when that is before the run's start, at its start (`Run.endTime`), and records `RunFinalized{Outcome: cancelled}`.
 
-`SaveRun` persists the cancel through the guarded `CancelTx` statement (`WHERE status` is not one of the four terminal statuses — `succeeded`, `failed`, `cancelled`, `skipped` — mapped to `ErrAlreadyTerminal`), which writes `status` (`cancelling` or `cancelled`, refusing any other), `cancelled_at`, `cancelled_by`, `cancellation_reason` and, for `cancelled` only, `completed_at` from the same instant, so the value the gRPC response reports equals the stored row.
+`SaveRun` persists the cancel through the guarded `CancelTx` statement (`WHERE status` is not one of the four terminal statuses — `succeeded`, `failed`, `cancelled`, `skipped` — mapped to `ErrAlreadyTerminal`), which writes `status` (`cancelling` or `cancelled`, refusing any other), `cancelled_at`, `cancelled_by`, `cancellation_reason` and, for `cancelled` only, `completed_at`, the run's end time, which a cancelled run must carry and a cancelling run must not, so the values the gRPC response reports equal the stored row.
 The cancel's other columns (the terminal count, the progress clock) follow in the consolidated `UpdateRunRowTx`.
 
 | Event | Stream | Consumer effect |
@@ -1108,14 +1112,14 @@ Each question, each stalled run and each re-sent cancel is handled in a transact
 Two passes at once cost at most a repeated question or cancel, which execution-controller answers twice.
 
 **Asking about quiet attempts.**
-`AttemptRepository.DueAttempts` reads, through `idx_task_attempts_due`, up to 500 attempts that are `dispatched`, `queued` or `running`, that were not asked to stop (`stop_requested_at` NULL), whose `next_check_at` has passed on the database clock, whose run is `pending` or `running` and whose node the run's release holds for the tenant, the longest due first; the rest wait for the next pass.
+`AttemptRepository.DueAttempts` reads, through `idx_task_attempts_due`, up to 500 attempts that are `dispatched`, `queued` or `running`, that were not asked to stop (`stop_requested_at` NULL), whose `next_check_at` is at or before the pass's time on `run-controller`'s clock, whose run is `pending` or `running` and whose node the run's release holds for the tenant, the longest due first; the rest wait for the next pass.
 It lists exactly the attempts `LockQuestion` can lock, so an attempt that could never be asked about cannot hold the head of the order.
 For each attempt:
 
 1. `LockQuestion` locks the attempt row (`FOR UPDATE SKIP LOCKED`), re-checks that it is still open, due and of an active run, and reads its task, its run, its node in the run's release and its stored timeout.
    An attempt another transaction holds, or that no longer qualifies, is skipped.
 2. `Question.Dispatch` builds the attempt's `TaskDispatched` again — the same attempt, Job name, node and timeout, the stored one (an attempt that stores none takes its node's, else `TASK_TIMEOUT_SECONDS`) — with `known_status` the attempt's status as `run-controller` knows it, and the window before the next question.
-3. `MarkQuestioned` adds one to `checks_sent` and moves `next_check_at` that window past the database clock, and the dispatch is appended to `run_controller_outbox`; the pass logs `Asked about a quiet attempt`.
+3. `MarkQuestioned` adds one to `checks_sent` and moves `next_check_at` that window past the question's time on `run-controller`'s clock, and the dispatch is appended to `run_controller_outbox`; the pass logs `Asked about a quiet attempt`.
 
 The windows (`run.NextCheckAfter`):
 
@@ -1129,7 +1133,7 @@ It creates an attempt from a question only when it holds no record of it and `ru
 
 **Ending stalled runs.**
 First the pass runs one pass of the lease waker (see "Lease waker"), the common-case path by which a node released since the waker's last pass is granted to its waiter before the scan looks at it; a failed waker pass is logged and the scan still runs.
-`AttemptRepository.StalledRuns` then reads up to 100 active (`pending`, `running` or `cancelling`) runs that have no work in flight and whose progress clock (`last_progress_at`) is more than 5 minutes (`run.StallAfter`) older than the database clock, the oldest first.
+`AttemptRepository.StalledRuns` then reads up to 100 active (`pending`, `running` or `cancelling`) runs that have no work in flight and whose progress clock (`last_progress_at`) is more than 5 minutes (`run.StallAfter`) before the pass's time on `run-controller`'s clock, the oldest first.
 A run has work in flight when a task of it is `dispatched`, `queued`, `running` or `stopping`, or a `pending` task of it waits for a node lease (`wait_reason` `node_lease`) and either the lease's holder task is itself `dispatched`, `queued`, `running` or `stopping` (the waiting task waits on that holder's attempt, which is asked about) or an older waiter of the same node, whose run is `running`, is queued ahead of it (the node's next grant serves that waiter first).
 A waiter is older when its `lease_wait_since` is earlier or, for waits that began together, its task id is lower: the order in which the waker grants.
 A waiter whose run is not `running` queues no one.
@@ -1157,7 +1161,7 @@ The 5 and 10 minutes are fixed, not operator settings.
 
 **Sending a cancel again.**
 A cancel's first `run.cancelled:v1` names no attempt.
-While attempts it asked to stop stay unanswered, the pass sends it again: `AttemptRepository.DueStops` reads up to 100 `cancelling` runs, of every tenant, with an open stop-requested attempt whose `next_check_at` has passed on the database clock, the longest due first.
+While attempts it asked to stop stay unanswered, the pass sends it again: `AttemptRepository.DueStops` reads up to 100 `cancelling` runs, of every tenant, with an open stop-requested attempt whose `next_check_at` is at or before the pass's time on `run-controller`'s clock, the longest due first.
 For each run, in a transaction of its own:
 
 1. `LockStops` locks every open stop-requested attempt of the run (`FOR UPDATE SKIP LOCKED`), re-checks that the run is `cancelling` and that one of them is due, and reads the run's `cancelled_by`, `cancellation_reason` and `cancelled_at`, and each attempt's stored timeout (`task_attempts.timeout_seconds`, `StopTarget.Timeout`).
@@ -1174,7 +1178,7 @@ The stop windows (`run.NextStopCheckAfter`), whatever status the attempt last re
 | later re-sends | at gaps of 10, 20, 40 and 60 minutes, then every 60 minutes |
 
 execution-controller answers a named attempt it holds the ended record of with its latest report, stops one whose record it holds, asks the tenant's worker to stop one it holds no record of (reporting it once the worker's exit record answers), and stores and reports `stopped` at once one it holds no record of when the tenant has no worker, so a lost dispatch, a lost cancel and a lost `stopped` report each heal by the next re-send.
-At the end of every pass, `AttemptRepository.CountCancelling` counts the `cancelling` runs of every tenant and those whose `cancelled_at` is more than 15 minutes older than the database clock, and sets `continuo_runs_cancelling` and `continuo_runs_cancelling_overdue`.
+At the end of every pass, `AttemptRepository.CountCancelling` counts the `cancelling` runs of every tenant and those whose `cancelled_at` is more than 15 minutes before the pass's time on `run-controller`'s clock, and sets `continuo_runs_cancelling` and `continuo_runs_cancelling_overdue`.
 The 15 minutes and the windows are fixed, not operator settings.
 
 ## Lease waker

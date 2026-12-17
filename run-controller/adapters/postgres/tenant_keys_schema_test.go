@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -131,8 +132,8 @@ func TestTenantKeysSchema_ATaskOfAnotherTenantsRunIsRefused(t *testing.T) {
 	owner, other := "keys-"+uuid.NewString(), "keys-"+uuid.NewString()
 	runID := uuid.New()
 	_, err := db.Exec(`
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status)
-		VALUES ($1, $2, $3, 'running')`, owner, runID, "keys-"+runID.String()[:8])
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at)
+		VALUES ($1, $2, $3, 'running', $4)`, owner, runID, "keys-"+runID.String()[:8], time.Now())
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM runs WHERE tenant_id = $1 AND run_id = $2`, owner, runID) })
 
@@ -166,8 +167,8 @@ func TestTenantKeysSchema_TenantIDHasNoDefault(t *testing.T) {
 	}
 
 	runID := uuid.New()
-	_, err := db.Exec(`INSERT INTO runs (run_id, schedule_name, status) VALUES ($1, $2, 'running')`,
-		runID, "keys-"+runID.String()[:8])
+	_, err := db.Exec(`INSERT INTO runs (run_id, schedule_name, status, created_at) VALUES ($1, $2, 'running', $3)`,
+		runID, "keys-"+runID.String()[:8], time.Now())
 	if err == nil {
 		_, _ = db.Exec(`DELETE FROM runs WHERE run_id = $1`, runID)
 	}

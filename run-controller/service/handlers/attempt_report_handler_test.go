@@ -161,7 +161,7 @@ func (f *fakeTaskStatusTaskCollection) FailureReasons(_ context.Context, id uuid
 	}
 }
 
-func (f *fakeTaskStatusTaskCollection) SaveAttempt(_ context.Context, a run.Attempt) error {
+func (f *fakeTaskStatusTaskCollection) SaveAttempt(_ context.Context, a run.Attempt, _ time.Time) error {
 	if f.attemptRows == nil {
 		f.attemptRows = map[statusAttemptKey]run.Attempt{}
 	}
@@ -170,7 +170,7 @@ func (f *fakeTaskStatusTaskCollection) SaveAttempt(_ context.Context, a run.Atte
 }
 func (f *fakeTaskStatusTaskCollection) AddAttempts(ctx context.Context, attempts []run.Attempt) error {
 	for _, a := range attempts {
-		if err := f.SaveAttempt(ctx, a); err != nil {
+		if err := f.SaveAttempt(ctx, a, time.Time{}); err != nil {
 			return err
 		}
 	}
@@ -233,7 +233,7 @@ func (f *fakeTaskStatusTaskCollection) GetByNode(_ context.Context, _ uuid.UUID,
 func (f *fakeTaskStatusTaskCollection) BeginStop(_ context.Context, _ uuid.UUID, _ string, _ time.Time) (run.StopCounts, error) {
 	panic("BeginStop not implemented in fake")
 }
-func (f *fakeTaskStatusTaskCollection) RequestStops(_ context.Context, _ uuid.UUID) ([]run.StopTarget, error) {
+func (f *fakeTaskStatusTaskCollection) RequestStops(_ context.Context, _ uuid.UUID, _ time.Time) ([]run.StopTarget, error) {
 	panic("RequestStops not implemented in fake")
 }
 func (f *fakeTaskStatusTaskCollection) Update(_ context.Context, _ run.Task) error {

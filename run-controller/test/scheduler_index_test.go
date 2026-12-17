@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
@@ -117,8 +118,8 @@ func TestActiveScheduleLookupUsesIndex(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		_, err := rawDB.Exec(`
 			INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at, completed_at)
-			VALUES ('default', gen_random_uuid(), $1, 'succeeded', NOW() - ($2 || ' minutes')::interval, NOW())
-		`, fmt.Sprintf("sched-%d", i%20), i)
+			VALUES ('default', gen_random_uuid(), $1, 'succeeded', $3::timestamptz - ($2 || ' minutes')::interval, $3::timestamptz)
+		`, fmt.Sprintf("sched-%d", i%20), i, time.Now())
 		require.NoError(t, err)
 	}
 	_, err := rawDB.Exec(`ANALYZE runs`)
@@ -147,8 +148,8 @@ func TestGetLastRunPerSchedule_UsesIndex(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		_, err := rawDB.Exec(`
 			INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at, completed_at)
-			VALUES ('default', gen_random_uuid(), $1, 'succeeded', NOW() - ($2 || ' minutes')::interval, NOW())
-		`, fmt.Sprintf("sched-%d", i%20), i)
+			VALUES ('default', gen_random_uuid(), $1, 'succeeded', $3::timestamptz - ($2 || ' minutes')::interval, $3::timestamptz)
+		`, fmt.Sprintf("sched-%d", i%20), i, time.Now())
 		require.NoError(t, err)
 	}
 	_, err := rawDB.Exec(`ANALYZE runs`)

@@ -193,7 +193,7 @@ func TestSeedReconcile(t *testing.T) {
 		assert.Len(t, h.promoteSeedRuns(t, releaseID), 1, "a second pass while the run is running creates nothing")
 		assert.Equal(t, 1, h.seedDispatches(t, releaseID))
 
-		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE run_id = $1`, runID)
+		_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = $2 WHERE run_id = $1`, runID, time.Now())
 		require.NoError(t, err)
 		require.NoError(t, h.reconciler.RunOnce(ctx))
 		assert.Len(t, h.promoteSeedRuns(t, releaseID), 1, "a failed load of the live content is not retried")
@@ -245,8 +245,8 @@ func TestSeedReconcile(t *testing.T) {
 		existing := h.firstPromoteSeedRunID(releaseID)
 		_, err := db.Exec(`
 			INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at, kind)
-			VALUES ($3, $1, $2, 'succeeded', now(), 'promote_seed')`,
-			existing, "promote-seed-"+strings.ReplaceAll(existing.String(), "-", "")[:8], h.tenant)
+			VALUES ($3, $1, $2, 'succeeded', $4::timestamptz, 'promote_seed')`,
+			existing, "promote-seed-"+strings.ReplaceAll(existing.String(), "-", "")[:8], h.tenant, time.Now())
 		require.NoError(t, err)
 
 		h.promote(t, releaseID, 2, false, []string{"raw.orders"},
@@ -277,7 +277,7 @@ func TestSeedReconcile(t *testing.T) {
 		assert.Equal(t, uuid.NullUUID{UUID: run1, Valid: true}, orders.AttemptRunID)
 
 		// Once that build ends, the next pass loads the live content.
-		_, err := db.Exec(`UPDATE runs SET status = 'succeeded', completed_at = now() WHERE run_id = $1`, run1)
+		_, err := db.Exec(`UPDATE runs SET status = 'succeeded', completed_at = $2 WHERE run_id = $1`, run1, time.Now())
 		require.NoError(t, err)
 		releaseLeasesOf(t, db, run1)
 		require.NoError(t, h.reconciler.RunOnce(ctx))
@@ -404,7 +404,7 @@ func TestSeedReconcile_ReplayOfSeveralRetainedPromotions(t *testing.T) {
 
 	// The build of orders at the first release ends and its task records the
 	// version it loaded, as a task's success does.
-	_, err := db.Exec(`UPDATE runs SET status = 'succeeded', completed_at = now() WHERE run_id = $1`, runA)
+	_, err := db.Exec(`UPDATE runs SET status = 'succeeded', completed_at = $2 WHERE run_id = $1`, runA, time.Now())
 	require.NoError(t, err)
 	releaseLeasesOf(t, db, runA)
 	require.NoError(t, postgres.NewMaterializationRepository(db, nil).RecordBuilt(ctx, h.tenant, seeds.Built{

@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -16,8 +17,8 @@ func stampRun(t *testing.T, db *sqlx.DB, seq any) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	_, err := db.Exec(`
-		INSERT INTO runs (tenant_id, run_id, schedule_name, status, promotion_seq)
-		VALUES ('default', $1, $2, 'running', $3)`, id, "stamp-"+id.String()[:8], seq)
+		INSERT INTO runs (tenant_id, run_id, schedule_name, status, promotion_seq, created_at)
+		VALUES ('default', $1, $2, 'running', $3, $4)`, id, "stamp-"+id.String()[:8], seq, time.Now())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM runs WHERE run_id = $1`, id)

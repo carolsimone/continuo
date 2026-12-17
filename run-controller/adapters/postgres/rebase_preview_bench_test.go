@@ -96,7 +96,7 @@ func failedRunWithChangedAncestors(tb testing.TB, db *sqlx.DB, shape releaseShap
 	}
 	_, err = db.Exec(`UPDATE tasks SET status = 'skipped' WHERE run_id = $1 AND node_key = ANY($2)`, r.RunID(), pq.Array(skipped))
 	require.NoError(tb, err)
-	_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = now() WHERE run_id = $1`, r.RunID())
+	_, err = db.Exec(`UPDATE runs SET status = 'failed', completed_at = $2 WHERE run_id = $1`, r.RunID(), time.Now())
 	require.NoError(tb, err)
 
 	tx, err := db.BeginTxx(ctx, nil)
