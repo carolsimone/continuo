@@ -778,6 +778,33 @@ worker:
   #         - image: registry.acme.com/sales
   #           commands: [[dbt, compile], [dbt, parse], [dbt, seed]]
   policy: null
+  # Kubernetes' own second check of the worker's rules: a
+  # ValidatingAdmissionPolicy that Kubernetes applies to every Job created in
+  # the release's namespace, whoever creates it, so a worker that is broken,
+  # or broken into, still cannot create a Job outside the rules. It refuses a
+  # Job that does not run under the Job ServiceAccount
+  # (execution.jobServiceAccount) with automountServiceAccountToken false;
+  # breaks Kubernetes' Restricted pod settings; mounts anything but emptyDir
+  # folders with a size limit and Secrets; names a Secret that secretRoles
+  # does not map for the project the Job names (the note
+  # continuo-worker/project the worker writes; a Job of no project gets no
+  # Secret); has no deadline, or one over recipes.maxDeadlineSeconds; or runs
+  # an image not named by a sha256 digest, or from outside the repositories
+  # the worker allows. The chart's own setup Jobs (db-init-migrate,
+  # streams-init, minio-bucket-init) are left out, unless the worker creates
+  # one: run any other Job of yours in another namespace. The policy and its
+  # binding are cluster-wide objects, named <fullname>-worker-jobs.<namespace>,
+  # so installing them needs the right to create them. The policy needs
+  # Kubernetes 1.30 or later, and the chart reads the version of the cluster
+  # it installs on (helm template: --kube-version).
+  #   auto: installs it on Kubernetes 1.30 or later; on an older cluster it is
+  #     left out, and the install notes say so.
+  #   on: installs it; the install stops on a cluster older than 1.30.
+  #   off: leaves it out.
+  # on and off may be written with or without quotes. Read by the chart alone:
+  # it decides which objects the chart installs.
+  admissionPolicy:
+    mode: auto
   # The forward proxy the worker's connection to execution-controller goes
   # through. The worker tunnels through it with CONNECT, unopened, and trusts
   # only the worker certificate authority: a proxy that inspects the traffic

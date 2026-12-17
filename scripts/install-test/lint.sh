@@ -1131,6 +1131,61 @@ if grep -qF "$service_account_note" "${tmp}/notes-install.txt"; then
   echo "FAIL: the install notes carry the ServiceAccount upgrade note"; exit 1
 fi
 
+# The worker's admission policy (worker.admissionPolicy): auto installs it on
+# Kubernetes 1.30 or later, where admissionregistration.k8s.io/v1 serves it,
+# and on an older cluster leaves it out and says so in the install and upgrade
+# notes; on installs it and stops the install on an older cluster; off leaves
+# it out. YAML reads an unquoted on and off as true and false, which mean the
+# same, and any other mode fails the schema. Its name and its binding's hold
+# the namespace, so the installs of two namespaces keep two policies.
+echo "--- the worker's admission policy: auto, on and off on 1.29 and 1.30, unquoted on and off, the notes, one name per namespace"
+admission_objects() { grep -cE '^kind: ValidatingAdmissionPolicy(Binding)?$' || true; }
+admission_note='WORKER ADMISSION POLICY LEFT OUT'
+printf 'worker:\n  admissionPolicy:\n    mode: on\n' > "${tmp}/admission-on.yaml"
+printf 'worker:\n  admissionPolicy:\n    mode: off\n' > "${tmp}/admission-off.yaml"
+for case in '1.30.0|2|' '1.29.0|0|' '1.30.0|2|--set worker.admissionPolicy.mode=on' '1.30.0|2|-f '"${tmp}/admission-on.yaml" \
+  '1.30.0|0|--set worker.admissionPolicy.mode=off' '1.29.0|0|--set worker.admissionPolicy.mode=off' '1.30.0|0|-f '"${tmp}/admission-off.yaml"; do
+  IFS='|' read -r kube want args <<<"$case"
+  # shellcheck disable=SC2086 # args holds one option and its value, or none.
+  got=$(helm template continuo "$CHART" --kube-version "$kube" $args | admission_objects)
+  [ "$got" = "$want" ] || { echo "FAIL: Kubernetes ${kube} with '${args:-the default mode}' renders ${got} admission policy objects, not ${want}"; exit 1; }
+done
+for args in '--set worker.admissionPolicy.mode=on' "-f ${tmp}/admission-on.yaml"; do
+  # shellcheck disable=SC2086 # args holds one option and its value.
+  if err=$(helm template continuo "$CHART" --kube-version 1.29.0 $args 2>&1 >/dev/null); then
+    echo "FAIL: '${args}' on Kubernetes 1.29 must stop the install"; exit 1
+  fi
+  grep -qF 'worker.admissionPolicy.mode is on, and the cluster runs Kubernetes v1.29.0' <<<"$err" \
+    || { echo "FAIL: '${args}' on Kubernetes 1.29 stopped the install for another reason:"; echo "$err"; exit 1; }
+done
+if helm template continuo "$CHART" --kube-version 1.30.0 --set worker.admissionPolicy.mode=maybe >/dev/null 2>&1; then
+  echo "FAIL: worker.admissionPolicy.mode=maybe must fail the schema"; exit 1
+fi
+for notes in install upgrade; do
+  [ "$(grep -cF "$admission_note" "${tmp}/notes-${notes}.txt")" = 1 ] \
+    || { echo "FAIL: the ${notes} notes on Kubernetes ${KUBE_VERSION} do not say once that the admission policy is left out"; exit 1; }
+done
+grep -F -A 2 "$admission_note" "${tmp}/notes-install.txt" | grep -qF "Kubernetes v${KUBE_VERSION}" \
+  || { echo "FAIL: the admission policy note does not name the cluster's version"; exit 1; }
+helm template continuo "$notes_chart" --kube-version 1.30.0 --show-only templates/probe.yaml > "${tmp}/notes-install-1.30.txt" \
+  || { echo "FAIL: rendering NOTES.txt as an install on Kubernetes 1.30 failed"; exit 1; }
+helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --set worker.admissionPolicy.mode=off \
+  --show-only templates/probe.yaml > "${tmp}/notes-install-off.txt" \
+  || { echo "FAIL: rendering NOTES.txt with the admission policy off failed"; exit 1; }
+for notes in install-1.30 install-off; do
+  if grep -qF "$admission_note" "${tmp}/notes-${notes}.txt"; then
+    echo "FAIL: the ${notes} notes say the admission policy is left out"; exit 1
+  fi
+done
+names=$(for ns in team-a team-b; do
+  helm template continuo "$CHART" --kube-version 1.30.0 --namespace "$ns" --show-only templates/worker/admission-policy.yaml \
+    | grep -E '^  (name|policyName): ' | sort -u
+done | sort -u)
+[ "$names" = "$(printf '  name: continuo-worker-jobs.team-a\n  name: continuo-worker-jobs.team-b\n  policyName: continuo-worker-jobs.team-a\n  policyName: continuo-worker-jobs.team-b')" ] \
+  || { echo "FAIL: the installs of two namespaces must keep two admission policies, each bound by its own name:"; echo "$names"; exit 1; }
+helm template continuo "$CHART" --kube-version 1.30.0 > "${tmp}/admission-policy.yaml"
+"${KUBE_LINTER[@]}" lint --config "${CHART}/.kube-linter.yaml" "${tmp}/admission-policy.yaml"
+
 # An upgrading operator is told once to upgrade with empty databases, which
 # five databases to drop, and to release each Python project with kind python
 # when it releases its projects again; an installing one is told nothing.
@@ -1426,6 +1481,17 @@ for bad in 'validation.imageTag=v9.0.0|validation.imageTag' 'global.imageTag=v9.
   grep -qF -- "$want" <<<"$err" && grep -qF -- "image_without_digest" <<<"$err" \
     || { echo "FAIL: $value failed the render for another reason (want: $want and image_without_digest):"; echo "$err"; exit 1; }
 done
+# The worker's own image is a Job image too: its stage steps and its start-up
+# checks run it, so a record that names no digest for it fails the render.
+unpinned_worker="${tmp}/pinned-chart-no-worker"
+rm -rf "$unpinned_worker"; cp -R "$pinned" "$unpinned_worker"
+awk 'skip > 0 { skip--; next } /^  worker:$/ { skip = 2; next } { print }' "${pinned}/files/image-digests.yaml" \
+  > "${unpinned_worker}/files/image-digests.yaml"
+if err=$(helm template continuo "$unpinned_worker" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 2>&1 > /dev/null); then
+  echo "FAIL: a record with no digest of the worker's image must fail the render"; exit 1
+fi
+grep -qF -- "continuo-worker:v9.9.9" <<<"$err" && grep -qF -- "image_without_digest" <<<"$err" \
+  || { echo "FAIL: a record with no digest of the worker's image failed the render for another reason:"; echo "$err"; exit 1; }
 
 # database.pool reaches every Go component through the shared ConfigMap only when
 # set (0 keeps each component's default). An idle limit above the open limit, or

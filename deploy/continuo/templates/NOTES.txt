@@ -233,6 +233,17 @@ until you map its project.
 {{- end }}
 {{- end }}
 
+{{- if and (eq (include "continuo.worker.enabled" .) "true") (eq (include "continuo.worker.admissionPolicyMode" .) "auto") (ne (include "continuo.worker.admissionPolicyServed" .) "true") }}
+
+WORKER ADMISSION POLICY LEFT OUT
+  The cluster runs Kubernetes {{ .Capabilities.KubeVersion.Version }}, and the worker's admission
+  policy (worker.admissionPolicy) needs Kubernetes 1.30 or later, so it is not
+  installed: Kubernetes does not check the worker's rules a second time, and
+  only the worker applies them to the Jobs it creates. Upgrade the cluster to
+  1.30 or later and run helm upgrade to install it, or set
+  worker.admissionPolicy.mode=off to leave it out on purpose.
+{{- end }}
+
 {{- if .Release.IsUpgrade }}
 
 BREAKING: a type file counts the drafts a cluster gets in one try with the

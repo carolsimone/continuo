@@ -632,6 +632,17 @@
             }
           }
         },
+        "admissionPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Kubernetes' own second check of the worker's rules: a ValidatingAdmissionPolicy, bound to the release's namespace, on every Job created there. It needs Kubernetes 1.30 or later.",
+          "properties": {
+            "mode": {
+              "enum": ["auto", "on", "off", true, false],
+              "description": "auto installs the policy on Kubernetes 1.30 or later and leaves it out on an older cluster, saying so in the install notes; on installs it and stops the install on an older cluster; off leaves it out. An unquoted on or off is read as true or false, which mean the same."
+            }
+          }
+        },
         "proxy": {
           "type": "object",
           "additionalProperties": false,

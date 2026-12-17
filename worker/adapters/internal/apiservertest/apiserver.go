@@ -183,6 +183,10 @@ func startAPIServer() error {
 				"--service-account-signing-key-file=" + serverFiles + "/service-account.key",
 				"--authorization-mode=RBAC",
 				"--service-cluster-ip-range=10.96.0.0/16",
+				// As kubeadm, and so kind, starts it: a privileged container
+				// passes the API server's own validation and meets only the
+				// cluster's admission policies.
+				"--allow-privileged=true",
 			},
 			Files:        files,
 			ExposedPorts: []string{"6443/tcp"},
@@ -234,6 +238,15 @@ func appendStarted(containers []testcontainers.Container, c testcontainers.Conta
 // versions are the image tags of the API server and of etcd.
 type versions struct {
 	kubernetes, etcd string
+}
+
+// KubernetesVersion is the Kubernetes version the API server runs, the e2e
+// kind cluster's (KUBERNETES_VERSION, such as v1.34.0).
+func KubernetesVersion(t testing.TB) string {
+	t.Helper()
+	v, err := readVersions()
+	require.NoError(t, err)
+	return v.kubernetes
 }
 
 // readVersions reads KUBERNETES_VERSION and ETCD_VERSION from the versions
