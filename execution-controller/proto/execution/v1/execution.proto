@@ -121,8 +121,9 @@ message WorkerCheck {
   bool passed = 2;
   // Why the check failed, or why it has not run yet; empty when it passed.
   string problem = 3;
-  // When the check last ended; unset until it ran once, and for the policy
-  // file and the clock, which the worker watches rather than runs.
+  // When the check last ended; unset until it ran once, and for the pause,
+  // the policy file and the clock, which the worker watches rather than
+  // runs.
   google.protobuf.Timestamp checked_at = 4;
   // True while the check runs again.
   bool running = 5;

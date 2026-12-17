@@ -698,7 +698,7 @@ const (
 	WorkerRefusalMaskMissing WorkerRefusal = "mask_missing"
 	// WorkerRefusalPolicyRefused — a container of the recipe that carries a secret role breaks the customer's policy file (the ConfigMap WORKER_POLICY_CONFIGMAP names) - the file names no such role, lists neither the container's image nor its command for it, or the container runs its image's own command - so the worker creates no Job.
 	WorkerRefusalPolicyRefused WorkerRefusal = "policy_refused"
-	// WorkerRefusalNotReady — the worker is not ready to take work - one of its checks (a worker_check word) failed, such as a start-up check that failed before every start-up check had passed at once since the worker started, its customer's bucket that cannot be written or its policy file that is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
+	// WorkerRefusalNotReady — the worker is not ready to take work - one of its checks (a worker_check word) failed, such as the pause its customer set, a start-up check that failed before every start-up check had passed at once since the worker started, its customer's bucket that cannot be written or its policy file that is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
 	WorkerRefusalNotReady WorkerRefusal = "not_ready"
 )
 
@@ -757,13 +757,15 @@ func (v WorkerRefusal) IsValid() bool {
 	return false
 }
 
-// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse and quota are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. log_bucket, policy_file and clock keep the worker from taking work whenever they fail.
+// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse and quota are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, policy_file and clock keep the worker from taking work whenever they fail.
 // Values come from the vocabulary "worker_check" in contract.yaml, in
 // declaration order.
 type WorkerCheck string
 
 const (
-	// WorkerCheckKubernetesPermissions — the worker may do in its namespace what it does there (create, read, watch, change and delete Jobs; read pods and their logs; read and update its two Secrets; read its policy ConfigMap; list ResourceQuotas), as Kubernetes answers a SelfSubjectAccessReview of each.
+	// WorkerCheckPause — the customer has not paused the worker - the key paused of the worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP) is false or absent; it fails while the customer paused the worker (the key is true) and while the worker cannot tell whether they did (the ConfigMap is missing, or the key holds no boolean), and while it fails the worker takes no new Run and its running Jobs finish. It comes first, so a Run refused while the worker is paused names the pause.
+	WorkerCheckPause WorkerCheck = "pause"
+	// WorkerCheckKubernetesPermissions — the worker may do in its namespace what it does there (create, read, watch, change and delete Jobs; read pods and their logs; read and update its two Secrets; read its policy and settings ConfigMaps; list ResourceQuotas), as Kubernetes answers a SelfSubjectAccessReview of each.
 	WorkerCheckKubernetesPermissions WorkerCheck = "kubernetes_permissions"
 	// WorkerCheckImages — a check Job pulls and runs continuo's images the worker's Jobs run (the worker's own, continuo-dbt's and the validation runtime's).
 	WorkerCheckImages WorkerCheck = "images"
@@ -782,6 +784,7 @@ const (
 // WorkerChecks returns every value in contract.yaml declaration order.
 func WorkerChecks() []WorkerCheck {
 	return []WorkerCheck{
+		WorkerCheckPause,
 		WorkerCheckKubernetesPermissions,
 		WorkerCheckImages,
 		WorkerCheckWarehouse,
@@ -795,6 +798,8 @@ func WorkerChecks() []WorkerCheck {
 // IsValid reports whether v is a value declared in contract.yaml.
 func (v WorkerCheck) IsValid() bool {
 	switch v {
+	case WorkerCheckPause:
+		return true
 	case WorkerCheckKubernetesPermissions:
 		return true
 	case WorkerCheckImages:
@@ -1435,7 +1440,7 @@ const (
 	FailureReasonJobMissing FailureReason = "job_missing"
 	// FailureReasonWorkerOffline — the worker could not take the attempt's Run in time - it had no connection at the Run's start-by time, it did not answer the Run sent to it within 30 seconds of its start-by time, or the Run reached it after its start-by time - so no Job of it starts late; run-controller retries it like any infrastructure failure.
 	FailureReasonWorkerOffline FailureReason = "worker_offline"
-	// FailureReasonWorkerNotReady — the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock, or one of its checks kept it from work, such as a start-up check, its customer's bucket or its policy file), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
+	// FailureReasonWorkerNotReady — the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock, or one of its checks kept it from work, such as the pause its customer set, a start-up check, its customer's bucket or its policy file), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
 	FailureReasonWorkerNotReady FailureReason = "worker_not_ready"
 	// FailureReasonControlPlaneUnavailable — continuo's control plane could not deliver the attempt's Run within 30 seconds of its start-by time (the worker was connected but no execution-controller instance sent the Run, the instance holding the worker's connection stopped without closing it, or execution-controller or Postgres was down when the Run was due); run-controller retries it without counting it against the task's retry budget.
 	FailureReasonControlPlaneUnavailable FailureReason = "control_plane_unavailable"

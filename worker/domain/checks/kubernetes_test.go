@@ -8,7 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-var objects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy"}
+var objects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy",
+	SettingsConfigMap: "continuo-worker-settings"}
 
 func TestTheWorkerNeedsWhatItDoesInItsNamespace(t *testing.T) {
 	var got []string
@@ -20,6 +21,7 @@ func TestTheWorkerNeedsWhatItDoesInItsNamespace(t *testing.T) {
 		"get pods", "list pods", "watch pods", "get pods/log",
 		"get secret worker-identity", "update secret worker-identity", "get secret worker-registration",
 		"get configmap continuo-worker-policy", "list configmap continuo-worker-policy", "watch configmap continuo-worker-policy",
+		"get configmap continuo-worker-settings", "list configmap continuo-worker-settings", "watch configmap continuo-worker-settings",
 		"list resourcequotas",
 	}, got)
 	assert.Equal(t, "batch", checks.Needed(objects)[0].Group)

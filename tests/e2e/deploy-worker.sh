@@ -149,6 +149,13 @@ deploy_worker() {
         exit 1
     }
 
+    # The worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP), whose key
+    # paused is the customer's pause switch, off.
+    kubectl apply -n "${ns}" -f worker-settings.yaml || {
+        log_error "Failed to apply the worker's settings in ${ns}"
+        exit 1
+    }
+
     # shellcheck disable=SC2016 # envsubst reads the variables' names, not their values.
     WORKER_SECRET_ROLES="${roles}" WORKER_NAMESPACE="${ns}" envsubst '${DOCKER_BRIDGE_IP} ${WORKER_SECRET_ROLES} ${WORKER_NAMESPACE}' < worker-deployment.yaml | registry_pin_refs "${SCRIPT_DIR}/.image-digests" | kubectl apply -f - || {
         log_error "Failed to apply the worker manifest in ${ns}"

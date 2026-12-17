@@ -80,7 +80,7 @@ Where a label's values are a closed list, this table and the one in `deploy/OBSE
 | `continuo_worker_clock_offset_seconds` | gauge | `tenant`, `worker` | `execution-controller`, read from the database at each scrape, once the worker reported one |
 | `continuo_worker_refused_attempts_total` | counter | `tenant`, `worker`, `rule` | `execution-controller`, read from the database at each scrape |
 | `continuo_worker_ready` | gauge | `tenant`, `worker` | `execution-controller`, read from the database at each scrape: 1 while the worker last reported itself ready |
-| `continuo_worker_check` | gauge | `tenant`, `worker`, `check` (`kubernetes_permissions`, `images`, `warehouse`, `quota`, `log_bucket`, `policy_file`, `clock`) | `execution-controller`, read from the database at each scrape: 1 when the check's last result passed, 0 when it failed or has not run; a check the worker did not report is absent |
+| `continuo_worker_check` | gauge | `tenant`, `worker`, `check` (`pause`, `kubernetes_permissions`, `images`, `warehouse`, `quota`, `log_bucket`, `policy_file`, `clock`) | `execution-controller`, read from the database at each scrape: 1 when the check's last result passed, 0 when it failed or has not run; a check the worker did not report is absent |
 | `continuo_tenant_file_bytes_total` | counter | `tenant`, `direction` (`fetch`, `deliver`) | `execution-controller` |
 | `continuo_tenant_output_bytes_total` | counter | `tenant` | `execution-controller` |
 | `continuo_tenant_quota_wait_seconds_total` | counter | `tenant`, `quota` (`file_streams`, `file_bytes`, `output_bytes`) | `execution-controller` |

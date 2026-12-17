@@ -36,7 +36,8 @@ func runTests(m *testing.M) int {
 
 // objects are the worker's objects, by the names the test renders the
 // chart's Role with.
-var objects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy"}
+var objects = checks.Objects{IdentitySecret: "worker-identity", RegistrationSecret: "worker-registration", PolicyConfigMap: "continuo-worker-policy",
+	SettingsConfigMap: "continuo-worker-settings"}
 
 type namespace struct {
 	*k8saccess.Access
@@ -53,6 +54,7 @@ func newNamespace(t *testing.T) accesstest.Namespace {
 		"continuo.worker.identitySecretName":     objects.IdentitySecret,
 		"continuo.worker.registrationSecretName": objects.RegistrationSecret,
 		"continuo.worker.policyConfigMapName":    objects.PolicyConfigMap,
+		"continuo.worker.settingsConfigMapName":  objects.SettingsConfigMap,
 	}, []string{"continuo-job"}, nil)
 	worker, err := kubernetes.NewForConfig(cfg)
 	require.NoError(t, err)

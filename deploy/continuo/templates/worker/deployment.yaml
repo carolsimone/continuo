@@ -131,6 +131,12 @@ spec:
             # seconds, with no restart.
             - name: WORKER_POLICY_CONFIGMAP
               value: {{ include "continuo.worker.policyConfigMapName" . | quote }}
+            # The worker's settings ConfigMap, whose key paused is the
+            # customer's pause switch (worker.paused), which the worker
+            # watches by name: a change applies within seconds, with no
+            # restart.
+            - name: WORKER_SETTINGS_CONFIGMAP
+              value: {{ include "continuo.worker.settingsConfigMapName" . | quote }}
             # The customer's bucket every full log goes into (worker.logBucket):
             # the install's own bucket, endpoint, region and keys when no
             # bucket is set, which the shared ConfigMap and the install's S3
@@ -306,6 +312,12 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     resourceNames: [{{ include "continuo.worker.policyConfigMapName" . | quote }}]
+    verbs: ["get", "list", "watch"]
+  # The worker's settings ConfigMap, whose key paused is the customer's pause
+  # switch, which the worker reads and watches by name.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ include "continuo.worker.settingsConfigMapName" . | quote }}]
     verbs: ["get", "list", "watch"]
   # The namespace's ResourceQuotas, which the quota check reads to see
   # whether they leave room for the Job capacity the worker offers.

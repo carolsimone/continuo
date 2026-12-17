@@ -2558,6 +2558,29 @@ refuse_render '/worker/policy/roles/warehouse/0/image' --set-json 'worker.policy
 refuse_render "missing property 'commands'" --set-json 'worker.policy={"roles":{"warehouse":[{"image":"acme"}]}}'
 refuse_render "/worker/policy': additional properties 'role' not allowed" --set-json 'worker.policy={"role":{}}'
 
+echo "--- worker pause switch (worker.paused)"
+# The chart writes worker.paused into the worker's settings ConfigMap, off by
+# default, which the worker reads by the name WORKER_SETTINGS_CONFIGMAP gives
+# and its Role lets it get, list and watch alone. No checksum of the ConfigMap
+# is on the worker's pod, so turning the pause on rolls no pod: the worker
+# applies the change within seconds, with the Jobs already running untouched.
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --show-only templates/worker/settings.yaml > "${tmp}/settings-default.yaml"
+for want in 'name: continuo-worker-settings' 'paused: "false"'; do
+  grep -qF -- "$want" "${tmp}/settings-default.yaml" \
+    || { echo "FAIL: the worker's settings ConfigMap lacks '${want}':"; cat "${tmp}/settings-default.yaml"; exit 1; }
+done
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --show-only templates/worker/settings.yaml --set worker.paused=true \
+  | grep -qF 'paused: "true"' || { echo "FAIL: worker.paused=true does not reach the settings ConfigMap"; exit 1; }
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --show-only templates/worker/deployment.yaml > "${tmp}/worker-deployment.yaml"
+grep -A1 -F 'name: WORKER_SETTINGS_CONFIGMAP' "${tmp}/worker-deployment.yaml" | grep -qF 'value: "continuo-worker-settings"' \
+  || { echo "FAIL: WORKER_SETTINGS_CONFIGMAP does not name the settings ConfigMap"; exit 1; }
+grep -B1 -A1 -F 'resourceNames: ["continuo-worker-settings"]' "${tmp}/worker-deployment.yaml" | grep -qF 'verbs: ["get", "list", "watch"]' \
+  || { echo "FAIL: the worker's Role does not let it get, list and watch its settings ConfigMap by name"; exit 1; }
+paused_deployment="$(helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --show-only templates/worker/deployment.yaml --set worker.paused=true)"
+[ "$paused_deployment" = "$(cat "${tmp}/worker-deployment.yaml")" ] \
+  || { echo "FAIL: worker.paused changes the worker's Deployment, so turning the pause on would roll its pod"; exit 1; }
+refuse_render "/worker/paused': got string, want boolean" --set-string worker.paused=yes
+
 echo "--- bash -n (release scripts)"
 bash -n scripts/release/retag-images.sh
 
