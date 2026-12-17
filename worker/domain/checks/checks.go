@@ -60,10 +60,11 @@ func PolicyFile(problem error) Result {
 // Pause is the result of the pause check: passed while the customer has not
 // paused the worker (problem nil), failed naming problem otherwise: the
 // customer paused it, or the worker cannot tell whether they did. The worker
-// watches the switch rather than runs it, so the result carries no time.
+// watches the switch rather than runs it, so the result carries no time. The
+// problem is bounded like every check's.
 func Pause(problem error) Result {
 	if problem != nil {
-		return Fail(model.WorkerCheckPause, problem.Error(), time.Time{})
+		return Fail(model.WorkerCheckPause, bounded(problem.Error(), maxProblemBytes), time.Time{})
 	}
 	return Pass(model.WorkerCheckPause, time.Time{})
 }

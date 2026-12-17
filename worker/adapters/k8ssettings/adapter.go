@@ -27,6 +27,10 @@ const PausedKey = "paused"
 // it from new Runs, and again when the reason changes.
 const noRunMessage = "The worker takes no new Run; the Jobs already running finish"
 
+// maxQuoted is how many bytes of a value that is no boolean the problem
+// quotes: a ConfigMap may hold up to 1 MiB.
+const maxQuoted = 64
+
 // errMissing is why the worker cannot tell whether it is paused while its
 // settings ConfigMap is missing.
 var errMissing = errors.New("the ConfigMap is missing")
@@ -131,7 +135,11 @@ func pausedOf(data map[string]string, binary map[string][]byte) (bool, error) {
 	}
 	paused, err := strconv.ParseBool(strings.TrimSpace(value))
 	if err != nil {
-		return false, fmt.Errorf("its value %q is no boolean (true or false)", value)
+		shown := value
+		if len(shown) > maxQuoted {
+			shown = shown[:maxQuoted] + "…"
+		}
+		return false, fmt.Errorf("its value %q is no boolean (true or false)", shown)
 	}
 	return paused, nil
 }

@@ -2,6 +2,7 @@ package checks_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -260,4 +261,12 @@ func TestAPauseStopsWorkAndIsNamedFirst(t *testing.T) {
 func TestARefusalForThePauseSaysTheWorkerIsPaused(t *testing.T) {
 	assert.Equal(t, "worker not ready: paused by the customer (the key paused of ConfigMap continuo-worker-settings is true)",
 		checks.RefusalText(checks.Pause(errors.New("paused by the customer (the key paused of ConfigMap continuo-worker-settings is true)"))))
+}
+
+// The pause's problem is bounded like every check's, so a long text a port
+// returns never reaches a refusal, a log or the stored results whole.
+func TestThePausesProblemIsBounded(t *testing.T) {
+	r := checks.Pause(errors.New(strings.Repeat("x", 5000)))
+	assert.LessOrEqual(t, len(r.Problem), 2000)
+	assert.True(t, strings.HasSuffix(r.Problem, "…"))
 }
