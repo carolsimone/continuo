@@ -50,7 +50,7 @@ func setRequired(t *testing.T) {
 	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS", "WORKER_MASK_PATTERNS"} {
 		t.Setenv(key, "")
 	}
-	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "WORKER_KUBE_CLIENT_QPS", "WORKER_KUBE_CLIENT_BURST"} {
 		t.Setenv(key, "")
 	}
 }
@@ -73,6 +73,8 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, int64(2<<30), cfg.FileCacheBytes)
 	assert.Equal(t, int64(1<<30), cfg.FileBufferBytes)
 	assert.Equal(t, 8, cfg.FileStreams)
+	assert.Equal(t, []int{100, 200}, []int{cfg.KubeClientQPS, cfg.KubeClientBurst},
+		"the Kubernetes client sends at most 100 requests a second, 200 at once, not client-go's 5 and 10")
 	assert.Equal(t, []string{"ghcr.io/carolsimone", "acme"}, cfg.Rules.AllowedImages)
 	assert.Equal(t, uint32(612000), cfg.Rules.MaxDeadlineSeconds, "the longest deadline continuo writes: a week and two hours")
 	assert.Equal(t, int64(10<<30), cfg.ScratchSizeLimitBytes, "each scratch folder may hold 10 GiB")
@@ -323,6 +325,47 @@ func TestLoad_ReadsTheFileSettings(t *testing.T) {
 	assert.Empty(t, v.Missing())
 	assert.Equal(t, []any{"9000", "http://10.96.0.12:9000", "10.96.0.12:9000", "/data", int64(1 << 30), int64(512 << 20), 32},
 		[]any{cfg.FilePort, cfg.FileURL, cfg.FileAddress(), cfg.FileDir, cfg.FileCacheBytes, cfg.FileBufferBytes, cfg.FileStreams})
+}
+
+// The request rate limit of the worker's Kubernetes client comes from
+// WORKER_KUBE_CLIENT_QPS and WORKER_KUBE_CLIENT_BURST.
+func TestLoad_ReadsTheKubernetesClientRateLimit(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WORKER_KUBE_CLIENT_QPS", "80")
+	t.Setenv("WORKER_KUBE_CLIENT_BURST", "80")
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	assert.Empty(t, v.Missing())
+	assert.Equal(t, []int{80, 80}, []int{cfg.KubeClientQPS, cfg.KubeClientBurst}, "a burst equal to the QPS is allowed")
+	assert.InDelta(t, 8, cfg.CleanupRate(), 0.001, "the deletes of finished Jobs take a tenth of the QPS")
+}
+
+// A rate limit out of its range or no whole number, and a burst below the
+// QPS, stop the worker, naming the variable and nothing else.
+func TestLoad_RefusesAKubernetesClientRateLimitItCannotUse(t *testing.T) {
+	for _, tc := range []struct {
+		name, qps, burst, refused string
+	}{
+		{"QPS zero", "0", "", "WORKER_KUBE_CLIENT_QPS"},
+		{"QPS above its range", "1001", "2000", "WORKER_KUBE_CLIENT_QPS"},
+		{"QPS no number", "fast", "", "WORKER_KUBE_CLIENT_QPS"},
+		{"QPS no whole number", "2.5", "", "WORKER_KUBE_CLIENT_QPS"},
+		{"burst zero", "", "0", "WORKER_KUBE_CLIENT_BURST"},
+		{"burst above its range", "", "2001", "WORKER_KUBE_CLIENT_BURST"},
+		{"burst no whole number", "", "1e3", "WORKER_KUBE_CLIENT_BURST"},
+		{"burst below the QPS", "100", "50", "WORKER_KUBE_CLIENT_BURST"},
+		{"QPS above the default burst", "300", "", "WORKER_KUBE_CLIENT_BURST"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("WORKER_KUBE_CLIENT_QPS", tc.qps)
+			t.Setenv("WORKER_KUBE_CLIENT_BURST", tc.burst)
+			v := &pkgconfig.Validator{}
+			config.Load(v)
+			require.Len(t, v.Missing(), 1)
+			assert.True(t, strings.HasPrefix(v.Missing()[0], tc.refused+" "), "%q names %s", v.Missing()[0], tc.refused)
+		})
+	}
 }
 
 func TestLoad_RefusesFileSettingsTheWorkerCannotUse(t *testing.T) {

@@ -1523,8 +1523,11 @@ worker_secrets=$(helm template continuo "$CHART" --kube-version "$KUBE_VERSION" 
 [ "$(wc -l <<<"$worker_secrets" | tr -d " ")" = 3 ] && [ "$(sort -u <<<"$worker_secrets" | wc -l | tr -d " ")" = 3 ] \
   && ! grep -qv -- '-worker-\(pki\|registration\|identity\)$' <<<"$worker_secrets" \
   || { echo "FAIL: a 60-character fullname must keep three distinct worker Secret names ending in their suffixes:"; echo "$worker_secrets"; exit 1; }
-# The worker's health port moves off a metrics port of 8097.
-helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set metrics.port=8097 | grep -q 'containerPort: 8098' \
+# The worker's health port moves off a metrics port of 8097. The render goes
+# to a file: a grep -q that stops at the first match would SIGPIPE helm while
+# it still writes, and pipefail would fail the check on a render that passes.
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set metrics.port=8097 > "${tmp}/metrics-8097.yaml"
+grep -q 'containerPort: 8098' "${tmp}/metrics-8097.yaml" \
   || { echo "FAIL: with metrics.port 8097 the worker's health server must move to 8098"; exit 1; }
 helm template continuo-apis "$CHART" --kube-version "$KUBE_VERSION" > /dev/null \
   || { echo "FAIL: release continuo-apis is outside the reserved prefix and must render"; exit 1; }
@@ -1678,6 +1681,30 @@ grep -q 'MAX_CONCURRENT_JOBS: "50"' "${tmp}/execution-null.yaml" \
 if grep -A40 'name: execution-controller' "${tmp}/defaults.yaml" | grep -q 'name: MAX_CONCURRENT_JOBS'; then
   echo "FAIL: execution-controller's own env must not shadow the ConfigMap's MAX_CONCURRENT_JOBS"; exit 1
 fi
+
+# worker.kubeClientQPS and worker.kubeClientBurst reach the worker's own
+# environment as WORKER_KUBE_CLIENT_QPS and WORKER_KUBE_CLIENT_BURST, 100 and
+# 200 when unset; a burst below the QPS fails the render, and the schema
+# refuses a value out of range. lint-worker-chart.sh checks the chart
+# continuo-worker the same way.
+echo "--- worker.kubeClientQPS and kubeClientBurst reach the worker; a burst below the QPS is refused"
+grep -A1 'name: WORKER_KUBE_CLIENT_QPS' "${tmp}/defaults.yaml" | grep -q 'value: "100"' \
+  && grep -A1 'name: WORKER_KUBE_CLIENT_BURST' "${tmp}/defaults.yaml" | grep -q 'value: "200"' \
+  || { echo "FAIL: the default render does not give the worker WORKER_KUBE_CLIENT_QPS 100 and WORKER_KUBE_CLIENT_BURST 200"; exit 1; }
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set worker.kubeClientQPS=80 --set worker.kubeClientBurst=80 > "${tmp}/kube-client.yaml"
+grep -A1 'name: WORKER_KUBE_CLIENT_QPS' "${tmp}/kube-client.yaml" | grep -q 'value: "80"' \
+  && grep -A1 'name: WORKER_KUBE_CLIENT_BURST' "${tmp}/kube-client.yaml" | grep -q 'value: "80"' \
+  || { echo "FAIL: worker.kubeClientQPS and kubeClientBurst do not reach the worker"; exit 1; }
+if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set worker.kubeClientQPS=300 > /dev/null 2> "${tmp}/kube-client.err"; then
+  echo "FAIL: worker.kubeClientQPS above the default burst, with no burst set, must fail the render"; exit 1
+fi
+grep -qF 'worker.kubeClientBurst (200) is below worker.kubeClientQPS (300)' "${tmp}/kube-client.err" \
+  || { echo "FAIL: unexpected error for a burst below the QPS:"; cat "${tmp}/kube-client.err"; exit 1; }
+for bad in worker.kubeClientQPS=0 worker.kubeClientQPS=1001 worker.kubeClientBurst=0 worker.kubeClientBurst=2001; do
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$bad" > /dev/null 2>&1; then
+    echo "FAIL: ${bad} must fail the schema"; exit 1
+  fi
+done
 
 # execution.tenantJobShares reaches execution-controller through the shared
 # ConfigMap as a JSON object; a share below 1 fails the install, and values
