@@ -35,7 +35,7 @@ func runTests(m *testing.M) int {
 // workerFixture is the adapter of one test and what the test reads it with.
 type workerFixture struct {
 	// jobs is the adapter, running as the worker's ServiceAccount under the
-	// chart's Role, with client-go's default rate limit, as the worker's own
+	// chart's Role, with the worker's default rate limit, as the worker's own
 	// client runs.
 	jobs *k8sjobs.Jobs
 	// admin is a client as a user in system:masters.

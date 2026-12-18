@@ -53,3 +53,35 @@ func TestTheInClusterAPIServerIsReachedWithoutTheProxy(t *testing.T) {
 	require.Error(t, err)
 	assert.Zero(t, connects.Load(), "the proxy got a connection for the API server")
 }
+
+// The worker's Kubernetes client sends at most the configured requests a
+// second, and the configured burst at once, not client-go's 5 and 10, and
+// the three API groups the worker calls share that one limit: pods, their
+// logs, Secrets, ConfigMaps and quotas (core), Jobs (batch) and access
+// reviews (authorization).
+func TestTheKubernetesClientHasTheConfiguredRateLimit(t *testing.T) {
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	// 192.0.2.1 is a documentation address nothing answers on; the test sends
+	// no request.
+	require.NoError(t, os.WriteFile(kubeconfig, []byte(`apiVersion: v1
+kind: Config
+clusters: [{name: c, cluster: {server: "https://192.0.2.1:6443", insecure-skip-tls-verify: true}}]
+users: [{name: u, user: {token: t}}]
+contexts: [{name: x, context: {cluster: c, user: u}}]
+current-context: x
+`), 0o600))
+	t.Setenv("KUBECONFIG", kubeconfig)
+
+	clientset, err := kubernetesClient(80, 160)
+
+	require.NoError(t, err)
+	limiter := clientset.CoreV1().RESTClient().GetRateLimiter()
+	require.NotNil(t, limiter)
+	assert.InDelta(t, 80, limiter.QPS(), 0.001)
+	for i := range 160 {
+		require.True(t, limiter.TryAccept(), "request %d of the burst goes at once", i+1)
+	}
+	assert.False(t, limiter.TryAccept(), "the request after the burst waits")
+	assert.Same(t, limiter, clientset.BatchV1().RESTClient().GetRateLimiter(), "Jobs share the limit")
+	assert.Same(t, limiter, clientset.AuthorizationV1().RESTClient().GetRateLimiter(), "access reviews share the limit")
+}

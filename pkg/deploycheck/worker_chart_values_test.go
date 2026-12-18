@@ -33,6 +33,8 @@ var workerChartSharedValues = map[string]string{
 	"metrics":                              "metrics",
 	"worker.id":                            "worker.id",
 	"worker.jobCapacity":                   "worker.jobCapacity",
+	"worker.kubeClientQPS":                 "worker.kubeClientQPS",
+	"worker.kubeClientBurst":               "worker.kubeClientBurst",
 	"worker.resources":                     "worker.resources",
 	"worker.files":                         "worker.files",
 	"worker.recipes":                       "worker.recipes",

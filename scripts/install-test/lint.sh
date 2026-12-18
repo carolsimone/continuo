@@ -1679,6 +1679,30 @@ if grep -A40 'name: execution-controller' "${tmp}/defaults.yaml" | grep -q 'name
   echo "FAIL: execution-controller's own env must not shadow the ConfigMap's MAX_CONCURRENT_JOBS"; exit 1
 fi
 
+# worker.kubeClientQPS and worker.kubeClientBurst reach the worker's own
+# environment as WORKER_KUBE_CLIENT_QPS and WORKER_KUBE_CLIENT_BURST, 100 and
+# 200 when unset; a burst below the QPS fails the render, and the schema
+# refuses a value out of range. lint-worker-chart.sh checks the chart
+# continuo-worker the same way.
+echo "--- worker.kubeClientQPS and kubeClientBurst reach the worker; a burst below the QPS is refused"
+grep -A1 'name: WORKER_KUBE_CLIENT_QPS' "${tmp}/defaults.yaml" | grep -q 'value: "100"' \
+  && grep -A1 'name: WORKER_KUBE_CLIENT_BURST' "${tmp}/defaults.yaml" | grep -q 'value: "200"' \
+  || { echo "FAIL: the default render does not give the worker WORKER_KUBE_CLIENT_QPS 100 and WORKER_KUBE_CLIENT_BURST 200"; exit 1; }
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set worker.kubeClientQPS=80 --set worker.kubeClientBurst=80 > "${tmp}/kube-client.yaml"
+grep -A1 'name: WORKER_KUBE_CLIENT_QPS' "${tmp}/kube-client.yaml" | grep -q 'value: "80"' \
+  && grep -A1 'name: WORKER_KUBE_CLIENT_BURST' "${tmp}/kube-client.yaml" | grep -q 'value: "80"' \
+  || { echo "FAIL: worker.kubeClientQPS and kubeClientBurst do not reach the worker"; exit 1; }
+if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set worker.kubeClientQPS=300 > /dev/null 2> "${tmp}/kube-client.err"; then
+  echo "FAIL: worker.kubeClientQPS above the default burst, with no burst set, must fail the render"; exit 1
+fi
+grep -qF 'worker.kubeClientBurst (200) is below worker.kubeClientQPS (300)' "${tmp}/kube-client.err" \
+  || { echo "FAIL: unexpected error for a burst below the QPS:"; cat "${tmp}/kube-client.err"; exit 1; }
+for bad in worker.kubeClientQPS=0 worker.kubeClientQPS=1001 worker.kubeClientBurst=0 worker.kubeClientBurst=2001; do
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$bad" > /dev/null 2>&1; then
+    echo "FAIL: ${bad} must fail the schema"; exit 1
+  fi
+done
+
 # execution.tenantJobShares reaches execution-controller through the shared
 # ConfigMap as a JSON object; a share below 1 fails the install, and values
 # without the key name no share.

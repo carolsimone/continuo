@@ -86,6 +86,8 @@ has "${tmp}/settings.yaml" \
   'name: WORKER_ID' 'value: "acme-eu"' \
   'name: WORKER_LOG_BUCKET' 'value: "acme-continuo-logs"' \
   'name: WORKER_JOB_NETWORK_POLICY' 'value: "on"' \
+  'name: WORKER_KUBE_CLIENT_QPS' 'value: "30"' \
+  'name: WORKER_KUBE_CLIENT_BURST' 'value: "60"' \
   'name: continuo-worker-registration' \
   "token: \"$(printf '%s' "$(sed -nE 's/^    token: (.+)$/\1/p' "$EXAMPLE")" | base64)\"" \
   'paused: "true"'
@@ -156,6 +158,9 @@ refuse 'worker.jobServiceAccount.name="default" names the namespace'"'"'s defaul
 refuse 'worker.logBucket.existingSecret="continuo-api-logs" is inside the reserved "continuo-api-" prefix' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.logBucket.existingSecret=continuo-api-logs
 refuse 'is inside the reserved "continuo-api-" prefix' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set fullnameOverride=continuo-api-x
 refuse "/worker/jobTTLMinutes': minimum: got 0, want 1" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.jobTTLMinutes=0
+refuse "/worker/kubeClientQPS': minimum: got 0, want 1" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.kubeClientQPS=0
+refuse "/worker/kubeClientBurst': maximum: got 2,001, want 2,000" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.kubeClientBurst=2001
+refuse 'worker.kubeClientBurst (200) is below worker.kubeClientQPS (300): the burst must be at least the QPS' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.kubeClientQPS=300
 refuse "additional properties 'pki' not allowed" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.pki.existingSecret=x
 refuse "additional properties 'postgresql' not allowed" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set postgresql.enabled=false
 refuse "/worker/paused': got string, want boolean" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set-string worker.paused=yes

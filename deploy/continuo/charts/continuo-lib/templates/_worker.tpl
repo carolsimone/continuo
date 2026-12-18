@@ -6,6 +6,23 @@
 {{- dig "jobCapacity" 50 (.Values.worker | default dict) -}}
 {{- end -}}
 
+{{/* The request rate limit of the worker's Kubernetes client
+     (WORKER_KUBE_CLIENT_QPS, WORKER_KUBE_CLIENT_BURST), with the defaults a
+     release without the keys gets; a burst below the QPS fails the render,
+     as the worker would refuse to start on it. */}}
+{{- define "continuo.worker.kubeClientQPS" -}}
+{{- dig "kubeClientQPS" 100 (.Values.worker | default dict) | int -}}
+{{- end -}}
+
+{{- define "continuo.worker.kubeClientBurst" -}}
+{{- $qps := include "continuo.worker.kubeClientQPS" . | int -}}
+{{- $burst := dig "kubeClientBurst" 200 (.Values.worker | default dict) | int -}}
+{{- if lt $burst $qps -}}
+{{- fail (printf "worker.kubeClientBurst (%d) is below worker.kubeClientQPS (%d): the burst must be at least the QPS" $burst $qps) -}}
+{{- end -}}
+{{- $burst -}}
+{{- end -}}
+
 {{- define "continuo.worker.identitySecretName" -}}
 {{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-identity") -}}
 {{- end -}}

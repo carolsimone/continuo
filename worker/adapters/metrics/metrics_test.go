@@ -1,7 +1,9 @@
 package metrics
 
 import (
+	"context"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +94,39 @@ func TestMetrics_CountRefusalsByRule(t *testing.T) {
 	} {
 		if !strings.Contains(body, want+"\n") {
 			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+// Each wait of the worker's Kubernetes client at its rate limit is recorded in
+// continuo_worker_kubernetes_api_throttle_seconds under the request's verb,
+// with a bucket at 50 ms; the URL, which holds the names of pods and Jobs, is
+// on no series.
+func TestMetrics_RecordEachKubernetesClientWaitByVerb(t *testing.T) {
+	reg := pkgmetrics.New("worker")
+	m := New(reg)
+	waits := m.KubernetesClientWaits()
+	pod, _ := url.Parse("https://10.96.0.1/api/v1/namespaces/acme/pods/bench-w2-006-bc726450-6nf4d/log?container=mask-setup&follow=true")
+	jobs, _ := url.Parse("https://10.96.0.1/apis/batch/v1/namespaces/acme/jobs/bench-w2-006-bc726450")
+
+	waits.Observe(context.Background(), "GET", *pod, 1200*time.Millisecond)
+	waits.Observe(context.Background(), "GET", *pod, 0)
+	waits.Observe(context.Background(), "PATCH", *jobs, 30*time.Millisecond)
+
+	body := scrape(reg)
+	for _, want := range []string{
+		`continuo_worker_kubernetes_api_throttle_seconds_bucket{component="worker",verb="GET",le="0.05"} 1`,
+		`continuo_worker_kubernetes_api_throttle_seconds_count{component="worker",verb="GET"} 2`,
+		`continuo_worker_kubernetes_api_throttle_seconds_bucket{component="worker",verb="PATCH",le="0.05"} 1`,
+		`continuo_worker_kubernetes_api_throttle_seconds_count{component="worker",verb="PATCH"} 1`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, leak := range []string{"bench-w2", "acme", "10.96.0.1", "url="} {
+		if strings.Contains(body, leak) {
+			t.Errorf("a series carries %q from the request's URL", leak)
 		}
 	}
 }

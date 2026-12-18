@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/testdeps"
+	"github.com/carolsimone/continuo/worker/config"
 	"github.com/moby/moby/api/types/container"
 	dockernetwork "github.com/moby/moby/api/types/network"
 	"github.com/stretchr/testify/assert"
@@ -345,8 +346,9 @@ func Namespace(prefix string) string { return fmt.Sprintf("%s-%d", prefix, names
 // WorkerConfig creates the namespace ns, the ServiceAccounts worker and
 // others in it, and the chart's Role of the worker (ChartWorkerRules, names
 // giving the name of each object the Role names) bound to worker, and returns
-// a client configuration as that ServiceAccount, with client-go's default
-// rate limit, as the worker's own client runs, and its transport wrapped by
+// a client configuration as that ServiceAccount, with the worker's default
+// rate limit (config.DefaultKubeClientQPS and DefaultKubeClientBurst), as the
+// worker's own client runs, and its transport wrapped by
 // wrap when wrap is set. Every request sent with it must be allowed: once
 // the test ends, it fails naming each request the API server refused for want
 // of authentication or authorization, since an informer whose watch is
@@ -374,7 +376,7 @@ func WorkerConfig(t testing.TB, ns string, names map[string]string, others []str
 
 	refused := &refusals{}
 	cfg := Config(token)
-	cfg.QPS, cfg.Burst = 0, 0
+	cfg.QPS, cfg.Burst = config.DefaultKubeClientQPS, config.DefaultKubeClientBurst
 	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
 		rt = refused.recording(rt)
 		if wrap != nil {

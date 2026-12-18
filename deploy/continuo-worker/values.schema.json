@@ -307,6 +307,18 @@
           "maximum": 10000,
           "description": "How many Jobs the worker offers to run at once."
         },
+        "kubeClientQPS": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "The requests a second the worker's Kubernetes client sends at most (WORKER_KUBE_CLIENT_QPS)."
+        },
+        "kubeClientBurst": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000,
+          "description": "The requests the worker's Kubernetes client sends at once at most, at least kubeClientQPS (WORKER_KUBE_CLIENT_BURST)."
+        },
         "resources": {
           "type": "object"
         },

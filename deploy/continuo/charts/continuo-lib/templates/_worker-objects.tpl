@@ -108,6 +108,10 @@ spec:
               value: {{ include "continuo.worker.id" . | quote }}
             - name: WORKER_JOB_CAPACITY
               value: {{ include "continuo.worker.jobCapacity" . | quote }}
+            - name: WORKER_KUBE_CLIENT_QPS
+              value: {{ include "continuo.worker.kubeClientQPS" . | quote }}
+            - name: WORKER_KUBE_CLIENT_BURST
+              value: {{ include "continuo.worker.kubeClientBurst" . | quote }}
             - name: K8S_NAMESPACE
               value: {{ .Release.Namespace | quote }}
             - name: WORKER_IDENTITY_SECRET

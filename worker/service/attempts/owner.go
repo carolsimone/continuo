@@ -47,6 +47,10 @@ type Config struct {
 	// Cleanup is how often the Jobs whose window passed are deleted. Default
 	// 1 minute.
 	Cleanup time.Duration
+	// CleanupRate is how many Jobs a second the cleanup deletes at most, so a
+	// backlog of Jobs whose window passed takes a bounded share of the
+	// Kubernetes client's rate limit. Default 10.
+	CleanupRate float64
 	// CreateTries is how many times a Job is created, or the worker's Jobs are
 	// listed to answer a Claim, before the attempt fails to launch or the
 	// Claim waits for the next check, CreateBackoff the first wait between
@@ -102,6 +106,9 @@ func (c Config) withDefaults() Config {
 	def(&c.StartByMargin, 5*time.Second)
 	if c.CreateTries <= 0 {
 		c.CreateTries = 3
+	}
+	if c.CleanupRate <= 0 {
+		c.CleanupRate = 10
 	}
 	return c
 }
@@ -378,21 +385,21 @@ func (o *Owner) Restore(ctx context.Context) error {
 // Run acts on intents, follows the held attempts, delivers their logs
 // through logs and hands their outputs over through outputs, hands live every
 // read of a held attempt's Job and releases the attempt in it once its exit
-// record is sealed, sends again the records that wait to be stored and
-// deletes the Jobs whose window passed, until ctx ends. With nil outputs an
-// attempt's outputs are missing; with nil live no live output is sent.
+// record is sealed, sends again the records that wait to be stored and,
+// beside them, deletes the Jobs whose window passed, until ctx ends. With nil
+// outputs an attempt's outputs are missing; with nil live no live output is
+// sent.
 func (o *Owner) Run(ctx context.Context, logs ports.Logs, outputs ports.Outputs, live ports.LiveOutput) {
 	o.logs, o.outputs = logs, outputs
 	if live != nil {
 		o.live = live
 	}
 	go o.actOnIntents(ctx)
+	go o.sweep(ctx)
 	check := time.NewTicker(o.cfg.Check)
 	defer check.Stop()
 	resend := time.NewTicker(o.cfg.Resend)
 	defer resend.Stop()
-	cleanup := time.NewTicker(o.cfg.Cleanup)
-	defer cleanup.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -406,7 +413,22 @@ func (o *Owner) Run(ctx context.Context, logs ports.Logs, outputs ports.Outputs,
 			o.answerPendingClaims(ctx)
 		case <-resend.C:
 			o.resend()
-		case <-cleanup.C:
+		}
+	}
+}
+
+// sweep runs the cleanup every Cleanup until ctx ends. It runs beside the loop
+// that notices each Job's end, so a cleanup that waits on its deletes, such as
+// one with a backlog of Jobs after the worker was down, holds up no attempt's
+// end. A cleanup that outlasts Cleanup is followed by the next tick's at once.
+func (o *Owner) sweep(ctx context.Context) {
+	tick := time.NewTicker(o.cfg.Cleanup)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
 			o.cleanup(ctx)
 		}
 	}
@@ -1372,7 +1394,9 @@ func (o *Owner) deliver(ctx context.Context, h *held, log string) string {
 }
 
 // cleanup forgets the runs stopped longer than fenceKeep ago and deletes the
-// Jobs whose exit record was stored longer than JobTTL ago.
+// Jobs whose exit record was stored longer than JobTTL ago, one after
+// another, starting at most CleanupRate deletes a second: the wait between
+// two deletes is real time, whatever clock tells the Jobs' age.
 func (o *Owner) cleanup(ctx context.Context) {
 	o.mu.Lock()
 	for runID, at := range o.fenced {
@@ -1386,10 +1410,20 @@ func (o *Owner) cleanup(ctx context.Context) {
 		o.logger.Warn("Listing the worker's Jobs failed; tried again at the next cleanup", "error", err)
 		return
 	}
+	gap := time.Duration(float64(time.Second) / o.cfg.CleanupRate)
+	var next time.Time
 	for _, j := range jobs {
 		if j.StoredAt == nil || o.now().Sub(*j.StoredAt) < o.cfg.JobTTL {
 			continue
 		}
+		if wait := time.Until(next); wait > 0 {
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return
+			}
+		}
+		next = time.Now().Add(gap)
 		if err := o.jobs.Delete(ctx, j.Name); err != nil {
 			o.logger.Warn("Deleting a finished Job failed; tried again at the next cleanup", "job_name", j.Name, "error", err)
 			continue

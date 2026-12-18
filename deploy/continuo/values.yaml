@@ -664,6 +664,20 @@ worker:
   # Jobs at once: keep it at least execution.maxConcurrentJobs for one tenant
   # to use the whole install's Job capacity.
   jobCapacity: 50
+  # The request rate limit of the worker's Kubernetes client, which every
+  # request of the worker to its cluster's API server waits for: at most
+  # kubeClientQPS requests a second (1 to 1000) and kubeClientBurst at once
+  # (1 to 2000, at least kubeClientQPS: a burst below the QPS fails the
+  # render). One attempt sends about 14 requests: its Job's creation, the log
+  # follows of its containers, the live reads before each step that cannot be
+  # undone, the log reads at its end, its seal and its deletion. With short
+  # Jobs, keep kubeClientQPS at least 1.5 times jobCapacity. Each request is
+  # load on the cluster's API server, and the workers that share one cluster
+  # add up there. The worker reads both at start, so a change applies with
+  # helm upgrade, which restarts it (WORKER_KUBE_CLIENT_QPS,
+  # WORKER_KUBE_CLIENT_BURST).
+  kubeClientQPS: 100
+  kubeClientBurst: 200
   # execution-controller's worker port (WORKER_GRPC_PORT), on its pod and its
   # Service. Must differ from every component's httpPort, grpcPort and the
   # metrics port.

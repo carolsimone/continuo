@@ -28,8 +28,8 @@ import (
 const Name = "worker"
 
 // The worker's id and the Job capacity it offers when WORKER_ID and
-// WORKER_JOB_CAPACITY are unset, the range of the capacity, and how long a
-// finished Job is kept.
+// WORKER_JOB_CAPACITY are unset, the range of the capacity, how long a
+// finished Job is kept, and the request rate limit of its Kubernetes client.
 const (
 	defaultWorkerID    = "worker"
 	defaultJobCapacity = 50
@@ -42,6 +42,17 @@ const (
 	// MaxJobCapacity is the largest WORKER_JOB_CAPACITY, the chart's
 	// worker.jobCapacity maximum.
 	MaxJobCapacity = 10000
+	// DefaultKubeClientQPS and DefaultKubeClientBurst are the request rate
+	// limit of the worker's Kubernetes client when WORKER_KUBE_CLIENT_QPS and
+	// WORKER_KUBE_CLIENT_BURST are unset: at most 100 requests a second, 200
+	// at once. min and max bound each, the chart's worker.kubeClientQPS and
+	// worker.kubeClientBurst ranges.
+	DefaultKubeClientQPS   = 100
+	DefaultKubeClientBurst = 200
+	minKubeClientQPS       = 1
+	maxKubeClientQPS       = 1000
+	minKubeClientBurst     = 1
+	maxKubeClientBurst     = 2000
 	// defaultFileCacheBytes, MinFileCacheBytes and MaxFileCacheBytes are how
 	// many bytes the copies of the inputs that never change may take on the
 	// worker's disk (WORKER_FILE_CACHE_BYTES): its default and the range the
@@ -121,6 +132,13 @@ type Config struct {
 	// JobCapacity is how many Jobs the worker offers to run at once
 	// (WORKER_JOB_CAPACITY).
 	JobCapacity uint32
+	// KubeClientQPS and KubeClientBurst are the request rate limit of the
+	// worker's Kubernetes client, which every request of the worker to its
+	// cluster's API server waits for: at most KubeClientQPS requests a second
+	// and KubeClientBurst at once (WORKER_KUBE_CLIENT_QPS,
+	// WORKER_KUBE_CLIENT_BURST).
+	KubeClientQPS   int
+	KubeClientBurst int
 	// Version is the continuo release this build belongs to (CONTINUO_VERSION),
 	// empty for a build that is no release.
 	Version string
@@ -253,7 +271,29 @@ func Load(v *pkgconfig.Validator) Config {
 		WarehouseEngine:       warehouseEngine(v),
 	}
 	cfg.JobNetworkPolicy, cfg.PodIP = jobNetworkPolicy(v)
+	cfg.KubeClientQPS, cfg.KubeClientBurst = kubeClientRateLimit(v)
 	return cfg
+}
+
+// CleanupRate is how many finished Jobs a second the worker deletes at most
+// once their debugging window passed: a tenth of KubeClientQPS, so a backlog
+// of them leaves the rest of the client's rate limit to the requests that
+// start and end attempts.
+func (c Config) CleanupRate() float64 { return float64(c.KubeClientQPS) / 10 }
+
+// kubeClientRateLimit reads WORKER_KUBE_CLIENT_QPS and
+// WORKER_KUBE_CLIENT_BURST, whole numbers within their ranges; unset selects
+// the default. A burst below the QPS is recorded on v too, as the chart
+// refuses one: the burst is the spike the client sends at once above its
+// steady rate.
+func kubeClientRateLimit(v *pkgconfig.Validator) (qps, burst int) {
+	before := len(v.Missing())
+	qps = wholeNumber(v, "WORKER_KUBE_CLIENT_QPS", DefaultKubeClientQPS, minKubeClientQPS, maxKubeClientQPS)
+	burst = wholeNumber(v, "WORKER_KUBE_CLIENT_BURST", DefaultKubeClientBurst, minKubeClientBurst, maxKubeClientBurst)
+	if len(v.Missing()) == before && burst < qps {
+		v.Add(fmt.Sprintf("WORKER_KUBE_CLIENT_BURST (%d is below WORKER_KUBE_CLIENT_QPS %d: the burst must be at least the QPS)", burst, qps))
+	}
+	return qps, burst
 }
 
 // jobNetworkPolicy reads WORKER_JOB_NETWORK_POLICY, required, on or off, and,
