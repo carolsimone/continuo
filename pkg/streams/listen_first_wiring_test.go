@@ -53,8 +53,9 @@ var mainsWithoutStartupDial = map[string]bool{
 // first is never handed to an outgoing connection.
 //
 // For each component's main.go, found by glob, it fails a call that binds a
-// port (see bindingMethods) inside a function literal, since a goroutine binds
-// at no fixed point; a bind that comes after the first call of
+// port (see bindingMethods) inside a function literal or as the call of a go or
+// defer statement, since those bind at no fixed point or only when main
+// returns; a bind that comes after the first call of
 // startupDialers; and a main with no bind, or with no startup dial unless
 // mainsWithoutStartupDial names it, so a renamed dialer cannot pass unseen.
 func TestComponentsListenBeforeTheyDial(t *testing.T) {
@@ -93,12 +94,21 @@ func listenFirstViolations(fset *token.FileSet, mainFn *ast.FuncDecl, noStartupD
 	}
 	var binds, dials []call
 	var violations []string
+	// later holds the calls a go or defer statement makes itself: they run at
+	// no fixed point, or only when main returns.
+	later := map[*ast.CallExpr]bool{}
 	var walk func(n ast.Node, inLiteral bool)
 	walk = func(n ast.Node, inLiteral bool) {
 		ast.Inspect(n, func(node ast.Node) bool {
 			if lit, ok := node.(*ast.FuncLit); ok && node != n {
 				walk(lit.Body, true)
 				return false
+			}
+			switch stmt := node.(type) {
+			case *ast.GoStmt:
+				later[stmt.Call] = true
+			case *ast.DeferStmt:
+				later[stmt.Call] = true
 			}
 			c, ok := node.(*ast.CallExpr)
 			if !ok {
@@ -107,9 +117,14 @@ func listenFirstViolations(fset *token.FileSet, mainFn *ast.FuncDecl, noStartupD
 			name := calleeName(c.Fun)
 			last := name[strings.LastIndex(name, ".")+1:]
 			if bindingMethods[last] {
-				if inLiteral {
+				switch {
+				case inLiteral:
 					violations = append(violations, fmt.Sprintf(
 						"line %d: %s() binds a port inside a function literal; bind it in main itself, before the first outgoing connection, and serve in the goroutine",
+						fset.Position(c.Pos()).Line, name))
+				case later[c]:
+					violations = append(violations, fmt.Sprintf(
+						"line %d: %s() binds a port in a go or defer statement, which runs it later; call it in main itself, before the first outgoing connection",
 						fset.Position(c.Pos()).Line, name))
 				}
 				binds = append(binds, call{name, c.Pos()})

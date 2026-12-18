@@ -124,3 +124,16 @@ func raw() { _, _ = net.Listen("tcp", ":0") }`
 		t.Errorf("pkg/portbind may call net.Listen, got:\n%s", inPortbind)
 	}
 }
+
+func TestListenFirstViolations_AGoOrDeferStatementThatBindsFails(t *testing.T) {
+	for _, stmt := range []string{"go healthServer.Listen()", "defer healthServer.Listen()"} {
+		got := mainViolations(t, `package main
+func main() {
+	`+stmt+`
+	db, _ := pkgdb.Connect(ctx, cfg, pool, policy, logger)
+}`, false)
+		if len(got) != 1 || !strings.Contains(got[0], "healthServer.Listen() binds a port in a go or defer statement") {
+			t.Errorf("%s: want one go-or-defer violation, got %q", stmt, got)
+		}
+	}
+}
