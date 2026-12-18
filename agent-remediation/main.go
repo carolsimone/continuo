@@ -427,7 +427,7 @@ func main() {
 		Clock:            ports.SystemClock{},
 		ProjectRepoPaths: cfg.ProjectRepoPaths,
 	})
-	lis, err := net.Listen("tcp", ":"+cfg.GRPCPort)
+	lis, err := net.Listen("tcp", ":"+cfg.GRPCPort) //nolint:gosec // G102: other components call this gRPC server at the container's or pod's address, so it listens on every interface
 	if err != nil {
 		logger.Error("grpc listen", "error", err)
 		os.Exit(1)
