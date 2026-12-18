@@ -18,6 +18,9 @@ const (
 	// at most one part in memory at a time.
 	partSize = 8 << 20
 
+	// minBuffer is the least a writer's buffer holds once written to.
+	minBuffer = 1 << 10
+
 	// abortTimeout bounds the AbortMultipartUpload request, which runs even
 	// when the context the writer was opened with is cancelled.
 	abortTimeout = 30 * time.Second
@@ -141,18 +144,17 @@ func (w *multipartWriter) Write(p []byte) (int, error) {
 }
 
 // grow makes room in the buffer for n more bytes, which fit in a part: it
-// doubles the buffer, or takes what the bytes need when that is more, and
-// never holds more than a part. Write passes at most what fits in the part;
-// more is left to append.
+// doubles the buffer, from minBuffer, until they fit, and never holds more
+// than a part, so a small object holds about its own size.
 func (w *multipartWriter) grow(n int) {
-	if n > partSize-len(w.buf) {
+	if n <= cap(w.buf)-len(w.buf) {
 		return
 	}
-	need := len(w.buf) + n
-	if need <= cap(w.buf) {
-		return
+	size := max(cap(w.buf), minBuffer)
+	for size < partSize && size-len(w.buf) < n {
+		size *= 2
 	}
-	buf := make([]byte, len(w.buf), min(max(2*cap(w.buf), need), partSize))
+	buf := make([]byte, len(w.buf), min(size, partSize))
 	copy(buf, w.buf)
 	w.buf = buf
 }
