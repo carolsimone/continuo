@@ -25,7 +25,7 @@ const attemptsAtOnce = 6
 // execution-controller stored it (MarkStored), 4 requests an attempt. It runs
 // against the real API server, as the worker's ServiceAccount with the
 // worker's own rate limit (apiservertest.WorkerConfig), and reports the
-// requests one round sends (requests/op). Run it with
+// requests one op sends (requests/op). Run it with
 //
 //	go test -tags integration -run '^$' -bench TheEndsOfSixAttemptsAtOnce -benchtime 5x -count 10 ./adapters/k8sjobs/
 func BenchmarkTheEndsOfSixAttemptsAtOnce(b *testing.B) {

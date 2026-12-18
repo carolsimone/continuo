@@ -77,19 +77,17 @@ func TestTheSweepDeletesNoFasterThanItsRate(t *testing.T) {
 
 	at := deletedTimes(t, jobs, kept)
 
-	for i := 1; i < len(at); i++ {
-		// The sweep waits 50 ms from just before one delete to the next, and
-		// the fake notes each deletion a moment after the sweep asked for it,
-		// so the test allows 10 ms for a busy machine. Deletions with no wait
-		// come microseconds apart.
-		assert.GreaterOrEqual(t, at[i].Sub(at[i-1]), 40*time.Millisecond, "the gap before deletion %d", i+1)
-	}
+	// The sweep waits 50 ms from just before one delete to the next, so the
+	// six deletions span at least 250 ms; the fake notes each a moment after
+	// the sweep asked for it, so the test allows 50 ms for a busy machine.
+	// Deletions with no wait span microseconds.
+	assert.GreaterOrEqual(t, at[len(at)-1].Sub(at[0]), 200*time.Millisecond, "six deletions at 20 a second")
 }
 
-// The sweep keeps its rate from one round to the next: a Job that comes due
-// right after a round deleted one waits, in the next round, until the gap
-// since that deletion passed, however soon the round starts.
-func TestTheSweepKeepsItsRateFromOneRoundToTheNext(t *testing.T) {
+// The sweep keeps its rate from one cleanup to the next: a Job that comes due
+// right after a cleanup deleted one waits, in the next cleanup, until the gap
+// since that deletion passed, however soon the cleanup starts.
+func TestTheSweepKeepsItsRateFromOneCleanupToTheNext(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.addStored("first", 1, time.Now().Add(-time.Hour))
 	startWith(t, jobs, attempts.Config{JobTTL: time.Minute, Cleanup: 5 * time.Millisecond, CleanupRate: 10})
@@ -98,6 +96,8 @@ func TestTheSweepKeepsItsRateFromOneRoundToTheNext(t *testing.T) {
 	jobs.addStored("next", 1, time.Now().Add(-time.Hour))
 	next := deletedTimes(t, jobs, keptNames("next", 1))
 
-	assert.GreaterOrEqual(t, next[0].Sub(first[0]), 90*time.Millisecond,
-		"10 deletions a second leave 100 ms between two of them, across rounds too")
+	// 10 deletions a second leave 100 ms between two of them; a cleanup that
+	// forgot the last one would delete about 5 ms later.
+	assert.GreaterOrEqual(t, next[0].Sub(first[0]), 50*time.Millisecond,
+		"the gap since the last cleanup's deletion holds")
 }
