@@ -15,9 +15,7 @@
 {{- else -}}
 {{- $name = printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
-{{- if or (eq $name "continuo-api") (hasPrefix "continuo-api-" $name) -}}
-{{- fail (printf "the chart fullname %q (the release name, or fullnameOverride) is inside the reserved \"continuo-api-\" prefix: every Secret the chart creates is named <fullname>-<suffix>, and a python-api node's data contract may name any Secret starting with \"continuo-api-\", so it could receive the chart's datastore and platform credentials. Choose a release name or fullnameOverride that neither equals \"continuo-api\" nor starts with \"continuo-api-\"." $name) -}}
-{{- end -}}
+{{- include "continuo.assertFullnameOutsideApiPrefix" (dict "name" $name "holds" "the chart's datastore and platform credentials") -}}
 {{- include "continuo.assertSecretValuesOutsideApiPrefix" . -}}
 {{- $name -}}
 {{- end -}}
@@ -46,160 +44,7 @@
       "ingress.tls.secretName" $v.ingress.tls.secretName
       "worker.pki.existingSecret" (dig "pki" "existingSecret" "" ($v.worker | default dict))
       "worker.registration.existingSecret" (dig "registration" "existingSecret" "" ($v.worker | default dict)) -}}
-{{- range $project, $roles := (dig "secretRoles" dict ($v.worker | default dict) | default dict) -}}
-{{- range $role, $mapping := ($roles | default dict) -}}
-{{- if kindIs "map" $mapping -}}
-{{- $_ := set $names (printf "worker.secretRoles.%s.%s.secret" $project $role) (get $mapping "secret" | default "") -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- range $key := keys $names | sortAlpha -}}
-{{- $name := get $names $key | default "" | toString -}}
-{{- if hasPrefix "continuo-api-" $name -}}
-{{- fail (printf "%s=%q is inside the reserved \"continuo-api-\" prefix: a python-api node's data contract may name any Secret starting with \"continuo-api-\", so it could receive these credentials. Rename the Secret outside that prefix." $key $name) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{- define "continuo.chart" -}}
-{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
-
-{{- define "continuo.labels" -}}
-helm.sh/chart: {{ include "continuo.chart" . }}
-app.kubernetes.io/managed-by: {{ .Release.Service }}
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/part-of: {{ include "continuo.name" . }}
-{{- end -}}
-
-{{- define "continuo.selectorLabels" -}}
-app.kubernetes.io/instance: {{ .root.Release.Name }}
-app.kubernetes.io/name: {{ .name }}
-{{- end -}}
-
-{{/* Continuo-owned image ref. Call: include "continuo.image" (dict "root" $ "name" "run-controller") */}}
-{{- define "continuo.image" -}}
-{{- $tag := default .root.Chart.AppVersion .root.Values.global.imageTag -}}
-{{- include "continuo.pinnedImage" (dict "root" .root "name" .name "tag" $tag) -}}
-{{- end -}}
-
-{{/* The reference of the continuo image continuo-<name> at tag:
-     <registry>/<prefix>/continuo-<name>:<tag>, followed by @<digest> when
-     files/image-digests.yaml records a digest of the image for exactly that
-     tag. A published chart carries a digest for each continuo image, which the
-     release workflow writes at the release's tag
-     (scripts/release/pin-image-digests.sh), so a moved tag cannot change what
-     runs; an image rendered at any other tag, such as a global.imageTag
-     override, is named by that tag alone. A copy of the image in another
-     registry (global.imageRegistry) keeps the digest. With no registry
-     (global.imageRegistry: "", images side-loaded onto the nodes) the image
-     is named by tag alone too: a side-loaded image has no registry digest a
-     node can match. Call:
-     include "continuo.pinnedImage" (dict "root" $ "name" "run-controller" "tag" "v1.2.3") */}}
-{{- define "continuo.pinnedImage" -}}
-{{- $repo := printf "%s/continuo-%s" .root.Values.global.imageRepositoryPrefix .name -}}
-{{- if .root.Values.global.imageRegistry -}}
-{{- $repo = printf "%s/%s" .root.Values.global.imageRegistry $repo -}}
-{{- end -}}
-{{- $recorded := (.root.Files.Get "files/image-digests.yaml" | fromYaml).images | default dict -}}
-{{- $pin := get $recorded .name | default dict -}}
-{{- if and .root.Values.global.imageRegistry $pin.digest (eq (toString $pin.tag) (toString .tag)) -}}
-{{- printf "%s:%s@%s" $repo .tag $pin.digest -}}
-{{- else -}}
-{{- printf "%s:%s" $repo .tag -}}
-{{- end -}}
-{{- end -}}
-
-{{/* The validation image for the SRE-selected engine. Engine name maps to
-     the external continuo-python-runtime-<engine> image, released from
-     github.com/carolsimone/continuo-python-runtime; validation.imageTag pins its
-     version independently of the chart appVersion — that image releases from
-     its own repository. The engine is part of the image NAME so the tag
-     position stays free for an @sha256:<digest> immutable pin. The $supported
-     list is the set of engines with a published library + image.
-
-     validation.imageTag is optional in the schema (not `required`): an
-     existing release upgraded without merging the new chart defaults (e.g.
-     `helm upgrade --reuse-values`) has no way to supply it, and a hard
-     schema requirement would abort that upgrade before this template — or
-     the upgrade NOTES — ever renders. A YAML `imageTag: null` override
-     collapses to the same "key absent" state, since Helm drops a key whose
-     override value is null before merging, so both cases fall back to
-     CONTINUO_VALIDATION_DEFAULT_TAG below.
-
-     A present-but-empty string ("") is different: it survives the merge, so
-     it is a real, deliberate misconfiguration rather than an absent key, and
-     the schema's `minLength: 1` already rejects it wherever the schema sees
-     the merged value. This `fail` is the backstop for the one case the
-     schema cannot see: `helm upgrade --reuse-values` re-supplying an
-     already-stored empty string.
-
-     scripts/check-validation-image-pin.sh renders this template with
-     validation.imageTag unset to assert CONTINUO_VALIDATION_DEFAULT_TAG
-     below stays in sync with values.yaml's default — keep them equal.
-
-     An explicit validation.imageTag override also gets a capability gate,
-     the same fail-closed treatment as validation.engine above. Three known-bad
-     ranges are refused, each because the pinned runner cannot run what
-     continuo already sends it: v0.0.x-v0.3.x predate python-csv
-     support (added in v0.4.0) — that runner ignores the "kind"/"csv_source"
-     contract fields, so a csv node with a mismatched header would promote
-     unvalidated; v0.4.x predate check_binds (dbt-test bind checks, added in
-     v0.5.0) — that runner does not run the "kind: check_binds" nodes emitted
-     for a changed dbt test, so a release with a changed test would promote its
-     bind unvalidated; v0.5.x-v0.14.x predate the dependents_check and
-     build_from_prod ops (added in v0.15.0) — execution-controller runs
-     dependents_check before every seed load that creates its table again and
-     build_from_prod for every unchanged upstream a release check builds, so
-     each such load and release check would fail. Together the three gates
-     refuse every tag below v0.15.0. A
-     tag that isn't even shaped like "vX.Y.Z" (optionally "@sha256:<digest>")
-     can't be compared against those ranges at all, so it fails closed the same
-     way rather than rendering a chart that may silently skip validation. */}}
-{{- define "continuo.validation.image" -}}
-{{- $eng := .Values.validation.engine | default "postgres" -}}
-{{- $supported := list "postgres" "trino" "duckdb" -}}
-{{- if not (has $eng $supported) -}}
-{{- fail (printf "validation.engine=%q is not available: only %s have a published continuo-python-runtime image today. Adding an engine means publishing its continuo-python-runtime-<engine> library + image; it ALSO means you (the operator) must supply that engine's own warehouse connection (set validation.createWarehouseSecret=false and provide a Secret with THAT engine's keys — e.g. the trino library reads TRINO_*, not POSTGRES_*) and configure your dbt team images with that engine's dbt profile. See the validation: block in values.yaml." $eng (join ", " $supported)) -}}
-{{- end -}}
-{{- $tag := "" -}}
-{{- if hasKey .Values.validation "imageTag" -}}
-{{- $tag = .Values.validation.imageTag -}}
-{{- if not $tag -}}
-{{- fail "validation.imageTag is set to an empty string; unset the key entirely to use the chart's default continuo-python-runtime-<engine> image tag, or set a real value (\"vX.Y.Z\" or \"vX.Y.Z@sha256:<digest>\")" -}}
-{{- end -}}
-{{- $bareTag := regexReplaceAll "@.*$" $tag "" -}}
-{{- if not (regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+$" $bareTag) -}}
-{{- fail (printf "validation.imageTag=%q is not shaped like a released continuo-python-runtime tag (\"vX.Y.Z\" or \"vX.Y.Z@sha256:<digest>\"); the chart cannot tell whether an unparseable tag predates python-csv validation support (added in v0.4.0), so it refuses to render rather than risk silently skipping the csv header check. Re-pin to a real vX.Y.Z tag." $tag) -}}
-{{- end -}}
-{{- if regexMatch "^v0\\.[0-3]\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates python-csv validation support (added in v0.4.0): topology-controller already accepts \"kind: python-csv\" nodes and emits csv_source, but this runner ignores that field and reports success without checking the file's header, so a csv node with a mismatched header would promote unvalidated. Re-pin validation.imageTag to \"v0.4.0\" or later, or drop the override to track the chart's default." $tag) -}}
-{{- end -}}
-{{- if regexMatch "^v0\\.4\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates check_binds (dbt-test bind checks, added in v0.5.0): topology-controller already emits \"kind: check_binds\" nodes for a changed dbt test, but this runner does not run them and would report success without checking that the test binds, so a release with a changed test would promote its bind unvalidated. Re-pin validation.imageTag to \"v0.5.0\" or later, or drop the override to track the chart's default." $tag) -}}
-{{- end -}}
-{{- if regexMatch "^v0\\.([5-9]|1[0-4])\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates the dependents_check and build_from_prod ops (added in v0.15.0): execution-controller runs dependents_check before every seed load that creates its table again and build_from_prod for every unchanged upstream a release check builds, and this runner knows neither op, so each such load and release check would fail. Re-pin validation.imageTag to \"v0.15.0\" or later, or drop the override to track the chart's default." $tag) -}}
-{{- end -}}
-{{- if regexMatch "^v0\\.1[56]\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates the report-mode dependents check that exits 0 by itself (added in v0.17.0): execution-controller runs a seed's dependents check in report mode as its one plain command, and this runner exits 2 there when it cannot run the check, which fails the seed's load. Re-pin validation.imageTag to \"v0.20.0\" or later, or drop the override to track the chart's default." $tag) -}}
-{{- end -}}
-{{- if regexMatch "^v0\\.17\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates validation building its SQL in the pod (added in v0.18.0): the worker stages each changed node's compiled SQL or spec as a local file with the list of upstream tables to read from the candidate schema, and this runner reads neither, so every release check of a changed dbt or Python node would fail. Re-pin validation.imageTag to \"v0.20.0\" or later, or drop the override to track the chart's default." $tag) -}}
-{{- end -}}
-{{- if regexMatch "^v0\\.18\\.0$" $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates finding a candidate schema without creating it (added in v0.18.1): a fix's release check runs the fix's nodes with the project's verify login (worker.secretRoles warehouse_verify), which may create no schema, and on Postgres this runner runs CREATE SCHEMA before every node, which Postgres refuses to such a login even when the schema is there, so every fix's release check would fail. Re-pin validation.imageTag to \"v0.20.0\" or later, or drop the override to track the chart's default." $tag) -}}
-{{- end -}}
-{{- if regexMatch "^v0\\.18\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates the tables_exist op (added in v0.19.0): before a release check plans its candidate build, the worker runs a Job per project that asks with the project's login which of the tables the check may copy production holds, and this runner knows no such op, so every release check that copies a table would fail. Re-pin validation.imageTag to \"v0.20.0\" or later, or drop the override to track the chart's default." $tag) -}}
-{{- end -}}
-{{- if regexMatch "^v0\\.19\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates the check_seed op (added in v0.20.0): a release check builds a changed seed's candidate table with no rows and runs the seed's check, which confirms the table holds no row and checks each value of the seed's CSV against its column's type, and this runner knows no such op, so every release check of a changed seed would fail. Re-pin validation.imageTag to \"v0.20.0\" or later, or drop the override to track the chart's default." $tag) -}}
-{{- end -}}
-{{- else -}}
-{{- $tag = "v0.20.0" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
-{{- end -}}
-{{- include "continuo.pinnedImage" (dict "root" . "name" (printf "python-runtime-%s" $eng) "tag" $tag) -}}
+{{- include "continuo.assertOutsideApiPrefix" (merge $names (include "continuo.worker.secretRoleSecrets" . | fromJson)) -}}
 {{- end -}}
 
 {{/* Name of the warehouse Secret the chart builds for the bundled quickstart
@@ -630,22 +475,6 @@ above it would stop that component from starting.
 {{- dict "open" $open "idle" $idle | toJson -}}
 {{- end -}}
 
-{{/* LOG_LEVEL for every component, from global.logLevel, rendered as given. The
-     components match the level without regard to case and treat an unset or
-     empty one as info; any other name stops every component at startup, so the
-     render fails on it first. $accepted is pkg/config.AcceptedLogLevels, and
-     pkg/streams' TestChartLogLevelsMatchTheComponents pins the two lists to each
-     other. The shared ConfigMap includes this helper, so every install runs the
-     check. */}}
-{{- define "continuo.logLevel" -}}
-{{- $level := .Values.global.logLevel | default "info" -}}
-{{- $accepted := list "debug" "info" "warn" "warning" "error" -}}
-{{- if not (has (lower $level) $accepted) -}}
-{{- fail (printf "global.logLevel=%q is not a log level the components accept: use one of %s, in any case (INFO, Info and info all work). A component given another level refuses to start." $level (join ", " $accepted)) -}}
-{{- end -}}
-{{- $level -}}
-{{- end -}}
-
 {{/* llm.baseUrl without a trailing slash, or "" for the provider's public
 address. The agents add /v1/... to it, so a root whose path ends in /v1 would
 request /v1/v1/..., and openai-compatible has no public address. The render
@@ -1063,124 +892,6 @@ empty one. The setting alone is "continuo.egress.enabled". */}}
 Service and its proxy port. */}}
 {{- define "continuo.egress.proxyUrl" -}}http://egress-proxy:3128{{- end -}}
 
-{{/* A CIDR read as written, as JSON: "family" (4 or 6), "prefix" (its prefix
-length), "bits" (the address as 32 or 128 characters "0" and "1") and
-"problem", empty when the argument is a CIDR this chart takes and otherwise why
-not, as the rest of a sentence that starts with the CIDR. It takes an IPv4
-address of four decimal octets 0-255 without leading zeros, or an IPv6 address
-of eight groups of one to four hex digits in which one "::" may stand for groups
-of zeros (no brackets, embedded IPv4 address or zone), then "/" and a prefix
-length in decimal without a leading zero, at most 32 or 128, with no bit of the
-address set past it. Call: include "continuo.egress.parseCidr" $cidr | fromJson */}}
-{{- define "continuo.egress.parseCidr" -}}
-{{- $raw := . | toString -}}
-{{- $problem := "" -}}
-{{- $family := 0 -}}
-{{- $bits := "" -}}
-{{- $prefix := 0 -}}
-{{- $parts := splitList "/" $raw -}}
-{{- $addr := first $parts -}}
-{{- if not $raw -}}
-{{- $problem = "is empty" -}}
-{{- else if ne (len $parts) 2 -}}
-{{- $problem = "is not one address and one prefix length, as in 203.0.113.10/32" -}}
-{{- else if not (regexMatch "^(0|[1-9][0-9]{0,2})$" (last $parts)) -}}
-{{- $problem = "has a prefix length that is not a whole number written in decimal without a leading zero" -}}
-{{- else if regexMatch "^[0-9.]+$" $addr -}}
-{{- $family = 4 -}}
-{{- $octets := splitList "." $addr -}}
-{{- if ne (len $octets) 4 -}}
-{{- $problem = "is not an IPv4 address of four decimal octets" -}}
-{{- else -}}
-{{- range $octets -}}
-{{- if and (not $problem) (or (not (regexMatch "^(0|[1-9][0-9]{0,2})$" .)) (gt (atoi .) 255)) -}}
-{{- $problem = printf "has the octet %q, which is not a number from 0 to 255 written without a leading zero" . -}}
-{{- end -}}
-{{- if not $problem }}{{ $bits = printf "%s%08b" $bits (atoi .) }}{{ end -}}
-{{- end -}}
-{{- end -}}
-{{- else if and (contains ":" $addr) (regexMatch "^[0-9A-Fa-f:]+$" $addr) -}}
-{{- $family = 6 -}}
-{{- $halves := splitList "::" (lower $addr) -}}
-{{- $groups := list -}}
-{{- if gt (len $halves) 2 -}}
-{{- $problem = "has more than one \"::\"" -}}
-{{- else if eq (len $halves) 2 -}}
-{{- $left := list -}}
-{{- $right := list -}}
-{{- if first $halves }}{{ $left = splitList ":" (first $halves) }}{{ end -}}
-{{- if last $halves }}{{ $right = splitList ":" (last $halves) }}{{ end -}}
-{{- $given := add (len $left) (len $right) -}}
-{{- if gt $given 7 -}}
-{{- $problem = "has more than eight groups" -}}
-{{- else -}}
-{{- $groups = $left -}}
-{{- range until (int (sub 8 $given)) }}{{ $groups = append $groups "0" }}{{ end -}}
-{{- $groups = concat $groups $right -}}
-{{- end -}}
-{{- else -}}
-{{- $groups = splitList ":" (lower $addr) -}}
-{{- if ne (len $groups) 8 }}{{ $problem = "does not have eight groups and no \"::\" stands for missing ones" }}{{ end -}}
-{{- end -}}
-{{- range $groups -}}
-{{- if and (not $problem) (not (regexMatch "^[0-9a-f]{1,4}$" .)) -}}
-{{- $problem = printf "has the group %q, which is not one to four hex digits" . -}}
-{{- end -}}
-{{- end -}}
-{{- if not $problem -}}
-{{- $hex := dict "0" "0000" "1" "0001" "2" "0010" "3" "0011" "4" "0100" "5" "0101" "6" "0110" "7" "0111" "8" "1000" "9" "1001" "a" "1010" "b" "1011" "c" "1100" "d" "1101" "e" "1110" "f" "1111" -}}
-{{- range $groups -}}
-{{- range (printf "000%s" . | trunc -4 | splitList "") }}{{ $bits = printf "%s%s" $bits (get $hex .) }}{{ end -}}
-{{- end -}}
-{{- end -}}
-{{- else -}}
-{{- $problem = "is not an IPv4 or IPv6 address (IPv6 is written in hex groups, without brackets, an embedded IPv4 address or a zone)" -}}
-{{- end -}}
-{{- if not $problem -}}
-{{- $prefix = atoi (last $parts) -}}
-{{- $max := ternary 32 128 (eq $family 4) -}}
-{{- if gt $prefix $max -}}
-{{- $problem = printf "has a prefix length above %d" $max -}}
-{{- else if not (regexMatch "^0*$" (substr $prefix $max $bits)) -}}
-{{- $problem = "has address bits set past its prefix length; write the first address of the range" -}}
-{{- end -}}
-{{- end -}}
-{{- dict "family" $family "prefix" $prefix "bits" $bits "problem" $problem | toJson -}}
-{{- end -}}
-
-{{/* "true" when two CIDRs parsed by "continuo.egress.parseCidr" share an
-address: same family, and equal bits up to the shorter prefix length.
-Otherwise empty. Call: include "continuo.egress.cidrsOverlap" (dict "a" $a "b" $b) */}}
-{{- define "continuo.egress.cidrsOverlap" -}}
-{{- if eq (int .a.family) (int .b.family) -}}
-{{- $m := min (int .a.prefix) (int .b.prefix) | int -}}
-{{- if eq (substr 0 $m .a.bits) (substr 0 $m .b.bits) }}true{{ end -}}
-{{- end -}}
-{{- end -}}
-
-{{/* The address ranges no direct destination may overlap: the unspecified
-network, loopback, link-local (where cloud metadata services answer) and the
-other cloud metadata addresses, none of which egress-proxy connects to either;
-and IPv4-mapped IPv6 addresses, which stand for IPv4 ones and are written as
-those instead. A NAT64 address (64:ff9b::/96) stands for the IPv4 address in its
-last 32 bits and is judged by it ("continuo.egress.neverDirectHit"). A JSON list
-of {cidr, what}. */}}
-{{- define "continuo.egress.neverDirect" -}}
-{{- list
-    (dict "cidr" "0.0.0.0/8" "what" "the unspecified network")
-    (dict "cidr" "127.0.0.0/8" "what" "loopback")
-    (dict "cidr" "169.254.0.0/16" "what" "link-local, where cloud metadata services answer")
-    (dict "cidr" "100.100.100.200/32" "what" "a cloud metadata address")
-    (dict "cidr" "168.63.129.16/32" "what" "a cloud metadata address")
-    (dict "cidr" "::/128" "what" "the unspecified address")
-    (dict "cidr" "::1/128" "what" "loopback")
-    (dict "cidr" "fe80::/10" "what" "link-local")
-    (dict "cidr" "fd00:ec2::/32" "what" "a cloud metadata range")
-    (dict "cidr" "fd20:ce::254/128" "what" "a cloud metadata address")
-    (dict "cidr" "::ffff:0:0/96" "what" "IPv4-mapped IPv6, which stands for IPv4 addresses; write the IPv4 address itself")
-  | toJson -}}
-{{- end -}}
-
 {{/* The first range of "continuo.egress.neverDirect" a parsed CIDR overlaps,
 as JSON {cidr, what}, or {} when there is none. A CIDR that overlaps
 64:ff9b::/96 is judged by the IPv4 range its last 32 bits stand for, and one
@@ -1521,30 +1232,6 @@ only the hosts and ports on its allowlist, so it lists, comma-separated:
 {{- uniq $entries | join "," -}}
 {{- end -}}
 
-{{/* "true" when the argument is a port as values hold one: a number (not a
-string) whose decimal text is a whole number from 1 to 65535 without a leading
-zero. Otherwise empty. Call: include "continuo.egress.isPort" $value */}}
-{{- define "continuo.egress.isPort" -}}
-{{- $text := toString . -}}
-{{- if and (has (kindOf .) (list "int" "int64" "float64")) (regexMatch "^[1-9][0-9]{0,4}$" $text) (le (atoi $text) 65535) -}}true{{- end -}}
-{{- end -}}
-
-{{/* NetworkPolicy egress rule for name resolution: port 53, UDP and TCP, to
-any pod in any namespace (the cluster DNS) and to link-local addresses (a
-node-local DNS cache, or a cloud resolver at 169.254.169.254). Emits one YAML
-list item with no indentation. */}}
-{{- define "continuo.egress.dnsRule" -}}
-- to:
-    - namespaceSelector: {}
-    - ipBlock:
-        cidr: 169.254.0.0/16
-  ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
-{{- end -}}
-
 {{/* The private address ranges as NetworkPolicy peers (10.0.0.0/8,
 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16 and fc00::/7), less the cloud
 metadata addresses inside them (100.100.100.200, fd00:ec2::/32 and
@@ -1685,19 +1372,6 @@ pins this list to the components whose source imports a Redis client.
 {{- end -}}
 
 {{/* ------- pod/container hardening ------- */}}
-
-{{- define "continuo.podSecurityContext" -}}
-runAsNonRoot: true
-seccompProfile:
-  type: RuntimeDefault
-{{- end -}}
-
-{{- define "continuo.containerSecurityContext" -}}
-allowPrivilegeEscalation: false
-readOnlyRootFilesystem: true
-capabilities:
-  drop: ["ALL"]
-{{- end -}}
 
 {{/* Stable generated password: reuse the value already stored in the live
      Secret (lookup) so upgrades never rotate it; generate on first install.
@@ -2235,31 +1909,25 @@ volumeMounts:
 {{- end -}}
 
 {{- /* The Job ServiceAccount: the one every Job pod runs under, which the
-     worker names in each Job it creates (JOB_SERVICE_ACCOUNT), with its annotations and the
-     pull secrets it carries (execution.jobServiceAccount.imagePullSecrets when
-     set, else the top-level imagePullSecrets). The name defaults to
+     worker names in each Job it creates (JOB_SERVICE_ACCOUNT), as JSON: its
+     name, its annotations, the pull secrets it carries
+     (execution.jobServiceAccount.imagePullSecrets when set, else the
+     top-level imagePullSecrets) and the setting that sets it (setting, which
+     the worker's admission policy names). The name defaults to
      continuo-job, so an upgrade whose stored values predate the key
      (--reuse-values) still names the account the chart creates. The name may
      be neither the namespace's default ServiceAccount nor an enabled
      component's: the chart creates the Job ServiceAccount itself, so either
      would be a second ServiceAccount of one name, and a component's would
      share that component's RoleBinding. */}}
-{{- define "continuo.execution.jobServiceAccount" -}}
-{{- $cfg := dig "jobServiceAccount" dict (.Values.execution | default dict) | default dict -}}
-{{- $name := $cfg.name | default "continuo-job" -}}
-{{- if eq $name "default" -}}
-{{- fail "execution.jobServiceAccount.name=\"default\" names the namespace's default ServiceAccount, which the chart cannot create: choose a name of its own (unset is continuo-job)" -}}
-{{- end -}}
+{{- define "continuo.worker.jobServiceAccount" -}}
+{{- $sa := include "continuo.jobServiceAccountOf" (dict "root" . "cfg" (dig "jobServiceAccount" dict (.Values.execution | default dict)) "setting" "execution.jobServiceAccount") | fromJson -}}
 {{- range $svc := .Values.components -}}
-{{- if and $svc.enabled (eq $svc.name $name) -}}
-{{- fail (printf "execution.jobServiceAccount.name=%q is the ServiceAccount of the %s component: Job pods would share its RoleBinding and the chart would render two ServiceAccounts of one name. Choose a name no component uses (unset is continuo-job)" $name $svc.name) -}}
+{{- if and $svc.enabled (eq $svc.name $sa.name) -}}
+{{- fail (printf "execution.jobServiceAccount.name=%q is the ServiceAccount of the %s component: Job pods would share its RoleBinding and the chart would render two ServiceAccounts of one name. Choose a name no component uses (unset is continuo-job)" $sa.name $svc.name) -}}
 {{- end -}}
 {{- end -}}
-{{- $pullSecrets := .Values.imagePullSecrets | default list -}}
-{{- if hasKey $cfg "imagePullSecrets" -}}
-{{- $pullSecrets = $cfg.imagePullSecrets | default list -}}
-{{- end -}}
-{{- dict "name" $name "annotations" ($cfg.annotations | default dict) "imagePullSecrets" $pullSecrets | toJson -}}
+{{- $sa | toJson -}}
 {{- end -}}
 
 {{- /* Dex's full config. Takes the client secret as a parameter so the
@@ -2429,13 +2097,7 @@ without the key (helm upgrade --reuse-values), gets 30 minutes; a value
 outside 1-10080 fails the render.
 */ -}}
 {{- define "continuo.execution.jobTTLSeconds" -}}
-{{- $e := .Values.execution | default dict -}}
-{{- $m := 30 -}}
-{{- if hasKey $e "jobTTLMinutes" -}}{{- $m = int $e.jobTTLMinutes -}}{{- end -}}
-{{- if or (lt $m 1) (gt $m 10080) -}}
-{{- fail (printf "execution.jobTTLMinutes=%v must be a whole number of minutes from 1 to 10080" $e.jobTTLMinutes) -}}
-{{- end -}}
-{{- mul $m 60 -}}
+{{- include "continuo.jobTTLSeconds" (dict "block" (.Values.execution | default dict) "setting" "execution.jobTTLMinutes") -}}
 {{- end -}}
 
 {{/*
@@ -2665,14 +2327,6 @@ worker port.
 {{- $port -}}
 {{- end -}}
 
-{{- define "continuo.worker.id" -}}
-{{- dig "id" "worker" (.Values.worker | default dict) -}}
-{{- end -}}
-
-{{- define "continuo.worker.jobCapacity" -}}
-{{- dig "jobCapacity" 50 (.Values.worker | default dict) -}}
-{{- end -}}
-
 {{- define "continuo.worker.pkiExistingSecret" -}}
 {{- dig "pki" "existingSecret" "" (.Values.worker | default dict) -}}
 {{- end -}}
@@ -2697,125 +2351,6 @@ worker port.
 {{- end -}}
 {{- end -}}
 
-{{- define "continuo.worker.identitySecretName" -}}
-{{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-identity") -}}
-{{- end -}}
-
-{{/* The ConfigMap the worker reads the customer's policy file from
-     (WORKER_POLICY_CONFIGMAP), <fullname>-worker-policy. */}}
-{{- define "continuo.worker.policyConfigMapName" -}}
-{{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-policy") -}}
-{{- end -}}
-
-{{/* The worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP), whose key
-     paused is the customer's pause switch, <fullname>-worker-settings. */}}
-{{- define "continuo.worker.settingsConfigMapName" -}}
-{{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-settings") -}}
-{{- end -}}
-
-{{/* The customer's policy file (worker.policy), as YAML. An operator's file
-     is written as it is set, whole: Helm would merge a default map of roles
-     into it. Unset or null, it is the starting file: each role of
-     files/worker-policy.yaml goes to every repository of
-     WORKER_ALLOWED_IMAGES (continuo.worker.allowedImages), with the
-     commands that file lists for the role. */}}
-{{- define "continuo.worker.policy" -}}
-{{- $set := dig "policy" dict (.Values.worker | default dict) -}}
-{{- if $set -}}
-{{- toYaml $set -}}
-{{- else -}}
-{{- $start := .Files.Get "files/worker-policy.yaml" | fromYaml -}}
-{{- $repos := splitList "," (include "continuo.worker.allowedImages" .) -}}
-{{- $roles := dict -}}
-{{- range $role, $commands := $start.roles -}}
-{{- $entries := list -}}
-{{- range $repos -}}
-{{- $entries = append $entries (dict "image" . "commands" $commands) -}}
-{{- end -}}
-{{- $_ := set $roles $role $entries -}}
-{{- end -}}
-{{- toYaml (dict "roles" $roles) -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-<fullname>-<suffix>, with the fullname cut so the whole name fits 63
-characters and the suffix stays whole: the worker's Secrets keep distinct
-names however long the fullname is.
-*/}}
-{{- define "continuo.worker.secretName" -}}
-{{- $base := include "continuo.fullname" .root | trunc (int (sub 62 (len .suffix))) | trimSuffix "-" -}}
-{{- printf "%s-%s" $base .suffix -}}
-{{- end -}}
-
-{{/*
-The port of the worker's health server (HTTP_PORT): 8097, or 8098 when the
-metrics port is 8097, so the worker's two listeners never collide.
-*/}}
-{{- define "continuo.worker.httpPort" -}}
-{{- if eq (include "continuo.metrics.port" . | int) 8097 }}8098{{ else }}8097{{ end -}}
-{{- end -}}
-
-{{/*
-The port of the worker's file port (WORKER_FILE_PORT), where the stage steps
-of its Jobs read and write files: 8099, or 8100 when the metrics port is 8099,
-so it never collides with the worker's health server (8097 or 8098) or its
-metrics port.
-*/}}
-{{- define "continuo.worker.filePort" -}}
-{{- if eq (include "continuo.metrics.port" . | int) 8099 }}8100{{ else }}8099{{ end -}}
-{{- end -}}
-
-{{/*
-The worker's file settings (worker.files), each with the default values.yaml
-gives it, so a release upgraded with --reuse-values from a chart that had no
-such block still renders.
-*/}}
-{{- define "continuo.worker.fileCacheBytes" -}}
-{{- dig "files" "cacheBytes" 2147483648 (.Values.worker | default dict) | int64 -}}
-{{- end -}}
-
-{{- define "continuo.worker.fileBufferBytes" -}}
-{{- dig "files" "bufferBytes" 1073741824 (.Values.worker | default dict) | int64 -}}
-{{- end -}}
-
-{{- define "continuo.worker.fileStreams" -}}
-{{- dig "files" "streams" 8 (.Values.worker | default dict) | int -}}
-{{- end -}}
-
-{{/* The pattern a repository the worker allows must match: a registry host,
-     a host and a path, or a Docker Hub namespace, the worker's own grammar
-     (worker/domain/imageref.ValidRepository). values.schema.json holds the same
-     pattern for worker.recipes.allowedImages, and a test of the worker holds
-     both to the worker's check. */}}
-{{- define "continuo.worker.repositoryPattern" -}}
-^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+(?::[0-9]+)?|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?:[0-9]+|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*|[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*|[a-z0-9]+(?:(?:_|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+)/?$
-{{- end -}}
-
-{{/* The repositories a recipe's images may come from (WORKER_ALLOWED_IMAGES):
-     continuo's own, <global.imageRegistry>/<global.imageRepositoryPrefix>
-     (the prefix alone, a Docker Hub namespace, with no registry), the team
-     image prefix (global.teamImagePrefix; Docker Hub's library when empty,
-     where a bare project name lies), then worker.recipes.allowedImages,
-     comma-separated. An entry the worker would refuse fails the render,
-     naming where it came from. */}}
-{{- define "continuo.worker.allowedImages" -}}
-{{- $own := .Values.global.imageRepositoryPrefix -}}
-{{- if .Values.global.imageRegistry -}}
-{{- $own = printf "%s/%s" .Values.global.imageRegistry .Values.global.imageRepositoryPrefix -}}
-{{- end -}}
-{{- $team := .Values.global.teamImagePrefix | default "docker.io/library" -}}
-{{- $pattern := include "continuo.worker.repositoryPattern" . -}}
-{{- if not (regexMatch $pattern $own) -}}
-{{- fail (printf "global.imageRegistry and global.imageRepositoryPrefix make %q, which the worker cannot allow as the repository of continuo's own images: expected a registry host and a path, or a Docker Hub namespace" $own) -}}
-{{- end -}}
-{{- if not (regexMatch $pattern $team) -}}
-{{- fail (printf "global.teamImagePrefix=%q is a repository the worker cannot allow the team images from: expected a registry host, a host and a path, or a Docker Hub namespace" $team) -}}
-{{- end -}}
-{{- $extra := dig "recipes" "allowedImages" list (.Values.worker | default dict) -}}
-{{- join "," (concat (list $own $team) $extra | uniq) -}}
-{{- end -}}
-
 {{/* WORKER_MAX_DEADLINE_SECONDS: worker.recipes.maxDeadlineSeconds. A cap
      below execution.startTimeoutMinutes plus runs.taskTimeoutHours fails the
      render: every release check Job, and every task whose node declares no
@@ -2828,26 +2363,6 @@ such block still renders.
 {{- fail (printf "worker.recipes.maxDeadlineSeconds=%d is below the deadline continuo gives every release check Job and every task whose node declares no timeout, execution.startTimeoutMinutes plus runs.taskTimeoutHours, %d seconds: the worker would refuse them all deadline_over_cap" $cap $needed) -}}
 {{- end -}}
 {{- $cap -}}
-{{- end -}}
-
-{{/* WORKER_SCRATCH_SIZE_LIMIT: worker.recipes.scratchSizeLimit, a whole
-     number of Mi, Gi or Ti. A size outside 64Mi to 1Ti fails the render: the
-     worker refuses to start with one (worker/config's
-     TestTheChartsScratchSizeLimitIsTheWorkers holds the two ranges equal). */}}
-{{- define "continuo.worker.scratchSizeLimit" -}}
-{{- $limit := dig "recipes" "scratchSizeLimit" "10Gi" (.Values.worker | default dict) -}}
-{{- $n := regexReplaceAll "(Mi|Gi|Ti)$" $limit "" | int -}}
-{{- $mi := $n -}}
-{{- if hasSuffix "Gi" $limit }}{{ $mi = mul $n 1024 }}{{ end -}}
-{{- if hasSuffix "Ti" $limit }}{{ $mi = mul $n 1048576 }}{{ end -}}
-{{- if or (lt $mi 64) (gt $mi 1048576) -}}
-{{- fail (printf "worker.recipes.scratchSizeLimit=%q is outside 64Mi to 1Ti" $limit) -}}
-{{- end -}}
-{{- $limit -}}
-{{- end -}}
-
-{{- define "continuo.worker.fileDiskSizeLimit" -}}
-{{- dig "files" "diskSizeLimit" "6Gi" (.Values.worker | default dict) -}}
 {{- end -}}
 
 {{/* The folder execution-controller reads the worker PKI from. */}}
@@ -2908,139 +2423,82 @@ would collide with the worker the chart renders from the worker block.
 worker, its Secrets and its NetworkPolicy render only then, since the worker
 has nothing to connect to otherwise.
 */}}
-{{/* Fails the render when the chart records continuo's image digests (a
-     published chart, or one a deploy pinned: files/image-digests.yaml) and an
-     image a worker's Job runs (the validation runtime, continuo-dbt,
-     s3-sidecar, and the worker's own image, which its stage steps and its
-     start-up checks run) still renders by tag alone, since the worker refuses
-     every such Job image_without_digest, and the admission policy every Job
-     that runs one. The source tree's empty record names every image by tag,
-     and renders. */}}
-{{- define "continuo.worker.jobImagesPinned" -}}
-{{- if eq (include "continuo.imageDigestsRecorded" .) "true" -}}
-{{- if not .Values.global.imageRegistry -}}
-{{- fail "global.imageRegistry is empty (side-loaded images), so continuo's images are named by tag alone, and the worker refuses every Job that runs one of them image_without_digest: push the images to a registry the cluster pulls from and set global.imageRegistry" -}}
-{{- end -}}
-{{- $validation := include "continuo.validation.image" . -}}
-{{- if not (contains "@sha256:" $validation) -}}
-{{- fail (printf "validation.imageTag=%q names the validation image %s by tag alone (this chart records a digest only for its default tag), and the worker refuses every Job that runs it image_without_digest: set validation.imageTag to \"<tag>@sha256:<digest>\", the digest your registry reports for that tag, or drop the override" (toString .Values.validation.imageTag) $validation) -}}
-{{- end -}}
-{{- range $name := list "dbt" "s3-sidecar" "worker" -}}
-{{- $ref := include "continuo.image" (dict "root" $ "name" $name) -}}
-{{- if not (contains "@sha256:" $ref) -}}
-{{- fail (printf "global.imageTag=%q names continuo's image %s by tag alone (this chart records digests for another tag), and the worker refuses every Job that runs it image_without_digest: install the chart of that version, which records its digests, or drop the override" (toString $.Values.global.imageTag) $ref) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
 {{- define "continuo.worker.enabled" -}}
 {{- $on := false -}}
 {{- range .Values.components }}{{ if and (eq .name "execution-controller") .enabled }}{{ $on = true }}{{ end }}{{ end -}}
 {{- $on -}}
 {{- end -}}
 
-{{/* worker.secretRoles: each role's mapping gives one environment name once,
-     under keys or under values, as the worker requires
-     (worker/config/secret_roles.go): the schema cannot compare the two
-     objects, so the render does, and an install never stops the worker at
-     startup on a name given twice. */}}
-{{- define "continuo.worker.assertSecretRolesNameEachEnvOnce" -}}
-{{- range $project, $roles := (dig "secretRoles" dict (.Values.worker | default dict) | default dict) -}}
-{{- range $role, $mapping := ($roles | default dict) -}}
-{{- if kindIs "map" $mapping -}}
-{{- range $env := keys (get $mapping "values" | default dict) | sortAlpha -}}
-{{- if hasKey (get $mapping "keys" | default dict) $env -}}
-{{- fail (printf "worker.secretRoles.%s.%s: %s is under both keys and values; give each environment name once" $project $role $env) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
+{{/* Fails the render while the chart installs the Job network policy, the
+warehouse is anywhere but the bundled Postgres (postgresql.enabled false, or
+validation.engine not postgres) and networkPolicy.jobs.destinations is empty:
+the policy would let no Job pod reach the warehouse. */}}
+{{- define "continuo.jobNetwork.assert" -}}
+{{- if eq (include "continuo.jobNetwork.enabled" .) "true" -}}
+{{- $bundled := and .Values.postgresql.enabled (eq ((.Values.validation | default dict).engine | default "postgres") "postgres") -}}
+{{- if and (not $bundled) (not (include "continuo.jobNetwork.destinations" . | fromJsonArray)) -}}
+{{- fail (printf "networkPolicy.jobs.destinations is empty, but the warehouse is not the bundled Postgres (postgresql.enabled=%v, validation.engine=%q): the Job network policy would let no Job pod reach it. List where Job pods may connect there, the warehouse and anything else your Jobs read, e.g. [{cidr: 10.20.0.0/16, ports: [5432]}] (deploy/JOB-NETWORK.md), or set networkPolicy.enabled=false on a cluster that enforces no NetworkPolicy" .Values.postgresql.enabled ((.Values.validation | default dict).engine | default "postgres")) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 
-{{/* worker.admissionPolicy.mode as on, off or auto. YAML reads an unquoted on
-     and off as true and false, so those name on and off too. Any other value
-     fails the render, which values.schema.json refuses first. */}}
-{{- define "continuo.worker.admissionPolicyMode" -}}
-{{- $mode := dig "admissionPolicy" "mode" "auto" (.Values.worker | default dict) | toString -}}
-{{- if has $mode (list "on" "true") -}}
-on
-{{- else if has $mode (list "off" "false") -}}
-off
-{{- else if eq $mode "auto" -}}
-auto
-{{- else -}}
-{{- fail (printf "worker.admissionPolicy.mode=%q is not auto, on or off" $mode) -}}
+{{/* The Job network policy's rule for the chart's own warehouse
+("continuo.jobNetwork.egress" in the library chart continuo-lib calls it): the
+bundled Postgres on 5432, with postgresql.enabled, as one YAML list item with
+no indentation; nothing otherwise. */}}
+{{- define "continuo.jobNetwork.chartEgress" -}}
+{{- if .Values.postgresql.enabled -}}
+- to:
+    - podSelector:
+        matchLabels:
+          {{- include "continuo.selectorLabels" (dict "root" . "name" "postgresql") | nindent 10 }}
+  ports:
+    - protocol: TCP
+      port: 5432
 {{- end -}}
 {{- end -}}
 
-{{/* "true" when the cluster the chart renders for serves a
-     ValidatingAdmissionPolicy: Kubernetes 1.30 or later, where
-     admissionregistration.k8s.io/v1 serves it. helm install and upgrade read
-     the cluster's version; helm template reads --kube-version. */}}
-{{- define "continuo.worker.admissionPolicyServed" -}}
-{{- semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version -}}
+{{/* The hooks of the library chart continuo-lib, whose worker objects this
+chart renders (charts/continuo-lib/templates/_worker-objects.tpl lists them). */}}
+
+{{/* execution-controller's worker port, as the worker dials it: the Service
+execution-controller of the release's namespace. */}}
+{{- define "continuo.worker.executionControllerAddr" -}}
+{{- printf "execution-controller:%s" (include "continuo.worker.port" .) -}}
 {{- end -}}
 
-{{/* "true" when the chart records continuo's image digests
-     (files/image-digests.yaml), as a published chart and one a deploy pinned
-     do; the source tree's record is empty, and names every image by tag. With
-     a record, an image renders by digest at the tag the record names, and
-     continuo.worker.jobImagesPinned fails the render when an image a worker's
-     Job runs renders by tag alone. */}}
-{{- define "continuo.imageDigestsRecorded" -}}
-{{- not (empty ((.Files.Get "files/image-digests.yaml" | fromYaml).images)) -}}
+{{/* The name execution-controller's certificate carries, which the chart's
+generated worker PKI gives it. */}}
+{{- define "continuo.worker.executionControllerServerName" -}}
+execution-controller
 {{- end -}}
 
-{{/* "true" when the chart installs the worker's admission policy: the
-     worker renders and worker.admissionPolicy.mode is on, or auto on a
-     cluster that serves the policy with a chart that records continuo's
-     image digests. on fails the render on a cluster that does not serve the
-     policy. */}}
-{{- define "continuo.worker.admissionPolicyInstalled" -}}
-{{- $mode := include "continuo.worker.admissionPolicyMode" . -}}
-{{- $served := eq (include "continuo.worker.admissionPolicyServed" .) "true" -}}
-{{- if and (eq $mode "on") (not $served) -}}
-{{- fail (printf "worker.admissionPolicy.mode is on, and the cluster runs Kubernetes %s, which serves no ValidatingAdmissionPolicy: the worker's admission policy needs Kubernetes 1.30 or later. Set the mode to auto, which leaves the policy out on this cluster, or to off." .Capabilities.KubeVersion.Version) -}}
-{{- end -}}
-{{- $recorded := eq (include "continuo.imageDigestsRecorded" .) "true" -}}
-{{- and (eq (include "continuo.worker.enabled" .) "true") (or (eq $mode "on") (and (eq $mode "auto") $served $recorded)) -}}
-{{- end -}}
-
-{{/* "true" when the worker renders and worker.admissionPolicy.mode is auto,
-     and the chart leaves the policy out, which the install notes say: on a
-     cluster that does not serve the policy, or with a chart that names
-     continuo's images by tag, whose own Jobs the policy would refuse. */}}
-{{- define "continuo.worker.admissionPolicyLeftOut" -}}
-{{- and (eq (include "continuo.worker.enabled" .) "true") (eq (include "continuo.worker.admissionPolicyMode" .) "auto") (ne (include "continuo.worker.admissionPolicyInstalled" .) "true") -}}
+{{/* The worker's environment for the install's own bucket, which it writes
+logs into while worker.logBucket.bucket is empty: the bucket, beside the
+endpoint and region of the shared ConfigMap, and the install's S3 keys,
+delivered as every component's are (credentials.delivery). YAML list items
+with no indentation. */}}
+{{- define "continuo.worker.installBucketEnv" -}}
+{{- $workerSvc := dict "name" "worker" -}}
+- name: WORKER_LOG_BUCKET
+  value: {{ include "continuo.s3.bucket" . | quote }}
+{{- range $c := (include "continuo.credentialList" (dict "root" $ "svc" $workerSvc) | fromJsonArray) }}
+{{- with include "continuo.credentialEnv" (dict "root" $ "svc" $workerSvc "name" $c.name "ref" $c.ref) | trim }}
+{{ . }}
+{{- end }}
+{{- end }}
 {{- end -}}
 
-{{/* The name of the worker's admission policy and of its binding, both
-     cluster-wide: <fullname>-worker-jobs.<namespace>, so the installs of two
-     namespaces keep two policies. */}}
-{{- define "continuo.worker.admissionPolicyName" -}}
-{{- printf "%s.%s" (include "continuo.worker.secretName" (dict "root" . "suffix" "worker-jobs")) .Release.Namespace -}}
+{{/* The install's S3 keys as the sources of a projected volume, when the
+chart delivers credentials as files; empty otherwise. */}}
+{{- define "continuo.worker.installBucketProjection" -}}
+{{- include "continuo.credentialProjection" (dict "root" . "svc" (dict "name" "worker")) -}}
 {{- end -}}
 
-{{/* The Secrets worker.secretRoles maps for each project, as JSON: the
-     Secret of each role it maps (warehouse, warehouse_verify, csv_source)
-     and its api_secret list, each once, in name order. A project that maps
-     no Secret is left out. */}}
-{{- define "continuo.worker.secretsByProject" -}}
-{{- $out := dict -}}
-{{- range $project, $roles := (dig "secretRoles" dict (.Values.worker | default dict) | default dict) -}}
-{{- $secrets := list -}}
-{{- range $role, $mapping := ($roles | default dict) -}}
-{{- if kindIs "map" $mapping -}}
-{{- with get $mapping "secret" }}{{ $secrets = append $secrets (toString .) }}{{ end -}}
-{{- else if kindIs "slice" $mapping -}}
-{{- range $mapping }}{{ $secrets = append $secrets (toString .) }}{{ end -}}
-{{- end -}}
-{{- end -}}
-{{- if $secrets -}}
-{{- $_ := set $out $project ($secrets | uniq | sortAlpha) -}}
-{{- end -}}
-{{- end -}}
-{{- $out | toJson -}}
+{{/* The chart's own setup Jobs, by their app.kubernetes.io/name, which the
+worker's admission policy leaves out for a requester who may delete its
+binding: Helm creates them in the release's namespace with the rights of
+whoever installs the chart. */}}
+{{- define "continuo.worker.setupJobNames" -}}
+["db-init-migrate","streams-init","minio-bucket-init"]
 {{- end -}}

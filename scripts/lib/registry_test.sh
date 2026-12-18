@@ -297,10 +297,21 @@ echo "stale line" >"$RECORD"
 push_job_images "$RECORD" service-1:t1 service-2:t2 >/dev/null 2>&1; rc=$?
 assert "push_job_images succeeds" "[ $rc -eq 0 ]"
 assert "the validation image is pulled before it is pushed" "called 'docker pull ${runtime}'"
-for src in service-1:t1 service-2:t2 service-1:seed-defects service-1:seed-own-load continuo-dbt:latest s3-sidecar:latest continuo-worker:latest "$runtime"; do
+for src in service-1:t1 service-2:t2 service-1:seed-defects service-1:seed-own-load "$runtime"; do
   assert "${src} is pushed under its own name" "called 'docker push localhost:5001/${src}'"
   assert "${src} is recorded" "grep -q '^${src} localhost:5001/${src} localhost:5001/' '$RECORD'"
 done
+# continuo's own images go under the names continuo publishes them at, where
+# the chart continuo-worker names them with global.imageRegistry localhost:5001
+# and global.imageRepositoryPrefix ghcr.io/carolsimone.
+while read -r src published; do
+  assert "${src} is pushed under ${published}" "called 'docker push localhost:5001/${published}'"
+  assert "${src} is recorded under ${published}" "grep -q '^${src} localhost:5001/${published} localhost:5001/${published%:*}@sha256:' '$RECORD'"
+done <<PUBLISHED
+continuo-dbt:latest ghcr.io/carolsimone/continuo-dbt:latest
+s3-sidecar:latest ghcr.io/carolsimone/continuo-s3-sidecar:latest
+continuo-worker:latest ghcr.io/carolsimone/continuo-worker:latest
+PUBLISHED
 for src in continuo-e2e-py-probe:latest continuo-e2e-py-probe:mismatch continuo-e2e-named-user:latest; do
   id="$(digest_of "id-${src}")"; id="${id#sha256:}"; repo="${src%:*}"
   assert "${src} is pushed under its content tag" "called 'docker push localhost:5001/${repo}:${id:0:12}'"
@@ -466,10 +477,10 @@ chmod 600 "$ENV_FILE"
 # by that key, by tag only when no script has written it.
 reset_stubs
 printf '%s\n' "# <source image> <image by tag> <image by digest>" \
-  "s3-sidecar:latest ${REGISTRY_HOST}/s3-sidecar:latest ${REGISTRY_HOST}/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})" \
-  "continuo-dbt:latest ${REGISTRY_HOST}/continuo-dbt:latest ${REGISTRY_HOST}/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})" \
+  "s3-sidecar:latest ${REGISTRY_HOST}/ghcr.io/carolsimone/continuo-s3-sidecar:latest ${REGISTRY_HOST}/ghcr.io/carolsimone/continuo-s3-sidecar@sha256:$(printf 'a%.0s' {1..64})" \
+  "continuo-dbt:latest ${REGISTRY_HOST}/ghcr.io/carolsimone/continuo-dbt:latest ${REGISTRY_HOST}/ghcr.io/carolsimone/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})" \
   "${VALIDATION_IMAGE_REF} ${REGISTRY_HOST}/${VALIDATION_IMAGE_REF} ${REGISTRY_HOST}/${VALIDATION_IMAGE_REF%:*}@sha256:$(printf 'c%.0s' {1..64})" \
-  "continuo-worker:latest ${REGISTRY_HOST}/continuo-worker:latest ${REGISTRY_HOST}/continuo-worker@sha256:$(printf 'd%.0s' {1..64})" >"$RECORD"
+  "continuo-worker:latest ${REGISTRY_HOST}/ghcr.io/carolsimone/continuo-worker:latest ${REGISTRY_HOST}/ghcr.io/carolsimone/continuo-worker@sha256:$(printf 'd%.0s' {1..64})" >"$RECORD"
 : >"$ENV_FILE"
 registry_compose_env "$RECORD" "$ENV_FILE" >/dev/null 2>&1; rc=$?
 assert "compose env succeeds with a record naming continuo's Job images" "[ $rc -eq 0 ]"
@@ -480,10 +491,10 @@ while read -r key image; do
   assert "docker-compose.yml names ${ref} by ${key}" \
     "grep -qF '\${${key}:-${ref}}' '${HERE}/../../docker-compose.yml'"
 done <<IMAGES
-S3_SIDECAR_IMAGE_BY_DIGEST s3-sidecar:latest
-CONTINUO_DBT_IMAGE_BY_DIGEST continuo-dbt:latest
+S3_SIDECAR_IMAGE_BY_DIGEST ghcr.io/carolsimone/continuo-s3-sidecar:latest
+CONTINUO_DBT_IMAGE_BY_DIGEST ghcr.io/carolsimone/continuo-dbt:latest
 VALIDATION_IMAGE_BY_DIGEST ${VALIDATION_IMAGE_REF}
-WORKER_IMAGE_BY_DIGEST continuo-worker:latest
+WORKER_IMAGE_BY_DIGEST ghcr.io/carolsimone/continuo-worker:latest
 IMAGES
 for env in "S3_SIDECAR_IMAGE=" "CONTINUO_DBT_IMAGE=" "VALIDATION_IMAGE=" "CONTINUO_IMAGES=" "WORKER_IMAGE="; do
   assert "docker-compose.yml names no ${env%=} by tag alone" \
@@ -500,14 +511,15 @@ for script in $pushers; do
     "awk '/^[[:space:]]*push_job_images /{p=NR} /^[[:space:]]*registry_compose_env /{e=NR} END{exit !(p && e && p<e)}' '${HERE}/../../${script}'"
 done
 
-# Both scripts that apply the manifests of execution-controller and the worker
-# pin their images first.
-for script in tests/e2e/provision-k8s-test-env.sh tests/e2e/deploy-worker.sh; do
-  for manifest in worker-deployment.yaml; do
-    assert "${script} pins the images of ${manifest}" \
-      "grep -qE 'registry_pin_refs .*${manifest}|${manifest}.*registry_pin_refs' '${HERE}/../../${script}'"
-  done
-done
+# The script that applies the worker's manifest pins its images first
+# (provision-k8s-test-env.sh runs it, and pkg/deploycheck's
+# TestOnlyDeployWorkerShDeploysTheE2EWorkers holds every other script to
+# that), and it records the digests of continuo's images in the copy of the
+# chart continuo-worker it installs.
+assert "tests/e2e/deploy-worker.sh pins the images of worker-deployment.yaml" \
+  "grep -qE 'registry_pin_refs .*worker-deployment.yaml|worker-deployment.yaml.*registry_pin_refs' '${HERE}/../../tests/e2e/deploy-worker.sh'"
+assert "tests/e2e/deploy-worker.sh installs the chart continuo-worker from a copy that records the registry's digests" \
+  "grep -qE '^[[:space:]]*chart=\"\\$\\(pinned_worker_chart ' '${HERE}/../../tests/e2e/deploy-worker.sh'"
 # deploy-worker.sh runs on a kind cluster setup.sh or
 # provision-k8s-test-env.sh provisioned: it stops when they never did.
 for step in registry_check_record registry_start registry_attach_cluster registry_pull_on_cluster; do

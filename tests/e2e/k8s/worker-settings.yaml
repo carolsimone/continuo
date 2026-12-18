@@ -1,10 +1,10 @@
 # The settings ConfigMap of the worker the e2e suite runs, as the chart writes
 # it: its key paused is the customer's pause switch, off. The worker watches it
-# by name (WORKER_SETTINGS_CONFIGMAP); scripts/setup.sh,
-# tests/e2e/deploy-worker.sh, in the namespace of each worker it deploys, and
-# provision-k8s-test-env.sh apply it, and
-# TestE2E_Worker_APauseLetsRunningJobsFinishAndRefusesNewRuns turns the pause
-# on and off again.
+# by name (WORKER_SETTINGS_CONFIGMAP); scripts/setup.sh and
+# tests/e2e/deploy-worker.sh apply it in the namespace default, for the worker
+# of the tenant default (the chart continuo-worker writes the second tenant's),
+# and TestE2E_Worker_APauseLetsRunningJobsFinishAndRefusesNewRuns turns the
+# pause on and off again.
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -2,7 +2,9 @@ name: install-test
 
 # Chart install gate for deploy/continuo: lints the chart across every
 # supported values topology, then installs it on a throwaway kind cluster in
-# bundled and BYO (inline + existingSecret) modes and verifies health.
+# bundled and BYO (inline + existingSecret) modes and verifies health. The lint
+# also covers deploy/continuo-worker, the chart of the worker alone, which the
+# e2e suite installs (tests/e2e/deploy-worker.sh).
 #
 # Runs on PRs that touch the chart or this harness, and as a callable gate
 # for the release workflow (which passes the release image tag). PR runs
@@ -23,6 +25,9 @@ on:
       - main
     paths:
       - 'deploy/continuo/**'
+      # The chart of the worker alone, which lint.sh lints with
+      # lint-worker-chart.sh.
+      - 'deploy/continuo-worker/**'
       - 'scripts/install-test/**'
       - 'deploy/redis-acl-rules.acl'
       - '.github/workflows/install-test.yml'

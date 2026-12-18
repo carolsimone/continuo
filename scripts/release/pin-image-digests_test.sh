@@ -102,10 +102,26 @@ assert "a digest that is not one fails the step and records nothing" \
   "[ $rc -ne 0 ] && grep -q 'sha256:short' \"$tmp/out\" && cmp -s \"$record\" \"${ROOT}/deploy/continuo/files/image-digests.yaml\""
 
 fresh_chart
-sed -i.bak 's/\$supported := list "postgres" "trino" "duckdb"/$supported := (list "postgres" "trino" "duckdb")/' "$tmp/chart/templates/_helpers.tpl"
+sed -i.bak 's/\$supported := list "postgres" "trino" "duckdb"/$supported := (list "postgres" "trino" "duckdb")/' "$tmp/chart/charts/continuo-lib/templates/_common.tpl"
 pin "$tmp/digests"
 assert "a chart with no engine list it can read fails the step, saying so" \
   "[ $rc -ne 0 ] && grep -q 'no supported engine list' \"$tmp/out\""
+
+# continuo-worker, the chart of the worker alone, is pinned the same way. Its
+# library chart and policy file are links into deploy/continuo, so the copy
+# follows them (cp -L), as helm package does.
+rm -rf "$tmp/chart"; cp -RL "${ROOT}/deploy/continuo-worker" "$tmp/chart"
+pin "$tmp/digests"
+assert "it records the digest of every image in continuo-worker too" "[ $rc -eq 0 ] && \
+  grep -q 'worker:' \"$record\" && [ \"\$(grep -c 'tag: v9.9.9' \"$record\")\" -eq ${#images[@]} ]"
+render -f "$tmp/chart/values.example.yaml" --set global.imageTag=v9.9.9
+assert "continuo-worker names the worker's image, continuo-dbt and the validation runtime by digest" \
+  "grep -qE \"continuo-worker:v9.9.9@sha256:[0-9a-f]{64}\" \"$tmp/render\" && \
+   grep -qE 'CONTINUO_DBT_IMAGE: \"ghcr.io/carolsimone/continuo-dbt:v9.9.9@sha256:[0-9a-f]{64}\"' \"$tmp/render\" && \
+   grep -qE \"continuo-python-runtime-postgres:${runtime_tag}@sha256:[0-9a-f]{64}\" \"$tmp/render\""
+: > "$tmp/out"; render -f "$tmp/chart/values.example.yaml" --set global.imageTag=v1.0.0; rc=$?
+assert "continuo-worker fails the render on an image a Job runs by tag alone, naming global.imageTag" \
+  "[ $rc -ne 0 ] && grep -q 'global.imageTag=\"v1.0.0\"' \"$tmp/out\""
 
 matrix="$(grep -oE '\{image: "[a-z0-9-]+"' "${ROOT}/.github/workflows/deploy.yml" | cut -d'"' -f2 | sort)"
 assert "continuo-images.txt lists exactly the images deploy.yml's build-publish matrix publishes" \

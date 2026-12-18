@@ -210,10 +210,10 @@ services:
       # (registry_compose_env), and by tag when neither has run (the worker
       # then refuses every Job that runs one of them, image_without_digest).
       - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0}
-      - S3_SIDECAR_IMAGE=${S3_SIDECAR_IMAGE_BY_DIGEST:-localhost:5001/s3-sidecar:latest}
+      - S3_SIDECAR_IMAGE=${S3_SIDECAR_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-s3-sidecar:latest}
       # The image a Job's mask-setup init container copies mask and
       # continuo-dbt from.
-      - CONTINUO_DBT_IMAGE=${CONTINUO_DBT_IMAGE_BY_DIGEST:-localhost:5001/continuo-dbt:latest}
+      - CONTINUO_DBT_IMAGE=${CONTINUO_DBT_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-dbt:latest}
       # dbt command dialect (per-project command templates of the Jobs'
       # recipes): config/dbt-commands.yaml, mounted below.
       - DBT_COMMANDS_CONFIG_PATH=/etc/continuo/dbt-commands.yaml
@@ -682,7 +682,7 @@ services:
       # which no link of a Job accepts, so here a dbt task runs without its
       # parse cache (parse_cache degraded); the e2e suite runs the worker in
       # kind, where staging works.
-      - WORKER_IMAGE=${WORKER_IMAGE_BY_DIGEST:-localhost:5001/continuo-worker:latest}
+      - WORKER_IMAGE=${WORKER_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-worker:latest}
       # No Job network policy limits the Jobs of this worker, which runs
       # outside the cluster, with no pod address: its network policy check is
       # off.
@@ -696,7 +696,7 @@ services:
       # reads a file continuo's side wrote only as data. Both by the digest
       # written into .env (registry_compose_env), as execution-controller
       # names them.
-      - CONTINUO_DBT_IMAGE=${CONTINUO_DBT_IMAGE_BY_DIGEST:-localhost:5001/continuo-dbt:latest}
+      - CONTINUO_DBT_IMAGE=${CONTINUO_DBT_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-dbt:latest}
       - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0}
       # The validation runtime the start-up checks run (the images check
       # pulls it, the warehouse check signs in with it), and the warehouse

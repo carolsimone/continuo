@@ -22,7 +22,7 @@ var logLevels = map[string]slog.Level{
 
 // AcceptedLogLevels returns the LOG_LEVEL names every component accepts, in
 // lower case; a component matches them without regard to case. The chart's
-// continuo.logLevel helper (deploy/continuo/templates/_helpers.tpl) refuses
+// continuo.logLevel helper (deploy/continuo/charts/continuo-lib/templates/_common.tpl) refuses
 // to render a global.logLevel outside the same list.
 func AcceptedLogLevels() []string {
 	return slices.Clone(acceptedLogLevels)

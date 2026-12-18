@@ -1,0 +1,20 @@
+apiVersion: v2
+name: continuo-worker
+description: >-
+  continuo's worker alone, for the cluster where your data lives. It connects
+  out to an existing continuo control plane and runs your tenant's Jobs in
+  this cluster: their pods sign in to your warehouse with your logins, and
+  their logs go to your bucket.
+type: application
+# The release workflow sets version and appVersion to the release's, the same
+# as the chart continuo's; local installs pass global.imageTag explicitly.
+version: 0.1.0
+appVersion: "0.0.0-dev"
+kubeVersion: ">=1.27.0-0"
+# The library chart continuo-lib, which this chart carries unpacked in
+# charts/continuo-lib, so it installs from a checkout with no `helm dependency
+# build`.
+dependencies:
+  - name: continuo-lib
+    version: 0.1.0
+    repository: file://charts/continuo-lib

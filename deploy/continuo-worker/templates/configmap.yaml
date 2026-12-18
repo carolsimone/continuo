@@ -1,0 +1,30 @@
+# The worker's settings beside its own environment: the values the chart
+# continuo writes on its shared ConfigMap, which the worker reads from there.
+# Its checksum is on the worker's pod, so a change to it rolls the pod.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "continuo.configMapName" . }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "continuo.labels" . | nindent 4 }}
+    app.kubernetes.io/name: worker
+data:
+  # The warehouse engine of the control plane (validation.engine): the
+  # warehouse check signs in with each project's logins with that engine's
+  # validation runtime.
+  WAREHOUSE_ENGINE: {{ .Values.validation.engine | default "postgres" | quote }}
+  LOG_LEVEL: {{ include "continuo.logLevel" . | quote }}
+  METRICS_PORT: {{ include "continuo.metrics.port" . | quote }}
+  JOB_TTL_SECONDS: {{ include "continuo.worker.jobTTLSeconds" . | quote }}
+  {{- /* continuo-dbt's image, as execution-controller names it in its
+         recipes: the image of the setup step of every dbt Job, whose mask and
+         continuo-dbt the worker treats as its own. */}}
+  CONTINUO_DBT_IMAGE: {{ include "continuo.image" (dict "root" . "name" "dbt") | quote }}
+  {{- /* The ServiceAccount every Job pod runs under: a name, holding no
+         permission (continuo.objects.jobServiceAccount). */}}
+  JOB_SERVICE_ACCOUNT: {{ (include "continuo.worker.jobServiceAccount" . | fromJson).name | quote }}
+  {{- /* The continuo release of this chart, which the worker names in its
+         Hello: execution-controller takes a worker of its own minor version or
+         the one before it. */}}
+  CONTINUO_VERSION: {{ .Chart.AppVersion | quote }}

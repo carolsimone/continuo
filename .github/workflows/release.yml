@@ -12,14 +12,17 @@ name: release
 #   3. install-test  — the reusable kind install gate, run against the
 #                      freshly tagged images. A failing install blocks the
 #                      chart publish.
-#   4. publish-chart — record the digest of every continuo image in the chart
+#   4. publish-chart — for each chart, continuo and continuo-worker (the
+#                      worker alone, for a customer's cluster): record the
+#                      digest of every continuo image in it
 #                      (pin-image-digests.sh), helm package with
 #                      version=X.Y.Z / appVersion=vX.Y.Z (appVersion is the
 #                      chart's default image tag, so the published chart names
 #                      every image as :vX.Y.Z@sha256:…), check that the package
 #                      names every continuo image by digest
 #                      (check-chart-digests.sh) and push it to
-#                      oci://ghcr.io/<owner>/charts.
+#                      oci://ghcr.io/<owner>/charts. Both charts carry the
+#                      same version.
 
 on:
   push:
@@ -184,33 +187,45 @@ jobs:
           HELM_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: helm registry login ghcr.io -u "$HELM_USER" --password-stdin <<< "$HELM_PASSWORD"
 
-      - name: Record the digest of every continuo image in the chart
-        env:
-          OWNER: ${{ github.repository_owner }}
-        run: bash scripts/release/pin-image-digests.sh deploy/continuo "$GITHUB_REF_NAME" "$OWNER"
-
-      - name: Package the chart and check it names every continuo image by digest
+      # Each chart is pinned, packaged and checked before either is pushed, so
+      # a chart that fails its check stops the release with neither published.
+      - name: Record the digest of every continuo image in each chart
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
-          helm package deploy/continuo --version "${VERSION}" --app-version "${GITHUB_REF_NAME}"
-          bash scripts/release/check-chart-digests.sh "continuo-${VERSION}.tgz" "$OWNER"
+          for chart in continuo continuo-worker; do
+            bash scripts/release/pin-image-digests.sh "deploy/${chart}" "$GITHUB_REF_NAME" "$OWNER"
+          done
 
-      - name: Push the chart
+      - name: Package each chart and check it names every continuo image by digest
         env:
           OWNER: ${{ github.repository_owner }}
-        run: helm push "continuo-${VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts"
+        run: |
+          for chart in continuo continuo-worker; do
+            helm package "deploy/${chart}" --version "${VERSION}" --app-version "${GITHUB_REF_NAME}"
+            bash scripts/release/check-chart-digests.sh "${chart}-${VERSION}.tgz" "$OWNER"
+          done
 
-      - name: Verify the published chart pulls back
+      - name: Push the charts
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          for chart in continuo continuo-worker; do
+            helm push "${chart}-${VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts"
+          done
+
+      - name: Verify the published charts pull back
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
           mkdir -p /tmp/chart-verify
-          helm pull "oci://ghcr.io/${OWNER}/charts/continuo" \
-            --version "${VERSION}" -d /tmp/chart-verify
-          helm show chart "/tmp/chart-verify/continuo-${VERSION}.tgz" > /tmp/chart-verify/chart-meta.yaml
-          grep -qx "version: ${VERSION}" /tmp/chart-verify/chart-meta.yaml
-          grep -qx "appVersion: ${GITHUB_REF_NAME}" /tmp/chart-verify/chart-meta.yaml
+          for chart in continuo continuo-worker; do
+            helm pull "oci://ghcr.io/${OWNER}/charts/${chart}" \
+              --version "${VERSION}" -d /tmp/chart-verify
+            helm show chart "/tmp/chart-verify/${chart}-${VERSION}.tgz" > "/tmp/chart-verify/${chart}-meta.yaml"
+            grep -qx "version: ${VERSION}" "/tmp/chart-verify/${chart}-meta.yaml"
+            grep -qx "appVersion: ${GITHUB_REF_NAME}" "/tmp/chart-verify/${chart}-meta.yaml"
+          done
 
   # install-test above proves the templates work when handed a known-good image
   # tag: it installs the deploy/continuo directory — whose Chart.yaml carries

@@ -14,7 +14,8 @@
 # execution-controller Go test fixtures, the chart's own default (read by
 # rendering the chart, not by grepping values.yaml as text, since the actual
 # ref is composed from registry/prefix/engine/tag at template time), and the
-# chart's *fallback* default in templates/_helpers.tpl (read by rendering the
+# chart's *fallback* default in continuo.validation.image (the library chart
+# continuo-lib's charts/continuo-lib/templates/_common.tpl, read by rendering the
 # chart a second time with validation.imageTag explicitly unset, since that
 # literal only ever appears when the key is absent from the merged values).
 #
@@ -175,7 +176,7 @@ fi
 chart_ref="$(printf '%s\n' "$rendered" | grep -oE "$REF_RE" | head -1)"
 record "deploy/continuo (helm template default)" "$chart_ref"
 
-# templates/_helpers.tpl's continuo.validation.image also hand-maintains a
+# continuo.validation.image (charts/continuo-lib/templates/_common.tpl) also hand-maintains a
 # fallback tag literal, used only when validation.imageTag is absent from the
 # merged values (a release upgraded before the key existed, or an explicit
 # `imageTag: null` override — Helm drops a null-valued override key before

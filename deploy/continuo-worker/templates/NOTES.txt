@@ -1,0 +1,30 @@
+continuo's worker is installed in namespace "{{ .Release.Namespace }}" as worker {{ include "continuo.worker.id" . | quote }}.
+It connects out to execution-controller at {{ include "continuo.worker.executionControllerAddr" . }}
+(certificate name {{ include "continuo.worker.executionControllerServerName" . }}{{ if dig "proxy" "httpsProxy" "" (.Values.worker | default dict) }}, through the proxy of worker.proxy{{ end }}), registers with
+the token of Secret {{ include "continuo.worker.registrationSecretName" . }} and takes your tenant's work once
+every start-up check has passed:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/worker
+  kubectl -n {{ .Release.Namespace }} logs deployment/worker | grep 'start-up check'
+
+WAREHOUSE LOGINS
+A release check builds or copies each table with the login of the project
+that owns it, in a candidate schema (_candidate_...) every project's logins
+share. Let every warehouse and warehouse_verify login create and read tables
+in every candidate schema, and map the roles of every project whose tables a
+release check reads in worker.secretRoles. deploy/WAREHOUSE-LOGINS.md shows
+the grants each login needs on Postgres, Trino and DuckDB.
+{{- if empty (.Values.worker | default dict).secretRoles }}
+worker.secretRoles is empty: every Job that reaches the warehouse is refused
+until you map its project.
+{{- end }}
+{{- if eq (include "continuo.jobNetwork.enabled" .) "true" }}
+
+JOB NETWORK POLICY
+The pods of the worker's Jobs reach only the cluster's DNS, the worker's file
+port and networkPolicy.jobs.destinations (deploy/JOB-NETWORK.md): a Job that
+reaches anything else (a warehouse, a bucket, an API) fails until it is
+listed. The worker takes no work until its network policy check proves the
+cluster enforces the policy: on a network plugin that enforces no
+NetworkPolicy, set networkPolicy.enabled=false.
+{{- end }}
+{{- include "continuo.notes.workerAdmissionPolicy" . }}

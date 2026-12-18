@@ -1,0 +1,4 @@
+# continuo-worker on a cluster whose network plugin enforces no NetworkPolicy
+# (lint-worker-chart.sh renders it over values.example.yaml).
+networkPolicy:
+  enabled: false
