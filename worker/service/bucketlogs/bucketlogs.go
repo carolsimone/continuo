@@ -224,15 +224,11 @@ func (s *Service) Copied(ctx context.Context, attemptID, container string) ports
 		return ports.FullLog{}
 	}
 	location := s.bucket.Location(cp.key)
-	select {
-	case <-cp.passed:
-	case <-ctx.Done():
+	if !waitFor(ctx, cp.passed) {
 		return ports.FullLog{Location: location}
 	}
 	full := ports.FullLog{Location: location, ReadToEnd: cp.readToEnd, Printed: cp.printed}
-	select {
-	case <-cp.done:
-	case <-ctx.Done():
+	if !waitFor(ctx, cp.done) {
 		return full
 	}
 	if cp.inBucket {
@@ -563,16 +559,23 @@ func (s *Service) toDisk(ctx context.Context, cp *copyOf) {
 		}
 		return
 	}
-	disk := &firstError{w: f}
-	whole, _ := s.copyLog(ctx, cp, disk, p)
+	// With a pass, the log is read to its end though the disk refuses the
+	// copy; with none, a refused write ends the read.
+	var disk io.Writer = f
+	sticky := &firstError{w: f}
+	if p != nil {
+		disk = sticky
+	}
+	whole, err := s.copyLog(ctx, cp, disk, p)
 	if p != nil {
 		s.endPass(cp, p, whole)
+		err = sticky.err
 	}
-	if disk.err != nil || ctx.Err() != nil {
+	if err != nil || ctx.Err() != nil {
 		_ = f.Discard()
-		if disk.err != nil {
+		if err != nil {
 			s.logger.Error("Writing a log on the worker's disk failed; the customer's bucket will not hold it",
-				"location", s.bucket.Location(cp.key), "error", disk.err)
+				"location", s.bucket.Location(cp.key), "error", err)
 		}
 		return
 	}
@@ -772,6 +775,20 @@ func (s *Service) pause(ctx context.Context, cp *copyOf, eof bool) bool {
 		return true
 	case <-time.After(s.cfg.EndWait):
 		return true
+	}
+}
+
+// waitFor waits until c is closed or ctx ends, and reports whether c is
+// closed: a closed c counts though ctx ended too.
+func waitFor(ctx context.Context, c chan struct{}) bool {
+	if isClosed(c) {
+		return true
+	}
+	select {
+	case <-c:
+		return true
+	case <-ctx.Done():
+		return isClosed(c)
 	}
 }
 

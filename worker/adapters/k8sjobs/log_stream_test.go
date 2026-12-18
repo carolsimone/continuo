@@ -111,8 +111,12 @@ func within[T any](t *testing.T, c <-chan T) T {
 // adapter never holds a whole log.
 func TestTheLogsAreHandedOverAsTheyArrive(t *testing.T) {
 	for name, open := range map[string]func(*k8sjobs.Jobs) (io.ReadCloser, error){
-		"ReadLog":   func(j *k8sjobs.Jobs) (io.ReadCloser, error) { return j.ReadLog(context.Background(), "job-1", "stage-in") },
-		"FollowLog": func(j *k8sjobs.Jobs) (io.ReadCloser, error) { return j.FollowLog(context.Background(), "job-1-x", "stage-in") },
+		"ReadLog": func(j *k8sjobs.Jobs) (io.ReadCloser, error) {
+			return j.ReadLog(context.Background(), "job-1", "stage-in")
+		},
+		"FollowLog": func(j *k8sjobs.Jobs) (io.ReadCloser, error) {
+			return j.FollowLog(context.Background(), "job-1-x", "stage-in")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, jobs := newLogServer(t)

@@ -73,11 +73,10 @@ type Pass struct {
 	cut *rowdump.Cutter
 	// begin and end find the result block's markers; inBlock is set from its
 	// begin marker until its end marker, and done once its end marker was
-	// read. early finds an end marker in the text before any begin marker,
+	// read. early finds an end marker that starts before any begin marker,
 	// which sets noBlock: the log has no result block.
 	begin, end, early      marker
 	inBlock, done, noBlock bool
-	endFirst               bool
 	// block holds the text between the markers, within holdBlockBytes, and
 	// blockBytes counts all of it.
 	block      []byte
@@ -114,8 +113,11 @@ func (p *Pass) Write(b []byte) (int, error) {
 			p.text(b)
 			return n, nil
 		case !p.inBlock:
-			at := p.begin.scan(b, p.beforeBlock)
-			if p.endFirst {
+			// An end marker that starts before the begin marker ends first,
+			// being the shorter, even when the two overlap.
+			early := p.early.scan(b, ignore)
+			at := p.begin.scan(b, p.text)
+			if early >= 0 && (at < 0 || early < at) {
 				// An end marker came first: the begin marker, if this piece
 				// completed one, is text, and so is the rest of the log.
 				p.noBlock = true
@@ -177,15 +179,6 @@ func (p *Pass) End() (Printed, error) {
 // text cuts text outside the result block.
 func (p *Pass) text(b []byte) { _, _ = p.cut.Write(b) }
 
-// beforeBlock cuts text before any begin marker, and notes an end marker in
-// it (endFirst).
-func (p *Pass) beforeBlock(b []byte) {
-	if !p.endFirst && p.early.scan(b, ignore) >= 0 {
-		p.endFirst = true
-	}
-	p.text(b)
-}
-
 // ignore is the text of a marker scan that only finds the marker.
 func ignore([]byte) {}
 
@@ -197,12 +190,12 @@ func (p *Pass) blockText(b []byte) {
 	if room := holdBlockBytes + 1 - len(p.block); room > 0 {
 		p.block = append(p.block, b[:min(room, len(b))]...)
 	}
-	_, _ = p.blockCut.Write(b)
 	if !p.spilled && p.blockBytes > holdBlockBytes {
 		p.spilled = true
 		p.copy(p.blockCopy)
 		p.blockCopy = nil
 	}
+	_, _ = p.blockCut.Write(b)
 }
 
 // openBlock ends the text before the result block, whose begin marker was

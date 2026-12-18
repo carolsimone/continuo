@@ -187,6 +187,8 @@ func TestThePassFindsTheBlockExecutionControllerFinds(t *testing.T) {
 		"an end marker and no begin":     "Running\n" + validationresult.SentinelEnd + "\nDone\n",
 		"two blocks":                     block(json) + "\n" + block(`{"status":"success"}`) + "\n",
 		"a begin marker and no end":      "Running\n" + validationresult.SentinelBegin + "\n" + json + "\n",
+		"an end marker that runs into the begin marker": "Running\n" + strings.TrimSuffix(validationresult.SentinelEnd, "===") +
+			validationresult.SentinelBegin + "\n" + json + "\n" + validationresult.SentinelEnd + "\n",
 	} {
 		_, want := validationresult.Split(log)
 		for _, size := range []int{1, 7, len(log) + 1} {

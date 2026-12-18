@@ -160,3 +160,22 @@ func TestABucketAndADiskThatRefuseTheLogLeaveTheRecordsFacts(t *testing.T) {
 	assert.Equal(t, uint64(len("Running\nDatabase Error: boom\n")), full.Printed.Bytes)
 	assert.Equal(t, "Running\nDatabase Error: boom\n", r.failedCopy(t, "dbt-job"))
 }
+
+// A pass that ended gives its facts whenever they are asked for, also once
+// the wait for them has run out, as the end of an attempt asks for an init
+// container's block after a slow bucket took its whole wait.
+func TestTheFactsOfAPassThatEndedGoWithAWaitThatRanOut(t *testing.T) {
+	r := newRig(t)
+	r.logs.Write(pod, "dbt-job", "Database Error: boom\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
+	require.Equal(t, "Database Error: boom", r.copied(t, "dbt-job").Printed.LastLines)
+
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 50 {
+		full := r.s.Copied(over, "a-1", "dbt-job")
+		require.Equal(t, "Database Error: boom", full.Printed.LastLines)
+		require.True(t, full.Complete, "the copy is done too")
+	}
+}
