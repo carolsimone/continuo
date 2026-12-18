@@ -32,6 +32,9 @@ def main():
         for name in ["Chart.yaml", "values.yaml", "values.schema.json"]:
             shutil.copy(source / name, chart / name)
         shutil.copytree(source / "files", chart / "files")
+        # The library chart continuo-lib, which Chart.yaml names and whose
+        # helpers the component templates include.
+        shutil.copytree(source / "charts", chart / "charts")
         (chart / "templates").mkdir()
         # Keep the production component templates and their shared ConfigMap.
         # Datastore provisioning and controllers are outside this regression.

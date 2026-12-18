@@ -2,8 +2,8 @@
 # Chart lint gate for deploy/continuo: helm lint + helm template across every
 # supported values topology, then kube-linter over each rendered manifest, a
 # NetworkPolicy reachability check on each topology and on the egress
-# variants, plus a bash -n syntax
-# check on the release-flow scripts (they have no other CI gate). Runs
+# variants, the lint of deploy/continuo-worker (lint-worker-chart.sh), plus a
+# bash -n syntax check on the release-flow scripts (they have no other CI gate). Runs
 # identically in CI (install-test.yml) and locally; needs Helm 3.16 or newer
 # (the egress checks render with --skip-schema-validation), Go and uv. Its
 # Python checks run with `uv run --project scripts`, which takes the Python
@@ -1415,8 +1415,8 @@ if grep -qF 'AGENT_REMEDIATION_ENGINE' "${tmp}/defaults.yaml"; then
 fi
 
 # global.logLevel reaches every component as LOG_LEVEL, and a component refuses to
-# start on a level it does not know, so the chart (continuo.logLevel in
-# _helpers.tpl) refuses such a level at render time instead. The components
+# start on a level it does not know, so the chart (continuo.logLevel in the
+# library chart continuo-lib) refuses such a level at render time instead. The components
 # match the level in any case, so a mixed-case level must still render.
 echo "--- global.logLevel: a level the components do not accept fails the render"
 if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
@@ -2810,6 +2810,9 @@ paused_deployment="$(helm template continuo "$CHART" --kube-version "$KUBE_VERSI
 [ "$paused_deployment" = "$(cat "${tmp}/worker-deployment.yaml")" ] \
   || { echo "FAIL: worker.paused changes the worker's Deployment, so turning the pause on would roll its pod"; exit 1; }
 refuse_render "/worker/paused': got string, want boolean" --set-string worker.paused=yes
+
+echo "--- deploy/continuo-worker, the chart of the worker alone"
+bash scripts/install-test/lint-worker-chart.sh
 
 echo "--- bash -n (release scripts)"
 bash -n scripts/release/retag-images.sh

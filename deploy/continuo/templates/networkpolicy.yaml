@@ -354,59 +354,7 @@ spec:
       ports:
         - port: {{ include "continuo.worker.port" . }}
 ---
-# The pods of the worker's Jobs reach the worker's file port, where their
-# stage steps read and write files, and so do the pods of its check Jobs: the
-# network policy check's Job must reach it. Both carry the label
-# continuo.dev/job-network; no other pod is admitted to the port.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ include "continuo.fullname" . }}-allow-worker-files
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "continuo.labels" . | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/instance: {{ $instance }}
-      app.kubernetes.io/name: worker
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - podSelector:
-            matchExpressions:
-              - key: continuo.dev/job-network
-                operator: Exists
-      ports:
-        - port: {{ include "continuo.worker.filePort" . }}
----
-# The Job network policy: the pods of the worker's Jobs, which run the teams'
-# code, and of its check Jobs may connect only to the cluster's DNS, the
-# worker's file port, the bundled Postgres and networkPolicy.jobs.destinations,
-# never to the Kubernetes API server or a cloud metadata address
-# (continuo.jobNetwork.egress). The worker labels every pod of both kinds
-# continuo.dev/job-network, so the network policy check's Job runs under this
-# very policy: without it, the check's pod reaches the API server and the
-# worker takes no work.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ include "continuo.fullname" . }}-job-egress
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "continuo.labels" . | nindent 4 }}
-  annotations:
-    ignore-check.kube-linter.io/dangling-networkpolicy: >-
-      The worker creates the Jobs and check Jobs whose pods this policy
-      selects; no chart workload carries their label.
-spec:
-  podSelector:
-    matchExpressions:
-      - key: continuo.dev/job-network
-        operator: Exists
-  policyTypes: ["Egress"]
-  egress:
-    {{- include "continuo.jobNetwork.egress" . | nindent 4 }}
+{{ include "continuo.objects.jobNetwork" . }}
 {{- end }}
 ---
 # The ui reaches execution-controller's internal port, where it reads the
@@ -500,33 +448,9 @@ spec:
     - ports:
         - port: 5556
 {{- end }}
-{{- $m := .Values.metrics | default dict }}
-{{- with $m.scrapeNamespaceSelector }}
+{{- with include "continuo.objects.metricsScrape" . }}
 ---
-# Admits the namespaces metrics.scrapeNamespaceSelector names to the metrics
-# port of every component in continuo.metrics.components, and to no other port.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ include "continuo.fullname" $ }}-allow-metrics-scrape
-  namespace: {{ $.Release.Namespace }}
-  labels:
-    {{- include "continuo.labels" $ | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/instance: {{ $instance }}
-    matchExpressions:
-      - key: app.kubernetes.io/name
-        operator: In
-        values: {{ include "continuo.metrics.components" $ }}
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - namespaceSelector:
-            {{- toYaml . | nindent 12 }}
-      ports:
-        - port: {{ include "continuo.metrics.port" $ }}
+{{ . }}
 {{- end }}
 {{- if eq (include "continuo.egress.enabled" .) "true" }}
 ---

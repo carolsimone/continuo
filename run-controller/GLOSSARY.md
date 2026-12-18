@@ -45,7 +45,7 @@ The right of one task at a time to write a node's table, so two runs never build
 _Avoid_: lock, node lock, mutex
 
 **Lease wait**:
-A task that is ready but waits because another run's task holds its node's write lease. It starts when the lease is free and its turn comes.
+A task that is ready but waits because another run's task holds its node's write lease. It starts when the lease is free and its turn comes. The time it waits is the stage continuo lease wait, in the root `GLOSSARY.md`.
 _Avoid_: blocked task, queued task
 
 **Rebuild task**:

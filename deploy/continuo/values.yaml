@@ -489,7 +489,8 @@ validation:
   # candidate-schema create/teardown is NOT postgres-specific — it runs inside
   # the engine image via the adapter — so the only barrier to a new engine is
   # publishing its library/image and giving it (points 2–4) its own
-  # connection. See the fail message in _helpers.tpl `continuo.validation.image`.
+  # connection. See the fail message of `continuo.validation.image`
+  # (charts/continuo-lib/templates/_common.tpl).
   #
   # `engine` also reaches the control plane: it is published to every component as
   # WAREHOUSE_ENGINE on the shared ConfigMap. topology-controller uses it for
@@ -538,8 +539,9 @@ validation:
   # with the worker on, rather than every Job that runs this image later (a
   # release check's, a seed load's dependents check, a dependents drop).
   # Unsetting this key entirely (e.g. an existing release upgraded without
-  # merging new chart defaults) falls back to a literal in _helpers.tpl's
-  # `continuo.validation.image` that must be kept equal to the default below —
+  # merging new chart defaults) falls back to a literal in
+  # `continuo.validation.image` (charts/continuo-lib/templates/_common.tpl)
+  # that must be kept equal to the default below —
   # scripts/check-validation-image-pin.sh guards the two staying in sync.
   imageTag: "v0.20.0"
   # POSTGRES-ONLY, bundled quickstart. When true (default) the chart builds the

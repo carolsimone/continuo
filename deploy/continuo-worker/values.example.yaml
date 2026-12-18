@@ -1,0 +1,32 @@
+# An example of the values every install of continuo-worker sets, which its
+# own values.yaml leaves empty. Copy it, then replace each value with yours:
+#   helm install continuo oci://ghcr.io/carolsimone/charts/continuo-worker \
+#     --version <the control plane's version> -n <namespace> -f my-values.yaml
+# The release scripts render the chart with it (scripts/release/lib/images.sh).
+worker:
+  # From the operator of the control plane: execution-controller's worker port,
+  # your tenant's registration token and the worker certificate authority.
+  executionController:
+    address: workers.continuo.example.com:443
+  registration:
+    token: replace-with-your-registration-token
+    caCert: |
+      -----BEGIN CERTIFICATE-----
+      replace with the worker certificate authority's certificate
+      -----END CERTIFICATE-----
+  # Your bucket for every full log the worker's Jobs print.
+  logBucket:
+    bucket: acme-continuo-logs
+    region: eu-central-1
+    existingSecret: continuo-logs-bucket
+  # Each project's logins, by the name the project releases under.
+  secretRoles:
+    sales:
+      warehouse: {secret: warehouse-sales}
+      warehouse_verify: {secret: warehouse-verify-sales}
+networkPolicy:
+  jobs:
+    # Where the pods of the worker's Jobs may connect besides DNS and the
+    # worker: here the warehouse, a Postgres at 10.20.0.0/16.
+    destinations:
+      - {cidr: 10.20.0.0/16, ports: [5432]}

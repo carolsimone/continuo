@@ -5,6 +5,14 @@ component, plus optional quickstart datastores (PostgreSQL, Redis, Neo4j, MinIO,
 Dex) so a fresh cluster needs nothing pre-created to try it. Production installs
 turn those off and bring their own.
 
+The worker it installs beside execution-controller can also run alone, in a
+customer's own cluster, connecting out to this install: the chart
+[`continuo-worker`](../continuo-worker/README.md) installs it there. Both
+charts render the worker's objects, its Job network policy and its admission
+policy from one library chart, `continuo-lib`, which this chart carries
+unpacked in `charts/continuo-lib`; every `worker.*` value below means the same
+in both.
+
 Requires Kubernetes `>=1.27.0-0` and Helm 3. When you render outside a live
 cluster, `helm template`/`helm install` assumes an older Kubernetes version, so
 pass `--kube-version 1.29.0` (or your cluster's version). Without it, Helm
@@ -801,8 +809,10 @@ Pushing a `vX.Y.Z` git tag runs `release.yml`:
    head.
 3. The same install test runs against the `:vX.Y.Z` images and gates the
    publish.
-4. The chart is packaged with `version: X.Y.Z` and `appVersion: vX.Y.Z` and
-   pushed to `oci://ghcr.io/carolsimone/charts/continuo`.
+4. The chart, and the chart `continuo-worker`, are each packaged with
+   `version: X.Y.Z` and `appVersion: vX.Y.Z` and pushed to
+   `oci://ghcr.io/carolsimone/charts/continuo` and
+   `oci://ghcr.io/carolsimone/charts/continuo-worker`.
 
 After the release workflow succeeds and the docs-pin PR (pinning this
 repository's install guides to `X.Y.Z` and adding its release notes) merges,
@@ -813,7 +823,8 @@ access to that repository; the release workflow does not call it.
 
 ghcr packages created by CI start private, and GitHub has no API for
 container-package visibility — the first publish needs a one-time manual flip
-to public in the package's UI settings (Package settings → Change visibility).
+to public in the package's UI settings (Package settings → Change visibility),
+`charts/continuo-worker` included after the first release that publishes it.
 
 ghcr OCI tags are mutable: re-pushing an existing `vX.Y.Z` git tag re-runs this
 whole flow and silently overwrites both the retagged images and the published

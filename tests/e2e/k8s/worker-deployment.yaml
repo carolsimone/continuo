@@ -1,17 +1,17 @@
-# The worker, as the chart installs it: one replica, the Recreate strategy,
-# and a ServiceAccount whose Role reaches its two Secrets and its policy
-# ConfigMap (worker-policy.yaml), each by name, the Jobs it runs attempts and
-# its checks in, their pods and the pods' logs, and the namespace's
-# ResourceQuotas.
+# The worker of the tenant default, as the charts install it: one replica,
+# the Recreate strategy, and a ServiceAccount whose Role reaches its two
+# Secrets and its policy ConfigMap (worker-policy.yaml), each by name, the
+# Jobs it runs attempts and its checks in, their pods and the pods' logs, and
+# the namespace's ResourceQuotas.
 # scripts/worker-pki.sh creates the Secrets. Its connection to the compose
 # execution-controller tunnels through the forward proxy worker-proxy, a
 # compose service whose tunnelling port is published on the docker bridge's
 # gateway, so every e2e run proves the worker behind a proxy.
-# tests/e2e/deploy-worker.sh and provision-k8s-test-env.sh apply this file
-# through envsubst, which writes the docker bridge's gateway, where a pod
-# reaches the host, as DOCKER_BRIDGE_IP, and the namespace the worker runs in
-# as WORKER_NAMESPACE: default for the worker of the tenant default, and the
-# second tenant's own namespace for its worker (deploy-worker.sh).
+# tests/e2e/deploy-worker.sh applies this file through envsubst, which writes
+# the docker bridge's gateway, where a pod reaches the host, as
+# DOCKER_BRIDGE_IP, and the namespace the worker runs in as WORKER_NAMESPACE,
+# default; it installs the second tenant's worker with the chart
+# continuo-worker instead.
 # Its file port is on the Service worker, where the stage steps of its Jobs
 # read and write files.
 apiVersion: v1
@@ -166,7 +166,7 @@ spec:
             # requires of every Job's image, and reach its file port through
             # the Service worker.
             - name: WORKER_IMAGE
-              value: "localhost:5001/continuo-worker:latest"
+              value: "localhost:5001/ghcr.io/carolsimone/continuo-worker:latest"
             - name: WORKER_FILE_PORT
               value: "8099"
             - name: WORKER_FILE_URL
@@ -183,7 +183,7 @@ spec:
             # scripts that apply this manifest name it by the digest setup
             # recorded (registry_pin_refs), as they do execution-controller's.
             - name: CONTINUO_DBT_IMAGE
-              value: "localhost:5001/continuo-dbt:latest"
+              value: "localhost:5001/ghcr.io/carolsimone/continuo-dbt:latest"
             - name: CONTINUO_IMAGES
               value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0"
             # The validation runtime the start-up checks run: the images
