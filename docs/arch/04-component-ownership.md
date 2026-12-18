@@ -85,12 +85,13 @@ The process exits before any connection is attempted, so missing-config failures
 Every component binds every port it listens on before it opens any outgoing connection.
 Linux gives each outgoing connection a local port from 32768–60999, the range the gRPC ports 50051–50058 lie in, so a connection to Postgres, Redis, object storage, Neo4j, the Kubernetes API or another component that opened first could hold the port the component then fails to bind with `address already in use`.
 A port the process holds already is never handed to an outgoing connection.
-A Go component's `main` binds its health or HTTP port, its metrics port (`metrics.Listen`) and its gRPC ports (`pkg/portbind.Listen`, which names the port in its error) right after it reads its settings, and serves each one once what it serves exists: a server adapter binds in a `Listen` step and serves in `Start`, and a gRPC server's `NewServer` takes the listener `main` bound.
-A connection that arrives between the bind and the serve waits in the port's queue until the server serves, while the startup gate keeps readiness false.
+A Go component's `main` binds its health or HTTP port, its metrics port (`metrics.Listen`) and its gRPC ports right after it reads its settings, and serves each one once what it serves exists: a server adapter binds in a `Listen` step and serves in `Start`, `main` binds a gRPC port, and remediation's and agent-remediation's HTTP port, itself and hands the listener to the server.
+Every bind goes through `pkg/portbind` (`Listen` for a port number, `ListenAddr` for an address such as `:8088`), which binds every interface and names the port and what it is for in its error.
+A connection that arrives between the bind and the serve waits in the port's queue until the server serves, while the startup gate keeps readiness false; `ui` answers such a request 503 with `Retry-After: 1` instead.
 A port another process holds stops the component at startup, with a log line that names the port.
-`TestComponentsListenBeforeTheyDial` in `pkg/streams/listen_first_wiring_test.go` fails a component `main` that binds a port after its first outgoing connection or inside a function literal, and `TestServersBindOnlyInAListenStep` beside it fails server code that binds anywhere but a function or method named `Listen` (a `ListenAndServe`, or a `net.Listen` elsewhere).
+`TestComponentsListenBeforeTheyDial` in `pkg/streams/listen_first_wiring_test.go` fails a component `main` that binds a port after its first outgoing connection or inside a function literal, and `TestServersBindOnlyInAListenStep` beside it fails a `ListenAndServe`, a `net.Listen` outside `pkg/portbind`, and a `portbind` call outside `main.go` and outside a function or method named `Listen`.
 `topology-controller` binds its health port with `bind_health_server` before it creates its Redis and S3 clients, and serves it once its consumer runs.
-`ui` binds its HTTP port with `bindPort` (`ui/src/server/listen`) before it builds its authentication, which can fetch the login issuer's discovery document, and its gRPC clients, and answers once its app is attached.
+`ui` binds its HTTP port with `bindPort` (`ui/src/server/listen`) before it builds its authentication, which can fetch the login issuer's discovery document, and its gRPC clients, and serves its app once the app is built.
 
 ## Credential Convention
 

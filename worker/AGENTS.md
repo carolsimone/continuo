@@ -107,3 +107,7 @@ It tests there too a finished Job kept for the debugging window, then deleted (`
 In `worker_startup_checks_test.go` it tests the start-up checks (`TestE2E_Worker_StartUpChecksHoldWorkUntilTheyPass`): two broken warehouse logins fail the warehouse check, naming each, every attempt of a run is refused `worker_not_ready` and tried again, and once mended and asked for again from the worker page's route, the worker is ready and runs every check again when asked.
 In `worker_network_policy_test.go` it tests the network policy check (`TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited`): with the e2e Job network policy deleted, a restarted worker reports the check failed, naming the API server and its status port, and refuses every attempt `worker_not_ready`; with the policy back and the checks asked for again, it is ready; with `WORKER_JOB_NETWORK_POLICY` off, the check is off on the worker page.
 In `customer_bucket_logs_test.go` it tests where logs live (`TestE2E_Logs_TheCustomersBucketHoldsEveryLogAndContinuoTheFailedOnesCut`): a failed attempt's full log in the customer's bucket, continuo's cut copy and the failure message, and a succeeded attempt's log read through the worker, then named in the bucket while the worker is offline.
+
+## Ports
+
+`main` binds every port the component listens on before its first outgoing connection, and serves each one once what it serves exists (`docs/arch/04-component-ownership.md`, "Port Binding Convention").

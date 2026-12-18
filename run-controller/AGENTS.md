@@ -52,3 +52,7 @@ A failed-log erasure changes at most 500 attempts per transaction (`failedlogera
 Each `FailedLogErasure` call that changed something, or that an error stopped once it had begun, logs one Info line, `failed-log erasure`, with `tenant_id`, `named` (`tenant <id>`, or each named `<task id>/<attempt>`), `failed_log_copies`, `failure_messages`, `failure_lines`, `reason`, `user_id` (the call's `x-continuo-user-id`) and, when an error stopped it, `stopped_by`; a dry run, and a call that changed nothing and met no error, log no line.
 Maintenance mode does not refuse a `FailedLogErasure` call.
 run-controller keeps no other copy of an attempt's failure message in its tables (a task's failure message is read from its latest attempt), except inside the payload of each consumed `task.status.updated:v1` in `message_processing`, which the failed-log erasure leaves as it is and the retention sweeper deletes after at least 30 days.
+
+## Ports
+
+`main` binds every port the component listens on before its first outgoing connection, and serves each one once what it serves exists (`docs/arch/04-component-ownership.md`, "Port Binding Convention").

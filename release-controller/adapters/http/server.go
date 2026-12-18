@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/liveness"
+	"github.com/carolsimone/continuo/pkg/portbind"
 	"github.com/carolsimone/continuo/release-controller/service/handlers"
 )
 
@@ -65,9 +66,9 @@ func (s *Server) Routes() http.Handler { return s.mux }
 // connection, so none of the component's own connections can hold the port,
 // and a taken port stops the component at startup.
 func (s *Server) Listen() error {
-	ln, err := net.Listen("tcp", ":"+s.port) //nolint:gosec // G102: the kubelet, CI and ui reach the HTTP API at the pod's address, so it listens on every interface
+	ln, err := portbind.ListenAddr(":"+s.port, "HTTP")
 	if err != nil {
-		return fmt.Errorf("listen on HTTP port %s: %w", s.port, err)
+		return err
 	}
 	s.listener = ln
 	return nil

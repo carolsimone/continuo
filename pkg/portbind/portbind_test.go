@@ -5,9 +5,10 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/carolsimone/continuo/pkg/portbind"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/carolsimone/continuo/pkg/portbind"
 )
 
 // A bound port accepts connections at once, before anything serves on it.
@@ -31,6 +32,18 @@ func TestListen_ATakenPortFailsNamingIt(t *testing.T) {
 
 	_, err = portbind.Listen(port, "gRPC")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "listen on gRPC port "+strconv.Itoa(port))
+	assert.Contains(t, err.Error(), "listen on gRPC port :"+strconv.Itoa(port))
 	assert.Contains(t, err.Error(), "address already in use")
+}
+
+// ListenAddr binds an address given as text and names it when it is taken.
+func TestListenAddr_ATakenAddressFailsNamingIt(t *testing.T) {
+	taken, err := portbind.ListenAddr(":0", "health")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = taken.Close() })
+	addr := ":" + strconv.Itoa(taken.Addr().(*net.TCPAddr).Port)
+
+	_, err = portbind.ListenAddr(addr, "health")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "listen on health port "+addr)
 }

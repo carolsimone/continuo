@@ -13,22 +13,26 @@ function portOf(server: http.Server): number {
 }
 
 describe('bindPort', () => {
-  it('holds the port once it resolves, before any request handler is attached', async () => {
-    const server = http.createServer();
+  it('answers 503 once the port is bound, and the app once serve hands it over', async () => {
+    const { server, serve } = await bindPort(0);
     servers.push(server);
-    await bindPort(server, 0);
+    const url = `http://127.0.0.1:${portOf(server)}/`;
 
-    server.on('request', (_req, res) => res.end('ok'));
-    const body = await fetch(`http://127.0.0.1:${portOf(server)}/`).then((r) => r.text());
-    expect(body).toBe('ok');
+    const early = await fetch(url);
+    expect(early.status).toBe(503);
+    expect(early.headers.get('retry-after')).toBe('1');
+    expect(await early.text()).toBe('starting');
+
+    serve((_req, res) => res.end('ok'));
+    const ready = await fetch(url);
+    expect(ready.status).toBe(200);
+    expect(await ready.text()).toBe('ok');
   });
 
   it('rejects with EADDRINUSE when another server holds the port', async () => {
-    const taken = http.createServer();
-    servers.push(taken);
-    await bindPort(taken, 0);
+    const taken = await bindPort(0);
+    servers.push(taken.server);
 
-    const second = http.createServer();
-    await expect(bindPort(second, portOf(taken))).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    await expect(bindPort(portOf(taken.server))).rejects.toMatchObject({ code: 'EADDRINUSE' });
   });
 });

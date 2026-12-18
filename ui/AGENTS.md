@@ -49,3 +49,7 @@ vite watches files by polling, so it sees an edit in a sandboxed session, where 
 The ui server and the fake services watch nothing, in a sandbox or out of one, so restart `npm run dev:mock` after an edit under `src/server/` or `dev/`: `node --watch` fails at start in a sandbox, where macOS refuses its file watcher (`EMFILE`).
 `tests/dev/dev-mock-script.test.ts` fails when `dev:mock` runs a process with the bare `tsx` command.
 To check a narrow window, such as the latest page at 800 px wide or less, load the page in a same-origin iframe of that width and measure its elements through the iframe's `contentDocument`, since Claude in Chrome's `resize_window` does not shrink a maximized window.
+
+## Ports
+
+The server binds its HTTP port with `bindPort` before it builds its authentication or its gRPC clients, and answers every request 503 until the app is attached (`docs/arch/04-component-ownership.md`, "Port Binding Convention").

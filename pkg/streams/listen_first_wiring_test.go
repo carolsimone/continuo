@@ -11,11 +11,12 @@ import (
 	"testing"
 )
 
-// bindingMethods are the call names that bind a port: net.Listen,
-// pkgmetrics.Listen and a server adapter's Listen step, and the stdlib calls
-// that bind and serve in one go.
+// bindingMethods are the call names that bind a port: portbind.Listen and
+// portbind.ListenAddr, pkgmetrics.Listen and a server adapter's Listen step,
+// and the stdlib calls that bind and serve in one go.
 var bindingMethods = map[string]bool{
 	"Listen":            true,
+	"ListenAddr":        true,
 	"ListenAndServe":    true,
 	"ListenAndServeTLS": true,
 }
@@ -146,12 +147,12 @@ func listenFirstViolations(fset *token.FileSet, mainFn *ast.FuncDecl, noStartupD
 	return violations
 }
 
-// TestServersBindOnlyInAListenStep fails server code that binds a port
-// anywhere but a function or method named Listen, so main controls when every
-// port is bound: a call of ListenAndServe or ListenAndServeTLS, which bind
-// when serving starts, and a net.Listen outside a Listen function. It reads
-// the non-test Go files of every component folder and of pkg, main.go aside,
-// which TestComponentsListenBeforeTheyDial checks.
+// TestServersBindOnlyInAListenStep keeps every bind where main controls it.
+// It reads the non-test Go files of every component folder and of pkg, and
+// fails a call of ListenAndServe or ListenAndServeTLS, which bind when serving
+// starts; a net.Listen outside pkg/portbind, the one place that binds; and a
+// portbind call outside main.go and outside a function or method named
+// Listen, so no constructor binds after main's first outgoing connection.
 func TestServersBindOnlyInAListenStep(t *testing.T) {
 	root := repoRootFromTest(t)
 	mains, err := filepath.Glob(filepath.Join(root, "*", "main.go"))
@@ -162,6 +163,7 @@ func TestServersBindOnlyInAListenStep(t *testing.T) {
 	for _, m := range mains {
 		dirs = append(dirs, filepath.Dir(m))
 	}
+	portbindDir := filepath.Join(root, "pkg", "portbind")
 	fset := token.NewFileSet()
 	for _, dir := range dirs {
 		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -174,36 +176,17 @@ func TestServersBindOnlyInAListenStep(t *testing.T) {
 				}
 				return nil
 			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || path == filepath.Join(dir, "main.go") {
+			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
 			f, err := parser.ParseFile(fset, path, nil, 0)
 			if err != nil {
 				return err
 			}
-			for _, decl := range f.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil {
-					continue
-				}
-				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					c, ok := n.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					name := calleeName(c.Fun)
-					last := name[strings.LastIndex(name, ".")+1:]
-					rel, _ := filepath.Rel(root, path)
-					switch {
-					case last == "ListenAndServe" || last == "ListenAndServeTLS":
-						t.Errorf("%s:%d: %s() binds when serving starts; bind in a Listen step that main calls before its first outgoing connection, then Serve on that listener",
-							rel, fset.Position(c.Pos()).Line, name)
-					case name == "net.Listen" && fn.Name.Name != "Listen":
-						t.Errorf("%s:%d: net.Listen in %s; bind only in a function or method named Listen, which main calls before its first outgoing connection",
-							rel, fset.Position(c.Pos()).Line, fn.Name.Name)
-					}
-					return true
-				})
+			rel, _ := filepath.Rel(root, path)
+			isMain := path == filepath.Join(dir, "main.go")
+			for _, msg := range bindSiteViolations(fset, f, isMain, filepath.Dir(path) == portbindDir) {
+				t.Errorf("%s:%s", rel, msg)
 			}
 			return nil
 		})
@@ -211,6 +194,43 @@ func TestServersBindOnlyInAListenStep(t *testing.T) {
 			t.Fatalf("walk %s: %v", dir, err)
 		}
 	}
+}
+
+// bindSiteViolations describes each call in f that binds a port where
+// TestServersBindOnlyInAListenStep does not allow it. isMain says f is a
+// component's main.go, and inPortbind that f belongs to pkg/portbind.
+func bindSiteViolations(fset *token.FileSet, f *ast.File, isMain, inPortbind bool) []string {
+	var violations []string
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			name := calleeName(c.Fun)
+			last := name[strings.LastIndex(name, ".")+1:]
+			line := fset.Position(c.Pos()).Line
+			switch {
+			case last == "ListenAndServe" || last == "ListenAndServeTLS":
+				violations = append(violations, fmt.Sprintf(
+					"%d: %s() binds when serving starts; bind in a Listen step that main calls before its first outgoing connection, then Serve on that listener",
+					line, name))
+			case name == "net.Listen" && !inPortbind:
+				violations = append(violations, fmt.Sprintf(
+					"%d: net.Listen in %s; bind through pkg/portbind, the one place that binds", line, fn.Name.Name))
+			case strings.HasPrefix(name, "portbind.") && !isMain && fn.Name.Name != "Listen":
+				violations = append(violations, fmt.Sprintf(
+					"%d: %s() in %s; bind only in main or in a function or method named Listen, which main calls before its first outgoing connection",
+					line, name, fn.Name.Name))
+			}
+			return true
+		})
+	}
+	return violations
 }
 
 // funcDecl returns the top-level function of f named name, or nil.

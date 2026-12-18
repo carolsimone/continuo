@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,6 +18,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/portbind"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	rmetrics "github.com/carolsimone/continuo/remediation/adapters/metrics"
 	"github.com/carolsimone/continuo/remediation/adapters/postgres"
@@ -112,7 +112,7 @@ func main() {
 	startup := liveReg.AddStartupGate()
 	mux.HandleFunc("/healthz", liveness.Handler("readiness", liveReg.Check, logger))
 	mux.HandleFunc("/livez", liveness.Handler("liveness", liveReg.LivenessCheck, logger))
-	httpListener, err := net.Listen("tcp", ":"+cfg.HTTPPort) //nolint:gosec // G102: the kubelet reaches the health routes at the pod's address, so it listens on every interface
+	httpListener, err := portbind.ListenAddr(":"+cfg.HTTPPort, "HTTP")
 	if err != nil {
 		logger.Error("Failed to bind the HTTP port", "port", cfg.HTTPPort, "error", err)
 		os.Exit(1)

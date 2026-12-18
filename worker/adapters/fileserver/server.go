@@ -11,13 +11,13 @@ package fileserver
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/portbind"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
@@ -100,9 +100,9 @@ func NewServer(port string, logger *slog.Logger) *Server {
 // connection, so none of the worker's own connections can hold the port, and
 // a taken port stops the worker at startup.
 func (s *Server) Listen() error {
-	ln, err := net.Listen("tcp", s.httpServer.Addr)
+	ln, err := portbind.ListenAddr(s.httpServer.Addr, "file")
 	if err != nil {
-		return fmt.Errorf("listen on file port %s: %w", s.httpServer.Addr, err)
+		return err
 	}
 	s.listener = ln
 	return nil

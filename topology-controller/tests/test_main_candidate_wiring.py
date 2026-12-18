@@ -1,11 +1,14 @@
 import logging
 import json
+import socket
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import redis
 
+import adapters.health.server as health_server_module
 import main
 from adapters.contract_bundle_writer import ContractBundleWriter
 from adapters.metrics.prometheus import TopologyMetrics
@@ -174,24 +177,47 @@ def test_main_starts_health_server_wired_to_the_candidate_consumer(monkeypatch):
 
 def test_main_binds_the_health_port_before_it_connects_to_redis_or_s3(monkeypatch):
     """Linux hands an outgoing connection a local port from 32768-60999, so a
-    connection opened before the health port is bound could hold it."""
+    connection opened before the health port is bound could hold it.
+
+    main() runs with the real health server on a free port and a Redis URL
+    that refuses connections. The Redis and S3 client factories are wrapped,
+    not replaced: the order of main()'s calls is the behaviour, and only a
+    wrapper sees whether the health port already accepts a connection at the
+    moment each client is made.
+    """
     _common_monkeypatches(monkeypatch)
-    events = []
+    monkeypatch.setattr(main, "HTTP_PORT", 0)
+    monkeypatch.setattr(main, "REDIS_URL", "redis://127.0.0.1:1/0")
+    bound = []
+    real_bind = health_server_module.bind_health_server
+    monkeypatch.setattr(main, "bind_health_server", lambda port: bound.append(real_bind(port)) or bound[-1])
 
-    def bind(port):
-        events.append(("health", port))
-        return _BOUND_HEALTH_SERVER
+    def health_port_accepts() -> bool:
+        if not bound:
+            return False
+        with socket.create_connection(("127.0.0.1", bound[0].server_address[1]), timeout=2):
+            return True
 
-    monkeypatch.setattr(main, "bind_health_server", bind)
-    monkeypatch.setattr(main.redis, "from_url", lambda *a, **kw: events.append(("redis",)) or object())
-    monkeypatch.setitem(
-        sys.modules, "boto3",
-        SimpleNamespace(client=lambda *a, **kw: events.append(("s3",)) or object()),
-    )
-    main.main()
-    assert events[0] == ("health", main.HTTP_PORT)
-    assert ("redis",) in events[1:]
-    assert ("s3",) in events[1:]
+    seen = {}
+    real_from_url = redis.from_url
+
+    def from_url(*args, **kwargs):
+        seen["redis"] = health_port_accepts()
+        return real_from_url(*args, **kwargs)
+
+    monkeypatch.setattr(main.redis, "from_url", from_url)
+
+    def s3_client(*args, **kwargs):
+        seen["s3"] = health_port_accepts()
+        return object()
+
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=s3_client))
+    try:
+        main.main()
+    finally:
+        for server in bound:
+            server.server_close()
+    assert seen == {"redis": True, "s3": True}
 
 
 def test_main_exits_non_zero_when_the_health_port_is_taken(monkeypatch, caplog):

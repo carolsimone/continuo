@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -53,6 +52,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/portbind"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	pkgretention "github.com/carolsimone/continuo/pkg/retention"
 )
@@ -166,7 +166,7 @@ func main() {
 	startup := liveReg.AddStartupGate()
 	mux.HandleFunc("/healthz", liveness.Handler("readiness", liveReg.Check, logger))
 	mux.HandleFunc("/livez", liveness.Handler("liveness", liveReg.LivenessCheck, logger))
-	httpListener, err := net.Listen("tcp", ":"+cfg.HTTPPort) //nolint:gosec // G102: the kubelet and other containers reach the health routes at the pod's address, so it listens on every interface
+	httpListener, err := portbind.ListenAddr(":"+cfg.HTTPPort, "HTTP")
 	if err != nil {
 		logger.Error("Failed to bind the HTTP port", "port", cfg.HTTPPort, "error", err)
 		os.Exit(1)
@@ -197,7 +197,7 @@ func main() {
 	// The gRPC port is bound now, before the first outgoing connection, so none
 	// of the component's own connections can hold it; it serves once the
 	// services below exist.
-	grpcListener, err := net.Listen("tcp", ":"+cfg.GRPCPort) //nolint:gosec // G102: other components call this gRPC server at the container's or pod's address, so it listens on every interface
+	grpcListener, err := portbind.ListenAddr(":"+cfg.GRPCPort, "gRPC")
 	if err != nil {
 		logger.Error("Failed to bind the gRPC port", "port", cfg.GRPCPort, "error", err)
 		os.Exit(1)

@@ -1,4 +1,3 @@
-import http from 'http';
 import path from 'path';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -51,9 +50,8 @@ async function main() {
 
   // The port is bound before anything connects out (the OIDC discovery fetch
   // below, the gRPC clients), so none of the process's own connections can
-  // hold it. It answers once the app is attached at the end of main().
-  const server = http.createServer();
-  await bindPort(server, PORT);
+  // hold it. It answers 503 until the app is attached at the end of main().
+  const { server, serve } = await bindPort(PORT);
 
   const auth = await buildAuth(authConfig, ciAuth);
 
@@ -106,13 +104,13 @@ async function main() {
     });
   }
 
-  server.on('request', app);
   const wsRoutes: WsRoute[] = [attemptOutputRoute({ watchOutput: executionClient.watchOutput })];
   if (CHAT_BRIDGE_ENABLED) {
     wsRoutes.push(chatRoute({ agentClient: createAgentClient(AGENT_CHAT_GRPC_ADDR) }));
     console.log('Chat bridge enabled at /ws/chat (operator-only)');
   }
   attachWebSockets(server, { routes: wsRoutes, authenticate: auth.authenticateWs, allowedOrigin: auth.publicOrigin });
+  serve(app);
   console.log(`continuo UI running on http://localhost:${PORT} (auth mode: ${authConfig.mode})`);
 }
 

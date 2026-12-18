@@ -2,13 +2,13 @@ package http
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/liveness"
+	"github.com/carolsimone/continuo/pkg/portbind"
 )
 
 // Server wraps the HTTP server exposing a process-up probe (/health),
@@ -43,9 +43,9 @@ func NewServer(port string, registry *liveness.Registry, logger *slog.Logger) *S
 // connection, so none of the component's own connections can hold the port,
 // and a taken port stops the component at startup.
 func (s *Server) Listen() error {
-	ln, err := net.Listen("tcp", s.httpServer.Addr)
+	ln, err := portbind.ListenAddr(s.httpServer.Addr, "health")
 	if err != nil {
-		return fmt.Errorf("listen on health port %s: %w", s.httpServer.Addr, err)
+		return err
 	}
 	s.listener = ln
 	return nil

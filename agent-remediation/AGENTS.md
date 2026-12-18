@@ -146,3 +146,7 @@ agent-remediation reads the folder named by `AGENT_REMEDIATION_FILES_DIR` (defau
 - In the install's CI, run `remediation-check files <dir>`, with `<dir>` the folder of its files, in the agent-remediation image of the continuo version the install runs (`/usr/local/bin/remediation-check`; the chart README's "Remediation files" gives the `docker run` command).
   The exit codes are the ones in step 4.
   A message names a file by its path under `<dir>`, and a path under `flows/`, `types/` or `fixtures/` that `<dir>` does not hold is a built-in file.
+
+## Ports
+
+`main` binds every port the component listens on before its first outgoing connection, and serves each one once what it serves exists (`docs/arch/04-component-ownership.md`, "Port Binding Convention").

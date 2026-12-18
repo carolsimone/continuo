@@ -162,3 +162,7 @@ With `dry_run` set a call makes the same checks and answers the same counts, cha
 Each call that erased something, or that an error stopped once it had begun, logs one Info line, `failed-log erasure`, with `tenant_id`, `named` (`tenant <id>`, or each named `<task id>/<attempt>` or `<release id>/<node id>`), `failed_log_copies`, `failure_messages`, `failure_lines`, `deployments_erased` (the deployments whose row lost its failure text, a result block address alone included), `reason`, `user_id` (the call's `x-continuo-user-id`) and, when an error stopped it, `stopped_by`; a dry run, and a call that changed nothing and met no error, log no line.
 A failed-log copy counts as soon as its delete succeeds, so a call an error stops reports the copies it deleted; a failure message counts once its deployment's row is saved.
 A log the worker delivers for an attempt after its failed-log erasure is stored again (`workerreports.Service.StoreLog` stores a delivered log whatever the attempt's status); a tenant's failed-log erasure runs with no worker of the tenant connected, so only a failed-log erasure of named attempts or precedents can meet it.
+
+## Ports
+
+`main` binds every port the component listens on before its first outgoing connection, and serves each one once what it serves exists (`docs/arch/04-component-ownership.md`, "Port Binding Convention").

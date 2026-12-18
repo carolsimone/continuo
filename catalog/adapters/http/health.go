@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/liveness"
+	"github.com/carolsimone/continuo/pkg/portbind"
 )
 
 // HealthServer provides HTTP liveness and readiness endpoints with
@@ -81,9 +82,9 @@ func NewHealthServer(port int, registry *liveness.Registry, logger *slog.Logger)
 // connection, so none of the component's own connections can hold the port,
 // and a taken port stops the component at startup.
 func (h *HealthServer) Listen() error {
-	ln, err := net.Listen("tcp", h.server.Addr)
+	ln, err := portbind.ListenAddr(h.server.Addr, "health")
 	if err != nil {
-		return fmt.Errorf("listen on health port %s: %w", h.server.Addr, err)
+		return err
 	}
 	h.listener = ln
 	return nil
