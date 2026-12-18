@@ -89,11 +89,9 @@ type fakeJobs struct {
 	sealFailures int
 	// adoptErr makes each Adopt fail.
 	adoptErr error
-	// deleteDelay makes each Delete take that long, as a delete that waits at
-	// the client's rate limit does; deleteHold, while set, holds each Delete
-	// until it is closed (holdDeletes); deleteStarts holds when each Delete
-	// started, in order.
-	deleteDelay  time.Duration
+	// deleteHold, while set, holds each Delete until it is closed
+	// (holdDeletes), as a delete that waits at the client's rate limit is held;
+	// deleteStarts holds when each Delete started, in order.
 	deleteHold   chan struct{}
 	deleteStarts []time.Time
 }
@@ -267,12 +265,11 @@ func (f *fakeJobs) Judge(_ context.Context, name string, judged attempt.Judged) 
 func (f *fakeJobs) Delete(_ context.Context, name string) error {
 	f.mu.Lock()
 	f.deleteStarts = append(f.deleteStarts, time.Now())
-	delay, hold := f.deleteDelay, f.deleteHold
+	hold := f.deleteHold
 	f.mu.Unlock()
 	if hold != nil {
 		<-hold
 	}
-	time.Sleep(delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	defer f.delivered(name)
