@@ -99,17 +99,16 @@ func TestCutter_CutsARunOnceItsHeldRowsPassTheHoldBudget(t *testing.T) {
 	assert.Equal(t, short, rowdump.Cut(short), "a run whose held rows stay within the budget is kept whole")
 }
 
-// A line longer than HoldBytes goes through in pieces, its shape that of its
-// first HoldBytes bytes: lines of 1.5 MiB whose first MiB holds two pipes are
-// rows of one shape, and their run is cut; a line of that length that is no
-// row is kept whole.
-func TestCutter_ReadsTheShapeOfALongLineFromItsFirstMebibyte(t *testing.T) {
-	long := make([]string, 30)
-	for i := range long {
-		long[i] = fmt.Sprintf("| %d | %s | DE | %d |", i, strings.Repeat("v", 3<<19), i)
-	}
-	log := strings.Join(append(long, "Done"), "\n")
-	want := strings.Join(append(append(append([]string{}, long[:5]...), "… 25 more rows like these were cut"), "Done"), "\n")
+// A line longer than HoldBytes, whose shape the Cutter cannot read whole, is
+// no row: it goes through whole, in pieces, and ends the run before it, so an
+// error past its first HoldBytes bytes is never cut, even in a line that
+// starts like the rows before it.
+func TestCutter_KeepsALineLongerThanTheHoldBudgetWhole(t *testing.T) {
+	rows := strings.Split(strings.Repeat("a,b,c\n", 30), "\n")[:30]
+	long := "a,b," + strings.Repeat("v", 3<<19) + " ERROR: value too long"
+	log := strings.Join(append(append(append([]string{}, rows...), long), rows...), "\n")
+	want := strings.Join(append(append(append(append(append([]string{}, rows[:5]...), "… 25 more rows like these were cut"), long),
+		rows[:5]...), "… 25 more rows like these were cut"), "\n")
 	assert.Equal(t, want, cutInPieces(t, log, 32<<10))
 
 	text := strings.Repeat("x", 3<<20) + "\nDone\n"

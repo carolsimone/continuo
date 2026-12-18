@@ -474,9 +474,12 @@ type fakeFiles struct {
 	failures int
 }
 
-func (f *fakeFiles) DeliverLog(_ context.Context, att string, log io.Reader) (string, string, error) {
+func (f *fakeFiles) DeliverLog(ctx context.Context, att string, log io.Reader) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	if f.failing {
 		return "", "", errors.New("the log store cannot be reached")
 	}

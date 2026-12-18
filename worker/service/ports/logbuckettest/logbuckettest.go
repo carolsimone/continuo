@@ -82,12 +82,15 @@ func read(t *testing.T, b ports.LogBucket, key string) string {
 
 // Fake is the customer's bucket in memory, under the bucket "acme-logs" and
 // the prefix "continuo". Break makes it refuse every write, as a bucket whose
-// permission was taken away does, until Mend; the real bucket cannot be made
-// to fail on purpose, so only the fake shows it.
+// permission was taken away does, until Mend, and Stall makes it land no
+// upload, as a slow bucket does, until Unstall; the real bucket cannot be
+// made to fail or to slow down on purpose, so only the fake shows it.
 type Fake struct {
 	mu      sync.Mutex
 	objects map[string]string
 	broken  error
+	// stalled, while not nil, holds every Close until it is closed.
+	stalled chan struct{}
 	// uploads counts the uploads opened, and written the bytes written to
 	// uploads that were not closed yet, by key.
 	uploads int
@@ -110,6 +113,25 @@ func (f *Fake) Break(err error) {
 
 // Mend undoes Break.
 func (f *Fake) Mend() { f.Break(nil) }
+
+// Stall makes every Close wait until Unstall.
+func (f *Fake) Stall() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stalled == nil {
+		f.stalled = make(chan struct{})
+	}
+}
+
+// Unstall lets every Close that Stall holds go on.
+func (f *Fake) Unstall() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stalled != nil {
+		close(f.stalled)
+		f.stalled = nil
+	}
+}
 
 // Object returns the object at key, and whether there is one.
 func (f *Fake) Object(key string) (string, bool) {
@@ -192,6 +214,12 @@ func (u *fakeUpload) Write(p []byte) (int, error) {
 }
 
 func (u *fakeUpload) Close() error {
+	u.f.mu.Lock()
+	stalled := u.f.stalled
+	u.f.mu.Unlock()
+	if stalled != nil {
+		<-stalled
+	}
 	u.f.mu.Lock()
 	defer u.f.mu.Unlock()
 	if u.closed {

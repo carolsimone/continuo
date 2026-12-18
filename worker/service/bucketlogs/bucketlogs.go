@@ -214,6 +214,49 @@ func (s *Service) Seen(ctx context.Context, attemptID, job string, obs attempt.O
 	}
 }
 
+// Passed implements ports.LogCopies: it waits until the pass over the log
+// ended, or until ctx ends.
+func (s *Service) Passed(ctx context.Context, attemptID, container string) ports.FullLog {
+	cp := s.copyFor(attemptID, container)
+	if cp == nil {
+		return ports.FullLog{}
+	}
+	if !waitFor(ctx, cp.passed) {
+		return ports.FullLog{Location: s.bucket.Location(cp.key)}
+	}
+	return ports.FullLog{Location: s.bucket.Location(cp.key), ReadToEnd: cp.readToEnd, Printed: cp.printed}
+}
+
+// PassOver implements ports.LogCopies. The attempt's copies hold the pass
+// from then on, so OpenFailedCopy opens its failed-log copy and Release
+// deletes it; a container the attempt has a copy of already is not read
+// again.
+func (s *Service) PassOver(ctx context.Context, attemptID, job, container string, log io.Reader) ports.FullLog {
+	cp := &copyOf{key: Key(job, attemptID, container), container: container, ended: make(chan struct{}),
+		passed: make(chan struct{}), done: make(chan struct{})}
+	s.mu.Lock()
+	a := s.attempts[attemptID]
+	if a == nil {
+		a = &copies{byContainer: map[string]*copyOf{}}
+		s.attempts[attemptID] = a
+	}
+	_, gone := s.released[attemptID]
+	if earlier := a.byContainer[container]; earlier != nil || a.released || gone {
+		s.mu.Unlock()
+		if earlier != nil {
+			return s.Passed(ctx, attemptID, container)
+		}
+		return ports.FullLog{}
+	}
+	a.byContainer[container] = cp
+	s.mu.Unlock()
+	defer close(cp.done)
+	p := s.startPass(cp)
+	_, err := io.Copy(p.pass, log)
+	s.endPass(cp, p, err == nil)
+	return ports.FullLog{ReadToEnd: cp.readToEnd, Printed: cp.printed}
+}
+
 // Copied implements ports.LogCopies: it waits until the pass over the log
 // ended, then until the copy is done, or until ctx ends: the facts of a pass
 // that ended go with a copy the bucket has not landed yet. A copy that waits

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/service/attempts"
@@ -205,4 +206,47 @@ func TestARestartedWorkerEndsSixLoudJobs(t *testing.T) {
 		full, _ := b.bucket.Object(job + "/" + att + "/dbt-job.log")
 		assert.True(t, full == logs[att], "%s: the bucket holds the full log", att)
 	}
+}
+
+// A failed attempt hands over its failed-log copy while the customer's bucket
+// is still landing the full log: a bucket that does not land it within the
+// store wait leaves the delivery its time, and the record says the bucket
+// does not hold the full log whole.
+func TestAFailedCopyGoesWhileTheBucketIsSlow(t *testing.T) {
+	b := newBucketRig(t)
+	b.bucket.Stall()
+	t.Cleanup(b.bucket.Unstall)
+	r := startWith(t, b.jobs, attempts.Config{StoreWait: 500 * time.Millisecond}, attempts.WithLogCopies(b.copies))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	r.jobs.set("job-1", ended(1), "Database Error: boom\n")
+	rec := r.nextExit(t)
+
+	assert.Equal(t, "logs/a-1.log", rec.LogLocation)
+	assert.Equal(t, "Database Error: boom", rec.LastLines)
+	assert.False(t, rec.CustomerLogComplete)
+}
+
+// A stage-in step that fails before the recipe's containers start stands for
+// the attempt: its log, which no pass follows, is read once, line by line, for
+// what became of each input, the record's last lines and byte total, and the
+// failed-log copy it hands over.
+func TestAFailedStageInStepGivesTheRecordItsLog(t *testing.T) {
+	b := newBucketRig(t)
+	r := startWith(t, b.jobs, attempts.Config{StoreWait: 5 * time.Second}, attempts.WithLogCopies(b.copies))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	staged := attempt.FileEnd{File: "parse-cache", State: pkgmodel.WorkerFileStateStaged}
+	log := attempt.StageLine(staged) + "\nstage-in: the worker's file port refused the connection\n"
+	r.jobs.setInitLog("job-1", recipe.StageInContainer, log)
+	r.jobs.set("job-1", endedAfterInit(recipe.StageInContainer, 1), "")
+	rec := r.nextExit(t)
+
+	assert.Equal(t, []attempt.FileEnd{staged}, rec.Files)
+	assert.Equal(t, strings.TrimSuffix(log, "\n"), rec.LastLines)
+	assert.Equal(t, []attempt.OutputTotal{{Container: recipe.StageInContainer, Bytes: uint64(len(log)), Complete: true}}, rec.Output)
+	assert.Equal(t, "logs/a-1.log", rec.LogLocation)
+	r.files.mu.Lock()
+	defer r.files.mu.Unlock()
+	assert.Equal(t, log, r.files.logs["a-1"])
 }

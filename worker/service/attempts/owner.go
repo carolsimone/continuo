@@ -326,7 +326,12 @@ type noLogCopies struct{}
 
 func (noLogCopies) Seen(context.Context, string, string, attempt.Observation) {}
 func (noLogCopies) Copied(context.Context, string, string) ports.FullLog      { return ports.FullLog{} }
-func (noLogCopies) Release(string)                                            {}
+func (noLogCopies) Passed(context.Context, string, string) ports.FullLog      { return ports.FullLog{} }
+
+func (noLogCopies) PassOver(context.Context, string, string, string, io.Reader) ports.FullLog {
+	return ports.FullLog{}
+}
+func (noLogCopies) Release(string) {}
 
 func (noLogCopies) OpenFailedCopy(string, string) (io.ReadCloser, error) {
 	return nil, ports.ErrLogNotFound
@@ -1161,16 +1166,17 @@ func mainName(obs attempt.Observation) string {
 // still exists) and sends it. The log is the one that stands for the
 // attempt's (attempt.Observation.LogContainer): the recipe's main
 // container's, or, when it never started, the log of the init container that
-// failed. The pass over it (ports.LogCopies.Copied, waited for within
+// failed. The pass over it (ports.LogCopies.Passed, waited for within
 // StoreWait) gives the record its last lines and byte total and, for the main
-// container, its result block, and the record names the full log in the
-// customer's bucket and whether the bucket holds it whole. Each init
+// container, its result block; a failed stage-in step, whose log no pass
+// follows, gets its pass over a read of its log (PassOver). Each init
 // container that ran gives the result block its pass found, which travels on
 // its end in the record. The stage-in step's log, read line by line, says
 // what became of each input, and the stage-out step's why it did not stage
-// out an output. The outputs are handed over side by side with the rest; a
-// log or an output that cannot be stored within StoreWait is left out, and
-// the record says so.
+// out an output. The outputs, the failed-log copy and the wait for the
+// customer's bucket to land the full log, which the record names with
+// whether the bucket holds it whole, go side by side; one that cannot end
+// within StoreWait is left out, and the record says so.
 func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	storeCtx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)
 	defer cancel()
@@ -1180,7 +1186,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	logContainer := obs.LogContainer()
 	var full ports.FullLog
 	if logContainer != "" {
-		full = o.copies.Copied(storeCtx, h.attempt, logContainer)
+		full = o.copies.Passed(storeCtx, h.attempt, logContainer)
 	}
 	ends := obs.ContainerEnds()
 	var files []attempt.FileEnd
@@ -1189,10 +1195,13 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 		case !c.Init || (c.StartedAt == nil && !c.Terminated):
 		case c.Name == recipe.StageInContainer:
 			files = o.printedFiles(ctx, h, c.Name)
+			if c.Name == logContainer {
+				full = o.passOverStageStep(storeCtx, h, c.Name)
+			}
 		default:
 			printed := full.Printed
 			if c.Name != logContainer {
-				printed = o.copies.Copied(storeCtx, h.attempt, c.Name).Printed
+				printed = o.copies.Passed(storeCtx, h.attempt, c.Name).Printed
 			}
 			ends[i].ResultBlock, ends[i].ResultBlockBytes = printed.ResultBlock, printed.ResultBlockBytes
 		}
@@ -1207,10 +1216,18 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 		ending, refusal, text = pkgmodel.WorkerEndingRefused, pkgmodel.WorkerRefusalStampMismatch,
 			rules.Refusal{Rule: pkgmodel.WorkerRefusalStampMismatch, Text: detail}.Sentence()
 	}
-	location := ""
-	if (attempt.Record{Ending: ending, Containers: ends}).Failed() && full.Printed.Bytes > 0 {
-		location = o.deliver(storeCtx, h, logContainer)
+	delivered := make(chan string, 1)
+	go func() {
+		location := ""
+		if (attempt.Record{Ending: ending, Containers: ends}).Failed() && full.Printed.Bytes > 0 {
+			location = o.deliver(storeCtx, h, logContainer)
+		}
+		delivered <- location
+	}()
+	if full.Location != "" {
+		full.Complete = o.copies.Copied(storeCtx, h.attempt, logContainer).Complete
 	}
+	location := <-delivered
 	files = append(files, <-stored...)
 	if full.Location != "" && !full.Complete {
 		o.logger.Warn("The customer's bucket does not hold the attempt's whole log; its exit record says so", "job_name", h.name,
@@ -1260,6 +1277,19 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	o.copies.Release(h.attempt)
 	o.logger.Info("Attempt ended", "job_name", h.name, "attempt", h.attempt, "ending", ending, "digest", rec.Digest)
 	o.emit(protocol.Outgoing{Exit: &rec})
+}
+
+// passOverStageStep runs the pass over the log of the stage step of h's Job
+// named container, which stands for the attempt: no pass follows a stage
+// step's log as it prints.
+func (o *Owner) passOverStageStep(ctx context.Context, h *held, container string) ports.FullLog {
+	log, err := o.jobs.ReadLog(ctx, h.name, container)
+	if err != nil {
+		o.logger.Warn("Reading the log of a stage step failed", "job_name", h.name, "container", container, "error", err)
+		return ports.FullLog{}
+	}
+	defer func() { _ = log.Close() }()
+	return o.copies.PassOver(ctx, h.attempt, h.name, container, log)
 }
 
 // printedFiles reads, line by line, the log of the stage step of h's Job

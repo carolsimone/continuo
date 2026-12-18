@@ -82,10 +82,20 @@ type LogCopies interface {
 	// container of the recipe that started, the worker's own stage steps
 	// left out, gets its pass, once.
 	Seen(ctx context.Context, attemptID, job string, obs attempt.Observation)
+	// Passed waits until the pass over the log of the attempt's container
+	// ended, or ctx ends, and returns what it found, with Complete false: the
+	// bucket may not hold the full log yet. Its Location is empty for a
+	// container that has no pass.
+	Passed(ctx context.Context, attemptID, container string) FullLog
 	// Copied waits until the pass over the log of the attempt's container
-	// ended, or ctx ends, and returns what it found. Its Location is empty
-	// for a container that has no pass.
+	// ended and the bucket holds its full log, or ctx ends, and returns what
+	// the pass found and whether the bucket holds the full log whole.
 	Copied(ctx context.Context, attemptID, container string) FullLog
+	// PassOver runs a pass over log, the log of a container of the attempt's
+	// Job that the worker does not follow (a stage step's), to its end, writes
+	// its failed-log copy on the worker's disk, which OpenFailedCopy opens, and
+	// returns what it found; the bucket holds no full log of it.
+	PassOver(ctx context.Context, attemptID, job, container string, log io.Reader) FullLog
 	// OpenFailedCopy opens the failed-log copy the pass over the log of the
 	// attempt's container wrote on the worker's disk; ErrLogNotFound,
 	// wrapped, when the disk holds none.

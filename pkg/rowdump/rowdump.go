@@ -7,7 +7,9 @@
 //
 // Cutter cuts a text it is handed in pieces, holding at most HoldBytes of a
 // run's rows and the first HoldBytes of the line it reads, whatever the
-// text's size; Cut cuts a whole text with it.
+// text's size; Cut cuts a whole text with it. A line longer than HoldBytes,
+// whose shape it cannot read whole, is no row, so an error in it is never
+// cut.
 package rowdump
 
 import (
@@ -25,7 +27,8 @@ const (
 	RowsKept = 5
 	// HoldBytes bounds what a Cutter holds: the rows past the first RowsKept
 	// of a run it has not decided yet, with their line endings, and the
-	// first bytes of the line it reads, from which it reads the line's shape.
+	// first bytes of the line it reads, which it reads the line's shape
+	// from: a longer line is no row.
 	HoldBytes = 1 << 20
 )
 
@@ -35,7 +38,7 @@ const (
 // stands for does, CRLF or LF. Every other line, and the line endings, stay as
 // they are. It cuts as a Cutter does, so a run whose rows past the first
 // RowsKept would take more than HoldBytes is cut at once, and a line longer
-// than HoldBytes has the shape of its first HoldBytes bytes.
+// than HoldBytes is no row.
 func Cut(text string) string {
 	var b strings.Builder
 	b.Grow(len(text))
@@ -52,9 +55,9 @@ func Cut(text string) string {
 // passed RunLength rows. It holds the rows past the first RowsKept of the run
 // it reads while the run may still be kept whole, at most HoldBytes of them:
 // a run whose held rows would pass HoldBytes is a row dump at once, cut even
-// before it reaches RunLength rows. It reads a line's shape from its first
-// HoldBytes bytes and passes the rest of a longer line through, or drops it
-// with its run. It is not safe for concurrent use.
+// before it reaches RunLength rows. A line longer than HoldBytes is no row:
+// it ends the run before it and goes through whole. It is not safe for
+// concurrent use.
 type Cutter struct {
 	w   io.Writer
 	err error
@@ -167,10 +170,13 @@ func (c *Cutter) endLine(ended bool) {
 
 // decide decides the line being read from the shape of its head: whether it
 // is a row of the run, and whether it goes to the writer. complete is true
-// when the head holds the whole line, which a held row must.
+// when the head holds the whole line; a longer line has no shape.
 func (c *Cutter) decide(complete bool) {
 	c.decided = true
-	s := shapeOf(c.head)
+	var s shape
+	if complete {
+		s = shapeOf(c.head)
+	}
 	if !s.ok() || s != c.run {
 		c.endRun()
 		if s.ok() {
@@ -188,7 +194,7 @@ func (c *Cutter) decide(complete bool) {
 		c.keep = true
 		c.write(c.head)
 	case c.dump:
-	case c.rows > RunLength || !complete || len(c.held)+c.lineBytes+1 > HoldBytes:
+	case c.rows > RunLength || len(c.held)+c.lineBytes+1 > HoldBytes:
 		c.dump = true
 		c.held = c.held[:0]
 	}

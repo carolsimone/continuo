@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/carolsimone/continuo/worker/service/ports/spooltest"
@@ -178,4 +179,25 @@ func TestTheFactsOfAPassThatEndedGoWithAWaitThatRanOut(t *testing.T) {
 		require.Equal(t, "Database Error: boom", full.Printed.LastLines)
 		require.True(t, full.Complete, "the copy is done too")
 	}
+}
+
+// A pass over a log the worker does not follow, a stage step's, gives its
+// facts and writes its failed-log copy like any other pass, and the copy goes
+// once the attempt is released; a second pass over the same container gives
+// the first one's facts.
+func TestAPassOverAStageStepsLogKeepsItsFailedCopy(t *testing.T) {
+	r := newRig(t)
+	log := "continuo-file parse-cache in staged \"\"\nstage-in: the worker's file port refused the connection\n"
+	full := r.s.PassOver(t.Context(), "a-1", "job-1", recipe.StageInContainer, strings.NewReader(log))
+	assert.True(t, full.ReadToEnd)
+	assert.Empty(t, full.Location, "the bucket holds no full log of a stage step")
+	assert.Equal(t, uint64(len(log)), full.Printed.Bytes)
+	assert.Equal(t, strings.TrimSuffix(log, "\n"), full.Printed.LastLines)
+	assert.Equal(t, log, r.failedCopy(t, recipe.StageInContainer))
+
+	again := r.s.PassOver(t.Context(), "a-1", "job-1", recipe.StageInContainer, strings.NewReader("other"))
+	assert.Equal(t, full.Printed, again.Printed)
+
+	r.s.Release("a-1")
+	require.Eventually(t, func() bool { return !r.failed.Holds("job-1/a-1/" + recipe.StageInContainer + ".log") }, wait, time.Millisecond)
 }
