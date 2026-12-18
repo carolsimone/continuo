@@ -16,10 +16,9 @@ const heldJobs = 50
 // BenchmarkACheckOf50HeldJobs measures one check of 50 held Jobs, the work
 // the attempt owner does every 5 seconds (attempts.Config.Check): one Observe
 // of each Job, each with a pod whose main container runs. It runs against the
-// real API server, as the worker's ServiceAccount with client-go's default
-// rate limit, which the worker's own client runs, once the watch's first list
-// is done. It reports the requests one check sends the API server
-// (requests/op). Run it with
+// real API server, as the worker's ServiceAccount with the worker's default
+// rate limit, once the watch's first list is done. It reports the requests one
+// check sends the API server (requests/op). Run it with
 //
 //	go test -tags integration -run '^$' -bench ACheckOf50HeldJobs -benchtime 1x -count 10 ./adapters/k8sjobs/
 func BenchmarkACheckOf50HeldJobs(b *testing.B) {

@@ -131,7 +131,7 @@ metrics:
 worker:
   # execution-controller's worker port on your continuo control plane, which
   # the worker connects out to, with mutual TLS that execution-controller ends
-  # itself: the operator of the control plane gives it. A load balancer in
+  # itself: the admin of the control plane gives it. A load balancer in
   # front of it must pass the encrypted traffic through unopened.
   executionController:
     # host:port, with no scheme or path, such as
@@ -143,7 +143,7 @@ worker:
     # generates carries.
     serverName: execution-controller
   # What the worker registers with the first time it starts, both from the
-  # operator of the control plane: its registration token, which names your
+  # admin of the control plane: its registration token, which names your
   # tenant, and the worker certificate authority, the only authority the
   # worker trusts for execution-controller's certificate. At its first start
   # the worker makes its own private key and registers with the token;
@@ -170,6 +170,21 @@ worker:
   # execution-controller in its Hello, which then runs no more of your
   # tenant's Jobs at once.
   jobCapacity: 50
+  # The request rate limit of the worker's Kubernetes client, which every
+  # request of the worker to its cluster's API server waits for: at most
+  # kubeClientQPS requests a second (1 to 1000) and kubeClientBurst at once
+  # (1 to 2000, at least kubeClientQPS: a burst below the QPS fails the
+  # render). One attempt sends about 12 requests: its Job's creation, the log
+  # follows of its containers, the live reads before each step that cannot be
+  # undone, its stage-in step's log read at its end, its seal and its
+  # deletion. With short
+  # Jobs, keep kubeClientQPS at least 1.5 times jobCapacity. Each request is
+  # load on the cluster's API server, and the workers that share one cluster
+  # add up there. The worker reads both at start, so a change applies with
+  # helm upgrade, which restarts it (WORKER_KUBE_CLIENT_QPS,
+  # WORKER_KUBE_CLIENT_BURST).
+  kubeClientQPS: 100
+  kubeClientBurst: 200
   # Empty: requests 50m / 64Mi, limits 500m / 256Mi. The worker reads each
   # container's log once as it prints, holding some tens of KiB per container
   # (about 4.5 MiB at most, for lines over 1 MiB), and uploads it in parts: a

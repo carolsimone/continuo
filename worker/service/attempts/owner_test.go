@@ -48,8 +48,11 @@ type fakeJob struct {
 	log      string
 	initLogs map[string]string
 	deleted  bool
-	sealed   *attempt.Record
-	storedAt *time.Time
+	// deletedAt is when Kubernetes took the Job's deletion, as its
+	// deletionTimestamp records it.
+	deletedAt time.Time
+	sealed    *attempt.Record
+	storedAt  *time.Time
 	// deletes counts the Delete calls, and judgedAtDelete whether the Job
 	// carried a judgement the first time it was deleted.
 	deletes        int
@@ -100,6 +103,51 @@ type fakeJobs struct {
 	// by pod and container.
 	logs   *logfollowertest.Fake
 	handed map[string]int
+	// deleteHold, while set, holds each Delete until it is closed
+	// (holdDeletes), as a delete that waits at the client's rate limit is held;
+	// deleteStarts holds when each Delete started, in order.
+	deleteHold   chan struct{}
+	deleteStarts []time.Time
+}
+
+// holdDeletes holds every Delete from now on until the returned release is
+// called, as a slow Kubernetes API would.
+func (f *fakeJobs) holdDeletes() (release func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	hold := make(chan struct{})
+	f.deleteHold = hold
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.mu.Lock()
+			f.deleteHold = nil
+			f.mu.Unlock()
+			close(hold)
+		})
+	}
+}
+
+// deletesStarted returns when each Delete started, in order, for a test that
+// waits until a delete is under way.
+func (f *fakeJobs) deletesStarted() []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.deleteStarts)
+}
+
+// addStored puts n Jobs in Kubernetes whose exit record was sealed and stored
+// at storedAt, named <prefix>-<i>, as Jobs kept for the debugging window are.
+func (f *fakeJobs) addStored(prefix string, n int, storedAt time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range n {
+		name, att := fmt.Sprintf("%s-%d", prefix, i), fmt.Sprintf("%s-a-%d", prefix, i)
+		rec := attempt.Record{Attempt: att, Intent: uint64(i + 1), Ending: pkgmodel.WorkerEndingNone}.Sealed()
+		at := storedAt
+		f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Intent: uint64(i + 1), CreatedAt: storedAt.Add(-time.Minute)},
+			live: ended(0), copied: ended(0), sealed: &rec, storedAt: &at}
+	}
 }
 
 // failAdopting makes Adopt fail with err until it is called with nil.
@@ -271,10 +319,18 @@ func (f *fakeJobs) Judge(_ context.Context, name string, judged attempt.Judged) 
 // delivers the change.
 func (f *fakeJobs) Delete(_ context.Context, name string) error {
 	f.mu.Lock()
+	f.deleteStarts = append(f.deleteStarts, time.Now())
+	hold := f.deleteHold
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	defer f.delivered(name)
 	if j, ok := f.jobs[name]; ok {
 		if j.deletes == 0 {
+			j.deletedAt = time.Now()
 			j.judgedAtDelete = j.held.Judged != nil
 		}
 		j.deletes++
@@ -657,6 +713,9 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 	set(&base.StartByMargin, cfg.StartByMargin)
 	if cfg.CreateTries > 0 {
 		base.CreateTries = cfg.CreateTries
+	}
+	if cfg.CleanupRate > 0 {
+		base.CleanupRate = cfg.CleanupRate
 	}
 	file := holdingTestPolicy()
 	logs, record := &logLines{}, &logLines{}

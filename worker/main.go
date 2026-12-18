@@ -141,11 +141,20 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The worker's own metrics count each refusal by its rule, the owner's
+	// refused Runs and the files service's refused inputs alike, and record
+	// how long each request of its Kubernetes client waited at the client's
+	// rate limit, from its first request on.
+	observed := workermetrics.New(metricsReg)
+	observed.RecordKubernetesClientWaits()
+
 	// The worker reads and writes only its own two Secrets, by name, in its
 	// own namespace: KUBECONFIG when set (local development), otherwise the
 	// pod's ServiceAccount, reaching its own cluster's API server directly
-	// whatever HTTPS_PROXY says.
-	clientset, err := kubernetesClient()
+	// whatever HTTPS_PROXY says. Every request it sends its cluster waits
+	// for one rate limit, WORKER_KUBE_CLIENT_QPS a second and
+	// WORKER_KUBE_CLIENT_BURST at once.
+	clientset, err := kubernetesClient(cfg.KubeClientQPS, cfg.KubeClientBurst)
 	if err != nil {
 		logger.Error("Failed to build the Kubernetes client", "error", err)
 		os.Exit(1)
@@ -260,10 +269,10 @@ func main() {
 	// workerprotocol.ClockOffsetLimit off, unless the customer paused the
 	// worker, which it names instead.
 	gauge := &clock.Gauge{}
-	// The worker's own metrics count each refusal by its rule, the owner's
-	// refused Runs and the files service's refused inputs alike.
-	observed := workermetrics.New(metricsReg)
-	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger, attempts.WithClock(gauge),
+	// The sweep that deletes the Jobs whose debugging window passed takes at
+	// most a tenth of the client's rate limit, so the requests that start and
+	// end attempts keep the rest.
+	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL, CleanupRate: cfg.CleanupRate()}, jobs, logger, attempts.WithClock(gauge),
 		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithPause(pause), attempts.WithRefusals(observed),
 		attempts.WithLogCopies(copies), attempts.WithBucketCheck(copies), attempts.WithStartUpChecks(startUp),
 		// The local record is written whatever LOG_LEVEL says: a company's
@@ -363,7 +372,12 @@ func runStep(step string) int {
 	return 0
 }
 
-func kubernetesClient() (kubernetes.Interface, error) {
+// kubernetesClient builds the worker's Kubernetes client, which sends at most
+// qps requests a second and burst at once. With a QPS set, client-go gives
+// every API group of the client one shared limit, so the limit holds for all
+// the worker's requests together: pods, their logs, Secrets, ConfigMaps and
+// quotas, Jobs and access reviews.
+func kubernetesClient(qps, burst int) (kubernetes.Interface, error) {
 	var restConfig *rest.Config
 	var err error
 	if path := os.Getenv("KUBECONFIG"); path != "" {
@@ -377,6 +391,7 @@ func kubernetesClient() (kubernetes.Interface, error) {
 	if err != nil {
 		return nil, err
 	}
+	restConfig.QPS, restConfig.Burst = float32(qps), burst
 	return kubernetes.NewForConfig(restConfig)
 }
 
