@@ -15,13 +15,14 @@ import (
 
 // chartSupportedEngines reads the engines the chart accepts for
 // validation.engine from the `$supported := list ...` line of
-// continuo.validation.image in templates/_helpers.tpl.
+// continuo.validation.image in the library chart continuo-lib, which both
+// charts render the worker from (charts/continuo-lib/templates/_common.tpl).
 func chartSupportedEngines(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "continuo", "templates", "_helpers.tpl"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "continuo", "charts", "continuo-lib", "templates", "_common.tpl"))
 	require.NoError(t, err)
 	line := regexp.MustCompile(`\$supported := list((?: "[^"]+")+)`).FindSubmatch(raw)
-	require.NotNil(t, line, "_helpers.tpl has a `$supported := list ...` line")
+	require.NotNil(t, line, "_common.tpl has a `$supported := list ...` line")
 	var engines []string
 	for _, quoted := range regexp.MustCompile(`"([^"]+)"`).FindAllSubmatch(line[1], -1) {
 		engines = append(engines, string(quoted[1]))

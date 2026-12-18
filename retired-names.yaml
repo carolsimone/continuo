@@ -135,6 +135,8 @@ names:
       - "deploy/continuo/README.md"
       - "deploy/continuo/files"
       - "deploy/continuo/templates/NOTES.txt"
+      - "deploy/continuo-worker"
+      - "deploy/continuo/charts/continuo-lib"
       - "deploy/continuo/templates/_helpers.tpl"
       - "deploy/continuo/templates/agent-remediation-files-configmap.yaml"
       - "deploy/continuo/templates/cancel-config-configmap.yaml"

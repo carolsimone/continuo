@@ -47,7 +47,7 @@ checks:
     # The worker's entire job is creating the Jobs of continuo's attempts and
     # following them to their end (see worker/AGENTS.md) — create access to
     # `batch/jobs` is the feature, not an oversight. Its Role
-    # (templates/worker/deployment.yaml) is scoped to the namespace's Jobs and
+    # (continuo.objects.worker in charts/continuo-lib) is scoped to the namespace's Jobs and
     # to reading their pods and logs; it has no direct `pods` create verb.
     - "access-to-create-pods"
     # credentials.delivery defaults to env: each credential is a secretKeyRef

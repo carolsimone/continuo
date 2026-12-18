@@ -6,31 +6,15 @@
   imagePullSecrets. Only a component with rbac.enabled gets a Role and
   RoleBinding; every other ServiceAccount holds no Kubernetes permission.
 
-  The Job ServiceAccount (execution.jobServiceAccount) is the one every Job
+  The Job ServiceAccount (execution.jobServiceAccount, continuo-lib's
+  continuo.objects.jobServiceAccount) is the one every Job
   pod runs under, which the worker names in each Job it creates. It gets no
   Role and no RoleBinding, so it holds no Kubernetes permission, and its token
   is not mounted (automountServiceAccountToken: false); every Job the worker
   creates says the same, so no Job pod holds a Kubernetes token.
 */ -}}
-{{- $jobSA := include "continuo.execution.jobServiceAccount" . | fromJson }}
 ---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: {{ $jobSA.name | quote }}
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "continuo.labels" . | nindent 4 }}
-    app.kubernetes.io/name: {{ $jobSA.name | quote }}
-  {{- with $jobSA.annotations }}
-  annotations:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
-automountServiceAccountToken: false
-{{- with $jobSA.imagePullSecrets }}
-imagePullSecrets:
-  {{- toYaml . | nindent 2 }}
-{{- end }}
+{{ include "continuo.objects.jobServiceAccount" . }}
 {{- range $svc := .Values.components }}
 {{- if $svc.enabled }}
 ---

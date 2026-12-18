@@ -86,13 +86,13 @@ func TestLeavesDependents(t *testing.T) {
 // The chart refuses an install whose validation.engine is not in its list, so
 // an engine the chart accepts but this map lacks would stop run-controller at boot.
 func TestFamiliesMatchTheChartsEngines(t *testing.T) {
-	tpl, err := os.ReadFile(filepath.Join(repoRoot(t), "deploy/continuo/templates/_helpers.tpl"))
+	tpl, err := os.ReadFile(filepath.Join(repoRoot(t), "deploy/continuo/charts/continuo-lib/templates/_common.tpl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := regexp.MustCompile(`\$supported := list ((?:"[a-z]+" ?)+)`).FindSubmatch(tpl)
 	if m == nil {
-		t.Fatal("the chart's engine list not found in _helpers.tpl")
+		t.Fatal("the chart's engine list not found in charts/continuo-lib/templates/_common.tpl")
 	}
 	var chart []string
 	for _, e := range regexp.MustCompile(`"([a-z]+)"`).FindAllSubmatch(m[1], -1) {

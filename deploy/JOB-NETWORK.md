@@ -10,9 +10,12 @@ business with: not the Kubernetes API server, not the cloud's metadata service
 
 With `networkPolicy.enabled` (the default) the chart installs the policy, and
 the worker proves at start-up that your cluster enforces it. Until it does, the
-worker takes no work. This guide says what a Job pod reaches, how to list your
-warehouse, what the worker's check reports, and what to do on a cluster whose
-network plugin enforces no NetworkPolicy.
+worker takes no work. Both charts that install the worker install the same
+policy: `continuo`, beside the control plane, and `continuo-worker`, the
+worker alone in your own cluster ([its guide](continuo-worker/README.md));
+what differs between them is said where it applies. This guide says what a
+Job pod reaches, how to list your warehouse, what the worker's check reports,
+and what to do on a cluster whose network plugin enforces no NetworkPolicy.
 
 ## What a Job pod reaches
 
@@ -20,7 +23,7 @@ network plugin enforces no NetworkPolicy.
 |---|---|---|
 | The cluster's DNS | To look up the warehouse's name | Any pod on port 53, UDP and TCP, and a link-local address on port 53 (a node-local DNS cache) |
 | The worker's file port (8099) | The Job's staged files: its inputs, such as a dbt task's parse cache, and its outputs | The worker's pod, on that port |
-| The bundled Postgres (5432) | The quickstart's warehouse, with `postgresql.enabled` | Its pod, on that port |
+| The bundled Postgres (5432) | The quickstart's warehouse, with `postgresql.enabled` (the chart `continuo` alone) | Its pod, on that port |
 | Each entry of `networkPolicy.jobs.destinations` | Your warehouse, and anything else your Jobs read | An address range, or pods of the cluster, on the entry's ports |
 
 Every other connection is dropped: the Kubernetes API server, the cloud
@@ -65,15 +68,18 @@ networkPolicy:
 - **List the pods of the cluster by `podLabels` and `namespace`, never by a
   range.** Network plugins differ on whether a range admits a pod's address:
   Cilium, for one, never does.
-- **A destination in the release namespace needs an ingress rule of its own.**
-  The chart denies ingress to every pod of its namespace and admits only the
-  edges continuo's components need, so a warehouse there admits Job pods only
-  once you add a NetworkPolicy that lets them in (for example one that admits
-  pods with the label `continuo.dev/job-network` on its port).
+- **A destination in the release namespace of the chart `continuo` needs an
+  ingress rule of its own.** That chart denies ingress to every pod of its
+  namespace and admits only the edges continuo's components need, so a
+  warehouse there admits Job pods only once you add a NetworkPolicy that lets
+  them in (for example one that admits pods with the label
+  `continuo.dev/job-network` on its port). The chart `continuo-worker` denies
+  ingress to no pod but the worker's.
 - **A warehouse anywhere but the bundled Postgres needs at least one entry.**
-  While `postgresql.enabled` is false, or `validation.engine` is not
-  `postgres`, an empty list fails the render, naming the key: a Job pod could
-  reach no warehouse.
+  With the chart `continuo`, while `postgresql.enabled` is false, or
+  `validation.engine` is not `postgres`, an empty list fails the render,
+  naming the key: a Job pod could reach no warehouse. The chart
+  `continuo-worker` has no bundled Postgres, so it always needs one.
 - **List everything else your Jobs read.** A Job that reaches an address the
   list leaves out fails: dbt with its own connection error, the warehouse
   check as `warehouse_unreachable`, a Python node with the error of the client

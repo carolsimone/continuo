@@ -101,7 +101,8 @@ def test_validate_rejects_unsupported_engine(monkeypatch):
 def test_supported_engines_match_the_chart(monkeypatch):
     """The engines this component maps are exactly the ones the chart accepts.
 
-    templates/_helpers.tpl fails an install whose validation.engine is not in
+    The chart's continuo.validation.image (the library chart continuo-lib,
+    deploy/continuo/charts/continuo-lib) fails an install whose validation.engine is not in
     its supported list; an engine the chart allows but this component cannot map
     would render fine and then crash topology-controller at boot. The chart is
     not in this component's image, so pkg/warehouse's Go test

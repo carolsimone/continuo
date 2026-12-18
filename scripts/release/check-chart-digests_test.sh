@@ -17,11 +17,13 @@ engines=()
 while read -r eng; do engines+=("$eng"); done < <(supported_engines "${ROOT}/deploy/continuo")
 runtime_tag="$(default_runtime_tag "${ROOT}/deploy/continuo")"
 
-# package SKIP: packages a copy of the chart at app version v9.9.9 whose record
-# holds a digest for every image but SKIP, and prints the package's path.
+# package SKIP [CHART]: packages a copy of CHART (continuo when not given) at
+# app version v9.9.9 whose record holds a digest for every image but SKIP, and
+# prints the package's path. The copy follows links (cp -L), as continuo-worker
+# carries its library chart and policy file as links into deploy/continuo.
 package(){
-  local skip="$1" i=1 name eng
-  rm -rf "$tmp/chart" "$tmp/pkg"; mkdir -p "$tmp/pkg"; cp -R "${ROOT}/deploy/continuo" "$tmp/chart"
+  local skip="$1" chart="${2:-continuo}" i=1 name eng
+  rm -rf "$tmp/pkg" "$tmp/${chart}"; mkdir -p "$tmp/pkg"; cp -RL "${ROOT}/deploy/${chart}" "$tmp/${chart}"
   if [ "$skip" != all ]; then
     {
       echo "images:"
@@ -31,10 +33,10 @@ package(){
       for eng in "${engines[@]}"; do
         [ "python-runtime-${eng}" = "$skip" ] || printf '  python-runtime-%s:\n    tag: %s\n    digest: sha256:%064x\n' "$eng" "$runtime_tag" "$i"; i=$((i + 1))
       done
-    } > "$tmp/chart/files/image-digests.yaml"
+    } > "$tmp/${chart}/files/image-digests.yaml"
   fi
-  helm package "$tmp/chart" --version 9.9.9 --app-version v9.9.9 -d "$tmp/pkg" >/dev/null
-  echo "$tmp/pkg/continuo-9.9.9.tgz"
+  helm package "$tmp/${chart}" --version 9.9.9 --app-version v9.9.9 -d "$tmp/pkg" >/dev/null
+  echo "$tmp/pkg/${chart}-9.9.9.tgz"
 }
 check(){ bash "$S" "$1" carolsimone >"$tmp/out" 2>&1; rc=$?; }
 
@@ -55,6 +57,18 @@ assert "a chart whose images sit under another owner than the one given fails th
 
 check "$(package all)"
 assert "the source tree's empty record fails the check" "[ $rc -ne 0 ] && grep -q 'continuo-run-controller' \"$tmp/out\""
+
+check "$(package none continuo-worker)"
+assert "continuo-worker, which names every continuo image it runs by digest, passes" "[ $rc -eq 0 ] && grep -q 'by digest' \"$tmp/out\""
+
+check "$(package worker continuo-worker)"
+assert "continuo-worker whose record lacks the worker's image fails the check, named" "[ $rc -ne 0 ] && grep -q 'continuo-worker' \"$tmp/out\""
+
+check "$(package all continuo-worker)"
+assert "continuo-worker with the source tree's empty record fails the check" "[ $rc -ne 0 ] && grep -q 'continuo-worker:' \"$tmp/out\""
+
+assert "release.yml packages, checks and pushes continuo-worker beside continuo" \
+  "grep -q 'for chart in continuo continuo-worker' \"${ROOT}/.github/workflows/release.yml\""
 
 assert "release.yml checks the packaged chart before it pushes it" \
   "awk '/check-chart-digests.sh/ { c = NR } /helm push/ { p = NR } END { exit !(c && p && c < p) }' \"${ROOT}/.github/workflows/release.yml\""

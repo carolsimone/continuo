@@ -25,8 +25,9 @@ const retiredNamesFile = "retired-names.yaml"
 // own versions and keep the words of their date. A released section starts at
 // a `## [x.y.z]` or `## x.y.z` heading and runs to the next `## ` heading.
 var releasedSectionFiles = map[string]bool{
-	"deploy/continuo/CHANGELOG.md": true,
-	"docs/release-notes.md":        true,
+	"deploy/continuo/CHANGELOG.md":        true,
+	"deploy/continuo-worker/CHANGELOG.md": true,
+	"docs/release-notes.md":               true,
 }
 
 var (

@@ -37,16 +37,18 @@ kubectl delete jobs -n default -l schedule=e2e-schedule --ignore-not-found=true 
 log_info "Deleting the e2e-no-pods ResourceQuota..."
 kubectl delete resourcequota e2e-no-pods -n default --ignore-not-found=true || true
 
-# The worker's admission policy of each worker's namespace, which
-# deploy-worker.sh applies, and its binding: both are cluster-wide objects, so
-# deleting a namespace leaves them behind.
+# The worker's admission policy of each worker's namespace, and its binding,
+# which deploy-worker.sh applies for the tenant default and the chart
+# continuo-worker installs for the second tenant: both are cluster-wide
+# objects, so deleting a namespace leaves them behind.
 log_info "Deleting the workers' admission policies..."
 for ns in default "${E2E_SECOND_TENANT}"; do
     kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy "continuo-worker-jobs.${ns}" --ignore-not-found=true || true
 done
 
 # The second tenant's worker runs in a namespace of its own, which holds only
-# what deploy-worker.sh and its Jobs put there. The delete waits until the
+# what deploy-worker.sh, the chart continuo-worker it installs (whose Helm
+# release lies there too) and its Jobs put there. The delete waits until the
 # namespace is gone, so a deploy-worker.sh run right after can create it
 # again.
 log_info "Deleting the namespace of the second tenant's worker..."

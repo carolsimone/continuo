@@ -6,7 +6,7 @@ assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; fi
 
 # Builds a full fixture tree — every location the guard reads — all pinned to
 # $2. A minimal fixture chart stands in for deploy/continuo: its default.yaml
-# composes the same ref the real chart's _helpers.tpl does, so the guard
+# composes the same ref the real chart's continuo.validation.image does, so the guard
 # exercises real `helm template` rendering without depending on the real
 # chart's full value surface.
 write_fixture() {
@@ -45,7 +45,7 @@ EOF
 
   printf 'validation:\n  imageTag: "%s"\n' "$tag" > "$dir/deploy/continuo/values.yaml"
 
-  # Mirrors _helpers.tpl's continuo.validation.image: falls back to a
+  # Mirrors continuo-lib's continuo.validation.image: falls back to a
   # hand-maintained literal (defaulting here to the same $tag, like the real
   # helper's literal matches values.yaml's default) whenever
   # validation.imageTag is absent from the merged values — which is what the
