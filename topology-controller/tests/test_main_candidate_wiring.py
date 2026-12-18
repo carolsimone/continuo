@@ -180,7 +180,7 @@ def test_main_binds_the_health_port_before_it_connects_to_redis_or_s3(monkeypatc
     connection opened before the health port is bound could hold it.
 
     main() runs with the real health server on a free port and a Redis URL
-    that refuses connections. The Redis and S3 client factories are wrapped,
+    that refuses connections, so nothing reaches a real Redis. The Redis and S3 client factories are wrapped,
     not replaced: the order of main()'s calls is the behaviour, and only a
     wrapper sees whether the health port already accepts a connection at the
     moment each client is made.
@@ -190,7 +190,13 @@ def test_main_binds_the_health_port_before_it_connects_to_redis_or_s3(monkeypatc
     monkeypatch.setattr(main, "REDIS_URL", "redis://127.0.0.1:1/0")
     bound = []
     real_bind = health_server_module.bind_health_server
-    monkeypatch.setattr(main, "bind_health_server", lambda port: bound.append(real_bind(port)) or bound[-1])
+
+    def bind(port):
+        server = real_bind(port)
+        bound.append(server)
+        return server
+
+    monkeypatch.setattr(main, "bind_health_server", bind)
 
     def health_port_accepts() -> bool:
         if not bound:

@@ -12,6 +12,7 @@ package portbind
 import (
 	"fmt"
 	"net"
+	"strings"
 )
 
 // Listen binds port on every interface. name says what the port is for
@@ -28,7 +29,7 @@ func Listen(port int, name string) (net.Listener, error) {
 func ListenAddr(addr, name string) (net.Listener, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("listen on %s port %s: %w", name, addr, err)
+		return nil, fmt.Errorf("listen on %s port %s: %w", name, strings.TrimPrefix(addr, ":"), err)
 	}
 	return ln, nil
 }

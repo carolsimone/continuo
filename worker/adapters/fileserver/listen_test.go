@@ -23,7 +23,7 @@ func TestListen_ATakenFilePortFailsNamingIt(t *testing.T) {
 
 	err = fileserver.NewServer(port, slog.New(slog.DiscardHandler)).Listen()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "file port :"+port)
+	assert.Contains(t, err.Error(), "file port "+port)
 }
 
 // Once Listen has bound the port, Start serves the file service it is given

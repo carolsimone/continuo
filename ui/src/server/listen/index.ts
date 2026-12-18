@@ -10,7 +10,7 @@ export interface StartingServer {
 
 // The answer to a request that arrives after the bind and before the app is
 // attached: 503 with Retry-After, so a client or probe tries again.
-const starting: RequestListener = (_req, res) => {
+const answerStarting: RequestListener = (_req, res) => {
   res.statusCode = 503;
   res.setHeader('Retry-After', '1');
   res.end('starting');
@@ -22,7 +22,7 @@ const starting: RequestListener = (_req, res) => {
 // 32768-60999, so a connection opened first could hold the port. Until serve
 // is called, every request is answered 503.
 export function bindPort(port: number): Promise<StartingServer> {
-  let handler: RequestListener = starting;
+  let handler: RequestListener = answerStarting;
   const server = http.createServer((req, res) => handler(req, res));
   return new Promise((resolve, reject) => {
     const failed = (err: Error) => reject(err);

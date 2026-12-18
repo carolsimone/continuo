@@ -32,7 +32,7 @@ func TestListen_ATakenPortFailsNamingIt(t *testing.T) {
 
 	_, err = portbind.Listen(port, "gRPC")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "listen on gRPC port :"+strconv.Itoa(port))
+	assert.Contains(t, err.Error(), "listen on gRPC port "+strconv.Itoa(port))
 	assert.Contains(t, err.Error(), "address already in use")
 }
 
@@ -41,9 +41,9 @@ func TestListenAddr_ATakenAddressFailsNamingIt(t *testing.T) {
 	taken, err := portbind.ListenAddr(":0", "health")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = taken.Close() })
-	addr := ":" + strconv.Itoa(taken.Addr().(*net.TCPAddr).Port)
+	port := strconv.Itoa(taken.Addr().(*net.TCPAddr).Port)
 
-	_, err = portbind.ListenAddr(addr, "health")
+	_, err = portbind.ListenAddr(":"+port, "health")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "listen on health port "+addr)
+	assert.Contains(t, err.Error(), "listen on health port "+port)
 }

@@ -52,4 +52,4 @@ To check a narrow window, such as the latest page at 800 px wide or less, load t
 
 ## Ports
 
-The server binds its HTTP port with `bindPort` before it builds its authentication or its gRPC clients, and answers every request 503 until the app is attached (`docs/arch/04-component-ownership.md`, "Port Binding Convention").
+The server binds its HTTP port with `bindPort` before it builds its authentication or its gRPC clients, and answers every HTTP request 503 until the app is attached (`docs/arch/04-component-ownership.md`, "Port Binding Convention").
