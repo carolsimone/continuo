@@ -142,8 +142,12 @@ func (w *multipartWriter) Write(p []byte) (int, error) {
 
 // grow makes room in the buffer for n more bytes, which fit in a part: it
 // doubles the buffer, or takes what the bytes need when that is more, and
-// never holds more than a part.
+// never holds more than a part. Write passes at most what fits in the part;
+// more is left to append.
 func (w *multipartWriter) grow(n int) {
+	if n > partSize-len(w.buf) {
+		return
+	}
 	need := len(w.buf) + n
 	if need <= cap(w.buf) {
 		return
