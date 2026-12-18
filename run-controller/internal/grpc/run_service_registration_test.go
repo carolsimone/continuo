@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"strings"
 	"testing"
 
@@ -22,8 +23,9 @@ import (
 // no FailedLogErasure call.
 func TestServer_ServesRunServiceAndFailedLogErasureOnly(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv, err := NewServer(0, runv1.UnimplementedRunServiceServer{}, runv1.UnimplementedFailedLogErasureServer{}, logger, true)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := NewServer(lis, runv1.UnimplementedRunServiceServer{}, runv1.UnimplementedFailedLogErasureServer{}, logger, true)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	conn, err := grpclib.NewClient(srv.Addr(), grpclib.WithTransportCredentials(insecure.NewCredentials()))

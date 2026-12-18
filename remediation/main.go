@@ -18,6 +18,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/portbind"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	rmetrics "github.com/carolsimone/continuo/remediation/adapters/metrics"
 	"github.com/carolsimone/continuo/remediation/adapters/postgres"
@@ -111,8 +112,13 @@ func main() {
 	startup := liveReg.AddStartupGate()
 	mux.HandleFunc("/healthz", liveness.Handler("readiness", liveReg.Check, logger))
 	mux.HandleFunc("/livez", liveness.Handler("liveness", liveReg.LivenessCheck, logger))
-	srv := &http.Server{Addr: ":" + cfg.HTTPPort, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = srv.ListenAndServe() }()
+	httpListener, err := portbind.ListenAddr(":"+cfg.HTTPPort, "HTTP")
+	if err != nil {
+		logger.Error("Failed to bind the HTTP port", "port", cfg.HTTPPort, "error", err)
+		os.Exit(1)
+	}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(httpListener) }()
 
 	// The Prometheus listener comes up before any dependency is reachable so a
 	// dependency outage stays observable. Serve runs in a plain goroutine; it

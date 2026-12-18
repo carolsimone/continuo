@@ -123,14 +123,10 @@ type leaver struct {
 
 func (l *leaver) ask() { l.once.Do(func() { close(l.leave) }) }
 
-// NewServer listens on the TCP address addr (":50057"; port 0 picks a free
-// one) with the TLS settings tlsConfig, accepting new connections at the rate
-// pacing allows, and returns a server ready to Start.
-func NewServer(addr string, tlsConfig *tls.Config, registrar *workerconn.Registrar, sessions *workerconn.Sessions, pacing Pacing, logger *slog.Logger, opts ...Option) (*Server, error) {
-	lis, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("listen on the worker port: %w", err)
-	}
+// NewServer returns a server ready to Start on lis, the worker port main bound
+// before its first outgoing connection, with the TLS settings tlsConfig,
+// accepting new connections at the rate pacing allows.
+func NewServer(lis net.Listener, tlsConfig *tls.Config, registrar *workerconn.Registrar, sessions *workerconn.Sessions, pacing Pacing, logger *slog.Logger, opts ...Option) *Server {
 	s := &Server{listener: newLimitedListener(lis, pacing.AcceptPerSecond, pacing.AcceptBurst),
 		registrar: registrar, sessions: sessions, logger: logger, pacing: pacing,
 		stopping: make(chan struct{}), live: map[*leaver]struct{}{}}
@@ -153,7 +149,7 @@ func NewServer(addr string, tlsConfig *tls.Config, registrar *workerconn.Registr
 		grpc.ChainStreamInterceptor(requireWorkerCertificateStream),
 	)
 	workerv1.RegisterWorkerConnectionServer(s.grpcServer, s)
-	return s, nil
+	return s
 }
 
 // Addr returns the address the server is listening on.

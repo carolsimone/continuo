@@ -92,14 +92,10 @@ func WithFailedLogErasure(svc *failedlogerasure.Service) Option {
 	return func(s *Server) { s.failedLogErasure = svc }
 }
 
-// NewServer listens on the TCP address addr (":50058"; port 0 picks a free
-// one) and returns a server ready to Start that reads the workers through
+// NewServer returns a server ready to Start on lis, the internal port main
+// bound before its first outgoing connection, that reads the workers through
 // workers.
-func NewServer(addr string, workers repository.WorkerStatusReader, logger *slog.Logger, opts ...Option) (*Server, error) {
-	lis, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("listen on the internal port: %w", err)
-	}
+func NewServer(lis net.Listener, workers repository.WorkerStatusReader, logger *slog.Logger, opts ...Option) *Server {
 	s := &Server{listener: lis, workers: workers, logger: logger}
 	s.stopping, s.stop = context.WithCancel(context.Background())
 	for _, o := range opts {
@@ -116,7 +112,7 @@ func NewServer(addr string, workers repository.WorkerStatusReader, logger *slog.
 	executionv1.RegisterWorkerQueryServer(s.grpcServer, s)
 	executionv1.RegisterFailedLogErasureServer(s.grpcServer, s)
 	executionv1.RegisterStoredFileQueryServer(s.grpcServer, s)
-	return s, nil
+	return s
 }
 
 // Addr returns the address the server is listening on.

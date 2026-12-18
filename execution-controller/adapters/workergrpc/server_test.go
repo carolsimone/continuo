@@ -180,8 +180,9 @@ func serveWith(t testing.TB, db *sqlx.DB, p workerPKI, instance, version string,
 	for _, o := range opts {
 		o(&pacing)
 	}
-	srv, err := workergrpc.NewServer("127.0.0.1:0", p.tls, registrar, sessions, pacing, logger, serverOpts...)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := workergrpc.NewServer(lis, p.tls, registrar, sessions, pacing, logger, serverOpts...)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -20,6 +20,7 @@ import (
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/portbind"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	pkgretention "github.com/carolsimone/continuo/pkg/retention"
 	"github.com/carolsimone/continuo/pkg/streams"
@@ -146,6 +147,10 @@ func main() {
 	// holds /ready false until every consumer and server below is running.
 	startup := liveReg.AddStartupGate()
 	healthServer := http.NewServer(cfg.HealthPort, liveReg, logger)
+	if err := healthServer.Listen(); err != nil {
+		logger.Error("Failed to bind the health port", "port", cfg.HealthPort, "error", err)
+		os.Exit(1)
+	}
 	go func() {
 		if err := healthServer.Start(); err != nil {
 			logger.Error("Health server error", "error", err)
@@ -166,6 +171,15 @@ func main() {
 		}
 	}()
 	lifecycleManager.RegisterShutdownHandler(metricsServer.Shutdown)
+
+	// The gRPC port is bound now, before the first outgoing connection, so none
+	// of the component's own connections can hold it; it serves once the
+	// services below exist.
+	grpcListener, err := portbind.Listen(cfg.GRPCPort, "gRPC")
+	if err != nil {
+		logger.Error("Failed to bind the gRPC port", "port", cfg.GRPCPort, "error", err)
+		os.Exit(1)
+	}
 
 	// Initialize PostgreSQL connection
 	db, err := pkgdb.Connect(ctx, cfg.Postgres, dbPool, pkgdb.DefaultStartupPolicy(), logger)
@@ -501,11 +515,7 @@ func main() {
 		failedlogerasure.New(uowFactory, failedlogerasure.DefaultBatchSize, logger), logger)
 
 	// Create gRPC server
-	grpcServer, err := grpcserver.NewServer(cfg.GRPCPort, runService, failedLogErasureService, logger, cfg.Maintenance)
-	if err != nil {
-		logger.Error("Failed to create gRPC server", "error", err)
-		os.Exit(1)
-	}
+	grpcServer := grpcserver.NewServer(grpcListener, runService, failedLogErasureService, logger, cfg.Maintenance)
 
 	// Register gRPC server cleanup
 	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error {

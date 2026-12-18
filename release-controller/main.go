@@ -21,6 +21,7 @@ import (
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/portbind"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	rcgrpc "github.com/carolsimone/continuo/release-controller/adapters/grpc"
 	httpinfra "github.com/carolsimone/continuo/release-controller/adapters/http"
@@ -139,6 +140,10 @@ func main() {
 	// server blocks until ctx is cancelled (graceful 5-second shutdown).
 	startup := liveReg.AddStartupGate()
 	srv := httpinfra.NewServer(liveReg, cfg.HTTPPort, logger)
+	if err := srv.Listen(); err != nil {
+		logger.Error("Failed to bind the HTTP port", "port", cfg.HTTPPort, "error", err)
+		os.Exit(1)
+	}
 	srvDone := make(chan struct{})
 	go func() {
 		defer close(srvDone)
@@ -147,6 +152,15 @@ func main() {
 			os.Exit(1)
 		}
 	}()
+
+	// The gRPC port is bound now, before the first outgoing connection, so none
+	// of the component's own connections can hold it; it serves once the
+	// services below exist.
+	grpcListener, err := portbind.Listen(cfg.GRPCPort, "gRPC")
+	if err != nil {
+		logger.Error("Failed to bind the gRPC port", "port", cfg.GRPCPort, "error", err)
+		os.Exit(1)
+	}
 
 	db, err := pkgdb.Connect(ctx, cfg.Postgres, dbPool, pkgdb.DefaultStartupPolicy(), logger)
 	if errors.Is(err, context.Canceled) {
@@ -318,11 +332,7 @@ func main() {
 	// Serve runs in a plain goroutine; it is stopped when ctx ends. Serve
 	// failing for any other reason exits the process, as the HTTP server's
 	// failure does, so the pod restarts instead of staying ready without it.
-	grpcServer, err := rcgrpc.NewServer(cfg.GRPCPort, deps, logger)
-	if err != nil {
-		logger.Error("Failed to create gRPC server", "port", cfg.GRPCPort, "error", err)
-		os.Exit(1)
-	}
+	grpcServer := rcgrpc.NewServer(grpcListener, deps, logger)
 	go func() {
 		if err := grpcServer.Start(); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			logger.Error("gRPC server error", "error", err)

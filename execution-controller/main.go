@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -48,6 +47,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/portbind"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	pkgretention "github.com/carolsimone/continuo/pkg/retention"
 	"github.com/carolsimone/continuo/pkg/streams"
@@ -167,6 +167,10 @@ func main() {
 	// /ready false until every consumer below is running.
 	startup := liveReg.AddStartupGate()
 	healthServer := http.NewHealthServer(cfg.HTTPPort, liveReg, logger)
+	if err := healthServer.Listen(); err != nil {
+		logger.Error("Failed to bind the health port", "port", cfg.HTTPPort, "error", err)
+		os.Exit(1)
+	}
 	go func() {
 		if err := healthServer.Start(); err != nil {
 			logger.Error("Health server error", "error", err)
@@ -187,6 +191,20 @@ func main() {
 		}
 	}()
 	lifecycleManager.RegisterShutdownHandler(metricsServer.Shutdown)
+
+	// The worker port and the internal port are bound now, before the first
+	// outgoing connection, so none of the component's own connections can hold
+	// them; each serves once its services below exist.
+	workerListener, err := portbind.Listen(cfg.WorkerGRPCPort, "worker")
+	if err != nil {
+		logger.Error("Failed to bind the worker port", "port", cfg.WorkerGRPCPort, "error", err)
+		os.Exit(1)
+	}
+	internalListener, err := portbind.Listen(cfg.InternalGRPCPort, "internal")
+	if err != nil {
+		logger.Error("Failed to bind the internal port", "port", cfg.InternalGRPCPort, "error", err)
+		os.Exit(1)
+	}
 
 	// ---- infrastructure ----
 
@@ -538,14 +556,10 @@ func main() {
 	logReadRelay := redis.NewLogReadRelay(liveRedis, logger, redis.LogReadStall)
 	logReads := logreads.New(logreads.Config{}, logReadRelay, postgres.NewAttemptWatchReader(pgDB), workerSessions, logger)
 	runWorker("log_read_requests", func(ctx context.Context) error { return logReadRelay.Requests(ctx, logReads.Take) })
-	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions,
+	workerServer := workergrpc.NewServer(workerListener, workerPort.TLS, workerRegistrar, workerSessions,
 		workergrpc.DefaultPacing(), logger, workergrpc.WithReports(workerReports), workergrpc.WithFiles(workerFiles),
 		workergrpc.WithLiveOutput(liveOutput), workergrpc.WithLogReads(logReads),
 		workergrpc.WithQuotas(quotas.New(cfg.TenantQuotas, ecmetrics.NewQuotas(metricsReg))))
-	if err != nil {
-		logger.Error("Failed to open the worker port", "port", cfg.WorkerGRPCPort, "error", err)
-		os.Exit(1)
-	}
 	runWorker("worker_lease_renewal", workerSessions.Run)
 	// Every offlineStopsInterval, an attempt asked to stop whose worker stays
 	// offline is settled stopped once no pod of it can run in the worker's
@@ -645,13 +659,9 @@ func main() {
 	failedLogErasure := failedlogerasure.New(failedlogerasure.Deps{
 		Store: postgres.NewFailedLogErasureStore(pgDB, logger), Objects: s3adapter.NewFailedLogObjects(tenantFiles), Logger: logger,
 	})
-	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger,
+	internalServer := internalgrpc.NewServer(internalListener, workerConnections, logger,
 		internalgrpc.WithLiveOutput(liveOutput), internalgrpc.WithLogReads(logReads), internalgrpc.WithCheckRequests(workerCheckRequests),
 		internalgrpc.WithFailedLogErasure(failedLogErasure), internalgrpc.WithStoredFiles(fileStore))
-	if err != nil {
-		logger.Error("Failed to open the internal port", "port", cfg.InternalGRPCPort, "error", err)
-		os.Exit(1)
-	}
 	// Serve runs in a plain goroutine and the shutdown handler stops it. An
 	// internal port that stops serving on its own fails liveness, so the pod
 	// restarts instead of staying Ready with no internal port.

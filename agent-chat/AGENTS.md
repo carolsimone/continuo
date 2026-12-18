@@ -11,3 +11,7 @@ A Model refusal stores none of the refused answer, marks the rows its turn wrote
 A notice is a `notice` row of the thread, shown to the person live and in a replayed history, and never sent to the model.
 `continuo_chat_model_answers_total` counts every model answer by `model`, `stop_reason` and `category`, with no `tenant` label.
 `docs/arch/components/agent-chat.md` ("Model answers") states the rules in full.
+
+## Ports
+
+`main` binds every port the component listens on before its first outgoing connection, and serves each one once what it serves exists (`docs/arch/04-component-ownership.md`, "Port Binding Convention").

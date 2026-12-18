@@ -31,15 +31,12 @@ type Server struct {
 	newUoW     func() uow.UnitOfWork
 }
 
-// NewServer listens on the TCP port (0 picks a free one) and returns a server
-// ready to Start. Each ReleaseQuery call reads through a unit of work of its own
-// from deps.NewUoW, which is never begun: the read uses the connection pool
-// directly. Each FailedLogErasure call runs the failed-log erasure handlers over deps.
-func NewServer(port int, deps *handlers.Deps, logger *slog.Logger) (*Server, error) {
-	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
-		return nil, fmt.Errorf("failed to listen: %w", err)
-	}
+// NewServer returns a server ready to Start on lis, which main bound before its
+// first outgoing connection. Each ReleaseQuery call reads through a unit of
+// work of its own from deps.NewUoW, which is never begun: the read uses the
+// connection pool directly. Each FailedLogErasure call runs the failed-log
+// erasure handlers over deps.
+func NewServer(lis net.Listener, deps *handlers.Deps, logger *slog.Logger) *Server {
 	// The identity interceptor runs first so the caller's user id is on the
 	// context before the logging interceptor or any handler reads it.
 	grpcServer := grpc.NewServer(
@@ -49,7 +46,7 @@ func NewServer(port int, deps *handlers.Deps, logger *slog.Logger) (*Server, err
 	releasev1.RegisterReleaseQueryServer(grpcServer, s)
 	releasev1.RegisterFailedLogErasureServer(grpcServer, &failedLogErasure{deps: deps})
 	reflection.Register(grpcServer)
-	return s, nil
+	return s
 }
 
 // Addr returns the address the server is listening on.

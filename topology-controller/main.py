@@ -22,7 +22,7 @@ from config.config import (
 from adapters.candidate_spec_uploader import CandidateSpecUploader
 from adapters.code_bundle_uploader import CodeBundleUploader
 from adapters.contract_bundle_writer import ContractBundleWriter
-from adapters.health.server import start_health_server
+from adapters.health.server import bind_health_server, start_health_server
 from adapters.json_log import configure_logging
 from adapters.metrics.prometheus import TopologyMetrics
 from adapters.metrics.server import start_metrics_server
@@ -59,6 +59,14 @@ def main() -> None:
         start_metrics_server(metrics_port(), metrics.registry)
     except OSError as exc:
         logger.error("cannot listen on the metrics port", extra={"port": metrics_port(), "error": str(exc)})
+        sys.exit(1)
+    # The health port is bound now too, before the first connection to Redis or
+    # S3, so none of the process's own connections can hold it; it serves once
+    # the consumer below runs.
+    try:
+        health_server = bind_health_server(HTTP_PORT)
+    except OSError as exc:
+        logger.error("cannot listen on the health port", extra={"port": HTTP_PORT, "error": str(exc)})
         sys.exit(1)
 
     import boto3  # imported inside main() to avoid module-level side effects in tests
@@ -178,7 +186,7 @@ def main() -> None:
     # loop ever stops making progress — this bug recurring in a different
     # shape, a future bug, anything — Kubernetes' liveness probe notices and
     # restarts the pod instead of it running "1/1 Ready" while silently dead.
-    start_health_server(HTTP_PORT, candidate_consumer, candidate_thread)
+    start_health_server(health_server, candidate_consumer, candidate_thread)
 
     # Park the main thread on the candidate consumer loop; on SIGTERM the
     # process exits and the daemon thread is abandoned.

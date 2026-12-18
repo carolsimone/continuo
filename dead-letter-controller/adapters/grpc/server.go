@@ -33,18 +33,10 @@ type Server struct {
 	redriver   *handlers.Redriver
 }
 
-// NewServer listens on the TCP port (0 picks a free one) and returns a server
-// ready to Start. While maintenance is true, RedriveDeadLetters is refused.
-func NewServer(port int, query *handlers.Query, redriver *handlers.Redriver, logger *slog.Logger, maintenance bool) (*Server, error) {
-	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
-		return nil, fmt.Errorf("failed to listen: %w", err)
-	}
-	return newServer(lis, query, redriver, logger, maintenance), nil
-}
-
-// newServer builds a server over an existing listener.
-func newServer(lis net.Listener, query *handlers.Query, redriver *handlers.Redriver, logger *slog.Logger, maintenance bool) *Server {
+// NewServer returns a server ready to Start on lis, which main bound before its
+// first outgoing connection. While maintenance is true, RedriveDeadLetters is
+// refused.
+func NewServer(lis net.Listener, query *handlers.Query, redriver *handlers.Redriver, logger *slog.Logger, maintenance bool) *Server {
 	// The identity interceptor runs first so the caller's user id is on the
 	// context before the logging interceptor or any handler reads it. While
 	// maintenance mode is on, RedriveDeadLetters is refused: a redrive could

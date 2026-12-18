@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -53,6 +52,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/sealed"
 	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/portbind"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	pkgretention "github.com/carolsimone/continuo/pkg/retention"
 )
@@ -166,8 +166,13 @@ func main() {
 	startup := liveReg.AddStartupGate()
 	mux.HandleFunc("/healthz", liveness.Handler("readiness", liveReg.Check, logger))
 	mux.HandleFunc("/livez", liveness.Handler("liveness", liveReg.LivenessCheck, logger))
-	srv := &http.Server{Addr: ":" + cfg.HTTPPort, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = srv.ListenAndServe() }()
+	httpListener, err := portbind.ListenAddr(":"+cfg.HTTPPort, "HTTP")
+	if err != nil {
+		logger.Error("Failed to bind the HTTP port", "port", cfg.HTTPPort, "error", err)
+		os.Exit(1)
+	}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(httpListener) }()
 
 	// The Prometheus listener comes up before any dependency is reachable so a
 	// dependency outage stays observable. Serve runs in a plain goroutine; it
@@ -188,6 +193,15 @@ func main() {
 		defer cancel()
 		_ = metricsServer.Shutdown(shutdownCtx)
 	}()
+
+	// The gRPC port is bound now, before the first outgoing connection, so none
+	// of the component's own connections can hold it; it serves once the
+	// services below exist.
+	grpcListener, err := portbind.ListenAddr(":"+cfg.GRPCPort, "gRPC")
+	if err != nil {
+		logger.Error("Failed to bind the gRPC port", "port", cfg.GRPCPort, "error", err)
+		os.Exit(1)
+	}
 
 	db, err := pkgdb.Connect(ctx, cfg.Postgres, dbPool, pkgdb.DefaultStartupPolicy(), logger)
 	if errors.Is(err, context.Canceled) {
@@ -427,11 +441,6 @@ func main() {
 		Clock:            ports.SystemClock{},
 		ProjectRepoPaths: cfg.ProjectRepoPaths,
 	})
-	lis, err := net.Listen("tcp", ":"+cfg.GRPCPort) //nolint:gosec // G102: other components call this gRPC server at the container's or pod's address, so it listens on every interface
-	if err != nil {
-		logger.Error("grpc listen", "error", err)
-		os.Exit(1)
-	}
 	// The identity interceptor puts the tenant the request acts for and the
 	// caller's user id on every request's context; the FailedLogErasure
 	// server reads both.
@@ -447,7 +456,7 @@ func main() {
 	})
 	remediationv1.RegisterFailedLogErasureServer(grpcSrv, grpcadapter.NewFailedLogErasureServer(failedLogErasureSvc, logger))
 	go func() {
-		if err := grpcSrv.Serve(lis); err != nil && ctx.Err() == nil {
+		if err := grpcSrv.Serve(grpcListener); err != nil && ctx.Err() == nil {
 			logger.Error("grpc server stopped", "error", err)
 		}
 	}()
