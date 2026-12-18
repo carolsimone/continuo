@@ -114,7 +114,7 @@ func New(auth Authorizer, obs ports.Observer, logger *slog.Logger, opts Options)
 // Listen binds the proxy port, so a taken port stops the component at startup.
 // Port 0 picks a free port.
 func (p *Proxy) Listen(port int) (net.Addr, error) {
-	ln, err := net.Listen("tcp", ":"+strconv.Itoa(port))
+	ln, err := net.Listen("tcp", ":"+strconv.Itoa(port)) //nolint:gosec // G102: agent-chat and agent-remediation reach the proxy from their own containers, so it listens on every interface
 	if err != nil {
 		return nil, fmt.Errorf("listen on proxy port %d: %w", port, err)
 	}
