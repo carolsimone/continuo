@@ -22,6 +22,7 @@ import (
 // other tracked Go file.
 var tagsTheLintSkips = map[string]string{
 	"tools": "tools/golangci-lint/tools.go is a blank import that makes golangci-lint a direct requirement of its module; no build compiles it",
+	"race": "a race_on_test.go file only sets a test package's raceEnabled under the race detector; its race_off_test.go twin, which the lint reads, declares the same constant",
 }
 
 // noBuildLine is the key filesTheLintDoesNotRead lists a file under when the

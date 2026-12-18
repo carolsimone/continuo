@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -22,8 +23,12 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/carolsimone/continuo/worker/service/bucketlogs"
 	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/logbuckettest"
+	"github.com/carolsimone/continuo/worker/service/ports/logfollowertest"
 	"github.com/carolsimone/continuo/worker/service/ports/policytest"
+	"github.com/carolsimone/continuo/worker/service/ports/spooltest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,8 +41,11 @@ type fakeJob struct {
 	// holds the Job.
 	live   attempt.Observation
 	copied attempt.Observation
-	log    string
-	// initLogs is what each init container printed, by its name.
+	// log is what the main container of each pod printed, and initLogs what
+	// each init container printed, by its name: a read of the Job hands them
+	// to the container logs the worker follows (fakeJobs.logs), and the stage
+	// steps' logs to ReadLog.
+	log      string
 	initLogs map[string]string
 	deleted  bool
 	sealed   *attempt.Record
@@ -86,6 +94,12 @@ type fakeJobs struct {
 	sealFailures int
 	// adoptErr makes each Adopt fail.
 	adoptErr error
+	// logs are the container logs the worker follows, which a read of a Job
+	// fills with what its containers printed and ends once it shows them
+	// ended, as kubelet does; handed counts the bytes of each it was handed,
+	// by pod and container.
+	logs   *logfollowertest.Fake
+	handed map[string]int
 }
 
 // failAdopting makes Adopt fail with err until it is called with nil.
@@ -103,7 +117,48 @@ func (f *fakeJobs) failListing(err error) {
 }
 
 func newFakeJobs() *fakeJobs {
-	return &fakeJobs{jobs: map[string]*fakeJob{}, taken: map[string]bool{}, changes: make(chan string, 64)}
+	return &fakeJobs{jobs: map[string]*fakeJob{}, taken: map[string]bool{}, changes: make(chan string, 64), logs: logfollowertest.New(),
+		handed: map[string]int{}}
+}
+
+// printed names each pod of obs that has no name after the Job of the name,
+// hands the container logs the worker follows what the Job's containers
+// printed, and ends the log of each container obs shows ended. The caller
+// holds f.mu.
+func (f *fakeJobs) printed(name string, j *fakeJob, obs attempt.Observation) attempt.Observation {
+	if len(obs.Pods) == 0 {
+		return obs
+	}
+	pods := make([]attempt.Pod, len(obs.Pods))
+	for i, p := range obs.Pods {
+		if p.Name == "" {
+			p.Name = fmt.Sprintf("%s-%d", name, i)
+		}
+		for _, c := range p.Inits {
+			if c.Name != recipe.StageInContainer {
+				f.print(p.Name, c, j.initLogs[c.Name])
+			}
+		}
+		f.print(p.Name, p.Main, j.log)
+		pods[i] = p
+	}
+	obs.Pods = pods
+	return obs
+}
+
+// print hands the log of container c of pod what it printed past what it was
+// handed before, and ends it once c ended.
+func (f *fakeJobs) print(pod string, c attempt.Container, log string) {
+	if c.Name == "" || c.StartedAt == nil {
+		return
+	}
+	if have := f.handed[pod+"/"+c.Name]; len(log) > have {
+		f.logs.Write(pod, c.Name, log[have:])
+		f.handed[pod+"/"+c.Name] = len(log)
+	}
+	if c.Terminated {
+		f.logs.Close(pod, c.Name)
+	}
 }
 
 func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe) (createdAt time.Time, adopted bool, err error) {
@@ -165,9 +220,9 @@ func (f *fakeJobs) Observe(_ context.Context, name string) (attempt.Observation,
 	case !ok:
 		return attempt.Observation{}, nil
 	case j.copied.JobPresent:
-		return j.copied, nil
+		return f.printed(name, j, j.copied), nil
 	}
-	return j.live, nil
+	return f.printed(name, j, j.live), nil
 }
 
 // ObserveLive returns what Kubernetes holds of the Job.
@@ -178,7 +233,7 @@ func (f *fakeJobs) ObserveLive(_ context.Context, name string) (attempt.Observat
 	if !ok {
 		return attempt.Observation{}, nil
 	}
-	return j.live, nil
+	return f.printed(name, j, j.live), nil
 }
 
 // holdNextJudge holds the next Judge call before it notes anything, as a
@@ -233,15 +288,12 @@ func (f *fakeJobs) Delete(_ context.Context, name string) error {
 	return nil
 }
 
-// ReadLog returns the log the test set for container, an init container's
-// (setInitLog), else the main container's.
-func (f *fakeJobs) ReadLog(_ context.Context, name, container string) (string, bool, error) {
+// ReadLog opens the log the test set for container, a stage step's
+// (setInitLog); the worker reads no other log this way.
+func (f *fakeJobs) ReadLog(_ context.Context, name, container string) (io.ReadCloser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if log, ok := f.jobs[name].initLogs[container]; ok {
-		return log, true, nil
-	}
-	return f.jobs[name].log, true, nil
+	return io.NopCloser(strings.NewReader(f.jobs[name].initLogs[container])), nil
 }
 
 // setInitLog sets what the Job's init container printed.
@@ -415,17 +467,28 @@ func (f *fakeJobs) job(name string) fakeJob {
 type fakeFiles struct {
 	mu   sync.Mutex
 	logs map[string]string
-	// failing makes every delivery fail, as while the log store is down.
-	failing bool
+	// failing makes every delivery fail, as while the log store is down, and
+	// failures makes that many fail after reading the whole log, as a
+	// delivery that breaks off does.
+	failing  bool
+	failures int
 }
 
-func (f *fakeFiles) DeliverLog(_ context.Context, att, log string) (string, string, error) {
+func (f *fakeFiles) DeliverLog(_ context.Context, att string, log io.Reader) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failing {
 		return "", "", errors.New("the log store cannot be reached")
 	}
-	f.logs[att] = log
+	data, err := io.ReadAll(log)
+	if err != nil {
+		return "", "", err
+	}
+	if f.failures > 0 {
+		f.failures--
+		return "", "", errors.New("the connection broke off before the log was stored")
+	}
+	f.logs[att] = string(data)
 	return "logs/" + att + ".log", "", nil
 }
 
@@ -594,15 +657,27 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 	}
 	file := holdingTestPolicy()
 	logs, record := &logLines{}, &logLines{}
-	o := attempts.New(base, jobs, slog.New(slog.NewJSONHandler(logs, nil)), append([]attempts.Option{
-		attempts.WithRules(testRules), attempts.WithPolicy(file), attempts.WithRecord(slog.New(slog.NewJSONHandler(record, nil)))}, opts...)...)
 	ctx, cancel := context.WithCancel(context.Background())
+	copies := newCopies(ctx, jobs, logbuckettest.NewFake())
+	o := attempts.New(base, jobs, slog.New(slog.NewJSONHandler(logs, nil)), append([]attempts.Option{
+		attempts.WithRules(testRules), attempts.WithPolicy(file), attempts.WithRecord(slog.New(slog.NewJSONHandler(record, nil))),
+		attempts.WithLogCopies(copies)}, opts...)...)
 	t.Cleanup(cancel)
 	t.Cleanup(func() { assert.Empty(t, logs.events(), "every line with an event is the local record's") })
 	require.NoError(t, o.Restore(ctx))
 	live := newFakeLiveOutput()
 	go o.Run(ctx, files, outputs, live)
 	return rig{owner: o, jobs: jobs, files: files, record: record, policy: file, live: live, stop: cancel}
+}
+
+// newCopies returns the worker's bucket copy service over the container logs
+// jobs's reads print, bucket and the worker's disk in memory, running until
+// ctx ends.
+func newCopies(ctx context.Context, jobs *fakeJobs, bucket ports.LogBucket) *bucketlogs.Service {
+	copies := bucketlogs.New(bucketlogs.Config{EndWait: 10 * time.Millisecond, RetryWait: 10 * time.Millisecond, CheckEvery: 10 * time.Millisecond},
+		jobs.logs, bucket, spooltest.NewFake(), spooltest.NewFake(), slog.New(slog.DiscardHandler))
+	go copies.Run(ctx)
+	return copies
 }
 
 func run(number uint64, att, name string) protocol.Intent {
@@ -702,7 +777,8 @@ func TestAnAttemptIsFollowedToItsSealedRecord(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerEndingNone, rec.Ending)
 	assert.Equal(t, uint64(1), rec.Intent)
 	assert.Equal(t, "logs/a-1.log", rec.LogLocation)
-	assert.Equal(t, attempt.FailedCopy(log), r.files.logs["a-1"], "continuo's copy of the failed log is delivered, its row dump cut")
+	assert.Equal(t, strings.Repeat("| 1 | 2 |\n", 5)+"… 25 more rows like these were cut\nDatabase Error: division by zero", r.files.logs["a-1"],
+		"the failed-log copy is delivered, its row dump cut")
 	assert.Contains(t, rec.LastLines, "more rows like these were cut")
 	assert.Contains(t, rec.LastLines, "Database Error: division by zero")
 	require.NotNil(t, r.jobs.job("job-1").sealed, "sealed before it was sent")

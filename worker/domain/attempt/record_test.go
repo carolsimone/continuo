@@ -1,60 +1,16 @@
 package attempt_test
 
 import (
-	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
-	"github.com/carolsimone/continuo/pkg/validationresult"
-	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// A failing attempt that prints a long row dump before its error: the
-// record's last lines hold the dump's first 5 rows, the count line and the
-// error line, never the rows that crowd the error out.
-func TestTheLastLinesCutALongRowDumpAndKeepTheError(t *testing.T) {
-	var lines []string
-	lines = append(lines, "Running with dbt=1.9.1", "| id | amount |")
-	for i := 1; i <= 1000; i++ {
-		lines = append(lines, fmt.Sprintf("| %d | %d |", i, i*10))
-	}
-	lines = append(lines, "Database Error in model fct_orders: division by zero")
-
-	_, last := attempt.Printed(strings.Join(lines, "\n"))
-
-	got := strings.Split(last, "\n")
-	assert.LessOrEqual(t, len(got), workerprotocol.ExitTailLines)
-	assert.Equal(t, []string{"Running with dbt=1.9.1", "| id | amount |", "| 1 | 10 |", "| 2 | 20 |", "| 3 | 30 |", "| 4 | 40 |",
-		"… 996 more rows like these were cut", "Database Error in model fct_orders: division by zero"}, got)
-}
-
-// The last lines are the last 50 of a long log without row dumps.
-func TestTheLastLinesAreTheLast50(t *testing.T) {
-	var lines []string
-	for i := 1; i <= 80; i++ {
-		lines = append(lines, fmt.Sprintf("step %d done", i))
-	}
-	_, last := attempt.Printed(strings.Join(lines, "\n"))
-	got := strings.Split(last, "\n")
-	require.Len(t, got, workerprotocol.ExitTailLines)
-	assert.Equal(t, "step 31 done", got[0])
-	assert.Equal(t, "step 80 done", got[49])
-}
-
-// The result block the main container printed travels as it is, and stays
-// out of the last lines.
-func TestTheResultBlockTravelsApart(t *testing.T) {
-	block := `{"schema_version":1,"status":"failed","message":"bad"}`
-	log := "before\n" + validationresult.SentinelBegin + "\n" + block + "\n" + validationresult.SentinelEnd + "\nafter"
-	got, last := attempt.Printed(log)
-	assert.Equal(t, block, got)
-	assert.NotContains(t, last, "schema_version")
-}
 
 // The record names every container of the pod that decides the attempt, and
 // its digest changes with what it says.
@@ -76,19 +32,10 @@ func TestTheRecordNamesItsContainersAndCarriesADigest(t *testing.T) {
 	assert.NotEqual(t, rec.Digest, other.Sealed().Digest)
 }
 
-// A record fits the Job's annotations whatever the pod printed: its last
-// lines keep the end of the log within their budget, a result block too
-// large to carry is left out with a note, and the platform text is cut.
+// A record fits the Job's annotations whatever the pod printed: a result
+// block too large to carry is left out with a note, and the platform text is
+// cut.
 func TestABoundedRecordFitsTheAnnotations(t *testing.T) {
-	long := strings.Repeat("x", 10_000)
-	var lines []string
-	for i := 0; i < 50; i++ {
-		lines = append(lines, fmt.Sprintf("%02d %s", i, long))
-	}
-	_, last := attempt.Printed(strings.Join(lines, "\n"))
-	assert.LessOrEqual(t, attempt.TextCost(last), attempt.MaxLastLinesBytes)
-	assert.True(t, strings.HasPrefix(last, "49 ") || strings.Contains(last, "\n49 "), "the end of the log stays")
-
 	rec := attempt.Record{ResultBlock: strings.Repeat("{", attempt.MaxResultBlockBytes+1),
 		PlatformText: strings.Repeat("p", attempt.MaxPlatformTextBytes+1)}.Bounded()
 	assert.Empty(t, rec.ResultBlock)
@@ -134,6 +81,19 @@ func TestInitResultBlocksShareTheResultBlockBudget(t *testing.T) {
 	assert.Equal(t, large, alone.Containers[0].ResultBlock)
 }
 
+// A result block the pass over a log could not hold is left out of the record
+// with a note that gives its size, the main container's and an init
+// container's alike.
+func TestABlockTooLargeToHoldIsLeftOutWithItsSize(t *testing.T) {
+	rec := attempt.Record{ResultBlockBytes: 300000, Containers: []attempt.ContainerEnd{
+		{Name: "dependents-check", Init: true, ResultBlockBytes: 200000}, {Name: "dbt-job"}}}.Bounded()
+	assert.Contains(t, rec.PlatformText, "the result block was 300000 bytes, more than an exit record carries")
+	assert.Contains(t, rec.PlatformText, "the result block of init container dependents-check was 200000 bytes")
+	assert.Empty(t, rec.ResultBlock)
+	assert.Zero(t, rec.ResultBlockBytes, "the size is no part of the sealed record")
+	assert.Zero(t, rec.Containers[0].ResultBlockBytes)
+}
+
 // Text that is not valid UTF-8, and the line and paragraph separators, cost
 // what they take escaped, so invalid bytes cannot push a record past the
 // annotation limit.
@@ -141,6 +101,9 @@ func TestTextCostCountsWhatEscapingWrites(t *testing.T) {
 	assert.Equal(t, 6, attempt.TextCost("\xff"), "an invalid byte is written as \\ufffd")
 	assert.Equal(t, 6, attempt.TextCost("\u2028"), "a line separator is escaped")
 	assert.Equal(t, 3, attempt.TextCost("€"), "a valid character costs its bytes")
-	_, last := attempt.Printed(strings.Repeat("\xff", attempt.MaxLastLinesBytes))
-	assert.LessOrEqual(t, attempt.TextCost(last), attempt.MaxLastLinesBytes)
+	p := attempt.NewPass(io.Discard)
+	_, _ = p.Write([]byte(strings.Repeat("\xff", attempt.MaxLastLinesBytes)))
+	printed, err := p.End()
+	require.NoError(t, err)
+	assert.LessOrEqual(t, attempt.TextCost(printed.LastLines), attempt.MaxLastLinesBytes)
 }

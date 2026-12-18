@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -319,13 +320,17 @@ type notPaused struct{}
 func (notPaused) Paused() error            { return nil }
 func (notPaused) Changed() <-chan struct{} { return nil }
 
-// noLogCopies is the bucket copy service of an owner given none: it copies
-// nothing.
+// noLogCopies is the bucket copy service of an owner given none: it follows
+// no log, so its records carry nothing of any log.
 type noLogCopies struct{}
 
 func (noLogCopies) Seen(context.Context, string, string, attempt.Observation) {}
-func (noLogCopies) Copied(context.Context, string, string) (string, bool)     { return "", false }
+func (noLogCopies) Copied(context.Context, string, string) ports.FullLog      { return ports.FullLog{} }
 func (noLogCopies) Release(string)                                            {}
+
+func (noLogCopies) OpenFailedCopy(attemptID, container string) (io.ReadCloser, error) {
+	return nil, fmt.Errorf("the failed-log copy of container %s of attempt %s: %w", container, attemptID, ports.ErrLogNotFound)
+}
 
 // noCheck is the bucket check of an owner given none: it always passes.
 type noCheck struct{}
@@ -1151,45 +1156,45 @@ func mainName(obs attempt.Observation) string {
 }
 
 // finish hands over the outputs of an attempt that ended and, when it failed
-// (attempt.Record.Failed), continuo's copy of its log (attempt.FailedCopy),
-// waits for the customer's copy of its log to land in the bucket, all side by
-// side, seals its exit record on its Job (when the Job still exists) and
-// sends it. The log is the one that stands for the attempt's
-// (attempt.Observation.LogContainer): the recipe's main container's, or,
-// when it never started, the log of the init container that failed; the
-// record's result block and last lines come from it, and the record names
-// its copy in the customer's bucket and whether that copy is complete. A log
-// or an output that cannot be stored within StoreWait is left out, and the
-// record says so. The
-// record's result block is the main container's alone. Each init container that ran has its log read for the
-// result block it printed, which travels on its end in the record; the
-// stage-in step's log says what became of each input, and the stage-out
-// step's why it did not stage out an output.
+// (attempt.Record.Failed), its failed-log copy, which the pass over its log
+// wrote on the worker's disk, seals its exit record on its Job (when the Job
+// still exists) and sends it. The log is the one that stands for the
+// attempt's (attempt.Observation.LogContainer): the recipe's main
+// container's, or, when it never started, the log of the init container that
+// failed. The pass over it (ports.LogCopies.Copied, waited for within
+// StoreWait) gives the record its last lines and byte total and, for the main
+// container, its result block, and the record names the full log in the
+// customer's bucket and whether the bucket holds it whole. Each init
+// container that ran gives the result block its pass found, which travels on
+// its end in the record. The stage-in step's log, read line by line, says
+// what became of each input, and the stage-out step's why it did not stage
+// out an output. The outputs are handed over side by side with the rest; a
+// log or an output that cannot be stored within StoreWait is left out, and
+// the record says so.
 func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
-	log, complete := "", false
+	storeCtx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)
+	defer cancel()
+	stored := make(chan []attempt.FileEnd, 1)
+	go func() { stored <- o.storeOutputs(storeCtx, h, obs) }()
+
 	logContainer := obs.LogContainer()
+	var full ports.FullLog
 	if logContainer != "" {
-		var err error
-		log, complete, err = o.jobs.ReadLog(ctx, h.name, logContainer)
-		if err != nil {
-			o.logger.Warn("Reading the attempt's log failed", "job_name", h.name, "container", logContainer, "error", err)
-		}
+		full = o.copies.Copied(storeCtx, h.attempt, logContainer)
 	}
 	ends := obs.ContainerEnds()
 	var files []attempt.FileEnd
 	for i, c := range ends {
-		if !c.Init || (c.StartedAt == nil && !c.Terminated) {
-			continue
-		}
-		initLog, _, err := o.jobs.ReadLog(ctx, h.name, c.Name)
-		if err != nil {
-			o.logger.Warn("Reading the log of an init container failed; its result block is left out", "job_name", h.name,
-				"container", c.Name, "error", err)
-			continue
-		}
-		ends[i].ResultBlock, _ = attempt.Printed(initLog)
-		if c.Name == recipe.StageInContainer {
-			files = attempt.PrintedFiles(initLog)
+		switch {
+		case !c.Init || (c.StartedAt == nil && !c.Terminated):
+		case c.Name == recipe.StageInContainer:
+			files = o.printedFiles(ctx, h, c.Name)
+		default:
+			printed := full.Printed
+			if c.Name != logContainer {
+				printed = o.copies.Copied(storeCtx, h.attempt, c.Name).Printed
+			}
+			ends[i].ResultBlock, ends[i].ResultBlockBytes = printed.ResultBlock, printed.ResultBlockBytes
 		}
 	}
 	o.mu.Lock()
@@ -1202,54 +1207,25 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 		ending, refusal, text = pkgmodel.WorkerEndingRefused, pkgmodel.WorkerRefusalStampMismatch,
 			rules.Refusal{Rule: pkgmodel.WorkerRefusalStampMismatch, Text: detail}.Sentence()
 	}
-	// continuo's copy of a failed attempt's log is cut once, and its result
-	// block and last lines are read from the copy: cutting runs of rows is
-	// the costly part of the end of a failed attempt, and the copy holds the
-	// same block and, a run already cut, the same last lines.
-	failed := attempt.Record{Ending: ending, Containers: ends}.Failed()
-	failedCopy, printed := "", log
-	if failed {
-		failedCopy = attempt.FailedCopy(log)
-		printed = failedCopy
+	location := ""
+	if (attempt.Record{Ending: ending, Containers: ends}).Failed() && full.Printed.Bytes > 0 {
+		location = o.deliver(storeCtx, h, logContainer)
 	}
-	block, last := attempt.Printed(printed)
-	if logContainer != mainName(obs) {
-		// The record's result block is the main container's own; a failed
-		// init container's block travels on its end.
-		block = ""
-	}
-	// continuo's copy of a failed attempt's log, the outputs and the
-	// customer's copy of the log are waited for side by side within one
-	// StoreWait, so one that cannot be stored leaves the others their time.
-	storeCtx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)
-	defer cancel()
-	var location, customerLog string
-	var customerLogComplete bool
-	delivered, copied := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(delivered)
-		if failed {
-			location = o.deliver(storeCtx, h, failedCopy)
-		}
-	}()
-	go func() {
-		defer close(copied)
-		if logContainer != "" {
-			customerLog, customerLogComplete = o.copies.Copied(storeCtx, h.attempt, logContainer)
-		}
-	}()
-	files = append(files, o.storeOutputs(storeCtx, h, obs)...)
-	<-delivered
-	<-copied
-	if customerLog != "" && !customerLogComplete {
+	files = append(files, <-stored...)
+	if full.Location != "" && !full.Complete {
 		o.logger.Warn("The customer's bucket does not hold the attempt's whole log; its exit record says so", "job_name", h.name,
-			"location", customerLog)
+			"location", full.Location)
 	}
 	rec := attempt.Record{Attempt: h.attempt, Intent: h.intent, Ending: ending, Refusal: refusal, PlatformText: text,
-		Containers: ends, LogLocation: location, ResultBlock: block, LastLines: last,
-		JobSucceeded: obs.JobSucceeded, Files: files, CustomerLog: customerLog, CustomerLogComplete: customerLogComplete}
+		Containers: ends, LogLocation: location, LastLines: full.Printed.LastLines, JobSucceeded: obs.JobSucceeded, Files: files,
+		CustomerLog: full.Location, CustomerLogComplete: full.Complete}
+	if logContainer == mainName(obs) {
+		// The record's result block is the main container's own; a failed
+		// init container's block travels on its end.
+		rec.ResultBlock, rec.ResultBlockBytes = full.Printed.ResultBlock, full.Printed.ResultBlockBytes
+	}
 	if logContainer != "" {
-		rec.Output = []attempt.OutputTotal{{Container: logContainer, Bytes: uint64(len(log)), Complete: complete}}
+		rec.Output = []attempt.OutputTotal{{Container: logContainer, Bytes: full.Printed.Bytes, Complete: full.Whole}}
 	}
 	rec = rec.Bounded().Sealed()
 	job := ""
@@ -1284,6 +1260,24 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	o.copies.Release(h.attempt)
 	o.logger.Info("Attempt ended", "job_name", h.name, "attempt", h.attempt, "ending", ending, "digest", rec.Digest)
 	o.emit(protocol.Outgoing{Exit: &rec})
+}
+
+// printedFiles reads, line by line, the log of the stage step of h's Job
+// named container, and returns what it says became of each file; nil when
+// the log cannot be read.
+func (o *Owner) printedFiles(ctx context.Context, h *held, container string) []attempt.FileEnd {
+	log, err := o.jobs.ReadLog(ctx, h.name, container)
+	if err != nil {
+		o.logger.Warn("Reading the log of a stage step failed", "job_name", h.name, "container", container, "error", err)
+		return nil
+	}
+	defer func() { _ = log.Close() }()
+	files, err := attempt.PrintedFiles(log)
+	if err != nil {
+		o.logger.Warn("Reading the log of a stage step broke off; what it said after the break is left out", "job_name", h.name,
+			"container", container, "error", err)
+	}
+	return files
 }
 
 // refusedRequiredInput returns why the worker refused a required input of
@@ -1321,11 +1315,7 @@ func (o *Owner) storeOutputs(ctx context.Context, h *held, obs attempt.Observati
 	}
 	var printed []attempt.FileEnd
 	if obs.StageOutRan() {
-		stageOutLog, _, err := o.jobs.ReadLog(ctx, h.name, recipe.StageOutContainer)
-		if err != nil {
-			o.logger.Warn("Reading the log of the stage-out step failed", "job_name", h.name, "error", err)
-		}
-		printed = attempt.PrintedFiles(stageOutLog)
+		printed = o.printedFiles(ctx, h, recipe.StageOutContainer)
 	} else {
 		for _, f := range h.outputs {
 			printed = append(printed, attempt.FileEnd{File: f.ID, Output: true, State: pkgmodel.WorkerFileStateMissing,
@@ -1341,18 +1331,19 @@ func (o *Owner) storeOutputs(ctx context.Context, h *held, obs attempt.Observati
 	return ends
 }
 
-// deliver hands execution-controller continuo's copy of the attempt's log,
-// trying again until
-// it is stored, refused, or ctx ends (StoreWait), and returns where it was
-// stored (empty when it was not).
-func (o *Owner) deliver(ctx context.Context, h *held, log string) string {
-	if log == "" {
-		return ""
-	}
+// deliver hands execution-controller the failed-log copy of the log of h's
+// attempt's container, read from the worker's disk, trying again, from the
+// disk again, until it is stored, refused, or ctx ends (StoreWait), and
+// returns where it was stored (empty when it was not).
+func (o *Owner) deliver(ctx context.Context, h *held, container string) string {
 	wait := time.Second
 	for {
-		location, refused, err := o.logs.DeliverLog(ctx, h.attempt, log)
+		location, refused, err := o.deliverOnce(ctx, h, container)
 		switch {
+		case errors.Is(err, ports.ErrLogNotFound):
+			o.logger.Warn("The worker's disk holds no failed-log copy of the attempt's log; its exit record goes without it",
+				"job_name", h.name, "container", container, "error", err)
+			return ""
 		case err == nil && refused == "":
 			return location
 		case refused != "":
@@ -1369,6 +1360,17 @@ func (o *Owner) deliver(ctx context.Context, h *held, log string) string {
 			return ""
 		}
 	}
+}
+
+// deliverOnce opens the failed-log copy of the log of h's attempt's container
+// and hands it to execution-controller.
+func (o *Owner) deliverOnce(ctx context.Context, h *held, container string) (location, refused string, err error) {
+	log, err := o.copies.OpenFailedCopy(h.attempt, container)
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = log.Close() }()
+	return o.logs.DeliverLog(ctx, h.attempt, log)
 }
 
 // cleanup forgets the runs stopped longer than fenceKeep ago and deletes the

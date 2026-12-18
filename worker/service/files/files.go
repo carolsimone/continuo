@@ -160,9 +160,9 @@ var (
 	_ ports.Logs     = (*Service)(nil)
 )
 
-// DeliverLog hands execution-controller the log of attempt in one of the
-// transfers that may run at once (ports.Logs).
-func (s *Service) DeliverLog(ctx context.Context, att, log string) (string, string, error) {
+// DeliverLog hands execution-controller the failed-log copy of attempt in one
+// of the transfers that may run at once (ports.Logs).
+func (s *Service) DeliverLog(ctx context.Context, att string, log io.Reader) (string, string, error) {
 	release, err := s.slot(ctx)
 	if err != nil {
 		return "", "", err

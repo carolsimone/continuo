@@ -87,15 +87,20 @@ func TestReadLogReadsTheNamedContainer(t *testing.T) {
 		Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "dependents-check"}}, Containers: []corev1.Container{{Name: "dbt-job"}}}}
 	jobs, _ := newJobs(t, pod)
 	for _, container := range []string{"dbt-job", "dependents-check"} {
-		log, complete, err := jobs.ReadLog(context.Background(), "job-1", container)
-		require.NoError(t, err)
-		assert.True(t, complete)
-		assert.Equal(t, "fake logs", log, "the fake clientset's log of every container")
+		assert.Equal(t, "fake logs", readLog(t, jobs, "job-1", container), "the fake clientset's log of every container")
 	}
+	assert.Empty(t, readLog(t, jobs, "job-2", "dbt-job"), "a Job with no pod has no log")
+}
 
-	none, _, err := jobs.ReadLog(context.Background(), "job-2", "dbt-job")
+// readLog reads the whole log ReadLog opens.
+func readLog(t *testing.T, jobs *k8sjobs.Jobs, name, container string) string {
+	t.Helper()
+	log, err := jobs.ReadLog(context.Background(), name, container)
 	require.NoError(t, err)
-	assert.Empty(t, none, "a Job with no pod has no log")
+	defer func() { _ = log.Close() }()
+	data, err := io.ReadAll(log)
+	require.NoError(t, err)
+	return string(data)
 }
 
 // FollowLog asks for the named container's log of the pod, followed as it

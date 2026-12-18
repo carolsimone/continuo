@@ -15,7 +15,7 @@ import (
 const (
 	// partSize is the size of every part of a multipart upload but the last.
 	// S3 refuses a part under 5 MiB unless it is the last, and a writer holds
-	// one part in memory at a time.
+	// at most one part in memory at a time.
 	partSize = 8 << 20
 
 	// abortTimeout bounds the AbortMultipartUpload request, which runs even
@@ -63,10 +63,12 @@ const (
 )
 
 // multipartWriter is the ObjectWriter of a Client: an S3 multipart upload fed
-// from a buffer of one part. A full buffer is sent as the next part at once, so
-// at most one part is ever held, and Close sends what is left as the last part
-// and completes the upload. Parts are sent one after the other, numbered from
-// 1. It is not safe for concurrent use.
+// from a buffer of at most one part, which grows as the object does: a small
+// object holds about its own size, and a large one one part. A full buffer is
+// sent as the next part at once, so at most one part is ever held, and Close
+// sends what is left as the last part and completes the upload. Parts are
+// sent one after the other, numbered from 1. It is not safe for concurrent
+// use.
 type multipartWriter struct {
 	c           *Client
 	ctx         context.Context
@@ -122,12 +124,10 @@ func (w *multipartWriter) Write(p []byte) (int, error) {
 	if err := w.usable(); err != nil {
 		return 0, err
 	}
-	if w.buf == nil {
-		w.buf = make([]byte, 0, partSize)
-	}
 	written := 0
 	for len(p) > 0 {
 		n := min(len(p), partSize-len(w.buf))
+		w.grow(n)
 		w.buf = append(w.buf, p[:n]...)
 		p = p[n:]
 		written += n
@@ -138,6 +138,19 @@ func (w *multipartWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return written, nil
+}
+
+// grow makes room in the buffer for n more bytes, which fit in a part: it
+// doubles the buffer, or takes what the bytes need when that is more, and
+// never holds more than a part.
+func (w *multipartWriter) grow(n int) {
+	need := len(w.buf) + n
+	if need <= cap(w.buf) {
+		return
+	}
+	buf := make([]byte, len(w.buf), min(max(2*cap(w.buf), need), partSize))
+	copy(buf, w.buf)
+	w.buf = buf
 }
 
 // sendPart uploads the buffer as the next part and empties it.

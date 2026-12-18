@@ -1,7 +1,10 @@
 package attempt
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -43,17 +46,38 @@ func StageLine(f FileEnd) string {
 	return fmt.Sprintf("%s%s %s %s %s", stageLinePrefix, f.File, direction, f.State, strconv.Quote(f.Detail))
 }
 
-// PrintedFiles returns, in order, the files a stage step's log says what
-// became of: each line StageLine wrote. A line that does not parse, names no
-// file or holds a state outside the worker_file_state vocabulary is left out.
-func PrintedFiles(log string) []FileEnd {
+// maxStageLineBytes bounds a line PrintedFiles reads: a longer line is none a
+// stage step printed for a file, and is skipped.
+const maxStageLineBytes = 64 << 10
+
+// PrintedFiles reads a stage step's log line by line and returns, in order,
+// the files it says what became of: each line StageLine wrote. A line that
+// does not parse, names no file, holds a state outside the worker_file_state
+// vocabulary or is longer than maxStageLineBytes is left out. An error is a
+// read that failed, returned with the files read before it.
+func PrintedFiles(log io.Reader) ([]FileEnd, error) {
+	r := bufio.NewReaderSize(log, maxStageLineBytes)
 	var out []FileEnd
-	for line := range strings.SplitSeq(log, "\n") {
-		if f, ok := parseStageLine(strings.TrimRight(line, "\r")); ok {
-			out = append(out, f)
+	long := false
+	for {
+		line, err := r.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			long = true
+			continue
+		}
+		if !long {
+			if f, ok := parseStageLine(strings.TrimRight(string(line), "\r\n")); ok {
+				out = append(out, f)
+			}
+		}
+		long = false
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return out, err
 		}
 	}
-	return out
 }
 
 // parseStageLine reads one line StageLine wrote.

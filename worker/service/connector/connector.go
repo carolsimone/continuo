@@ -642,14 +642,15 @@ func (c *Connector) takeIntent(ctx context.Context, in protocol.Intent) error {
 	return c.attempts.Take(ctx, in)
 }
 
-// DeliverLog hands execution-controller an attempt's log on the open
-// connection; with none open it fails, to be tried again.
-func (c *Connector) DeliverLog(ctx context.Context, attemptID, log string) (string, string, error) {
+// DeliverLog hands execution-controller an attempt's failed-log copy on the
+// open connection, read from log as it is sent; with none open it fails, to
+// be tried again.
+func (c *Connector) DeliverLog(ctx context.Context, attemptID string, log io.Reader) (string, string, error) {
 	stream, err := c.open()
 	if err != nil {
 		return "", "", err
 	}
-	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindLog, "", strings.NewReader(log), nil)
+	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindLog, "", log, nil)
 }
 
 // maxReads is how many ReadLogs the worker answers at once.

@@ -45,8 +45,10 @@ type LogUpload interface {
 // disk does not hold.
 var ErrLogNotFound = errors.New("the log is not found")
 
-// LogSpool is the worker's own disk, which keeps a log while the customer's
-// bucket cannot be written, until it can. Its keys are the bucket's.
+// LogSpool is a folder of logs on the worker's own disk. The worker keeps two:
+// the full logs the customer's bucket cannot take yet, until it can, and the
+// failed-log copy of each log it follows, until the attempt's exit record is
+// sealed. Its keys are the bucket's.
 type LogSpool interface {
 	// Create starts the disk copy of the log at key, replacing any copy the
 	// disk holds of it.
@@ -72,19 +74,42 @@ type SpoolFile interface {
 }
 
 // LogCopies writes the full log of every container of the worker's attempts
-// into the customer's bucket as the container prints it.
+// into the customer's bucket as the container prints it, in one pass over
+// the log that also finds what the exit record carries of it
+// (attempt.Printed) and writes its failed-log copy on the worker's disk.
 type LogCopies interface {
 	// Seen hands over what a read of the attempt's Job showed: every
 	// container of the recipe that started, the worker's own stage steps
-	// left out, gets its copy, once.
+	// left out, gets its pass, once.
 	Seen(ctx context.Context, attemptID, job string, obs attempt.Observation)
-	// Copied waits until the copy of the attempt's container is done, or ctx
-	// ends, and returns its address and whether it is complete in the bucket.
-	// The address is empty for a container that has no copy.
-	Copied(ctx context.Context, attemptID, container string) (location string, complete bool)
-	// Release forgets the attempt once its record is sealed; a copy still
-	// on the worker's disk goes on to the bucket.
+	// Copied waits until the pass over the log of the attempt's container
+	// ended, or ctx ends, and returns what it found. Its Location is empty
+	// for a container that has no pass.
+	Copied(ctx context.Context, attemptID, container string) FullLog
+	// OpenFailedCopy opens the failed-log copy the pass over the log of the
+	// attempt's container wrote on the worker's disk; ErrLogNotFound,
+	// wrapped, when the disk holds none.
+	OpenFailedCopy(attemptID, container string) (io.ReadCloser, error)
+	// Release forgets the attempt once its record is sealed and deletes its
+	// failed-log copies; a full log still on the worker's disk goes on to the
+	// bucket.
 	Release(attemptID string)
+}
+
+// FullLog is what the pass over the full log of one container found.
+type FullLog struct {
+	// Location is the full log's address in the customer's bucket, empty for
+	// a container that has no pass.
+	Location string
+	// Complete is whether the bucket holds the full log whole.
+	Complete bool
+	// Whole is whether the pass read the log to its end: false for a log that
+	// was gone or rotated before it was read, or whose pass did not end in
+	// time.
+	Whole bool
+	// Printed is what the pass found for the exit record; zero for a pass
+	// that did not end in time.
+	Printed attempt.Printed
 }
 
 // Check is a check whose failure makes the worker not ready whenever it

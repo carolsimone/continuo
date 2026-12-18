@@ -4,47 +4,37 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/bucketlogs"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/carolsimone/continuo/worker/service/ports/logbuckettest"
-	"github.com/carolsimone/continuo/worker/service/ports/logfollowertest"
-	"github.com/carolsimone/continuo/worker/service/ports/spooltest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // bucketRig is the customer's bucket of these tests behind the worker's own
-// bucket copy service: the container logs it follows, the bucket and the
-// worker's disk.
+// bucket copy service, which follows the container logs the reads of jobs
+// print.
 type bucketRig struct {
-	logs   *logfollowertest.Fake
+	jobs   *fakeJobs
 	bucket *logbuckettest.Fake
 	copies *bucketlogs.Service
 }
 
 func newBucketRig(t *testing.T) bucketRig {
 	t.Helper()
-	b := bucketRig{logs: logfollowertest.New(), bucket: logbuckettest.NewFake()}
-	b.copies = bucketlogs.New(bucketlogs.Config{EndWait: 10 * time.Millisecond, RetryWait: 10 * time.Millisecond, CheckEvery: 10 * time.Millisecond},
-		b.logs, b.bucket, spooltest.NewFake(), slog.New(slog.DiscardHandler))
+	b := bucketRig{jobs: newFakeJobs(), bucket: logbuckettest.NewFake()}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { b.copies.Run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(cancel)
+	b.copies = newCopies(ctx, b.jobs, b.bucket)
 	return b
-}
-
-// print makes the main container of the Job's pod print log and end.
-func (b bucketRig) print(log string) {
-	b.logs.Write("", "dbt-job", log)
-	b.logs.Close("", "dbt-job")
 }
 
 // rowDumpLog is a log that prints 10,000 table rows, then the error.
@@ -62,17 +52,15 @@ func rowDumpLog() string {
 // and it names the full log in the customer's bucket, which holds every row.
 func TestAFailedAttemptHandsOverItsCutLogBeforeItsRecord(t *testing.T) {
 	b := newBucketRig(t)
-	r := startWith(t, newFakeJobs(), attempts.Config{StoreWait: 5 * time.Second}, attempts.WithLogCopies(b.copies))
+	r := startWith(t, b.jobs, attempts.Config{StoreWait: 5 * time.Second}, attempts.WithLogCopies(b.copies))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	r.next(t)
 	log := rowDumpLog()
-	b.print(log)
 	r.jobs.set("job-1", ended(1), log)
 	rec := r.nextExit(t)
 
 	ours := r.files.logs["a-1"]
-	assert.Equal(t, attempt.FailedCopy(log), ours)
-	assert.Equal(t, 5, strings.Count(ours, "@acme.de"), "continuo's copy holds 5 rows")
+	assert.Equal(t, 5, strings.Count(ours, "@acme.de"), "the failed-log copy holds 5 rows")
 	assert.Contains(t, ours, "… 9,995 more rows like these were cut\nFailure in test not_null_customers_email: Got 10000 results")
 	assert.Equal(t, "logs/a-1.log", rec.LogLocation)
 	assert.Equal(t, 5, strings.Count(rec.LastLines, "@acme.de"), "the failure message holds 5 rows (D28)")
@@ -88,10 +76,9 @@ func TestAFailedAttemptHandsOverItsCutLogBeforeItsRecord(t *testing.T) {
 // only the full log in the customer's bucket.
 func TestASucceededAttemptHandsOverNoLog(t *testing.T) {
 	b := newBucketRig(t)
-	r := startWith(t, newFakeJobs(), attempts.Config{StoreWait: 5 * time.Second}, attempts.WithLogCopies(b.copies))
+	r := startWith(t, b.jobs, attempts.Config{StoreWait: 5 * time.Second}, attempts.WithLogCopies(b.copies))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	r.next(t)
-	b.print("1 of 1 OK created sql table model sales.fct_orders\n")
 	r.jobs.set("job-1", ended(0), "1 of 1 OK created sql table model sales.fct_orders")
 	rec := r.nextExit(t)
 
@@ -107,10 +94,9 @@ func TestASucceededAttemptHandsOverNoLog(t *testing.T) {
 func TestACopyNotCompleteInTimeGoesAsIncomplete(t *testing.T) {
 	b := newBucketRig(t)
 	b.bucket.Break(errors.New("SlowDown"))
-	r := startWith(t, newFakeJobs(), attempts.Config{StoreWait: 300 * time.Millisecond}, attempts.WithLogCopies(b.copies))
+	r := startWith(t, b.jobs, attempts.Config{StoreWait: 300 * time.Millisecond}, attempts.WithLogCopies(b.copies))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	r.next(t)
-	b.print("done\n")
 	r.jobs.set("job-1", ended(0), "done")
 	rec := r.nextExit(t)
 	assert.Equal(t, "s3://acme-logs/continuo/job-1/a-1/dbt-job.log", rec.CustomerLog)
@@ -127,11 +113,97 @@ func TestARunIsRefusedNotReadyWhileTheBucketCannotBeWritten(t *testing.T) {
 		p := b.copies.Problem()
 		return p != nil && strings.Contains(p.Error(), "AccessDenied")
 	}, 5*time.Second, time.Millisecond, "the first check ran and failed")
-	r := startWith(t, newFakeJobs(), attempts.Config{}, attempts.WithLogCopies(b.copies), attempts.WithBucketCheck(b.copies))
+	r := startWith(t, b.jobs, attempts.Config{}, attempts.WithLogCopies(b.copies), attempts.WithBucketCheck(b.copies))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	rec := r.nextExit(t)
 	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
 	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
 	assert.Equal(t, "worker not ready, check log_bucket failed: cannot write to s3://acme-logs/continuo: AccessDenied", rec.PlatformText)
 	assert.Zero(t, r.jobs.creates)
+}
+
+// A failed attempt's failed-log copy is read from the worker's disk, and read
+// from it again after a delivery that broke off: the copy that is stored is
+// whole.
+func TestAFailedCopyIsReadFromTheDiskAgainAfterAFailedDelivery(t *testing.T) {
+	b := newBucketRig(t)
+	r := startWith(t, b.jobs, attempts.Config{StoreWait: 10 * time.Second}, attempts.WithLogCopies(b.copies))
+	r.files.mu.Lock()
+	r.files.failures = 1
+	r.files.mu.Unlock()
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	r.jobs.set("job-1", ended(1), rowDumpLog())
+	rec := r.nextExit(t)
+
+	assert.Equal(t, "logs/a-1.log", rec.LogLocation)
+	r.files.mu.Lock()
+	defer r.files.mu.Unlock()
+	assert.Zero(t, r.files.failures, "the first delivery broke off")
+	assert.True(t, strings.HasPrefix(r.files.logs["a-1"], "Running node fct_customers\n"), "the second delivery read the copy from its start")
+	assert.True(t, strings.HasSuffix(r.files.logs["a-1"], "… 9,995 more rows like these were cut\nFailure in test not_null_customers_email: Got 10000 results"))
+}
+
+// loudLog is about 10 MB of lines of about 1 KB with a run of 10,000 table
+// rows inside, then an error and a result block, as a loud failing model of
+// the after-split benchmark prints them; 1 MB under the race detector, whose
+// regular expressions are many times slower.
+func loudLog(model string) string {
+	size := 10 << 20
+	if raceEnabled {
+		size = 1 << 20
+	}
+	var log strings.Builder
+	rows := false
+	for i := 0; log.Len() < size; i++ {
+		fmt.Fprintf(&log, "%05d %s\n", i, strings.Repeat("shout ", 170))
+		if !rows && log.Len() > size/2 {
+			rows = true
+			for j := range 10000 {
+				fmt.Fprintf(&log, "| %d | customer%d@acme.de | DE |\n", 100000+j, j)
+			}
+		}
+	}
+	fmt.Fprintf(&log, "Runtime Error in model %s: the shout stopped\n", model)
+	log.WriteString(validationresult.SentinelBegin + "\n" + `{"status":"error"}` + "\n" + validationresult.SentinelEnd + "\n")
+	return log.String()
+}
+
+// A worker that starts while it holds 6 Jobs whose containers printed 10 MB
+// each and ended ends all 6, each in one pass over its log: every exit record
+// carries its result block, its last lines and its byte total, names the full
+// log in the bucket as complete, and goes with its failed-log copy, its row
+// dump cut.
+func TestARestartedWorkerEndsSixLoudJobs(t *testing.T) {
+	b := newBucketRig(t)
+	logs := map[string]string{}
+	for i := range 6 {
+		job, att := fmt.Sprintf("job-%d", i), fmt.Sprintf("a-%d", i)
+		logs[att] = loudLog(fmt.Sprintf("loud_model_%d", i))
+		b.jobs.jobs[job] = &fakeJob{held: ports.HeldJob{Name: job, Attempt: att, Intent: uint64(i + 1), CreatedAt: time.Now(),
+			StartTimeout: time.Hour, Deadline: time.Hour}, live: ended(1), log: logs[att]}
+	}
+	r := startWith(t, b.jobs, attempts.Config{StoreWait: time.Minute}, attempts.WithLogCopies(b.copies))
+
+	ended := map[string]attempt.Record{}
+	for len(ended) < 6 {
+		rec := r.nextExit(t)
+		ended[rec.Attempt] = rec
+	}
+	for i := range 6 {
+		att, job := fmt.Sprintf("a-%d", i), fmt.Sprintf("job-%d", i)
+		rec := ended[att]
+		assert.Equal(t, `{"status":"error"}`, rec.ResultBlock, att)
+		assert.True(t, strings.HasSuffix(rec.LastLines, fmt.Sprintf("\nRuntime Error in model loud_model_%d: the shout stopped", i)), att)
+		assert.Equal(t, []attempt.OutputTotal{{Container: "dbt-job", Bytes: uint64(len(logs[att])), Complete: true}}, rec.Output, att)
+		assert.Equal(t, "s3://acme-logs/continuo/"+job+"/"+att+"/dbt-job.log", rec.CustomerLog, att)
+		assert.True(t, rec.CustomerLogComplete, att)
+		assert.Equal(t, "logs/"+att+".log", rec.LogLocation, att)
+		r.files.mu.Lock()
+		assert.Equal(t, 5, strings.Count(r.files.logs[att], "@acme.de"), "%s: the failed-log copy holds 5 rows", att)
+		r.files.mu.Unlock()
+		full, _ := b.bucket.Object(job + "/" + att + "/dbt-job.log")
+		assert.True(t, full == logs[att], "%s: the bucket holds the full log", att)
+		assert.Equal(t, 1, b.jobs.logs.Opens(job+"-0", "dbt-job"), "%s: the log is read once", att)
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/service/bucketlogs"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/carolsimone/continuo/worker/service/ports/logbuckettest"
 	"github.com/carolsimone/continuo/worker/service/ports/logfollowertest"
 	"github.com/carolsimone/continuo/worker/service/ports/spooltest"
@@ -27,18 +28,28 @@ const (
 	key = "job-1/a-1/dbt-job.log"
 )
 
+// rig is the service over the container logs it follows, the customer's
+// bucket, and the worker's two folders of logs: the full logs the bucket
+// cannot take yet (spool) and the failed-log copies (failed).
 type rig struct {
 	logs   *logfollowertest.Fake
 	bucket *logbuckettest.Fake
 	spool  *spooltest.Fake
+	failed *spooltest.Fake
 	s      *bucketlogs.Service
 }
 
 func newRig(t *testing.T) rig {
 	t.Helper()
-	r := rig{logs: logfollowertest.New(), bucket: logbuckettest.NewFake(), spool: spooltest.NewFake()}
+	return newRigOn(t, spooltest.NewFake())
+}
+
+// newRigOn is newRig with failed as the folder of the failed-log copies.
+func newRigOn(t *testing.T, failed *spooltest.Fake) rig {
+	t.Helper()
+	r := rig{logs: logfollowertest.New(), bucket: logbuckettest.NewFake(), spool: spooltest.NewFake(), failed: failed}
 	r.s = bucketlogs.New(bucketlogs.Config{EndWait: 50 * time.Millisecond, RetryWait: 20 * time.Millisecond, CheckEvery: 20 * time.Millisecond},
-		r.logs, r.bucket, r.spool, slog.New(slog.DiscardHandler))
+		r.logs, r.bucket, r.spool, r.failed, slog.New(slog.DiscardHandler))
 	return r
 }
 
@@ -68,10 +79,12 @@ func podWith(inits []attempt.Container, main attempt.Container) attempt.Observat
 	return attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Name: pod, Inits: inits, Main: main}}}
 }
 
-// copied waits for the copy of the container's log, at most a second.
-func (r rig) copied(t *testing.T, container string) (string, bool) {
+// copied waits for the pass over the container's log, which ended, at most
+// half a minute: it answers once the pass is done, and the race detector
+// makes a pass many times slower.
+func (r rig) copied(t *testing.T, container string) ports.FullLog {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	return r.s.Copied(ctx, "a-1", container)
 }
@@ -93,14 +106,13 @@ func TestEachStartedContainerLandsWholeInTheBucketAsItPrints(t *testing.T) {
 	r.logs.Write(pod, "dbt-job", "last line\n")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(ctx, "a-1", "job-1", podWith([]attempt.Container{ended(recipe.StageInContainer, 0)}, ended("dbt-job", 0)))
-	loc, complete := r.copied(t, "dbt-job")
-	assert.Equal(t, "s3://acme-logs/continuo/"+key, loc)
-	assert.True(t, complete)
+	full := r.copied(t, "dbt-job")
+	assert.Equal(t, "s3://acme-logs/continuo/"+key, full.Location)
+	assert.True(t, full.Complete)
 	obj, _ := r.bucket.Object(key)
 	assert.Equal(t, "first line\nlast line\n", obj)
 
-	loc, _ = r.copied(t, recipe.StageInContainer)
-	assert.Empty(t, loc, "the stage-in step has no copy")
+	assert.Empty(t, r.copied(t, recipe.StageInContainer).Location, "the stage-in step has no copy")
 }
 
 // A followed log that ends before a read shows its container ended is opened
@@ -114,8 +126,10 @@ func TestALogThatEndsEarlyIsOpenedAgainPastWhatWasRead(t *testing.T) {
 		"the log opened again goes on past the bytes written")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
-	_, complete := r.copied(t, "dbt-job")
-	assert.True(t, complete)
+	full := r.copied(t, "dbt-job")
+	assert.True(t, full.Complete)
+	assert.Equal(t, "one\ntwo", full.Printed.LastLines, "the pass goes on past the bytes read too")
+	assert.Equal(t, uint64(len("one\ntwo\n")), full.Printed.Bytes)
 	obj, _ := r.bucket.Object(key)
 	assert.Equal(t, "one\ntwo\n", obj)
 }
@@ -133,9 +147,9 @@ func TestABucketThatRefusesWritesKeepsTheLogOnDiskUntilItTakesThem(t *testing.T)
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
 
-	loc, complete := r.copied(t, "dbt-job")
-	assert.Equal(t, "s3://acme-logs/continuo/"+key, loc)
-	assert.False(t, complete, "the bucket holds no copy")
+	full := r.copied(t, "dbt-job")
+	assert.Equal(t, "s3://acme-logs/continuo/"+key, full.Location)
+	assert.False(t, full.Complete, "the bucket holds no copy")
 	assert.True(t, r.spool.Holds(key), "the worker's disk holds it")
 	result := r.s.Result()
 	assert.Equal(t, model.WorkerCheckLogBucket, result.Check)
@@ -208,15 +222,25 @@ func TestACopyTheLoopSendsWhileTheRecordWaitsIsComplete(t *testing.T) {
 	r.logs.Write(pod, "dbt-job", "line\n")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
-	require.Eventually(t, func() bool { return r.spool.Holds(key) }, wait, time.Millisecond)
+	require.Eventually(t, func() bool { return onDisk(r.spool, key) }, wait, time.Millisecond, "the disk copy is complete")
 	r.bucket.Mend()
 	r.run(t)
 	for range 20 {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		_, complete := r.s.Copied(ctx, "a-1", "dbt-job")
+		full := r.s.Copied(ctx, "a-1", "dbt-job")
 		cancel()
-		require.True(t, complete, "the copy lands whole, whichever upload sends it")
+		require.True(t, full.Complete, "the copy lands whole, whichever upload sends it")
 	}
+}
+
+// onDisk reports whether spool holds a complete copy of key.
+func onDisk(spool *spooltest.Fake, key string) bool {
+	body, err := spool.Open(key)
+	if err != nil {
+		return false
+	}
+	_ = body.Close()
+	return true
 }
 
 // A disk copy a worker left when it stopped goes to the bucket when the
@@ -264,9 +288,10 @@ func TestCopiedWaitsOnlyAsLongAsItsContext(t *testing.T) {
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	loc, complete := r.s.Copied(ctx, "a-1", "dbt-job")
-	assert.Equal(t, "s3://acme-logs/continuo/"+key, loc)
-	assert.False(t, complete)
+	full := r.s.Copied(ctx, "a-1", "dbt-job")
+	assert.Equal(t, "s3://acme-logs/continuo/"+key, full.Location)
+	assert.False(t, full.Complete)
+	assert.False(t, full.Whole)
 }
 
 // A log that is gone before a read showed its container ended (its pod was
@@ -278,8 +303,9 @@ func TestALogGoneEarlyLandsIncomplete(t *testing.T) {
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
 	require.Eventually(t, func() bool { return r.bucket.Writing(key) > 0 }, wait, time.Millisecond)
 	r.logs.Gone(pod, "dbt-job")
-	_, complete := r.copied(t, "dbt-job")
-	assert.False(t, complete)
+	full := r.copied(t, "dbt-job")
+	assert.False(t, full.Complete)
+	assert.False(t, full.Whole)
 	obj, ok := r.bucket.Object(key)
 	assert.True(t, ok, "what was read lands")
 	assert.True(t, strings.HasPrefix(obj, "first line\n"))
@@ -309,8 +335,9 @@ func TestALogRotatedBeforeItIsOpenedAgainEndsTheCopyIncomplete(t *testing.T) {
 			r.logs.Rotate(pod, "dbt-job", rotated)
 			r.logs.Close(pod, "dbt-job")
 			r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
-			_, complete := r.copied(t, "dbt-job")
-			assert.False(t, complete)
+			full := r.copied(t, "dbt-job")
+			assert.False(t, full.Complete)
+			assert.Equal(t, uint64(len("first\n")), full.Printed.Bytes, "the facts are those of the bytes copied")
 			obj, ok := r.bucket.Object(key)
 			require.True(t, ok)
 			assert.Equal(t, "first\n", obj, "the copy holds no byte of the newer file")

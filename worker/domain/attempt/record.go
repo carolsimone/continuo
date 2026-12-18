@@ -10,8 +10,6 @@ import (
 	"unicode/utf8"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
-	"github.com/carolsimone/continuo/pkg/rowdump"
-	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 )
 
@@ -46,11 +44,15 @@ type Record struct {
 	// CustomerLogComplete whether that copy is complete there.
 	CustomerLog         string
 	CustomerLogComplete bool
-	// ResultBlock and LastLines are what Printed returns for the main
-	// container's log.
-	ResultBlock  string
-	LastLines    string
-	JobSucceeded bool
+	// ResultBlock and LastLines are what the pass over the main container's
+	// log found (Printed).
+	ResultBlock string
+	// ResultBlockBytes is the size of a result block of the main container
+	// too large for the pass to hold (Printed.ResultBlockBytes), which
+	// Bounded notes and clears: it is no part of the sealed record.
+	ResultBlockBytes int
+	LastLines        string
+	JobSucceeded     bool
 	// Files says what became of each file the recipe names: each input the
 	// stage-in step reported on, then each output but an optional one the
 	// containers did not write.
@@ -72,6 +74,10 @@ type ContainerEnd struct {
 	// ResultBlock is the text an init container printed between the result
 	// block markers; the main container's is the record's ResultBlock.
 	ResultBlock string
+	// ResultBlockBytes is the size of an init container's result block too
+	// large for the pass over its log to hold, which Bounded notes and
+	// clears: it is no part of the sealed record.
+	ResultBlockBytes int
 }
 
 // OutputTotal is how many bytes of output a container wrote, and whether all
@@ -156,14 +162,16 @@ func keepEnd(s string, n int) string {
 // Bounded returns r within the budgets: the platform text and each
 // container's message keep their start within MaxPlatformTextBytes and
 // MaxContainerMessageBytes; a main container's result block over
-// MaxResultBlockBytes is left out, the platform text saying so and how large
+// MaxResultBlockBytes, or one the pass over its log could not hold
+// (ResultBlockBytes), is left out, the platform text saying so and how large
 // it was (the whole block stays in the attempt's log); and the init
 // containers' result blocks are kept, in the order the containers run, while
 // together they fit what the main container's block leaves of
-// MaxResultBlocksBytes, each one that does not fit left out, the platform
-// text naming its container. A main container's end carries no result
-// block, and each file's detail keeps its start within MaxFileDetailBytes.
-// Printed bounds the last lines.
+// MaxResultBlocksBytes, each one that does not fit, or that the pass could
+// not hold, left out, the platform text naming its container. A main
+// container's end carries no result block, each file's detail keeps its
+// start within MaxFileDetailBytes, and no ResultBlockBytes is left set. The
+// pass over a log bounds the last lines (Printed).
 func (r Record) Bounded() Record {
 	r.PlatformText = keepStart(r.PlatformText, MaxPlatformTextBytes)
 	if r.Files != nil {
@@ -176,10 +184,15 @@ func (r Record) Bounded() Record {
 	}
 	var notes []string
 	r.ResultBlock = strings.ToValidUTF8(r.ResultBlock, "\ufffd")
-	if TextCost(r.ResultBlock) > MaxResultBlockBytes {
-		notes = append(notes, fmt.Sprintf("the result block was %d bytes, more than an exit record carries; the attempt's log holds it", len(r.ResultBlock)))
+	switch {
+	case r.ResultBlockBytes > 0:
+		notes = append(notes, blockLeftOut(r.ResultBlockBytes))
+		r.ResultBlock = ""
+	case TextCost(r.ResultBlock) > MaxResultBlockBytes:
+		notes = append(notes, blockLeftOut(len(r.ResultBlock)))
 		r.ResultBlock = ""
 	}
+	r.ResultBlockBytes = 0
 	if r.Containers != nil {
 		ends := make([]ContainerEnd, len(r.Containers))
 		initBudget := MaxResultBlocksBytes - TextCost(r.ResultBlock)
@@ -189,13 +202,16 @@ func (r Record) Bounded() Record {
 			switch cost := TextCost(c.ResultBlock); {
 			case !c.Init:
 				c.ResultBlock = ""
+			case c.ResultBlockBytes > 0:
+				notes = append(notes, initBlockLeftOut(c.Name, c.ResultBlockBytes))
+				c.ResultBlock = ""
 			case cost > initBudget:
-				notes = append(notes, fmt.Sprintf("the result block of init container %s was %d bytes, more than an exit record carries",
-					c.Name, len(c.ResultBlock)))
+				notes = append(notes, initBlockLeftOut(c.Name, len(c.ResultBlock)))
 				c.ResultBlock = ""
 			default:
 				initBudget -= cost
 			}
+			c.ResultBlockBytes = 0
 			ends[i] = c
 		}
 		r.Containers = ends
@@ -208,6 +224,18 @@ func (r Record) Bounded() Record {
 		}
 	}
 	return r
+}
+
+// blockLeftOut is the note of a main container's result block of size bytes
+// that the record leaves out.
+func blockLeftOut(size int) string {
+	return fmt.Sprintf("the result block was %d bytes, more than an exit record carries; the attempt's log holds it", size)
+}
+
+// initBlockLeftOut is the note of an init container's result block of size
+// bytes that the record leaves out.
+func initBlockLeftOut(container string, size int) string {
+	return fmt.Sprintf("the result block of init container %s was %d bytes, more than an exit record carries", container, size)
 }
 
 // ContainerEnds returns every container of the pod that decides the
@@ -236,16 +264,13 @@ func endOf(c Container, init bool) ContainerEnd {
 		Reason: c.Reason, Message: c.Message, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt}
 }
 
-// Printed returns what a container's log carries for the record: the text
-// between the result block markers (pkg/validationresult), and the last
-// workerprotocol.ExitTailLines lines of the rest, once every long run of rows
-// in it was cut to its first rows and a count line (pkg/rowdump), within
-// MaxLastLinesBytes (TextCost): lines from the start of the tail are
-// dropped, and a last line over the budget keeps its end. The row-dump cut
-// never cuts an error line; the budget drops the oldest lines first.
-func Printed(log string) (resultBlock, lastLines string) {
-	clean, block := validationresult.Split(log)
-	lines := strings.Split(strings.TrimRight(rowdump.Cut(clean), "\n"), "\n")
+// lastLines returns the last lines of text, which holds no row dump and no
+// result block and ends in no line ending: its last
+// workerprotocol.ExitTailLines lines within MaxLastLinesBytes (TextCost),
+// lines from the start of the tail dropped first, and a last line over the
+// budget keeping its end.
+func lastLines(text string) string {
+	lines := strings.Split(text, "\n")
 	if len(lines) > workerprotocol.ExitTailLines {
 		lines = lines[len(lines)-workerprotocol.ExitTailLines:]
 	}
@@ -254,7 +279,7 @@ func Printed(log string) (resultBlock, lastLines string) {
 		lines = lines[1:]
 		last = strings.Join(lines, "\n")
 	}
-	return block, keepEnd(last, MaxLastLinesBytes)
+	return keepEnd(last, MaxLastLinesBytes)
 }
 
 // Sealed returns r with its digest: a SHA-256 of everything the record says,

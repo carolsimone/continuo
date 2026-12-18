@@ -94,7 +94,7 @@ func TestStageInStagesEachInputAndSaysWhatBecameOfIt(t *testing.T) {
 		{File: "parse-cache", State: pkgmodel.WorkerFileStateStaged},
 		{File: "overlay", State: pkgmodel.WorkerFileStateAbsent},
 		{File: "retried", State: pkgmodel.WorkerFileStateStaged},
-	}, attempt.PrintedFiles(out.String()))
+	}, printedFiles(t, out.String()))
 }
 
 // A required input that cannot be staged fails the step, so the recipe's
@@ -107,7 +107,7 @@ func TestStageInFailsOnARequiredInputItCouldNotStage(t *testing.T) {
 	var out bytes.Buffer
 	err := stage.In(context.Background(), &out)
 	require.ErrorContains(t, err, "compiled-sql")
-	ends := attempt.PrintedFiles(out.String())
+	ends := printedFiles(t, out.String())
 	require.Len(t, ends, 2)
 	assert.Equal(t, pkgmodel.WorkerFileStateFailed, ends[0].State)
 	assert.Contains(t, ends[0].Detail, "only a pod of Job x may use its links")
@@ -126,7 +126,7 @@ func TestStageInPrintsAnInputThatDoesNotMatchItsStampAsRefused(t *testing.T) {
 	require.NoError(t, stage.In(context.Background(), &out), "an optional input that does not match is left out")
 	_, err := os.Stat(filepath.Join(dir, "partial_parse.msgpack"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
-	ends := attempt.PrintedFiles(out.String())
+	ends := printedFiles(t, out.String())
 	require.Len(t, ends, 2)
 	assert.Equal(t, pkgmodel.WorkerFileStateRefused, ends[0].State)
 	assert.Contains(t, ends[0].Detail, "the input does not match its stamp")
@@ -135,7 +135,7 @@ func TestStageInPrintsAnInputThatDoesNotMatchItsStampAsRefused(t *testing.T) {
 	setup(t, []stage.File{{ID: "candidate", URL: "changed", Path: "compiled.sql"}})
 	out.Reset()
 	require.ErrorContains(t, stage.In(context.Background(), &out), "candidate")
-	ends = attempt.PrintedFiles(out.String())
+	ends = printedFiles(t, out.String())
 	require.Len(t, ends, 1)
 	assert.Equal(t, pkgmodel.WorkerFileStateRefused, ends[0].State)
 }
@@ -150,7 +150,7 @@ func TestStageOutHandsOverEachOutputAndNamesTheOnesNotWritten(t *testing.T) {
 	require.NoError(t, stage.Out(context.Background(), &out))
 
 	assert.Equal(t, map[string]string{"manifest": "{}"}, p.got)
-	ends := attempt.PrintedFiles(out.String())
+	ends := printedFiles(t, out.String())
 	require.Len(t, ends, 1)
 	assert.Equal(t, "extras", ends[0].File)
 	assert.True(t, ends[0].Output)
@@ -162,4 +162,12 @@ func TestAStepWithNoListOfFilesFails(t *testing.T) {
 	t.Setenv(stage.Env, "")
 	require.Error(t, stage.In(context.Background(), io.Discard))
 	require.Error(t, stage.Out(context.Background(), io.Discard))
+}
+
+// printedFiles reads the files a stage step's log says what became of.
+func printedFiles(t *testing.T, log string) []attempt.FileEnd {
+	t.Helper()
+	files, err := attempt.PrintedFiles(strings.NewReader(log))
+	require.NoError(t, err)
+	return files
 }
