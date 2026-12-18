@@ -151,16 +151,18 @@ func TestTheAdapterKeepsTheReadContract(t *testing.T) {
 // noLogStore takes every log and stores none.
 type noLogStore struct{}
 
-func (noLogStore) DeliverLog(context.Context, string, string) (string, string, error) {
+func (noLogStore) DeliverLog(context.Context, string, io.Reader) (string, string, error) {
 	return "", "", nil
 }
 
 // One attempt, from its Run to its sealed exit record, sends the API server
 // these requests, the attempt owner over the adapter: the Job's creation, one
 // live read of the Job and its pods once the watch's copy shows the attempt
-// ended, one log read of each container that ran (the main container, the
-// mask-setup step and the stage-in step; no kubelet runs here, so the API
-// server answers each with an error), and the note that seals the record. Each change of the Job or its
+// ended, one log read of the stage-in step, for what became of each input
+// (no kubelet runs here, so the API server answers it with an error; the
+// recipe's own containers are read by their passes as they print, which this
+// owner, given no bucket logs service, does not run), and the note that seals
+// the record. Each change of the Job or its
 // pod in between is read from the watch's copy. The record is sealed once the
 // pod succeeded, before the Job's Complete condition, which the Job
 // controller would set a moment later.
@@ -187,7 +189,7 @@ func TestOneAttemptSendsTheseRequests(t *testing.T) {
 	require.NotNil(t, ended.Exit)
 	assert.Equal(t, pkgmodel.WorkerEndingNone, ended.Exit.Ending)
 	assert.False(t, ended.Exit.JobSucceeded, "the Job's Complete condition is not set yet")
-	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 1, "list pods": 1, "get pods/log": 3, "patch jobs": 1},
+	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 1, "list pods": 1, "get pods/log": 1, "patch jobs": 1},
 		f.requests.counted())
 }
 
@@ -264,7 +266,9 @@ func TestReadsListAJobsPodsByName(t *testing.T) {
 	f.requests.reset()
 	// No kubelet runs here to serve the log, so the read's result tells
 	// nothing; the request it sends names the pod.
-	_, _, _ = f.jobs.ReadLog(ctx, job.Name, "main")
+	if log, err := f.jobs.ReadLog(ctx, job.Name, "main"); err == nil {
+		_ = log.Close()
+	}
 	assert.Equal(t, []string{"/api/v1/namespaces/" + f.settings.Namespace + "/pods/" + job.Name + "-a/log"}, f.requests.paths(),
 		"the log read is the first pod's by name, found in the watch's copy")
 }

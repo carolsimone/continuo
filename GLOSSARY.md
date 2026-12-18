@@ -306,6 +306,10 @@ _Avoid_: redaction (the markers continuo puts over credentials and email address
 A tenant's own object storage, in its own cloud, where its worker keeps every full log.
 _Avoid_: log bucket, tenant bucket
 
+**Full log**:
+Everything one container of an attempt prints, masked, which the worker keeps in the customer bucket.
+_Avoid_: bucket copy, customer's copy, full-log copy
+
 **Failed-log copy**:
 continuo's own copy of the full log of a failed attempt, or of a failed node of a release check's leg, masked and with its row dumps cut, kept so remediation can learn from it.
 _Avoid_: error log, log excerpt (say failure line for the one line a failure precedent keeps), debug log

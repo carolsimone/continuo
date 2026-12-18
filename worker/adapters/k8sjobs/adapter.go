@@ -367,29 +367,27 @@ func (j *Jobs) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
-// ReadLog reads the log of the container of the name, init or main, of the
+// ReadLog opens the log of the container of the name, init or main, of the
 // Job's first pod by name, which it finds in the watch's copy, or lists live
-// when the copy holds none; a Job with no pod has none.
-func (j *Jobs) ReadLog(ctx context.Context, name, container string) (string, bool, error) {
+// when the copy holds none, as a stream the caller reads as it goes; a Job
+// with no pod has an empty log.
+func (j *Jobs) ReadLog(ctx context.Context, name, container string) (io.ReadCloser, error) {
 	pods, ok := j.copiedPods(name)
 	if !ok || len(pods) == 0 {
 		var err error
-		if pods, err = j.podsOf(ctx, name); err != nil || len(pods) == 0 {
-			return "", err == nil, err
+		if pods, err = j.podsOf(ctx, name); err != nil {
+			return nil, err
+		}
+		if len(pods) == 0 {
+			return io.NopCloser(strings.NewReader("")), nil
 		}
 	}
-	pod := pods[0]
-	stream, err := j.clientset.CoreV1().Pods(j.settings.Namespace).GetLogs(pod.Name,
+	stream, err := j.clientset.CoreV1().Pods(j.settings.Namespace).GetLogs(pods[0].Name,
 		&corev1.PodLogOptions{Container: container}).Stream(ctx)
 	if err != nil {
-		return "", false, fmt.Errorf("read the log of container %s of pod %s: %w", container, pod.Name, err)
+		return nil, fmt.Errorf("read the log of container %s of pod %s: %w", container, pods[0].Name, err)
 	}
-	defer func() { _ = stream.Close() }()
-	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, stream); err != nil {
-		return strings.TrimRight(buf.String(), "\n"), false, nil
-	}
-	return strings.TrimRight(buf.String(), "\n"), true, nil
+	return stream, nil
 }
 
 // Judge notes on the Job what the worker judged of the attempt.
@@ -622,7 +620,8 @@ func recordToJSON(r attempt.Record) recordJSON {
 		LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest, CustomerLog: r.CustomerLog,
 		CustomerLogComplete: r.CustomerLogComplete}
 	for _, c := range r.Containers {
-		out.Containers = append(out.Containers, containerJSON(c))
+		out.Containers = append(out.Containers, containerJSON{Name: c.Name, Init: c.Init, Terminated: c.Terminated, ExitCode: c.ExitCode,
+			Reason: c.Reason, Message: c.Message, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, ResultBlock: c.ResultBlock})
 	}
 	for _, f := range r.Files {
 		out.Files = append(out.Files, fileJSON{File: f.File, Output: f.Output, State: string(f.State), Detail: f.Detail, Location: f.Location})
@@ -639,7 +638,9 @@ func (r recordJSON) toDomain() attempt.Record {
 		ResultBlock: r.ResultBlock, LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest,
 		CustomerLog: r.CustomerLog, CustomerLogComplete: r.CustomerLogComplete}
 	for _, c := range r.Containers {
-		out.Containers = append(out.Containers, attempt.ContainerEnd(c))
+		out.Containers = append(out.Containers, attempt.ContainerEnd{Name: c.Name, Init: c.Init, Terminated: c.Terminated,
+			ExitCode: c.ExitCode, Reason: c.Reason, Message: c.Message, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt,
+			ResultBlock: c.ResultBlock})
 	}
 	for _, f := range r.Files {
 		out.Files = append(out.Files, attempt.FileEnd{File: f.File, Output: f.Output, State: pkgmodel.WorkerFileState(f.State),

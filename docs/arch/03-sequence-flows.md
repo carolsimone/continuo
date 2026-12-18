@@ -1878,7 +1878,7 @@ Step by step:
 4. The worker follows the Job from the watch's copy, on each change and every 5 seconds, with no request to the API server, and reads it live before a step that cannot be undone.
    It reports the main container's start, which execution-controller reports as `running`.
    A start error, the start timeout or the deadline, once a live read shows it too, make the worker delete the Job and keep the word it judged.
-5. While the containers print, the worker writes each one's full log into the customer's bucket ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, continuo's copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), reads each init container's log for the result block it printed and the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
+5. While the containers print, the worker writes each one's full log into the customer's bucket, in one pass that also finds what the exit record carries of the log and writes its failed-log copy on the worker's disk ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, the failed-log copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), takes the result block each init container printed from the pass over its log and reads the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
    A late-binding seed load the record shows succeeded, whose dependents check names objects an operator acknowledged, has those objects dropped by a dependents drop the same worker runs: the record's transaction stores the record, writes the drop's try and its Run intent, and holds the load's report back until the drop's exit record arrives or 55 seconds pass (`model.Deployment.DependentsDropDue`, `workerreports.Service.SettleOverdueDrops`).
 7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
@@ -2081,7 +2081,7 @@ Step by step:
 ## 22. A Running Node's Output Reaches a Viewer
 
 While a node runs, the worker sends what each of its containers prints, and a person on the node's page or in the run's view sees each line within a second.
-The output passes through a Redis buffer that only viewers read; neither the customer's copy of a log nor continuo's copy of a failed attempt's log depends on it.
+The output passes through a Redis buffer that only viewers read; neither the full log in the customer's bucket nor a failed attempt's failed-log copy depends on it.
 
 ```mermaid
 sequenceDiagram

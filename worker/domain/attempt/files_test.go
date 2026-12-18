@@ -1,8 +1,11 @@
 package attempt_test
 
 import (
+	"errors"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
@@ -24,14 +27,36 @@ func TestTheFilesAStepPrintedAreReadBackFromItsLog(t *testing.T) {
 		attempt.StageLine(attempt.FileEnd{File: "x", State: "lost"}),
 		`continuo-file x in staged unquoted`,
 	}, "\n")
-	assert.Equal(t, []attempt.FileEnd{staged, absent}, attempt.PrintedFiles(log),
+	assert.Equal(t, []attempt.FileEnd{staged, absent}, printedFiles(t, log),
 		"a line that does not parse, names no file or holds a word outside worker_file_state is left out")
-	assert.Empty(t, attempt.PrintedFiles("dbt ran\n"))
+	assert.Empty(t, printedFiles(t, "dbt ran\n"))
 
 	odd := attempt.FileEnd{File: "manifest", Output: true, State: pkgmodel.WorkerFileStateMissing,
 		Detail: "the worker answered 503 Service Unavailable: \"busy\"\nretry"}
-	assert.Equal(t, []attempt.FileEnd{odd}, attempt.PrintedFiles(attempt.StageLine(odd)+"\r\n"),
+	assert.Equal(t, []attempt.FileEnd{odd}, printedFiles(t, attempt.StageLine(odd)+"\r\n"),
 		"a detail with quotes and line breaks survives its line")
+}
+
+// printedFiles reads the files a stage step's log says what became of.
+func printedFiles(t *testing.T, log string) []attempt.FileEnd {
+	t.Helper()
+	files, err := attempt.PrintedFiles(strings.NewReader(log))
+	require.NoError(t, err)
+	return files
+}
+
+// A stage step's log is read line by line: a line longer than a stage step
+// prints for a file is skipped, and the lines after it are read; a read that
+// fails returns the files read before it.
+func TestAStageStepsLogIsReadLineByLine(t *testing.T) {
+	staged := attempt.FileEnd{File: "parse-cache", State: pkgmodel.WorkerFileStateStaged}
+	log := strings.Repeat("x", 200<<10) + "\n" + attempt.StageLine(staged) + "\n"
+	assert.Equal(t, []attempt.FileEnd{staged}, printedFiles(t, log))
+
+	broken := io.MultiReader(strings.NewReader(attempt.StageLine(staged)+"\n"), iotest.ErrReader(errors.New("connection reset")))
+	files, err := attempt.PrintedFiles(broken)
+	assert.ErrorContains(t, err, "connection reset")
+	assert.Equal(t, []attempt.FileEnd{staged}, files)
 }
 
 // A file's detail keeps its start within the record's budget, and the digest

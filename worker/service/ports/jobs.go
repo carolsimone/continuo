@@ -54,9 +54,12 @@ type Jobs interface {
 	ObserveLive(ctx context.Context, name string) (attempt.Observation, error)
 	// Delete deletes the Job and, before it goes, every pod of it.
 	Delete(ctx context.Context, name string) error
-	// ReadLog reads the log of the container of the name, init or main, of
-	// the Job's pod; complete is false when some of it could not be read.
-	ReadLog(ctx context.Context, name, container string) (log string, complete bool, err error)
+	// ReadLog opens the log of the container of the name, init or main, of
+	// the Job's pod, which the caller reads as it goes and closes; a Job with
+	// no pod has an empty log. The worker reads only its own stage steps'
+	// logs this way: every container of the recipe has its pass
+	// (LogCopies).
+	ReadLog(ctx context.Context, name, container string) (io.ReadCloser, error)
 	// Judge notes on the Job how the worker judged the attempt it is about to
 	// end by deleting the Job.
 	Judge(ctx context.Context, name string, j attempt.Judged) error
@@ -226,12 +229,13 @@ type OutputSpool interface {
 	Attempts() ([]string, error)
 }
 
-// Logs hands execution-controller the log of an attempt that ended.
+// Logs hands execution-controller the failed-log copy of an attempt that
+// ended.
 type Logs interface {
-	// DeliverLog hands over the log of attempt and returns where
-	// execution-controller stored it (empty for an empty log), or its
-	// refusal; an error is a delivery to try again.
-	DeliverLog(ctx context.Context, attempt, log string) (location, refused string, err error)
+	// DeliverLog hands over the failed-log copy of attempt, read from log as
+	// it is sent, and returns where execution-controller stored it, or its
+	// refusal; an error is a delivery to try again, with log opened again.
+	DeliverLog(ctx context.Context, attempt string, log io.Reader) (location, refused string, err error)
 }
 
 // ErrFileAbsent is the error, wrapped, of an input no file is stored for.

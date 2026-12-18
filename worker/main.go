@@ -52,6 +52,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
 	"github.com/carolsimone/continuo/worker/adapters/k8ssettings"
 	"github.com/carolsimone/continuo/worker/adapters/logbucket"
+	"github.com/carolsimone/continuo/worker/adapters/memlimit"
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/adapters/netcheck"
 	"github.com/carolsimone/continuo/worker/adapters/stage"
@@ -88,6 +89,15 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("Starting worker component", "worker", cfg.WorkerID, "execution_controller", cfg.ExecutionControllerAddr, "proxy", cfg.Proxy)
+	// Go's soft memory limit: 90% of the container's memory limit, so Go
+	// frees memory before Kubernetes kills the worker for it. A GOMEMLIMIT
+	// the operator sets wins.
+	limit, err := memlimit.Decide(os.DirFS(memlimit.Root), os.Getenv("GOMEMLIMIT"))
+	if err != nil {
+		logger.Error("Failed to read the container's memory limit", "error", err)
+		os.Exit(1)
+	}
+	memlimit.Apply(limit, logger)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -215,7 +225,15 @@ func main() {
 		logger.Error("Failed to prepare the log spool", "error", err)
 		os.Exit(1)
 	}
-	copies := bucketlogs.New(bucketlogs.Config{}, jobs, bucket, logSpool, logger)
+	// The failed-log copy of each log the worker follows waits on its disk
+	// until its attempt's exit record is sealed, so a failed attempt's copy
+	// goes to execution-controller from the disk, never whole from memory.
+	failedLogs, err := diskspool.New(filepath.Join(cfg.FileDir, "failed-logs"))
+	if err != nil {
+		logger.Error("Failed to prepare the folder of the failed-log copies", "error", err)
+		os.Exit(1)
+	}
+	copies := bucketlogs.New(bucketlogs.Config{}, jobs, bucket, logSpool, failedLogs, logger)
 	lifecycleManager.Go(func() { copies.Run(ctx) })
 	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckLogBucket), time.Second, func(context.Context) error { return copies.Problem() })
 	// The start-up checks: the worker's Kubernetes permissions, continuo's

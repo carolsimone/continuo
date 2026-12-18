@@ -25,7 +25,7 @@ import (
 func newBucket(t *testing.T, bucket *logbuckettest.Fake) *bucketlogs.Service {
 	t.Helper()
 	s := bucketlogs.New(bucketlogs.Config{CheckEvery: 10 * time.Millisecond, RetryWait: 10 * time.Millisecond},
-		logfollowertest.New(), bucket, spooltest.NewFake(), slog.New(slog.DiscardHandler))
+		logfollowertest.New(), bucket, spooltest.NewFake(), spooltest.NewFake(), slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()

@@ -668,9 +668,10 @@ worker:
   # request of the worker to its cluster's API server waits for: at most
   # kubeClientQPS requests a second (1 to 1000) and kubeClientBurst at once
   # (1 to 2000, at least kubeClientQPS: a burst below the QPS fails the
-  # render). One attempt sends about 14 requests: its Job's creation, the log
+  # render). One attempt sends about 12 requests: its Job's creation, the log
   # follows of its containers, the live reads before each step that cannot be
-  # undone, the log reads at its end, its seal and its deletion. With short
+  # undone, its stage-in step's log read at its end, its seal and its
+  # deletion. With short
   # Jobs, keep kubeClientQPS at least 1.5 times jobCapacity. Each request is
   # load on the cluster's API server, and the workers that share one cluster
   # add up there. The worker reads both at start, so a change applies with
@@ -682,7 +683,13 @@ worker:
   # Service. Must differ from every component's httpPort, grpcPort and the
   # metrics port.
   port: 50057
-  # Empty: requests 50m / 64Mi, limits 500m / 256Mi.
+  # Empty: requests 50m / 64Mi, limits 500m / 256Mi. The worker reads each
+  # container's log once as it prints, holding some tens of KiB per container
+  # (about 4.5 MiB at most, for lines over 1 MiB), and uploads it in parts: a
+  # container that prints more than 8 MiB holds one 8 MiB part in the worker's
+  # memory while it prints, one that prints less about what it printed. Raise
+  # the memory limit for a worker that runs many loud Jobs at once. The worker
+  # sets Go's soft memory limit to 90% of the limit set here.
   resources: {}
   # The files the worker's Jobs read and write go through the worker, so no
   # Job pod needs continuo's storage keys for them. Each Job whose recipe names inputs
@@ -712,7 +719,9 @@ worker:
     # at once, from 1 to 256 (WORKER_FILE_STREAMS).
     streams: 8
     # The size limit of the worker's file folder, an emptyDir that holds the
-    # copies, the buffered inputs and the outputs waiting to be handed on:
+    # copies, the buffered inputs, the outputs waiting to be handed on, and,
+    # until each attempt's exit record is sealed, the failed-log copy of each
+    # container log the worker reads (about the size of the log):
     # larger than cacheBytes and bufferBytes together (the copies kept and
     # the ones being written stay within the one, the buffers within the
     # other) by room for the outputs and for a replaced copy a pod still

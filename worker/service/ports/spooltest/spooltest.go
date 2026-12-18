@@ -96,12 +96,25 @@ func read(t *testing.T, s ports.LogSpool, key string) string {
 	return string(data)
 }
 
-// Fake is the worker's disk in memory.
+// Fake is the worker's disk in memory. Break makes it refuse every copy, as a
+// full disk does, until Mend; the test of the real disk may run as root, which
+// no folder's permissions stop, so only the fake shows it.
 type Fake struct {
 	mu       sync.Mutex
 	complete map[string][]byte
 	partial  map[string]*fakeFile
+	broken   error
 }
+
+// Break makes every Create and every write of a copy fail with err.
+func (f *Fake) Break(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broken = err
+}
+
+// Mend undoes Break.
+func (f *Fake) Mend() { f.Break(nil) }
 
 var _ ports.LogSpool = (*Fake)(nil)
 
@@ -121,6 +134,9 @@ func (f *Fake) Holds(key string) bool {
 func (f *Fake) Create(key string) (ports.SpoolFile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.broken != nil {
+		return nil, f.broken
+	}
 	file := &fakeFile{f: f, key: key}
 	f.partial[key] = file
 	return file, nil
@@ -170,6 +186,9 @@ func (w *fakeFile) Write(p []byte) (int, error) {
 	defer w.f.mu.Unlock()
 	if w.f.partial[w.key] != w {
 		return 0, errors.New("the copy is no longer written")
+	}
+	if w.f.broken != nil {
+		return 0, w.f.broken
 	}
 	return w.buf.Write(p)
 }

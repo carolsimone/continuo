@@ -77,7 +77,7 @@ func (s *store) put(file string, body []byte, version string) {
 	s.stored[file], s.version[file] = body, version
 }
 
-func (s *store) DeliverLog(context.Context, string, string) (string, string, error) {
+func (s *store) DeliverLog(context.Context, string, io.Reader) (string, string, error) {
 	return "", "", nil
 }
 
@@ -570,7 +570,7 @@ func TestALogTakesATransfer(t *testing.T) {
 	require.Eventually(t, func() bool { return f.store.inFlight.Load() == 1 }, 5*time.Second, time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	_, _, err := f.svc.DeliverLog(ctx, "a", "log")
+	_, _, err := f.svc.DeliverLog(ctx, "a", strings.NewReader("log"))
 	require.ErrorIs(t, err, ports.ErrFileUnavailable, "the log waits for the one transfer, held by the input")
 	close(f.store.hold)
 }

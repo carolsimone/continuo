@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -111,7 +112,7 @@ func TestTheConnectorDeliversALogOnItsConnection(t *testing.T) {
 	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4)}
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		connector.WithAttempts(att))
-	_, _, err := h.conn.DeliverLog(context.Background(), "a-1", "log")
+	_, _, err := h.conn.DeliverLog(context.Background(), "a-1", strings.NewReader("log"))
 	assert.Error(t, err, "no connection is open")
 
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
@@ -119,7 +120,7 @@ func TestTheConnectorDeliversALogOnItsConnection(t *testing.T) {
 	run(t, h)
 	recvHello(t, s)
 	require.Eventually(t, func() bool {
-		location, _, err := h.conn.DeliverLog(context.Background(), "a-1", "Running with dbt")
+		location, _, err := h.conn.DeliverLog(context.Background(), "a-1", strings.NewReader("Running with dbt"))
 		return err == nil && location == "logs/a-1.log"
 	}, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, "Running with dbt", s.delivered("a-1"))
