@@ -27,6 +27,7 @@
 package bucketlogs
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -613,11 +614,16 @@ func (f *firstError) Write(p []byte) (int, error) {
 
 // passFile is one pass over a container's log from its first byte: the
 // attempt.Pass, and the file of its failed-log copy, nil when the disk
-// refused it.
+// refused it, which the pass writes through buffered, a line at a time.
 type passFile struct {
-	pass *attempt.Pass
-	file ports.SpoolFile
+	pass     *attempt.Pass
+	file     ports.SpoolFile
+	buffered *bufio.Writer
 }
+
+// failedCopyBuffer is how much of the failed-log copy a pass gathers before
+// it writes to the disk.
+const failedCopyBuffer = 32 << 10
 
 // startPass starts a pass over cp's container's log from its first byte,
 // whose failed-log copy replaces any the failed folder holds of the log. A
@@ -629,7 +635,8 @@ func (s *Service) startPass(cp *copyOf) *passFile {
 			"location", s.bucket.Location(cp.key), "error", err)
 		return &passFile{pass: attempt.NewPass(io.Discard)}
 	}
-	return &passFile{pass: attempt.NewPass(f), file: f}
+	buffered := bufio.NewWriterSize(f, failedCopyBuffer)
+	return &passFile{pass: attempt.NewPass(buffered), file: f, buffered: buffered}
 }
 
 // endPass keeps on cp what p found, and whether it read the log to its end
@@ -641,6 +648,9 @@ func (s *Service) endPass(cp *copyOf, p *passFile, readToEnd bool) {
 	cp.printed, cp.readToEnd = printed, readToEnd
 	if p.file == nil {
 		return
+	}
+	if err == nil {
+		err = p.buffered.Flush()
 	}
 	if err == nil {
 		err = p.file.Complete()
