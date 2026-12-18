@@ -193,23 +193,12 @@ Call: include "continuo.jobNetwork.destinations" $ | fromJsonArray */}}
 {{- $out | toJson -}}
 {{- end -}}
 
-{{/* Fails the render while the chart installs the Job network policy, the
-warehouse is anywhere but the bundled Postgres (postgresql.enabled false, or
-validation.engine not postgres) and networkPolicy.jobs.destinations is empty:
-the policy would let no Job pod reach the warehouse. */}}
-{{- define "continuo.jobNetwork.assert" -}}
-{{- if eq (include "continuo.jobNetwork.enabled" .) "true" -}}
-{{- $bundled := and .Values.postgresql.enabled (eq ((.Values.validation | default dict).engine | default "postgres") "postgres") -}}
-{{- if and (not $bundled) (not (include "continuo.jobNetwork.destinations" . | fromJsonArray)) -}}
-{{- fail (printf "networkPolicy.jobs.destinations is empty, but the warehouse is not the bundled Postgres (postgresql.enabled=%v, validation.engine=%q): the Job network policy would let no Job pod reach it. List where Job pods may connect there, the warehouse and anything else your Jobs read, e.g. [{cidr: 10.20.0.0/16, ports: [5432]}] (deploy/JOB-NETWORK.md), or set networkPolicy.enabled=false on a cluster that enforces no NetworkPolicy" .Values.postgresql.enabled ((.Values.validation | default dict).engine | default "postgres")) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
 {{/* The egress rules of the Job network policy, as YAML list items with no
 indentation: the cluster's DNS ("continuo.egress.dnsRule"), the worker's pod
-on its file port, the bundled Postgres (with postgresql.enabled) on 5432, and
-each destination of "continuo.jobNetwork.destinations" on its TCP ports. */}}
+on its file port, the rules of the chart's own warehouse
+("continuo.jobNetwork.chartEgress", which each chart defines: the bundled
+Postgres of the chart continuo, none in the chart continuo-worker), and each
+destination of "continuo.jobNetwork.destinations" on its TCP ports. */}}
 {{- define "continuo.jobNetwork.egress" -}}
 {{ include "continuo.egress.dnsRule" . }}
 - to:
@@ -219,14 +208,8 @@ each destination of "continuo.jobNetwork.destinations" on its TCP ports. */}}
   ports:
     - protocol: TCP
       port: {{ include "continuo.worker.filePort" . }}
-{{- if .Values.postgresql.enabled }}
-- to:
-    - podSelector:
-        matchLabels:
-          {{- include "continuo.selectorLabels" (dict "root" . "name" "postgresql") | nindent 10 }}
-  ports:
-    - protocol: TCP
-      port: 5432
+{{- with include "continuo.jobNetwork.chartEgress" . }}
+{{ . }}
 {{- end }}
 {{- range include "continuo.jobNetwork.destinations" . | fromJsonArray }}
 - to:

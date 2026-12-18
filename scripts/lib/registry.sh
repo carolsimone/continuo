@@ -40,13 +40,20 @@ NAMED_USER_IMAGE="continuo-e2e-named-user:latest"
 # images whose seeds a release check's seed check refuses, which
 # push_job_images pushes under their own names, like the dbt project images.
 SEED_CHECK_IMAGES="service-1:seed-defects service-1:seed-own-load"
-# continuo's own images a Job runs, which push_job_images pushes as they are
-# tagged locally (docker-bake.hcl builds them; scripts/check-stack-images.sh
-# holds these names to it): continuo-dbt's, s3-sidecar's and the worker's own,
-# which the stage steps of its Jobs and its start-up checks run.
+# continuo's own images a Job runs, by their local tags (docker-bake.hcl builds
+# them; scripts/check-stack-images.sh holds these names to it): continuo-dbt's,
+# s3-sidecar's and the worker's own, which the stage steps of its Jobs and its
+# start-up checks run. push_job_images pushes each under the name continuo
+# publishes it at (continuo_job_image_target).
 CONTINUO_JOB_IMAGES="continuo-dbt:latest s3-sidecar:latest continuo-worker:latest"
+# The repository continuo publishes its images under. The registry keeps
+# continuo's own images by their published names behind localhost:5001, as a
+# mirror of them would, which is where the chart continuo-worker names them
+# with global.imageRegistry localhost:5001 and global.imageRepositoryPrefix
+# ghcr.io/carolsimone (tests/e2e/deploy-worker.sh).
+CONTINUO_IMAGE_REPOSITORY=ghcr.io/carolsimone
 # The validation image, published by continuo-python-runtime, pulled and
-# pushed by push_job_images.
+# pushed by push_job_images under its own name.
 VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0"
 
 # The manifest types a pushed image can have: an index (a containerd image
@@ -54,6 +61,15 @@ VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20
 # registry answers a HEAD that accepts them all with the stored manifest's
 # digest.
 REGISTRY_MANIFEST_ACCEPT="application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+
+# continuo_job_image_target prints the name a local image of
+# CONTINUO_JOB_IMAGES is pushed under: <CONTINUO_IMAGE_REPOSITORY>/continuo-<name>:<tag>,
+# so s3-sidecar:latest goes to ghcr.io/carolsimone/continuo-s3-sidecar:latest,
+# as continuo publishes it.
+continuo_job_image_target(){
+  local name=${1%:*} tag=${1##*:}
+  echo "${CONTINUO_IMAGE_REPOSITORY}/continuo-${name#continuo-}:${tag}"
+}
 
 # registry_curl runs curl against the registry with any proxy of the shell
 # left out, since the registry is on this machine.
@@ -273,8 +289,9 @@ registry_push(){
 
 # push_job_images pushes every image a Job of the e2e runs in kind and writes
 # the record file that tests and CI read: the given dbt project images, the
-# seed check fixture images, continuo's own images (continuo-dbt, s3-sidecar,
-# the worker's and the validation image, which is pulled first) and the python
+# seed check fixture images, the validation image, which is pulled first,
+# continuo's own images (continuo-dbt, s3-sidecar and the worker's, each under
+# the name continuo publishes it at) and the python
 # fixture images (py-probe's two
 # targets and the named-user image). The fixture images
 # get a tag of their content, because execution-controller starts a python
@@ -292,9 +309,13 @@ push_job_images(){
     log_error "push_job_images: could not write ${tmp}"; rm -f "$tmp"; return 1; }
   docker pull "$VALIDATION_IMAGE_REF" || {
     log_error "push_job_images: could not pull ${VALIDATION_IMAGE_REF}"; rm -f "$tmp"; return 1; }
-  # shellcheck disable=SC2086 # CONTINUO_JOB_IMAGES and SEED_CHECK_IMAGES are lists of image names.
-  for image in "$@" $SEED_CHECK_IMAGES $CONTINUO_JOB_IMAGES "$VALIDATION_IMAGE_REF"; do
+  # shellcheck disable=SC2086 # SEED_CHECK_IMAGES is a list of image names.
+  for image in "$@" $SEED_CHECK_IMAGES "$VALIDATION_IMAGE_REF"; do
     registry_push "$tmp" "$image" || { rm -f "$tmp"; return 1; }
+  done
+  # shellcheck disable=SC2086 # CONTINUO_JOB_IMAGES is a list of image names.
+  for image in $CONTINUO_JOB_IMAGES; do
+    registry_push "$tmp" "$image" "$(continuo_job_image_target "$image")" || { rm -f "$tmp"; return 1; }
   done
   for source in "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE"; do
     id="$(docker image inspect --format '{{.Id}}' "$source")" || {
@@ -411,9 +432,9 @@ registry_env_refs(){
 # script that pushes the Job images and rewrites the record calls it.
 registry_compose_env(){
   registry_env_refs "$1" "$2" \
-    S3_SIDECAR_IMAGE_BY_DIGEST="${REGISTRY_HOST}/s3-sidecar:latest" \
-    CONTINUO_DBT_IMAGE_BY_DIGEST="${REGISTRY_HOST}/continuo-dbt:latest" \
+    S3_SIDECAR_IMAGE_BY_DIGEST="${REGISTRY_HOST}/$(continuo_job_image_target s3-sidecar:latest)" \
+    CONTINUO_DBT_IMAGE_BY_DIGEST="${REGISTRY_HOST}/$(continuo_job_image_target continuo-dbt:latest)" \
     VALIDATION_IMAGE_BY_DIGEST="${REGISTRY_HOST}/${VALIDATION_IMAGE_REF}" \
-    WORKER_IMAGE_BY_DIGEST="${REGISTRY_HOST}/continuo-worker:latest"
+    WORKER_IMAGE_BY_DIGEST="${REGISTRY_HOST}/$(continuo_job_image_target continuo-worker:latest)"
 }
 

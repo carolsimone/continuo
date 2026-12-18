@@ -36,3 +36,7 @@ Each contract version's promotion edge (`:CONTRACT_PROMOTED`) records the ontolo
 `CONTRACT_HISTORY_RETENTION_DAYS` above 0 starts a contract-history sweeper that keeps each node's current version and the one before it.
 It publishes `continuo_catalog_contract_versions_written_total`, `continuo_catalog_live_contract_writes_total{op,outcome}` and `continuo_catalog_contracts_duration_seconds{step}`.
 It calls no `run-controller` RPC.
+
+## Ports
+
+`main` binds every port the component listens on before its first outgoing connection, and serves each one once what it serves exists (`docs/arch/04-component-ownership.md`, "Port Binding Convention").

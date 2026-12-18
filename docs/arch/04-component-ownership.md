@@ -80,6 +80,19 @@ A setting with a closed set of values fails closed the same way.
 
 The process exits before any connection is attempted, so missing-config failures are immediately visible in `docker logs` or pod logs rather than surfacing as obscure connection errors.
 
+## Port Binding Convention
+
+Every component binds every port it listens on before it opens any outgoing connection.
+Linux gives each outgoing connection a local port from 32768–60999, the range the gRPC ports 50051–50058 lie in, so a connection to Postgres, Redis, object storage, Neo4j, the Kubernetes API or another component that opened first could hold the port the component then fails to bind with `address already in use`.
+A port the process holds already is never handed to an outgoing connection.
+A Go component's `main` binds its health or HTTP port, its metrics port (`metrics.Listen`) and its gRPC ports right after it reads its settings, and serves each one once what it serves exists: a server adapter binds in a `Listen` step and serves in `Start`, `main` binds a gRPC port, and remediation's and agent-remediation's HTTP port, itself and hands the listener to the server.
+Every bind goes through `pkg/portbind` (`Listen` for a port number, `ListenAddr` for an address such as `:8088`), which binds every interface when the address names no host, as every caller's does, and names the port and what it is for in its error.
+A connection that arrives between the bind and the serve waits in the port's queue until the server serves, while the startup gate keeps readiness false; `ui` answers such a request 503 with `Retry-After: 1` instead.
+A port another process holds stops the component at startup, with a log line that names the port.
+`TestComponentsListenBeforeTheyDial` in `pkg/streams/listen_first_wiring_test.go` fails a component `main` that binds a port after its first outgoing connection, inside a function literal or in a `go` or `defer` statement, and `TestServersBindOnlyInAListenStep` beside it fails a `ListenAndServe`, a `net.Listen` outside `pkg/portbind`, and a `portbind` call outside `main.go` and outside a function or method named `Listen`.
+`topology-controller` binds its health port with `bind_health_server` before it creates its Redis and S3 clients, and serves it once its consumer runs.
+`ui` binds its HTTP port with `bindPort` (`ui/src/server/listen`) before it builds its authentication, which can fetch the login issuer's discovery document, and its gRPC clients, and serves its app once the app is built.
+
 ## Credential Convention
 
 Ten variables are credentials: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `NEO4J_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `LLM_API_KEY`, `GITHUB_TOKEN`, `GITHUB_APP_PRIVATE_KEY`, `AUTH_OIDC_CLIENT_SECRET` and `OBJECT_ENCRYPTION_KEY`, the install key (`pkgconfig.CredentialVars`).
@@ -252,7 +265,7 @@ Each component keeps one test proving that a client built without static keys si
 
 Every Go component serves Prometheus metrics at `GET /metrics` through the shared library `pkg/metrics`, on a listener of its own at `METRICS_PORT` (default `9464`).
 The port must differ from the component's HTTP and gRPC ports; the chart fails to render when it does not.
-`pkg/config.LoadMetricsPort` validates it at startup, and `metrics.Listen` binds it before the component starts serving, so a taken port stops the component.
+`pkg/config.LoadMetricsPort` validates it at startup, and `metrics.Listen` binds it before the component's first outgoing connection (see "Port Binding Convention"), so a taken port stops the component.
 Each `main` creates one `metrics.Registry` labelled with the component name and attaches it to its stream consumers (`pkg/redis.Observer`), its outbox processors (`pkg/outbox.Metrics`, which `outbox.NewMetrics` builds on the registry in each component that has an outbox), its Postgres pool (catalog has none) and its Redis client; catalog also registers its backup series.
 Consumer lag and pending counts and outbox backlog are read inside each scrape.
 `agent-chat` has no consumers or outbox and exposes pool, runtime and process series only.
@@ -266,7 +279,7 @@ Series, labels and chart values are in `docs/arch/metrics.md`.
 Every Go component builds its JSON `slog` logger in `main` at the level `pkg/config.LoadLogLevel` reads from `LOG_LEVEL`: `debug`, `info`, `warn` or `warning`, `error`, in any case; unset or empty is `info`.
 Any other value is reported through the startup validator and the component refuses to start.
 topology-controller reads the same names in `config.log_level()` and refuses to start likewise.
-The chart publishes `global.logLevel` (default `INFO`) as `LOG_LEVEL` on the shared ConfigMap through the `continuo.logLevel` helper in `templates/_helpers.tpl`, which renders the value as given and fails the render on a name outside the same list, matched in any case.
+The chart publishes `global.logLevel` (default `INFO`) as `LOG_LEVEL` on the shared ConfigMap through the `continuo.logLevel` helper of the library chart `continuo-lib` (`charts/continuo-lib/templates/_common.tpl`), which renders the value as given and fails the render on a name outside the same list, matched in any case.
 Three guards in `pkg/streams/log_level_wiring_test.go` keep these together: `TestComponentMainsLogAtTheConfiguredLevel` fails a component `main.go` that builds a slog handler at any other level (apart from the handler of the worker's local record: `worker/main.go` must build it at `slog.LevelInfo` and pass it to `attempts.WithRecord`, so the record keeps every line whatever `LOG_LEVEL` says, as `docs/arch/components/worker.md`, "The local record", states), `TestChartLogLevelsMatchTheComponents` pins the helper's list to `pkg/config.AcceptedLogLevels`, and `TestTopologyControllerLogLevelsMatchTheGoComponents` pins topology-controller's list.
 `ui` logs with `console` and has no level.
 `ENV` (`global.env`) names the install's environment and no component reads it.

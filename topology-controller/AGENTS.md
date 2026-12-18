@@ -51,3 +51,7 @@ The handler tests run three of the S3 adapters `main.py` builds (`CodeBundleUplo
 Its store's run is skipped when either variable is unset, and fails instead when `REQUIRE_TEST_DEPS` is set to anything but empty or `0`, as `make test-topology-controller` sets it; a store that is named but out of reach fails the run either way.
 `FakeClock` and `ScriptedMemoryProbe` have no contract test, because a test cannot control the time or the resident memory their real adapters (`adapters/process.py`) read.
 Start the process manually (container runs `tail -f /dev/null` by default): `docker exec -d topology-controller bash -c "cd /app && PYTHONPATH=/app/proto uv run python main.py > /tmp/mc.log 2>&1"`.
+
+## Ports
+
+`main()` binds the metrics and health ports before it creates its Redis and S3 clients, and serves the health port once its consumer runs (`docs/arch/04-component-ownership.md`, "Port Binding Convention").

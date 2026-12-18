@@ -19,6 +19,7 @@ import (
 
 	"github.com/carolsimone/continuo/egress-proxy/service/authorize"
 	"github.com/carolsimone/continuo/egress-proxy/service/ports"
+	"github.com/carolsimone/continuo/pkg/portbind"
 )
 
 // Reasons the listener gives, next to the authorize package's.
@@ -114,9 +115,9 @@ func New(auth Authorizer, obs ports.Observer, logger *slog.Logger, opts Options)
 // Listen binds the proxy port, so a taken port stops the component at startup.
 // Port 0 picks a free port.
 func (p *Proxy) Listen(port int) (net.Addr, error) {
-	ln, err := net.Listen("tcp", ":"+strconv.Itoa(port))
+	ln, err := portbind.Listen(port, "proxy")
 	if err != nil {
-		return nil, fmt.Errorf("listen on proxy port %d: %w", port, err)
+		return nil, err
 	}
 	p.listener = ln
 	return ln.Addr(), nil

@@ -1,11 +1,14 @@
 import logging
 import json
+import socket
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import redis
 
+import adapters.health.server as health_server_module
 import main
 from adapters.contract_bundle_writer import ContractBundleWriter
 from adapters.metrics.prometheus import TopologyMetrics
@@ -86,15 +89,21 @@ def _common_monkeypatches(monkeypatch):
     _RecordingConsumer.instances = []
     monkeypatch.setattr(main, "Consumer", _RecordingConsumer)
     monkeypatch.setattr(main.threading, "Thread", _NoopThread)
-    # The real health server binds a socket in its constructor; these wiring
-    # tests only care about the candidate-consumer wiring, so stub it out
-    # rather than open a real port per test run. tests/test_health_server.py
-    # covers the health server itself.
+    # The real health server binds a socket; these wiring tests only care about
+    # the candidate-consumer wiring, so stub it out rather than open a real
+    # port per test run. tests/test_health_server.py covers the health server
+    # itself.
+    monkeypatch.setattr(main, "bind_health_server", lambda *a, **kw: _BOUND_HEALTH_SERVER)
     monkeypatch.setattr(main, "start_health_server", lambda *a, **kw: None)
     # Same for the metrics listener: tests/test_metrics_server.py covers it, and
     # METRICS_PORT is cleared so the default port is what the wiring asks for.
     monkeypatch.delenv("METRICS_PORT", raising=False)
     monkeypatch.setattr(main, "start_metrics_server", lambda *a, **kw: None)
+
+
+# What the stubbed bind_health_server returns, so a test can check main()
+# serves the server it bound.
+_BOUND_HEALTH_SERVER = object()
 
 
 class _InlineThread(_NoopThread):
@@ -156,14 +165,79 @@ def test_main_starts_health_server_wired_to_the_candidate_consumer(monkeypatch):
     calls = []
     monkeypatch.setattr(
         main, "start_health_server",
-        lambda port, consumer, thread: calls.append((port, consumer, thread)),
+        lambda server, consumer, thread: calls.append((server, consumer, thread)),
     )
     main.main()
     assert len(calls) == 1
-    port, consumer, thread = calls[0]
-    assert isinstance(port, int) and port > 0
+    server, consumer, thread = calls[0]
+    assert server is _BOUND_HEALTH_SERVER
     assert consumer is _RecordingConsumer.instances[0]
     assert isinstance(thread, _NoopThread)
+
+
+def test_main_binds_the_health_port_before_it_connects_to_redis_or_s3(monkeypatch):
+    """Linux hands an outgoing connection a local port from 32768-60999, so a
+    connection opened before the health port is bound could hold it.
+
+    main() runs with the real health server on a free port and a Redis URL
+    that refuses connections, so nothing reaches a real Redis. The Redis and S3 client factories are wrapped,
+    not replaced: the order of main()'s calls is the behaviour, and only a
+    wrapper sees whether the health port already accepts a connection at the
+    moment each client is made.
+    """
+    _common_monkeypatches(monkeypatch)
+    monkeypatch.setattr(main, "HTTP_PORT", 0)
+    monkeypatch.setattr(main, "REDIS_URL", "redis://127.0.0.1:1/0")
+    bound = []
+    real_bind = health_server_module.bind_health_server
+
+    def bind(port):
+        server = real_bind(port)
+        bound.append(server)
+        return server
+
+    monkeypatch.setattr(main, "bind_health_server", bind)
+
+    def health_port_accepts() -> bool:
+        if not bound:
+            return False
+        with socket.create_connection(("127.0.0.1", bound[0].server_address[1]), timeout=2):
+            return True
+
+    seen = {}
+    real_from_url = redis.from_url
+
+    def from_url(*args, **kwargs):
+        seen["redis"] = health_port_accepts()
+        return real_from_url(*args, **kwargs)
+
+    monkeypatch.setattr(main.redis, "from_url", from_url)
+
+    def s3_client(*args, **kwargs):
+        seen["s3"] = health_port_accepts()
+        return object()
+
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=s3_client))
+    try:
+        main.main()
+    finally:
+        for server in bound:
+            server.server_close()
+    assert seen == {"redis": True, "s3": True}
+
+
+def test_main_exits_non_zero_when_the_health_port_is_taken(monkeypatch, caplog):
+    _common_monkeypatches(monkeypatch)
+
+    def taken(port):
+        raise OSError(98, "Address already in use")
+
+    monkeypatch.setattr(main, "bind_health_server", taken)
+    with caplog.at_level(logging.ERROR), pytest.raises(SystemExit) as exited:
+        main.main()
+    assert exited.value.code == 1
+    assert _RecordingConsumer.instances == []
+    assert any(r.getMessage() == "cannot listen on the health port" and r.port == main.HTTP_PORT for r in caplog.records)
 
 
 def test_main_binds_the_metrics_port_before_the_consumer_starts(monkeypatch):
@@ -327,6 +401,7 @@ def test_the_handler_gets_a_spec_builder_over_the_spec_uploader(monkeypatch):
     monkeypatch.setattr(main, "CandidateManifestHandler", _fake_handler)
     monkeypatch.setattr(main, "Consumer", _RecordingConsumer)
     monkeypatch.setattr(main.threading, "Thread", _NoopThread)
+    monkeypatch.setattr(main, "bind_health_server", lambda *a, **kw: _BOUND_HEALTH_SERVER)
     monkeypatch.setattr(main, "start_health_server", lambda *a, **kw: None)
     _RecordingConsumer.instances = []
 

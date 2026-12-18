@@ -20,7 +20,7 @@ Each script documents its settings and exit codes in its own docstring.
 
 ## Image
 
-`Dockerfile` builds the image on `python:3.13-slim`, the Python `pyproject.toml` names, and runs it as user 65532.
+`Dockerfile` builds the image on `python:3.14-slim`, the Python `pyproject.toml` names, and runs it as user 65532.
 `deploy.yml`'s build-publish matrix publishes it as `continuo-s3-sidecar`, and `dbt/Dockerfile.upload` copies the scripts into the `dbt-compile-and-load` test image, where the dbt tests run them against a real dbt.
 
 ## Tests

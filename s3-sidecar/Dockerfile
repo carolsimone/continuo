@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM python:3.14-slim
 # continuo's own steps of the release check legs' and dbt Jobs' pods. NO dbt. The steps of the
 # legs read and write only local files, which the worker stages in and out:
 # compile_extras.py writes compile-extras.json with the Python that runs dbt,

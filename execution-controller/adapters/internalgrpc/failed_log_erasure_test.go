@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"testing"
 	"time"
 
@@ -41,8 +42,9 @@ type failedLogErasurePort struct {
 
 func serveFailedLogErasure(t *testing.T, opts ...internalgrpc.Option) executionv1.FailedLogErasureClient {
 	t.Helper()
-	srv, err := internalgrpc.NewServer("127.0.0.1:0", statuses{}, slog.New(slog.NewTextHandler(io.Discard, nil)), opts...)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := internalgrpc.NewServer(lis, statuses{}, slog.New(slog.NewTextHandler(io.Discard, nil)), opts...)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

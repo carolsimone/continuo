@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net"
 	"testing"
 	"time"
 
@@ -109,8 +110,9 @@ func TestServer_ServesFailedLogErasure(t *testing.T) {
 	handler, store, logs := newFailedLogErasureHandler(t, tenant)
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	query := grpcadapter.NewQueryHandler(stubNodeReader{&tenantLog{}}, stubCodeVersionHistoryReader{&tenantLog{}}, stubPrecedentHistoryReader{&tenantLog{}}, stubContractHistoryReader{&tenantLog{}}, logger)
-	server, err := grpcadapter.NewServer(0, query, handler, logger)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	server := grpcadapter.NewServer(lis, query, handler, logger)
 	go func() { _ = server.Start() }()
 	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
 	conn, err := grpc.NewClient(server.Addr(), grpc.WithTransportCredentials(insecure.NewCredentials()))

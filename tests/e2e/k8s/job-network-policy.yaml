@@ -1,6 +1,6 @@
-# The Job network policy of the e2e suite, the rules the chart installs
-# (deploy/continuo/templates/networkpolicy.yaml, continuo.jobNetwork.egress)
-# for the worker's namespace: the pods of the worker's Jobs and of its check
+# The Job network policy of the e2e suite's worker of the tenant default, the
+# rules the charts install (continuo.jobNetwork.egress, in the library chart
+# continuo-lib) for the worker's namespace: the pods of the worker's Jobs and of its check
 # Jobs, each labelled continuo.dev/job-network, may connect only to the
 # cluster's DNS, the worker's file port and the compose services a Job
 # reaches at the docker bridge's gateway (DOCKER_BRIDGE_IP): the warehouse,
@@ -10,9 +10,9 @@
 # it, so the worker's network policy check passes (WORKER_JOB_NETWORK_POLICY
 # on in worker-deployment.yaml);
 # TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited deletes
-# it and applies it again. tests/e2e/deploy-worker.sh and
-# provision-k8s-test-env.sh apply this file through envsubst, which writes
-# DOCKER_BRIDGE_IP and WORKER_NAMESPACE.
+# it and applies it again. tests/e2e/deploy-worker.sh applies this file
+# through envsubst, which writes DOCKER_BRIDGE_IP and WORKER_NAMESPACE; the
+# chart continuo-worker installs the same rules for the second tenant's worker.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

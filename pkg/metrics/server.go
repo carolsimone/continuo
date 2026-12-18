@@ -3,11 +3,12 @@ package metrics
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/carolsimone/continuo/pkg/portbind"
 )
 
 // Server serves GET /metrics on a listener of its own.
@@ -21,9 +22,9 @@ type Server struct {
 // taken refuses to start instead of running unobservable. Port 0 picks a free
 // port.
 func Listen(port int, reg *Registry, logger *slog.Logger) (*Server, error) {
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	ln, err := portbind.Listen(port, "metrics")
 	if err != nil {
-		return nil, fmt.Errorf("listen on metrics port %d: %w", port, err)
+		return nil, err
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", reg.Handler())

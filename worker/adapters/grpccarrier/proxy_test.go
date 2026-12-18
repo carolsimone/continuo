@@ -138,7 +138,7 @@ func (p *connectProxy) serve(c net.Conn) {
 		_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
 		cfg := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: p.mint}
 		if host == inspectTLS12Host {
-			cfg.MaxVersion = tls.VersionTLS12
+			cfg.MaxVersion = tls.VersionTLS12 //nolint:gosec // G402: this proxy speaks TLS 1.2 at most, so the test can check the worker names it
 		}
 		_ = tls.Server(c, cfg).Handshake()
 	}

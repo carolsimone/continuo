@@ -26,11 +26,10 @@
 #       worker-identity                  empty; the worker writes its key and
 #                                        certificate into it
 #
-#   bash scripts/worker-pki.sh register <dir> <tenant> <namespace>
-#     Creates, in <namespace>, the Secrets of the worker of tenant, which runs
-#     there: worker-registration with token.<tenant> of <dir> as its token,
-#     and ca.crt; and worker-identity, empty, unless it exists. Run apply with
-#     the tenant first, so <dir> holds its token.
+# The worker of another tenant gets token.<tenant> and ca.crt of <dir> as its
+# registration: tests/e2e/deploy-worker.sh installs the e2e suite's second
+# tenant's worker with the chart continuo-worker, which writes them into its
+# registration Secret (worker.registration.token, worker.registration.caCert).
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
@@ -132,21 +131,8 @@ apply() {
   fi
 }
 
-register() {
-  local dir=$1 tenant=$2 ns=$3
-  [ -s "$dir/token.$tenant" ] && [ -s "$dir/ca.crt" ] || {
-    log_error "worker PKI: ${dir} holds no token.${tenant} or no ca.crt; run apply with the tenant first"; exit 1; }
-  kubectl create secret generic worker-registration -n "$ns" \
-    --from-file=token="$dir/token.$tenant" --from-file=ca.crt="$dir/ca.crt" \
-    --dry-run=client -o yaml | kubectl apply -f -
-  if ! kubectl get secret worker-identity -n "$ns" >/dev/null 2>&1; then
-    kubectl create secret generic worker-identity -n "$ns"
-  fi
-}
-
 case "${1:-}" in
   generate) [ $# -ge 2 ] || { log_error "usage: $0 generate <dir> [tenant...]"; exit 2; }; shift; generate "$@" ;;
   apply) [ $# -ge 3 ] || { log_error "usage: $0 apply <dir> <namespace> [tenant...]"; exit 2; }; shift; apply "$@" ;;
-  register) [ $# -eq 4 ] || { log_error "usage: $0 register <dir> <tenant> <namespace>"; exit 2; }; register "$2" "$3" "$4" ;;
-  *) log_error "usage: $0 generate <dir> [tenant...] | apply <dir> <namespace> [tenant...] | register <dir> <tenant> <namespace>"; exit 2 ;;
+  *) log_error "usage: $0 generate <dir> [tenant...] | apply <dir> <namespace> [tenant...]"; exit 2 ;;
 esac

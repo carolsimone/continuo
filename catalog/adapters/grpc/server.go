@@ -24,15 +24,11 @@ type Server struct {
 	logger     *slog.Logger
 }
 
-// NewServer creates and configures a new gRPC server, registering the
-// QueryHandler as the CatalogQuery service implementation and the
-// FailedLogErasureHandler as the FailedLogErasure one.
-func NewServer(port int, queryHandler *QueryHandler, failedLogErasureHandler *FailedLogErasureHandler, logger *slog.Logger) (*Server, error) {
-	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
-		return nil, fmt.Errorf("failed to listen: %w", err)
-	}
-
+// NewServer creates and configures a new gRPC server on listener, which main
+// bound before its first outgoing connection, registering the QueryHandler as
+// the CatalogQuery service implementation and the FailedLogErasureHandler as
+// the FailedLogErasure one.
+func NewServer(listener net.Listener, queryHandler *QueryHandler, failedLogErasureHandler *FailedLogErasureHandler, logger *slog.Logger) *Server {
 	// The identity interceptor runs first, so it places the initiating user
 	// and the tenant on the context before the logging interceptor or any
 	// handler observes the request.
@@ -48,7 +44,7 @@ func NewServer(port int, queryHandler *QueryHandler, failedLogErasureHandler *Fa
 	catalogv1.RegisterFailedLogErasureServer(grpcServer, failedLogErasureHandler)
 	reflection.Register(grpcServer)
 
-	return server, nil
+	return server
 }
 
 // Start starts the gRPC server and blocks until stopped.

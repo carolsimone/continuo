@@ -53,7 +53,7 @@ In the dev container the process is started by hand (the container runs `tail -f
 
 | Port | Path | Answer |
 |---|---|---|
-| `HTTP_PORT` (default `8086`) | `GET /health`, `GET /ready` | The Kubernetes probes (`adapters/health/server.py`). Both give 200 `OK` while the consumer thread is alive and its `last_heartbeat` is at most 60 s old, and 503 otherwise (see "Consumer Reliability"). Every other path answers 404. |
+| `HTTP_PORT` (default `8086`) | `GET /health`, `GET /ready` | The Kubernetes probes (`adapters/health/server.py`). The port is bound before the first connection to Redis or S3, and a taken port stops the process; it serves once the consumer runs. Both give 200 `OK` while the consumer thread is alive and its `last_heartbeat` is at most 60 s old, and 503 otherwise (see "Consumer Reliability"). Every other path answers 404. |
 | `METRICS_PORT` (default `9464`) | `GET /metrics` | The process's Prometheus registry in the text exposition format, `Content-Type: text/plain; version=0.0.4; charset=utf-8` (`adapters/metrics/server.py`). A query string is ignored. Every other path answers 404, `/health` included. |
 
 The metrics listener is a socket of its own, so a scraper can be admitted to `METRICS_PORT` without reaching the probes.

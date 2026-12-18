@@ -11,13 +11,13 @@ package fileserver
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/portbind"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
@@ -88,25 +88,29 @@ type Server struct {
 	logger     *slog.Logger
 }
 
-// NewServer returns the server of the file port on port.
-func NewServer(port string, svc ports.JobFiles, logger *slog.Logger) *Server {
+// NewServer returns the server of the file port on port. It serves the file
+// service Start is given.
+func NewServer(port string, logger *slog.Logger) *Server {
 	return &Server{logger: logger, httpServer: &http.Server{
-		Addr: ":" + port, Handler: Handler(svc, logger), ReadHeaderTimeout: 10 * time.Second,
+		Addr: ":" + port, ReadHeaderTimeout: 10 * time.Second,
 	}}
 }
 
-// Listen binds the file port, so a taken port stops the worker at startup.
+// Listen binds the file port. main calls it before its first outgoing
+// connection, so none of the worker's own connections can hold the port, and
+// a taken port stops the worker at startup.
 func (s *Server) Listen() error {
-	ln, err := net.Listen("tcp", s.httpServer.Addr)
+	ln, err := portbind.ListenAddr(s.httpServer.Addr, "file")
 	if err != nil {
-		return fmt.Errorf("listen on file port %s: %w", s.httpServer.Addr, err)
+		return err
 	}
 	s.listener = ln
 	return nil
 }
 
-// Start serves on the port Listen bound until Shutdown, then returns nil.
-func (s *Server) Start() error {
+// Start serves svc on the port Listen bound until Shutdown, then returns nil.
+func (s *Server) Start(svc ports.JobFiles) error {
+	s.httpServer.Handler = Handler(svc, s.logger)
 	s.logger.Info("Starting the file port", "addr", s.listener.Addr().String())
 	if err := s.httpServer.Serve(s.listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

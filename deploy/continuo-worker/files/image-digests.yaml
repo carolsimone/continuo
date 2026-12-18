@@ -1,0 +1,7 @@
+# The digest of each continuo image a published chart names, keyed by the
+# image's name after "continuo-", with the tag the digest was recorded for
+# (see deploy/continuo/files/image-digests.yaml). The release workflow writes
+# it before it packages the chart (scripts/release/pin-image-digests.sh); in
+# the source tree the record is empty, so a chart installed from a checkout
+# names every image by tag.
+images: {}

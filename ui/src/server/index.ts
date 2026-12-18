@@ -1,4 +1,3 @@
-import http from 'http';
 import path from 'path';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -20,6 +19,7 @@ import { buildAuth } from './auth';
 import { loadCiAuthConfig } from './auth/ci-config';
 import { loadMaintenance } from './maintenance';
 import { readSecret } from './secrets';
+import { bindPort } from './listen';
 
 const PORT = parseInt(process.env.PORT || '8090', 10);
 // The default gRPC addresses are the host ports docker-compose.yml publishes
@@ -47,6 +47,12 @@ async function main() {
   // Fail fast: missing/invalid auth configuration must never boot an open UI.
   const authConfig = loadAuthConfig(process.env);
   const ciAuth = loadCiAuthConfig(process.env, authConfig.mode);
+
+  // The port is bound before anything connects out (the OIDC discovery fetch
+  // below, the gRPC clients), so none of the process's own connections can
+  // hold it. It answers 503 until the app is attached at the end of main().
+  const { server, serve } = await bindPort(PORT);
+
   const auth = await buildAuth(authConfig, ciAuth);
 
   const client = createGrpcClient(RUN_CONTROLLER_GRPC_ADDR);
@@ -98,16 +104,14 @@ async function main() {
     });
   }
 
-  const server = http.createServer(app);
   const wsRoutes: WsRoute[] = [attemptOutputRoute({ watchOutput: executionClient.watchOutput })];
   if (CHAT_BRIDGE_ENABLED) {
     wsRoutes.push(chatRoute({ agentClient: createAgentClient(AGENT_CHAT_GRPC_ADDR) }));
     console.log('Chat bridge enabled at /ws/chat (operator-only)');
   }
   attachWebSockets(server, { routes: wsRoutes, authenticate: auth.authenticateWs, allowedOrigin: auth.publicOrigin });
-  server.listen(PORT, () => {
-    console.log(`continuo UI running on http://localhost:${PORT} (auth mode: ${authConfig.mode})`);
-  });
+  serve(app);
+  console.log(`continuo UI running on http://localhost:${PORT} (auth mode: ${authConfig.mode})`);
 }
 
 main().catch((err) => {

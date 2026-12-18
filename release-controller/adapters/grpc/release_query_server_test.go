@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"testing"
 	"time"
 
@@ -71,8 +72,9 @@ func candidateWithNotices(id string, notices ...release.Notice) *releasecheck.Ch
 // startServer serves the fake checks on a free port and returns a client of it.
 func startServer(t *testing.T, repo fakeReleaseCheckRepo) releasev1.ReleaseQueryClient {
 	t.Helper()
-	srv, err := NewServer(0, &handlers.Deps{NewUoW: func() uow.UnitOfWork { return fakeUoW{checks: repo} }}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srvLis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := NewServer(srvLis, &handlers.Deps{NewUoW: func() uow.UnitOfWork { return fakeUoW{checks: repo} }}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 
@@ -152,8 +154,9 @@ func TestServer_StartAfterShutdownReturnsErrServerStopped(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	deps := &handlers.Deps{NewUoW: func() uow.UnitOfWork { return fakeUoW{} }}
 
-	serving, err := NewServer(0, deps, logger)
+	servingLis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	serving := NewServer(servingLis, deps, logger)
 	served := make(chan error, 1)
 	go func() { served <- serving.Start() }()
 	require.Eventually(t, func() bool {
@@ -168,8 +171,9 @@ func TestServer_StartAfterShutdownReturnsErrServerStopped(t *testing.T) {
 	require.NoError(t, serving.Shutdown(context.Background()))
 	assert.NoError(t, <-served)
 
-	stopped, err := NewServer(0, deps, logger)
+	stoppedLis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	stopped := NewServer(stoppedLis, deps, logger)
 	require.NoError(t, stopped.Shutdown(context.Background()))
 	assert.ErrorIs(t, stopped.Start(), grpc.ErrServerStopped)
 }

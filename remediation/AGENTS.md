@@ -9,3 +9,7 @@ It counts each failing node's decision once, when it records it, in `continuo_re
 It reads each failing node's log and run result through a sealed store over its object-storage client (`pkg/objectstore/sealed`), which opens a file of a tenant's sealed folder, where execution-controller stores them (`tenants/<tenant>/logs/`, `tenants/<tenant>/run-results/`), with the tenant's key.
 A log that is missing, over 64 MiB, sealed and does not open with the tenant's key, or at a key in the tenants' folder that names no tenant, is a log that cannot be read for good, so the node is classified without it (`unknown:log_unavailable`).
 The component refuses to start without the install key, the credential `OBJECT_ENCRYPTION_KEY` (or `OBJECT_ENCRYPTION_KEY_FILE`), the standard base64 of 32 bytes.
+
+## Ports
+
+`main` binds every port the component listens on before its first outgoing connection, and serves each one once what it serves exists (`docs/arch/04-component-ownership.md`, "Port Binding Convention").

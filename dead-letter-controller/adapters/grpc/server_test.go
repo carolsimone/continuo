@@ -163,7 +163,7 @@ func newTestClientWithMaintenance(t *testing.T, maintenanceOn bool) (deadletterv
 	redriver := handlers.NewRedriver(func() uow.UnitOfWork { return &fakeUoW{repo: repo} }, clock{}, noopObserver{}, testContract, logger)
 
 	lis := bufconn.Listen(1 << 20)
-	srv := newServer(lis, query, redriver, logger, maintenanceOn)
+	srv := NewServer(lis, query, redriver, logger, maintenanceOn)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 
@@ -336,8 +336,9 @@ func TestToStatus_MapsEveryDomainError(t *testing.T) {
 func TestNewServer_ListensAndShutsDown(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	repo := &fakeRepo{rows: map[uuid.UUID]deadletter.DeadLetter{}}
-	srv, err := NewServer(0, handlers.NewQuery(repo, testContract), nil, logger, false)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := NewServer(lis, handlers.NewQuery(repo, testContract), nil, logger, false)
 	assert.NotEmpty(t, srv.Addr())
 
 	served := make(chan error, 1)

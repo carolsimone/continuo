@@ -28,6 +28,10 @@ _Avoid_: child, dependent, below
 The code a team releases as one unit. Its kind is dbt (a dbt project of nodes), Python (a package of Python nodes, one data contract each) or ontology (the company's ontology file, with no nodes; an install has at most one). One repository can hold several projects.
 _Avoid_: service, repo, team repo, job
 
+**Runtime**:
+What builds a node from its code: dbt for a dbt node, continuo's Python runtime for a Python node.
+_Avoid_: engine (the warehouse's kind: Postgres, Trino or DuckDB), framework
+
 **dbt base image**:
 The image the e2e project images build on, from `dbt/base`. It runs as a user named by number. continuo does not publish it: a team builds its own dbt image on any base.
 _Avoid_: dbt-base (alone), runtime image, team base
@@ -318,11 +322,61 @@ _Avoid_: erasure, purge, wipe, delete path
 A long run of same-shaped lines in a log, such as the rows of a table a test printed.
 _Avoid_: table dump, row output
 
+**Machine**:
+A computer of a cluster, on which Kubernetes runs pods. Kubernetes calls it a node.
+_Avoid_: node (a node is what continuo builds; the failure reason `node_lost` keeps Kubernetes's word), host, server
+
+### Where a task's time goes
+
+**Stage**:
+One part of a task's time, from the moment the task is ready until continuo has recorded the end of its last attempt, named after the system that spends it: continuo, Kubernetes, the node's runtime or the warehouse. Each attempt has its own stages, and each moment belongs to exactly one stage.
+_Avoid_: phase (a pod's state in Kubernetes), step (a container of a Job's pod, such as the `stage-in` step)
+
+**continuo lease wait**:
+The stage before a task's first attempt in which the task is ready but waits for its node's write lease: another run's task holds it, and the tasks that have waited longer get it first. A task that writes nothing, such as a test, never has one.
+_Avoid_: lease wait (alone: run-controller's word for the task that waits), lock wait (a lock in the warehouse is the warehouse's own)
+
+**continuo wait**:
+The stage from an attempt's dispatch until the worker has created its Job, any wait for Job capacity included.
+_Avoid_: dispatch wait, queue time (the status `queued` lasts into the Kubernetes stages), hand-off (a hand-over is a failure left to a person)
+
+**Kubernetes wait**:
+The stage from the creation of an attempt's Job until Kubernetes has given its pod a machine.
+_Avoid_: placement, scheduling (a schedule is continuo's), Kubernetes queue
+
+**Kubernetes start**:
+The stage from the moment an attempt's pod has a machine until its main container starts: the pod's image downloads and its init steps, continuo's own included.
+_Avoid_: startup (a start-up check is the worker's own check), pod startup, boot
+
+**Runtime start**:
+The stage from the start of an attempt's main container until the node's code starts: dbt reads and compiles the project, or the Python runtime reads the data contract and loads the script. It is named after the node's runtime: dbt start or Python start.
+_Avoid_: preparation, setup (`mask-setup` is an init step), compile (a Python node compiles nothing)
+
+**Warehouse time**:
+The stage, after the runtime start, in which an attempt waits for the warehouse: from sending each query until its answer is back, as the node's runtime measures it, added up over the queries.
+_Avoid_: query time, execution time (execution is avoided for an attempt), SQL time
+
+**Runtime work**:
+The stage, after the runtime start, in which the node's runtime works inside the pod outside its queries: dbt between its statements, or a Python node's script computing and the Python runtime checking its result. It is named after the node's runtime: dbt work or Python work.
+_Avoid_: local work, compute time (the warehouse computes too), run time (a run covers many nodes)
+
+**continuo end**:
+The stage from the end of an attempt's main container until continuo has recorded the attempt's end: the worker seals and sends its exit record, and continuo's components record it. The next attempt, or the downstream tasks, are dispatched only once it is over.
+_Avoid_: wrap-up, teardown, reporting time
+
+**Node telemetry**:
+What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' times and rows, and its pod's CPU and memory. The node's runtime sends part of it from inside the pod, and the worker adds what Kubernetes shows. It is the tenant's data.
+_Avoid_: node metrics (continuo's metrics are continuo telemetry), attempt metrics, node trace
+
 ### Operating continuo
 
 **Component**:
 One of continuo's own programs, such as run-controller or catalog.
 _Avoid_: service, microservice
+
+**continuo telemetry**:
+What continuo's own components report about their own work: their metrics, their logs and their traces. Each component's goes to the tools of whoever runs that component.
+_Avoid_: system metrics, internal telemetry, usage data (what some products send to their makers)
 
 **Worker**:
 The component that runs each attempt's Job in its own cluster and reports how the attempt ended. It is the only part of continuo that talks to Kubernetes, and it runs beside execution-controller, in a customer's cluster or in continuo's own.

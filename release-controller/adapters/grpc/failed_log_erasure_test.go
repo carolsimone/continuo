@@ -24,8 +24,9 @@ import (
 func startFailedLogErasureServer(t *testing.T, repo fakeReleaseCheckRepo) releasev1.FailedLogErasureClient {
 	t.Helper()
 	deps := &handlers.Deps{NewUoW: func() uow.UnitOfWork { return fakeUoW{checks: repo} }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	srv, err := NewServer(0, deps, deps.Logger)
+	srvLis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := NewServer(srvLis, deps, deps.Logger)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 

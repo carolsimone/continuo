@@ -380,7 +380,7 @@ test-topology-controller:
 # The folder has no uv.lock, so the dependencies are named with --with.
 test-s3-sidecar:
 	docker run --rm -v "$(CURDIR)/s3-sidecar:/app" -w /app \
-	  ghcr.io/astral-sh/uv:python3.13-bookworm-slim \
+	  ghcr.io/astral-sh/uv:python3.14-bookworm-slim \
 	  sh -c "uv run --with pyyaml --with pytest pytest tests/ -v"
 
 # Every test under dbt/tests, unit and integration: the compile and S3 upload

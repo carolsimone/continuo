@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"testing"
 	"time"
 
@@ -39,9 +40,10 @@ func newStoredFilesPort(t *testing.T) *storedFilesPort {
 	require.NoError(t, err)
 	p := &storedFilesPort{objects: objectstoretest.NewMemory("continuo")}
 	p.files = sealed.NewStore(p.objects, keys)
-	srv, err := internalgrpc.NewServer("127.0.0.1:0", statuses{}, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		internalgrpc.WithStoredFiles(s3adapter.NewFileStore(p.files)))
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := internalgrpc.NewServer(lis, statuses{}, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		internalgrpc.WithStoredFiles(s3adapter.NewFileStore(p.files)))
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	p.client = executionv1.NewStoredFileQueryClient(dialInternal(t, srv.Addr()))

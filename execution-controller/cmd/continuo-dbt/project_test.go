@@ -73,9 +73,9 @@ func TestCopyProject_KeepsTheSpecialModeBits(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	writeFiles(t, project, map[string]string{"bin/run": "#!/bin/sh\n", "bin/edited": "#!/bin/sh\n", "shared/x.sql": "select 1\n"})
-	require.NoError(t, os.Chmod(filepath.Join(project, "bin", "run"), 0o755|os.ModeSetuid))
-	require.NoError(t, os.Chmod(filepath.Join(project, "bin", "edited"), 0o755|os.ModeSetuid))
-	require.NoError(t, os.Chmod(filepath.Join(project, "shared"), 0o755|os.ModeSticky))
+	require.NoError(t, os.Chmod(filepath.Join(project, "bin", "run"), 0o755|os.ModeSetuid)) //nolint:gosec // G302: the test sets the special bit to check the copy keeps it
+	require.NoError(t, os.Chmod(filepath.Join(project, "bin", "edited"), 0o755|os.ModeSetuid)) //nolint:gosec // G302: the test sets the special bit to check the copy keeps it
+	require.NoError(t, os.Chmod(filepath.Join(project, "shared"), 0o755|os.ModeSticky)) //nolint:gosec // G302: the test sets the special bit to check the copy keeps it
 
 	projectCopy, err := copyProject(project, filepath.Join(root, "work"))
 	require.NoError(t, err)

@@ -51,3 +51,7 @@ The components that store a file in a tenant's sealed folder seal it with the te
 It stores a parse's contract bundle reference and `continuo_contracts` on the release, carries the bundle's URI and SHA-256 on `release.promoted:v1`, and returns them on its internal `GET /releases/{id}` (the public release status names only `continuo_contracts`).
 It also stores a parse's `parse_ms`, `contracts_ms` and `contracts_by_family` (three nullable columns of `release_checks`; `release.NewParseTimings` leaves both durations NULL when both decode as 0 and the count NULL when it decodes as nil, so a result of an older topology-controller sets none) and returns each on the same internal `GET /releases/{id}` and on `GET /release-checks/{id}`, only when set.
 It deletes `contracts.json.gz` with the topology artifact of a pruned release that was not promoted.
+
+## Ports
+
+`main` binds every port the component listens on before its first outgoing connection, and serves each one once what it serves exists (`docs/arch/04-component-ownership.md`, "Port Binding Convention").

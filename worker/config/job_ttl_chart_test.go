@@ -14,12 +14,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The chart's execution.jobTTLMinutes accepts the range the worker accepts
-// and defaults to the worker's default, in its schema, its values and the
-// helper that renders JOB_TTL_SECONDS (whose default a release without the key
-// gets): a value the chart allows but the worker refused would render and
-// then stop the worker at startup, and an install without the key would keep
-// finished Jobs for another time than one that never set it.
+// The chart's execution.jobTTLMinutes, and worker.jobTTLMinutes of the chart
+// of the worker alone, accept the range the worker accepts and default to the
+// worker's default, in the schema, the values and the helper that renders
+// JOB_TTL_SECONDS (whose default a release without the key gets): a value a
+// chart allows but the worker refused would render and then stop the worker at
+// startup, and an install without the key would keep finished Jobs for another
+// time than one that never set it.
 func TestJobTTLRangeAndDefaultMatchTheChart(t *testing.T) {
 	chart := filepath.Join("..", "..", "deploy", "continuo")
 	rawSchema, err := os.ReadFile(filepath.Join(chart, "values.schema.json")) //nolint:gosec // G304: a fixed file of the repository's chart
@@ -53,17 +54,30 @@ func TestJobTTLRangeAndDefaultMatchTheChart(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(rawValues, &values))
 	assert.Equal(t, defaultJobTTL, time.Duration(values.Execution.JobTTLMinutes)*time.Minute, "values.yaml default")
 
-	rawHelpers, err := os.ReadFile(filepath.Join(chart, "templates", "_helpers.tpl")) //nolint:gosec // G304: a fixed file of the repository's chart
+	// Both charts render JOB_TTL_SECONDS with the library chart continuo-lib's
+	// continuo.jobTTLSeconds, from their own block: the chart continuo's
+	// execution, continuo-worker's worker. pkg/deploycheck's
+	// TestTheWorkerChartsSharedValuesHaveTheMainChartsSchema holds
+	// worker.jobTTLMinutes's schema and default to execution.jobTTLMinutes.
+	rawLib, err := os.ReadFile(filepath.Join(chart, "charts", "continuo-lib", "templates", "_worker.tpl")) //nolint:gosec // G304: a fixed file of the repository's chart
 	require.NoError(t, err)
-	helper := regexp.MustCompile(`(?s)define "continuo\.execution\.jobTTLSeconds".*?\$m := (\d+) -}}.*?\(lt \$m (\d+)\) \(gt \$m (\d+)\)`).
-		FindStringSubmatch(string(rawHelpers))
-	require.NotNil(t, helper, "_helpers.tpl defines continuo.execution.jobTTLSeconds with a default and a range check")
+	helper := regexp.MustCompile(`(?s)define "continuo\.jobTTLSeconds".*?\$m := (\d+) -}}.*?\(lt \$m (\d+)\) \(gt \$m (\d+)\)`).
+		FindStringSubmatch(string(rawLib))
+	require.NotNil(t, helper, "continuo-lib defines continuo.jobTTLSeconds with a default and a range check")
 	minutes := func(s string) time.Duration {
 		n, err := strconv.Atoi(s)
 		require.NoError(t, err)
 		return time.Duration(n) * time.Minute
 	}
-	assert.Equal(t, defaultJobTTL, minutes(helper[1]), "_helpers.tpl default")
-	assert.Equal(t, minJobTTL, minutes(helper[2]), "_helpers.tpl minimum")
-	assert.Equal(t, maxJobTTL, minutes(helper[3]), "_helpers.tpl maximum")
+	assert.Equal(t, defaultJobTTL, minutes(helper[1]), "continuo.jobTTLSeconds default")
+	assert.Equal(t, minJobTTL, minutes(helper[2]), "continuo.jobTTLSeconds minimum")
+	assert.Equal(t, maxJobTTL, minutes(helper[3]), "continuo.jobTTLSeconds maximum")
+	for path, block := range map[string]string{
+		filepath.Join(chart, "templates", "_helpers.tpl"):                                   `\(\.Values\.execution \| default dict\) "setting" "execution\.jobTTLMinutes"`,
+		filepath.Join("..", "..", "deploy", "continuo-worker", "templates", "_helpers.tpl"): `\(\.Values\.worker \| default dict\) "setting" "worker\.jobTTLMinutes"`,
+	} {
+		raw, err := os.ReadFile(path) //nolint:gosec // G304: a fixed file of the repository's charts
+		require.NoError(t, err)
+		assert.Regexp(t, `include "continuo\.jobTTLSeconds" \(dict "block" `+block, string(raw), "%s renders JOB_TTL_SECONDS with continuo.jobTTLSeconds", path)
+	}
 }
