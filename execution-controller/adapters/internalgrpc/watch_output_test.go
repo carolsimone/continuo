@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"testing"
 	"time"
 
@@ -48,8 +49,9 @@ func serveWatch(t *testing.T) watchRig {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r.live = liveoutput.New(liveoutput.Config{Poll: 20 * time.Millisecond, ReadWait: 10 * time.Millisecond, Drain: 100 * time.Millisecond},
 		r.buffer, r.attempts, quiet)
-	srv, err := internalgrpc.NewServer("127.0.0.1:0", statuses{}, quiet, internalgrpc.WithLiveOutput(r.live))
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := internalgrpc.NewServer(lis, statuses{}, quiet, internalgrpc.WithLiveOutput(r.live))
 	r.server = srv
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() {

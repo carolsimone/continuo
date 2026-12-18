@@ -80,6 +80,18 @@ A setting with a closed set of values fails closed the same way.
 
 The process exits before any connection is attempted, so missing-config failures are immediately visible in `docker logs` or pod logs rather than surfacing as obscure connection errors.
 
+## Port Binding Convention
+
+Every component binds every port it listens on before it opens any outgoing connection.
+Linux gives each outgoing connection a local port from 32768–60999, the range the gRPC ports 50051–50058 lie in, so a connection to Postgres, Redis, object storage, Neo4j, the Kubernetes API or another component that opened first could hold the port the component then fails to bind with `address already in use`.
+A port the process holds already is never handed to an outgoing connection.
+A Go component's `main` binds its health or HTTP port, its metrics port (`metrics.Listen`) and its gRPC ports (`pkg/portbind.Listen`, which names the port in its error) right after it reads its settings, and serves each one once what it serves exists: a server adapter binds in a `Listen` step and serves in `Start`, and a gRPC server's `NewServer` takes the listener `main` bound.
+A connection that arrives between the bind and the serve waits in the port's queue until the server serves, while the startup gate keeps readiness false.
+A port another process holds stops the component at startup, with a log line that names the port.
+`TestComponentsListenBeforeTheyDial` in `pkg/streams/listen_first_wiring_test.go` fails a component `main` that binds a port after its first outgoing connection or inside a function literal, and `TestServersBindOnlyInAListenStep` beside it fails server code that binds anywhere but a function or method named `Listen` (a `ListenAndServe`, or a `net.Listen` elsewhere).
+`topology-controller` binds its health port with `bind_health_server` before it creates its Redis and S3 clients, and serves it once its consumer runs.
+`ui` binds its HTTP port with `bindPort` (`ui/src/server/listen`) before it builds its authentication, which can fetch the login issuer's discovery document, and its gRPC clients, and answers once its app is attached.
+
 ## Credential Convention
 
 Ten variables are credentials: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `NEO4J_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `LLM_API_KEY`, `GITHUB_TOKEN`, `GITHUB_APP_PRIVATE_KEY`, `AUTH_OIDC_CLIENT_SECRET` and `OBJECT_ENCRYPTION_KEY`, the install key (`pkgconfig.CredentialVars`).
@@ -252,7 +264,7 @@ Each component keeps one test proving that a client built without static keys si
 
 Every Go component serves Prometheus metrics at `GET /metrics` through the shared library `pkg/metrics`, on a listener of its own at `METRICS_PORT` (default `9464`).
 The port must differ from the component's HTTP and gRPC ports; the chart fails to render when it does not.
-`pkg/config.LoadMetricsPort` validates it at startup, and `metrics.Listen` binds it before the component starts serving, so a taken port stops the component.
+`pkg/config.LoadMetricsPort` validates it at startup, and `metrics.Listen` binds it before the component's first outgoing connection (see "Port Binding Convention"), so a taken port stops the component.
 Each `main` creates one `metrics.Registry` labelled with the component name and attaches it to its stream consumers (`pkg/redis.Observer`), its outbox processors (`pkg/outbox.Metrics`, which `outbox.NewMetrics` builds on the registry in each component that has an outbox), its Postgres pool (catalog has none) and its Redis client; catalog also registers its backup series.
 Consumer lag and pending counts and outbox backlog are read inside each scrape.
 `agent-chat` has no consumers or outbox and exposes pool, runtime and process series only.

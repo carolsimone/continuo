@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 // livenessProbe at /livez (see deploy/continuo/values.yaml), so the two probes
 // hit DIFFERENT paths with the semantics above.
 type HealthServer struct {
+	listener net.Listener
 	server   *http.Server
 	logger   *slog.Logger
 	registry *liveness.Registry
@@ -61,11 +63,23 @@ func NewHealthServer(port int, registry *liveness.Registry, logger *slog.Logger)
 	}
 }
 
-// Start starts the HTTP server
+// Listen binds the health port. main calls it before its first outgoing
+// connection, so none of the component's own connections can hold the port,
+// and a taken port stops the component at startup.
+func (h *HealthServer) Listen() error {
+	ln, err := net.Listen("tcp", h.server.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on health port %s: %w", h.server.Addr, err)
+	}
+	h.listener = ln
+	return nil
+}
+
+// Start serves on the port Listen bound until Shutdown, then returns nil.
 func (h *HealthServer) Start() error {
-	h.logger.Info("Starting health check server", "addr", h.server.Addr)
-	if err := h.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		return fmt.Errorf("failed to start health server: %w", err)
+	h.logger.Info("Starting health check server", "addr", h.listener.Addr().String())
+	if err := h.server.Serve(h.listener); err != nil && err != http.ErrServerClosed {
+		return fmt.Errorf("failed to serve health server: %w", err)
 	}
 	return nil
 }

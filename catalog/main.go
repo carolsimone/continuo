@@ -28,6 +28,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/liveness"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/portbind"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	pkgretention "github.com/carolsimone/continuo/pkg/retention"
 	"github.com/carolsimone/continuo/pkg/streams"
@@ -102,6 +103,10 @@ func main() {
 	// Readiness stays false until startup completes (see the startup gate).
 	startup := liveReg.AddStartupGate()
 	healthServer := httpinfra.NewHealthServer(cfg.HTTPPort, liveReg, logger)
+	if err := healthServer.Listen(); err != nil {
+		logger.Error("Failed to bind the health port", "port", cfg.HTTPPort, "error", err)
+		os.Exit(1)
+	}
 	go func() {
 		if err := healthServer.Start(); err != nil {
 			logger.Error("Health server error", "error", err)
@@ -122,6 +127,15 @@ func main() {
 		}
 	}()
 	lifecycleManager.RegisterShutdownHandler(metricsServer.Shutdown)
+
+	// The gRPC port is bound now, before the first outgoing connection, so none
+	// of the component's own connections can hold it; it serves once the
+	// services below exist.
+	grpcListener, err := portbind.Listen(cfg.GRPCPort, "gRPC")
+	if err != nil {
+		logger.Error("Failed to bind the gRPC port", "port", cfg.GRPCPort, "error", err)
+		os.Exit(1)
+	}
 
 	// 1. Neo4j client. Neo4j is a separate workload that may still be starting
 	// (or its Service not yet resolvable) when this pod boots, so wait for it
@@ -419,11 +433,7 @@ func main() {
 	precedentEraser := failedlogerasure.NewService(neo4jinfra.NewPrecedentFailedLogErasureRepository(neo4jClient, logger), time.Now, logger)
 	failedLogErasureHandler := grpcinfra.NewFailedLogErasureHandler(precedentEraser, logger)
 
-	grpcServer, err := grpcinfra.NewServer(cfg.GRPCPort, queryHandler, failedLogErasureHandler, logger)
-	if err != nil {
-		logger.Error("Failed to create gRPC server", "error", err)
-		os.Exit(1)
-	}
+	grpcServer := grpcinfra.NewServer(grpcListener, queryHandler, failedLogErasureHandler, logger)
 
 	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error {
 		return grpcServer.Shutdown(ctx)

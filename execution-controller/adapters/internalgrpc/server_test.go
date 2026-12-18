@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"testing"
 	"time"
 
@@ -34,8 +35,9 @@ func (s statuses) Statuses(context.Context) ([]workerconn.Status, time.Time, err
 
 func serve(t *testing.T, source repository.WorkerStatusReader) executionv1.WorkerQueryClient {
 	t.Helper()
-	srv, err := internalgrpc.NewServer("127.0.0.1:0", source, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := internalgrpc.NewServer(lis, source, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -133,9 +135,10 @@ func TestRunWorkerChecks_RecordsTheRequest(t *testing.T) {
 	requests := fakes.NewFakeWorkerCheckRequests()
 	known := workerconn.Identity{TenantID: "acme", WorkerID: "worker"}
 	lease := requests.Connect(t, "ec-1", known)
-	srv, err := internalgrpc.NewServer("127.0.0.1:0", statuses{}, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		internalgrpc.WithCheckRequests(requests))
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := internalgrpc.NewServer(lis, statuses{}, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		internalgrpc.WithCheckRequests(requests))
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	conn, err := grpc.NewClient(srv.Addr(), grpc.WithTransportCredentials(insecure.NewCredentials()))

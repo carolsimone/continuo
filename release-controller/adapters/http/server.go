@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -19,11 +20,12 @@ type Server struct {
 	port     string
 	mux      *http.ServeMux
 	srv      *http.Server
+	listener net.Listener
 	log      *slog.Logger
 }
 
-// NewServer creates a Server that serves only its health routes. Call Start to
-// begin listening and ServeAPI to add the API once its dependencies exist, so
+// NewServer creates a Server that serves only its health routes. Call Listen to
+// bind the port, Start to serve and ServeAPI to add the API once its dependencies exist, so
 // the process answers its probes while it waits for them. Health is backed by
 // registry across two paths with different semantics: /healthz (readiness)
 // reflects workers + heartbeats + dependency probes, /livez (liveness) reflects
@@ -59,10 +61,22 @@ func (s *Server) ServeAPI(deps *handlers.Deps) {
 // ServeAPI has added them.
 func (s *Server) Routes() http.Handler { return s.mux }
 
-// Start begins accepting connections and blocks until ctx is
-// cancelled, at which point it performs a graceful 5-second shutdown.
+// Listen binds the HTTP port. main calls it before its first outgoing
+// connection, so none of the component's own connections can hold the port,
+// and a taken port stops the component at startup.
+func (s *Server) Listen() error {
+	ln, err := net.Listen("tcp", ":"+s.port) //nolint:gosec // G102: the kubelet, CI and ui reach the HTTP API at the pod's address, so it listens on every interface
+	if err != nil {
+		return fmt.Errorf("listen on HTTP port %s: %w", s.port, err)
+	}
+	s.listener = ln
+	return nil
+}
+
+// Start serves on the port Listen bound and blocks until ctx is cancelled, at
+// which point it performs a graceful 5-second shutdown.
 func (s *Server) Start(ctx context.Context) error {
-	s.srv = &http.Server{Addr: ":" + s.port, Handler: s.Routes(), ReadHeaderTimeout: 5 * time.Second}
+	s.srv = &http.Server{Handler: s.Routes(), ReadHeaderTimeout: 5 * time.Second}
 	go func() { //nolint:gosec // G118: ctx is already Done() by the time we get here, so it cannot supply a working deadline for Shutdown; a fresh context.Background() is required, not a request-scoped one
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -70,8 +84,8 @@ func (s *Server) Start(ctx context.Context) error {
 		_ = s.srv.Shutdown(shutdownCtx)
 	}()
 	s.log.Info("release-controller HTTP listening", "port", s.port)
-	if err := s.srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		return fmt.Errorf("listen: %w", err)
+	if err := s.srv.Serve(s.listener); err != nil && err != http.ErrServerClosed {
+		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
 }

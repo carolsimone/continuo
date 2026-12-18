@@ -122,6 +122,15 @@ func main() {
 	lifecycleManager.RegisterShutdownHandler(healthServer.Shutdown)
 	lifecycleManager.RegisterShutdownHandler(metricsServer.Shutdown)
 
+	// The file port is bound now, before the first outgoing connection, so none
+	// of the worker's own connections can hold it; it serves once the file
+	// service below exists.
+	fileServer := fileserver.NewServer(cfg.FilePort, logger)
+	if err := fileServer.Listen(); err != nil {
+		logger.Error("Failed to bind the file port", "port", cfg.FilePort, "error", err)
+		os.Exit(1)
+	}
+
 	// The worker reads and writes only its own two Secrets, by name, in its
 	// own namespace: KUBECONFIG when set (local development), otherwise the
 	// pod's ServiceAccount, reaching its own cluster's API server directly
@@ -279,13 +288,8 @@ func main() {
 	if err := fileService.PruneOutputs(ctx, jobs); err != nil {
 		logger.Warn("Releasing the outputs of attempts whose Job is gone failed", "error", err)
 	}
-	fileServer := fileserver.NewServer(cfg.FilePort, fileService, logger)
-	if err := fileServer.Listen(); err != nil {
-		logger.Error("Failed to bind the file port", "port", cfg.FilePort, "error", err)
-		os.Exit(1)
-	}
 	go func() {
-		if err := fileServer.Start(); err != nil {
+		if err := fileServer.Start(fileService); err != nil {
 			logger.Error("File port error", "error", err)
 		}
 	}()

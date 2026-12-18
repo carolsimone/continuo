@@ -3,6 +3,7 @@ package grpc_test
 import (
 	"context"
 	"log/slog"
+	"net"
 	"os"
 	"slices"
 	"sync"
@@ -76,8 +77,9 @@ func startTestServer(t *testing.T) (catalogv1.CatalogQueryClient, *tenantLog) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	log := &tenantLog{}
 	handler := grpcadapter.NewQueryHandler(stubNodeReader{log}, stubCodeVersionHistoryReader{log}, stubPrecedentHistoryReader{log}, stubContractHistoryReader{log}, logger)
-	server, err := grpcadapter.NewServer(0, handler, grpcadapter.NewFailedLogErasureHandler(nil, logger), logger) // 0 = ephemeral port
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	server := grpcadapter.NewServer(lis, handler, grpcadapter.NewFailedLogErasureHandler(nil, logger), logger)
 	go func() { _ = server.Start() }()
 	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
 

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -88,8 +89,9 @@ func storedText(t *testing.T, db *sqlx.DB, id string) string {
 // calls carry an admin's user id.
 func failedLogErasureClient(t *testing.T, deps *handlers.Deps) (releasev1.FailedLogErasureClient, context.Context) {
 	t.Helper()
-	srv, err := rcgrpc.NewServer(0, deps, deps.Logger)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := rcgrpc.NewServer(lis, deps, deps.Logger)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	conn, err := grpc.NewClient(srv.Addr(), grpc.WithTransportCredentials(insecure.NewCredentials()))

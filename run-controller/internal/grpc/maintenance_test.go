@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/maintenance"
@@ -28,8 +29,9 @@ func requireMaintenanceRefusal(t *testing.T, err error, trailer metadata.MD) {
 func dialRunService(t *testing.T, maintenanceOn bool) runv1.RunServiceClient {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv, err := NewServer(0, runv1.UnimplementedRunServiceServer{}, runv1.UnimplementedFailedLogErasureServer{}, logger, maintenanceOn)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := NewServer(lis, runv1.UnimplementedRunServiceServer{}, runv1.UnimplementedFailedLogErasureServer{}, logger, maintenanceOn)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	conn, err := grpclib.NewClient(srv.Addr(), grpclib.WithTransportCredentials(insecure.NewCredentials()))

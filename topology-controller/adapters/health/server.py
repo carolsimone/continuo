@@ -59,16 +59,23 @@ class HealthServer(ThreadingHTTPServer):
     def __init__(
         self,
         port: int,
-        consumer,
-        consumer_thread: threading.Thread,
         max_staleness_seconds: float = DEFAULT_MAX_STALENESS_SECONDS,
     ) -> None:
+        # Binds the port at once; the server serves only once start_health_server
+        # runs it, after watch has named the consumer it reports on.
         super().__init__(("0.0.0.0", port), _Handler)
-        self._consumer = consumer
-        self._consumer_thread = consumer_thread
+        self._consumer = None
+        self._consumer_thread: threading.Thread | None = None
         self._max_staleness = max_staleness_seconds
 
+    def watch(self, consumer, consumer_thread: threading.Thread) -> None:
+        """Report on consumer's heartbeat and on consumer_thread being alive."""
+        self._consumer = consumer
+        self._consumer_thread = consumer_thread
+
     def health_check(self) -> tuple[bool, str]:
+        if self._consumer_thread is None:
+            return False, "NOT READY: no consumer is watched yet"
         if not self._consumer_thread.is_alive():
             return False, "NOT READY: consumer thread is not running"
         age = time.monotonic() - self._consumer.last_heartbeat
@@ -77,15 +84,23 @@ class HealthServer(ThreadingHTTPServer):
         return True, "OK"
 
 
-def start_health_server(
+def bind_health_server(
     port: int,
-    consumer,
-    consumer_thread: threading.Thread,
     max_staleness_seconds: float = DEFAULT_MAX_STALENESS_SECONDS,
 ) -> HealthServer:
-    """Start the health server on a daemon thread and return it (for tests)."""
-    server = HealthServer(port, consumer, consumer_thread, max_staleness_seconds)
+    """Bind the health port and return the server, not serving yet.
+
+    main() calls it before its first outgoing connection: Linux hands an
+    outgoing connection a local port from 32768-60999, so a connection opened
+    first could hold the health port. A taken port raises OSError.
+    """
+    return HealthServer(port, max_staleness_seconds)
+
+
+def start_health_server(server: HealthServer, consumer, consumer_thread: threading.Thread) -> HealthServer:
+    """Serve server on a daemon thread, reporting on consumer, and return it."""
+    server.watch(consumer, consumer_thread)
     thread = threading.Thread(target=server.serve_forever, daemon=True, name="health-server")
     thread.start()
-    logger.info("Health server starting", extra={"port": port})
+    logger.info("Health server starting", extra={"port": server.server_address[1]})
     return server

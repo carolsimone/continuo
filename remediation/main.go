@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -111,8 +112,13 @@ func main() {
 	startup := liveReg.AddStartupGate()
 	mux.HandleFunc("/healthz", liveness.Handler("readiness", liveReg.Check, logger))
 	mux.HandleFunc("/livez", liveness.Handler("liveness", liveReg.LivenessCheck, logger))
-	srv := &http.Server{Addr: ":" + cfg.HTTPPort, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = srv.ListenAndServe() }()
+	httpListener, err := net.Listen("tcp", ":"+cfg.HTTPPort) //nolint:gosec // G102: the kubelet reaches the health routes at the pod's address, so it listens on every interface
+	if err != nil {
+		logger.Error("Failed to bind the HTTP port", "port", cfg.HTTPPort, "error", err)
+		os.Exit(1)
+	}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(httpListener) }()
 
 	// The Prometheus listener comes up before any dependency is reachable so a
 	// dependency outage stays observable. Serve runs in a plain goroutine; it

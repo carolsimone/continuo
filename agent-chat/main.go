@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"runtime/debug"
 	"strings"
@@ -30,6 +29,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/liveness"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/portbind"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -85,6 +85,10 @@ func main() {
 	// holds /ready false until the gRPC server is serving.
 	startup := liveReg.AddStartupGate()
 	healthServer := agenthttp.NewServer(cfg.HealthPort, liveReg, logger)
+	if err := healthServer.Listen(); err != nil {
+		logger.Error("Failed to bind the health port", "port", cfg.HealthPort, "error", err)
+		os.Exit(1)
+	}
 	go func() {
 		if err := healthServer.Start(); err != nil {
 			logger.Error("health server error", "error", err)
@@ -105,6 +109,15 @@ func main() {
 		}
 	}()
 	lifecycleManager.RegisterShutdownHandler(metricsServer.Shutdown)
+
+	// The gRPC port is bound now, before the first outgoing connection, so none
+	// of the component's own connections can hold it; it serves once the
+	// services below exist.
+	grpcListener, err := portbind.Listen(cfg.GRPCPort, "gRPC")
+	if err != nil {
+		logger.Error("Failed to bind the gRPC port", "port", cfg.GRPCPort, "error", err)
+		os.Exit(1)
+	}
 
 	// Postgres connection.
 	db, err := pkgdb.Connect(ctx, cfg.Postgres, dbPool, pkgdb.DefaultStartupPolicy(), logger)
@@ -256,11 +269,6 @@ func main() {
 	}
 
 	// gRPC server with the stream panic-recovery interceptor.
-	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.GRPCPort))
-	if err != nil {
-		logger.Error("failed to listen for gRPC", "port", cfg.GRPCPort, "error", err)
-		os.Exit(1)
-	}
 	grpcSrv := grpc.NewServer(grpc.StreamInterceptor(streamRecovery))
 	agentchatv1.RegisterAgentChatServer(grpcSrv, grpcserver.NewServer(deps, logger, cfg.MaxConcurrentSessions))
 
@@ -284,7 +292,7 @@ func main() {
 	// Start gRPC server in a goroutine; errors are logged but the process lets
 	// the lifecycle manager drive the exit.
 	go func() {
-		if err := grpcSrv.Serve(lis); err != nil {
+		if err := grpcSrv.Serve(grpcListener); err != nil {
 			logger.Error("gRPC server error", "error", err)
 		}
 	}()

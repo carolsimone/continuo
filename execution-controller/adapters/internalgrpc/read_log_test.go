@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -62,8 +63,9 @@ func serveReads(t *testing.T) readRig {
 	t.Cleanup(cancel)
 	go func() { _ = relay.Requests(ctx, r.worker.reads.Take) }()
 	time.Sleep(10 * time.Millisecond)
-	srv, err := internalgrpc.NewServer("127.0.0.1:0", statuses{}, quiet, internalgrpc.WithLogReads(r.worker.reads))
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
+	srv := internalgrpc.NewServer(lis, statuses{}, quiet, internalgrpc.WithLogReads(r.worker.reads))
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() {
 		sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)

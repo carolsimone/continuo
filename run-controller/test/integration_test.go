@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -169,11 +170,12 @@ func runTests(m *testing.M) int {
 	}, runCommands, scheduleService, logger)
 
 	// ---- Create gRPC server on a random port ----
-	runControllerServer, err = grpcserver.NewServer(0, runService, failedlogerasureservice.NewServer(failedlogerasure.New(integrationUoWFactory, failedlogerasure.DefaultBatchSize, logger), logger), logger, false)
+	grpcListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		logger.Error("Failed to create gRPC server", "error", err)
+		logger.Error("Failed to bind the gRPC port", "error", err)
 		return 1
 	}
+	runControllerServer = grpcserver.NewServer(grpcListener, runService, failedlogerasureservice.NewServer(failedlogerasure.New(integrationUoWFactory, failedlogerasure.DefaultBatchSize, logger), logger), logger, false)
 
 	go func() {
 		if err := runControllerServer.Start(); err != nil {

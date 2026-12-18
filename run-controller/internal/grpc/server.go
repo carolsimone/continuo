@@ -34,21 +34,17 @@ var MaintenanceGatedMethods = []string{
 	runv1.RunService_DeleteSchedule_FullMethodName,
 }
 
-// NewServer creates a gRPC server on port that serves runService and
-// failedlogerasureservice. With maintenance on it refuses every RPC
+// NewServer creates a gRPC server that serves runService and
+// failedlogerasureservice on listener, which main bound before its first
+// outgoing connection. With maintenance on it refuses every RPC
 // MaintenanceGatedMethods names; FailedLogErasure is not among them.
 func NewServer(
-	port int,
+	listener net.Listener,
 	runService runv1.RunServiceServer,
 	failedLogErasureService runv1.FailedLogErasureServer,
 	logger *slog.Logger,
 	maintenance bool,
-) (*Server, error) {
-	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
-		return nil, fmt.Errorf("failed to listen: %w", err)
-	}
-
+) *Server {
 	// The identity interceptor runs first so it converts the initiating-user
 	// metadata header into an identity.Identity on the context before any
 	// handler (or the logging interceptor) observes the request. The
@@ -69,7 +65,7 @@ func NewServer(
 	// Enable reflection for grpcurl/testing
 	reflection.Register(grpcServer)
 
-	return server, nil
+	return server
 }
 
 // Addr returns the address the server is listening on

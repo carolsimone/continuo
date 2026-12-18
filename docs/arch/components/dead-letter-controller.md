@@ -203,7 +203,7 @@ One `INFO` line is logged per stored dead letter (`Dead letter stored`) and per 
 
 ## Lifecycle
 
-Startup order: the health and metrics listeners come up first, then Postgres and Redis (Redis is waited for with backoff), then the outbox relay and its `LISTEN` connection, the retention sweeper (prunes processed `dead_letter_outbox` rows), the expirer, the two consumers, the trim loop (unless `STREAM_TRIM_ENABLED=false`) and the gRPC server.
+Startup order: the health, metrics and gRPC ports are bound first (see `docs/arch/04-component-ownership.md`, "Port Binding Convention") and the health and metrics servers serve, then Postgres and Redis (Redis is waited for with backoff), then the outbox relay and its `LISTEN` connection, the retention sweeper (prunes processed `dead_letter_outbox` rows), the expirer, the two consumers, the trim loop (unless `STREAM_TRIM_ENABLED=false`) and the gRPC server, which serves on the port bound first.
 Readiness stays false until everything runs.
 Shutdown follows `pkg/lifecycle.ApplicationLifecycle`: stop intake, drain tracked goroutines (consumers, relay, expirer, trim loop), then close the gRPC server, Redis and Postgres.
 
