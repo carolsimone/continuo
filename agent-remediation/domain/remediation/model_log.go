@@ -12,9 +12,9 @@ import (
 const ModelLogCap = 64 << 10
 
 // ModelLog returns a log as the model may see it. First every row dump is cut
-// (rowdump.Cut): a run of more than 20 same-shaped lines keeps its first 5
-// and the rest becomes one line that counts them, and an error line is never
-// cut. Then a log still longer than ModelLogCap keeps its start and its end,
+// (rowdump.Cut): a run of more than 20 same-shaped lines, or one whose lines
+// past the first 5 take more than 1 MiB, keeps its first 5 and the rest
+// becomes one line that counts them, and an error line is never cut. Then a log still longer than ModelLogCap keeps its start and its end,
 // in whole lines, around one line that states how many bytes were cut from
 // the middle: a tool prints the command it ran at the start of its log, and
 // the error and the summary at the end. When whole lines would keep less than

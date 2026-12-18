@@ -93,6 +93,19 @@ func readAtLeast(t *testing.T, r io.Reader, n int) {
 	}
 }
 
+// within receives from c within a few seconds.
+func within[T any](t *testing.T, c <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "nothing arrived")
+		var zero T
+		return zero
+	}
+}
+
 // ReadLog and FollowLog hand over a 20 MiB log as it arrives: its first bytes
 // are read before the server has sent the rest, and the rest follows, so the
 // adapter never holds a whole log.
@@ -117,14 +130,18 @@ func TestTheLogsAreHandedOverAsTheyArrive(t *testing.T) {
 			}
 			require.NotNil(t, log)
 			defer func() { _ = log.Close() }()
-			assert.Equal(t, "stage-in", <-s.container)
-			assert.Equal(t, map[string]string{"ReadLog": "", "FollowLog": "true"}[name], <-s.follow)
+			assert.Equal(t, "stage-in", within(t, s.container))
+			assert.Equal(t, map[string]string{"ReadLog": "", "FollowLog": "true"}[name], within(t, s.follow))
 
 			readAtLeast(t, log, s.first)
 			close(s.more)
-			rest, err := io.Copy(io.Discard, log)
-			require.NoError(t, err)
-			assert.Equal(t, int64(s.size-s.first), rest)
+			copied := make(chan int64, 1)
+			go func() {
+				rest, err := io.Copy(io.Discard, log)
+				assert.NoError(t, err)
+				copied <- rest
+			}()
+			assert.Equal(t, int64(s.size-s.first), within(t, copied))
 		})
 	}
 }

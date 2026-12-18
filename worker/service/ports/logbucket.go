@@ -103,10 +103,10 @@ type FullLog struct {
 	Location string
 	// Complete is whether the bucket holds the full log whole.
 	Complete bool
-	// Whole is whether the pass read the log to its end: false for a log that
-	// was gone or rotated before it was read, or whose pass did not end in
-	// time.
-	Whole bool
+	// ReadToEnd is whether the pass read the log to its end: false for a log
+	// that was gone or rotated before it was read, or whose pass did not end
+	// in time.
+	ReadToEnd bool
 	// Printed is what the pass found for the exit record; zero for a pass
 	// that did not end in time.
 	Printed attempt.Printed

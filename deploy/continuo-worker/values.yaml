@@ -171,12 +171,12 @@ worker:
   # tenant's Jobs at once.
   jobCapacity: 50
   # Empty: requests 50m / 64Mi, limits 500m / 256Mi. The worker reads each
-  # container's log once as it prints, holding a fixed amount per container,
-  # and uploads it in parts: a container that prints more than 8 MiB holds one
-  # 8 MiB part in the worker's memory while it prints, one that prints less
-  # about what it printed. Raise the memory limit for a worker that runs many
-  # loud Jobs at once. The worker sets Go's soft memory limit to 90% of the
-  # limit set here.
+  # container's log once as it prints, holding some tens of KiB per container
+  # (about 4.5 MiB at most, for lines over 1 MiB), and uploads it in parts: a
+  # container that prints more than 8 MiB holds one 8 MiB part in the worker's
+  # memory while it prints, one that prints less about what it printed. Raise
+  # the memory limit for a worker that runs many loud Jobs at once. The worker
+  # sets Go's soft memory limit to 90% of the limit set here.
   resources: {}
   # The files the worker's Jobs read and write go through the worker, so no
   # Job pod needs continuo's storage keys for them. Each Job whose recipe names inputs

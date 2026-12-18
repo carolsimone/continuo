@@ -14,9 +14,10 @@ import (
 type Printed struct {
 	// ResultBlock is the text the container printed between the result block
 	// markers (pkg/validationresult), trimmed of the white space at its
-	// ends: the first begin marker and the first end marker after it. It is
-	// empty when the log holds no such pair, or when the block was too large
-	// to hold, which ResultBlockBytes then says.
+	// ends: the first begin marker and the first end marker after it, as
+	// validationresult.Split finds it. It is empty when the log holds no such
+	// pair, when an end marker comes before every begin marker, or when the
+	// block was too large to hold, which ResultBlockBytes then says.
 	ResultBlock string
 	// ResultBlockBytes is the size of a result block over holdBlockBytes,
 	// which the pass does not hold; 0 for a block it holds.
@@ -53,11 +54,16 @@ const tailBytes = MaxLastLinesBytes + 1<<10
 //
 // The result block ends a run of rows: the text before it and the text after
 // it are cut apart. Text after a begin marker that no end marker follows is
-// no result block: it stays in the copy and in the last lines as the
-// container printed it, uncut. A pass holds a fixed amount whatever the
-// log's size: the cut's held rows and line start (rowdump.HoldBytes each), a
-// result block within holdBlockBytes, and the tail of the log within
-// tailBytes. It is not safe for concurrent use.
+// no result block: it is cut like any other text, in the copy and in the last
+// lines, and so is a block too large to hold (over holdBlockBytes), whose
+// markers stay in the copy around its cut text. A log with an end marker
+// before every begin marker has no result block, as validationresult.Split,
+// which execution-controller reads the failed-log copy with, finds none: its
+// markers are text like any other. A pass holds a fixed amount whatever the
+// log's size: the held rows and line start of each of its two cuts
+// (rowdump.HoldBytes each), a result block and its cut text within
+// holdBlockBytes each, and two tails of the log within tailBytes each. It is
+// not safe for concurrent use.
 type Pass struct {
 	copied  io.Writer
 	copyErr error
@@ -67,22 +73,32 @@ type Pass struct {
 	cut *rowdump.Cutter
 	// begin and end find the result block's markers; inBlock is set from its
 	// begin marker until its end marker, and done once its end marker was
-	// read.
-	begin, end    marker
-	inBlock, done bool
+	// read. early finds an end marker in the text before any begin marker,
+	// which sets noBlock: the log has no result block.
+	begin, end, early      marker
+	inBlock, done, noBlock bool
+	endFirst               bool
 	// block holds the text between the markers, within holdBlockBytes, and
 	// blockBytes counts all of it.
 	block      []byte
 	blockBytes int
+	// blockCut cuts the text from the begin marker on, which is the copy's
+	// and the last lines' when no end marker follows; until the text passes
+	// holdBlockBytes (spilled), its cut text for the copy waits in
+	// blockCopy, since an end marker makes the block go whole instead.
+	blockCut  *rowdump.Cutter
+	blockCopy []byte
+	spilled   bool
 	// tail is the end of the cut text outside the result block, and
-	// blockTail the end of the text from the begin marker on, which are the
-	// log's last lines when no end marker follows.
+	// blockTail the end of the cut text from the begin marker on, which are
+	// the log's last lines when no end marker follows.
 	tail, blockTail tailRing
 }
 
 // NewPass returns a Pass that writes the failed-log copy to copied.
 func NewPass(copied io.Writer) *Pass {
-	p := &Pass{copied: copied, begin: newMarker(validationresult.SentinelBegin), end: newMarker(validationresult.SentinelEnd)}
+	p := &Pass{copied: copied, begin: newMarker(validationresult.SentinelBegin), end: newMarker(validationresult.SentinelEnd),
+		early: newMarker(validationresult.SentinelEnd)}
 	p.cut = rowdump.NewCutter(cutSink{p})
 	return p
 }
@@ -94,11 +110,23 @@ func (p *Pass) Write(b []byte) (int, error) {
 	p.bytes += uint64(n)
 	for len(b) > 0 {
 		switch {
-		case p.done:
-			_, _ = p.cut.Write(b)
+		case p.done || p.noBlock:
+			p.text(b)
 			return n, nil
 		case !p.inBlock:
-			at := p.begin.scan(b, p.text)
+			at := p.begin.scan(b, p.beforeBlock)
+			if p.endFirst {
+				// An end marker came first: the begin marker, if this piece
+				// completed one, is text, and so is the rest of the log.
+				p.noBlock = true
+				if at < 0 {
+					p.text(p.begin.held())
+					return n, nil
+				}
+				p.text(p.begin.text)
+				b = b[at:]
+				continue
+			}
 			if at < 0 {
 				return n, nil
 			}
@@ -106,12 +134,6 @@ func (p *Pass) Write(b []byte) (int, error) {
 			b = b[at:]
 		default:
 			at := p.end.scan(b, p.blockText)
-			raw := b
-			if at >= 0 {
-				raw = b[:at]
-			}
-			p.copy(raw)
-			p.blockTail.write(raw)
 			if at < 0 {
 				return n, nil
 			}
@@ -126,13 +148,20 @@ func (p *Pass) Write(b []byte) (int, error) {
 // a write of the failed-log copy, which leaves the copy incomplete.
 func (p *Pass) End() (Printed, error) {
 	printed := Printed{Bytes: p.bytes}
-	if !p.inBlock && !p.done {
+	if !p.inBlock && !p.done && !p.noBlock {
 		p.text(p.begin.held())
 	}
 	_ = p.cut.Close()
 	text := p.tail.text()
 	if p.inBlock {
-		text = lastBytes(text+strings.Repeat("\n", p.tail.newlines)+p.blockTail.text(), tailBytes)
+		// No end marker followed the begin marker: the text from it on is
+		// text like any other.
+		p.blockText(p.end.held())
+		_ = p.blockCut.Close()
+		if !p.spilled {
+			p.copy(p.blockCopy)
+		}
+		text = lastBytes(text+strings.Repeat("\n", min(p.tail.newlines, tailBytes))+p.blockTail.text(), tailBytes)
 	}
 	printed.LastLines = lastLines(text)
 	if p.done {
@@ -148,29 +177,56 @@ func (p *Pass) End() (Printed, error) {
 // text cuts text outside the result block.
 func (p *Pass) text(b []byte) { _, _ = p.cut.Write(b) }
 
-// blockText holds text between the result block's markers.
+// beforeBlock cuts text before any begin marker, and notes an end marker in
+// it (endFirst).
+func (p *Pass) beforeBlock(b []byte) {
+	if !p.endFirst && p.early.scan(b, ignore) >= 0 {
+		p.endFirst = true
+	}
+	p.text(b)
+}
+
+// ignore is the text of a marker scan that only finds the marker.
+func ignore([]byte) {}
+
+// blockText takes text between the result block's markers: it holds it
+// within holdBlockBytes and cuts it, and once the text passes what it holds
+// it hands the copy the cut text from then on.
 func (p *Pass) blockText(b []byte) {
 	p.blockBytes += len(b)
 	if room := holdBlockBytes + 1 - len(p.block); room > 0 {
 		p.block = append(p.block, b[:min(room, len(b))]...)
 	}
+	_, _ = p.blockCut.Write(b)
+	if !p.spilled && p.blockBytes > holdBlockBytes {
+		p.spilled = true
+		p.copy(p.blockCopy)
+		p.blockCopy = nil
+	}
 }
 
 // openBlock ends the text before the result block, whose begin marker was
-// just read.
+// just read, and starts the cut of the text from it on.
 func (p *Pass) openBlock() {
 	_ = p.cut.Close()
 	p.inBlock = true
-	marker := []byte(validationresult.SentinelBegin)
-	p.copy(marker)
-	p.blockTail.write(marker)
+	p.blockCut = rowdump.NewCutter(blockSink{p})
+	_, _ = p.blockCut.Write(p.begin.text)
 }
 
-// closeBlock starts the text after the result block, whose end marker was
-// just read.
+// closeBlock writes the result block, whose end marker was just read, to the
+// copy between its markers, whole when the pass held it and cut when it did
+// not, and starts the text after it.
 func (p *Pass) closeBlock() {
+	if p.spilled {
+		_ = p.blockCut.Close()
+	} else {
+		p.copy(p.begin.text)
+		p.copy(p.block)
+	}
+	p.copy(p.end.text)
 	p.inBlock, p.done = false, true
-	p.blockTail = tailRing{}
+	p.blockCut, p.blockCopy, p.blockTail = nil, nil, tailRing{}
 	p.cut = rowdump.NewCutter(cutSink{p})
 }
 
@@ -191,6 +247,21 @@ type cutSink struct{ p *Pass }
 func (s cutSink) Write(b []byte) (int, error) {
 	s.p.copy(b)
 	s.p.tail.write(b)
+	return len(b), nil
+}
+
+// blockSink takes the cut text from the begin marker on: the tail of the
+// log's last lines when no end marker follows, and the copy, held back while
+// an end marker may still make the block go whole.
+type blockSink struct{ p *Pass }
+
+func (s blockSink) Write(b []byte) (int, error) {
+	s.p.blockTail.write(b)
+	if s.p.spilled {
+		s.p.copy(b)
+	} else {
+		s.p.blockCopy = append(s.p.blockCopy, b...)
+	}
 	return len(b), nil
 }
 

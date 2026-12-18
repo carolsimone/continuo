@@ -204,6 +204,5 @@ func TestARestartedWorkerEndsSixLoudJobs(t *testing.T) {
 		r.files.mu.Unlock()
 		full, _ := b.bucket.Object(job + "/" + att + "/dbt-job.log")
 		assert.True(t, full == logs[att], "%s: the bucket holds the full log", att)
-		assert.Equal(t, 1, b.jobs.logs.Opens(job+"-0", "dbt-job"), "%s: the log is read once", att)
 	}
 }

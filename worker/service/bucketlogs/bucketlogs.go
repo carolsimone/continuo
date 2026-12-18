@@ -131,23 +131,27 @@ type copyOf struct {
 	key, pod, container string
 	// ended is closed once a read showed the container ended.
 	ended chan struct{}
-	// done is closed once the copy is in the bucket, on the disk, or lost;
-	// whole, inBucket and spooled then say how, printed what the pass over
-	// the log found, and failedCopy whether the failed folder holds the
-	// pass's failed-log copy whole.
-	done       chan struct{}
-	whole      bool
-	inBucket   bool
-	spooled    bool
+	// passed is closed once the pass over the log ended: printed then says
+	// what it found, readToEnd whether it read the log to its end, and
+	// failedCopy whether the failed folder holds its failed-log copy whole.
+	passed     chan struct{}
 	printed    attempt.Printed
+	readToEnd  bool
 	failedCopy bool
+	// done is closed once the copy is in the bucket, on the disk, or lost,
+	// after passed; whole, inBucket and spooled then say how.
+	done     chan struct{}
+	whole    bool
+	inBucket bool
+	spooled  bool
 }
 
 // New returns a Service that follows logs with logs and writes them into
 // bucket, keeping them on spool while bucket refuses writes, and the
 // failed-log copy of each in failed. It deletes every failed-log copy failed
 // holds, which a worker that stopped left: a pass that needs one writes it
-// again.
+// again. It deletes them before it returns, so before any pass of its own
+// writes one.
 func New(cfg Config, logs ports.LogFollower, bucket ports.LogBucket, spool, failed ports.LogSpool, logger *slog.Logger) *Service {
 	s := &Service{cfg: cfg.withDefaults(), logs: logs, bucket: bucket, spool: spool, failed: failed, logger: logger, problem: errNotChecked,
 		attempts: map[string]*copies{}, released: map[string]time.Time{}, onDisk: map[string]bool{}, uploading: map[string]bool{},
@@ -198,7 +202,7 @@ func (s *Service) Seen(ctx context.Context, attemptID, job string, obs attempt.O
 					continue
 				}
 				cp = &copyOf{key: Key(job, attemptID, c.Name), pod: p.Name, container: c.Name, ended: make(chan struct{}),
-					done: make(chan struct{})}
+					passed: make(chan struct{}), done: make(chan struct{})}
 				a.byContainer[c.Name] = cp
 				go s.follow(ctx, cp)
 			}
@@ -209,21 +213,28 @@ func (s *Service) Seen(ctx context.Context, attemptID, job string, obs attempt.O
 	}
 }
 
-// Copied implements ports.LogCopies: it waits until the copy is done or ctx
-// ends. A copy that waits on the disk is sent once more, or, while the
-// service's own loop sends it, waited for, before it answers.
+// Copied implements ports.LogCopies: it waits until the pass over the log
+// ended, then until the copy is done, or until ctx ends: the facts of a pass
+// that ended go with a copy the bucket has not landed yet. A copy that waits
+// on the disk is sent once more, or, while the service's own loop sends it,
+// waited for, before it answers.
 func (s *Service) Copied(ctx context.Context, attemptID, container string) ports.FullLog {
-	cp := s.copyOf(attemptID, container)
+	cp := s.copyFor(attemptID, container)
 	if cp == nil {
 		return ports.FullLog{}
 	}
 	location := s.bucket.Location(cp.key)
 	select {
-	case <-cp.done:
+	case <-cp.passed:
 	case <-ctx.Done():
 		return ports.FullLog{Location: location}
 	}
-	full := ports.FullLog{Location: location, Whole: cp.whole, Printed: cp.printed}
+	full := ports.FullLog{Location: location, ReadToEnd: cp.readToEnd, Printed: cp.printed}
+	select {
+	case <-cp.done:
+	case <-ctx.Done():
+		return full
+	}
 	if cp.inBucket {
 		full.Complete = cp.whole
 		return full
@@ -258,15 +269,15 @@ func (s *Service) Copied(ctx context.Context, attemptID, container string) ports
 // OpenFailedCopy implements ports.LogCopies: the failed-log copy of the
 // attempt's container, once its pass ended.
 func (s *Service) OpenFailedCopy(attemptID, container string) (io.ReadCloser, error) {
-	cp := s.copyOf(attemptID, container)
-	if cp == nil || !isClosed(cp.done) || !cp.failedCopy {
+	cp := s.copyFor(attemptID, container)
+	if cp == nil || !isClosed(cp.passed) || !cp.failedCopy {
 		return nil, fmt.Errorf("the failed-log copy of container %s of attempt %s: %w", container, attemptID, ports.ErrLogNotFound)
 	}
 	return s.failed.Open(cp.key)
 }
 
-// copyOf returns the copy of the attempt's container, nil when it has none.
-func (s *Service) copyOf(attemptID, container string) *copyOf {
+// copyFor returns the copy of the attempt's container, nil when it has none.
+func (s *Service) copyFor(attemptID, container string) *copyOf {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if a := s.attempts[attemptID]; a != nil {
@@ -495,28 +506,34 @@ func (s *Service) uploadFile(ctx context.Context, key string) error {
 }
 
 // follow writes cp's container's log into the bucket; when the bucket
-// refuses it, onto the disk.
+// refuses it, onto the disk. The pass over the log gives its facts as soon as
+// it read the log, whatever becomes of the copy.
 func (s *Service) follow(ctx context.Context, cp *copyOf) {
 	defer close(cp.done)
+	defer func() {
+		if !isClosed(cp.passed) {
+			close(cp.passed)
+		}
+	}()
 	up, err := s.bucket.OpenUpload(ctx, cp.key)
 	if err == nil {
 		p := s.startPass(cp)
 		whole, werr := s.copyLog(ctx, cp, up, p)
 		if werr == nil {
+			s.endPass(cp, p, whole)
 			if err = up.Close(); err == nil {
-				s.endPass(cp, p)
 				cp.whole, cp.inBucket = whole, true
 				if !whole && ctx.Err() == nil {
-					s.logger.Warn("A container's log was gone before all of it was read; its copy in the customer's bucket is not complete",
+					s.logger.Warn("A container's log was gone before all of it was read; its full log in the customer's bucket is not complete",
 						"location", s.bucket.Location(cp.key))
 				}
 				return
 			}
 		} else {
 			err = werr
+			p.discard()
 		}
 		_ = up.Abort()
-		p.discard()
 	}
 	if ctx.Err() != nil {
 		return
@@ -528,32 +545,42 @@ func (s *Service) follow(ctx context.Context, cp *copyOf) {
 }
 
 // toDisk writes cp's container's log, from its first byte, onto the disk,
-// where it waits for the bucket.
+// where it waits for the bucket. Unless a pass over the log ended already, a
+// new pass reads it too, and reads it to its end even when the disk refuses
+// the copy, so the record has its facts.
 func (s *Service) toDisk(ctx context.Context, cp *copyOf) {
+	var p *passFile
+	if !isClosed(cp.passed) {
+		p = s.startPass(cp)
+	}
 	f, err := s.spool.Create(cp.key)
 	if err != nil {
 		s.logger.Error("Keeping a log on the worker's disk failed; the customer's bucket will not hold it",
 			"location", s.bucket.Location(cp.key), "error", err)
+		if p != nil {
+			whole, _ := s.copyLog(ctx, cp, io.Discard, p)
+			s.endPass(cp, p, whole)
+		}
 		return
 	}
-	p := s.startPass(cp)
-	whole, err := s.copyLog(ctx, cp, f, p)
-	if err != nil || ctx.Err() != nil {
+	disk := &firstError{w: f}
+	whole, _ := s.copyLog(ctx, cp, disk, p)
+	if p != nil {
+		s.endPass(cp, p, whole)
+	}
+	if disk.err != nil || ctx.Err() != nil {
 		_ = f.Discard()
-		p.discard()
-		if err != nil {
+		if disk.err != nil {
 			s.logger.Error("Writing a log on the worker's disk failed; the customer's bucket will not hold it",
-				"location", s.bucket.Location(cp.key), "error", err)
+				"location", s.bucket.Location(cp.key), "error", disk.err)
 		}
 		return
 	}
 	if err := f.Complete(); err != nil {
-		p.discard()
 		s.logger.Error("Keeping a log on the worker's disk failed; the customer's bucket will not hold it",
 			"location", s.bucket.Location(cp.key), "error", err)
 		return
 	}
-	s.endPass(cp, p)
 	cp.whole, cp.spooled = whole, true
 	s.mu.Lock()
 	s.onDisk[cp.key] = true
@@ -564,10 +591,27 @@ func (s *Service) toDisk(ctx context.Context, cp *copyOf) {
 	}
 }
 
-// pass is one pass over a container's log from its first byte: the
+// firstError writes to w until a write fails, then takes every write
+// without writing it and keeps the first error, so a log goes on being read
+// for its pass after the disk refused its copy.
+type firstError struct {
+	w   io.Writer
+	err error
+}
+
+func (f *firstError) Write(p []byte) (int, error) {
+	if f.err == nil {
+		if _, err := f.w.Write(p); err != nil {
+			f.err = err
+		}
+	}
+	return len(p), nil
+}
+
+// passFile is one pass over a container's log from its first byte: the
 // attempt.Pass, and the file of its failed-log copy, nil when the disk
 // refused it.
-type pass struct {
+type passFile struct {
 	pass *attempt.Pass
 	file ports.SpoolFile
 }
@@ -575,21 +619,23 @@ type pass struct {
 // startPass starts a pass over cp's container's log from its first byte,
 // whose failed-log copy replaces any the failed folder holds of the log. A
 // copy the disk refuses leaves the pass, which still finds the record's facts.
-func (s *Service) startPass(cp *copyOf) *pass {
+func (s *Service) startPass(cp *copyOf) *passFile {
 	f, err := s.failed.Create(cp.key)
 	if err != nil {
 		s.logger.Warn("Keeping the failed-log copy of a log on the worker's disk failed; an attempt that fails goes without it",
 			"location", s.bucket.Location(cp.key), "error", err)
-		return &pass{pass: attempt.NewPass(io.Discard)}
+		return &passFile{pass: attempt.NewPass(io.Discard)}
 	}
-	return &pass{pass: attempt.NewPass(f), file: f}
+	return &passFile{pass: attempt.NewPass(f), file: f}
 }
 
-// endPass keeps what p found on cp, and the failed-log copy p wrote once it
-// is complete.
-func (s *Service) endPass(cp *copyOf, p *pass) {
+// endPass keeps on cp what p found, and whether it read the log to its end
+// (readToEnd), and the failed-log copy p wrote once it is complete, and
+// closes cp.passed.
+func (s *Service) endPass(cp *copyOf, p *passFile, readToEnd bool) {
+	defer close(cp.passed)
 	printed, err := p.pass.End()
-	cp.printed = printed
+	cp.printed, cp.readToEnd = printed, readToEnd
 	if p.file == nil {
 		return
 	}
@@ -606,7 +652,7 @@ func (s *Service) endPass(cp *copyOf, p *pass) {
 }
 
 // discard drops the failed-log copy of a pass that did not end.
-func (p *pass) discard() {
+func (p *passFile) discard() {
 	if p.file != nil {
 		_ = p.file.Discard()
 	}
@@ -620,15 +666,16 @@ const copyBytes = 32 << 10
 // the copy does.
 const resumeCheckBytes = 4 << 10
 
-// copyLog writes cp's container's log, from its first byte, to w and to p,
-// until the log ends once a read showed the container ended (whole), the log
-// is gone (not whole), ctx ends, or a write to w fails (its error). A followed log
+// copyLog writes cp's container's log, from its first byte, to w and, when
+// it is not nil, to p, until the log ends once a read showed the container
+// ended (whole), the log is gone (not whole), ctx ends, or a write to w fails
+// (its error). A followed log
 // that ends before a read shows its container ended, or that breaks, is
 // opened again after EndWait, past the bytes written: the last bytes written
 // must read the same in the reopened log, else the log is no longer the one
 // the copy holds (Kubernetes rotated it, and serves only its newest file), and
 // the copy ends there, not whole.
-func (s *Service) copyLog(ctx context.Context, cp *copyOf, w io.Writer, p *pass) (whole bool, writeErr error) {
+func (s *Service) copyLog(ctx context.Context, cp *copyOf, w io.Writer, p *passFile) (whole bool, writeErr error) {
 	var written int64
 	var tail []byte
 	buf := make([]byte, copyBytes)
@@ -659,7 +706,9 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, w io.Writer, p *pass)
 			if n > 0 {
 				// A pass never fails a write. It reads the bytes before w
 				// takes them, so bytes w holds were read by the pass too.
-				_, _ = p.pass.Write(buf[:n])
+				if p != nil {
+					_, _ = p.pass.Write(buf[:n])
+				}
 				if _, err := w.Write(buf[:n]); err != nil {
 					_ = log.Close()
 					return false, err

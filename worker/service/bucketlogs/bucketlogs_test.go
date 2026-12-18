@@ -291,7 +291,7 @@ func TestCopiedWaitsOnlyAsLongAsItsContext(t *testing.T) {
 	full := r.s.Copied(ctx, "a-1", "dbt-job")
 	assert.Equal(t, "s3://acme-logs/continuo/"+key, full.Location)
 	assert.False(t, full.Complete)
-	assert.False(t, full.Whole)
+	assert.False(t, full.ReadToEnd)
 }
 
 // A log that is gone before a read showed its container ended (its pod was
@@ -305,7 +305,7 @@ func TestALogGoneEarlyLandsIncomplete(t *testing.T) {
 	r.logs.Gone(pod, "dbt-job")
 	full := r.copied(t, "dbt-job")
 	assert.False(t, full.Complete)
-	assert.False(t, full.Whole)
+	assert.False(t, full.ReadToEnd)
 	obj, ok := r.bucket.Object(key)
 	assert.True(t, ok, "what was read lands")
 	assert.True(t, strings.HasPrefix(obj, "first line\n"))

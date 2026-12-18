@@ -175,6 +175,31 @@ func TestThePassFindsTheSameWhateverThePieces(t *testing.T) {
 	}
 }
 
+// The pass finds the result block execution-controller finds in the same log
+// (validationresult.Split): the first begin marker and the first end marker
+// after it, and none when an end marker comes before every begin marker, so
+// the record and the failed-log copy never disagree about a block.
+func TestThePassFindsTheBlockExecutionControllerFinds(t *testing.T) {
+	json := `{"status":"error"}`
+	for name, log := range map[string]string{
+		"a block":                        "Running\n" + block(json) + "\nDone\n",
+		"an end marker before the block": "Running\n" + validationresult.SentinelEnd + "\n" + block(json) + "\nDone\n",
+		"an end marker and no begin":     "Running\n" + validationresult.SentinelEnd + "\nDone\n",
+		"two blocks":                     block(json) + "\n" + block(`{"status":"success"}`) + "\n",
+		"a begin marker and no end":      "Running\n" + validationresult.SentinelBegin + "\n" + json + "\n",
+	} {
+		_, want := validationresult.Split(log)
+		for _, size := range []int{1, 7, len(log) + 1} {
+			printed, _ := pass(t, log, size)
+			assert.Equal(t, want, printed.ResultBlock, "%s, in pieces of %d bytes", name, size)
+		}
+	}
+	printed, copied := pass(t, "Running\n"+validationresult.SentinelEnd+"\n"+block(json)+"\n", 5)
+	assert.Equal(t, "Running\n"+validationresult.SentinelEnd+"\n"+block(json), printed.LastLines,
+		"with no block, the markers are lines like any other")
+	assert.Equal(t, "Running\n"+validationresult.SentinelEnd+"\n"+block(json)+"\n", copied)
+}
+
 // A result block larger than the record's result blocks may take together
 // is not held: the pass gives its size, and the failed-log copy holds it
 // whole.
@@ -197,6 +222,46 @@ func TestABeginMarkerWithNoEndIsNoBlock(t *testing.T) {
 	assert.Empty(t, printed.ResultBlock)
 	assert.Equal(t, log, printed.LastLines)
 	assert.Equal(t, log, copied)
+}
+
+// The text after a begin marker that no end marker follows is no result
+// block, so its row dumps are cut like any other's, in the failed-log copy
+// and in the last lines: a container killed after it printed the marker
+// leaves no rows of customer data whole.
+func TestRowsAfterABeginMarkerWithNoEndAreCut(t *testing.T) {
+	rows := tableRows(30)
+	log := "Running\n" + validationresult.SentinelBegin + "\n" + strings.Join(rows, "\n") + "\n"
+	want := "Running\n" + validationresult.SentinelBegin + "\n" + strings.Join(rows[:5], "\n") + "\n… 25 more rows like these were cut\n"
+	for _, size := range []int{1, 7, len(log) + 1} {
+		printed, copied := pass(t, log, size)
+		assert.Equal(t, want, copied, "in pieces of %d bytes", size)
+		assert.Equal(t, strings.TrimSuffix(want, "\n"), printed.LastLines, "in pieces of %d bytes", size)
+		assert.Empty(t, printed.ResultBlock)
+	}
+
+	large := "Running\n" + validationresult.SentinelBegin + "\n" + strings.Repeat(strings.Join(tableRows(30), "\n")+"\nnext\n", 2000)
+	_, copied := pass(t, large, 4096)
+	assert.Equal(t, 2000*5, strings.Count(copied, "@acme.de"), "a region past what a pass holds is cut too")
+}
+
+// A pass holds no more of a log that ends in line endings after a begin
+// marker with no end than of any other: its last lines hold the line endings
+// within their budget.
+func TestLineEndingsBeforeABeginMarkerWithNoEndAreBounded(t *testing.T) {
+	log := []byte("Running" + strings.Repeat("\n", 10<<20) + validationresult.SentinelBegin + "\nkilled")
+	var copied countingWriter
+	var printed attempt.Printed
+	used := allocated(func() {
+		p := attempt.NewPass(&copied)
+		for b := log; len(b) > 0; b = b[min(32<<10, len(b)):] {
+			_, _ = p.Write(b[:min(32<<10, len(b))])
+		}
+		printed, _ = p.End()
+	})
+	if !raceEnabled {
+		assert.Less(t, used, uint64(1<<20), "bytes allocated")
+	}
+	assert.True(t, strings.HasSuffix(printed.LastLines, "\n"+validationresult.SentinelBegin+"\nkilled"))
 }
 
 // countingWriter counts the bytes written to it and keeps none.
@@ -222,7 +287,7 @@ func TestThePassHoldsNoWholeCopyOfALoudLog(t *testing.T) {
 	log.WriteString("Runtime Error in model loud_model: the shout stopped\n" + block(`{"status":"error"}`) + "\n")
 	data := log.Bytes()
 
-	var copied countingWriter
+	copied := endWriter{keep: 1 << 10}
 	var printed attempt.Printed
 	var endErr error
 	used := allocated(func() {
@@ -243,7 +308,32 @@ func TestThePassHoldsNoWholeCopyOfALoudLog(t *testing.T) {
 	assert.Equal(t, `{"status":"error"}`, printed.ResultBlock)
 	lines := strings.Split(printed.LastLines, "\n")
 	assert.Equal(t, "Runtime Error in model loud_model: the shout stopped", lines[len(lines)-1])
+	assert.LessOrEqual(t, len(lines), workerprotocol.ExitTailLines)
+	assert.LessOrEqual(t, attempt.TextCost(printed.LastLines), attempt.MaxLastLinesBytes)
 	assert.Less(t, copied.n, len(data)-9000*30, "the row dump was cut out of the failed-log copy")
+	assert.True(t, strings.HasSuffix(string(copied.end), "\n"+block(`{"status":"error"}`)+"\n"), "the copy ends in the block, whole")
+}
+
+// endWriter counts the bytes written to it and keeps the last keep of them.
+type endWriter struct {
+	n, keep int
+	end     []byte
+}
+
+func (w *endWriter) Write(p []byte) (int, error) {
+	w.n += len(p)
+	if w.end == nil {
+		w.end = make([]byte, 0, 2*w.keep)
+	}
+	if len(p) >= w.keep {
+		w.end = append(w.end[:0], p[len(p)-w.keep:]...)
+		return len(p), nil
+	}
+	if len(w.end)+len(p) > cap(w.end) {
+		w.end = append(w.end[:0], w.end[len(w.end)-(w.keep-len(p)):]...)
+	}
+	w.end = append(w.end, p...)
+	return len(p), nil
 }
 
 // allocated returns the bytes Go allocated while f ran.

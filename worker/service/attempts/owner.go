@@ -328,8 +328,8 @@ func (noLogCopies) Seen(context.Context, string, string, attempt.Observation) {}
 func (noLogCopies) Copied(context.Context, string, string) ports.FullLog      { return ports.FullLog{} }
 func (noLogCopies) Release(string)                                            {}
 
-func (noLogCopies) OpenFailedCopy(attemptID, container string) (io.ReadCloser, error) {
-	return nil, fmt.Errorf("the failed-log copy of container %s of attempt %s: %w", container, attemptID, ports.ErrLogNotFound)
+func (noLogCopies) OpenFailedCopy(string, string) (io.ReadCloser, error) {
+	return nil, ports.ErrLogNotFound
 }
 
 // noCheck is the bucket check of an owner given none: it always passes.
@@ -1225,7 +1225,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 		rec.ResultBlock, rec.ResultBlockBytes = full.Printed.ResultBlock, full.Printed.ResultBlockBytes
 	}
 	if logContainer != "" {
-		rec.Output = []attempt.OutputTotal{{Container: logContainer, Bytes: full.Printed.Bytes, Complete: full.Whole}}
+		rec.Output = []attempt.OutputTotal{{Container: logContainer, Bytes: full.Printed.Bytes, Complete: full.ReadToEnd}}
 	}
 	rec = rec.Bounded().Sealed()
 	job := ""

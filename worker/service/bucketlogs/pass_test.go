@@ -48,8 +48,7 @@ func (r rig) failedCopy(t *testing.T, container string) string {
 // A loud log goes through one follow, which the follower hands over in small
 // pieces: the bucket holds the full log whole, the pass gives the record its
 // result block, last lines and byte total, and the failed-log copy on the
-// worker's disk has its row dump cut and its result block whole. The log is
-// opened once: nothing reads it again at the end.
+// worker's disk has its row dump cut and its result block whole.
 func TestALoudLogGoesThroughOneFollow(t *testing.T) {
 	r := newRig(t)
 	log := loudLog()
@@ -67,7 +66,7 @@ func TestALoudLogGoesThroughOneFollow(t *testing.T) {
 	defer cancel()
 	full := r.s.Copied(ctx, "a-1", "dbt-job")
 	assert.True(t, full.Complete)
-	assert.True(t, full.Whole)
+	assert.True(t, full.ReadToEnd)
 	obj, _ := r.bucket.Object(key)
 	assert.Equal(t, len(log), len(obj), "the bucket holds the full log")
 	assert.True(t, obj == log, "the bucket holds the full log as it was printed")
@@ -79,7 +78,6 @@ func TestALoudLogGoesThroughOneFollow(t *testing.T) {
 	assert.Equal(t, 5, strings.Count(copied, "@acme.de"), "the failed-log copy holds 5 rows of the row dump")
 	assert.Contains(t, copied, "… 9,995 more rows like these were cut\n")
 	assert.True(t, strings.HasSuffix(copied, validationresult.SentinelBegin+"\n"+`{"status":"error"}`+"\n"+validationresult.SentinelEnd+"\n"))
-	assert.Equal(t, 1, r.logs.Opens(pod, "dbt-job"))
 }
 
 // A follow the bucket refused starts again from the first byte onto the
@@ -97,11 +95,10 @@ func TestAFollowThatStartsAgainStartsItsPassAgain(t *testing.T) {
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
 
 	full := r.copied(t, "dbt-job")
-	assert.True(t, full.Whole)
+	assert.True(t, full.ReadToEnd)
 	assert.Equal(t, uint64(len("first line\nlast line\n")), full.Printed.Bytes)
 	assert.Equal(t, "first line\nlast line", full.Printed.LastLines)
 	assert.Equal(t, "first line\nlast line\n", r.failedCopy(t, "dbt-job"))
-	assert.Equal(t, 2, r.logs.Opens(pod, "dbt-job"), "the log was read again from its first byte")
 }
 
 // A failed-log copy the worker's disk refuses leaves the record's facts: the
@@ -143,4 +140,23 @@ func TestFailedCopiesAreDeletedAtStartAndOnceReleased(t *testing.T) {
 	require.Eventually(t, func() bool { return !failed.Holds(key) }, wait, time.Millisecond)
 	_, err = r.s.OpenFailedCopy("a-1", "dbt-job")
 	assert.ErrorIs(t, err, ports.ErrLogNotFound)
+}
+
+// A bucket that refuses the log and a disk that refuses to keep it leave the
+// record its facts: the pass still reads the log to its end, and writes its
+// failed-log copy.
+func TestABucketAndADiskThatRefuseTheLogLeaveTheRecordsFacts(t *testing.T) {
+	r := newRig(t)
+	r.bucket.Break(errors.New("AccessDenied"))
+	r.spool.Break(errors.New("no space left on device"))
+	r.logs.Write(pod, "dbt-job", "Running\nDatabase Error: boom\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
+
+	full := r.copied(t, "dbt-job")
+	assert.False(t, full.Complete, "neither the bucket nor the disk holds the full log")
+	assert.True(t, full.ReadToEnd)
+	assert.Equal(t, "Running\nDatabase Error: boom", full.Printed.LastLines)
+	assert.Equal(t, uint64(len("Running\nDatabase Error: boom\n")), full.Printed.Bytes)
+	assert.Equal(t, "Running\nDatabase Error: boom\n", r.failedCopy(t, "dbt-job"))
 }

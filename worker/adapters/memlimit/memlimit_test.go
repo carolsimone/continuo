@@ -1,6 +1,9 @@
 package memlimit_test
 
 import (
+	"bytes"
+	"log/slog"
+	"runtime/debug"
 	"testing"
 	"testing/fstest"
 
@@ -10,6 +13,9 @@ import (
 )
 
 // cgroup is a container's cgroup folder (/sys/fs/cgroup) holding one file.
+// The tests read the cgroup files from an fstest.MapFS laid out as cgroup v1
+// and v2 lay them out: the real files of the machine that runs a test name
+// that machine's own limit, which no test can set.
 func cgroup(path, content string) fstest.MapFS {
 	return fstest.MapFS{path: &fstest.MapFile{Data: []byte(content)}}
 }
@@ -58,4 +64,28 @@ func TestAContainerWithNoLimitGetsNoSoftLimit(t *testing.T) {
 func TestAnUnreadableLimitIsAnError(t *testing.T) {
 	_, err := memlimit.Decide(cgroup("memory.max", "lots\n"), "")
 	assert.ErrorContains(t, err, "memory.max")
+}
+
+// Apply sets Go's soft memory limit to the decided limit and logs it; with
+// the operator's GOMEMLIMIT, or no limit, it leaves the limit Go runs with
+// and logs that.
+func TestApplySetsTheDecidedLimitAndLogsIt(t *testing.T) {
+	before := debug.SetMemoryLimit(-1)
+	t.Cleanup(func() { debug.SetMemoryLimit(before) })
+	var logged bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logged, nil))
+
+	memlimit.Apply(memlimit.Decision{Container: 268435456, Limit: 241591910}, logger)
+	assert.Equal(t, int64(241591910), debug.SetMemoryLimit(-1))
+	assert.Contains(t, logged.String(), `"soft_limit_bytes":241591910`)
+
+	logged.Reset()
+	memlimit.Apply(memlimit.Decision{Container: 268435456, Operator: "200MiB"}, logger)
+	assert.Equal(t, int64(241591910), debug.SetMemoryLimit(-1), "the limit Go runs with stays")
+	assert.Contains(t, logged.String(), `"gomemlimit":"200MiB"`)
+
+	logged.Reset()
+	memlimit.Apply(memlimit.Decision{}, logger)
+	assert.Equal(t, int64(241591910), debug.SetMemoryLimit(-1))
+	assert.Contains(t, logged.String(), "no memory limit")
 }
