@@ -100,18 +100,18 @@ func TestMetrics_CountRefusalsByRule(t *testing.T) {
 
 // Each wait of the worker's Kubernetes client at its rate limit is recorded in
 // continuo_worker_kubernetes_api_throttle_seconds under the request's verb,
-// with a bucket at 50 ms; the URL, which holds the names of pods and Jobs, is
-// on no series.
+// with a bucket at 50 ms. The URL client-go hands the hook, its names and
+// namespaces replaced by {name} and {namespace}, is on no series.
 func TestMetrics_RecordEachKubernetesClientWaitByVerb(t *testing.T) {
 	reg := pkgmetrics.New("worker")
 	m := New(reg)
-	waits := m.KubernetesClientWaits()
-	pod, _ := url.Parse("https://10.96.0.1/api/v1/namespaces/acme/pods/bench-w2-006-bc726450-6nf4d/log?container=mask-setup&follow=true")
-	jobs, _ := url.Parse("https://10.96.0.1/apis/batch/v1/namespaces/acme/jobs/bench-w2-006-bc726450")
+	waits := m.kubeClientWaits()
+	podLog, _ := url.Parse("https://10.96.0.1/api/v1/namespaces/%7Bnamespace%7D/pods/%7Bname%7D/log?container=%7Bvalue%7D&follow=%7Bvalue%7D")
+	job, _ := url.Parse("https://10.96.0.1/apis/batch/v1/namespaces/%7Bnamespace%7D/jobs/%7Bname%7D")
 
-	waits.Observe(context.Background(), "GET", *pod, 1200*time.Millisecond)
-	waits.Observe(context.Background(), "GET", *pod, 0)
-	waits.Observe(context.Background(), "PATCH", *jobs, 30*time.Millisecond)
+	waits.Observe(context.Background(), "GET", *podLog, 1200*time.Millisecond)
+	waits.Observe(context.Background(), "GET", *podLog, 0)
+	waits.Observe(context.Background(), "PATCH", *job, 30*time.Millisecond)
 
 	body := scrape(reg)
 	for _, want := range []string{
@@ -124,7 +124,7 @@ func TestMetrics_RecordEachKubernetesClientWaitByVerb(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	for _, leak := range []string{"bench-w2", "acme", "10.96.0.1", "url="} {
+	for _, leak := range []string{"10.96.0.1", "/api", "{name}", "%7Bname%7D", "url="} {
 		if strings.Contains(body, leak) {
 			t.Errorf("a series carries %q from the request's URL", leak)
 		}

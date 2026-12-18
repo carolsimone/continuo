@@ -72,12 +72,14 @@ current-context: x
 `), 0o600))
 	t.Setenv("KUBECONFIG", kubeconfig)
 
-	clientset, err := kubernetesClient(80, 160)
+	clientset, err := kubernetesClient(3, 160)
 
 	require.NoError(t, err)
 	limiter := clientset.CoreV1().RESTClient().GetRateLimiter()
 	require.NotNil(t, limiter)
-	assert.InDelta(t, 80, limiter.QPS(), 0.001)
+	// At 3 a second a token comes back every 333 ms, far longer than the
+	// burst takes, so the request after it still finds the bucket empty.
+	assert.InDelta(t, 3, limiter.QPS(), 0.001)
 	for i := range 160 {
 		require.True(t, limiter.TryAccept(), "request %d of the burst goes at once", i+1)
 	}

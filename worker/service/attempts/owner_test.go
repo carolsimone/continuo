@@ -40,8 +40,11 @@ type fakeJob struct {
 	// initLogs is what each init container printed, by its name.
 	initLogs map[string]string
 	deleted  bool
-	sealed   *attempt.Record
-	storedAt *time.Time
+	// deletedAt is when Kubernetes took the Job's deletion, as its
+	// deletionTimestamp records it.
+	deletedAt time.Time
+	sealed    *attempt.Record
+	storedAt  *time.Time
 	// deletes counts the Delete calls, and judgedAtDelete whether the Job
 	// carried a judgement the first time it was deleted.
 	deletes        int
@@ -113,7 +116,8 @@ func (f *fakeJobs) holdDeletes() (release func()) {
 	}
 }
 
-// deletesStarted returns when each Delete started, in order.
+// deletesStarted returns when each Delete started, in order, for a test that
+// waits until a delete is under way.
 func (f *fakeJobs) deletesStarted() []time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -274,6 +278,7 @@ func (f *fakeJobs) Delete(_ context.Context, name string) error {
 	defer f.delivered(name)
 	if j, ok := f.jobs[name]; ok {
 		if j.deletes == 0 {
+			j.deletedAt = time.Now()
 			j.judgedAtDelete = j.held.Judged != nil
 		}
 		j.deletes++

@@ -49,7 +49,8 @@ type Config struct {
 	Cleanup time.Duration
 	// CleanupRate is how many Jobs a second the cleanup deletes at most, so a
 	// backlog of Jobs whose window passed takes a bounded share of the
-	// Kubernetes client's rate limit. Default 10.
+	// Kubernetes client's rate limit. Default 10, a tenth of the worker's
+	// default limit of 100 requests a second.
 	CleanupRate float64
 	// CreateTries is how many times a Job is created, or the worker's Jobs are
 	// listed to answer a Claim, before the attempt fails to launch or the
@@ -420,16 +421,18 @@ func (o *Owner) Run(ctx context.Context, logs ports.Logs, outputs ports.Outputs,
 // sweep runs the cleanup every Cleanup until ctx ends. It runs beside the loop
 // that notices each Job's end, so a cleanup that waits on its deletes, such as
 // one with a backlog of Jobs after the worker was down, holds up no attempt's
-// end. A cleanup that outlasts Cleanup is followed by the next tick's at once.
+// end. A cleanup that outlasts Cleanup is followed by the next tick's at once,
+// and the rate of its deletes holds from one cleanup to the next.
 func (o *Owner) sweep(ctx context.Context) {
 	tick := time.NewTicker(o.cfg.Cleanup)
 	defer tick.Stop()
+	var next time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			o.cleanup(ctx)
+			next = o.cleanup(ctx, next)
 		}
 	}
 }
@@ -1395,9 +1398,11 @@ func (o *Owner) deliver(ctx context.Context, h *held, log string) string {
 
 // cleanup forgets the runs stopped longer than fenceKeep ago and deletes the
 // Jobs whose exit record was stored longer than JobTTL ago, one after
-// another, starting at most CleanupRate deletes a second: the wait between
-// two deletes is real time, whatever clock tells the Jobs' age.
-func (o *Owner) cleanup(ctx context.Context) {
+// another, starting at most CleanupRate deletes a second: no delete starts
+// before next, and it returns the time the delete after its last may start.
+// The wait between two deletes is real time, whatever clock tells the Jobs'
+// age.
+func (o *Owner) cleanup(ctx context.Context, next time.Time) time.Time {
 	o.mu.Lock()
 	for runID, at := range o.fenced {
 		if o.now().Sub(at) >= fenceKeep {
@@ -1408,10 +1413,9 @@ func (o *Owner) cleanup(ctx context.Context) {
 	jobs, err := o.jobs.List(ctx)
 	if err != nil {
 		o.logger.Warn("Listing the worker's Jobs failed; tried again at the next cleanup", "error", err)
-		return
+		return next
 	}
 	gap := time.Duration(float64(time.Second) / o.cfg.CleanupRate)
-	var next time.Time
 	for _, j := range jobs {
 		if j.StoredAt == nil || o.now().Sub(*j.StoredAt) < o.cfg.JobTTL {
 			continue
@@ -1420,7 +1424,7 @@ func (o *Owner) cleanup(ctx context.Context) {
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
-				return
+				return next
 			}
 		}
 		next = time.Now().Add(gap)
@@ -1431,4 +1435,5 @@ func (o *Owner) cleanup(ctx context.Context) {
 		o.record.Info("Deleted a finished Job once its debugging window passed", "event", eventJobDeleted, "job_name", j.Name,
 			"attempt", j.Attempt, "why", whyDebuggingWindowPassed)
 	}
+	return next
 }

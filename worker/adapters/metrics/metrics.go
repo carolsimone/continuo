@@ -110,27 +110,27 @@ func (m *Metrics) ClockOffset(d time.Duration) {
 	m.clockOnce.Do(func() { m.reg.Register(m.clockOffset) })
 }
 
-// KubernetesClientWaits is client-go's rate limiter hook
+// kubeClientWaits is client-go's rate limiter hook
 // (clientmetrics.RegisterOpts.RateLimiterLatency), which client-go calls for
 // every request a client with a rate limit sends: it records how long the
 // request waited in continuo_worker_kubernetes_api_throttle_seconds under its
-// verb. The request's URL holds the names of pods and Jobs, which name the
-// tenant's projects and nodes and would make one series per pod, so no series
-// carries it.
-func (m *Metrics) KubernetesClientWaits() clientmetrics.LatencyMetric {
+// verb. client-go hands it the request's URL too, with every name and
+// namespace replaced by {name} and {namespace}; the series leaves the URL out,
+// so it holds one series per verb.
+func (m *Metrics) kubeClientWaits() clientmetrics.LatencyMetric {
 	return kubernetesClientWaits{waits: m.kubeWaits}
 }
 
-// RecordKubernetesClientWaits hands client-go KubernetesClientWaits, so every
+// RecordKubernetesClientWaits hands client-go kubeClientWaits, so every
 // Kubernetes client of the process records its waits from then on. client-go
 // takes the first registration of a process and ignores every later one, so
 // call it once, before the first client sends a request.
 func (m *Metrics) RecordKubernetesClientWaits() {
-	clientmetrics.Register(clientmetrics.RegisterOpts{RateLimiterLatency: m.KubernetesClientWaits()})
+	clientmetrics.Register(clientmetrics.RegisterOpts{RateLimiterLatency: m.kubeClientWaits()})
 }
 
 // kubernetesClientWaits records each wait at the Kubernetes client's rate
-// limit by verb (KubernetesClientWaits).
+// limit by verb (kubeClientWaits).
 type kubernetesClientWaits struct{ waits *prometheus.HistogramVec }
 
 func (k kubernetesClientWaits) Observe(_ context.Context, verb string, _ url.URL, wait time.Duration) {

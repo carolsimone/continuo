@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// attemptsAtOnce is how many attempts end at once in the benchmark: the 6
-// chains of W2 in the worker baseline, 1,500 tiny dbt Jobs, 6 at a time.
+// attemptsAtOnce is how many attempts end at once in the benchmark, as when 6
+// chains of short dbt Jobs run side by side and their attempts end together.
 const attemptsAtOnce = 6
 
 // BenchmarkTheEndsOfSixAttemptsAtOnce measures the requests that end 6
