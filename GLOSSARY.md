@@ -364,11 +364,19 @@ _Avoid_: local work, compute time (the warehouse computes too), run time (a run 
 The stage from the end of an attempt's main container until continuo has recorded the attempt's end: the worker seals and sends its exit record, and continuo's components record it. The next attempt, or the downstream tasks, are dispatched only once it is over.
 _Avoid_: wrap-up, teardown, reporting time
 
+**Node telemetry**:
+What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' times and rows, and its pod's CPU and memory. The node's runtime sends part of it from inside the pod, and the worker adds what Kubernetes shows. It is the tenant's data.
+_Avoid_: node metrics (continuo's metrics are continuo telemetry), attempt metrics, node trace
+
 ### Operating continuo
 
 **Component**:
 One of continuo's own programs, such as run-controller or catalog.
 _Avoid_: service, microservice
+
+**continuo telemetry**:
+What continuo's own components report about their own work: their metrics, their logs and their traces. Each component's goes to the tools of whoever runs that component.
+_Avoid_: system metrics, internal telemetry, usage data (what some products send to their makers)
 
 **Worker**:
 The component that runs each attempt's Job in its own cluster and reports how the attempt ended. It is the only part of continuo that talks to Kubernetes, and it runs beside execution-controller, in a customer's cluster or in continuo's own.
