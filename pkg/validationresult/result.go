@@ -36,23 +36,32 @@ var supportedRunStatuses = map[string]bool{
 	"skipped": true,
 }
 
-// Split removes the structured-result sentinel block from a pod log and
-// returns the cleaned log plus the inner single-line JSON. When no
-// well-formed block is present (production dbt jobs, old images, truncated
-// logs) it returns the log unchanged and an empty structured string — the
-// caller then degrades to the text-log-only path.
+// Split removes the result block from a container's log and returns the log
+// without it and the text between the block's markers, trimmed of the white
+// space at its ends. The block runs from the first begin marker to the first
+// end marker that starts after that begin marker ends: the two markers share
+// their "===", so an end marker can start inside the begin marker, and that
+// one is not the block's end. The log has no block when an end marker starts
+// before the first begin marker, or when no end marker starts after it ends
+// (a production dbt Job, an image that prints no block, a log cut short):
+// Split then returns the log unchanged and an empty block, and the caller
+// keeps only the text log.
 func Split(log string) (cleanLog, structuredJSON string) {
 	bi := strings.Index(log, SentinelBegin)
 	if bi < 0 {
 		return log, ""
 	}
-	ei := strings.Index(log, SentinelEnd)
-	if ei < 0 || ei < bi {
+	if ei := strings.Index(log, SentinelEnd); ei < bi {
+		// The log holds no end marker, or one that starts before the begin marker.
 		return log, ""
 	}
-	inner := strings.TrimSpace(log[bi+len(SentinelBegin) : ei])
-	clean := log[:bi] + log[ei+len(SentinelEnd):]
-	return clean, strings.TrimSpace(inner)
+	blockStart := bi + len(SentinelBegin)
+	blockLen := strings.Index(log[blockStart:], SentinelEnd)
+	if blockLen < 0 {
+		return log, ""
+	}
+	ei := blockStart + blockLen
+	return log[:bi] + log[ei+len(SentinelEnd):], strings.TrimSpace(log[blockStart:ei])
 }
 
 // Parse decodes the JSON object inside a structured validation-result block
