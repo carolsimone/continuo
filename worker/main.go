@@ -253,7 +253,7 @@ func main() {
 	// before Kubernetes evicts it for one that outgrew its emptyDir; while it
 	// is full the check gives back the copies the cache keeps, which nothing
 	// else drops while the worker takes no new Run. The running Jobs go on,
-	// each measure reaches the worker's metrics, and /ready lists the check.
+	// each measure it judges reaches the worker's metrics, and /ready lists the check.
 	folder := foldercheck.New(foldercheck.Config{Limit: cfg.FileDirLimitBytes}, foldersize.New(cfg.FileDir), observed, logger,
 		foldercheck.WithKeptCopies(cache))
 	lifecycleManager.Go(func() { folder.Run(ctx) })

@@ -1,6 +1,6 @@
 // Package foldercheck is the check of the worker's file folder (file_folder):
 // it measures the folder at a fixed interval against its limit, shows each
-// measure on the worker's gauges, and fails while the folder is full
+// measure it judges on the worker's gauges, and fails while the folder is full
 // (filefolder.Full), so the worker takes no new Run before Kubernetes evicts
 // it for a folder that outgrew its limit. The Jobs already running go on.
 // While the folder is full it first gives back the copies of inputs the
@@ -77,9 +77,10 @@ type Option func(*Service)
 // so without this its copies could hold the folder full for good.
 func WithKeptCopies(copies ports.KeptCopies) Option { return func(s *Service) { s.copies = copies } }
 
-// New returns the check of the folder, which shows each measure on gauges
-// (nil shows none). Until its first measure the check fails, not checked yet:
-// a worker that has not measured its folder cannot tell whether it has room.
+// New returns the check of the folder, which shows each measure it judges on
+// gauges (nil shows none). Until its first measure the check fails, not
+// checked yet: a worker that has not measured its folder cannot tell whether
+// it has room.
 func New(cfg Config, folder ports.FileFolder, gauges ports.FolderGauges, logger *slog.Logger, opts ...Option) *Service {
 	if cfg.Every <= 0 {
 		cfg.Every = DefaultEvery
