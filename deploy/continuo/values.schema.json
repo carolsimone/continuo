@@ -640,8 +640,8 @@
             },
             "diskSizeLimit": {
               "type": "string",
-              "pattern": "^[1-9][0-9]*(Ki|Mi|Gi|Ti)$",
-              "description": "The size limit of the worker's file folder, an emptyDir, above zero; the worker measures the folder against it (WORKER_FILE_DIR_SIZE_LIMIT)."
+              "pattern": "^0*[1-9][0-9]*(Ki|Mi|Gi|Ti)$",
+              "description": "The size limit of the worker's file folder, an emptyDir, above zero, with cacheBytes below 75% of it; the worker measures the folder against it (WORKER_FILE_DIR_SIZE_LIMIT)."
             }
           }
         },
