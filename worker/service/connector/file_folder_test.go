@@ -18,15 +18,22 @@ import (
 const gib = int64(1) << 30
 
 // newFolderCheck runs the file folder check, of a 10 GiB limit, over folder
-// until the test ends, measuring every 10 milliseconds, and waits for its
-// first measure.
-func newFolderCheck(t *testing.T, folder *filefoldertest.Fake) *foldercheck.Service {
+// until the test ends, measuring it every so often, and waits for its first
+// measure.
+func newFolderCheck(t *testing.T, folder *filefoldertest.Fake, every time.Duration) *foldercheck.Service {
 	t.Helper()
-	check := foldercheck.New(foldercheck.Config{Limit: 10 * gib, Every: 10 * time.Millisecond}, folder, nil, slog.New(slog.DiscardHandler))
+	check := foldercheck.New(foldercheck.Config{Limit: 10 * gib, Every: every}, folder, nil, slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); check.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("the file folder check did not stop once its context ended")
+		}
+	})
 	require.Eventually(t, func() bool { return !check.Result().CheckedAt.IsZero() }, 5*time.Second, time.Millisecond, "the first measure")
 	return check
 }
@@ -38,7 +45,7 @@ func newFolderCheck(t *testing.T, folder *filefoldertest.Fake) *foldercheck.Serv
 func TestAFullFileFolderMakesTheWorkerNotReady(t *testing.T) {
 	folder := filefoldertest.NewFake()
 	folder.Put("failed-logs/job-1/a-1/dbt-job.log", 9*gib)
-	check := newFolderCheck(t, folder)
+	check := newFolderCheck(t, folder, 10*time.Millisecond)
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.DiscardHandler),
 		connector.WithPolicy(holdingPolicy(t)), connector.WithFileFolderCheck(check))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
@@ -69,12 +76,7 @@ func TestAFullFileFolderMakesTheWorkerNotReady(t *testing.T) {
 // person on the worker page sees its new result.
 func TestRunChecksMeasuresTheFileFolderAgain(t *testing.T) {
 	folder := filefoldertest.NewFake()
-	check := foldercheck.New(foldercheck.Config{Limit: 10 * gib, Every: time.Hour}, folder, nil, slog.New(slog.DiscardHandler))
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); check.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
-	require.Eventually(t, func() bool { return !check.Result().CheckedAt.IsZero() }, 5*time.Second, time.Millisecond, "the first measure")
+	check := newFolderCheck(t, folder, time.Hour)
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.DiscardHandler),
 		connector.WithPolicy(holdingPolicy(t)), connector.WithFileFolderCheck(check))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})

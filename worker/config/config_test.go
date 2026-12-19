@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -466,7 +467,10 @@ func TestTheChartsFileFolderLimitIsOneTheWorkerReads(t *testing.T) {
 			chartDefault := regexp.MustCompile(`(?m)^    diskSizeLimit: (\S+)$`).FindSubmatch(values)
 			require.NotNil(t, chartDefault, "values.yaml sets worker.files.diskSizeLimit")
 
-			for value, bytes := range map[string]int64{string(chartDefault[1]): 6 << 30, "1Ki": 1 << 10, "1Mi": 1 << 20, "1Gi": 1 << 30, "1Ti": 1 << 40, "1048576Ti": 1 << 60} {
+			// A value past what int64 holds, which the schema bounds no more than
+			// Kubernetes does, reads as the largest quantity, as Kubernetes
+			// reads the emptyDir's size limit.
+			for value, bytes := range map[string]int64{string(chartDefault[1]): 6 << 30, "1Ki": 1 << 10, "1Mi": 1 << 20, "1Gi": 1 << 30, "1Ti": 1 << 40, "1048576Ti": 1 << 60, "99999999999999Ti": math.MaxInt64} {
 				require.True(t, pattern.MatchString(value), "the schema accepts %s", value)
 				setRequired(t)
 				t.Setenv("WORKER_FILE_DIR_SIZE_LIMIT", value)

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/carolsimone/continuo/worker/adapters/foldersize"
+	"github.com/carolsimone/continuo/worker/domain/filefolder"
 )
 
 // BenchmarkMeasure_ times one measure of a file folder whose files are
@@ -22,7 +23,7 @@ func BenchmarkMeasure_10000Files(b *testing.B) { benchMeasure(b, 10_000) }
 
 func benchMeasure(b *testing.B, files int) {
 	root := b.TempDir()
-	parts := []string{"cache", "buffers", "outputs", "logs", "failed-logs"}
+	parts := filefolder.Folders()
 	for i := range files {
 		write(b, root, fmt.Sprintf("%s/job-%d/a-%d/file", parts[i%len(parts)], i/50, i), 4<<10)
 	}

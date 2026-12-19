@@ -27,7 +27,14 @@ func runFolderCheck(t *testing.T, folder *filefoldertest.Fake) *foldercheck.Serv
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); check.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("the file folder check did not stop once its context ended")
+		}
+	})
 	measured(t, check)
 	return check
 }

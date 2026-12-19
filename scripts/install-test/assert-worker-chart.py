@@ -195,7 +195,10 @@ def file_folder_problems(docs, limit):
     limit, the size limit of its file folder: the emptyDir worker-files has it
     as its sizeLimit, and the worker gets it as WORKER_FILE_DIR_SIZE_LIMIT, the
     limit it measures the folder against."""
-    spec = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "worker")["spec"]["template"]["spec"]
+    worker = next((d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "worker"), None)
+    if worker is None:
+        return ["the render has no Deployment worker"]
+    spec = worker["spec"]["template"]["spec"]
     problems = []
     folder = next((v for v in spec.get("volumes", []) if v["name"] == "worker-files"), {})
     size = folder.get("emptyDir", {}).get("sizeLimit")

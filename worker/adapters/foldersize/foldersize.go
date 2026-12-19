@@ -28,8 +28,14 @@ func New(root string) *Folder { return &Folder{root: root} }
 // Measure implements ports.FileFolder: it walks the folder and sums, by part,
 // the bytes each regular file takes on the disk, its allocated blocks, so a
 // small file counts the whole block it holds. A file or folder removed while
-// it walks is left out.
+// it walks is left out, and so is a folder outside the worker's own parts
+// that the worker may not read, such as the lost+found of a volume, which the
+// worker did not make; a folder of its own parts it may not read fails the
+// measure.
 func (f *Folder) Measure(ctx context.Context) (map[string]int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	out := make(map[string]int64, len(filefolder.Parts()))
 	for _, p := range filefolder.Parts() {
 		out[p] = 0
@@ -43,7 +49,7 @@ func (f *Folder) Measure(ctx context.Context) (map[string]int64, error) {
 		if e.IsDir() {
 			part = filefolder.PartOf(e.Name())
 		}
-		n, err := onDisk(ctx, filepath.Join(f.root, e.Name()))
+		n, err := onDisk(ctx, filepath.Join(f.root, e.Name()), part == filefolder.Other)
 		if err != nil {
 			return nil, err
 		}
@@ -53,13 +59,17 @@ func (f *Folder) Measure(ctx context.Context) (map[string]int64, error) {
 }
 
 // onDisk is the bytes the regular files at path, a file or a folder, take on
-// the disk.
-func onDisk(ctx context.Context, path string) (int64, error) {
+// the disk; skipUnreadable leaves out a folder under path the worker may not
+// read, where it would fail.
+func onDisk(ctx context.Context, path string, skipUnreadable bool) (int64, error) {
 	var total int64
 	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
 				return nil
+			case skipUnreadable && errors.Is(err, fs.ErrPermission) && d != nil && d.IsDir():
+				return fs.SkipDir
 			}
 			return fmt.Errorf("measure %s: %w", p, err)
 		}

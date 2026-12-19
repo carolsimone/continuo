@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,11 +26,10 @@ const (
 )
 
 // gauges keeps the last measure the check showed, as the worker's metrics
-// do.
+// do: the check's output, which the test reads.
 type gauges struct {
 	mu   sync.Mutex
 	last filefolder.Use
-	seen int
 }
 
 var _ ports.FolderGauges = (*gauges)(nil)
@@ -37,13 +37,13 @@ var _ ports.FolderGauges = (*gauges)(nil)
 func (g *gauges) FileFolder(u filefolder.Use) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.last, g.seen = u, g.seen+1
+	g.last = u
 }
 
-func (g *gauges) measures() (filefolder.Use, int) {
+func (g *gauges) measure() filefolder.Use {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.last, g.seen
+	return g.last
 }
 
 // rig is the check over a file folder in memory of a 10 GiB limit, measured
@@ -68,7 +68,14 @@ func (r rig) run(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); r.s.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(wait):
+			t.Error("the check did not stop once its context ended")
+		}
+	})
 	r.changed(t, "the first measure")
 }
 
@@ -156,8 +163,7 @@ func TestTheCheckSignalsEachChangeOfResult(t *testing.T) {
 	r.folder.Put("logs/a.log", gib)
 	r.run(t)
 
-	_, before := r.gauges.measures()
-	require.Eventually(t, func() bool { _, n := r.gauges.measures(); return n >= before+3 }, wait, time.Millisecond, "the folder is measured again and again")
+	measuredSince(t, r, r.s.Result().CheckedAt)
 	select {
 	case <-r.s.Changed():
 		t.Fatal("measures that changed nothing signalled a change")
@@ -178,14 +184,14 @@ func TestEachMeasureReachesTheGauges(t *testing.T) {
 	r := newRig(t, 20*time.Millisecond)
 	r.folder.Put("failed-logs/a.log", 1000)
 	r.run(t)
-	last, _ := r.gauges.measures()
+	last := r.gauges.measure()
 	assert.Equal(t, limit, last.Limit)
 	assert.Equal(t, int64(1000), last.Bytes[filefolder.FailedLogs])
 
 	r.folder.Put("buffers/b", 5000)
-	require.Eventually(t, func() bool { u, _ := r.gauges.measures(); return u.Bytes[filefolder.Buffers] == 5000 }, wait, time.Millisecond)
+	require.Eventually(t, func() bool { return r.gauges.measure().Bytes[filefolder.Buffers] == 5000 }, wait, time.Millisecond)
 	r.folder.Delete("failed-logs/a.log")
-	require.Eventually(t, func() bool { u, _ := r.gauges.measures(); return u.Bytes[filefolder.FailedLogs] == 0 }, wait, time.Millisecond)
+	require.Eventually(t, func() bool { return r.gauges.measure().Bytes[filefolder.FailedLogs] == 0 }, wait, time.Millisecond)
 }
 
 // A folder that cannot be measured fails the check, saying why, and the
@@ -213,4 +219,47 @@ func TestAMeasureThatFailsLeavesAFullFolderFull(t *testing.T) {
 	r.folder.Fail(nil)
 	r.folder.Put("logs/a.log", 8*gib)
 	assert.True(t, r.measured(t).Failed(), "80% after a full folder still fails")
+}
+
+// While the folder stays full, the check signals each change of its problem,
+// how full the folder is or its largest part, so the worker page shows the
+// folder as it is; a measure whose problem reads the same signals nothing.
+func TestAFullFolderSignalsEachChangeOfItsProblem(t *testing.T) {
+	r := newRig(t, 10*time.Millisecond)
+	r.folder.Put("logs/a.log", share(95))
+	r.run(t)
+	first := r.s.Result()
+	require.True(t, first.Failed())
+
+	measuredSince(t, r, first.CheckedAt)
+	select {
+	case <-r.s.Changed():
+		t.Fatal("a measure whose problem reads the same signalled a change")
+	default:
+	}
+
+	r.folder.Put("outputs/b.tar", share(2))
+	r.changed(t, "the folder holds 97%")
+	assert.Contains(t, r.s.Result().Problem, "(97%), most in logs")
+	r.folder.Put("outputs/b.tar", share(96))
+	r.folder.Delete("logs/a.log")
+	require.Eventually(t, func() bool { return strings.Contains(r.s.Result().Problem, "(96%), most in outputs") }, wait, time.Millisecond)
+	r.changed(t, "the largest part changed")
+}
+
+// share is the bytes that hold p percent of the limit, rounded up, so the
+// check reads them as p%.
+func share(p int64) int64 { return (p*limit + 99) / 100 }
+
+// measuredSince waits until the check measured the folder twice after at.
+func measuredSince(t *testing.T, r rig, at time.Time) {
+	t.Helper()
+	var last time.Time
+	seen := 0
+	require.Eventually(t, func() bool {
+		if c := r.s.Result().CheckedAt; c.After(at) && c != last {
+			last, seen = c, seen+1
+		}
+		return seen >= 2
+	}, wait, time.Millisecond, "the folder is measured again")
 }

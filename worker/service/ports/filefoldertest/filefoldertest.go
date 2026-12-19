@@ -5,6 +5,7 @@ package filefoldertest
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +27,8 @@ type Folder struct {
 	Write func(t *testing.T, path string, size int)
 	// Remove deletes the file at path.
 	Remove func(t *testing.T, path string)
+	// Break makes the folder one that cannot be read: its root is gone.
+	Break func(t *testing.T)
 }
 
 // slack is how many bytes more than its length a file may take on the disk:
@@ -37,8 +40,9 @@ const slack = 64 << 10
 // there, path to size, which the folder holds from the start. A file in one
 // of the worker's top-level folders counts in that part, at least its length
 // and less than slack more; any other file counts in other; a file removed
-// takes away what it added; and every part is measured, 0 when it holds
-// nothing.
+// takes away what it added; every part is measured, 0 when it holds
+// nothing; a folder that cannot be read fails the measure; and a measure
+// whose context ended fails with the context's error.
 func RunContract(t *testing.T, open func(t *testing.T, left map[string]int) Folder) {
 	t.Run("an empty folder holds nothing in any part", func(t *testing.T) {
 		f := open(t, nil)
@@ -93,6 +97,19 @@ func RunContract(t *testing.T, open func(t *testing.T, left map[string]int) Fold
 		within(t, got[filefolder.FailedLogs], 40_000, "failed-logs")
 		within(t, got[filefolder.Cache], 70_000, "cache")
 		within(t, got[filefolder.Other], 5_000, "other")
+	})
+	t.Run("a folder that cannot be read fails the measure", func(t *testing.T) {
+		f := open(t, map[string]int{"logs/a.log": 10})
+		f.Break(t)
+		_, err := f.Measure(context.Background())
+		assert.Error(t, err)
+	})
+	t.Run("a measure whose context ended fails with its error", func(t *testing.T) {
+		f := open(t, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := f.Measure(ctx)
+		assert.ErrorIs(t, err, context.Canceled)
 	})
 }
 
@@ -177,5 +194,6 @@ func FakeFolder(left map[string]int) Folder {
 	}
 	return Folder{FileFolder: f,
 		Write:  func(_ *testing.T, path string, size int) { f.Put(path, int64(size)) },
-		Remove: func(_ *testing.T, path string) { f.Delete(path) }}
+		Remove: func(_ *testing.T, path string) { f.Delete(path) },
+		Break:  func(*testing.T) { f.Fail(errors.New("read the file folder: no such file or directory")) }}
 }

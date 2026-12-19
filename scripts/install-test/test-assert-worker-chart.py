@@ -142,6 +142,15 @@ class FileFolderTest(unittest.TestCase):
         problems = checker.file_folder_problems(worker_with_folder(None, "9Gi"), "9Gi")
         self.assertIn("the worker gets WORKER_FILE_DIR_SIZE_LIMIT None, not 9Gi, the size limit of its file folder", problems)
 
+    def test_a_worker_without_its_file_folder_fails(self):
+        docs = worker_with_folder("9Gi", "9Gi")
+        docs[0]["spec"]["template"]["spec"]["volumes"] = [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}]
+        problems = checker.file_folder_problems(docs, "9Gi")
+        self.assertIn("the worker's file folder has the size limit None, not 9Gi", problems)
+
+    def test_a_render_without_the_worker_fails_naming_it(self):
+        self.assertEqual(checker.file_folder_problems([obj("Deployment", "run-controller")], "9Gi"), ["the render has no Deployment worker"])
+
 
 if __name__ == "__main__":
     unittest.main()

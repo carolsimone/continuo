@@ -121,7 +121,10 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 // measure measures the folder and keeps the check's result, signalling a
-// change when the result changed, or, asked being true, whatever it found.
+// change when the result changed (it passed or failed, or its problem reads
+// otherwise: the sizes, share and largest part of a full folder are rounded,
+// so a folder that stays full signals only as they move), or, asked being
+// true, whatever it found.
 func (s *Service) measure(ctx context.Context, asked bool) {
 	bytes, err := s.folder.Measure(ctx)
 	if ctx.Err() != nil {
@@ -137,7 +140,7 @@ func (s *Service) measure(ctx context.Context, asked bool) {
 	}
 
 	s.mu.Lock()
-	before := s.state
+	before, was := s.state, s.result
 	switch {
 	case err != nil:
 		s.state = unmeasurable
@@ -149,13 +152,13 @@ func (s *Service) measure(ctx context.Context, asked bool) {
 		s.full, s.state = false, hasRoom
 		s.result = checks.Pass(model.WorkerCheckFileFolder, now)
 	}
-	after, problem := s.state, s.result.Problem
+	after, got := s.state, s.result
 	s.mu.Unlock()
 
 	if after != before {
-		s.log(before, after, problem, u)
+		s.log(before, after, got.Problem, u)
 	}
-	if asked || after != before {
+	if asked || got.Passed != was.Passed || got.Problem != was.Problem {
 		select {
 		case s.changed <- struct{}{}:
 		default:
