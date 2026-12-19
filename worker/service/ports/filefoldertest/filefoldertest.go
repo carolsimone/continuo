@@ -1,6 +1,6 @@
 // Package filefoldertest holds the contract of ports.FileFolder, which the
-// worker's disk adapter keeps (adapters/foldersize), and Fake, a file folder
-// in memory, which keeps it too.
+// adapter that measures the folder on the disk keeps (adapters/foldersize),
+// and Fake, a file folder in memory, which keeps it too.
 package filefoldertest
 
 import (
