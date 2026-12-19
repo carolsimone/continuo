@@ -124,8 +124,9 @@ type FullLog struct {
 }
 
 // Check is a check whose failure makes the worker not ready whenever it
-// fails, the check of the customer's bucket (log_bucket): the worker refuses
-// every new Run as not_ready, naming the check and the problem.
+// fails, the check of the customer's bucket (log_bucket) or of the worker's
+// file folder (file_folder): the worker refuses every new Run as not_ready,
+// naming the check and the problem.
 type Check interface {
 	// Result is the check's last result.
 	Result() checks.Result

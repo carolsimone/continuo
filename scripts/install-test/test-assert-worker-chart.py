@@ -114,5 +114,34 @@ class LabelsTest(unittest.TestCase):
         self.assertIn("NetworkPolicy/123-job-egress metadata.labels.app.kubernetes.io/part-of is True, not a string", problems)
 
 
+
+def worker_with_folder(env_limit, size_limit):
+    """A render whose worker gets env_limit as WORKER_FILE_DIR_SIZE_LIMIT and
+    whose file folder's emptyDir has size_limit."""
+    env = [{"name": "WORKER_FILE_DIR", "value": "/worker-files"}]
+    if env_limit is not None:
+        env.append({"name": "WORKER_FILE_DIR_SIZE_LIMIT", "value": env_limit})
+    return [obj("Deployment", "worker", spec={"template": {"spec": {
+        "containers": [{"name": "worker", "env": env}],
+        "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}, {"name": "worker-files", "emptyDir": {"sizeLimit": size_limit}}]}}})]
+
+
+class FileFolderTest(unittest.TestCase):
+    def test_the_limit_the_worker_gets_and_the_folders_size_limit_hold(self):
+        self.assertEqual(checker.file_folder_problems(worker_with_folder("9Gi", "9Gi"), "9Gi"), [])
+
+    def test_a_limit_other_than_the_folders_fails_naming_both(self):
+        problems = checker.file_folder_problems(worker_with_folder("6Gi", "9Gi"), "9Gi")
+        self.assertIn("the worker gets WORKER_FILE_DIR_SIZE_LIMIT 6Gi, not 9Gi, the size limit of its file folder", problems)
+
+    def test_a_folder_of_another_size_fails_naming_it(self):
+        problems = checker.file_folder_problems(worker_with_folder("6Gi", "6Gi"), "9Gi")
+        self.assertIn("the worker's file folder has the size limit 6Gi, not 9Gi", problems)
+
+    def test_a_worker_without_the_limit_fails(self):
+        problems = checker.file_folder_problems(worker_with_folder(None, "9Gi"), "9Gi")
+        self.assertIn("the worker gets WORKER_FILE_DIR_SIZE_LIMIT None, not 9Gi, the size limit of its file folder", problems)
+
+
 if __name__ == "__main__":
     unittest.main()

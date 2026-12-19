@@ -77,6 +77,18 @@ helm template continuo "$MAIN" --namespace acme --kube-version "$KUBE_VERSION" \
   --set worker.logBucket.existingSecret=continuo-logs-bucket > "${tmp}/main-agree-default.yaml"
 uv run --project scripts scripts/install-test/assert-worker-chart.py "${tmp}/agree-default.yaml" "${tmp}/main-agree-default.yaml"
 
+echo "--- both charts give the worker its file folder's size limit"
+# The worker measures its file folder against WORKER_FILE_DIR_SIZE_LIMIT,
+# which each chart renders from worker.files.diskSizeLimit as the same amount
+# as the folder's emptyDir: values-worker-settings.yaml sets 9Gi, and the
+# default is 6Gi.
+for render in agree main-agree; do
+  uv run --project scripts scripts/install-test/assert-worker-chart.py --file-folder 9Gi "${tmp}/${render}.yaml"
+done
+for render in agree-default main-agree-default; do
+  uv run --project scripts scripts/install-test/assert-worker-chart.py --file-folder 6Gi "${tmp}/${render}.yaml"
+done
+
 echo "--- the worker's connection, its registration and its settings"
 # The registration Secret holds the example's token, base64-encoded.
 has "${tmp}/settings.yaml" \

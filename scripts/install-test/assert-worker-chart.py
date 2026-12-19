@@ -2,6 +2,7 @@
 
   assert-worker-chart.py WORKER_RENDER MAIN_RENDER
   assert-worker-chart.py --labels RENDER
+  assert-worker-chart.py --file-folder LIMIT RENDER
 
 WORKER_RENDER is `helm template` of continuo-worker, MAIN_RENDER of continuo,
 both with the same worker settings (the worker block, the images, the
@@ -30,8 +31,12 @@ With --labels it checks one render alone: every label and selector value is
 a string, as Kubernetes requires, also for a release whose name YAML reads as
 a number or a boolean (123, true).
 
-test-assert-worker-chart.py runs check() and label_problems() on hand-made
-renders.
+With --file-folder it checks one render alone: the worker's file folder, the
+emptyDir worker-files, has the size limit LIMIT, and the worker gets LIMIT as
+WORKER_FILE_DIR_SIZE_LIMIT, the limit it measures the folder against.
+
+test-assert-worker-chart.py runs check(), label_problems() and
+file_folder_problems() on hand-made renders.
 """
 import argparse
 import copy
@@ -185,6 +190,24 @@ def label_problems(docs):
     return problems
 
 
+def file_folder_problems(docs, limit):
+    """Returns a sentence for each way the worker of the render is not held to
+    limit, the size limit of its file folder: the emptyDir worker-files has it
+    as its sizeLimit, and the worker gets it as WORKER_FILE_DIR_SIZE_LIMIT, the
+    limit it measures the folder against."""
+    spec = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "worker")["spec"]["template"]["spec"]
+    problems = []
+    folder = next((v for v in spec.get("volumes", []) if v["name"] == "worker-files"), {})
+    size = folder.get("emptyDir", {}).get("sizeLimit")
+    if str(size) != limit:
+        problems.append(f"the worker's file folder has the size limit {size}, not {limit}")
+    env = {e["name"]: e.get("value") for e in spec["containers"][0].get("env", [])}
+    got = env.get("WORKER_FILE_DIR_SIZE_LIMIT")
+    if got != limit:
+        problems.append(f"the worker gets WORKER_FILE_DIR_SIZE_LIMIT {got}, not {limit}, the size limit of its file folder")
+    return problems
+
+
 def load(path):
     with open(path) as f:
         return [d for d in yaml.safe_load_all(f) if d]
@@ -198,6 +221,13 @@ def main():
             logger.error("FAIL: %s:\n%s", sys.argv[2], "\n".join("- " + p for p in problems))
             sys.exit(1)
         logger.info("every label and selector value of %s is a string", sys.argv[2])
+        return
+    if sys.argv[1:2] == ["--file-folder"] and len(sys.argv) == 4:
+        problems = file_folder_problems(load(sys.argv[3]), sys.argv[2])
+        if problems:
+            logger.error("FAIL: %s:\n%s", sys.argv[3], "\n".join("- " + p for p in problems))
+            sys.exit(1)
+        logger.info("the worker of %s measures its file folder against the folder's size limit, %s", sys.argv[3], sys.argv[2])
         return
     p = argparse.ArgumentParser()
     p.add_argument("worker")

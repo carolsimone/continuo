@@ -361,8 +361,8 @@ func TestAFirstStartRegistersOnceAndSaysHello(t *testing.T) {
 
 	assert.Equal(t, protocol.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion},
 		RecipeVersions: []uint32{workerprotocol.RecipeVersion}, JobCapacity: 8, CheckResults: protocol.CheckResults{Ready: true, Results: []checks.Result{
-			checks.Pass(pkgmodel.WorkerCheckPause, time.Time{}), checks.Pass(pkgmodel.WorkerCheckLogBucket, time.Time{}), checks.Pass(pkgmodel.WorkerCheckPolicyFile, time.Time{}),
-			checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})}}}, hello)
+			checks.Pass(pkgmodel.WorkerCheckPause, time.Time{}), checks.Pass(pkgmodel.WorkerCheckLogBucket, time.Time{}), checks.Pass(pkgmodel.WorkerCheckFileFolder, time.Time{}),
+			checks.Pass(pkgmodel.WorkerCheckPolicyFile, time.Time{}), checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})}}}, hello)
 	assert.Equal(t, 1, h.carrier.registerCount())
 	stored, _ := h.store.Load(context.Background())
 	assert.NotEmpty(t, stored.Key)

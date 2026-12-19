@@ -41,6 +41,14 @@ describe('the pause check', () => {
   });
 });
 
+describe('the file folder check', () => {
+  it('is named File folder, and the worker runs it, at a fixed interval, rather than watches it', () => {
+    expect(checkLabel('file_folder')).toBe('File folder');
+    expect(isWatched('file_folder')).toBe(false);
+    expect(isStartUpCheck('file_folder')).toBe(false);
+  });
+});
+
 describe('isPaused', () => {
   it('is true only while the pause is the check that keeps the worker from work', () => {
     expect(isPaused({ ready: false, failed_check: 'pause' })).toBe(true);

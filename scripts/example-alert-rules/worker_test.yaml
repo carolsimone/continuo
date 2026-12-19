@@ -128,3 +128,35 @@ tests:
       - eval_time: 30m
         alertname: WorkerKubernetesClientThrottled
         exp_alerts: []
+  # The worker's file folder, of a 6 GiB limit, holds 5 GiB (83%) from minute
+  # 3: WorkerFileFolderFilling is pending for 5 minutes, then fires, naming
+  # the pod.
+  - interval: 1m
+    input_series:
+      - series: 'continuo_worker_file_folder_limit_bytes{component="worker",namespace="acme",pod="worker-6f9c"}'
+        values: '6442450944x20'
+      - series: 'continuo_worker_file_folder_bytes{component="worker",namespace="acme",pod="worker-6f9c",part="logs"}'
+        values: '1073741824x2 4294967296x18'
+      - series: 'continuo_worker_file_folder_bytes{component="worker",namespace="acme",pod="worker-6f9c",part="cache"}'
+        values: '1073741824x20'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: WorkerFileFolderFilling
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: WorkerFileFolderFilling
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: acme, pod: worker-6f9c}
+            exp_annotations:
+              summary: "The file folder of the worker worker-6f9c in acme holds over 75% of its limit: at 90% the worker takes no new Run, and past the limit Kubernetes evicts the worker"
+  # A folder at 70% of its limit fires nothing.
+  - interval: 1m
+    input_series:
+      - series: 'continuo_worker_file_folder_limit_bytes{component="worker",namespace="acme",pod="worker-6f9c"}'
+        values: '10737418240x20'
+      - series: 'continuo_worker_file_folder_bytes{component="worker",namespace="acme",pod="worker-6f9c",part="outputs"}'
+        values: '7516192768x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: WorkerFileFolderFilling
+        exp_alerts: []

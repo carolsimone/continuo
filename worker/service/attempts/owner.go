@@ -152,6 +152,9 @@ type Owner struct {
 	// whose failure makes the worker refuse every new Run not_ready.
 	copies ports.LogCopies
 	bucket ports.Check
+	// folder is the check of the worker's file folder, whose failure makes
+	// the worker refuse every new Run not_ready.
+	folder ports.Check
 	// startUp are the worker's start-up checks: a Run is refused not_ready
 	// while one keeps the worker from taking work, and the intents wait for
 	// the end of their first run.
@@ -282,6 +285,11 @@ func WithLogCopies(c ports.LogCopies) Option { return func(o *Owner) { o.copies 
 // the customer's bucket cannot be written).
 func WithBucketCheck(check ports.Check) Option { return func(o *Owner) { o.bucket = check } }
 
+// WithFileFolderCheck refuses every Run that is not sent again as not_ready,
+// naming the check and its problem, while check fails (file_folder: the
+// worker's file folder is nearly full, or cannot be measured).
+func WithFileFolderCheck(check ports.Check) Option { return func(o *Owner) { o.folder = check } }
+
 // WithStartUpChecks refuses every Run that is not sent again as not_ready,
 // naming the check and its problem, while a start-up check keeps the worker
 // from taking work (checks.Judge), and holds the intents that arrive before
@@ -296,7 +304,7 @@ func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
 	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, pause: notPaused{}, live: noLiveOutput{},
-		copies: noLogCopies{}, bucket: noCheck{}, startUp: noStartUpChecks{},
+		copies: noLogCopies{}, bucket: noCheck{pkgmodel.WorkerCheckLogBucket}, folder: noCheck{pkgmodel.WorkerCheckFileFolder}, startUp: noStartUpChecks{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
 	for _, opt := range opts {
@@ -345,10 +353,11 @@ func (noLogCopies) OpenFailedCopy(string, string) (io.ReadCloser, error) {
 	return nil, ports.ErrLogNotFound
 }
 
-// noCheck is the bucket check of an owner given none: it always passes.
-type noCheck struct{}
+// noCheck is a check an owner was given none of, the bucket check or the
+// file folder check: it always passes.
+type noCheck struct{ check pkgmodel.WorkerCheck }
 
-func (noCheck) Result() checks.Result    { return checks.Pass(pkgmodel.WorkerCheckLogBucket, time.Time{}) }
+func (c noCheck) Result() checks.Result  { return checks.Pass(c.check, time.Time{}) }
 func (noCheck) Changed() <-chan struct{} { return nil }
 func (noCheck) RunAgain()                {}
 
@@ -712,7 +721,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// checks.Blocker names), with the pause first and the clock last, which are
 	// refused above: while the worker is not paused and its clock is within its
 	// limit, a not_ready refusal names the check the worker reports failed.
-	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), checks.PolicyFile(missing)); blocked {
+	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), o.folder.Result(), checks.PolicyFile(missing)); blocked {
 		o.refuseNotReady(recordLog, number, run.Attempt, blocker)
 		return
 	}

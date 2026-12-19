@@ -141,6 +141,12 @@ spec:
               value: {{ printf "http://worker.%s.svc:%s" .Release.Namespace (include "continuo.worker.filePort" .) | quote }}
             - name: WORKER_FILE_DIR
               value: /worker-files
+            # The size limit of the file folder's emptyDir
+            # (worker.files.diskSizeLimit), the same amount as the volume's
+            # sizeLimit: the worker measures the folder against it, and takes
+            # no new Run from 90% of it until the folder holds less than 75%.
+            - name: WORKER_FILE_DIR_SIZE_LIMIT
+              value: {{ include "continuo.worker.fileDiskSizeLimit" . | quote }}
             - name: WORKER_FILE_CACHE_BYTES
               value: {{ include "continuo.worker.fileCacheBytes" . | quote }}
             - name: WORKER_FILE_BUFFER_BYTES
