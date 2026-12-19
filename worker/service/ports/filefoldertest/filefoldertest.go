@@ -128,9 +128,9 @@ func within(t *testing.T, got int64, length int, what string) {
 }
 
 // Fake is a file folder in memory: each file is its length. Fail makes its
-// next measures fail. It holds no permissions, so the rule on a folder the
-// worker may not read holds for the disk adapter alone, which its own tests
-// check.
+// next measures fail. It holds no permissions, so the rule that leaves out a
+// folder outside the worker's parts that it may not read or enter holds for
+// the disk adapter alone, which its own tests check.
 type Fake struct {
 	mu    sync.Mutex
 	files map[string]int64

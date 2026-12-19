@@ -30,8 +30,8 @@ func New(root string) *Folder { return &Folder{root: root} }
 // small file counts the whole block it holds. A file or folder removed while
 // it walks is left out, and so is a folder outside the worker's own parts
 // that the worker may not read, such as the lost+found of a volume, which the
-// worker did not make; a folder of its own parts it may not read fails the
-// measure.
+// worker did not make, or one it may list but not enter; a folder of its own
+// parts it may not read fails the measure.
 func (f *Folder) Measure(ctx context.Context) (map[string]int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
