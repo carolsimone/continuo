@@ -422,9 +422,9 @@ func TestALogBackupThatCompletesWhileAnOldOneUploadsIsKept(t *testing.T) {
 		"the follow's log backup completes")
 	r.bucket.Unstall()
 
-	assert.True(t, r.copied(t, "dbt-job").Complete)
 	require.Eventually(t, func() bool { obj, _ := r.bucket.Object(key); return obj == whole }, wait, time.Millisecond,
 		"the bucket gets the follow's log")
+	assert.True(t, r.copied(t, "dbt-job").Complete)
 	require.Eventually(t, func() bool { return !spool.Holds(key) }, wait, time.Millisecond)
 }
 
