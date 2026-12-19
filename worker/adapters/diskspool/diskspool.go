@@ -1,8 +1,8 @@
-// Package diskspool keeps, in the worker's file folder, the copy of a log the
-// customer's bucket could not take (ports.LogSpool). A copy is written as
-// <key>.partial under the spool's folder and renamed to <key> once complete,
-// so a worker that stopped while it wrote one leaves only a .partial file,
-// which Complete removes.
+// Package diskspool keeps copies of logs in a folder of the worker's file
+// folder (ports.LogSpool): the log backups and the failed-log copies. A copy
+// is written as <key>.partial under the spool's folder and renamed to <key>
+// once complete, so a worker that stopped while it wrote one leaves only a
+// .partial file, which Complete removes.
 package diskspool
 
 import (
