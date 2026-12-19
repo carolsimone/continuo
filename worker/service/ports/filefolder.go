@@ -25,3 +25,13 @@ type FolderGauges interface {
 	// FileFolder notes the last measure of the folder.
 	FileFolder(use filefolder.Use)
 }
+
+// KeptCopies are the copies of inputs the worker keeps in its file folder
+// (the part filefolder.Cache), which it can fetch again, so it gives them
+// back to make room while the folder is nearly full.
+type KeptCopies interface {
+	// GiveBack drops the copies used longest ago, one by one, until the ones
+	// it dropped took bytes or more, or none is left, and returns the bytes
+	// they took. A reader that opened a dropped copy goes on reading it.
+	GiveBack(bytes int64) int64
+}

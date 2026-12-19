@@ -89,3 +89,17 @@ func TestTheProblemOfAFullFolderSaysWhenTheWorkerTakesWorkAgain(t *testing.T) {
 	u := filefolder.Use{Limit: 6 * gib, Bytes: map[string]int64{filefolder.Logs: 5 * gib}}
 	assert.Equal(t, "the file folder holds 5 GiB of its 6 GiB limit (83%), most in logs; the worker takes new Runs again once it holds less than 75%", filefolder.Problem(u))
 }
+
+// A full folder must free what it holds at 75% of its limit or more, one byte
+// past it, to hold less than 75%; one under that has nothing to free.
+func TestAboveRoomIsWhatAFolderMustFreeToHoldLessThanSeventyFivePercent(t *testing.T) {
+	u := filefolder.Use{Limit: 100, Bytes: map[string]int64{filefolder.Logs: 80, filefolder.Cache: 10}}
+	assert.Equal(t, int64(16), u.AboveRoom(), "90 bytes of 100 hold less than 75% at 74")
+	u.Bytes[filefolder.Cache] = 0
+	assert.Equal(t, int64(6), u.AboveRoom())
+	u.Bytes[filefolder.Logs] = 74
+	assert.Equal(t, int64(0), u.AboveRoom())
+	odd := filefolder.Use{Limit: 10, Bytes: map[string]int64{filefolder.Logs: 8}}
+	assert.Equal(t, int64(1), odd.AboveRoom(), "7 bytes of 10 hold 70%")
+	assert.Less(t, filefolder.Use{Limit: 10, Bytes: map[string]int64{filefolder.Logs: 8 - odd.AboveRoom()}}.Percent(), int64(filefolder.RoomPercent))
+}

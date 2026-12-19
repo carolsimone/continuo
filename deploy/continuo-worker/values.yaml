@@ -205,11 +205,9 @@ worker:
   # reach it.
   files:
     # How many bytes the copies of the inputs that never change may take in
-    # the worker's file folder, from 67108864 (64 MiB) to 1099511627776 (1 TiB), and
-    # below 75% of diskSizeLimit, or the render fails: the cache gives back
-    # room only when it writes a new copy, so a larger one could keep the
-    # folder too full for the worker to take work again. The copy used
-    # longest ago goes first. Reaches the worker as WORKER_FILE_CACHE_BYTES.
+    # the worker's file folder, from 67108864 (64 MiB) to 1099511627776 (1 TiB); the
+    # copy used longest ago goes first. Reaches the worker as
+    # WORKER_FILE_CACHE_BYTES.
     cacheBytes: 2147483648
     # How many bytes the inputs the worker buffers on its disk, to check their
     # stamps before a pod reads a byte, may take at once, from 67108864 (64 MiB)

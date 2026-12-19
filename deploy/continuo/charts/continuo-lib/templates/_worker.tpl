@@ -158,26 +158,8 @@ such block still renders.
 {{- $limit -}}
 {{- end -}}
 
-{{/* worker.files.diskSizeLimit, a whole number of Ki, Mi, Gi or Ti: the size
-     limit of the worker's file folder, its emptyDir's sizeLimit and
-     WORKER_FILE_DIR_SIZE_LIMIT. The copies of inputs the worker keeps
-     (worker.files.cacheBytes) must stay below 75% of it, the share under which
-     a full folder has room again, since the cache gives back room only when
-     it writes a new copy, which a worker that takes no new Run never does: a
-     limit that leaves them less fails the render, as the worker refuses to
-     start with one (worker/config's TestTheChartsCacheShareIsTheWorkers holds
-     the share to the worker's). The number is read in base 10, so a leading
-     zero changes nothing. */}}
 {{- define "continuo.worker.fileDiskSizeLimit" -}}
-{{- $limit := dig "files" "diskSizeLimit" "6Gi" (.Values.worker | default dict) -}}
-{{- $n := regexReplaceAll "(Ki|Mi|Gi|Ti)$" $limit "" | atoi -}}
-{{- $unit := get (dict "Ki" 1024 "Mi" 1048576 "Gi" 1073741824 "Ti" 1099511627776) (regexFind "(Ki|Mi|Gi|Ti)$" $limit) -}}
-{{- $bytes := mul $n $unit -}}
-{{- $cache := include "continuo.worker.fileCacheBytes" . | int64 -}}
-{{- if (ge (mul $cache 100) (mul $bytes 75)) -}}
-{{- fail (printf "worker.files.cacheBytes=%d is 75%% or more of worker.files.diskSizeLimit=%s: the copies the worker keeps could hold its file folder at the share at which it takes no new Run; keep cacheBytes below 75%% of diskSizeLimit" $cache $limit) -}}
-{{- end -}}
-{{- $limit -}}
+{{- dig "files" "diskSizeLimit" "6Gi" (.Values.worker | default dict) -}}
 {{- end -}}
 
 {{/* Fails the render when the chart records continuo's image digests (a

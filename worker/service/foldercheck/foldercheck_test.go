@@ -263,3 +263,58 @@ func measuredSince(t *testing.T, r rig, at time.Time) {
 		return seen >= 2
 	}, wait, time.Millisecond, "the folder is measured again")
 }
+
+// newRigWithCopies is newRig whose folder holds the copies of inputs the
+// worker keeps, which the check gives back while the folder is full.
+func newRigWithCopies(t *testing.T, every time.Duration) (rig, *filefoldertest.FakeCopies) {
+	t.Helper()
+	r := rig{folder: filefoldertest.NewFake(), gauges: &gauges{}}
+	copies := filefoldertest.NewFakeCopies(r.folder)
+	r.s = foldercheck.New(foldercheck.Config{Limit: limit, Every: every}, r.folder, r.gauges, slog.New(slog.DiscardHandler),
+		foldercheck.WithKeptCopies(copies))
+	return r, copies
+}
+
+// While the folder is full, the check gives back the copies of inputs the
+// worker keeps, the ones used longest ago first, until the folder would hold
+// less than 75%, and measures again at once: copies the cache keeps never
+// hold the worker from work, since a worker that takes no new Run writes no
+// copy that would make the cache drop one.
+func TestAFullFolderGivesBackItsCopiesUntilItHasRoom(t *testing.T) {
+	r, copies := newRigWithCopies(t, time.Hour)
+	copies.Keep("parse-cache-a", 2*gib)
+	copies.Keep("parse-cache-b", 2*gib)
+	copies.Keep("parse-cache-c", 2*gib)
+	r.folder.Put("logs/a.log", 3*gib+gib/2)
+	r.run(t)
+
+	require.Eventually(t, func() bool { return r.s.Result().Passed }, wait, time.Millisecond,
+		"the folder has room again once the copies are given back")
+	assert.False(t, copies.Kept("parse-cache-a"), "the copy used longest ago goes first")
+	assert.False(t, copies.Kept("parse-cache-b"), "2 GiB more is not enough with a alone")
+	assert.True(t, copies.Kept("parse-cache-c"), "the folder has room with c kept")
+}
+
+// While the folder has room, the check gives back no copy.
+func TestAFolderWithRoomKeepsItsCopies(t *testing.T) {
+	r, copies := newRigWithCopies(t, 10*time.Millisecond)
+	copies.Keep("parse-cache-a", 4*gib)
+	r.folder.Put("logs/a.log", 4*gib)
+	r.run(t)
+	measuredSince(t, r, r.s.Result().CheckedAt)
+	assert.True(t, r.s.Result().Passed)
+	assert.True(t, copies.Kept("parse-cache-a"))
+}
+
+// A full folder whose copies cannot make room stays full: the check gives
+// back what it can and fails until the folder drains.
+func TestAFullFolderWithoutCopiesToGiveBackStaysFull(t *testing.T) {
+	r, copies := newRigWithCopies(t, time.Hour)
+	copies.Keep("parse-cache-a", gib/2)
+	r.folder.Put("outputs/a-1/target.tar", 9*gib)
+	r.run(t)
+	res := r.measured(t)
+	assert.True(t, res.Failed())
+	assert.False(t, copies.Kept("parse-cache-a"), "the copy goes, though it cannot make room alone")
+	assert.Contains(t, res.Problem, "most in outputs")
+}

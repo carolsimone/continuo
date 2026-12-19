@@ -3,6 +3,9 @@
 // measure on the worker's gauges, and fails while the folder is full
 // (filefolder.Full), so the worker takes no new Run before Kubernetes evicts
 // it for a folder that outgrew its limit. The Jobs already running go on.
+// While the folder is full it first gives back the copies of inputs the
+// worker keeps (WithKeptCopies), which nothing else drops while the worker
+// takes no new Run.
 package foldercheck
 
 import (
@@ -46,6 +49,9 @@ type Service struct {
 	folder ports.FileFolder
 	gauges ports.FolderGauges
 	logger *slog.Logger
+	// copies are the copies of inputs the worker keeps, which the check gives
+	// back while the folder is full; nil gives back none.
+	copies ports.KeptCopies
 
 	mu     sync.Mutex
 	result checks.Result
@@ -62,16 +68,29 @@ type Service struct {
 
 var _ ports.Check = (*Service)(nil)
 
+// Option changes how New builds a Service.
+type Option func(*Service)
+
+// WithKeptCopies gives back copies, the copies of inputs the worker keeps in
+// the folder, while a measure finds the folder full: the cache drops a copy
+// only to write a new one, which a worker that takes no new Run never does,
+// so without this its copies could hold the folder full for good.
+func WithKeptCopies(copies ports.KeptCopies) Option { return func(s *Service) { s.copies = copies } }
+
 // New returns the check of the folder, which shows each measure on gauges
 // (nil shows none). Until its first measure the check fails, not checked yet:
 // a worker that has not measured its folder cannot tell whether it has room.
-func New(cfg Config, folder ports.FileFolder, gauges ports.FolderGauges, logger *slog.Logger) *Service {
+func New(cfg Config, folder ports.FileFolder, gauges ports.FolderGauges, logger *slog.Logger, opts ...Option) *Service {
 	if cfg.Every <= 0 {
 		cfg.Every = DefaultEvery
 	}
-	return &Service{cfg: cfg, folder: folder, gauges: gauges, logger: logger,
+	s := &Service{cfg: cfg, folder: folder, gauges: gauges, logger: logger,
 		result:  checks.Fail(model.WorkerCheckFileFolder, checks.NotCheckedYet, time.Time{}),
 		changed: make(chan struct{}, 1), again: make(chan struct{}, 1)}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Result implements ports.Check: the check file_folder, failed while the
@@ -126,7 +145,7 @@ func (s *Service) Run(ctx context.Context) {
 // so a folder that stays full signals only as they move), or, asked being
 // true, whatever it found.
 func (s *Service) measure(ctx context.Context, asked bool) {
-	bytes, err := s.folder.Measure(ctx)
+	bytes, err := s.measureMakingRoom(ctx)
 	if ctx.Err() != nil {
 		return
 	}
@@ -164,6 +183,31 @@ func (s *Service) measure(ctx context.Context, asked bool) {
 		default:
 		}
 	}
+}
+
+// measureMakingRoom measures the folder, and while the measure finds it full
+// gives back the copies of inputs the worker keeps, the ones used longest ago
+// first, as many as the folder must free to hold less than RoomPercent, and
+// measures it again, until it has room or no copy is left to give back; the
+// check judges the last measure, so giving back copies never shows the
+// folder full for a moment. Only the measure loop calls it, so it reads
+// s.full without the lock.
+func (s *Service) measureMakingRoom(ctx context.Context) (map[string]int64, error) {
+	bytes, err := s.folder.Measure(ctx)
+	for err == nil && s.copies != nil {
+		u := filefolder.Use{Bytes: bytes, Limit: s.cfg.Limit}
+		if !filefolder.Full(u, s.full) {
+			break
+		}
+		freed := s.copies.GiveBack(u.AboveRoom())
+		if freed == 0 {
+			break
+		}
+		s.logger.Info("The worker's file folder is nearly full; the worker gave back copies of inputs it keeps, which it fetches again when a Job reads them",
+			"check", string(model.WorkerCheckFileFolder), "freed_bytes", freed, "bytes", u.Total(), "limit_bytes", u.Limit)
+		bytes, err = s.folder.Measure(ctx)
+	}
+	return bytes, err
 }
 
 // log tells what a change of the check's state means for the worker.

@@ -11,3 +11,12 @@ func TestTheFakeKeepsTheContract(t *testing.T) {
 		return filefoldertest.FakeFolder(left)
 	})
 }
+
+func TestTheFakeCopiesKeepTheContract(t *testing.T) {
+	filefoldertest.RunKeptCopiesContract(t, func(*testing.T) filefoldertest.Copies {
+		c := filefoldertest.NewFakeCopies(filefoldertest.NewFake())
+		return filefoldertest.Copies{KeptCopies: c,
+			Keep: func(_ *testing.T, key string, size int64) { c.Keep(key, size) },
+			Kept: func(_ *testing.T, key string) bool { return c.Kept(key) }}
+	})
+}

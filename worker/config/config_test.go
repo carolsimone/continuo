@@ -15,7 +15,6 @@ import (
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/worker/config"
-	"github.com/carolsimone/continuo/worker/domain/filefolder"
 	"github.com/carolsimone/continuo/worker/domain/imageref"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/stretchr/testify/assert"
@@ -401,10 +400,9 @@ func TestLoad_RefusesFileSettingsTheWorkerCannotUse(t *testing.T) {
 // quantity of whole bytes, read as Kubernetes reads the size limit of the
 // folder's emptyDir.
 func TestLoad_ReadsTheFileFolderLimit(t *testing.T) {
-	for value, bytes := range map[string]int64{"6Gi": 6 << 30, "512Mi": 512 << 20, "1Ti": 1 << 40, "06Gi": 6 << 30, "6442450944": 6 << 30, "8G": 8_000_000_000} {
+	for value, bytes := range map[string]int64{"6Gi": 6 << 30, "512Mi": 512 << 20, "1Ti": 1 << 40, "64Ki": 64 << 10, "06Gi": 6 << 30, "6442450944": 6 << 30, "8G": 8_000_000_000} {
 		t.Run(value, func(t *testing.T) {
 			setRequired(t)
-			t.Setenv("WORKER_FILE_CACHE_BYTES", strconv.Itoa(config.MinFileCacheBytes))
 			t.Setenv("WORKER_FILE_DIR_SIZE_LIMIT", value)
 			v := &pkgconfig.Validator{}
 			cfg := config.Load(v)
@@ -472,10 +470,9 @@ func TestTheChartsFileFolderLimitIsOneTheWorkerReads(t *testing.T) {
 			// A value past what int64 holds, which the schema bounds no more than
 			// Kubernetes does, reads as the largest quantity, as Kubernetes
 			// reads the emptyDir's size limit.
-			for value, bytes := range map[string]int64{string(chartDefault[1]): 6 << 30, "1Gi": 1 << 30, "06Gi": 6 << 30, "102400Ki": 100 << 20, "1Ti": 1 << 40, "1048576Ti": 1 << 60, "99999999999999Ti": math.MaxInt64} {
+			for value, bytes := range map[string]int64{string(chartDefault[1]): 6 << 30, "1Ki": 1 << 10, "1Mi": 1 << 20, "1Gi": 1 << 30, "06Gi": 6 << 30, "1Ti": 1 << 40, "1048576Ti": 1 << 60, "99999999999999Ti": math.MaxInt64} {
 				require.True(t, pattern.MatchString(value), "the schema accepts %s", value)
 				setRequired(t)
-				t.Setenv("WORKER_FILE_CACHE_BYTES", strconv.Itoa(config.MinFileCacheBytes))
 				t.Setenv("WORKER_FILE_DIR_SIZE_LIMIT", value)
 				v := &pkgconfig.Validator{}
 				cfg := config.Load(v)
@@ -487,48 +484,6 @@ func TestTheChartsFileFolderLimitIsOneTheWorkerReads(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The copies of inputs the worker keeps (WORKER_FILE_CACHE_BYTES) stay below
-// 75% of its file folder's limit, the share under which a full folder has room
-// again: the cache gives back room only when it writes a new copy, which a
-// worker that takes no Run never does, so a cache of 75% or more could keep
-// the worker from work for good. A worker given such a cache stops at
-// startup, naming the setting.
-func TestLoad_RefusesACacheThatCouldKeepTheFileFolderFull(t *testing.T) {
-	for cache, refused := range map[int64]bool{
-		75 * (6 << 30) / 100:     true,
-		5 << 30:                  true,
-		75*(6<<30)/100 - 1:       false,
-		config.MinFileCacheBytes: false,
-	} {
-		t.Run(strconv.FormatInt(cache, 10), func(t *testing.T) {
-			setRequired(t)
-			t.Setenv("WORKER_FILE_CACHE_BYTES", strconv.FormatInt(cache, 10))
-			v := &pkgconfig.Validator{}
-			config.Load(v)
-			if !refused {
-				assert.Empty(t, v.Missing())
-				return
-			}
-			require.Len(t, v.Missing(), 1)
-			assert.True(t, strings.HasPrefix(v.Missing()[0], "WORKER_FILE_CACHE_BYTES"), v.Missing()[0])
-			assert.Contains(t, v.Missing()[0], "WORKER_FILE_DIR_SIZE_LIMIT")
-		})
-	}
-}
-
-// The chart refuses to render a cache of 75% or more of the file folder's
-// limit, the share the worker refuses, so it never renders a worker that
-// stops at startup.
-func TestTheChartsCacheShareIsTheWorkers(t *testing.T) {
-	helpers, err := os.ReadFile("../../deploy/continuo/charts/continuo-lib/templates/_worker.tpl")
-	require.NoError(t, err)
-	define := regexp.MustCompile(`(?s)\{\{- define "continuo\.worker\.fileDiskSizeLimit" -\}\}(.*?)\{\{- end -\}\}\n`).FindSubmatch(helpers)
-	require.NotNil(t, define, "continuo-lib's _worker.tpl defines continuo.worker.fileDiskSizeLimit")
-	share := regexp.MustCompile(`\(ge \(mul \$cache 100\) \(mul \$bytes ([0-9]+)\)\)`).FindSubmatch(define[1])
-	require.NotNil(t, share, "the helper refuses a cache of a share of the limit or more")
-	assert.Equal(t, strconv.Itoa(filefolder.RoomPercent), string(share[1]), "the chart's share is the worker's")
 }
 
 func TestLoad_ReadsTheJobTTL(t *testing.T) {

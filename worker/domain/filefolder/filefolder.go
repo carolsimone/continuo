@@ -104,6 +104,18 @@ func (u Use) Percent() int64 {
 	return int64(q)
 }
 
+// AboveRoom is how many bytes the folder must free to hold less than
+// RoomPercent of its limit, the share under which a full folder has room
+// again; 0 when it holds less already.
+func (u Use) AboveRoom() int64 {
+	if u.Limit <= 0 {
+		return max(u.Total(), 0)
+	}
+	// line is the fewest bytes that hold RoomPercent of the limit or more.
+	line := u.Limit/100*RoomPercent + (u.Limit%100*RoomPercent+99)/100
+	return max(u.Total()-line+1, 0)
+}
+
 // Text says how full the folder is and which part holds the most: "the file
 // folder holds 5.5 GiB of its 6 GiB limit (91%), most in logs".
 func (u Use) Text() string {

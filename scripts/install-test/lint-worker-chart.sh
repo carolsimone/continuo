@@ -176,7 +176,6 @@ refuse 'worker.kubeClientBurst (200) is below worker.kubeClientQPS (300): the bu
 refuse "additional properties 'pki' not allowed" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.pki.existingSecret=x
 refuse "additional properties 'postgresql' not allowed" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set postgresql.enabled=false
 refuse "/worker/paused': got string, want boolean" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set-string worker.paused=yes
-refuse 'worker.files.cacheBytes=2147483648 is 75% or more of worker.files.diskSizeLimit=2Gi' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.files.diskSizeLimit=2Gi
 refuse "/worker/files/diskSizeLimit': '0Gi' does not match" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.files.diskSizeLimit=0Gi
 
 echo "--- continuo-worker's install notes name the warehouse grant"

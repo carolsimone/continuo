@@ -239,13 +239,23 @@ func main() {
 	copies := bucketlogs.New(bucketlogs.Config{}, jobs, bucket, logSpool, failedLogs, logger)
 	lifecycleManager.Go(func() { copies.Run(ctx) })
 	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckLogBucket), time.Second, func(context.Context) error { return copies.Problem() })
+	// The copies of the inputs that never change, kept in the file folder
+	// within WORKER_FILE_CACHE_BYTES, so the pods of one release cause one
+	// download.
+	cache, err := diskfiles.NewCache(filepath.Join(cfg.FileDir, filefolder.Cache), cfg.FileCacheBytes)
+	if err != nil {
+		logger.Error("Failed to prepare the file cache", "error", err)
+		os.Exit(1)
+	}
 	// The file folder check measures the folder every 15 seconds against its
 	// limit: from 90% of the limit the worker is not ready and takes no new
 	// Run, until the folder holds less than 75%, so it stops filling the folder
-	// before Kubernetes evicts it for one that outgrew its emptyDir; the running
-	// Jobs go on, each measure reaches the worker's metrics, and /ready lists
-	// the check.
-	folder := foldercheck.New(foldercheck.Config{Limit: cfg.FileDirLimitBytes}, foldersize.New(cfg.FileDir), observed, logger)
+	// before Kubernetes evicts it for one that outgrew its emptyDir; while it
+	// is full the check gives back the copies the cache keeps, which nothing
+	// else drops while the worker takes no new Run. The running Jobs go on,
+	// each measure reaches the worker's metrics, and /ready lists the check.
+	folder := foldercheck.New(foldercheck.Config{Limit: cfg.FileDirLimitBytes}, foldersize.New(cfg.FileDir), observed, logger,
+		foldercheck.WithKeptCopies(cache))
 	lifecycleManager.Go(func() { folder.Run(ctx) })
 	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckFileFolder), time.Second, func(context.Context) error { return folder.Problem() })
 	// The start-up checks: the worker's Kubernetes permissions, continuo's
@@ -305,14 +315,9 @@ func main() {
 		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithPause(pause), connector.WithBucketCheck(copies), connector.WithFileFolderCheck(folder),
 		connector.WithStartUpChecks(startUp),
 		connector.WithLogReads(logreads.New(bucket, logSpool, logger)))
-	// The files the Jobs read and write move through the worker: the copies
-	// of the inputs that never change, and the outputs it holds until it hands
-	// them on, live in its file folder.
-	cache, err := diskfiles.NewCache(filepath.Join(cfg.FileDir, filefolder.Cache), cfg.FileCacheBytes)
-	if err != nil {
-		logger.Error("Failed to prepare the file cache", "error", err)
-		os.Exit(1)
-	}
+	// The files the Jobs read and write move through the worker: the outputs
+	// it holds until it hands them on live in its file folder, beside the
+	// copies of the inputs that never change (cache, above).
 	spool, err := diskfiles.NewSpool(filepath.Join(cfg.FileDir, filefolder.Outputs))
 	if err != nil {
 		logger.Error("Failed to prepare the output spool", "error", err)

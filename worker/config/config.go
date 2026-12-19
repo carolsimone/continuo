@@ -19,7 +19,6 @@ import (
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/checks"
-	"github.com/carolsimone/continuo/worker/domain/filefolder"
 	"github.com/carolsimone/continuo/worker/domain/imageref"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"golang.org/x/net/http/httpproxy"
@@ -279,7 +278,6 @@ func Load(v *pkgconfig.Validator) Config {
 		ValidationImage:       v.Require("VALIDATION_IMAGE"),
 		WarehouseEngine:       warehouseEngine(v),
 	}
-	cacheFits(v, cfg.FileCacheBytes, cfg.FileDirLimitBytes)
 	cfg.JobNetworkPolicy, cfg.PodIP = jobNetworkPolicy(v)
 	cfg.KubeClientQPS, cfg.KubeClientBurst = kubeClientRateLimit(v)
 	return cfg
@@ -455,23 +453,6 @@ func fileDirLimit(v *pkgconfig.Validator) int64 {
 		return 0
 	}
 	return q.Value()
-}
-
-// cacheFits records on v a cache of copies (WORKER_FILE_CACHE_BYTES) of
-// filefolder.RoomPercent of the file folder's limit or more: the cache gives
-// back room only when it writes a new copy, which a worker that takes no new
-// Run never does, so its copies alone could keep the folder too full for the
-// worker to take work again. A limit that could not be read is recorded
-// already.
-func cacheFits(v *pkgconfig.Validator, cacheBytes, limitBytes int64) {
-	if limitBytes <= 0 {
-		return
-	}
-	use := filefolder.Use{Bytes: map[string]int64{filefolder.Cache: cacheBytes}, Limit: limitBytes}
-	if use.Percent() >= filefolder.RoomPercent {
-		v.Add(fmt.Sprintf("WORKER_FILE_CACHE_BYTES (%d is %d%% or more of WORKER_FILE_DIR_SIZE_LIMIT, %d bytes: the copies the worker keeps could hold its file folder at the share at which it takes no new Run; keep it below %d%% of the limit)",
-			cacheBytes, filefolder.RoomPercent, limitBytes, filefolder.RoomPercent))
-	}
 }
 
 // continuoImages reads CONTINUO_IMAGES, required: continuo's own images that
