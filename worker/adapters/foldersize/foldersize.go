@@ -15,15 +15,17 @@ import (
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
-// Folder is the file folder at root.
+// Folder is the file folder at root, read through files, the folder's own
+// files (os.DirFS of root).
 type Folder struct {
-	root string
+	root  string
+	files fs.FS
 }
 
 var _ ports.FileFolder = (*Folder)(nil)
 
 // New returns the file folder at root.
-func New(root string) *Folder { return &Folder{root: root} }
+func New(root string) *Folder { return &Folder{root: root, files: os.DirFS(root)} }
 
 // Measure implements ports.FileFolder: it walks the folder and sums, by part,
 // the bytes each regular file takes on the disk, its allocated blocks, so a
@@ -40,7 +42,7 @@ func (f *Folder) Measure(ctx context.Context) (map[string]int64, error) {
 	for _, p := range filefolder.Parts() {
 		out[p] = 0
 	}
-	entries, err := os.ReadDir(f.root)
+	entries, err := fs.ReadDir(f.files, ".")
 	if err != nil {
 		return nil, fmt.Errorf("read the file folder %s: %w", f.root, err)
 	}
@@ -49,7 +51,7 @@ func (f *Folder) Measure(ctx context.Context) (map[string]int64, error) {
 		if e.IsDir() {
 			part = filefolder.PartOf(e.Name())
 		}
-		n, err := onDisk(ctx, filepath.Join(f.root, e.Name()), part == filefolder.Other)
+		n, err := f.onDisk(ctx, e.Name(), part == filefolder.Other)
 		if err != nil {
 			return nil, err
 		}
@@ -58,12 +60,12 @@ func (f *Folder) Measure(ctx context.Context) (map[string]int64, error) {
 	return out, nil
 }
 
-// onDisk is the bytes the regular files at path, a file or a folder, take on
-// the disk; skipUnreadable leaves out a folder under path the worker may not
-// read or enter, where it would fail.
-func onDisk(ctx context.Context, path string, skipUnreadable bool) (int64, error) {
+// onDisk is the bytes the regular files at name, a file or a folder of the
+// file folder, take on the disk; skipUnreadable leaves out a folder under
+// name the worker may not read or enter, where it would fail.
+func (f *Folder) onDisk(ctx context.Context, name string, skipUnreadable bool) (int64, error) {
 	var total int64
-	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(f.files, name, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			switch {
 			case errors.Is(err, fs.ErrNotExist):
@@ -71,7 +73,7 @@ func onDisk(ctx context.Context, path string, skipUnreadable bool) (int64, error
 			case skipUnreadable && errors.Is(err, fs.ErrPermission) && d != nil && d.IsDir():
 				return fs.SkipDir
 			}
-			return fmt.Errorf("measure %s: %w", p, err)
+			return fmt.Errorf("measure %s: %w", filepath.Join(f.root, filepath.FromSlash(p)), err)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -86,7 +88,7 @@ func onDisk(ctx context.Context, path string, skipUnreadable bool) (int64, error
 			if errors.Is(err, fs.ErrNotExist) || (skipUnreadable && errors.Is(err, fs.ErrPermission)) {
 				return nil
 			}
-			return fmt.Errorf("measure %s: %w", p, err)
+			return fmt.Errorf("measure %s: %w", filepath.Join(f.root, filepath.FromSlash(p)), err)
 		}
 		total += allocated(info)
 		return nil
