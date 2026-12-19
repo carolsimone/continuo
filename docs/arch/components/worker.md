@@ -387,6 +387,7 @@ continuo keeps only a failed attempt's failed-log copy, its row dumps cut, and a
    A log backup takes about its log's size in the file folder while its container prints and, when the bucket refused the log, until the bucket takes it, so loud logs and a long outage of the bucket fill the folder, which the file folder check measures (see "File folder").
    When the worker starts, before any follow of its own begins, it takes up each complete log backup a worker that stopped left, which goes to the bucket, and deletes each `.partial` one, whose container's log a new follow reads again from its first byte while its pod lasts.
    Sending a log backup deletes that complete copy alone (`ports.LogSpool.Remove`), never the new log backup a follow of the same log writes beside it.
+   One upload of a log's log backup runs at a time, and a newer log backup of the same log that completed while an older one went up stays in the file folder and goes to the bucket in its place.
    A worker that stops once the bucket refused a log it read whole keeps that log's log backup, complete, for the worker that starts again; it discards the log backup of a log it had not read whole.
    A worker that stops while it writes an upload leaves an incomplete multipart upload in the bucket: the customer's lifecycle rule ends it.
 3. **The record.**

@@ -126,7 +126,8 @@ type Fake struct {
 }
 
 // Break makes every Create, every write and every Complete of a copy fail
-// with err; a copy whose Complete failed stays incomplete until discarded.
+// with err; a copy whose Complete failed is not complete, and Discard deletes
+// what is left of it.
 func (f *Fake) Break(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

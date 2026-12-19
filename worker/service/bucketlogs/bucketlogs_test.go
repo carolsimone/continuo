@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"io"
 	"log/slog"
 	"strings"
 	"sync"
@@ -105,6 +106,15 @@ func ended(name string, code int32) attempt.Container {
 
 func podWith(inits []attempt.Container, main attempt.Container) attempt.Observation {
 	return attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Name: pod, Inits: inits, Main: main}}}
+}
+
+// passed waits for the pass over the container's log to end, at most half a
+// minute, and returns what it found.
+func (r rig) passed(t *testing.T, container string) ports.FullLog {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	return r.s.Passed(ctx, "a-1", container)
 }
 
 // copied waits for the pass over the container's log, which ended, at most
@@ -282,9 +292,7 @@ func TestALogTheBucketRefusesToLandGoesWholeFromItsLogBackup(t *testing.T) {
 	r.logs.Write(pod, "dbt-job", "first line\nlast line\n")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	require.True(t, r.s.Passed(ctx, "a-1", "dbt-job").ReadToEnd, "the follow read the log whole")
+	require.True(t, r.passed(t, "dbt-job").ReadToEnd, "the follow read the log whole")
 	r.logs.Rotate(pod, "dbt-job")
 	r.bucket.Break(errors.New("InternalError"))
 	r.bucket.Unstall()
@@ -380,6 +388,68 @@ func TestALogBackupLeftByAStoppedWorkerLeavesTheNewFollowsLogBackup(t *testing.T
 	assert.Equal(t, "first line\nlast line\n", obj)
 }
 
+// A follow whose log backup completes while the bucket still takes the old
+// log backup of the same log, which a worker that stopped left, keeps its
+// own: the bucket then gets the follow's log whole, and the old upload's end
+// deletes no log backup but its own.
+func TestALogBackupThatCompletesWhileAnOldOneUploadsIsKept(t *testing.T) {
+	const old, whole = "old copy\n", "first line\nnext line\nlast line\n"
+	spool := spooltest.NewFake()
+	f, err := spool.Create(key)
+	require.NoError(t, err)
+	_, err = f.Write([]byte(old))
+	require.NoError(t, err)
+	require.NoError(t, f.Complete())
+	r := newRigWith(t, spool, spooltest.NewFake())
+	r.logs.Write(pod, "dbt-job", "first line\n")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) > 0 }, wait, time.Millisecond)
+	r.bucket.Break(errors.New("SlowDown"))
+	r.logs.Write(pod, "dbt-job", "next line\n")
+	require.Eventually(t, func() bool { p := r.s.Problem(); return p != nil && strings.Contains(p.Error(), "SlowDown") }, wait, time.Millisecond,
+		"the bucket refused the follow")
+
+	r.bucket.Mend()
+	r.bucket.Stall()
+	r.run(t)
+	t.Cleanup(r.bucket.Unstall)
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len(old) }, wait, time.Millisecond,
+		"the old log backup is on its way to the bucket")
+	r.logs.Write(pod, "dbt-job", "last line\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+	require.Eventually(t, func() bool { b, _ := spool.Open(key); return b != nil && readString(b) == whole }, wait, time.Millisecond,
+		"the follow's log backup completes")
+	r.bucket.Unstall()
+
+	assert.True(t, r.copied(t, "dbt-job").Complete)
+	require.Eventually(t, func() bool { obj, _ := r.bucket.Object(key); return obj == whole }, wait, time.Millisecond,
+		"the bucket gets the follow's log")
+	require.Eventually(t, func() bool { return !spool.Holds(key) }, wait, time.Millisecond)
+}
+
+// readString reads r whole and closes it.
+func readString(r io.ReadCloser) string {
+	defer func() { _ = r.Close() }()
+	data, _ := io.ReadAll(r)
+	return string(data)
+}
+
+// A worker that stops while it follows a log the bucket refused discards the
+// log's half-written log backup: the worker that starts again follows the
+// log from its first byte.
+func TestAWorkerThatStopsDiscardsTheLogBackupOfALogNotReadWhole(t *testing.T) {
+	r := newRig(t)
+	stopping, stop := context.WithCancel(t.Context())
+	defer stop()
+	r.bucket.Break(errors.New("SlowDown"))
+	r.logs.Write(pod, "dbt-job", "first line\n")
+	r.s.Seen(stopping, "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.spool.Holds(key) }, wait, time.Millisecond, "the follow writes its log backup")
+	stop()
+	require.Eventually(t, func() bool { return !r.spool.Holds(key) }, wait, time.Millisecond, "the log backup is discarded")
+}
+
 // A worker that stops once the bucket refused to land a log it read whole
 // keeps the log's log backup, complete, which the worker that starts again
 // sends to the bucket.
@@ -391,9 +461,7 @@ func TestAWorkerThatStopsKeepsTheLogBackupOfALogReadWhole(t *testing.T) {
 	r.logs.Write(pod, "dbt-job", "first line\nlast line\n")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(stopping, "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	require.True(t, r.s.Passed(ctx, "a-1", "dbt-job").ReadToEnd, "the follow read the log whole")
+	require.True(t, r.passed(t, "dbt-job").ReadToEnd, "the follow read the log whole")
 	r.bucket.Break(errors.New("InternalError"))
 	stop()
 	r.bucket.Unstall()

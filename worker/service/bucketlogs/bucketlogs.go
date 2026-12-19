@@ -472,14 +472,14 @@ func (s *Service) setProblem(err error, ran bool) {
 	}
 }
 
-// uploadAll sends every log backup to the bucket, stopping at the first that
-// fails.
+// uploadAll sends every log backup to the bucket, stopping at the first the
+// bucket refuses; one another upload sends now is left to it.
 func (s *Service) uploadAll(ctx context.Context) {
 	s.mu.Lock()
 	keys := slices.Sorted(maps.Keys(s.waiting))
 	s.mu.Unlock()
 	for _, k := range keys {
-		if err := s.upload(ctx, k); err != nil {
+		if err := s.upload(ctx, k); err != nil && !errors.Is(err, errTaken) {
 			return
 		}
 	}
@@ -491,10 +491,14 @@ var errTaken = errors.New("no log backup of the log waits for the bucket")
 
 // upload sends the log backup of key to the bucket and removes it from the
 // file folder. A write the bucket refuses fails the bucket check, and the
-// copy waits for the next try.
+// copy waits for the next try. One upload of a key runs at a time, and a
+// newer log backup of the key that completed while this one went up stays,
+// waiting for the bucket in its place: a follow completes its log backup
+// and marks it waiting under s.mu (copyOut.end), where upload removes its
+// own.
 func (s *Service) upload(ctx context.Context, key string) error {
 	s.mu.Lock()
-	if !s.waiting[key] {
+	if !s.waiting[key] || s.uploading[key] {
 		s.mu.Unlock()
 		return errTaken
 	}
@@ -504,21 +508,26 @@ func (s *Service) upload(ctx context.Context, key string) error {
 	err := s.uploadFile(ctx, key)
 	s.mu.Lock()
 	delete(s.uploading, key)
-	if err != nil && !errors.Is(err, ports.ErrLogNotFound) {
-		s.waiting[key] = true
-	}
-	s.mu.Unlock()
-	if errors.Is(err, ports.ErrLogNotFound) {
-		return nil
-	}
 	if err != nil {
+		if !errors.Is(err, ports.ErrLogNotFound) {
+			s.waiting[key] = true
+		}
+		s.mu.Unlock()
+		if errors.Is(err, ports.ErrLogNotFound) {
+			return nil
+		}
 		if ctx.Err() == nil {
 			s.setProblem(err, false)
 		}
 		return err
 	}
-	if err := s.spool.Remove(key); err != nil {
-		s.logger.Warn("Removing a log backup from the worker's file folder failed; it is removed when the worker starts again", "key", key, "error", err)
+	var removeErr error
+	if !s.waiting[key] {
+		removeErr = s.spool.Remove(key)
+	}
+	s.mu.Unlock()
+	if removeErr != nil {
+		s.logger.Warn("Removing a log backup from the worker's file folder failed; it is removed when the worker starts again", "key", key, "error", removeErr)
 	}
 	s.logger.Info("A log backup in the worker's file folder reached the customer's bucket", "location", s.bucket.Location(key))
 	return nil
@@ -563,6 +572,9 @@ func (s *Service) follow(ctx context.Context, cp *copyOf) {
 	} else {
 		out.backup = f
 	}
+	// The log backup is created before the upload opens, so a folder that
+	// refused it is logged here, once the upload opened, or as part of a lost
+	// log when the bucket refuses the upload too.
 	if up, err := s.bucket.OpenUpload(ctx, cp.key); err != nil {
 		out.bucketRefused(ctx, err)
 	} else {
@@ -624,13 +636,14 @@ func (o *copyOut) bucketRefused(ctx context.Context, err error) {
 	if ctx.Err() != nil {
 		return
 	}
-	o.s.setProblem(fmt.Errorf("cannot write %s: %w", o.location(), err), false)
+	location := o.location()
+	o.s.setProblem(fmt.Errorf("cannot write %s: %w", location, err), false)
 	if o.backup == nil {
 		o.lost()
 		return
 	}
 	o.s.logger.Warn("The customer's bucket refused a log; the worker keeps its log backup in its file folder until the bucket takes it",
-		"location", o.location(), "error", err)
+		"location", location, "error", err)
 }
 
 // folderRefused discards the log backup the file folder refused; the log
@@ -692,14 +705,20 @@ func (o *copyOut) end(ctx context.Context, whole bool) {
 		o.discardBackup()
 		return
 	}
-	if err := o.backup.Complete(); err != nil {
+	// The log backup completes and waits for the bucket in one step under
+	// s.mu, so an upload of an older log backup of the key that ends now
+	// sees it waiting and leaves it.
+	s.mu.Lock()
+	err := o.backup.Complete()
+	if err == nil {
+		s.waiting[cp.key] = true
+	}
+	s.mu.Unlock()
+	if err != nil {
 		o.folderRefused(ctx, err)
 		return
 	}
 	cp.whole, cp.spooled = whole, true
-	s.mu.Lock()
-	s.waiting[cp.key] = true
-	s.mu.Unlock()
 	select {
 	case s.wake <- struct{}{}:
 	default:
