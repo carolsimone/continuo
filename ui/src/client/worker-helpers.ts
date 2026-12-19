@@ -34,6 +34,7 @@ const CHECK_LABELS: Record<WorkerCheck, string> = {
   quota: 'Namespace quota',
   network_policy: 'Job network policy',
   log_bucket: 'Customer bucket',
+  file_folder: 'File folder',
   policy_file: 'Policy file',
   clock: 'Clock',
 };

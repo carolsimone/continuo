@@ -567,8 +567,8 @@ stream:
   read as `worker_not_ready`, `infra`, or as stopped when a stop was asked
   for), `not_ready` (one of the worker's checks keeps it from work: a
   start-up check that failed before every start-up check had passed at
-  once since the worker started, its customer's bucket or its policy
-  file, the text naming the `worker_check`, read as
+  once since the worker started, its customer's bucket, its file folder or
+  its policy file, the text naming the `worker_check`, read as
   `worker_not_ready`, `infra`, or as stopped when a stop was asked for),
   `image_without_digest` (an image of the recipe is named by no
   sha256 digest), `image_not_allowed` (an image of the recipe lies under none
@@ -598,7 +598,9 @@ stream:
   the cluster enforces the Job network policy), each of which keeps the
   worker from work until every one has passed at once since it started, and
   `pause` (the customer's pause switch, listed first), `log_bucket`,
-  `policy_file` and `clock`, which keep it from work whenever they fail;
+  `file_folder` (the worker's file folder is nearly full; "File folder" in
+  `components/worker.md`), `policy_file` and `clock`, which keep it from
+  work whenever they fail;
   declaration order is the order the worker lists them in and
   the first failed one is the check a `not_ready` refusal names.
   A check the worker's settings switch off (`network_policy`, with

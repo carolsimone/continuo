@@ -18,6 +18,8 @@ worker:
   jobCapacity: 20
   kubeClientQPS: 30
   kubeClientBurst: 60
+  files:
+    diskSizeLimit: 9Gi
   recipes:
     allowedImages: ["registry.acme.com/python"]
     scratchSizeLimit: 20Gi

@@ -698,7 +698,7 @@ const (
 	WorkerRefusalMaskMissing WorkerRefusal = "mask_missing"
 	// WorkerRefusalPolicyRefused — a container of the recipe that carries a secret role breaks the customer's policy file (the ConfigMap WORKER_POLICY_CONFIGMAP names) - the file names no such role, lists neither the container's image nor its command for it, or the container runs its image's own command - so the worker creates no Job.
 	WorkerRefusalPolicyRefused WorkerRefusal = "policy_refused"
-	// WorkerRefusalNotReady — the worker is not ready to take work - one of its checks (a worker_check word) failed, such as the pause its customer set, a start-up check that failed before every start-up check had passed at once since the worker started, its customer's bucket that cannot be written or its policy file that is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
+	// WorkerRefusalNotReady — the worker is not ready to take work - one of its checks (a worker_check word) failed, such as the pause its customer set, a start-up check that failed before every start-up check had passed at once since the worker started, its customer's bucket that cannot be written, its file folder that is nearly full or its policy file that is missing or cannot be read - so it creates no Job; the text names the check that failed and the problem, and execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
 	WorkerRefusalNotReady WorkerRefusal = "not_ready"
 )
 
@@ -757,7 +757,7 @@ func (v WorkerRefusal) IsValid() bool {
 	return false
 }
 
-// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, policy_file and clock keep the worker from taking work whenever they fail. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason.
+// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file and clock keep the worker from taking work whenever they fail. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason.
 // Values come from the vocabulary "worker_check" in contract.yaml, in
 // declaration order.
 type WorkerCheck string
@@ -777,6 +777,8 @@ const (
 	WorkerCheckNetworkPolicy WorkerCheck = "network_policy"
 	// WorkerCheckLogBucket — the worker writes and deletes a small object in the customer's bucket, and no write of a log was refused since.
 	WorkerCheckLogBucket WorkerCheck = "log_bucket"
+	// WorkerCheckFileFolder — the worker's file folder (WORKER_FILE_DIR) has room - the worker measures it every 15 seconds against its limit (WORKER_FILE_DIR_SIZE_LIMIT, the chart's worker.files.diskSizeLimit); it fails once the folder holds 90% of its limit or more, before Kubernetes evicts the worker for a full folder, and passes again only once the folder holds less than 75%.
+	WorkerCheckFileFolder WorkerCheck = "file_folder"
 	// WorkerCheckPolicyFile — the customer's policy file is in its ConfigMap and reads.
 	WorkerCheckPolicyFile WorkerCheck = "policy_file"
 	// WorkerCheckClock — the worker's clock is within 10 seconds of continuo's database clock, which execution-controller's heartbeat carries.
@@ -793,6 +795,7 @@ func WorkerChecks() []WorkerCheck {
 		WorkerCheckQuota,
 		WorkerCheckNetworkPolicy,
 		WorkerCheckLogBucket,
+		WorkerCheckFileFolder,
 		WorkerCheckPolicyFile,
 		WorkerCheckClock,
 	}
@@ -814,6 +817,8 @@ func (v WorkerCheck) IsValid() bool {
 	case WorkerCheckNetworkPolicy:
 		return true
 	case WorkerCheckLogBucket:
+		return true
+	case WorkerCheckFileFolder:
 		return true
 	case WorkerCheckPolicyFile:
 		return true

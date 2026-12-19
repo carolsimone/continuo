@@ -77,10 +77,10 @@ func TestAFailedReCheckIsReportedWhileTheWorkerKeepsTakingWork(t *testing.T) {
 	assert.Equal(t, []model.WorkerCheck{model.WorkerCheckWarehouse}, b.Failed())
 }
 
-func TestTheBucketThePolicyFileAndTheClockStopWorkWheneverTheyFail(t *testing.T) {
+func TestTheBucketTheFileFolderThePolicyFileAndTheClockStopWorkWheneverTheyFail(t *testing.T) {
 	b := checks.NewBoard()
 	passAll(&b)
-	for _, c := range []model.WorkerCheck{model.WorkerCheckLogBucket, model.WorkerCheckPolicyFile, model.WorkerCheckClock} {
+	for _, c := range []model.WorkerCheck{model.WorkerCheckLogBucket, model.WorkerCheckFileFolder, model.WorkerCheckPolicyFile, model.WorkerCheckClock} {
 		report := checks.Judge(b, checks.Fail(c, "broken", at))
 		assert.False(t, report.Ready, "%s", c)
 		assert.Equal(t, c, report.Blocker.Check)
@@ -91,7 +91,7 @@ func TestResultsAreListedInVocabularyOrder(t *testing.T) {
 	b := checks.NewBoard()
 	passAll(&b)
 	report := checks.Judge(b, checks.Pass(model.WorkerCheckClock, at), checks.Pass(model.WorkerCheckLogBucket, at),
-		checks.Pass(model.WorkerCheckPolicyFile, at), checks.Pause(nil))
+		checks.Pass(model.WorkerCheckPolicyFile, at), checks.Pass(model.WorkerCheckFileFolder, at), checks.Pause(nil))
 	var got []model.WorkerCheck
 	for _, r := range report.Results {
 		got = append(got, r.Check)
@@ -161,6 +161,9 @@ func TestTheBlockerIsTheCheckJudgeNames(t *testing.T) {
 		"a ready worker whose re-check fails": {board: failedWarehouse},
 		"a ready worker whose bucket fails": {board: failedWarehouse, others: []checks.Result{
 			checks.Pass(model.WorkerCheckPolicyFile, at), checks.Fail(model.WorkerCheckLogBucket, "denied", at)}, want: model.WorkerCheckLogBucket},
+		"the file folder after the bucket, before the policy file": {board: failedWarehouse, others: []checks.Result{
+			checks.PolicyFile(errors.New("missing")), checks.Fail(model.WorkerCheckFileFolder, "full", at), checks.Pass(model.WorkerCheckLogBucket, at)},
+			want: model.WorkerCheckFileFolder},
 		"a start-up check before the clock": {board: halfChecked, others: []checks.Result{
 			checks.Fail(model.WorkerCheckClock, "off", at)}, want: model.WorkerCheckImages},
 		"a proven board with no checks": {board: checks.ProvenBoard(), others: []checks.Result{

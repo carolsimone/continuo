@@ -50,7 +50,10 @@ type copyOf struct {
 	lastUsed time.Time
 }
 
-var _ ports.FileCache = (*Cache)(nil)
+var (
+	_ ports.FileCache  = (*Cache)(nil)
+	_ ports.KeptCopies = (*Cache)(nil)
+)
 
 // NewCache returns a Cache in dir, emptied, that keeps at most limit bytes.
 func NewCache(dir string, limit int64) (*Cache, error) {
@@ -174,17 +177,43 @@ func (c *Cache) forget(key string) error {
 // has checked leave room for n; the caller holds c.mu.
 func (c *Cache) makeRoom(n int64) {
 	for c.total+c.reserved+n > c.limit {
-		oldest := ""
-		for key, k := range c.kept {
-			if oldest == "" || k.lastUsed.Before(c.kept[oldest].lastUsed) {
-				oldest = key
-			}
-		}
+		oldest := c.oldest()
 		if oldest == "" {
 			return
 		}
 		_ = c.forget(oldest)
 	}
+}
+
+// GiveBack implements ports.KeptCopies: it drops the copies used longest ago
+// until the ones it dropped took bytes or more, or none is left. A reader that
+// opened a dropped copy goes on reading it, and the disk frees its room once
+// the reader closes it.
+func (c *Cache) GiveBack(bytes int64) int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var freed int64
+	for freed < bytes {
+		oldest := c.oldest()
+		if oldest == "" {
+			break
+		}
+		freed += c.kept[oldest].size
+		_ = c.forget(oldest)
+	}
+	return freed
+}
+
+// oldest is the key of the copy used longest ago, empty when none is kept;
+// the caller holds c.mu.
+func (c *Cache) oldest() string {
+	oldest := ""
+	for key, k := range c.kept {
+		if oldest == "" || k.lastUsed.Before(c.kept[oldest].lastUsed) {
+			oldest = key
+		}
+	}
+	return oldest
 }
 
 func hashOf(s string) string {

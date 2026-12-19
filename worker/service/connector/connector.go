@@ -92,6 +92,10 @@ type Connector struct {
 	// worker not ready; one that always passes when the connector was given
 	// none.
 	bucket ports.Check
+	// folder is the check of the worker's file folder, whose failure makes the
+	// worker not ready; one that always passes when the connector was given
+	// none.
+	folder ports.Check
 	// startUp are the worker's start-up checks; none when the connector was
 	// given none.
 	startUp ports.StartUpChecks
@@ -145,9 +149,16 @@ func WithPause(p ports.Pause) Option { return func(c *Connector) { c.pause = p }
 // (RunChecks).
 func WithBucketCheck(check ports.Check) Option { return func(c *Connector) { c.bucket = check } }
 
+// WithFileFolderCheck reports the worker not ready, naming the check
+// file_folder, while check fails (the worker's file folder is nearly full, or
+// cannot be measured), in Hello and as soon as it changes, and measures the
+// folder again when execution-controller asks (RunChecks).
+func WithFileFolderCheck(check ports.Check) Option { return func(c *Connector) { c.folder = check } }
+
 // WithStartUpChecks reports the results of the worker's start-up checks, in
 // Hello and as soon as one changes, and runs them again, with the bucket
-// check, when execution-controller asks (RunChecks).
+// check and the file folder check, when execution-controller asks
+// (RunChecks).
 func WithStartUpChecks(sc ports.StartUpChecks) Option { return func(c *Connector) { c.startUp = sc } }
 
 // WithLogReads answers each ReadLog execution-controller sends with reads,
@@ -185,7 +196,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, pause: notPaused{}, bucket: passingCheck{}, startUp: noStartUpChecks{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
+		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, pause: notPaused{}, bucket: passingCheck{pkgmodel.WorkerCheckLogBucket}, folder: passingCheck{pkgmodel.WorkerCheckFileFolder}, startUp: noStartUpChecks{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
 		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}, stamps: &stamp.Keyring{}}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
@@ -593,12 +604,15 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 				c.logger.Info("execution-controller asked the worker to run its checks again")
 				c.startUp.RunAgain()
 				c.bucket.RunAgain()
+				c.folder.RunAgain()
 			}
 		case <-c.policy.Changed():
 			tell(c.checks(c.clock.Read()))
 		case <-c.pause.Changed():
 			tell(c.checks(c.clock.Read()))
 		case <-c.bucket.Changed():
+			tell(c.checks(c.clock.Read()))
+		case <-c.folder.Changed():
 			tell(c.checks(c.clock.Read()))
 		case <-c.startUp.Changed():
 			tell(c.checks(c.clock.Read()))
@@ -828,25 +842,25 @@ func (c *Connector) noteClock(dbTime time.Time) protocol.CheckResults {
 
 // checks is the worker's check results while its clock reads r: the start-up
 // checks as their service holds them, the pause as its switch says, the
-// customer's bucket as its check says, the policy file as the policy port
-// holds it and the clock, judged together (checks.Judge).
+// customer's bucket and the file folder as their checks say, the policy file
+// as the policy port holds it and the clock, judged together (checks.Judge).
 func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
 	_, policyProblem := c.policy.Current()
 	clockCheck := checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})
 	if r.Off() {
 		clockCheck = checks.Fail(pkgmodel.WorkerCheckClock, "the clock is "+r.String()+", more than "+workerprotocol.ClockOffsetLimit.String()+" off", time.Time{})
 	}
-	report := checks.Judge(c.startUp.Board(), checks.Pause(c.pause.Paused()), c.bucket.Result(), checks.PolicyFile(policyProblem), clockCheck)
+	report := checks.Judge(c.startUp.Board(), checks.Pause(c.pause.Paused()), c.bucket.Result(), c.folder.Result(), checks.PolicyFile(policyProblem), clockCheck)
 	return protocol.CheckResults{Ready: report.Ready, FailedCheck: string(report.Blocker.Check),
 		ClockOffset: r.Offset, ClockOffsetKnown: r.Known, Results: report.Results}
 }
 
-// passingCheck is the bucket check of a connector given none: it always
-// passes.
-type passingCheck struct{}
+// passingCheck is a check a connector was given none of, the bucket check or
+// the file folder check: it always passes.
+type passingCheck struct{ check pkgmodel.WorkerCheck }
 
-func (passingCheck) Result() checks.Result {
-	return checks.Pass(pkgmodel.WorkerCheckLogBucket, time.Time{})
+func (p passingCheck) Result() checks.Result {
+	return checks.Pass(p.check, time.Time{})
 }
 func (passingCheck) Changed() <-chan struct{} { return nil }
 func (passingCheck) RunAgain()                {}
