@@ -94,9 +94,9 @@ type Service struct {
 	// released are the attempts released, with when, so a read taken before
 	// the release starts no copy; each is kept for releasedKeep.
 	released map[string]time.Time
-	// onDisk are the keys whose complete log backup waits for the bucket, and
+	// waiting are the keys whose complete log backup waits for the bucket, and
 	// uploading those an upload sends to the bucket now.
-	onDisk    map[string]bool
+	waiting   map[string]bool
 	uploading map[string]bool
 	// problem is why the bucket check fails, nil while it passes;
 	// failedAt is when it last failed, and checkedAt when it last ran or a
@@ -158,14 +158,14 @@ type copyOf struct {
 // so before any follow of its own writes a log backup or a failed-log copy.
 func New(cfg Config, logs ports.LogFollower, bucket ports.LogBucket, spool, failed ports.LogSpool, logger *slog.Logger) *Service {
 	s := &Service{cfg: cfg.withDefaults(), logs: logs, bucket: bucket, spool: spool, failed: failed, logger: logger, problem: errNotChecked,
-		attempts: map[string]*copies{}, released: map[string]time.Time{}, onDisk: map[string]bool{}, uploading: map[string]bool{},
+		attempts: map[string]*copies{}, released: map[string]time.Time{}, waiting: map[string]bool{}, uploading: map[string]bool{},
 		changed: make(chan struct{}, 1), wake: make(chan struct{}, 1), again: make(chan struct{}, 1)}
 	keys, err := spool.Complete()
 	if err != nil {
 		s.logger.Error("Listing the log backups in the worker's file folder failed; they stay there", "error", err)
 	}
 	for _, k := range keys {
-		s.onDisk[k] = true
+		s.waiting[k] = true
 	}
 	left, err := failed.Complete()
 	if err != nil {
@@ -302,7 +302,7 @@ func (s *Service) Copied(ctx context.Context, attemptID, container string) ports
 			return full
 		}
 		s.mu.Lock()
-		landed := !s.onDisk[cp.key] && !s.uploading[cp.key]
+		landed := !s.waiting[cp.key] && !s.uploading[cp.key]
 		s.mu.Unlock()
 		if landed {
 			full.Complete = cp.whole
@@ -476,7 +476,7 @@ func (s *Service) setProblem(err error, ran bool) {
 // fails.
 func (s *Service) uploadAll(ctx context.Context) {
 	s.mu.Lock()
-	keys := slices.Sorted(maps.Keys(s.onDisk))
+	keys := slices.Sorted(maps.Keys(s.waiting))
 	s.mu.Unlock()
 	for _, k := range keys {
 		if err := s.upload(ctx, k); err != nil {
@@ -494,18 +494,18 @@ var errTaken = errors.New("no log backup of the log waits for the bucket")
 // copy waits for the next try.
 func (s *Service) upload(ctx context.Context, key string) error {
 	s.mu.Lock()
-	if !s.onDisk[key] {
+	if !s.waiting[key] {
 		s.mu.Unlock()
 		return errTaken
 	}
-	delete(s.onDisk, key)
+	delete(s.waiting, key)
 	s.uploading[key] = true
 	s.mu.Unlock()
 	err := s.uploadFile(ctx, key)
 	s.mu.Lock()
 	delete(s.uploading, key)
 	if err != nil && !errors.Is(err, ports.ErrLogNotFound) {
-		s.onDisk[key] = true
+		s.waiting[key] = true
 	}
 	s.mu.Unlock()
 	if errors.Is(err, ports.ErrLogNotFound) {
@@ -557,20 +557,23 @@ func (s *Service) uploadFile(ctx context.Context, key string) error {
 // file folder do, and gives its facts as soon as it ended.
 func (s *Service) follow(ctx context.Context, cp *copyOf) {
 	defer close(cp.done)
-	out := &copyOut{s: s, ctx: ctx, cp: cp, pass: s.startPass(cp)}
+	out := &copyOut{s: s, cp: cp, pass: s.startPass(cp)}
 	if f, err := s.spool.Create(cp.key); err != nil {
-		out.dropBackup(err)
+		out.folderRefused(ctx, err)
 	} else {
 		out.backup = f
 	}
 	if up, err := s.bucket.OpenUpload(ctx, cp.key); err != nil {
-		out.refused(err)
+		out.bucketRefused(ctx, err)
 	} else {
 		out.upload = up
+		if out.folderErr != nil && ctx.Err() == nil {
+			out.goesWithoutBackup()
+		}
 	}
 	whole := s.copyLog(ctx, cp, out)
 	s.endPass(cp, out.pass, whole)
-	out.end(whole)
+	out.end(ctx, whole)
 }
 
 // copyOut is where the follow of one log writes each byte it reads: the
@@ -579,7 +582,6 @@ func (s *Service) follow(ctx context.Context, cp *copyOf) {
 // from then on, and the follow goes on into the others.
 type copyOut struct {
 	s    *Service
-	ctx  context.Context
 	cp   *copyOf
 	pass *passFile
 	// backup is the log backup, and upload the upload, while they take the
@@ -590,102 +592,113 @@ type copyOut struct {
 	bucketErr error
 }
 
+// location is the address of the log in the bucket, which every log line of
+// the copy names.
+func (o *copyOut) location() string { return o.s.bucket.Location(o.cp.key) }
+
 // write hands p to the pass, then to the log backup and the upload. A pass
 // never fails a write, so every byte the bucket or the log backup holds was
 // read by the pass too.
-func (o *copyOut) write(p []byte) {
+func (o *copyOut) write(ctx context.Context, p []byte) {
 	_, _ = o.pass.pass.Write(p)
 	if o.backup != nil {
 		if _, err := o.backup.Write(p); err != nil {
-			o.dropBackup(err)
+			o.folderRefused(ctx, err)
 		}
 	}
 	if o.upload != nil {
 		if _, err := o.upload.Write(p); err != nil {
-			o.refused(err)
+			o.bucketRefused(ctx, err)
 		}
 	}
 }
 
-// refused gives up the upload the bucket refused and fails the bucket check,
-// unless the follow's context ended: the worker is stopping.
-func (o *copyOut) refused(err error) {
+// bucketRefused gives up the upload the bucket refused and fails the bucket
+// check, unless ctx ended: the worker is stopping.
+func (o *copyOut) bucketRefused(ctx context.Context, err error) {
 	if o.upload != nil {
 		_ = o.upload.Abort()
 		o.upload = nil
 	}
 	o.bucketErr = err
-	if o.ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return
 	}
-	location := o.s.bucket.Location(o.cp.key)
-	o.s.setProblem(fmt.Errorf("cannot write %s: %w", location, err), false)
+	o.s.setProblem(fmt.Errorf("cannot write %s: %w", o.location(), err), false)
 	if o.backup == nil {
 		o.lost()
 		return
 	}
 	o.s.logger.Warn("The customer's bucket refused a log; the worker keeps its log backup in its file folder until the bucket takes it",
-		"location", location, "error", err)
+		"location", o.location(), "error", err)
 }
 
-// dropBackup discards the log backup the file folder refused; the log goes
-// on to the bucket without one, and is lost when the bucket refused it too.
-func (o *copyOut) dropBackup(err error) {
+// folderRefused discards the log backup the file folder refused; the log
+// goes on to the bucket without one, and is lost when the bucket refused it
+// too.
+func (o *copyOut) folderRefused(ctx context.Context, err error) {
 	if o.backup != nil {
 		_ = o.backup.Discard()
 		o.backup = nil
 	}
 	o.folderErr = err
-	if o.ctx.Err() != nil {
-		return
-	}
-	if o.bucketErr != nil {
+	switch {
+	case ctx.Err() != nil:
+	case o.bucketErr != nil:
 		o.lost()
-		return
+	case o.upload != nil:
+		o.goesWithoutBackup()
 	}
+}
+
+// goesWithoutBackup logs that the log goes on to the bucket with no log
+// backup, which the file folder refused.
+func (o *copyOut) goesWithoutBackup() {
 	o.s.logger.Warn("The worker's file folder refused a log's log backup; the log goes on to the customer's bucket without one",
-		"location", o.s.bucket.Location(o.cp.key), "error", err)
+		"location", o.location(), "error", o.folderErr)
 }
 
 // lost logs that neither the bucket nor the file folder holds the log: its
 // record says the bucket does not hold it whole.
 func (o *copyOut) lost() {
 	o.s.logger.Error("The customer's bucket and the worker's file folder both refused a log; it is lost, and its record says the bucket does not hold it whole",
-		"location", o.s.bucket.Location(o.cp.key), "bucket_error", o.bucketErr, "folder_error", o.folderErr)
+		"location", o.location(), "bucket_error", o.bucketErr, "folder_error", o.folderErr)
 }
 
 // end lands the upload once the follow read the log, whole or not, and
 // deletes the log backup; when the bucket refused the log, it keeps the log
-// backup, complete, for the bucket.
-func (o *copyOut) end(whole bool) {
+// backup, complete, for the bucket. A worker that stops (ctx ended) keeps
+// the log backup only of a log read whole: a worker that starts again
+// follows the others from their first byte.
+func (o *copyOut) end(ctx context.Context, whole bool) {
 	s, cp := o.s, o.cp
 	if o.upload != nil {
 		err := o.upload.Close()
 		if err == nil {
 			cp.whole, cp.inBucket = whole, true
 			o.discardBackup()
-			if !whole && o.ctx.Err() == nil {
+			if !whole && ctx.Err() == nil {
 				s.logger.Warn("A container's log was gone before all of it was read; its full log in the customer's bucket is not complete",
-					"location", s.bucket.Location(cp.key))
+					"location", o.location())
 			}
 			return
 		}
-		o.refused(err)
+		o.bucketRefused(ctx, err)
 	}
 	if o.backup == nil {
 		return
 	}
-	if o.ctx.Err() != nil {
+	if ctx.Err() != nil && !whole {
 		o.discardBackup()
 		return
 	}
 	if err := o.backup.Complete(); err != nil {
-		o.dropBackup(err)
+		o.folderRefused(ctx, err)
 		return
 	}
 	cp.whole, cp.spooled = whole, true
 	s.mu.Lock()
-	s.onDisk[cp.key] = true
+	s.waiting[cp.key] = true
 	s.mu.Unlock()
 	select {
 	case s.wake <- struct{}{}:
@@ -700,14 +713,14 @@ func (o *copyOut) discardBackup() {
 	}
 	if err := o.backup.Discard(); err != nil {
 		o.s.logger.Warn("Deleting a log backup from the worker's file folder failed; it is deleted when the worker starts again",
-			"location", o.s.bucket.Location(o.cp.key), "error", err)
+			"location", o.location(), "error", err)
 	}
 	o.backup = nil
 }
 
 // passFile is one pass over a container's log from its first byte: the
-// attempt.Pass, and the file of its failed-log copy, nil when the disk
-// refused it, which the pass writes through buffered, a line at a time.
+// attempt.Pass, and the file of its failed-log copy, nil when the file
+// folder refused it, which the pass writes through buffered, a line at a time.
 type passFile struct {
 	pass     *attempt.Pass
 	file     ports.SpoolFile
@@ -715,12 +728,12 @@ type passFile struct {
 }
 
 // failedCopyBuffer is how much of the failed-log copy a pass gathers before
-// it writes to the disk.
+// it writes to the file folder.
 const failedCopyBuffer = 32 << 10
 
 // startPass starts a pass over cp's container's log from its first byte,
 // whose failed-log copy replaces any the failed folder holds of the log. A
-// copy the disk refuses leaves the pass, which still finds the record's facts.
+// copy the file folder refuses leaves the pass, which still finds the record's facts.
 func (s *Service) startPass(cp *copyOf) *passFile {
 	f, err := s.failed.Create(cp.key)
 	if err != nil {
@@ -803,7 +816,7 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 		for {
 			n, rerr := log.Read(buf)
 			if n > 0 {
-				out.write(buf[:n])
+				out.write(ctx, buf[:n])
 				written += int64(n)
 				tail = append(tail, buf[:n]...)
 				if len(tail) > resumeCheckBytes {

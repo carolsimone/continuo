@@ -57,8 +57,9 @@ type LogSpool interface {
 	// Open opens the complete copy of the log at key; ErrLogNotFound,
 	// wrapped, when the folder holds none.
 	Open(key string) (io.ReadCloser, error)
-	// Remove deletes the copy of the log at key, complete or not; one
-	// that is gone is no error.
+	// Remove deletes the complete copy of the log at key; one that is gone
+	// is no error, and a new copy of the key that is still written is left
+	// to its writer, which completes or discards it.
 	Remove(key string) error
 	// Complete lists the keys of the complete copies the folder holds, and
 	// removes every copy left incomplete, which a worker that stopped while it

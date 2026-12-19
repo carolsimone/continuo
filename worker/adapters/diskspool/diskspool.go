@@ -84,10 +84,8 @@ func (s *Spool) Remove(key string) error {
 	if err != nil {
 		return err
 	}
-	for _, f := range []string{p, p + partial} {
-		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove the copy of %s: %w", key, err)
-		}
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove the copy of %s: %w", key, err)
 	}
 	return nil
 }

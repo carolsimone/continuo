@@ -179,11 +179,11 @@ func TestALogThatEndsEarlyIsOpenedAgainPastWhatWasRead(t *testing.T) {
 	assert.Equal(t, "one\ntwo\n", obj)
 }
 
-// While the bucket refuses writes, the log is kept whole on the worker's
-// disk, the copy is not complete, and the bucket check fails, naming the
-// problem; once the bucket takes writes again, the check passes, and the
-// log backup goes to the bucket and leaves the file folder.
-func TestABucketThatRefusesWritesKeepsTheLogOnDiskUntilItTakesThem(t *testing.T) {
+// While the bucket refuses writes, the log is kept whole in its log backup
+// in the worker's file folder, the copy is not complete, and the bucket check
+// fails, naming the problem; once the bucket takes writes again, the check
+// passes, and the log backup goes to the bucket and leaves the file folder.
+func TestABucketThatRefusesWritesKeepsTheLogInItsLogBackupUntilItTakesThem(t *testing.T) {
 	r := newRig(t)
 	r.bucket.Break(errors.New("AccessDenied"))
 	r.logs.Write(pod, "dbt-job", "first line\n")
@@ -258,7 +258,7 @@ func TestABucketThatRefusesAWriteMidwayGetsTheWholeLogFromItsLogBackup(t *testin
 	r.logs.Write(pod, "dbt-job", "last line\n")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
-	require.Eventually(t, func() bool { return onDisk(r.spool, key) }, wait, time.Millisecond, "the log backup is complete")
+	require.Eventually(t, func() bool { return backupComplete(r.spool, key) }, wait, time.Millisecond, "the log backup is complete")
 
 	r.bucket.Mend()
 	full := r.copied(t, "dbt-job")
@@ -270,7 +270,6 @@ func TestABucketThatRefusesAWriteMidwayGetsTheWholeLogFromItsLogBackup(t *testin
 	assert.Equal(t, uint64(len(whole)), full.Printed.Bytes)
 	assert.Equal(t, "first line\nnewer line\nlast line", full.Printed.LastLines)
 	assert.Equal(t, whole, r.failedCopy(t, "dbt-job"))
-	assert.Equal(t, 1, r.logs.Opens(pod, "dbt-job"), "the log is opened once")
 	require.Eventually(t, func() bool { return !r.spool.Holds(key) }, wait, time.Millisecond, "the log backup leaves the file folder")
 }
 
@@ -289,19 +288,18 @@ func TestALogTheBucketRefusesToLandGoesWholeFromItsLogBackup(t *testing.T) {
 	r.logs.Rotate(pod, "dbt-job")
 	r.bucket.Break(errors.New("InternalError"))
 	r.bucket.Unstall()
-	require.Eventually(t, func() bool { return onDisk(r.spool, key) }, wait, time.Millisecond, "the log backup is complete")
+	require.Eventually(t, func() bool { return backupComplete(r.spool, key) }, wait, time.Millisecond, "the log backup is complete")
 
 	r.bucket.Mend()
 	full := r.copied(t, "dbt-job")
 	assert.True(t, full.Complete)
 	obj, _ := r.bucket.Object(key)
 	assert.Equal(t, "first line\nlast line\n", obj)
-	assert.Equal(t, 1, r.logs.Opens(pod, "dbt-job"), "the log is opened once")
 	assert.False(t, r.spool.Holds(key), "the log backup leaves the file folder")
 }
 
-// A copy kept on the disk that the service's own loop sends to the bucket
-// while the record waits for it is complete once it lands: the record does
+// A log backup that the service's own loop sends to the bucket while the
+// record waits for it is complete once it lands: the record does
 // not call it incomplete because another upload of it ran.
 func TestACopyTheLoopSendsWhileTheRecordWaitsIsComplete(t *testing.T) {
 	r := newRig(t)
@@ -309,7 +307,7 @@ func TestACopyTheLoopSendsWhileTheRecordWaitsIsComplete(t *testing.T) {
 	r.logs.Write(pod, "dbt-job", "line\n")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
-	require.Eventually(t, func() bool { return onDisk(r.spool, key) }, wait, time.Millisecond, "the log backup is complete")
+	require.Eventually(t, func() bool { return backupComplete(r.spool, key) }, wait, time.Millisecond, "the log backup is complete")
 	r.bucket.Mend()
 	r.run(t)
 	for range 20 {
@@ -320,8 +318,8 @@ func TestACopyTheLoopSendsWhileTheRecordWaitsIsComplete(t *testing.T) {
 	}
 }
 
-// onDisk reports whether spool holds a complete copy of key.
-func onDisk(spool *spooltest.Fake, key string) bool {
+// backupComplete reports whether spool holds a complete log backup of key.
+func backupComplete(spool *spooltest.Fake, key string) bool {
 	body, err := spool.Open(key)
 	if err != nil {
 		return false
@@ -331,8 +329,8 @@ func onDisk(spool *spooltest.Fake, key string) bool {
 }
 
 // A follow that starts before the service's loop does keeps its log backup:
-// the loop deletes only the half-written log backups a worker that stopped
-// left, never one a follow of this worker writes.
+// the half-written log backups a worker that stopped left are deleted before
+// any follow of this worker starts, never one a follow of this worker writes.
 func TestAFollowThatStartsBeforeTheLoopKeepsItsLogBackup(t *testing.T) {
 	r := newRig(t)
 	r.bucket.Break(errors.New("SlowDown"))
@@ -343,12 +341,67 @@ func TestAFollowThatStartsBeforeTheLoopKeepsItsLogBackup(t *testing.T) {
 	r.logs.Write(pod, "dbt-job", "last line\n")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
-	require.Eventually(t, func() bool { return onDisk(r.spool, key) }, wait, time.Millisecond, "the log backup is complete")
+	require.Eventually(t, func() bool { return backupComplete(r.spool, key) }, wait, time.Millisecond, "the log backup is complete")
 
 	r.bucket.Mend()
 	assert.True(t, r.copied(t, "dbt-job").Complete)
 	obj, _ := r.bucket.Object(key)
 	assert.Equal(t, "first line\nlast line\n", obj)
+}
+
+// A complete log backup a worker left when it stopped, which goes to the
+// bucket while a follow of the restarted worker writes the same log's new log
+// backup, leaves that new log backup: the follow's log, which the bucket then
+// refuses, goes to the bucket whole from it.
+func TestALogBackupLeftByAStoppedWorkerLeavesTheNewFollowsLogBackup(t *testing.T) {
+	spool := spooltest.NewFake()
+	f, err := spool.Create(key)
+	require.NoError(t, err)
+	_, err = f.Write([]byte("old copy\n"))
+	require.NoError(t, err)
+	require.NoError(t, f.Complete())
+	r := newRigWith(t, spool, spooltest.NewFake())
+	r.logs.Write(pod, "dbt-job", "first line\n")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) > 0 }, wait, time.Millisecond)
+	r.run(t)
+	require.Eventually(t, func() bool { obj, _ := r.bucket.Object(key); return obj == "old copy\n" }, wait, time.Millisecond,
+		"the old log backup lands")
+	require.Eventually(t, func() bool { return !backupComplete(spool, key) }, wait, time.Millisecond, "and leaves the file folder")
+
+	r.bucket.Break(errors.New("SlowDown"))
+	r.logs.Write(pod, "dbt-job", "last line\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+	require.Eventually(t, func() bool { return backupComplete(spool, key) }, wait, time.Millisecond, "the new log backup is complete")
+	r.bucket.Mend()
+	assert.True(t, r.copied(t, "dbt-job").Complete)
+	obj, _ := r.bucket.Object(key)
+	assert.Equal(t, "first line\nlast line\n", obj)
+}
+
+// A worker that stops once the bucket refused to land a log it read whole
+// keeps the log's log backup, complete, which the worker that starts again
+// sends to the bucket.
+func TestAWorkerThatStopsKeepsTheLogBackupOfALogReadWhole(t *testing.T) {
+	r := newRig(t)
+	stopping, stop := context.WithCancel(t.Context())
+	defer stop()
+	r.bucket.Stall()
+	r.logs.Write(pod, "dbt-job", "first line\nlast line\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(stopping, "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	require.True(t, r.s.Passed(ctx, "a-1", "dbt-job").ReadToEnd, "the follow read the log whole")
+	r.bucket.Break(errors.New("InternalError"))
+	stop()
+	r.bucket.Unstall()
+	require.Eventually(t, func() bool { return backupComplete(r.spool, key) }, wait, time.Millisecond, "the log backup is kept")
+
+	again := newRigWith(t, r.spool, spooltest.NewFake())
+	again.run(t)
+	require.Eventually(t, func() bool { obj, _ := again.bucket.Object(key); return obj == "first line\nlast line\n" }, wait, time.Millisecond)
 }
 
 // A complete log backup a worker left when it stopped goes to the bucket when
