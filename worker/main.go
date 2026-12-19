@@ -212,7 +212,7 @@ func main() {
 	}
 	// The customer's bucket: every container's full log goes there as the
 	// container prints it, and while the bucket cannot be written the worker
-	// keeps the log on its own disk, is not ready (start-up check 6, which
+	// keeps a log backup in its file folder, is not ready (start-up check 6, which
 	// runs again every minute), and /ready lists the check.
 	store, err := objectstore.New(ctx, cfg.LogStore)
 	if err != nil {

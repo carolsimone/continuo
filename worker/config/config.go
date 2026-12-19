@@ -53,10 +53,11 @@ const (
 	maxKubeClientQPS       = 1000
 	minKubeClientBurst     = 1
 	maxKubeClientBurst     = 2000
-	// defaultFileCacheBytes, MinFileCacheBytes and MaxFileCacheBytes are how
-	// many bytes the copies of the inputs that never change may take on the
-	// worker's disk (WORKER_FILE_CACHE_BYTES): its default and the range the
-	// worker accepts, the chart's worker.files.cacheBytes range.
+	// defaultFileCacheBytes, MinFileCacheBytes and MaxFileCacheBytes are
+	// how many bytes the copies of the inputs that never change may take
+	// in the worker's file folder (WORKER_FILE_CACHE_BYTES): its default
+	// and the range the worker accepts, the chart's
+	// worker.files.cacheBytes range.
 	defaultFileCacheBytes = 2 << 30
 	MinFileCacheBytes     = 64 << 20
 	MaxFileCacheBytes     = 1 << 40

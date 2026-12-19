@@ -138,9 +138,9 @@ func (discardLogs) DeliverLog(_ context.Context, att string, log io.Reader) (str
 }
 
 // diskBucket is the customer's bucket in a folder on disk, for the
-// benchmarks: an upload is a disk copy (adapters/diskspool), so the bytes a
-// benchmark writes are not counted as allocated. TestDiskBucketKeepsTheContract
-// holds it to the contract of ports.LogBucket.
+// benchmarks: an upload is a copy in a folder (adapters/diskspool), so the
+// bytes a benchmark writes are not counted as allocated.
+// TestDiskBucketKeepsTheContract holds it to the contract of ports.LogBucket.
 type diskBucket struct{ folder *diskspool.Spool }
 
 const diskBucketLocation = "s3://bench-logs/continuo/"
@@ -169,7 +169,7 @@ func (d diskBucket) Read(_ context.Context, key string) (io.ReadCloser, error) {
 
 func (d diskBucket) Check(context.Context) error { return nil }
 
-// diskUpload is an upload of diskBucket: Close keeps the disk copy, Abort
+// diskUpload is an upload of diskBucket: Close keeps the copy, Abort
 // discards it, and either does nothing once one of them ran.
 type diskUpload struct {
 	file  ports.SpoolFile

@@ -246,20 +246,19 @@ func (s *Service) slot(ctx context.Context) (func(), error) {
 	}
 }
 
-// OpenInput returns the input file the link token names, for the pod at
-// peer, and its size. An input with a cache key is served from the copy the
-// worker keeps, once execution-controller confirmed it is still the stored
-// version; requests for the same key share that one check. A file larger
-// than the cache's limit is fetched for each request, and its key is
-// remembered so no later request tries to keep it; one the copies being
-// written leave no room for is served without a copy. An input whose link
-// names a stamp is served only once the whole file matched the stamp
-// execution-controller keeps beside it (a kept copy is checked again only
-// when its version, its stamp or the worker's key changed; any other input is
-// buffered on the worker's disk to be checked), so the pod never reads a byte
-// of a file that does not match: ports.ErrStampMismatch, counted as a
-// stamp_mismatch refusal. The caller closes the body. Errors: as
-// ports.JobFiles names them.
+// OpenInput returns the input file the link token names, for the pod at peer,
+// and its size. An input with a cache key is served from the copy the worker
+// keeps, once execution-controller confirmed it is still the stored version;
+// requests for the same key share that one check. A file larger than the
+// cache's limit is fetched for each request, and its key is remembered so no
+// later request tries to keep it; one the copies being written leave no room
+// for is served without a copy. An input whose link names a stamp is served
+// only once the whole file matched the stamp execution-controller keeps
+// beside it (a kept copy is checked again only when its version, its stamp or
+// the worker's key changed; any other input is buffered in the worker's file
+// folder to be checked), so the pod never reads a byte of a file that does
+// not match: ports.ErrStampMismatch, counted as a stamp_mismatch refusal. The
+// caller closes the body. Errors: as ports.JobFiles names them.
 func (s *Service) OpenInput(ctx context.Context, token, peer string) (io.ReadCloser, error) {
 	l, err := s.check(ctx, token, peer, false)
 	if err != nil {

@@ -8,7 +8,7 @@ continuo has one glossary for the words its components share and one per compone
 | run-controller | [`run-controller/GLOSSARY.md`](run-controller/GLOSSARY.md) | Run lifecycle, tasks, attempts, schedules, write leases |
 | catalog | [`catalog/GLOSSARY.md`](catalog/GLOSSARY.md) | The topology graph, code versions, contracts, exports |
 | execution-controller | [`execution-controller/GLOSSARY.md`](execution-controller/GLOSSARY.md) | The Jobs of attempts and release legs, their recipes and capacity, fences |
-| worker | [`worker/GLOSSARY.md`](worker/GLOSSARY.md) | Running each attempt's Job in its own cluster: the policy file, staging |
+| worker | [`worker/GLOSSARY.md`](worker/GLOSSARY.md) | Running each attempt's Job in its own cluster: the policy file, staging, the file folder, log backups |
 | release-controller | [`release-controller/GLOSSARY.md`](release-controller/GLOSSARY.md) | Candidate releases, the release check, promotion |
 | topology-controller | [`topology-controller/GLOSSARY.md`](topology-controller/GLOSSARY.md) | Parsing releases into a topology and contracts |
 | remediation | [`remediation/GLOSSARY.md`](remediation/GLOSSARY.md) | Classifying a rejected release's failures |

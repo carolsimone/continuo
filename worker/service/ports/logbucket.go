@@ -45,18 +45,18 @@ type LogUpload interface {
 // disk does not hold.
 var ErrLogNotFound = errors.New("the log is not found")
 
-// LogSpool is a folder of logs on the worker's own disk. The worker keeps two:
-// the full logs the customer's bucket cannot take yet, until it can, and the
-// failed-log copy of each log it follows, until the attempt's exit record is
-// sealed. Its keys are the bucket's.
+// LogSpool is a folder of logs in the worker's file folder. The worker keeps
+// two: the log backups the customer's bucket cannot take yet, until it can,
+// and the failed-log copy of each log it follows, until the attempt's exit
+// record is sealed. Its keys are the bucket's.
 type LogSpool interface {
-	// Create starts the disk copy of the log at key, replacing any copy the
+	// Create starts the copy of the log at key, replacing any copy the
 	// disk holds of it.
 	Create(key string) (SpoolFile, error)
-	// Open opens the complete disk copy of the log at key; ErrLogNotFound,
+	// Open opens the complete copy of the log at key; ErrLogNotFound,
 	// wrapped, when the disk holds none.
 	Open(key string) (io.ReadCloser, error)
-	// Remove deletes the disk copy of the log at key, complete or not; one
+	// Remove deletes the copy of the log at key, complete or not; one
 	// that is gone is no error.
 	Remove(key string) error
 	// Complete lists the keys of the complete copies the disk holds, and
@@ -65,8 +65,8 @@ type LogSpool interface {
 	Complete() ([]string, error)
 }
 
-// SpoolFile is one disk copy being written. It ends in Complete, which keeps
-// it as the log's whole copy, or Discard, which deletes it.
+// SpoolFile is one copy of a log being written. It ends in Complete, which
+// keeps it as the log's whole copy, or Discard, which deletes it.
 type SpoolFile interface {
 	io.Writer
 	Complete() error
@@ -76,7 +76,7 @@ type SpoolFile interface {
 // LogCopies writes the full log of every container of the worker's attempts
 // into the customer's bucket as the container prints it, in one pass over
 // the log that also finds what the exit record carries of it
-// (attempt.Printed) and writes its failed-log copy on the worker's disk.
+// (attempt.Printed) and writes its failed-log copy in the worker's file folder.
 type LogCopies interface {
 	// Seen hands over what a read of the attempt's Job showed: every
 	// container of the recipe that started, the worker's own stage steps
@@ -91,18 +91,19 @@ type LogCopies interface {
 	// ended and the bucket holds its full log, or ctx ends, and returns what
 	// the pass found and whether the bucket holds the full log whole.
 	Copied(ctx context.Context, attemptID, container string) FullLog
-	// PassOver runs a pass over log, the log of a container of the attempt's
-	// Job that the worker does not follow (a stage step's), to its end, writes
-	// its failed-log copy on the worker's disk, which OpenFailedCopy opens, and
-	// returns what it found; the bucket holds no full log of it.
+	// PassOver runs a pass over log, the log of a container of the
+	// attempt's Job that the worker does not follow (a stage step's), to
+	// its end, writes its failed-log copy in the worker's file folder,
+	// which OpenFailedCopy opens, and returns what it found; the bucket
+	// holds no full log of it.
 	PassOver(ctx context.Context, attemptID, job, container string, log io.Reader) FullLog
 	// OpenFailedCopy opens the failed-log copy the pass over the log of the
-	// attempt's container wrote on the worker's disk; ErrLogNotFound,
+	// attempt's container wrote in the worker's file folder; ErrLogNotFound,
 	// wrapped, when the disk holds none.
 	OpenFailedCopy(attemptID, container string) (io.ReadCloser, error)
-	// Release forgets the attempt once its record is sealed and deletes its
-	// failed-log copies; a full log still on the worker's disk goes on to the
-	// bucket.
+	// Release forgets the attempt once its record is sealed and deletes
+	// its failed-log copies; a log backup still in the worker's file
+	// folder goes on to the bucket.
 	Release(attemptID string)
 }
 

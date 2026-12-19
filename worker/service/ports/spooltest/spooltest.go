@@ -96,9 +96,10 @@ func read(t *testing.T, s ports.LogSpool, key string) string {
 	return string(data)
 }
 
-// Fake is the worker's disk in memory. Break makes it refuse every copy, as a
-// full disk does, until Mend; the test of the real disk may run as root, which
-// no folder's permissions stop, so only the fake shows it.
+// Fake is a folder of logs of the worker's file folder, in memory. Break
+// makes it refuse every copy, as a full disk does, until Mend; the test of
+// the real disk may run as root, which no folder's permissions stop, so only
+// the fake shows it.
 type Fake struct {
 	mu       sync.Mutex
 	complete map[string][]byte
@@ -148,7 +149,7 @@ func (f *Fake) Open(key string) (io.ReadCloser, error) {
 	defer f.mu.Unlock()
 	data, ok := f.complete[key]
 	if !ok {
-		return nil, fmt.Errorf("open the disk copy of %s: %w", key, ports.ErrLogNotFound)
+		return nil, fmt.Errorf("open the copy of %s: %w", key, ports.ErrLogNotFound)
 	}
 	return io.NopCloser(bytes.NewReader(data)), nil
 }

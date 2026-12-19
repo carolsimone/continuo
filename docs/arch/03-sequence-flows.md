@@ -1835,7 +1835,7 @@ sequenceDiagram
   EC2->>S3: HeadObject (size, entity tag), then GetObject unless the worker's copy is current
   Note over EC2: the parse cache sits in the tenant's sealed folder: its plaintext size comes from its stored size,<br/>and its bytes are opened with the tenant's key as they are read (one whose size or first segment does not open: refused, a later segment: DATA_LOSS)
   EC2-->>W: FetchHeader(unchanged, absent, or version and plaintext size, with the stamp kept beside the file), then the plaintext in 1 MiB chunks
-  W-->>J: the file, from its one disk copy per cache key, once it matches the stamp the worker made of it (else 422, and the parse cache is left out)
+  W-->>J: the file, from its one copy per cache key, once it matches the stamp the worker made of it (else 422, and the parse cache is left out)
   Note over J: writes partial_parse.msgpack into the parse-cache folder, prints staged,<br/>then the recipe's containers run, dbt reading the parse cache
   K-->>W: watch: the main container started
   W->>EC2: Progress(attempt, running since)
@@ -1873,12 +1873,12 @@ Step by step:
    The one holding the worker's lease numbers the worker's unsent intents in one transaction under the lease row's lock, at its epoch, and sends each with the epoch.
 3. The worker acts on intents in number order.
    It creates the attempt's Job, or adopts the attempt's own Job of that name (the same labels, made for the same attempt), and reports the Run accepted with its "done up to", which execution-controller saves.
-   For a recipe with inputs the Job's first init container is the stage-in step, which reads each input from the worker's file port through a link only a pod of that Job may use; the worker asks execution-controller for it with `Fetch`, sharing one `Fetch` and one disk copy per cache key, so the pods of one release cause one download (see `components/worker.md`, "Staging").
+   For a recipe with inputs the Job's first init container is the stage-in step, which reads each input from the worker's file port through a link only a pod of that Job may use; the worker asks execution-controller for it with `Fetch`, sharing one `Fetch` and one copy per cache key, so the pods of one release cause one download (see `components/worker.md`, "Staging").
    An optional input that is absent or cannot be read is left out, and dbt parses the project in full.
 4. The worker follows the Job from the watch's copy, on each change and every 5 seconds, with no request to the API server, and reads it live before a step that cannot be undone.
    It reports the main container's start, which execution-controller reports as `running`.
    A start error, the start timeout or the deadline, once a live read shows it too, make the worker delete the Job and keep the word it judged.
-5. While the containers print, the worker writes each one's full log into the customer's bucket, in one pass that also finds what the exit record carries of the log and writes its failed-log copy on the worker's disk ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, the failed-log copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), takes the result block each init container printed from the pass over its log and reads the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
+5. While the containers print, the worker writes each one's full log into the customer's bucket, in one pass that also finds what the exit record carries of the log and writes its failed-log copy in the worker's file folder ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, the failed-log copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), takes the result block each init container printed from the pass over its log and reads the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
    A late-binding seed load the record shows succeeded, whose dependents check names objects an operator acknowledged, has those objects dropped by a dependents drop the same worker runs: the record's transaction stores the record, writes the drop's try and its Run intent, and holds the load's report back until the drop's exit record arrives or 55 seconds pass (`model.Deployment.DependentsDropDue`, `workerreports.Service.SettleOverdueDrops`).
 7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
@@ -2153,7 +2153,7 @@ sequenceDiagram
     EC1->>R: XADD continuo:log-read:requests (read id, worker, attempt, location)
     R-->>EC2: the read (every instance reads the stream)
     EC2->>W: ReadLog(read id, attempt, location) on the control stream
-    W->>S: read the log (from its own disk while the bucket lacks it)
+    W->>S: read the log (from its log backup while the bucket lacks it)
     W->>EC2: Deliver(kind read_log, file read id, the log)
     loop each piece of 256 KiB, at most 8 untaken
       EC2->>R: XADD continuo:log-read:{read id}

@@ -66,9 +66,9 @@ func TestAReadIsAnsweredWithTheLogFromTheBucket(t *testing.T) {
 	assert.Equal(t, answer{attempt: "a-1", body: "the whole log\n"}, a.got["r-1"])
 }
 
-// A log still kept on the worker's disk, which the bucket does not hold
-// whole yet, is read from the disk.
-func TestALogStillOnTheDiskIsReadFromTheDisk(t *testing.T) {
+// A log still kept as a log backup in the worker's file folder, which the
+// bucket does not hold whole yet, is read from the log backup.
+func TestALogStillInALogBackupIsReadFromIt(t *testing.T) {
 	s, bucket, spool, a := newService(t)
 	f, err := spool.Create("job-1/a-1/dbt-job.log")
 	require.NoError(t, err)

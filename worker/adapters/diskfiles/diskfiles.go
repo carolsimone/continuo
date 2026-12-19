@@ -1,4 +1,4 @@
-// Package diskfiles keeps the worker's files on its own disk: the copies of
+// Package diskfiles keeps the worker's files in its file folder: the copies of
 // the inputs that never change (Cache), within a size limit, the outputs a
 // stage-out step handed to the worker until it hands them on (Spool), and an
 // input the worker checks against its stamp before it serves it (Buffers). A

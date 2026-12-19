@@ -49,7 +49,7 @@ func (r rig) failedCopy(t *testing.T, container string) string {
 // A loud log goes through one follow, which the follower hands over in small
 // pieces: the bucket holds the full log whole, the pass gives the record its
 // result block, last lines and byte total, and the failed-log copy on the
-// worker's disk has its row dump cut and its result block whole.
+// worker's file folder has its row dump cut and its result block whole.
 func TestALoudLogGoesThroughOneFollow(t *testing.T) {
 	r := newRig(t)
 	log := loudLog()
@@ -82,8 +82,8 @@ func TestALoudLogGoesThroughOneFollow(t *testing.T) {
 }
 
 // A follow the bucket refused starts again from the first byte onto the
-// worker's disk, and its pass starts again with it: the record's facts and
-// the failed-log copy hold each byte of the log once.
+// worker's file folder, and its pass starts again with it: the record's facts
+// and the failed-log copy hold each byte of the log once.
 func TestAFollowThatStartsAgainStartsItsPassAgain(t *testing.T) {
 	r := newRig(t)
 	r.run(t)
@@ -102,8 +102,9 @@ func TestAFollowThatStartsAgainStartsItsPassAgain(t *testing.T) {
 	assert.Equal(t, "first line\nlast line\n", r.failedCopy(t, "dbt-job"))
 }
 
-// A failed-log copy the worker's disk refuses leaves the record's facts: the
-// pass still gives them, and the attempt goes without its failed-log copy.
+// A failed-log copy the worker's file folder refuses leaves the record's
+// facts: the pass still gives them, and the attempt goes without its
+// failed-log copy.
 func TestAFailedCopyTheDiskRefusesLeavesTheRecordsFacts(t *testing.T) {
 	failed := spooltest.NewFake()
 	failed.Break(errors.New("no space left on device"))

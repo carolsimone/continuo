@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The memory cache these tests use keeps copies as the worker's disk cache
+// The memory cache these tests use keeps copies as the worker's file cache
 // does: the same assertions hold for both. A copy reads whole from its start,
 // and again after a seek; one opened before a newer copy replaced it keeps
 // reading the bytes it opened; a dropped copy is gone; and a file larger than

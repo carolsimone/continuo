@@ -123,9 +123,9 @@ func TestARunIsRefusedNotReadyWhileTheBucketCannotBeWritten(t *testing.T) {
 	assert.Zero(t, r.jobs.creates)
 }
 
-// A failed attempt's failed-log copy is read from the worker's disk, and read
-// from it again after a delivery that broke off: the copy that is stored is
-// whole.
+// A failed attempt's failed-log copy is read from the worker's file folder,
+// and read from it again after a delivery that broke off: the copy that is
+// stored is whole.
 func TestAFailedCopyIsReadFromTheDiskAgainAfterAFailedDelivery(t *testing.T) {
 	b := newBucketRig(t)
 	r := startWith(t, b.jobs, attempts.Config{StoreWait: 10 * time.Second}, attempts.WithLogCopies(b.copies))
