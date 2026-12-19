@@ -14,10 +14,11 @@ import (
 type Printed struct {
 	// ResultBlock is the text the container printed between the result block
 	// markers (pkg/validationresult), trimmed of the white space at its
-	// ends: the first begin marker and the first end marker after it, as
-	// validationresult.Split finds it. It is empty when the log holds no such
-	// pair, when an end marker comes before every begin marker, or when the
-	// block was too large to hold, which ResultBlockBytes then says.
+	// ends: the first begin marker and the first end marker that starts after
+	// it ends, as validationresult.Split finds it. It is empty when the log
+	// holds no such pair, when an end marker comes before every begin marker,
+	// or when the block was too large to hold, which ResultBlockBytes then
+	// says.
 	ResultBlock string
 	// ResultBlockBytes is the size of a result block over holdBlockBytes,
 	// which the pass does not hold; 0 for a block it holds.

@@ -27,6 +27,60 @@ func TestSplit(t *testing.T) {
 	}
 }
 
+// The markers both start and end with "===", so an end marker can start in
+// the last three characters of the begin marker. Such an end marker is part
+// of no block: with no other end marker after the begin marker, the log has
+// no block.
+func TestSplit_EndMarkerInsideTheBeginMarkerIsNoBlock(t *testing.T) {
+	for _, log := range []string{
+		"===CONTINUO_VALIDATION_RESULT_BEGIN===CONTINUO_VALIDATION_RESULT_END===",
+		"===CONTINUO_VALIDATION_RESULT_BEGIN====CONTINUO_VALIDATION_RESULT_END===",
+		"===CONTINUO_VALIDATION_RESULT_BEGIN=====CONTINUO_VALIDATION_RESULT_END===\n",
+	} {
+		clean, structured := Split(log)
+		if structured != "" {
+			t.Fatalf("Split(%q) found the block %q, want none", log, structured)
+		}
+		if clean != log {
+			t.Fatalf("Split(%q) changed the log to %q", log, clean)
+		}
+	}
+}
+
+// An end marker that starts inside the begin marker is text: the block runs
+// to the first end marker that starts after the begin marker ends.
+func TestSplit_LooksPastAnEndMarkerInsideTheBeginMarker(t *testing.T) {
+	log := "Running\n" +
+		"===CONTINUO_VALIDATION_RESULT_BEGIN===CONTINUO_VALIDATION_RESULT_END===\n" +
+		`{"status":"error"}` + "\n" +
+		"===CONTINUO_VALIDATION_RESULT_END===\n" +
+		"Done\n"
+	clean, structured := Split(log)
+	if want := "CONTINUO_VALIDATION_RESULT_END===\n" + `{"status":"error"}`; structured != want {
+		t.Fatalf("block = %q, want %q", structured, want)
+	}
+	if want := "Running\n\nDone\n"; clean != want {
+		t.Fatalf("clean log = %q, want %q", clean, want)
+	}
+}
+
+// An end marker that starts before the first begin marker means the log has
+// no block, even when an end marker follows the begin marker.
+func TestSplit_EndMarkerBeforeTheBeginMarkerIsNoBlock(t *testing.T) {
+	for _, log := range []string{
+		"===CONTINUO_VALIDATION_RESULT_END===\n===CONTINUO_VALIDATION_RESULT_BEGIN===\n{}\n===CONTINUO_VALIDATION_RESULT_END===\n",
+		"===CONTINUO_VALIDATION_RESULT_END===CONTINUO_VALIDATION_RESULT_BEGIN===\n{}\n===CONTINUO_VALIDATION_RESULT_END===\n",
+	} {
+		clean, structured := Split(log)
+		if structured != "" {
+			t.Fatalf("Split(%q) found the block %q, want none", log, structured)
+		}
+		if clean != log {
+			t.Fatalf("Split(%q) changed the log to %q", log, clean)
+		}
+	}
+}
+
 func TestParse(t *testing.T) {
 	r, err := Parse([]byte(`{"schema_version":1,"status":"error","message":"relation \"x\" does not exist","failures":0,"unique_id":"model.svc.x"}`))
 	if err != nil {

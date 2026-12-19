@@ -112,6 +112,7 @@ shipped in those.
 ### Fixed
 
 - A worker whose certificate execution-controller refuses registers again even when the refusal reaches it before its Hello is sent: gRPC answered that Send with `io.EOF` alone, which the worker took for a broken stream and reconnected with the same certificate. No values change.
+- A container that prints a result block's end marker inside its begin marker (`===CONTINUO_VALIDATION_RESULT_BEGIN===CONTINUO_VALIDATION_RESULT_END===`, where the two share their `===`) no longer stops execution-controller when it stores the attempt's failed log, nor the worker when a check Job's termination message holds that text. Such an end marker is text: the result block runs to the first end marker that starts after the begin marker ends, as the worker's own reading of the log already found it. No values change.
 
 ### Security
 
