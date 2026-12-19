@@ -42,9 +42,10 @@ var supportedRunStatuses = map[string]bool{
 // end marker that starts after that begin marker ends: the two markers share
 // their "===", so an end marker can start inside the begin marker, and that
 // one is not the block's end. The log has no block when an end marker starts
-// before the first begin marker, or when no end marker follows it (production
-// dbt jobs, old images, truncated logs): Split then returns the log unchanged
-// and an empty block, and the caller keeps only the text log.
+// before the first begin marker, or when no end marker starts after it ends
+// (a production dbt Job, an image that prints no block, a log cut short):
+// Split then returns the log unchanged and an empty block, and the caller
+// keeps only the text log.
 func Split(log string) (cleanLog, structuredJSON string) {
 	bi := strings.Index(log, SentinelBegin)
 	if bi < 0 {
@@ -54,13 +55,13 @@ func Split(log string) (cleanLog, structuredJSON string) {
 		// The log holds no end marker, or one that starts before the begin marker.
 		return log, ""
 	}
-	body := bi + len(SentinelBegin)
-	n := strings.Index(log[body:], SentinelEnd)
-	if n < 0 {
+	blockStart := bi + len(SentinelBegin)
+	blockLen := strings.Index(log[blockStart:], SentinelEnd)
+	if blockLen < 0 {
 		return log, ""
 	}
-	ei := body + n
-	return log[:bi] + log[ei+len(SentinelEnd):], strings.TrimSpace(log[body:ei])
+	ei := blockStart + blockLen
+	return log[:bi] + log[ei+len(SentinelEnd):], strings.TrimSpace(log[blockStart:ei])
 }
 
 // Parse decodes the JSON object inside a structured validation-result block

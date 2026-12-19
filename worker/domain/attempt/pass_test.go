@@ -182,38 +182,38 @@ func TestThePassFindsTheSameWhateverThePieces(t *testing.T) {
 // failed-log copy never disagree about a block.
 func TestThePassFindsTheBlockExecutionControllerFinds(t *testing.T) {
 	json := `{"status":"error"}`
+	type logCase struct {
+		name     string
+		log      string
+		hasBlock bool
+	}
+	cases := []logCase{
+		{"no markers", "Running\nDone\n", false},
+		{"a block", "Running\n" + block(json) + "\nDone\n", true},
+		{"an end marker before the block", "Running\n" + validationresult.SentinelEnd + "\n" + block(json) + "\nDone\n", false},
+		{"an end marker and no begin", "Running\n" + validationresult.SentinelEnd + "\nDone\n", false},
+		{"two blocks", block(json) + "\n" + block(`{"status":"success"}`) + "\n", true},
+		{"a begin marker and no end", "Running\n" + validationresult.SentinelBegin + "\n" + json + "\n", false},
+		{"an end marker that runs into the begin marker", "Running\n" + strings.TrimSuffix(validationresult.SentinelEnd, "===") +
+			validationresult.SentinelBegin + "\n" + json + "\n" + validationresult.SentinelEnd + "\n", false},
+	}
 	// An end marker that starts in the last 3, 2 or 1 characters of the begin
-	// marker, which ends in "===".
-	endInsideTheBegin := map[string]string{
-		"3": validationresult.SentinelBegin + strings.TrimPrefix(validationresult.SentinelEnd, "==="),
-		"2": validationresult.SentinelBegin + strings.TrimPrefix(validationresult.SentinelEnd, "=="),
-		"1": validationresult.SentinelBegin + strings.TrimPrefix(validationresult.SentinelEnd, "="),
+	// marker, which ends in "===", alone and then followed by an end marker.
+	for shared := 3; shared >= 1; shared-- {
+		markers := validationresult.SentinelBegin + validationresult.SentinelEnd[shared:]
+		name := fmt.Sprintf("an end marker inside the begin marker, sharing %d characters", shared)
+		cases = append(cases,
+			logCase{name, "Running\n" + markers + "\n" + json + "\n", false},
+			logCase{name + ", then an end marker", "Running\n" + markers + "\n" + json + "\n" + validationresult.SentinelEnd + "\nDone\n", true})
 	}
-	logs := map[string]string{
-		"no markers":                     "Running\nDone\n",
-		"a block":                        "Running\n" + block(json) + "\nDone\n",
-		"an end marker before the block": "Running\n" + validationresult.SentinelEnd + "\n" + block(json) + "\nDone\n",
-		"an end marker and no begin":     "Running\n" + validationresult.SentinelEnd + "\nDone\n",
-		"two blocks":                     block(json) + "\n" + block(`{"status":"success"}`) + "\n",
-		"a begin marker and no end":      "Running\n" + validationresult.SentinelBegin + "\n" + json + "\n",
-		"an end marker that runs into the begin marker": "Running\n" + strings.TrimSuffix(validationresult.SentinelEnd, "===") +
-			validationresult.SentinelBegin + "\n" + json + "\n" + validationresult.SentinelEnd + "\n",
-	}
-	withABlock := map[string]bool{"a block": true, "two blocks": true}
-	for shared, markers := range endInsideTheBegin {
-		logs["an end marker inside the begin marker, sharing "+shared] = "Running\n" + markers + "\n" + json + "\n"
-		later := "an end marker inside the begin marker, sharing " + shared + ", then an end marker"
-		logs[later] = "Running\n" + markers + "\n" + json + "\n" + validationresult.SentinelEnd + "\nDone\n"
-		withABlock[later] = true
-	}
-	for name, log := range logs {
-		_, want := validationresult.Split(log)
-		assert.Equal(t, withABlock[name], want != "", "%s: whether the log holds a block", name)
-		for _, size := range []int{1, 7, len(log) + 1} {
-			printed, copied := pass(t, log, size)
-			assert.Equal(t, want, printed.ResultBlock, "%s, in pieces of %d bytes", name, size)
+	for _, c := range cases {
+		_, want := validationresult.Split(c.log)
+		assert.Equal(t, c.hasBlock, want != "", "%s: whether the log holds a block", c.name)
+		for _, size := range []int{1, 7, len(c.log) + 1} {
+			printed, copied := pass(t, c.log, size)
+			assert.Equal(t, want, printed.ResultBlock, "%s, in pieces of %d bytes", c.name, size)
 			_, fromCopy := validationresult.Split(copied)
-			assert.Equal(t, want, fromCopy, "%s: the block in the failed-log copy, in pieces of %d bytes", name, size)
+			assert.Equal(t, want, fromCopy, "%s: the block in the failed-log copy, in pieces of %d bytes", c.name, size)
 		}
 	}
 	printed, copied := pass(t, "Running\n"+validationresult.SentinelEnd+"\n"+block(json)+"\n", 5)
