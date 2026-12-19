@@ -10,6 +10,7 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
+	"github.com/carolsimone/continuo/worker/domain/filefolder"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
@@ -128,5 +129,39 @@ func TestMetrics_RecordEachKubernetesClientWaitByVerb(t *testing.T) {
 		if strings.Contains(body, leak) {
 			t.Errorf("a series carries %q from the request's URL", leak)
 		}
+	}
+}
+
+// Each measure of the worker's file folder sets the bytes of each part, by
+// part, every part shown, and the folder's limit; the series appear with the
+// first measure, so no folder shows empty before the worker measured it.
+func TestMetrics_ShowEachMeasureOfTheFileFolder(t *testing.T) {
+	reg := pkgmetrics.New("worker")
+	m := New(reg)
+	if strings.Contains(scrape(reg), "continuo_worker_file_folder") {
+		t.Error("the file folder is shown before the worker measured it")
+	}
+
+	m.FileFolder(filefolder.Use{Limit: 6 << 30, Bytes: map[string]int64{
+		filefolder.Cache: 2 << 30, filefolder.Logs: 1024, filefolder.FailedLogs: 4096, filefolder.Other: 7,
+	}})
+	body := scrape(reg)
+	for _, want := range []string{
+		`continuo_worker_file_folder_bytes{component="worker",part="cache"} 2.147483648e+09`,
+		`continuo_worker_file_folder_bytes{component="worker",part="buffers"} 0`,
+		`continuo_worker_file_folder_bytes{component="worker",part="outputs"} 0`,
+		`continuo_worker_file_folder_bytes{component="worker",part="logs"} 1024`,
+		`continuo_worker_file_folder_bytes{component="worker",part="failed-logs"} 4096`,
+		`continuo_worker_file_folder_bytes{component="worker",part="other"} 7`,
+		`continuo_worker_file_folder_limit_bytes{component="worker"} 6.442450944e+09`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("missing %q", want)
+		}
+	}
+
+	m.FileFolder(filefolder.Use{Limit: 6 << 30, Bytes: map[string]int64{filefolder.Cache: 2 << 30}})
+	if !strings.Contains(scrape(reg), `continuo_worker_file_folder_bytes{component="worker",part="logs"} 0`+"\n") {
+		t.Error("a part that emptied still shows its bytes")
 	}
 }

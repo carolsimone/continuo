@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,6 +44,7 @@ func setRequired(t *testing.T) {
 	t.Setenv("WAREHOUSE_ENGINE", "postgres")
 	t.Setenv("WORKER_JOB_NETWORK_POLICY", "on")
 	t.Setenv("WORKER_POD_IP", "10.244.0.5")
+	t.Setenv("WORKER_FILE_DIR_SIZE_LIMIT", "6Gi")
 	for _, key := range []string{"WORKER_LOG_PREFIX", "S3_ENDPOINT_URL", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
 		"AWS_ACCESS_KEY_ID_FILE", "AWS_SECRET_ACCESS_KEY_FILE"} {
 		t.Setenv(key, "")
@@ -73,6 +75,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, int64(2<<30), cfg.FileCacheBytes)
 	assert.Equal(t, int64(1<<30), cfg.FileBufferBytes)
 	assert.Equal(t, 8, cfg.FileStreams)
+	assert.Equal(t, int64(6<<30), cfg.FileDirLimitBytes, "the file folder may hold 6 GiB, as WORKER_FILE_DIR_SIZE_LIMIT says")
 	assert.Equal(t, []int{100, 200}, []int{cfg.KubeClientQPS, cfg.KubeClientBurst},
 		"the Kubernetes client sends at most 100 requests a second, 200 at once, not client-go's 5 and 10")
 	assert.Equal(t, []string{"ghcr.io/carolsimone", "acme"}, cfg.Rules.AllowedImages)
@@ -390,6 +393,96 @@ func TestLoad_RefusesFileSettingsTheWorkerCannotUse(t *testing.T) {
 		v := &pkgconfig.Validator{}
 		config.Load(v)
 		assert.Contains(t, strings.Join(v.Missing(), " "), "WORKER_FILE_URL", bad)
+	}
+}
+
+// WORKER_FILE_DIR_SIZE_LIMIT is the file folder's limit, a Kubernetes
+// quantity of whole bytes, read as Kubernetes reads the size limit of the
+// folder's emptyDir.
+func TestLoad_ReadsTheFileFolderLimit(t *testing.T) {
+	for value, bytes := range map[string]int64{"6Gi": 6 << 30, "512Mi": 512 << 20, "1Ti": 1 << 40, "64Ki": 64 << 10, "06Gi": 6 << 30, "6442450944": 6 << 30, "8G": 8_000_000_000} {
+		t.Run(value, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("WORKER_FILE_DIR_SIZE_LIMIT", value)
+			v := &pkgconfig.Validator{}
+			cfg := config.Load(v)
+			require.Empty(t, v.Missing())
+			assert.Equal(t, bytes, cfg.FileDirLimitBytes)
+		})
+	}
+}
+
+// A worker with no limit for its file folder, or one it cannot read as a
+// whole, positive number of bytes, stops at startup naming the variable: it
+// could not tell how full the folder is.
+func TestLoad_RefusesAFileFolderLimitItCannotRead(t *testing.T) {
+	for name, value := range map[string]string{
+		"missing":                "",
+		"no quantity":            "six gigs",
+		"zero":                   "0Gi",
+		"below zero":             "-1Gi",
+		"a fraction of one byte": "100m",
+		"more than int64 holds":  "9223372036854775808",
+	} {
+		t.Run(name, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("WORKER_FILE_DIR_SIZE_LIMIT", value)
+			v := &pkgconfig.Validator{}
+			config.Load(v)
+			require.Len(t, v.Missing(), 1)
+			assert.True(t, strings.HasPrefix(v.Missing()[0], "WORKER_FILE_DIR_SIZE_LIMIT"), v.Missing()[0])
+		})
+	}
+}
+
+// Every value the chart's schema accepts for worker.files.diskSizeLimit, which
+// both charts pass to the worker as WORKER_FILE_DIR_SIZE_LIMIT and to the
+// folder's emptyDir as its size limit, is one the worker reads, and the one
+// the worker refuses, zero, the schema refuses too.
+func TestTheChartsFileFolderLimitIsOneTheWorkerReads(t *testing.T) {
+	for _, chart := range []string{"continuo", "continuo-worker"} {
+		t.Run(chart, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", chart, "values.schema.json")) //nolint:gosec // G304: chart is one of the two fixed chart folders above
+			require.NoError(t, err)
+			var schema struct {
+				Properties struct {
+					Worker struct {
+						Properties struct {
+							Files struct {
+								Properties struct {
+									DiskSizeLimit struct {
+										Pattern string `json:"pattern"`
+									} `json:"diskSizeLimit"`
+								} `json:"properties"`
+							} `json:"files"`
+						} `json:"properties"`
+					} `json:"worker"`
+				} `json:"properties"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &schema))
+			pattern := regexp.MustCompile(schema.Properties.Worker.Properties.Files.Properties.DiskSizeLimit.Pattern)
+
+			values, err := os.ReadFile(filepath.Join("..", "..", "deploy", chart, "values.yaml")) //nolint:gosec // G304: chart is one of the two fixed chart folders above
+			require.NoError(t, err)
+			chartDefault := regexp.MustCompile(`(?m)^    diskSizeLimit: (\S+)$`).FindSubmatch(values)
+			require.NotNil(t, chartDefault, "values.yaml sets worker.files.diskSizeLimit")
+
+			// A value past what int64 holds, which the schema bounds no more than
+			// Kubernetes does, reads as the largest quantity, as Kubernetes
+			// reads the emptyDir's size limit.
+			for value, bytes := range map[string]int64{string(chartDefault[1]): 6 << 30, "1Ki": 1 << 10, "1Mi": 1 << 20, "1Gi": 1 << 30, "06Gi": 6 << 30, "1Ti": 1 << 40, "1048576Ti": 1 << 60, "99999999999999Ti": math.MaxInt64} {
+				require.True(t, pattern.MatchString(value), "the schema accepts %s", value)
+				setRequired(t)
+				t.Setenv("WORKER_FILE_DIR_SIZE_LIMIT", value)
+				v := &pkgconfig.Validator{}
+				cfg := config.Load(v)
+				require.Empty(t, v.Missing(), value)
+				assert.Equal(t, bytes, cfg.FileDirLimitBytes, value)
+			}
+			for _, value := range []string{"0Gi", "0Ki", "00Mi"} {
+				assert.False(t, pattern.MatchString(value), "the schema refuses %s, which the worker refuses", value)
+			}
+		})
 	}
 }
 

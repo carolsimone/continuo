@@ -7,10 +7,10 @@
 // quota leaves and the Job network policy. Each keeps the worker from taking
 // work until every start-up check has passed at once since the worker started
 // (Board.Proven); after that a failed one is reported and the worker keeps
-// taking work. The customer's pause, the customer's bucket, the policy file
-// and the clock keep the worker from taking work whenever they fail. A
-// start-up check the worker's settings switch off (Off) never runs and never
-// keeps it from work.
+// taking work. The customer's pause, the customer's bucket, the file folder,
+// the policy file and the clock keep the worker from taking work whenever
+// they fail. A start-up check the worker's settings switch off (Off) never
+// runs and never keeps it from work.
 package checks
 
 import (
@@ -204,9 +204,9 @@ type Report struct {
 
 // Judge returns the report of the start-up checks of board beside others, the
 // results of the checks that keep the worker from taking work whenever they
-// fail (the pause, the customer's bucket, the policy file and the clock): its
-// blocker is the one Blocker names, and Results lists every result in
-// vocabulary order.
+// fail (the pause, the customer's bucket, the file folder, the policy file and
+// the clock): its blocker is the one Blocker names, and Results lists every
+// result in vocabulary order.
 func Judge(board Board, others ...Result) Report {
 	all := append(board.Results(), others...)
 	ordered := make([]Result, 0, len(all))

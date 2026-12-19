@@ -124,12 +124,15 @@ type FullLog struct {
 }
 
 // Check is a check whose failure makes the worker not ready whenever it
-// fails, the check of the customer's bucket (log_bucket): the worker refuses
-// every new Run as not_ready, naming the check and the problem.
+// fails, the check of the customer's bucket (log_bucket) or of the worker's
+// file folder (file_folder): the worker refuses every new Run as not_ready,
+// naming the check and the problem.
 type Check interface {
 	// Result is the check's last result.
 	Result() checks.Result
-	// Changed receives a value after Result changes; at most one waits.
+	// Changed receives a value after Result passes or fails, or its problem
+	// changes, and after a run RunAgain asked for; at most one waits. A run
+	// that changes none of them may leave its new time to the next report.
 	Changed() <-chan struct{}
 	// RunAgain runs the check again now: a person asked for it on the
 	// worker page.

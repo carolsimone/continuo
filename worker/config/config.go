@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -157,17 +158,22 @@ type Config struct {
 	// http://host:port).
 	FilePort string
 	FileURL  string
-	// FileDir is the folder of the copies of the inputs that never change and
-	// of the outputs the worker holds (WORKER_FILE_DIR); FileCacheBytes is
-	// how many bytes those copies may take (WORKER_FILE_CACHE_BYTES),
-	// FileBufferBytes how many bytes the inputs it buffers on its disk to
-	// check their stamps may take at once (WORKER_FILE_BUFFER_BYTES), and
+	// FileDir is the worker's file folder (WORKER_FILE_DIR), which holds the
+	// copies of the inputs that never change, the inputs it buffers, the
+	// outputs it holds, the failed-log copies and the log backups;
+	// FileDirLimitBytes is the size limit of the folder's emptyDir
+	// (WORKER_FILE_DIR_SIZE_LIMIT), against which the worker measures how full
+	// the folder is; FileCacheBytes is how many bytes the copies may take
+	// (WORKER_FILE_CACHE_BYTES), FileBufferBytes how many bytes the inputs it
+	// buffers to check their stamps may take at once
+	// (WORKER_FILE_BUFFER_BYTES), and
 	// FileStreams how many file transfers to and from execution-controller
 	// run at once (WORKER_FILE_STREAMS).
-	FileDir         string
-	FileCacheBytes  int64
-	FileBufferBytes int64
-	FileStreams     int
+	FileDir           string
+	FileDirLimitBytes int64
+	FileCacheBytes    int64
+	FileBufferBytes   int64
+	FileStreams       int
 	// Rules are the worker's rules about what a recipe may ask for and what a
 	// pod's containers may receive and write, with continuo's own images: the
 	// continuo-dbt image whose install step is the worker's own copy of the
@@ -257,6 +263,7 @@ func Load(v *pkgconfig.Validator) Config {
 		FilePort:                      filePort(v),
 		FileURL:                       fileURL(v),
 		FileDir:                       pkgconfig.EnvOrDefault("WORKER_FILE_DIR", "/worker-files"),
+		FileDirLimitBytes:             fileDirLimit(v),
 		FileCacheBytes:                int64(wholeNumber(v, "WORKER_FILE_CACHE_BYTES", defaultFileCacheBytes, MinFileCacheBytes, MaxFileCacheBytes)),
 		FileBufferBytes:               int64(wholeNumber(v, "WORKER_FILE_BUFFER_BYTES", defaultFileBufferBytes, MinFileBufferBytes, MaxFileBufferBytes)),
 		FileStreams:                   wholeNumber(v, "WORKER_FILE_STREAMS", defaultFileStreams, 1, MaxFileStreams),
@@ -427,6 +434,23 @@ func scratchSizeLimit(v *pkgconfig.Validator) int64 {
 		q.Value() < MinScratchSizeLimit || q.Value() > MaxScratchSizeLimit {
 		v.Add(fmt.Sprintf("WORKER_SCRATCH_SIZE_LIMIT (invalid value %q: expected a whole number of bytes from 64Mi to 1Ti, such as 10Gi)", raw))
 		return defaultScratchSizeLimit
+	}
+	return q.Value()
+}
+
+// fileDirLimit reads WORKER_FILE_DIR_SIZE_LIMIT, required: the size limit of
+// the file folder's emptyDir, a Kubernetes quantity of whole bytes above zero
+// (the chart passes worker.files.diskSizeLimit, such as 6Gi). The worker stops
+// without one, since it could not tell how full its folder is.
+func fileDirLimit(v *pkgconfig.Validator) int64 {
+	raw := strings.TrimSpace(v.Require("WORKER_FILE_DIR_SIZE_LIMIT"))
+	if raw == "" {
+		return 0
+	}
+	q, err := resource.ParseQuantity(raw)
+	if err != nil || q.Sign() <= 0 || q.CmpInt64(math.MaxInt64) > 0 || q.Cmp(*resource.NewQuantity(q.Value(), resource.BinarySI)) != 0 {
+		v.Add(fmt.Sprintf("WORKER_FILE_DIR_SIZE_LIMIT (invalid value %q: expected a whole number of bytes above zero, such as 6Gi)", raw))
+		return 0
 	}
 	return q.Value()
 }

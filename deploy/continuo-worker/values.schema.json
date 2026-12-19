@@ -347,8 +347,8 @@
             },
             "diskSizeLimit": {
               "type": "string",
-              "pattern": "^[0-9]+(Ki|Mi|Gi|Ti)$",
-              "description": "The size limit of the worker's file folder, an emptyDir."
+              "pattern": "^0*[1-9][0-9]*(Ki|Mi|Gi|Ti)$",
+              "description": "The size limit of the worker's file folder, an emptyDir, above zero; the worker measures the folder against it (WORKER_FILE_DIR_SIZE_LIMIT)."
             }
           }
         },

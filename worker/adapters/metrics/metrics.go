@@ -10,13 +10,14 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
+	"github.com/carolsimone/continuo/worker/domain/filefolder"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/prometheus/client_golang/prometheus"
 	clientmetrics "k8s.io/client-go/tools/metrics"
 )
 
-// Metrics hears the connector, the attempt owner, the file service and the
-// worker's Kubernetes client, and exports what it hears.
+// Metrics hears the connector, the attempt owner, the file service, the file
+// folder check and the worker's Kubernetes client, and exports what it hears.
 type Metrics struct {
 	open        prometheus.Gauge
 	connections *prometheus.CounterVec
@@ -26,23 +27,32 @@ type Metrics struct {
 	// kubeWaits holds how long each request of the worker's Kubernetes
 	// client waited at the client's rate limit, by verb.
 	kubeWaits *prometheus.HistogramVec
+	// folderBytes holds the bytes each part of the worker's file folder
+	// takes on the disk, by part, and folderLimit the folder's limit, both as
+	// last measured.
+	folderBytes *prometheus.GaugeVec
+	folderLimit prometheus.Gauge
 
 	// reg registers clockOffset with the first offset the worker measures,
 	// so no offset shows before there is one.
-	reg       *pkgmetrics.Registry
-	clockOnce sync.Once
+	reg        *pkgmetrics.Registry
+	clockOnce  sync.Once
+	folderOnce sync.Once
 }
 
 var (
-	_ ports.Observer = (*Metrics)(nil)
-	_ ports.Refusals = (*Metrics)(nil)
+	_ ports.Observer     = (*Metrics)(nil)
+	_ ports.Refusals     = (*Metrics)(nil)
+	_ ports.FolderGauges = (*Metrics)(nil)
 )
 
 // New registers continuo_worker_connection_open,
 // continuo_worker_connections_total, continuo_worker_intents_taken_total,
 // continuo_worker_refusals_total,
-// continuo_worker_kubernetes_api_throttle_seconds and, once the worker
-// measured one, continuo_worker_local_clock_offset_seconds on reg.
+// continuo_worker_kubernetes_api_throttle_seconds, once the worker measured
+// one, continuo_worker_local_clock_offset_seconds, and, once it measured its
+// file folder, continuo_worker_file_folder_bytes and
+// continuo_worker_file_folder_limit_bytes on reg.
 func New(reg *pkgmetrics.Registry) *Metrics {
 	m := &Metrics{reg: reg,
 		open: prometheus.NewGauge(prometheus.GaugeOpts{
@@ -70,6 +80,14 @@ func New(reg *pkgmetrics.Registry) *Metrics {
 			Help:    "How long each request of the worker's Kubernetes client waited at the client's own rate limit (WORKER_KUBE_CLIENT_QPS, WORKER_KUBE_CLIENT_BURST) before it was sent, by the request's HTTP verb.",
 			Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
 		}, []string{"verb"}),
+		folderBytes: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "continuo_worker_file_folder_bytes",
+			Help: "The bytes the files of each part of the worker's file folder (WORKER_FILE_DIR) take on the disk, by part: cache, buffers, outputs, logs, failed-logs, and other for any file outside them, as the worker last measured them.",
+		}, []string{"part"}),
+		folderLimit: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "continuo_worker_file_folder_limit_bytes",
+			Help: "The limit of the worker's file folder in bytes (WORKER_FILE_DIR_SIZE_LIMIT), past which Kubernetes evicts the worker.",
+		}),
 	}
 	for _, r := range ports.ConnectionResults() {
 		m.connections.WithLabelValues(string(r))
@@ -135,4 +153,15 @@ type kubernetesClientWaits struct{ waits *prometheus.HistogramVec }
 
 func (k kubernetesClientWaits) Observe(_ context.Context, verb string, _ url.URL, wait time.Duration) {
 	k.waits.WithLabelValues(verb).Observe(wait.Seconds())
+}
+
+// FileFolder implements ports.FolderGauges: it sets the bytes of every part
+// of the file folder, 0 for a part the measure left out, and the folder's
+// limit; the two series appear with the first measure.
+func (m *Metrics) FileFolder(u filefolder.Use) {
+	for _, p := range filefolder.Parts() {
+		m.folderBytes.WithLabelValues(p).Set(float64(u.Bytes[p]))
+	}
+	m.folderLimit.Set(float64(u.Limit))
+	m.folderOnce.Do(func() { m.reg.Register(m.folderBytes, m.folderLimit) })
 }

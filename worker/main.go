@@ -44,6 +44,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/diskfiles"
 	"github.com/carolsimone/continuo/worker/adapters/diskspool"
 	"github.com/carolsimone/continuo/worker/adapters/fileserver"
+	"github.com/carolsimone/continuo/worker/adapters/foldersize"
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
 	"github.com/carolsimone/continuo/worker/adapters/http"
 	"github.com/carolsimone/continuo/worker/adapters/k8saccess"
@@ -59,12 +60,14 @@ import (
 	"github.com/carolsimone/continuo/worker/config"
 	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/clock"
+	"github.com/carolsimone/continuo/worker/domain/filefolder"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/bucketlogs"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/files"
+	"github.com/carolsimone/continuo/worker/service/foldercheck"
 	"github.com/carolsimone/continuo/worker/service/liveoutput"
 	"github.com/carolsimone/continuo/worker/service/logreads"
 	"github.com/carolsimone/continuo/worker/service/startupchecks"
@@ -220,7 +223,7 @@ func main() {
 		os.Exit(1)
 	}
 	bucket := logbucket.New(store, cfg.LogStore.Bucket, cfg.LogPrefix)
-	logSpool, err := diskspool.New(filepath.Join(cfg.FileDir, "logs"))
+	logSpool, err := diskspool.New(filepath.Join(cfg.FileDir, filefolder.Logs))
 	if err != nil {
 		logger.Error("Failed to prepare the log spool", "error", err)
 		os.Exit(1)
@@ -228,7 +231,7 @@ func main() {
 	// The failed-log copy of each log the worker follows waits on its disk
 	// until its attempt's exit record is sealed, so a failed attempt's copy
 	// goes to execution-controller from the disk, never whole from memory.
-	failedLogs, err := diskspool.New(filepath.Join(cfg.FileDir, "failed-logs"))
+	failedLogs, err := diskspool.New(filepath.Join(cfg.FileDir, filefolder.FailedLogs))
 	if err != nil {
 		logger.Error("Failed to prepare the folder of the failed-log copies", "error", err)
 		os.Exit(1)
@@ -236,6 +239,25 @@ func main() {
 	copies := bucketlogs.New(bucketlogs.Config{}, jobs, bucket, logSpool, failedLogs, logger)
 	lifecycleManager.Go(func() { copies.Run(ctx) })
 	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckLogBucket), time.Second, func(context.Context) error { return copies.Problem() })
+	// The copies of the inputs that never change, kept in the file folder
+	// within WORKER_FILE_CACHE_BYTES, so the pods of one release cause one
+	// download.
+	cache, err := diskfiles.NewCache(filepath.Join(cfg.FileDir, filefolder.Cache), cfg.FileCacheBytes)
+	if err != nil {
+		logger.Error("Failed to prepare the file cache", "error", err)
+		os.Exit(1)
+	}
+	// The file folder check measures the folder every 15 seconds against its
+	// limit: from 90% of the limit the worker is not ready and takes no new
+	// Run, until the folder holds less than 75%, so it stops filling the folder
+	// before Kubernetes evicts it for one that outgrew its emptyDir; while it
+	// is full the check gives back the copies the cache keeps, which nothing
+	// else drops while the worker takes no new Run. The running Jobs go on,
+	// each measure it judges reaches the worker's metrics, and /ready lists the check.
+	folder := foldercheck.New(foldercheck.Config{Limit: cfg.FileDirLimitBytes}, foldersize.New(cfg.FileDir), observed, logger,
+		foldercheck.WithKeptCopies(cache))
+	lifecycleManager.Go(func() { folder.Run(ctx) })
+	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckFileFolder), time.Second, func(context.Context) error { return folder.Problem() })
 	// The start-up checks: the worker's Kubernetes permissions, continuo's
 	// images, the warehouse logins it maps, its namespace's quota and, while
 	// the install puts the Job network policy in its namespace, that policy,
@@ -274,7 +296,7 @@ func main() {
 	// end attempts keep the rest.
 	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL, CleanupRate: cfg.CleanupRate()}, jobs, logger, attempts.WithClock(gauge),
 		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithPause(pause), attempts.WithRefusals(observed),
-		attempts.WithLogCopies(copies), attempts.WithBucketCheck(copies), attempts.WithStartUpChecks(startUp),
+		attempts.WithLogCopies(copies), attempts.WithBucketCheck(copies), attempts.WithFileFolderCheck(folder), attempts.WithStartUpChecks(startUp),
 		// The local record is written whatever LOG_LEVEL says: a company's
 		// security tools read every line of it.
 		attempts.WithRecord(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))))
@@ -290,22 +312,18 @@ func main() {
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
 		connector.WithObserver(observed), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge),
-		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithPause(pause), connector.WithBucketCheck(copies), connector.WithStartUpChecks(startUp),
+		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithPause(pause), connector.WithBucketCheck(copies), connector.WithFileFolderCheck(folder),
+		connector.WithStartUpChecks(startUp),
 		connector.WithLogReads(logreads.New(bucket, logSpool, logger)))
-	// The files the Jobs read and write move through the worker: the copies
-	// of the inputs that never change, and the outputs it holds until it hands
-	// them on, live in its file folder.
-	cache, err := diskfiles.NewCache(filepath.Join(cfg.FileDir, "cache"), cfg.FileCacheBytes)
-	if err != nil {
-		logger.Error("Failed to prepare the file cache", "error", err)
-		os.Exit(1)
-	}
-	spool, err := diskfiles.NewSpool(filepath.Join(cfg.FileDir, "outputs"))
+	// The files the Jobs read and write move through the worker: the outputs
+	// it holds until it hands them on live in its file folder, beside the
+	// copies of the inputs that never change (cache, above).
+	spool, err := diskfiles.NewSpool(filepath.Join(cfg.FileDir, filefolder.Outputs))
 	if err != nil {
 		logger.Error("Failed to prepare the output spool", "error", err)
 		os.Exit(1)
 	}
-	buffers, err := diskfiles.NewBuffers(filepath.Join(cfg.FileDir, "buffers"), cfg.FileBufferBytes)
+	buffers, err := diskfiles.NewBuffers(filepath.Join(cfg.FileDir, filefolder.Buffers), cfg.FileBufferBytes)
 	if err != nil {
 		logger.Error("Failed to prepare the input buffers", "error", err)
 		os.Exit(1)
