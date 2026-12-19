@@ -522,3 +522,10 @@ names:
   # with it.
   - pattern: 'Erasures?|[eE]rasure[A-Z_]\w*|erasure(test|service)'
     use: failed-log erasure (FailedLogErasure, failedLogErasure, package failedlogerasure)
+  # The worker's own folder in its pod is its file folder, and the copy of a
+  # full log it keeps there until the customer bucket holds the log is a log
+  # backup (worker/GLOSSARY.md). An input's copy there is a copy.
+  - pattern: "(?i)worker's (own )?disk|its own disk"
+    use: file folder
+  - pattern: '(?i)\w*disk_?cop(y|ies)\w*|disk cop(y|ies)'
+    use: log backup (a full log's copy in the file folder), or copy (an input's)

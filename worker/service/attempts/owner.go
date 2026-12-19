@@ -1187,8 +1187,8 @@ func mainName(obs attempt.Observation) string {
 
 // finish hands over the outputs of an attempt that ended and, when it failed
 // (attempt.Record.Failed), its failed-log copy, which the pass over its log
-// wrote on the worker's disk, seals its exit record on its Job (when the Job
-// still exists) and sends it. The log is the one that stands for the
+// wrote in the worker's file folder, seals its exit record on its Job (when
+// the Job still exists) and sends it. The log is the one that stands for the
 // attempt's (attempt.Observation.LogContainer): the recipe's main
 // container's, or, when it never started, the log of the init container that
 // failed. The pass over it (ports.LogCopies.Passed, waited for within
@@ -1199,9 +1199,9 @@ func mainName(obs attempt.Observation) string {
 // its end in the record. The stage-in step's log, read line by line, says
 // what became of each input, and the stage-out step's why it did not stage
 // out an output. The outputs, the failed-log copy and the wait for the
-// customer's bucket to land the full log, which the record names with
-// whether the bucket holds it whole, go side by side; one that cannot end
-// within StoreWait is left out, and the record says so.
+// customer's bucket to land the full log, which the record names with whether
+// the bucket holds it whole, go side by side; one that cannot end within
+// StoreWait is left out, and the record says so.
 func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	storeCtx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)
 	defer cancel()
@@ -1387,8 +1387,8 @@ func (o *Owner) storeOutputs(ctx context.Context, h *held, obs attempt.Observati
 }
 
 // deliver hands execution-controller the failed-log copy of the log of h's
-// attempt's container, read from the worker's disk, trying again, from the
-// disk again, until it is stored, refused, or ctx ends (StoreWait), and
+// attempt's container, read from the worker's file folder, trying again, from
+// the disk again, until it is stored, refused, or ctx ends (StoreWait), and
 // returns where it was stored (empty when it was not).
 func (o *Owner) deliver(ctx context.Context, h *held, container string) string {
 	wait := time.Second
@@ -1396,7 +1396,7 @@ func (o *Owner) deliver(ctx context.Context, h *held, container string) string {
 		location, refused, err := o.deliverOnce(ctx, h, container)
 		switch {
 		case errors.Is(err, ports.ErrLogNotFound):
-			o.logger.Warn("The worker's disk holds no failed-log copy of the attempt's log; its exit record goes without it",
+			o.logger.Warn("The worker's file folder holds no failed-log copy of the attempt's log; its exit record goes without it",
 				"job_name", h.name, "container", container, "error", err)
 			return ""
 		case err == nil && refused == "":

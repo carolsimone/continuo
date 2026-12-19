@@ -733,8 +733,8 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 }
 
 // newCopies returns the worker's bucket copy service over the container logs
-// jobs's reads print, bucket and the worker's disk in memory, running until
-// ctx ends.
+// jobs's reads print, bucket and the worker's file folder in memory, running
+// until ctx ends.
 func newCopies(ctx context.Context, jobs *fakeJobs, bucket ports.LogBucket) *bucketlogs.Service {
 	copies := bucketlogs.New(bucketlogs.Config{EndWait: 10 * time.Millisecond, RetryWait: 10 * time.Millisecond, CheckEvery: 10 * time.Millisecond},
 		jobs.logs, bucket, spooltest.NewFake(), spooltest.NewFake(), slog.New(slog.DiscardHandler))

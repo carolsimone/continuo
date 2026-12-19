@@ -204,8 +204,8 @@ worker:
   # worker; with networkPolicy.enabled only the pods of the worker's Jobs
   # reach it.
   files:
-    # How many bytes the copies of the inputs that never change may take on
-    # the worker's disk, from 67108864 (64 MiB) to 1099511627776 (1 TiB); the
+    # How many bytes the copies of the inputs that never change may take in
+    # the worker's file folder, from 67108864 (64 MiB) to 1099511627776 (1 TiB); the
     # copy used longest ago goes first. Reaches the worker as
     # WORKER_FILE_CACHE_BYTES.
     cacheBytes: 2147483648
@@ -422,8 +422,8 @@ worker:
   # a log from there when someone opens one continuo keeps no copy of (a
   # succeeded attempt's). continuo itself keeps only a failed attempt's log,
   # with long runs of printed rows cut to their first 5 rows. While the bucket
-  # cannot be written, the worker keeps the log on its own disk (the file
-  # folder, worker.files.diskSizeLimit), is not ready and takes no new Run,
+  # cannot be written, the worker keeps a log backup in its file folder
+  # (worker.files.diskSizeLimit), is not ready and takes no new Run,
   # naming the problem; it checks the bucket again every minute. Set a
   # lifecycle rule on the bucket that ends incomplete multipart uploads: a
   # worker that stops while it writes a log leaves one.

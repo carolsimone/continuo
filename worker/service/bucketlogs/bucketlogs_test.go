@@ -53,7 +53,7 @@ func newRigOn(t *testing.T, failed *spooltest.Fake) rig {
 	return r
 }
 
-// run runs the service's loop (the check and the disk copies' uploads) until
+// run runs the service's loop (the check and the log backups' uploads) until
 // the test ends.
 func (r rig) run(t *testing.T) {
 	t.Helper()
@@ -137,7 +137,7 @@ func TestALogThatEndsEarlyIsOpenedAgainPastWhatWasRead(t *testing.T) {
 // While the bucket refuses writes, the log is kept whole on the worker's
 // disk, the copy is not complete, and the bucket check fails, naming the
 // problem; once the bucket takes writes again, the check passes, and the
-// disk copy goes to the bucket and leaves the disk.
+// log backup goes to the bucket and leaves the file folder.
 func TestABucketThatRefusesWritesKeepsTheLogOnDiskUntilItTakesThem(t *testing.T) {
 	r := newRig(t)
 	r.bucket.Break(errors.New("AccessDenied"))
@@ -150,7 +150,7 @@ func TestABucketThatRefusesWritesKeepsTheLogOnDiskUntilItTakesThem(t *testing.T)
 	full := r.copied(t, "dbt-job")
 	assert.Equal(t, "s3://acme-logs/continuo/"+key, full.Location)
 	assert.False(t, full.Complete, "the bucket holds no copy")
-	assert.True(t, r.spool.Holds(key), "the worker's disk holds it")
+	assert.True(t, r.spool.Holds(key), "the worker's file folder holds it")
 	result := r.s.Result()
 	assert.Equal(t, model.WorkerCheckLogBucket, result.Check)
 	assert.False(t, result.Passed)
@@ -222,7 +222,7 @@ func TestACopyTheLoopSendsWhileTheRecordWaitsIsComplete(t *testing.T) {
 	r.logs.Write(pod, "dbt-job", "line\n")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
-	require.Eventually(t, func() bool { return onDisk(r.spool, key) }, wait, time.Millisecond, "the disk copy is complete")
+	require.Eventually(t, func() bool { return onDisk(r.spool, key) }, wait, time.Millisecond, "the log backup is complete")
 	r.bucket.Mend()
 	r.run(t)
 	for range 20 {
@@ -243,9 +243,9 @@ func onDisk(spool *spooltest.Fake, key string) bool {
 	return true
 }
 
-// A disk copy a worker left when it stopped goes to the bucket when the
+// A log backup a worker left when it stopped goes to the bucket when the
 // worker starts again, and leaves the disk.
-func TestADiskCopyLeftByAStoppedWorkerGoesToTheBucket(t *testing.T) {
+func TestALogBackupLeftByAStoppedWorkerGoesToTheBucket(t *testing.T) {
 	r := newRig(t)
 	f, err := r.spool.Create(key)
 	require.NoError(t, err)

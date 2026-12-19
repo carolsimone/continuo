@@ -43,3 +43,11 @@ _Avoid_: policy (alone), webhook, policy file (the tenant's own list)
 **Local record**:
 The lines the worker writes in its own log, in its own cluster, for every recipe it receives (its digest, its project, and each container's image, secret roles and command) and every decision it takes on one: accepted, refused with its rule, sent again and answered as before, Job created, Job not created, Job creation cut by the worker's stop, Job found when the worker starts, Job deleted. A company's own security tools read them to check what ran without asking continuo.
 _Avoid_: audit log (the ui's audit lines are another thing), journal, trail
+
+**File folder**:
+The worker's own folder in its pod, where it keeps the copies of the inputs its Jobs read, the buffers of the inputs it checks, the outputs it holds, the failed-log copies and the log backups. It lasts as long as the worker's pod.
+_Avoid_: worker's disk, disk folder, file dir
+
+**Log backup**:
+The copy of a full log the worker keeps in its file folder until the customer bucket holds the full log.
+_Avoid_: disk copy, spooled log

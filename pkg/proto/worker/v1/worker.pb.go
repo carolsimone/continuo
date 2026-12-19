@@ -2542,7 +2542,7 @@ type Exit struct {
 	// it; empty when no container of the attempt started.
 	CustomerLog string `protobuf:"bytes,16,opt,name=customer_log,json=customerLog,proto3" json:"customer_log,omitempty"`
 	// True once that copy is complete in the bucket; false while the worker
-	// still holds some of it on its own disk, or lost some of it.
+	// still holds some of it in a log backup, or lost some of it.
 	CustomerLogComplete bool `protobuf:"varint,17,opt,name=customer_log_complete,json=customerLogComplete,proto3" json:"customer_log_complete,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache

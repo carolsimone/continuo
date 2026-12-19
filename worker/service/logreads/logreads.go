@@ -1,9 +1,9 @@
 // Package logreads answers execution-controller's ReadLog: it sends the full
-// log of one attempt, which the worker wrote into the customer's bucket,
-// for a person who opens it. A log the worker still keeps on its own disk,
-// because the bucket did not take it yet, is read from there. The worker reads
-// only a log under its own prefix of its own bucket, and stores nothing of
-// what it sends.
+// log of one attempt, which the worker wrote into the customer's bucket, for
+// a person who opens it. A log the worker still keeps as a log backup in its
+// file folder, because the bucket did not take it yet, is read from there.
+// The worker reads only a log under its own prefix of its own bucket, and
+// stores nothing of what it sends.
 package logreads
 
 import (
@@ -70,7 +70,7 @@ func (s *Service) open(ctx context.Context, location string) (io.ReadCloser, str
 	case err == nil:
 		return r, ""
 	case !errors.Is(err, ports.ErrLogNotFound):
-		return nil, fmt.Sprintf("cannot read the worker's disk copy of %s: %v", location, err)
+		return nil, fmt.Sprintf("cannot read the worker's log backup of %s: %v", location, err)
 	}
 	r, err = s.bucket.Read(ctx, key)
 	switch {

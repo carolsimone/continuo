@@ -5,25 +5,25 @@
 //
 // The owner of the attempts hands the service every read of an attempt's Job
 // (Seen). Each container of the recipe that started, the worker's own stage
-// steps left out, gets one pass: the service follows the container's log
-// from its first byte and writes it to an upload of the object
-// <job>/<attempt>/<container>.log under the worker's prefix, which the
-// object store sends up in parts as it grows and lands whole once the
-// container ended. The log is already masked: mask masks it inside the pod.
-// The same bytes go through an attempt.Pass, which finds the log's result
-// block, last lines and byte total for the exit record and writes the
-// failed-log copy onto the worker's disk (the failed folder), so no read of
-// the log at the attempt's end is needed, and no whole copy of it is held in
-// memory. The failed-log copies are deleted once the attempt is released,
-// and the ones a worker that stopped left when it starts again.
+// steps left out, gets one pass: the service follows the container's log from
+// its first byte and writes it to an upload of the object
+// <job>/<attempt>/<container>.log under the worker's prefix, which the object
+// store sends up in parts as it grows and lands whole once the container
+// ended. The log is already masked: mask masks it inside the pod. The same
+// bytes go through an attempt.Pass, which finds the log's result block, last
+// lines and byte total for the exit record and writes the failed-log copy
+// into the worker's file folder (the failed folder), so no read of the log at
+// the attempt's end is needed, and no whole copy of it is held in memory. The
+// failed-log copies are deleted once the attempt is released, and the ones a
+// worker that stopped left when it starts again.
 //
 // While the bucket refuses writes, the copy is given up, the log is read
-// again from its first byte onto the worker's own disk (ports.LogSpool), with
-// a new pass, and the bucket check fails, so the worker is not ready and
-// takes no new Run. The check runs again every CheckEvery; once it passes,
-// every disk copy goes to the bucket and leaves the disk. A disk copy a
-// worker left when it stopped goes to the bucket when the worker starts
-// again.
+// again from its first byte into a log backup in the worker's file folder
+// (ports.LogSpool), with a new pass, and the bucket check fails, so the
+// worker is not ready and takes no new Run. The check runs again every
+// CheckEvery; once it passes, every log backup goes to the bucket and leaves
+// the file folder. A log backup a worker left when it stopped goes to the
+// bucket when the worker starts again.
 package bucketlogs
 
 import (
@@ -52,7 +52,7 @@ type Config struct {
 	// that shows its container ended before it opens the log again. Default
 	// 5 seconds.
 	EndWait time.Duration
-	// RetryWait is how often the disk copies are tried again while the
+	// RetryWait is how often the log backups are tried again while the
 	// bucket takes writes. Default 30 seconds.
 	RetryWait time.Duration
 	// CheckEvery is how often the bucket check runs again while it fails.
@@ -92,7 +92,7 @@ type Service struct {
 	// released are the attempts released, with when, so a read taken before
 	// the release starts no copy; each is kept for releasedKeep.
 	released map[string]time.Time
-	// onDisk are the keys whose complete disk copy waits for the bucket, and
+	// onDisk are the keys whose complete log backup waits for the bucket, and
 	// uploading those an upload sends to the bucket now.
 	onDisk    map[string]bool
 	uploading map[string]bool
@@ -159,11 +159,11 @@ func New(cfg Config, logs ports.LogFollower, bucket ports.LogBucket, spool, fail
 		changed: make(chan struct{}, 1), wake: make(chan struct{}, 1), again: make(chan struct{}, 1)}
 	left, err := failed.Complete()
 	if err != nil {
-		s.logger.Warn("Listing the failed-log copies on the worker's disk failed; they stay there", "error", err)
+		s.logger.Warn("Listing the failed-log copies in the worker's file folder failed; they stay there", "error", err)
 	}
 	for _, key := range left {
 		if err := failed.Remove(key); err != nil {
-			s.logger.Warn("Deleting a failed-log copy on the worker's disk failed", "key", key, "error", err)
+			s.logger.Warn("Deleting a failed-log copy in the worker's file folder failed", "key", key, "error", err)
 		}
 	}
 	return s
@@ -343,7 +343,7 @@ func (s *Service) Release(attemptID string) {
 		for _, cp := range pending {
 			<-cp.done
 			if err := s.failed.Remove(cp.key); err != nil {
-				s.logger.Warn("Deleting a failed-log copy on the worker's disk failed; it is deleted when the worker starts again",
+				s.logger.Warn("Deleting a failed-log copy in the worker's file folder failed; it is deleted when the worker starts again",
 					"key", cp.key, "error", err)
 			}
 		}
@@ -396,12 +396,12 @@ func (s *Service) RunAgain() {
 func (s *Service) Changed() <-chan struct{} { return s.changed }
 
 // Run checks the bucket, then checks it again every CheckEvery while it
-// fails, and sends each disk copy to the bucket while it takes writes, until
-// ctx ends. It first takes up the disk copies a worker that stopped left.
+// fails, and sends each log backup to the bucket while it takes writes, until
+// ctx ends. It first takes up the log backups a worker that stopped left.
 func (s *Service) Run(ctx context.Context) {
 	keys, err := s.spool.Complete()
 	if err != nil {
-		s.logger.Error("Listing the logs kept on the worker's disk failed; they stay there", "error", err)
+		s.logger.Error("Listing the log backups in the worker's file folder failed; they stay there", "error", err)
 	}
 	s.mu.Lock()
 	for _, k := range keys {
@@ -443,7 +443,7 @@ func (s *Service) check(ctx context.Context) {
 		return
 	}
 	if err != nil {
-		s.logger.Error("The customer's bucket cannot be written; the worker is not ready and keeps logs on its own disk",
+		s.logger.Error("The customer's bucket cannot be written; the worker is not ready and keeps log backups in its file folder",
 			"check", string(model.WorkerCheckLogBucket), "problem", err.Error())
 	}
 	s.setProblem(err, true)
@@ -471,7 +471,7 @@ func (s *Service) setProblem(err error, ran bool) {
 	}
 }
 
-// uploadAll sends every disk copy to the bucket, stopping at the first that
+// uploadAll sends every log backup to the bucket, stopping at the first that
 // fails.
 func (s *Service) uploadAll(ctx context.Context) {
 	s.mu.Lock()
@@ -485,12 +485,12 @@ func (s *Service) uploadAll(ctx context.Context) {
 }
 
 // errTaken is upload's error for a key another upload holds, or that has no
-// disk copy waiting.
-var errTaken = errors.New("no disk copy of the log waits for the bucket")
+// log backup waiting.
+var errTaken = errors.New("no log backup of the log waits for the bucket")
 
-// upload sends the disk copy of key to the bucket and removes it from the
-// disk. A write the bucket refuses fails the bucket check, and the copy waits
-// for the next try.
+// upload sends the log backup of key to the bucket and removes it from the
+// file folder. A write the bucket refuses fails the bucket check, and the
+// copy waits for the next try.
 func (s *Service) upload(ctx context.Context, key string) error {
 	s.mu.Lock()
 	if !s.onDisk[key] {
@@ -517,13 +517,13 @@ func (s *Service) upload(ctx context.Context, key string) error {
 		return err
 	}
 	if err := s.spool.Remove(key); err != nil {
-		s.logger.Warn("Removing a log from the worker's disk failed; it is removed when the worker starts again", "key", key, "error", err)
+		s.logger.Warn("Removing a log backup from the worker's file folder failed; it is removed when the worker starts again", "key", key, "error", err)
 	}
-	s.logger.Info("A log kept on the worker's disk reached the customer's bucket", "location", s.bucket.Location(key))
+	s.logger.Info("A log backup in the worker's file folder reached the customer's bucket", "location", s.bucket.Location(key))
 	return nil
 }
 
-// uploadFile writes the disk copy of key into the bucket.
+// uploadFile writes the log backup of key into the bucket.
 func (s *Service) uploadFile(ctx context.Context, key string) error {
 	r, err := s.spool.Open(key)
 	if err != nil {
@@ -578,7 +578,7 @@ func (s *Service) follow(ctx context.Context, cp *copyOf) {
 	if ctx.Err() != nil {
 		return
 	}
-	s.logger.Warn("The customer's bucket refused a log; the worker keeps it on its own disk until the bucket takes it",
+	s.logger.Warn("The customer's bucket refused a log; the worker keeps a log backup of it in its file folder until the bucket takes it",
 		"location", s.bucket.Location(cp.key), "error", err)
 	s.setProblem(fmt.Errorf("cannot write %s: %w", s.bucket.Location(cp.key), err), false)
 	s.toDisk(ctx, cp)
@@ -595,7 +595,7 @@ func (s *Service) toDisk(ctx context.Context, cp *copyOf) {
 	}
 	f, err := s.spool.Create(cp.key)
 	if err != nil {
-		s.logger.Error("Keeping a log on the worker's disk failed; the customer's bucket will not hold it",
+		s.logger.Error("Keeping a log backup in the worker's file folder failed; the customer's bucket will not hold it",
 			"location", s.bucket.Location(cp.key), "error", err)
 		if p != nil {
 			whole, _ := s.copyLog(ctx, cp, io.Discard, p)
@@ -618,13 +618,13 @@ func (s *Service) toDisk(ctx context.Context, cp *copyOf) {
 	if err != nil || ctx.Err() != nil {
 		_ = f.Discard()
 		if err != nil {
-			s.logger.Error("Writing a log on the worker's disk failed; the customer's bucket will not hold it",
+			s.logger.Error("Writing a log backup in the worker's file folder failed; the customer's bucket will not hold it",
 				"location", s.bucket.Location(cp.key), "error", err)
 		}
 		return
 	}
 	if err := f.Complete(); err != nil {
-		s.logger.Error("Keeping a log on the worker's disk failed; the customer's bucket will not hold it",
+		s.logger.Error("Keeping a log backup in the worker's file folder failed; the customer's bucket will not hold it",
 			"location", s.bucket.Location(cp.key), "error", err)
 		return
 	}
@@ -674,7 +674,7 @@ const failedCopyBuffer = 32 << 10
 func (s *Service) startPass(cp *copyOf) *passFile {
 	f, err := s.failed.Create(cp.key)
 	if err != nil {
-		s.logger.Warn("Keeping the failed-log copy of a log on the worker's disk failed; an attempt that fails goes without it",
+		s.logger.Warn("Keeping the failed-log copy of a log in the worker's file folder failed; an attempt that fails goes without it",
 			"location", s.bucket.Location(cp.key), "error", err)
 		return &passFile{pass: attempt.NewPass(io.Discard)}
 	}
@@ -700,7 +700,7 @@ func (s *Service) endPass(cp *copyOf, p *passFile, readToEnd bool) {
 	}
 	if err != nil {
 		_ = p.file.Discard()
-		s.logger.Warn("Writing the failed-log copy of a log on the worker's disk failed; an attempt that fails goes without it",
+		s.logger.Warn("Writing the failed-log copy of a log in the worker's file folder failed; an attempt that fails goes without it",
 			"location", s.bucket.Location(cp.key), "error", err)
 		return
 	}

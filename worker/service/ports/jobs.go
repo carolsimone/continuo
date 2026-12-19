@@ -154,10 +154,9 @@ type Fetched struct {
 	Stamp string
 }
 
-// FileCache keeps, on the worker's disk, the inputs that never change, each
-// under its recipe's cache key, within a size limit that the copies being
-// written count against too. It is safe for
-// concurrent use.
+// FileCache keeps, in the worker's file folder, the inputs that never change,
+// each under its recipe's cache key, within a size limit that the copies
+// being written count against too. It is safe for concurrent use.
 type FileCache interface {
 	// Open returns the copy kept under key, with its version; ok is false
 	// when none is kept. The body can be read again from its start, and keeps
@@ -179,7 +178,7 @@ type FileCache interface {
 type Buffers interface {
 	// Buffer reads body, size bytes, and returns it, read from its start: a
 	// small body held in memory, a larger one written into a file of its own
-	// on the worker's disk, whose room within the bytes the buffers on disk
+	// in the worker's file folder, whose room within the bytes the buffers there
 	// may hold is reserved before the first byte and given back once it is
 	// closed. A body larger than limit, or than all of those bytes, is
 	// ErrTooLarge; one the buffers open now leave no room for is
@@ -209,11 +208,11 @@ var ErrTooLargeToKeep = errors.New("the file is larger than the cache's limit")
 var ErrNoRoomNow = errors.New("no room in the cache while other copies are written")
 
 // ErrNoBufferRoomNow is the error, wrapped, of an input the inputs buffered
-// now leave no room for on the worker's disk: trying again once one of them
-// is closed may pass.
+// now leave no room for in the worker's file folder: trying again once one of
+// them is closed may pass.
 var ErrNoBufferRoomNow = errors.New("no room to buffer the input while other inputs are buffered")
 
-// OutputSpool holds, on the worker's disk, the outputs a stage-out step
+// OutputSpool holds, in the worker's file folder, the outputs a stage-out step
 // staged out, until the worker handed them to execution-controller. It is
 // safe for concurrent use.
 type OutputSpool interface {

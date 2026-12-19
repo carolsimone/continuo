@@ -131,7 +131,7 @@ func (s *store) DeliverOutput(_ context.Context, att, file string, body io.Reade
 	return "s3://continuo/" + att + "/" + file, "", nil
 }
 
-// memCache is the worker's disk cache, in memory.
+// memCache is the worker's file cache, in memory.
 type memCache struct {
 	mu    sync.Mutex
 	files map[string][]byte
@@ -252,7 +252,7 @@ type fixture struct {
 	cache  *memCache
 	spool  *memSpool
 	stamps *stamp.Keyring
-	// buffers are the worker's disk buffers of inputs it checks before it
+	// buffers are the worker's buffers of inputs it checks before it
 	// serves them, in a folder of the test's.
 	buffers ports.Buffers
 	expiry  time.Time

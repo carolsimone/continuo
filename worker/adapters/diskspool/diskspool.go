@@ -1,4 +1,4 @@
-// Package diskspool keeps, on the worker's own disk, the copy of a log the
+// Package diskspool keeps, in the worker's file folder, the copy of a log the
 // customer's bucket could not take (ports.LogSpool). A copy is written as
 // <key>.partial under the spool's folder and renamed to <key> once complete,
 // so a worker that stopped while it wrote one leaves only a .partial file,
@@ -53,11 +53,11 @@ func (s *Spool) Create(key string) (ports.SpoolFile, error) {
 		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return nil, fmt.Errorf("create the folder of the disk copy of %s: %w", key, err)
+		return nil, fmt.Errorf("create the folder of the copy of %s: %w", key, err)
 	}
 	f, err := os.OpenFile(p+partial, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // G304: a path under the spool's own folder, checked by pathOf.
 	if err != nil {
-		return nil, fmt.Errorf("create the disk copy of %s: %w", key, err)
+		return nil, fmt.Errorf("create the copy of %s: %w", key, err)
 	}
 	return &file{f: f, path: p}, nil
 }
@@ -70,10 +70,10 @@ func (s *Spool) Open(key string) (io.ReadCloser, error) {
 	}
 	f, err := os.Open(p) //nolint:gosec // G304: a path under the spool's own folder, checked by pathOf.
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("open the disk copy of %s: %w", key, ports.ErrLogNotFound)
+		return nil, fmt.Errorf("open the copy of %s: %w", key, ports.ErrLogNotFound)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open the disk copy of %s: %w", key, err)
+		return nil, fmt.Errorf("open the copy of %s: %w", key, err)
 	}
 	return f, nil
 }
@@ -86,7 +86,7 @@ func (s *Spool) Remove(key string) error {
 	}
 	for _, f := range []string{p, p + partial} {
 		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove the disk copy of %s: %w", key, err)
+			return fmt.Errorf("remove the copy of %s: %w", key, err)
 		}
 	}
 	return nil
@@ -113,7 +113,7 @@ func (s *Spool) Complete() ([]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list the disk copies of logs in %s: %w", s.dir, err)
+		return nil, fmt.Errorf("list the copies of logs in %s: %w", s.dir, err)
 	}
 	slices.Sort(keys)
 	return keys, nil
@@ -130,10 +130,10 @@ func (w *file) Write(p []byte) (int, error) { return w.f.Write(p) }
 func (w *file) Complete() error {
 	if err := w.f.Close(); err != nil {
 		_ = os.Remove(w.path + partial)
-		return fmt.Errorf("close the disk copy %s: %w", w.path, err)
+		return fmt.Errorf("close the copy %s: %w", w.path, err)
 	}
 	if err := os.Rename(w.path+partial, w.path); err != nil {
-		return fmt.Errorf("keep the disk copy %s: %w", w.path, err)
+		return fmt.Errorf("keep the copy %s: %w", w.path, err)
 	}
 	return nil
 }
@@ -141,7 +141,7 @@ func (w *file) Complete() error {
 func (w *file) Discard() error {
 	_ = w.f.Close()
 	if err := os.Remove(w.path + partial); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("discard the disk copy %s: %w", w.path, err)
+		return fmt.Errorf("discard the copy %s: %w", w.path, err)
 	}
 	return nil
 }

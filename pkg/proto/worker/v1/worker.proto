@@ -546,7 +546,7 @@ message Exit {
   // it; empty when no container of the attempt started.
   string customer_log = 16;
   // True once that copy is complete in the bucket; false while the worker
-  // still holds some of it on its own disk, or lost some of it.
+  // still holds some of it in a log backup, or lost some of it.
   bool customer_log_complete = 17;
 }
 
