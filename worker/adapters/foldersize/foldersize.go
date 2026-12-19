@@ -60,7 +60,7 @@ func (f *Folder) Measure(ctx context.Context) (map[string]int64, error) {
 
 // onDisk is the bytes the regular files at path, a file or a folder, take on
 // the disk; skipUnreadable leaves out a folder under path the worker may not
-// read, where it would fail.
+// read or enter, where it would fail.
 func onDisk(ctx context.Context, path string, skipUnreadable bool) (int64, error) {
 	var total int64
 	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
@@ -81,7 +81,9 @@ func onDisk(ctx context.Context, path string, skipUnreadable bool) (int64, error
 		}
 		info, err := d.Info()
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
+			// A file the worker may not stat lies in a folder it may list
+			// but not enter, which skipUnreadable leaves out too.
+			if errors.Is(err, fs.ErrNotExist) || (skipUnreadable && errors.Is(err, fs.ErrPermission)) {
 				return nil
 			}
 			return fmt.Errorf("measure %s: %w", p, err)

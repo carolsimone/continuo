@@ -244,7 +244,7 @@ func TestAFullFolderSignalsEachChangeOfItsProblem(t *testing.T) {
 	r.folder.Put("outputs/b.tar", share(96))
 	r.folder.Delete("logs/a.log")
 	require.Eventually(t, func() bool { return strings.Contains(r.s.Result().Problem, "(96%), most in outputs") }, wait, time.Millisecond)
-	r.changed(t, "the largest part changed")
+	r.changed(t, "the share and the largest part changed")
 }
 
 // share is the bytes that hold p percent of the limit, rounded up, so the

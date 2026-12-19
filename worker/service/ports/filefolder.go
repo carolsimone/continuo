@@ -15,7 +15,7 @@ type FileFolder interface {
 	// part, and any other file in filefolder.Other. It counts every file the
 	// folder holds, the ones a worker that stopped left there included, and
 	// leaves out a file removed while it measures and a folder outside the
-	// worker's own parts that the worker may not read.
+	// worker's own parts that the worker may not read or enter.
 	Measure(ctx context.Context) (map[string]int64, error)
 }
 

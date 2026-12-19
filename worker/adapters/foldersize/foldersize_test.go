@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/carolsimone/continuo/worker/adapters/foldersize"
@@ -66,6 +67,11 @@ func TestAFolderTheWorkerMayNotReadFailsTheMeasureOnlyInItsOwnParts(t *testing.T
 	assert.GreaterOrEqual(t, got[filefolder.Logs], int64(10_000))
 	assert.GreaterOrEqual(t, got[filefolder.Other], int64(20_000), "the files of other the worker may read count")
 
+	require.NoError(t, os.Chmod(locked, 0o400))
+	got, err = foldersize.New(root).Measure(context.Background())
+	require.NoError(t, err, "a folder the worker may list but not enter is left out too")
+	assert.GreaterOrEqual(t, got[filefolder.Other], int64(20_000))
+
 	require.NoError(t, unlock(locked))
 	own := filepath.Join(root, "logs")
 	require.NoError(t, os.Chmod(own, 0))
@@ -77,4 +83,33 @@ func TestAFolderTheWorkerMayNotReadFailsTheMeasureOnlyInItsOwnParts(t *testing.T
 // unlock lets the worker list and enter folder again.
 func unlock(folder string) error {
 	return os.Chmod(folder, 0o700) //nolint:gosec // G302: a folder needs its execute bit to be entered
+}
+
+// endsAfter is a context whose Err reports it ended after its first n calls,
+// so a test ends a measure in the middle of its walk.
+type endsAfter struct {
+	context.Context
+	n     int
+	calls int
+}
+
+func (c *endsAfter) Err() error {
+	c.calls++
+	if c.calls > c.n {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A measure whose context ends while it walks stops at the next entry and
+// fails with the context's error.
+func TestAMeasureStopsWhenItsContextEndsWhileItWalks(t *testing.T) {
+	root := t.TempDir()
+	for i := range 20 {
+		write(t, root, filepath.Join("logs", "job-1", strconv.Itoa(i)+".log"), 10)
+	}
+	ctx := &endsAfter{Context: context.Background(), n: 3}
+	_, err := foldersize.New(root).Measure(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Less(t, ctx.calls, 10, "the walk stopped at the entry after the context ended")
 }

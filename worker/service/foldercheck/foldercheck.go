@@ -140,7 +140,7 @@ func (s *Service) measure(ctx context.Context, asked bool) {
 	}
 
 	s.mu.Lock()
-	before, was := s.state, s.result
+	stateBefore, resultBefore := s.state, s.result
 	switch {
 	case err != nil:
 		s.state = unmeasurable
@@ -152,13 +152,13 @@ func (s *Service) measure(ctx context.Context, asked bool) {
 		s.full, s.state = false, hasRoom
 		s.result = checks.Pass(model.WorkerCheckFileFolder, now)
 	}
-	after, got := s.state, s.result
+	stateAfter, resultAfter := s.state, s.result
 	s.mu.Unlock()
 
-	if after != before {
-		s.log(before, after, got.Problem, u)
+	if stateAfter != stateBefore {
+		s.log(stateBefore, stateAfter, resultAfter.Problem, u)
 	}
-	if asked || got.Passed != was.Passed || got.Problem != was.Problem {
+	if asked || resultAfter.Passed != resultBefore.Passed || resultAfter.Problem != resultBefore.Problem {
 		select {
 		case s.changed <- struct{}{}:
 		default:

@@ -27,7 +27,7 @@ type Folder struct {
 	Write func(t *testing.T, path string, size int)
 	// Remove deletes the file at path.
 	Remove func(t *testing.T, path string)
-	// Break makes the folder one that cannot be read: its root is gone.
+	// Break makes the folder one that cannot be read.
 	Break func(t *testing.T)
 }
 
@@ -128,7 +128,9 @@ func within(t *testing.T, got int64, length int, what string) {
 }
 
 // Fake is a file folder in memory: each file is its length. Fail makes its
-// next measures fail.
+// next measures fail. It holds no permissions, so the rule on a folder the
+// worker may not read holds for the disk adapter alone, which its own tests
+// check.
 type Fake struct {
 	mu    sync.Mutex
 	files map[string]int64
@@ -195,5 +197,5 @@ func FakeFolder(left map[string]int) Folder {
 	return Folder{FileFolder: f,
 		Write:  func(_ *testing.T, path string, size int) { f.Put(path, int64(size)) },
 		Remove: func(_ *testing.T, path string) { f.Delete(path) },
-		Break:  func(*testing.T) { f.Fail(errors.New("read the file folder: no such file or directory")) }}
+		Break:  func(*testing.T) { f.Fail(errors.New("the folder cannot be read")) }}
 }
