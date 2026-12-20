@@ -74,6 +74,7 @@ func TestALoudLogGoesThroughOneFollow(t *testing.T) {
 	assert.Equal(t, uint64(len(log)), full.Printed.Bytes)
 	assert.Equal(t, `{"status":"error"}`, full.Printed.ResultBlock)
 	assert.True(t, strings.HasSuffix(full.Printed.LastLines, "\nRuntime Error in model loud_model: the shout stopped"))
+	assert.False(t, r.spool.Holds(key), "the log backup leaves the file folder once the bucket landed the log")
 
 	copied := r.failedCopy(t, "dbt-job")
 	assert.Equal(t, 5, strings.Count(copied, "@acme.de"), "the failed-log copy holds 5 rows of the row dump")
@@ -81,16 +82,18 @@ func TestALoudLogGoesThroughOneFollow(t *testing.T) {
 	assert.True(t, strings.HasSuffix(copied, validationresult.SentinelBegin+"\n"+`{"status":"error"}`+"\n"+validationresult.SentinelEnd+"\n"))
 }
 
-// A follow the bucket refused starts again from the first byte onto the
-// worker's file folder, and its pass starts again with it: the record's facts
-// and the failed-log copy hold each byte of the log once.
-func TestAFollowThatStartsAgainStartsItsPassAgain(t *testing.T) {
+// A follow the bucket refused goes on, and so does its pass: the log rotates
+// after the refusal, so a read opened again would get only the newest file,
+// and the record's facts and the failed-log copy hold each byte of the log
+// once, those before the rotation too.
+func TestARefusalKeepsTheFollowAndItsPass(t *testing.T) {
 	r := newRig(t)
 	r.run(t)
 	r.logs.Write(pod, "dbt-job", "first line\n")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
 	require.Eventually(t, func() bool { return r.bucket.Writing(key) > 0 }, wait, time.Millisecond)
 	r.bucket.Break(errors.New("SlowDown"))
+	r.logs.Rotate(pod, "dbt-job")
 	r.logs.Write(pod, "dbt-job", "last line\n")
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
@@ -102,10 +105,102 @@ func TestAFollowThatStartsAgainStartsItsPassAgain(t *testing.T) {
 	assert.Equal(t, "first line\nlast line\n", r.failedCopy(t, "dbt-job"))
 }
 
+// A log backup the worker's file folder refuses leaves the upload going on,
+// whether the folder refuses it from its first byte or midway: the bucket
+// lands the whole log, complete, the folder holds nothing of it, and the
+// worker logs that the log goes on without a log backup.
+func TestALogBackupTheFolderRefusesLeavesTheUpload(t *testing.T) {
+	for name, midway := range map[string]bool{"from its first byte": false, "midway": true} {
+		t.Run(name, func(t *testing.T) {
+			spool := spooltest.NewFake()
+			if !midway {
+				spool.Break(errors.New("no space left on device"))
+			}
+			r := newRigWith(t, spool, spooltest.NewFake())
+			r.logs.Write(pod, "dbt-job", "first line\n")
+			r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+			require.Eventually(t, func() bool { return r.bucket.Writing(key) > 0 }, wait, time.Millisecond)
+			if midway {
+				spool.Break(errors.New("no space left on device"))
+			}
+			r.logs.Write(pod, "dbt-job", "last line\n")
+			r.logs.Close(pod, "dbt-job")
+			r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+
+			full := r.copied(t, "dbt-job")
+			assert.True(t, full.Complete)
+			obj, _ := r.bucket.Object(key)
+			assert.Equal(t, "first line\nlast line\n", obj)
+			assert.False(t, spool.Holds(key))
+			logged := r.logged.String()
+			assert.Contains(t, logged, "refused a log's log backup; the log goes on to the customer's bucket without one")
+			assert.NotContains(t, logged, "level=ERROR")
+		})
+	}
+}
+
+// A bucket that refuses a write midway and a file folder that refuses the log
+// backup lose the log: the record says the bucket does not hold it whole, the
+// worker logs why, naming the log's address, and the facts and the
+// failed-log copy are the one pass's, which read the log once, to its end,
+// through a rotation after the refusal.
+func TestABucketAndAFolderThatRefuseTheLogLeaveTheRecordsFacts(t *testing.T) {
+	spool := spooltest.NewFake()
+	spool.Break(errors.New("no space left on device"))
+	r := newRigWith(t, spool, spooltest.NewFake())
+	r.logs.Write(pod, "dbt-job", "Running\n")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) > 0 }, wait, time.Millisecond)
+	r.bucket.Break(errors.New("AccessDenied"))
+	r.logs.Rotate(pod, "dbt-job")
+	r.logs.Write(pod, "dbt-job", "Database Error: boom\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
+
+	full := r.copied(t, "dbt-job")
+	assert.False(t, full.Complete, "neither the bucket nor the file folder holds the full log")
+	assert.True(t, full.ReadToEnd)
+	assert.Equal(t, "Running\nDatabase Error: boom", full.Printed.LastLines)
+	assert.Equal(t, uint64(len("Running\nDatabase Error: boom\n")), full.Printed.Bytes)
+	assert.Equal(t, "Running\nDatabase Error: boom\n", r.failedCopy(t, "dbt-job"))
+	_, inBucket := r.bucket.Object(key)
+	assert.False(t, inBucket)
+	assert.False(t, spool.Holds(key))
+	logged := r.logged.String()
+	assert.Contains(t, logged, "level=ERROR")
+	assert.Contains(t, logged, "both refused a log; it is lost")
+	assert.Contains(t, logged, "location=s3://acme-logs/continuo/"+key)
+	assert.Contains(t, logged, "AccessDenied")
+	assert.Contains(t, logged, "no space left on device")
+}
+
+// A log the bucket refuses to land, whose log backup the file folder refuses
+// to complete, is lost: the record says the bucket does not hold it whole,
+// and the worker logs why, naming the log's address.
+func TestALogBackupTheFolderRefusesToCompleteLosesALogTheBucketRefused(t *testing.T) {
+	r := newRig(t)
+	r.bucket.Stall()
+	r.logs.Write(pod, "dbt-job", "Database Error: boom\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
+	require.True(t, r.passed(t, "dbt-job").ReadToEnd, "the follow read the log whole")
+	r.spool.Break(errors.New("no space left on device"))
+	r.bucket.Break(errors.New("InternalError"))
+	r.bucket.Unstall()
+
+	full := r.copied(t, "dbt-job")
+	assert.False(t, full.Complete)
+	assert.Equal(t, "Database Error: boom", full.Printed.LastLines)
+	assert.False(t, r.spool.Holds(key))
+	logged := r.logged.String()
+	assert.Contains(t, logged, "both refused a log; it is lost")
+	assert.Contains(t, logged, "location=s3://acme-logs/continuo/"+key)
+}
+
 // A failed-log copy the worker's file folder refuses leaves the record's
 // facts: the pass still gives them, and the attempt goes without its
 // failed-log copy.
-func TestAFailedCopyTheDiskRefusesLeavesTheRecordsFacts(t *testing.T) {
+func TestAFailedCopyTheFolderRefusesLeavesTheRecordsFacts(t *testing.T) {
 	failed := spooltest.NewFake()
 	failed.Break(errors.New("no space left on device"))
 	r := newRigOn(t, failed)
@@ -144,10 +239,10 @@ func TestFailedCopiesAreDeletedAtStartAndOnceReleased(t *testing.T) {
 	assert.ErrorIs(t, err, ports.ErrLogNotFound)
 }
 
-// A bucket that refuses the log and a disk that refuses to keep it leave the
-// record its facts: the pass still reads the log to its end, and writes its
-// failed-log copy.
-func TestABucketAndADiskThatRefuseTheLogLeaveTheRecordsFacts(t *testing.T) {
+// A bucket and a file folder that refuse the log from its first byte leave
+// the record its facts too: the pass reads the log once, to its end, and
+// writes its failed-log copy, and the worker logs that the log is lost.
+func TestABucketAndAFolderThatRefuseTheLogFromItsStartLeaveTheRecordsFacts(t *testing.T) {
 	r := newRig(t)
 	r.bucket.Break(errors.New("AccessDenied"))
 	r.spool.Break(errors.New("no space left on device"))
@@ -156,11 +251,13 @@ func TestABucketAndADiskThatRefuseTheLogLeaveTheRecordsFacts(t *testing.T) {
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
 
 	full := r.copied(t, "dbt-job")
-	assert.False(t, full.Complete, "neither the bucket nor the disk holds the full log")
+	assert.False(t, full.Complete, "neither the bucket nor the file folder holds the full log")
 	assert.True(t, full.ReadToEnd)
 	assert.Equal(t, "Running\nDatabase Error: boom", full.Printed.LastLines)
 	assert.Equal(t, uint64(len("Running\nDatabase Error: boom\n")), full.Printed.Bytes)
 	assert.Equal(t, "Running\nDatabase Error: boom\n", r.failedCopy(t, "dbt-job"))
+	assert.NotContains(t, r.logged.String(), "without one", "the log is lost, not on its way to the bucket")
+	assert.Contains(t, r.logged.String(), "both refused a log; it is lost")
 }
 
 // A pass that ended gives its facts whenever they are asked for, also once

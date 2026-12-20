@@ -214,9 +214,10 @@ func main() {
 		os.Exit(1)
 	}
 	// The customer's bucket: every container's full log goes there as the
-	// container prints it, and while the bucket cannot be written the worker
-	// keeps a log backup in its file folder, is not ready (start-up check 6, which
-	// runs again every minute), and /ready lists the check.
+	// container prints it, with a log backup in the worker's file folder until
+	// the bucket holds it; while the bucket cannot be written the log backups
+	// wait for it, the worker is not ready (start-up check 6, which runs again
+	// every minute), and /ready lists the check.
 	store, err := objectstore.New(ctx, cfg.LogStore)
 	if err != nil {
 		logger.Error("Failed to build the client of the customer's bucket", "bucket", cfg.LogStore.Bucket, "error", err)

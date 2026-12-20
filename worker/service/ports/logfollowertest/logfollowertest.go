@@ -11,8 +11,9 @@ import (
 )
 
 // Fake plays Kubernetes's container logs. Each log grows as a test
-// writes to it; FollowLog returns a reader from its first byte that blocks
-// for more until the log is closed, as kubelet's follow does. The real
+// writes to it; FollowLog returns a reader from the first byte of the log's
+// newest file that blocks for more until the log is closed, as kubelet's
+// follow does, and reads on through a rotation (Rotate). The real
 // adapter (k8sjobs) cannot run in a test: the API-server harness has no
 // kubelet to serve a log.
 type Fake struct {
@@ -23,10 +24,13 @@ type Fake struct {
 }
 
 type followedLog struct {
+	// data is every byte the container printed, and start where the log's
+	// newest file starts: a reader opened now starts there.
 	data   []byte
+	start  int
 	closed bool
 	// cutAt, when set, ends the next reader with io.EOF once it has read
-	// that many bytes, while the container still runs.
+	// that many bytes from where it started, while the container still runs.
 	cutAt int
 	gone  bool
 	// eofWithData makes a reader of the closed log return its last bytes
@@ -91,7 +95,10 @@ func (l *Fake) FollowLog(ctx context.Context, pod, container string) (io.ReadClo
 		return nil, ports.ErrLogGone
 	}
 	l.opened[pod+"/"+container]++
-	r := &reader{logs: l, log: lg, cutAt: lg.cutAt}
+	r := &reader{logs: l, log: lg, pos: lg.start}
+	if lg.cutAt > 0 {
+		r.cutAt = lg.start + lg.cutAt
+	}
 	lg.cutAt = 0
 	stop := context.AfterFunc(ctx, func() {
 		l.mu.Lock()
@@ -104,8 +111,10 @@ func (l *Fake) FollowLog(ctx context.Context, pod, container string) (io.ReadClo
 }
 
 type reader struct {
-	logs  *Fake
-	log   *followedLog
+	logs *Fake
+	log  *followedLog
+	// pos is the next byte the reader reads, and cutAt, when set, the byte
+	// it ends at with io.EOF; both count from the log's first byte.
 	pos   int
 	cutAt int
 	done  bool
@@ -166,19 +175,22 @@ func (l *Fake) EOFWithData(pod, container string) {
 	l.log(pod, container).eofWithData = true
 }
 
-// Bytes returns what the pod's container printed so far.
+// Bytes returns every byte the pod's container printed so far, the part a
+// rotation moved away included.
 func (l *Fake) Bytes(pod, container string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return string(l.log(pod, container).data)
 }
 
-// Rotate replaces what the pod's container printed with data, as Kubernetes
-// does when it rotates a container's log and serves only its newest file: a
-// reader opened after it reads data.
-func (l *Fake) Rotate(pod, container, data string) {
+// Rotate moves what the pod's container printed so far to an older file, as
+// Kubernetes does once a container's log passes its rotation size: a reader
+// that is open reads on through it, as kubelet's follow does, while a reader
+// opened after it gets only the bytes printed since, as Kubernetes serves
+// only a log's newest file.
+func (l *Fake) Rotate(pod, container string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.log(pod, container).data = []byte(data)
-	l.changed.Broadcast()
+	lg := l.log(pod, container)
+	lg.start = len(lg.data)
 }

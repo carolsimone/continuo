@@ -42,24 +42,26 @@ type LogUpload interface {
 }
 
 // ErrLogNotFound is the error, wrapped, of a log the bucket or the worker's
-// disk does not hold.
+// file folder does not hold.
 var ErrLogNotFound = errors.New("the log is not found")
 
 // LogSpool is a folder of logs in the worker's file folder. The worker keeps
-// two: the log backups the customer's bucket cannot take yet, until it can,
-// and the failed-log copy of each log it follows, until the attempt's exit
-// record is sealed. Its keys are the bucket's.
+// two: the log backup of each log it follows, written from the log's first
+// byte as the follow reads it and kept until the customer's bucket holds the
+// log, and the failed-log copy of each log it follows, until the attempt's
+// exit record is sealed. Its keys are the bucket's.
 type LogSpool interface {
-	// Create starts the copy of the log at key, replacing any copy the
-	// disk holds of it.
+	// Create starts the copy of the log at key, which replaces any copy the
+	// folder holds of it once complete.
 	Create(key string) (SpoolFile, error)
 	// Open opens the complete copy of the log at key; ErrLogNotFound,
-	// wrapped, when the disk holds none.
+	// wrapped, when the folder holds none.
 	Open(key string) (io.ReadCloser, error)
-	// Remove deletes the copy of the log at key, complete or not; one
-	// that is gone is no error.
+	// Remove deletes the complete copy of the log at key; one that is gone
+	// is no error, and a new copy of the key that is still written is left
+	// to its writer, which completes or discards it.
 	Remove(key string) error
-	// Complete lists the keys of the complete copies the disk holds, and
+	// Complete lists the keys of the complete copies the folder holds, and
 	// removes every copy left incomplete, which a worker that stopped while it
 	// wrote one leaves behind.
 	Complete() ([]string, error)
@@ -77,6 +79,9 @@ type SpoolFile interface {
 // into the customer's bucket as the container prints it, in one pass over
 // the log that also finds what the exit record carries of it
 // (attempt.Printed) and writes its failed-log copy in the worker's file folder.
+// The follow writes each log into its log backup in the file folder too,
+// which is deleted once the bucket holds the log, so a log the bucket refuses
+// goes to it later from there and is never read a second time.
 type LogCopies interface {
 	// Seen hands over what a read of the attempt's Job showed: every
 	// container of the recipe that started, the worker's own stage steps
@@ -89,7 +94,8 @@ type LogCopies interface {
 	Passed(ctx context.Context, attemptID, container string) FullLog
 	// Copied waits until the pass over the log of the attempt's container
 	// ended and the bucket holds its full log, or ctx ends, and returns what
-	// the pass found and whether the bucket holds the full log whole.
+	// the pass found and whether the bucket holds the full log whole: the
+	// follow read the log to its end, and the bucket holds every byte it read.
 	Copied(ctx context.Context, attemptID, container string) FullLog
 	// PassOver runs a pass over log, the log of a container of the
 	// attempt's Job that the worker does not follow (a stage step's), to
@@ -99,7 +105,7 @@ type LogCopies interface {
 	PassOver(ctx context.Context, attemptID, job, container string, log io.Reader) FullLog
 	// OpenFailedCopy opens the failed-log copy the pass over the log of the
 	// attempt's container wrote in the worker's file folder; ErrLogNotFound,
-	// wrapped, when the disk holds none.
+	// wrapped, when the file folder holds none.
 	OpenFailedCopy(attemptID, container string) (io.ReadCloser, error)
 	// Release forgets the attempt once its record is sealed and deletes
 	// its failed-log copies; a log backup still in the worker's file
@@ -112,7 +118,8 @@ type FullLog struct {
 	// Location is the full log's address in the customer's bucket, empty for
 	// a container that has no pass.
 	Location string
-	// Complete is whether the bucket holds the full log whole.
+	// Complete is whether the bucket holds the full log whole: the follow
+	// read the log to its end, and the bucket holds every byte it read.
 	Complete bool
 	// ReadToEnd is whether the pass read the log to its end: false for a log
 	// that was gone or rotated before it was read, or whose pass did not end

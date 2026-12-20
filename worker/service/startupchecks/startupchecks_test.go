@@ -198,12 +198,19 @@ func TestACreatorThatCannotBuildLeavesTheOtherLoginsToTheReach(t *testing.T) {
 	assert.Equal(t, "the login of crm (warehouse) cannot build a table in the worker's candidate schema "+
 		checks.Warehouse{Tenant: "acme", WorkerID: "w"}.Schema()+": permission denied for database warehouse; "+
 		"whether the logins share the candidate schemas is not checked until the login of crm (warehouse) builds the first table", warehouse.Problem)
+	// The other checks run beside the warehouse check, so their Jobs may end
+	// after its last one: only the warehouse Jobs keep an order.
+	var lastWarehouseJob string
 	for _, ran := range r.jobs.Ran() {
-		if strings.HasPrefix(ran.Job.Kind, "warehouse-") && ran.Job.Kind != "warehouse-create" && ran.Job.Kind != "warehouse-drop" {
+		if !strings.HasPrefix(ran.Job.Kind, "warehouse-") {
+			continue
+		}
+		lastWarehouseJob = ran.Job.Kind
+		if ran.Job.Kind != "warehouse-create" && ran.Job.Kind != "warehouse-drop" {
 			assert.NotEqual(t, "read", ran.Main().Name, "with no table built, %s only reaches", ran.Job.Kind)
 		}
 	}
-	assert.Equal(t, "warehouse-drop", r.jobs.Ran()[len(r.jobs.Ran())-1].Job.Kind, "the schema is dropped after a failed build too")
+	assert.Equal(t, "warehouse-drop", lastWarehouseJob, "the schema is dropped after a failed build too")
 }
 
 func TestAKubernetesThatDoesNotAnswerFailsTheChecksThatAskIt(t *testing.T) {

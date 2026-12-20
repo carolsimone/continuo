@@ -26,7 +26,8 @@ const (
 	Buffers = "buffers"
 	// Outputs holds the outputs the worker holds until it hands them on.
 	Outputs = "outputs"
-	// Logs holds the log backups the customer's bucket has not taken yet.
+	// Logs holds the log backup of each log the worker follows, from the
+	// log's first byte until the customer's bucket holds the log.
 	Logs = "logs"
 	// FailedLogs holds the failed-log copy of each log the worker follows,
 	// until its attempt's exit record is sealed.

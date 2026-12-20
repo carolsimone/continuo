@@ -720,16 +720,19 @@ worker:
     streams: 8
     # The size limit of the worker's file folder, an emptyDir that holds the
     # copies, the buffered inputs, the outputs waiting to be handed on, the
-    # log backups the customer's bucket has not taken and, until each
+    # log backup of each container log the worker follows, from its first
+    # byte until the customer's bucket holds the log, and, until each
     # attempt's exit record is sealed, the failed-log copy of each container
-    # log the worker reads (about the size of the log): larger than cacheBytes
-    # and bufferBytes together (the copies kept and the ones being written
-    # stay within the one, the buffers within the other) by room for the
-    # outputs, the logs and a replaced copy a pod still reads, or Kubernetes
-    # evicts the worker when the folder outgrows it. A whole number of Ki, Mi,
-    # Gi or Ti above zero. The worker gets it too (WORKER_FILE_DIR_SIZE_LIMIT)
-    # and measures the folder against it every 15 seconds: from 90% of it the
-    # worker takes no new Run, until the folder holds less than 75%.
+    # log the worker reads (each about the size of the log): larger than
+    # cacheBytes and bufferBytes together (the copies kept and the ones being
+    # written stay within the one, the buffers within the other) by room for
+    # the outputs, the logs of the containers that run at once and those the
+    # bucket has not taken, and a replaced copy a pod still reads, or
+    # Kubernetes evicts the worker when the folder outgrows it. A whole number
+    # of Ki, Mi, Gi or Ti above zero. The worker gets it too
+    # (WORKER_FILE_DIR_SIZE_LIMIT) and measures the folder against it every 15
+    # seconds: from 90% of it the worker takes no new Run, until the folder
+    # holds less than 75%.
     diskSizeLimit: 6Gi
   # The worker's rules for the recipe of each Job execution-controller hands it
   # (docs/arch/components/worker.md, "Attempts"). A recipe that breaks one is
@@ -926,10 +929,12 @@ worker:
   # its Jobs run there, already masked, as the container prints it, and reads
   # a log from there when someone opens one continuo keeps no copy of (a
   # succeeded attempt's). continuo itself keeps only a failed attempt's log,
-  # with long runs of printed rows cut to their first 5 rows. While the bucket
-  # cannot be written, the worker keeps a log backup in its file folder
-  # (worker.files.diskSizeLimit), is not ready and takes no new Run,
-  # naming the problem; it checks the bucket again every minute. Set a
+  # with long runs of printed rows cut to their first 5 rows. The worker
+  # writes each log into a log backup in its file folder too
+  # (worker.files.diskSizeLimit), until the bucket holds the log. While the
+  # bucket cannot be written, the log backups wait there for it, and the
+  # worker is not ready and takes no new Run, naming the problem; it checks
+  # the bucket again every minute. Set a
   # lifecycle rule on the bucket that ends incomplete multipart uploads: a
   # worker that stops while it writes a log leaves one.
   logBucket:

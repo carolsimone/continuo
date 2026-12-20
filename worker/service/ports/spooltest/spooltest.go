@@ -1,6 +1,6 @@
-// Package spooltest holds the contract of ports.LogSpool, which the worker's
-// disk adapter keeps (adapters/diskspool), and Fake, a disk in memory, which
-// keeps it too.
+// Package spooltest holds the contract of ports.LogSpool, which the adapter of
+// the worker's file folder keeps (adapters/diskspool), and Fake, a folder in
+// memory, which keeps it too.
 package spooltest
 
 import (
@@ -21,7 +21,8 @@ import (
 // ports.LogSpool shares: a copy opens only once complete, a discarded copy
 // leaves nothing, Complete lists the complete copies and removes the
 // incomplete ones, a new copy replaces the old one, and Remove deletes a
-// copy, a missing one being no error.
+// complete copy, a missing one being no error, and leaves a new copy of the
+// key that is still written.
 func RunContract(t *testing.T, newSpool func(t *testing.T) ports.LogSpool) {
 	t.Run("a copy opens once complete", func(t *testing.T) {
 		s := newSpool(t)
@@ -84,6 +85,23 @@ func RunContract(t *testing.T, newSpool func(t *testing.T) ports.LogSpool) {
 		assert.ErrorIs(t, err, ports.ErrLogNotFound)
 		assert.NoError(t, s.Remove("job-1/a-1/dbt-job.log"))
 	})
+	t.Run("Remove leaves a new copy of the key that is still written", func(t *testing.T) {
+		s := newSpool(t)
+		old, err := s.Create("job-1/a-1/dbt-job.log")
+		require.NoError(t, err)
+		_, err = old.Write([]byte("old"))
+		require.NoError(t, err)
+		require.NoError(t, old.Complete())
+		writing, err := s.Create("job-1/a-1/dbt-job.log")
+		require.NoError(t, err)
+		_, err = writing.Write([]byte("new "))
+		require.NoError(t, err)
+		require.NoError(t, s.Remove("job-1/a-1/dbt-job.log"))
+		_, err = writing.Write([]byte("copy"))
+		require.NoError(t, err)
+		require.NoError(t, writing.Complete())
+		assert.Equal(t, "new copy", read(t, s, "job-1/a-1/dbt-job.log"))
+	})
 }
 
 func read(t *testing.T, s ports.LogSpool, key string) string {
@@ -107,7 +125,9 @@ type Fake struct {
 	broken   error
 }
 
-// Break makes every Create and every write of a copy fail with err.
+// Break makes every Create, every write and every Complete of a copy fail
+// with err; a copy whose Complete failed is not complete, and Discard deletes
+// what is left of it.
 func (f *Fake) Break(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -159,7 +179,6 @@ func (f *Fake) Remove(key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.complete, key)
-	delete(f.partial, key)
 	return nil
 }
 
@@ -199,6 +218,9 @@ func (w *fakeFile) Complete() error {
 	defer w.f.mu.Unlock()
 	if w.f.partial[w.key] != w {
 		return errors.New("the copy is no longer written")
+	}
+	if w.f.broken != nil {
+		return w.f.broken
 	}
 	delete(w.f.partial, w.key)
 	w.f.complete[w.key] = bytes.Clone(w.buf.Bytes())
