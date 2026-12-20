@@ -3,8 +3,6 @@ import threading
 import time
 from types import SimpleNamespace
 
-import socket
-
 import pytest
 
 from adapters.health.server import HealthServer, bind_health_server, start_health_server
@@ -121,14 +119,12 @@ def test_a_bound_server_reports_not_ready_until_it_watches_a_consumer():
 
 
 def test_bind_health_server_refuses_a_taken_port():
-    taken = socket.socket()
-    taken.bind(("0.0.0.0", 0))
-    taken.listen()
+    holder = bind_health_server(0)
     try:
         with pytest.raises(OSError):
-            bind_health_server(taken.getsockname()[1])
+            bind_health_server(holder.server_address[1])
     finally:
-        taken.close()
+        holder.server_close()
 
 
 def test_start_health_server_serves_on_the_port_bind_health_server_bound():
