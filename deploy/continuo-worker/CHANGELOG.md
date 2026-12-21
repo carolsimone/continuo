@@ -10,6 +10,10 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- A Job that reads a file starts its main container sooner. The worker's `stage-in` step tries a blocked connection to the worker's file port again after 100 milliseconds instead of after 1 second and then 2, gives a silent network at most 500 milliseconds to open a connection (doubled each time, up to 5 seconds) and gives up on a file after 15 seconds without a connection; the `stage-out` step does the same. A new pod's first connections are blocked until the cluster's network knows the pod's address, which Kubernetes before 1.36 publishes only once the first container runs, so `stage-in` now runs right after `mask-setup` instead of before it. A Job whose required input is missing fails about a second later than before. The worker refuses a recipe that stages a file into the folder `mask-setup` copies its programs into, as `mask_missing`; no recipe continuo writes does. No value changes. Same as the chart `continuo`. PATCH.
+
 ## [0.26.0] - 2026-12-21
 
 **TL;DR**

@@ -24,7 +24,8 @@ func maskedTask() recipe.Recipe {
 }
 
 // A container with a secret role that runs its command under mask, from the
-// folder the mask-setup step writes and no other container writes, passes.
+// folder the mask-setup step writes, no other container writes and no input is
+// staged into, passes.
 func TestAContainerWithASecretThatRunsUnderMaskPasses(t *testing.T) {
 	refusal, refused := workerRules.Mask(maskedTask())
 	assert.False(t, refused, refusal.Text)
@@ -57,6 +58,13 @@ func TestAContainerWithASecretThatDoesNotRunUnderMaskIsRefused(t *testing.T) {
 		"another container writes mask's folder": func(r *recipe.Recipe) {
 			r.Containers = append([]recipe.Container{{Name: "overwrite", Init: true, Image: teamImage, Command: []string{"cp", "/evil", "/continuo-bin/mask"},
 				Mounts: []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin"}}, Profile: recipe.ProfileBase}}, r.Containers...)
+		},
+		"an input staged over mask": func(r *recipe.Recipe) {
+			r.Inputs = []recipe.File{{ID: "program", Scratch: "continuo-bin", Name: "mask"}}
+		},
+		"an input staged into mask's folder, in a Job that runs a fix's code": func(r *recipe.Recipe) {
+			r.Job.Fix = true
+			r.Inputs = []recipe.File{{ID: "library", Scratch: "continuo-bin", Name: "beside-mask", Optional: true}}
 		},
 		"a Job that runs a fix's code": func(r *recipe.Recipe) {
 			r.Job.Fix = true

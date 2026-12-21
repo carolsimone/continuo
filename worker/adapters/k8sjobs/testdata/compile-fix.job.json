@@ -187,23 +187,22 @@
         ],
         "initContainers": [
           {
-            "name": "stage-in",
-            "image": "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1",
+            "name": "mask-setup",
+            "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
             "command": [
-              "worker",
-              "stage-in"
-            ],
-            "env": [
-              {
-                "name": "CONTINUO_STAGE_FILES",
-                "value": "[{\"file\":\"overlay\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQ3Om92ZXJsYXk1OmZhbHNlMjY6b3ZlcmxheS9zYWxlcy9yZWwtNjY5ZTZlYjUxMDoxNzk2ODEzMTAwNTpmYWxzZTA6MDo.QTfW8_FlauEgNNJmcQwxEc3knxJ7xb8GEi_4Kc5XPzI\",\"path\":\"/stage/shared/overlay.tar.gz\"}]"
-              }
+              "/mask",
+              "install",
+              "/continuo-bin"
             ],
             "resources": {},
             "volumeMounts": [
               {
-                "name": "shared",
-                "mountPath": "/stage/shared"
+                "name": "continuo-bin",
+                "mountPath": "/continuo-bin"
+              },
+              {
+                "name": "tmp-mask-setup",
+                "mountPath": "/tmp"
               }
             ],
             "imagePullPolicy": "IfNotPresent",
@@ -223,22 +222,23 @@
             }
           },
           {
-            "name": "mask-setup",
-            "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
+            "name": "stage-in",
+            "image": "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1",
             "command": [
-              "/mask",
-              "install",
-              "/continuo-bin"
+              "worker",
+              "stage-in"
+            ],
+            "env": [
+              {
+                "name": "CONTINUO_STAGE_FILES",
+                "value": "[{\"file\":\"overlay\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQ3Om92ZXJsYXk1OmZhbHNlMjY6b3ZlcmxheS9zYWxlcy9yZWwtNjY5ZTZlYjUxMDoxNzk2ODEzMTAwNTpmYWxzZTA6MDo.QTfW8_FlauEgNNJmcQwxEc3knxJ7xb8GEi_4Kc5XPzI\",\"path\":\"/stage/shared/overlay.tar.gz\"}]"
+              }
             ],
             "resources": {},
             "volumeMounts": [
               {
-                "name": "continuo-bin",
-                "mountPath": "/continuo-bin"
-              },
-              {
-                "name": "tmp-mask-setup",
-                "mountPath": "/tmp"
+                "name": "shared",
+                "mountPath": "/stage/shared"
               }
             ],
             "imagePullPolicy": "IfNotPresent",

@@ -3,6 +3,7 @@ package k8sjobs_test
 import (
 	"context"
 	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -144,7 +145,7 @@ func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
 	for _, c := range spec.InitContainers {
 		names = append(names, c.Name)
 	}
-	assert.Equal(t, []string{"stage-in", "mask-setup", "dbt-job"}, names, "the recipe's main container runs as the last init container")
+	assert.Equal(t, []string{"mask-setup", "stage-in", "dbt-job"}, names, "the recipe's main container runs as the last init container")
 	require.Len(t, spec.Containers, 1)
 	out := spec.Containers[0]
 	assert.Equal(t, "stage-out", out.Name)
@@ -157,6 +158,34 @@ func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
 	assert.Contains(t, out.Env[0].Value, `"path":"/stage/out/extras.json","optional":true}`)
 	assert.Equal(t, `[{"id":"manifest","stamp_name":{"release":"rel-1","path":"sales/manifest.json"}},`+
 		`{"id":"extras","optional":true}]`, job.Annotations["continuo-worker/outputs"], "an output that names no stamp name is noted with none")
+}
+
+// The stage-in step runs right after the recipe's mask-setup step, which needs
+// no network, so the pod's network usually knows the pod's address by then; in
+// a recipe that starts with another container it runs first, so every container
+// that may read an input finds it. A recipe with no input gets no stage-in step.
+func TestTheStageInStepRunsRightAfterMaskSetupAndElseFirst(t *testing.T) {
+	names := func(r recipe.Recipe) []string {
+		spec := k8sjobs.JobOf(goldenSettings(t), r, "a-1", 7, goldenNow).Spec.Template.Spec
+		var out []string
+		for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
+			out = append(out, c.Name)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"mask-setup", "stage-in", "dependents-check", "dbt-job"}, names(readGoldenRecipe(t, "seed-build")))
+
+	r := readGoldenRecipe(t, "seed-build")
+	r.Containers = r.Containers[1:]
+	assert.Equal(t, []string{"stage-in", "dependents-check", "dbt-job"}, names(r), "no mask-setup step")
+
+	r = readGoldenRecipe(t, "seed-build")
+	r.Containers[0], r.Containers[1] = r.Containers[1], r.Containers[0]
+	assert.Equal(t, []string{"stage-in", "dependents-check", "mask-setup", "dbt-job"}, names(r), "mask-setup is not the first container")
+
+	r = readGoldenRecipe(t, "seed-build")
+	r.Inputs = nil
+	assert.Equal(t, []string{"mask-setup", "dependents-check", "dbt-job"}, names(r), "no input")
 }
 
 // The link of an input a container with a Secret reads names the stamp the
@@ -174,7 +203,7 @@ func TestTheLinkOfAnInputASecretContainerReadsNamesItsStamp(t *testing.T) {
 	} {
 		r.Job.Fix = fix
 		job := k8sjobs.JobOf(settings, r, "a-1", 7, goldenNow)
-		stageIn := job.Spec.Template.Spec.InitContainers[0]
+		stageIn := job.Spec.Template.Spec.InitContainers[1]
 		require.Equal(t, "stage-in", stageIn.Name)
 		token := settings.Steps.Links.Token(filelink.Link{Job: r.Job.Name, Attempt: "a-1", File: "parse-cache",
 			CacheKey: r.Inputs[0].CacheKey, Expires: goldenNow.Add(4500 * time.Second), Stamped: want.Stamped, StampName: want.StampName})

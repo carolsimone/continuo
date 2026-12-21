@@ -1685,7 +1685,7 @@ sequenceDiagram
   RC->>ST: release.promoted:v1
   Note over ST: 5. the seed reconcile decides build, Planner.Seeds plans a promote_seed run<br/>withSeedReloads: recorded and live seed_columns_hash differ, so the change is columns<br/>+full_refresh: true keeps the seed's task on run (reason: columns changed, +full_refresh: true re-creates the table on every load)<br/>ViewClosure adds fx_rates_current and fx_rates_latest_eur, each waiting for what it reads<br/>only the seed is ready: one task.dispatch:v1 with dependents_check mode check, allowed both views
   ST->>EC: task.dispatch:v1 (seed, operation run, plan_reason, dependents_check)
-  Note over EC: 6. the seed's Job, which the tenant's worker creates (Flow 17): stage-in (the parse cache), then the dependents-check init container, then the team container running the block's seed command
+  Note over EC: 6. the seed's Job, which the tenant's worker creates (Flow 17): mask-setup, then stage-in (the parse cache), then the dependents-check init container, then the team container running the block's seed command
   EC->>WH: 7. dependents-check (check mode) lists every object that depends on the seed's table
   alt every dependant is in allowed or acknowledged
     Note over EC: the runner prints its block (checked, dependents all allowed) and exits 0
@@ -1826,7 +1826,7 @@ sequenceDiagram
   PG-->>EC2: notification wakes the connections it holds
   Note over EC2,PG: 1 tx: lock the lease row at its epoch, number the unsent intents from last_intent
   EC2->>W: Intent(number, epoch, Run: attempt, start_by, recipe)
-  W->>K: create the Job (labels + continuo.dev/worker and continuo.dev/job-network, notes, the stage-in init container first) or adopt the attempt's own Job of that name (same labels, same attempt)
+  W->>K: create the Job (labels + continuo.dev/worker and continuo.dev/job-network, notes, the stage-in init container after mask-setup) or adopt the attempt's own Job of that name (same labels, same attempt)
   W->>EC2: Progress(attempt, accepted_intent, done_up_to)
   EC2->>PG: done_up_to rises, deployed_at set
   J->>W: stage-in: GET /files/token (the parse-cache link, only for a pod of this Job, until its deadline)
@@ -1873,7 +1873,7 @@ Step by step:
    The one holding the worker's lease numbers the worker's unsent intents in one transaction under the lease row's lock, at its epoch, and sends each with the epoch.
 3. The worker acts on intents in number order.
    It creates the attempt's Job, or adopts the attempt's own Job of that name (the same labels, made for the same attempt), and reports the Run accepted with its "done up to", which execution-controller saves.
-   For a recipe with inputs the Job's first init container is the stage-in step, which reads each input from the worker's file port through a link only a pod of that Job may use; the worker asks execution-controller for it with `Fetch`, sharing one `Fetch` and one copy per cache key, so the pods of one release cause one download (see `components/worker.md`, "Staging").
+   For a recipe with inputs the Job's stage-in step, which runs right after `mask-setup`, reads each input from the worker's file port through a link only a pod of that Job may use; the worker asks execution-controller for it with `Fetch`, sharing one `Fetch` and one copy per cache key, so the pods of one release cause one download (see `components/worker.md`, "Staging").
    An optional input that is absent or cannot be read is left out, and dbt parses the project in full.
 4. The worker follows the Job from the watch's copy, on each change and every 5 seconds, with no request to the API server, and reads it live before a step that cannot be undone.
    It reports the main container's start, which execution-controller reports as `running`.

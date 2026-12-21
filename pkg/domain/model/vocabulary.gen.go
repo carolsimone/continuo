@@ -952,7 +952,7 @@ func (v DependentsDropOutcome) IsValid() bool {
 type WorkerFileState string
 
 const (
-	// WorkerFileStateStaged — the input reached its scratch folder before the recipe's first container ran.
+	// WorkerFileStateStaged — the input reached its scratch folder before any container that reads it ran.
 	WorkerFileStateStaged WorkerFileState = "staged"
 	// WorkerFileStateAbsent — the store holds no file where execution-controller keeps the input, so it was not staged; the Job runs without an optional input and does not start without a required one. On a line of the stage-out step, the containers did not write the output; an optional output not written is not missing.
 	WorkerFileStateAbsent WorkerFileState = "absent"

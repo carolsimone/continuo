@@ -120,11 +120,11 @@ func readGoldenRecipe(t testing.TB, name string) recipe.Recipe {
 }
 
 // The Job the worker builds from each golden recipe is its golden Job: the
-// recipe's containers and scratch folders, the worker's stage-in step first
-// when the recipe names inputs and its stage-out step last when it names
-// outputs, the worker's label and notes, and the Restricted settings of each
-// container's profile. Run the test with -update to write the golden Jobs
-// again, and review the change.
+// recipe's containers and scratch folders, the worker's stage-in step right
+// after mask-setup when the recipe names inputs and its stage-out step last
+// when it names outputs, the worker's label and notes, and the Restricted
+// settings of each container's profile. Run the test with -update to write the
+// golden Jobs again, and review the change.
 func TestTheJobOfEachGoldenRecipeIsItsGoldenJob(t *testing.T) {
 	for _, name := range goldenCases(t) {
 		t.Run(name, func(t *testing.T) {

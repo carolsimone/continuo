@@ -113,6 +113,41 @@
         ],
         "initContainers": [
           {
+            "name": "mask-setup",
+            "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
+            "command": [
+              "/mask",
+              "install",
+              "/continuo-bin"
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "continuo-bin",
+                "mountPath": "/continuo-bin"
+              },
+              {
+                "name": "tmp-mask-setup",
+                "mountPath": "/tmp"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          },
+          {
             "name": "stage-in",
             "image": "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1",
             "command": [
@@ -134,41 +169,6 @@
               {
                 "name": "parse-cache",
                 "mountPath": "/stage/parse-cache"
-              }
-            ],
-            "imagePullPolicy": "IfNotPresent",
-            "securityContext": {
-              "capabilities": {
-                "drop": [
-                  "ALL"
-                ]
-              },
-              "runAsUser": 65532,
-              "runAsNonRoot": true,
-              "readOnlyRootFilesystem": true,
-              "allowPrivilegeEscalation": false,
-              "seccompProfile": {
-                "type": "RuntimeDefault"
-              }
-            }
-          },
-          {
-            "name": "mask-setup",
-            "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
-            "command": [
-              "/mask",
-              "install",
-              "/continuo-bin"
-            ],
-            "resources": {},
-            "volumeMounts": [
-              {
-                "name": "continuo-bin",
-                "mountPath": "/continuo-bin"
-              },
-              {
-                "name": "tmp-mask-setup",
-                "mountPath": "/tmp"
               }
             ],
             "imagePullPolicy": "IfNotPresent",

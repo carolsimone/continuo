@@ -227,7 +227,7 @@ func TestAFailedCopyGoesWhileTheBucketIsSlow(t *testing.T) {
 	assert.False(t, rec.CustomerLogComplete)
 }
 
-// A stage-in step that fails before the recipe's containers start stands for
+// A stage-in step that fails before the recipe's main container starts stands for
 // the attempt: its log, which no pass follows, is read once, line by line, for
 // what became of each input, the record's last lines and byte total, and the
 // failed-log copy it hands over.
@@ -237,7 +237,7 @@ func TestAFailedStageInStepGivesTheRecordItsLog(t *testing.T) {
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	r.next(t)
 	staged := attempt.FileEnd{File: "parse-cache", State: pkgmodel.WorkerFileStateStaged}
-	log := attempt.StageLine(staged) + "\nstage-in: the worker's file port refused the connection\n"
+	log := attempt.StageLine(staged) + "\nstage-in: no connection to the worker's file port opened in 15s\n"
 	r.jobs.setInitLog("job-1", recipe.StageInContainer, log)
 	r.jobs.set("job-1", endedAfterInit(recipe.StageInContainer, 1), "")
 	rec := r.nextExit(t)

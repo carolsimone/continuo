@@ -38,8 +38,9 @@
 //   - Masking: a container with a secret runs its command under the mask the
 //     recipe's mask-setup step installed (`<folder>/mask -- <command>`), so a
 //     secret value it prints is masked before the line leaves the pod; any
-//     other recipe is refused with mask_missing, in every Job, one that runs a
-//     fix's code included.
+//     other recipe, one that stages an input into that folder among them, is
+//     refused with mask_missing, in every Job, one that runs a fix's code
+//     included.
 package rules
 
 import (
