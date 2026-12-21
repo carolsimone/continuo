@@ -228,6 +228,16 @@ open -na "Google Chrome" --args \
   http://localhost:8090
 ```
 
+**`kube-proxy` crashes with `too many open files`, and pods stay `Pending`.**
+Another kind cluster on the same machine uses up the container runtime's
+inotify instances (Linux allows 128 by default). Delete the other cluster, or
+raise the limit, which lasts until the runtime restarts:
+
+```bash
+docker exec continuo-control-plane sysctl -w fs.inotify.max_user_instances=512
+kubectl -n kube-system delete pod -l k8s-app=kube-proxy
+```
+
 **Everything is slow, or pods are being OOM-killed.** The bundled install asks
 for roughly 4 GiB in resource requests before your own Jobs even start. Give the
 container runtime more memory (chapter 1) and close other large workloads.

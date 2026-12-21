@@ -1048,14 +1048,13 @@ curl -s -X POST $API/releases \
 ```
 
 The stages are the same ones every release walks — but this time `validating`
-is not instant. It runs for a minute or two, and this is the
-release check at work: continuo created a temporary candidate schema,
-built the release's seeds into it, **built the unchanged upstream tables the
-change reads, empty, from their production tables** — this is why chapter 4 had to bootstrap —
-rewrote the in-scope models' compiled SQL to read from that schema instead of
-production, and ran them there. Production was untouched throughout, and the
-candidate schema was torn down afterwards. No data is copied — only
-schema-level structure.
+is not instant. It takes under a minute, and this is the release check at
+work: continuo created a temporary candidate schema, **built the tables the
+change reads directly in it, empty, with the columns and types of their
+production tables** — this is why chapter 4 had to bootstrap — pointed the
+changed models' compiled SQL at that schema instead of production, and ran
+them there. Production was untouched throughout, and the candidate schema was
+torn down afterwards. No data is copied — only columns and types.
 
 Look at what was in scope. The public API reports a release's outcome, not its
 internals, so read it from the dashboard's own release route, which accepts the
@@ -1069,31 +1068,17 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 ```json
 [
   "analytics.channel_roi",
-  "analytics.daily_transactions",
-  "analytics.fx_transactions_eur",
-  "analytics.ltv_per_user",
-  "analytics.marketing_cost_per_user",
-  "analytics.marketing_spend_monthly",
-  "analytics.operational_cost_per_user",
-  "analytics.operational_costs_monthly",
-  "analytics.revenue_per_user",
-  "analytics.seed_card_transactions",
-  "analytics.seed_fx_rates_eur",
-  "analytics.seed_fx_transactions",
-  "analytics.seed_marketing_spend",
-  "analytics.seed_operational_costs",
-  "analytics.seed_user_acquisition",
-  "analytics.seed_users"
+  "analytics.ltv_per_user"
 ]
 ```
 
-💡 **Read that list again.** You added one model to marketing. continuo put
-sixteen of the graph's twenty-two nodes in scope: your new node and its entire
-upstream topology — `ltv_per_user` from finance, `revenue_per_user` and
-`daily_transactions` from core, and the seeds under all of them. You changed
-marketing; continuo worked out from the SQL that proving the change requires
-two other teams' models, built them empty from their production tables, and ran your model
-against it. Nobody declared those relationships anywhere.
+💡 **Read that list again.** You added one model to marketing, and continuo
+put a model of **finance** in scope beside it: `ltv_per_user`, the table your
+new model reads. continuo worked out from the SQL that proving the change needs
+another team's table, built it empty with its production columns, and ran
+your model against it. Nobody declared that relationship anywhere. Nothing
+further upstream is touched: a check needs only the tables a changed model
+reads directly, so each team's login reads no more than its models do.
 
 Only because all of that passed did `marketing:v2` become marketing's
 production image. In the UI, the graph now shows `channel_roi` downstream of
