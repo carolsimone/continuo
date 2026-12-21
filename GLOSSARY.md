@@ -353,11 +353,11 @@ The stage from the moment an attempt's pod has a machine until its main containe
 _Avoid_: startup (a start-up check is the worker's own check), pod startup, boot
 
 **Runtime start**:
-The stage from the start of an attempt's main container until the node's code starts: dbt reads and compiles the project, or the Python runtime reads the data contract and loads the script. It is named after the node's runtime: dbt start or Python start.
+The stage from the start of an attempt's main container until the node's code starts, outside its queries: dbt reads and compiles the project, or the Python runtime reads the data contract and loads the script. A query the runtime sends before the node's code starts, such as dbt listing the warehouse's schemas and tables, is warehouse time. It is named after the node's runtime: dbt start or Python start.
 _Avoid_: preparation, setup (`mask-setup` is an init step), compile (a Python node compiles nothing)
 
 **Warehouse time**:
-The stage, after the runtime start, in which an attempt waits for the warehouse: from sending each query until its answer is back, as the node's runtime measures it, added up over the queries.
+The stage in which an attempt waits for the warehouse, before or after the node's code starts: from sending each query until its answer is back, as the node's runtime measures it, added up over the queries. The runtime's own queries count too, such as dbt's before the model starts.
 _Avoid_: query time, execution time (execution is avoided for an attempt), SQL time
 
 **Runtime work**:
@@ -365,12 +365,16 @@ The stage, after the runtime start, in which the node's runtime works inside the
 _Avoid_: local work, compute time (the warehouse computes too), run time (a run covers many nodes)
 
 **continuo end**:
-The stage from the end of an attempt's main container until continuo has recorded the attempt's end: the worker seals and sends its exit record, and continuo's components record it. The next attempt, or the downstream tasks, are dispatched only once it is over.
+The stage from the moment the node's runtime exits until continuo has recorded the attempt's end: continuo sends the attempt's last node telemetry, the worker seals and sends its exit record, and continuo's components record it. The next attempt, or the downstream tasks, are dispatched only once it is over.
 _Avoid_: wrap-up, teardown, reporting time
 
 **Node telemetry**:
-What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' times and rows, and its pod's CPU and memory. The node's runtime sends part of it from inside the pod, and the worker adds what Kubernetes shows. It is the tenant's data.
+What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' times and rows, and its pod's CPU and memory. Part of it comes from inside the pod, and the worker adds what it sees in Kubernetes. It is the tenant's data.
 _Avoid_: node metrics (continuo's metrics are continuo telemetry), attempt metrics, node trace
+
+**Node telemetry export**:
+The worker's copy of node telemetry, sent as OpenTelemetry spans to an address the tenant sets, so that the tenant's own tools receive it. It is off until the tenant sets the address.
+_Avoid_: copy 2, telemetry forwarding
 
 ### Operating continuo
 
