@@ -10,6 +10,15 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-21
+
+**TL;DR**
+
+- First release of the chart `continuo-worker`: continuo's worker alone, for the cluster where your data lives. It connects out to a control plane that the chart `continuo` 0.26.0 installs, and it needs no inbound connection.
+- Install it with the control plane's address, the tenant's registration token and the worker certificate authority, a logs bucket, and the list of where Job pods may connect (`deploy/continuo-worker/README.md`).
+- Upgrade the worker together with its control plane: a worker of another version refuses every Job that uses a secret role (#1262).
+- The default validation image is continuo-python-runtime v0.21.0 (DuckDB 2.0.1).
+
 ### Added
 
 - The worker measures its file folder against `worker.files.diskSizeLimit` and takes no new Run while the folder is nearly full, before Kubernetes evicts it for a full folder and loses the logs, failed-log copies and outputs only the folder held (`continuo-lib`). The worker gets the limit as `WORKER_FILE_DIR_SIZE_LIMIT`, the same amount as the emptyDir's `sizeLimit`, and stops at startup without it; it measures the folder every 15 seconds, and from 90% of the limit it is not ready, refusing every new Run as `worker_not_ready` naming the new check `file_folder` (the worker page's "File folder", `/ready` and `continuo_worker_check`), until the folder holds less than 75%, while the running Jobs go on. Its own metrics show the bytes of each part of the folder (`continuo_worker_file_folder_bytes{part}`: `cache`, `buffers`, `outputs`, `logs`, `failed-logs`, `other`) and the limit (`continuo_worker_file_folder_limit_bytes`), and `deploy/OBSERVABILITY.md` adds the example alert `WorkerFileFolderFilling`, at 75% for 5 minutes. `worker.files.diskSizeLimit` is no longer install-time only, and its schema refuses a limit of zero (`0Gi`), which the worker cannot measure against. While the folder is nearly full, the worker gives back the copies of inputs it keeps (`worker.files.cacheBytes`), the ones used longest ago first, until the folder holds less than 75%: the cache drops a copy only to write a new one, which a worker that takes no new Run never does, so its copies alone could otherwise keep the worker from work for good. MINOR.
@@ -18,6 +27,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ### Changed
 
+- The default `validation.imageTag` is `v0.21.0` (was `v0.20.0`): continuo-python-runtime 0.21.0, whose duckdb image runs DuckDB 2.0.1, which opens a DuckLake catalog DuckDB 1.5 wrote, and vice versa. Projects need no change. Same as the chart `continuo`. MINOR.
 - The comments of `worker.files.cacheBytes` and `worker.logBucket` name the worker's file folder and its log backups, the words of `worker/GLOSSARY.md`. No value changes. PATCH.
 - The worker reads each container's log once, as the container prints it, and no longer reads it again whole at the attempt's end: one pass writes the full log into the customer's bucket, gives the exit record its result block, last lines and byte total, and writes the failed-log copy onto the worker's file folder, from which a failed attempt's copy goes to execution-controller. Six containers that print 10 MB at once no longer run the worker out of its default 256Mi, and a log that passes the kubelet's 10 MiB rotation keeps its result block, last lines and byte total. An upload holds what it was written, up to one 8 MiB part, instead of 8 MiB from its first byte. The worker sets Go's soft memory limit to 90% of its container's memory limit, read from the cgroup at start; a `GOMEMLIMIT` you set wins. A run of printed rows whose rows past the first 5 take more than 1 MiB is cut in the failed-log copy before it reaches 20 rows, and a line over 1 MiB is never cut as a row. The `worker.resources` and `worker.files.diskSizeLimit` comments say what a loud log costs the worker's memory and its folder. No values change. PATCH.
 

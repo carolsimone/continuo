@@ -52,7 +52,7 @@ validation:
   # postgres, trino or duckdb (WAREHOUSE_ENGINE).
   engine: postgres
   # The image's tag, "vX.Y.Z" or "vX.Y.Z@sha256:<digest>".
-  imageTag: "v0.20.0"
+  imageTag: "v0.21.0"
 
 networkPolicy:
   # The Job network policy (see jobs), which the worker proves the cluster

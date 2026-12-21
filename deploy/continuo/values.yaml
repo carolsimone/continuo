@@ -543,7 +543,7 @@ validation:
   # `continuo.validation.image` (charts/continuo-lib/templates/_common.tpl)
   # that must be kept equal to the default below —
   # scripts/check-validation-image-pin.sh guards the two staying in sync.
-  imageTag: "v0.20.0"
+  imageTag: "v0.21.0"
   # POSTGRES-ONLY, bundled quickstart. When true (default) the chart builds the
   # warehouse Secret <release>-warehouse-validation for the bundled Postgres's
   # warehouse login, with the keys the POSTGRES runner and dbt profiles read:
