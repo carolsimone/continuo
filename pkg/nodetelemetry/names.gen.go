@@ -7,7 +7,7 @@ package nodetelemetry
 const (
 	// SpanAttempt — One attempt of a task. It starts when its first stage starts and ends when execution-controller has stored the attempt's exit record. Missing: Never. An attempt that never reached the worker has no trace at all.
 	SpanAttempt = "attempt"
-	// SpanContinuoLeaseWait — The task waits for its node's write lease, which a task of another run holds. The span has no length when the lease was free. It starts when the task is ready and ends when the attempt is dispatched. Missing: On a retry, and on a task that takes no lease, such as a test.
+	// SpanContinuoLeaseWait — The task waits for its node's write lease, which a task of another run holds. The span has no length when the lease was free. It starts when the task is ready and ends when the attempt is dispatched. Missing: On every attempt after the first, and on a task that takes no lease, such as a test.
 	SpanContinuoLeaseWait = "continuo lease wait"
 	// SpanContinuoWait — continuo hands the attempt to the worker. A wait for Job capacity is part of it. It starts when the attempt is dispatched and ends when the worker has created the attempt's Job. Missing: Never.
 	SpanContinuoWait = "continuo wait"
@@ -15,19 +15,19 @@ const (
 	SpanKubernetesWait = "Kubernetes wait"
 	// SpanKubernetesStart — The machine downloads the pod's images and runs its init steps, continuo's own included. It starts when the attempt's pod has a machine and ends when the pod's main container starts. Missing: When the attempt ended before this stage.
 	SpanKubernetesStart = "Kubernetes start"
-	// SpanDbtStart — dbt reads the project and compiles the node. The queries it sends for that, such as the ones that list the warehouse's tables, are under this span. It starts when the pod's main container starts and ends when the node's code starts. Missing: On a Python node, when the attempt ended before this stage, and when it has no breakdown.
+	// SpanDbtStart — dbt reads the project and compiles the node. The queries it sends for that, such as the ones that list the warehouse's tables, are under this span. It starts when the pod's main container starts and ends when the node's code starts. Missing: On a Python node, and when the code start is missing.
 	SpanDbtStart = "dbt start"
-	// SpanPythonStart — The Python runtime reads the data contract and loads the node's script. The queries it sends for that are under this span. It starts when the pod's main container starts and ends when the node's code starts. Missing: On a dbt node, when the attempt ended before this stage, and when it has no breakdown.
+	// SpanPythonStart — The Python runtime reads the data contract and loads the node's script. The queries it sends for that are under this span. It starts when the pod's main container starts and ends when the node's code starts. Missing: On a dbt node, and when the code start is missing.
 	SpanPythonStart = "Python start"
-	// SpanDbtWork — dbt builds or tests the node. Its queries are under this span, and the rest of the span is dbt's own work in the pod. It starts when the node's code starts and ends when the node's runtime exits. Missing: On a Python node, when the attempt ended before this stage, and when it has no breakdown.
+	// SpanDbtWork — dbt builds or tests the node. Its queries are under this span, and the rest of the span is dbt's own work in the pod. It starts when the node's code starts and ends when the node's runtime exits. Missing: On a Python node, and when the code start is missing.
 	SpanDbtWork = "dbt work"
-	// SpanPythonWork — The node's script computes, and the Python runtime checks its result. The queries of both are under this span, and the rest of it is work in the pod. It starts when the node's code starts and ends when the node's runtime exits. Missing: On a dbt node, when the attempt ended before this stage, and when it has no breakdown.
+	// SpanPythonWork — The node's script computes, and the Python runtime checks its result. The queries of both are under this span, and the rest of it is work in the pod. It starts when the node's code starts and ends when the node's runtime exits. Missing: On a dbt node, and when the code start is missing.
 	SpanPythonWork = "Python work"
-	// SpanRuntime — The whole time of the node's runtime. Every send to the worker has this span, with the attempt's numbers so far on it, and until the runtime exits the span ends at the time of the send. The tenant gets it when the attempt has no breakdown. It starts when the pod's main container starts and ends when the node's runtime exits. Missing: To the worker never. To the tenant when the attempt has a breakdown, and when the attempt ended before its main container started.
+	// SpanRuntime — The whole time of the node's runtime. Every send to the worker has this span, with the attempt's numbers so far on it, and until the runtime exits the span ends at the time of the send. The tenant gets it when the code start is missing. It starts when the pod's main container starts and ends when the node's runtime exits. Missing: To the worker never. To the tenant when the attempt has the spans of runtime start and runtime work, and when it ended before its main container started.
 	SpanRuntime = "runtime"
 	// SpanContinuoEnd — The telemetry process sends what is left, and the worker seals the exit record and sends it. On continuo's own pages this stage is a little longer, because there it ends when run-controller has recorded the attempt's end. It starts when the node's runtime exits and ends when execution-controller has stored the attempt's exit record. Missing: When the attempt ended before this stage.
 	SpanContinuoEnd = "continuo end"
-	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the attempt has no breakdown. An attempt that sent many queries has only its slowest ones, at most 300, and `continuo.query.count` says how many there were.
+	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`, and `continuo.query.count` says how many there were.
 )
 
 // The attributes.
@@ -48,21 +48,21 @@ const (
 	AttrRunID = "continuo.run.id"
 	// AttrTaskID (string) — The task. All attempts of a task have the same one. Missing: Never.
 	AttrTaskID = "continuo.task.id"
-	// AttrAttemptNumber (int) — The attempt's number among the attempts of its task. The first one is 0, and each retry adds 1. continuo's own pages show the first one as 1. Missing: Never.
+	// AttrAttemptNumber (int) — The attempt's number among the attempts of its task. The first one is 0, and each later one adds 1. continuo's own pages show the first one as 1. Missing: Never.
 	AttrAttemptNumber = "continuo.attempt.number"
-	// AttrReleaseID (string) — The release the run runs on. Missing: When the run names no release, because none was live when it started.
+	// AttrReleaseID (string) — The release the run runs on. Missing: Never.
 	AttrReleaseID = "continuo.release.id"
 	// AttrK8SPodName (string) — The attempt's pod. Missing: When the attempt ended before Kubernetes created its pod.
 	AttrK8SPodName = "k8s.pod.name"
 	// AttrK8SNodeName (string) — The machine the pod ran on. Kubernetes calls a machine a node. It is not the node continuo builds. Missing: When the attempt ended before its pod had a machine.
 	AttrK8SNodeName = "k8s.node.name"
-	// AttrCPUTime (double, s) — The CPU time the pod's main container used. One second on two cores is 2 seconds. Missing: When it was not measured: the machine uses cgroup v1, or no metrics reached the worker.
+	// AttrCPUTime (double, s) — The CPU time the pod's main container used, mask's own two processes included. One second on two cores is 2 seconds. Missing: When it was not measured: the machine uses cgroup v1, or no metrics reached the worker.
 	AttrCPUTime = "continuo.cpu.time"
-	// AttrMemoryPeak (int, By) — The highest memory of the pod's main container, read once a second. A peak shorter than a second can be missed. Missing: When it was not measured: the machine uses cgroup v1, or no metrics reached the worker.
+	// AttrMemoryPeak (int, By) — The highest memory of the pod's main container, read once a second, mask's own two processes included. It is the working set, the number Kubernetes evicts by. A peak shorter than a second can be missed. Missing: When it was not measured: the machine uses cgroup v1, or no metrics reached the worker.
 	AttrMemoryPeak = "continuo.memory.peak"
 	// AttrStageTime (double, s) — The stage's own time: the length of the span, less the warehouse time inside it. The stage times of an attempt and its `continuo.warehouse.time` add up to the length of the attempt span. Missing: Never.
 	AttrStageTime = "continuo.stage.time"
-	// AttrWarehouseTime (double, s) — The time in which at least one query was waiting for its answer, one that still waits included. Every query counts, before and after the node's code starts, and time that several queries share counts once. Missing: When the attempt has no breakdown.
+	// AttrWarehouseTime (double, s) — The time in which at least one query was waiting for its answer, one that still waits included. Every query counts, before and after the node's code starts, and time that several queries share counts once. Missing: When the queries are missing.
 	AttrWarehouseTime = "continuo.warehouse.time"
 	// AttrDBSystemName (string) — The warehouse's engine. The worker adds it from its own settings. OpenTelemetry has no name for DuckDB, so `duckdb` is continuo's. Missing: Never.
 	AttrDBSystemName = "db.system.name"
@@ -76,22 +76,22 @@ const (
 	AttrErrorType = "error.type"
 	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1. Missing: Never.
 	AttrQueryPosition = "continuo.query.position"
-	// AttrQueryBeforeCodeStart (boolean) — True when the query was sent before the node's code started, and when that code never started. Missing: Never.
+	// AttrQueryBeforeCodeStart (boolean) — True when the query was sent before the node's code started, and on every query when the code start is missing. Missing: Never.
 	AttrQueryBeforeCodeStart = "continuo.query.before_code_start"
-	// AttrQueryCount (int) — The number of queries: on the attempt span all of the attempt's, on the event those of its kind. Missing: When the attempt has no breakdown.
+	// AttrQueryCount (int) — The number of queries: on the attempt span all of the attempt's, on the event those of its kind. Missing: When the queries are missing.
 	AttrQueryCount = "continuo.query.count"
 	// AttrQueryTime (double, s) — The times of the queries of the event's kind, added up. Time that several queries share counts for each of them. Missing: Never.
 	AttrQueryTime = "continuo.query.time"
 	// AttrQueryRows (int) — The rows of the queries of the event's kind, added up. Missing: When the warehouse reported no number of rows for any of them.
 	AttrQueryRows = "continuo.query.rows"
-	// AttrRuntimeStartTime (double, s) — The stage runtime start so far, dbt start or Python start, less the warehouse time inside it. Missing: When the attempt has no breakdown.
+	// AttrRuntimeStartTime (double, s) — The stage runtime start so far, dbt start or Python start, less the warehouse time inside it. Missing: When the queries are missing.
 	AttrRuntimeStartTime = "continuo.runtime_start.time"
-	// AttrRuntimeWorkTime (double, s) — The stage runtime work so far, dbt work or Python work, less the warehouse time inside it. Missing: Until the node's code starts, and when the attempt has no breakdown.
+	// AttrRuntimeWorkTime (double, s) — The stage runtime work so far, dbt work or Python work, less the warehouse time inside it. Missing: Until the node's code starts.
 	AttrRuntimeWorkTime = "continuo.runtime_work.time"
-	// AttrNodeRuntime (string) — The node's runtime, whose files the telemetry process reads. The worker names the spans of runtime start and runtime work after it. Missing: Until the telemetry process has found the runtime's files. An attempt that never has it has no breakdown.
+	// AttrNodeRuntime (string) — The node's runtime, whose files the telemetry process reads. The worker names the spans of runtime start and runtime work after it. Missing: Until the telemetry process has read a file of the runtime. The queries are missing as long as it is.
 	AttrNodeRuntime = "continuo.node.runtime"
-	// AttrClockOffset (double, s) — The worker's clock less the machine's clock. The worker adds it to every time of the send to get that time on its own clock. Missing: Until the worker has answered a request of this telemetry process.
-	AttrClockOffset = "continuo.clock.offset"
+	// AttrMachineClockOffset (double, s) — The worker's clock less the clock of the pod's machine. The worker adds it to every time of the send to get that time on its own clock. Missing: Until the worker has answered a request of this telemetry process.
+	AttrMachineClockOffset = "continuo.machine.clock_offset"
 	// AttrLastSend (boolean) — True on the attempt's last send, false on every other. Missing: Never.
 	AttrLastSend = "continuo.last_send"
 )
@@ -220,9 +220,9 @@ var NodeRuntimeValues = []string{
 
 // The events.
 const (
-	// EventNodeCodeStart — The moment the node's code starts: dbt executes its first node, or the Python runtime runs the node's script. The event's time is that moment. Missing: Until that moment, and when the attempt has no breakdown.
+	// EventNodeCodeStart — The moment the node's code starts: dbt executes its first node, or the Python runtime runs the node's script. The event's time is that moment. Missing: Until that moment. A last send without it says that the code start is missing.
 	EventNodeCodeStart = "continuo.node.code_start"
-	// EventQueryTotals — The queries of one kind that ended so far, added up, the ones with no query span included. Each kind has its own event, whose time is the time of the send. Missing: Until the attempt's first query ends, and when it has no breakdown.
+	// EventQueryTotals — The queries of one kind that ended so far, added up, the ones with no query span included. Each kind has its own event, whose time is the time of the send. Missing: Until the attempt's first query ends.
 	EventQueryTotals = "continuo.query.totals"
 )
 
@@ -244,12 +244,12 @@ const (
 	PortMetricsPath = "/v1/metrics"
 	// PortTracesPath — Takes the spans: the runtime span with the attempt's numbers so far, and under it one query span for each query that ended since the last send the worker took.
 	PortTracesPath = "/v1/traces"
-	// PortQueryLimit — The most query spans one send can have. When there are more, the slowest are sent, in the order the node's runtime sent them. The totals count them all.
+	// PortQueryLimit — The most query spans one send can have. When there are more, the slowest are sent, in the order the node's runtime sent them. The totals count them all. The exit record has 16 KiB for the attempt's queries, and the worker cuts them to that when it seals the record.
 	PortQueryLimit = 300
 	// PortBodyLimit — The most bytes the body of a request can have. The worker refuses a longer one.
 	PortBodyLimit = 1048576
 	// PortReceivedAtHeader — Every answer, a refusal too, says when the worker received the request, on the worker's clock, in nanoseconds since 1970-01-01 UTC.
 	PortReceivedAtHeader = "Continuo-Received-At"
-	// PortAnsweredAtHeader — Every answer also says when the worker sent it, written the same way. The telemetry process measures the clock offset as NTP does, with its own times of sending the request and of getting the answer: ((received - sent) + (answered - got)) / 2.
+	// PortAnsweredAtHeader — Every answer also says when the worker sent it, written the same way. The telemetry process measures `continuo.machine.clock_offset` as NTP does, with its own times of sending the request and of getting the answer: ((received - sent) + (answered - got)) / 2.
 	PortAnsweredAtHeader = "Continuo-Answered-At"
 )

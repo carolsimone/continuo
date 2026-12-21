@@ -5,18 +5,23 @@
 # queries, and the CPU and the memory of its pod. It is the tenant's data. It
 # never holds SQL text, an error message or a line the node printed.
 #
-# It travels as OpenTelemetry over HTTP (OTLP), to two receivers:
+# This list is the contract of the two ways it travels, both as OpenTelemetry
+# over HTTP (OTLP). Each way has its receiver:
 #
 #   tenant   The address the tenant sets for node telemetry export, which is off
 #            until then. The worker sends an attempt to it when continuo has
 #            stored how the attempt ended. It gets spans only: no events and no
-#            metrics. docs/features.md lists the export from the version that
-#            has it.
+#            metrics. The export never holds an attempt up: when its queue is
+#            full, the worker drops spans and counts them.
 #   worker   The worker's telemetry port, inside the tenant's cluster. The
 #            telemetry process sends to it from the attempt's pod, where mask,
 #            continuo's program that runs the node's command, starts it. It
 #            sends at most once a second while the attempt runs, and once at the
 #            end.
+#
+# docs/features.md lists the export from the version that has it, and
+# docs/arch/04-component-ownership.md ("Node Telemetry Convention") says which
+# components send and receive node telemetry.
 #
 # `to` says which of the two gets an entry, and `missing` says when it is not
 # there. To use node telemetry export, read the spans and the attributes that go
@@ -38,10 +43,21 @@
 # such as when its image cannot be pulled. The stage it ended in then lasts until
 # the attempt's end, and the later stages are missing.
 #
-# An attempt has no breakdown when the telemetry process finds no file of the
-# node's runtime it can read, such as with an older Python runtime, or when no
-# send of it reaches the worker. One runtime span then stands in for runtime
-# start, runtime work and the queries.
+# The telemetry process learns what happens inside the runtime from the files
+# the node's runtime writes. Two things can be missing:
+#
+#   the code start   The moment the node's code starts. It is missing when the
+#                    code never started, such as after a compile error. One
+#                    runtime span then stands in for runtime start and runtime
+#                    work, with the queries under it.
+#   the queries      They are missing when the telemetry process finds no file it
+#                    can read, such as with an older Python runtime, when it
+#                    stops while the runtime goes on, or when no send of it
+#                    reaches the worker. The code start is then missing too, and
+#                    the runtime span stands in for warehouse time as well.
+#
+# When the pod's main container was killed, such as for memory, its numbers are
+# those of the last send that reached the worker.
 #
 # The worker gets times on the clock of the pod's machine, and the tenant gets
 # them on the clock of the worker. When continuo did not see a moment itself, it
@@ -64,7 +80,9 @@ spans:
     meaning: >-
       The task waits for its node's write lease, which a task of another run
       holds. The span has no length when the lease was free.
-    missing: On a retry, and on a task that takes no lease, such as a test.
+    missing: >-
+      On every attempt after the first, and on a task that takes no lease, such as
+      a test.
 
   - name: continuo wait
     to: [tenant]
@@ -98,9 +116,7 @@ spans:
     meaning: >-
       dbt reads the project and compiles the node. The queries it sends for that,
       such as the ones that list the warehouse's tables, are under this span.
-    missing: >-
-      On a Python node, when the attempt ended before this stage, and when it has
-      no breakdown.
+    missing: On a Python node, and when the code start is missing.
 
   - name: Python start
     to: [tenant]
@@ -109,9 +125,7 @@ spans:
     meaning: >-
       The Python runtime reads the data contract and loads the node's script. The
       queries it sends for that are under this span.
-    missing: >-
-      On a dbt node, when the attempt ended before this stage, and when it has no
-      breakdown.
+    missing: On a dbt node, and when the code start is missing.
 
   - name: dbt work
     to: [tenant]
@@ -120,9 +134,7 @@ spans:
     meaning: >-
       dbt builds or tests the node. Its queries are under this span, and the rest
       of the span is dbt's own work in the pod.
-    missing: >-
-      On a Python node, when the attempt ended before this stage, and when it has
-      no breakdown.
+    missing: On a Python node, and when the code start is missing.
 
   - name: Python work
     to: [tenant]
@@ -131,9 +143,7 @@ spans:
     meaning: >-
       The node's script computes, and the Python runtime checks its result. The
       queries of both are under this span, and the rest of it is work in the pod.
-    missing: >-
-      On a dbt node, when the attempt ended before this stage, and when it has no
-      breakdown.
+    missing: On a dbt node, and when the code start is missing.
 
   - name: runtime
     to: [worker, tenant]
@@ -142,11 +152,11 @@ spans:
     meaning: >-
       The whole time of the node's runtime. Every send to the worker has this
       span, with the attempt's numbers so far on it, and until the runtime exits
-      the span ends at the time of the send. The tenant gets it when the attempt
-      has no breakdown.
+      the span ends at the time of the send. The tenant gets it when the code
+      start is missing.
     missing: >-
-      To the worker never. To the tenant when the attempt has a breakdown, and
-      when the attempt ended before its main container started.
+      To the worker never. To the tenant when the attempt has the spans of runtime
+      start and runtime work, and when it ended before its main container started.
 
   - name: continuo end
     to: [tenant]
@@ -171,9 +181,9 @@ spans:
       queries count too, such as the ones with which dbt lists the warehouse's
       tables. Its names follow OpenTelemetry's conventions for databases.
     missing: >-
-      When the attempt has no breakdown. An attempt that sent many queries has
-      only its slowest ones, at most 300, and `continuo.query.count` says how many
-      there were.
+      When the queries are missing. An attempt that sent many queries has only its
+      slowest ones, at most the telemetry port's `query limit`, and
+      `continuo.query.count` says how many there were.
 
 # ----------------------------------------------------------------- attributes
 #
@@ -252,7 +262,7 @@ attributes:
     type: int
     meaning: >-
       The attempt's number among the attempts of its task. The first one is 0, and
-      each retry adds 1. continuo's own pages show the first one as 1.
+      each later one adds 1. continuo's own pages show the first one as 1.
     missing: Never.
 
   - name: continuo.release.id
@@ -260,7 +270,7 @@ attributes:
       tenant: [every span]
     type: string
     meaning: The release the run runs on.
-    missing: When the run names no release, because none was live when it started.
+    missing: Never.
 
   # What the attempt used.
   - name: k8s.pod.name
@@ -285,8 +295,8 @@ attributes:
     type: double
     unit: s
     meaning: >-
-      The CPU time the pod's main container used. One second on two cores is 2
-      seconds.
+      The CPU time the pod's main container used, mask's own two processes
+      included. One second on two cores is 2 seconds.
     missing: >-
       When it was not measured: the machine uses cgroup v1, or no metrics reached
       the worker.
@@ -297,8 +307,9 @@ attributes:
     type: int
     unit: By
     meaning: >-
-      The highest memory of the pod's main container, read once a second. A peak
-      shorter than a second can be missed.
+      The highest memory of the pod's main container, read once a second, mask's
+      own two processes included. It is the working set, the number Kubernetes
+      evicts by. A peak shorter than a second can be missed.
     missing: >-
       When it was not measured: the machine uses cgroup v1, or no metrics reached
       the worker.
@@ -335,7 +346,7 @@ attributes:
       The time in which at least one query was waiting for its answer, one that
       still waits included. Every query counts, before and after the node's code
       starts, and time that several queries share counts once.
-    missing: When the attempt has no breakdown.
+    missing: When the queries are missing.
 
   # Its queries.
   - name: db.system.name
@@ -441,8 +452,8 @@ attributes:
       tenant: [query]
     type: boolean
     meaning: >-
-      True when the query was sent before the node's code started, and when that
-      code never started.
+      True when the query was sent before the node's code started, and on every
+      query when the code start is missing.
     missing: Never.
 
   - name: continuo.query.count
@@ -453,7 +464,7 @@ attributes:
     meaning: >-
       The number of queries: on the attempt span all of the attempt's, on the
       event those of its kind.
-    missing: When the attempt has no breakdown.
+    missing: When the queries are missing.
 
   # Only the worker gets the rest.
   - name: continuo.query.time
@@ -481,7 +492,7 @@ attributes:
     meaning: >-
       The stage runtime start so far, dbt start or Python start, less the warehouse
       time inside it.
-    missing: When the attempt has no breakdown.
+    missing: When the queries are missing.
 
   - name: continuo.runtime_work.time
     to:
@@ -491,7 +502,7 @@ attributes:
     meaning: >-
       The stage runtime work so far, dbt work or Python work, less the warehouse
       time inside it.
-    missing: Until the node's code starts, and when the attempt has no breakdown.
+    missing: Until the node's code starts.
 
   - name: continuo.node.runtime
     to:
@@ -502,17 +513,17 @@ attributes:
       The node's runtime, whose files the telemetry process reads. The worker names
       the spans of runtime start and runtime work after it.
     missing: >-
-      Until the telemetry process has found the runtime's files. An attempt that
-      never has it has no breakdown.
+      Until the telemetry process has read a file of the runtime. The queries are
+      missing as long as it is.
 
-  - name: continuo.clock.offset
+  - name: continuo.machine.clock_offset
     to:
       worker: [runtime]
     type: double
     unit: s
     meaning: >-
-      The worker's clock less the machine's clock. The worker adds it to every time
-      of the send to get that time on its own clock.
+      The worker's clock less the clock of the pod's machine. The worker adds it to
+      every time of the send to get that time on its own clock.
     missing: Until the worker has answered a request of this telemetry process.
 
   - name: continuo.last_send
@@ -530,14 +541,16 @@ events:
     meaning: >-
       The moment the node's code starts: dbt executes its first node, or the
       Python runtime runs the node's script. The event's time is that moment.
-    missing: Until that moment, and when the attempt has no breakdown.
+    missing: >-
+      Until that moment. A last send without it says that the code start is
+      missing.
 
   - name: continuo.query.totals
     meaning: >-
       The queries of one kind that ended so far, added up, the ones with no query
       span included. Each kind has its own event, whose time is the time of the
       send.
-    missing: Until the attempt's first query ends, and when it has no breakdown.
+    missing: Until the attempt's first query ends.
 
 # -------------------------------------------------------------------- metrics
 #
@@ -580,9 +593,9 @@ port:
   - name: send
     meaning: >-
       A send is one request with the metrics, then one with the spans. The first
-      send goes out when the main container starts, so that its answer gives the
-      clock offset. The next ones follow at most once a second, and the last one
-      when the node's runtime has exited.
+      send goes out when the main container starts, so that its answer gives
+      `continuo.machine.clock_offset`. The next ones follow at most once a second,
+      and the last one when the node's runtime has exited.
 
   - name: content type
     value: application/x-protobuf
@@ -608,6 +621,8 @@ port:
     meaning: >-
       The most query spans one send can have. When there are more, the slowest are
       sent, in the order the node's runtime sent them. The totals count them all.
+      The exit record has 16 KiB for the attempt's queries, and the worker cuts
+      them to that when it seals the record.
 
   - name: body limit
     value: 1048576
@@ -646,11 +661,12 @@ port:
     value: Continuo-Answered-At
     meaning: >-
       Every answer also says when the worker sent it, written the same way. The
-      telemetry process measures the clock offset as NTP does, with its own times
-      of sending the request and of getting the answer: ((received - sent) +
-      (answered - got)) / 2.
+      telemetry process measures `continuo.machine.clock_offset` as NTP does, with
+      its own times of sending the request and of getting the answer: ((received -
+      sent) + (answered - got)) / 2.
 
   - name: unknown names
     meaning: >-
-      The worker drops every name of a send that this list does not send to it, and
-      keeps the rest. A query kind it does not know is `OTHER` to it.
+      The two sides can come from different versions of continuo. The worker drops
+      every name of a send that this list does not send to it, and takes one that
+      is not there as missing. A query kind it does not know is `OTHER` to it.

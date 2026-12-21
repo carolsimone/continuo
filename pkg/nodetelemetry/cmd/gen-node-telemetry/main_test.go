@@ -65,7 +65,8 @@ func TestTheCheckFailsOnStaleNames(t *testing.T) {
 func TestTheCheckFailsWithNoNames(t *testing.T) {
 	names := filepath.Join(t.TempDir(), "names.gen.go")
 
-	assert.ErrorIs(t, run([]string{"-check", "testdata/small.yaml", names}), os.ErrNotExist)
+	assert.ErrorContains(t, run([]string{"-check", "testdata/small.yaml", names}),
+		"run `go generate ./pkg/nodetelemetry/...` and commit the result")
 
 	assert.NoFileExists(t, names)
 }
@@ -111,6 +112,16 @@ func TestAListThatNamesTextIsRefused(t *testing.T) {
 				"attribute "+name+" holds "+holds+", and node telemetry never carries SQL text or a printed message")
 		})
 	}
+	for entry, edit := range map[string][2]string{
+		"span":      {"name: dbt start", "name: db.query.text"},
+		"event":     {"events:\n  - name: continuo.query.totals", "events:\n  - name: db.query.text"},
+		"metric":    {"name: container.cpu.time", "name: db.query.text"},
+		"port rule": {"name: pod token", "name: db.query.text"},
+	} {
+		t.Run("as the name of a "+entry, func(t *testing.T) {
+			assertRefused(t, smallListWith(t, edit[0], edit[1]), entry+" db.query.text holds the query's SQL text")
+		})
+	}
 	t.Run("in the form of a span's name", func(t *testing.T) {
 		assertRefused(t, smallListWith(t, "{db.operation.name} {db.collection.name}", "{db.query.summary}"),
 			"span query: its form names db.query.summary, which is no attribute of the list")
@@ -151,6 +162,16 @@ func TestAnEntryThatLeavesAFieldOutIsRefused(t *testing.T) {
 			assertRefused(t, smallListWith(t, edit[0], edit[1]), reason)
 		})
 	}
+}
+
+func TestEveryReasonAListIsRefusedForIsNamed(t *testing.T) {
+	list := smallListWith(t, "- name: k8s.pod.name\n    to:\n      tenant: [dbt start]\n    type: string\n",
+		"- name: db.query.text\n    to:\n      tenant: [dbt begin]\n")
+
+	assertRefused(t, list,
+		"attribute db.query.text has no type",
+		"attribute db.query.text holds the query's SQL text",
+		"attribute db.query.text goes to the tenant on dbt begin, which the tenant does not get")
 }
 
 func TestAFieldTheListDoesNotKnowIsRefused(t *testing.T) {

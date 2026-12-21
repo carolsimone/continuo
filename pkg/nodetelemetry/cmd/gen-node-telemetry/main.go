@@ -119,7 +119,7 @@ func run(args []string) error {
 		return os.WriteFile(namesPath, names, 0o600)
 	}
 	committed, err := os.ReadFile(namesPath) //nolint:gosec // G304: the names file the caller names
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if !bytes.Equal(committed, names) {
@@ -143,36 +143,62 @@ func (l spanList) check() error {
 	return errors.Join(slices.Concat(l.emptyFields(), l.namesOfText(), l.unknownReferences())...)
 }
 
+// entry is one entry of the list, as the checks of its name and its fields
+// see it.
+type entry struct {
+	kind, name string
+	// required are the fields it must have beside its name.
+	required []field
+}
+
+type field struct{ name, value string }
+
+// String names the entry in an error, such as "span attempt".
+func (e entry) String() string {
+	return strings.TrimSpace(e.kind + " " + e.name)
+}
+
+func (l spanList) entries() []entry {
+	var entries []entry
+	for _, s := range l.Spans {
+		entries = append(entries, entry{"span", s.Name, []field{
+			{"to", strings.Join(s.To, "")}, {"starts", s.Starts}, {"ends", s.Ends},
+			{"meaning", s.Meaning}, {"missing", s.Missing},
+		}})
+	}
+	for _, a := range l.Attributes {
+		entries = append(entries, entry{"attribute", a.Name, []field{
+			{"to", strings.Join(slices.Concat(a.To.Worker, a.To.Tenant), "")}, {"type", a.Type},
+			{"meaning", a.Meaning}, {"missing", a.Missing},
+		}})
+	}
+	for _, e := range l.Events {
+		entries = append(entries, entry{"event", e.Name, []field{
+			{"meaning", e.Meaning}, {"missing", e.Missing},
+		}})
+	}
+	for _, m := range l.Metrics {
+		entries = append(entries, entry{"metric", m.Name, []field{
+			{"instrument", m.Instrument}, {"type", m.Type}, {"unit", m.Unit},
+			{"meaning", m.Meaning}, {"missing", m.Missing},
+		}})
+	}
+	for _, r := range l.Port {
+		entries = append(entries, entry{"port rule", r.Name, []field{{"meaning", r.Meaning}}})
+	}
+	return entries
+}
+
 // emptyFields returns an error for each field an entry must have and leaves
 // out.
 func (l spanList) emptyFields() []error {
 	var empty []error
-	// need checks one entry, such as "span attempt". fields holds a field's
-	// name, then its value, and so on.
-	need := func(entry string, fields ...string) {
-		for i := 0; i < len(fields); i += 2 {
-			if fields[i+1] == "" {
-				empty = append(empty, fmt.Errorf("%s has no %s", strings.TrimSpace(entry), fields[i]))
+	for _, e := range l.entries() {
+		for _, f := range append([]field{{"name", e.name}}, e.required...) {
+			if f.value == "" {
+				empty = append(empty, fmt.Errorf("%s has no %s", e, f.name))
 			}
 		}
-	}
-	for _, s := range l.Spans {
-		need("span "+s.Name, "name", s.Name, "to", strings.Join(s.To, ""), "starts", s.Starts, "ends", s.Ends,
-			"meaning", s.Meaning, "missing", s.Missing)
-	}
-	for _, e := range l.Events {
-		need("event "+e.Name, "name", e.Name, "meaning", e.Meaning, "missing", e.Missing)
-	}
-	for _, a := range l.Attributes {
-		need("attribute "+a.Name, "name", a.Name, "to", strings.Join(slices.Concat(a.To.Worker, a.To.Tenant), ""),
-			"type", a.Type, "meaning", a.Meaning, "missing", a.Missing)
-	}
-	for _, m := range l.Metrics {
-		need("metric "+m.Name, "name", m.Name, "instrument", m.Instrument, "type", m.Type, "unit", m.Unit,
-			"meaning", m.Meaning, "missing", m.Missing)
-	}
-	for _, r := range l.Port {
-		need("port rule "+r.Name, "name", r.Name, "meaning", r.Meaning)
 	}
 	return empty
 }
@@ -189,14 +215,14 @@ var textNames = []struct{ name, holds string }{
 	{"exception.stacktrace", "a printed message"},
 }
 
-// namesOfText returns an error for each attribute that would hold SQL text or
-// a printed message.
+// namesOfText returns an error for each entry whose name says that it holds
+// SQL text or a printed message.
 func (l spanList) namesOfText() []error {
 	var refused []error
-	for _, a := range l.Attributes {
+	for _, e := range l.entries() {
 		for _, text := range textNames {
-			if a.Name == text.name || strings.HasSuffix(text.name, ".") && strings.HasPrefix(a.Name, text.name) {
-				refused = append(refused, fmt.Errorf("attribute %s holds %s, and node telemetry never carries SQL text or a printed message", a.Name, text.holds))
+			if e.name == text.name || strings.HasSuffix(text.name, ".") && strings.HasPrefix(e.name, text.name) {
+				refused = append(refused, fmt.Errorf("%s holds %s, and node telemetry never carries SQL text or a printed message", e, text.holds))
 			}
 		}
 	}
