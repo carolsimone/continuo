@@ -29,7 +29,7 @@ Every Markdown file of `docs/arch` declares the rule on the line under its title
 * `ui` — the HTTP API (the public `/api/v1` release API included) and the web UI.
 
 ## Supporting pieces (not long-running components)
-* `pkg/` — shared Go library; stream constants, domain models, and utilities consumed by all Go components.
+* `pkg/` — shared Go library; stream constants, node telemetry names, domain models, and utilities consumed by all Go components.
 * `tools/golangci-lint/` — the Go module whose `go.mod` names the golangci-lint version `scripts/lint-go.sh` runs (see its `README.md`); outside `go.work`, and Dependabot updates it.
 * `cli/` — the `continuo` CLI; a separate Go module (outside `go.work`) that talks to components exclusively via their public gRPC interfaces.
 * `tests/e2e/` — end-to-end test harness; spins up the full stack and exercises flows across components.
@@ -75,6 +75,15 @@ Rules:
 - A consumer group is named `<consuming component>-<purpose>`, so the group a stream shows in `XINFO GROUPS` names the component that reads through it (`run-controller-task-status-updated`, `execution-controller-task-dispatch`). `TestConsumerGroupsStartWithTheirComponentName` in `pkg/streams` fails a group in `contract.yaml` that does not start with its `component:` value followed by `-`.
 - Adding a new stream, group, or vocabulary value means editing `pkg/streams/contract.yaml`, regenerating (`go generate ./pkg/streams/...`), and committing the regenerated files. CI's `go generate && git diff --exit-code` check enforces freshness.
 - The AST guard `TestLifecycleGoNeverWrapsAServerStart` in `pkg/streams/lifecycle_wiring_test.go` discovers every component's `main.go` by glob and fails if a blocking-server method (`Start`/`Serve`/`ListenAndServe`/`ListenAndServeTLS`/`Run`) is called, inside a `lifecycleManager.Go(...)` tracked goroutine, on a receiver that is also stopped by a `RegisterShutdownHandler(...)` closure in the same file — that combination deadlocks the drain step of graceful shutdown, since the server can only return after the shutdown handler that follows the drain runs.
+
+# Node telemetry names
+Every span, event, attribute and metric of node telemetry, and the contract of the worker's telemetry port, is declared in `pkg/nodetelemetry/spans.yaml`. The file is also the page a tenant reads to use node telemetry export, so the names that go to the `tenant` are a public contract. A Go generator emits `pkg/nodetelemetry/names.gen.go` (`nodetelemetry.SpanDbtStart`, `nodetelemetry.AttrRunID`, `nodetelemetry.PortTracesPath`, etc.).
+
+Rules:
+- Never write one of these names as a literal in Go. Use the constant from `pkg/nodetelemetry`.
+- Adding or changing an entry means editing `spans.yaml`, regenerating (`go generate ./pkg/nodetelemetry/...`) and committing both files. `make guards` fails when the Go file is not what the list gives.
+- No name holds SQL text or a printed message. The generator refuses the names OpenTelemetry gives them, such as `db.query.text` and `db.query.summary`; whether a new name of continuo's own holds one is the reviewer's check.
+- The two sides of the telemetry port can run different builds: `mask`, which sends, ships with execution-controller, and the worker, which receives, can be one minor version older ("Mixed versions" in `CODING_STANDARDS.md`). The contract has the worker drop a name it does not know, so a new name needs nothing more. A name that goes away or changes its meaning needs a new `pkg/workerprotocol.ProtocolVersion`.
 
 # Install-level configuration must reach the code
 A property of the operator's environment — warehouse engine, region, auth mode, timezone, an external component's version — is declared once in `deploy/continuo/values.yaml` and must travel from there to every process that acts on it. Two halves of the same bug, both of which have shipped here:

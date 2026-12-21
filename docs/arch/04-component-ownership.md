@@ -274,6 +274,19 @@ Consumer lag and pending counts and outbox backlog are read inside each scrape.
 `dead-letter-controller` additionally reports, for every contract consumer group, the lag and pending counts, and for every contract stream its length and Redis memory use.
 Series, labels and chart values are in `docs/arch/metrics.md`.
 
+## Node Telemetry Convention
+
+Node telemetry is what continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' times and rows, and its pod's CPU and memory.
+It is the tenant's data, and it is no part of the Prometheus metrics above, which are continuo's own.
+`pkg/nodetelemetry/spans.yaml` is the span list: every span, event, attribute and metric node telemetry can carry, each with its meaning, its receivers and when it is missing.
+It also states the contract of the worker's telemetry port: its encoding and paths, how a send carries the pod token, the worker's time in every answer, what each send carries and how the last one says so.
+The same file is the page a tenant reads to use node telemetry export.
+No component sends or receives node telemetry.
+`pkg/nodetelemetry/cmd/gen-node-telemetry` writes the names to `pkg/nodetelemetry/names.gen.go` as Go constants, run by `go generate ./pkg/nodetelemetry/...`.
+It refuses a list with an entry that leaves a field out, with an attribute on a span or event its receiver does not get, or with a name OpenTelemetry gives to SQL text or a printed message, such as `db.query.text` and `db.query.summary`.
+`make guards` runs it with `-check`, which writes nothing and fails when the Go file is not what the list gives.
+The tests of `pkg/nodetelemetry` hold the list to the stages of `GLOSSARY.md`, the engines of `pkg/warehouse` and the `node_runtime` vocabulary.
+
 ## Logging Convention
 
 Every Go component builds its JSON `slog` logger in `main` at the level `pkg/config.LoadLogLevel` reads from `LOG_LEVEL`: `debug`, `info`, `warn` or `warning`, `error`, in any case; unset or empty is `info`.
