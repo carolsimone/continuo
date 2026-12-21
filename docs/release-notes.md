@@ -17,6 +17,31 @@ app changes can still be a `PATCH`.
 
 ---
 
+## 0.26.0 · 2026-12-21 · `MAJOR`
+
+**TL;DR**
+
+- continuo has a **worker**: the one part of continuo that talks to Kubernetes. It creates every Job, follows it and reports back over one outgoing connection. The chart installs it beside execution-controller, and the new chart `continuo-worker` installs it alone in the cluster where your data lives.
+- Jobs are locked down: every Job pod runs as a user that is not root, every image runs by its digest, each project's Jobs sign in with that project's own warehouse logins, and secrets are masked in every log.
+- You must act before the upgrade: make each team image name its user by number (`USER 1000:1000`), have each project's CI send `image_digest`, and map every project in `worker.secretRoles`. Follow the [upgrade steps](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0260---2026-12-21) in order.
+- After the upgrade, release every project once, with its image digest.
+- The default validation image is continuo-python-runtime v0.21.0 (DuckDB 2.0.1).
+
+What else is new:
+
+- **Live output.** While a node runs, its page shows what it prints, line by line.
+- **The Workers page.** Each worker's connection, version, clock and start-up checks, with a button to run the checks again, and alerts for a worker that is offline or not ready.
+- **Your logs stay with you.** The worker writes every full log into your own bucket. continuo keeps only a failed attempt's log, with long runs of table rows cut to their first 5.
+- **Pause the worker.** `worker.paused` stops new work in your cluster without a restart, and running Jobs finish.
+- **Many tenants on one install.** Each tenant has its own workers, Job share and quotas, and its stored files are sealed with its own key.
+- **Better release checks.** A changed seed is checked against its values without copying its rows, and a release whose nodes read a table production never built passes.
+- **Approve a fix before it runs.** With `agentRemediation.approveBeforeCheck`, a person approves each fix's release check on the release page.
+- **See a full refresh before you start it.** The UI, the command line and the chat show the plan first.
+- **DuckDB.** `validation.engine: duckdb` runs continuo on DuckDB over a DuckLake.
+- **Current Claude models.** The chat and agent-remediation run on Claude Haiku 5.5, Sonnet 5.5, Opus 5.5 and Fable 5.2.
+
+[Changelog](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0260---2026-12-21) · [Release](https://github.com/carolsimone/continuo/releases/tag/v0.26.0)
+
 ## 0.25.0 · 2026-11-28 · `MAJOR`
 
 **TL;DR**
