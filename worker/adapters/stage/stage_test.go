@@ -151,8 +151,8 @@ func TestStageInStagesEachInputAndSaysWhatBecameOfIt(t *testing.T) {
 	}, printedFiles(t, out.String()))
 }
 
-// A required input that cannot be staged fails the step, so the recipe's
-// containers never run without it; an optional one only says why.
+// A required input that cannot be staged fails the step, so no container that
+// reads it runs without it; an optional one only says why.
 func TestStageInFailsOnARequiredInputItCouldNotStage(t *testing.T) {
 	setup(t, []stage.File{
 		{ID: "parse-cache", URL: "refused", Path: "partial_parse.msgpack", Optional: true},
@@ -253,8 +253,9 @@ func TestStageInGivesUpOnAFilePortThatNeverOpens(t *testing.T) {
 // blocks: dial n (from 1) opens only when it may take at least needs(n),
 // after which it connects over real TCP, and otherwise gets no answer and
 // times out at its deadline, as net.Dialer does. It stands in for the
-// cluster's network, which no test can run: a connection over loopback never
-// loses a packet.
+// cluster's network, which drops a new pod's packets until it knows the pod's
+// address: a loopback connection never loses a packet, and an address that
+// never answers does not open after a chosen number of connections.
 func silentPort(needs func(n int) time.Duration) stage.DialFunc {
 	var dials atomic.Int32
 	return func(ctx context.Context, network, address string) (net.Conn, error) {

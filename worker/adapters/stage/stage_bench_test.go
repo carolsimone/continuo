@@ -14,8 +14,8 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/stage"
 )
 
-// The benchmarks of the stage-in step time one step that stages the parse
-// cache of the worker benchmark's big project (W4), 48 MiB, over real TCP on
+// The benchmarks of the stage-in step time one step that stages a parse cache
+// of 48 MiB, the size service/files' benchmarks serve, over real TCP on
 // loopback, from a file port in memory: one that is open when the step starts,
 // and one that opens 500 ms later, as the network of a new pod blocks its
 // first connections until it knows the pod's address (0.54 s after the first

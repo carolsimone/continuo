@@ -110,7 +110,7 @@ func TestSeedBuildPod_OverlayAndParseCacheCoexist(t *testing.T) {
 	for _, f := range plan.inputs {
 		ids = append(ids, f.ID)
 	}
-	assert.Equal(t, []string{"overlay", "parse-cache"}, ids, "the worker stages both before every container")
+	assert.Equal(t, []string{"overlay", "parse-cache"}, ids, "the worker stages both before the containers that read them")
 
 	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, scratchNames(spec))
 

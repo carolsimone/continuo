@@ -126,8 +126,8 @@ type Recipe struct {
 	// one main container.
 	Containers []Container
 	// Inputs are the files the worker stages into their scratch folders
-	// before the first container runs, Outputs the files it stages out of
-	// theirs after the last container ended.
+	// before any container that reads them runs, Outputs the files it stages
+	// out of theirs after the last container ended.
 	Inputs  []File
 	Outputs []File
 }

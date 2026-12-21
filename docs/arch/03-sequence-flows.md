@@ -1836,7 +1836,7 @@ sequenceDiagram
   Note over EC2: the parse cache sits in the tenant's sealed folder: its plaintext size comes from its stored size,<br/>and its bytes are opened with the tenant's key as they are read (one whose size or first segment does not open: refused, a later segment: DATA_LOSS)
   EC2-->>W: FetchHeader(unchanged, absent, or version and plaintext size, with the stamp kept beside the file), then the plaintext in 1 MiB chunks
   W-->>J: the file, from its one copy per cache key, once it matches the stamp the worker made of it (else 422, and the parse cache is left out)
-  Note over J: writes partial_parse.msgpack into the parse-cache folder, prints staged,<br/>then the recipe's containers run, dbt reading the parse cache
+  Note over J: writes partial_parse.msgpack into the parse-cache folder, prints staged,<br/>then the recipe's other containers run, dbt reading the parse cache
   K-->>W: watch: the main container started
   W->>EC2: Progress(attempt, running since)
   EC2->>PG: starting → running, running report in the outbox

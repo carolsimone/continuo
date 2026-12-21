@@ -591,7 +591,7 @@ const (
 	WorkerEndingDeadlineExceeded WorkerEnding = "deadline_exceeded"
 	// WorkerEndingNameTaken — the recipe's Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt), so the worker created none.
 	WorkerEndingNameTaken WorkerEnding = "name_taken"
-	// WorkerEndingRefused — the worker refused the Run before it created a Job, or refused a required input of its recipe before any container of the recipe ran (stamp_mismatch), for the worker_refusal word Exit's `refusal` names.
+	// WorkerEndingRefused — the worker refused the Run before it created a Job, or refused a required input of its recipe before any container that reads it ran (stamp_mismatch), for the worker_refusal word Exit's `refusal` names.
 	WorkerEndingRefused WorkerEnding = "refused"
 	// WorkerEndingStopped — the worker ended the attempt because execution-controller asked it to stop, by deleting its Job and waiting until no pod of it could run again.
 	WorkerEndingStopped WorkerEnding = "stopped"
@@ -680,7 +680,7 @@ const (
 	WorkerRefusalStartByPassed WorkerRefusal = "start_by_passed"
 	// WorkerRefusalClockOff — the worker's clock is more than 10 seconds off continuo's database clock, which execution-controller's heartbeat carries, so the worker cannot judge a start-by time and creates no Job; execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
 	WorkerRefusalClockOff WorkerRefusal = "clock_off"
-	// WorkerRefusalStampMismatch — a file the recipe stages in for a container with a secret does not match the stamp the worker made of it when a Job of its cluster staged it out (changed, of another release or path, made with another stamp key, or never stamped); a required one is refused before any container of the recipe runs, an optional one is left out.
+	// WorkerRefusalStampMismatch — a file the recipe stages in for a container with a secret does not match the stamp the worker made of it when a Job of its cluster staged it out (changed, of another release or path, made with another stamp key, or never stamped); a required one is refused before any container that reads it runs, an optional one is left out.
 	WorkerRefusalStampMismatch WorkerRefusal = "stamp_mismatch"
 	// WorkerRefusalImageWithoutDigest — an image of the recipe is named by a tag, or by no tag and no digest, or by a digest that is not sha256, so it could be moved to other content and the worker creates no Job.
 	WorkerRefusalImageWithoutDigest WorkerRefusal = "image_without_digest"
@@ -694,7 +694,7 @@ const (
 	WorkerRefusalStampRefused WorkerRefusal = "stamp_refused"
 	// WorkerRefusalUnknownSecretRole — a container of the recipe names a secret role the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the recipe's project, or an api_secret Secret its project may not use, so the worker creates no Job.
 	WorkerRefusalUnknownSecretRole WorkerRefusal = "unknown_secret_role"
-	// WorkerRefusalMaskMissing — a container of the recipe that carries a secret role does not run its command under continuo's mask (`<folder>/mask -- <command>`, where <folder> is the folder the recipe's mask-setup step installs mask into and no other container writes), so a secret value it prints could leave the pod unmasked, and the worker creates no Job; checked in every Job, one that runs a fix's code included.
+	// WorkerRefusalMaskMissing — a container of the recipe that carries a secret role does not run its command under continuo's mask (`<folder>/mask -- <command>`, where <folder> is the folder the recipe's mask-setup step installs mask into, no other container writes and no input is staged into), so a secret value it prints could leave the pod unmasked, and the worker creates no Job; checked in every Job, one that runs a fix's code included.
 	WorkerRefusalMaskMissing WorkerRefusal = "mask_missing"
 	// WorkerRefusalPolicyRefused — a container of the recipe that carries a secret role breaks the customer's policy file (the ConfigMap WORKER_POLICY_CONFIGMAP names) - the file names no such role, lists neither the container's image nor its command for it, or the container runs its image's own command - so the worker creates no Job.
 	WorkerRefusalPolicyRefused WorkerRefusal = "policy_refused"

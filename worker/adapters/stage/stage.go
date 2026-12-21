@@ -133,11 +133,6 @@ func (t Timing) untilOpen(dial DialFunc) DialFunc {
 			select {
 			case <-time.After(t.ConnectEvery):
 			case <-trying.Done():
-			}
-			switch {
-			case ctx.Err() != nil:
-				return nil, ctx.Err()
-			case trying.Err() != nil:
 				return nil, finalf("no connection to the worker's file port opened in %s: %w", t.GiveUp, why)
 			}
 		}
