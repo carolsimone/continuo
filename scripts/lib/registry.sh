@@ -54,7 +54,7 @@ CONTINUO_JOB_IMAGES="continuo-dbt:latest s3-sidecar:latest continuo-worker:lates
 CONTINUO_IMAGE_REPOSITORY=ghcr.io/carolsimone
 # The validation image, published by continuo-python-runtime, pulled and
 # pushed by push_job_images under its own name.
-VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0"
+VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.21.0"
 
 # The manifest types a pushed image can have: an index (a containerd image
 # store pushes one) or a single manifest, in the OCI or the Docker format. The

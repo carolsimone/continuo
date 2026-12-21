@@ -189,12 +189,12 @@ spec:
             - name: CONTINUO_DBT_IMAGE
               value: "localhost:5001/ghcr.io/carolsimone/continuo-dbt:latest"
             - name: CONTINUO_IMAGES
-              value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0"
+              value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.21.0"
             # The validation runtime the start-up checks run: the images
             # check pulls it, and the warehouse check signs in with it with
             # each project's login. The engine is the compose Postgres's.
             - name: VALIDATION_IMAGE
-              value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0"
+              value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.21.0"
             - name: WAREHOUSE_ENGINE
               value: "postgres"
             # Every image a Job of the e2e runs lies in the local registry.

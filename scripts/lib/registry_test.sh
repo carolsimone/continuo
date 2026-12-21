@@ -291,7 +291,7 @@ uname(){ echo "aarch64"; }
 
 # --- push_job_images ------------------------------------------------------
 
-runtime=ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.20.0
+runtime=ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.21.0
 reset_stubs
 echo "stale line" >"$RECORD"
 push_job_images "$RECORD" service-1:t1 service-2:t2 >/dev/null 2>&1; rc=$?
