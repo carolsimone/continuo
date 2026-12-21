@@ -140,6 +140,12 @@ in it, deliberately:
    `duplicate_table`, and a run of a stub of a loaded table replaces that
    table.
 
+**One rule is about the image, not the project.** Each Dockerfile ends with
+`USER 1000:1000`. continuo runs every Job as a user that is not root, named by
+number, on a read-only root filesystem: an image whose user is root or a name
+(`USER dbt`) fails every attempt as `image_user`. dbt writes its target and
+logs into folders the Job gives it, so a plain dbt image needs nothing else.
+
 The full contract, including the `generate_schema_name` macro each project
 carries, is in
 [deploy/dbt-image-contract.md](../deploy/dbt-image-contract.md).
@@ -410,50 +416,122 @@ collide.
 
 ---
 
-## 2. Build the images and load them into the cluster
+## 2. Build the images and push them to a local registry
 
 continuo runs your project by running *your image* as a Kubernetes Job, so each
-project needs to be built and made visible to the cluster. That is true of the
-python project too — it ships as an image exactly like the dbt ones:
+project needs an image the cluster can pull. That is true of the python project
+too — it ships as an image exactly like the dbt ones.
+
+continuo runs every image by its **digest**: the `sha256:…` a registry gives
+the exact bytes you pushed, so a tag pushed again later cannot change what runs.
+An image copied straight onto the node has no registry digest, so start a local
+registry beside the cluster and push the images there:
+
+```bash
+# A registry on localhost:5001, on the kind network so the cluster's node reaches it
+docker run -d --restart=always --name continuo-registry -p 127.0.0.1:5001:5000 registry:3
+docker network connect kind continuo-registry
+
+# The node pulls every image named localhost:5001/… from that registry
+docker exec continuo-control-plane mkdir -p /etc/containerd/certs.d/localhost:5001
+echo '[host."http://continuo-registry:5000"]' |
+  docker exec -i continuo-control-plane cp /dev/stdin /etc/containerd/certs.d/localhost:5001/hosts.toml
+```
+
+Build each project's image and push it:
 
 ```bash
 for p in core finance marketing project-py; do
-  docker build -t "${p}:v1" "projects/${p}"
-  kind load docker-image "${p}:v1" --name continuo
+  docker build -t "localhost:5001/${p}:v1" "projects/${p}"
+  docker push "localhost:5001/${p}:v1"
 done
 ```
 
-Confirm the node can see all four:
+Every release you post names its image's digest. This function asks the
+registry for it. Keep this terminal open: the next chapters call it.
 
 ```bash
-docker exec continuo-control-plane crictl images | grep -E "library/(core|finance|marketing|project-py)"
+digest() {
+  curl -sI "http://localhost:5001/v2/$1/manifests/$2" \
+    -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' |
+    tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}'
+}
+
+digest core v1
 ```
+
+It prints one line, `sha256:` and 64 hex digits. An empty answer means the
+image is not in the registry: check the `docker push` above.
+
+### Tell continuo about your projects
+
+Three settings connect the install to these four projects. Write them into a
+values file and upgrade:
 
 ```bash
-❯ docker exec continuo-control-plane crictl images | grep -E "library/(core|finance|marketing|project-py)"
-docker.io/library/core                              v1                   a2bd307ad3117       91.6MB
-docker.io/library/finance                           v1                   1ec4742c92b1f       91.3MB
-docker.io/library/marketing                         v1                   862b724af6a23       91.3MB
-docker.io/library/project-py                        v1                   cca6848b33e87       124MB
+cat > continuo-values.yaml <<'EOF'
+global:
+  # Where your projects' images live: a dbt release runs <prefix>/<project>:<image_tag>.
+  teamImagePrefix: localhost:5001
+worker:
+  # The warehouse login each project's Jobs sign in with, named by the Secret
+  # that holds it. Here every project uses the bundled Postgres's login.
+  secretRoles:
+    core:
+      warehouse: {secret: continuo-warehouse-validation}
+      warehouse_verify: {secret: continuo-warehouse-validation}
+    finance:
+      warehouse: {secret: continuo-warehouse-validation}
+      warehouse_verify: {secret: continuo-warehouse-validation}
+    marketing:
+      warehouse: {secret: continuo-warehouse-validation}
+      warehouse_verify: {secret: continuo-warehouse-validation}
+    project-py:
+      warehouse: {secret: continuo-warehouse-validation}
+      warehouse_verify: {secret: continuo-warehouse-validation}
+      # The store the python-csv node reads its CSV from: the bundled MinIO.
+      csv_source:
+        secret: continuo-minio
+        keys: {AWS_ACCESS_KEY_ID: access-key-id, AWS_SECRET_ACCESS_KEY: secret-access-key}
+        values: {S3_ENDPOINT_URL: "http://continuo-minio:9000", AWS_DEFAULT_REGION: us-east-1}
+networkPolicy:
+  jobs:
+    # Job pods reach the bundled Postgres already. The python-csv node also
+    # reads the bundled MinIO.
+    destinations:
+      - {podLabels: {app.kubernetes.io/name: minio, app.kubernetes.io/instance: continuo}, ports: [9000]}
+EOF
+
+helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
+  --version 0.26.0 -n continuo --reuse-values -f continuo-values.yaml
+
+kubectl -n continuo rollout status deploy/worker
 ```
 
-**Why a bare `core:v1` works.** The chart value `global.teamImagePrefix` is empty
-by default, which tells continuo's execution-controller to resolve dbt job images as a
-bare `<project>:<image_tag>`, and it launches them with
-`imagePullPolicy: IfNotPresent`. So the image you already loaded onto the node
-with `kind load` is the one it runs, and nothing is ever pulled from a registry.
-Set `teamImagePrefix` to
-your Docker Hub or registry namespace when you move to a real cluster, and the
-same mechanism resolves `yourteam/core:v1` instead. Once your images live in a
-registry, send the digest the registry reports for the pushed image as
-`image_digest` beside `image_tag` (`"image_digest": "sha256:…"`): every Job of
-the release then runs `yourteam/core@sha256:…`, which a tag pushed again later
-cannot change.
+What each setting does:
+
+- **`global.teamImagePrefix`** names your registry. continuo runs a dbt
+  release's image as `localhost:5001/core:v1@sha256:…`, and the worker runs no
+  image from anywhere else but continuo's own repository.
+- **`worker.secretRoles`** gives each project its warehouse login. A Job gets a
+  login only through its project's roles, so a project you did not map has its
+  Jobs refused (`unknown_secret_role`). `warehouse` runs the project's nodes and
+  release checks. `warehouse_verify` runs the code of a fix the agent proposes
+  (chapter 8); in a real install it is a second login that cannot write
+  production ([deploy/WAREHOUSE-LOGINS.md](../deploy/WAREHOUSE-LOGINS.md)).
+  `csv_source` is the store a python-csv node reads its CSV from.
+- **`networkPolicy.jobs.destinations`** lists what a Job pod may connect to
+  besides DNS, the worker and the bundled Postgres. Nothing else is reachable
+  from a Job ([deploy/JOB-NETWORK.md](../deploy/JOB-NETWORK.md)).
+
+The worker restarts with the new settings and checks each login before it
+takes work. Open the **Workers** page in the UI: once the worker shows
+**ready**, every check passed.
 
 The tag `v1` is arbitrary — it just has to match what you send in the next
 chapter. Real CD systems use the commit SHA. (The python project's release
-body needs the *full* `project-py:v1` reference rather than the bare tag —
-chapter 4 explains why.)
+body needs the *full* `localhost:5001/project-py:v1` reference rather than the
+bare tag — chapter 4 explains why.)
 
 ---
 
@@ -526,6 +604,7 @@ curl -s -X POST $API/releases \
     "release_id": "rel-core-v1",
     "project": "core",
     "image_tag": "v1",
+    "image_digest": "'"$(digest core v1)"'",
     "bootstrap": true,
     "repo": "<your-username>/continuo-demo-docs",
     "commit_sha": "'"$(git rev-parse HEAD)"'"
@@ -537,7 +616,7 @@ curl -s -X POST $API/releases \
 ```
 
 💡 Note what you did *not* send: no manifest, no list of models, no topology, no S3
-upload. One project, one image tag. continuo derives the rest. The `repo` and
+upload. One project, one image tag and its digest. continuo derives the rest. The `repo` and
 `commit_sha` fields say where the release came from; with your own token you
 supply them, while a GitHub Actions token carries them itself.
 
@@ -561,9 +640,10 @@ received → compiling → parsing → validating → promoted
 Those statuses are the whole release check, and each one is a different component:
 
 **`compiling`** — `release-controller` published a request that
-`execution-controller` turned into a Kubernetes Job running **your `core:v1`
-image**. That Job ran `dbt compile` against your project and uploaded the
-resulting `manifest.json` to the bundled MinIO. This is why the release body
+`execution-controller` handed to the **worker**, the part of continuo inside
+your cluster. The worker created a Kubernetes Job running **your `core` image,
+by its digest**. That Job ran `dbt compile` against your project, and the worker
+stored the resulting `manifest.json` in the bundled MinIO. This is why the release body
 carries no manifest: continuo compiles your project itself, using the same image
 it will later run your models with, so what gets analysed is exactly what will
 execute.
@@ -639,6 +719,7 @@ curl -s -X POST $API/releases \
     "release_id": "rel-marketing-v1",
     "project": "marketing",
     "image_tag": "v1",
+    "image_digest": "'"$(digest marketing v1)"'",
     "bootstrap": true,
     "repo": "<your-username>/continuo-demo-docs",
     "commit_sha": "'"$(git rev-parse HEAD)"'"
@@ -656,6 +737,7 @@ curl -s -X POST $API/releases \
     "release_id": "rel-finance-v1",
     "project": "finance",
     "image_tag": "v1",
+    "image_digest": "'"$(digest finance v1)"'",
     "bootstrap": true,
     "repo": "<your-username>/continuo-demo-docs",
     "commit_sha": "'"$(git rev-parse HEAD)"'"
@@ -735,21 +817,21 @@ with `image_contract_mismatch`.
 or the [uv install guide](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
-uv tool install continuo-python-runtime==0.18.0
+uv tool install continuo-python-runtime==0.21.0
 
 continuo-runtime validate projects/project-py/contracts --dialect postgres
 
 continuo-runtime pack projects/project-py/contracts \
   --project project-py \
   --repo-root projects/project-py \
-  --image project-py:v1 \
+  --image localhost:5001/project-py:v1 \
   --dialect postgres \
   --out /tmp/odcs-bundle.json
 ```
 
 `pack` checks the contracts again and lints the scripts. It writes one bundle
 with the text of each contract and the list of packages the image holds.
-`--image project-py:v1` reads that list from the image you built in chapter 2,
+`--image localhost:5001/project-py:v1` reads that list from the image you built in chapter 2,
 with `docker run`. The [Python contracts](contracts.md#the-ci-steps) page
 explains each step.
 
@@ -767,8 +849,9 @@ telling continuo to skip the compile leg and read the bundle you just uploaded.
 Note the `image_tag`. For a dbt release you pass the bare tag (`v1`) and continuo
 builds the full image reference itself. **For a python release, `image_tag` *is*
 the full image reference — continuo uses it exactly as written and adds
-nothing.** So pass `project-py:v1`, not `v1`, or the node cannot be dispatched at
-run time:
+nothing.** So pass `localhost:5001/project-py:v1`, not `v1`, or the node
+cannot be dispatched at run time. Its digest comes with it, as for a dbt
+release:
 
 ```bash
 curl -s -X POST $API/releases \
@@ -777,7 +860,8 @@ curl -s -X POST $API/releases \
   -d '{
     "release_id": "rel-py-v1",
     "project": "project-py",
-    "image_tag": "project-py:v1",
+    "image_tag": "localhost:5001/project-py:v1",
+    "image_digest": "'"$(digest project-py v1)"'",
     "bootstrap": true,
     "kind": "python",
     "repo": "<your-username>/continuo-demo-docs",
@@ -828,8 +912,13 @@ schema:
 If the API needs a key, name a Secret with `secretRef`. The name must start
 with `continuo-api-`. Every key in that Secret reaches the script as an env var
 (`os.environ["FX_API_KEY"]`). The contract holds only the Secret's name, never
-a value. The Secret lives in the namespace execution-controller runs Jobs in
-(its `K8S_NAMESPACE`, which the chart sets to the release namespace):
+a value. The Secret lives in the namespace the worker runs Jobs in (the
+release namespace, `continuo` here), and its project lists it under
+`api_secret` in `worker.secretRoles` (`api_secret: [continuo-api-fx]`): the
+worker gives a node no Secret its project does not list. The API's address goes
+in `networkPolicy.jobs.destinations` too, for example
+`{cidr: 0.0.0.0/0, ports: [443]}` for any HTTPS API. Create the Secret with
+one of:
 
 - kubectl: `kubectl create secret generic continuo-api-fx --from-literal=FX_API_KEY=<key> -n <job-namespace>`
 - External Secrets Operator: an `ExternalSecret` whose `spec.target.name` is `continuo-api-fx`.
@@ -878,7 +967,9 @@ seeds), then `core.daily_transactions` (which needs finance's model). The
 ordering crosses project boundaries in both directions — which is precisely the
 ordering no single `dbt run` could have produced.
 
-Click any node to see its execution log.
+Click any node to see what it prints. While it runs, its page shows its output
+line by line, as its containers print it. Once it ends, the page shows its log,
+which the worker keeps in the bundled MinIO.
 
 When the run finishes, every node should be green. Now look at the actual
 result:
@@ -936,11 +1027,11 @@ FROM analytics.ltv_per_user
 GROUP BY channel
 ```
 
-Build it, load it, release it — from here on, `bootstrap` is `false`:
+Build it, push it, release it — from here on, `bootstrap` is `false`:
 
 ```bash
-docker build -t marketing:v2 projects/marketing
-kind load docker-image marketing:v2 --name continuo
+docker build -t localhost:5001/marketing:v2 projects/marketing
+docker push localhost:5001/marketing:v2
 
 curl -s -X POST $API/releases \
   -H "Authorization: Bearer $TOKEN" \
@@ -949,6 +1040,7 @@ curl -s -X POST $API/releases \
     "release_id": "rel-marketing-v2",
     "project": "marketing",
     "image_tag": "v2",
+    "image_digest": "'"$(digest marketing v2)"'",
     "bootstrap": false,
     "repo": "<your-username>/continuo-demo-docs",
     "commit_sha": "'"$(git rev-parse HEAD)"'"
@@ -956,14 +1048,13 @@ curl -s -X POST $API/releases \
 ```
 
 The stages are the same ones every release walks — but this time `validating`
-is not instant. It runs for a minute or two, and this is the
-release check at work: continuo created a temporary candidate schema,
-built the release's seeds into it, **built the unchanged upstream tables the
-change reads, empty, from their production tables** — this is why chapter 4 had to bootstrap —
-rewrote the in-scope models' compiled SQL to read from that schema instead of
-production, and ran them there. Production was untouched throughout, and the
-candidate schema was torn down afterwards. No data is copied — only
-schema-level structure.
+is not instant. It takes under a minute, and this is the release check at
+work: continuo created a temporary candidate schema, **built the tables the
+change reads directly in it, empty, with the columns and types of their
+production tables** — this is why chapter 4 had to bootstrap — pointed the
+changed models' compiled SQL at that schema instead of production, and ran
+them there. Production was untouched throughout, and the candidate schema was
+torn down afterwards. No data is copied — only columns and types.
 
 Look at what was in scope. The public API reports a release's outcome, not its
 internals, so read it from the dashboard's own release route, which accepts the
@@ -977,31 +1068,17 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 ```json
 [
   "analytics.channel_roi",
-  "analytics.daily_transactions",
-  "analytics.fx_transactions_eur",
-  "analytics.ltv_per_user",
-  "analytics.marketing_cost_per_user",
-  "analytics.marketing_spend_monthly",
-  "analytics.operational_cost_per_user",
-  "analytics.operational_costs_monthly",
-  "analytics.revenue_per_user",
-  "analytics.seed_card_transactions",
-  "analytics.seed_fx_rates_eur",
-  "analytics.seed_fx_transactions",
-  "analytics.seed_marketing_spend",
-  "analytics.seed_operational_costs",
-  "analytics.seed_user_acquisition",
-  "analytics.seed_users"
+  "analytics.ltv_per_user"
 ]
 ```
 
-💡 **Read that list again.** You added one model to marketing. continuo put
-sixteen of the graph's twenty-two nodes in scope: your new node and its entire
-upstream topology — `ltv_per_user` from finance, `revenue_per_user` and
-`daily_transactions` from core, and the seeds under all of them. You changed
-marketing; continuo worked out from the SQL that proving the change requires
-two other teams' models, built them empty from their production tables, and ran your model
-against it. Nobody declared those relationships anywhere.
+💡 **Read that list again.** You added one model to marketing, and continuo
+put a model of **finance** in scope beside it: `ltv_per_user`, the table your
+new model reads. continuo worked out from the SQL that proving the change needs
+another team's table, built it empty with its production columns, and ran
+your model against it. Nobody declared that relationship anywhere. Nothing
+further upstream is touched: a check needs only the tables a changed model
+reads directly, so each team's login reads no more than its models do.
 
 Only because all of that passed did `marketing:v2` become marketing's
 production image. In the UI, the graph now shows `channel_roi` downstream of
@@ -1039,13 +1116,14 @@ own tests pass, and the damage lands entirely in another team's project.
 Build and release it:
 
 ```bash
-docker build -t finance:v2 projects/finance
-kind load docker-image finance:v2 --name continuo
+docker build -t localhost:5001/finance:v2 projects/finance
+docker push localhost:5001/finance:v2
 
 curl -s -X POST $API/releases \
   -H "Authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
   -d '{"release_id":"rel-finance-v2","project":"finance","image_tag":"v2",
+       "image_digest":"'"$(digest finance v2)"'",
        "bootstrap":false,"repo":"<your-username>/continuo-demo-docs",
        "commit_sha":"'"$(git rev-parse HEAD)"'"}' | jq
 ```
@@ -1142,14 +1220,14 @@ finds a project's source in its repository: a project it does not name gets no
 fix.
 
 This command, like every `helm upgrade --reuse-values` in this guide, is for an
-install already on chart 0.25.0. An install on an earlier chart upgrades first,
-by the [0.25.0 upgrade steps](../deploy/continuo/CHANGELOG.md#0250---2026-11-28):
-`--reuse-values` would carry its old `agentRemediation.engine` default, which
-0.25.0 refuses.
+install already on chart 0.26.0. An install on an earlier chart upgrades first,
+by the [0.26.0 upgrade steps](../deploy/continuo/CHANGELOG.md#0260---2026-12-21):
+`--reuse-values` would carry the earlier chart's defaults, which 0.26.0
+refuses.
 
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.25.0 -n continuo --reuse-values \
+  --version 0.26.0 -n continuo --reuse-values \
   --set-string projectRepos.core=projects/core \
   --set-string projectRepos.finance=projects/finance \
   --set-string projectRepos.marketing=projects/marketing \
@@ -1161,8 +1239,8 @@ helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
 `llm.provider` defaults to `anthropic` and `llm.model` to `claude-haiku-5-5`. For
 OpenAI, add `--set llm.provider=openai --set llm.model=<model>`.
 
-`--reuse-values` preserves anything you set at install; if you installed on pure
-defaults you can drop it.
+`--reuse-values` keeps everything you set before, the values file of chapter 2
+included.
 
 **Then restart the agent so it picks the credentials up — the upgrade changes only
 the Secret, and a Secret change alone does not restart the pod that reads it at
@@ -1180,6 +1258,7 @@ curl -s -X POST $API/releases \
   -H "Authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
   -d '{"release_id":"rel-finance-v3","project":"finance","image_tag":"v2",
+       "image_digest":"'"$(digest finance v2)"'",
        "bootstrap":false,"repo":"<your-username>/continuo-demo-docs",
        "commit_sha":"'"$(git rev-parse HEAD)"'"}' | jq
 ```
@@ -1226,7 +1305,7 @@ file, not a flag value (a PEM has newlines that `--set` mangles), so pass it wit
 
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.25.0 -n continuo --reuse-values \
+  --version 0.26.0 -n continuo --reuse-values \
   --set-string github.appId='<app-id>' \
   --set-string github.installationId='<installation-id>' \
   --set-file github.appPrivateKey=/path/to/downloaded-key.pem
@@ -1288,26 +1367,53 @@ boundaries in the right order every time.
 
 ```bash
 kind delete cluster --name continuo
+docker rm -f -v continuo-registry
 ```
 
-That removes everything: the cluster, all continuo components, both databases, and
-every image you loaded onto the node. The only thing left on your machine is the images in
-your local Docker daemon, which `docker image rm core:v1 finance:v1 finance:v2
-marketing:v1 marketing:v2 project-py:v1` clears.
+That removes everything: the cluster, all continuo components, both databases,
+and the registry with every image you pushed. The only thing left on your
+machine is the images in your local Docker daemon, which this clears:
+
+```bash
+docker image rm localhost:5001/core:v1 localhost:5001/finance:v1 localhost:5001/finance:v2 \
+  localhost:5001/marketing:v1 localhost:5001/marketing:v2 localhost:5001/project-py:v1
+```
 
 ---
 
 ## Troubleshooting
 
-**`ErrImagePull` on a node's Job.** The image tag in your release body does not
-match anything loaded onto the node. Check with:
+**`ErrImagePull` on a node's Job.** The image in your release body is not in
+the local registry, or the node cannot reach the registry. Check that the
+registry holds the tag, and that the node pulls from it:
 
 ```bash
-docker exec continuo-control-plane crictl images | grep <project>
+curl -s http://localhost:5001/v2/<project>/tags/list
+docker exec continuo-control-plane crictl pull localhost:5001/<project>:<tag>
 ```
 
-Remember that `kind load` copies the image at that moment — rebuilding an image
-does not update what the node has, so rebuild *and* reload.
+A failed `crictl pull` means the node does not use the registry: check the
+`hosts.toml` step of chapter 2, and that the cluster was created with the
+registry patch of the install guide. A rebuilt image has a new digest: push it,
+and release again with a new `release_id` and `$(digest <project> <tag>)`.
+
+**A release answers `400` and names `image_digest`.** The body has no
+`image_digest`, or not one of the form `sha256:` and 64 hex digits. Check that
+`digest <project> <tag>` prints a digest in this terminal: the function exists
+only in the shell where you defined it (chapter 2).
+
+**Every attempt of a project fails `image_user`.** The project's image runs as
+root or names its user by name. Its Dockerfile needs `USER 1000:1000` (or
+another number that is not 0). Rebuild, push and release again.
+
+**A Job fails `recipe_refused` with `unknown_secret_role`.** The project is not
+in `worker.secretRoles`, or is there under another name. The name must be the
+`project` your release sends. Add it to `continuo-values.yaml` and upgrade
+again, as in chapter 2.
+
+**The Workers page shows the worker not ready.** The page names the check that
+failed and why. A `warehouse` check that fails names the Secret of a
+`worker.secretRoles` entry that does not exist or holds the wrong login.
 
 **An API call answers `401` with `"code": "invalid_token"`.** Your `TOKEN` is
 older than one hour and has expired. Run the `TOKEN=...` command from chapter 3
@@ -1322,8 +1428,9 @@ the oldest one that is not terminal is the one holding the queue.
 **A python node fails at run time with `carries no explicit tag or digest`,
 and the run never finishes.** The python release was posted with a bare
 `image_tag` like `"v1"`. A python release's `image_tag` is used exactly as
-written as the full image reference (`project-py:v1`); with a bare tag execution-controller
-cannot build the pod spec and the node fails without ever creating a Job.
+written as the full image reference (`localhost:5001/project-py:v1`); with a
+bare tag continuo cannot build the Job and the node fails without ever
+creating one.
 Cancel the run, re-release the python project with the full reference (a new
 `release_id`, and re-upload its bundle under that id), and run again.
 
@@ -1389,12 +1496,14 @@ You now have the whole model in your hands: a project is onboarded by publishing
 an image and calling `POST /api/v1/releases`, and everything after that — the graph, the
 ordering, the validation, the rejection — is derived.
 
-Running it for real changes only two things. Your images come from a registry
-rather than `kind load`, which is the `global.teamImagePrefix` value. And your
-warehouse is your warehouse rather than the bundled Postgres, which is the
-`validation.*` block. Both are covered in
-[deploy/README.md](../deploy/README.md), and the full image contract your
-projects must satisfy is in
+Running it for real changes three things. Your images come from your
+company's registry rather than a local one, which is the
+`global.teamImagePrefix` value. Your warehouse is your warehouse rather than
+the bundled Postgres, which is the `validation.*` block. And each project signs
+in with logins of its own, which is `worker.secretRoles`
+([deploy/WAREHOUSE-LOGINS.md](../deploy/WAREHOUSE-LOGINS.md)). All three are
+covered in [deploy/README.md](../deploy/README.md), and the full image
+contract your projects must satisfy is in
 [deploy/dbt-image-contract.md](../deploy/dbt-image-contract.md).
 
 To write the contracts of a Python project, and to read them from another tool,

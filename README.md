@@ -101,7 +101,8 @@ models**, **Python scripts**, and **contract-only CSV loads** — living in the
 same graph, released and validated the same way.
 
 Those nodes run and validate against your data warehouse, and the supported
-warehouse engines today are **Postgres** and **Trino**. The engine you point
+warehouse engines today are **Postgres**, **Trino** and **DuckDB** (over a
+DuckLake). The engine you point
 Continuo at must be one of these; it refuses to start on any other. (That
 warehouse is separate from Continuo's own control-plane datastores, covered in
 [Deploying it](#-deploying-it).)
@@ -128,12 +129,20 @@ so this takes minutes, not a full local build.
 **Steps**
 
 ```bash
-# 1. Create a local Kubernetes cluster
-kind create cluster --name continuo
+# 1. Create a local Kubernetes cluster (the patch lets it pull your projects'
+#    images from a local registry later)
+cat <<'EOF' | kind create cluster --name continuo --config=-
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+containerdConfigPatches:
+- |-
+  [plugins."io.containerd.grpc.v1.cri".registry]
+    config_path = "/etc/containerd/certs.d"
+EOF
 
 # 2. Install continuo from the published Helm chart (pre-built images, no clone needed)
 helm install continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.25.0 -n continuo --create-namespace
+  --version 0.26.0 -n continuo --create-namespace
 
 # 3. Wait for everything to come up
 kubectl -n continuo get pods -w
@@ -154,7 +163,9 @@ open http://localhost:8090
 Log in with the demo account: `admin@example.com` / `password`.
 
 This installs everything bundled — Postgres, Redis, Neo4j, MinIO, and Dex
-(the identity provider) — for evaluation only. It's not meant to hold real
+(the identity provider) — plus the worker, which runs every Job of your
+projects in the cluster and is the only part of continuo that talks to
+Kubernetes. It is for evaluation only. It's not meant to hold real
 data: no backup, no high availability, one static login. For production
 installs bringing your own datastores, see [deploy/README.md](deploy/README.md).
 

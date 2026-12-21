@@ -103,19 +103,29 @@ Everything here pulls pre-built, multi-architecture images — nothing is compil
 from source, and it works the same on Intel and Apple Silicon.
 
 ```bash
-# A local Kubernetes cluster
-kind create cluster --name continuo
+# A local Kubernetes cluster. The patch lets its node pull images from a local
+# registry, which the next guide starts for your projects' images.
+cat <<'EOF' | kind create cluster --name continuo --config=-
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+containerdConfigPatches:
+- |-
+  [plugins."io.containerd.grpc.v1.cri".registry]
+    config_path = "/etc/containerd/certs.d"
+EOF
 
 # continuo itself, from the published chart
 helm install continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.25.0 -n continuo --create-namespace
+  --version 0.26.0 -n continuo --create-namespace
 
 # Wait for everything to come up (5-10 minutes on a first install)
 kubectl -n continuo get pods -w
 ```
 
 That single `helm install` brings up PostgreSQL, Redis, Neo4j, MinIO, an
-identity provider, and continuo's components. It is a quickstart layout meant
+identity provider, continuo's components, and the **worker**: the one part of
+continuo that talks to Kubernetes, which creates and follows every Job your
+projects run. It is a quickstart layout meant
 for evaluation — one static login, no backups, no high availability. Production
 installs bring their own datastores; see
 [deploy/README.md](../deploy/README.md).
@@ -125,8 +135,11 @@ gates on init containers that wait for Redis to answer and for its database
 migrations to finish, so components start in dependency order rather than
 crash-looping.
 The wait is image pulls plus that gate — on a first install expect several
-quiet minutes with no restarts. Wait until every pod is `Running` or
-`Completed` before moving on.
+quiet minutes with no restarts. The worker turns ready last: before it takes
+any work it proves its setup (its Kubernetes permissions, the images, the logs
+bucket and the network policy), partly with short check Jobs that end
+`Completed`. Wait until every pod is `Running` or `Completed` before moving
+on.
 
 Then open it:
 
@@ -147,8 +160,9 @@ resolve that name at all. One loopback line bridges the two. If you cannot use
 `sudo`, [the chart's README](../deploy/continuo/README.md) shows how to do it
 with a browser resolver rule instead.
 
-You are now looking at an empty continuo. If you want to run data pipelines into it, 
-follow the [next guide](run-projects-in-continuo.md).
+You are now looking at an empty continuo. The **Workers** button in the header
+shows the worker: connected, ready, and each start-up check it passed. If you
+want to run data pipelines into it, follow the [next guide](run-projects-in-continuo.md).
 
 ---
 
@@ -160,14 +174,14 @@ It needs an LLM API key; until one is set the panel answers with a
 provider error (`x-api-key header is required`).
 
 Set the key and restart agent-chat. This command, like every `helm upgrade --reuse-values` in this guide, is for an
-install already on chart 0.25.0. An install on an earlier chart upgrades first,
-by the [0.25.0 upgrade steps](../deploy/continuo/CHANGELOG.md#0250---2026-11-28):
-`--reuse-values` would carry its old `agentRemediation.engine` default, which
-0.25.0 refuses.
+install already on chart 0.26.0. An install on an earlier chart upgrades first,
+by the [0.26.0 upgrade steps](../deploy/continuo/CHANGELOG.md#0260---2026-12-21):
+`--reuse-values` would carry the earlier chart's defaults, which 0.26.0
+refuses.
 
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.25.0 -n continuo --reuse-values \
+  --version 0.26.0 -n continuo --reuse-values \
   --set llm.apiKey='<your-api-key>'
 
 kubectl -n continuo rollout restart deploy/agent-chat
@@ -212,6 +226,16 @@ open -na "Google Chrome" --args \
   --host-resolver-rules="MAP continuo-dex 127.0.0.1" \
   --user-data-dir="$HOME/.continuo-chrome" \
   http://localhost:8090
+```
+
+**`kube-proxy` crashes with `too many open files`, and pods stay `Pending`.**
+Another kind cluster on the same machine uses up the container runtime's
+inotify instances (Linux allows 128 by default). Delete the other cluster, or
+raise the limit, which lasts until the runtime restarts:
+
+```bash
+docker exec continuo-control-plane sysctl -w fs.inotify.max_user_instances=512
+kubectl -n kube-system delete pod -l k8s-app=kube-proxy
 ```
 
 **Everything is slow, or pods are being OOM-killed.** The bundled install asks
