@@ -660,7 +660,7 @@ vocabularies:
         description: a container of the recipe names a secret role the worker's settings (WORKER_SECRET_ROLES) map to no Secret for the recipe's project, or an api_secret Secret its project may not use, so the worker creates no Job.
       - value: mask_missing
         const: MaskMissing
-        description: a container of the recipe that carries a secret role does not run its command under continuo's mask (`<folder>/mask -- <command>`, where <folder> is the folder the recipe's mask-setup step installs mask into, no other container writes and no input is staged into), so a secret value it prints could leave the pod unmasked, and the worker creates no Job; checked in every Job, one that runs a fix's code included.
+        description: a container of the recipe that carries a secret role does not run its command under continuo's mask (`<folder>/mask -- <command>`, where <folder> is the folder the recipe's mask-setup step installs mask into and no other container writes), so a secret value it prints could leave the pod unmasked, and the worker creates no Job; checked in every Job, one that runs a fix's code included.
       - value: policy_refused
         const: PolicyRefused
         description: a container of the recipe that carries a secret role breaks the customer's policy file (the ConfigMap WORKER_POLICY_CONFIGMAP names) - the file names no such role, lists neither the container's image nor its command for it, or the container runs its image's own command - so the worker creates no Job.

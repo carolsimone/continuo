@@ -144,32 +144,6 @@ func TestContinuoDbtIsNoWrapperWhenAnotherContainerWritesItsFolder(t *testing.T)
 	assert.Equal(t, "role warehouse may not run `/continuo-bin/continuo-dbt -- dbt seed` in docker.io/acme/sales: container dbt-job", refusal.Text)
 }
 
-// mask and continuo-dbt are wrappers only while no input is staged into their
-// folder: the stage-in step runs after mask-setup, so an input could otherwise
-// replace a copy, and the container with the role would run the input under a
-// command the file allows.
-func TestContinuosProgramsAreNoWrappersWhenAnInputIsStagedIntoTheirFolder(t *testing.T) {
-	for _, program := range []string{"mask", "continuo-dbt"} {
-		t.Run(program, func(t *testing.T) {
-			r := task(teamImage, 3600)
-			r.Scratch = []string{"continuo-bin"}
-			r.Containers = []recipe.Container{
-				maskSetup(),
-				{Name: "dbt-job", Image: teamImage, Roles: []recipe.Role{warehouseRole},
-					Command: []string{"/continuo-bin/" + program, "--", "dbt", "seed"},
-					Mounts:  []recipe.Mount{{Scratch: "continuo-bin", Path: "/continuo-bin", ReadOnly: true}}, Profile: recipe.ProfileBase},
-			}
-			refusal, refused := workerRules.Policy(r, salesPolicy(t))
-			require.False(t, refused, "with no input: %s", refusal.Text)
-
-			r.Inputs = []recipe.File{{ID: "program", Scratch: "continuo-bin", Name: program}}
-			refusal, refused = workerRules.Policy(r, salesPolicy(t))
-			require.True(t, refused)
-			assert.Equal(t, "role warehouse may not run `/continuo-bin/"+program+" -- dbt seed` in docker.io/acme/sales: container dbt-job", refusal.Text)
-		})
-	}
-}
-
 // A folder mounted inside the copy step's folder, over the path where the
 // copy step installs continuo-dbt, holds what its own writers wrote there:
 // continuo-dbt is a wrapper only when the deepest folder over its path, in

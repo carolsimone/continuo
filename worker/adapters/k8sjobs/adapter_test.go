@@ -161,9 +161,11 @@ func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
 }
 
 // The stage-in step runs right after the recipe's mask-setup step, which needs
-// no network, so the pod's network usually knows the pod's address by then; in
-// a recipe that starts with another container it runs first, so every container
-// that may read an input finds it. A recipe with no input gets no stage-in step.
+// no network, so the pod's network usually knows the pod's address by then. It
+// runs first in a recipe that starts with another container, and in one whose
+// mask-setup step mounts a folder an input is staged into: a container that
+// reads an input always finds it, and an input never replaces a program
+// mask-setup copied. A recipe with no input gets no stage-in step.
 func TestTheStageInStepRunsRightAfterMaskSetupAndElseFirst(t *testing.T) {
 	names := func(r recipe.Recipe) []string {
 		spec := k8sjobs.JobOf(goldenSettings(t), r, "a-1", 7, goldenNow).Spec.Template.Spec
@@ -182,6 +184,14 @@ func TestTheStageInStepRunsRightAfterMaskSetupAndElseFirst(t *testing.T) {
 	r = readGoldenRecipe(t, "seed-build")
 	r.Containers[0], r.Containers[1] = r.Containers[1], r.Containers[0]
 	assert.Equal(t, []string{"stage-in", "dependents-check", "mask-setup", "dbt-job"}, names(r), "mask-setup is not the first container")
+
+	r = readGoldenRecipe(t, "seed-build")
+	r.Containers[0].Mounts = append(r.Containers[0].Mounts, recipe.Mount{Scratch: r.Inputs[0].Scratch, Path: "/inputs", ReadOnly: true})
+	assert.Equal(t, []string{"stage-in", "mask-setup", "dependents-check", "dbt-job"}, names(r), "mask-setup mounts the folder of an input")
+
+	r = readGoldenRecipe(t, "seed-build")
+	r.Inputs = append(r.Inputs, recipe.File{ID: "program", Scratch: r.Containers[0].Mounts[0].Scratch, Name: "mask"})
+	assert.Equal(t, []string{"stage-in", "mask-setup", "dependents-check", "dbt-job"}, names(r), "an input goes into the folder mask-setup writes")
 
 	r = readGoldenRecipe(t, "seed-build")
 	r.Inputs = nil

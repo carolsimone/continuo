@@ -55,10 +55,8 @@ func (rs Rules) Policy(r recipe.Recipe, f policy.File) (Refusal, bool) {
 // mounts of the copy step and of c are clean (cleanMounts), the deepest folder
 // mounted over that path, in the copy step and in c alike, is the same
 // scratch folder at the same mount path, which the copy step writes, and no
-// other container of r writes that folder and no input of r is staged into it
-// (the stage-in step may run after the copy step), in any Job, one that runs a
-// fix's code included, so the program at that path is the one the copy step
-// wrote.
+// other container of r writes that folder, in any Job, one that runs a fix's
+// code included, so the program at that path is the one the copy step wrote.
 func (rs Rules) installed(r recipe.Recipe, c recipe.Container) []string {
 	var out []string
 	for _, step := range r.Containers {
@@ -76,12 +74,11 @@ func (rs Rules) installed(r recipe.Recipe, c recipe.Container) []string {
 			if !ok || read.Scratch != written.Scratch || read.Path != written.Path {
 				continue
 			}
-			if slices.ContainsFunc(r.Containers, func(other recipe.Container) bool {
+			if !slices.ContainsFunc(r.Containers, func(other recipe.Container) bool {
 				return other.Name != step.Name && writes(other, written.Scratch)
-			}) || slices.ContainsFunc(r.Inputs, func(f recipe.File) bool { return f.Scratch == written.Scratch }) {
-				continue
+			}) {
+				out = append(out, installed)
 			}
-			out = append(out, installed)
 		}
 	}
 	return out

@@ -83,9 +83,10 @@ const RunLabel = "run-id"
 
 // The names of the containers the worker adds to the pod of a recipe that
 // names files: StageInContainer, right after MaskSetupContainer in a recipe
-// that starts with it and first in any other, stages the inputs into their
-// scratch folders, and StageOutContainer, after the recipe's last container,
-// stages the outputs out of theirs. A recipe names no container of its own so.
+// that starts with it (first in any other, and when MaskSetupContainer mounts
+// a folder an input goes into), stages the inputs into their scratch folders,
+// and StageOutContainer, after the recipe's last container, stages the outputs
+// out of theirs. A recipe names no container of its own so.
 const (
 	StageInContainer  = "stage-in"
 	StageOutContainer = "stage-out"
