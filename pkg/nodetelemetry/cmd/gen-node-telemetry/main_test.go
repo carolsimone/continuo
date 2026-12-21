@@ -65,10 +65,17 @@ func TestTheCheckFailsOnStaleNames(t *testing.T) {
 func TestTheCheckFailsWithNoNames(t *testing.T) {
 	names := filepath.Join(t.TempDir(), "names.gen.go")
 
-	assert.ErrorContains(t, run([]string{"-check", "testdata/small.yaml", names}),
-		"run `go generate ./pkg/nodetelemetry/...` and commit the result")
+	err := run([]string{"-check", "testdata/small.yaml", names})
 
+	require.ErrorContains(t, err, names+" is not what testdata/small.yaml gives")
+	assert.ErrorContains(t, err, "run `go generate ./pkg/nodetelemetry/...` and commit the result")
 	assert.NoFileExists(t, names)
+}
+
+func TestTheCheckFailsOnNamesItCannotRead(t *testing.T) {
+	folder := t.TempDir()
+
+	assert.ErrorContains(t, run([]string{"-check", "testdata/small.yaml", folder}), folder+": is a directory")
 }
 
 // smallListWith writes the small list with old replaced by changed, once, and
@@ -112,14 +119,14 @@ func TestAListThatNamesTextIsRefused(t *testing.T) {
 				"attribute "+name+" holds "+holds+", and node telemetry never carries SQL text or a printed message")
 		})
 	}
-	for entry, edit := range map[string][2]string{
+	for kind, edit := range map[string][2]string{
 		"span":      {"name: dbt start", "name: db.query.text"},
 		"event":     {"events:\n  - name: continuo.query.totals", "events:\n  - name: db.query.text"},
 		"metric":    {"name: container.cpu.time", "name: db.query.text"},
 		"port rule": {"name: pod token", "name: db.query.text"},
 	} {
-		t.Run("as the name of a "+entry, func(t *testing.T) {
-			assertRefused(t, smallListWith(t, edit[0], edit[1]), entry+" db.query.text holds the query's SQL text")
+		t.Run("as the name of a "+kind, func(t *testing.T) {
+			assertRefused(t, smallListWith(t, edit[0], edit[1]), kind+" db.query.text holds the query's SQL text")
 		})
 	}
 	t.Run("in the form of a span's name", func(t *testing.T) {

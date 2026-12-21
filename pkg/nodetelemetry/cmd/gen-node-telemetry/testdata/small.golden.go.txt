@@ -22,7 +22,7 @@ const (
 	AttrDBCollectionName = "db.collection.name"
 	// AttrK8SPodName (string) — The attempt's pod. Missing: When there was none.
 	AttrK8SPodName = "k8s.pod.name"
-	// AttrWarehouseTime (double, s) — The time in the warehouse. Missing: With no breakdown.
+	// AttrWarehouseTime (double, s) — The time in the warehouse. Missing: When the queries are missing.
 	AttrWarehouseTime = "continuo.warehouse.time"
 )
 

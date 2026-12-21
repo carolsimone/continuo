@@ -215,8 +215,7 @@ var textNames = []struct{ name, holds string }{
 	{"exception.stacktrace", "a printed message"},
 }
 
-// namesOfText returns an error for each entry whose name says that it holds
-// SQL text or a printed message.
+// namesOfText returns an error for each entry that has one of textNames.
 func (l spanList) namesOfText() []error {
 	var refused []error
 	for _, e := range l.entries() {

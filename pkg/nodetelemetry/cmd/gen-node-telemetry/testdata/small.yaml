@@ -55,7 +55,7 @@ attributes:
     type: double
     unit: s
     meaning: The time in the warehouse.
-    missing: With no breakdown.
+    missing: When the queries are missing.
 events:
   - name: continuo.query.totals
     meaning: The queries of one kind so far.

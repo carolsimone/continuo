@@ -509,8 +509,8 @@ test-topology:
 # - gen-node-telemetry -check: pkg/nodetelemetry/names.gen.go must equal what
 #   the generator writes from the span list, pkg/nodetelemetry/spans.yaml, so an
 #   edit of the list cannot land without its Go names. The generator refuses a
-#   list with an attribute that holds SQL text or a printed message, so such a
-#   list fails here too. It writes nothing.
+#   list with a name OpenTelemetry gives to SQL text or to a printed message, so
+#   such a list fails here too. It writes nothing.
 #
 # install-test/changelog-check_test.sh runs the chart's CHANGELOG gate
 # (changelog-check.sh, which install-test.yml runs on every chart PR) against

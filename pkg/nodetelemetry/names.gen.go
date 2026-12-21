@@ -23,11 +23,11 @@ const (
 	SpanDbtWork = "dbt work"
 	// SpanPythonWork — The node's script computes, and the Python runtime checks its result. The queries of both are under this span, and the rest of it is work in the pod. It starts when the node's code starts and ends when the node's runtime exits. Missing: On a dbt node, and when the code start is missing.
 	SpanPythonWork = "Python work"
-	// SpanRuntime — The whole time of the node's runtime. Every send to the worker has this span, with the attempt's numbers so far on it, and until the runtime exits the span ends at the time of the send. The tenant gets it when the code start is missing. It starts when the pod's main container starts and ends when the node's runtime exits. Missing: To the worker never. To the tenant when the attempt has the spans of runtime start and runtime work, and when it ended before its main container started.
+	// SpanRuntime — The whole time of the node's runtime. Every send to the worker has this span, with the attempt's numbers so far on it, and until the runtime exits the span ends at the time of the send. The tenant gets it when the main container started and the code start is missing. It starts when the pod's main container starts and ends when the node's runtime exits. Missing: To the worker never. To the tenant when the attempt has the spans of runtime start and runtime work, and when it ended before its main container started.
 	SpanRuntime = "runtime"
 	// SpanContinuoEnd — The telemetry process sends what is left, and the worker seals the exit record and sends it. On continuo's own pages this stage is a little longer, because there it ends when run-controller has recorded the attempt's end. It starts when the node's runtime exits and ends when execution-controller has stored the attempt's exit record. Missing: When the attempt ended before this stage.
 	SpanContinuoEnd = "continuo end"
-	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`, and `continuo.query.count` says how many there were.
+	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing, and for a query that had no answer yet when the main container was killed. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`, and `continuo.query.count` says how many there were.
 )
 
 // The attributes.
@@ -78,7 +78,7 @@ const (
 	AttrQueryPosition = "continuo.query.position"
 	// AttrQueryBeforeCodeStart (boolean) — True when the query was sent before the node's code started, and on every query when the code start is missing. Missing: Never.
 	AttrQueryBeforeCodeStart = "continuo.query.before_code_start"
-	// AttrQueryCount (int) — The number of queries: on the attempt span all of the attempt's, on the event those of its kind. Missing: When the queries are missing.
+	// AttrQueryCount (int) — The number of queries that ended: on the attempt span all of the attempt's, on the event those of its kind. Missing: When the queries are missing.
 	AttrQueryCount = "continuo.query.count"
 	// AttrQueryTime (double, s) — The times of the queries of the event's kind, added up. Time that several queries share counts for each of them. Missing: Never.
 	AttrQueryTime = "continuo.query.time"
@@ -86,7 +86,7 @@ const (
 	AttrQueryRows = "continuo.query.rows"
 	// AttrRuntimeStartTime (double, s) — The stage runtime start so far, dbt start or Python start, less the warehouse time inside it. Missing: When the queries are missing.
 	AttrRuntimeStartTime = "continuo.runtime_start.time"
-	// AttrRuntimeWorkTime (double, s) — The stage runtime work so far, dbt work or Python work, less the warehouse time inside it. Missing: Until the node's code starts.
+	// AttrRuntimeWorkTime (double, s) — The stage runtime work so far, dbt work or Python work, less the warehouse time inside it. Missing: Until the node's code starts, and when the code start is missing.
 	AttrRuntimeWorkTime = "continuo.runtime_work.time"
 	// AttrNodeRuntime (string) — The node's runtime, whose files the telemetry process reads. The worker names the spans of runtime start and runtime work after it. Missing: Until the telemetry process has read a file of the runtime. The queries are missing as long as it is.
 	AttrNodeRuntime = "continuo.node.runtime"
@@ -222,7 +222,7 @@ var NodeRuntimeValues = []string{
 const (
 	// EventNodeCodeStart — The moment the node's code starts: dbt executes its first node, or the Python runtime runs the node's script. The event's time is that moment. Missing: Until that moment. A last send without it says that the code start is missing.
 	EventNodeCodeStart = "continuo.node.code_start"
-	// EventQueryTotals — The queries of one kind that ended so far, added up, the ones with no query span included. Each kind has its own event, whose time is the time of the send. Missing: Until the attempt's first query ends.
+	// EventQueryTotals — The queries of one kind that ended so far, added up, the ones with no query span included. Each kind has its own event, whose time is the time of the send. Missing: Until the attempt's first query ends, and when the queries are missing.
 	EventQueryTotals = "continuo.query.totals"
 )
 
