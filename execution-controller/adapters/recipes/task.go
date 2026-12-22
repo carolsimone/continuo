@@ -199,8 +199,8 @@ func (b *Builder) taskPod(params taskParams) (pod, error) {
 
 // The scratch folders of the dbt container of a task or seed-build pod
 // (withDbtScratch): parseCacheScratch is its target folder, which the worker
-// stages the parse cache into before any container runs, and dbtLogsScratch,
-// mounted at dbtLogsDir, its log folder.
+// stages the parse cache into before that container runs, and
+// dbtLogsScratch, mounted at dbtLogsDir, its log folder.
 const (
 	parseCacheScratch = "parse-cache"
 	dbtLogsScratch    = "dbt-logs"

@@ -550,7 +550,7 @@ stream:
   `missing_config`, `image_user`, `create_failed`, `start_timeout`,
   `deadline_exceeded`, `name_taken`, `refused` (the worker refused the Run
   before it created a Job, or a required input of its recipe before any
-  container of the recipe ran), `stopped` (the worker ended
+  container that reads it ran), `stopped` (the worker ended
   the attempt because it was asked to stop) and `unknown_attempt` (the worker
   holds nothing of an attempt a Claim or a StopRun asked about).
   It travels as `ending` on

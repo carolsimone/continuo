@@ -285,7 +285,7 @@ func TestTheFactsOfAPassThatEndedGoWithAWaitThatRanOut(t *testing.T) {
 // the first one's facts.
 func TestAPassOverAStageStepsLogKeepsItsFailedCopy(t *testing.T) {
 	r := newRig(t)
-	log := "continuo-file parse-cache in staged \"\"\nstage-in: the worker's file port refused the connection\n"
+	log := "continuo-file parse-cache in staged \"\"\nstage-in: no connection to the worker's file port opened in 15s\n"
 	full := r.s.PassOver(t.Context(), "a-1", "job-1", recipe.StageInContainer, strings.NewReader(log))
 	assert.True(t, full.ReadToEnd)
 	assert.Empty(t, full.Location, "the bucket holds no full log of a stage step")

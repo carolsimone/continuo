@@ -1704,8 +1704,8 @@ type Recipe struct {
 	// The containers in the order they run: every init container, then the
 	// one main container.
 	Containers []*RecipeContainer `protobuf:"bytes,4,rep,name=containers,proto3" json:"containers,omitempty"`
-	// The files the worker stages into their scratch folders before the first
-	// container runs.
+	// The files the worker stages into their scratch folders before any
+	// container that reads them runs.
 	Inputs []*RecipeFile `protobuf:"bytes,5,rep,name=inputs,proto3" json:"inputs,omitempty"`
 	// The files the worker stages out of their scratch folders after the last
 	// container ended.

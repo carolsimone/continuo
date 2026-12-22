@@ -368,12 +368,13 @@ func main() {
 func runStep(step string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
+	files := stage.NewClient(stage.DefaultTiming, (&net.Dialer{}).DialContext)
 	var err error
 	switch step {
 	case "stage-in":
-		err = stage.In(ctx, os.Stdout)
+		err = files.In(ctx, os.Stdout)
 	case "stage-out":
-		err = stage.Out(ctx, os.Stdout)
+		err = files.Out(ctx, os.Stdout)
 	case "check-sql":
 		err = stage.CheckSQL(os.Args[2:])
 	case "check-network":

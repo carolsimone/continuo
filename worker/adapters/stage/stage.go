@@ -1,7 +1,7 @@
 // Package stage is the worker's two steps inside a Job's pod, run from the
 // worker's own image: stage-in reads each input of the recipe from the
-// worker's file port into its scratch folder before the recipe's first
-// container, and stage-out hands each output from its scratch folder to the
+// worker's file port into its scratch folder before any container that reads
+// it, and stage-out hands each output from its scratch folder to the
 // worker after the recipe's last container. Each step reads the files it
 // moves, with their links, from the environment (Env) and prints one line per
 // file (attempt.StageLine), which the worker reads back from the step's log.
@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -54,23 +55,96 @@ func decode() ([]File, error) {
 	return files, nil
 }
 
-// Tries is how many times a step asks the worker for one file before it
-// gives up on it, Backoff the first wait between tries, doubled after each.
-var (
-	Tries   = 5
-	Backoff = time.Second
-)
+// Timing is how often a step asks the worker for one file, and how long it
+// waits for a connection to the worker's file port to open.
+type Timing struct {
+	// Tries is how many times a step asks the worker for one file before it
+	// gives up on it: an answer that asks it to try again and a transfer that
+	// breaks halfway each use one, a blocked connection none.
+	Tries int
+	// Backoff is the wait after the first of the Tries, doubled after each.
+	Backoff time.Duration
+	// ConnectEvery is the wait after each blocked connection.
+	ConnectEvery time.Duration
+	// ConnectWait is how long a connection may take to open, its name lookup
+	// included, doubled after each that got no answer, up to MaxConnectWait: a
+	// network that silently drops what it blocks answers none, and a slow name
+	// lookup needs the longer wait.
+	ConnectWait, MaxConnectWait time.Duration
+	// GiveUp is how long a step goes without a connection before it gives up
+	// on the file.
+	GiveUp time.Duration
+}
 
-// client reaches the worker's file port inside the cluster, never through a
-// proxy.
-var client = &http.Client{Transport: &http.Transport{Proxy: nil}}
+// DefaultTiming is the timing of a Job's stage steps. A new pod's first
+// connections can be blocked until the cluster's network knows the pod's
+// address, often for less than a second, so a step tries again soon after a
+// blocked connection; a worker that answers it is busy gets longer waits.
+var DefaultTiming = Timing{
+	Tries: 5, Backoff: time.Second,
+	ConnectEvery: 100 * time.Millisecond, ConnectWait: 500 * time.Millisecond, MaxConnectWait: 5 * time.Second,
+	GiveUp: 15 * time.Second,
+}
+
+// DialFunc opens a connection, as net.Dialer.DialContext does.
+type DialFunc func(ctx context.Context, network, address string) (net.Conn, error)
+
+// Client moves the files of a step between its pod and the worker's file
+// port.
+type Client struct {
+	timing Timing
+	http   *http.Client
+}
+
+// NewClient returns a Client that tries as timing says and opens its
+// connections with dial, straight to the worker's file port inside the
+// cluster, never through a proxy.
+func NewClient(timing Timing, dial DialFunc) *Client {
+	return &Client{timing: timing, http: &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: timing.untilOpen(dial)}}}
+}
+
+// untilOpen is dial, tried again after each blocked connection, whether the
+// network answered it with an error or not at all, or its name lookup failed.
+// Once GiveUp has passed with no connection open it fails the file for good,
+// saying why the last connection did not open.
+func (t Timing) untilOpen(dial DialFunc) DialFunc {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		// Whether a connection ran out of time is read from the clock: a dialer
+		// can return at its deadline a moment before its context says so.
+		began := time.Now()
+		trying, cancel := context.WithTimeout(ctx, t.GiveUp)
+		defer cancel()
+		wait := t.ConnectWait
+		var why error
+		for {
+			dialed := time.Now()
+			one, end := context.WithTimeout(trying, wait)
+			conn, err := dial(one, network, address)
+			end()
+			if err == nil {
+				return conn, nil
+			}
+			if why == nil || time.Since(began) < t.GiveUp { // not a connection GiveUp cut short
+				why = err
+			}
+			if time.Since(dialed) >= wait {
+				wait = min(2*wait, t.MaxConnectWait)
+			}
+			select {
+			case <-time.After(t.ConnectEvery):
+			case <-trying.Done():
+				return nil, finalf("no connection to the worker's file port opened in %s: %w", t.GiveUp, why)
+			}
+		}
+	}
+}
 
 // In stages every input Env lists into its place and prints what became of
 // each one on out: staged, absent, refused (the worker refused it because it
 // does not match its stamp) or failed. A required input that was not staged
-// fails the step, so the recipe's containers never run without it; an
-// optional one is left out.
-func In(ctx context.Context, out io.Writer) error {
+// fails the step, so no container after it runs without it; an optional one is
+// left out.
+func (c *Client) In(ctx context.Context, out io.Writer) error {
 	files, err := decode()
 	if err != nil {
 		return err
@@ -78,7 +152,7 @@ func In(ctx context.Context, out io.Writer) error {
 	var missing []string
 	for _, f := range files {
 		end := attempt.FileEnd{File: f.ID, State: pkgmodel.WorkerFileStateStaged}
-		if err := withTries(ctx, func() error { return get(ctx, f) }); err != nil {
+		if err := c.withTries(ctx, func() error { return c.get(ctx, f) }); err != nil {
 			end.State, end.Detail = pkgmodel.WorkerFileStateFailed, err.Error()
 			switch {
 			case errors.Is(err, errAbsent):
@@ -102,13 +176,13 @@ func In(ctx context.Context, out io.Writer) error {
 // could not hand over, why: absent for one the containers did not write,
 // missing for one the worker did not take. It fails only on an Env it cannot read: the
 // worker says which outputs are missing.
-func Out(ctx context.Context, out io.Writer) error {
+func (c *Client) Out(ctx context.Context, out io.Writer) error {
 	files, err := decode()
 	if err != nil {
 		return err
 	}
 	for _, f := range files {
-		if err := withTries(ctx, func() error { return put(ctx, f) }); err != nil {
+		if err := c.withTries(ctx, func() error { return c.put(ctx, f) }); err != nil {
 			state := pkgmodel.WorkerFileStateMissing
 			if errors.Is(err, errNotWritten) {
 				state = pkgmodel.WorkerFileStateAbsent
@@ -143,15 +217,15 @@ func (f final) Unwrap() error { return f.err }
 // finalf is a final error of format and args.
 func finalf(format string, args ...any) error { return final{fmt.Errorf(format, args...)} }
 
-// withTries runs try until it passes, fails for good or Tries are spent.
-func withTries(ctx context.Context, try func() error) error {
-	wait := Backoff
+// withTries runs try until it passes, fails for good or the Tries are spent.
+func (c *Client) withTries(ctx context.Context, try func() error) error {
+	wait := c.timing.Backoff
 	var err error
-	for n := 1; n <= Tries; n++ {
+	for n := 1; n <= c.timing.Tries; n++ {
 		if err = try(); err == nil || errors.As(err, new(final)) || errors.Is(err, errAbsent) || errors.As(err, new(stampRefusal)) {
 			return err
 		}
-		if n < Tries {
+		if n < c.timing.Tries {
 			select {
 			case <-time.After(wait):
 				wait *= 2
@@ -166,12 +240,12 @@ func withTries(ctx context.Context, try func() error) error {
 // get reads f from the worker into its place: written beside it, readable
 // and writable by every user of the pod (dbt rewrites its parse cache in
 // place, as the team image's own user), and renamed into place once whole.
-func get(ctx context.Context, f File) error {
+func (c *Client) get(ctx context.Context, f File) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.URL, nil)
 	if err != nil {
 		return final{err}
 	}
-	resp, err := client.Do(req)
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("reach the worker: %w", err)
 	}
@@ -201,7 +275,7 @@ func get(ctx context.Context, f File) error {
 }
 
 // put hands f to the worker.
-func put(ctx context.Context, f File) error {
+func (c *Client) put(ctx context.Context, f File) error {
 	body, err := os.Open(f.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return final{fmt.Errorf("%w %s", errNotWritten, f.Path)}
@@ -214,7 +288,7 @@ func put(ctx context.Context, f File) error {
 	if err != nil {
 		return final{err}
 	}
-	resp, err := client.Do(req)
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("reach the worker: %w", err)
 	}

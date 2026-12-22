@@ -351,8 +351,8 @@ message Recipe {
   // The containers in the order they run: every init container, then the
   // one main container.
   repeated RecipeContainer containers = 4;
-  // The files the worker stages into their scratch folders before the first
-  // container runs.
+  // The files the worker stages into their scratch folders before any
+  // container that reads them runs.
   repeated RecipeFile inputs = 5;
   // The files the worker stages out of their scratch folders after the last
   // container ended.

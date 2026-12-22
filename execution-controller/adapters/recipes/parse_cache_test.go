@@ -101,7 +101,7 @@ func TestTaskRecipe_NamesNoParseCacheWithoutABucket(t *testing.T) {
 
 // A seed build names the release's candidate parse cache as an optional
 // input, which the worker stages into the dbt container's target folder
-// before every container, one copy for every seed build of the release, which
+// before that container runs, one copy for every seed build of the release, which
 // continuo-dbt's copy of the project takes along; no container of the pod
 // holds storage keys.
 func TestSeedBuildPod_StagesTheCandidateParseCache(t *testing.T) {

@@ -106,11 +106,11 @@ func TestSeedFullRefresh_AnOperatorsFullRefreshOverridesAFalseSetting(t *testing
 	require.NotEmpty(t, jobs.Items, "the seed's Job of run %s", refresh)
 	spec := jobs.Items[0].Spec.Template.Spec
 	require.GreaterOrEqual(t, len(spec.InitContainers), 2)
-	assert.Equal(t, "stage-in", spec.InitContainers[0].Name, "the worker's stage-in step runs first, staging the parse cache")
-	setup := spec.InitContainers[1]
+	setup := spec.InitContainers[0]
 	assert.Equal(t, "mask-setup", setup.Name)
 	assert.Equal(t, []string{"/mask", "install", "/continuo-bin"}, setup.Command,
 		"the setup step copies mask and continuo-dbt from continuo's own image into the pod")
+	assert.Equal(t, "stage-in", spec.InitContainers[1].Name, "the worker's stage-in step runs right after mask-setup, staging the parse cache")
 	team := spec.Containers[0]
 	assert.Equal(t, []string{"/continuo-bin/mask", "--", "/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=" + overriddenSeedKey,
 		"--", "customname-dbt", "seed", "--select", overriddenSeed}, team.Command,

@@ -134,11 +134,11 @@ const nonrootUID = int64(65532)
 // past the worker's debugging window, a pod that never restarts and runs under
 // the Job ServiceAccount with no token mounted and Kubernetes' Restricted
 // settings, an emptyDir for each scratch folder, and each container with the
-// security context of its profile. A recipe with inputs gets the stage-in step first;
-// one with outputs runs every container of its own as an init container and
-// gets the stage-out step as the pod's main container, so it runs once the
-// recipe's last container succeeded. Each step's links work until the Job's
-// deadline.
+// security context of its profile. A recipe with inputs gets the stage-in step
+// right after its mask-setup step or first (stageInPlace); one with outputs
+// runs every container of its own as an init container and gets the stage-out
+// step as the pod's main container, so it runs once the recipe's last
+// container succeeded. Each step's links work until the Job's deadline.
 func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.Time) *batchv1.Job {
 	labels := maps.Clone(r.Job.Labels)
 	if labels == nil {
@@ -197,9 +197,6 @@ func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) cor
 		spec.Volumes = append(spec.Volumes, corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{
 			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: resource.NewQuantity(s.ScratchSizeLimitBytes, resource.BinarySI)}}})
 	}
-	if len(r.Inputs) > 0 {
-		spec.InitContainers = append(spec.InitContainers, stepContainer(s, r, attempt, expires, false))
-	}
 	secrets := secretVolumes(r, s.Rules.SecretRoles)
 	spec.Volumes = append(spec.Volumes, secrets.volumes...)
 	for _, c := range r.Containers {
@@ -211,10 +208,34 @@ func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) cor
 			spec.Containers = append(spec.Containers, out)
 		}
 	}
+	if len(r.Inputs) > 0 {
+		spec.InitContainers = slices.Insert(spec.InitContainers, stageInPlace(r), stepContainer(s, r, attempt, expires, false))
+	}
 	if len(r.Outputs) > 0 {
 		spec.Containers = append(spec.Containers, stepContainer(s, r, attempt, expires, true))
 	}
 	return spec
+}
+
+// stageInPlace is the place of the stage-in step among the init containers of
+// r's pod: right after r's mask-setup step when r starts with it and it mounts
+// no folder an input is staged into, and first otherwise. A pod's network may
+// block its connections until it knows the pod's address, which Kubernetes
+// before 1.36 publishes only with the status that shows the first container
+// started; mask-setup needs no network, so that time passes while it runs. The
+// step never runs after a container that mounts the folder of an input, so
+// each finds its inputs, and no input replaces a program mask-setup copied.
+func stageInPlace(r recipe.Recipe) int {
+	first := r.Containers[0]
+	if !first.Init || first.Name != recipe.MaskSetupContainer {
+		return 0
+	}
+	if slices.ContainsFunc(first.Mounts, func(m recipe.Mount) bool {
+		return slices.ContainsFunc(r.Inputs, func(f recipe.File) bool { return f.Scratch == m.Scratch })
+	}) {
+		return 0
+	}
+	return 1
 }
 
 // stepContainer is the stage-in step (out false), which reads every input of

@@ -8,6 +8,10 @@ The worker runs each attempt's Job in its own cluster, following the recipe exec
 The NetworkPolicy that limits where the pod of a worker's Job, and of its check Jobs, may connect: the cluster's DNS, the worker's file port and the warehouse, never the Kubernetes API server or a cloud metadata address. It selects every pod the worker labels `continuo.dev/job-network`, so the worker's network policy check runs under it and proves the cluster enforces it.
 _Avoid_: firewall, egress rules (alone), sandbox
 
+**Blocked connection**:
+A connection from a Job's pod that the cluster's network does not let through, whether it answers with an error or stays silent. A new pod's first connections can be blocked until the network knows the pod's address.
+_Avoid_: refused connection (a refusal is the worker's answer), rejected connection (a rejection is the end of a candidate release that failed)
+
 **Paused worker**:
 A worker its tenant has paused with its pause switch (the key `paused` of its settings ConfigMap): its running Jobs finish, it takes no new Run, and its own check Jobs keep their schedule.
 _Avoid_: drained worker, disabled worker, suspended worker
@@ -25,7 +29,7 @@ An intent that asks the worker what it holds of one attempt, naming the Job an e
 _Avoid_: query, lookup, probe
 
 **Staging**:
-Moving the files a recipe names into a Job's pod before its first container starts, and the files the Job wrote back out after its last container ends.
+Moving the files a recipe names into a Job's pod before any container that reads them starts, and the files the Job wrote back out after its last container ends.
 _Avoid_: hydration, file sync, sidecar
 
 **Shared-folder rule**:

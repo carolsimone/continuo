@@ -82,9 +82,10 @@ const (
 const RunLabel = "run-id"
 
 // The names of the containers the worker adds to the pod of a recipe that
-// names files: StageInContainer, first, stages the inputs into their scratch
-// folders, and StageOutContainer, after the recipe's last container, stages
-// the outputs out of theirs. A recipe names no container of its own so.
+// names files: StageInContainer, before any container that mounts the folder
+// of an input, stages the inputs into their scratch folders, and
+// StageOutContainer, after the recipe's last container, stages the outputs out
+// of theirs. A recipe names no container of its own so.
 const (
 	StageInContainer  = "stage-in"
 	StageOutContainer = "stage-out"
@@ -125,8 +126,8 @@ type Recipe struct {
 	// one main container.
 	Containers []Container
 	// Inputs are the files the worker stages into their scratch folders
-	// before the first container runs, Outputs the files it stages out of
-	// theirs after the last container ended.
+	// before any container that reads them runs, Outputs the files it stages
+	// out of theirs after the last container ended.
 	Inputs  []File
 	Outputs []File
 }

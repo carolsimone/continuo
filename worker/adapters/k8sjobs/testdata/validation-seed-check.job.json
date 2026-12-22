@@ -76,23 +76,22 @@
         ],
         "initContainers": [
           {
-            "name": "stage-in",
-            "image": "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1",
+            "name": "mask-setup",
+            "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
             "command": [
-              "worker",
-              "stage-in"
-            ],
-            "env": [
-              {
-                "name": "CONTINUO_STAGE_FILES",
-                "value": "[{\"file\":\"candidate\",\"url\":\"http://worker-files.continuo:8098/files/MzI6dmFsaWRhdGUtc2FsZXMtZngtcmF0ZXMtNjY5ZTZlYjUxNjozZjljMmE3ZS1hdHRlbXB0OTpjYW5kaWRhdGU1OmZhbHNlMDoxMDoxNzk2ODEzMTAwNTpmYWxzZTA6MDo.9BXx65N-uvVc24hvzIgGjn5gn71BH_ArT9npVcqMbXk\",\"path\":\"/stage/candidate/seed.json\"}]"
-              }
+              "/mask",
+              "install",
+              "/continuo-bin"
             ],
             "resources": {},
             "volumeMounts": [
               {
-                "name": "candidate",
-                "mountPath": "/stage/candidate"
+                "name": "continuo-bin",
+                "mountPath": "/continuo-bin"
+              },
+              {
+                "name": "tmp-mask-setup",
+                "mountPath": "/tmp"
               }
             ],
             "imagePullPolicy": "IfNotPresent",
@@ -112,22 +111,23 @@
             }
           },
           {
-            "name": "mask-setup",
-            "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
+            "name": "stage-in",
+            "image": "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1",
             "command": [
-              "/mask",
-              "install",
-              "/continuo-bin"
+              "worker",
+              "stage-in"
+            ],
+            "env": [
+              {
+                "name": "CONTINUO_STAGE_FILES",
+                "value": "[{\"file\":\"candidate\",\"url\":\"http://worker-files.continuo:8098/files/MzI6dmFsaWRhdGUtc2FsZXMtZngtcmF0ZXMtNjY5ZTZlYjUxNjozZjljMmE3ZS1hdHRlbXB0OTpjYW5kaWRhdGU1OmZhbHNlMDoxMDoxNzk2ODEzMTAwNTpmYWxzZTA6MDo.9BXx65N-uvVc24hvzIgGjn5gn71BH_ArT9npVcqMbXk\",\"path\":\"/stage/candidate/seed.json\"}]"
+              }
             ],
             "resources": {},
             "volumeMounts": [
               {
-                "name": "continuo-bin",
-                "mountPath": "/continuo-bin"
-              },
-              {
-                "name": "tmp-mask-setup",
-                "mountPath": "/tmp"
+                "name": "candidate",
+                "mountPath": "/stage/candidate"
               }
             ],
             "imagePullPolicy": "IfNotPresent",

@@ -1347,7 +1347,7 @@ func (o *Owner) printedFiles(ctx context.Context, h *held, container string) []a
 // refusedRequiredInput returns why the worker refused a required input of
 // inputs, as the stage-in step's line of it says, and true, when the step
 // printed one refused: the worker serves no input that does not match its
-// stamp, so the recipe's containers never ran.
+// stamp, so no container that reads it ever ran.
 func refusedRequiredInput(inputs []recipe.File, printed []attempt.FileEnd) (string, bool) {
 	required := map[string]bool{}
 	for _, in := range inputs {

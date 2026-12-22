@@ -669,7 +669,7 @@ func TestTheAdmissionPolicyHoldsAJobToKubernetesRestrictedStandard(t *testing.T)
 	says := map[string]string{
 		"hostNetwork": "network, process or IPC namespace", "hostPID": "network, process or IPC namespace",
 		"hostIPC": "network, process or IPC namespace", "the pod's hostProcess": "Windows HostProcess",
-		"privileged": "privileged containers: dbt-job", "an init container privileged": "privileged containers: stage-in",
+		"privileged": "privileged containers: dbt-job", "an init container privileged": "privileged containers: mask-setup",
 		"allowPrivilegeEscalation unset": "allowPrivilegeEscalation", "allowPrivilegeEscalation true": "allowPrivilegeEscalation",
 		"no capability dropped": "drop ALL capabilities", "capabilities dropped but not ALL": "drop ALL capabilities",
 		"capabilities all dropped in lower case": "drop ALL capabilities", "NET_RAW added": "drop ALL capabilities",

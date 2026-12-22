@@ -536,7 +536,7 @@ func onlyPod(main recipe.Container) pod {
 // seed of a candidate release, a seed a fix changed in a fix's release
 // check: readsCandidateParseCache), the worker stages the release's candidate
 // parse cache, the optional input model.ParseCacheInput, into the image's
-// target folder before every container, and continuo-dbt's copy takes it
+// target folder before the dbt container, and continuo-dbt's copy takes it
 // along with the rest of the project, so dbt reuses it; one copy serves every
 // seed build of the release on the worker.
 //
