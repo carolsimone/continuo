@@ -27,7 +27,7 @@ const (
 	SpanRuntime = "runtime"
 	// SpanContinuoEnd — The telemetry process sends what is left, and the worker seals the exit record and sends it. On continuo's own pages this stage is a little longer, because there it ends when run-controller has recorded the attempt's end. It starts when the node's runtime exits and ends when execution-controller has stored the attempt's exit record. Missing: When the attempt ended before this stage.
 	SpanContinuoEnd = "continuo end"
-	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing, and for a query that had no answer yet when the main container was killed. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`, and `continuo.query.count` says how many there were.
+	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. When dbt exits while a query waits, the query ends there, as failed. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing. A query has no span until it ends, so it has none when the main container was killed before a send carried it, or when the Python runtime exited while it waited. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`, and `continuo.query.count` says how many there were.
 )
 
 // The attributes.
@@ -56,13 +56,13 @@ const (
 	AttrK8SPodName = "k8s.pod.name"
 	// AttrK8SNodeName (string) — The machine the pod ran on. Kubernetes calls a machine a node. It is not the node continuo builds. Missing: When the attempt ended before its pod had a machine.
 	AttrK8SNodeName = "k8s.node.name"
-	// AttrCPUTime (double, s) — The CPU time the pod's main container used, mask's own two processes included. One second on two cores is 2 seconds. Missing: When it was not measured: the machine uses cgroup v1, or no metrics reached the worker.
+	// AttrCPUTime (double, s) — The CPU time the pod's main container used, mask's own two processes included. One second on two cores is 2 seconds. Missing: When it was not measured: the machine uses cgroup v1, or the worker took no metrics.
 	AttrCPUTime = "continuo.cpu.time"
-	// AttrMemoryPeak (int, By) — The highest memory of the pod's main container, read once a second, mask's own two processes included. It is the working set, the number Kubernetes evicts by. A peak shorter than a second can be missed. Missing: When it was not measured: the machine uses cgroup v1, or no metrics reached the worker.
+	// AttrMemoryPeak (int, By) — The highest memory of the pod's main container, read once a second, mask's own two processes included. It is the working set, the number Kubernetes evicts by. A peak shorter than a second can be missed. Missing: When it was not measured: the machine uses cgroup v1, or the worker took no metrics.
 	AttrMemoryPeak = "continuo.memory.peak"
 	// AttrStageTime (double, s) — The stage's own time: the length of the span, less the warehouse time inside it. The stage times of an attempt and its `continuo.warehouse.time` add up to the length of the attempt span. Missing: Never.
 	AttrStageTime = "continuo.stage.time"
-	// AttrWarehouseTime (double, s) — The time in which at least one query was waiting for its answer, one that still waits included. Every query counts, before and after the node's code starts, and time that several queries share counts once. Missing: When the queries are missing.
+	// AttrWarehouseTime (double, s) — The time in which at least one query was waiting for its answer, a query of dbt that still waits included. Every query counts, before and after the node's code starts, and time that several queries share counts once. Missing: When the queries are missing.
 	AttrWarehouseTime = "continuo.warehouse.time"
 	// AttrDBSystemName (string) — The warehouse's engine. The worker adds it from its own settings. OpenTelemetry has no name for DuckDB, so `duckdb` is continuo's. Missing: Never.
 	AttrDBSystemName = "db.system.name"

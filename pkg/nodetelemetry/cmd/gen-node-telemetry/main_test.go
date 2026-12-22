@@ -21,26 +21,28 @@ var smallList string
 //go:embed testdata/small.golden.go.txt
 var smallGolden string
 
-func TestAListGivesItsGoNames(t *testing.T) {
+// assertGives checks that the command writes want from the list.
+func assertGives(t *testing.T, list, want string) {
+	t.Helper()
 	names := filepath.Join(t.TempDir(), "names.gen.go")
 
-	require.NoError(t, run([]string{"testdata/small.yaml", names}))
+	require.NoError(t, run([]string{list, names}))
 
 	got, err := os.ReadFile(names) //nolint:gosec // G304: a file of the test's own folder
 	require.NoError(t, err)
-	assert.Equal(t, smallGolden, string(got))
+	assert.Equal(t, want, string(got))
+}
+
+func TestAListGivesItsGoNames(t *testing.T) {
+	assertGives(t, "testdata/small.yaml", smallGolden)
 }
 
 // Zero is a value like any other. Only a rule with no value has no constant.
 func TestAPortRuleWhoseValueIsZeroHasItsConstant(t *testing.T) {
-	names := filepath.Join(t.TempDir(), "names.gen.go")
-
-	require.NoError(t, run([]string{smallListWith(t, "value: 300", "value: 0"), names}))
-
-	got, err := os.ReadFile(names) //nolint:gosec // G304: a file of the test's own folder
-	require.NoError(t, err)
 	require.Contains(t, smallGolden, "PortQueryLimit = 300\n")
-	assert.Equal(t, strings.Replace(smallGolden, "PortQueryLimit = 300\n", "PortQueryLimit = 0\n", 1), string(got))
+
+	assertGives(t, smallListWith(t, "value: 300", "value: 0"),
+		strings.Replace(smallGolden, "PortQueryLimit = 300\n", "PortQueryLimit = 0\n", 1))
 }
 
 func TestTheCheckPassesOnTheNamesTheListGives(t *testing.T) {
