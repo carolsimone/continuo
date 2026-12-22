@@ -1,0 +1,78 @@
+# A small list that holds every kind of entry once.
+spans:
+  - name: dbt start
+    to: [tenant]
+    starts: the main container starts
+    ends: the node's code starts
+    meaning: dbt reads the project.
+    missing: On a Python node.
+  - name: runtime
+    to: [worker]
+    starts: the main container starts
+    ends: the node's runtime exits
+    meaning: The whole time of the node's runtime.
+    missing: Never.
+  - name: query
+    form: "{db.operation.name} {db.collection.name}"
+    to: [worker, tenant]
+    starts: the runtime sends the query
+    ends: the answer is back
+    meaning: One query.
+    missing: When the runtime sent none.
+attributes:
+  - name: continuo.run.id
+    to:
+      tenant: [every span]
+    type: string
+    meaning: The run.
+    missing: Never.
+  - name: db.operation.name
+    to:
+      worker: [query, continuo.query.totals]
+      tenant: [query]
+    type: string
+    values: [SELECT, OTHER]
+    meaning: >-
+      The query's kind,
+      its first keyword.
+    missing: Never.
+  - name: db.collection.name
+    to:
+      worker: [query]
+      tenant: [query]
+    type: string
+    meaning: The query's table.
+    missing: When the runtime names none.
+  - name: k8s.pod.name
+    to:
+      tenant: [dbt start]
+    type: string
+    meaning: The attempt's pod.
+    missing: When there was none.
+  - name: continuo.warehouse.time
+    to:
+      worker: [runtime]
+    type: double
+    unit: s
+    meaning: The time in the warehouse.
+    missing: When the queries are missing.
+events:
+  - name: continuo.query.totals
+    meaning: The queries of one kind so far.
+    missing: When the runtime sent none.
+metrics:
+  - name: container.cpu.time
+    instrument: counter
+    type: double
+    unit: s
+    meaning: The CPU time so far.
+    missing: On cgroup v1.
+port:
+  - name: metrics path
+    value: /v1/metrics
+    meaning: Takes the metrics.
+  - name: query limit
+    value: 300
+    meaning: The most query spans of one send.
+  - name: pod token
+    meaning: Each request carries it.

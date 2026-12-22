@@ -506,6 +506,11 @@ test-topology:
 #   pkg/streams/contract.yaml (Go, Python and TypeScript) must equal what the
 #   generator produces from the contract, so a contract edit cannot land
 #   without its regenerated bindings. It leaves the tree as it found it.
+# - gen-node-telemetry -check: pkg/nodetelemetry/names.gen.go must equal what
+#   the generator writes from the span list, pkg/nodetelemetry/spans.yaml, so an
+#   edit of the list cannot land without its Go names. The generator refuses a
+#   list with a name OpenTelemetry gives to SQL text or to a printed message, so
+#   such a list fails here too. It writes nothing.
 #
 # install-test/changelog-check_test.sh runs the chart's CHANGELOG gate
 # (changelog-check.sh, which install-test.yml runs on every chart PR) against
@@ -724,6 +729,7 @@ guards:
 	bash scripts/check-go-build.sh
 	bash scripts/check-go-build_test.sh
 	bash scripts/check-generated-streams.sh
+	go run ./pkg/nodetelemetry/cmd/gen-node-telemetry -check pkg/nodetelemetry/spans.yaml pkg/nodetelemetry/names.gen.go
 	bash scripts/check-workflows.sh
 	bash scripts/check-workflows_test.sh
 	bash scripts/check-read-retention.sh
