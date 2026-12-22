@@ -332,11 +332,12 @@ func TestNodeRunRepository_List_CarriesTheLatestAttemptsFacts(t *testing.T) {
 	assert.Equal(t, boom, *gotY[0].ErrorMessage)
 }
 
-// Node durations read each task's succeeded attempt only: a task that failed
-// after 100 s adds no duration, a task whose 100 s attempt failed before a
-// 10 s attempt succeeded adds 10, and a task with two succeeded attempts adds
-// one duration.
-func TestNodeRunRepository_ListNodes_DurationsCountOnlySucceededAttempts(t *testing.T) {
+// A node's median and 95th percentile read each task's succeeded attempt only:
+// a task that failed after 100 s adds no duration, a task whose 100 s attempt
+// failed before a 10 s attempt succeeded adds 10, and a task with two succeeded
+// attempts adds one duration. One very slow run moves the 95th percentile, not
+// the median.
+func TestNodeRunRepository_ListNodes_Durations(t *testing.T) {
 	start := time.Now().UTC().Add(-time.Hour)
 	attempt := func(task uuid.UUID, n int, status string, sec int) storedAttempt {
 		return storedAttempt{TaskID: task, Attempt: n, Status: status,
@@ -393,29 +394,22 @@ func TestNodeRunRepository_ListNodes_DurationsCountOnlySucceededAttempts(t *test
 		assert.Equal(t, 20, n.MedianDurationSec)
 		assert.Equal(t, 29, n.P95DurationSec)
 	})
-}
 
-// One very slow run does not move a node's median: runs of 10, 10, 10 and 100
-// seconds have a median of 10 and an average of 33. The slow run shows in the
-// 95th percentile, which interpolates between the two longest.
-func TestNodeRunRepository_ListNodes_OneSlowRunDoesNotMoveTheMedian(t *testing.T) {
-	db := newTestDB(t)
-	svc, sch, tbl := "svc-med-"+uuid.NewString()[:8], "sch", "orders"
-	liveTables(t, db, svc, sch, tbl)
-	start := time.Now().UTC().Add(-time.Hour)
-	for i, sec := range []int{10, 10, 10, 100} {
-		task := nodeRunTask(t, db, svc, sch, tbl, run.TaskStatusSucceeded, 0, 10+i)
-		insertAttemptRow(t, db, storedAttempt{TaskID: task, Attempt: 0, Status: "succeeded",
-			StartedAt: ptrTime(start), FinishedAt: ptrTime(start.Add(time.Duration(sec) * time.Second))})
-	}
+	t.Run("one very slow run does not move the median", func(t *testing.T) {
+		db := newTestDB(t)
+		svc, sch, tbl := "svc-dur-"+uuid.NewString()[:8], "sch", "orders"
+		liveTables(t, db, svc, sch, tbl)
+		for i, sec := range []int{10, 10, 10, 100} {
+			task := nodeRunTask(t, db, svc, sch, tbl, run.TaskStatusSucceeded, 0, 10+i)
+			insertAttemptRow(t, db, attempt(task, 0, "succeeded", sec))
+		}
 
-	nodes, _, err := postgres.NewNodeRunRepository(db, pkgevents.DefaultTenantID, discardLogger()).
-		ListNodes(context.Background(), "", svc, "", false, 50, 0)
-
-	require.NoError(t, err)
-	require.Len(t, nodes, 1)
-	assert.Equal(t, 10, nodes[0].MedianDurationSec)
-	assert.Equal(t, 86, nodes[0].P95DurationSec)
+		// The average is 33; the 95th percentile interpolates between the two
+		// longest.
+		n := listOne(t, db, svc)
+		assert.Equal(t, 10, n.MedianDurationSec)
+		assert.Equal(t, 86, n.P95DurationSec)
+	})
 }
 
 // TestNodeRunRepository_ListNodes_AggregatesAndFilters seeds two nodes under the

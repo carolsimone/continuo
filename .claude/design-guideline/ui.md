@@ -749,7 +749,7 @@ inside `.page-content`. One markup pattern for every page.
 ```jsx
 <div className="section-header">
   <div className="section-header__main">
-    <span className="section-header__title">Nodes</span>
+    <span className="section-header__title">Node history</span>
     <span className="section-header__count">13</span>
   </div>
   <div className="section-header__sub">75% succeeded · median 8s (last 10 runs)</div>

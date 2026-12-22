@@ -111,9 +111,9 @@ Output (stdout, JSON):
   is the number of nodes matching the filters regardless of paging; when it
   exceeds offset + len(nodes), request the next page with a larger --offset.
   median_duration_sec and p95_duration_sec are the median and the 95th
-  percentile of the time the window's succeeded tasks took, in seconds: one
-  very slow run raises the second, not the first. Both are omitted when no task
-  in the window was timed. success_rate_pct is omitted when the node has no
+  percentile, in seconds, of the time the succeeded attempt of each task in the
+  window took: one very slow run raises the second, not the first. Both are
+  omitted when the window has no succeeded attempt with a duration. success_rate_pct is omitted when the node has no
   terminal task in the window; last_run_at is omitted when the node has never
   run. For a node that ran, last_status is one of succeeded, failed,
   running, stopping, queued, dispatched, cancelled, skipped, pending.

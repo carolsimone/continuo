@@ -15,8 +15,8 @@ export function kindLabel(kind: string): string {
 export interface NodeStats {
   total: number;
   successRatePct: number | null;
-  medianDurationSec: number | null;  // of the MEDIAN_RUNS newest runs that have a duration
-  p95DurationSec: number | null;     // of every run given
+  medianDurationSec: number | null;  // of the MEDIAN_RUNS newest ended runs that have a duration
+  p95DurationSec: number | null;     // of every ended run that has a duration
   lastStatus: string | null;
   lastRunAt: string | null;
 }
