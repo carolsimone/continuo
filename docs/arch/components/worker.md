@@ -603,9 +603,9 @@ A release check leg's recipe names the files of its leg (see `components/executi
    For a recipe with inputs, `k8sjobs.JobOf` adds the init container `stage-in` right after the recipe's `mask-setup` container when the recipe starts with it, as every recipe `execution-controller` writes with an input does.
    It adds it first when the recipe starts with another container, or when `mask-setup` mounts a folder an input is staged into.
    So the step never runs after a container that mounts the folder of an input: each finds its inputs, and no input replaces a program `mask-setup` copied.
-   `mask-setup` goes first because it needs no network, while a new pod's first connections to the file port can be blocked: the network policy admits a pod by its address, and Kubernetes before 1.36 publishes that address only with the first status that shows a container running, about half a second after the container started.
+   In every other recipe `mask-setup` goes first because it needs no network, while a new pod's first connections to the file port can be blocked: the network policy admits a pod by its address, and Kubernetes before 1.36 publishes that address only with the first status that shows a container running, about half a second after the container started.
    So the address is usually known by the time the stage-in step connects.
-   A Job whose required input cannot be staged therefore fails only after `mask-setup` ran, about a second.
+   A Job of such a recipe whose required input cannot be staged therefore fails only after `mask-setup` ran, about a second.
    For a recipe with outputs it runs every container of the recipe as an init container, in the recipe's order, and adds the main container `stage-out`, so it runs once the recipe's last container succeeded.
    Both run `WORKER_IMAGE` as `worker stage-in` and `worker stage-out` (`adapters/stage`) under the `nonroot` profile, with `CONTINUO_STAGE_FILES` listing each file's id, link, place (`/stage/<scratch folder>/<name>`, each folder mounted there, read-only for stage-out) and whether it is optional.
    The Job notes its inputs and outputs (`continuo-worker/inputs`, `continuo-worker/outputs`).
