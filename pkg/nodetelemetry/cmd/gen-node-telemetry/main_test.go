@@ -31,6 +31,18 @@ func TestAListGivesItsGoNames(t *testing.T) {
 	assert.Equal(t, smallGolden, string(got))
 }
 
+// Zero is a value like any other. Only a rule with no value has no constant.
+func TestAPortRuleWhoseValueIsZeroHasItsConstant(t *testing.T) {
+	names := filepath.Join(t.TempDir(), "names.gen.go")
+
+	require.NoError(t, run([]string{smallListWith(t, "value: 300", "value: 0"), names}))
+
+	got, err := os.ReadFile(names) //nolint:gosec // G304: a file of the test's own folder
+	require.NoError(t, err)
+	require.Contains(t, smallGolden, "PortQueryLimit = 300\n")
+	assert.Equal(t, strings.Replace(smallGolden, "PortQueryLimit = 300\n", "PortQueryLimit = 0\n", 1), string(got))
+}
+
 func TestTheCheckPassesOnTheNamesTheListGives(t *testing.T) {
 	names := filepath.Join(t.TempDir(), "names.gen.go")
 	require.NoError(t, run([]string{"testdata/small.yaml", names}))
@@ -183,6 +195,12 @@ func TestEveryReasonAListIsRefusedForIsNamed(t *testing.T) {
 
 func TestAFieldTheListDoesNotKnowIsRefused(t *testing.T) {
 	assertRefused(t, smallListWith(t, "missing: On a Python node.", "absent: On a Python node."), "field absent not found")
+}
+
+// What follows a `---` is in the file, so a reader takes it for a part of the
+// list.
+func TestAListOfTwoDocumentsIsRefused(t *testing.T) {
+	assertRefused(t, smallListWith(t, "port:\n", "---\nport:\n"), "more than one YAML document")
 }
 
 // An attribute goes to a receiver on a span or an event that receiver gets.

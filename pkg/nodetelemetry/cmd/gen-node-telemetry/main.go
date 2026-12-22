@@ -128,12 +128,18 @@ func run(args []string) error {
 	return nil
 }
 
+// read reads the span list, which is all of r: it refuses a field the list does
+// not know and a second YAML document, where an entry would be neither checked
+// nor written.
 func read(r io.Reader) (spanList, error) {
 	var list spanList
 	dec := yaml.NewDecoder(r)
 	dec.KnownFields(true)
 	if err := dec.Decode(&list); err != nil {
 		return spanList{}, err
+	}
+	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return spanList{}, errors.New("more than one YAML document")
 	}
 	return list, list.check()
 }
@@ -345,7 +351,7 @@ const (
 // The telemetry port. Its rules that have no value are in the list alone.
 const (
 {{- range .Port }}
-{{- if .Value }}
+{{- if ne .Value nil }}
 	// {{ goName "Port" .Name }} — {{ .Meaning }}
 	{{ goName "Port" .Name }} = {{ literal .Value }}
 {{- end }}

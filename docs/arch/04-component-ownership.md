@@ -284,6 +284,7 @@ The same file is the page a tenant reads to use node telemetry export.
 No component sends or receives node telemetry.
 `pkg/nodetelemetry/cmd/gen-node-telemetry` writes the names to `pkg/nodetelemetry/names.gen.go` as Go constants, run by `go generate ./pkg/nodetelemetry/...`.
 It refuses a list with an entry that leaves a field out, with an attribute on a span or event its receiver does not get, or with a name OpenTelemetry gives to SQL text or a printed message, such as `db.query.text` and `db.query.summary`.
+It also refuses what it would otherwise leave out: a field it does not know and a second YAML document.
 `make guards` runs it with `-check`, which writes nothing and fails when the Go file is not what the list gives.
 The tests of `pkg/nodetelemetry` hold the list to the stages of `GLOSSARY.md`, the engines of `pkg/warehouse` and the `node_runtime` vocabulary.
 
