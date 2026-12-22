@@ -102,21 +102,21 @@ func (s *Server) ListNodes(ctx context.Context, req *runv1.ListNodesRequest) (*r
 	out := make([]*runv1.NodeSummary, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, &runv1.NodeSummary{
-			ProjectName:     r.ProjectName,
-			SchemaName:      r.SchemaName,
-			TableName:       r.TableName,
-			TaskCount:       num.ClampInt32(r.RunCount),
-			SuccessRatePct:  num.ClampInt32(r.SuccessRatePct),
-			AvgDurationSec:  num.ClampInt32(r.AvgDurationSec),
-			P95DurationSec:  num.ClampInt32(r.P95DurationSec),
-			FlakyRatePct:    num.ClampInt32(r.FlakyRatePct),
-			LastStatus:      r.LastStatus,
-			LastRunAt:       rfc3339OrEmpty(r.LastRunAt),
-			Operation:       r.Operation,
-			TimeoutSeconds:  num.ClampInt32(int64(r.Timeout / time.Second)),
-			TimeoutDeclared: r.TimeoutDeclared,
-			NodeType:        r.NodeType,
-			Dormant:         r.Dormant,
+			ProjectName:       r.ProjectName,
+			SchemaName:        r.SchemaName,
+			TableName:         r.TableName,
+			TaskCount:         num.ClampInt32(r.RunCount),
+			SuccessRatePct:    num.ClampInt32(r.SuccessRatePct),
+			MedianDurationSec: num.ClampInt32(r.MedianDurationSec),
+			P95DurationSec:    num.ClampInt32(r.P95DurationSec),
+			FlakyRatePct:      num.ClampInt32(r.FlakyRatePct),
+			LastStatus:        r.LastStatus,
+			LastRunAt:         rfc3339OrEmpty(r.LastRunAt),
+			Operation:         r.Operation,
+			TimeoutSeconds:    num.ClampInt32(int64(r.Timeout / time.Second)),
+			TimeoutDeclared:   r.TimeoutDeclared,
+			NodeType:          r.NodeType,
+			Dormant:           r.Dormant,
 		})
 	}
 	return &runv1.ListNodesResponse{Nodes: out, TotalCount: num.ClampInt32(total)}, nil

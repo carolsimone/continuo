@@ -898,8 +898,8 @@ message NodeSummary {
   string table_name = 3;
   int32 task_count = 4;         // tasks in the stats window (at most 50)
   int32 success_rate_pct = 5;   // -1 when no terminal task in the window
-  int32 avg_duration_sec = 6;   // -1 when no measurable task
-  int32 p95_duration_sec = 7;   // -1 when no measurable task
+  int32 median_duration_sec = 6; // median duration of the succeeded attempts of the window's tasks, one per task; -1 when none has a duration
+  int32 p95_duration_sec = 7;   // 95th percentile of the same durations; -1 when there is none
   int32 flaky_rate_pct = 8;     // percent of window tasks with attempt > 0; 0 when none
   string last_status = 9;       // the latest task status: a task_status value
   string last_run_at = 10;      // RFC3339, when the latest run with a task of the node in the operation was created (run includes full_refresh); empty when it has none

@@ -749,10 +749,10 @@ inside `.page-content`. One markup pattern for every page.
 ```jsx
 <div className="section-header">
   <div className="section-header__main">
-    <span className="section-header__title">Nodes</span>
+    <span className="section-header__title">Node history</span>
     <span className="section-header__count">13</span>
   </div>
-  <div className="section-header__sub">75% succeeded · avg 8s</div>
+  <div className="section-header__sub">75% succeeded · median 8s (last 10 runs)</div>
 </div>
 ```
 
@@ -910,7 +910,7 @@ Rules:
   `info-strip--error` as a persistent per-row label.
 - The Nodes tab lists every node of the live release, unknown-external nodes
   aside. A node that never ran reads `never` under Last run (`.nodes-ts`, no
-  status pill) and `.nodes-dash` for Success, Runs and Avg / p95, never `0`
+  status pill) and `.nodes-dash` for Success, Runs and Median / p95, never `0`
   or an empty pill. A dormant node carries a `dormant` `.pill-sm--muted`
   after its name in the Node cell, titled with the dormant tooltip (see
   "Nodes of no schedule"). With no row, the empty strip reads `No node in

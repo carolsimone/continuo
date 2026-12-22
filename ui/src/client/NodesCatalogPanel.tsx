@@ -11,9 +11,9 @@ function fqnOf(n: NodeSummary): string {
   return `${n.project_name}.${n.schema_name}.${n.table_name}`;
 }
 function pct(v: number | null): string { return v === null ? '—' : `${v}%`; }
-function durPair(avg: number | null, p95: number | null): string {
-  if (avg === null && p95 === null) return '—';
-  return `${formatDuration(avg)} / ${formatDuration(p95)}`;
+function durPair(median: number | null, p95: number | null): string {
+  if (median === null && p95 === null) return '—';
+  return `${formatDuration(median)} / ${formatDuration(p95)}`;
 }
 
 // The URL parameter of the "Dormant only" filter: dormant=1 lists only the
@@ -180,7 +180,7 @@ export default function NodesCatalogPanel() {
               <thead>
                 <tr>
                   <th>Node</th><th>Last run</th><th>Success</th>
-                  <th>Runs</th><th>Avg / p95</th>
+                  <th>Runs</th><th>Median / p95</th>
                 </tr>
               </thead>
               <tbody>
@@ -216,7 +216,7 @@ export default function NodesCatalogPanel() {
                           </td>
                           <td>{pct(n.success_rate_pct)}</td>
                           <td>{n.task_count}</td>
-                          <td><code>{durPair(n.avg_duration_sec, n.p95_duration_sec)}</code></td>
+                          <td><code>{durPair(n.median_duration_sec, n.p95_duration_sec)}</code></td>
                         </>
                       )}
                     </tr>

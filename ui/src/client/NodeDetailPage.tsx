@@ -6,7 +6,7 @@ import Tabs, { useActiveTab } from './Tabs';
 import NodeDataContractPanel from './NodeDataContractPanel';
 import { useSingleNodeRun } from './useSingleNodeRun';
 import type { NodeOutage, NodeRun, NodeRunsResponse, NodeDetailFrom, NodesResponse } from './types';
-import { kindLabel, computeNodeStats, dormantTitle, formatDuration, formatRelative, formatTimeout } from './node-helpers';
+import { MEDIAN_RUNS, kindLabel, computeNodeStats, dormantTitle, formatDuration, formatRelative, formatTimeout } from './node-helpers';
 import { isTerminalStatus, taskPillClass, taskStatusTitle } from './detail-page-helpers';
 import LiveOutputPanel from './live-output/LiveOutputPanel';
 import { attemptLogHref } from './attempt-log';
@@ -507,7 +507,7 @@ export default function NodeDetailPage() {
               </div>
               <div className="section-header__sub">
                 {stats.successRatePct !== null ? `${stats.successRatePct}% succeeded` : 'no terminal runs'}
-                {' · '}avg {formatDuration(stats.avgDurationSec)}
+                {' · '}median {formatDuration(stats.medianDurationSec)} (last {MEDIAN_RUNS} runs)
                 {' · '}p95 {formatDuration(stats.p95DurationSec)}
                 {stats.lastRunAt && <> {' · '}last {formatRelative(stats.lastRunAt)}</>}
               </div>

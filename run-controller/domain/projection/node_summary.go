@@ -10,7 +10,7 @@ import "time"
 // gRPC method.
 //
 // A node that never ran has RunCount 0, no LastStatus and a nil LastRunAt.
-// A -1 on SuccessRatePct / AvgDurationSec / P95DurationSec means "undefined":
+// A -1 on SuccessRatePct / MedianDurationSec / P95DurationSec means "undefined":
 // no terminal runs in the window, or no succeeded attempt with a measurable
 // duration (durations come from each task's succeeded attempt only). The
 // repository converts these to nulls at the BFF boundary so the UI renders "—".
@@ -22,11 +22,11 @@ type NodeSummary struct {
 	NodeType string
 	// Dormant is true for a node continuo builds that belongs to no schedule
 	// (model.IsDormant).
-	Dormant        bool
-	RunCount       int
-	SuccessRatePct int
-	AvgDurationSec int
-	P95DurationSec int
+	Dormant           bool
+	RunCount          int
+	SuccessRatePct    int
+	MedianDurationSec int
+	P95DurationSec    int
 	// FlakyRatePct is the share of the window's tasks that needed more than
 	// their first attempt (attempt > 0).
 	FlakyRatePct int

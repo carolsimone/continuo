@@ -15,6 +15,11 @@ shipped in those.
 ### Changed
 
 - A Job that reads a file starts its main container sooner. The worker's `stage-in` step tries a blocked connection to the worker's file port again after 100 milliseconds instead of after 1 second and then 2, gives a silent network at most 500 milliseconds to open a connection (doubled each time, up to 5 seconds) and gives up on a file after 15 seconds without a connection; the `stage-out` step does the same. A new pod's first connections are blocked until the cluster's network knows the pod's address, which Kubernetes before 1.36 publishes only once the first container runs, so `stage-in` now runs right after `mask-setup` instead of before it. A Job whose required input is missing fails about a second later than before. No value changes. PATCH.
+- The median replaces the average wherever continuo shows how long a node takes, so one very slow run does not hide the usual time. The home Nodes tab shows each node's median and p95, the node page shows the median of the node's last 10 runs, and `continuo node list` prints the column `MEDIAN_SEC`. No value changes. PATCH.
+
+### Breaking
+
+- The field `avg_duration_sec` is `median_duration_sec` in the JSON of `continuo node list`, in the ui's `GET /api/nodes` and in `run.v1.RunService.ListNodes`, and it holds the median. A script that reads the old name must read the new one. In `RunService` the field keeps its number, so a client built before the rename reads the median under the old name. No value changes.
 
 ## [0.26.0] - 2026-12-21
 

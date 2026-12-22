@@ -358,10 +358,10 @@ func TestListNodes_MapsTaskCount(t *testing.T) {
 	store.nodes = []*projection.NodeSummary{
 		{
 			ProjectName: "svc", SchemaName: "sch", TableName: "orders", NodeType: "dbt-model", RunCount: 12, SuccessRatePct: 90,
-			AvgDurationSec: 30, P95DurationSec: 80, FlakyRatePct: 8, LastStatus: "succeeded",
+			MedianDurationSec: 30, P95DurationSec: 80, FlakyRatePct: 8, LastStatus: "succeeded",
 			LastRunAt: &base, Operation: "run", TimeoutSeconds: ptr(600),
 		},
-		{ProjectName: "svc", SchemaName: "sch", TableName: "users", NodeType: "python-node", Dormant: true, RunCount: 1, SuccessRatePct: -1, AvgDurationSec: -1, P95DurationSec: -1, LastRunAt: &base},
+		{ProjectName: "svc", SchemaName: "sch", TableName: "users", NodeType: "python-node", Dormant: true, RunCount: 1, SuccessRatePct: -1, MedianDurationSec: -1, P95DurationSec: -1, LastRunAt: &base},
 	}
 
 	resp, err := newServer(store).ListNodes(ctxOf(tenantA), &runv1.ListNodesRequest{Search: "ord", ProjectName: "svc"})
@@ -375,7 +375,7 @@ func TestListNodes_MapsTaskCount(t *testing.T) {
 	assert.Equal(t, "orders", n.GetTableName())
 	assert.Equal(t, int32(12), n.GetTaskCount())
 	assert.Equal(t, int32(90), n.GetSuccessRatePct())
-	assert.Equal(t, int32(30), n.GetAvgDurationSec())
+	assert.Equal(t, int32(30), n.GetMedianDurationSec())
 	assert.Equal(t, int32(80), n.GetP95DurationSec())
 	assert.Equal(t, int32(8), n.GetFlakyRatePct())
 	assert.Equal(t, "succeeded", n.GetLastStatus())
@@ -401,7 +401,7 @@ func TestListNodes_MapsANodeThatNeverRan(t *testing.T) {
 	store := newStore()
 	store.nodes = []*projection.NodeSummary{{
 		ProjectName: "svc", SchemaName: "sch", TableName: "dormant", NodeType: "dbt-model", Dormant: true,
-		SuccessRatePct: -1, AvgDurationSec: -1, P95DurationSec: -1, Operation: "run",
+		SuccessRatePct: -1, MedianDurationSec: -1, P95DurationSec: -1, Operation: "run",
 	}}
 
 	resp, err := newServer(store).ListNodes(ctxOf(tenantA), &runv1.ListNodesRequest{})

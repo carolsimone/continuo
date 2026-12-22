@@ -34,7 +34,7 @@ describe('kindLabel', () => {
 describe('computeNodeStats', () => {
   it('returns 0/null stats when given an empty array', () => {
     expect(computeNodeStats([])).toEqual({
-      total: 0, successRatePct: null, avgDurationSec: null,
+      total: 0, successRatePct: null, medianDurationSec: null,
       p95DurationSec: null, lastStatus: null, lastRunAt: null,
     });
   });
@@ -51,7 +51,7 @@ describe('computeNodeStats', () => {
     expect(stats.successRatePct).toBe(67);
   });
 
-  it('avg duration prefers started_at → completed_at', () => {
+  it('the median counts started_at → completed_at, and a run that has not ended adds nothing', () => {
     const runs = [
       mkRun({
         started_at: '2026-05-10T10:00:00Z',
@@ -63,7 +63,51 @@ describe('computeNodeStats', () => {
       }),
       mkRun({ task_status: 'running', started_at: null, completed_at: null }),
     ];
-    expect(computeNodeStats(runs).avgDurationSec).toBe(120);
+    expect(computeNodeStats(runs).medianDurationSec).toBe(120); // halfway between 60 and 180
+  });
+
+  // timed is a finished run created minute minutes after 10:00 that took sec
+  // seconds.
+  const timed = (minute: number, sec: number, over: Partial<NodeRun> = {}): NodeRun => {
+    const start = Date.UTC(2026, 4, 10, 10, minute);
+    return mkRun({
+      task_id: `t${minute}`,
+      created_at: new Date(start).toISOString(),
+      started_at: new Date(start).toISOString(),
+      completed_at: new Date(start + sec * 1000).toISOString(),
+      ...over,
+    });
+  };
+
+  it('one very slow run does not move the median', () => {
+    const stats = computeNodeStats([timed(0, 10), timed(1, 10), timed(2, 10), timed(3, 100)]);
+    expect(stats.medianDurationSec).toBe(10); // the average is 33
+    expect(stats.p95DurationSec).toBe(86);
+  });
+
+  it('the median counts the 10 newest timed runs, whatever order they come in; p95 counts every run', () => {
+    // Ten runs of 20 s, and before them eleven of 200 s.
+    const newest = Array.from({ length: 10 }, (_, i) => timed(30 + i, 20));
+    const older = Array.from({ length: 11 }, (_, i) => timed(i, 200));
+    for (const runs of [[...newest, ...older], [...older, ...newest]]) {
+      const stats = computeNodeStats(runs);
+      expect(stats.medianDurationSec).toBe(20);
+      expect(stats.p95DurationSec).toBe(200);
+    }
+  });
+
+  it('a run with no duration takes no place among the 10', () => {
+    // The two newest runs have no duration: one still runs, one was skipped.
+    // The 10 before them are five of 20 s and five of 40 s, and the oldest
+    // took 400 s: with 9 or 11 runs the median would be 20 or 40.
+    const runs = [
+      timed(50, 0, { task_status: 'running', completed_at: null }),
+      timed(49, 0, { task_status: 'skipped', started_at: null, completed_at: null }),
+      ...Array.from({ length: 5 }, (_, i) => timed(40 + i, 20)),
+      ...Array.from({ length: 5 }, (_, i) => timed(30 + i, 40)),
+      timed(0, 400),
+    ];
+    expect(computeNodeStats(runs).medianDurationSec).toBe(30);
   });
 });
 
@@ -118,6 +162,7 @@ describe('computeNodeStats — extended fields', () => {
     const s = computeNodeStats([]);
     expect(s.total).toBe(0);
     expect(s.successRatePct).toBeNull();
+    expect(s.medianDurationSec).toBeNull();
     expect(s.p95DurationSec).toBeNull();
     expect(s.lastStatus).toBeNull();
   });

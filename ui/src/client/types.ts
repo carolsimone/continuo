@@ -442,7 +442,7 @@ export interface NodeSummary {
   table_name: string;
   task_count: number;
   success_rate_pct: number | null;
-  avg_duration_sec: number | null;
+  median_duration_sec: number | null;
   p95_duration_sec: number | null;
   last_status: string | null;
   last_run_at: string | null;

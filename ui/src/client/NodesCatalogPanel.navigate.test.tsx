@@ -12,7 +12,7 @@ function node(over: Partial<NodeSummary> = {}): NodeSummary {
     table_name: 'customers',
     task_count: 3,
     success_rate_pct: 100,
-    avg_duration_sec: 5,
+    median_duration_sec: 5,
     p95_duration_sec: 9,
     last_status: 'succeeded',
     last_run_at: '2026-05-10T10:00:00Z',

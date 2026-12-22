@@ -332,11 +332,12 @@ func TestNodeRunRepository_List_CarriesTheLatestAttemptsFacts(t *testing.T) {
 	assert.Equal(t, boom, *gotY[0].ErrorMessage)
 }
 
-// Node durations read each task's succeeded attempt only: a task that failed
-// after 100 s adds no duration, a task whose 100 s attempt failed before a
-// 10 s attempt succeeded adds 10, and a task with two succeeded attempts adds
-// one duration.
-func TestNodeRunRepository_ListNodes_DurationsCountOnlySucceededAttempts(t *testing.T) {
+// A node's median and 95th percentile read each task's succeeded attempt only:
+// a task that failed after 100 s adds no duration, a task whose 100 s attempt
+// failed before a 10 s attempt succeeded adds 10, and a task with two succeeded
+// attempts adds one duration. One very slow run moves the 95th percentile, not
+// the median.
+func TestNodeRunRepository_ListNodes_Durations(t *testing.T) {
 	start := time.Now().UTC().Add(-time.Hour)
 	attempt := func(task uuid.UUID, n int, status string, sec int) storedAttempt {
 		return storedAttempt{TaskID: task, Attempt: n, Status: status,
@@ -360,7 +361,7 @@ func TestNodeRunRepository_ListNodes_DurationsCountOnlySucceededAttempts(t *test
 		insertAttemptRow(t, db, attempt(succeeded, 0, "succeeded", 10))
 
 		n := listOne(t, db, svc)
-		assert.Equal(t, 10, n.AvgDurationSec)
+		assert.Equal(t, 10, n.MedianDurationSec)
 		assert.Equal(t, 10, n.P95DurationSec)
 	})
 
@@ -373,7 +374,7 @@ func TestNodeRunRepository_ListNodes_DurationsCountOnlySucceededAttempts(t *test
 		insertAttemptRow(t, db, attempt(task, 1, "succeeded", 10))
 
 		n := listOne(t, db, svc)
-		assert.Equal(t, 10, n.AvgDurationSec)
+		assert.Equal(t, 10, n.MedianDurationSec)
 		assert.Equal(t, 10, n.P95DurationSec)
 	})
 
@@ -388,10 +389,26 @@ func TestNodeRunRepository_ListNodes_DurationsCountOnlySucceededAttempts(t *test
 		insertAttemptRow(t, db, attempt(twice, 1, "succeeded", 30))
 
 		// Two durations, 10 s and 30 s: counting the second task twice would
-		// make the average 23 and the 95th percentile 30.
+		// make the median and the 95th percentile 30.
 		n := listOne(t, db, svc)
-		assert.Equal(t, 20, n.AvgDurationSec)
+		assert.Equal(t, 20, n.MedianDurationSec)
 		assert.Equal(t, 29, n.P95DurationSec)
+	})
+
+	t.Run("one very slow run does not move the median", func(t *testing.T) {
+		db := newTestDB(t)
+		svc, sch, tbl := "svc-dur-"+uuid.NewString()[:8], "sch", "orders"
+		liveTables(t, db, svc, sch, tbl)
+		for i, sec := range []int{10, 10, 10, 100} {
+			task := nodeRunTask(t, db, svc, sch, tbl, run.TaskStatusSucceeded, 0, 10+i)
+			insertAttemptRow(t, db, attempt(task, 0, "succeeded", sec))
+		}
+
+		// The average is 33; the 95th percentile interpolates between the two
+		// longest.
+		n := listOne(t, db, svc)
+		assert.Equal(t, 10, n.MedianDurationSec)
+		assert.Equal(t, 86, n.P95DurationSec)
 	})
 }
 
@@ -453,7 +470,7 @@ func TestNodeRunRepository_ListNodes_AggregatesAndFilters(t *testing.T) {
 	a := nodes[1]
 	assert.Equal(t, 2, a.RunCount)
 	assert.Equal(t, 50, a.SuccessRatePct)
-	assert.Equal(t, 10, a.AvgDurationSec) // only the succeeded task's 10s counts; the failed task's 30s does not
+	assert.Equal(t, 10, a.MedianDurationSec) // only the succeeded task's 10s counts; the failed task's 30s does not
 	assert.Equal(t, 10, a.P95DurationSec)
 	assert.Equal(t, 50, a.FlakyRatePct) // 1 of 2 runs had attempt>0
 	assert.Equal(t, "failed", a.LastStatus)
@@ -1207,7 +1224,7 @@ func TestListNodes_ListsANodeThatNeverRan(t *testing.T) {
 	assert.Nil(t, n.LastRunAt, "a node that never ran has no last run")
 	assert.Empty(t, n.LastStatus)
 	assert.Equal(t, -1, n.SuccessRatePct)
-	assert.Equal(t, -1, n.AvgDurationSec)
+	assert.Equal(t, -1, n.MedianDurationSec)
 	assert.Equal(t, -1, n.P95DurationSec)
 	assert.Zero(t, n.FlakyRatePct)
 	assert.Equal(t, "run", n.Operation)
