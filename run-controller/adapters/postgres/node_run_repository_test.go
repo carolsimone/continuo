@@ -360,7 +360,7 @@ func TestNodeRunRepository_ListNodes_DurationsCountOnlySucceededAttempts(t *test
 		insertAttemptRow(t, db, attempt(succeeded, 0, "succeeded", 10))
 
 		n := listOne(t, db, svc)
-		assert.Equal(t, 10, n.AvgDurationSec)
+		assert.Equal(t, 10, n.MedianDurationSec)
 		assert.Equal(t, 10, n.P95DurationSec)
 	})
 
@@ -373,7 +373,7 @@ func TestNodeRunRepository_ListNodes_DurationsCountOnlySucceededAttempts(t *test
 		insertAttemptRow(t, db, attempt(task, 1, "succeeded", 10))
 
 		n := listOne(t, db, svc)
-		assert.Equal(t, 10, n.AvgDurationSec)
+		assert.Equal(t, 10, n.MedianDurationSec)
 		assert.Equal(t, 10, n.P95DurationSec)
 	})
 
@@ -388,11 +388,34 @@ func TestNodeRunRepository_ListNodes_DurationsCountOnlySucceededAttempts(t *test
 		insertAttemptRow(t, db, attempt(twice, 1, "succeeded", 30))
 
 		// Two durations, 10 s and 30 s: counting the second task twice would
-		// make the average 23 and the 95th percentile 30.
+		// make the median and the 95th percentile 30.
 		n := listOne(t, db, svc)
-		assert.Equal(t, 20, n.AvgDurationSec)
+		assert.Equal(t, 20, n.MedianDurationSec)
 		assert.Equal(t, 29, n.P95DurationSec)
 	})
+}
+
+// One very slow run does not move a node's median: runs of 10, 10, 10 and 100
+// seconds have a median of 10 and an average of 33. The slow run shows in the
+// 95th percentile, which interpolates between the two longest.
+func TestNodeRunRepository_ListNodes_OneSlowRunDoesNotMoveTheMedian(t *testing.T) {
+	db := newTestDB(t)
+	svc, sch, tbl := "svc-med-"+uuid.NewString()[:8], "sch", "orders"
+	liveTables(t, db, svc, sch, tbl)
+	start := time.Now().UTC().Add(-time.Hour)
+	for i, sec := range []int{10, 10, 10, 100} {
+		task := nodeRunTask(t, db, svc, sch, tbl, run.TaskStatusSucceeded, 0, 10+i)
+		insertAttemptRow(t, db, storedAttempt{TaskID: task, Attempt: 0, Status: "succeeded",
+			StartedAt: ptrTime(start), FinishedAt: ptrTime(start.Add(time.Duration(sec) * time.Second))})
+	}
+
+	nodes, _, err := postgres.NewNodeRunRepository(db, pkgevents.DefaultTenantID, discardLogger()).
+		ListNodes(context.Background(), "", svc, "", false, 50, 0)
+
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	assert.Equal(t, 10, nodes[0].MedianDurationSec)
+	assert.Equal(t, 86, nodes[0].P95DurationSec)
 }
 
 // TestNodeRunRepository_ListNodes_AggregatesAndFilters seeds two nodes under the
@@ -453,7 +476,7 @@ func TestNodeRunRepository_ListNodes_AggregatesAndFilters(t *testing.T) {
 	a := nodes[1]
 	assert.Equal(t, 2, a.RunCount)
 	assert.Equal(t, 50, a.SuccessRatePct)
-	assert.Equal(t, 10, a.AvgDurationSec) // only the succeeded task's 10s counts; the failed task's 30s does not
+	assert.Equal(t, 10, a.MedianDurationSec) // only the succeeded task's 10s counts; the failed task's 30s does not
 	assert.Equal(t, 10, a.P95DurationSec)
 	assert.Equal(t, 50, a.FlakyRatePct) // 1 of 2 runs had attempt>0
 	assert.Equal(t, "failed", a.LastStatus)
@@ -1207,7 +1230,7 @@ func TestListNodes_ListsANodeThatNeverRan(t *testing.T) {
 	assert.Nil(t, n.LastRunAt, "a node that never ran has no last run")
 	assert.Empty(t, n.LastStatus)
 	assert.Equal(t, -1, n.SuccessRatePct)
-	assert.Equal(t, -1, n.AvgDurationSec)
+	assert.Equal(t, -1, n.MedianDurationSec)
 	assert.Equal(t, -1, n.P95DurationSec)
 	assert.Zero(t, n.FlakyRatePct)
 	assert.Equal(t, "run", n.Operation)

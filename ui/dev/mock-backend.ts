@@ -290,7 +290,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
             ...splitNodeId(id),
             task_count: tasks.length,
             success_rate_pct: done.length > 0 ? Math.round((100 * ok) / done.length) : -1,
-            avg_duration_sec: -1,
+            median_duration_sec: -1,
             p95_duration_sec: -1,
             flaky_rate_pct: -1,
             last_status: tasks[0]?.task.status ?? '',

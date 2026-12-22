@@ -8,10 +8,10 @@ const page = {
   total_count: 2,
   nodes: [
     { project_name: 'service-1', schema_name: 'an', table_name: 'fct_orders',
-      task_count: 51, success_rate_pct: 82, avg_duration_sec: 34, p95_duration_sec: 69,
+      task_count: 51, success_rate_pct: 82, median_duration_sec: 34, p95_duration_sec: 69,
       last_status: 'failed', last_run_at: '2026-06-08T11:48:00Z', node_type: 'dbt-model', dormant: false },
     { project_name: 'service-2', schema_name: 'an', table_name: 'dim_products',
-      task_count: 40, success_rate_pct: 91, avg_duration_sec: 11, p95_duration_sec: 28,
+      task_count: 40, success_rate_pct: 91, median_duration_sec: 11, p95_duration_sec: 28,
       last_status: 'succeeded', last_run_at: '2026-06-08T09:00:00Z', node_type: 'dbt-model', dormant: false },
   ],
 };
@@ -49,6 +49,14 @@ describe('NodesCatalogPanel', () => {
     expect(await screen.findByText('fct_orders')).toBeInTheDocument();
     expect(screen.getByText('dim_products')).toBeInTheDocument();
     expect(screen.getByText(/service-1 · an/)).toBeInTheDocument();
+  });
+
+  it('shows each node\'s median duration and p95', async () => {
+    render(<MemoryRouter><NodesCatalogPanel /></MemoryRouter>);
+    const row = (await screen.findByText('fct_orders')).closest('tr')!;
+    expect(screen.getByRole('columnheader', { name: 'Median / p95' })).toBeInTheDocument();
+    expect(row).toHaveTextContent('34s / 1m 9s');
+    expect(screen.getByText('dim_products').closest('tr')).toHaveTextContent('11s / 28s');
   });
 
   it('offers the complete distinct-name list as datalist options (independent of the paged catalog)', async () => {
@@ -141,7 +149,7 @@ describe('NodesCatalogPanel', () => {
 
   it('lists a never-run node with "never" and dashes', async () => {
     const neverRan = { project_name: 'service-1', schema_name: 'an', table_name: 'stg_backfill',
-      task_count: 0, success_rate_pct: null, avg_duration_sec: null, p95_duration_sec: null,
+      task_count: 0, success_rate_pct: null, median_duration_sec: null, p95_duration_sec: null,
       last_status: null, last_run_at: null, operation: 'run', timeout_seconds: 3600, timeout_declared: false,
       node_type: 'dbt-model', dormant: true };
     fetchMock.mockImplementation(withLookups(() => {
@@ -251,11 +259,11 @@ describe('NodesCatalogPanel', () => {
     const stalePromise = new Promise(r => { resolveStale = r; });
     const pageNew = { total_count: 1, nodes: [
       { project_name: 'svc', schema_name: 'an', table_name: 'NEW_NODE',
-        task_count: 1, success_rate_pct: 100, avg_duration_sec: 1, p95_duration_sec: 1,
+        task_count: 1, success_rate_pct: 100, median_duration_sec: 1, p95_duration_sec: 1,
         last_status: 'succeeded', last_run_at: '2026-06-08T11:00:00Z' } ] };
     const pageStale = { total_count: 99, nodes: [
       { project_name: 'svc', schema_name: 'an', table_name: 'STALE_NODE',
-        task_count: 1, success_rate_pct: 0, avg_duration_sec: 1, p95_duration_sec: 1,
+        task_count: 1, success_rate_pct: 0, median_duration_sec: 1, p95_duration_sec: 1,
         last_status: 'failed', last_run_at: '2026-06-08T10:00:00Z' } ] };
     let catalogCall = 0;
     fetchMock.mockReset();

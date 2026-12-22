@@ -19,19 +19,19 @@ import (
 // the node's type in the live release, such as dbt-model; Dormant is true for a
 // node continuo builds that belongs to no schedule. Both are always present.
 type nodeSummary struct {
-	ProjectName    string `json:"project_name"`
-	SchemaName     string `json:"schema_name"`
-	TableName      string `json:"table_name"`
-	NodeType       string `json:"node_type"`
-	Dormant        bool   `json:"dormant"`
-	TaskCount      int32  `json:"task_count"`
-	SuccessRatePct *int32 `json:"success_rate_pct,omitempty"`
-	AvgDurationSec *int32 `json:"avg_duration_sec,omitempty"`
-	P95DurationSec *int32 `json:"p95_duration_sec,omitempty"`
-	FlakyRatePct   int32  `json:"flaky_rate_pct"`
-	LastStatus     string `json:"last_status"`
-	LastRunAt      string `json:"last_run_at,omitempty"`
-	Operation      string `json:"operation"`
+	ProjectName       string `json:"project_name"`
+	SchemaName        string `json:"schema_name"`
+	TableName         string `json:"table_name"`
+	NodeType          string `json:"node_type"`
+	Dormant           bool   `json:"dormant"`
+	TaskCount         int32  `json:"task_count"`
+	SuccessRatePct    *int32 `json:"success_rate_pct,omitempty"`
+	MedianDurationSec *int32 `json:"median_duration_sec,omitempty"`
+	P95DurationSec    *int32 `json:"p95_duration_sec,omitempty"`
+	FlakyRatePct      int32  `json:"flaky_rate_pct"`
+	LastStatus        string `json:"last_status"`
+	LastRunAt         string `json:"last_run_at,omitempty"`
+	Operation         string `json:"operation"`
 	// TimeoutSeconds is the task timeout the node's tasks get: its declared
 	// timeout in the live release, else the install default. TimeoutDeclared
 	// says which. Both are always present.
@@ -96,7 +96,7 @@ Output (stdout, JSON):
   {"total_count":number,
    "nodes":[{"project_name":string,"schema_name":string,"table_name":string,
    "node_type":string,"dormant":bool,
-   "task_count":number,"success_rate_pct":number,"avg_duration_sec":number,
+   "task_count":number,"success_rate_pct":number,"median_duration_sec":number,
    "p95_duration_sec":number,"flaky_rate_pct":number,"last_status":string,
    "last_run_at":string,"operation":string,"timeout_seconds":number,
    "timeout_declared":bool}]}
@@ -110,10 +110,12 @@ Output (stdout, JSON):
   last_status is "" for it; it is listed after the nodes that ran. total_count
   is the number of nodes matching the filters regardless of paging; when it
   exceeds offset + len(nodes), request the next page with a larger --offset.
-  success_rate_pct is omitted when the node has no terminal
-  task in the window; avg_duration_sec and p95_duration_sec are omitted when
-  no task in the window was timed; last_run_at is omitted when the node has
-  never run. For a node that ran, last_status is one of succeeded, failed,
+  median_duration_sec and p95_duration_sec are the median and the 95th
+  percentile of the time the window's succeeded tasks took, in seconds: one
+  very slow run raises the second, not the first. Both are omitted when no task
+  in the window was timed. success_rate_pct is omitted when the node has no
+  terminal task in the window; last_run_at is omitted when the node has never
+  run. For a node that ran, last_status is one of succeeded, failed,
   running, stopping, queued, dispatched, cancelled, skipped, pending.
   timeout_seconds is the task timeout the node's tasks get, always present: its
   declared timeout in the live release when timeout_declared is true, else the
@@ -129,7 +131,7 @@ Errors:
   continuo node list --project finance --operation test --limit 20 --offset 20
   continuo node list --dormant`,
 		Annotations: map[string]string{
-			"output_schema": `{"total_count":"number","nodes":[{"project_name":"string","schema_name":"string","table_name":"string","node_type":"string","dormant":"boolean","task_count":"number","success_rate_pct":"number","avg_duration_sec":"number","p95_duration_sec":"number","flaky_rate_pct":"number","last_status":"string","last_run_at":"string","operation":"string","timeout_seconds":"number","timeout_declared":"boolean"}]}`,
+			"output_schema": `{"total_count":"number","nodes":[{"project_name":"string","schema_name":"string","table_name":"string","node_type":"string","dormant":"boolean","task_count":"number","success_rate_pct":"number","median_duration_sec":"number","p95_duration_sec":"number","flaky_rate_pct":"number","last_status":"string","last_run_at":"string","operation":"string","timeout_seconds":"number","timeout_declared":"boolean"}]}`,
 			"exit_codes":    `[0,2,5,6]`,
 		},
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -202,21 +204,21 @@ func toListPayload(resp *runv1.ListNodesResponse) listPayload {
 	out := make([]nodeSummary, 0, len(resp.GetNodes()))
 	for _, n := range resp.GetNodes() {
 		out = append(out, nodeSummary{
-			ProjectName:     n.GetProjectName(),
-			SchemaName:      n.GetSchemaName(),
-			TableName:       n.GetTableName(),
-			NodeType:        n.GetNodeType(),
-			Dormant:         n.GetDormant(),
-			TaskCount:       n.GetTaskCount(),
-			SuccessRatePct:  optionalStat(n.GetSuccessRatePct()),
-			AvgDurationSec:  optionalStat(n.GetAvgDurationSec()),
-			P95DurationSec:  optionalStat(n.GetP95DurationSec()),
-			FlakyRatePct:    n.GetFlakyRatePct(),
-			LastStatus:      n.GetLastStatus(),
-			LastRunAt:       n.GetLastRunAt(),
-			Operation:       n.GetOperation(),
-			TimeoutSeconds:  n.GetTimeoutSeconds(),
-			TimeoutDeclared: n.GetTimeoutDeclared(),
+			ProjectName:       n.GetProjectName(),
+			SchemaName:        n.GetSchemaName(),
+			TableName:         n.GetTableName(),
+			NodeType:          n.GetNodeType(),
+			Dormant:           n.GetDormant(),
+			TaskCount:         n.GetTaskCount(),
+			SuccessRatePct:    optionalStat(n.GetSuccessRatePct()),
+			MedianDurationSec: optionalStat(n.GetMedianDurationSec()),
+			P95DurationSec:    optionalStat(n.GetP95DurationSec()),
+			FlakyRatePct:      n.GetFlakyRatePct(),
+			LastStatus:        n.GetLastStatus(),
+			LastRunAt:         n.GetLastRunAt(),
+			Operation:         n.GetOperation(),
+			TimeoutSeconds:    n.GetTimeoutSeconds(),
+			TimeoutDeclared:   n.GetTimeoutDeclared(),
 		})
 	}
 	return listPayload{TotalCount: resp.GetTotalCount(), Nodes: out}
@@ -224,8 +226,8 @@ func toListPayload(resp *runv1.ListNodesResponse) listPayload {
 
 // humanList writes a header, one line per node, and a page summary to stderr:
 //
-//	NODE  OPERATION  TASKS  SUCCESS_PCT  AVG_SEC  P95_SEC  LAST_STATUS  LAST_RUN_AT  DORMANT
-//	<project.schema.table>  <operation>  <tasks>  <pct>  <avg>  <p95>  <status>  <at>  <yes|->
+//	NODE  OPERATION  TASKS  SUCCESS_PCT  MEDIAN_SEC  P95_SEC  LAST_STATUS  LAST_RUN_AT  DORMANT
+//	<project.schema.table>  <operation>  <tasks>  <pct>  <median>  <p95>  <status>  <at>  <yes|->
 //	showing <first>-<last> of <total>
 //
 // A statistic the server could not measure, a last_status and last_run_at for
@@ -234,13 +236,13 @@ func toListPayload(resp *runv1.ListNodesResponse) listPayload {
 // first and last are 1-based positions within the full match set, and an
 // empty page renders as "showing 0 of <total>".
 func humanList(stderr io.Writer, resp *runv1.ListNodesResponse, offset int32) error {
-	if _, err := fmt.Fprintf(stderr, "NODE  OPERATION  TASKS  SUCCESS_PCT  AVG_SEC  P95_SEC  LAST_STATUS  LAST_RUN_AT  DORMANT\n"); err != nil {
+	if _, err := fmt.Fprintf(stderr, "NODE  OPERATION  TASKS  SUCCESS_PCT  MEDIAN_SEC  P95_SEC  LAST_STATUS  LAST_RUN_AT  DORMANT\n"); err != nil {
 		return err
 	}
 	for _, n := range resp.GetNodes() {
 		if _, err := fmt.Fprintf(stderr, "%s.%s.%s  %s  %d  %s  %s  %s  %s  %s  %s\n",
 			n.GetProjectName(), n.GetSchemaName(), n.GetTableName(), n.GetOperation(), n.GetTaskCount(),
-			dashIfNegative(n.GetSuccessRatePct()), dashIfNegative(n.GetAvgDurationSec()), dashIfNegative(n.GetP95DurationSec()),
+			dashIfNegative(n.GetSuccessRatePct()), dashIfNegative(n.GetMedianDurationSec()), dashIfNegative(n.GetP95DurationSec()),
 			dashIfEmpty(n.GetLastStatus()), dashIfEmpty(n.GetLastRunAt()), yesOrDash(n.GetDormant())); err != nil {
 			return err
 		}

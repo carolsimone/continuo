@@ -242,7 +242,7 @@ type nodeSummaryRow struct {
 	RunCount       int      `db:"run_count"`
 	TerminalCount  int      `db:"terminal_count"`
 	SucceededCount int      `db:"succeeded_count"`
-	AvgDur         *float64 `db:"avg_dur"`
+	MedianDur      *float64 `db:"median_dur"`
 	P95Dur         *float64 `db:"p95_dur"`
 	FlakyCount     int      `db:"flaky_count"`
 	LastStatus     string   `db:"last_status"`
@@ -360,8 +360,9 @@ var listNodesQuery = `
 		  COUNT(*) AS run_count,
 		  COUNT(*) FILTER (WHERE w.run_status IN ('succeeded','failed','cancelled','skipped')) AS terminal_count,
 		  COUNT(*) FILTER (WHERE w.run_status = 'succeeded') AS succeeded_count,
-		  AVG(EXTRACT(EPOCH FROM (sa.finished_at - sa.started_at)))
-		     FILTER (WHERE sa.finished_at IS NOT NULL AND sa.started_at IS NOT NULL) AS avg_dur,
+		  PERCENTILE_CONT(0.5) WITHIN GROUP (
+		     ORDER BY EXTRACT(EPOCH FROM (sa.finished_at - sa.started_at)))
+		     FILTER (WHERE sa.finished_at IS NOT NULL AND sa.started_at IS NOT NULL) AS median_dur,
 		  PERCENTILE_CONT(0.95) WITHIN GROUP (
 		     ORDER BY EXTRACT(EPOCH FROM (sa.finished_at - sa.started_at)))
 		     FILTER (WHERE sa.finished_at IS NOT NULL AND sa.started_at IS NOT NULL) AS p95_dur,
@@ -390,7 +391,7 @@ var listNodesQuery = `
 	       COALESCE(a.run_count, 0) AS run_count,
 	       COALESCE(a.terminal_count, 0) AS terminal_count,
 	       COALESCE(a.succeeded_count, 0) AS succeeded_count,
-	       a.avg_dur, a.p95_dur,
+	       a.median_dur, a.p95_dur,
 	       COALESCE(a.flaky_count, 0) AS flaky_count,
 	       COALESCE(a.last_status, '') AS last_status,
 	       p.last_run_at,
@@ -512,9 +513,9 @@ func toNodeSummary(row nodeSummaryRow) *projection.NodeSummary {
 	if row.TerminalCount > 0 {
 		successPct = int(math.Round(float64(row.SucceededCount) / float64(row.TerminalCount) * 100))
 	}
-	avgSec := -1
-	if row.AvgDur != nil {
-		avgSec = int(math.Round(*row.AvgDur))
+	medianSec := -1
+	if row.MedianDur != nil {
+		medianSec = int(math.Round(*row.MedianDur))
 	}
 	p95Sec := -1
 	if row.P95Dur != nil {
@@ -526,19 +527,19 @@ func toNodeSummary(row nodeSummaryRow) *projection.NodeSummary {
 	}
 	nodeType := model.NodeType(row.NodeType)
 	return &projection.NodeSummary{
-		ProjectName:    row.ProjectName,
-		SchemaName:     row.SchemaName,
-		TableName:      row.TableName,
-		NodeType:       string(nodeType),
-		Dormant:        model.IsDormant(nodeType, row.ScheduleName),
-		RunCount:       row.RunCount,
-		SuccessRatePct: successPct,
-		AvgDurationSec: avgSec,
-		P95DurationSec: p95Sec,
-		FlakyRatePct:   flakyPct,
-		LastStatus:     row.LastStatus,
-		LastRunAt:      row.LastRunAt,
-		Operation:      row.Operation,
-		TimeoutSeconds: row.TimeoutSeconds,
+		ProjectName:       row.ProjectName,
+		SchemaName:        row.SchemaName,
+		TableName:         row.TableName,
+		NodeType:          string(nodeType),
+		Dormant:           model.IsDormant(nodeType, row.ScheduleName),
+		RunCount:          row.RunCount,
+		SuccessRatePct:    successPct,
+		MedianDurationSec: medianSec,
+		P95DurationSec:    p95Sec,
+		FlakyRatePct:      flakyPct,
+		LastStatus:        row.LastStatus,
+		LastRunAt:         row.LastRunAt,
+		Operation:         row.Operation,
+		TimeoutSeconds:    row.TimeoutSeconds,
 	}
 }

@@ -15,8 +15,8 @@ export function kindLabel(kind: string): string {
 export interface NodeStats {
   total: number;
   successRatePct: number | null;
-  avgDurationSec: number | null;
-  p95DurationSec: number | null;
+  medianDurationSec: number | null;  // of the MEDIAN_RUNS newest runs that have a duration
+  p95DurationSec: number | null;     // of every run given
   lastStatus: string | null;
   lastRunAt: string | null;
 }
@@ -33,19 +33,24 @@ function durationSec(r: NodeRun): number | null {
   return ms / 1000;
 }
 
-// Linear-interpolation percentile matching Postgres PERCENTILE_CONT, so the
-// node-detail header agrees with the node list (which computes p95 in SQL).
-function percentileCont(sortedAsc: number[], p: number): number {
-  if (sortedAsc.length === 1) return sortedAsc[0];
+// Linear-interpolation percentile matching Postgres PERCENTILE_CONT, which
+// computes the node list's median and p95, rounded to whole seconds; null when
+// there is no duration.
+function percentileCont(durations: number[], p: number): number | null {
+  if (durations.length === 0) return null;
+  const sortedAsc = [...durations].sort((a, b) => a - b);
   const pos = p * (sortedAsc.length - 1);
   const lo = Math.floor(pos);
   const hi = Math.ceil(pos);
-  return sortedAsc[lo] + (pos - lo) * (sortedAsc[hi] - sortedAsc[lo]);
+  return Math.round(sortedAsc[lo] + (pos - lo) * (sortedAsc[hi] - sortedAsc[lo]));
 }
+
+// How many of a node's newest runs its median duration covers.
+export const MEDIAN_RUNS = 10;
 
 export function computeNodeStats(runs: NodeRun[]): NodeStats {
   if (runs.length === 0) {
-    return { total: 0, successRatePct: null, avgDurationSec: null,
+    return { total: 0, successRatePct: null, medianDurationSec: null,
              p95DurationSec: null, lastStatus: null, lastRunAt: null };
   }
 
@@ -53,17 +58,19 @@ export function computeNodeStats(runs: NodeRun[]): NodeStats {
     (a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime());
   const last = byRecent[0];
 
-  const terminal = runs.filter(isTerminal);
+  const terminal = byRecent.filter(isTerminal);
   const successRatePct = terminal.length === 0
     ? null
     : Math.round(terminal.filter(r => r.task_status === 'succeeded').length / terminal.length * 100);
 
-  const durs = terminal.map(durationSec).filter((d): d is number => d !== null).sort((a, b) => a - b);
-  const avgDurationSec = durs.length === 0 ? null : Math.round(durs.reduce((a, b) => a + b, 0) / durs.length);
-  const p95DurationSec = durs.length === 0 ? null : Math.round(percentileCont(durs, 0.95));
+  // Newest run first. A run with no duration, such as a skipped one, is not
+  // there, so it takes no place among the MEDIAN_RUNS.
+  const durations = terminal.map(durationSec).filter((d): d is number => d !== null);
 
   return {
-    total: runs.length, successRatePct, avgDurationSec, p95DurationSec,
+    total: runs.length, successRatePct,
+    medianDurationSec: percentileCont(durations.slice(0, MEDIAN_RUNS), 0.5),
+    p95DurationSec: percentileCont(durations, 0.95),
     lastStatus: last.task_status || null, lastRunAt: last.created_at,
   };
 }

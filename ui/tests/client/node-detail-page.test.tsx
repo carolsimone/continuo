@@ -353,7 +353,21 @@ describe('NodeDetailPage — section-header alignment', () => {
       const sub = document.querySelector('.section-header__sub');
       expect(sub).not.toBeNull();
       expect(sub?.textContent).toMatch(/succeeded|no terminal runs/);
-      expect(sub?.textContent).toMatch(/avg/);
+      expect(sub?.textContent).toMatch(/median/);
+    });
+  });
+
+  it('shows the median of the last 10 runs, which one very slow run does not move, and p95', async () => {
+    const took = (i: number, sec: number) => mkRun({
+      run_id: `r${i}`, task_id: `t${i}`, task_status: 'succeeded',
+      created_at: `2026-05-10T10:0${i}:00Z`, started_at: `2026-05-10T10:0${i}:00Z`,
+      completed_at: new Date(Date.UTC(2026, 4, 10, 10, i, sec)).toISOString(),
+    });
+    mockFetch.mockImplementation(() => jsonResp({ tasks: [took(3, 100), took(2, 10), took(1, 10), took(0, 10)] }));
+    renderPage();
+    await waitFor(() => {
+      expect(document.querySelector('.section-header__sub')?.textContent)
+        .toContain('median 10s (last 10 runs) · p95 1m 26s');
     });
   });
 
@@ -449,7 +463,7 @@ describe('NodeDetailPage — foundations', () => {
 describe('NodeDetailPage — task timeout', () => {
   const mkSummary = (over: Partial<{ schema_name: string; timeout_seconds: number; timeout_declared: boolean }>) => ({
     project_name: 'svc', schema_name: 'schema', table_name: 'tbl',
-    task_count: 1, success_rate_pct: null, avg_duration_sec: null, p95_duration_sec: null,
+    task_count: 1, success_rate_pct: null, median_duration_sec: null, p95_duration_sec: null,
     last_status: null, last_run_at: null, operation: 'run', timeout_seconds: 86400, timeout_declared: false,
     ...over,
   });
@@ -534,7 +548,7 @@ describe('NodeDetailPage — task timeout', () => {
 describe('NodeDetailPage — dormant node', () => {
   const summaryRow = (over: Record<string, unknown>) => ({
     project_name: 'svc', schema_name: 'schema', table_name: 'tbl',
-    task_count: 0, success_rate_pct: null, avg_duration_sec: null, p95_duration_sec: null,
+    task_count: 0, success_rate_pct: null, median_duration_sec: null, p95_duration_sec: null,
     last_status: null, last_run_at: null, operation: 'run', timeout_seconds: 3600, timeout_declared: false,
     node_type: 'dbt-model', ...over,
   });

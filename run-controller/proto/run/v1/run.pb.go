@@ -3807,24 +3807,24 @@ func (x *ListNodesResponse) GetTotalCount() int32 {
 }
 
 type NodeSummary struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	ProjectName     string                 `protobuf:"bytes,1,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
-	SchemaName      string                 `protobuf:"bytes,2,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"`
-	TableName       string                 `protobuf:"bytes,3,opt,name=table_name,json=tableName,proto3" json:"table_name,omitempty"`
-	TaskCount       int32                  `protobuf:"varint,4,opt,name=task_count,json=taskCount,proto3" json:"task_count,omitempty"`                    // tasks in the stats window (at most 50)
-	SuccessRatePct  int32                  `protobuf:"varint,5,opt,name=success_rate_pct,json=successRatePct,proto3" json:"success_rate_pct,omitempty"`   // -1 when no terminal task in the window
-	AvgDurationSec  int32                  `protobuf:"varint,6,opt,name=avg_duration_sec,json=avgDurationSec,proto3" json:"avg_duration_sec,omitempty"`   // -1 when no measurable task
-	P95DurationSec  int32                  `protobuf:"varint,7,opt,name=p95_duration_sec,json=p95DurationSec,proto3" json:"p95_duration_sec,omitempty"`   // -1 when no measurable task
-	FlakyRatePct    int32                  `protobuf:"varint,8,opt,name=flaky_rate_pct,json=flakyRatePct,proto3" json:"flaky_rate_pct,omitempty"`         // percent of window tasks with attempt > 0; 0 when none
-	LastStatus      string                 `protobuf:"bytes,9,opt,name=last_status,json=lastStatus,proto3" json:"last_status,omitempty"`                  // the latest task status: a task_status value
-	LastRunAt       string                 `protobuf:"bytes,10,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`                  // RFC3339, when the latest run with a task of the node in the operation was created (run includes full_refresh); empty when it has none
-	Operation       string                 `protobuf:"bytes,11,opt,name=operation,proto3" json:"operation,omitempty"`                                     // run | test | build
-	TimeoutSeconds  int32                  `protobuf:"varint,12,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`    // the task timeout the tasks of the node get: its declared timeout in the live release, else the install default
-	TimeoutDeclared bool                   `protobuf:"varint,13,opt,name=timeout_declared,json=timeoutDeclared,proto3" json:"timeout_declared,omitempty"` // true when the live release declares the timeout of the node; false when its tasks get the install default
-	NodeType        string                 `protobuf:"bytes,14,opt,name=node_type,json=nodeType,proto3" json:"node_type,omitempty"`                       // the type of the node in the live release, such as dbt-model
-	Dormant         bool                   `protobuf:"varint,15,opt,name=dormant,proto3" json:"dormant,omitempty"`                                        // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose load of a seed creates the seed's table again includes it only to rebuild it, as a view or materialized view below that seed. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	ProjectName       string                 `protobuf:"bytes,1,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
+	SchemaName        string                 `protobuf:"bytes,2,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"`
+	TableName         string                 `protobuf:"bytes,3,opt,name=table_name,json=tableName,proto3" json:"table_name,omitempty"`
+	TaskCount         int32                  `protobuf:"varint,4,opt,name=task_count,json=taskCount,proto3" json:"task_count,omitempty"`                           // tasks in the stats window (at most 50)
+	SuccessRatePct    int32                  `protobuf:"varint,5,opt,name=success_rate_pct,json=successRatePct,proto3" json:"success_rate_pct,omitempty"`          // -1 when no terminal task in the window
+	MedianDurationSec int32                  `protobuf:"varint,6,opt,name=median_duration_sec,json=medianDurationSec,proto3" json:"median_duration_sec,omitempty"` // median duration of the window's succeeded tasks; -1 when none was timed
+	P95DurationSec    int32                  `protobuf:"varint,7,opt,name=p95_duration_sec,json=p95DurationSec,proto3" json:"p95_duration_sec,omitempty"`          // 95th percentile of the same durations; -1 when none was timed
+	FlakyRatePct      int32                  `protobuf:"varint,8,opt,name=flaky_rate_pct,json=flakyRatePct,proto3" json:"flaky_rate_pct,omitempty"`                // percent of window tasks with attempt > 0; 0 when none
+	LastStatus        string                 `protobuf:"bytes,9,opt,name=last_status,json=lastStatus,proto3" json:"last_status,omitempty"`                         // the latest task status: a task_status value
+	LastRunAt         string                 `protobuf:"bytes,10,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`                         // RFC3339, when the latest run with a task of the node in the operation was created (run includes full_refresh); empty when it has none
+	Operation         string                 `protobuf:"bytes,11,opt,name=operation,proto3" json:"operation,omitempty"`                                            // run | test | build
+	TimeoutSeconds    int32                  `protobuf:"varint,12,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`           // the task timeout the tasks of the node get: its declared timeout in the live release, else the install default
+	TimeoutDeclared   bool                   `protobuf:"varint,13,opt,name=timeout_declared,json=timeoutDeclared,proto3" json:"timeout_declared,omitempty"`        // true when the live release declares the timeout of the node; false when its tasks get the install default
+	NodeType          string                 `protobuf:"bytes,14,opt,name=node_type,json=nodeType,proto3" json:"node_type,omitempty"`                              // the type of the node in the live release, such as dbt-model
+	Dormant           bool                   `protobuf:"varint,15,opt,name=dormant,proto3" json:"dormant,omitempty"`                                               // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose load of a seed creates the seed's table again includes it only to rebuild it, as a view or materialized view below that seed. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *NodeSummary) Reset() {
@@ -3892,9 +3892,9 @@ func (x *NodeSummary) GetSuccessRatePct() int32 {
 	return 0
 }
 
-func (x *NodeSummary) GetAvgDurationSec() int32 {
+func (x *NodeSummary) GetMedianDurationSec() int32 {
 	if x != nil {
-		return x.AvgDurationSec
+		return x.MedianDurationSec
 	}
 	return 0
 }
@@ -5702,7 +5702,7 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x11ListNodesResponse\x12)\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x13.run.v1.NodeSummaryR\x05nodes\x12\x1f\n" +
 	"\vtotal_count\x18\x02 \x01(\x05R\n" +
-	"totalCount\"\x9d\x04\n" +
+	"totalCount\"\xa3\x04\n" +
 	"\vNodeSummary\x12!\n" +
 	"\fproject_name\x18\x01 \x01(\tR\vprojectName\x12\x1f\n" +
 	"\vschema_name\x18\x02 \x01(\tR\n" +
@@ -5711,8 +5711,8 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"table_name\x18\x03 \x01(\tR\ttableName\x12\x1d\n" +
 	"\n" +
 	"task_count\x18\x04 \x01(\x05R\ttaskCount\x12(\n" +
-	"\x10success_rate_pct\x18\x05 \x01(\x05R\x0esuccessRatePct\x12(\n" +
-	"\x10avg_duration_sec\x18\x06 \x01(\x05R\x0eavgDurationSec\x12(\n" +
+	"\x10success_rate_pct\x18\x05 \x01(\x05R\x0esuccessRatePct\x12.\n" +
+	"\x13median_duration_sec\x18\x06 \x01(\x05R\x11medianDurationSec\x12(\n" +
 	"\x10p95_duration_sec\x18\a \x01(\x05R\x0ep95DurationSec\x12$\n" +
 	"\x0eflaky_rate_pct\x18\b \x01(\x05R\fflakyRatePct\x12\x1f\n" +
 	"\vlast_status\x18\t \x01(\tR\n" +

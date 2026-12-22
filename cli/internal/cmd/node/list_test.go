@@ -46,12 +46,12 @@ func TestList_SuccessMapsAllFieldsAndTotalCount(t *testing.T) {
 		TotalCount: 7,
 		Nodes: []*runv1.NodeSummary{{
 			ProjectName: "finance", SchemaName: "analytics", TableName: "orders",
-			TaskCount: 12, SuccessRatePct: 92, AvgDurationSec: 34, P95DurationSec: 80,
+			TaskCount: 12, SuccessRatePct: 92, MedianDurationSec: 34, P95DurationSec: 80,
 			FlakyRatePct: 8, LastStatus: "succeeded", LastRunAt: "2026-09-18T10:00:00Z",
 			Operation: "run", TimeoutSeconds: 7200, TimeoutDeclared: true,
 		}, {
 			ProjectName: "finance", SchemaName: "analytics", TableName: "customers",
-			TaskCount: 3, SuccessRatePct: 100, AvgDurationSec: 5, P95DurationSec: 6,
+			TaskCount: 3, SuccessRatePct: 100, MedianDurationSec: 5, P95DurationSec: 6,
 			LastStatus: "succeeded", LastRunAt: "2026-09-18T09:00:00Z", Operation: "run",
 			TimeoutSeconds: 86400,
 		}},
@@ -65,19 +65,19 @@ func TestList_SuccessMapsAllFieldsAndTotalCount(t *testing.T) {
 	var payload struct {
 		TotalCount int `json:"total_count"`
 		Nodes      []struct {
-			ProjectName     string `json:"project_name"`
-			SchemaName      string `json:"schema_name"`
-			TableName       string `json:"table_name"`
-			TaskCount       int    `json:"task_count"`
-			SuccessRatePct  int    `json:"success_rate_pct"`
-			AvgDurationSec  int    `json:"avg_duration_sec"`
-			P95DurationSec  int    `json:"p95_duration_sec"`
-			FlakyRatePct    int    `json:"flaky_rate_pct"`
-			LastStatus      string `json:"last_status"`
-			LastRunAt       string `json:"last_run_at"`
-			Operation       string `json:"operation"`
-			TimeoutSeconds  int    `json:"timeout_seconds"`
-			TimeoutDeclared *bool  `json:"timeout_declared"`
+			ProjectName       string `json:"project_name"`
+			SchemaName        string `json:"schema_name"`
+			TableName         string `json:"table_name"`
+			TaskCount         int    `json:"task_count"`
+			SuccessRatePct    int    `json:"success_rate_pct"`
+			MedianDurationSec int    `json:"median_duration_sec"`
+			P95DurationSec    int    `json:"p95_duration_sec"`
+			FlakyRatePct      int    `json:"flaky_rate_pct"`
+			LastStatus        string `json:"last_status"`
+			LastRunAt         string `json:"last_run_at"`
+			Operation         string `json:"operation"`
+			TimeoutSeconds    int    `json:"timeout_seconds"`
+			TimeoutDeclared   *bool  `json:"timeout_declared"`
 		} `json:"nodes"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &payload))
@@ -89,7 +89,7 @@ func TestList_SuccessMapsAllFieldsAndTotalCount(t *testing.T) {
 	assert.Equal(t, "orders", n.TableName)
 	assert.Equal(t, 12, n.TaskCount)
 	assert.Equal(t, 92, n.SuccessRatePct)
-	assert.Equal(t, 34, n.AvgDurationSec)
+	assert.Equal(t, 34, n.MedianDurationSec)
 	assert.Equal(t, 80, n.P95DurationSec)
 	assert.Equal(t, 8, n.FlakyRatePct)
 	assert.Equal(t, "succeeded", n.LastStatus)
@@ -121,13 +121,13 @@ func TestList_DormantFlagAndNeverRunNode(t *testing.T) {
 		TotalCount: 2,
 		Nodes: []*runv1.NodeSummary{{
 			ProjectName: "finance", SchemaName: "analytics", TableName: "orders",
-			TaskCount: 12, SuccessRatePct: 92, AvgDurationSec: 34, P95DurationSec: 80,
+			TaskCount: 12, SuccessRatePct: 92, MedianDurationSec: 34, P95DurationSec: 80,
 			FlakyRatePct: 8, LastStatus: "succeeded", LastRunAt: "2026-09-18T10:00:00Z",
 			Operation: "run", TimeoutSeconds: 7200, TimeoutDeclared: true,
 			NodeType: "dbt-model", Dormant: false,
 		}, {
 			ProjectName: "finance", SchemaName: "analytics", TableName: "scratch_rates",
-			TaskCount: 0, SuccessRatePct: -1, AvgDurationSec: -1, P95DurationSec: -1,
+			TaskCount: 0, SuccessRatePct: -1, MedianDurationSec: -1, P95DurationSec: -1,
 			Operation: "run", TimeoutSeconds: 86400,
 			NodeType: "dbt-model", Dormant: true,
 		}},
@@ -150,7 +150,7 @@ func TestList_DormantFlagAndNeverRunNode(t *testing.T) {
 	assert.JSONEq(t, `true`, string(never["dormant"]))
 	assert.JSONEq(t, `0`, string(never["task_count"]))
 	assert.NotContains(t, never, "last_run_at", "a node that never ran has no last_run_at")
-	for _, k := range []string{"success_rate_pct", "avg_duration_sec", "p95_duration_sec"} {
+	for _, k := range []string{"success_rate_pct", "median_duration_sec", "p95_duration_sec"} {
 		assert.NotContains(t, never, k, "a node that never ran has no %s", k)
 	}
 	assert.JSONEq(t, `86400`, string(never["timeout_seconds"]), "a node that never ran still has its task timeout")
@@ -186,7 +186,7 @@ func TestList_OutputSchemaDeclaresEveryNodeField(t *testing.T) {
 		TotalCount: 1,
 		Nodes: []*runv1.NodeSummary{{
 			ProjectName: "finance", SchemaName: "analytics", TableName: "orders",
-			TaskCount: 12, SuccessRatePct: 92, AvgDurationSec: 34, P95DurationSec: 80,
+			TaskCount: 12, SuccessRatePct: 92, MedianDurationSec: 34, P95DurationSec: 80,
 			FlakyRatePct: 8, LastStatus: "succeeded", LastRunAt: "2026-09-18T10:00:00Z",
 			Operation: "run", TimeoutSeconds: 7200, TimeoutDeclared: true,
 			NodeType: "dbt-model", Dormant: true,
@@ -250,7 +250,7 @@ func TestList_NegativeSentinelsAreOmitted(t *testing.T) {
 		TotalCount: 1,
 		Nodes: []*runv1.NodeSummary{{
 			ProjectName: "finance", SchemaName: "analytics", TableName: "never_ran",
-			TaskCount: 0, SuccessRatePct: -1, AvgDurationSec: -1, P95DurationSec: -1,
+			TaskCount: 0, SuccessRatePct: -1, MedianDurationSec: -1, P95DurationSec: -1,
 			LastStatus: "pending", Operation: "run",
 		}},
 	}}
@@ -265,10 +265,10 @@ func TestList_NegativeSentinelsAreOmitted(t *testing.T) {
 	require.Len(t, payload.Nodes, 1)
 	n := payload.Nodes[0]
 	_, hasSuccess := n["success_rate_pct"]
-	_, hasAvg := n["avg_duration_sec"]
+	_, hasMedian := n["median_duration_sec"]
 	_, hasP95 := n["p95_duration_sec"]
 	assert.False(t, hasSuccess, "success_rate_pct must be omitted when the server sends -1")
-	assert.False(t, hasAvg, "avg_duration_sec must be omitted when the server sends -1")
+	assert.False(t, hasMedian, "median_duration_sec must be omitted when the server sends -1")
 	assert.False(t, hasP95, "p95_duration_sec must be omitted when the server sends -1")
 	// A real zero is still a value, not a sentinel.
 	assert.Equal(t, float64(0), n["task_count"])
@@ -333,8 +333,8 @@ func TestList_HumanModeRendersRowsAndPageSummary(t *testing.T) {
 	fake := &fakeNodeRunController{listResp: &runv1.ListNodesResponse{
 		TotalCount: 42,
 		Nodes: []*runv1.NodeSummary{
-			{ProjectName: "finance", SchemaName: "analytics", TableName: "orders", TaskCount: 12, SuccessRatePct: 92, AvgDurationSec: 34, P95DurationSec: 80, LastStatus: "succeeded", LastRunAt: "2026-09-18T10:00:00Z", Operation: "run", NodeType: "dbt-model"},
-			{ProjectName: "finance", SchemaName: "analytics", TableName: "never_ran", TaskCount: 0, SuccessRatePct: -1, AvgDurationSec: -1, P95DurationSec: -1, Operation: "run", NodeType: "dbt-model", Dormant: true},
+			{ProjectName: "finance", SchemaName: "analytics", TableName: "orders", TaskCount: 12, SuccessRatePct: 92, MedianDurationSec: 34, P95DurationSec: 80, LastStatus: "succeeded", LastRunAt: "2026-09-18T10:00:00Z", Operation: "run", NodeType: "dbt-model"},
+			{ProjectName: "finance", SchemaName: "analytics", TableName: "never_ran", TaskCount: 0, SuccessRatePct: -1, MedianDurationSec: -1, P95DurationSec: -1, Operation: "run", NodeType: "dbt-model", Dormant: true},
 		},
 	}}
 
@@ -344,7 +344,7 @@ func TestList_HumanModeRendersRowsAndPageSummary(t *testing.T) {
 	assert.Empty(t, stdout, "human mode writes nothing to stdout")
 	lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n")
 	require.Len(t, lines, 4, "header + 2 rows + page summary, got: %q", stderr)
-	assert.Equal(t, "NODE  OPERATION  TASKS  SUCCESS_PCT  AVG_SEC  P95_SEC  LAST_STATUS  LAST_RUN_AT  DORMANT", lines[0])
+	assert.Equal(t, "NODE  OPERATION  TASKS  SUCCESS_PCT  MEDIAN_SEC  P95_SEC  LAST_STATUS  LAST_RUN_AT  DORMANT", lines[0])
 	assert.Equal(t, "finance.analytics.orders  run  12  92  34  80  succeeded  2026-09-18T10:00:00Z  -", lines[1])
 	assert.Equal(t, "finance.analytics.never_ran  run  0  -  -  -  -  -  yes", lines[2])
 	assert.Equal(t, "showing 11-12 of 42", lines[3])

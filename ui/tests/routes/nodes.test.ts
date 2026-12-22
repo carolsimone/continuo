@@ -185,7 +185,7 @@ describe('nodes router', () => {
         nodes: [
           {
             project_name: 'svc', schema_name: 'an', table_name: 'fct',
-            task_count: 48, success_rate_pct: -1, avg_duration_sec: -1,
+            task_count: 48, success_rate_pct: -1, median_duration_sec: -1,
             p95_duration_sec: 21, flaky_rate_pct: 4,
             last_status: 'succeeded', last_run_at: '2026-06-08T10:00:00Z',
             operation: 'run', timeout_seconds: 28800, timeout_declared: true,
@@ -193,7 +193,7 @@ describe('nodes router', () => {
           },
           {
             project_name: 'svc', schema_name: 'an', table_name: 'dim',
-            task_count: 10, success_rate_pct: 90, avg_duration_sec: 5,
+            task_count: 10, success_rate_pct: 90, median_duration_sec: 5,
             p95_duration_sec: 9, flaky_rate_pct: 0,
             last_status: '', last_run_at: '', operation: 'test',
           },
@@ -208,8 +208,9 @@ describe('nodes router', () => {
     expect(res.body.nodes[0].task_count).toBe(48);
     expect(res.body.nodes[0]).not.toHaveProperty('run_count');
     expect(res.body.nodes[0].success_rate_pct).toBeNull(); // -1 -> null
-    expect(res.body.nodes[0].avg_duration_sec).toBeNull();
+    expect(res.body.nodes[0].median_duration_sec).toBeNull();
     expect(res.body.nodes[0].p95_duration_sec).toBe(21);
+    expect(res.body.nodes[1].median_duration_sec).toBe(5);
     expect(res.body.nodes[0].flaky_rate_pct).toBeUndefined(); // route no longer forwards it
     expect(res.body.nodes[0].operation).toBe('run');
     expect(res.body.nodes[0].timeout_seconds).toBe(28800);
@@ -243,7 +244,7 @@ describe('nodes router', () => {
         total_count: 1,
         nodes: [{
           project_name: 'svc', schema_name: 'an', table_name: 'stg_backfill',
-          task_count: 0, success_rate_pct: -1, avg_duration_sec: -1, p95_duration_sec: -1, flaky_rate_pct: 0,
+          task_count: 0, success_rate_pct: -1, median_duration_sec: -1, p95_duration_sec: -1, flaky_rate_pct: 0,
           last_status: '', last_run_at: '', operation: 'run', timeout_seconds: 3600,
           node_type: 'dbt-model', dormant: true,
         }],
@@ -251,7 +252,7 @@ describe('nodes router', () => {
     );
     const res = await request(makeApp()).get('/api/nodes?dormant=1');
     expect(res.body.nodes[0]).toMatchObject({
-      task_count: 0, success_rate_pct: null, avg_duration_sec: null, p95_duration_sec: null,
+      task_count: 0, success_rate_pct: null, median_duration_sec: null, p95_duration_sec: null,
       last_status: null, last_run_at: null, node_type: 'dbt-model', dormant: true,
     });
   });
