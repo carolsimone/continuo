@@ -315,8 +315,8 @@ func (r Recipe) Main() Container {
 // continuo-api-<name> name, a Secret on any other role, a role twice in one
 // container, a container with a role on a Job of no project, a value named
 // MaskPatternsEnv, which the worker sets itself, a mount of a scratch folder
-// r does not name, at a path that is not absolute, or where the worker mounts
-// files of its own (InWorkerFolder), or a file (File) with an id that is
+// r does not name, at a path that is not absolute, or where the worker itself
+// mounts files (InWorkerFolder), or a file (File) with an id that is
 // no plain word or that another file has, in a scratch folder r does not
 // name, with a name that is no plain file name, at the place of another
 // file, or with a cache key that is too long or on an output.
@@ -464,7 +464,7 @@ func (c Container) check(scratch, names map[string]bool) []error {
 			problems = append(problems, fmt.Errorf("container %q mounts %q at %q, not an absolute path", c.Name, m.Scratch, m.Path))
 		}
 		if InWorkerFolder(m.Path) {
-			problems = append(problems, fmt.Errorf("container %q mounts %q at %q, where the worker mounts files of its own (%s)",
+			problems = append(problems, fmt.Errorf("container %q mounts %q at %q, where the worker itself mounts files (%s)",
 				c.Name, m.Scratch, m.Path, strings.Join(WorkerFolders, ", ")))
 		}
 	}

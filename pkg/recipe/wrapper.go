@@ -53,9 +53,9 @@ const PodTokenFile = "/continuo/pod-token/token" //nolint:gosec // G101: where t
 // folder of PodTokenFile. A recipe names no scratch folder so.
 const PodTokenVolume = "continuo-pod-token" //nolint:gosec // G101: the name of a volume, no credential
 
-// WorkerFolders are the folders at or under which the worker mounts files of
-// its own into a container: the Secrets mask reads and the pod token. Nothing
-// else is mounted there (InWorkerFolder).
+// WorkerFolders are the folders at or under which the worker itself mounts
+// files into a container: the Secrets mask reads and the pod token. A recipe
+// mounts nothing there (InWorkerFolder).
 var WorkerFolders = []string{SecretsRoot, path.Dir(PodTokenFile)}
 
 // InWorkerFolder reports whether the path p is one of WorkerFolders or lies

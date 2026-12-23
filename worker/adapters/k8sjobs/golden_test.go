@@ -224,3 +224,25 @@ func TestEveryGoldenRecipesJobKeepsTheWorkersFixedRules(t *testing.T) {
 		}
 	}
 }
+
+// Every folder the worker mounts into a container beside the recipe's own
+// scratch folders is at or under one of recipe.WorkerFolders. So recipe.Check
+// refuses a recipe, and execution-controller a dbt-commands file, that would
+// mount a folder in its place.
+func TestEveryFolderTheWorkerItselfMountsIsOneOfTheWorkerFolders(t *testing.T) {
+	mounts := 0
+	for _, name := range goldenCases(t) {
+		r := readGoldenRecipe(t, name)
+		spec := k8sjobs.JobOf(goldenSettings(t), r, "attempt-1", 1, goldenNow).Spec.Template.Spec
+		for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
+			for _, m := range c.VolumeMounts {
+				if slices.Contains(r.Scratch, m.Name) {
+					continue
+				}
+				mounts++
+				assert.True(t, recipe.InWorkerFolder(m.MountPath), "%s: container %s mounts %s at %s", name, c.Name, m.Name, m.MountPath)
+			}
+		}
+	}
+	assert.NotZero(t, mounts, "no golden Job has a folder the worker itself mounts")
+}
