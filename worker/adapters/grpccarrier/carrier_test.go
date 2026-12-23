@@ -432,7 +432,7 @@ func TestCloseEndsASendThatBlocks(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() {
 		for {
-			if err := stream.Send(protocol.Outgoing{Exit: &attempt.Record{Attempt: "a-1", PlatformText: strings.Repeat("x", 8<<10)}}); err != nil {
+			if err := stream.Send(protocol.Outgoing{Exit: &protocol.Exit{Record: attempt.Record{Attempt: "a-1", PlatformText: strings.Repeat("x", 8<<10)}}}); err != nil {
 				ended <- err
 				return
 			}

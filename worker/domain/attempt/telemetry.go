@@ -26,9 +26,9 @@ type Telemetry struct {
 	MachineName string
 }
 
-// watchDelay is how much later than Kubernetes the worker's watch may show that
-// a pod has a machine and still give the closer time. Kubernetes' times are cut
-// to the second, so a wait taken from two of them is up to a second off with no
+// watchDelay is how far off Kubernetes' time the worker's watch may show that a
+// pod has a machine and still give the closer time. Kubernetes' times are cut to
+// the second, so a wait taken from two of them is up to a second off with no
 // delay at all; past 2 seconds the watch is further off than they are.
 const watchDelay = 2 * time.Second
 
@@ -56,23 +56,32 @@ func (t Telemetry) Seen(obs Observation, created time.Time) Telemetry {
 // none or the worker's watch has yet to show it. The watch's time stands unless
 // the watch is behind: it has not shown the machine of a pod that got further
 // than that (a container started, or the pod finished or is being deleted), or
-// it showed it more than watchDelay late. The time Kubernetes gives stands then.
-// How late is told by how long after its Job's creation the pod got its machine,
-// by the worker and by Kubernetes, each on its own clock. For a Job whose
-// creation the worker missed, Kubernetes' time of it stands on both sides, so
-// there a worker's clock more than watchDelay ahead of Kubernetes' counts as late
-// too, and both moments are then told by Kubernetes' clock.
+// its time is off (watchIsOff). The time Kubernetes gives stands then.
 func (t Telemetry) hasMachineSince(p Pod, created time.Time) (time.Time, bool) {
 	switch {
 	case p.MachineName == "":
 		return time.Time{}, false
 	case p.HasMachineAt.IsZero():
 		return p.ScheduledAt, p.started() || p.Finished() || p.Deleting
-	case !p.ScheduledAt.IsZero() && p.HasMachineAt.Sub(t.JobCreatedAt)-p.ScheduledAt.Sub(created) > watchDelay:
+	case !p.ScheduledAt.IsZero() && t.watchIsOff(p, created):
 		return p.ScheduledAt, true
 	default:
 		return p.HasMachineAt, true
 	}
+}
+
+// watchIsOff reports whether the watch's time of the machine of p gives way to
+// Kubernetes'. It compares how long the pod waited for its machine after its Job
+// was created, by the worker and by Kubernetes, each on its own clock. A wait
+// more than watchDelay longer by the worker means that the watch was late. A
+// shorter one means only that the call that created the Job was slow to return.
+// When the worker missed that call, both waits start at Kubernetes' time of the
+// creation, so a difference of more than watchDelay either way means that the two
+// clocks differ: both moments are then told by Kubernetes' clock.
+func (t Telemetry) watchIsOff(p Pod, created time.Time) bool {
+	late := p.HasMachineAt.Sub(t.JobCreatedAt) - p.ScheduledAt.Sub(created)
+	missedCreation := t.JobCreatedAt.Equal(created)
+	return late > watchDelay || (missedCreation && late < -watchDelay)
 }
 
 // InServerTime is t with its moments, which are on the worker's clock, in

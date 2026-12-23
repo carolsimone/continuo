@@ -209,7 +209,7 @@ func TestAClaimOfAnAttemptTheWorkerFollowsReportsItsProgress(t *testing.T) {
 }
 
 // A Claim of an attempt whose exit record waits to be stored reports the
-// attempt, with its telemetry, and its record.
+// attempt, and its record with its telemetry.
 func TestAClaimOfAnAttemptWithASealedRecordReportsBoth(t *testing.T) {
 	jobs := newFakeJobs()
 	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(threeSecondsAhead()))
@@ -223,14 +223,14 @@ func TestAClaimOfAnAttemptWithASealedRecordReportsBoth(t *testing.T) {
 	p := r.next(t).Progress
 	require.NotNil(t, p)
 	assert.Equal(t, uint64(1), p.AcceptedIntent)
-	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placedOnTheDB, PodName: "job-1-0", MachineName: "machine-1"}, p.Telemetry)
 	again := r.nextExit(t)
-	assert.Equal(t, rec.Digest, again.Digest)
+	assert.Equal(t, rec, again)
+	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placedOnTheDB, PodName: "job-1-0", MachineName: "machine-1"}, again.Telemetry)
 }
 
 // A Claim of an attempt whose record execution-controller stored, on a Job
-// the worker keeps for debugging, reports the attempt, with the telemetry
-// Kubernetes still shows of it, and the record sealed on the Job.
+// the worker keeps for debugging, reports the attempt, and the record sealed on
+// the Job with the telemetry Kubernetes still shows of the attempt.
 func TestAClaimOfAStoredAttemptReadsItsJob(t *testing.T) {
 	jobs := newFakeJobs()
 	sealed := attempt.Record{Attempt: "a-1", Intent: 4, Ending: pkgmodel.WorkerEndingNone}.Sealed()
@@ -244,8 +244,8 @@ func TestAClaimOfAStoredAttemptReadsItsJob(t *testing.T) {
 	p := r.next(t).Progress
 	require.NotNil(t, p)
 	assert.Equal(t, uint64(4), p.AcceptedIntent)
-	assert.Equal(t, attempt.Telemetry{JobCreatedAt: createdOnTheDB, PodHasMachineAt: placedOnTheDB, PodName: "job-1-0", MachineName: "machine-1"}, p.Telemetry)
-	assert.Equal(t, sealed.Digest, r.nextExit(t).Digest)
+	assert.Equal(t, protocol.Exit{Record: sealed, Telemetry: attempt.Telemetry{JobCreatedAt: createdOnTheDB, PodHasMachineAt: placedOnTheDB,
+		PodName: "job-1-0", MachineName: "machine-1"}}, r.nextExit(t))
 
 	// The answer waits to be stored like any sealed record: a snapshot lists
 	// it, so an answer lost with its connection is sent again.
@@ -537,7 +537,7 @@ func TestAStopRunAnswersANamedAttemptTheWorkerHoldsNothingOf(t *testing.T) {
 
 	got := map[string]attempt.Record{}
 	for len(got) < 2 {
-		rec := r.nextExit(t)
+		rec := r.nextExit(t).Record
 		got[rec.Attempt] = rec
 	}
 	for _, att := range []string{"a-1", "a-2"} {

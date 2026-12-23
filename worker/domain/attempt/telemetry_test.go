@@ -45,7 +45,8 @@ func TestSeenAddsThePodThenItsMachine(t *testing.T) {
 // tells the time Kubernetes gives. It compares how long each side says the pod
 // waited since its Job was created, each on its own clock, so clocks that
 // differ, here by an hour, make no machine late. Up to 2 seconds more is no
-// delay: Kubernetes' times are whole seconds.
+// delay: Kubernetes' times are whole seconds. Nor is less: the call that created
+// the Job may return after the pod got its machine.
 func TestSeenTakesKubernetesTimeForAMachineTheWatchShowedLate(t *testing.T) {
 	for _, c := range []struct {
 		shown time.Time
@@ -54,6 +55,7 @@ func TestSeenTakesKubernetesTimeForAMachineTheWatchShowedLate(t *testing.T) {
 		{shown: placed, want: placed},
 		{shown: created.Add(3 * time.Second), want: created.Add(3 * time.Second)},
 		{shown: created.Add(3*time.Second + time.Millisecond), want: k8sPlaced},
+		{shown: created.Add(-4 * time.Second), want: created.Add(-4 * time.Second)},
 		{shown: created.Add(time.Hour), want: k8sPlaced},
 	} {
 		known := attempt.Telemetry{JobCreatedAt: created}.Seen(
@@ -65,8 +67,8 @@ func TestSeenTakesKubernetesTimeForAMachineTheWatchShowedLate(t *testing.T) {
 
 // A worker that restarted holds Kubernetes' time of the Job's creation, so it has
 // no wait of its own to compare. While its clock agrees with Kubernetes' the
-// watch's time stands; here its clock is an hour ahead, and it tells both moments
-// by Kubernetes' clock, never one by each.
+// watch's time stands; when its clock is ahead, here by an hour, or behind, here
+// by 5 seconds, it tells both moments by Kubernetes' clock, never one by each.
 func TestSeenTellsNoMomentsOfTwoClocksAfterARestart(t *testing.T) {
 	restarted := attempt.Telemetry{JobCreatedAt: k8sCreated}
 	sameClock := k8sPlaced.Add(480 * time.Millisecond)
@@ -74,6 +76,7 @@ func TestSeenTellsNoMomentsOfTwoClocksAfterARestart(t *testing.T) {
 	for _, c := range []struct{ shown, want time.Time }{
 		{shown: sameClock, want: sameClock},
 		{shown: placed, want: k8sPlaced},
+		{shown: sameClock.Add(-5 * time.Second), want: k8sPlaced},
 	} {
 		known := restarted.Seen(
 			podsOf(attempt.Pod{Name: "job-1-x", MachineName: "machine-1", HasMachineAt: c.shown, ScheduledAt: k8sPlaced}), k8sCreated)

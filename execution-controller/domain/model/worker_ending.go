@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
@@ -45,6 +46,10 @@ type ExitRecord struct {
 	// Files says what became of each file the recipe names: each input the
 	// worker's stage-in step reported on, then each output.
 	Files []FileEnd
+	// Telemetry is what the worker saw of the attempt in Kubernetes. It is no
+	// part of the sealed record: the record's message tells it once more, so a
+	// Progress that was not stored takes nothing with it.
+	Telemetry workerconn.Telemetry
 }
 
 // FileEnd says what became of one file an attempt's recipe names: its id,
@@ -176,16 +181,16 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 	return reason, ok
 }
 
-// Facts returns what the record shows of the attempt: the main container's
-// start, and the end of the container that
-// decides the attempt (the main container once it terminated, else the first
-// init container that failed), the first container that exited non-zero,
-// the failure reason the ending stands for (decided outright, or read by
-// Classify against a stop as Kubernetes' words are), and the message: the
-// record's platform text for an ending the worker decided outright, else the
-// deciding container's reason and message, else the record's platform text. An
-// ending execution-controller does not know leaves the reason to the exit
-// code. The parse cache's state is read from the record's files
+// Facts returns what the record shows of the attempt: what the worker saw of
+// it in Kubernetes (Telemetry), the main container's start, the end of the
+// container that decides the attempt (the main container once it terminated,
+// else the first init container that failed), the first container that exited
+// non-zero, the failure reason the ending stands for (decided outright, or
+// read by Classify against a stop as Kubernetes' words are), and the message:
+// the record's platform text for an ending the worker decided outright, else
+// the deciding container's reason and message, else the record's platform
+// text. An ending execution-controller does not know leaves the reason to the
+// exit code. The parse cache's state is read from the record's files
 // (parseCacheFacts), and so are a required input the worker's stage-in step
 // did not stage and an output the worker did not store (fileFacts). A main
 // container that failed naming one of fullRefreshReasons, seedLoadMacroReasons
@@ -196,7 +201,7 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 // why it could not write the compiled code archive; Deployment.Observe keeps
 // that reason only for an attempt that runs that step.
 func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
-	f := AttemptFacts{JobSucceeded: r.JobSucceeded, WorkerStop: WorkerStopOwnEnd}
+	f := AttemptFacts{JobSucceeded: r.JobSucceeded, WorkerStop: WorkerStopOwnEnd, Telemetry: r.Telemetry}
 	r.parseCacheFacts(&f)
 	reason, _ := ReasonOfEnding(r.Ending)
 	if byRefusal, ok := refusalReasons[r.Refusal]; ok && r.Ending == pkgmodel.WorkerEndingRefused {

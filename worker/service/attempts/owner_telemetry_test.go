@@ -3,6 +3,7 @@ package attempts_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -110,6 +111,25 @@ func TestTheMachineIsToldAsItHappensAndRepeatedAfter(t *testing.T) {
 	r.nothingFor(t, 50*time.Millisecond)
 }
 
+// slowDisk takes 50 ms to write each line of the worker's local record.
+type slowDisk struct{}
+
+func (slowDisk) Write(line []byte) (int, error) {
+	time.Sleep(50 * time.Millisecond)
+	return len(line), nil
+}
+
+// The worker tells once that it acted on a Run, though it checks its attempts
+// every 10 ms while it writes its local record: each Progress costs
+// execution-controller a transaction.
+func TestARunIsToldAcceptedOnce(t *testing.T) {
+	r := startWith(t, newFakeJobs(), attempts.Config{}, attempts.WithRecord(slog.New(slog.NewJSONHandler(slowDisk{}, nil))))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+
+	assert.Equal(t, uint64(1), r.next(t).Progress.AcceptedIntent)
+	r.nothingFor(t, 100*time.Millisecond)
+}
+
 // A pod that waits for a machine is named at the next periodic check, once, so
 // a person can look the pod up in the cluster's own events meanwhile.
 func TestAPodThatWaitsForAMachineIsNamedAtTheNextCheck(t *testing.T) {
@@ -122,19 +142,18 @@ func TestAPodThatWaitsForAMachineIsNamedAtTheNextCheck(t *testing.T) {
 	r.nothingFor(t, 50*time.Millisecond)
 }
 
-// An attempt that ends before its pod got a machine names the pod before its
-// exit record goes: after the record nothing of the attempt is told.
-func TestAnAttemptThatEndsNamesItsPodBeforeItsRecord(t *testing.T) {
+// The exit record of an attempt that ended before its pod got a machine names
+// the pod, which no Progress told.
+func TestTheRecordOfAnAttemptThatGotNoMachineNamesItsPod(t *testing.T) {
 	r := startWith(t, newFakeJobs(), attempts.Config{Check: time.Hour})
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	r.next(t)
 	r.jobs.set("job-1", attempt.Observation{JobPresent: true, JobFailed: true, Pods: []attempt.Pod{{Phase: attempt.PhaseFailed,
 		Main: attempt.Container{Name: "dbt-job"}}}}, "")
 
-	named := r.next(t).Progress
-	require.NotNil(t, named)
-	assert.Equal(t, "job-1-0", named.Telemetry.PodName)
-	require.NotNil(t, r.next(t).Exit)
+	ended := r.next(t).Exit
+	require.NotNil(t, ended)
+	assert.Equal(t, attempt.Telemetry{PodName: "job-1-0"}, ended.Telemetry)
 }
 
 // While the worker has not measured its clock, a moment it told could not be
@@ -182,10 +201,8 @@ func TestWhatAFullQueueKeptBackIsToldAtTheNextCheck(t *testing.T) {
 }
 
 // An attempt that ends while the queue to the connector is full loses nothing:
-// its exit record is sent again once the queue has room, and what no Progress
-// told of the attempt goes before it, since execution-controller takes nothing
-// more of an attempt whose record it stored.
-func TestWhatAFullQueueKeptBackIsToldBeforeTheRecordOfAnEndedAttempt(t *testing.T) {
+// its exit record tells all the worker saw of it each time it is sent.
+func TestWhatAFullQueueKeptBackGoesWithTheRecordOfAnEndedAttempt(t *testing.T) {
 	r := placedWhileTheQueueWasFull(t, attempts.Config{Resend: 20 * time.Millisecond})
 	r.jobs.set("job-1", onMachine(ended(0), "machine-1", workerPlaced), "")
 	require.Eventually(t, func() bool { return r.jobs.job("job-1").sealed != nil }, 5*time.Second, time.Millisecond, "the attempt ended")
@@ -193,14 +210,11 @@ func TestWhatAFullQueueKeptBackIsToldBeforeTheRecordOfAnEndedAttempt(t *testing.
 	for range queuePlaces {
 		require.Empty(t, r.next(t).Progress.Telemetry.MachineName, "queued before the pod got its machine")
 	}
-	told := r.next(t)
-	require.NotNil(t, told.Progress, "the record waits for what was not told")
-	assert.Equal(t, "a-1", told.Progress.Attempt)
-	assert.Equal(t, attempt.Telemetry{PodName: "job-1-0", MachineName: "machine-1"}, told.Progress.Telemetry)
 	for range 2 {
-		again := r.next(t)
-		require.NotNil(t, again.Exit, "what was told is not told again")
-		assert.Equal(t, "a-1", again.Exit.Attempt)
+		sent := r.next(t).Exit
+		require.NotNil(t, sent)
+		assert.Equal(t, "a-1", sent.Attempt)
+		assert.Equal(t, attempt.Telemetry{PodName: "job-1-0", MachineName: "machine-1"}, sent.Telemetry)
 	}
 }
 

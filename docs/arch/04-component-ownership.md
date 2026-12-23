@@ -281,7 +281,7 @@ It is the tenant's data, and it is no part of the Prometheus metrics above, whic
 `pkg/nodetelemetry/spans.yaml` is the span list: every span, event, attribute and metric node telemetry can carry, each with its meaning, its receivers and when it is missing.
 It also states the contract of the worker's telemetry port: its encoding and paths, how a send carries the pod token, the worker's time in every answer, what each send carries and how the last one says so.
 The same file is the page a tenant reads to use node telemetry export.
-The worker tells two moments of an attempt, "Job created" and "pod has a machine", with the names of its pod and machine, in the attempt's Progress messages ("Attempts" in `components/worker.md`, step 4).
+The worker tells two moments of an attempt, "Job created" and "pod has a machine", with the names of its pod and machine, in the attempt's Progress messages and once more with its exit record ("Attempts" in `components/worker.md`, steps 4 and 9).
 execution-controller puts them into the attempt's reports on `task.status.updated:v1` (`streams.md`), which run-controller reads, keeping the four only in its copy of each report (`message_processing.payload`).
 No component sends or receives any other node telemetry: no query's time, no CPU or memory, and nothing on the worker's telemetry port.
 `pkg/nodetelemetry/cmd/gen-node-telemetry` writes the names to `pkg/nodetelemetry/names.gen.go` as Go constants, run by `go generate ./pkg/nodetelemetry/...`.

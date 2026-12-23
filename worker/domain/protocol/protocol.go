@@ -127,14 +127,16 @@ type AdoptableJob struct {
 	Labels map[string]string
 }
 
-// Progress is all the worker knows of an attempt but how it ended, which its
-// exit record says: AcceptedIntent is the Run intent it acted on (zero in the
-// snapshot's progress of an attempt that has no Job), Running its main
-// container once that started, and Telemetry what the worker sees of it in
-// Kubernetes, its moments in continuo's server time (clock.Reading.ServerTime).
-// DoneUpTo is the worker's "done up to". Snapshot is true for the progress of an
-// attempt in the worker's snapshot: the worker holds the attempt's Job, or its
-// sealed exit record.
+// Progress is all the worker knows of an attempt it follows. AcceptedIntent is
+// the Run it acted on, or the Claim it adopted the attempt's Job for (zero in
+// the snapshot's progress of an attempt that has no Job), Running the attempt's
+// main container once that started, and Telemetry what the worker sees of the
+// attempt in Kubernetes, its moments in continuo's server time
+// (clock.Reading.ServerTime). Of an attempt whose exit record the worker sealed
+// it names the intent alone: the Exit after it tells the rest. DoneUpTo is the
+// worker's "done up to". Snapshot is true for the progress of an attempt in the
+// worker's snapshot: the worker holds the attempt's Job, or its sealed exit
+// record.
 type Progress struct {
 	Attempt        string
 	AcceptedIntent uint64
@@ -142,6 +144,16 @@ type Progress struct {
 	DoneUpTo       uint64
 	Snapshot       bool
 	Telemetry      attempt.Telemetry
+}
+
+// Exit hands over the exit record of an attempt, which the worker sends until
+// execution-controller answers that it stored it (ExitStored). Telemetry is all
+// the worker knows of the attempt in Kubernetes, its moments in continuo's
+// server time: each sending tells it once more, so a Progress that was lost
+// takes nothing with it. It is no part of the sealed record.
+type Exit struct {
+	attempt.Record
+	Telemetry attempt.Telemetry
 }
 
 // SnapshotDone ends the worker's snapshot, the list of every attempt it holds
@@ -191,7 +203,7 @@ type Outgoing struct {
 	Checks       *CheckResults
 	Progress     *Progress
 	SnapshotDone *SnapshotDone
-	Exit         *attempt.Record
+	Exit         *Exit
 }
 
 // Incoming is one message from execution-controller: exactly one field is

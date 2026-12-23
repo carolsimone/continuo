@@ -53,7 +53,9 @@ type Pod struct {
 	// HasMachineAt is since when the pod has its machine by the worker's
 	// watch: the moment it showed it or, for a pod whose machine the watch did
 	// not see arrive, ScheduledAt. It is zero until the watch showed the
-	// machine, which a live read can run ahead of.
+	// machine: a live read can run ahead of that, and a read of the watch's
+	// copy too, which holds a change an instant before the worker notes when it
+	// came.
 	HasMachineAt time.Time
 	// ScheduledAt is since when the pod has its machine by Kubernetes, in whole
 	// seconds.

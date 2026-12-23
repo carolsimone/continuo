@@ -781,7 +781,7 @@ func (r rig) next(t *testing.T) protocol.Outgoing {
 }
 
 // nextExit skips progress until an exit record arrives.
-func (r rig) nextExit(t *testing.T) attempt.Record {
+func (r rig) nextExit(t *testing.T) protocol.Exit {
 	t.Helper()
 	for {
 		if m := r.next(t); m.Exit != nil {
@@ -795,7 +795,7 @@ func exitsOf(msgs []protocol.Outgoing) []attempt.Record {
 	var out []attempt.Record
 	for _, m := range msgs {
 		if m.Exit != nil {
-			out = append(out, *m.Exit)
+			out = append(out, m.Exit.Record)
 		}
 	}
 	return out

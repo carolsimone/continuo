@@ -370,6 +370,34 @@ func TestTheWorkersMomentsReachTheAttemptsPublishedReports(t *testing.T) {
 	}
 }
 
+// A Progress is told once, and storing it can fail, as when the database does
+// not answer. The exit record tells the same again and is sent until it is
+// stored, so the attempt's last report carries what no stored Progress told.
+func TestTheExitRecordTellsWhatALostProgressTold(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	d := assignToWorker(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	defer cancel()
+	require.Equal(t, uint64(1), recvIntent(t, stream).GetNumber())
+	created := time.Date(2026, 12, 23, 9, 0, 0, 380_000_000, time.UTC)
+	placed := time.Date(2026, 12, 23, 9, 0, 0, 904_000_000, time.UTC)
+
+	m := exit(d.ID().String(), "sha256:one", 0)
+	m.GetExit().Telemetry = &workerv1.AttemptTelemetry{JobCreatedAt: timestamppb.New(created), PodHasMachineAt: timestamppb.New(placed),
+		PodName: "prod-fct-orders-x7k2m", MachineName: "machine-1"}
+	require.NoError(t, stream.Send(m))
+	recvExitStored(t, stream)
+
+	reports := publishedReports(t, h.db, d.Command().TaskID)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
+	assert.Equal(t, &created, reports[0].JobCreatedAt)
+	assert.Equal(t, &placed, reports[0].PodHasMachineAt)
+	assert.Equal(t, "prod-fct-orders-x7k2m", reports[0].PodName)
+	assert.Equal(t, "machine-1", reports[0].MachineName)
+}
+
 // publishedReports sends the outbox's rows to the Redis of make test-go, as
 // execution-controller does, and returns the reports of task it finds on
 // task.status.updated:v1, which it deletes when the test ends.

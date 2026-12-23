@@ -89,7 +89,7 @@ func recvProgress(t *testing.T, s *fakeStream) protocol.Progress {
 }
 
 // recvExit skips other messages until an exit record arrives.
-func recvExit(t *testing.T, s *fakeStream) attempt.Record {
+func recvExit(t *testing.T, s *fakeStream) protocol.Exit {
 	t.Helper()
 	for {
 		select {
@@ -118,7 +118,7 @@ func TestTheConnectorCarriesTheAttemptsMessages(t *testing.T) {
 	run7 := protocol.Intent{Number: 7, Epoch: 4, Run: &protocol.Run{Attempt: "a-7"}}
 	s.incoming <- protocol.Incoming{Intent: &run7}
 	s.incoming <- protocol.Incoming{ExitStored: &protocol.ExitStored{Attempt: "a-6", Digest: "sha256:6"}}
-	att.out <- protocol.Outgoing{Exit: &attempt.Record{Attempt: "a-7", Ending: pkgmodel.WorkerEndingNone}}
+	att.out <- protocol.Outgoing{Exit: &protocol.Exit{Record: attempt.Record{Attempt: "a-7", Ending: pkgmodel.WorkerEndingNone}}}
 
 	assert.Equal(t, "a-7", recvExit(t, s).Attempt)
 	require.Eventually(t, func() bool {
@@ -181,7 +181,7 @@ func TestTheSnapshotIsTheFirstThingSentAfterWelcome(t *testing.T) {
 	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4)}
 	att.snap = []protocol.Outgoing{
 		{Progress: &protocol.Progress{Attempt: "a-1", AcceptedIntent: 4, Snapshot: true}},
-		{Exit: &attempt.Record{Attempt: "a-1", Ending: pkgmodel.WorkerEndingNone}},
+		{Exit: &protocol.Exit{Record: attempt.Record{Attempt: "a-1", Ending: pkgmodel.WorkerEndingNone}}},
 		{SnapshotDone: &protocol.SnapshotDone{}},
 	}
 	att.out <- protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-2", AcceptedIntent: 5}}

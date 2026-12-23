@@ -16,11 +16,12 @@ import (
 )
 
 // The snapshot lists, in the order of their attempt ids, every attempt the
-// worker holds, with the main container's start and the telemetry it knows: a
-// Job it follows, a sealed record not yet stored with the Job it is sealed on,
-// and a record with no Job (a Run that got none, an attempt whose Job
-// vanished, or a Claim's unknown attempt) by a progress that names no accepted
-// intent; SnapshotDone ends it. A record that was stored is no longer listed.
+// worker holds: a Job it follows, with the main container's start and the
+// telemetry it knows; a sealed record not yet stored, with its attempt's
+// telemetry; and a record with no Job (a Run that got none, an attempt whose
+// Job vanished, or a Claim's unknown attempt) by a progress that names no
+// accepted intent. SnapshotDone ends it. A record that was stored is no longer
+// listed.
 func TestTheSnapshotListsEveryAttemptTheWorkerHolds(t *testing.T) {
 	jobs := newFakeJobs()
 	sealed := attempt.Record{Attempt: "a-2", Intent: 2, Ending: pkgmodel.WorkerEndingNone}.Sealed()
@@ -47,11 +48,9 @@ func TestTheSnapshotListsEveryAttemptTheWorkerHolds(t *testing.T) {
 	main := &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: started}
 	assert.Equal(t, protocol.Progress{Attempt: "a-1", AcceptedIntent: 1, Snapshot: true, Running: main,
 		Telemetry: attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placedOnTheDB, PodName: "job-1-0", MachineName: "machine-1"}}, *got[0].Progress)
-	assert.Equal(t, protocol.Progress{Attempt: "a-2", AcceptedIntent: 2, Snapshot: true, Running: main,
-		Telemetry: attempt.Telemetry{JobCreatedAt: createdOnTheDB, PodHasMachineAt: placedOnTheDB, PodName: "job-2-0", MachineName: "machine-2"}}, *got[1].Progress,
-		"a worker that restarted tells the times Kubernetes gives")
-	require.NotNil(t, got[2].Exit)
-	assert.Equal(t, sealed.Digest, got[2].Exit.Digest, "the record follows the progress of its attempt")
+	assert.Equal(t, protocol.Progress{Attempt: "a-2", AcceptedIntent: 2, Snapshot: true}, *got[1].Progress)
+	assert.Equal(t, &protocol.Exit{Record: sealed, Telemetry: attempt.Telemetry{JobCreatedAt: createdOnTheDB, PodHasMachineAt: placedOnTheDB,
+		PodName: "job-2-0", MachineName: "machine-2"}}, got[2].Exit, "a worker that restarted tells the times Kubernetes gives")
 	assert.Equal(t, protocol.Progress{Attempt: "a-3", Snapshot: true}, *got[3].Progress,
 		"a record with no Job is listed without an accepted intent, so a refused Run is not taken as accepted")
 	require.NotNil(t, got[4].Exit)

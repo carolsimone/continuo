@@ -127,10 +127,10 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 			ResultBlock: `{"op": "dependents_check"}`}},
 		Output: []attempt.OutputTotal{{Container: "dbt-job", Bytes: 9, Complete: true}}}
 	createdAt, machineAt := at.Add(123*time.Millisecond), at.Add(456*time.Millisecond)
+	seen := attempt.Telemetry{JobCreatedAt: createdAt, PodHasMachineAt: machineAt, PodName: "job-1-x7k2p", MachineName: "machine-3"}
 	require.NoError(t, stream.Send(protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-7", AcceptedIntent: 7, DoneUpTo: 7,
-		Running:   &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at},
-		Telemetry: attempt.Telemetry{JobCreatedAt: createdAt, PodHasMachineAt: machineAt, PodName: "job-1-x7k2p", MachineName: "machine-3"}}}))
-	require.NoError(t, stream.Send(protocol.Outgoing{Exit: &rec}))
+		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at}, Telemetry: seen}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Exit: &protocol.Exit{Record: rec, Telemetry: seen}}))
 	require.Eventually(t, func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -144,9 +144,11 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	assert.Equal(t, uint64(7), p.GetDoneUpTo())
 	assert.Equal(t, at, p.GetRunning().GetSince().AsTime())
 	assert.True(t, p.GetRunning().GetMain())
-	assert.Equal(t, createdAt, p.GetTelemetry().GetJobCreatedAt().AsTime())
-	assert.Equal(t, machineAt, p.GetTelemetry().GetPodHasMachineAt().AsTime())
-	assert.Equal(t, []string{"job-1-x7k2p", "machine-3"}, []string{p.GetTelemetry().GetPodName(), p.GetTelemetry().GetMachineName()})
+	for _, told := range []*workerv1.AttemptTelemetry{p.GetTelemetry(), e.GetTelemetry()} {
+		assert.Equal(t, createdAt, told.GetJobCreatedAt().AsTime())
+		assert.Equal(t, machineAt, told.GetPodHasMachineAt().AsTime())
+		assert.Equal(t, []string{"job-1-x7k2p", "machine-3"}, []string{told.GetPodName(), told.GetMachineName()})
+	}
 	assert.Equal(t, workerprotocol.ExitVersion, e.GetVersion())
 	assert.Equal(t, []string{"a-7", "sha256:d", "refused", "recipe_unsupported", "text", "logs/x", "{}", "last"},
 		[]string{e.GetAttempt(), e.GetDigest(), e.GetEnding(), e.GetRefusal(), e.GetPlatformText(), e.GetLogLocation(), e.GetResultBlock(), e.GetLastLines()})

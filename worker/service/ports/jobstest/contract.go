@@ -94,7 +94,7 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 
 		before := time.Now()
 		c.GiveMachine(t, "job-1", "machine-1")
-		placed := ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 && o.Pods[0].MachineName != "" })
+		placed := ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 && !o.Pods[0].HasMachineAt.IsZero() })
 		assert.Equal(t, waiting.Pods[0].Name, placed.Pods[0].Name)
 		assert.Equal(t, "machine-1", placed.Pods[0].MachineName)
 		assert.WithinRange(t, placed.Pods[0].HasMachineAt, before, time.Now(), "the worker's own clock, not Kubernetes' whole second")

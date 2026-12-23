@@ -129,8 +129,8 @@ func accepted(t *testing.T, jobs *k8sjobs.Jobs, cs *fake.Clientset, createdAt ti
 func TestTheWorkerTellsAnAttemptsMomentsAsItSeesThem(t *testing.T) {
 	jobs, cs := newJobs(t)
 	noted, asked := aMinuteAgo(), time.Now().Truncate(time.Millisecond)
-	owner, _, pod, accepted := accepted(t, jobs, cs, noted)
-	assert.WithinRange(t, accepted.Telemetry.JobCreatedAt, asked, time.Now())
+	owner, _, pod, first := accepted(t, jobs, cs, noted)
+	assert.WithinRange(t, first.Telemetry.JobCreatedAt, asked, time.Now())
 
 	_, err := cs.CoreV1().Pods(pod.Namespace).Create(context.Background(), pod, metav1.CreateOptions{})
 	require.NoError(t, err)
@@ -142,7 +142,7 @@ func TestTheWorkerTellsAnAttemptsMomentsAsItSeesThem(t *testing.T) {
 	assert.Equal(t, "job-1-x", placed.Telemetry.PodName)
 	assert.Equal(t, "machine-1", placed.Telemetry.MachineName)
 	assert.WithinRange(t, placed.Telemetry.PodHasMachineAt, given, time.Now())
-	assert.Equal(t, accepted.Telemetry.JobCreatedAt, placed.Telemetry.JobCreatedAt)
+	assert.Equal(t, first.Telemetry.JobCreatedAt, placed.Telemetry.JobCreatedAt)
 }
 
 // The worker's pod watch broke before the pod got its machine, a second after
@@ -169,8 +169,8 @@ func TestAMachineABrokenWatchShowsLateIsToldAsKubernetesNotedIt(t *testing.T) {
 // The worker's pod watch delivers nothing while the pod gets its machine, runs
 // and ends, though the Job's end arrives: the live read the worker ends the
 // attempt on shows the machine and since when Kubernetes says the pod has it,
-// and the worker tells both before the exit record.
-func TestAMachineTheWatchNeverShowedIsToldBeforeTheAttemptsRecord(t *testing.T) {
+// and the worker tells both, then once more with the exit record.
+func TestAMachineTheWatchNeverShowedIsToldOnceTheAttemptEnded(t *testing.T) {
 	jobs, cs := newJobs(t)
 	cs.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) { return true, watch.NewFake(), nil })
 	placedAt := aMinuteAgo()
@@ -185,11 +185,13 @@ func TestAMachineTheWatchNeverShowedIsToldBeforeTheAttemptsRecord(t *testing.T) 
 	_, err = cs.BatchV1().Jobs(job.Namespace).UpdateStatus(ctx, job, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
-	told := nextOut(t, owner)
-	require.NotNil(t, told.Progress, "the machine goes before the record")
-	assert.Equal(t, "machine-1", told.Progress.Telemetry.MachineName)
-	assert.True(t, placedAt.Equal(told.Progress.Telemetry.PodHasMachineAt), "got %s, want %s", told.Progress.Telemetry.PodHasMachineAt, placedAt)
-	require.NotNil(t, nextOut(t, owner).Exit)
+	told := nextOut(t, owner).Progress
+	require.NotNil(t, told)
+	assert.Equal(t, "machine-1", told.Telemetry.MachineName)
+	assert.True(t, placedAt.Equal(told.Telemetry.PodHasMachineAt), "got %s, want %s", told.Telemetry.PodHasMachineAt, placedAt)
+	ended := nextOut(t, owner).Exit
+	require.NotNil(t, ended)
+	assert.Equal(t, told.Telemetry, ended.Telemetry)
 }
 
 // A worker that restarted saw neither moment of a Job it finds: it tells the

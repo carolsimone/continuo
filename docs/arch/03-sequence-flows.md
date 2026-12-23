@@ -1742,7 +1742,7 @@ sequenceDiagram
   W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection, sent at)
   EC->>EC: Judge: worker matches the certificate, the current protocol, same minor version or the one before
   EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, Job capacity, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
-  PG-->>EC: epoch, done_up_to, now()
+  PG-->>EC: epoch, done_up_to, clock_timestamp()
   EC-->>W: Welcome(epoch, done up to, the first Heartbeat)
   W->>EC: snapshot: Progress(snapshot) per attempt it holds, Exit of each sealed record not stored, then SnapshotDone (Flow 18)
   loop every 15 s, by the worker
@@ -1857,7 +1857,7 @@ sequenceDiagram
     EC2-->>W: FileStored(location)
   end
   W->>K: seal the exit record on the Job (annotation)
-  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, customer_log, files: parse-cache staged, digest)
+  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, customer_log, files: parse-cache staged, digest, and once more when the Job was created, when the pod had a machine and both names)
   alt a late-binding seed load that succeeded, with objects an operator acknowledged
     Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts, dependents check findings stored, the report held back<br/>+ the dependents drop's try (dependents_drop) and its Run intent to the same worker
     EC2-->>W: ExitStored(attempt, digest)
@@ -1913,8 +1913,8 @@ sequenceDiagram
   W->>EC: Hello(done up to)
   EC->>PG: take the lease: epoch + 1
   EC-->>W: Welcome(epoch, saved done up to)
-  W->>EC: Progress(attempt, accepted intent, all the worker knows of it, snapshot) for every attempt it holds
-  W->>EC: Exit(sealed record) for each one execution-controller has not stored
+  W->>EC: Progress(attempt, accepted intent, snapshot, all the worker knows of it while it follows it) for every attempt it holds
+  W->>EC: Exit(sealed record, what Kubernetes still shows of the attempt) for each one execution-controller has not stored
   W->>EC: SnapshotDone
   Note over EC,PG: 1 tx: hold the lease row at epoch and instance,<br/>lock the attempts the worker accepted that have no exit record,<br/>each one the snapshot did not list: fail job_missing (infra) and write a Stop intent
   EC->>PG: commit, then NOTIFY worker_intents (tenant/worker)
@@ -1928,7 +1928,7 @@ Step by step:
 
 1. A worker pod that replaced an earlier one lists its Jobs by their labels and reads the notes on them (the intent, the judgement, the sealed exit record), follows the Jobs without a record again, and learns its "done up to" from Welcome.
    It did not see those Jobs created nor their pods get a machine, so it tells the times Kubernetes gives, in whole seconds; execution-controller keeps the moment the earlier pod told when it holds one.
-2. After Welcome the worker sends its snapshot: for each attempt it holds, in the order of the attempt ids, a Progress with `snapshot` set (the Run it acted on and all the worker knows of the attempt: when its Job was created, its pod, when the pod got a machine and which, and when its main container started) and, when the attempt's record is sealed and execution-controller has not stored it, the Exit; then SnapshotDone.
+2. After Welcome the worker sends its snapshot: for each attempt it holds, in the order of the attempt ids, a Progress with `snapshot` set (the Run it acted on and, while it follows the attempt, all it knows of it: when its Job was created, its pod, when the pod got a machine and which, and when its main container started) and, when the attempt's record is sealed and execution-controller has not stored it, the Exit; then SnapshotDone.
    The snapshot is built in one critical section and sent before anything else, whatever its size.
 3. execution-controller handles each Progress and Exit as it arrives.
    At SnapshotDone one transaction fails every attempt it holds as accepted, with no exit record, that the snapshot does not list: the Job was deleted while no worker watched it.

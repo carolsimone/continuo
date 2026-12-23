@@ -119,8 +119,8 @@ func (c Config) withDefaults() Config {
 
 // outQueue is how many messages wait for the connector; a message that finds
 // it full is dropped: what a progress would have told is told at the next
-// periodic check (tellNews) or before the attempt's exit record (send), which
-// is sent again until it is stored.
+// periodic check (tellNews) or by the attempt's exit record, which is sent
+// again until it is stored.
 const outQueue = 256
 
 // intentQueue is how many intents wait to be acted on.
@@ -214,7 +214,9 @@ type held struct {
 	// deletes it: a Stop and a check that both find the Job due leave it to
 	// the one that came first, so the Job is deleted once.
 	deleting bool
-	known
+	// facts are what the worker knows of the attempt, and told what of them
+	// the connector was handed last.
+	facts, told facts
 	// seenStarted is true once a read showed a container of the attempt
 	// started. The start timeout no longer applies then, even to a read that
 	// shows no pod: Kubernetes deletes the pods of a Job at its deadline
@@ -230,17 +232,17 @@ type held struct {
 func heldOf(j ports.HeldJob) *held {
 	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, intent: j.Intent, createdAt: j.CreatedAt,
 		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, inputs: j.Inputs, outputs: j.Outputs,
-		judged: j.Judged, known: known{facts: factsOf(j)}}
+		judged: j.Judged, facts: facts{telemetry: telemetryOf(j)}}
 }
 
 // unstored is an exit record waiting to be stored; job is the Job it is
 // sealed on, empty for a record with no Job (a Run that got none, or a Claim
-// of an attempt the worker holds nothing of). known is of its attempt, which
-// a Progress tells beside the record. Owner.mu guards its fields.
+// of an attempt the worker holds nothing of), and telemetry what the worker
+// knows of its attempt in Kubernetes, the moments on the worker's clock.
 type unstored struct {
-	record attempt.Record
-	job    string
-	known
+	record    attempt.Record
+	job       string
+	telemetry attempt.Telemetry
 }
 
 // Option changes how New builds an Owner.
@@ -802,20 +804,22 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingLaunchFailed, PlatformText: err.Error()})
 		return
 	}
+	recordLog.Info("Job created", "event", eventJobCreated, "adopted", adopted)
 	j := run.Recipe.Job
 	o.mu.Lock()
+	defer o.mu.Unlock()
 	o.ledger.Acted(number)
 	h, ok := o.held[j.Name]
 	if !ok {
 		h = &held{name: j.Name, attempt: run.Attempt, run: runID, intent: number, createdAt: createdAt,
 			startTimeout: time.Duration(j.StartTimeoutSeconds) * time.Second, deadline: time.Duration(j.DeadlineSeconds) * time.Second,
 			stopOnStartError: j.StopOnStartError, inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
-			known: known{facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt}}}}
+			facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt}}}
 		o.held[j.Name] = h
 	}
-	o.mu.Unlock()
-	recordLog.Info("Job created", "event", eventJobCreated, "adopted", adopted)
-	o.reportHeld(h, number)
+	// Told in the step that starts to follow the attempt: a periodic check in
+	// between would tell it as well.
+	o.tell(h, number, o.ledger.DoneUpTo())
 }
 
 // acted records that the worker acted on intent n.
@@ -916,13 +920,17 @@ func (o *Owner) noJobs(recs []attempt.Record) {
 		}
 	}
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	for _, rec := range recs {
 		o.ledger.Pending(rec.Intent)
 		o.unstored[rec.Attempt] = &unstored{record: rec.Bounded()}
 	}
+	out := make([]protocol.Exit, 0, len(recs))
 	for _, rec := range recs {
-		o.send(o.unstored[rec.Attempt])
+		out = append(out, o.toSendLocked(o.unstored[rec.Attempt]))
+	}
+	o.mu.Unlock()
+	for i := range out {
+		o.emit(protocol.Outgoing{Exit: &out[i]})
 	}
 }
 
@@ -937,11 +945,12 @@ func (o *Owner) heldAttempt(att string) *held {
 	return nil
 }
 
-// toSendLocked returns the record u holds as it is sent now: a record with no
-// Job carries the "done up to" of now, which covers its own intent only when
-// no other record with no Job of that intent waits to be stored (a StopRun
-// answers several attempts). The caller holds o.mu.
-func (o *Owner) toSendLocked(u *unstored) attempt.Record {
+// toSendLocked returns the record u holds as it is sent now, with its attempt's
+// telemetry, the moments in continuo's server time. A record with no Job carries
+// the "done up to" of now, which covers its own intent only when no other record
+// with no Job of that intent waits to be stored (a StopRun answers several
+// attempts). The caller holds o.mu.
+func (o *Owner) toSendLocked(u *unstored) protocol.Exit {
 	if u.job == "" {
 		if o.sharesIntentLocked(u) {
 			u.record.DoneUpTo = o.ledger.DoneUpTo()
@@ -950,7 +959,7 @@ func (o *Owner) toSendLocked(u *unstored) attempt.Record {
 		}
 		u.record = u.record.Sealed()
 	}
-	return u.record
+	return protocol.Exit{Record: u.record, Telemetry: u.telemetry.InServerTime(o.clock.Read())}
 }
 
 // sharesIntentLocked reports whether another record with no Job of u's
@@ -968,18 +977,27 @@ func (o *Owner) sharesIntentLocked(u *unstored) bool {
 // resend sends every record that waits to be stored.
 func (o *Owner) resend() {
 	o.mu.Lock()
-	defer o.mu.Unlock()
+	records := make([]protocol.Exit, 0, len(o.unstored))
 	for _, u := range o.unstored {
-		o.send(u)
+		records = append(records, o.toSendLocked(u))
+	}
+	o.mu.Unlock()
+	for i := range records {
+		o.emit(protocol.Outgoing{Exit: &records[i]})
 	}
 }
 
 // resendAttempt sends the record of attempt att, when it waits to be stored.
 func (o *Owner) resendAttempt(att string) {
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	if u, ok := o.unstored[att]; ok {
-		o.send(u)
+	u, ok := o.unstored[att]
+	var rec protocol.Exit
+	if ok {
+		rec = o.toSendLocked(u)
+	}
+	o.mu.Unlock()
+	if ok {
+		o.emit(protocol.Outgoing{Exit: &rec})
 	}
 }
 
@@ -1290,7 +1308,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	}
 	o.mu.Lock()
 	delete(o.held, h.name)
-	o.unstored[h.attempt] = &unstored{record: rec, job: job, known: h.known}
+	o.unstored[h.attempt] = &unstored{record: rec, job: job, telemetry: h.facts.telemetry}
 	o.mu.Unlock()
 	o.live.Release(h.attempt)
 	o.copies.Release(h.attempt)

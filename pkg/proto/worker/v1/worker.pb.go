@@ -2348,15 +2348,18 @@ func (x *Mount) GetReadOnly() bool {
 	return false
 }
 
-// Progress tells all the worker knows of an attempt but how it ended, which its
-// exit record says. The worker sends one each time it learns something, so a
-// lost one loses nothing the next one does not tell, and it is safe to repeat.
+// Progress tells all the worker knows of an attempt it follows. The worker sends
+// one each time it learns something, so a lost one loses nothing the next one, or
+// the attempt's Exit, does not tell, and it is safe to repeat. Of an attempt
+// whose exit record it sealed it names the intent alone: the Exit after it tells
+// the rest.
 type Progress struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Attempt string                 `protobuf:"bytes,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
-	// The number of the Run intent the worker acted on for the attempt: it
-	// created the attempt's Job, adopted one of the same name and labels made
-	// for the same attempt, or already followed the attempt's Job.
+	// The number of the intent the worker acted on for the attempt. For a Run it
+	// created the attempt's Job, adopted one of the same name and labels made for
+	// the same attempt, or already followed the attempt's Job; for a Claim it
+	// adopted the Job the Claim names.
 	// Zero in the snapshot's progress of an attempt that has no Job.
 	AcceptedIntent uint64 `protobuf:"varint,2,opt,name=accepted_intent,json=acceptedIntent,proto3" json:"accepted_intent,omitempty"`
 	// The attempt's main container, once it started running.
@@ -2687,8 +2690,12 @@ type Exit struct {
 	// True once that copy is complete in the bucket; false while the worker
 	// still holds some of it in a log backup, or lost some of it.
 	CustomerLogComplete bool `protobuf:"varint,17,opt,name=customer_log_complete,json=customerLogComplete,proto3" json:"customer_log_complete,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// What the worker knows of the attempt in Kubernetes, all of it once more: a
+	// Progress that told it may be lost, while the record is sent until it is
+	// stored. It is no part of the sealed record, nor of its digest.
+	Telemetry     *AttemptTelemetry `protobuf:"bytes,18,opt,name=telemetry,proto3" json:"telemetry,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Exit) Reset() {
@@ -2838,6 +2845,13 @@ func (x *Exit) GetCustomerLogComplete() bool {
 		return x.CustomerLogComplete
 	}
 	return false
+}
+
+func (x *Exit) GetTelemetry() *AttemptTelemetry {
+	if x != nil {
+		return x.Telemetry
+	}
+	return nil
 }
 
 // FileEnd says what became of one file an attempt's recipe names.
@@ -4215,7 +4229,7 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\x10ContainerRunning\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x12\n" +
 	"\x04main\x18\x02 \x01(\bR\x04main\x120\n" +
-	"\x05since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\xd3\x04\n" +
+	"\x05since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"\x8e\x05\n" +
 	"\x04Exit\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x18\n" +
 	"\aattempt\x18\x02 \x01(\tR\aattempt\x12\x16\n" +
@@ -4238,7 +4252,8 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"done_up_to\x18\x0e \x01(\x04R\bdoneUpTo\x12(\n" +
 	"\x05files\x18\x0f \x03(\v2\x12.worker.v1.FileEndR\x05files\x12!\n" +
 	"\fcustomer_log\x18\x10 \x01(\tR\vcustomerLog\x122\n" +
-	"\x15customer_log_complete\x18\x11 \x01(\bR\x13customerLogComplete\"\x7f\n" +
+	"\x15customer_log_complete\x18\x11 \x01(\bR\x13customerLogComplete\x129\n" +
+	"\ttelemetry\x18\x12 \x01(\v2\x1b.worker.v1.AttemptTelemetryR\ttelemetry\"\x7f\n" +
 	"\aFileEnd\x12\x12\n" +
 	"\x04file\x18\x01 \x01(\tR\x04file\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\bR\x06output\x12\x14\n" +
@@ -4452,31 +4467,32 @@ var file_proto_worker_v1_worker_proto_depIdxs = []int32{
 	33, // 50: worker.v1.Exit.containers:type_name -> worker.v1.ContainerEnd
 	34, // 51: worker.v1.Exit.output:type_name -> worker.v1.OutputTotal
 	32, // 52: worker.v1.Exit.files:type_name -> worker.v1.FileEnd
-	50, // 53: worker.v1.ContainerEnd.started_at:type_name -> google.protobuf.Timestamp
-	50, // 54: worker.v1.ContainerEnd.finished_at:type_name -> google.protobuf.Timestamp
-	37, // 55: worker.v1.FileChunk.stamps:type_name -> worker.v1.FileStamp
-	40, // 56: worker.v1.FetchChunk.header:type_name -> worker.v1.FetchHeader
-	50, // 57: worker.v1.OutputChunk.started_at:type_name -> google.protobuf.Timestamp
-	43, // 58: worker.v1.OutputChunk.end:type_name -> worker.v1.OutputEnd
-	50, // 59: worker.v1.OutputEnd.finished_at:type_name -> google.protobuf.Timestamp
-	51, // 60: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
-	2,  // 61: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
-	3,  // 62: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
-	0,  // 63: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
-	4,  // 64: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
-	36, // 65: worker.v1.WorkerConnection.Deliver:input_type -> worker.v1.FileChunk
-	38, // 66: worker.v1.WorkerConnection.Fetch:input_type -> worker.v1.FetchRequest
-	42, // 67: worker.v1.WorkerConnection.Output:input_type -> worker.v1.OutputChunk
-	1,  // 68: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
-	5,  // 69: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
-	41, // 70: worker.v1.WorkerConnection.Deliver:output_type -> worker.v1.FileStored
-	39, // 71: worker.v1.WorkerConnection.Fetch:output_type -> worker.v1.FetchChunk
-	44, // 72: worker.v1.WorkerConnection.Output:output_type -> worker.v1.OutputAnswer
-	68, // [68:73] is the sub-list for method output_type
-	63, // [63:68] is the sub-list for method input_type
-	63, // [63:63] is the sub-list for extension type_name
-	63, // [63:63] is the sub-list for extension extendee
-	0,  // [0:63] is the sub-list for field type_name
+	28, // 53: worker.v1.Exit.telemetry:type_name -> worker.v1.AttemptTelemetry
+	50, // 54: worker.v1.ContainerEnd.started_at:type_name -> google.protobuf.Timestamp
+	50, // 55: worker.v1.ContainerEnd.finished_at:type_name -> google.protobuf.Timestamp
+	37, // 56: worker.v1.FileChunk.stamps:type_name -> worker.v1.FileStamp
+	40, // 57: worker.v1.FetchChunk.header:type_name -> worker.v1.FetchHeader
+	50, // 58: worker.v1.OutputChunk.started_at:type_name -> google.protobuf.Timestamp
+	43, // 59: worker.v1.OutputChunk.end:type_name -> worker.v1.OutputEnd
+	50, // 60: worker.v1.OutputEnd.finished_at:type_name -> google.protobuf.Timestamp
+	51, // 61: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
+	2,  // 62: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
+	3,  // 63: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
+	0,  // 64: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
+	4,  // 65: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
+	36, // 66: worker.v1.WorkerConnection.Deliver:input_type -> worker.v1.FileChunk
+	38, // 67: worker.v1.WorkerConnection.Fetch:input_type -> worker.v1.FetchRequest
+	42, // 68: worker.v1.WorkerConnection.Output:input_type -> worker.v1.OutputChunk
+	1,  // 69: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
+	5,  // 70: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
+	41, // 71: worker.v1.WorkerConnection.Deliver:output_type -> worker.v1.FileStored
+	39, // 72: worker.v1.WorkerConnection.Fetch:output_type -> worker.v1.FetchChunk
+	44, // 73: worker.v1.WorkerConnection.Output:output_type -> worker.v1.OutputAnswer
+	69, // [69:74] is the sub-list for method output_type
+	64, // [64:69] is the sub-list for method input_type
+	64, // [64:64] is the sub-list for extension type_name
+	64, // [64:64] is the sub-list for extension extendee
+	0,  // [0:64] is the sub-list for field type_name
 }
 
 func init() { file_proto_worker_v1_worker_proto_init() }

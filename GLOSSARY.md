@@ -404,7 +404,7 @@ _Avoid_: backend, our side, platform
 
 **Server time**:
 The time by the clock of execution-controller's database. The worker tells the moments it sees of an attempt in it: it measures how far its own clock is off that one and takes the difference off.
-_Avoid_: database time, continuo time, UTC (a time zone, not a clock)
+_Avoid_: continuo time, UTC (a time zone, not a clock)
 
 **Tenant**:
 One organisation whose nodes, runs and releases continuo keeps apart from every other organisation's.

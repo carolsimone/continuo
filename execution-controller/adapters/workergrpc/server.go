@@ -51,8 +51,9 @@ const sendQueue = 32
 
 // Pacing is how the worker port paces its connections.
 type Pacing struct {
-	// Heartbeat is how often a control stream gets a heartbeat, and Silence
-	// how long a stream may stay without a message before it is closed.
+	// Heartbeat is how often a control stream gets a heartbeat, besides the one
+	// that answers each of the worker's, and Silence how long a stream may stay
+	// without a message before it is closed.
 	Heartbeat, Silence time.Duration
 	// TakeoverWatch is how long a connection that lost the worker's lease to
 	// a newer one stays open to watch for a takeover.

@@ -32,7 +32,7 @@ func (o *Owner) claim(ctx context.Context, number uint64, att string, adoptable 
 		return
 	case u != nil:
 		if u.job != "" {
-			o.reportSealed(u)
+			o.emitAccepted(att, u.record.Intent)
 		}
 		o.resendAttempt(att)
 		return
@@ -85,7 +85,7 @@ func (o *Owner) answerFromJobs(ctx context.Context, c pendingClaim, att string, 
 		o.mu.Lock()
 		o.unstored[att] = u
 		o.mu.Unlock()
-		o.reportSealed(u)
+		o.emitAccepted(att, job.Intent)
 		o.resendAttempt(att)
 	case found:
 		o.mu.Lock()
@@ -94,8 +94,8 @@ func (o *Owner) answerFromJobs(ctx context.Context, c pendingClaim, att string, 
 			h = heldOf(job)
 			o.held[job.Name] = h
 		}
+		o.tell(h, h.intent, o.ledger.DoneUpTo())
 		o.mu.Unlock()
-		o.reportHeld(h, h.intent)
 	default:
 		log.Info("The worker holds no Job and no exit record of the attempt")
 		o.noJob(attempt.Record{Attempt: att, Intent: c.number, Ending: pkgmodel.WorkerEndingUnknownAttempt,
@@ -143,4 +143,13 @@ func (o *Owner) jobOfAttempt(ctx context.Context, att string, tries int) (ports.
 		}
 	}
 	return ports.HeldJob{}, false, err
+}
+
+// emitAccepted tells that the worker acted on the intent of attempt att, whose
+// exit record, sent after it, tells the rest.
+func (o *Owner) emitAccepted(att string, intent uint64) {
+	o.mu.Lock()
+	p := protocol.Progress{Attempt: att, AcceptedIntent: intent, DoneUpTo: o.ledger.DoneUpTo()}
+	o.mu.Unlock()
+	o.emit(protocol.Outgoing{Progress: &p})
 }

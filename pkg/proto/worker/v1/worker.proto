@@ -35,9 +35,10 @@ service WorkerConnection {
   // Welcome the worker sends its snapshot (every attempt it holds, then
   // SnapshotDone), and execution-controller sends no intent before it has
   // handled SnapshotDone. After Welcome both sides send a Heartbeat every
-  // heartbeat interval, and either side closes the stream after three
-  // intervals without a message. The worker closes its stream before it opens
-  // a new one, so a worker holds at most one control stream at a time.
+  // heartbeat interval, execution-controller sends one more at once for each of
+  // the worker's, and either side closes the stream after three intervals
+  // without a message. The worker closes its stream before it opens a new one,
+  // so a worker holds at most one control stream at a time.
   rpc Attempts(stream FromWorker) returns (stream ToWorker);
 
   // Deliver hands execution-controller one file the worker holds for an
@@ -481,14 +482,17 @@ message Mount {
   bool read_only = 3;
 }
 
-// Progress tells all the worker knows of an attempt but how it ended, which its
-// exit record says. The worker sends one each time it learns something, so a
-// lost one loses nothing the next one does not tell, and it is safe to repeat.
+// Progress tells all the worker knows of an attempt it follows. The worker sends
+// one each time it learns something, so a lost one loses nothing the next one, or
+// the attempt's Exit, does not tell, and it is safe to repeat. Of an attempt
+// whose exit record it sealed it names the intent alone: the Exit after it tells
+// the rest.
 message Progress {
   string attempt = 1;
-  // The number of the Run intent the worker acted on for the attempt: it
-  // created the attempt's Job, adopted one of the same name and labels made
-  // for the same attempt, or already followed the attempt's Job.
+  // The number of the intent the worker acted on for the attempt. For a Run it
+  // created the attempt's Job, adopted one of the same name and labels made for
+  // the same attempt, or already followed the attempt's Job; for a Claim it
+  // adopted the Job the Claim names.
   // Zero in the snapshot's progress of an attempt that has no Job.
   uint64 accepted_intent = 2;
   // The attempt's main container, once it started running.
@@ -595,6 +599,10 @@ message Exit {
   // True once that copy is complete in the bucket; false while the worker
   // still holds some of it in a log backup, or lost some of it.
   bool customer_log_complete = 17;
+  // What the worker knows of the attempt in Kubernetes, all of it once more: a
+  // Progress that told it may be lost, while the record is sent until it is
+  // stored. It is no part of the sealed record, nor of its digest.
+  AttemptTelemetry telemetry = 18;
 }
 
 // FileEnd says what became of one file an attempt's recipe names.

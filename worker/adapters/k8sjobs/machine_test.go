@@ -64,7 +64,11 @@ func updatePod(t *testing.T, cs *fake.Clientset, pod *corev1.Pod) {
 // from the worker's own clock, so a test sees which of the two a moment is.
 func anHourAgo() time.Time { return time.Now().Add(-time.Hour).Truncate(time.Second) }
 
-func hasMachine(o attempt.Observation) bool { return len(o.Pods) == 1 && o.Pods[0].MachineName != "" }
+// hasMachine reports whether o tells since when its one pod has a machine: the
+// machine's name can show an instant before.
+func hasMachine(o attempt.Observation) bool {
+	return len(o.Pods) == 1 && !o.Pods[0].HasMachineAt.IsZero()
+}
 
 // A pod that gets its machine while the worker watches it has it since the
 // moment the watch showed it, on the worker's own clock, whatever later
@@ -136,9 +140,7 @@ func TestAPodWhoseMachineHasNoTimeYetShowsNoTime(t *testing.T) {
 	assert.Zero(t, seen.Pods[0].ScheduledAt)
 
 	updatePod(t, cs, placed)
-	seen = jobstest.ObservedOnceChanged(t, jobs, job.Name, func(o attempt.Observation) bool {
-		return len(o.Pods) == 1 && !o.Pods[0].HasMachineAt.IsZero()
-	})
+	seen = jobstest.ObservedOnceChanged(t, jobs, job.Name, hasMachine)
 
 	assert.True(t, at.Equal(seen.Pods[0].HasMachineAt), "got %s, want %s", seen.Pods[0].HasMachineAt, at)
 }
