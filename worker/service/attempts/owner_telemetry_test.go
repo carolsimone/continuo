@@ -37,6 +37,16 @@ var (
 // workerCreated soon after.
 func fiveSecondsLater() time.Time { return workerCreated.Add(5 * time.Second) }
 
+// checkShowed waits until the owner's last check of attempt att read what shown
+// accepts, so no check of an earlier change is still under way.
+func (r rig) checkShowed(t *testing.T, att string, shown func(attempt.Observation) bool) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		obs, _ := r.live.state(att)
+		return shown(obs)
+	}, 5*time.Second, time.Millisecond, "the owner checked the change")
+}
+
 // heldJob is the Job of attempt att, created at workerCreated, that shows obs.
 func heldJob(name, att string, obs attempt.Observation) *fakeJob {
 	return &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Intent: 1, CreatedAt: workerCreated,
@@ -156,6 +166,60 @@ func TestTheRecordOfAnAttemptThatGotNoMachineNamesItsPod(t *testing.T) {
 	assert.Equal(t, attempt.Telemetry{PodName: "job-1-0"}, ended.Telemetry)
 }
 
+// The live read a stop makes can be the only one to show the machine of the
+// attempt's pod: the watch has yet to deliver it, and the pod goes with the Job
+// the stop deletes. The exit record tells it, since the time of that read.
+func TestTheReadBeforeAStopTellsThePodsMachine(t *testing.T) {
+	r := startWith(t, newFakeJobs(), attempts.Config{Check: time.Hour}, attempts.WithClock(threeSecondsAhead()))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	r.jobs.set("job-1", waiting(), "")
+	r.checkShowed(t, "a-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 })
+	asked := time.Now()
+	placed := waiting()
+	placed.Pods[0].MachineName, placed.Pods[0].ScheduledAt = "machine-1", asked.Truncate(time.Second)
+	r.jobs.setLive("job-1", placed)
+
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+
+	stopped := r.nextExit(t).Telemetry
+	assert.Equal(t, "job-1-0", stopped.PodName)
+	assert.Equal(t, "machine-1", stopped.MachineName)
+	assert.WithinRange(t, stopped.PodHasMachineAt.Add(3*time.Second), asked.Add(-time.Millisecond), time.Now())
+}
+
+// The pod of a stopped attempt can get its machine while the stop waits for the
+// pod to go, and be gone before the next check: the exit record tells what the
+// stop saw meanwhile.
+func TestAStopThatWaitsTellsThePodsMachine(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.podsOutliveDelete = true
+	r := startWith(t, jobs, attempts.Config{Check: time.Hour})
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	jobs.set("job-1", waiting(), "")
+	r.checkShowed(t, "a-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 })
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+	r.checkShowed(t, "a-1", func(o attempt.Observation) bool { return o.JobDeleting })
+	placed := onMachine(waiting(), "machine-1", workerPlaced)
+	placed.JobDeleting = true
+	jobs.setQuietly("job-1", placed)
+	require.Eventually(t, func() bool { return r.owner.Snapshot()[0].Progress.Telemetry.MachineName != "" }, 5*time.Second, time.Millisecond,
+		"the stop saw the machine")
+
+	jobs.set("job-1", attempt.Observation{}, "")
+
+	assert.Equal(t, attempt.Telemetry{PodName: "job-1-0", MachineName: "machine-1"}, r.nextExit(t).Telemetry)
+}
+
+// Before a check ends an attempt it reads the Job live, and Kubernetes may have
+// deleted the pod by then: the exit record tells what the watch's copy showed.
+func TestAPodGoneFromTheLiveReadOfACheckIsStillTold(t *testing.T) {
+	r := followed(t, time.Minute, onMachine(ended(0), "machine-1", workerPlaced), attempt.Observation{})
+
+	assert.Equal(t, attempt.Telemetry{PodName: "job-1-0", MachineName: "machine-1"}, r.nextExit(t).Telemetry)
+}
+
 // While the worker has not measured its clock, a moment it told could not be
 // compared with a time of another clock: it tells the names alone.
 func TestMomentsAreLeftOutWhileTheClockIsNotMeasured(t *testing.T) {
@@ -182,10 +246,7 @@ func placedWhileTheQueueWasFull(t *testing.T, cfg attempts.Config) rig {
 	}
 	require.Eventually(t, func() bool { return len(r.owner.Out()) == queuePlaces }, 5*time.Second, time.Millisecond, "the queue is full")
 	r.jobs.set("job-1", onMachine(waiting(), "machine-1", workerPlaced), "")
-	require.Eventually(t, func() bool {
-		obs, _ := r.live.state("a-1")
-		return len(obs.Pods) == 1 && obs.Pods[0].MachineName != ""
-	}, 5*time.Second, time.Millisecond, "the owner saw the machine")
+	r.checkShowed(t, "a-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 && o.Pods[0].MachineName != "" })
 	return r
 }
 

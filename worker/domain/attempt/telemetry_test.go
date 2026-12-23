@@ -9,11 +9,12 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// The moments on the worker's clock, and the same ones as Kubernetes gives
-// them, in whole seconds of a clock an hour behind.
+// The moments on the worker's clock, when it read them, and the same ones as
+// Kubernetes gives them, in whole seconds of a clock an hour behind.
 var (
 	created    = time.Date(2026, 12, 23, 9, 0, 0, 120_000_000, time.UTC)
 	placed     = time.Date(2026, 12, 23, 9, 0, 1, 480_000_000, time.UTC)
+	read       = time.Date(2026, 12, 23, 9, 0, 1, 500_000_000, time.UTC)
 	k8sCreated = time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
 	k8sPlaced  = time.Date(2026, 12, 23, 8, 0, 1, 0, time.UTC)
 )
@@ -27,17 +28,17 @@ func podsOf(pods ...attempt.Pod) attempt.Observation {
 func TestSeenAddsThePodThenItsMachine(t *testing.T) {
 	known := attempt.Telemetry{JobCreatedAt: created}
 
-	assert.Equal(t, known, known.Seen(podsOf(), k8sCreated), "a Job with no pod yet tells nothing new")
+	assert.Equal(t, known, known.Seen(podsOf(), k8sCreated, read), "a Job with no pod yet tells nothing new")
 
-	known = known.Seen(podsOf(attempt.Pod{Name: "job-1-x"}), k8sCreated)
+	known = known.Seen(podsOf(attempt.Pod{Name: "job-1-x"}), k8sCreated, read)
 	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-x"}, known)
 
-	known = known.Seen(podsOf(attempt.Pod{Name: "job-1-x", MachineName: "machine-1", HasMachineAt: placed, ScheduledAt: k8sPlaced}), k8sCreated)
+	known = known.Seen(podsOf(attempt.Pod{Name: "job-1-x", MachineName: "machine-1", HasMachineAt: placed, ScheduledAt: k8sPlaced}), k8sCreated, read)
 	want := attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-x", MachineName: "machine-1", PodHasMachineAt: placed}
 	assert.Equal(t, want, known)
 
-	assert.Equal(t, want, known.Seen(podsOf(), k8sCreated), "a pod that is gone is still known")
-	assert.Equal(t, want, known.Seen(podsOf(attempt.Pod{Name: "job-1-y", MachineName: "machine-2", HasMachineAt: placed.Add(time.Minute)}), k8sCreated),
+	assert.Equal(t, want, known.Seen(podsOf(), k8sCreated, read), "a pod that is gone is still known")
+	assert.Equal(t, want, known.Seen(podsOf(attempt.Pod{Name: "job-1-y", MachineName: "machine-2", HasMachineAt: placed.Add(time.Minute)}), k8sCreated, read),
 		"the first pod that got a machine stands")
 }
 
@@ -59,7 +60,7 @@ func TestSeenTakesKubernetesTimeForAMachineTheWatchShowedLate(t *testing.T) {
 		{shown: created.Add(time.Hour), want: k8sPlaced},
 	} {
 		known := attempt.Telemetry{JobCreatedAt: created}.Seen(
-			podsOf(attempt.Pod{Name: "job-1-x", MachineName: "machine-1", HasMachineAt: c.shown, ScheduledAt: k8sPlaced}), k8sCreated)
+			podsOf(attempt.Pod{Name: "job-1-x", MachineName: "machine-1", HasMachineAt: c.shown, ScheduledAt: k8sPlaced}), k8sCreated, read)
 
 		assert.Equal(t, c.want, known.PodHasMachineAt, "shown %s after the Job was created, 1 second later by Kubernetes", c.shown.Sub(created))
 	}
@@ -80,22 +81,28 @@ func TestSeenAfterARestartTakesKubernetesTimeOnlyForALateMachine(t *testing.T) {
 		{shown: sameClock.Add(-5 * time.Second), want: sameClock.Add(-5 * time.Second)},
 	} {
 		known := restarted.Seen(
-			podsOf(attempt.Pod{Name: "job-1-x", MachineName: "machine-1", HasMachineAt: c.shown, ScheduledAt: k8sPlaced}), k8sCreated)
+			podsOf(attempt.Pod{Name: "job-1-x", MachineName: "machine-1", HasMachineAt: c.shown, ScheduledAt: k8sPlaced}), k8sCreated, read)
 
 		assert.Equal(t, attempt.Telemetry{JobCreatedAt: k8sCreated, PodName: "job-1-x", MachineName: "machine-1", PodHasMachineAt: c.want}, known)
 	}
 }
 
-// A read that runs ahead of the watch shows a machine the watch has not: the
-// worker waits for the watch, whose time is to the millisecond, while the pod
-// only just got its machine. A pod that is further than that, since a container
-// of it started, it finished or it is being deleted, got it a while ago: the
-// watch is behind, and may never show it, so the time Kubernetes gives stands.
-func TestSeenTakesKubernetesTimeForAPodTheWatchIsBehindOn(t *testing.T) {
+// A read can show a pod's machine before the watch does: the worker saw it at
+// that read, and the pod may be gone before the watch shows it. The time
+// Kubernetes gives stands when the read came more than 2 seconds late, and for a
+// pod that is further than that, since a container of it started, it finished or
+// it is being deleted: it got its machine a while ago.
+func TestSeenTellsAMachineTheWatchHasYetToShow(t *testing.T) {
 	known := attempt.Telemetry{JobCreatedAt: created}
 	onMachine := attempt.Pod{Name: "job-1-x", MachineName: "machine-1", ScheduledAt: k8sPlaced}
 
-	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-x"}, known.Seen(podsOf(onMachine), k8sCreated))
+	for _, c := range []struct{ read, want time.Time }{
+		{read: read, want: read},
+		{read: read.Add(2 * time.Second), want: k8sPlaced},
+	} {
+		assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-x", MachineName: "machine-1", PodHasMachineAt: c.want},
+			known.Seen(podsOf(onMachine), k8sCreated, c.read))
+	}
 
 	started, finished, deleting := onMachine, onMachine, onMachine
 	started.Inits = []attempt.Container{{Name: "stage-in", StartedAt: &placed}}
@@ -103,16 +110,37 @@ func TestSeenTakesKubernetesTimeForAPodTheWatchIsBehindOn(t *testing.T) {
 	deleting.Deleting = true
 	for name, pod := range map[string]attempt.Pod{"started": started, "finished": finished, "deleting": deleting} {
 		assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-x", MachineName: "machine-1", PodHasMachineAt: k8sPlaced},
-			known.Seen(podsOf(pod), k8sCreated), name)
+			known.Seen(podsOf(pod), k8sCreated, read), name)
 	}
+}
+
+// A pod can show its machine before anything says since when it has it: a pod
+// that got it without the scheduler has no scheduled condition at first. The
+// next read of that pod that gives a time adds it, one of another pod does not.
+func TestSeenAddsATimeThatComesAfterTheMachine(t *testing.T) {
+	deleting := attempt.Pod{Name: "job-1-x", MachineName: "machine-1", Deleting: true}
+	known := attempt.Telemetry{JobCreatedAt: created}.Seen(podsOf(deleting), k8sCreated, read)
+	want := attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-x", MachineName: "machine-1"}
+	assert.Equal(t, want, known)
+
+	other := attempt.Pod{Name: "job-1-w", MachineName: "machine-2", HasMachineAt: placed.Add(time.Minute), ScheduledAt: k8sPlaced.Add(time.Minute)}
+	assert.Equal(t, want, known.Seen(podsOf(other, deleting), k8sCreated, read))
+
+	byKubernetes, byTheWatch := deleting, deleting
+	byKubernetes.ScheduledAt = k8sPlaced
+	byTheWatch.HasMachineAt = placed
+	want.PodHasMachineAt = k8sPlaced
+	assert.Equal(t, want, known.Seen(podsOf(other, byKubernetes), k8sCreated, read))
+	want.PodHasMachineAt = placed
+	assert.Equal(t, want, known.Seen(podsOf(byTheWatch), k8sCreated, read))
 }
 
 // The pod, its machine and its moment are always of one pod: the one that got
 // a machine, even when another was seen first.
 func TestSeenNamesThePodThatGotAMachine(t *testing.T) {
-	known := attempt.Telemetry{JobCreatedAt: created}.Seen(podsOf(attempt.Pod{Name: "job-1-a"}), k8sCreated)
+	known := attempt.Telemetry{JobCreatedAt: created}.Seen(podsOf(attempt.Pod{Name: "job-1-a"}), k8sCreated, read)
 
-	known = known.Seen(podsOf(attempt.Pod{Name: "job-1-a"}, attempt.Pod{Name: "job-1-b", MachineName: "machine-1", HasMachineAt: placed}), k8sCreated)
+	known = known.Seen(podsOf(attempt.Pod{Name: "job-1-a"}, attempt.Pod{Name: "job-1-b", MachineName: "machine-1", HasMachineAt: placed}), k8sCreated, read)
 
 	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-b", MachineName: "machine-1", PodHasMachineAt: placed}, known)
 }

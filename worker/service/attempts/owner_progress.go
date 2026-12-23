@@ -18,14 +18,30 @@ type facts struct {
 	telemetry attempt.Telemetry
 }
 
-// seen is f with what obs shows of an attempt whose Job Kubernetes says it
-// created at created.
-func (f facts) seen(obs attempt.Observation, created time.Time) facts {
+// seen is f with what obs, read at now, shows of an attempt whose Job Kubernetes
+// says it created at created.
+func (f facts) seen(obs attempt.Observation, created, now time.Time) facts {
 	if since, started := obs.MainRunningSince(); started && f.running == nil {
 		f.running = &protocol.ContainerRunning{Container: mainName(obs), Main: true, Since: since}
 	}
-	f.telemetry = f.telemetry.Seen(obs, created)
+	f.telemetry = f.telemetry.Seen(obs, created, now)
 	return f
+}
+
+// observe reads the Job of the attempt h with read, from the watch's copy or
+// live, and keeps what the read shows of the attempt, for its Progress messages
+// and its exit record: the next read may find its pod gone. Every read of an
+// attempt the worker follows goes through it.
+func (o *Owner) observe(ctx context.Context, h *held, read func(ctx context.Context, name string) (attempt.Observation, error)) (attempt.Observation, error) {
+	obs, err := read(ctx, h.name)
+	if err != nil {
+		return attempt.Observation{}, err
+	}
+	now := o.now()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	h.facts = h.facts.seen(obs, h.createdAt, now)
+	return obs, nil
 }
 
 // telemetryOf is what the Job j alone tells of its attempt. The worker did not
@@ -52,17 +68,15 @@ func (o *Owner) reportHeld(h *held, intent uint64) {
 	o.tell(h, intent, o.ledger.DoneUpTo())
 }
 
-// tellNews takes what obs shows of the attempt h and tells the facts not told
-// yet, in one Progress. A pod's name alone waits for a periodic check: most
-// pods get their machine at once, and the name goes with it, while a pod that
-// waits for a machine is named at the next check, so a person can look it up in
-// the cluster.
-func (o *Owner) tellNews(h *held, obs attempt.Observation, periodic bool) {
+// tellNews tells the facts of the attempt h not told yet, in one Progress. A
+// name with no moment waits for a periodic check: most pods get their machine at
+// once, and the names go with that moment, while a pod that waits for a machine
+// is named at the next check, so a person can look it up in the cluster.
+func (o *Owner) tellNews(h *held, periodic bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	h.facts = h.facts.seen(obs, h.createdAt)
-	nameAlone := h.facts.running == nil && h.facts.telemetry.MachineName == ""
-	if h.facts == h.told || (nameAlone && !periodic) {
+	namesAlone := h.facts.running == nil && h.facts.telemetry.PodHasMachineAt.IsZero()
+	if h.facts == h.told || (namesAlone && !periodic) {
 		return
 	}
 	o.tell(h, h.intent, 0)
@@ -91,7 +105,7 @@ func (o *Owner) sealedOn(ctx context.Context, j ports.HeldJob) *unstored {
 	if obs, err := o.jobs.Observe(ctx, j.Name); err != nil {
 		o.logger.Warn("Reading a Job that holds an exit record failed; the attempt's pod and machine are not told", "job_name", j.Name, "error", err)
 	} else {
-		telemetry = telemetry.Seen(obs, j.CreatedAt)
+		telemetry = telemetry.Seen(obs, j.CreatedAt, o.now())
 	}
 	return &unstored{record: *j.Sealed, job: j.Name, telemetry: telemetry}
 }

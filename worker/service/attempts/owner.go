@@ -1030,7 +1030,10 @@ func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 	}
 	judged, seenStarted := h.judged, h.seenStarted
 	o.mu.Unlock()
-	obs, err := o.jobs.Observe(ctx, name)
+	// One time for the whole check, so the attempt is judged to end only on
+	// what the live read shows, never on a later look at the copy.
+	now := o.now()
+	obs, err := o.observe(ctx, h, o.jobs.Observe)
 	if err != nil {
 		o.logger.Warn("Reading the Job failed; read again at the next check", "job_name", name, "error", err)
 		return
@@ -1038,9 +1041,6 @@ func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 	// A start the copy shows counts for the live read too, which may come
 	// after Kubernetes deleted the pod.
 	seenStarted = seenStarted || obs.Started()
-	// One time for the whole check, so the attempt is judged to end only on
-	// what the live read shows, never on a later look at the copy.
-	now := o.now()
 	wouldEnd := func(obs attempt.Observation) (attempt.Judged, bool) {
 		if judged != nil {
 			return attempt.Judged{}, false
@@ -1050,7 +1050,7 @@ func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 	j, ends := wouldEnd(obs)
 	live := false
 	if ends || obs.Ended() || o.deleteDue(h, obs) {
-		if obs, err = o.jobs.ObserveLive(ctx, name); err != nil {
+		if obs, err = o.observe(ctx, h, o.jobs.ObserveLive); err != nil {
 			o.logger.Warn("Reading the Job live before ending its attempt failed; read again at the next check", "job_name", name, "error", err)
 			return
 		}
@@ -1064,7 +1064,7 @@ func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 	}
 	o.live.Seen(ctx, h.attempt, obs)
 	o.copies.Seen(ctx, h.attempt, h.name, obs)
-	o.tellNews(h, obs, periodic)
+	o.tellNews(h, periodic)
 	if obs.Ended() {
 		o.mu.Lock()
 		if h.finishing {

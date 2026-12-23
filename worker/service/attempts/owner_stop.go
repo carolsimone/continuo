@@ -242,7 +242,7 @@ func (o *Owner) listUntilAnswered(ctx context.Context, log *slog.Logger) ([]port
 // deleted its Job already, or deletes it now: its own judgement stands, and
 // its pods are waited for.
 func (o *Owner) beginStop(ctx context.Context, log *slog.Logger, h *held) bool {
-	if obs, err := o.jobs.ObserveLive(ctx, h.name); err == nil {
+	if obs, err := o.observe(ctx, h, o.jobs.ObserveLive); err == nil {
 		switch {
 		case obs.Ended():
 			log.Info("The attempt ended before the stop reached the worker; it keeps its own result", "job_name", h.name)
@@ -279,10 +279,10 @@ func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) 
 	for len(hs) > 0 {
 		var left []*held
 		for _, h := range hs {
-			obs, err := o.jobs.Observe(ctx, h.name)
+			obs, err := o.observe(ctx, h, o.jobs.Observe)
 			live := false
 			if err == nil && (obs.Ended() || o.deleteDue(h, obs)) {
-				obs, err = o.jobs.ObserveLive(ctx, h.name)
+				obs, err = o.observe(ctx, h, o.jobs.ObserveLive)
 				live = true
 			}
 			switch {
