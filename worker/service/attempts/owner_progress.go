@@ -37,8 +37,8 @@ func telemetryOf(j ports.HeldJob) attempt.Telemetry {
 
 // progressOf is a Progress of the attempt h that tells the intent the worker
 // acted on for it and all the worker knows of it, the moments in continuo's
-// server time. Every Progress of an attempt tells all of it again, so the next
-// one makes good one that was lost. The caller holds o.mu.
+// server time. Every Progress of an attempt the worker follows tells all of it
+// again, so the next one makes good one that was lost. The caller holds o.mu.
 func (o *Owner) progressOf(h *held, intent uint64) protocol.Progress {
 	return protocol.Progress{Attempt: h.attempt, AcceptedIntent: intent, Running: h.facts.running,
 		Telemetry: h.facts.telemetry.InServerTime(o.clock.Read())}

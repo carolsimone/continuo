@@ -79,14 +79,15 @@ type JobLister interface {
 	List(ctx context.Context) ([]HeldJob, error)
 }
 
-// HeldJob is one Job the worker created, as its notes describe it.
+// HeldJob is one Job the worker created or adopted, as its notes describe it.
 type HeldJob struct {
 	Name    string
 	Attempt string
 	// Run is the attempt's run, as the Job's run-id label names it
 	// (recipe.RunLabel); empty when the Job carries none.
 	Run string
-	// Intent is the Run intent the worker created the Job for.
+	// Intent is the intent the worker holds the Job for: the Run it created it
+	// for, or the Claim it adopted it for.
 	Intent           uint64
 	CreatedAt        time.Time
 	StartTimeout     time.Duration

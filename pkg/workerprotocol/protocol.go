@@ -33,13 +33,13 @@ import (
 // the worker reports the last result of each of its checks (CheckResults'
 // results), a check its settings switch off marked as off (CheckResult's off),
 // and runs them again when execution-controller asks (RunChecks); and every
-// Progress, and the Exit once more, carries what the worker saw of the attempt
-// in Kubernetes (AttemptTelemetry: when its Job was created and when its pod
-// had a machine, and the names of the pod and the machine), its moments in
-// continuo's server time, which the worker works out with a clock offset that
-// leaves the network's delay out: each heartbeat of execution-controller
-// answers the worker's last Hello or Heartbeat with the times that takes, the
-// first of them in Welcome. It
+// Progress of an attempt the worker follows, and its Exit once more, carries
+// what the worker saw of the attempt in Kubernetes (AttemptTelemetry: when its
+// Job was created and when its pod had a machine, and the names of the pod and
+// the machine), its moments in continuo's server time, which the worker works
+// out with a clock offset that leaves the network's delay out: each heartbeat
+// of execution-controller answers the worker's last Hello or Heartbeat with
+// the times that takes, the first of them in Welcome. It
 // refuses a worker that speaks only version 1 (which acts on no intent),
 // version 2 (which sends no snapshot), version 3 (which does not act on
 // StopRun, so a cancelled run's Jobs would keep running), version 4 (which
@@ -84,7 +84,8 @@ const ProtocolVersion uint32 = 17
 const RecipeVersion = recipe.Version
 
 // HeartbeatInterval is how often each side sends a Heartbeat on the control
-// stream once Welcome has been sent.
+// stream once Welcome has been sent; execution-controller sends one more at
+// once for each of the worker's.
 const HeartbeatInterval = 15 * time.Second
 
 // MissedHeartbeats is how many heartbeat intervals without any message from

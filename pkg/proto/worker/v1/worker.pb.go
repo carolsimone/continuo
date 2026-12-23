@@ -432,8 +432,8 @@ type FromWorker_Hello struct {
 }
 
 type FromWorker_Progress struct {
-	// What the worker did for an attempt: it acted on its Run, or one of its
-	// containers started.
+	// What the worker knows of an attempt: the intent it acted on for it, and
+	// what it saw of it in Kubernetes.
 	Progress *Progress `protobuf:"bytes,3,opt,name=progress,proto3,oneof"`
 }
 
@@ -2672,8 +2672,9 @@ type Exit struct {
 	LastLines string `protobuf:"bytes,11,opt,name=last_lines,json=lastLines,proto3" json:"last_lines,omitempty"`
 	// True when the Job reported success.
 	JobSucceeded bool `protobuf:"varint,12,opt,name=job_succeeded,json=jobSucceeded,proto3" json:"job_succeeded,omitempty"`
-	// The number of the intent the record answers: the Run, or the Claim or
-	// the StopRun of an attempt the worker holds nothing of.
+	// The number of the intent the record answers: the Run, the Claim the worker
+	// adopted the attempt's Job for, or the Claim or the StopRun of an attempt
+	// the worker holds nothing of.
 	Intent uint64 `protobuf:"varint,13,opt,name=intent,proto3" json:"intent,omitempty"`
 	// The worker's "done up to", set on a record that has no Job to be noted on
 	// (a Run that got none, or an unknown attempt's Claim or StopRun), so

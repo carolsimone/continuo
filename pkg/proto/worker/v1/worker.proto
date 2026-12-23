@@ -117,8 +117,8 @@ message FromWorker {
   uint32 protocol = 1;
   oneof body {
     Hello hello = 2;
-    // What the worker did for an attempt: it acted on its Run, or one of its
-    // containers started.
+    // What the worker knows of an attempt: the intent it acted on for it, and
+    // what it saw of it in Kubernetes.
     Progress progress = 3;
     // The last message of the worker's snapshot.
     SnapshotDone snapshot_done = 4;
@@ -581,8 +581,9 @@ message Exit {
   string last_lines = 11;
   // True when the Job reported success.
   bool job_succeeded = 12;
-  // The number of the intent the record answers: the Run, or the Claim or
-  // the StopRun of an attempt the worker holds nothing of.
+  // The number of the intent the record answers: the Run, the Claim the worker
+  // adopted the attempt's Job for, or the Claim or the StopRun of an attempt
+  // the worker holds nothing of.
   uint64 intent = 13;
   // The worker's "done up to", set on a record that has no Job to be noted on
   // (a Run that got none, or an unknown attempt's Claim or StopRun), so

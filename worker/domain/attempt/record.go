@@ -19,8 +19,9 @@ import (
 // answers that it stored it.
 type Record struct {
 	Attempt string
-	// Intent is the number of the intent the record answers: the Run, or the
-	// Claim of an attempt the worker holds nothing of.
+	// Intent is the number of the intent the record answers: the Run, the Claim
+	// the worker adopted the attempt's Job for, or the Claim or the StopRun of
+	// an attempt the worker holds nothing of.
 	Intent uint64
 	// DoneUpTo is the worker's "done up to", set on a record that has no Job
 	// to be noted on (a Run that got none, or an unknown attempt's Claim), so

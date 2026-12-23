@@ -66,17 +66,18 @@ func TestSeenTakesKubernetesTimeForAMachineTheWatchShowedLate(t *testing.T) {
 }
 
 // A worker that restarted holds Kubernetes' time of the Job's creation, so it has
-// no wait of its own to compare. While its clock agrees with Kubernetes' the
-// watch's time stands; when its clock is ahead, here by an hour, or behind, here
-// by 5 seconds, it tells both moments by Kubernetes' clock, never one by each.
-func TestSeenTellsNoMomentsOfTwoClocksAfterARestart(t *testing.T) {
+// no wait of its own to compare. A clock of its own that is ahead, here by an
+// hour, looks like a late watch to it, and it takes Kubernetes' time. A clock that
+// is behind, here by 5 seconds, looks like no delay: the watch's time stands,
+// which the worker's clock offset turns into the right server time.
+func TestSeenAfterARestartTakesKubernetesTimeOnlyForALateMachine(t *testing.T) {
 	restarted := attempt.Telemetry{JobCreatedAt: k8sCreated}
 	sameClock := k8sPlaced.Add(480 * time.Millisecond)
 
 	for _, c := range []struct{ shown, want time.Time }{
 		{shown: sameClock, want: sameClock},
 		{shown: placed, want: k8sPlaced},
-		{shown: sameClock.Add(-5 * time.Second), want: k8sPlaced},
+		{shown: sameClock.Add(-5 * time.Second), want: sameClock.Add(-5 * time.Second)},
 	} {
 		known := restarted.Seen(
 			podsOf(attempt.Pod{Name: "job-1-x", MachineName: "machine-1", HasMachineAt: c.shown, ScheduledAt: k8sPlaced}), k8sCreated)

@@ -67,10 +67,10 @@ type Steps struct {
 	Links filelink.Signer
 }
 
-// The worker's notes on a Job: the attempt it runs, the Run intent the
-// worker created it for, the recipe's time limits, what the worker judged
-// before it deleted the Job to end the attempt, the sealed exit record and
-// when execution-controller stored it.
+// The worker's notes on a Job: the attempt it runs, the intent the worker holds
+// it for (the Run it created it for, or the Claim it adopted it for), the
+// recipe's time limits, what the worker judged before it deleted the Job to end
+// the attempt, the sealed exit record and when execution-controller stored it.
 const (
 	annotationAttempt          = "continuo-worker/attempt"
 	annotationIntent           = "continuo-worker/intent"

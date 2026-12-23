@@ -40,10 +40,11 @@ type CheckResults struct {
 	Results          []checks.Result
 }
 
-// Heartbeat is sent by each side every heartbeat interval;
-// execution-controller's first one comes in Welcome. SentAt is when it left
-// its sender, on the worker's clock from the worker and on the database's
-// clock from execution-controller.
+// Heartbeat is sent by each side every heartbeat interval, and by
+// execution-controller once more, at once, for each of the worker's.
+// execution-controller's first one comes in Welcome. SentAt is when it left its
+// sender, on the worker's clock from the worker and on the database's clock from
+// execution-controller.
 type Heartbeat struct {
 	SentAt            time.Time
 	RunningJobs       uint32
