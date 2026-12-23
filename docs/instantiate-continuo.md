@@ -116,7 +116,7 @@ EOF
 
 # continuo itself, from the published chart
 helm install continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.26.0 -n continuo --create-namespace
+  --version 0.27.0 -n continuo --create-namespace
 
 # Wait for everything to come up (5-10 minutes on a first install)
 kubectl -n continuo get pods -w
@@ -174,14 +174,14 @@ It needs an LLM API key; until one is set the panel answers with a
 provider error (`x-api-key header is required`).
 
 Set the key and restart agent-chat. This command, like every `helm upgrade --reuse-values` in this guide, is for an
-install already on chart 0.26.0. An install on an earlier chart upgrades first,
-by the [0.26.0 upgrade steps](../deploy/continuo/CHANGELOG.md#0260---2026-12-21):
-`--reuse-values` would carry the earlier chart's defaults, which 0.26.0
+install already on chart 0.27.0. An install on an earlier chart upgrades first,
+by the [0.27.0 upgrade steps](../deploy/continuo/CHANGELOG.md#0270---2026-12-23):
+`--reuse-values` would carry the earlier chart's defaults, which 0.27.0
 refuses.
 
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.26.0 -n continuo --reuse-values \
+  --version 0.27.0 -n continuo --reuse-values \
   --set llm.apiKey='<your-api-key>'
 
 kubectl -n continuo rollout restart deploy/agent-chat

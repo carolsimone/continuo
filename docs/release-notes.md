@@ -17,6 +17,19 @@ app changes can still be a `PATCH`.
 
 ---
 
+## 0.27.0 · 2026-12-23 · `MINOR`
+
+**TL;DR**
+
+- **A Job starts its work sooner.** The step that copies a Job's files into its pod waited up to 3 seconds for the cluster's network. In continuo's own benchmark it fell from 1.35 s to 0.10 s for small nodes, and from 1.83 s to 0.53 s with a 47.6 MB parse cache.
+- **A node's time is its median.** One very slow run no longer hides the usual time.
+- The default validation image is continuo-python-runtime v0.22.0.
+- From 0.26.0 you must act in two cases only. A script that reads `avg_duration_sec` must read `median_duration_sec`. An upgrade must not use `--reuse-values`: use your own values file, or `--reset-then-reuse-values`. The [upgrade steps](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0270---2026-12-23) say why.
+- On 0.25.0 or earlier, follow the [upgrade steps of 0.26.0](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0260---2026-12-21) first.
+- No values key changes.
+
+[Changelog](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0270---2026-12-23) · [Release](https://github.com/carolsimone/continuo/releases/tag/v0.27.0)
+
 ## 0.26.0 · 2026-12-21 · `MAJOR`
 
 **TL;DR**
