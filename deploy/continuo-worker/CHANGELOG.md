@@ -10,6 +10,14 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-23
+
+**TL;DR**
+
+- A Job starts its work sooner. In continuo's own benchmark, with the worker beside its control plane, the step that copies a Job's files into its pod fell from 1.35 s to 0.10 s for small nodes, and from 1.83 s to 0.53 s with a 47.6 MB parse cache.
+- Upgrade the worker together with its control plane, as before.
+- No values change is needed.
+
 ### Changed
 
 - A Job that reads a file starts its main container sooner. The worker's `stage-in` step tries a blocked connection to the worker's file port again after 100 milliseconds instead of after 1 second and then 2, gives a silent network at most 500 milliseconds to open a connection (doubled each time, up to 5 seconds) and gives up on a file after 15 seconds without a connection; the `stage-out` step does the same. A new pod's first connections are blocked until the cluster's network knows the pod's address, which Kubernetes before 1.36 publishes only once the first container runs, so `stage-in` now runs right after `mask-setup` instead of before it. A Job whose required input is missing fails about a second later than before. No value changes. Same as the chart `continuo`. PATCH.
