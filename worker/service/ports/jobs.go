@@ -73,9 +73,9 @@ type Jobs interface {
 	Changes() <-chan string
 }
 
-// JobLister lists the Jobs the worker created.
+// JobLister lists the Jobs the worker created or adopted.
 type JobLister interface {
-	// List returns every Job the worker created, with its notes.
+	// List returns every Job the worker created or adopted, with its notes.
 	List(ctx context.Context) ([]HeldJob, error)
 }
 

@@ -24,8 +24,8 @@ type Record struct {
 	// an attempt the worker holds nothing of.
 	Intent uint64
 	// DoneUpTo is the worker's "done up to", set on a record that has no Job
-	// to be noted on (a Run that got none, or an unknown attempt's Claim), so
-	// execution-controller saves it with the record.
+	// to be noted on (a Run that got none, or an unknown attempt's Claim or
+	// StopRun), so execution-controller saves it with the record.
 	DoneUpTo uint64
 	Ending   pkgmodel.WorkerEnding
 	// Refusal is why the worker refused the Run, or a required input of its

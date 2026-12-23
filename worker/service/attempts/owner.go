@@ -236,9 +236,9 @@ func heldOf(j ports.HeldJob) *held {
 }
 
 // unstored is an exit record waiting to be stored; job is the Job it is
-// sealed on, empty for a record with no Job (a Run that got none, or a Claim
-// of an attempt the worker holds nothing of), and telemetry what the worker
-// knows of its attempt in Kubernetes, the moments on the worker's clock.
+// sealed on, empty for a record with no Job (a Run that got none, or a Claim or
+// a StopRun of an attempt the worker holds nothing of), and telemetry what the
+// worker knows of its attempt in Kubernetes, the moments on the worker's clock.
 type unstored struct {
 	record    attempt.Record
 	job       string
@@ -384,8 +384,8 @@ type noRefusals struct{}
 
 func (noRefusals) Refused(pkgmodel.WorkerRefusal) {}
 
-// Restore reads the Jobs the worker created: a Job whose exit record is
-// sealed and not stored has it sent again, and one with no record is
+// Restore reads the Jobs the worker created or adopted: a Job whose exit
+// record is sealed and not stored has it sent again, and one with no record is
 // followed again, with what the worker judged of it before it was deleted.
 func (o *Owner) Restore(ctx context.Context) error {
 	jobs, err := o.jobs.List(ctx)
@@ -1030,7 +1030,7 @@ func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 	}
 	judged, seenStarted := h.judged, h.seenStarted
 	o.mu.Unlock()
-	// One time for the whole check, so the attempt is judged to end only on
+	// One time for both judgements, so the attempt is judged to end only on
 	// what the live read shows, never on a later look at the copy.
 	now := o.now()
 	obs, err := o.observe(ctx, h, o.jobs.Observe)

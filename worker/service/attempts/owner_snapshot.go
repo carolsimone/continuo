@@ -11,10 +11,10 @@ import (
 // marked as snapshot, with all the worker knows of the attempt it follows
 // (progressOf), and the exit record sealed for it when execution-controller has
 // not stored it, which tells the rest; an attempt with no Job (a Run that got
-// none, an attempt whose Job vanished, or a Claim's unknown attempt) is listed
-// by a progress that names no accepted intent, since the worker does not tell
-// which of the two it is. SnapshotDone ends the list. What the snapshot tells
-// of an attempt is not told again until more is known of it.
+// none, an attempt whose Job vanished, or an unknown attempt of a Claim or a
+// StopRun) is listed by a progress that names no accepted intent, since the
+// worker does not tell which of these it is. SnapshotDone ends the list. What
+// the snapshot tells of an attempt is not told again until more is known of it.
 // It is built in one critical section, so an attempt the worker acts on or
 // ends meanwhile is either wholly in it or wholly after it (each is
 // registered before its message is queued), and it never goes through the

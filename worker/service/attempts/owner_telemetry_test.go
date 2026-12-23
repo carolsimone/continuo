@@ -152,6 +152,45 @@ func TestAPodThatWaitsForAMachineIsNamedAtTheNextCheck(t *testing.T) {
 	r.nothingFor(t, 50*time.Millisecond)
 }
 
+// placedWithNoTime is a Job whose pod has a machine while nothing says since
+// when: the pod got it without the scheduler, and the watch has yet to show it.
+func placedWithNoTime() attempt.Observation {
+	obs := waiting()
+	obs.Pods[0].MachineName = "machine-1"
+	return obs
+}
+
+// A machine nothing says the time of yet is not told at once: the time most
+// often follows within moments, and one Progress then tells both.
+func TestAMachineIsToldTogetherWithItsTime(t *testing.T) {
+	r := startWith(t, newFakeJobs(), attempts.Config{Check: time.Hour}, attempts.WithClock(threeSecondsAhead()))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	created := r.next(t).Progress.Telemetry.JobCreatedAt
+	r.jobs.set("job-1", placedWithNoTime(), "")
+	r.nothingFor(t, 50*time.Millisecond)
+
+	r.jobs.set("job-1", onMachine(waiting(), "machine-1", workerPlaced), "")
+
+	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placedOnTheDB, PodName: "job-1-0", MachineName: "machine-1"},
+		r.next(t).Progress.Telemetry)
+}
+
+// A machine nothing says the time of is told at the next periodic check, once,
+// and its time as soon as a read gives one.
+func TestAMachineWithNoTimeIsToldAtTheNextCheck(t *testing.T) {
+	r := startWith(t, newFakeJobs(), attempts.Config{}, attempts.WithClock(threeSecondsAhead()))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	want := attempt.Telemetry{JobCreatedAt: r.next(t).Progress.Telemetry.JobCreatedAt, PodName: "job-1-0", MachineName: "machine-1"}
+	r.jobs.set("job-1", placedWithNoTime(), "")
+
+	assert.Equal(t, want, r.next(t).Progress.Telemetry)
+	r.nothingFor(t, 50*time.Millisecond)
+
+	r.jobs.set("job-1", onMachine(waiting(), "machine-1", workerPlaced), "")
+	want.PodHasMachineAt = placedOnTheDB
+	assert.Equal(t, want, r.next(t).Progress.Telemetry)
+}
+
 // The exit record of an attempt that ended before its pod got a machine names
 // the pod, which no Progress told.
 func TestTheRecordOfAnAttemptThatGotNoMachineNamesItsPod(t *testing.T) {
@@ -206,6 +245,33 @@ func TestAStopThatWaitsTellsThePodsMachine(t *testing.T) {
 	jobs.setQuietly("job-1", placed)
 	require.Eventually(t, func() bool { return r.owner.Snapshot()[0].Progress.Telemetry.MachineName != "" }, 5*time.Second, time.Millisecond,
 		"the stop saw the machine")
+
+	jobs.set("job-1", attempt.Observation{}, "")
+
+	assert.Equal(t, attempt.Telemetry{PodName: "job-1-0", MachineName: "machine-1"}, r.nextExit(t).Telemetry)
+}
+
+// While a stop waits, the watch can show the Job being deleted before it shows
+// the Job's pod at all: the attempt looks ended, and only the live read made
+// before the stop goes on shows the pod and its machine. The exit record tells
+// them.
+func TestTheReadBeforeAStopGoesOnTellsThePodsMachine(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.podsOutliveDelete = true
+	r := startWith(t, jobs, attempts.Config{Check: time.Hour})
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	jobs.set("job-1", waiting(), "")
+	r.checkShowed(t, "a-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 })
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+	r.checkShowed(t, "a-1", func(o attempt.Observation) bool { return o.JobDeleting })
+	placed := onMachine(waiting(), "machine-1", workerPlaced)
+	placed.JobDeleting = true
+	jobs.mu.Lock()
+	jobs.jobs["job-1"].live, jobs.jobs["job-1"].copied = placed, attempt.Observation{JobPresent: true, JobDeleting: true}
+	jobs.mu.Unlock()
+	require.Eventually(t, func() bool { return r.owner.Snapshot()[0].Progress.Telemetry.MachineName != "" }, 5*time.Second, time.Millisecond,
+		"the stop read the machine live")
 
 	jobs.set("job-1", attempt.Observation{}, "")
 

@@ -36,7 +36,7 @@ const lateAfter = 2 * time.Second
 // attempt's pod; created is when Kubernetes says it created the attempt's Job.
 // The pod's name, its machine and since when it has it are always of one pod:
 // the first the worker saw with a machine or, until one has a machine, the first
-// it saw. What t knows stands.
+// it saw. What t knows of a pod with a machine stands.
 func (t Telemetry) Seen(obs Observation, created, now time.Time) Telemetry {
 	for _, p := range obs.Pods {
 		if t.MachineName == "" && (p.MachineName != "" || t.PodName == "") {

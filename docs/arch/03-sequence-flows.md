@@ -1927,7 +1927,7 @@ sequenceDiagram
 Step by step:
 
 1. A worker pod that replaced an earlier one lists its Jobs by their labels and reads the notes on them (the intent, the judgement, the sealed exit record), follows the Jobs without a record again, and learns its "done up to" from Welcome.
-   It did not see those Jobs created nor their pods get a machine, so it tells the times Kubernetes gives, in whole seconds; execution-controller keeps the moment the earlier pod told when it holds one.
+   It missed when those Jobs were created, and when a pod that already has a machine got it, so it tells the times Kubernetes gives for these, in whole seconds; execution-controller keeps the moment the earlier pod told when it holds one.
 2. After Welcome the worker sends its snapshot: for each attempt it holds, in the order of the attempt ids, a Progress with `snapshot` set (the Run or the Claim it acted on and, while it follows the attempt, all it knows of it: when its Job was created, its pod, when the pod got a machine and which, and when its main container started) and, when the attempt's record is sealed and execution-controller has not stored it, the Exit; then SnapshotDone.
    The snapshot is built in one critical section and sent before anything else, whatever its size.
 3. execution-controller handles each Progress and Exit as it arrives.
