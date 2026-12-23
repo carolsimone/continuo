@@ -209,7 +209,7 @@ services:
       # tests/e2e/provision-k8s-test-env.sh wrote them into .env
       # (registry_compose_env), and by tag when neither has run (the worker
       # then refuses every Job that runs one of them, image_without_digest).
-      - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.21.0}
+      - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.22.0}
       - S3_SIDECAR_IMAGE=${S3_SIDECAR_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-s3-sidecar:latest}
       # The image a Job's mask-setup init container copies mask and
       # continuo-dbt from.
@@ -701,12 +701,12 @@ services:
       # written into .env (registry_compose_env), as execution-controller
       # names them.
       - CONTINUO_DBT_IMAGE=${CONTINUO_DBT_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-dbt:latest}
-      - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.21.0}
+      - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.22.0}
       # The validation runtime the start-up checks run (the images check
       # pulls it, the warehouse check signs in with it), and the warehouse
       # engine they check: the local stack's Postgres, as
       # execution-controller's WAREHOUSE_ENGINE says.
-      - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.21.0}
+      - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.22.0}
       - WAREHOUSE_ENGINE=postgres
       # Every image a Job runs here lies in the local registry.
       - WORKER_ALLOWED_IMAGES=localhost:5001

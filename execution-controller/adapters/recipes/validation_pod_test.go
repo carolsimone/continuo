@@ -214,7 +214,7 @@ func TestValidationPod_StagesTheNodesCompiledSQLForTheRuntime(t *testing.T) {
 		assert.Equal(t, p.CandidateArtifactURI, plan.files["candidate"].Location, op)
 
 		main := containerNamed(t, r, "dbt-job")
-		assert.Equal(t, "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.21.0", main.Image, op)
+		assert.Equal(t, "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.22.0", main.Image, op)
 		env := envMap(main.Env)
 		assert.Equal(t, "/candidate/compiled.sql", env["CANDIDATE_SQL_PATH"], op)
 		assert.JSONEq(t, `[["analytics","stg_orders"]]`, env["CANDIDATE_TABLES"], op)

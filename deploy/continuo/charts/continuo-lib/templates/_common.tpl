@@ -134,7 +134,7 @@ app.kubernetes.io/name: {{ .name }}
 {{- fail (printf "validation.imageTag=%q predates the check_seed op (added in v0.20.0): a release check builds a changed seed's candidate table with no rows and runs the seed's check, which confirms the table holds no row and checks each value of the seed's CSV against its column's type, and this runner knows no such op, so every release check of a changed seed would fail. Re-pin validation.imageTag to \"v0.20.0\" or later, or drop the override to track the chart's default." $tag) -}}
 {{- end -}}
 {{- else -}}
-{{- $tag = "v0.21.0" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
+{{- $tag = "v0.22.0" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
 {{- end -}}
 {{- include "continuo.pinnedImage" (dict "root" . "name" (printf "python-runtime-%s" $eng) "tag" $tag) -}}
 {{- end -}}

@@ -18,18 +18,21 @@ shipped in those.
 
 - A Job starts its work sooner. In continuo's own benchmark the step that copies a Job's files into its pod fell from 1.35 s to 0.10 s for small nodes, and from 1.83 s to 0.53 s with a 47.6 MB parse cache.
 - The time shown for a node is now its median, not its average, so one very slow run does not hide the usual time.
-- You must act only if a script of yours reads `avg_duration_sec`: the field is now `median_duration_sec` (see Breaking).
-- No values change is needed.
+- The default validation image is continuo-python-runtime v0.22.0.
+- You must act if a script of yours reads `avg_duration_sec` (the field is now `median_duration_sec`), or if you upgrade with `--reuse-values` (see the upgrade steps).
+- No values key changes.
 
 ### Upgrade steps
 
 1. **On 0.25.0 or earlier:** the upgrade steps of 0.26.0 (below) apply to this version too. Follow them first.
 2. **If a script reads `avg_duration_sec`** from `continuo node list` or `GET /api/nodes`, change it to `median_duration_sec` when you upgrade.
+3. **Upgrade with your own values file, or with `--reset-then-reuse-values`** (Helm 3.14 or later), not with `--reuse-values`. `--reuse-values` keeps the old default `validation.imageTag: v0.21.0`, and a published chart refuses a tag without a digest that is not its own default: `names the validation image … by tag alone`. If your values file sets `validation.imageTag`, remove the line, or add the image's digest to the tag (`<tag>@sha256:<digest>`).
 
 ### Changed
 
 - A Job that reads a file starts its main container sooner. The worker's `stage-in` step tries a blocked connection to the worker's file port again after 100 milliseconds instead of after 1 second and then 2, gives a silent network at most 500 milliseconds to open a connection (doubled each time, up to 5 seconds) and gives up on a file after 15 seconds without a connection; the `stage-out` step does the same. A new pod's first connections are blocked until the cluster's network knows the pod's address, which Kubernetes before 1.36 publishes only once the first container runs, so `stage-in` now runs right after `mask-setup` instead of before it. A Job whose required input is missing fails about a second later than before. No value changes. PATCH.
 - The median replaces the average wherever continuo shows how long a node takes, so one very slow run does not hide the usual time. The home Nodes tab shows each node's median and p95, the node page shows the median of the node's last 10 runs, and `continuo node list` prints the column `MEDIAN_SEC`. No value changes. PATCH.
+- The default validation image is `v0.22.0` (`validation.imageTag`, was `v0.21.0`), and agent-remediation packs a fix's Python contracts with `continuo-python-runtime` 0.22.0. Runtime 0.22.0 can write one telemetry span per warehouse query of a Python node; this version of continuo does not ask for them, so nothing is written. Projects need no change, and the floor stays `v0.20.0`. MINOR.
 
 ### Breaking
 
