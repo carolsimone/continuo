@@ -271,8 +271,8 @@ bash scripts/worker-pki.sh apply compose/worker-pki default "${E2E_SECOND_TENANT
 }
 
 # The ServiceAccount every Job pod runs under (JOB_SERVICE_ACCOUNT): no
-# permission, no token mounted. A Job whose ServiceAccount is missing gets no
-# pod, so its attempt ends at the start timeout.
+# permission, no token for the Kubernetes API. A Job whose ServiceAccount is
+# missing gets no pod, so its attempt ends at the start timeout.
 echo "Creating the Job ServiceAccount..."
 kubectl apply -n default -f tests/e2e/k8s/job-service-account.yaml || {
   echo "Error: failed to create the Job ServiceAccount"; exit 1

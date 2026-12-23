@@ -1,11 +1,12 @@
-"""The Job ServiceAccount holds no Kubernetes permission and mounts no token.
+"""The Job ServiceAccount holds no Kubernetes permission and mounts no token for
+the Kubernetes API.
 
 Every Job pod runs under one ServiceAccount, which the worker names in each
 Job it creates: the one the shared ConfigMap names in JOB_SERVICE_ACCOUNT.
 The chart must render that ServiceAccount with automountServiceAccountToken
 false, and no RoleBinding or ClusterRoleBinding may name it, so a Job pod
-running a team's code has no Kubernetes token and no permission to use one
-with.
+running a team's code has no token for the Kubernetes API and no permission to
+use one with.
 
 Usage: assert-job-service-account.py <rendered-manifest.yaml> <name> [<pull secret>...]
 The pull secrets, when given, are the imagePullSecrets the ServiceAccount must
@@ -60,7 +61,7 @@ def main() -> int:
         logger.error("FAIL: %s", failure)
     if failures:
         return 1
-    logger.info("ok: Job ServiceAccount %s holds no permission and mounts no token", name)
+    logger.info("ok: Job ServiceAccount %s holds no permission and mounts no token for the Kubernetes API", name)
     return 0
 
 

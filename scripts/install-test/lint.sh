@@ -218,7 +218,7 @@ uv run --project scripts scripts/install-test/assert-recreate.py "${tmp}/default
 # imagePullSecrets unless execution.jobServiceAccount.imagePullSecrets replaces
 # them. Stored values that predate the key (an upgrade with --reuse-values)
 # still name the account the chart creates.
-echo "--- the Job ServiceAccount holds no permission and mounts no token"
+echo "--- the Job ServiceAccount holds no permission and mounts no token for the Kubernetes API"
 for entry in "${renders[@]}"; do
   uv run --project scripts scripts/install-test/assert-job-service-account.py "${tmp}/${entry%%:*}.yaml" continuo-job
 done

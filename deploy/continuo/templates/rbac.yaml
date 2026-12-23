@@ -11,7 +11,7 @@
   pod runs under, which the worker names in each Job it creates. It gets no
   Role and no RoleBinding, so it holds no Kubernetes permission, and its token
   is not mounted (automountServiceAccountToken: false); every Job the worker
-  creates says the same, so no Job pod holds a Kubernetes token.
+  creates says the same, so no Job pod holds a token for the Kubernetes API.
 */ -}}
 ---
 {{ include "continuo.objects.jobServiceAccount" . }}

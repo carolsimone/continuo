@@ -306,7 +306,8 @@ func (r Recipe) Main() Container {
 // Check returns why the worker cannot follow r, or nil when it can: another
 // format version, a Job without a name, a start timeout or a deadline, a
 // label the worker sets itself, a scratch folder named twice or named as the
-// worker's Secret volumes (SecretVolumePrefix), no main
+// worker's Secret volumes (SecretVolumePrefix) or as its pod token volume
+// (PodTokenVolume), no main
 // container or one that is not last, two containers of one name, a container
 // without a name or an image, or named as a container the worker adds
 // (StageInContainer, StageOutContainer), a profile not in Profiles, a secret
@@ -314,9 +315,9 @@ func (r Recipe) Main() Container {
 // continuo-api-<name> name, a Secret on any other role, a role twice in one
 // container, a container with a role on a Job of no project, a value named
 // MaskPatternsEnv, which the worker sets itself, a mount of a scratch folder
-// r does not name, at a path that is not absolute or at or under
-// SecretsRoot, where the worker mounts the Secrets mask reads, or a file
-// (File) with an id that is
+// r does not name, at a path that is not absolute, or at or under
+// SecretsRoot, where the worker mounts the Secrets mask reads, or the folder of
+// PodTokenFile, where it mounts the pod token, or a file (File) with an id that is
 // no plain word or that another file has, in a scratch folder r does not
 // name, with a name that is no plain file name, at the place of another
 // file, or with a cache key that is too long or on an output.
@@ -346,6 +347,9 @@ func (r Recipe) Check() error {
 		}
 		if strings.HasPrefix(s, SecretVolumePrefix) {
 			problems = append(problems, fmt.Errorf("the scratch folder %q is named as the worker's Secret volumes", s))
+		}
+		if s == PodTokenVolume {
+			problems = append(problems, fmt.Errorf("the scratch folder %q is named as the worker's pod token volume", s))
 		}
 		scratch[s] = true
 	}
@@ -460,8 +464,11 @@ func (c Container) check(scratch, names map[string]bool) []error {
 		if !path.IsAbs(m.Path) {
 			problems = append(problems, fmt.Errorf("container %q mounts %q at %q, not an absolute path", c.Name, m.Scratch, m.Path))
 		}
-		if p := path.Clean(m.Path); p == SecretsRoot || strings.HasPrefix(p, SecretsRoot+"/") {
+		if within(m.Path, SecretsRoot) {
 			problems = append(problems, fmt.Errorf("container %q mounts %q at %q, where the worker mounts the Secrets mask reads", c.Name, m.Scratch, m.Path))
+		}
+		if within(m.Path, path.Dir(PodTokenFile)) {
+			problems = append(problems, fmt.Errorf("container %q mounts %q at %q, where the worker mounts the pod token", c.Name, m.Scratch, m.Path))
 		}
 	}
 	for _, e := range c.Env {
@@ -470,4 +477,10 @@ func (c Container) check(scratch, names map[string]bool) []error {
 		}
 	}
 	return problems
+}
+
+// within reports whether the path p is folder or lies under it.
+func within(p, folder string) bool {
+	p = path.Clean(p)
+	return p == folder || strings.HasPrefix(p, folder+"/")
 }

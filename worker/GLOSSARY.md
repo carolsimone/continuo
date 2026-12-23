@@ -41,7 +41,7 @@ The tenant's own list, in a ConfigMap of its cluster that continuo's side cannot
 _Avoid_: policy (alone: the network policy and the admission policy are other things), rules file, customer rules, allow list (alone), allow list file
 
 **Admission policy**:
-Rules that Kubernetes itself checks on every Job created in the worker's namespace, whoever creates it: the chart's ValidatingAdmissionPolicy, which repeats the worker's rules that a Job shows by itself (the Job ServiceAccount with no token, the Restricted settings, only scratch folders and the Secrets of the Job's own project, a deadline of at least a second and at most the maximum, images by digest from the allowed repositories), and refuses any later change to a Job's pod template or deadline. A worker that is broken, or broken into, still cannot create a Job outside them.
+Rules that Kubernetes itself checks on every Job created in the worker's namespace, whoever creates it: the chart's ValidatingAdmissionPolicy, which repeats the worker's rules that a Job shows by itself (the Job ServiceAccount with no token for the Kubernetes API, the Restricted settings, only scratch folders, the Secrets of the Job's own project and the pod token in the main container, a deadline of at least a second and at most the maximum, images by digest from the allowed repositories), and refuses any later change to a Job's pod template or deadline. A worker that is broken, or broken into, still cannot create a Job outside them.
 _Avoid_: policy (alone), webhook, policy file (the tenant's own list)
 
 **Local record**:

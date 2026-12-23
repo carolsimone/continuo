@@ -174,8 +174,8 @@ deploy_worker() {
     }
 
     # Every Job pod runs under this ServiceAccount (JOB_SERVICE_ACCOUNT), which
-    # holds no permission and mounts no token; a Job whose ServiceAccount is
-    # missing gets no pod.
+    # holds no permission and mounts no token for the Kubernetes API; a Job
+    # whose ServiceAccount is missing gets no pod.
     kubectl apply -n "${ns}" -f job-service-account.yaml || {
         log_error "Failed to apply the Job ServiceAccount in ${ns}"
         exit 1

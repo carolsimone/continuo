@@ -55,10 +55,6 @@ const chartRelease = "continuo"
 // (worker.recipes.maxDeadlineSeconds).
 const longestDeadline = 612000
 
-// goldenImages are continuo's images the check Jobs run, as the golden
-// settings name them: by digest, under continuo's own repository.
-var goldenImages = checks.Images{Worker: goldenImage, ContinuoDbt: goldenContinuoDbt, Validation: goldenRuntime}
-
 // policyValues are the chart values the tests render the admission policy
 // with: those that give the worker the golden settings (goldenSettings).
 // continuo's own repository is ghcr.io/carolsimone, the team image prefix the
@@ -292,6 +288,37 @@ func mainContainer(job *batchv1.Job) *corev1.Container {
 // digest is a sha256 digest for an image reference.
 const digest = "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
 
+// notAdmitted is how the admission policy refuses a volume of a kind it does
+// not admit, followed by the volume's name.
+const notAdmitted = "neither an emptyDir with a sizeLimit, nor a Secret, nor the pod token: "
+
+// workerAudience is the audience of the pod token, continuo's worker, and
+// kubernetesAudience the one of a token for the Kubernetes API: its issuer.
+const (
+	workerAudience     = "continuo-worker"
+	kubernetesAudience = "https://kubernetes.default.svc.cluster.local"
+)
+
+// tokenFor is the source of a projected volume that holds a ServiceAccount
+// token for audience. A token with no audience is one for the Kubernetes API.
+func tokenFor(audience string) corev1.VolumeProjection {
+	return corev1.VolumeProjection{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: audience, Path: "token"}}
+}
+
+// projectedConfigMap is the source of a projected volume that holds a
+// ConfigMap.
+var projectedConfigMap = corev1.VolumeProjection{ConfigMap: &corev1.ConfigMapProjection{
+	LocalObjectReference: corev1.LocalObjectReference{Name: "continuo-config"}}}
+
+// mountProjected gives the Job's main container a projected volume named
+// projected, with sources.
+func mountProjected(job *batchv1.Job, sources ...corev1.VolumeProjection) {
+	spec := &job.Spec.Template.Spec
+	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: "projected", VolumeSource: corev1.VolumeSource{
+		Projected: &corev1.ProjectedVolumeSource{Sources: sources}}})
+	mainContainer(job).VolumeMounts = append(mainContainer(job).VolumeMounts, corev1.VolumeMount{Name: "projected", MountPath: "/var/run/projected"})
+}
+
 // The chart's admission policy refuses a Job that breaks one of the worker's
 // rules, naming the rule, whoever creates it: the worker's ServiceAccount, or
 // an admin who creates the Job by hand.
@@ -309,11 +336,38 @@ func TestTheAdmissionPolicyRefusesAJobThatBreaksARuleWhoeverCreatesIt(t *testing
 			mount := true
 			j.Spec.Template.Spec.AutomountServiceAccountToken = &mount
 		}},
-		{"a projected ServiceAccount token volume", "neither an emptyDir with a sizeLimit nor a Secret: token", func(j *batchv1.Job) {
-			j.Spec.Template.Spec.Volumes = append(j.Spec.Template.Spec.Volumes, corev1.Volume{Name: "token", VolumeSource: corev1.VolumeSource{
-				Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
-					{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}}}}}})
-			mainContainer(j).VolumeMounts = append(mainContainer(j).VolumeMounts, corev1.VolumeMount{Name: "token", MountPath: "/var/run/token"})
+		{"a token for the Kubernetes API, which a token with no audience is", notAdmitted + "projected", func(j *batchv1.Job) {
+			mountProjected(j, tokenFor(""))
+		}},
+		{"a token for the Kubernetes API, by its own audience", notAdmitted + "projected", func(j *batchv1.Job) {
+			mountProjected(j, tokenFor(kubernetesAudience))
+		}},
+		{"a token for another service", notAdmitted + "projected", func(j *batchv1.Job) {
+			mountProjected(j, tokenFor("vault"))
+		}},
+		{"a projected Secret", notAdmitted + "projected", func(j *batchv1.Job) {
+			mountProjected(j, corev1.VolumeProjection{Secret: &corev1.SecretProjection{LocalObjectReference: corev1.LocalObjectReference{Name: "warehouse-sales"}}})
+		}},
+		{"a projected ConfigMap", notAdmitted + "projected", func(j *batchv1.Job) {
+			mountProjected(j, projectedConfigMap)
+		}},
+		{"a projected volume with no source", notAdmitted + "projected", func(j *batchv1.Job) {
+			mountProjected(j)
+		}},
+		{"the worker's token beside another source", notAdmitted + "projected", func(j *batchv1.Job) {
+			mountProjected(j, tokenFor(workerAudience), projectedConfigMap)
+		}},
+		{"a token for the Kubernetes API beside the worker's", notAdmitted + "projected", func(j *batchv1.Job) {
+			mountProjected(j, tokenFor(workerAudience), tokenFor(""))
+		}},
+		{"the pod token in an init container", "containers other than the main one mount the pod token: mask-setup", func(j *batchv1.Job) {
+			setup := &j.Spec.Template.Spec.InitContainers[0]
+			setup.VolumeMounts = append(setup.VolumeMounts, corev1.VolumeMount{Name: recipe.PodTokenVolume, MountPath: "/var/run/token"})
+		}},
+		{"the pod token in a second container", "containers other than the main one mount the pod token: sidecar", func(j *batchv1.Job) {
+			sidecar := mainContainer(j).DeepCopy()
+			sidecar.Name = "sidecar"
+			j.Spec.Template.Spec.Containers = append(j.Spec.Template.Spec.Containers, *sidecar)
 		}},
 		{"another ServiceAccount", "runs under the ServiceAccount default, not the Job ServiceAccount continuo-job", func(j *batchv1.Job) {
 			j.Spec.Template.Spec.ServiceAccountName = "default"
@@ -344,18 +398,18 @@ func TestTheAdmissionPolicyRefusesAJobThatBreaksARuleWhoeverCreatesIt(t *testing
 			over := int64(longestDeadline + 1)
 			j.Spec.ActiveDeadlineSeconds = &over
 		}},
-		{"an emptyDir with no size limit", "neither an emptyDir with a sizeLimit nor a Secret: parse-cache", func(j *batchv1.Job) {
+		{"an emptyDir with no size limit", notAdmitted + "parse-cache", func(j *batchv1.Job) {
 			j.Spec.Template.Spec.Volumes[0].EmptyDir.SizeLimit = nil
 		}},
-		{"a hostPath volume", "neither an emptyDir with a sizeLimit nor a Secret: host", func(j *batchv1.Job) {
+		{"a hostPath volume", notAdmitted + "host", func(j *batchv1.Job) {
 			j.Spec.Template.Spec.Volumes = append(j.Spec.Template.Spec.Volumes, corev1.Volume{Name: "host",
 				VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/etc"}}})
 		}},
-		{"a persistentVolumeClaim volume", "neither an emptyDir with a sizeLimit nor a Secret: claim", func(j *batchv1.Job) {
+		{"a persistentVolumeClaim volume", notAdmitted + "claim", func(j *batchv1.Job) {
 			j.Spec.Template.Spec.Volumes = append(j.Spec.Template.Spec.Volumes, corev1.Volume{Name: "claim",
 				VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data"}}})
 		}},
-		{"a configMap volume", "neither an emptyDir with a sizeLimit nor a Secret: settings", func(j *batchv1.Job) {
+		{"a configMap volume", notAdmitted + "settings", func(j *batchv1.Job) {
 			j.Spec.Template.Spec.Volumes = append(j.Spec.Template.Spec.Volumes, corev1.Volume{Name: "settings",
 				VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{Name: "continuo-config"}}}})

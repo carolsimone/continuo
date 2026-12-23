@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,10 @@ const (
 	// jobServiceAccount is the ServiceAccount every Job pod runs under
 	// (tests/e2e/k8s/job-service-account.yaml, JOB_SERVICE_ACCOUNT).
 	jobServiceAccount = "continuo-job"
+
+	// podTokenAudience is the audience of the pod token, the one token a
+	// task's pod holds: continuo's worker, and not the Kubernetes API.
+	podTokenAudience = "continuo-worker" //nolint:gosec // G101: whom the token is for, no credential
 
 	// restrictedTable is the default topology's node whose pod the Job-pod
 	// test inspects: a model that succeeds whenever its pod starts.
@@ -46,7 +51,9 @@ type k8sJobPod struct {
 			Name      string `json:"name"`
 			Projected *struct {
 				Sources []struct {
-					ServiceAccountToken *json.RawMessage `json:"serviceAccountToken"`
+					ServiceAccountToken *struct {
+						Audience string `json:"audience"`
+					} `json:"serviceAccountToken"`
 				} `json:"sources"`
 			} `json:"projected"`
 		} `json:"volumes"`
@@ -60,8 +67,11 @@ type k8sJobPod struct {
 
 // k8sJobContainer is the part of a Job pod's container the Job-pod test reads.
 type k8sJobContainer struct {
-	Name            string `json:"name"`
-	WorkingDir      string `json:"workingDir"`
+	Name         string `json:"name"`
+	WorkingDir   string `json:"workingDir"`
+	VolumeMounts []struct {
+		Name string `json:"name"`
+	} `json:"volumeMounts"`
 	SecurityContext *struct {
 		RunAsNonRoot             *bool `json:"runAsNonRoot"`
 		AllowPrivilegeEscalation *bool `json:"allowPrivilegeEscalation"`
@@ -84,13 +94,14 @@ func kubectlJSON(ctx context.Context, out any, args ...string) error {
 	return json.Unmarshal(raw, out)
 }
 
-// TestE2E_JobPods_HoldNoKubernetesTokenAndRunRestricted proves that a Job pod
-// holds no Kubernetes token and runs under Kubernetes' Restricted settings,
-// as the cluster admitted it:
+// TestE2E_JobPods_HoldOnlyThePodTokenAndRunRestricted proves that the pod token
+// is the only token a task's pod holds and that the pod runs under Kubernetes'
+// Restricted settings, as the cluster admitted it:
 //
 //	StartSingleNodeRun(ftable_a) → its Job's pod runs dbt and succeeds
-//	→ the pod runs under the Job ServiceAccount with no token mounted and no
-//	  volume projecting one
+//	→ the pod runs under the Job ServiceAccount with no token for the Kubernetes
+//	  API mounted, and its one projected volume is a token for continuo's
+//	  worker, which its main container mounts and no other container does
 //	→ every container drops every capability, sets allowPrivilegeEscalation
 //	  false, carries the RuntimeDefault seccomp profile and runAsNonRoot, sets no
 //	  working folder and has a read-only root filesystem
@@ -98,8 +109,9 @@ func kubectlJSON(ctx context.Context, out any, args ...string) error {
 //	  ClusterRoleBinding names it.
 //
 // The pod succeeding proves dbt runs on a read-only root filesystem with
-// only its scratch folders writable.
-func TestE2E_JobPods_HoldNoKubernetesTokenAndRunRestricted(t *testing.T) {
+// only its scratch folders writable, and that the kubelet wrote the pod token,
+// without which it starts no container of the pod.
+func TestE2E_JobPods_HoldOnlyThePodTokenAndRunRestricted(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
 	}
@@ -141,17 +153,27 @@ func TestE2E_JobPods_HoldNoKubernetesTokenAndRunRestricted(t *testing.T) {
 		if assert.NotNil(t, pod.Spec.AutomountServiceAccountToken, pod.Metadata.Name) {
 			assert.False(t, *pod.Spec.AutomountServiceAccountToken, "%s mounts the ServiceAccount token", pod.Metadata.Name)
 		}
+		var projected []string
 		for _, v := range pod.Spec.Volumes {
 			assert.False(t, strings.HasPrefix(v.Name, "kube-api-access"), "%s carries the token volume %s", pod.Metadata.Name, v.Name)
 			if v.Projected == nil {
 				continue
 			}
-			for _, source := range v.Projected.Sources {
-				assert.Nil(t, source.ServiceAccountToken, "%s: volume %s projects a ServiceAccount token", pod.Metadata.Name, v.Name)
+			projected = append(projected, v.Name)
+			if assert.Len(t, v.Projected.Sources, 1, "%s: volume %s", pod.Metadata.Name, v.Name) &&
+				assert.NotNil(t, v.Projected.Sources[0].ServiceAccountToken, "%s: volume %s", pod.Metadata.Name, v.Name) {
+				assert.Equal(t, podTokenAudience, v.Projected.Sources[0].ServiceAccountToken.Audience, "%s: volume %s", pod.Metadata.Name, v.Name)
 			}
 		}
+		assert.Len(t, projected, 1, "%s: the pod token is its one projected volume", pod.Metadata.Name)
+		var holders []string
 		for _, c := range append(append([]k8sJobContainer{}, pod.Spec.InitContainers...), pod.Spec.Containers...) {
 			what := pod.Metadata.Name + ": container " + c.Name
+			for _, m := range c.VolumeMounts {
+				if slices.Contains(projected, m.Name) {
+					holders = append(holders, c.Name)
+				}
+			}
 			assert.Empty(t, c.WorkingDir, what)
 			sc := c.SecurityContext
 			if !assert.NotNil(t, sc, what) {
@@ -162,6 +184,9 @@ func TestE2E_JobPods_HoldNoKubernetesTokenAndRunRestricted(t *testing.T) {
 			assert.True(t, sc.ReadOnlyRootFilesystem != nil && *sc.ReadOnlyRootFilesystem, "%s: readOnlyRootFilesystem", what)
 			assert.True(t, sc.Capabilities != nil && len(sc.Capabilities.Drop) == 1 && sc.Capabilities.Drop[0] == "ALL", "%s: capabilities", what)
 			assert.True(t, sc.SeccompProfile != nil && sc.SeccompProfile.Type == "RuntimeDefault", "%s: seccompProfile", what)
+		}
+		if assert.Len(t, pod.Spec.Containers, 1, pod.Metadata.Name) {
+			assert.Equal(t, []string{pod.Spec.Containers[0].Name}, holders, "%s: the containers that mount the pod token", pod.Metadata.Name)
 		}
 	}
 
@@ -193,7 +218,7 @@ func TestE2E_JobPods_HoldNoKubernetesTokenAndRunRestricted(t *testing.T) {
 				"%s %s binds the Job ServiceAccount", b.Kind, b.Metadata.Name)
 		}
 	}
-	t.Logf("✅ %s ran under %s with no token, Restricted settings and a read-only root filesystem", restrictedTable, jobServiceAccount)
+	t.Logf("✅ %s ran under %s with the pod token alone, Restricted settings and a read-only root filesystem", restrictedTable, jobServiceAccount)
 }
 
 // TestE2E_StartFailure_AnImageWhoseUserIsANameFailsToStart proves that an

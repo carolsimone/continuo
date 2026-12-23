@@ -92,9 +92,17 @@ Kubernetes reads from the keys of the Secret the role names, and
 the Secret and the keys, never the values, and the CSV never passes through
 continuo.
 
-Nothing else is injected. In particular the image of any other node never
-receives S3 credentials, and the pod has no init containers and no mounted
-volumes: your contract files and scripts travel inside the image itself.
+The image of any other node never receives S3 credentials.
+
+Nothing of your project is mounted into the pod: your contract files and scripts
+travel inside the image itself. What your container mounts is continuo's own,
+and it can only read it:
+
+| Folder | What it holds |
+|---|---|
+| `/continuo-bin` | continuo's programs, which a first container of continuo's image copies into the pod |
+| `/continuo/secrets` | the Secrets above as files, which `mask`, one of those programs, reads to keep their values out of the log |
+| `/continuo/pod-token` | the pod token, a short-lived token for continuo's worker alone |
 
 ## Run as a non-root user
 

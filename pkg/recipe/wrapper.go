@@ -41,6 +41,17 @@ const MaskSetupContainer = "mask-setup"
 // Secret of each role of a container (Role.SecretsFolder), which mask reads.
 const SecretsRoot = "/continuo/secrets"
 
+// PodTokenFile is the file that holds the pod token in the main container of
+// a task's Job: a short-lived token Kubernetes writes into the pod, which names
+// the pod and whose audience is continuo's worker. The worker mounts its folder
+// read-only. Kubernetes writes a new token into the file while the pod runs, so
+// a program reads the file each time it needs the token.
+const PodTokenFile = "/continuo/pod-token/token" //nolint:gosec // G101: where the token's file lies, no credential
+
+// PodTokenVolume is the name of the volume through which the worker mounts the
+// folder of PodTokenFile. A recipe names no scratch folder so.
+const PodTokenVolume = "continuo-pod-token" //nolint:gosec // G101: the name of a volume, no credential
+
 // MaskPatternsEnv names the extra masking patterns the worker sets in each
 // container that carries a secret role: a JSON list of Go regular
 // expressions from the worker's settings, every match of which mask masks. A

@@ -242,6 +242,10 @@ _Avoid_: generation, term, lease version
 The token a worker shows the first time it connects, to get the certificate that names its tenant.
 _Avoid_: API key, join token, enrolment key
 
+**Pod token**:
+A short-lived token that Kubernetes writes into the main container of a task's Job. It names the pod, and the cluster signs it for continuo's worker alone, so the Kubernetes API refuses it.
+_Avoid_: token (alone), Kubernetes token (a token for the Kubernetes API), ServiceAccount token, Job token
+
 **Start-up check**:
 One of the checks a worker runs before it takes work, such as whether it can reach the warehouse. Until every check passes, the worker is not ready.
 _Avoid_: health check, readiness probe, pre-flight (agent-remediation's checks of a draft)

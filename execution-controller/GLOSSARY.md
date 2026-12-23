@@ -16,7 +16,7 @@ The Kubernetes Job that runs one attempt, or one node of a release check's leg, 
 _Avoid_: deployment, workload, container
 
 **Job ServiceAccount**:
-The Kubernetes ServiceAccount every Job's pod runs under. It holds no permission, and no Job's pod mounts its token.
+The Kubernetes ServiceAccount every Job's pod runs under. It holds no permission, and no Job's pod mounts its token for the Kubernetes API.
 _Avoid_: job identity, runner account
 
 **Security profile**:

@@ -560,7 +560,7 @@
         "jobServiceAccount": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The ServiceAccount every Job pod runs under: the worker names it in each Job it creates. The chart creates it with no Role or RoleBinding and with its token not mounted, and no Job pod mounts one. Reaches the worker as JOB_SERVICE_ACCOUNT.",
+          "description": "The ServiceAccount every Job pod runs under: the worker names it in each Job it creates. The chart creates it with no Role or RoleBinding and with its token not mounted, and no Job pod mounts one for the Kubernetes API. Reaches the worker as JOB_SERVICE_ACCOUNT.",
           "properties": {
             "name": {
               "type": "string",

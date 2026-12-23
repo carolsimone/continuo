@@ -126,15 +126,26 @@ func jobTTL(s Settings) int32 {
 // nonrootUID is the user continuo's own images run as.
 const nonrootUID = int64(65532)
 
+// podTokenAudience is the audience of the pod token: continuo's worker alone,
+// so the Kubernetes API refuses the token. The chart's admission policy admits
+// a projected volume for this audience and no other
+// (continuo.objects.workerAdmissionPolicy).
+const podTokenAudience = "continuo-worker" //nolint:gosec // G101: whom the token is for, no credential
+
+// podTokenLifetime is how long a pod token lasts. The kubelet writes a new one
+// into the pod once 80% of that time has passed.
+const podTokenLifetime = time.Hour
+
 // JobOf returns the Job r describes for attempt, created at now for Run
 // intent intent: its labels, the worker's label and the Job network label
 // (recipe.JobNetworkLabel) on the Job and its pod, the worker's notes (the
 // project r names among them), no retry inside Kubernetes, the recipe's
 // deadline as the Job's active deadline, Kubernetes' own time-to-live a week
 // past the worker's debugging window, a pod that never restarts and runs under
-// the Job ServiceAccount with no token mounted and Kubernetes' Restricted
-// settings, an emptyDir for each scratch folder, and each container with the
-// security context of its profile. A recipe with inputs gets the stage-in step
+// the Job ServiceAccount with no token for the Kubernetes API and with
+// Kubernetes' Restricted settings, an emptyDir for each scratch folder, the pod
+// token in the main container of a task's Job (withPodToken), and each container
+// with the security context of its profile. A recipe with inputs gets the stage-in step
 // right after its mask-setup step or first (stageInPlace); one with outputs
 // runs every container of its own as an init container and gets the stage-out
 // step as the pod's main container, so it runs once the recipe's last
@@ -204,9 +215,12 @@ func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) cor
 		withSecrets(&out, c, secrets, s.MaskPatterns)
 		if c.Init || len(r.Outputs) > 0 {
 			spec.InitContainers = append(spec.InitContainers, out)
-		} else {
-			spec.Containers = append(spec.Containers, out)
+			continue
 		}
+		if r.Job.Kind == recipe.KindTask {
+			withPodToken(&spec, &out)
+		}
+		spec.Containers = append(spec.Containers, out)
 	}
 	if len(r.Inputs) > 0 {
 		spec.InitContainers = slices.Insert(spec.InitContainers, stageInPlace(r), stepContainer(s, r, attempt, expires, false))
@@ -215,6 +229,22 @@ func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) cor
 		spec.Containers = append(spec.Containers, stepContainer(s, r, attempt, expires, true))
 	}
 	return spec
+}
+
+// withPodToken gives main, the main container of a task's pod, the pod token:
+// spec gets a projected volume whose one source is a ServiceAccount token for
+// continuo's worker, which the kubelet fetches before the pod's first container
+// starts and writes at recipe.PodTokenFile, readable by the user of any image,
+// and main mounts it read-only. The mount is the whole folder, since the kubelet
+// never writes again into a file mounted alone. The Job itself holds no token.
+func withPodToken(spec *corev1.PodSpec, main *corev1.Container) {
+	seconds, readable := int64(podTokenLifetime.Seconds()), int32(0o444)
+	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: recipe.PodTokenVolume, VolumeSource: corev1.VolumeSource{
+		Projected: &corev1.ProjectedVolumeSource{DefaultMode: &readable, Sources: []corev1.VolumeProjection{
+			{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+				Audience: podTokenAudience, ExpirationSeconds: &seconds, Path: path.Base(recipe.PodTokenFile)}}}}}})
+	main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{
+		Name: recipe.PodTokenVolume, MountPath: path.Dir(recipe.PodTokenFile), ReadOnly: true})
 }
 
 // stageInPlace is the place of the stage-in step among the init containers of
