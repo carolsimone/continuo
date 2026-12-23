@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/google/uuid"
@@ -24,16 +25,19 @@ func TestReportOf_AQueuedAttemptIsQueuedWhenItWasAccepted(t *testing.T) {
 // message, a finished attempt its run time.
 func TestReportOf_CarriesEveryFactSeenOfTheAttempt(t *testing.T) {
 	accepted := time.Date(2026, 10, 20, 23, 1, 20, 0, time.UTC)
+	created, placed := accepted.Add(380*time.Millisecond), accepted.Add(900*time.Millisecond)
 	started, finished := accepted.Add(4*time.Second), accepted.Add(31*time.Second)
 	code := int32(137)
 	d := NewDeployment(command.DeployTask{TaskID: uuid.NewString()}, nil, accepted)
-	d.Observe(AttemptFacts{StartedAt: &started, FinishedAt: &finished, ExitCode: &code, LogKey: "logs/k",
+	telemetry := workerconn.Telemetry{JobCreatedAt: &created, PodHasMachineAt: &placed, PodName: "job-1-x", MachineName: "machine-1"}
+	d.Observe(AttemptFacts{Telemetry: telemetry, StartedAt: &started, FinishedAt: &finished, ExitCode: &code, LogKey: "logs/k",
 		RunResultsKey: "results/k", ParseCache: "degraded", ParseCacheReason: "missing", Reason: pkgmodel.FailureReasonOOMKilled})
 
 	r := d.ReportOf(pkgmodel.AttemptStatusFailed, "OOMKilled")
 
 	secs := 27.0
-	assert.Equal(t, Report{Status: pkgmodel.AttemptStatusFailed, QueuedAt: &accepted, StartedAt: &started, FinishedAt: &finished,
+	assert.Equal(t, Report{Status: pkgmodel.AttemptStatusFailed, QueuedAt: &accepted, Telemetry: telemetry,
+		StartedAt: &started, FinishedAt: &finished,
 		ExecutionSeconds: &secs, ExitCode: &code, FailureReason: pkgmodel.FailureReasonOOMKilled, ErrorMessage: "OOMKilled",
 		LogKey: "logs/k", RunResultsKey: "results/k", ParseCache: "degraded", ParseCacheReason: "missing"}, r)
 }
@@ -84,4 +88,27 @@ func TestAStoppedReportCarriesItsNote(t *testing.T) {
 	assert.Equal(t, "worker offline since 2026-12-08T10:15:00Z", stopped.ErrorMessage)
 	assert.Empty(t, stopped.FailureReason)
 	assert.Empty(t, d.ReportOf(pkgmodel.AttemptStatusSucceeded, "ignored").ErrorMessage)
+}
+
+// A report written while the attempt goes on says queued until its main
+// container started and running after that. None is written of an attempt that
+// waits for its worker, was asked to stop or ended, nor of a release check's.
+func TestInterimStatus_IsOfATasksAttemptThatGoesOn(t *testing.T) {
+	reported := map[Status]pkgmodel.AttemptStatus{}
+	for _, s := range AllStatuses() {
+		d := ReconstituteProduction(uuid.New(), nil, command.DeployTask{TaskID: uuid.NewString()}, s, 0, 1,
+			time.Now(), time.Now(), nil, nil, "", nil, AttemptFacts{})
+		if status, ok := d.InterimStatus(); ok {
+			reported[s] = status
+		}
+	}
+	assert.Equal(t, map[Status]pkgmodel.AttemptStatus{
+		StatusStarting: pkgmodel.AttemptStatusQueued,
+		StatusRunning:  pkgmodel.AttemptStatusRunning,
+	}, reported)
+
+	check := ReconstituteValidation(uuid.New(), nil, command.ValidationDeployTask{}, StatusRunning, 0, 1,
+		time.Now(), time.Now(), nil, nil, "", "", "", "", nil, AttemptFacts{})
+	_, ok := check.InterimStatus()
+	assert.False(t, ok)
 }

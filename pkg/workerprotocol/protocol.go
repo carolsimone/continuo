@@ -32,7 +32,14 @@ import (
 // sends a log from the bucket when execution-controller asks (ReadLog); and
 // the worker reports the last result of each of its checks (CheckResults'
 // results), a check its settings switch off marked as off (CheckResult's off),
-// and runs them again when execution-controller asks (RunChecks). It
+// and runs them again when execution-controller asks (RunChecks); and every
+// Progress of an attempt the worker follows, and its Exit once more, carries
+// what the worker saw of the attempt in Kubernetes (AttemptTelemetry: when its
+// Job was created and when its pod had a machine, and the names of the pod and
+// the machine), its moments in continuo's server time, which the worker works
+// out with a clock offset that leaves the network's delay out: each heartbeat
+// of execution-controller answers the worker's last Hello or Heartbeat with
+// the times that takes, the first of them in Welcome. It
 // refuses a worker that speaks only version 1 (which acts on no intent),
 // version 2 (which sends no snapshot), version 3 (which does not act on
 // StopRun, so a cancelled run's Jobs would keep running), version 4 (which
@@ -60,20 +67,25 @@ import (
 // show none of its checks and its button would do nothing) or version 15
 // (which marks no check as off and runs no network policy check, so a
 // worker would take work with nothing proving that its cluster limits Job
-// pods, and the worker page could not show a check its settings switch off).
+// pods, and the worker page could not show a check its settings switch off)
+// or version 16 (which sends no moment of an attempt and no name of its pod
+// or machine, so no attempt report would carry them, and reads no heartbeat
+// in Welcome, so it would judge a Run's start-by time before it knows how far
+// its clock is off).
 // A change to the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 16
+const ProtocolVersion uint32 = 17
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.
 const RecipeVersion = recipe.Version
 
 // HeartbeatInterval is how often each side sends a Heartbeat on the control
-// stream once Welcome has been sent.
+// stream once Welcome has been sent; execution-controller sends one more at
+// once for each of the worker's.
 const HeartbeatInterval = 15 * time.Second
 
 // MissedHeartbeats is how many heartbeat intervals without any message from

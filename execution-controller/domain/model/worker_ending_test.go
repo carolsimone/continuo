@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -199,6 +200,17 @@ func TestARecordGivesTheResultBlockOfAnInitContainer(t *testing.T) {
 	assert.Equal(t, "check", rec.InitResultBlock("dependents-check"))
 	assert.Empty(t, rec.InitResultBlock("dbt-job"), "the main container's block is the record's")
 	assert.Empty(t, rec.InitResultBlock("mask-setup"))
+}
+
+// The facts of a record hold what the worker saw of the attempt in Kubernetes,
+// which the record's message tells.
+func TestARecordGivesWhatTheWorkerSawInKubernetes(t *testing.T) {
+	created, placed := time.Date(2026, 12, 23, 9, 0, 0, 380_000_000, time.UTC), time.Date(2026, 12, 23, 9, 0, 0, 904_000_000, time.UTC)
+	seen := workerconn.Telemetry{JobCreatedAt: &created, PodHasMachineAt: &placed, PodName: "job-1-x7k2m", MachineName: "machine-1"}
+
+	facts := model.ExitRecord{Ending: pkgmodel.WorkerEndingVanished, Telemetry: seen}.Facts(false)
+
+	assert.Equal(t, seen, facts.Telemetry)
 }
 
 // The parse cache the worker staged is recorded hydrated, and one it did not

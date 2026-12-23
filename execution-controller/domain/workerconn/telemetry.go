@@ -1,0 +1,39 @@
+package workerconn
+
+import "time"
+
+// Telemetry is the node telemetry of an attempt that its worker saw in
+// Kubernetes: two of the attempt's moments, and where its pod runs. A time is
+// nil, and a name empty, while the worker has not told it. The moments are in
+// server time, which the worker turned its own clock's into. They are for
+// showing people where an attempt's time went: nothing is decided by comparing
+// them with a time of another clock.
+type Telemetry struct {
+	// JobCreatedAt is when the attempt's Job was created, and PodHasMachineAt
+	// when its pod got its machine.
+	JobCreatedAt    *time.Time
+	PodHasMachineAt *time.Time
+	// PodName is the name of the attempt's pod, and MachineName the name of
+	// the machine it runs on.
+	PodName     string
+	MachineName string
+}
+
+// Merge returns t with everything next tells that t does not know, and whether
+// it added any. The pod's name, its machine and since when it has it are always
+// of one pod: the first one seen with a machine or, while none has one, the
+// first one seen. So what t knows is kept, except the name of a pod with no
+// machine, which gives way to the pod that got one.
+func (t Telemetry) Merge(next Telemetry) (Telemetry, bool) {
+	known := t
+	if t.JobCreatedAt == nil {
+		t.JobCreatedAt = next.JobCreatedAt
+	}
+	if t.MachineName == "" && (next.MachineName != "" || t.PodName == "") {
+		t.PodName, t.MachineName = next.PodName, next.MachineName
+	}
+	if t.PodHasMachineAt == nil && t.PodName == next.PodName {
+		t.PodHasMachineAt = next.PodHasMachineAt
+	}
+	return t, t != known
+}

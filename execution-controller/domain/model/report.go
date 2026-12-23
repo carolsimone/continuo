@@ -3,6 +3,7 @@ package model
 import (
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 )
@@ -13,11 +14,13 @@ import (
 // accepted and waits for Job capacity or its Job, running once its main container
 // started, succeeded, failed or stopped once it ended and no pod of it can run
 // again; stopped is an attempt that was asked to stop and did not succeed
-// first, and carries no failure.
+// first, and carries no failure. Telemetry is what the worker saw of the
+// attempt in Kubernetes.
 // A report is cumulative, so the last one stands for all before it.
 type Report struct {
 	Status           pkgmodel.AttemptStatus
 	QueuedAt         *time.Time
+	Telemetry        workerconn.Telemetry
 	StartedAt        *time.Time
 	FinishedAt       *time.Time
 	ExecutionSeconds *float64
@@ -33,8 +36,28 @@ type Report struct {
 	DependentsCheck *seedreload.Findings
 }
 
+// InterimStatus is the status of a report written while the attempt goes on:
+// queued until its main container started, running after that. It reports
+// false for an attempt no such report is written of: one that is not handed
+// to its worker yet, that was asked to stop (its next report tells how it
+// ended) or that ended, and one that is no task's.
+func (d *Deployment) InterimStatus() (pkgmodel.AttemptStatus, bool) {
+	if d.mode != ModeProduction {
+		return "", false
+	}
+	switch d.status {
+	case StatusStarting:
+		return pkgmodel.AttemptStatusQueued, true
+	case StatusRunning:
+		return pkgmodel.AttemptStatusRunning, true
+	default:
+		return "", false
+	}
+}
+
 // ReportOf builds the report of d's attempt with status from everything
-// observed of it: queued when the deployment was accepted, the main
+// observed of it: queued when the deployment was accepted, when its Job was
+// created, its pod, the pod's machine and since when it has it, the main
 // container's start and end and the time between them, its exit code, the
 // log and result keys, the parse cache and the dependents check's findings, and, for a failure, its reason
 // and errorMessage. A stopped report carries errorMessage as its note, such
@@ -43,7 +66,7 @@ func (d *Deployment) ReportOf(status pkgmodel.AttemptStatus, errorMessage string
 	f := d.facts
 	queued := d.createdAt
 	r := Report{
-		Status: status, QueuedAt: &queued, StartedAt: f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode,
+		Status: status, QueuedAt: &queued, Telemetry: f.Telemetry, StartedAt: f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode,
 		LogKey: f.LogKey, RunResultsKey: f.RunResultsKey, ParseCache: f.ParseCache, ParseCacheReason: f.ParseCacheReason,
 		DependentsCheck: f.DependentsCheck,
 	}

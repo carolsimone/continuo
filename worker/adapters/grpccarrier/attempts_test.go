@@ -126,9 +126,11 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 		Containers: []attempt.ContainerEnd{{Name: "dbt-job", Init: true, Terminated: true, ExitCode: 3, Reason: "Error", Message: "m", StartedAt: &at, FinishedAt: &at,
 			ResultBlock: `{"op": "dependents_check"}`}},
 		Output: []attempt.OutputTotal{{Container: "dbt-job", Bytes: 9, Complete: true}}}
+	createdAt, machineAt := at.Add(123*time.Millisecond), at.Add(456*time.Millisecond)
+	seen := attempt.Telemetry{JobCreatedAt: createdAt, PodHasMachineAt: machineAt, PodName: "job-1-x7k2p", MachineName: "machine-3"}
 	require.NoError(t, stream.Send(protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-7", AcceptedIntent: 7, DoneUpTo: 7,
-		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at}}}))
-	require.NoError(t, stream.Send(protocol.Outgoing{Exit: &rec}))
+		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at}, Telemetry: seen}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Exit: &protocol.Exit{Record: rec, Telemetry: seen}}))
 	require.Eventually(t, func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -142,6 +144,11 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	assert.Equal(t, uint64(7), p.GetDoneUpTo())
 	assert.Equal(t, at, p.GetRunning().GetSince().AsTime())
 	assert.True(t, p.GetRunning().GetMain())
+	for _, told := range []*workerv1.AttemptTelemetry{p.GetTelemetry(), e.GetTelemetry()} {
+		assert.Equal(t, createdAt, told.GetJobCreatedAt().AsTime())
+		assert.Equal(t, machineAt, told.GetPodHasMachineAt().AsTime())
+		assert.Equal(t, []string{"job-1-x7k2p", "machine-3"}, []string{told.GetPodName(), told.GetMachineName()})
+	}
 	assert.Equal(t, workerprotocol.ExitVersion, e.GetVersion())
 	assert.Equal(t, []string{"a-7", "sha256:d", "refused", "recipe_unsupported", "text", "logs/x", "{}", "last"},
 		[]string{e.GetAttempt(), e.GetDigest(), e.GetEnding(), e.GetRefusal(), e.GetPlatformText(), e.GetLogLocation(), e.GetResultBlock(), e.GetLastLines()})
@@ -257,6 +264,8 @@ func TestASnapshotCrossesTheCarrier(t *testing.T) {
 	defer f.mu.Unlock()
 	assert.True(t, f.progress[0].GetSnapshot(), "the snapshot's progress carries the mark")
 	assert.False(t, f.progress[1].GetSnapshot(), "any other progress does not")
+	assert.Nil(t, f.progress[0].GetTelemetry().GetJobCreatedAt(), "a moment the worker does not know is unset")
+	assert.Nil(t, f.progress[0].GetTelemetry().GetPodHasMachineAt())
 }
 
 // An input crosses as its header, then its bytes in chunks; an input the
@@ -315,8 +324,6 @@ func TestAStopArrivesInUnderTwoSecondsDuringA50MBTransfer(t *testing.T) {
 	stream, _ := openStream(t, f)
 	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
 	_, err := stream.Recv()
-	require.NoError(t, err)
-	_, err = stream.Recv() // the fake's heartbeat
 	require.NoError(t, err)
 
 	got, err := stream.Fetch(t.Context(), "a-1", "parse-cache", "")

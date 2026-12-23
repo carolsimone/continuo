@@ -209,18 +209,24 @@ func intentFromProto(in *workerv1.Intent) *protocol.Intent {
 }
 
 func progressToProto(p protocol.Progress) *workerv1.Progress {
-	out := &workerv1.Progress{Attempt: p.Attempt, AcceptedIntent: p.AcceptedIntent, DoneUpTo: p.DoneUpTo, Snapshot: p.Snapshot}
+	out := &workerv1.Progress{Attempt: p.Attempt, AcceptedIntent: p.AcceptedIntent, DoneUpTo: p.DoneUpTo, Snapshot: p.Snapshot,
+		Telemetry: telemetryToProto(p.Telemetry)}
 	if r := p.Running; r != nil {
 		out.Running = &workerv1.ContainerRunning{Container: r.Container, Main: r.Main, Since: timestamppb.New(r.Since)}
 	}
 	return out
 }
 
-func exitToProto(r attempt.Record) *workerv1.Exit {
+func telemetryToProto(t attempt.Telemetry) *workerv1.AttemptTelemetry {
+	return &workerv1.AttemptTelemetry{JobCreatedAt: timestampOf(t.JobCreatedAt), PodHasMachineAt: timestampOf(t.PodHasMachineAt),
+		PodName: t.PodName, MachineName: t.MachineName}
+}
+
+func exitToProto(r protocol.Exit) *workerv1.Exit {
 	out := &workerv1.Exit{Version: workerprotocol.ExitVersion, Attempt: r.Attempt, Digest: r.Digest, Ending: string(r.Ending),
 		Refusal: string(r.Refusal), PlatformText: r.PlatformText, LogLocation: r.LogLocation, ResultBlock: r.ResultBlock,
 		LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Intent: r.Intent, DoneUpTo: r.DoneUpTo,
-		CustomerLog: r.CustomerLog, CustomerLogComplete: r.CustomerLogComplete}
+		CustomerLog: r.CustomerLog, CustomerLogComplete: r.CustomerLogComplete, Telemetry: telemetryToProto(r.Telemetry)}
 	for _, c := range r.Containers {
 		end := &workerv1.ContainerEnd{Name: c.Name, Init: c.Init, Terminated: c.Terminated, ExitCode: c.ExitCode,
 			Reason: c.Reason, Message: c.Message, ResultBlock: c.ResultBlock}

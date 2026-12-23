@@ -141,8 +141,6 @@ func TestAFloodOfOutputNeverHoldsBackAnIntent(t *testing.T) {
 	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
 	_, err := stream.Recv()
 	require.NoError(t, err)
-	_, err = stream.Recv() // the fake's heartbeat
-	require.NoError(t, err)
 
 	flood(t, stream, 50)
 	time.Sleep(500 * time.Millisecond) // the output is under way and its windows are full

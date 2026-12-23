@@ -35,9 +35,10 @@ service WorkerConnection {
   // Welcome the worker sends its snapshot (every attempt it holds, then
   // SnapshotDone), and execution-controller sends no intent before it has
   // handled SnapshotDone. After Welcome both sides send a Heartbeat every
-  // heartbeat interval, and either side closes the stream after three
-  // intervals without a message. The worker closes its stream before it opens
-  // a new one, so a worker holds at most one control stream at a time.
+  // heartbeat interval, execution-controller sends one more at once for each of
+  // the worker's, and either side closes the stream after three intervals
+  // without a message. The worker closes its stream before it opens a new one,
+  // so a worker holds at most one control stream at a time.
   rpc Attempts(stream FromWorker) returns (stream ToWorker);
 
   // Deliver hands execution-controller one file the worker holds for an
@@ -116,8 +117,8 @@ message FromWorker {
   uint32 protocol = 1;
   oneof body {
     Hello hello = 2;
-    // What the worker did for an attempt: it acted on its Run, or one of its
-    // containers started.
+    // What the worker knows of an attempt: the intent it acted on for it, and
+    // what it saw of it in Kubernetes.
     Progress progress = 3;
     // The last message of the worker's snapshot.
     SnapshotDone snapshot_done = 4;
@@ -191,6 +192,9 @@ message Hello {
   uint64 done_up_to = 6;
   // The results of the worker's checks.
   CheckResults checks = 7;
+  // When the worker sent this message, on its own clock: the first of the four
+  // times execution-controller's first heartbeat completes (Heartbeat).
+  google.protobuf.Timestamp sent_at = 8;
 }
 
 message CheckResults {
@@ -204,8 +208,9 @@ message CheckResults {
   // empty when the worker is ready.
   string failed_check = 2;
   // The worker's clock minus execution-controller's database clock, as the
-  // worker measured it from execution-controller's heartbeats: positive when
-  // the worker's clock is ahead. Unset until the worker has measured one.
+  // worker measured it from execution-controller's heartbeats (Heartbeat):
+  // positive when the worker's clock is ahead. Unset until the worker has
+  // measured one.
   google.protobuf.Duration clock_offset = 3;
   // The last result of each check, in the order of the worker_check
   // vocabulary.
@@ -247,17 +252,35 @@ message Accepted {
   uint64 epoch = 1;
   // The last "done up to" execution-controller saved for the worker.
   uint64 done_up_to = 2;
+  // execution-controller's first heartbeat, which answers Hello: the worker
+  // knows how far its clock is off before it sends its snapshot and before
+  // any intent reaches it. The later ones are messages of their own.
+  Heartbeat heartbeat = 3;
 }
 
+// Heartbeat says that its sender is there, and carries the times the worker
+// measures its clock offset from. Each heartbeat of execution-controller
+// answers the worker's last Hello or Heartbeat, so the worker holds the four
+// times the Network Time Protocol (NTP) measures a clock with: when its own
+// message left (worker_sent_at) and when that message reached
+// execution-controller (received_at), when the answer left
+// execution-controller (sent_at) and when it reached the worker. The time the
+// two messages were on their way is so taken out of the offset. Each side sets
+// a time as the message leaves it, never as it queues the message.
 message Heartbeat {
-  // When the message was sent. From execution-controller it is the database's
-  // clock, from which the worker estimates its clock offset; from the worker,
-  // its own clock.
+  // When the message was sent: from execution-controller on the database's
+  // clock, from the worker on its own.
   google.protobuf.Timestamp sent_at = 1;
   // From the worker: how many Jobs it runs now.
   uint32 running_jobs = 2;
   // From the worker: whether its Kubernetes API answers.
   bool kubernetes_answers = 3;
+  // From execution-controller: sent_at of the worker's last Hello or
+  // Heartbeat, as the worker set it, on the worker's clock.
+  google.protobuf.Timestamp worker_sent_at = 4;
+  // From execution-controller: when that message arrived, on the database's
+  // clock.
+  google.protobuf.Timestamp received_at = 5;
 }
 
 // Intent is one numbered piece of work execution-controller asks the worker
@@ -459,15 +482,20 @@ message Mount {
   bool read_only = 3;
 }
 
-// Progress says what the worker did for an attempt. It is safe to repeat.
+// Progress tells all the worker knows of an attempt it follows. The worker sends
+// one each time it learns something, so a lost one loses nothing the next one, or
+// the attempt's Exit, does not tell, and it is safe to repeat. Of an attempt
+// whose exit record it sealed it names the intent alone: the Exit after it tells
+// the rest.
 message Progress {
   string attempt = 1;
-  // The number of the Run intent the worker acted on for the attempt: it
-  // created the attempt's Job, adopted one of the same name and labels made
-  // for the same attempt, or already followed the attempt's Job.
-  // Zero when the progress reports something else.
+  // The number of the intent the worker acted on for the attempt. For a Run it
+  // created the attempt's Job, adopted one of the same name and labels made for
+  // the same attempt, or already followed the attempt's Job; for a Claim it
+  // adopted the Job the Claim names.
+  // Zero in the snapshot's progress of an attempt that has no Job.
   uint64 accepted_intent = 2;
-  // A container of the attempt that started running.
+  // The attempt's main container, once it started running.
   ContainerRunning running = 3;
   // The worker's "done up to": it acted on every intent up to it, and no
   // exit record of a Run it acted on without creating a Job waits for
@@ -476,6 +504,28 @@ message Progress {
   // True for the progress of an attempt in the worker's snapshot: the worker
   // holds the attempt's Job, or its sealed exit record.
   bool snapshot = 5;
+  // What the worker knows of the attempt in Kubernetes so far.
+  AttemptTelemetry telemetry = 6;
+}
+
+// AttemptTelemetry is the node telemetry of an attempt the worker sees in
+// Kubernetes: its moments, and where its pod runs. A moment is in continuo's
+// server time, the database's clock, in milliseconds: the worker takes its
+// clock offset off its own clock. It is unset while the worker does not know it
+// or has measured no offset. A name is empty while the worker does not know it.
+message AttemptTelemetry {
+  // When the worker's call that created the attempt's Job returned. When the
+  // worker missed that, the Job's creation time in Kubernetes, which is cut to
+  // the second.
+  google.protobuf.Timestamp job_created_at = 1;
+  // When the worker saw that the attempt's pod has a machine. When the worker
+  // missed that or saw it late, the time of the pod's PodScheduled condition,
+  // which is cut to the second.
+  google.protobuf.Timestamp pod_has_machine_at = 2;
+  // The name of the attempt's pod.
+  string pod_name = 3;
+  // The name of the machine the pod runs on (spec.nodeName).
+  string machine_name = 4;
 }
 
 // SnapshotDone ends the worker's snapshot, which the worker sends after
@@ -531,8 +581,9 @@ message Exit {
   string last_lines = 11;
   // True when the Job reported success.
   bool job_succeeded = 12;
-  // The number of the intent the record answers: the Run, or the Claim or
-  // the StopRun of an attempt the worker holds nothing of.
+  // The number of the intent the record answers: the Run, the Claim the worker
+  // adopted the attempt's Job for, or the Claim or the StopRun of an attempt
+  // the worker holds nothing of.
   uint64 intent = 13;
   // The worker's "done up to", set on a record that has no Job to be noted on
   // (a Run that got none, or an unknown attempt's Claim or StopRun), so
@@ -549,6 +600,10 @@ message Exit {
   // True once that copy is complete in the bucket; false while the worker
   // still holds some of it in a log backup, or lost some of it.
   bool customer_log_complete = 17;
+  // What the worker knows of the attempt in Kubernetes, all of it once more: a
+  // Progress that told it may be lost, while the record is sent until it is
+  // stored. It is no part of the sealed record, nor of its digest.
+  AttemptTelemetry telemetry = 18;
 }
 
 // FileEnd says what became of one file an attempt's recipe names.

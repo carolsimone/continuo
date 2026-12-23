@@ -19,9 +19,11 @@ type Hello struct {
 	RecipeVersions   []uint32
 	JobCapacity      uint32
 	DoneUpTo         uint64
-	// CheckResults is the worker's readiness and the clock offset it last
-	// measured, on this connection or an earlier one.
+	// CheckResults is the worker's readiness and its clock offset, measured on
+	// this connection or an earlier one.
 	CheckResults
+	// SentAt is when the message left the worker, on the worker's clock.
+	SentAt time.Time
 }
 
 // CheckResults is what the worker reports about itself, in Hello and after
@@ -38,12 +40,21 @@ type CheckResults struct {
 	Results          []checks.Result
 }
 
-// Heartbeat is sent by each side every heartbeat interval. From
-// execution-controller, SentAt is the database's clock.
+// Heartbeat is sent by each side every heartbeat interval, and by
+// execution-controller once more, at once, for each of the worker's.
+// execution-controller's first one comes in Welcome. SentAt is when it left its
+// sender, on the worker's clock from the worker and on the database's clock from
+// execution-controller.
 type Heartbeat struct {
 	SentAt            time.Time
 	RunningJobs       uint32
 	KubernetesAnswers bool
+	// WorkerSentAt and ReceivedAt are execution-controller's answer to the
+	// worker's last Hello or Heartbeat: that message's SentAt, and when it
+	// reached execution-controller, on the database's clock. They are zero
+	// in the worker's own heartbeats.
+	WorkerSentAt time.Time
+	ReceivedAt   time.Time
 }
 
 // Refusal is execution-controller's refusal of a registration or a control
@@ -56,11 +67,13 @@ type Refusal struct {
 }
 
 // Welcome is execution-controller's answer to Hello: the epoch of the
-// worker's lease and the "done up to" it saved, or a refusal.
+// worker's lease, the "done up to" it saved and its first heartbeat, or a
+// refusal.
 type Welcome struct {
-	Epoch    uint64
-	DoneUpTo uint64
-	Refusal  *Refusal
+	Epoch     uint64
+	DoneUpTo  uint64
+	Heartbeat Heartbeat
+	Refusal   *Refusal
 }
 
 // Intent is one numbered piece of work execution-controller asks for, with
@@ -115,17 +128,33 @@ type AdoptableJob struct {
 	Labels map[string]string
 }
 
-// Progress says what the worker did for an attempt: it acted on the Run
-// intent AcceptedIntent (zero when it reports something else), or a
-// container started (Running). DoneUpTo is the worker's "done up to".
-// Snapshot is true for the progress of an attempt in the worker's snapshot:
-// the worker holds the attempt's Job, or its sealed exit record.
+// Progress is all the worker knows of an attempt it follows. AcceptedIntent is
+// the Run it acted on, or the Claim it adopted the attempt's Job for (zero in
+// the snapshot's progress of an attempt that has no Job), Running the attempt's
+// main container once that started, and Telemetry what the worker sees of the
+// attempt in Kubernetes, its moments in continuo's server time
+// (clock.Reading.ServerTime). Of an attempt whose exit record the worker sealed
+// it names the intent alone: the Exit after it tells the rest. DoneUpTo is the
+// worker's "done up to". Snapshot is true for the progress of an attempt in the
+// worker's snapshot: the worker holds the attempt's Job, or its sealed exit
+// record.
 type Progress struct {
 	Attempt        string
 	AcceptedIntent uint64
 	Running        *ContainerRunning
 	DoneUpTo       uint64
 	Snapshot       bool
+	Telemetry      attempt.Telemetry
+}
+
+// Exit hands over the exit record of an attempt, which the worker sends until
+// execution-controller answers that it stored it (ExitStored). Telemetry is all
+// the worker knows of the attempt in Kubernetes, its moments in continuo's
+// server time: each sending tells it once more, so a Progress that was lost
+// takes nothing with it. It is no part of the sealed record.
+type Exit struct {
+	attempt.Record
+	Telemetry attempt.Telemetry
 }
 
 // SnapshotDone ends the worker's snapshot, the list of every attempt it holds
@@ -175,7 +204,7 @@ type Outgoing struct {
 	Checks       *CheckResults
 	Progress     *Progress
 	SnapshotDone *SnapshotDone
-	Exit         *attempt.Record
+	Exit         *Exit
 }
 
 // Incoming is one message from execution-controller: exactly one field is

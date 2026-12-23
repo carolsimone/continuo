@@ -148,13 +148,16 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 // check and runs none when asked, so the worker page would show no check and
 // its button would do nothing, and one of protocol 15 marks no check as off
 // and runs no network policy check, so it would take work with nothing
-// proving that its cluster limits Job pods. All fifteen are refused, naming
-// the version to upgrade to.
+// proving that its cluster limits Job pods, and one of protocol 16 sends no
+// moment of an attempt and no name of its pod or machine, so no attempt report
+// would carry them, and reads no heartbeat in Welcome, so it would judge a
+// Run's start-by time before it knows how far its clock is off. All sixteen
+// are refused, naming the version to upgrade to.
 func TestAWorkerOfAnOlderProtocolIsRefused(t *testing.T) {
-	require.Equal(t, uint32(16), workerprotocol.ProtocolVersion)
+	require.Equal(t, uint32(17), workerprotocol.ProtocolVersion)
 	j := workerconn.NewJudge("", workerprotocol.ProtocolVersion)
 	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
-	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15} {
+	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16} {
 		refusal := j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{older}})
 		require.NotNil(t, refusal, "protocol %d", older)
 		assert.Equal(t, model.WorkerConnectionRefusalProtocolUnsupported, refusal.Reason)

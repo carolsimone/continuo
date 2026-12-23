@@ -3,6 +3,7 @@ package model
 import (
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 )
@@ -10,11 +11,15 @@ import (
 // AttemptFacts is what execution-controller has observed of one attempt of a
 // Job so far. Observations only add to it: a fact once known is never
 // replaced, so a fact seen before the pod that showed it disappeared survives
-// it. Failed-log erasure (Deployment.EraseFailureText) is the one exception:
-// at an admin's request it removes the failure messages and log addresses of
-// an attempt that has ended, since they can hold personal data. An attempt
-// that has ended is observed no more, so nothing fills them in again.
+// it. There are two exceptions. The name of a pod that has no machine gives way
+// to the pod that got one (workerconn.Telemetry). And failed-log erasure
+// (Deployment.EraseFailureText) removes, at an admin's request, the failure
+// messages and log addresses of an attempt that has ended, since they can hold
+// personal data. An attempt that has ended is observed no more, so nothing
+// fills them in again.
 type AttemptFacts struct {
+	// Telemetry is what the worker saw of the attempt in Kubernetes.
+	Telemetry workerconn.Telemetry
 	// StartedAt is when the main container started.
 	StartedAt *time.Time
 	// FinishedAt is when the main container terminated, or the init container
@@ -93,9 +98,11 @@ const (
 func (f AttemptFacts) Class() pkgmodel.FailureClass { return f.Reason.Class() }
 
 // Merge returns f with every fact next knows that f does not, and whether it
-// added any. A fact f already knows is kept.
+// added any. A fact f already knows is kept; for its telemetry
+// workerconn.Telemetry.Merge says which pod's stand.
 func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
-	changed := false
+	var changed bool
+	f.Telemetry, changed = f.Telemetry.Merge(next.Telemetry)
 	fillTime(&f.StartedAt, next.StartedAt, &changed)
 	fillTime(&f.FinishedAt, next.FinishedAt, &changed)
 	fillTime(&f.StopRequestedAt, next.StopRequestedAt, &changed)

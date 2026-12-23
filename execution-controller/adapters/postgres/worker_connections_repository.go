@@ -47,7 +47,9 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 	// bucket only when the lease is taken. A removed worker's row yields
 	// nothing to insert, so the statement neither inserts nor updates, and
 	// returns no row. A Hello that named no Job capacity stores none, and
-	// one beyond the column's integer is stored as its largest value.
+	// one beyond the column's integer is stored as its largest value. The time
+	// returned is clock_timestamp(), read once the row was free and written:
+	// now() is when the statement started to wait for it.
 	err := r.exec.QueryRowContext(ctx, `
 		WITH locked AS (
 		    SELECT disconnected_since, valid_until
@@ -96,7 +98,7 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		        spells  = o.spells + 1,
 		        seconds = o.seconds + EXCLUDED.seconds
 		)
-		SELECT epoch, done_up_to, now() FROM taken`,
+		SELECT epoch, done_up_to, clock_timestamp() FROM taken`,
 		t.TenantID, t.WorkerID, t.Instance, t.FromAddress, validFor.Seconds(), t.Ready, t.FailedCheck,
 		t.Version, clockOffsetParam(t.ClockOffset), pq.Array(workerconn.OfflineSpellBounds), int64(t.JobCapacity),
 		checksParam(t.Checks),
@@ -188,9 +190,9 @@ func (r *workerConnectionRepository) Renew(ctx context.Context, instance string,
 	for i, l := range held {
 		tenants[i], workers[i], epochs[i] = l.TenantID, l.WorkerID, epochParam(l.Epoch)
 	}
-	// One row always comes back: the database's time, and the position in
-	// held of each lease the update did not renew, with whether its worker was
-	// removed.
+	// One row always comes back: the database's time once every row was free
+	// and written (clock_timestamp(), as in Take), and the position in held of
+	// each lease the update did not renew, with whether its worker was removed.
 	var dbNow time.Time
 	var lostAt []int64
 	var lostRemoved []bool
@@ -211,7 +213,7 @@ func (r *workerConnectionRepository) Renew(ctx context.Context, instance string,
 		      FROM h
 		     WHERE h.at NOT IN (SELECT at FROM renewed)
 		)
-		SELECT now(), coalesce(array_agg(at), '{}'), coalesce(array_agg(removed), '{}') FROM lost`,
+		SELECT clock_timestamp(), coalesce(array_agg(at), '{}'), coalesce(array_agg(removed), '{}') FROM lost`,
 		instance, pq.Array(tenants), pq.Array(workers), pq.Array(epochs), validFor.Seconds(),
 	).Scan(&dbNow, pq.Array(&lostAt), pq.Array(&lostRemoved))
 	if err != nil {

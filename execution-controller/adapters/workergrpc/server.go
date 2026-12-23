@@ -51,8 +51,9 @@ const sendQueue = 32
 
 // Pacing is how the worker port paces its connections.
 type Pacing struct {
-	// Heartbeat is how often a control stream gets a heartbeat, and Silence
-	// how long a stream may stay without a message before it is closed.
+	// Heartbeat is how often a control stream gets a heartbeat, besides the one
+	// that answers each of the worker's, and Silence how long a stream may stay
+	// without a message before it is closed.
 	Heartbeat, Silence time.Duration
 	// TakeoverWatch is how long a connection that lost the worker's lease to
 	// a newer one stays open to watch for a takeover.
@@ -298,9 +299,12 @@ func (s *Server) Register(ctx context.Context, req *workerv1.RegisterRequest) (*
 
 // Attempts runs one worker's control stream: Hello, then Welcome or a
 // refusal, then heartbeats both ways until the worker leaves, a side misses
-// three heartbeats, or execution-controller shuts down. The worker's lease is
-// taken at Welcome and released when the stream ends.
-func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error {
+// three heartbeats, or execution-controller shuts down. Welcome carries the
+// first heartbeat, so the worker knows how far its clock is off the database's
+// before it sends its snapshot and before any intent reaches it. The worker's
+// lease is taken at Welcome and released when the stream ends.
+func (s *Server) Attempts(wire workerv1.WorkerConnection_AttemptsServer) error {
+	stream := &timedStream{WorkerConnection_AttemptsServer: wire, now: s.sessions.Now}
 	ctx := stream.Context()
 	id := identityFrom(ctx)
 	from := peerAddress(ctx)
@@ -366,7 +370,7 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 	}()
 	if err := stream.Send(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Welcome{
 		Welcome: &workerv1.Welcome{Result: &workerv1.Welcome_Accepted{Accepted: &workerv1.Accepted{
-			Epoch: lease.Epoch, DoneUpTo: lease.DoneUpTo,
+			Epoch: lease.Epoch, DoneUpTo: lease.DoneUpTo, Heartbeat: &workerv1.Heartbeat{},
 		}}},
 	}}); err != nil {
 		log.Info("Worker connection closed before Welcome", "epoch", lease.Epoch, "error", err)
@@ -403,7 +407,8 @@ func (s *Server) untrack(l *leaver) {
 }
 
 // converse runs an accepted control stream until it ends, and returns why it
-// ended: it exchanges heartbeats, records the check results the worker
+// ended: it sends a heartbeat at every heartbeat interval and one more as
+// answer to each of the worker's, records the check results the worker
 // reports, renews the worker's certificate when asked, and sends Leave
 // when the connection reaches its maximum age or the instance asks it to
 // leave, closing it if the worker has not left within the leave grace. When
@@ -495,16 +500,11 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			ReconnectAfter: durationpb.New(domain.LeaveReconnectAfter), Reason: string(reason),
 		}}})
 	}
+	// heartbeat queues a heartbeat; the stream sets its times as it leaves.
 	heartbeat := func() bool {
 		return queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Heartbeat{
-			Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(s.sessions.Now())},
+			Heartbeat: &workerv1.Heartbeat{},
 		}})
-	}
-	// The first heartbeat goes right after Welcome, ahead of every intent, so
-	// the worker knows how far its clock is off the database's before it
-	// judges any Run's start-by time.
-	if !heartbeat() {
-		return endedFor(domain.DisconnectStoppedReading)
 	}
 	// The worker's intents above the higher of the "done up to" execution-controller
 	// saved and the one the worker said in Hello are sent once Welcome went.
@@ -530,6 +530,11 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			case m.GetHeartbeat() != nil:
 				hb := m.GetHeartbeat()
 				log.Debug("Worker heartbeat", "running_jobs", hb.GetRunningJobs(), "kubernetes_answers", hb.GetKubernetesAnswers())
+				// Answered now, so the exchange the worker measures its clock
+				// with lasts one round trip.
+				if !lost() && !heartbeat() {
+					return endedFor(domain.DisconnectStoppedReading)
+				}
 			case m.GetRenew() != nil && !lost():
 				if !s.renew(ctx, log, id, m.GetRenew(), queue) {
 					return endedFor(domain.DisconnectStoppedReading)

@@ -18,8 +18,15 @@ const TaskStatusReportSchemaVersion = 1
 // accepted the attempt), running (its main container started), succeeded,
 // stopped (its run was cancelled and no pod of it can run again) or failed; a
 // failed report names its FailureReason and the FailureClass that
-// reason is filed under. Times are execution-controller's clock and only
-// displayed.
+// reason is filed under. JobCreatedAt is when the attempt's Job was created and
+// PodHasMachineAt when its pod got its machine; PodName and MachineName name
+// the two. Each of the four is absent until the worker has told it.
+//
+// Times are only displayed. They come from several clocks, so nothing is
+// decided by comparing two of them: QueuedAt is execution-controller's clock,
+// JobCreatedAt and PodHasMachineAt are the worker's, turned into continuo's
+// server time by the worker, and StartedAt and FinishedAt are the clock of the
+// machine the pod ran on, in whole seconds.
 type TaskStatusReport struct {
 	RunID            string              `json:"run_id"`
 	TaskID           string              `json:"task_id"`
@@ -27,6 +34,10 @@ type TaskStatusReport struct {
 	JobName          string              `json:"job_name"`
 	Status           model.AttemptStatus `json:"status"`
 	QueuedAt         *time.Time          `json:"queued_at,omitempty"`
+	JobCreatedAt     *time.Time          `json:"job_created_at,omitempty"`
+	PodHasMachineAt  *time.Time          `json:"pod_has_machine_at,omitempty"`
+	PodName          string              `json:"pod_name,omitempty"`
+	MachineName      string              `json:"machine_name,omitempty"`
 	StartedAt        *time.Time          `json:"started_at,omitempty"`
 	FinishedAt       *time.Time          `json:"finished_at,omitempty"`
 	ExecutionSeconds *float64            `json:"execution_seconds,omitempty"`
@@ -47,7 +58,9 @@ type TaskStatusReport struct {
 // task.status.updated:v1 entry, its times in UTC. eventID is the id of the
 // outbox row that carries the entry.
 func TaskStatusReportFields(eventID, tenantID, producer string, occurredAt time.Time, p TaskStatusReport) (map[string]any, error) {
-	p.QueuedAt, p.StartedAt, p.FinishedAt = utc(p.QueuedAt), utc(p.StartedAt), utc(p.FinishedAt)
+	for _, at := range []**time.Time{&p.QueuedAt, &p.JobCreatedAt, &p.PodHasMachineAt, &p.StartedAt, &p.FinishedAt} {
+		*at = utc(*at)
+	}
 	env := Envelope{
 		EventID:       eventID,
 		TenantID:      tenantID,

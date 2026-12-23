@@ -32,8 +32,7 @@ import (
 )
 
 // connect opens a control stream showing cert, says Hello for workerID and
-// returns the stream once welcomed, with the epoch Welcome carries, after
-// reading the heartbeat that follows Welcome.
+// returns the stream once welcomed, with the epoch Welcome carries.
 func (h *harness) connect(t testing.TB, cert *tls.Certificate, workerID string) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc, uint64) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -45,9 +44,6 @@ func (h *harness) connect(t testing.TB, cert *tls.Certificate, workerID string) 
 	require.NoError(t, err)
 	accepted := welcome.GetWelcome().GetAccepted()
 	require.NotNil(t, accepted, "welcome: %v", welcome)
-	first, err := stream.Recv()
-	require.NoError(t, err)
-	require.NotNil(t, first.GetHeartbeat(), "the heartbeat that follows Welcome: %v", first)
 	return stream, cancel, accepted.GetEpoch()
 }
 

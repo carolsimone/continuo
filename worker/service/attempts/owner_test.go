@@ -18,6 +18,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/rules"
@@ -447,6 +448,14 @@ func (f *fakeJobs) setCopy(name string, copied attempt.Observation) {
 	f.changes <- name
 }
 
+// AddPod gives the Job its pod, which waits for a machine (jobstest.Cluster).
+func (f *fakeJobs) AddPod(_ testing.TB, name string) { f.set(name, waiting(), "") }
+
+// GiveMachine gives the Job's pod the machine, since now (jobstest.Cluster).
+func (f *fakeJobs) GiveMachine(_ testing.TB, name, machine string) {
+	f.set(name, onMachine(f.job(name).live, machine, time.Now()), "")
+}
+
 // StartMain gives the Job a pod whose main container runs (jobstest.Cluster).
 func (f *fakeJobs) StartMain(_ testing.TB, name string) { f.set(name, running(time.Now()), "") }
 
@@ -772,7 +781,7 @@ func (r rig) next(t *testing.T) protocol.Outgoing {
 }
 
 // nextExit skips progress until an exit record arrives.
-func (r rig) nextExit(t *testing.T) attempt.Record {
+func (r rig) nextExit(t *testing.T) protocol.Exit {
 	t.Helper()
 	for {
 		if m := r.next(t); m.Exit != nil {
@@ -786,10 +795,33 @@ func exitsOf(msgs []protocol.Outgoing) []attempt.Record {
 	var out []attempt.Record
 	for _, m := range msgs {
 		if m.Exit != nil {
-			out = append(out, *m.Exit)
+			out = append(out, m.Exit.Record)
 		}
 	}
 	return out
+}
+
+// clockAhead is what the worker measures of a clock that is ahead of the
+// database's by d, or behind it when d is negative, over a network that takes
+// no time.
+func clockAhead(d time.Duration) clock.Exchange {
+	now := time.Now()
+	return clock.Exchange{WorkerSent: now.Add(d), ServerReceived: now, ServerSent: now, WorkerReceived: now.Add(d)}
+}
+
+// waiting is a Job whose pod waits for a machine.
+func waiting() attempt.Observation {
+	return attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Phase: "Pending", Main: attempt.Container{Name: "dbt-job"}}}}
+}
+
+// onMachine is obs with its pods on the machine since at, which Kubernetes gives
+// in whole seconds.
+func onMachine(obs attempt.Observation, machine string, at time.Time) attempt.Observation {
+	obs.Pods = slices.Clone(obs.Pods)
+	for i := range obs.Pods {
+		obs.Pods[i].MachineName, obs.Pods[i].HasMachineAt, obs.Pods[i].ScheduledAt = machine, at, at.Truncate(time.Second)
+	}
+	return obs
 }
 
 func ended(exit int32) attempt.Observation {

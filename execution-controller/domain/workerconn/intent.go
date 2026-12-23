@@ -126,15 +126,18 @@ type AdoptableJob struct {
 // instance no longer holds at its epoch: a newer connection took it.
 var ErrLeaseLost = errors.New("the worker's lease is no longer held at this epoch by this instance")
 
-// Progress is what the worker reports it did for an attempt: it acted on the
-// attempt's Run intent AcceptedIntent (zero when it reports something else),
-// or one of the attempt's containers started running. DoneUpTo, when not
-// zero, is the worker's "done up to". Snapshot is true for the progress of an
-// attempt in the worker's snapshot, which lists the attempts the worker holds.
+// Progress is what the worker knows of an attempt it holds. AcceptedIntent is
+// the Run of the attempt the worker acted on, or the Claim it adopted the
+// attempt's Job for, zero when there is none, Running the attempt's main
+// container once it started, and Telemetry what the worker saw of the attempt in
+// Kubernetes so far. DoneUpTo, when not zero, is the worker's "done up to".
+// Snapshot is true for the progress of an attempt in the worker's snapshot,
+// which lists the attempts the worker holds.
 type Progress struct {
 	Attempt        uuid.UUID
 	AcceptedIntent uint64
 	Running        *ContainerRunning
+	Telemetry      Telemetry
 	DoneUpTo       uint64
 	Snapshot       bool
 }

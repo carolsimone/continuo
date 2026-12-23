@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/stretchr/testify/assert"
@@ -58,6 +59,20 @@ func TestAttemptFacts_AStopRequestIsKeptOnceMade(t *testing.T) {
 	merged, changed = merged.Merge(model.AttemptFacts{StopRequestedAt: at(9)})
 	assert.False(t, changed)
 	assert.Equal(t, at(5), merged.StopRequestedAt, "the first stop request stands")
+}
+
+// What the worker saw in Kubernetes is merged like every other fact: what is
+// new is added, and what is known stands.
+func TestAttemptFacts_TheWorkersTelemetryIsMerged(t *testing.T) {
+	seen := workerconn.Telemetry{JobCreatedAt: at(1), PodName: "job-1-a", MachineName: "machine-1", PodHasMachineAt: at(2)}
+
+	merged, changed := model.AttemptFacts{StartedAt: at(4)}.Merge(model.AttemptFacts{Telemetry: seen})
+	assert.True(t, changed)
+	assert.Equal(t, model.AttemptFacts{Telemetry: seen, StartedAt: at(4)}, merged)
+
+	merged, changed = merged.Merge(model.AttemptFacts{Telemetry: workerconn.Telemetry{JobCreatedAt: at(9)}})
+	assert.False(t, changed)
+	assert.Equal(t, seen, merged.Telemetry)
 }
 
 func TestAttemptFacts_MergeKeepsTheFirstFindings(t *testing.T) {

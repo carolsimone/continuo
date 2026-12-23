@@ -8,11 +8,13 @@ import (
 
 // Snapshot lists every attempt the worker holds, for the connector to send
 // first after Welcome: for each, in the order of their attempt ids, a Progress
-// marked as snapshot, with the main container's start when it was reported,
-// and the exit record sealed for it when execution-controller has not stored
-// it; an attempt with no Job (a Run that got none, an attempt whose Job
-// vanished, or a Claim's unknown attempt) is listed by a progress that names no accepted intent, since the
-// worker does not tell which of the two it is. SnapshotDone ends the list.
+// marked as snapshot, with all the worker knows of the attempt it follows
+// (progressOf), and the exit record sealed for it when execution-controller has
+// not stored it, which tells the rest; an attempt with no Job (a Run that got
+// none, an attempt whose Job vanished, or an unknown attempt of a Claim or a
+// StopRun) is listed by a progress that names no accepted intent, since the
+// worker does not tell which of these it is. SnapshotDone ends the list. What
+// the snapshot tells of an attempt is not told again until more is known of it.
 // It is built in one critical section, so an attempt the worker acts on or
 // ends meanwhile is either wholly in it or wholly after it (each is
 // registered before its message is queued), and it never goes through the
@@ -22,8 +24,10 @@ func (o *Owner) Snapshot() []protocol.Outgoing {
 	defer o.mu.Unlock()
 	byAttempt := map[string][]protocol.Outgoing{}
 	for _, h := range o.held {
-		byAttempt[h.attempt] = []protocol.Outgoing{{Progress: &protocol.Progress{Attempt: h.attempt, AcceptedIntent: h.intent,
-			Running: runningOf(h), Snapshot: true}}}
+		listed := o.progressOf(h, h.intent)
+		listed.Snapshot = true
+		byAttempt[h.attempt] = []protocol.Outgoing{{Progress: &listed}}
+		h.told = h.facts
 	}
 	for att, u := range o.unstored {
 		rec := o.toSendLocked(u)
@@ -43,14 +47,4 @@ func (o *Owner) Snapshot() []protocol.Outgoing {
 		out = append(out, byAttempt[att]...)
 	}
 	return append(out, protocol.Outgoing{SnapshotDone: &protocol.SnapshotDone{}})
-}
-
-// runningOf is a copy of the main container's start of h, nil until it was
-// reported; the caller holds o.mu.
-func runningOf(h *held) *protocol.ContainerRunning {
-	if h.running == nil {
-		return nil
-	}
-	r := *h.running
-	return &r
 }

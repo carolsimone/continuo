@@ -130,8 +130,7 @@ func TestThePauseIsNamedBeforeAClockThatIsOff(t *testing.T) {
 	pause := pausetest.NewFake(pauseSource)
 	pause.Pause()
 	var gauge clock.Gauge
-	now := time.Now()
-	gauge.Note(now, now.Add(15*time.Second))
+	gauge.Note(clockAhead(15 * time.Second))
 	r := startWith(t, jobs, attempts.Config{}, attempts.WithPause(pause), attempts.WithClock(&gauge))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	rec := r.nextExit(t)

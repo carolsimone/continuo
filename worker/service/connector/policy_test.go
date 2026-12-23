@@ -63,7 +63,7 @@ func TestAMissingPolicyFileIsNamedBeforeAClockOff(t *testing.T) {
 	h.carrier.streams <- s
 	run(t, h)
 	recvHello(t, s)
-	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-15 * time.Second)}}
+	s.incoming <- beat(15 * time.Second)
 	c := nextChecks(t, s, 5*time.Second)
 	require.NotNil(t, c)
 	assert.False(t, c.Ready)

@@ -37,7 +37,7 @@ sequenceDiagram
   Note over ST: AttemptReportHandler → Run.RecordAttemptReport: attempt 0 dispatched → queued (next check in 30 min), task queued, progress clock stamped
   Note over EC: deployer.Dispatcher claim — lock admission_capacity, count the Job capacity each tenant holds,<br/>mark due rows reserved within MAX_CONCURRENT_JOBS and each tenant's Job capacity, tenants in turn, commit (pending → reserved)
   Note over EC: launch, one transaction per row — handed to the tenant's worker (Flow 17): the recipe of its Job, labelled task-id and attempt,<br/>TASK_ATTEMPT in the pod env, activeDeadlineSeconds = start timeout + timeout_seconds, written in a Run intent<br/>reserved → starting (the launch writes no outbox row)
-  Note over EC: the worker creates the Job and reports when its main container has started:<br/>starting → running + the running report, one transaction
+  Note over EC: the worker creates the Job and tells when it did and when its pod got a machine:<br/>each kept in the row's facts + another queued report, one transaction each (Flow 17)<br/>then it tells when the main container has started: starting → running + the running report, one transaction
   EC->>R: publish task.status.updated:v1 (running)
   R->>ST: consume task.status.updated:v1
   Note over ST: Run.RecordAttemptReport: attempt 0 queued → running (next check in 30 min), task running, progress clock stamped
@@ -58,8 +58,8 @@ Step by step, for a planned run:
 5. execution-controller accepts attempt 0 of each task once: a `pending` deployment row and a `queued` report, in one transaction.
 6. `run-controller` applies the `queued` report: the attempt and the task become `queued`.
 7. The dispatcher claims Job capacity for the row and hands the attempt to the tenant's worker (Flow 17): the recipe of its Job — labelled with the task and the attempt, `TASK_ATTEMPT` in the pod, `activeDeadlineSeconds` the start timeout plus the dispatch's `timeout_seconds` — goes into a Run intent, and the row becomes `starting`.
-8. The worker creates the Job and reports its main container's start: the row becomes `running` and the `running` report is written in the same transaction.
-9. `run-controller` applies the `running` report: the attempt and the task become `running`.
+8. The worker creates the Job and tells when it did, when its pod got a machine and when its main container started: each writes another report in the transaction that keeps it, `queued` until the main container's start, which makes the row `running`.
+9. `run-controller` applies each report: the first `running` one makes the attempt and the task `running`, and one of the status the attempt has already moves nothing but its facts and its next check.
    The attempt then ends as in Flow 2 (success) or Flow 3 (failure).
 
 For a cron fire, the same transaction moves the schedule's `next_fire_at` to the slot after the one fired and saves the row at its own version, so the run of the slot (`runs.scheduled_for`) and the next fire commit together.
@@ -1739,16 +1739,19 @@ sequenceDiagram
   EC->>EC: check token (default tenant), id and request
   EC-->>W: Registered(certificate naming tenant and worker, valid 24 h)
   W->>K: update identity Secret (tls.key, tls.crt)
-  W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection)
+  W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection, sent at)
   EC->>EC: Judge: worker matches the certificate, the current protocol, same minor version or the one before
   EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, Job capacity, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
-  PG-->>EC: epoch, done_up_to, now()
-  EC-->>W: Welcome(epoch, done up to)
+  PG-->>EC: epoch, done_up_to, clock_timestamp()
+  EC-->>W: Welcome(epoch, done up to, the first Heartbeat)
   W->>EC: snapshot: Progress(snapshot) per attempt it holds, Exit of each sealed record not stored, then SnapshotDone (Flow 18)
-  loop every 15 s
-    EC-->>W: Heartbeat(database clock)
-    W->>EC: Heartbeat(running Jobs, Kubernetes answers)
+  loop every 15 s, by the worker
+    W->>EC: Heartbeat(sent at, running Jobs, Kubernetes answers)
+    EC-->>W: Heartbeat, at once (sent at, and when the worker's last message left it and arrived here)
+  end
+  loop every 15 s, by execution-controller
     EC->>PG: renew every lease ec-1 holds, one statement (valid_until and renewed_at)
+    EC-->>W: Heartbeat (the same times)
   end
   W->>EC: CheckResults(ready, clock offset), at the first offset it measures and when it moves by 1 s or more
   EC->>PG: write ready and clock_offset_seconds at the lease's epoch and instance
@@ -1762,6 +1765,7 @@ sequenceDiagram
 - A Hello execution-controller does not take is answered with a Welcome refusal (`protocol_unsupported` and `version_unsupported` name the version to upgrade to) and takes no lease; the worker logs it and waits longer before its next try.
   A worker that speaks only an older protocol is refused `protocol_unsupported`: "Worker port" in `components/execution-controller.md` names the current version and what each older one lacks.
 - A restarted worker pod finds its key and certificate in the identity Secret and connects without registering, taking the lease at the next epoch.
+- Each heartbeat of execution-controller carries the times the worker measures its clock offset with: "Worker port" in `components/execution-controller.md` says when they go, and "Connection" in `components/worker.md`, step 5, how the worker measures.
 - Once a third or less of its certificate's validity is left, the worker sends a certificate request on the control stream and keeps the certificate execution-controller answers with; an expired certificate makes it register again.
 - Every 100 to 120 minutes, and when the instance shuts down (spread over a few seconds), execution-controller sends Leave; the worker closes the stream and connects again after the delay Leave names, perhaps to another instance.
 - A connection counts one disconnect for why it ended (`missed_heartbeats`, `worker_closed`, `shutdown`, `connection_max_age`, `worker_removed`, `stopped_reading`, `replaced` or `error`; once Leave was sent, the Leave's reason), whether or not a newer connection took the lease since; only the older connection of a takeover, and a connection that ended before Welcome, count none.
@@ -1827,8 +1831,11 @@ sequenceDiagram
   Note over EC2,PG: 1 tx: lock the lease row at its epoch, number the unsent intents from last_intent
   EC2->>W: Intent(number, epoch, Run: attempt, start_by, recipe)
   W->>K: create the Job (labels + continuo.dev/worker and continuo.dev/job-network, notes, the stage-in init container after mask-setup) or adopt the attempt's own Job of that name (same labels, same attempt)
-  W->>EC2: Progress(attempt, accepted_intent, done_up_to)
-  EC2->>PG: done_up_to rises, deployed_at set
+  W->>EC2: Progress(attempt, accepted_intent, done_up_to, Job created)
+  EC2->>PG: done_up_to rises, deployed_at set, Job created in the facts, queued report in the outbox
+  K-->>W: watch: the pod has a machine
+  W->>EC2: Progress(attempt, Job created, pod has a machine, the pod's and the machine's name)
+  EC2->>PG: facts, queued report in the outbox
   J->>W: stage-in: GET /files/token (the parse-cache link, only for a pod of this Job, until its deadline)
   W->>EC2: Fetch(attempt, parse-cache, the version of its copy), one per cache key for all waiting pods
   EC2->>PG: the Run intent's files: where parse-cache is kept
@@ -1838,7 +1845,7 @@ sequenceDiagram
   W-->>J: the file, from its one copy per cache key, once it matches the stamp the worker made of it (else 422, and the parse cache is left out)
   Note over J: writes partial_parse.msgpack into the parse-cache folder, prints staged,<br/>then the recipe's other containers run, dbt reading the parse cache
   K-->>W: watch: the main container started
-  W->>EC2: Progress(attempt, running since)
+  W->>EC2: Progress(attempt, all of the above, running since)
   EC2->>PG: starting → running, running report in the outbox
   K-->>W: watch: the pod succeeded (a pod that failed: and the Job finished)
   W->>K: live read: Get the Job, List its pods (the copy may lag)
@@ -1850,7 +1857,7 @@ sequenceDiagram
     EC2-->>W: FileStored(location)
   end
   W->>K: seal the exit record on the Job (annotation)
-  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, customer_log, files: parse-cache staged, digest)
+  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, customer_log, files: parse-cache staged, digest, and once more when the Job was created, when the pod had a machine and both names)
   alt a late-binding seed load that succeeded, with objects an operator acknowledged
     Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts, dependents check findings stored, the report held back<br/>+ the dependents drop's try (dependents_drop) and its Run intent to the same worker
     EC2-->>W: ExitStored(attempt, digest)
@@ -1872,11 +1879,12 @@ Step by step:
 2. Every instance wakes the connections it holds.
    The one holding the worker's lease numbers the worker's unsent intents in one transaction under the lease row's lock, at its epoch, and sends each with the epoch.
 3. The worker acts on intents in number order.
-   It creates the attempt's Job, or adopts the attempt's own Job of that name (the same labels, made for the same attempt), and reports the Run accepted with its "done up to", which execution-controller saves.
+   It creates the attempt's Job, or adopts the attempt's own Job of that name (the same labels, made for the same attempt), and reports the Run accepted with its "done up to", which execution-controller saves, and when the Job was created.
    For a recipe with inputs the Job's stage-in step, which in every recipe execution-controller writes runs right after `mask-setup`, reads each input from the worker's file port through a link only a pod of that Job may use; the worker asks execution-controller for it with `Fetch`, sharing one `Fetch` and one copy per cache key, so the pods of one release cause one download (see `components/worker.md`, "Staging").
    An optional input that is absent or cannot be read is left out, and dbt parses the project in full.
 4. The worker follows the Job from the watch's copy, on each change and every 5 seconds, with no request to the API server, and reads it live before a step that cannot be undone.
-   It reports the main container's start, which execution-controller reports as `running`.
+   It tells when the pod got its machine, with the names of both, and when the main container started ("Attempts" in `components/worker.md`, step 4).
+   execution-controller keeps each new thing it tells in the attempt's facts and writes one report of all it knows by then, `queued` until the main container's start and `running` from then on.
    A start error, the start timeout or the deadline, once a live read shows it too, make the worker delete the Job and keep the word it judged.
 5. While the containers print, the worker writes each one's full log into the customer's bucket, in one pass that also finds what the exit record carries of the log and writes its failed-log copy in the worker's file folder ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, the failed-log copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), takes the result block each init container printed from the pass over its log and reads the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
@@ -1905,8 +1913,8 @@ sequenceDiagram
   W->>EC: Hello(done up to)
   EC->>PG: take the lease: epoch + 1
   EC-->>W: Welcome(epoch, saved done up to)
-  W->>EC: Progress(attempt, accepted intent, running since, snapshot) for every attempt it holds
-  W->>EC: Exit(sealed record) for each one execution-controller has not stored
+  W->>EC: Progress(attempt, accepted intent, snapshot, all the worker knows of it while it follows it) for every attempt it holds
+  W->>EC: Exit(sealed record, what Kubernetes still shows of the attempt) for each one execution-controller has not stored
   W->>EC: SnapshotDone
   Note over EC,PG: 1 tx: hold the lease row at epoch and instance,<br/>lock the attempts the worker accepted that have no exit record,<br/>each one the snapshot did not list: fail job_missing (infra) and write a Stop intent
   EC->>PG: commit, then NOTIFY worker_intents (tenant/worker)
@@ -1919,7 +1927,8 @@ sequenceDiagram
 Step by step:
 
 1. A worker pod that replaced an earlier one lists its Jobs by their labels and reads the notes on them (the intent, the judgement, the sealed exit record), follows the Jobs without a record again, and learns its "done up to" from Welcome.
-2. After Welcome the worker sends its snapshot: for each attempt it holds, in the order of the attempt ids, a Progress with `snapshot` set (the Run it acted on and, when its main container started, that start) and, when the attempt's record is sealed and execution-controller has not stored it, the Exit; then SnapshotDone.
+   It missed when those Jobs were created, and when a pod that already has a machine got it, so it tells the times Kubernetes gives for these, in whole seconds; execution-controller keeps the moment the earlier pod told when it holds one.
+2. After Welcome the worker sends its snapshot: for each attempt it holds, in the order of the attempt ids, a Progress with `snapshot` set (the Run or the Claim it acted on and, while it follows the attempt, all it knows of it: when its Job was created, its pod, when the pod got a machine and which, and when its main container started) and, when the attempt's record is sealed and execution-controller has not stored it, the Exit; then SnapshotDone.
    The snapshot is built in one critical section and sent before anything else, whatever its size.
 3. execution-controller handles each Progress and Exit as it arrives.
    At SnapshotDone one transaction fails every attempt it holds as accepted, with no exit record, that the snapshot does not list: the Job was deleted while no worker watched it.
@@ -2023,7 +2032,7 @@ Step by step:
    The Stop was written before the retry's Run, so it is numbered first: the worker deletes the old attempt's Job and waits until no pod of it can run before it creates the retry's Job.
    A Stop of an attempt that never got a Job finds nothing, and the retry simply runs.
 
-- The worker never creates a Job after the Run's start-by time by its own clock (`start_by_passed`), and refuses every Run with `clock_off` (a Run sent again for an attempt it follows or sealed is answered as before) while its clock is more than 10 seconds off the database's, whose time execution-controller's heartbeats carry, the first right after Welcome, and with `not_ready` while its customer paused it (named before the clock) or it has no policy file that reads.
+- The worker never creates a Job after the Run's start-by time by its own clock (`start_by_passed`), and refuses every Run with `clock_off` (a Run sent again for an attempt it follows or sealed is answered as before) while its clock is more than 10 seconds off the database's, whose time execution-controller's heartbeats carry, the first in Welcome, and with `not_ready` while its customer paused it (named before the clock) or it has no policy file that reads.
   So the 30-second margin leaves at least 20 seconds for an answer to arrive, and the worker never starts a Job execution-controller has given up on.
 
 ## 21. An Upgrade Hands the Attempts an Earlier execution-controller Started to the Worker

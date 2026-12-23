@@ -573,11 +573,27 @@ func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
 	if err != nil {
 		return domain.Progress{}, fmt.Errorf("attempt %q: %w", p.GetAttempt(), err)
 	}
-	out := domain.Progress{Attempt: attempt, AcceptedIntent: p.GetAcceptedIntent(), DoneUpTo: p.GetDoneUpTo(), Snapshot: p.GetSnapshot()}
+	out := domain.Progress{Attempt: attempt, AcceptedIntent: p.GetAcceptedIntent(), DoneUpTo: p.GetDoneUpTo(), Snapshot: p.GetSnapshot(),
+		Telemetry: telemetryFromProto(p.GetTelemetry())}
 	if r := p.GetRunning(); r != nil {
 		out.Running = &domain.ContainerRunning{Container: r.GetContainer(), Main: r.GetMain(), Since: r.GetSince().AsTime()}
 	}
 	return out, nil
+}
+
+// telemetryFromProto is what the worker told of an attempt in Kubernetes.
+func telemetryFromProto(t *workerv1.AttemptTelemetry) domain.Telemetry {
+	return domain.Telemetry{JobCreatedAt: timeFromProto(t.GetJobCreatedAt()), PodHasMachineAt: timeFromProto(t.GetPodHasMachineAt()),
+		PodName: t.GetPodName(), MachineName: t.GetMachineName()}
+}
+
+// timeFromProto is the time ts carries, nil when the worker left it unset.
+func timeFromProto(ts *timestamppb.Timestamp) *time.Time {
+	if ts == nil {
+		return nil
+	}
+	t := ts.AsTime()
+	return &t
 }
 
 func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
@@ -590,19 +606,12 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 		PlatformText: e.GetPlatformText(), ResultBlock: e.GetResultBlock(), LastLines: e.GetLastLines(),
 		JobSucceeded: e.GetJobSucceeded(), LogLocation: e.GetLogLocation(), Digest: e.GetDigest(),
 		CustomerLog: e.GetCustomerLog(), CustomerLogComplete: e.GetCustomerLogComplete(),
-		Intent: e.GetIntent(), DoneUpTo: e.GetDoneUpTo(),
+		Intent: e.GetIntent(), DoneUpTo: e.GetDoneUpTo(), Telemetry: telemetryFromProto(e.GetTelemetry()),
 	}
 	for _, c := range e.GetContainers() {
 		end := model.ContainerEnd{Name: c.GetName(), Init: c.GetInit(), Terminated: c.GetTerminated(),
-			ExitCode: c.GetExitCode(), Reason: c.GetReason(), Message: c.GetMessage(), ResultBlock: c.GetResultBlock()}
-		if c.GetStartedAt() != nil {
-			t := c.GetStartedAt().AsTime()
-			end.StartedAt = &t
-		}
-		if c.GetFinishedAt() != nil {
-			t := c.GetFinishedAt().AsTime()
-			end.FinishedAt = &t
-		}
+			ExitCode: c.GetExitCode(), Reason: c.GetReason(), Message: c.GetMessage(), ResultBlock: c.GetResultBlock(),
+			StartedAt: timeFromProto(c.GetStartedAt()), FinishedAt: timeFromProto(c.GetFinishedAt())}
 		rec.Containers = append(rec.Containers, end)
 	}
 	for _, f := range e.GetFiles() {

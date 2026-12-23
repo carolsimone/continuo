@@ -28,6 +28,7 @@ import (
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,6 +37,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // token registers a worker for the tenant default, and globexToken one for
@@ -169,10 +171,17 @@ func serve(t testing.TB, db *sqlx.DB, p workerPKI, instance, version string, ses
 func serveWith(t testing.TB, db *sqlx.DB, p workerPKI, instance, version string, sessionOpts []workerconn.Option,
 	serverOpts []workergrpc.Option, opts ...func(*workergrpc.Pacing)) *harness {
 	t.Helper()
+	return serveJudging(t, db, p, instance, domain.NewJudge(version, 1), sessionOpts, serverOpts, opts...)
+}
+
+// serveJudging is serveWith, the instance taking the Hellos judge takes.
+func serveJudging(t testing.TB, db *sqlx.DB, p workerPKI, instance string, judge domain.Judge, sessionOpts []workerconn.Option,
+	serverOpts []workergrpc.Option, opts ...func(*workergrpc.Pacing)) *harness {
+	t.Helper()
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := postgres.NewWorkerConnectionRepository(db)
-	sessions := workerconn.NewSessions(repo, domain.NewJudge(version, 1), instance, logger, sessionOpts...)
+	sessions := workerconn.NewSessions(repo, judge, instance, logger, sessionOpts...)
 	tokens, err := pki.NewStandingTokens(tokenOf)
 	require.NoError(t, err)
 	registrar := workerconn.NewRegistrar(tokens, p.authority, repo, time.Hour)
@@ -378,22 +387,25 @@ func TestARefusedRegistrationIsAMessage(t *testing.T) {
 	assert.Equal(t, string(model.WorkerConnectionRefusalTokenRefused), resp.GetRefusal().GetReason())
 }
 
-// A worker of a protocol execution-controller does not speak is refused,
-// with the version to upgrade to, and takes no lease.
-func TestAWorkerOfAnUnsupportedProtocolIsRefusedNamingTheVersion(t *testing.T) {
-	h := start(t, "0.27.0")
+// execution-controller speaks one protocol, the one it was built with: a
+// worker of the protocol before it is refused, with the version to upgrade
+// to, and takes no lease.
+func TestAWorkerOfTheProtocolBeforeIsRefusedNamingTheVersion(t *testing.T) {
+	db, cleanup := ectest.SetupPostgres(t)
+	t.Cleanup(cleanup)
+	h := serveJudging(t, db, newWorkerPKI(t), "ec-test", domain.NewJudge("0.28.0", workerprotocol.ProtocolVersion), nil, nil)
 	cert := h.register(t, "worker")
 	stream, err := h.dial(t, cert).Attempts(context.Background())
 	require.NoError(t, err)
 
-	require.NoError(t, stream.Send(hello("worker", 2)))
+	require.NoError(t, stream.Send(hello("worker", workerprotocol.ProtocolVersion-1)))
 	welcome, err := stream.Recv()
 
 	require.NoError(t, err)
 	refusal := welcome.GetWelcome().GetRefusal()
 	require.NotNil(t, refusal)
 	assert.Equal(t, string(model.WorkerConnectionRefusalProtocolUnsupported), refusal.GetReason())
-	assert.Equal(t, "0.27.0", refusal.GetUpgradeTo())
+	assert.Equal(t, "0.28.0", refusal.GetUpgradeTo())
 	_, err = stream.Recv()
 	assert.ErrorIs(t, err, io.EOF, "the server ends the stream after the refusal")
 	var n int
@@ -474,27 +486,119 @@ func TestHeartbeatsCarryTheDatabaseClockAndSilenceClosesTheConnection(t *testing
 	assert.Equal(t, map[string]int64{"missed_heartbeats": 1}, h.disconnects(t, "worker", 1))
 }
 
-// The first message after Welcome is a heartbeat, sent at once rather than a
-// heartbeat interval later, so the worker knows how far its clock is off the
-// database's before any intent reaches it and can refuse a Run with clock_off.
-func TestTheFirstMessageAfterWelcomeIsAHeartbeatWithTheDatabaseClock(t *testing.T) {
+// Welcome carries the first heartbeat, which answers Hello: when Hello left
+// the worker, on the worker's own clock, and on the database's clock when
+// Hello arrived and when Welcome left. So the worker knows how far its clock
+// is off before any intent reaches it, and can refuse a Run with clock_off.
+func TestWelcomeAnswersHellosClock(t *testing.T) {
 	h := start(t, "", heartbeat(time.Minute, 5*time.Minute))
 	cert := h.register(t, "worker")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	stream, err := h.dial(t, cert).Attempts(ctx)
 	require.NoError(t, err)
-	require.NoError(t, stream.Send(hello("worker", 1)))
+	hi := hello("worker", 1)
+	anHourAhead := time.Now().Add(time.Hour)
+	hi.GetHello().SentAt = timestamppb.New(anHourAhead)
+	require.NoError(t, stream.Send(hi))
 	welcome, err := stream.Recv()
 	require.NoError(t, err)
-	require.NotNil(t, welcome.GetWelcome().GetAccepted())
 
-	first, err := stream.Recv()
-	require.NoError(t, err, "a heartbeat arrives long before the one-minute heartbeat interval")
-	require.NotNil(t, first.GetHeartbeat(), "got %T", first.GetBody())
+	hb := welcome.GetWelcome().GetAccepted().GetHeartbeat()
+	require.NotNil(t, hb, "welcome: %v", welcome)
+	assert.True(t, anHourAhead.Equal(hb.GetWorkerSentAt().AsTime()), "the worker's own time comes back as it sent it")
 	var dbNow time.Time
 	require.NoError(t, h.db.Get(&dbNow, `SELECT now()`))
-	assert.WithinDuration(t, dbNow, first.GetHeartbeat().GetSentAt().AsTime(), 2*time.Second)
+	assert.WithinDuration(t, dbNow, hb.GetReceivedAt().AsTime(), 2*time.Second)
+	assert.WithinDuration(t, dbNow, hb.GetSentAt().AsTime(), 2*time.Second)
+	assert.True(t, hb.GetReceivedAt().AsTime().Before(hb.GetSentAt().AsTime()), "Hello arrived before Welcome left")
+}
+
+// Each heartbeat answers the last message of the worker that carried its
+// clock: it brings that time back, with when the message arrived and when the
+// heartbeat left, on the database's clock, so the worker can take off the
+// time execution-controller held the message.
+func TestEachHeartbeatAnswersTheWorkersLastOne(t *testing.T) {
+	h := start(t, "", heartbeat(100*time.Millisecond, time.Minute))
+	stream, _, _ := h.connect(t, h.register(t, "worker"), "worker")
+
+	next := func() *workerv1.Heartbeat {
+		m, err := stream.Recv()
+		require.NoError(t, err)
+		require.NotNil(t, m.GetHeartbeat(), "got %T", m.GetBody())
+		return m.GetHeartbeat()
+	}
+	answerTo := func(workers time.Time) *workerv1.Heartbeat {
+		require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Heartbeat{
+			Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(workers)}}}))
+		for range 50 {
+			if hb := next(); hb.GetWorkerSentAt() != nil && workers.Equal(hb.GetWorkerSentAt().AsTime()) {
+				return hb
+			}
+		}
+		t.Fatalf("no heartbeat answers the worker's of %s", workers)
+		return nil
+	}
+
+	held := func(hb *workerv1.Heartbeat) time.Duration {
+		return hb.GetSentAt().AsTime().Sub(hb.GetReceivedAt().AsTime())
+	}
+
+	anHourAhead := time.Now().Add(time.Hour)
+	first := answerTo(anHourAhead)
+	again := next()
+	assert.True(t, anHourAhead.Equal(again.GetWorkerSentAt().AsTime()), "the worker sent no newer one")
+	assert.Greater(t, held(again), held(first), "the worker's heartbeat arrived once, however often it is answered")
+
+	newer := answerTo(anHourAhead.Add(time.Second))
+	assert.True(t, newer.GetReceivedAt().AsTime().After(first.GetReceivedAt().AsTime()), "the newer one arrived later")
+}
+
+// A worker's heartbeat is answered at once, not with execution-controller's own
+// next one, here an hour away: the exchange lasts one round trip, so a clock
+// that was set meanwhile shows at the worker's next heartbeat.
+func TestAWorkersHeartbeatIsAnsweredAtOnce(t *testing.T) {
+	h := start(t, "", heartbeat(time.Hour, 5*time.Hour))
+	stream, cancel, _ := h.connect(t, h.register(t, "worker"), "worker")
+	defer time.AfterFunc(5*time.Second, cancel).Stop()
+	left := time.Now()
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Heartbeat{
+		Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(left)}}}))
+
+	m, err := stream.Recv()
+
+	require.NoError(t, err)
+	require.NotNil(t, m.GetHeartbeat(), "got %T", m.GetBody())
+	assert.True(t, left.Equal(m.GetHeartbeat().GetWorkerSentAt().AsTime()))
+}
+
+// A message of the worker arrives when it reaches execution-controller, not
+// when it is handled. Here the worker's check results wait 300 ms for a lock on
+// the worker's row, and its heartbeat waits behind them: it arrived before the
+// lock was released.
+func TestAWorkersHeartbeatArrivesBeforeItIsHandled(t *testing.T) {
+	h := start(t, "", heartbeat(time.Hour, 5*time.Hour))
+	stream, cancel, _ := h.connect(t, h.register(t, "worker"), "worker")
+	defer time.AfterFunc(10*time.Second, cancel).Stop()
+	lock, err := h.db.Beginx()
+	require.NoError(t, err)
+	defer func() { _ = lock.Rollback() }()
+	_, err = lock.Exec(`SELECT 1 FROM worker_connections WHERE worker_id = 'worker' FOR UPDATE`)
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Checks{Checks: &workerv1.CheckResults{Ready: true}}}))
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Heartbeat{
+		Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.Now()}}}))
+
+	time.Sleep(300 * time.Millisecond)
+	var released time.Time
+	require.NoError(t, h.db.Get(&released, `SELECT now()`))
+	require.NoError(t, lock.Rollback())
+	m, err := stream.Recv()
+
+	require.NoError(t, err)
+	require.NotNil(t, m.GetHeartbeat(), "got %T", m.GetBody())
+	assert.Less(t, m.GetHeartbeat().GetReceivedAt().AsTime(), released.Add(-100*time.Millisecond))
+	assert.Greater(t, m.GetHeartbeat().GetSentAt().AsTime(), released.Add(-50*time.Millisecond), "it was handled once the lock was released")
 }
 
 // A worker that keeps sending heartbeats keeps its connection.

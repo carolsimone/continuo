@@ -188,7 +188,7 @@ func TestARestartedWorkerEndsSixLoudJobs(t *testing.T) {
 
 	ended := map[string]attempt.Record{}
 	for len(ended) < 6 {
-		rec := r.nextExit(t)
+		rec := r.nextExit(t).Record
 		ended[rec.Attempt] = rec
 	}
 	for i := range 6 {

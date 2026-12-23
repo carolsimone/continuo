@@ -105,6 +105,9 @@ func TestACheckJudgesAtOneTime(t *testing.T) {
 	// read the clock.
 	r := startWith(t, jobs, attempts.Config{Cleanup: time.Hour, Resend: time.Hour}, attempts.WithNow(now))
 
+	named := r.next(t)
+	require.NotNil(t, named.Progress, "the first check names the pod that waits: %+v", named)
+	require.Nil(t, named.Progress.Running)
 	m := r.next(t)
 	require.NotNil(t, m.Progress, "the live read shows the main container started: %+v", m)
 	require.NotNil(t, m.Progress.Running)

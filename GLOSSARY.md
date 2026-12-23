@@ -402,6 +402,10 @@ _Avoid_: operator, superuser, cluster admin
 continuo's own components and their data, which decide what runs. One control plane serves many tenants; workers and their Jobs are the execution side.
 _Avoid_: backend, our side, platform
 
+**Server time**:
+The time by the clock of execution-controller's database. The worker tells the moments it sees of an attempt in it: it measures how far its own clock is off that one and takes the difference off.
+_Avoid_: continuo time, UTC (a time zone, not a clock)
+
 **Tenant**:
 One organisation whose nodes, runs and releases continuo keeps apart from every other organisation's.
 _Avoid_: workspace, account, org

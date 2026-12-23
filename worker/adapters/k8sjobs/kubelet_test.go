@@ -39,19 +39,39 @@ func runningJobs(t testing.TB, f workerFixture, n int) []string {
 	return names
 }
 
+// addPod creates the pod of job, as the Job controller would.
+func addPod(t testing.TB, f workerFixture, job *batchv1.Job) *corev1.Pod {
+	t.Helper()
+	labels := maps.Clone(job.Spec.Template.Labels)
+	labels["job-name"] = job.Name
+	pod, err := f.admin.CoreV1().Pods(f.settings.Namespace).Create(context.Background(), &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-x", Labels: labels},
+		Spec:       job.Spec.Template.Spec,
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	return pod
+}
+
+// giveMachine gives pod the machine of the name, as the scheduler would, and
+// returns pod as Kubernetes then holds it.
+func giveMachine(t testing.TB, f workerFixture, pod *corev1.Pod, machine string) *corev1.Pod {
+	t.Helper()
+	ctx := context.Background()
+	pods := f.admin.CoreV1().Pods(f.settings.Namespace)
+	require.NoError(t, pods.Bind(ctx, &corev1.Binding{ObjectMeta: metav1.ObjectMeta{Name: pod.Name, Namespace: pod.Namespace},
+		Target: corev1.ObjectReference{Kind: "Node", Name: machine}}, metav1.CreateOptions{}))
+	pod, err := pods.Get(ctx, pod.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	return pod
+}
+
 // startPod creates the pod of job, as the Job controller would, and writes
 // its status as the kubelet would once its main container started: every
 // init container ended with exit code 0 and the main container runs.
 func startPod(t testing.TB, f workerFixture, job *batchv1.Job) *corev1.Pod {
 	t.Helper()
 	ctx := context.Background()
-	labels := maps.Clone(job.Spec.Template.Labels)
-	labels["job-name"] = job.Name
-	pod, err := f.admin.CoreV1().Pods(f.settings.Namespace).Create(ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-x", Labels: labels},
-		Spec:       job.Spec.Template.Spec,
-	}, metav1.CreateOptions{})
-	require.NoError(t, err)
+	pod := addPod(t, f, job)
 	started := metav1.NewTime(time.Now().Truncate(time.Second))
 	pod.Status = corev1.PodStatus{Phase: corev1.PodRunning, StartTime: &started}
 	for _, c := range pod.Spec.InitContainers {
@@ -62,7 +82,7 @@ func startPod(t testing.TB, f workerFixture, job *batchv1.Job) *corev1.Pod {
 	main := pod.Spec.Containers[0]
 	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: main.Name, Image: main.Image, Ready: true,
 		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}}}}
-	pod, err = f.admin.CoreV1().Pods(f.settings.Namespace).UpdateStatus(ctx, pod, metav1.UpdateOptions{})
+	pod, err := f.admin.CoreV1().Pods(f.settings.Namespace).UpdateStatus(ctx, pod, metav1.UpdateOptions{})
 	require.NoError(t, err)
 	return pod
 }

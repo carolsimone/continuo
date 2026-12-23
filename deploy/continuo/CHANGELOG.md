@@ -12,6 +12,10 @@ shipped in those.
 
 ## [Unreleased]
 
+### Changed
+
+- The worker tells execution-controller when it created each attempt's Job and when the Job's pod got a machine, with the names of the pod and the machine, and execution-controller puts them into the attempt's reports on `task.status.updated:v1`. The worker needs no new Kubernetes permission. The worker's clock offset (`continuo_worker_clock_offset_seconds`) no longer counts the network's delay. The worker protocol moves to version 17, so a worker of an earlier release is refused with the version to upgrade to: upgrade a worker the chart `continuo-worker` installed together with this chart. No value changes. PATCH.
+
 ## [0.27.0] - 2026-12-23
 
 **TL;DR**

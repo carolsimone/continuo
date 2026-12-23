@@ -245,7 +245,8 @@ execution-controller accepts each `(task_id, attempt)` once, hands it to the
 tenant's worker, which runs it as one Kubernetes Job and sends its progress and
 exit record over the worker connection (no stream carries a Job's status), and
 reports the attempt on `task.status.updated:v1`:
-`queued` once accepted, `running` once its main container starts, then
+`queued` once accepted, `running` once its main container starts, each again when
+the worker tells something new of the attempt, then
 `succeeded`, `failed` with a failure class and reason, or `stopped` for an
 attempt of a cancelled run, once no pod of it can run again.
 Each report carries every fact known of the attempt so far, and a
@@ -1477,7 +1478,8 @@ The envelope (`producer`
 `execution-controller`, `schema_version` 1, `event_id` the outbox row's id,
 `tenant_id` the tenant of the dispatch the attempt came from) travels beside a
 JSON `payload` of `{run_id, task_id, attempt, job_name,
-status, queued_at, started_at, finished_at, execution_seconds, exit_code,
+status, queued_at, job_created_at, pod_has_machine_at, pod_name, machine_name,
+started_at, finished_at, execution_seconds, exit_code,
 failure_class, failure_reason, error_message, log_s3_key, run_results_uri,
 parse_cache, parse_cache_reason, dependents_check}` (`pkg/events.TaskStatusReport`, pinned by
 `pkg/events/testdata/task_status_updated_{queued,running,succeeded,failed,dependents_check,dependents_drop}.json`).
@@ -1492,8 +1494,22 @@ failure), is omitted when no drop ran.
 `run-controller` stores it on the attempt (`task_attempts.dependents_check_findings`).
 `status` is a value of the `attempt_status` vocabulary, `queued`, `running`,
 `succeeded`, `failed` or `stopped`; a report is cumulative, carrying every fact known of
-the attempt so far, with an unknown fact omitted and times in UTC from
-execution-controller's clock.
+the attempt so far, with an unknown fact omitted and times in UTC.
+`job_created_at` is when the attempt's Job was created and `pod_has_machine_at`
+when its pod got a machine; `pod_name` and `machine_name` name the pod and the
+machine it runs on.
+execution-controller writes another `queued` or `running` report
+each time the worker tells it one of these.
+The times come from several clocks and are only displayed, so nothing is
+decided by comparing two of them.
+`queued_at` is execution-controller's clock.
+`job_created_at` and `pod_has_machine_at` are continuo's server time, the
+database's clock, which the worker turns its own into, in milliseconds.
+For a moment the worker missed or saw late, Kubernetes' own time stands, which
+is cut to the second; "Attempts" in `components/worker.md` says how far off it
+can be.
+`started_at` and `finished_at` are the clock of the machine the pod ran on, in
+whole seconds.
 `pkg/events.DecodeTaskStatusReport` refuses, as
 permanent, an unreadable envelope or another `schema_version`, a `run_id` or
 `task_id` that is not a UUID, a missing or negative `attempt`, a `status` other

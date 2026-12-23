@@ -4,8 +4,10 @@
 // Stop ends an attempt and waits until no pod of it can run; a Claim tells
 // what the worker holds of an attempt and starts nothing), follows each Job
 // from the watch's copy, reading it live before a step that cannot be
-// undone, ends an attempt that cannot start or ran past its deadline, and
-// once an attempt ended delivers its log, seals its exit record
+// undone, tells what it sees of each attempt as it happens (when its Job was
+// created, its pod, the machine the pod runs on and since when, and when its
+// main container started), ends an attempt that cannot start or ran past its
+// deadline, and once an attempt ended delivers its log, seals its exit record
 // on the Job and sends it until execution-controller answers that it stored
 // it. A stored record's Job is deleted after the debugging window. It lists
 // every attempt it holds in a snapshot (Snapshot) and keeps the worker's
@@ -116,8 +118,9 @@ func (c Config) withDefaults() Config {
 }
 
 // outQueue is how many messages wait for the connector; a message that finds
-// it full is dropped: progress is repeated by nothing and harms nothing when
-// lost, and an exit record is sent again until it is stored.
+// it full is dropped: what a progress would have told is told at the next
+// periodic check (tellNews) or by the attempt's exit record, which is sent
+// again until it is stored.
 const outQueue = 256
 
 // intentQueue is how many intents wait to be acted on.
@@ -184,8 +187,8 @@ type Owner struct {
 }
 
 // held is one attempt whose Job the worker follows. Owner.mu guards the
-// fields that change while the worker follows it: judged, deleted, running,
-// seenStarted and finishing.
+// fields that change while the worker follows it: judged, deleted, deleting,
+// facts, told, seenStarted and finishing.
 type held struct {
 	name, attempt    string
 	run              string
@@ -211,8 +214,9 @@ type held struct {
 	// deletes it: a Stop and a check that both find the Job due leave it to
 	// the one that came first, so the Job is deleted once.
 	deleting bool
-	// running is the main container's start, nil until it was reported.
-	running *protocol.ContainerRunning
+	// facts are what the worker knows of the attempt, and told what of them
+	// the connector was handed last.
+	facts, told facts
 	// seenStarted is true once a read showed a container of the attempt
 	// started. The start timeout no longer applies then, even to a read that
 	// shows no pod: Kubernetes deletes the pods of a Job at its deadline
@@ -228,15 +232,17 @@ type held struct {
 func heldOf(j ports.HeldJob) *held {
 	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, intent: j.Intent, createdAt: j.CreatedAt,
 		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, inputs: j.Inputs, outputs: j.Outputs,
-		judged: j.Judged}
+		judged: j.Judged, facts: facts{telemetry: telemetryOf(j)}}
 }
 
 // unstored is an exit record waiting to be stored; job is the Job it is
-// sealed on, empty for a record with no Job (a Run that got none, or a Claim
-// of an attempt the worker holds nothing of).
+// sealed on, empty for a record with no Job (a Run that got none, or a Claim or
+// a StopRun of an attempt the worker holds nothing of), and telemetry what the
+// worker knows of its attempt in Kubernetes, the moments on the worker's clock.
 type unstored struct {
-	record attempt.Record
-	job    string
+	record    attempt.Record
+	job       string
+	telemetry attempt.Telemetry
 }
 
 // Option changes how New builds an Owner.
@@ -378,8 +384,8 @@ type noRefusals struct{}
 
 func (noRefusals) Refused(pkgmodel.WorkerRefusal) {}
 
-// Restore reads the Jobs the worker created: a Job whose exit record is
-// sealed and not stored has it sent again, and one with no record is
+// Restore reads the Jobs the worker created or adopted: a Job whose exit
+// record is sealed and not stored has it sent again, and one with no record is
 // followed again, with what the worker judged of it before it was deleted.
 func (o *Owner) Restore(ctx context.Context) error {
 	jobs, err := o.jobs.List(ctx)
@@ -391,7 +397,7 @@ func (o *Owner) Restore(ctx context.Context) error {
 	for _, j := range jobs {
 		switch {
 		case j.Sealed != nil && j.StoredAt == nil:
-			o.unstored[j.Attempt] = &unstored{record: *j.Sealed, job: j.Name}
+			o.unstored[j.Attempt] = o.sealedOn(ctx, j)
 		case j.Sealed == nil:
 			o.held[j.Name] = heldOf(j)
 			o.record.Info("Found a Job of the worker's at start; the worker follows it", "event", eventJobFound,
@@ -425,10 +431,10 @@ func (o *Owner) Run(ctx context.Context, logs ports.Logs, outputs ports.Outputs,
 		case <-ctx.Done():
 			return
 		case name := <-o.jobs.Changes():
-			o.check(ctx, name)
+			o.check(ctx, name, false)
 		case <-check.C:
 			for _, name := range o.heldNames() {
-				o.check(ctx, name)
+				o.check(ctx, name, true)
 			}
 			o.answerPendingClaims(ctx)
 		case <-resend.C:
@@ -693,7 +699,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	case followed:
 		recordLog.Info("A Run sent again; the Job the worker follows is reported accepted", "event", eventRunSentAgain, "answer", answerAccepted)
 		o.acted(number)
-		o.emitAccepted(run.Attempt, number)
+		o.reportHeld(h, number)
 		return
 	}
 	if fenced && runID != "" {
@@ -766,6 +772,11 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	} else {
 		createdAt, adopted, err = o.create(ctx, run, number)
 	}
+	jobCreatedAt := o.now()
+	if adopted {
+		// The worker did not see the call return that created this Job.
+		jobCreatedAt = createdAt
+	}
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		// The worker is stopping: the creation was cut, not refused on every
 		// try, so the Run is left unanswered and execution-controller sends it
@@ -793,17 +804,22 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingLaunchFailed, PlatformText: err.Error()})
 		return
 	}
+	recordLog.Info("Job created", "event", eventJobCreated, "adopted", adopted)
 	j := run.Recipe.Job
 	o.mu.Lock()
+	defer o.mu.Unlock()
 	o.ledger.Acted(number)
-	if _, ok := o.held[j.Name]; !ok {
-		o.held[j.Name] = &held{name: j.Name, attempt: run.Attempt, run: runID, intent: number, createdAt: createdAt,
+	h, ok := o.held[j.Name]
+	if !ok {
+		h = &held{name: j.Name, attempt: run.Attempt, run: runID, intent: number, createdAt: createdAt,
 			startTimeout: time.Duration(j.StartTimeoutSeconds) * time.Second, deadline: time.Duration(j.DeadlineSeconds) * time.Second,
-			stopOnStartError: j.StopOnStartError, inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs}
+			stopOnStartError: j.StopOnStartError, inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
+			facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt}}}
+		o.held[j.Name] = h
 	}
-	o.mu.Unlock()
-	recordLog.Info("Job created", "event", eventJobCreated, "adopted", adopted)
-	o.emitAccepted(run.Attempt, number)
+	// Told in the step that starts to follow the attempt: a periodic check in
+	// between would tell it as well.
+	o.tell(h, number, o.ledger.DoneUpTo())
 }
 
 // acted records that the worker acted on intent n.
@@ -908,7 +924,7 @@ func (o *Owner) noJobs(recs []attempt.Record) {
 		o.ledger.Pending(rec.Intent)
 		o.unstored[rec.Attempt] = &unstored{record: rec.Bounded()}
 	}
-	out := make([]attempt.Record, 0, len(recs))
+	out := make([]protocol.Exit, 0, len(recs))
 	for _, rec := range recs {
 		out = append(out, o.toSendLocked(o.unstored[rec.Attempt]))
 	}
@@ -929,11 +945,12 @@ func (o *Owner) heldAttempt(att string) *held {
 	return nil
 }
 
-// toSendLocked returns the record u holds as it is sent now: a record with no
-// Job carries the "done up to" of now, which covers its own intent only when
-// no other record with no Job of that intent waits to be stored (a StopRun
-// answers several attempts). The caller holds o.mu.
-func (o *Owner) toSendLocked(u *unstored) attempt.Record {
+// toSendLocked returns the record u holds as it is sent now, with its attempt's
+// telemetry, the moments in continuo's server time. A record with no Job carries
+// the "done up to" of now, which covers its own intent only when no other record
+// with no Job of that intent waits to be stored (a StopRun answers several
+// attempts). The caller holds o.mu.
+func (o *Owner) toSendLocked(u *unstored) protocol.Exit {
 	if u.job == "" {
 		if o.sharesIntentLocked(u) {
 			u.record.DoneUpTo = o.ledger.DoneUpTo()
@@ -942,7 +959,7 @@ func (o *Owner) toSendLocked(u *unstored) attempt.Record {
 		}
 		u.record = u.record.Sealed()
 	}
-	return u.record
+	return protocol.Exit{Record: u.record, Telemetry: u.telemetry.InServerTime(o.clock.Read())}
 }
 
 // sharesIntentLocked reports whether another record with no Job of u's
@@ -960,7 +977,7 @@ func (o *Owner) sharesIntentLocked(u *unstored) bool {
 // resend sends every record that waits to be stored.
 func (o *Owner) resend() {
 	o.mu.Lock()
-	records := make([]attempt.Record, 0, len(o.unstored))
+	records := make([]protocol.Exit, 0, len(o.unstored))
 	for _, u := range o.unstored {
 		records = append(records, o.toSendLocked(u))
 	}
@@ -974,7 +991,7 @@ func (o *Owner) resend() {
 func (o *Owner) resendAttempt(att string) {
 	o.mu.Lock()
 	u, ok := o.unstored[att]
-	var rec attempt.Record
+	var rec protocol.Exit
 	if ok {
 		rec = o.toSendLocked(u)
 	}
@@ -994,15 +1011,17 @@ func (o *Owner) heldNames() []string {
 	return names
 }
 
-// check reads a held attempt's Job and pods from the watch's copy: it
-// reports the main container's start, ends an attempt that cannot start, did
-// not start within its start timeout or ran past its deadline by deleting its
-// Job, deletes the Job of an attempt it judged until its Delete went through
-// (ensureDeleted, on a live read), and finishes one that ended. When the copy shows an
-// attempt to end, one that ended or a judged Job to delete, it reads the Job
-// live first and acts on what that read shows, since deleting the Job and
-// sealing the record cannot be undone, and the copy may lag Kubernetes.
-func (o *Owner) check(ctx context.Context, name string) {
+// check reads a held attempt's Job and pods from the watch's copy: it tells
+// what is new of the attempt (tellNews), ends an attempt that cannot start,
+// did not start within its start timeout or ran past its deadline by deleting
+// its Job, deletes the Job of an attempt it judged until its Delete went
+// through (ensureDeleted, on a live read), and finishes one that ended. When
+// the copy shows an attempt to end, one that ended or a judged Job to delete,
+// it reads the Job live first and acts on what that read shows, since deleting
+// the Job and sealing the record cannot be undone, and the copy may lag
+// Kubernetes. periodic is true for the check of every held attempt every
+// Config.Check, and false for one a change of the Job or its pod called for.
+func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 	o.mu.Lock()
 	h, ok := o.held[name]
 	if !ok || h.finishing {
@@ -1011,7 +1030,10 @@ func (o *Owner) check(ctx context.Context, name string) {
 	}
 	judged, seenStarted := h.judged, h.seenStarted
 	o.mu.Unlock()
-	obs, err := o.jobs.Observe(ctx, name)
+	// One time for both judgements, so the attempt is judged to end only on
+	// what the live read shows, never on a later look at the copy.
+	now := o.now()
+	obs, err := o.observe(ctx, h, o.jobs.Observe)
 	if err != nil {
 		o.logger.Warn("Reading the Job failed; read again at the next check", "job_name", name, "error", err)
 		return
@@ -1019,9 +1041,6 @@ func (o *Owner) check(ctx context.Context, name string) {
 	// A start the copy shows counts for the live read too, which may come
 	// after Kubernetes deleted the pod.
 	seenStarted = seenStarted || obs.Started()
-	// One time for the whole check, so the attempt is judged to end only on
-	// what the live read shows, never on a later look at the copy.
-	now := o.now()
 	wouldEnd := func(obs attempt.Observation) (attempt.Judged, bool) {
 		if judged != nil {
 			return attempt.Judged{}, false
@@ -1031,7 +1050,7 @@ func (o *Owner) check(ctx context.Context, name string) {
 	j, ends := wouldEnd(obs)
 	live := false
 	if ends || obs.Ended() || o.deleteDue(h, obs) {
-		if obs, err = o.jobs.ObserveLive(ctx, name); err != nil {
+		if obs, err = o.observe(ctx, h, o.jobs.ObserveLive); err != nil {
 			o.logger.Warn("Reading the Job live before ending its attempt failed; read again at the next check", "job_name", name, "error", err)
 			return
 		}
@@ -1045,9 +1064,7 @@ func (o *Owner) check(ctx context.Context, name string) {
 	}
 	o.live.Seen(ctx, h.attempt, obs)
 	o.copies.Seen(ctx, h.attempt, h.name, obs)
-	if since, started := obs.MainRunningSince(); started {
-		o.reportRunning(h, mainName(obs), since)
-	}
+	o.tellNews(h, periodic)
 	if obs.Ended() {
 		o.mu.Lock()
 		if h.finishing {
@@ -1089,20 +1106,6 @@ func (h *held) judgement(obs attempt.Observation, now time.Time, grace time.Dura
 			Text: fmt.Sprintf("the Job ran past its deadline of %s and Kubernetes had not stopped it", h.deadline)}, true
 	}
 	return attempt.Judged{}, false
-}
-
-// reportRunning reports the start of h's main container once.
-func (o *Owner) reportRunning(h *held, container string, since time.Time) {
-	r := protocol.ContainerRunning{Container: container, Main: true, Since: since}
-	o.mu.Lock()
-	first := h.running == nil
-	if first {
-		h.running = &r
-	}
-	o.mu.Unlock()
-	if first {
-		o.emit(protocol.Outgoing{Progress: &protocol.Progress{Attempt: h.attempt, Running: &r}})
-	}
 }
 
 // judge records how the worker judged the attempt h, unless it judged it
@@ -1305,12 +1308,12 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	}
 	o.mu.Lock()
 	delete(o.held, h.name)
-	o.unstored[h.attempt] = &unstored{record: rec, job: job}
+	o.unstored[h.attempt] = &unstored{record: rec, job: job, telemetry: h.facts.telemetry}
 	o.mu.Unlock()
 	o.live.Release(h.attempt)
 	o.copies.Release(h.attempt)
 	o.logger.Info("Attempt ended", "job_name", h.name, "attempt", h.attempt, "ending", ending, "digest", rec.Digest)
-	o.emit(protocol.Outgoing{Exit: &rec})
+	o.resendAttempt(h.attempt)
 }
 
 // passOverStageStep runs the pass over the log of the stage step of h's Job

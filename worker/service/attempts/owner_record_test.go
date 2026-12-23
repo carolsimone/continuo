@@ -245,8 +245,7 @@ func TestARunSentAgainIsAnsweredAsBeforeWhateverItCarries(t *testing.T) {
 	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now()},
 		live: ended(0), sealed: &sealed}
 	var gauge clock.Gauge
-	now := time.Now()
-	gauge.Note(now, now.Add(15*time.Second))
+	gauge.Note(clockAhead(15 * time.Second))
 	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(&gauge))
 	require.NoError(t, r.owner.Take(context.Background(), stopRun(3, "run-1")))
 

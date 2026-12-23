@@ -69,7 +69,7 @@ func New(reg *pkgmetrics.Registry) *Metrics {
 		}),
 		clockOffset: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "continuo_worker_local_clock_offset_seconds",
-			Help: "The worker's clock minus execution-controller's database clock, as the worker last measured it; positive when the worker is ahead.",
+			Help: "The worker's clock minus execution-controller's database clock, by the surest of the worker's measurements; positive when the worker is ahead.",
 		}),
 		refusals: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "continuo_worker_refusals_total",

@@ -70,6 +70,31 @@ func TestParseTaskStatusReport_AFailureCarriesItsReasonAndFacts(t *testing.T) {
 	assert.Equal(t, time.Date(2026, 10, 20, 23, 1, 24, 105000000, time.UTC), r.StartedAt.UTC())
 }
 
+// The moments the worker saw, the pod's name and the machine's reach the report;
+// a report written before the worker told them carries none.
+func TestParseTaskStatusReport_ReadsWhatTheWorkerSawInKubernetes(t *testing.T) {
+	created := time.Date(2026, 10, 20, 23, 1, 20, 987000000, time.UTC)
+	placed := time.Date(2026, 10, 20, 23, 1, 21, 356000000, time.UTC)
+	pod, machine := "service-1-e2e-schema-ftable-e-7f3e1a2b-x7k2m", "machine-1"
+	for _, status := range []string{"running", "succeeded", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			got, err := ParseTaskStatusReport(reportEntry(t, status))
+			require.NoError(t, err)
+			assert.Equal(t, &created, got.Report.JobCreatedAt)
+			assert.Equal(t, &placed, got.Report.PodHasMachineAt)
+			assert.Equal(t, &pod, got.Report.PodName)
+			assert.Equal(t, &machine, got.Report.MachineName)
+		})
+	}
+
+	queued, err := ParseTaskStatusReport(reportEntry(t, "queued"))
+	require.NoError(t, err)
+	assert.Nil(t, queued.Report.JobCreatedAt)
+	assert.Nil(t, queued.Report.PodHasMachineAt)
+	assert.Nil(t, queued.Report.PodName)
+	assert.Nil(t, queued.Report.MachineName)
+}
+
 // The dependents check findings a report carries reach the attempt; a report
 // without them carries none.
 func TestParseTaskStatusReport_MapsTheDependentsCheckFindings(t *testing.T) {

@@ -106,6 +106,56 @@ func TestWorkerConnections_RenewMovesOnlyTheLeasesTheInstanceStillHolds(t *testi
 	assert.False(t, dbNow2.Before(dbNow))
 }
 
+// The time Take and Renew return is the database's as it answers, not as it
+// started: the worker measures its clock against it, and a wait for a lock on
+// the worker's row, here 200 ms, would count as a difference between the two.
+func TestWorkerConnections_TheDatabasesTimeIsReadAfterAWaitForTheWorkersRow(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	taking := workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}
+	held, _, err := repo.Take(ctx, taking, time.Minute)
+	require.NoError(t, err)
+	type answer struct {
+		at  time.Time
+		err error
+	}
+	for _, statement := range []struct {
+		name string
+		run  func() answer
+	}{
+		{"Renew", func() answer {
+			at, _, err := repo.Renew(ctx, "ec-1", []workerconn.Lease{held}, time.Minute)
+			return answer{at, err}
+		}},
+		{"Take", func() answer {
+			_, at, err := repo.Take(ctx, taking, time.Minute)
+			return answer{at, err}
+		}},
+	} {
+		t.Run(statement.name, func(t *testing.T) {
+			lock, err := db.BeginTxx(ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = lock.Rollback() }()
+			_, err = lock.ExecContext(ctx, `SELECT 1 FROM worker_connections FOR UPDATE`)
+			require.NoError(t, err)
+			answered := make(chan answer, 1)
+			go func() { answered <- statement.run() }()
+
+			time.Sleep(200 * time.Millisecond)
+			var released time.Time
+			require.NoError(t, db.GetContext(ctx, &released, `SELECT now()`))
+			require.NoError(t, lock.Rollback())
+
+			got := <-answered
+			require.NoError(t, got.err)
+			assert.False(t, got.at.Before(released), "answered at %s, though the row was free only at %s", got.at, released)
+		})
+	}
+}
+
 // A closed connection clears its lease and records when it closed, unless a
 // newer connection already took the lease.
 func TestWorkerConnections_ReleaseClearsTheLeaseOfItsOwnEpochOnly(t *testing.T) {

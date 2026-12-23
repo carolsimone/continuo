@@ -187,14 +187,15 @@ func TestAStopOfAnAttemptThatEndedSendsItsRecordAgain(t *testing.T) {
 }
 
 // A Claim of an attempt the worker follows reports it as a Run's progress
-// does, with the main container's start, and starts nothing.
+// does, with the main container's start and the attempt's telemetry, and
+// starts nothing.
 func TestAClaimOfAnAttemptTheWorkerFollowsReportsItsProgress(t *testing.T) {
 	jobs := newFakeJobs()
-	r := start(t, jobs)
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(threeSecondsAhead()))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
-	r.next(t)
+	created := r.next(t).Progress.Telemetry.JobCreatedAt
 	at := time.Date(2026, 12, 7, 9, 1, 2, 0, time.UTC)
-	jobs.set("job-1", running(at), "")
+	jobs.set("job-1", onMachine(running(at), "machine-1", workerPlaced), "")
 	r.next(t)
 
 	require.NoError(t, r.owner.Take(context.Background(), claim(2, "a-1")))
@@ -202,18 +203,19 @@ func TestAClaimOfAnAttemptTheWorkerFollowsReportsItsProgress(t *testing.T) {
 	p := r.next(t).Progress
 	require.NotNil(t, p)
 	assert.Equal(t, protocol.Progress{Attempt: "a-1", AcceptedIntent: 1, DoneUpTo: 2, Running: &protocol.ContainerRunning{
-		Container: "dbt-job", Main: true, Since: at}}, *p)
+		Container: "dbt-job", Main: true, Since: at}, Telemetry: attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placedOnTheDB,
+		PodName: "job-1-0", MachineName: "machine-1"}}, *p)
 	assert.Equal(t, 1, jobs.creates, "a Claim starts nothing")
 }
 
 // A Claim of an attempt whose exit record waits to be stored reports the
-// attempt and its record.
+// attempt, and its record with its telemetry.
 func TestAClaimOfAnAttemptWithASealedRecordReportsBoth(t *testing.T) {
 	jobs := newFakeJobs()
-	r := start(t, jobs)
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(threeSecondsAhead()))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
-	r.next(t)
-	jobs.set("job-1", ended(0), "done")
+	created := r.next(t).Progress.Telemetry.JobCreatedAt
+	jobs.set("job-1", onMachine(ended(0), "machine-1", workerPlaced), "done")
 	rec := r.nextExit(t)
 
 	require.NoError(t, r.owner.Take(context.Background(), claim(2, "a-1")))
@@ -222,26 +224,28 @@ func TestAClaimOfAnAttemptWithASealedRecordReportsBoth(t *testing.T) {
 	require.NotNil(t, p)
 	assert.Equal(t, uint64(1), p.AcceptedIntent)
 	again := r.nextExit(t)
-	assert.Equal(t, rec.Digest, again.Digest)
+	assert.Equal(t, rec, again)
+	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placedOnTheDB, PodName: "job-1-0", MachineName: "machine-1"}, again.Telemetry)
 }
 
 // A Claim of an attempt whose record execution-controller stored, on a Job
-// the worker keeps for debugging, reports the attempt and the record sealed
-// on the Job.
+// the worker keeps for debugging, reports the attempt, and the record sealed on
+// the Job with the telemetry Kubernetes still shows of the attempt.
 func TestAClaimOfAStoredAttemptReadsItsJob(t *testing.T) {
 	jobs := newFakeJobs()
 	sealed := attempt.Record{Attempt: "a-1", Intent: 4, Ending: pkgmodel.WorkerEndingNone}.Sealed()
 	at := time.Now()
-	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 4, CreatedAt: at},
-		live: ended(0), sealed: &sealed, storedAt: &at}
-	r := start(t, jobs)
+	jobs.jobs["job-1"] = heldJob("job-1", "a-1", onMachine(ended(0), "machine-1", workerPlaced))
+	jobs.jobs["job-1"].held.Intent, jobs.jobs["job-1"].sealed, jobs.jobs["job-1"].storedAt = 4, &sealed, &at
+	r := startWith(t, jobs, attempts.Config{JobTTL: time.Hour}, attempts.WithClock(threeSecondsAhead()))
 
 	require.NoError(t, r.owner.Take(context.Background(), claim(5, "a-1")))
 
 	p := r.next(t).Progress
 	require.NotNil(t, p)
 	assert.Equal(t, uint64(4), p.AcceptedIntent)
-	assert.Equal(t, sealed.Digest, r.nextExit(t).Digest)
+	assert.Equal(t, protocol.Exit{Record: sealed, Telemetry: attempt.Telemetry{JobCreatedAt: createdOnTheDB, PodHasMachineAt: placedOnTheDB,
+		PodName: "job-1-0", MachineName: "machine-1"}}, r.nextExit(t))
 
 	// The answer waits to be stored like any sealed record: a snapshot lists
 	// it, so an answer lost with its connection is sent again.
@@ -533,7 +537,7 @@ func TestAStopRunAnswersANamedAttemptTheWorkerHoldsNothingOf(t *testing.T) {
 
 	got := map[string]attempt.Record{}
 	for len(got) < 2 {
-		rec := r.nextExit(t)
+		rec := r.nextExit(t).Record
 		got[rec.Attempt] = rec
 	}
 	for _, att := range []string{"a-1", "a-2"} {
@@ -588,8 +592,7 @@ func TestARunPastItsStartByIsRefused(t *testing.T) {
 // offset, and no Job is created. 5 seconds off, the Run starts.
 func TestARunIsRefusedWhileTheClockIsOff(t *testing.T) {
 	var gauge clock.Gauge
-	now := time.Now()
-	gauge.Note(now, now.Add(15*time.Second))
+	gauge.Note(clockAhead(15 * time.Second))
 	jobs := newFakeJobs()
 	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(&gauge))
 
@@ -603,7 +606,7 @@ func TestARunIsRefusedWhileTheClockIsOff(t *testing.T) {
 	assert.Zero(t, jobs.creates, "no Job is created while the clock is off")
 	jobs.mu.Unlock()
 
-	gauge.Note(now, now.Add(5*time.Second))
+	gauge.Note(clockAhead(5 * time.Second))
 	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
 	p := r.next(t).Progress
 	require.NotNil(t, p, "5 seconds off, the Run starts")
@@ -619,8 +622,7 @@ func TestARunOfAFollowedAttemptIsAcceptedWhileTheClockIsOff(t *testing.T) {
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	r.next(t)
 
-	now := time.Now()
-	gauge.Note(now, now.Add(-20*time.Second))
+	gauge.Note(clockAhead(-20 * time.Second))
 	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-1", "job-1")))
 
 	p := r.next(t).Progress

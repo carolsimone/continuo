@@ -150,8 +150,9 @@ func (o *Owner) stopTargets(ctx context.Context, log *slog.Logger, runID string,
 		case j.Sealed != nil && j.StoredAt != nil:
 			log.Info("Stop of an attempt whose exit record execution-controller stored; nothing to stop", "job_name", j.Name)
 		case j.Sealed != nil:
+			u := o.sealedOn(ctx, j)
 			o.mu.Lock()
-			o.unstored[j.Attempt] = &unstored{record: *j.Sealed, job: j.Name}
+			o.unstored[j.Attempt] = u
 			o.mu.Unlock()
 			log.Info("Stop of an attempt whose Job holds its exit record; the record is sent", "job_name", j.Name)
 			o.resendAttempt(j.Attempt)
@@ -241,7 +242,7 @@ func (o *Owner) listUntilAnswered(ctx context.Context, log *slog.Logger) ([]port
 // deleted its Job already, or deletes it now: its own judgement stands, and
 // its pods are waited for.
 func (o *Owner) beginStop(ctx context.Context, log *slog.Logger, h *held) bool {
-	if obs, err := o.jobs.ObserveLive(ctx, h.name); err == nil {
+	if obs, err := o.observe(ctx, h, o.jobs.ObserveLive); err == nil {
 		switch {
 		case obs.Ended():
 			log.Info("The attempt ended before the stop reached the worker; it keeps its own result", "job_name", h.name)
@@ -278,10 +279,10 @@ func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) 
 	for len(hs) > 0 {
 		var left []*held
 		for _, h := range hs {
-			obs, err := o.jobs.Observe(ctx, h.name)
+			obs, err := o.observe(ctx, h, o.jobs.Observe)
 			live := false
 			if err == nil && (obs.Ended() || o.deleteDue(h, obs)) {
-				obs, err = o.jobs.ObserveLive(ctx, h.name)
+				obs, err = o.observe(ctx, h, o.jobs.ObserveLive)
 				live = true
 			}
 			switch {
