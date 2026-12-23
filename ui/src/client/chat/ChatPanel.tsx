@@ -30,7 +30,7 @@ export default function ChatPanel({ items, connected, pendingConfirm, streaming,
   const inputDisabled = !connected || pendingConfirm !== null || streaming;
 
   return (
-    <aside className="chat-panel" aria-label="Continuo assistant">
+    <aside className="chat-panel" aria-label="continuo assistant">
       <header className="chat-panel__header">
         <span className="chat-panel__title">Assistant</span>
         {streaming && (

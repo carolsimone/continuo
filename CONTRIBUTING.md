@@ -1,17 +1,17 @@
-# Contributing to Continuo
+# Contributing to continuo
 
-Thanks for your interest. Continuo is maintained by one person, so please read this
+Thanks for your interest. continuo is maintained by one person, so please read this
 before opening a large pull request — it will save us both time.
 
 ## Before you start
 
 For anything beyond a bug fix or a docs correction, **open an issue first** and describe
-what you want to change. Continuo has strong architectural conventions (below), and a
+what you want to change. continuo has strong architectural conventions (below), and a
 pull request that cuts across them is painful to land no matter how good the code is.
 
 ## Licensing and sign-off
 
-Continuo is licensed under the Apache License 2.0. Contributions are accepted under the
+continuo is licensed under the Apache License 2.0. Contributions are accepted under the
 same license.
 
 We use the [Developer Certificate of Origin](DCO) — a short statement that you wrote the

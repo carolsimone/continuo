@@ -421,7 +421,7 @@ func handleRESTCommit(w http.ResponseWriter, r *http.Request) {
 		},
 		"commit": map[string]interface{}{
 			"author": map[string]string{
-				"name":  "Continuo E2E",
+				"name":  "continuo E2E",
 				"email": "e2e@continuo.local",
 			},
 		},

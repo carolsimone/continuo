@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="docs/logo/continuo-social-preview.png" alt="Continuo — control plane for data pipelines with agentic remediation" width="100%">
+  <img src="docs/logo/continuo-social-preview.png" alt="continuo — control plane for data pipelines with agentic remediation" width="100%">
 </p>
 
-# Continuo
+# continuo
 
 [![CI](https://github.com/carolsimone/continuo/actions/workflows/ci-sharded.yml/badge.svg)](https://github.com/carolsimone/continuo/actions/workflows/ci-sharded.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/carolsimone/continuo?label=release)](https://github.com/carolsimone/continuo/releases)
 
-Continuo is a control plane for data pipelines with built-in agentic
+continuo is a control plane for data pipelines with built-in agentic
 remediation. It orchestrates independent data projects — dbt (data build
 tool) models, Python scripts, and CSV (comma-separated values) loads alike —
 without requiring them to know about each other, automatically stitching them
@@ -73,7 +73,7 @@ batch under one control plane, performance regression detection — is in the
 ## ⚙️ How it works
 
 A topology (the graph of which table reads which) is just the shape of your
-dependencies, and those are already written down in your SQL. Continuo reads the schema and
+dependencies, and those are already written down in your SQL. continuo reads the schema and
 table names each model reads and writes and stitches every project into one
 graph — dbt models and Python nodes ordered together — so no project has to
 know about any other. Onboarding is two steps at CD (Continuous Deployment)
@@ -87,7 +87,7 @@ storage first — one extra `aws s3 cp` in your CD.)
 
 Every release is then checked the way a careful team ships a software
 release: stand the new version up next to the current one, prove it is
-healthy, then cut over. Data does not move the way traffic does, so Continuo
+healthy, then cut over. Data does not move the way traffic does, so continuo
 runs the new topology in a second, temporary schema (a schema copy, not a data
 copy) and checks that the full downstream topology still works. Only then does
 the new image become the production image. If validation fails, production
@@ -103,15 +103,15 @@ same graph, released and validated the same way.
 Those nodes run and validate against your data warehouse, and the supported
 warehouse engines today are **Postgres**, **Trino** and **DuckDB** (over a
 DuckLake). The engine you point
-Continuo at must be one of these; it refuses to start on any other. (That
-warehouse is separate from Continuo's own control-plane datastores, covered in
+continuo at must be one of these; it refuses to start on any other. (That
+warehouse is separate from continuo's own control-plane datastores, covered in
 [Deploying it](#-deploying-it).)
 
 ## 🚀 Deploying it
 
 Run the full system on your own Kubernetes cluster with the published Helm
 chart. Bring your own Postgres and Redis, or let the chart bundle every
-datastore alongside Continuo. Install modes, values, and hardening are in
+datastore alongside continuo. Install modes, values, and hardening are in
 [deploy/README.md](deploy/README.md).
 
 ## 🧪 Try it locally
@@ -171,7 +171,7 @@ installs bringing your own datastores, see [deploy/README.md](deploy/README.md).
 
 ### 💡 Now put real projects on it
 
-The install above gets you an *empty* Continuo. Everything Continuo actually
+The install above gets you an *empty* continuo. Everything continuo actually
 does — inferring one dependency graph across independent projects,
 validating a change against its full downstream topology before promoting it,
 refusing a release that would break another team's model — only becomes visible
@@ -179,7 +179,7 @@ once there are real projects on it.
 
 **[Try it locally, with real data projects](docs/try-it-locally.md)** walks
 through that end to end, on the same local cluster: build four example
-projects — three dbt, one Python — into images, release them, watch Continuo
+projects — three dbt, one Python — into images, release them, watch continuo
 discover dependencies that cross project boundaries and that no project
 declares, run the graph from the UI, add a brand-new model and watch
 validation prove it against production before promoting it, then break the

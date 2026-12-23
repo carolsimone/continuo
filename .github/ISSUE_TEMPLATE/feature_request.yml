@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose a change or addition to Continuo.
+description: Propose a change or addition to continuo.
 labels: ["enhancement"]
 body:
   - type: textarea

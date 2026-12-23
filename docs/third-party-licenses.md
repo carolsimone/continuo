@@ -1,10 +1,10 @@
 # Third-party licenses
 
-Continuo is licensed under the Apache License 2.0. It depends on third-party software
+continuo is licensed under the Apache License 2.0. It depends on third-party software
 across three ecosystems, and it runs — but does not redistribute — a set of upstream
 container images.
 
-**Summary: every dependency Continuo links into a shipped binary or bundle is under a
+**Summary: every dependency continuo links into a shipped binary or bundle is under a
 permissive license.** There is no GPL, LGPL, AGPL, SSPL, CDDL, EPL, or MPL code in any
 build artifact.
 
@@ -81,11 +81,11 @@ pip install pip-licenses
 pip-licenses --format=markdown --packages sqlglot redis grpcio protobuf boto3
 ```
 
-## Container images Continuo runs but does not redistribute
+## Container images continuo runs but does not redistribute
 
-The Helm chart's optional quickstart mode starts upstream datastore images. Continuo
+The Helm chart's optional quickstart mode starts upstream datastore images. continuo
 pulls and runs these as separate processes; it does not link against, embed, modify, or
-redistribute their code. Their licenses therefore do not extend to Continuo or to your
+redistribute their code. Their licenses therefore do not extend to continuo or to your
 use of it.
 
 | Component | Image | License |
