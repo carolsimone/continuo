@@ -22,6 +22,8 @@ type Hello struct {
 	// CheckResults is the worker's readiness and the clock offset it last
 	// measured, on this connection or an earlier one.
 	CheckResults
+	// SentAt is when the message left the worker, on the worker's clock.
+	SentAt time.Time
 }
 
 // CheckResults is what the worker reports about itself, in Hello and after
@@ -38,12 +40,20 @@ type CheckResults struct {
 	Results          []checks.Result
 }
 
-// Heartbeat is sent by each side every heartbeat interval. From
-// execution-controller, SentAt is the database's clock.
+// Heartbeat is sent by each side every heartbeat interval;
+// execution-controller's first one comes in Welcome. SentAt is when it left
+// its sender, on the worker's clock from the worker and on the database's
+// clock from execution-controller.
 type Heartbeat struct {
 	SentAt            time.Time
 	RunningJobs       uint32
 	KubernetesAnswers bool
+	// WorkerSentAt and ReceivedAt are execution-controller's answer to the
+	// worker's last Hello or Heartbeat: that message's SentAt, and when it
+	// reached execution-controller, on the database's clock. They are zero
+	// in the worker's own heartbeats.
+	WorkerSentAt time.Time
+	ReceivedAt   time.Time
 }
 
 // Refusal is execution-controller's refusal of a registration or a control
@@ -56,11 +66,13 @@ type Refusal struct {
 }
 
 // Welcome is execution-controller's answer to Hello: the epoch of the
-// worker's lease and the "done up to" it saved, or a refusal.
+// worker's lease, the "done up to" it saved and its first heartbeat, or a
+// refusal.
 type Welcome struct {
-	Epoch    uint64
-	DoneUpTo uint64
-	Refusal  *Refusal
+	Epoch     uint64
+	DoneUpTo  uint64
+	Heartbeat Heartbeat
+	Refusal   *Refusal
 }
 
 // Intent is one numbered piece of work execution-controller asks for, with
@@ -119,13 +131,16 @@ type AdoptableJob struct {
 // intent AcceptedIntent (zero when it reports something else), or a
 // container started (Running). DoneUpTo is the worker's "done up to".
 // Snapshot is true for the progress of an attempt in the worker's snapshot:
-// the worker holds the attempt's Job, or its sealed exit record.
+// the worker holds the attempt's Job, or its sealed exit record. Telemetry is
+// all the worker knows of the attempt in Kubernetes so far, its moments in
+// continuo's server time (clock.Reading.ServerTime).
 type Progress struct {
 	Attempt        string
 	AcceptedIntent uint64
 	Running        *ContainerRunning
 	DoneUpTo       uint64
 	Snapshot       bool
+	Telemetry      attempt.Telemetry
 }
 
 // SnapshotDone ends the worker's snapshot, the list of every attempt it holds

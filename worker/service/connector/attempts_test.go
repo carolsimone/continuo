@@ -30,6 +30,10 @@ type recordingAttempts struct {
 	out      chan protocol.Outgoing
 	// snap is the snapshot the attempts hand the connector after each Welcome.
 	snap []protocol.Outgoing
+	// onSnapshot and onTake, when set, run as the connector asks for the
+	// snapshot and as it hands over an intent.
+	onSnapshot func()
+	onTake     func()
 }
 
 func (a *recordingAttempts) DoneUpTo() uint64 { a.mu.Lock(); defer a.mu.Unlock(); return a.done }
@@ -39,6 +43,9 @@ func (a *recordingAttempts) Welcomed(saved uint64) {
 	a.welcomed = append(a.welcomed, saved)
 }
 func (a *recordingAttempts) Take(_ context.Context, in protocol.Intent) error {
+	if a.onTake != nil {
+		a.onTake()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.taken = append(a.taken, in)
@@ -51,6 +58,9 @@ func (a *recordingAttempts) Stored(es protocol.ExitStored) {
 }
 func (a *recordingAttempts) Out() <-chan protocol.Outgoing { return a.out }
 func (a *recordingAttempts) Snapshot() []protocol.Outgoing {
+	if a.onSnapshot != nil {
+		a.onSnapshot()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.snap

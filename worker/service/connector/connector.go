@@ -77,9 +77,9 @@ type Connector struct {
 	// epochs holds the highest epoch of the worker's lease seen on any
 	// connection of this process.
 	epochs epoch.Guard
-	// clock holds how far the worker's clock was off the database's at the
-	// last heartbeat, on this connection or an earlier one; the attempt owner
-	// reads it too (WithClock).
+	// clock holds how far the worker's clock is off the database's, as the
+	// heartbeats of this connection and earlier ones showed it; the attempt
+	// owner reads it too (WithClock).
 	clock *clock.Gauge
 	// policy is the customer's policy file, whose absence makes the worker
 	// not ready; noPolicy, which holds none, when the connector was given
@@ -129,9 +129,10 @@ func WithStatus(status ports.Status) Option {
 // acts on no intent and keeps only the "done up to" it was welcomed with.
 func WithAttempts(a ports.Attempts) Option { return func(c *Connector) { c.attempts = a } }
 
-// WithClock notes each heartbeat's clock offset on gauge, which the attempt
-// owner reads before it acts on a Run. Without it the connector keeps a gauge
-// of its own.
+// WithClock notes the times of each heartbeat of execution-controller on
+// gauge, which the attempt owner reads before it acts on a Run and to tell an
+// attempt's moments in server time. Without it the connector keeps a gauge of
+// its own.
 func WithClock(gauge *clock.Gauge) Option { return func(c *Connector) { c.clock = gauge } }
 
 // WithPolicy reports the worker not ready, naming the check policy_file,
@@ -442,6 +443,13 @@ func (c *Connector) useStamps(id identity.Identity) {
 	c.stamps.Set(stamper)
 }
 
+// arrival is a message of execution-controller and when it reached the
+// worker, on the worker's clock.
+type arrival struct {
+	protocol.Incoming
+	at time.Time
+}
+
 // converse says Hello, waits for Welcome and then exchanges heartbeats until
 // the stream ends, stays silent too long, carries a message from an
 // execution-controller instance that lost the worker's lease, or asks the
@@ -453,25 +461,28 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 	if err := stream.Send(protocol.Outgoing{Hello: &protocol.Hello{
 		WorkerID: c.cfg.WorkerID, Version: c.cfg.Version,
 		ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}, RecipeVersions: []uint32{workerprotocol.RecipeVersion},
-		JobCapacity: c.cfg.JobCapacity, DoneUpTo: doneUpTo, CheckResults: told,
+		JobCapacity: c.cfg.JobCapacity, DoneUpTo: doneUpTo, CheckResults: told, SentAt: c.now(),
 	}}); err != nil {
 		c.noteCertificate(err)
 		return false, fmt.Errorf("send Hello: %w", err)
 	}
 
-	incoming := make(chan protocol.Incoming)
+	incoming := make(chan arrival)
 	recvErr := make(chan error, 1)
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
 		for {
 			m, err := stream.Recv()
+			// The message arrived now, however long it then waits for the
+			// loop below.
+			at := c.now()
 			if err != nil {
 				recvErr <- err
 				return
 			}
 			select {
-			case incoming <- m:
+			case incoming <- arrival{Incoming: m, at: at}:
 			case <-stop:
 				return
 			}
@@ -480,6 +491,9 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 
 	silence := time.NewTimer(c.cfg.Silence)
 	defer silence.Stop()
+	// measured is the worker's check results with the clock offset the first
+	// heartbeat, which comes in Welcome, shows.
+	var measured protocol.CheckResults
 	select {
 	case m := <-incoming:
 		if m.Intent != nil {
@@ -508,6 +522,7 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			return false, err
 		}
 		c.attempts.Welcomed(m.Welcome.DoneUpTo)
+		measured = c.noteClock(m.Welcome.Heartbeat, m.at)
 		c.mu.Lock()
 		c.current = stream
 		c.mu.Unlock()
@@ -539,7 +554,8 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 	// order, whatever its size: everything the attempts queue meanwhile goes
 	// after SnapshotDone. A message that finds the queue full is not queued: a
 	// heartbeat waits for the next interval, a renewal is asked again at the
-	// next interval, progress is lost, and an exit record is sent again until
+	// next interval, a progress is lost, and the attempt's next one or the next
+	// snapshot tells again what it told, and an exit record is sent again until
 	// it is stored.
 	snapshot := c.attempts.Snapshot()
 	out := make(chan protocol.Outgoing, sendQueue)
@@ -553,6 +569,10 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			}
 		}
 		for m := range out {
+			if m.Heartbeat != nil {
+				// The heartbeat leaves now, however long it was queued.
+				m.Heartbeat.SentAt = c.now()
+			}
 			if err := stream.Send(m); err != nil {
 				sendErr <- err
 				return
@@ -574,6 +594,7 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			told = now
 		}
 	}
+	tell(measured)
 	renew := renewal{id: id}
 	c.askRenewal(&renew, queue)
 	ticker := time.NewTicker(c.cfg.Heartbeat)
@@ -585,7 +606,7 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			silence.Reset(c.cfg.Silence)
 			switch {
 			case m.Heartbeat != nil:
-				tell(c.noteClock(m.Heartbeat.SentAt))
+				tell(c.noteClock(*m.Heartbeat, m.at))
 			case m.Intent != nil:
 				if err := c.takeIntent(ctx, *m.Intent); err != nil {
 					return true, err
@@ -623,7 +644,7 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 		case err := <-recvErr:
 			return true, fmt.Errorf("the control stream ended: %w", err)
 		case <-ticker.C:
-			queue(protocol.Outgoing{Heartbeat: &protocol.Heartbeat{SentAt: c.now(), KubernetesAnswers: true}})
+			queue(protocol.Outgoing{Heartbeat: &protocol.Heartbeat{KubernetesAnswers: true}})
 			c.askRenewal(&renew, queue)
 		case err := <-sendErr:
 			return true, fmt.Errorf("send on the control stream: %w", err)
@@ -823,12 +844,14 @@ func (c *Connector) takeCertificate(ctx context.Context, r *renewal, answer prot
 	c.logger.Info("Worker certificate renewed", "not_after", answer.Issued.NotAfter)
 }
 
-// noteClock records the clock offset the heartbeat sent at dbTime shows,
-// warns when the clock goes off (clock.Reading.Off) and tells when it is back,
-// and returns the worker's check results with it.
-func (c *Connector) noteClock(dbTime time.Time) protocol.CheckResults {
-	was, now := c.clock.Note(dbTime, c.now())
-	c.observer.ClockOffset(now.Offset)
+// noteClock measures the clock offset with the heartbeat hb, which reached the
+// worker at arrived, warns when the clock goes off (clock.Reading.Off) and
+// tells when it is back, and returns the worker's check results with it.
+func (c *Connector) noteClock(hb protocol.Heartbeat, arrived time.Time) protocol.CheckResults {
+	was, now := c.clock.Note(clock.Exchange{Sent: hb.WorkerSentAt, Received: hb.ReceivedAt, Replied: hb.SentAt, Answered: arrived})
+	if now.Known {
+		c.observer.ClockOffset(now.Offset)
+	}
 	switch {
 	case now.Off() && !was.Off():
 		c.logger.Warn("The worker's clock is off from execution-controller's database clock; it refuses every Run until it is back within the limit",

@@ -12,6 +12,10 @@ import (
 // deployments.facts JSONB column. Every field is omitted while unknown;
 // failure_class is written from failure_reason and ignored on reading.
 type AttemptFactsDTO struct {
+	JobCreatedAt        *time.Time                         `json:"job_created_at,omitempty"`
+	PodHasMachineAt     *time.Time                         `json:"pod_has_machine_at,omitempty"`
+	PodName             string                             `json:"pod_name,omitempty"`
+	MachineName         string                             `json:"machine_name,omitempty"`
 	StartedAt           *time.Time                         `json:"started_at,omitempty"`
 	FinishedAt          *time.Time                         `json:"finished_at,omitempty"`
 	ExitCode            *int32                             `json:"exit_code,omitempty"`
@@ -39,6 +43,7 @@ type AttemptFactsDTO struct {
 // AttemptFactsFromDomain maps attempt facts to their DTO.
 func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 	return AttemptFactsDTO{
+		JobCreatedAt: f.JobCreatedAt, PodHasMachineAt: f.PodHasMachineAt, PodName: f.PodName, MachineName: f.MachineName,
 		StartedAt: f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode, FailedContainer: f.FailedContainer,
 		TerminationReason: f.TerminationReason,
 		JobSucceeded:      f.JobSucceeded,
@@ -57,6 +62,7 @@ func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 // ToDomain maps a decoded DTO back to attempt facts.
 func (d AttemptFactsDTO) ToDomain() model.AttemptFacts {
 	return model.AttemptFacts{
+		JobCreatedAt: d.JobCreatedAt, PodHasMachineAt: d.PodHasMachineAt, PodName: d.PodName, MachineName: d.MachineName,
 		StartedAt: d.StartedAt, FinishedAt: d.FinishedAt, ExitCode: d.ExitCode, FailedContainer: d.FailedContainer,
 		TerminationReason: d.TerminationReason,
 		JobSucceeded:      d.JobSucceeded,

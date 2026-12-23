@@ -12,7 +12,7 @@ import (
 
 // claim acts on the Claim intent number for attempt att: it tells what the
 // worker holds of it and starts nothing. An attempt it follows is reported
-// accepted, with the main container's start when it has one; one whose record
+// accepted, with all the worker knows of it (progressOf); one whose record
 // is sealed has the record sent too, whether or not execution-controller
 // stored it (a Job kept for debugging still holds it); one of which the
 // worker holds no Job of its own adopts the Job adoptable describes, which an
@@ -28,11 +28,11 @@ func (o *Owner) claim(ctx context.Context, number uint64, att string, adoptable 
 	o.mu.Unlock()
 	switch {
 	case h != nil:
-		o.reportHeld(h)
+		o.reportHeld(h, h.intent)
 		return
 	case u != nil:
 		if u.job != "" {
-			o.emitAccepted(att, u.record.Intent)
+			o.reportSealed(u)
 		}
 		o.resendAttempt(att)
 		return
@@ -81,10 +81,11 @@ func (o *Owner) answerFromJobs(ctx context.Context, c pendingClaim, att string, 
 	case found && job.Sealed != nil:
 		// The record waits to be stored like any sealed one, so it is sent again
 		// until execution-controller answers, and a snapshot lists it.
+		u := o.sealedOn(ctx, job)
 		o.mu.Lock()
-		o.unstored[att] = &unstored{record: *job.Sealed, job: job.Name}
+		o.unstored[att] = u
 		o.mu.Unlock()
-		o.emitAccepted(att, job.Intent)
+		o.reportSealed(u)
 		o.resendAttempt(att)
 	case found:
 		o.mu.Lock()
@@ -94,7 +95,7 @@ func (o *Owner) answerFromJobs(ctx context.Context, c pendingClaim, att string, 
 			o.held[job.Name] = h
 		}
 		o.mu.Unlock()
-		o.reportHeld(h)
+		o.reportHeld(h, h.intent)
 	default:
 		log.Info("The worker holds no Job and no exit record of the attempt")
 		o.noJob(attempt.Record{Attempt: att, Intent: c.number, Ending: pkgmodel.WorkerEndingUnknownAttempt,
@@ -142,21 +143,4 @@ func (o *Owner) jobOfAttempt(ctx context.Context, att string, tries int) (ports.
 		}
 	}
 	return ports.HeldJob{}, false, err
-}
-
-// reportHeld tells that the worker follows h's attempt, with the main
-// container's start when it was reported.
-func (o *Owner) reportHeld(h *held) {
-	o.mu.Lock()
-	p := protocol.Progress{Attempt: h.attempt, AcceptedIntent: h.intent, Running: runningOf(h), DoneUpTo: o.ledger.DoneUpTo()}
-	o.mu.Unlock()
-	o.emit(protocol.Outgoing{Progress: &p})
-}
-
-// emitAccepted tells that the worker acted on the Run intent of attempt att.
-func (o *Owner) emitAccepted(att string, intent uint64) {
-	o.mu.Lock()
-	p := protocol.Progress{Attempt: att, AcceptedIntent: intent, DoneUpTo: o.ledger.DoneUpTo()}
-	o.mu.Unlock()
-	o.emit(protocol.Outgoing{Progress: &p})
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/adapters/publisher"
 	"github.com/carolsimone/continuo/execution-controller/adapters/s3"
 	"github.com/carolsimone/continuo/execution-controller/adapters/workergrpc"
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
@@ -30,10 +31,14 @@ import (
 	"github.com/carolsimone/continuo/pkg/outbox"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	"github.com/carolsimone/continuo/pkg/seedreload"
+	"github.com/carolsimone/continuo/pkg/streams"
+	"github.com/carolsimone/continuo/pkg/testdeps"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -320,6 +325,84 @@ func TestTheWorkerGetsItsRunAndItsReportsSettleTheAttempt(t *testing.T) {
 	next := recvIntent(t, stream2)
 	assert.Equal(t, uint64(2), next.GetNumber(), "numbers have no gaps")
 	assert.Equal(t, second.ID().String(), next.GetRun().GetAttempt())
+}
+
+// What the worker tells of an attempt in Kubernetes crosses the connection and
+// leaves by the outbox for task.status.updated:v1: each report carries the
+// moments, in milliseconds, the pod's name and the machine's name told by then,
+// and nothing for what was not told.
+func TestTheWorkersMomentsReachTheAttemptsPublishedReports(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	d := assignToWorker(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	defer cancel()
+	require.Equal(t, uint64(1), recvIntent(t, stream).GetNumber())
+	created := time.Date(2026, 12, 23, 9, 0, 0, 380_000_000, time.UTC)
+	placed := time.Date(2026, 12, 23, 9, 0, 0, 904_000_000, time.UTC)
+
+	for _, telemetry := range []*workerv1.AttemptTelemetry{
+		{JobCreatedAt: timestamppb.New(created)},
+		{JobCreatedAt: timestamppb.New(created), PodHasMachineAt: timestamppb.New(placed), PodName: "prod-fct-orders-x7k2m", MachineName: "machine-1"},
+	} {
+		m := progress(d.ID().String(), 1, 1)
+		m.GetProgress().Telemetry = telemetry
+		require.NoError(t, stream.Send(m))
+	}
+	require.NoError(t, stream.Send(exit(d.ID().String(), "sha256:one", 0)))
+	recvExitStored(t, stream)
+
+	reports := publishedReports(t, h.db, d.Command().TaskID)
+	require.Len(t, reports, 3)
+	first := reports[0]
+	assert.Equal(t, pkgmodel.AttemptStatusQueued, first.Status)
+	assert.Equal(t, &created, first.JobCreatedAt)
+	assert.Nil(t, first.PodHasMachineAt)
+	assert.Empty(t, first.PodName)
+	assert.Empty(t, first.MachineName)
+	for i, status := range []pkgmodel.AttemptStatus{pkgmodel.AttemptStatusQueued, pkgmodel.AttemptStatusSucceeded} {
+		r := reports[i+1]
+		assert.Equal(t, status, r.Status)
+		assert.Equal(t, &created, r.JobCreatedAt)
+		assert.Equal(t, &placed, r.PodHasMachineAt)
+		assert.Equal(t, "prod-fct-orders-x7k2m", r.PodName)
+		assert.Equal(t, "machine-1", r.MachineName)
+	}
+}
+
+// publishedReports sends the outbox's rows to the Redis of make test-go, as
+// execution-controller does, and returns the reports of task it finds on
+// task.status.updated:v1, which it deletes when the test ends.
+func publishedReports(t *testing.T, db *sqlx.DB, task string) []pkgevents.TaskStatusReport {
+	t.Helper()
+	addr := os.Getenv("REDIS_ADDR")
+	if addr == "" {
+		testdeps.Unavailable(t, "REDIS_ADDR not set — skipping the published reports")
+	}
+	client := goredis.NewClient(&goredis.Options{Addr: addr, Password: os.Getenv("REDIS_PASSWORD")})
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+	relay := outbox.NewProcessor(db, postgres.OutboxTable, publisher.NewOutboxPublisher(client, slog.Default()), nil, slog.Default(),
+		outbox.ProcessorConfig{})
+	require.NoError(t, relay.ProcessBatch(ctx))
+
+	key := pkgredis.Key(streams.TaskStatusUpdatedV1)
+	entries, err := client.XRange(ctx, key, "-", "+").Result()
+	require.NoError(t, err)
+	var reports []pkgevents.TaskStatusReport
+	for _, e := range entries {
+		fields := make(map[string]string, len(e.Values))
+		for name, value := range e.Values {
+			fields[name], _ = value.(string)
+		}
+		_, report, err := pkgevents.DecodeTaskStatusReport(fields)
+		if err != nil || report.TaskID != task {
+			continue
+		}
+		t.Cleanup(func() { client.XDel(ctx, key, e.ID) })
+		reports = append(reports, report)
+	}
+	return reports
 }
 
 // A notification of a new intent reaches the connection that holds the

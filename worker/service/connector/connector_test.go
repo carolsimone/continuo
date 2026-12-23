@@ -61,6 +61,9 @@ type fakeStream struct {
 	// stuckOnSnapshot makes every message of the worker's snapshot block
 	// until the stream closes.
 	stuckOnSnapshot bool
+	// holdSnapshotEnd, when set, makes the Send of the end of the worker's
+	// snapshot block until a test closes it.
+	holdSnapshotEnd chan struct{}
 	// beforeWelcome is what the stream delivers after Hello, ahead of
 	// Welcome.
 	beforeWelcome []protocol.Incoming
@@ -170,6 +173,9 @@ func (s *fakeStream) Send(m protocol.Outgoing) error {
 		<-s.closed
 		return io.EOF
 	}
+	if s.holdSnapshotEnd != nil && m.SnapshotDone != nil {
+		<-s.holdSnapshotEnd
+	}
 	s.sent <- m
 	if m.Hello != nil {
 		for _, early := range s.beforeWelcome {
@@ -277,6 +283,13 @@ func newHarness(t *testing.T, store *memoryStore, needs func(identity.Identity) 
 
 func newHarnessLogging(t *testing.T, store *memoryStore, needs func(identity.Identity) (bool, string), logger *slog.Logger, opts ...connector.Option) *harness {
 	t.Helper()
+	return newHarnessWaiting(t, 200*time.Millisecond, store, needs, logger, opts...)
+}
+
+// newHarnessWaiting is newHarnessLogging with silence as the time the worker
+// waits for any message before it closes the stream.
+func newHarnessWaiting(t *testing.T, silence time.Duration, store *memoryStore, needs func(identity.Identity) (bool, string), logger *slog.Logger, opts ...connector.Option) *harness {
+	t.Helper()
 	h := &harness{carrier: &fakeCarrier{streams: make(chan *fakeStream, 10)}, store: store, delays: make(chan time.Duration, 100)}
 	// The worker holds a policy file that reads, unless opts give another.
 	file := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
@@ -298,7 +311,7 @@ func newHarnessLogging(t *testing.T, store *memoryStore, needs func(identity.Ide
 	opts = append(base, opts...)
 	h.conn = connector.New(connector.Config{
 		WorkerID: "worker", Version: "0.27.0", JobCapacity: 8,
-		Heartbeat: 20 * time.Millisecond, Silence: 200 * time.Millisecond,
+		Heartbeat: 20 * time.Millisecond, Silence: silence,
 	}, h.carrier, store, staticRegistration{}, logger, opts...)
 	return h
 }
@@ -310,6 +323,20 @@ func run(t *testing.T, h *harness) context.CancelFunc {
 	go func() { _ = h.conn.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 	return cancel
+}
+
+// heartbeat is a heartbeat of an execution-controller whose database clock the
+// worker's clock is ahead of by ahead, over a network that takes no time: it
+// answers a message the worker sent this moment.
+func heartbeat(ahead time.Duration) protocol.Heartbeat {
+	now := time.Now()
+	return protocol.Heartbeat{WorkerSentAt: now, ReceivedAt: now.Add(-ahead), SentAt: now.Add(-ahead)}
+}
+
+// beat is heartbeat as the message that carries it.
+func beat(ahead time.Duration) protocol.Incoming {
+	hb := heartbeat(ahead)
+	return protocol.Incoming{Heartbeat: &hb}
 }
 
 // validUnlessEmpty treats every stored certificate as valid.
@@ -334,18 +361,19 @@ func recvHello(t *testing.T, s *fakeStream) protocol.Hello {
 
 // recvHeartbeat expects the next message the worker sends on s to be a
 // heartbeat, once the end of its snapshot went by.
-func recvHeartbeat(t *testing.T, s *fakeStream) {
+func recvHeartbeat(t *testing.T, s *fakeStream) protocol.Heartbeat {
 	t.Helper()
 	select {
 	case m := <-s.sent:
 		if m.SnapshotDone != nil {
-			recvHeartbeat(t, s)
-			return
+			return recvHeartbeat(t, s)
 		}
 		require.NotNil(t, m.Heartbeat)
+		return *m.Heartbeat
 	case <-time.After(5 * time.Second):
 		t.Fatal("no heartbeat")
 	}
+	return protocol.Heartbeat{}
 }
 
 // A first start makes a key, registers once and keeps the identity; its
@@ -359,6 +387,8 @@ func TestAFirstStartRegistersOnceAndSaysHello(t *testing.T) {
 
 	hello := recvHello(t, s)
 
+	// TestHelloAndHeartbeatsSayWhenTheyLeftTheWorker checks the time.
+	hello.SentAt = time.Time{}
 	assert.Equal(t, protocol.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion},
 		RecipeVersions: []uint32{workerprotocol.RecipeVersion}, JobCapacity: 8, CheckResults: protocol.CheckResults{Ready: true, Results: []checks.Result{
 			checks.Pass(pkgmodel.WorkerCheckPause, time.Time{}), checks.Pass(pkgmodel.WorkerCheckLogBucket, time.Time{}), checks.Pass(pkgmodel.WorkerCheckFileFolder, time.Time{}),
@@ -498,9 +528,9 @@ func TestHeartbeatsAndSilence(t *testing.T) {
 	}
 }
 
-// The worker estimates its clock offset from execution-controller's
-// heartbeat, which carries the database's time, and warns once when it is
-// more than 10 seconds off.
+// The worker measures its clock offset with execution-controller's
+// heartbeats, which carry the database's time, and warns once when it is more
+// than 10 seconds off.
 func TestAClockOffFromTheHeartbeatIsWarnedAbout(t *testing.T) {
 	logs := &syncBuffer{}
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(logs, nil)))
@@ -509,9 +539,9 @@ func TestAClockOffFromTheHeartbeatIsWarnedAbout(t *testing.T) {
 	run(t, h)
 	recvHello(t, s)
 
-	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(2 * time.Second)}}
-	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(42 * time.Second)}}
-	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(43 * time.Second)}}
+	s.incoming <- beat(-2 * time.Second)
+	s.incoming <- beat(-42 * time.Second)
+	s.incoming <- beat(-43 * time.Second)
 
 	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "clock is off") }, 5*time.Second, 10*time.Millisecond)
 	time.Sleep(100 * time.Millisecond)
@@ -583,17 +613,17 @@ func TestTheClockOffsetIsReportedAndCarriedIntoTheNextHello(t *testing.T) {
 	first := recvHello(t, s)
 	assert.False(t, first.ClockOffsetKnown, "a first connection has measured no offset")
 
-	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(2 * time.Second)}}
+	s.incoming <- beat(-2 * time.Second)
 	c := nextChecks(t, s, 5*time.Second)
 	require.NotNil(t, c, "the first measured offset is reported")
 	assert.True(t, c.Ready)
 	assert.True(t, c.ClockOffsetKnown)
 	assert.InDelta(t, -2.0, c.ClockOffset.Seconds(), 0.2, "the worker's clock is behind the database's")
 
-	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(2300 * time.Millisecond)}}
+	s.incoming <- beat(-2300 * time.Millisecond)
 	assert.Nil(t, nextChecks(t, s, 100*time.Millisecond), "a move under a second is not reported")
 
-	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-5 * time.Second)}}
+	s.incoming <- beat(5 * time.Second)
 	c = nextChecks(t, s, 5*time.Second)
 	require.NotNil(t, c)
 	assert.InDelta(t, 5.0, c.ClockOffset.Seconds(), 0.2)
@@ -618,7 +648,7 @@ func TestAClockOffMakesTheWorkerNotReady(t *testing.T) {
 	run(t, h)
 	recvHello(t, s)
 
-	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-15 * time.Second)}}
+	s.incoming <- beat(15 * time.Second)
 	c := nextChecks(t, s, 5*time.Second)
 	require.NotNil(t, c)
 	assert.False(t, c.Ready)
@@ -632,7 +662,7 @@ func TestAClockOffMakesTheWorkerNotReady(t *testing.T) {
 	assert.False(t, again.Ready, "the next Hello says the worker is not ready")
 	assert.Equal(t, "clock", again.FailedCheck)
 
-	next.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-5 * time.Second)}}
+	next.incoming <- beat(5 * time.Second)
 	c = nextChecks(t, next, 5*time.Second)
 	require.NotNil(t, c)
 	assert.True(t, c.Ready, "5 seconds off, the worker is ready")
@@ -649,10 +679,84 @@ func TestTheConnectorNotesEachHeartbeatOnTheSharedClock(t *testing.T) {
 	run(t, h)
 	recvHello(t, s)
 
-	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-15 * time.Second)}}
+	s.incoming <- beat(15 * time.Second)
 
 	require.Eventually(t, func() bool { return gauge.Read().Off() }, 5*time.Second, 10*time.Millisecond)
 	assert.InDelta(t, 15.0, gauge.Read().Offset.Seconds(), 0.2)
+}
+
+// Hello and every heartbeat say when they left the worker, not when they were
+// queued: a time spent in the send queue would count as the network's delay.
+// Here the Send of the worker's snapshot takes 100 ms, in which its heartbeats
+// queue up behind it.
+func TestHelloAndHeartbeatsSayWhenTheyLeftTheWorker(t *testing.T) {
+	h := newHarnessWaiting(t, 10*time.Second, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	s.holdSnapshotEnd = make(chan struct{})
+	h.carrier.streams <- s
+	before := time.Now()
+	run(t, h)
+
+	hello := recvHello(t, s)
+	assert.False(t, hello.SentAt.Before(before), "Hello left at %s, after the worker started at %s", hello.SentAt, before)
+	assert.False(t, hello.SentAt.After(time.Now()))
+
+	time.Sleep(100 * time.Millisecond) // several heartbeat intervals of 20 ms
+	released := time.Now()
+	close(s.holdSnapshotEnd)
+	for range 3 {
+		hb := recvHeartbeat(t, s)
+		assert.False(t, hb.SentAt.Before(released), "a heartbeat that waited since before %s says it left at %s", released, hb.SentAt)
+	}
+}
+
+// Welcome carries execution-controller's first heartbeat, so the worker knows
+// how far its clock is off before it takes its snapshot, whose moments it
+// tells in server time, and before any intent reaches it. The offset is
+// reported like one a later heartbeat gives.
+func TestWelcomesHeartbeatGivesTheClockOffsetBeforeTheSnapshot(t *testing.T) {
+	var gauge clock.Gauge
+	var atSnapshot clock.Reading
+	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4), onSnapshot: func() { atSnapshot = gauge.Read() }}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithClock(&gauge), connector.WithAttempts(att))
+	s := newFakeStream(protocol.Welcome{Epoch: 1, Heartbeat: heartbeat(3 * time.Second)})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	c := nextChecks(t, s, 5*time.Second)
+
+	require.NotNil(t, c, "the first measured offset is reported")
+	assert.True(t, c.ClockOffsetKnown)
+	assert.InDelta(t, 3.0, c.ClockOffset.Seconds(), 0.2)
+	assert.True(t, atSnapshot.Known, "the snapshot is taken with the offset known")
+	assert.InDelta(t, 3.0, atSnapshot.Offset.Seconds(), 0.2)
+}
+
+// A heartbeat's arrival is noted as it arrives, not when the worker comes to
+// it: here the worker takes 400 ms over an intent while the heartbeat waits,
+// which would read as a clock 200 ms ahead.
+func TestAHeartbeatThatWaitsForTheWorkerDoesNotMoveItsOffset(t *testing.T) {
+	var gauge clock.Gauge
+	taking := make(chan struct{}, 1)
+	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4), onTake: func() {
+		taking <- struct{}{}
+		time.Sleep(400 * time.Millisecond)
+	}}
+	h := newHarnessWaiting(t, 10*time.Second, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithClock(&gauge), connector.WithAttempts(att))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	s.incoming <- protocol.Incoming{Intent: &protocol.Intent{Number: 1, Epoch: 1}}
+	<-taking
+	s.incoming <- beat(0)
+
+	require.Eventually(t, func() bool { return gauge.Read().Known }, 5*time.Second, 10*time.Millisecond)
+	assert.InDelta(t, 0, gauge.Read().Offset.Seconds(), 0.05)
 }
 
 // recordingObserver records what the connector tells its observer.
@@ -714,7 +818,7 @@ func TestTheObserverHearsConnectionsIntentsAndTheClock(t *testing.T) {
 	recvHello(t, s)
 
 	s.incoming <- protocol.Incoming{Intent: &protocol.Intent{Number: 1, Epoch: 4}}
-	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-3 * time.Second)}}
+	s.incoming <- beat(3 * time.Second)
 
 	require.Eventually(t, func() bool {
 		o := obs.snapshot()

@@ -113,13 +113,20 @@ func NextStopCheckAfter(checksSent int) time.Duration {
 // AttemptReport is what execution-controller reported of one attempt of a
 // task: its status and every fact known of it so far. Status is queued,
 // running, succeeded, failed or stopped; a failed report carries its
-// FailureReason. A nil fact is one the report does not carry.
+// FailureReason. JobCreatedAt and PodHasMachineAt are when the attempt's Job
+// was created and when its pod got its machine, in continuo's server time, and
+// PodName and MachineName name the two; the attempt keeps none of the four
+// (Apply). A nil fact is one the report does not carry.
 type AttemptReport struct {
 	TaskID           uuid.UUID
 	Attempt          int32
 	JobName          string
 	Status           AttemptStatus
 	QueuedAt         *time.Time
+	JobCreatedAt     *time.Time
+	PodHasMachineAt  *time.Time
+	PodName          *string
+	MachineName      *string
 	StartedAt        *time.Time
 	FinishedAt       *time.Time
 	ExecutionSeconds *float64
@@ -141,8 +148,8 @@ type AttemptReport struct {
 // nothing but its facts and its next check. A report of lower rank, and any
 // report for an attempt that has ended, changes nothing. applied reports
 // whether the attempt took the report, changed whether its status moved. An
-// applied report copies every fact it carries; a fact it omits keeps its
-// stored value.
+// applied report copies every fact it carries that the attempt keeps; a fact it
+// omits keeps its stored value.
 func (a *Attempt) Apply(rep AttemptReport) (applied, changed bool) {
 	if a.Status.IsFinal() || rep.Status.Rank() < a.Status.Rank() {
 		return false, false

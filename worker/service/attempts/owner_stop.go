@@ -150,8 +150,9 @@ func (o *Owner) stopTargets(ctx context.Context, log *slog.Logger, runID string,
 		case j.Sealed != nil && j.StoredAt != nil:
 			log.Info("Stop of an attempt whose exit record execution-controller stored; nothing to stop", "job_name", j.Name)
 		case j.Sealed != nil:
+			u := o.sealedOn(ctx, j)
 			o.mu.Lock()
-			o.unstored[j.Attempt] = &unstored{record: *j.Sealed, job: j.Name}
+			o.unstored[j.Attempt] = u
 			o.mu.Unlock()
 			log.Info("Stop of an attempt whose Job holds its exit record; the record is sent", "job_name", j.Name)
 			o.resendAttempt(j.Attempt)

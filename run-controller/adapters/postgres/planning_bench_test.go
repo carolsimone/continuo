@@ -20,7 +20,7 @@ import (
 // The benchmarks below measure the run-planning hot paths on synthetic
 // releases stored in the test database the run-controller migrations built:
 //
-//	go test -tags integration -run '^$' -bench 'StartRun|TaskSucceeded|TaskFailedRetry|FinalFailure|ReconcileDue' -benchtime 20x ./adapters/postgres/
+//	go test -tags integration -run '^$' -bench 'StartRun|TaskSucceeded|ReportsOfOneAttempt|TaskFailedRetry|FinalFailure|ReconcileDue' -benchtime 20x ./adapters/postgres/
 
 // The synthetic release shapes the benchmarks run on, besides cascade2000.
 var (
@@ -62,11 +62,46 @@ func BenchmarkStartRun(b *testing.B) {
 func BenchmarkTaskSucceeded(b *testing.B) {
 	for _, shape := range []releaseShape{dag2000, chain500} {
 		b.Run(shape.name, func(b *testing.B) {
-			benchmarkReports(b, shape, func(keys []string, i int) (string, run.AttemptStatus, model.FailureReason) {
-				return keys[i%len(keys)], run.AttemptSucceeded, ""
+			benchmarkReports(b, shape, func(keys []string, i int) (string, []run.AttemptReport) {
+				return keys[i%len(keys)], []run.AttemptReport{{Status: run.AttemptSucceeded}}
 			})
 		})
 	}
+}
+
+// BenchmarkReportsOfOneAttempt measures the same transaction for every report
+// execution-controller writes of one attempt that succeeds, in the order it
+// writes them: one transaction a report, one attempt an iteration. The
+// consumer of task.status.updated:v1 applies one report at a time, so this is
+// the time one attempt takes of it.
+func BenchmarkReportsOfOneAttempt(b *testing.B) {
+	b.Run(dag2000.name, func(b *testing.B) {
+		benchmarkReports(b, dag2000, func(keys []string, i int) (string, []run.AttemptReport) {
+			return keys[i%len(keys)], reportsOfOneAttempt()
+		})
+	})
+}
+
+// reportsOfOneAttempt is every report execution-controller writes of an
+// attempt that succeeds, in order: it took the dispatch, the Job was created,
+// the pod got its machine, the main container started, the attempt succeeded.
+// Each carries what the ones before it carried.
+func reportsOfOneAttempt() []run.AttemptReport {
+	queuedAt := time.Now().Add(-time.Minute)
+	createdAt, placedAt := queuedAt.Add(time.Second), queuedAt.Add(2*time.Second)
+	startedAt, finishedAt := queuedAt.Add(10*time.Second), queuedAt.Add(time.Minute)
+	pod, machine := "bench-attempt-x7k2m", "machine-1"
+
+	queued := run.AttemptReport{Status: run.AttemptQueued, QueuedAt: &queuedAt}
+	created := queued
+	created.JobCreatedAt = &createdAt
+	placed := created
+	placed.PodHasMachineAt, placed.PodName, placed.MachineName = &placedAt, &pod, &machine
+	running := placed
+	running.Status, running.StartedAt = run.AttemptRunning, &startedAt
+	succeeded := running
+	succeeded.Status, succeeded.FinishedAt = run.AttemptSucceeded, &finishedAt
+	return []run.AttemptReport{queued, created, placed, running, succeeded}
 }
 
 // BenchmarkTaskFailedRetry measures the same transaction for a retryable
@@ -76,8 +111,8 @@ func BenchmarkTaskSucceeded(b *testing.B) {
 func BenchmarkTaskFailedRetry(b *testing.B) {
 	roots := dag2000.nodes / dag2000.levels
 	b.Run(dag2000.name, func(b *testing.B) {
-		benchmarkReports(b, dag2000, func(keys []string, i int) (string, run.AttemptStatus, model.FailureReason) {
-			return keys[i%roots], run.AttemptFailed, model.FailureReasonExitCode
+		benchmarkReports(b, dag2000, func(keys []string, i int) (string, []run.AttemptReport) {
+			return keys[i%roots], []run.AttemptReport{{Status: run.AttemptFailed, FailureReason: model.FailureReasonExitCode}}
 		})
 	})
 }
@@ -87,17 +122,19 @@ func BenchmarkTaskFailedRetry(b *testing.B) {
 // from it, so the transaction skips them all and finalizes the run.
 func BenchmarkFinalFailure(b *testing.B) {
 	b.Run(cascade2000.name, func(b *testing.B) {
-		benchmarkReports(b, cascade2000, func([]string, int) (string, run.AttemptStatus, model.FailureReason) {
-			return "bench.fail_root", run.AttemptFailed, model.FailureReasonDeadlineExceeded
+		benchmarkReports(b, cascade2000, func([]string, int) (string, []run.AttemptReport) {
+			return "bench.fail_root", []run.AttemptReport{{Status: run.AttemptFailed, FailureReason: model.FailureReasonDeadlineExceeded}}
 		})
 	})
 }
 
-// benchmarkReports starts a run of shape and times one report of attempt 0
-// per iteration; next names the task, status and failure reason of iteration
-// i. The run is restored to how it was created before an iteration that would
-// repeat a task, outside the timer.
-func benchmarkReports(b *testing.B, shape releaseShape, next func(keys []string, i int) (string, run.AttemptStatus, model.FailureReason)) {
+// benchmarkReports starts a run of shape and times, per iteration, the
+// reports next returns of attempt 0 of the task it names for iteration i, each
+// in a transaction of its own. The run is restored to how it was created
+// before an iteration that would repeat a task, outside the timer. The
+// tables' statistics are taken once the run is stored, so the numbers do not
+// change with the moment autoanalyze runs.
+func benchmarkReports(b *testing.B, shape releaseShape, next func(keys []string, i int) (string, []run.AttemptReport)) {
 	ctx := context.Background()
 	db := newTestDB(b)
 	tenant := storeShape(b, db, shape)
@@ -105,13 +142,15 @@ func benchmarkReports(b *testing.B, shape releaseShape, next func(keys []string,
 	var keys []string
 	require.NoError(b, db.Select(&keys,
 		`SELECT node_key FROM tasks WHERE run_id = $1 ORDER BY node_key COLLATE "C"`, r.RunID()))
+	_, err := db.Exec(`ANALYZE runs, tasks, task_attempts`)
+	require.NoError(b, err)
 	handler := handlers.NewAttemptReportHandler(testTaskDefaults, noRunMetrics{}, noRunMetrics{}, warehouse.SchemaBound, discardLogger())
 	u := newPlanningUoW(db)
 	reported := map[string]bool{}
 
 	b.ResetTimer()
 	for i := range b.N {
-		key, status, reason := next(keys, i)
+		key, reports := next(keys, i)
 		if reported[key] {
 			b.StopTimer()
 			restoreRun(b, db, r.RunID())
@@ -119,14 +158,12 @@ func benchmarkReports(b *testing.B, shape releaseShape, next func(keys []string,
 			b.StartTimer()
 		}
 		reported[key] = true
-		require.NoError(b, u.Begin(ctx))
-		require.NoError(b, handler.Handle(ctx, u, events.AttemptReported{TenantID: tenant, RunID: r.RunID(), Report: run.AttemptReport{
-			TaskID:        run.TaskIDFor(tenant, r.RunID(), topology.NodeKey(key)),
-			Attempt:       0,
-			Status:        status,
-			FailureReason: reason,
-		}}, uuid.Nil))
-		require.NoError(b, u.Commit())
+		for _, rep := range reports {
+			rep.TaskID = run.TaskIDFor(tenant, r.RunID(), topology.NodeKey(key))
+			require.NoError(b, u.Begin(ctx))
+			require.NoError(b, handler.Handle(ctx, u, events.AttemptReported{TenantID: tenant, RunID: r.RunID(), Report: rep}, uuid.Nil))
+			require.NoError(b, u.Commit())
+		}
 	}
 }
 

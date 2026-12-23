@@ -4,8 +4,6 @@ package k8sjobs_test
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"maps"
 	"testing"
 	"time"
@@ -14,14 +12,11 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
-	"github.com/carolsimone/continuo/worker/domain/policy"
-	"github.com/carolsimone/continuo/worker/domain/protocol"
-	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/carolsimone/continuo/worker/service/ports/jobstest"
-	"github.com/carolsimone/continuo/worker/service/ports/policytest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -121,11 +116,27 @@ type apiCluster struct {
 	pods map[string]*corev1.Pod
 }
 
-func (c *apiCluster) StartMain(t testing.TB, name string) {
+// job is the Job of the name as Kubernetes holds it.
+func (c *apiCluster) job(t testing.TB, name string) *batchv1.Job {
 	t.Helper()
 	job, err := c.f.admin.BatchV1().Jobs(c.f.settings.Namespace).Get(context.Background(), name, metav1.GetOptions{})
 	require.NoError(t, err)
-	c.pods[name] = startPod(t, c.f, job)
+	return job
+}
+
+func (c *apiCluster) AddPod(t testing.TB, name string) {
+	t.Helper()
+	c.pods[name] = addPod(t, c.f, c.job(t, name))
+}
+
+func (c *apiCluster) GiveMachine(t testing.TB, name, machine string) {
+	t.Helper()
+	c.pods[name] = giveMachine(t, c.f, c.pods[name], machine)
+}
+
+func (c *apiCluster) StartMain(t testing.TB, name string) {
+	t.Helper()
+	c.pods[name] = startPod(t, c.f, c.job(t, name))
 }
 
 func (c *apiCluster) EndMain(t testing.TB, name string) {
@@ -148,11 +159,35 @@ func TestTheAdapterKeepsTheReadContract(t *testing.T) {
 	})
 }
 
-// noLogStore takes every log and stores none.
-type noLogStore struct{}
+// A worker that restarts missed the moment the pod of a Job it holds got its
+// machine: the pod has it since the time Kubernetes noted when the scheduler
+// gave it, in whole seconds, and the first read after Watch returned tells it.
+func TestAWorkerThatRestartsTellsTheMachineSinceKubernetesSays(t *testing.T) {
+	f := newWorkerFixture(t)
+	ctx := context.Background()
+	r := readGoldenRecipe(t, "dbt-run")
+	_, _, err := f.jobs.Create(ctx, "a-1", 1041, r)
+	require.NoError(t, err)
+	job, err := f.admin.BatchV1().Jobs(f.settings.Namespace).Get(ctx, r.Job.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	pod := giveMachine(t, f, addPod(t, f, job), "machine-1")
+	var noted time.Time
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled {
+			noted = c.LastTransitionTime.Time
+		}
+	}
+	require.False(t, noted.IsZero(), "the API server notes when it gave the machine: %+v", pod.Status.Conditions)
 
-func (noLogStore) DeliverLog(context.Context, string, io.Reader) (string, string, error) {
-	return "", "", nil
+	watched, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+	require.NoError(t, f.jobs.Watch(watched))
+	obs, err := f.jobs.Observe(ctx, r.Job.Name)
+
+	require.NoError(t, err)
+	require.Len(t, obs.Pods, 1)
+	assert.Equal(t, "machine-1", obs.Pods[0].MachineName)
+	assert.True(t, noted.Equal(obs.Pods[0].HasMachineAt), "got %s, want %s", obs.Pods[0].HasMachineAt, noted)
 }
 
 // One attempt, from its Run to its sealed exit record, sends the API server
@@ -169,7 +204,7 @@ func (noLogStore) DeliverLog(context.Context, string, io.Reader) (string, string
 func TestOneAttemptSendsTheseRequests(t *testing.T) {
 	f := watching(t)
 	ctx := context.Background()
-	owner := owning(t, f)
+	owner := owning(t, f.jobs)
 	f.requests.reset()
 
 	r := readGoldenRecipe(t, "dbt-run")
@@ -191,37 +226,6 @@ func TestOneAttemptSendsTheseRequests(t *testing.T) {
 	assert.False(t, ended.Exit.JobSucceeded, "the Job's Complete condition is not set yet")
 	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 1, "list pods": 1, "get pods/log": 1, "patch jobs": 1},
 		f.requests.counted())
-}
-
-// owning returns the attempt owner over the adapter of f, running until the
-// test ends, with no 5-second checks: only the watch's changes wake it.
-func owning(t *testing.T, f workerFixture) *attempts.Owner {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	owner := attempts.New(attempts.Config{Check: time.Hour}, f.jobs, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		attempts.WithRules(goldenSettings(t).Rules), attempts.WithPolicy(allowingPolicy(t, goldenSettings(t).Rules.AllowedImages)))
-	require.NoError(t, owner.Restore(ctx))
-	go owner.Run(ctx, noLogStore{}, nil, nil)
-	return owner
-}
-
-// runOf is the Run intent number 1 of attempt a-1 with recipe r, due within
-// a minute.
-func runOf(r recipe.Recipe) protocol.Intent {
-	return protocol.Intent{Number: 1, Epoch: 1, Run: &protocol.Run{Attempt: "a-1", StartBy: time.Now().Add(time.Minute), Recipe: r}}
-}
-
-// nextOut returns the next message the owner hands the connector.
-func nextOut(t *testing.T, owner *attempts.Owner) protocol.Outgoing {
-	t.Helper()
-	select {
-	case m := <-owner.Out():
-		return m
-	case <-time.After(30 * time.Second):
-		require.FailNow(t, "the owner sent nothing")
-		return protocol.Outgoing{}
-	}
 }
 
 // Every read of a Job's pods lists them by name, from the watch's copy and
@@ -302,7 +306,7 @@ func TestTheWorkersJobRunsOnePodToOneCompletion(t *testing.T) {
 func TestAnAttemptTheWorkerEndsSendsTheseRequests(t *testing.T) {
 	f := watching(t)
 	ctx := context.Background()
-	owner := owning(t, f)
+	owner := owning(t, f.jobs)
 	f.requests.reset()
 
 	r := readGoldenRecipe(t, "dbt-run")
@@ -322,26 +326,6 @@ func TestAnAttemptTheWorkerEndsSendsTheseRequests(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, ended.Exit.Ending)
 	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 2, "list pods": 2, "patch jobs": 2, "delete jobs": 1},
 		f.requests.counted())
-}
-
-// allowingPolicy is a policy file that gives every role to every repository
-// of repos, to run dbt and continuo-runtime: the owner's policy check passes
-// the golden recipes, and these tests count the requests of the Job alone.
-func allowingPolicy(t *testing.T, repos []string) *policytest.Fake {
-	t.Helper()
-	var entries []policy.Entry
-	for _, repo := range repos {
-		entries = append(entries, policy.Entry{Image: repo, Commands: [][]string{{"dbt"}, {"continuo-runtime"}}})
-	}
-	roles := map[string][]policy.Entry{}
-	for _, role := range pkgmodel.SecretRoles() {
-		roles[string(role)] = entries
-	}
-	file, err := policy.New(roles)
-	require.NoError(t, err)
-	fake := policytest.NewFake("ConfigMap continuo-worker-policy, key policy.yaml")
-	fake.Hold(file)
-	return fake
 }
 
 // The log of a pod that is gone is ErrLogGone, so a follower stops; the

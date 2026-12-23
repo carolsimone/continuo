@@ -18,6 +18,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/rules"
@@ -447,6 +448,14 @@ func (f *fakeJobs) setCopy(name string, copied attempt.Observation) {
 	f.changes <- name
 }
 
+// AddPod gives the Job its pod, which waits for a machine (jobstest.Cluster).
+func (f *fakeJobs) AddPod(_ testing.TB, name string) { f.set(name, waiting(), "") }
+
+// GiveMachine gives the Job's pod the machine, since now (jobstest.Cluster).
+func (f *fakeJobs) GiveMachine(_ testing.TB, name, machine string) {
+	f.set(name, onMachine(f.job(name).live, machine, time.Now()), "")
+}
+
 // StartMain gives the Job a pod whose main container runs (jobstest.Cluster).
 func (f *fakeJobs) StartMain(_ testing.TB, name string) { f.set(name, running(time.Now()), "") }
 
@@ -790,6 +799,28 @@ func exitsOf(msgs []protocol.Outgoing) []attempt.Record {
 		}
 	}
 	return out
+}
+
+// clockAhead is what the worker measures of a clock that is ahead of the
+// database's by d, or behind it when d is negative, over a network that takes
+// no time.
+func clockAhead(d time.Duration) clock.Exchange {
+	now := time.Now()
+	return clock.Exchange{Sent: now.Add(d), Received: now, Replied: now, Answered: now.Add(d)}
+}
+
+// waiting is a Job whose pod waits for a machine.
+func waiting() attempt.Observation {
+	return attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Phase: "Pending", Main: attempt.Container{Name: "dbt-job"}}}}
+}
+
+// onMachine is obs with its pods on the machine since at.
+func onMachine(obs attempt.Observation, machine string, at time.Time) attempt.Observation {
+	obs.Pods = slices.Clone(obs.Pods)
+	for i := range obs.Pods {
+		obs.Pods[i].MachineName, obs.Pods[i].HasMachineAt = machine, at
+	}
+	return obs
 }
 
 func ended(exit int32) attempt.Observation {

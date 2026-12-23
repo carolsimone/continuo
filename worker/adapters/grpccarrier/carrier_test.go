@@ -52,13 +52,16 @@ type fakeEC struct {
 	mu              sync.Mutex
 	registrations   []*workerv1.RegisterRequest
 	hellos          []*workerv1.Hello
-	heartbeats      int
+	beats           []*workerv1.Heartbeat
 	unauthenticated int // Attempts calls left to answer UNAUTHENTICATED
 	closeAfterHello bool
 	emptyWelcome    bool // answer Hello with a Welcome that holds no result
 	epoch           uint64
-	// afterWelcome is what the fake sends right after Welcome, in place of
-	// its heartbeat, and renewals the certificate requests it received.
+	// welcomeBeat is the heartbeat Welcome carries; nil makes it one that
+	// answers Hello at once.
+	welcomeBeat *workerv1.Heartbeat
+	// afterWelcome is what the fake sends right after Welcome, and renewals
+	// the certificate requests it received.
 	afterWelcome []*workerv1.ToWorker
 	renewals     [][]byte
 	checks       []*workerv1.CheckResults
@@ -159,14 +162,18 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 	f.mu.Lock()
 	f.hellos = append(f.hellos, first.GetHello())
 	f.epoch++
-	epoch, closeNow, empty, after := f.epoch, f.closeAfterHello, f.emptyWelcome, f.afterWelcome
+	epoch, closeNow, empty, after, beat := f.epoch, f.closeAfterHello, f.emptyWelcome, f.afterWelcome, f.welcomeBeat
 	f.mu.Unlock()
+	if beat == nil {
+		now := timestamppb.Now()
+		beat = &workerv1.Heartbeat{SentAt: now, WorkerSentAt: first.GetHello().GetSentAt(), ReceivedAt: now}
+	}
 	if empty {
 		_ = s.Send(&workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Welcome{Welcome: &workerv1.Welcome{}}})
 		return nil
 	}
 	if err := s.Send(&workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Welcome{Welcome: &workerv1.Welcome{
-		Result: &workerv1.Welcome_Accepted{Accepted: &workerv1.Accepted{Epoch: epoch, DoneUpTo: 5}}}}}); err != nil {
+		Result: &workerv1.Welcome_Accepted{Accepted: &workerv1.Accepted{Epoch: epoch, DoneUpTo: 5, Heartbeat: beat}}}}}); err != nil {
 		return nil
 	}
 	if closeNow {
@@ -181,12 +188,8 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 			}
 		}()
 	}
-	if after != nil {
-		for _, m := range after {
-			_ = s.Send(m)
-		}
-	} else {
-		_ = s.Send(&workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Heartbeat{Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.Now()}}})
+	for _, m := range after {
+		_ = s.Send(m)
 	}
 	for {
 		m, err := s.Recv()
@@ -194,8 +197,8 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 			return nil
 		}
 		f.mu.Lock()
-		if m.GetHeartbeat() != nil {
-			f.heartbeats++
+		if hb := m.GetHeartbeat(); hb != nil {
+			f.beats = append(f.beats, hb)
 		}
 		if r := m.GetRenew(); r != nil {
 			f.renewals = append(f.renewals, r.GetCertificateRequest())
@@ -231,7 +234,7 @@ func workerCertificate(t *testing.T, f *fakeEC, key *ecdsa.PrivateKey) []byte {
 func (f *fakeEC) counts() (registrations, hellos, heartbeats int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.registrations), len(f.hellos), f.heartbeats
+	return len(f.registrations), len(f.hellos), len(f.beats)
 }
 
 type memoryStore struct {
@@ -499,6 +502,46 @@ func TestTheClockOffsetCrossesTheCarrier(t *testing.T) {
 	assert.Equal(t, "clock", f.checks[0].GetFailedCheck())
 	assert.Equal(t, 12*time.Second, f.checks[0].GetClockOffset().AsDuration())
 	assert.Nil(t, f.checks[1].GetClockOffset(), "an offset not measured yet is unset")
+}
+
+// The times the worker measures its clock with cross the carrier: Hello and
+// the worker's heartbeats say when they left the worker, and each heartbeat of
+// execution-controller, the first in Welcome, says when the worker's message
+// it answers left, when that arrived and when the heartbeat itself left. A
+// time execution-controller left out is read as none, not as one of 1970.
+func TestTheTimesOfHelloAndHeartbeatsCrossTheCarrier(t *testing.T) {
+	at := func(ms int) time.Time { return time.Date(2026, 12, 23, 10, 0, 0, ms*int(time.Millisecond), time.UTC) }
+	beat := func(hb *workerv1.Heartbeat) *workerv1.ToWorker {
+		return &workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Heartbeat{Heartbeat: hb}}
+	}
+	f := startFakeEC(t)
+	f.welcomeBeat = &workerv1.Heartbeat{WorkerSentAt: timestamppb.New(at(1)), ReceivedAt: timestamppb.New(at(2)), SentAt: timestamppb.New(at(3))}
+	f.afterWelcome = []*workerv1.ToWorker{
+		beat(&workerv1.Heartbeat{WorkerSentAt: timestamppb.New(at(4)), ReceivedAt: timestamppb.New(at(5)), SentAt: timestamppb.New(at(6))}),
+		beat(&workerv1.Heartbeat{SentAt: timestamppb.New(at(7))}),
+	}
+	stream, _ := openStream(t, f)
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker",
+		ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}, SentAt: at(0)}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Heartbeat: &protocol.Heartbeat{SentAt: at(8), KubernetesAnswers: true}}))
+
+	welcome, err := stream.Recv()
+	require.NoError(t, err)
+	require.NotNil(t, welcome.Welcome)
+	assert.Equal(t, protocol.Heartbeat{WorkerSentAt: at(1), ReceivedAt: at(2), SentAt: at(3)}, welcome.Welcome.Heartbeat)
+	second, err := stream.Recv()
+	require.NoError(t, err)
+	assert.Equal(t, &protocol.Heartbeat{WorkerSentAt: at(4), ReceivedAt: at(5), SentAt: at(6)}, second.Heartbeat)
+	third, err := stream.Recv()
+	require.NoError(t, err)
+	assert.Equal(t, &protocol.Heartbeat{SentAt: at(7)}, third.Heartbeat)
+
+	require.Eventually(t, func() bool { _, _, beats := f.counts(); return beats == 1 }, 10*time.Second, 10*time.Millisecond)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.Equal(t, at(0), f.hellos[0].GetSentAt().AsTime())
+	assert.Equal(t, at(8), f.beats[0].GetSentAt().AsTime())
+	assert.Nil(t, f.beats[0].GetWorkerSentAt(), "the worker's own heartbeat answers nothing")
 }
 
 // The last result of each check reaches execution-controller with every

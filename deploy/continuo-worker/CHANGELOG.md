@@ -10,6 +10,10 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- The worker tells its control plane when it created each attempt's Job and when the Job's pod got a machine, with the names of the pod and the machine (`spec.nodeName`). It needs no new Kubernetes permission. Its clock offset (`continuo_worker_local_clock_offset_seconds`) no longer counts the network's delay. The worker protocol moves to version 17, so upgrade the worker together with its control plane: a control plane of this release refuses a worker of an earlier one, naming the version to upgrade to. No value changes. Same as the chart `continuo`. PATCH.
+
 ## [0.27.0] - 2026-12-23
 
 **TL;DR**

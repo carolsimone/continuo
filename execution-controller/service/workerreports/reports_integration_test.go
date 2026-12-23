@@ -304,6 +304,113 @@ func TestProgress_AcceptedThenRunningIsReportedRunning(t *testing.T) {
 	assert.Equal(t, pkgmodel.AttemptStatusRunning, reports[0].Status)
 }
 
+// The moments and names a worker tells of an attempt, for the tests of them.
+var (
+	jobCreated = time.Date(2026, 12, 23, 9, 0, 0, 380_000_000, time.UTC)
+	podPlaced  = jobCreated.Add(520 * time.Millisecond)
+	mainBegan  = time.Date(2026, 12, 23, 9, 0, 4, 0, time.UTC)
+)
+
+const (
+	podSeen     = "prod-fct-orders-x7k2m"
+	machineSeen = "machine-1"
+)
+
+// told is what a report says of an attempt's node telemetry, its status and
+// its start.
+type told struct {
+	Status                                   pkgmodel.AttemptStatus
+	JobCreatedAt, PodHasMachineAt, StartedAt *time.Time
+	PodName, MachineName                     string
+}
+
+func (f *fixture) told(t *testing.T) []told {
+	t.Helper()
+	var out []told
+	for _, r := range f.reports(t) {
+		out = append(out, told{Status: r.Status, JobCreatedAt: r.JobCreatedAt, PodHasMachineAt: r.PodHasMachineAt, StartedAt: r.StartedAt,
+			PodName: r.PodName, MachineName: r.MachineName})
+	}
+	return out
+}
+
+// What the worker saw of an attempt in Kubernetes is reported as it arrives:
+// each Progress that brings something new gives one report of all that is known
+// by then, queued until the main container started. A repeated Progress gives
+// none.
+func TestProgress_EachNewFactIsReportedOnce(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+
+	created := workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, JobCreatedAt: &jobCreated}
+	placed := created
+	placed.PodHasMachineAt, placed.PodName, placed.MachineName = &podPlaced, podSeen, machineSeen
+	running := placed
+	running.Running = &workerconn.ContainerRunning{Container: "dbt-job", Main: true, Since: mainBegan}
+	for _, p := range []workerconn.Progress{created, created, placed, placed, running, running} {
+		require.NoError(t, f.svc.Progress(context.Background(), acme, p))
+	}
+
+	assert.Equal(t, []told{
+		{Status: pkgmodel.AttemptStatusQueued, JobCreatedAt: &jobCreated},
+		{Status: pkgmodel.AttemptStatusQueued, JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen},
+		{Status: pkgmodel.AttemptStatusRunning, JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen,
+			StartedAt: &mainBegan},
+	}, f.told(t))
+}
+
+// A worker that measured its clock only after the main container started tells
+// the moments then: they are reported on the running attempt.
+func TestProgress_AMomentToldAfterTheStartIsReportedRunning(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+
+	untimed := workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, PodName: podSeen, MachineName: machineSeen,
+		Running: &workerconn.ContainerRunning{Container: "dbt-job", Main: true, Since: mainBegan}}
+	timed := untimed
+	timed.JobCreatedAt, timed.PodHasMachineAt = &jobCreated, &podPlaced
+	require.NoError(t, f.svc.Progress(context.Background(), acme, untimed))
+	require.NoError(t, f.svc.Progress(context.Background(), acme, timed))
+
+	assert.Equal(t, []told{
+		{Status: pkgmodel.AttemptStatusRunning, PodName: podSeen, MachineName: machineSeen, StartedAt: &mainBegan},
+		{Status: pkgmodel.AttemptStatusRunning, PodName: podSeen, MachineName: machineSeen, StartedAt: &mainBegan,
+			JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced},
+	}, f.told(t))
+}
+
+// What the worker tells of an attempt that was asked to stop is kept for the
+// report of how it ended, the next one written of it.
+func TestProgress_OfAnAttemptAskedToStopIsToldWithItsEnd(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	ctx := context.Background()
+	require.NoError(t, d.Stop(time.Now()))
+	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(ctx, d))
+
+	require.NoError(t, f.svc.Progress(ctx, acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5,
+		JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen}))
+	assert.Empty(t, f.told(t))
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), model.ExitRecord{Ending: pkgmodel.WorkerEndingVanished, Digest: "sha256:v"}))
+	assert.Equal(t, []told{{Status: pkgmodel.AttemptStatusStopped, JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced,
+		PodName: podSeen, MachineName: machineSeen}}, f.told(t))
+}
+
+// What the worker tells of a release check's attempt is kept with it, and no
+// report is written: only a task's attempts have reports.
+func TestProgress_OfAReleaseCheckIsKeptAndNotReported(t *testing.T) {
+	f := newFixture(t)
+	d := f.handedLeg(t, model.ModeValidation, time.Now().Add(15*time.Minute))
+
+	require.NoError(t, f.svc.Progress(context.Background(), acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5,
+		JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen}))
+
+	assert.Empty(t, f.told(t))
+	assert.Equal(t, model.AttemptFacts{JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen},
+		f.load(t, d.ID()).Facts())
+}
+
 // A succeeded exit record settles the attempt succeeded and frees its Job
 // capacity; the record is stored once.
 func TestExit_SucceededSettlesTheAttemptOnce(t *testing.T) {

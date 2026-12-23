@@ -309,7 +309,7 @@ func TestARenewalWithNoAnswerIsAskedAgain(t *testing.T) {
 				return
 			case <-time.After(20 * time.Millisecond):
 				select {
-				case s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now()}}:
+				case s.incoming <- beat(0):
 				case <-stop:
 					return
 				}

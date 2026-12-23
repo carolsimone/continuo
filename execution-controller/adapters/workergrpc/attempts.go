@@ -573,11 +573,23 @@ func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
 	if err != nil {
 		return domain.Progress{}, fmt.Errorf("attempt %q: %w", p.GetAttempt(), err)
 	}
-	out := domain.Progress{Attempt: attempt, AcceptedIntent: p.GetAcceptedIntent(), DoneUpTo: p.GetDoneUpTo(), Snapshot: p.GetSnapshot()}
+	seen := p.GetTelemetry()
+	out := domain.Progress{Attempt: attempt, AcceptedIntent: p.GetAcceptedIntent(), DoneUpTo: p.GetDoneUpTo(), Snapshot: p.GetSnapshot(),
+		JobCreatedAt: timeFromProto(seen.GetJobCreatedAt()), PodHasMachineAt: timeFromProto(seen.GetPodHasMachineAt()),
+		PodName: seen.GetPodName(), MachineName: seen.GetMachineName()}
 	if r := p.GetRunning(); r != nil {
 		out.Running = &domain.ContainerRunning{Container: r.GetContainer(), Main: r.GetMain(), Since: r.GetSince().AsTime()}
 	}
 	return out, nil
+}
+
+// timeFromProto is the time ts carries, nil when the worker left it unset.
+func timeFromProto(ts *timestamppb.Timestamp) *time.Time {
+	if ts == nil {
+		return nil
+	}
+	t := ts.AsTime()
+	return &t
 }
 
 func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
@@ -594,15 +606,8 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 	}
 	for _, c := range e.GetContainers() {
 		end := model.ContainerEnd{Name: c.GetName(), Init: c.GetInit(), Terminated: c.GetTerminated(),
-			ExitCode: c.GetExitCode(), Reason: c.GetReason(), Message: c.GetMessage(), ResultBlock: c.GetResultBlock()}
-		if c.GetStartedAt() != nil {
-			t := c.GetStartedAt().AsTime()
-			end.StartedAt = &t
-		}
-		if c.GetFinishedAt() != nil {
-			t := c.GetFinishedAt().AsTime()
-			end.FinishedAt = &t
-		}
+			ExitCode: c.GetExitCode(), Reason: c.GetReason(), Message: c.GetMessage(), ResultBlock: c.GetResultBlock(),
+			StartedAt: timeFromProto(c.GetStartedAt()), FinishedAt: timeFromProto(c.GetFinishedAt())}
 		rec.Containers = append(rec.Containers, end)
 	}
 	for _, f := range e.GetFiles() {

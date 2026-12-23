@@ -209,7 +209,9 @@ func intentFromProto(in *workerv1.Intent) *protocol.Intent {
 }
 
 func progressToProto(p protocol.Progress) *workerv1.Progress {
-	out := &workerv1.Progress{Attempt: p.Attempt, AcceptedIntent: p.AcceptedIntent, DoneUpTo: p.DoneUpTo, Snapshot: p.Snapshot}
+	out := &workerv1.Progress{Attempt: p.Attempt, AcceptedIntent: p.AcceptedIntent, DoneUpTo: p.DoneUpTo, Snapshot: p.Snapshot,
+		Telemetry: &workerv1.AttemptTelemetry{JobCreatedAt: timestampOf(p.Telemetry.JobCreatedAt),
+			PodHasMachineAt: timestampOf(p.Telemetry.PodHasMachineAt), PodName: p.Telemetry.PodName, MachineName: p.Telemetry.MachineName}}
 	if r := p.Running; r != nil {
 		out.Running = &workerv1.ContainerRunning{Container: r.Container, Main: r.Main, Since: timestamppb.New(r.Since)}
 	}

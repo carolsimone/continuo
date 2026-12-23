@@ -697,7 +697,7 @@ The attempt's row keeps its Job capacity meanwhile.
 When the pod's node is lost, `kubectl delete pod --force --grace-period=0` on the pod, in the worker's cluster, lets the attempt end.
 
 **Facts only add.**
-What execution-controller records of an attempt adds to the row's attempt facts and never replaces one (`AttemptFacts.Merge`), so the first reason decided stands.
+What execution-controller records of an attempt adds to the row's attempt facts and replaces none that says how the attempt ended (`AttemptFacts.Merge`), so the first reason decided stands.
 A failed attempt's error message on its `failed` report is the log's (`reports.FailureMessage`) — a non-`success` result block's message, else the exit record's last lines — or, when the log gave none, the exit record's: the worker's own sentence for an ending it decided outright, else the deciding container's termination reason and message, else the record's platform text, or `the pod was gone before its main container terminated` for a `node_lost` nothing else explained (`model.FallbackMessage`).
 
 ## catalog: writes, backups and restores

@@ -47,7 +47,14 @@ type Pod struct {
 	Message string
 	// Deleting is true once the pod carries a deletion timestamp.
 	Deleting bool
-	Inits    []Container
+	// MachineName names the machine the pod runs on, and HasMachineAt is since
+	// when it has it: the moment the worker's watch showed it or, for a pod
+	// that had its machine before the watch ran or that the watch never
+	// delivers, the time Kubernetes gives, in whole seconds. Both are empty
+	// until both are known.
+	MachineName  string
+	HasMachineAt time.Time
+	Inits        []Container
 	// Main is the recipe's main container.
 	Main Container
 	// StageOut is the worker's stage-out step, which runs once the recipe's

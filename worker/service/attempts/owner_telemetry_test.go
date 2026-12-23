@@ -1,0 +1,195 @@
+package attempts_test
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/clock"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// threeSecondsAhead is the gauge of a worker whose clock is 3 seconds ahead of
+// continuo's server time.
+func threeSecondsAhead() *clock.Gauge {
+	var gauge clock.Gauge
+	gauge.Note(clockAhead(3 * time.Second))
+	return &gauge
+}
+
+// Times on the clock of a worker that is 3 seconds ahead, and the same times
+// in continuo's server time.
+var (
+	workerCreated  = time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	workerPlaced   = time.Date(2026, 12, 23, 9, 0, 1, 480_000_000, time.UTC)
+	createdOnTheDB = time.Date(2026, 12, 23, 8, 59, 57, 0, time.UTC)
+	placedOnTheDB  = time.Date(2026, 12, 23, 8, 59, 58, 480_000_000, time.UTC)
+)
+
+// fiveSecondsLater is the time of a worker that looks at a Job created at
+// workerCreated soon after.
+func fiveSecondsLater() time.Time { return workerCreated.Add(5 * time.Second) }
+
+// heldJob is the Job of attempt att, created at workerCreated, that shows obs.
+func heldJob(name, att string, obs attempt.Observation) *fakeJob {
+	return &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Intent: 1, CreatedAt: workerCreated,
+		StartTimeout: 15 * time.Minute, Deadline: 75 * time.Minute}, live: obs, copied: obs}
+}
+
+// The worker tells when the call that created the Job returned, on its own
+// clock and to the millisecond, in continuo's server time. Here its clock is
+// an hour off the Job's creation time, and Kubernetes answers after 50 ms.
+func TestARunTellsWhenItsJobWasCreated(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.createDelay = 50 * time.Millisecond
+	workerClock := func() time.Time { return time.Now().Add(-time.Hour) }
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(threeSecondsAhead()), attempts.WithNow(workerClock))
+	asked := workerClock()
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+
+	accepted := r.next(t).Progress
+
+	require.NotNil(t, accepted)
+	assert.Equal(t, uint64(1), accepted.AcceptedIntent)
+	assert.WithinRange(t, accepted.Telemetry.JobCreatedAt.Add(3*time.Second), asked.Add(49*time.Millisecond), workerClock())
+	assert.Empty(t, accepted.Telemetry.PodName, "the Job has no pod yet")
+}
+
+// A Job the worker finds in Kubernetes when it acts on the Run, which a try
+// left there whose answer never arrived, was created before the worker heard
+// of it: the worker tells the creation time Kubernetes gives.
+func TestARunThatFindsItsJobTellsWhenKubernetesCreatedIt(t *testing.T) {
+	jobs := newFakeJobs()
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(threeSecondsAhead()), attempts.WithNow(fiveSecondsLater))
+	jobs.mu.Lock()
+	jobs.jobs["job-1"] = heldJob("job-1", "a-1", attempt.Observation{JobPresent: true})
+	jobs.mu.Unlock()
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+
+	assert.Equal(t, attempt.Telemetry{JobCreatedAt: createdOnTheDB}, r.next(t).Progress.Telemetry)
+}
+
+// A worker that restarted missed both moments of a Job it finds: it tells the
+// times Kubernetes gives.
+func TestARestartedWorkerTellsTheTimesKubernetesGives(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.jobs["job-1"] = heldJob("job-1", "a-1", onMachine(waiting(), "machine-1", workerPlaced))
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(threeSecondsAhead()), attempts.WithNow(fiveSecondsLater))
+
+	assert.Equal(t, attempt.Telemetry{JobCreatedAt: createdOnTheDB, PodHasMachineAt: placedOnTheDB, PodName: "job-1-0", MachineName: "machine-1"},
+		r.next(t).Progress.Telemetry)
+}
+
+// The worker tells that the pod has a machine once a change shows it, and once
+// only; every later Progress of the attempt repeats what the ones before it
+// told, so a lost one takes nothing with it.
+func TestTheMachineIsToldAsItHappensAndRepeatedAfter(t *testing.T) {
+	r := startWith(t, newFakeJobs(), attempts.Config{Check: time.Hour}, attempts.WithClock(threeSecondsAhead()))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	created := r.next(t).Progress.Telemetry.JobCreatedAt
+	r.jobs.set("job-1", waiting(), "")
+	r.nothingFor(t, 50*time.Millisecond)
+
+	r.jobs.set("job-1", onMachine(waiting(), "machine-1", workerPlaced), "")
+	placed := r.next(t).Progress
+	want := attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placedOnTheDB, PodName: "job-1-0", MachineName: "machine-1"}
+	assert.Equal(t, protocol.Progress{Attempt: "a-1", AcceptedIntent: 1, Telemetry: want}, *placed)
+
+	started := time.Now()
+	r.jobs.set("job-1", onMachine(running(started), "machine-1", workerPlaced), "")
+	runs := r.next(t).Progress
+	assert.Equal(t, want, runs.Telemetry)
+	assert.Equal(t, &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: started}, runs.Running)
+	r.jobs.set("job-1", onMachine(running(started), "machine-1", workerPlaced), "")
+	r.nothingFor(t, 50*time.Millisecond)
+}
+
+// A pod that waits for a machine is named at the next periodic check, once, so
+// a person can look the pod up in the cluster's own events meanwhile.
+func TestAPodThatWaitsForAMachineIsNamedAtTheNextCheck(t *testing.T) {
+	r := startWith(t, newFakeJobs(), attempts.Config{}, attempts.WithClock(threeSecondsAhead()))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	created := r.next(t).Progress.Telemetry.JobCreatedAt
+	r.jobs.set("job-1", waiting(), "")
+
+	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-0"}, r.next(t).Progress.Telemetry)
+	r.nothingFor(t, 50*time.Millisecond)
+}
+
+// An attempt that ends before its pod got a machine names the pod before its
+// exit record goes: after the record nothing of the attempt is told.
+func TestAnAttemptThatEndsNamesItsPodBeforeItsRecord(t *testing.T) {
+	r := startWith(t, newFakeJobs(), attempts.Config{Check: time.Hour})
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	r.jobs.set("job-1", attempt.Observation{JobPresent: true, JobFailed: true, Pods: []attempt.Pod{{Phase: attempt.PhaseFailed,
+		Main: attempt.Container{Name: "dbt-job"}}}}, "")
+
+	named := r.next(t).Progress
+	require.NotNil(t, named)
+	assert.Equal(t, "job-1-0", named.Telemetry.PodName)
+	require.NotNil(t, r.next(t).Exit)
+}
+
+// While the worker has not measured its clock, a moment it told could not be
+// compared with a time of another clock: it tells the names alone.
+func TestMomentsAreLeftOutWhileTheClockIsNotMeasured(t *testing.T) {
+	r := startWith(t, newFakeJobs(), attempts.Config{Check: time.Hour})
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	assert.Zero(t, r.next(t).Progress.Telemetry)
+	r.jobs.set("job-1", onMachine(waiting(), "machine-1", workerPlaced), "")
+
+	assert.Equal(t, attempt.Telemetry{PodName: "job-1-0", MachineName: "machine-1"}, r.next(t).Progress.Telemetry)
+}
+
+// queuePlaces is how many of the owner's messages wait for the connector at
+// most.
+const queuePlaces = 256
+
+// placedWhileTheQueueWasFull is an owner that saw the pod of attempt a-1 get
+// its machine while the queue to the connector was full of the accepted
+// progress of as many attempts.
+func placedWhileTheQueueWasFull(t *testing.T) rig {
+	t.Helper()
+	r := startWith(t, newFakeJobs(), attempts.Config{})
+	for i := uint64(1); i <= queuePlaces; i++ {
+		require.NoError(t, r.owner.Take(context.Background(), run(i, fmt.Sprintf("a-%d", i), fmt.Sprintf("job-%d", i))))
+	}
+	require.Eventually(t, func() bool { return len(r.owner.Out()) == queuePlaces }, 5*time.Second, time.Millisecond, "the queue is full")
+	r.jobs.set("job-1", onMachine(waiting(), "machine-1", workerPlaced), "")
+	require.Eventually(t, func() bool {
+		obs, _ := r.live.state("a-1")
+		return len(obs.Pods) == 1 && obs.Pods[0].MachineName != ""
+	}, 5*time.Second, time.Millisecond, "the owner saw the machine")
+	return r
+}
+
+// What the owner could not tell while the queue to the connector was full, it
+// tells at the next periodic check.
+func TestWhatAFullQueueKeptBackIsToldAtTheNextCheck(t *testing.T) {
+	r := placedWhileTheQueueWasFull(t)
+
+	for range queuePlaces {
+		require.Empty(t, r.next(t).Progress.Telemetry.MachineName, "queued before the pod got its machine")
+	}
+	assert.Equal(t, attempt.Telemetry{PodName: "job-1-0", MachineName: "machine-1"}, r.next(t).Progress.Telemetry)
+}
+
+// What a snapshot told is not told again: a worker that connects again after a
+// while sends one message for each attempt it holds, not two.
+func TestWhatASnapshotToldIsNotToldAgain(t *testing.T) {
+	r := placedWhileTheQueueWasFull(t)
+
+	require.Equal(t, "machine-1", r.owner.Snapshot()[0].Progress.Telemetry.MachineName)
+
+	for range queuePlaces {
+		r.next(t)
+	}
+	r.nothingFor(t, 100*time.Millisecond)
+}

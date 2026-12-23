@@ -298,9 +298,12 @@ func (s *Server) Register(ctx context.Context, req *workerv1.RegisterRequest) (*
 
 // Attempts runs one worker's control stream: Hello, then Welcome or a
 // refusal, then heartbeats both ways until the worker leaves, a side misses
-// three heartbeats, or execution-controller shuts down. The worker's lease is
-// taken at Welcome and released when the stream ends.
-func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error {
+// three heartbeats, or execution-controller shuts down. Welcome carries the
+// first heartbeat, so the worker knows how far its clock is off the database's
+// before it sends its snapshot and before any intent reaches it. The worker's
+// lease is taken at Welcome and released when the stream ends.
+func (s *Server) Attempts(wire workerv1.WorkerConnection_AttemptsServer) error {
+	stream := &timedStream{WorkerConnection_AttemptsServer: wire, now: s.sessions.Now}
 	ctx := stream.Context()
 	id := identityFrom(ctx)
 	from := peerAddress(ctx)
@@ -366,7 +369,7 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 	}()
 	if err := stream.Send(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Welcome{
 		Welcome: &workerv1.Welcome{Result: &workerv1.Welcome_Accepted{Accepted: &workerv1.Accepted{
-			Epoch: lease.Epoch, DoneUpTo: lease.DoneUpTo,
+			Epoch: lease.Epoch, DoneUpTo: lease.DoneUpTo, Heartbeat: &workerv1.Heartbeat{},
 		}}},
 	}}); err != nil {
 		log.Info("Worker connection closed before Welcome", "epoch", lease.Epoch, "error", err)
@@ -495,16 +498,11 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			ReconnectAfter: durationpb.New(domain.LeaveReconnectAfter), Reason: string(reason),
 		}}})
 	}
+	// heartbeat queues a heartbeat; the stream sets its times as it leaves.
 	heartbeat := func() bool {
 		return queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Heartbeat{
-			Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(s.sessions.Now())},
+			Heartbeat: &workerv1.Heartbeat{},
 		}})
-	}
-	// The first heartbeat goes right after Welcome, ahead of every intent, so
-	// the worker knows how far its clock is off the database's before it
-	// judges any Run's start-by time.
-	if !heartbeat() {
-		return endedFor(domain.DisconnectStoppedReading)
 	}
 	// The worker's intents above the higher of the "done up to" execution-controller
 	// saved and the one the worker said in Hello are sent once Welcome went.

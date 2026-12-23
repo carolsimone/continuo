@@ -19,6 +19,10 @@ import (
 // Kubernetes holds of a Job, as the Job controller and the kubelet would.
 type Cluster interface {
 	ports.Jobs
+	// AddPod gives the Job of the name its pod, which waits for a machine, and
+	// GiveMachine gives that pod the machine of the name machine.
+	AddPod(t testing.TB, name string)
+	GiveMachine(t testing.TB, name, machine string)
 	// StartMain gives the Job of the name a pod whose main container runs.
 	StartMain(t testing.TB, name string)
 	// EndMain makes that container exit with exit code 0, so its pod
@@ -35,8 +39,9 @@ const changeWait = 30 * time.Second
 // RunReadContract holds the cluster newCluster builds to the behaviour every
 // ports.Jobs shares: ObserveLive shows a change as soon as it is written,
 // Observe shows it once its change arrived on Changes (a Delete included),
-// and Observe reads live a Job the watch's copy does not hold. Each test
-// gets a cluster of its own, holding no Job.
+// Observe reads live a Job the watch's copy does not hold, and a pod has its
+// machine since the watch showed it. Each test gets a cluster of its own,
+// holding no Job.
 func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 	t.Helper()
 	ctx := context.Background()
@@ -75,6 +80,27 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		require.NoError(t, err)
 		assert.True(t, deleted(live), "a deleted Job reads deleting or gone live at once: %+v", live)
 		ObservedOnceChanged(t, c, "job-1", deleted)
+	})
+
+	t.Run("a pod has its machine since the watch showed it", func(t *testing.T) {
+		c := newCluster(t)
+		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"))
+		require.NoError(t, err)
+		c.AddPod(t, "job-1")
+		waiting := ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 })
+		assert.NotEmpty(t, waiting.Pods[0].Name)
+		assert.Empty(t, waiting.Pods[0].MachineName, "the pod waits for a machine")
+		assert.Zero(t, waiting.Pods[0].HasMachineAt)
+
+		before := time.Now()
+		c.GiveMachine(t, "job-1", "machine-1")
+		placed := ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 && o.Pods[0].MachineName != "" })
+		assert.Equal(t, waiting.Pods[0].Name, placed.Pods[0].Name)
+		assert.Equal(t, "machine-1", placed.Pods[0].MachineName)
+		assert.WithinRange(t, placed.Pods[0].HasMachineAt, before, time.Now(), "the worker's own clock, not Kubernetes' whole second")
+		live, err := c.ObserveLive(ctx, "job-1")
+		require.NoError(t, err)
+		assert.Equal(t, placed, live)
 	})
 
 	t.Run("a change shows live at once and from the watch's copy once it arrived", func(t *testing.T) {

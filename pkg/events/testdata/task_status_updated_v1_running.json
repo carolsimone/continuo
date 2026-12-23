@@ -11,6 +11,10 @@
       "job_name": "service-1-e2e-schema-ftable-e-7f3e1a2b",
       "status": "running",
       "queued_at": "2026-10-20T23:01:20.412Z",
+      "job_created_at": "2026-10-20T23:01:20.987Z",
+      "pod_has_machine_at": "2026-10-20T23:01:21.356Z",
+      "pod_name": "service-1-e2e-schema-ftable-e-7f3e1a2b-x7k2m",
+      "machine_name": "machine-1",
       "started_at": "2026-10-20T23:01:24.105Z",
       "parse_cache": "hydrated"
     }
@@ -28,6 +32,10 @@
       "job_name": "service-1-e2e-schema-ftable-e-7f3e1a2b",
       "status": "running",
       "queued_at": "2026-10-20T23:01:20.412Z",
+      "job_created_at": "2026-10-20T23:01:20.987Z",
+      "pod_has_machine_at": "2026-10-20T23:01:21.356Z",
+      "pod_name": "service-1-e2e-schema-ftable-e-7f3e1a2b-x7k2m",
+      "machine_name": "machine-1",
       "started_at": "2026-10-20T23:01:24.105Z",
       "parse_cache": "hydrated"
     }

@@ -47,8 +47,6 @@ func benchIntents(b *testing.B, load func(*testing.B, *fakeEC, ports.Stream)) {
 	require.NoError(b, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
 	_, err := stream.Recv() // Welcome
 	require.NoError(b, err)
-	_, err = stream.Recv() // the fake's heartbeat
-	require.NoError(b, err)
 	load(b, f, stream)
 
 	b.ResetTimer()

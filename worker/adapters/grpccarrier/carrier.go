@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
@@ -313,11 +314,11 @@ func (s *stream) Send(m protocol.Outgoing) error {
 		out.Body = &workerv1.FromWorker_Hello{Hello: &workerv1.Hello{
 			WorkerId: h.WorkerID, Version: h.Version, ProtocolVersions: h.ProtocolVersions, RecipeVersions: h.RecipeVersions,
 			JobCapacity: h.JobCapacity, DoneUpTo: h.DoneUpTo,
-			Checks: checksToProto(h.CheckResults),
+			Checks: checksToProto(h.CheckResults), SentAt: timestampOf(h.SentAt),
 		}}
 	case m.Heartbeat != nil:
 		out.Body = &workerv1.FromWorker_Heartbeat{Heartbeat: &workerv1.Heartbeat{
-			SentAt: timestamppb.New(m.Heartbeat.SentAt), RunningJobs: m.Heartbeat.RunningJobs,
+			SentAt: timestampOf(m.Heartbeat.SentAt), RunningJobs: m.Heartbeat.RunningJobs,
 			KubernetesAnswers: m.Heartbeat.KubernetesAnswers,
 		}}
 	case m.Renew != nil:
@@ -355,13 +356,31 @@ func checksToProto(c protocol.CheckResults) *workerv1.CheckResults {
 		out.ClockOffset = durationpb.New(c.ClockOffset)
 	}
 	for _, r := range c.Results {
-		res := &workerv1.CheckResult{Check: string(r.Check), Passed: r.Passed, Problem: r.Problem, Running: r.Running, Off: r.Off}
-		if !r.CheckedAt.IsZero() {
-			res.CheckedAt = timestamppb.New(r.CheckedAt)
-		}
-		out.Results = append(out.Results, res)
+		out.Results = append(out.Results, &workerv1.CheckResult{Check: string(r.Check), Passed: r.Passed, Problem: r.Problem,
+			CheckedAt: timestampOf(r.CheckedAt), Running: r.Running, Off: r.Off})
 	}
 	return out
+}
+
+// timestampOf is t as the protocol carries it, unset when t is the zero time.
+func timestampOf(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
+	}
+	return timestamppb.New(t)
+}
+
+// timeOf is the time ts carries, the zero time when ts is unset.
+func timeOf(ts *timestamppb.Timestamp) time.Time {
+	if ts == nil {
+		return time.Time{}
+	}
+	return ts.AsTime()
+}
+
+// heartbeatFromProto is a heartbeat of execution-controller.
+func heartbeatFromProto(hb *workerv1.Heartbeat) protocol.Heartbeat {
+	return protocol.Heartbeat{SentAt: timeOf(hb.GetSentAt()), WorkerSentAt: timeOf(hb.GetWorkerSentAt()), ReceivedAt: timeOf(hb.GetReceivedAt())}
 }
 
 func (s *stream) Recv() (protocol.Incoming, error) {
@@ -382,9 +401,11 @@ func (s *stream) Recv() (protocol.Incoming, error) {
 			// a message this worker does not know, never an acceptance.
 			return protocol.Incoming{}, nil
 		}
-		return protocol.Incoming{Welcome: &protocol.Welcome{Epoch: a.GetEpoch(), DoneUpTo: a.GetDoneUpTo()}}, nil
+		return protocol.Incoming{Welcome: &protocol.Welcome{Epoch: a.GetEpoch(), DoneUpTo: a.GetDoneUpTo(),
+			Heartbeat: heartbeatFromProto(a.GetHeartbeat())}}, nil
 	case m.GetHeartbeat() != nil:
-		return protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: m.GetHeartbeat().GetSentAt().AsTime()}}, nil
+		hb := heartbeatFromProto(m.GetHeartbeat())
+		return protocol.Incoming{Heartbeat: &hb}, nil
 	case m.GetIntent() != nil:
 		return protocol.Incoming{Intent: intentFromProto(m.GetIntent())}, nil
 	case m.GetExitStored() != nil:

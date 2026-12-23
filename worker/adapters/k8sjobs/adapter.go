@@ -54,6 +54,8 @@ type Jobs struct {
 	// their pods; nil until the watch's first list is done.
 	jobLister batchlisters.JobLister
 	podLister corelisters.PodLister
+	// machines tells since when each pod the watch delivers has its machine.
+	machines machines
 	// listWait is how long Watch waits for the first list of the Jobs and pods.
 	listWait time.Duration
 }
@@ -65,18 +67,20 @@ var (
 
 // New returns the adapter over clientset.
 func New(clientset kubernetes.Interface, settings Settings) *Jobs {
-	return &Jobs{clientset: clientset, settings: settings, changes: make(chan string, changesQueue), listWait: listWait}
+	return &Jobs{clientset: clientset, settings: settings, changes: make(chan string, changesQueue),
+		machines: machines{since: map[types.UID]time.Time{}}, listWait: listWait}
 }
 
 // selector selects the Jobs this worker created, and their pods.
 func (j *Jobs) selector() string { return recipe.WorkerLabel + "=" + j.settings.WorkerID }
 
 // Watch watches the worker's Jobs and pods until ctx ends, keeping a copy of
-// each one the watch delivers, and sending the name of a Job whose Job or
-// pods changed on Changes once the copy holds the change. It returns once
-// the watch's first list is done; Observe and PodAddresses read the copy
-// from then on. It fails when ctx ends first, or when the first list is not
-// done within listWait, naming the grants the worker's Role must give.
+// each one the watch delivers and since when each pod has its machine, and
+// sending the name of a Job whose Job or pods changed on Changes once the copy
+// holds the change. It returns once the watch's first list is done and noted;
+// Observe and PodAddresses read the copy from then on. It fails when ctx ends
+// first, or when the first list is not done within listWait, naming the grants
+// the worker's Role must give.
 func (j *Jobs) Watch(ctx context.Context) error {
 	factory := informers.NewSharedInformerFactoryWithOptions(j.clientset, 10*time.Minute,
 		informers.WithNamespace(j.settings.Namespace),
@@ -109,17 +113,34 @@ func (j *Jobs) Watch(ctx context.Context) error {
 		UpdateFunc: func(_, obj any) { send(jobName(obj)) },
 		DeleteFunc: func(obj any) { send(jobName(obj)) },
 	}
-	if _, err := jobInformer.AddEventHandler(handler); err != nil {
+	jobsNoted, err := jobInformer.AddEventHandler(handler)
+	if err != nil {
 		return fmt.Errorf("watch the worker's Jobs: %w", err)
 	}
-	if _, err := podInformer.AddEventHandler(handler); err != nil {
+	// What a change of a pod says of its machine is noted before the change
+	// wakes the reader of Changes, so the read that follows finds it.
+	podsNoted, err := podInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc: func(obj any) {
+			j.sawPod(nil, obj)
+			handler.AddFunc(obj)
+		},
+		UpdateFunc: func(old, obj any) {
+			j.sawPod(old, obj)
+			handler.UpdateFunc(old, obj)
+		},
+		DeleteFunc: func(obj any) {
+			j.machines.forget(obj)
+			handler.DeleteFunc(obj)
+		},
+	})
+	if err != nil {
 		return fmt.Errorf("watch the pods of the worker's Jobs: %w", err)
 	}
 	jobLister, podLister := factory.Batch().V1().Jobs().Lister(), factory.Core().V1().Pods().Lister()
 	factory.Start(ctx.Done())
 	listed, cancel := context.WithTimeout(ctx, j.listWait)
 	defer cancel()
-	if !cache.WaitForCacheSync(listed.Done(), jobInformer.HasSynced, podInformer.HasSynced) {
+	if !cache.WaitForCacheSync(listed.Done(), jobsNoted.HasSynced, podsNoted.HasSynced) {
 		if ctx.Err() != nil {
 			return fmt.Errorf("watch the worker's Jobs: %w", ctx.Err())
 		}
@@ -128,6 +149,17 @@ func (j *Jobs) Watch(ctx context.Context) error {
 	}
 	j.jobLister, j.podLister = jobLister, podLister
 	return nil
+}
+
+// sawPod notes since when the pod obj is has its machine; old is the pod
+// before the change, nil for one the watch shows for the first time.
+func (j *Jobs) sawPod(old, obj any) {
+	pod, ok := obj.(*corev1.Pod)
+	if !ok {
+		return
+	}
+	before, _ := old.(*corev1.Pod)
+	j.machines.saw(before, pod)
 }
 
 // copiedPods returns the pods of the Job of the name the watch's copy holds,
@@ -242,13 +274,13 @@ func (j *Jobs) Observe(ctx context.Context, name string) (attempt.Observation, e
 		if err != nil {
 			return attempt.Observation{}, err
 		}
-		return observationOf(job, pods), nil
+		return j.observationOf(job, pods), nil
 	}
 	pods, ok := j.copiedPods(name)
 	if !ok {
 		return j.ObserveLive(ctx, name)
 	}
-	return observationOf(job, pods), nil
+	return j.observationOf(job, pods), nil
 }
 
 // ObserveLive reads the Job of the name and its pods from the API server: a
@@ -265,12 +297,12 @@ func (j *Jobs) ObserveLive(ctx context.Context, name string) (attempt.Observatio
 	if err != nil {
 		return attempt.Observation{}, err
 	}
-	return observationOf(job, pods), nil
+	return j.observationOf(job, pods), nil
 }
 
 // observationOf turns job, nil when it is gone, and its pods into an
-// Observation.
-func observationOf(job *batchv1.Job, pods []*corev1.Pod) attempt.Observation {
+// Observation, each pod with its machine.
+func (j *Jobs) observationOf(job *batchv1.Job, pods []*corev1.Pod) attempt.Observation {
 	var o attempt.Observation
 	if job != nil {
 		o.JobPresent, o.JobDeleting = true, job.DeletionTimestamp != nil
@@ -287,9 +319,27 @@ func observationOf(job *batchv1.Job, pods []*corev1.Pod) attempt.Observation {
 		}
 	}
 	for _, p := range pods {
-		o.Pods = append(o.Pods, podOf(p))
+		pod := podOf(p)
+		pod.MachineName, pod.HasMachineAt = j.machineOf(p)
+		o.Pods = append(o.Pods, pod)
 	}
 	return o
+}
+
+// machineOf returns the machine p runs on and since when it has it, both empty
+// until both are known. The watch tells since when of a pod it delivers, so a
+// read that runs ahead of the watch tells no machine yet; a pod it never
+// delivers, which does not carry the worker's label, has it since the time
+// Kubernetes gives.
+func (j *Jobs) machineOf(p *corev1.Pod) (string, time.Time) {
+	at, known := j.machines.of(p)
+	if p.Labels[recipe.WorkerLabel] != j.settings.WorkerID {
+		at, known = scheduledAt(p)
+	}
+	if p.Spec.NodeName == "" || !known {
+		return "", time.Time{}
+	}
+	return p.Spec.NodeName, at
 }
 
 // podsOf lists the pods of the Job of the name from the API server, by name.
