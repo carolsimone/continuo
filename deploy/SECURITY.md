@@ -25,8 +25,8 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   mounts no token, and no Job pod mounts one for the Kubernetes API. The main
   container of a task's Job has the pod token instead: Kubernetes writes it
   for continuo's worker alone, it names that one pod and lasts an hour, and
-  the Kubernetes API refuses it. A team's code in that container can read it.
-  Every container carries
+  the Kubernetes API refuses it. A team's code in that container can read it
+  and can print it into the attempt's log. Every container carries
   Kubernetes' Restricted settings (`runAsNonRoot`, `seccompProfile:
   RuntimeDefault`, `allowPrivilegeEscalation: false`, `capabilities: drop:
   ["ALL"]`) and starts in the working folder its image names. continuo's own

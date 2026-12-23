@@ -21,8 +21,9 @@
 # names --target-path or --log-path, or a parse command that names
 # --target-path, --partial-parse-file-path, --log-path, --log-level-file or
 # --log-file-max-bytes, is a fatal boot error. A manifest_path directly under / or a folder
-# a run pod mounts itself (/tmp, /dbt-logs, /work, /continuo-bin, /shared), where it cannot
-# mount dbt's target folder, is one too.
+# a run pod mounts itself (/tmp, /dbt-logs, /work, /continuo-bin, /shared), or anywhere
+# under /continuo/secrets or /continuo/pod-token, where it cannot mount dbt's target
+# folder, is one too.
 # full_refresh (optional)
 # rebuilds one dbt model from scratch, and seed_full_refresh (optional) rebuilds
 # one dbt seed from scratch; a block without one of them cannot full-refresh that

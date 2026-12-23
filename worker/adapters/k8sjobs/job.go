@@ -144,12 +144,13 @@ const podTokenLifetime = time.Hour
 // past the worker's debugging window, a pod that never restarts and runs under
 // the Job ServiceAccount with no token for the Kubernetes API and with
 // Kubernetes' Restricted settings, an emptyDir for each scratch folder, the pod
-// token in the main container of a task's Job (withPodToken), and each container
-// with the security context of its profile. A recipe with inputs gets the stage-in step
-// right after its mask-setup step or first (stageInPlace); one with outputs
-// runs every container of its own as an init container and gets the stage-out
-// step as the pod's main container, so it runs once the recipe's last
-// container succeeded. Each step's links work until the Job's deadline.
+// token in the main container of a task's Job (withPodToken), and each
+// container with the security context of its profile. A recipe with inputs gets
+// the stage-in step right after its mask-setup step or first (stageInPlace);
+// one with outputs, which no task's recipe has, runs every container of its own
+// as an init container and gets the stage-out step as the pod's main container,
+// with no pod token, so it runs once the recipe's last container succeeded.
+// Each step's links work until the Job's deadline.
 func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.Time) *batchv1.Job {
 	labels := maps.Clone(r.Job.Labels)
 	if labels == nil {

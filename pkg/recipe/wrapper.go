@@ -3,6 +3,7 @@ package recipe
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -51,6 +52,20 @@ const PodTokenFile = "/continuo/pod-token/token" //nolint:gosec // G101: where t
 // PodTokenVolume is the name of the volume through which the worker mounts the
 // folder of PodTokenFile. A recipe names no scratch folder so.
 const PodTokenVolume = "continuo-pod-token" //nolint:gosec // G101: the name of a volume, no credential
+
+// WorkerFolders are the folders at or under which the worker mounts files of
+// its own into a container: the Secrets mask reads and the pod token. Nothing
+// else is mounted there (InWorkerFolder).
+var WorkerFolders = []string{SecretsRoot, path.Dir(PodTokenFile)}
+
+// InWorkerFolder reports whether the path p is one of WorkerFolders or lies
+// under one.
+func InWorkerFolder(p string) bool {
+	p = path.Clean(p)
+	return slices.ContainsFunc(WorkerFolders, func(folder string) bool {
+		return p == folder || strings.HasPrefix(p, folder+"/")
+	})
+}
 
 // MaskPatternsEnv names the extra masking patterns the worker sets in each
 // container that carries a secret role: a JSON list of Go regular

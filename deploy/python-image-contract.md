@@ -95,8 +95,8 @@ continuo.
 The image of any other node never receives S3 credentials.
 
 Nothing of your project is mounted into the pod: your contract files and scripts
-travel inside the image itself. What your container mounts is continuo's own,
-and it can only read it:
+travel inside the image itself. Your container mounts these folders, and can
+only read them:
 
 | Folder | What it holds |
 |---|---|

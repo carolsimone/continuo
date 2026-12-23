@@ -10,9 +10,11 @@ import (
 	stdpath "path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"gopkg.in/yaml.v3"
 )
 
@@ -174,20 +176,22 @@ const (
 // ReservedTargetDirs are the directories manifest_path may not sit in. A run or
 // seed-build pod mounts its dbt container's target folder, an emptyDir, at the
 // directory of manifest_path, and these are the root filesystem itself and the
-// folders the pod already mounts in that container: its /tmp, dbt's log folder
-// /dbt-logs, continuo-dbt's workdir /work and its program folder /continuo-bin,
-// and the shared folder /shared of a fix's overlay. The recipe builder's
-// tests pin the set to the mounts of every recipe it builds. Kubernetes refuses a
-// pod that mounts two volumes at one path.
+// folders the recipe already mounts in that container: its /tmp, dbt's log
+// folder /dbt-logs, continuo-dbt's workdir /work and its program folder
+// /continuo-bin, and the shared folder /shared of a fix's overlay. The recipe
+// builder's tests pin the set to the mounts of every recipe it builds. Kubernetes
+// refuses a pod that mounts two volumes at one path. manifest_path may not sit
+// where the worker mounts files of its own either (recipe.InWorkerFolder): the
+// worker refuses a recipe that mounts a folder there.
 var ReservedTargetDirs = map[string]bool{
 	"/": true, "/tmp": true, "/dbt-logs": true, "/work": true, "/continuo-bin": true, "/shared": true,
 }
 
 // reservedMountDirs lists the folders of ReservedTargetDirs other than the
-// root, sorted and joined with ", ", for the message that refuses a
-// manifest_path in one of them.
+// root and the worker's own (recipe.WorkerFolders), sorted and joined with
+// ", ", for the message that refuses a manifest_path in one of them.
 func reservedMountDirs() string {
-	dirs := make([]string, 0, len(ReservedTargetDirs))
+	dirs := slices.Clone(recipe.WorkerFolders)
 	for d := range ReservedTargetDirs {
 		if d != "/" {
 			dirs = append(dirs, d)
@@ -298,7 +302,7 @@ func validateOpSet(path string, ops *opSet) error {
 			return fmt.Errorf("%s.compile.manifest_path: placeholders are not allowed", path)
 		case !strings.HasPrefix(mp, "/"):
 			return fmt.Errorf("%s.compile.manifest_path: must be an absolute path, got %q", path, mp)
-		case ReservedTargetDirs[stdpath.Dir(mp)]:
+		case ReservedTargetDirs[stdpath.Dir(mp)] || recipe.InWorkerFolder(stdpath.Dir(mp)):
 			return fmt.Errorf("%s.compile.manifest_path: its directory %q is the root or a folder the pod of a run or seed "+
 				"build already mounts (%s), where it cannot mount dbt's target "+
 				"folder; keep the manifest in a target directory of its own, such as /project/target/manifest.json",

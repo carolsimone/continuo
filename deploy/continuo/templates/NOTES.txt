@@ -56,8 +56,9 @@ UPGRADE NOTES
   commands name --target-path, --log-path or --partial-parse-file-path, or
   whose compile command names --log-path, or whose compile.manifest_path sits
   directly under / or a folder the pod mounts itself (/tmp, /dbt-logs, /work,
-  /continuo-bin, /shared), stops execution-controller from starting. Job
-  pods run under the ServiceAccount
+  /continuo-bin, /shared), or anywhere under /continuo/secrets or
+  /continuo/pod-token, stops execution-controller from starting. Job pods run
+  under the ServiceAccount
   {{ (include "continuo.worker.jobServiceAccount" . | fromJson).name }}
   instead of the namespace's default one, and it holds no permission. Pull
   secrets or annotations your Job pods took from the default ServiceAccount

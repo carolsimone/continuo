@@ -180,6 +180,10 @@ Release legs (seed-build) receive `PROJECT_NAME`, `SCHEMA`, `TABLE_NAME`,
 `RELEASE_ID`, `NODE_ID`, and `DBT_TARGET_SCHEMA` (the candidate schema for
 the release check).
 
+In a run, not in a release check, your container also holds the pod token: a
+short-lived token for continuo's worker alone, as a file in the read-only
+folder `/continuo/pod-token`. Your image needs nothing for it.
+
 Your image never receives S3 credentials. The compile Job runs your `compile`
 and `parse` commands as they are, as plain commands, with dbt's target path
 set to a scratch folder of the pod (`DBT_TARGET_PATH=/compile-target`, and
