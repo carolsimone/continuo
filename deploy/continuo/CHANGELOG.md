@@ -19,7 +19,8 @@ shipped in those.
 - A Job starts its work sooner. In continuo's own benchmark the step that copies a Job's files into its pod fell from 1.35 s to 0.10 s for small nodes, and from 1.83 s to 0.53 s with a 47.6 MB parse cache.
 - The time shown for a node is now its median, not its average, so one very slow run does not hide the usual time.
 - The default validation image is continuo-python-runtime v0.22.0.
-- You must act if a script of yours reads `avg_duration_sec` (the field is now `median_duration_sec`), or if you upgrade with `--reuse-values` (see the upgrade steps).
+- From 0.26.0 you must act in two cases only: a script of yours reads `avg_duration_sec` (the field is now `median_duration_sec`), or you upgrade with `--reuse-values` (see the upgrade steps).
+- On 0.25.0 or earlier, follow the upgrade steps of 0.26.0 first: without them your Jobs do not run.
 - No values key changes.
 
 ### Upgrade steps
