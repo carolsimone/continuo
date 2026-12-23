@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
@@ -343,12 +344,22 @@ func TestLoad_ValidationErrors(t *testing.T) {
 		{
 			name:    "manifest_path sits in the pod's /tmp",
 			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/tmp/manifest.json\"",
-			wantErr: `default.compile.manifest_path: its directory "/tmp" is the root or a folder the pod of a run or seed build already mounts`,
+			wantErr: `default.compile.manifest_path: its directory "/tmp" is the root, or at or under a folder the pod of a run or seed build already mounts`,
 		},
 		{
 			name:    "manifest_path sits at the root",
 			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/manifest.json\"",
-			wantErr: `default.compile.manifest_path: its directory "/" is the root or a folder the pod of a run or seed build already mounts`,
+			wantErr: `default.compile.manifest_path: its directory "/" is the root, or at or under a folder the pod of a run or seed build already mounts`,
+		},
+		{
+			name:    "manifest_path sits where the worker mounts the Secrets",
+			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/continuo/secrets/warehouse/manifest.json\"",
+			wantErr: `default.compile.manifest_path: its directory "/continuo/secrets/warehouse" is the root, or at or under a folder the pod of a run or seed build already mounts`,
+		},
+		{
+			name:    "manifest_path sits where the worker mounts the pod token",
+			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/continuo/pod-token/manifest.json\"",
+			wantErr: `default.compile.manifest_path: its directory "/continuo/pod-token" is the root, or at or under a folder the pod of a run or seed build already mounts (/continuo-bin, /continuo/pod-token, /continuo/secrets, /dbt-logs, /shared, /tmp, /work)`,
 		},
 		{
 			name:    "run names its own target path",
@@ -404,6 +415,16 @@ func TestLoad_ValidationErrors(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr)
 		})
+	}
+}
+
+// A project may keep its target folder beside the folders where the worker
+// itself mounts files: only those folders, and what lies under them, are
+// refused.
+func TestLoad_AManifestBesideTheWorkersFoldersIsAccepted(t *testing.T) {
+	for _, dir := range []string{"/continuo", "/continuo/target", "/continuo/pod-token-target", "/project/continuo/secrets"} {
+		_, err := Load(writeConfig(t, strings.ReplaceAll(completeDefault, "/project/target", dir)), testLogger())
+		assert.NoError(t, err, dir)
 	}
 }
 

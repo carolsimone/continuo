@@ -30,7 +30,7 @@
   "TestE2E_FailurePath_RerunRebasesBothFailureSubtrees": 52.98,
   "TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream": 86.53,
   "TestE2E_HappyPath_FullTopologyExecution": 50.01,
-  "TestE2E_JobPods_HoldNoKubernetesTokenAndRunRestricted": 11.52,
+  "TestE2E_JobPods_HoldOnlyThePodTokenAndRunRestricted": 11.52,
   "TestE2E_NodeLease_ASingleNodeRunWaitsForTheScheduledWriter": 51.71,
   "TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry": 158.47,
   "TestE2E_Ontology": 94.53,

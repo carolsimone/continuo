@@ -16,12 +16,17 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   `runAsNonRoot` with `seccompProfile: RuntimeDefault`,
   `allowPrivilegeEscalation: false`, `capabilities: drop: ["ALL"]`, and
   `readOnlyRootFilesystem` wherever the workload tolerates it.
-- **Job pods with no Kubernetes token, under the Restricted settings.** Every
-  Job pod, which the worker creates from execution-controller's recipe
+- **Job pods with no token for the Kubernetes API, under the Restricted
+  settings.** Every Job pod, which the worker creates from
+  execution-controller's recipe
   ("What it runs" in `docs/arch/components/worker.md` lists the Jobs it
   runs), runs under the Job ServiceAccount
   (`execution.jobServiceAccount`), which holds no Kubernetes permission and
-  mounts no token, and no Job pod mounts one. Every container carries
+  mounts no token, and no Job pod mounts one for the Kubernetes API. The main
+  container of a task's Job has the pod token instead: Kubernetes writes it
+  for continuo's worker alone, it names that one pod and lasts an hour, and
+  the Kubernetes API refuses it. A team's code in that container can read it
+  and can print it into the attempt's log. Every container carries
   Kubernetes' Restricted settings (`runAsNonRoot`, `seccompProfile:
   RuntimeDefault`, `allowPrivilegeEscalation: false`, `capabilities: drop:
   ["ALL"]`) and starts in the working folder its image names. continuo's own

@@ -14,12 +14,12 @@ import (
 )
 
 // A check Job runs the way every Job of the worker runs: under the Job
-// ServiceAccount with no token, never retried by Kubernetes, kept 10 minutes
-// by Kubernetes once finished, with the worker's check label and app=dbt-job
-// and no worker label, so the attempt owner never sees it; each container
-// leaves the end of its log as its termination message, one with a secret
-// role mounts it where mask reads it, and its pod meets the Restricted Pod
-// Security Standard.
+// ServiceAccount with no token for the Kubernetes API, never retried by
+// Kubernetes, kept 10 minutes by Kubernetes once finished, with the worker's
+// check label and app=dbt-job and no worker label, so the attempt owner never
+// sees it; each container leaves the end of its log as its termination message,
+// one with a secret role mounts it where mask reads it, and its pod meets the
+// Restricted Pod Security Standard.
 func TestACheckJobIsTheWorkersOwnAndRunsUnderMask(t *testing.T) {
 	settings := goldenSettings(t)
 	plan := checks.PlanWarehouse(checks.Warehouse{Engine: "postgres", WorkerID: "worker", Images: checks.Images{Worker: "w@sha256:1",

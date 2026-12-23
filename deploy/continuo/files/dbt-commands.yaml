@@ -26,7 +26,8 @@
 # --log-level-file or --log-file-max-bytes. A run pod mounts dbt's target
 # folder at the directory of compile.manifest_path, so it also refuses one
 # directly under / or a folder a run pod mounts itself (/tmp, /dbt-logs,
-# /work, /continuo-bin, /shared).
+# /work, /continuo-bin, /shared), or anywhere under /continuo/secrets or
+# /continuo/pod-token.
 #
 # seed is the plain load that every automatic, scheduled and promoted-release
 # seed load runs. What it does to the table depends on the warehouse. On

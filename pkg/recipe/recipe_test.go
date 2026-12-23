@@ -127,6 +127,15 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 		"a mount over the Secrets' folder itself": func(r *recipe.Recipe) {
 			r.Containers[0].Mounts = append(r.Containers[0].Mounts, recipe.Mount{Scratch: "dbt-logs", Path: recipe.SecretsRoot})
 		},
+		"a scratch folder named as the pod token's volume": func(r *recipe.Recipe) {
+			r.Scratch = append(r.Scratch, recipe.PodTokenVolume)
+		},
+		"a mount over the pod token's folder": func(r *recipe.Recipe) {
+			r.Containers[0].Mounts = append(r.Containers[0].Mounts, recipe.Mount{Scratch: "dbt-logs", Path: "/continuo/pod-token/"})
+		},
+		"a mount in the pod token's folder": func(r *recipe.Recipe) {
+			r.Containers[0].Mounts = append(r.Containers[0].Mounts, recipe.Mount{Scratch: "dbt-logs", Path: "/continuo/pod-token/token"})
+		},
 		"the extra masking patterns, which the worker sets": func(r *recipe.Recipe) {
 			r.Containers[0].Env = append(r.Containers[0].Env, recipe.EnvVar{Name: recipe.MaskPatternsEnv, Value: "[]"})
 		},

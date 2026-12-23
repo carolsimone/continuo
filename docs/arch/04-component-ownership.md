@@ -177,7 +177,8 @@ The Kubernetes Jobs the worker creates from execution-controller's recipes recei
 A role reaches only the images and commands the customer's policy file lists for it (`WORKER_POLICY_CONFIGMAP`, from `worker.policy`; see `components/worker.md`, "Policy file").
 While the customer's pause switch is on (`WORKER_SETTINGS_CONFIGMAP`, from `worker.paused`; see `components/worker.md`, "Pause"), the worker creates no Job for a new Run, and the Jobs already running finish.
 The only Job containers that hold storage keys are a `python-csv` node's run and validation, through their project's `csv_source` role; the worker stages every other file.
-Every Job pod runs under the Job ServiceAccount (`JOB_SERVICE_ACCOUNT`, from the chart's `execution.jobServiceAccount`), which holds no Kubernetes permission, and mounts no Kubernetes token, so a Job pod holds no credential for the cluster.
+Every Job pod runs under the Job ServiceAccount (`JOB_SERVICE_ACCOUNT`, from the chart's `execution.jobServiceAccount`), which holds no Kubernetes permission, and mounts no token for the Kubernetes API, so a Job pod holds no credential for the cluster.
+The main container of a task's Job has the pod token, a token for the worker alone, which the Kubernetes API refuses (see `components/worker.md`, "Pod token").
 
 ## Postgres Connection Convention
 

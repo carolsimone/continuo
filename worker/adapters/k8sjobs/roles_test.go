@@ -1,6 +1,8 @@
 package k8sjobs_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -115,12 +117,14 @@ func TestEachRolesSecretIsMountedReadOnlyWhereMaskReadsIt(t *testing.T) {
 			SecretName: "job-s3", DefaultMode: &readable,
 			Items: []corev1.KeyToPath{{Key: "access-key-id", Path: "access-key-id"}, {Key: "secret-access-key", Path: "secret-access-key"}}}}},
 	}, secrets)
-	main := spec.Containers[0]
+	mounts := slices.DeleteFunc(slices.Clone(spec.Containers[0].VolumeMounts), func(m corev1.VolumeMount) bool {
+		return !strings.HasPrefix(m.Name, recipe.SecretVolumePrefix)
+	})
 	assert.Equal(t, []corev1.VolumeMount{
 		{Name: recipe.SecretVolumePrefix + "0", MountPath: "/continuo/secrets/api_secret/continuo-api-fx", ReadOnly: true},
 		{Name: recipe.SecretVolumePrefix + "1", MountPath: "/continuo/secrets/warehouse", ReadOnly: true},
 		{Name: recipe.SecretVolumePrefix + "2", MountPath: "/continuo/secrets/csv_source", ReadOnly: true},
-	}, main.VolumeMounts)
+	}, mounts)
 	require.Len(t, spec.InitContainers, 1)
 	assert.Empty(t, spec.InitContainers[0].VolumeMounts, "a container without a role mounts no Secret")
 	for _, v := range secrets {

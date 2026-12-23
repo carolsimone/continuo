@@ -642,10 +642,25 @@ spec:
     - name: unmappedSecrets
       expression: >-
         variables.namedSecrets.filter(s, !(s in variables.projectSecrets))
-    # The volumes that are neither an emptyDir with a size limit nor a Secret.
+    # The volumes that hold the pod token: the projected ones whose only source
+    # is a ServiceAccount token for continuo's worker (the audience the worker
+    # asks for, podTokenAudience in worker/adapters/k8sjobs).
+    - name: podTokenVolumes
+      expression: >-
+        variables.pod.?volumes.orValue([]).filter(v, v.?projected.?sources[?0].?serviceAccountToken.?audience.orValue('') == 'continuo-worker' &&
+        v.projected.sources.size() == 1).map(v, v.name)
+    # The volumes that are neither an emptyDir with a size limit, nor a Secret,
+    # nor the pod token.
     - name: otherVolumes
       expression: >-
-        variables.pod.?volumes.orValue([]).filter(v, !((has(v.emptyDir) && has(v.emptyDir.sizeLimit)) || has(v.secret))).map(v, v.name)
+        variables.pod.?volumes.orValue([]).filter(v, !((has(v.emptyDir) && has(v.emptyDir.sizeLimit)) || has(v.secret) ||
+        v.name in variables.podTokenVolumes)).map(v, v.name)
+    # The containers that mount the pod token besides the main one, the first of
+    # the pod's containers.
+    - name: otherTokenContainers
+      expression: >-
+        variables.containers.filter(c, c.name != variables.pod.containers[0].name &&
+        c.?volumeMounts.orValue([]).exists(m, m.name in variables.podTokenVolumes)).map(c, c.name)
     # Each container's image and its repository, read as the worker reads an
     # image reference (worker/domain/imageref): the name before the digest
     # and the tag; its first part, when a '/' follows it, is the registry host
@@ -696,7 +711,7 @@ spec:
         request.operation != 'UPDATE' || (object.spec.template == oldObject.spec.template &&
         object.spec.?activeDeadlineSeconds.orValue(-1) == oldObject.spec.?activeDeadlineSeconds.orValue(-1))
       message: "a Job's pod template and deadline do not change once it exists"
-    # The Job ServiceAccount, with no token.
+    # The Job ServiceAccount, with no token for the Kubernetes API.
     - expression: >-
         request.operation != 'CREATE' || (variables.pod.?serviceAccountName.orValue('') == variables.jobServiceAccount &&
         variables.pod.?serviceAccount.orValue(variables.jobServiceAccount) == variables.jobServiceAccount)
@@ -706,11 +721,16 @@ spec:
     - expression: >-
         request.operation != 'CREATE' || (variables.pod.?automountServiceAccountToken.orValue(true) == false)
       message: "the Job's pod mounts a Kubernetes token: its automountServiceAccountToken must be false"
-    # Only scratch folders, each with a size limit, and Secrets.
+    # Only scratch folders, each with a size limit, Secrets and the pod token.
     - expression: >-
         request.operation != 'CREATE' || (variables.otherVolumes.size() == 0)
       messageExpression: >-
-        'the Job mounts volumes that are neither an emptyDir with a sizeLimit nor a Secret: ' + variables.otherVolumes.join(', ')
+        'the Job mounts volumes that are neither an emptyDir with a sizeLimit, nor a Secret, nor the pod token: ' + variables.otherVolumes.join(', ')
+    # The pod token in the main container alone.
+    - expression: >-
+        request.operation != 'CREATE' || (variables.otherTokenContainers.size() == 0)
+      messageExpression: >-
+        'containers other than the main one mount the pod token: ' + variables.otherTokenContainers.join(', ')
     # Only the Secrets of the Job's own project.
     - expression: >-
         request.operation != 'CREATE' || (variables.unmappedSecrets.size() == 0)

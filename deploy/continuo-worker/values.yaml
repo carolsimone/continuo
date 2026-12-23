@@ -364,8 +364,9 @@ worker:
   # Job that does not run under the Job ServiceAccount
   # (worker.jobServiceAccount) with automountServiceAccountToken false;
   # breaks Kubernetes' Restricted pod settings; mounts anything but emptyDir
-  # folders with a size limit and Secrets; names a Secret that secretRoles
-  # does not map for the project the Job names (the note
+  # folders with a size limit, Secrets and, in its main container, the pod
+  # token (a token for continuo's worker alone); names a Secret that
+  # secretRoles does not map for the project the Job names (the note
   # continuo-worker/project the worker writes; a Job of no project gets no
   # Secret); has no deadline (or one of 0), or one over
   # recipes.maxDeadlineSeconds; or runs an image not named by a sha256 digest,
@@ -453,8 +454,10 @@ worker:
   # The ServiceAccount every Job pod runs under: the worker names it in each
   # Job it creates. The chart creates it with no Role or RoleBinding, so it
   # holds no Kubernetes permission, and with its token not mounted; no Job pod
-  # mounts one either. `name` reaches the worker as JOB_SERVICE_ACCOUNT.
-  # `annotations` go on the ServiceAccount, and `imagePullSecrets`, when set,
+  # mounts one for the Kubernetes API either. The main container of a task's Job
+  # has the pod token, one for the worker alone. `name` reaches the worker as
+  # JOB_SERVICE_ACCOUNT. `annotations` go on the ServiceAccount, and
+  # `imagePullSecrets`, when set,
   # replaces the top-level imagePullSecrets on it: the pull secrets Job pods
   # pull team images and continuo's own images with.
   jobServiceAccount:

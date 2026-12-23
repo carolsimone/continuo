@@ -14,6 +14,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
@@ -47,6 +48,10 @@ const (
 	goldenContinuoDbt = "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41"
 	goldenRuntime     = "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07"
 )
+
+// goldenImages are continuo's images the check Jobs run, as the golden
+// settings name them: by digest, under continuo's own repository.
+var goldenImages = checks.Images{Worker: goldenImage, ContinuoDbt: goldenContinuoDbt, Validation: goldenRuntime}
 
 // goldenNow is when the golden Jobs are created, goldenAttempt the attempt
 // and goldenIntent the Run intent each one is created for.
@@ -162,9 +167,9 @@ func TestEveryJobAndItsPodCarryTheJobNetworkLabel(t *testing.T) {
 // Whatever a recipe asks for, the Job the worker builds from it keeps the
 // worker's fixed rules: a Job in the worker's namespace that Kubernetes never
 // retries, a pod with no host network, process or IPC namespace, no host port
-// and no Kubernetes token, whose only volumes are empty scratch folders with
-// the worker's size limit and the Secrets of its roles, read-only, and whose
-// every container runs under Kubernetes'
+// and no token for the Kubernetes API, whose only volumes are empty scratch
+// folders with the worker's size limit, the Secrets of its roles, read-only, and
+// a task's pod token, and whose every container runs under Kubernetes'
 // Restricted settings (no privilege, no escalation, every capability dropped,
 // the RuntimeDefault seccomp profile, a user other than root) in the working
 // folder its image names.
@@ -190,6 +195,11 @@ func TestEveryGoldenRecipesJobKeepsTheWorkersFixedRules(t *testing.T) {
 				}
 				continue
 			}
+			if v.Name == recipe.PodTokenVolume {
+				// TestOnlyTheMainContainerOfATasksJobHasThePodToken says which
+				// Jobs have it and what it is.
+				continue
+			}
 			require.NotNil(t, v.EmptyDir, "%s: volume %s", name, v.Name)
 			require.NotNil(t, v.EmptyDir.SizeLimit, "%s: volume %s", name, v.Name)
 			assert.Equal(t, int64(10<<30), v.EmptyDir.SizeLimit.Value(), "%s: volume %s", name, v.Name)
@@ -213,4 +223,26 @@ func TestEveryGoldenRecipesJobKeepsTheWorkersFixedRules(t *testing.T) {
 			assert.Equal(t, []corev1.Capability{"ALL"}, sc.Capabilities.Drop, "%s: container %s", name, c.Name)
 		}
 	}
+}
+
+// Every folder the worker mounts into a container beside the recipe's own
+// scratch folders is at or under one of recipe.WorkerFolders. So recipe.Check
+// refuses a recipe, and execution-controller a dbt-commands file, that would
+// mount a folder in its place.
+func TestEveryFolderTheWorkerItselfMountsIsOneOfTheWorkerFolders(t *testing.T) {
+	mounts := 0
+	for _, name := range goldenCases(t) {
+		r := readGoldenRecipe(t, name)
+		spec := k8sjobs.JobOf(goldenSettings(t), r, "attempt-1", 1, goldenNow).Spec.Template.Spec
+		for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
+			for _, m := range c.VolumeMounts {
+				if slices.Contains(r.Scratch, m.Name) {
+					continue
+				}
+				mounts++
+				assert.True(t, recipe.InWorkerFolder(m.MountPath), "%s: container %s mounts %s at %s", name, c.Name, m.Name, m.MountPath)
+			}
+		}
+	}
+	assert.NotZero(t, mounts, "no golden Job has a folder the worker itself mounts")
 }
