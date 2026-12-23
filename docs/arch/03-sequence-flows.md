@@ -1745,10 +1745,13 @@ sequenceDiagram
   PG-->>EC: epoch, done_up_to, now()
   EC-->>W: Welcome(epoch, done up to, the first Heartbeat)
   W->>EC: snapshot: Progress(snapshot) per attempt it holds, Exit of each sealed record not stored, then SnapshotDone (Flow 18)
-  loop every 15 s
+  loop every 15 s, by the worker
     W->>EC: Heartbeat(sent at, running Jobs, Kubernetes answers)
-    EC-->>W: Heartbeat(sent at, and when the worker's last message left it and arrived here)
+    EC-->>W: Heartbeat, at once (sent at, and when the worker's last message left it and arrived here)
+  end
+  loop every 15 s, by execution-controller
     EC->>PG: renew every lease ec-1 holds, one statement (valid_until and renewed_at)
+    EC-->>W: Heartbeat (the same times)
   end
   W->>EC: CheckResults(ready, clock offset), at the first offset it measures and when it moves by 1 s or more
   EC->>PG: write ready and clock_offset_seconds at the lease's epoch and instance
@@ -1762,8 +1765,7 @@ sequenceDiagram
 - A Hello execution-controller does not take is answered with a Welcome refusal (`protocol_unsupported` and `version_unsupported` name the version to upgrade to) and takes no lease; the worker logs it and waits longer before its next try.
   A worker that speaks only an older protocol is refused `protocol_unsupported`: "Worker port" in `components/execution-controller.md` names the current version and what each older one lacks.
 - A restarted worker pod finds its key and certificate in the identity Secret and connects without registering, taking the lease at the next epoch.
-- Each heartbeat of execution-controller answers the worker's last Hello or heartbeat with the times the worker measures its clock offset with, the time the messages were on their way left out ("Connection" in `components/worker.md`, step 5).
-  The first comes in Welcome, so the worker knows its offset before it sends its snapshot and before any intent reaches it.
+- Each heartbeat of execution-controller carries the times the worker measures its clock offset with: "Worker port" in `components/execution-controller.md` says when they go, and "Connection" in `components/worker.md`, step 5, how the worker measures.
 - Once a third or less of its certificate's validity is left, the worker sends a certificate request on the control stream and keeps the certificate execution-controller answers with; an expired certificate makes it register again.
 - Every 100 to 120 minutes, and when the instance shuts down (spread over a few seconds), execution-controller sends Leave; the worker closes the stream and connects again after the delay Leave names, perhaps to another instance.
 - A connection counts one disconnect for why it ended (`missed_heartbeats`, `worker_closed`, `shutdown`, `connection_max_age`, `worker_removed`, `stopped_reading`, `replaced` or `error`; once Leave was sent, the Leave's reason), whether or not a newer connection took the lease since; only the older connection of a takeover, and a connection that ended before Welcome, count none.
@@ -1881,7 +1883,7 @@ Step by step:
    For a recipe with inputs the Job's stage-in step, which in every recipe execution-controller writes runs right after `mask-setup`, reads each input from the worker's file port through a link only a pod of that Job may use; the worker asks execution-controller for it with `Fetch`, sharing one `Fetch` and one copy per cache key, so the pods of one release cause one download (see `components/worker.md`, "Staging").
    An optional input that is absent or cannot be read is left out, and dbt parses the project in full.
 4. The worker follows the Job from the watch's copy, on each change and every 5 seconds, with no request to the API server, and reads it live before a step that cannot be undone.
-   It tells when the pod got its machine, with the names of both, and when the main container started, in continuo's server time ("Attempts" in `components/worker.md`, step 4).
+   It tells when the pod got its machine, with the names of both, and when the main container started ("Attempts" in `components/worker.md`, step 4).
    execution-controller keeps each new thing it tells in the attempt's facts and writes one report of all it knows by then, `queued` until the main container's start and `running` from then on.
    A start error, the start timeout or the deadline, once a live read shows it too, make the worker delete the Job and keep the word it judged.
 5. While the containers print, the worker writes each one's full log into the customer's bucket, in one pass that also finds what the exit record carries of the log and writes its failed-log copy in the worker's file folder ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, the failed-log copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), takes the result block each init container printed from the pass over its log and reads the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.

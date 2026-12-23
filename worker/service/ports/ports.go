@@ -79,10 +79,12 @@ type Carrier interface {
 }
 
 // Stream is one control stream. Send and Recv may run in two goroutines at
-// once; Close ends the stream.
+// once.
 type Stream interface {
 	Send(protocol.Outgoing) error
 	Recv() (protocol.Incoming, error)
+	// Close ends the stream, and a Send or Recv that blocks on it returns;
+	// closing it again does nothing.
 	Close()
 	// Deliver hands execution-controller one file of an attempt, of kind
 	// (pkg/workerprotocol.FileKindLog or FileKindOutput, with the id the

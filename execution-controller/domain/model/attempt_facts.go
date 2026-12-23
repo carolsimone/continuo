@@ -3,6 +3,7 @@ package model
 import (
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 )
@@ -11,22 +12,14 @@ import (
 // Job so far. Observations only add to it: a fact once known is never
 // replaced, so a fact seen before the pod that showed it disappeared survives
 // it. There are two exceptions. The name of a pod that has no machine gives way
-// to the pod that got one. And failed-log erasure (Deployment.EraseFailureText)
-// removes, at an admin's request, the failure messages and log addresses of
-// an attempt that has ended, since they can hold personal data. An attempt
-// that has ended is observed no more, so nothing fills them in again.
+// to the pod that got one (workerconn.Telemetry). And failed-log erasure
+// (Deployment.EraseFailureText) removes, at an admin's request, the failure
+// messages and log addresses of an attempt that has ended, since they can hold
+// personal data. An attempt that has ended is observed no more, so nothing
+// fills them in again.
 type AttemptFacts struct {
-	// JobCreatedAt is when the attempt's Job was created, and PodHasMachineAt
-	// when its pod got its machine, as the worker told them in continuo's
-	// server time: on the worker's clock with the offset it measured taken off.
-	// They are for showing people where an attempt's time went: nothing is
-	// decided by comparing them with a time of another clock.
-	JobCreatedAt    *time.Time
-	PodHasMachineAt *time.Time
-	// PodName is the name of the attempt's pod, and MachineName the name of
-	// the machine it runs on.
-	PodName     string
-	MachineName string
+	// Telemetry is what the worker saw of the attempt in Kubernetes.
+	Telemetry workerconn.Telemetry
 	// StartedAt is when the main container started.
 	StartedAt *time.Time
 	// FinishedAt is when the main container terminated, or the init container
@@ -105,18 +98,11 @@ const (
 func (f AttemptFacts) Class() pkgmodel.FailureClass { return f.Reason.Class() }
 
 // Merge returns f with every fact next knows that f does not, and whether it
-// added any. A fact f already knows is kept. The pod's name, its machine and
-// since when it has it are always of one pod: the first one seen with a machine,
-// or the first one seen while none has one.
+// added any. A fact f already knows is kept; for its telemetry
+// workerconn.Telemetry.Merge says which pod's stand.
 func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
-	changed := false
-	if f.MachineName == "" && next.MachineName != "" {
-		f.PodName, f.MachineName, changed = next.PodName, next.MachineName, true
-	}
-	if f.PodName == next.PodName {
-		fillTime(&f.PodHasMachineAt, next.PodHasMachineAt, &changed)
-	}
-	fillTime(&f.JobCreatedAt, next.JobCreatedAt, &changed)
+	var changed bool
+	f.Telemetry, changed = f.Telemetry.Merge(next.Telemetry)
 	fillTime(&f.StartedAt, next.StartedAt, &changed)
 	fillTime(&f.FinishedAt, next.FinishedAt, &changed)
 	fillTime(&f.StopRequestedAt, next.StopRequestedAt, &changed)
@@ -128,7 +114,6 @@ func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
 		dst *string
 		src string
 	}{
-		{&f.PodName, next.PodName},
 		{&f.FailedContainer, next.FailedContainer},
 		{&f.TerminationReason, next.TerminationReason},
 		{&f.Message, next.Message},

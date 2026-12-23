@@ -9,6 +9,7 @@ package attempt
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,14 +48,17 @@ type Pod struct {
 	Message string
 	// Deleting is true once the pod carries a deletion timestamp.
 	Deleting bool
-	// MachineName names the machine the pod runs on, and HasMachineAt is since
-	// when it has it: the moment the worker's watch showed it or, for a pod
-	// that had its machine before the watch ran or that the watch never
-	// delivers, the time Kubernetes gives, in whole seconds. Both are empty
-	// until both are known.
-	MachineName  string
+	// MachineName names the machine the pod runs on, empty until it has one.
+	MachineName string
+	// HasMachineAt is since when the pod has its machine by the worker's
+	// watch: the moment it showed it or, for a pod whose machine the watch did
+	// not see arrive, ScheduledAt. It is zero until the watch showed the
+	// machine, which a live read can run ahead of.
 	HasMachineAt time.Time
-	Inits        []Container
+	// ScheduledAt is since when the pod has its machine by Kubernetes, in whole
+	// seconds.
+	ScheduledAt time.Time
+	Inits       []Container
 	// Main is the recipe's main container.
 	Main Container
 	// StageOut is the worker's stage-out step, which runs once the recipe's
@@ -64,6 +68,16 @@ type Pod struct {
 
 // Finished reports whether the pod can never run again.
 func (p Pod) Finished() bool { return p.Phase == PhaseSucceeded || p.Phase == PhaseFailed }
+
+// started reports whether a container of the pod, init or main, has started.
+func (p Pod) started() bool {
+	for _, c := range append(append([]Container{}, p.Inits...), p.Main) {
+		if c.StartedAt != nil || c.Terminated {
+			return true
+		}
+	}
+	return false
+}
 
 // Observation is what one read showed of an attempt: its Job, when it
 // exists, and every pod the Job created.
@@ -82,16 +96,7 @@ type Observation struct {
 // Started reports whether a container of a pod, init or main, has started:
 // the attempt is past scheduling, image pulls and configuration. The start
 // timeout runs until then.
-func (o Observation) Started() bool {
-	for _, p := range o.Pods {
-		for _, c := range append(append([]Container{}, p.Inits...), p.Main) {
-			if c.StartedAt != nil || c.Terminated {
-				return true
-			}
-		}
-	}
-	return false
-}
+func (o Observation) Started() bool { return slices.ContainsFunc(o.Pods, Pod.started) }
 
 // MainRunningSince returns when a pod's main container started, and whether
 // one has.

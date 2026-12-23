@@ -19,8 +19,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -90,7 +93,7 @@ func allowingPolicy(t *testing.T, repos []string) *policytest.Fake {
 func onTime() *clock.Gauge {
 	var gauge clock.Gauge
 	now := time.Now()
-	gauge.Note(clock.Exchange{Sent: now, Received: now, Replied: now, Answered: now})
+	gauge.Note(clock.Exchange{WorkerSent: now, ServerReceived: now, ServerSent: now, WorkerReceived: now})
 	return &gauge
 }
 
@@ -98,34 +101,41 @@ func onTime() *clock.Gauge {
 // from the worker's own clock and well within an attempt's start timeout.
 func aMinuteAgo() time.Time { return time.Now().Add(-time.Minute).Truncate(time.Second).UTC() }
 
+// accepted is an owner over the adapter jobs that acted on the Run of attempt
+// a-1, whose Job Kubernetes notes as created at createdAt, the Job, its pod,
+// which waits for a machine and which the test has yet to put in Kubernetes, and
+// the Progress that told the Run accepted.
+func accepted(t *testing.T, jobs *k8sjobs.Jobs, cs *fake.Clientset, createdAt time.Time) (*attempts.Owner, *batchv1.Job, *corev1.Pod, protocol.Progress) {
+	t.Helper()
+	cs.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		action.(k8stesting.CreateAction).GetObject().(*batchv1.Job).CreationTimestamp = metav1.NewTime(createdAt)
+		return false, nil, nil
+	})
+	watchUntilTheTestEnds(t, jobs)
+	owner := owning(t, jobs, attempts.WithClock(onTime()))
+	ctx, r := context.Background(), readGoldenRecipe(t, "dbt-run")
+	require.NoError(t, owner.Take(ctx, runOf(r)))
+	told := nextOut(t, owner).Progress
+	require.NotNil(t, told)
+	job, err := cs.BatchV1().Jobs(goldenSettings(t).Namespace).Get(ctx, r.Job.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	return owner, job, jobPod(job, "job-1-x"), *told
+}
+
 // The worker tells both moments of an attempt as it sees them, to the
 // millisecond on its own clock, and not the whole seconds Kubernetes notes:
 // when the call that created the Job returned, and when its watch showed that
 // the pod has a machine.
 func TestTheWorkerTellsAnAttemptsMomentsAsItSeesThem(t *testing.T) {
 	jobs, cs := newJobs(t)
-	cs.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		action.(k8stesting.CreateAction).GetObject().(*batchv1.Job).CreationTimestamp = metav1.NewTime(aMinuteAgo())
-		return false, nil, nil
-	})
-	watchUntilTheTestEnds(t, jobs)
-	owner := owning(t, jobs, attempts.WithClock(onTime()))
-	ctx, r := context.Background(), readGoldenRecipe(t, "dbt-run")
-
-	asked := time.Now().Truncate(time.Millisecond)
-	require.NoError(t, owner.Take(ctx, runOf(r)))
-	accepted := nextOut(t, owner).Progress
-	require.NotNil(t, accepted)
+	noted, asked := aMinuteAgo(), time.Now().Truncate(time.Millisecond)
+	owner, _, pod, accepted := accepted(t, jobs, cs, noted)
 	assert.WithinRange(t, accepted.Telemetry.JobCreatedAt, asked, time.Now())
 
-	// The Job controller creates the pod, and the scheduler gives it a machine.
-	job, err := cs.BatchV1().Jobs(goldenSettings(t).Namespace).Get(ctx, r.Job.Name, metav1.GetOptions{})
-	require.NoError(t, err)
-	pod := jobPod(job, "job-1-x")
-	_, err = cs.CoreV1().Pods(pod.Namespace).Create(ctx, pod, metav1.CreateOptions{})
+	_, err := cs.CoreV1().Pods(pod.Namespace).Create(context.Background(), pod, metav1.CreateOptions{})
 	require.NoError(t, err)
 	given := time.Now().Truncate(time.Millisecond)
-	updatePod(t, cs, onMachine(pod, "machine-1", aMinuteAgo()))
+	updatePod(t, cs, onMachine(pod, "machine-1", noted))
 
 	placed := nextOut(t, owner).Progress
 	require.NotNil(t, placed)
@@ -133,6 +143,53 @@ func TestTheWorkerTellsAnAttemptsMomentsAsItSeesThem(t *testing.T) {
 	assert.Equal(t, "machine-1", placed.Telemetry.MachineName)
 	assert.WithinRange(t, placed.Telemetry.PodHasMachineAt, given, time.Now())
 	assert.Equal(t, accepted.Telemetry.JobCreatedAt, placed.Telemetry.JobCreatedAt)
+}
+
+// The worker's pod watch broke before the pod got its machine, a second after
+// its Job was created, and shows it a minute later, once it works again: the
+// worker tells the time Kubernetes noted, not when the watch came back.
+func TestAMachineABrokenWatchShowsLateIsToldAsKubernetesNotedIt(t *testing.T) {
+	job, created := goldenJob(t), aMinuteAgo()
+	job.CreationTimestamp = metav1.NewTime(created)
+	pod := jobPod(job, "job-1-x")
+	jobs, cs := newJobs(t, job, pod)
+	pods := watch.NewFake()
+	cs.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) { return true, pods, nil })
+	watchUntilTheTestEnds(t, jobs)
+	owner := owning(t, jobs, attempts.WithClock(onTime()))
+
+	pods.Modify(onMachine(pod, "machine-1", created.Add(time.Second)))
+
+	told := nextOut(t, owner).Progress
+	require.NotNil(t, told)
+	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: created.Add(time.Second),
+		PodName: "job-1-x", MachineName: "machine-1"}, told.Telemetry)
+}
+
+// The worker's pod watch delivers nothing while the pod gets its machine, runs
+// and ends, though the Job's end arrives: the live read the worker ends the
+// attempt on shows the machine and since when Kubernetes says the pod has it,
+// and the worker tells both before the exit record.
+func TestAMachineTheWatchNeverShowedIsToldBeforeTheAttemptsRecord(t *testing.T) {
+	jobs, cs := newJobs(t)
+	cs.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) { return true, watch.NewFake(), nil })
+	placedAt := aMinuteAgo()
+	owner, job, pod, _ := accepted(t, jobs, cs, placedAt)
+	ctx := context.Background()
+
+	pod = onMachine(pod, "machine-1", placedAt)
+	pod.Status.Phase = corev1.PodSucceeded
+	_, err := cs.CoreV1().Pods(pod.Namespace).Create(ctx, pod, metav1.CreateOptions{})
+	require.NoError(t, err)
+	job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+	_, err = cs.BatchV1().Jobs(job.Namespace).UpdateStatus(ctx, job, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	told := nextOut(t, owner)
+	require.NotNil(t, told.Progress, "the machine goes before the record")
+	assert.Equal(t, "machine-1", told.Progress.Telemetry.MachineName)
+	assert.True(t, placedAt.Equal(told.Progress.Telemetry.PodHasMachineAt), "got %s, want %s", told.Progress.Telemetry.PodHasMachineAt, placedAt)
+	require.NotNil(t, nextOut(t, owner).Exit)
 }
 
 // A worker that restarted saw neither moment of a Job it finds: it tells the

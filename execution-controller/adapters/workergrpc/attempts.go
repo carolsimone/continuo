@@ -573,14 +573,18 @@ func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
 	if err != nil {
 		return domain.Progress{}, fmt.Errorf("attempt %q: %w", p.GetAttempt(), err)
 	}
-	seen := p.GetTelemetry()
 	out := domain.Progress{Attempt: attempt, AcceptedIntent: p.GetAcceptedIntent(), DoneUpTo: p.GetDoneUpTo(), Snapshot: p.GetSnapshot(),
-		JobCreatedAt: timeFromProto(seen.GetJobCreatedAt()), PodHasMachineAt: timeFromProto(seen.GetPodHasMachineAt()),
-		PodName: seen.GetPodName(), MachineName: seen.GetMachineName()}
+		Telemetry: telemetryFromProto(p.GetTelemetry())}
 	if r := p.GetRunning(); r != nil {
 		out.Running = &domain.ContainerRunning{Container: r.GetContainer(), Main: r.GetMain(), Since: r.GetSince().AsTime()}
 	}
 	return out, nil
+}
+
+// telemetryFromProto is what the worker told of an attempt in Kubernetes.
+func telemetryFromProto(t *workerv1.AttemptTelemetry) domain.Telemetry {
+	return domain.Telemetry{JobCreatedAt: timeFromProto(t.GetJobCreatedAt()), PodHasMachineAt: timeFromProto(t.GetPodHasMachineAt()),
+		PodName: t.GetPodName(), MachineName: t.GetMachineName()}
 }
 
 // timeFromProto is the time ts carries, nil when the worker left it unset.

@@ -1504,9 +1504,9 @@ The times come from several clocks and are only displayed, so nothing is
 decided by comparing two of them.
 `queued_at` is execution-controller's clock.
 `job_created_at` and `pod_has_machine_at` are continuo's server time, the
-database's clock, which the worker turns its own into: in milliseconds, or in
-whole seconds for a moment the worker missed, which Kubernetes' own time stands
-for.
+database's clock, which the worker turns its own into, in milliseconds.
+For a moment the worker missed, Kubernetes' own time stands, so that one is
+exact only to the second.
 `started_at` and `finished_at` are the clock of the machine the pod ran on, in
 whole seconds.
 `pkg/events.DecodeTaskStatusReport` refuses, as

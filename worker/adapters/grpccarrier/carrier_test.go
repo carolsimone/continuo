@@ -13,7 +13,9 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
+	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -55,6 +58,7 @@ type fakeEC struct {
 	beats           []*workerv1.Heartbeat
 	unauthenticated int // Attempts calls left to answer UNAUTHENTICATED
 	closeAfterHello bool
+	stopsReading    bool // read nothing after Hello
 	emptyWelcome    bool // answer Hello with a Welcome that holds no result
 	epoch           uint64
 	// welcomeBeat is the heartbeat Welcome carries; nil makes it one that
@@ -177,6 +181,10 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 		return nil
 	}
 	if closeNow {
+		return nil
+	}
+	if f.stopsReading {
+		<-s.Context().Done()
 		return nil
 	}
 	if f.push != nil {
@@ -408,6 +416,44 @@ func TestASendToAStreamThatRefusedTheCertificateSaysSo(t *testing.T) {
 		"the stream execution-controller ended refuses a Send at last")
 
 	assert.ErrorIs(t, err, ports.ErrCertificateRefused)
+}
+
+// Closing the stream ends a Send that blocks, here because execution-controller
+// reads nothing after Hello, and closing it again does nothing: the connector
+// closes a connection and waits for its last Send before it connects again.
+func TestCloseEndsASendThatBlocks(t *testing.T) {
+	f := startFakeEC(t)
+	f.stopsReading = true
+	stream, _ := openStream(t, f)
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
+	_, err := stream.Recv()
+	require.NoError(t, err)
+	var sends atomic.Int64
+	ended := make(chan error, 1)
+	go func() {
+		for {
+			if err := stream.Send(protocol.Outgoing{Exit: &attempt.Record{Attempt: "a-1", PlatformText: strings.Repeat("x", 8<<10)}}); err != nil {
+				ended <- err
+				return
+			}
+			sends.Add(1)
+		}
+	}()
+	require.Eventually(t, func() bool {
+		before := sends.Load()
+		time.Sleep(100 * time.Millisecond)
+		return before > 0 && sends.Load() == before
+	}, 5*time.Second, time.Millisecond, "a Send blocks once the connection holds all it can")
+
+	stream.Close()
+
+	select {
+	case err := <-ended:
+		assert.Error(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Send outlived its stream")
+	}
+	stream.Close()
 }
 
 // openStream registers a worker with the fake and opens a control stream

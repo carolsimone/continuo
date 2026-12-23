@@ -3,6 +3,7 @@ package serialization
 import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/num"
@@ -14,8 +15,8 @@ import (
 func ReportFromDomain(cmd command.DeployTask, r model.Report) pkgevents.TaskStatusReport {
 	p := pkgevents.TaskStatusReport{
 		RunID: cmd.RunID, TaskID: cmd.TaskID, Attempt: num.ClampInt32(cmd.Attempt), JobName: cmd.JobName,
-		Status: r.Status, QueuedAt: r.QueuedAt, JobCreatedAt: r.JobCreatedAt, PodHasMachineAt: r.PodHasMachineAt,
-		PodName: r.PodName, MachineName: r.MachineName, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
+		Status: r.Status, QueuedAt: r.QueuedAt, JobCreatedAt: r.Telemetry.JobCreatedAt, PodHasMachineAt: r.Telemetry.PodHasMachineAt,
+		PodName: r.Telemetry.PodName, MachineName: r.Telemetry.MachineName, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 		ExecutionSeconds: r.ExecutionSeconds, ExitCode: r.ExitCode,
 		ErrorMessage: r.ErrorMessage, LogS3Key: r.LogKey, RunResultsURI: r.RunResultsKey,
 		ParseCache: r.ParseCache, ParseCacheReason: r.ParseCacheReason,
@@ -30,8 +31,9 @@ func ReportFromDomain(cmd command.DeployTask, r model.Report) pkgevents.TaskStat
 // ReportToDomain reads a stored report back.
 func ReportToDomain(p pkgevents.TaskStatusReport) model.Report {
 	return model.Report{
-		Status: p.Status, QueuedAt: p.QueuedAt, JobCreatedAt: p.JobCreatedAt, PodHasMachineAt: p.PodHasMachineAt,
-		PodName: p.PodName, MachineName: p.MachineName, StartedAt: p.StartedAt, FinishedAt: p.FinishedAt,
+		Status: p.Status, QueuedAt: p.QueuedAt, Telemetry: workerconn.Telemetry{JobCreatedAt: p.JobCreatedAt,
+			PodHasMachineAt: p.PodHasMachineAt, PodName: p.PodName, MachineName: p.MachineName},
+		StartedAt: p.StartedAt, FinishedAt: p.FinishedAt,
 		ExecutionSeconds: p.ExecutionSeconds, ExitCode: p.ExitCode, FailureReason: pkgmodel.FailureReason(p.FailureReason),
 		ErrorMessage: p.ErrorMessage, LogKey: p.LogS3Key, RunResultsKey: p.RunResultsURI,
 		ParseCache: p.ParseCache, ParseCacheReason: p.ParseCacheReason,

@@ -481,15 +481,17 @@ message Mount {
   bool read_only = 3;
 }
 
-// Progress says what the worker did for an attempt. It is safe to repeat.
+// Progress tells all the worker knows of an attempt but how it ended, which its
+// exit record says. The worker sends one each time it learns something, so a
+// lost one loses nothing the next one does not tell, and it is safe to repeat.
 message Progress {
   string attempt = 1;
   // The number of the Run intent the worker acted on for the attempt: it
   // created the attempt's Job, adopted one of the same name and labels made
   // for the same attempt, or already followed the attempt's Job.
-  // Zero when the progress reports something else.
+  // Zero in the snapshot's progress of an attempt that has no Job.
   uint64 accepted_intent = 2;
-  // A container of the attempt that started running.
+  // The attempt's main container, once it started running.
   ContainerRunning running = 3;
   // The worker's "done up to": it acted on every intent up to it, and no
   // exit record of a Run it acted on without creating a Job waits for
@@ -503,20 +505,18 @@ message Progress {
 }
 
 // AttemptTelemetry is the node telemetry of an attempt the worker sees in
-// Kubernetes: its moments, and where its pod runs. Every Progress of the
-// attempt carries all the worker knows of it, so a lost one loses nothing. A
-// moment is in continuo's server time, the database's clock, which the worker
-// turns its own clock into with its clock offset; it is unset while the worker
-// does not know it or has measured no offset. A name is empty while the worker
-// does not know it.
+// Kubernetes: its moments, and where its pod runs. A moment is in continuo's
+// server time, the database's clock, in milliseconds: the worker takes its
+// clock offset off its own clock. It is unset while the worker does not know it
+// or has measured no offset. A name is empty while the worker does not know it.
 message AttemptTelemetry {
-  // When the worker's call that created the attempt's Job returned, in
-  // milliseconds; the Job's creation time in Kubernetes, in whole seconds,
-  // when the worker missed that.
+  // When the worker's call that created the attempt's Job returned. When the
+  // worker missed that, the Job's creation time in Kubernetes, which is cut to
+  // the second.
   google.protobuf.Timestamp job_created_at = 1;
-  // When the worker saw that the attempt's pod has a machine, in milliseconds;
-  // the time of the pod's PodScheduled condition, in whole seconds, when the
-  // worker missed that.
+  // When the worker saw that the attempt's pod has a machine. When the worker
+  // missed that or saw it late, the time of the pod's PodScheduled condition,
+  // which is cut to the second.
   google.protobuf.Timestamp pod_has_machine_at = 2;
   // The name of the attempt's pod.
   string pod_name = 3;

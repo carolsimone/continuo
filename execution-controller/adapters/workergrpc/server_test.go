@@ -554,6 +554,53 @@ func TestEachHeartbeatAnswersTheWorkersLastOne(t *testing.T) {
 	assert.True(t, newer.GetReceivedAt().AsTime().After(first.GetReceivedAt().AsTime()), "the newer one arrived later")
 }
 
+// A worker's heartbeat is answered at once, not with execution-controller's own
+// next one, here an hour away: the exchange lasts one round trip, so a clock
+// that was set meanwhile shows at the worker's next heartbeat.
+func TestAWorkersHeartbeatIsAnsweredAtOnce(t *testing.T) {
+	h := start(t, "", heartbeat(time.Hour, 5*time.Hour))
+	stream, cancel, _ := h.connect(t, h.register(t, "worker"), "worker")
+	defer time.AfterFunc(5*time.Second, cancel).Stop()
+	left := time.Now()
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Heartbeat{
+		Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(left)}}}))
+
+	m, err := stream.Recv()
+
+	require.NoError(t, err)
+	require.NotNil(t, m.GetHeartbeat(), "got %T", m.GetBody())
+	assert.True(t, left.Equal(m.GetHeartbeat().GetWorkerSentAt().AsTime()))
+}
+
+// A message of the worker arrives when it reaches execution-controller, not
+// when it is handled. Here the worker's check results wait 300 ms for a lock on
+// the worker's row, and its heartbeat waits behind them: it arrived before the
+// lock was released.
+func TestAWorkersHeartbeatArrivesBeforeItIsHandled(t *testing.T) {
+	h := start(t, "", heartbeat(time.Hour, 5*time.Hour))
+	stream, cancel, _ := h.connect(t, h.register(t, "worker"), "worker")
+	defer time.AfterFunc(10*time.Second, cancel).Stop()
+	lock, err := h.db.Beginx()
+	require.NoError(t, err)
+	defer func() { _ = lock.Rollback() }()
+	_, err = lock.Exec(`SELECT 1 FROM worker_connections WHERE worker_id = 'worker' FOR UPDATE`)
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Checks{Checks: &workerv1.CheckResults{Ready: true}}}))
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Heartbeat{
+		Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.Now()}}}))
+
+	time.Sleep(300 * time.Millisecond)
+	var released time.Time
+	require.NoError(t, h.db.Get(&released, `SELECT now()`))
+	require.NoError(t, lock.Rollback())
+	m, err := stream.Recv()
+
+	require.NoError(t, err)
+	require.NotNil(t, m.GetHeartbeat(), "got %T", m.GetBody())
+	assert.Less(t, m.GetHeartbeat().GetReceivedAt().AsTime(), released.Add(-100*time.Millisecond))
+	assert.Greater(t, m.GetHeartbeat().GetSentAt().AsTime(), released.Add(-50*time.Millisecond), "it was handled once the lock was released")
+}
+
 // A worker that keeps sending heartbeats keeps its connection.
 func TestHeartbeatsKeepTheConnection(t *testing.T) {
 	h := start(t, "", heartbeat(100*time.Millisecond, 300*time.Millisecond))

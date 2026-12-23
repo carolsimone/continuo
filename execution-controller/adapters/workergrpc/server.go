@@ -406,7 +406,8 @@ func (s *Server) untrack(l *leaver) {
 }
 
 // converse runs an accepted control stream until it ends, and returns why it
-// ended: it exchanges heartbeats, records the check results the worker
+// ended: it sends a heartbeat at every heartbeat interval and one more as
+// answer to each of the worker's, records the check results the worker
 // reports, renews the worker's certificate when asked, and sends Leave
 // when the connection reaches its maximum age or the instance asks it to
 // leave, closing it if the worker has not left within the leave grace. When
@@ -528,6 +529,11 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			case m.GetHeartbeat() != nil:
 				hb := m.GetHeartbeat()
 				log.Debug("Worker heartbeat", "running_jobs", hb.GetRunningJobs(), "kubernetes_answers", hb.GetKubernetesAnswers())
+				// Answered now, so the exchange the worker measures its clock
+				// with lasts one round trip.
+				if !lost() && !heartbeat() {
+					return endedFor(domain.DisconnectStoppedReading)
+				}
 			case m.GetRenew() != nil && !lost():
 				if !s.renew(ctx, log, id, m.GetRenew(), queue) {
 					return endedFor(domain.DisconnectStoppedReading)

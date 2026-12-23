@@ -119,8 +119,8 @@ func (c Config) withDefaults() Config {
 
 // outQueue is how many messages wait for the connector; a message that finds
 // it full is dropped: what a progress would have told is told at the next
-// periodic check (tellNews), and an exit record is sent again until it is
-// stored.
+// periodic check (tellNews) or before the attempt's exit record (send), which
+// is sent again until it is stored.
 const outQueue = 256
 
 // intentQueue is how many intents wait to be acted on.
@@ -214,9 +214,7 @@ type held struct {
 	// deletes it: a Stop and a check that both find the Job due leave it to
 	// the one that came first, so the Job is deleted once.
 	deleting bool
-	// facts are what the worker knows of the attempt that a Progress tells,
-	// and told what of them the connector was handed last.
-	facts, told facts
+	known
 	// seenStarted is true once a read showed a container of the attempt
 	// started. The start timeout no longer applies then, even to a read that
 	// shows no pod: Kubernetes deletes the pods of a Job at its deadline
@@ -232,17 +230,17 @@ type held struct {
 func heldOf(j ports.HeldJob) *held {
 	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, intent: j.Intent, createdAt: j.CreatedAt,
 		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, inputs: j.Inputs, outputs: j.Outputs,
-		judged: j.Judged, facts: factsOf(j)}
+		judged: j.Judged, known: known{facts: factsOf(j)}}
 }
 
 // unstored is an exit record waiting to be stored; job is the Job it is
 // sealed on, empty for a record with no Job (a Run that got none, or a Claim
-// of an attempt the worker holds nothing of). facts are what the worker knows
-// of its attempt, which a Progress tells beside the record.
+// of an attempt the worker holds nothing of). known is of its attempt, which
+// a Progress tells beside the record. Owner.mu guards its fields.
 type unstored struct {
 	record attempt.Record
 	job    string
-	facts  facts
+	known
 }
 
 // Option changes how New builds an Owner.
@@ -812,7 +810,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		h = &held{name: j.Name, attempt: run.Attempt, run: runID, intent: number, createdAt: createdAt,
 			startTimeout: time.Duration(j.StartTimeoutSeconds) * time.Second, deadline: time.Duration(j.DeadlineSeconds) * time.Second,
 			stopOnStartError: j.StopOnStartError, inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
-			facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt}}}
+			known: known{facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt}}}}
 		o.held[j.Name] = h
 	}
 	o.mu.Unlock()
@@ -918,17 +916,13 @@ func (o *Owner) noJobs(recs []attempt.Record) {
 		}
 	}
 	o.mu.Lock()
+	defer o.mu.Unlock()
 	for _, rec := range recs {
 		o.ledger.Pending(rec.Intent)
 		o.unstored[rec.Attempt] = &unstored{record: rec.Bounded()}
 	}
-	out := make([]attempt.Record, 0, len(recs))
 	for _, rec := range recs {
-		out = append(out, o.toSendLocked(o.unstored[rec.Attempt]))
-	}
-	o.mu.Unlock()
-	for i := range out {
-		o.emit(protocol.Outgoing{Exit: &out[i]})
+		o.send(o.unstored[rec.Attempt])
 	}
 }
 
@@ -974,27 +968,18 @@ func (o *Owner) sharesIntentLocked(u *unstored) bool {
 // resend sends every record that waits to be stored.
 func (o *Owner) resend() {
 	o.mu.Lock()
-	records := make([]attempt.Record, 0, len(o.unstored))
+	defer o.mu.Unlock()
 	for _, u := range o.unstored {
-		records = append(records, o.toSendLocked(u))
-	}
-	o.mu.Unlock()
-	for i := range records {
-		o.emit(protocol.Outgoing{Exit: &records[i]})
+		o.send(u)
 	}
 }
 
 // resendAttempt sends the record of attempt att, when it waits to be stored.
 func (o *Owner) resendAttempt(att string) {
 	o.mu.Lock()
-	u, ok := o.unstored[att]
-	var rec attempt.Record
-	if ok {
-		rec = o.toSendLocked(u)
-	}
-	o.mu.Unlock()
-	if ok {
-		o.emit(protocol.Outgoing{Exit: &rec})
+	defer o.mu.Unlock()
+	if u, ok := o.unstored[att]; ok {
+		o.send(u)
 	}
 }
 
@@ -1305,12 +1290,12 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	}
 	o.mu.Lock()
 	delete(o.held, h.name)
-	o.unstored[h.attempt] = &unstored{record: rec, job: job, facts: h.facts}
+	o.unstored[h.attempt] = &unstored{record: rec, job: job, known: h.known}
 	o.mu.Unlock()
 	o.live.Release(h.attempt)
 	o.copies.Release(h.attempt)
 	o.logger.Info("Attempt ended", "job_name", h.name, "attempt", h.attempt, "ending", ending, "digest", rec.Digest)
-	o.emit(protocol.Outgoing{Exit: &rec})
+	o.resendAttempt(h.attempt)
 }
 
 // passOverStageStep runs the pass over the log of the stage step of h's Job

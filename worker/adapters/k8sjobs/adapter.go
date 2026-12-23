@@ -301,7 +301,7 @@ func (j *Jobs) ObserveLive(ctx context.Context, name string) (attempt.Observatio
 }
 
 // observationOf turns job, nil when it is gone, and its pods into an
-// Observation, each pod with its machine.
+// Observation.
 func (j *Jobs) observationOf(job *batchv1.Job, pods []*corev1.Pod) attempt.Observation {
 	var o attempt.Observation
 	if job != nil {
@@ -320,26 +320,14 @@ func (j *Jobs) observationOf(job *batchv1.Job, pods []*corev1.Pod) attempt.Obser
 	}
 	for _, p := range pods {
 		pod := podOf(p)
-		pod.MachineName, pod.HasMachineAt = j.machineOf(p)
+		pod.HasMachineAt = j.machines.of(p)
+		if p.Labels[recipe.WorkerLabel] != j.settings.WorkerID {
+			// The watch never delivers a pod without the worker's label.
+			pod.HasMachineAt = pod.ScheduledAt
+		}
 		o.Pods = append(o.Pods, pod)
 	}
 	return o
-}
-
-// machineOf returns the machine p runs on and since when it has it, both empty
-// until both are known. The watch tells since when of a pod it delivers, so a
-// read that runs ahead of the watch tells no machine yet; a pod it never
-// delivers, which does not carry the worker's label, has it since the time
-// Kubernetes gives.
-func (j *Jobs) machineOf(p *corev1.Pod) (string, time.Time) {
-	at, known := j.machines.of(p)
-	if p.Labels[recipe.WorkerLabel] != j.settings.WorkerID {
-		at, known = scheduledAt(p)
-	}
-	if p.Spec.NodeName == "" || !known {
-		return "", time.Time{}
-	}
-	return p.Spec.NodeName, at
 }
 
 // podsOf lists the pods of the Job of the name from the API server, by name.
@@ -361,7 +349,7 @@ func (j *Jobs) podsOf(ctx context.Context, name string) ([]*corev1.Pod, error) {
 // container, and the stage-out step on its own.
 func podOf(p *corev1.Pod) attempt.Pod {
 	out := attempt.Pod{Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason, Message: p.Status.Message,
-		Deleting: p.DeletionTimestamp != nil}
+		Deleting: p.DeletionTimestamp != nil, MachineName: p.Spec.NodeName, ScheduledAt: scheduledAt(p)}
 	inits := p.Spec.InitContainers
 	stagesOut := len(p.Spec.Containers) > 0 && p.Spec.Containers[0].Name == recipe.StageOutContainer && len(inits) > 0
 	if stagesOut {

@@ -19,8 +19,8 @@ type Hello struct {
 	RecipeVersions   []uint32
 	JobCapacity      uint32
 	DoneUpTo         uint64
-	// CheckResults is the worker's readiness and the clock offset it last
-	// measured, on this connection or an earlier one.
+	// CheckResults is the worker's readiness and its clock offset, measured on
+	// this connection or an earlier one.
 	CheckResults
 	// SentAt is when the message left the worker, on the worker's clock.
 	SentAt time.Time
@@ -127,13 +127,14 @@ type AdoptableJob struct {
 	Labels map[string]string
 }
 
-// Progress says what the worker did for an attempt: it acted on the Run
-// intent AcceptedIntent (zero when it reports something else), or a
-// container started (Running). DoneUpTo is the worker's "done up to".
-// Snapshot is true for the progress of an attempt in the worker's snapshot:
-// the worker holds the attempt's Job, or its sealed exit record. Telemetry is
-// all the worker knows of the attempt in Kubernetes so far, its moments in
-// continuo's server time (clock.Reading.ServerTime).
+// Progress is all the worker knows of an attempt but how it ended, which its
+// exit record says: AcceptedIntent is the Run intent it acted on (zero in the
+// snapshot's progress of an attempt that has no Job), Running its main
+// container once that started, and Telemetry what the worker sees of it in
+// Kubernetes, its moments in continuo's server time (clock.Reading.ServerTime).
+// DoneUpTo is the worker's "done up to". Snapshot is true for the progress of an
+// attempt in the worker's snapshot: the worker holds the attempt's Job, or its
+// sealed exit record.
 type Progress struct {
 	Attempt        string
 	AcceptedIntent uint64

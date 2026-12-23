@@ -127,24 +127,18 @@ type AdoptableJob struct {
 var ErrLeaseLost = errors.New("the worker's lease is no longer held at this epoch by this instance")
 
 // Progress is what the worker knows of an attempt it holds. AcceptedIntent is
-// the attempt's Run intent the worker acted on, zero when there is none, and
-// Running the attempt's main container once it started. JobCreatedAt is when
-// the attempt's Job was created and PodHasMachineAt when its pod got its
-// machine, in continuo's server time as the worker measured it; PodName and
-// MachineName name the two. A time is nil, and a name empty, while the worker
-// has not told it. DoneUpTo, when not zero, is the worker's "done up to".
-// Snapshot is true for the progress of an attempt in the worker's snapshot,
-// which lists the attempts the worker holds.
+// the attempt's Run intent the worker acted on, zero when there is none,
+// Running the attempt's main container once it started, and Telemetry what the
+// worker saw of the attempt in Kubernetes so far. DoneUpTo, when not zero, is
+// the worker's "done up to". Snapshot is true for the progress of an attempt in
+// the worker's snapshot, which lists the attempts the worker holds.
 type Progress struct {
-	Attempt         uuid.UUID
-	AcceptedIntent  uint64
-	Running         *ContainerRunning
-	JobCreatedAt    *time.Time
-	PodHasMachineAt *time.Time
-	PodName         string
-	MachineName     string
-	DoneUpTo        uint64
-	Snapshot        bool
+	Attempt        uuid.UUID
+	AcceptedIntent uint64
+	Running        *ContainerRunning
+	Telemetry      Telemetry
+	DoneUpTo       uint64
+	Snapshot       bool
 }
 
 // ContainerRunning is a container of an attempt that started running, Since

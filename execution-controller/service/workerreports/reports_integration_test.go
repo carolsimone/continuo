@@ -316,20 +316,23 @@ const (
 	machineSeen = "machine-1"
 )
 
+// allSeen is all a worker tells of an attempt in Kubernetes.
+var allSeen = workerconn.Telemetry{JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen}
+
 // told is what a report says of an attempt's node telemetry, its status and
 // its start.
 type told struct {
-	Status                                   pkgmodel.AttemptStatus
-	JobCreatedAt, PodHasMachineAt, StartedAt *time.Time
-	PodName, MachineName                     string
+	Status    pkgmodel.AttemptStatus
+	Telemetry workerconn.Telemetry
+	StartedAt *time.Time
 }
 
 func (f *fixture) told(t *testing.T) []told {
 	t.Helper()
 	var out []told
 	for _, r := range f.reports(t) {
-		out = append(out, told{Status: r.Status, JobCreatedAt: r.JobCreatedAt, PodHasMachineAt: r.PodHasMachineAt, StartedAt: r.StartedAt,
-			PodName: r.PodName, MachineName: r.MachineName})
+		out = append(out, told{Status: r.Status, StartedAt: r.StartedAt, Telemetry: workerconn.Telemetry{JobCreatedAt: r.JobCreatedAt,
+			PodHasMachineAt: r.PodHasMachineAt, PodName: r.PodName, MachineName: r.MachineName}})
 	}
 	return out
 }
@@ -342,9 +345,10 @@ func TestProgress_EachNewFactIsReportedOnce(t *testing.T) {
 	f := newFixture(t)
 	d := f.handed(t)
 
-	created := workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, JobCreatedAt: &jobCreated}
+	onlyCreated := workerconn.Telemetry{JobCreatedAt: &jobCreated}
+	created := workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, Telemetry: onlyCreated}
 	placed := created
-	placed.PodHasMachineAt, placed.PodName, placed.MachineName = &podPlaced, podSeen, machineSeen
+	placed.Telemetry = allSeen
 	running := placed
 	running.Running = &workerconn.ContainerRunning{Container: "dbt-job", Main: true, Since: mainBegan}
 	for _, p := range []workerconn.Progress{created, created, placed, placed, running, running} {
@@ -352,10 +356,9 @@ func TestProgress_EachNewFactIsReportedOnce(t *testing.T) {
 	}
 
 	assert.Equal(t, []told{
-		{Status: pkgmodel.AttemptStatusQueued, JobCreatedAt: &jobCreated},
-		{Status: pkgmodel.AttemptStatusQueued, JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen},
-		{Status: pkgmodel.AttemptStatusRunning, JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen,
-			StartedAt: &mainBegan},
+		{Status: pkgmodel.AttemptStatusQueued, Telemetry: onlyCreated},
+		{Status: pkgmodel.AttemptStatusQueued, Telemetry: allSeen},
+		{Status: pkgmodel.AttemptStatusRunning, Telemetry: allSeen, StartedAt: &mainBegan},
 	}, f.told(t))
 }
 
@@ -365,17 +368,17 @@ func TestProgress_AMomentToldAfterTheStartIsReportedRunning(t *testing.T) {
 	f := newFixture(t)
 	d := f.handed(t)
 
-	untimed := workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, PodName: podSeen, MachineName: machineSeen,
+	onlyNames := workerconn.Telemetry{PodName: podSeen, MachineName: machineSeen}
+	untimed := workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, Telemetry: onlyNames,
 		Running: &workerconn.ContainerRunning{Container: "dbt-job", Main: true, Since: mainBegan}}
 	timed := untimed
-	timed.JobCreatedAt, timed.PodHasMachineAt = &jobCreated, &podPlaced
+	timed.Telemetry = allSeen
 	require.NoError(t, f.svc.Progress(context.Background(), acme, untimed))
 	require.NoError(t, f.svc.Progress(context.Background(), acme, timed))
 
 	assert.Equal(t, []told{
-		{Status: pkgmodel.AttemptStatusRunning, PodName: podSeen, MachineName: machineSeen, StartedAt: &mainBegan},
-		{Status: pkgmodel.AttemptStatusRunning, PodName: podSeen, MachineName: machineSeen, StartedAt: &mainBegan,
-			JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced},
+		{Status: pkgmodel.AttemptStatusRunning, Telemetry: onlyNames, StartedAt: &mainBegan},
+		{Status: pkgmodel.AttemptStatusRunning, Telemetry: allSeen, StartedAt: &mainBegan},
 	}, f.told(t))
 }
 
@@ -388,13 +391,11 @@ func TestProgress_OfAnAttemptAskedToStopIsToldWithItsEnd(t *testing.T) {
 	require.NoError(t, d.Stop(time.Now()))
 	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(ctx, d))
 
-	require.NoError(t, f.svc.Progress(ctx, acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5,
-		JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen}))
+	require.NoError(t, f.svc.Progress(ctx, acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, Telemetry: allSeen}))
 	assert.Empty(t, f.told(t))
 
 	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), model.ExitRecord{Ending: pkgmodel.WorkerEndingVanished, Digest: "sha256:v"}))
-	assert.Equal(t, []told{{Status: pkgmodel.AttemptStatusStopped, JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced,
-		PodName: podSeen, MachineName: machineSeen}}, f.told(t))
+	assert.Equal(t, []told{{Status: pkgmodel.AttemptStatusStopped, Telemetry: allSeen}}, f.told(t))
 }
 
 // What the worker tells of a release check's attempt is kept with it, and no
@@ -403,12 +404,10 @@ func TestProgress_OfAReleaseCheckIsKeptAndNotReported(t *testing.T) {
 	f := newFixture(t)
 	d := f.handedLeg(t, model.ModeValidation, time.Now().Add(15*time.Minute))
 
-	require.NoError(t, f.svc.Progress(context.Background(), acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5,
-		JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen}))
+	require.NoError(t, f.svc.Progress(context.Background(), acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, Telemetry: allSeen}))
 
 	assert.Empty(t, f.told(t))
-	assert.Equal(t, model.AttemptFacts{JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen},
-		f.load(t, d.ID()).Facts())
+	assert.Equal(t, model.AttemptFacts{Telemetry: allSeen}, f.load(t, d.ID()).Facts())
 }
 
 // A succeeded exit record settles the attempt succeeded and frees its Job

@@ -72,6 +72,22 @@ func (a *recordingAttempts) seen() ([]uint64, []protocol.Intent, []protocol.Exit
 	return append([]uint64(nil), a.welcomed...), append([]protocol.Intent(nil), a.taken...), append([]protocol.ExitStored(nil), a.stored...)
 }
 
+// recvProgress skips other messages until a progress arrives.
+func recvProgress(t *testing.T, s *fakeStream) protocol.Progress {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case m := <-s.sent:
+			if m.Progress != nil {
+				return *m.Progress
+			}
+		case <-deadline:
+			t.Fatal("no progress")
+		}
+	}
+}
+
 // recvExit skips other messages until an exit record arrives.
 func recvExit(t *testing.T, s *fakeStream) attempt.Record {
 	t.Helper()
@@ -226,6 +242,58 @@ func TestASnapshotLargerThanTheSendQueueIsSentWhole(t *testing.T) {
 		assert.NotNil(t, m.SnapshotDone)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the snapshot never ended")
+	}
+}
+
+// While execution-controller reads slowly, what the attempts tell waits in
+// their own queue, which is the one that knows what found it full and tells it
+// again: the connector takes a message only to send it next, and loses none.
+// Here execution-controller reads nothing for 100 ms, in which the attempts
+// tell more than the connector could hold.
+func TestNothingTheAttemptsTellIsLostWhileExecutionControllerReadsSlowly(t *testing.T) {
+	const messages = 300
+	att := &recordingAttempts{out: make(chan protocol.Outgoing, messages), snap: []protocol.Outgoing{{SnapshotDone: &protocol.SnapshotDone{}}}}
+	h := newHarnessWaiting(t, 10*time.Second, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithAttempts(att))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	s.holdSnapshotEnd = make(chan struct{})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+	for i := range messages {
+		att.out <- protocol.Outgoing{Progress: &protocol.Progress{Attempt: fmt.Sprintf("a-%03d", i)}}
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	close(s.holdSnapshotEnd)
+
+	for i := range messages {
+		assert.Equal(t, fmt.Sprintf("a-%03d", i), recvProgress(t, s).Attempt)
+	}
+}
+
+// The last Send of a connection that ended has returned before the next
+// connection asks for the snapshot, so a message of the attempts that the ended
+// one took and could not send is told by the snapshot. Here that Send returns
+// 50 ms after its stream closed.
+func TestAConnectionsLastSendReturnsBeforeTheNextSnapshot(t *testing.T) {
+	first := newFakeStream(protocol.Welcome{Epoch: 1})
+	first.stuckOnSnapshot, first.closeTakes = true, 50*time.Millisecond
+	sending := make(chan bool, 2)
+	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4), snap: []protocol.Outgoing{{SnapshotDone: &protocol.SnapshotDone{}}},
+		onSnapshot: func() { sending <- first.sending.Load() }}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithAttempts(att))
+	h.carrier.streams <- first
+	h.carrier.streams <- newFakeStream(protocol.Welcome{Epoch: 1})
+	run(t, h)
+
+	for _, connection := range []string{"first", "second"} {
+		select {
+		case under := <-sending:
+			assert.False(t, under, "a Send of the first connection is under way at the snapshot of the %s", connection)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the %s connection asked for no snapshot", connection)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 )
@@ -23,7 +24,8 @@ func TestAttemptFactsDTORoundTrip(t *testing.T) {
 	stopAsked := time.Date(2026, 10, 20, 23, 1, 40, 0, time.UTC)
 	code := int32(137)
 	want := model.AttemptFacts{
-		JobCreatedAt: &created, PodHasMachineAt: &placed, PodName: "svc-s-t-7f3e1a2b-x7k2m", MachineName: "machine-1",
+		Telemetry: workerconn.Telemetry{JobCreatedAt: &created, PodHasMachineAt: &placed,
+			PodName: "svc-s-t-7f3e1a2b-x7k2m", MachineName: "machine-1"},
 		StartedAt: &started, FinishedAt: &finished, ExitCode: &code, FailedContainer: "dbt-job",
 		TerminationReason: "OOMKilled", JobSucceeded: true,
 		Message: "OOMKilled: out of memory", NothingToDo: true,

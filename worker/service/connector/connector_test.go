@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,8 +63,12 @@ type fakeStream struct {
 	// until the stream closes.
 	stuckOnSnapshot bool
 	// holdSnapshotEnd, when set, makes the Send of the end of the worker's
-	// snapshot block until a test closes it.
+	// snapshot block until a test closes it or the stream closes.
 	holdSnapshotEnd chan struct{}
+	// closeTakes is how long a Send that blocks until the stream closes still
+	// takes to return then, and sending is true while a Send is under way.
+	closeTakes time.Duration
+	sending    atomic.Bool
 	// beforeWelcome is what the stream delivers after Hello, ahead of
 	// Welcome.
 	beforeWelcome []protocol.Incoming
@@ -160,23 +165,30 @@ func newFakeStream(w protocol.Welcome) *fakeStream {
 }
 
 func (s *fakeStream) Send(m protocol.Outgoing) error {
+	s.sending.Store(true)
+	defer s.sending.Store(false)
 	select {
 	case <-s.closed:
 		return io.EOF
 	default:
 	}
-	if s.stuck && m.Heartbeat != nil {
+	if (s.stuck && m.Heartbeat != nil) || (s.stuckOnSnapshot && (m.SnapshotDone != nil || m.Progress != nil && m.Progress.Snapshot)) {
 		<-s.closed
-		return io.EOF
-	}
-	if s.stuckOnSnapshot && (m.SnapshotDone != nil || m.Progress != nil && m.Progress.Snapshot) {
-		<-s.closed
+		time.Sleep(s.closeTakes)
 		return io.EOF
 	}
 	if s.holdSnapshotEnd != nil && m.SnapshotDone != nil {
-		<-s.holdSnapshotEnd
+		select {
+		case <-s.holdSnapshotEnd:
+		case <-s.closed:
+			return io.EOF
+		}
 	}
-	s.sent <- m
+	select {
+	case s.sent <- m:
+	case <-s.closed:
+		return io.EOF
+	}
 	if m.Hello != nil {
 		for _, early := range s.beforeWelcome {
 			s.incoming <- early
@@ -321,7 +333,14 @@ func run(t *testing.T, h *harness) context.CancelFunc {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = h.conn.Run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("the connector went on after its context ended")
+		}
+	})
 	return cancel
 }
 
@@ -752,7 +771,11 @@ func TestAHeartbeatThatWaitsForTheWorkerDoesNotMoveItsOffset(t *testing.T) {
 	recvHello(t, s)
 
 	s.incoming <- protocol.Incoming{Intent: &protocol.Intent{Number: 1, Epoch: 1}}
-	<-taking
+	select {
+	case <-taking:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker never took the intent")
+	}
 	s.incoming <- beat(0)
 
 	require.Eventually(t, func() bool { return gauge.Read().Known }, 5*time.Second, 10*time.Millisecond)

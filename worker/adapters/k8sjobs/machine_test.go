@@ -68,7 +68,7 @@ func hasMachine(o attempt.Observation) bool { return len(o.Pods) == 1 && o.Pods[
 
 // A pod that gets its machine while the worker watches it has it since the
 // moment the watch showed it, on the worker's own clock, whatever later
-// changes of the pod arrive.
+// changes of the pod arrive. The time Kubernetes gives comes beside it.
 func TestAPodHasItsMachineSinceTheWatchShowedIt(t *testing.T) {
 	job := goldenJob(t)
 	pod := jobPod(job, "job-1-x")
@@ -81,13 +81,14 @@ func TestAPodHasItsMachineSinceTheWatchShowedIt(t *testing.T) {
 	assert.Empty(t, waiting.Pods[0].MachineName, "the pod waits for a machine")
 	assert.Zero(t, waiting.Pods[0].HasMachineAt)
 
-	before := time.Now()
-	placed := onMachine(pod, "machine-1", anHourAgo())
+	before, scheduled := time.Now(), anHourAgo()
+	placed := onMachine(pod, "machine-1", scheduled)
 	updatePod(t, cs, placed)
 	seen := jobstest.ObservedOnceChanged(t, jobs, job.Name, hasMachine)
 
 	assert.Equal(t, "machine-1", seen.Pods[0].MachineName)
 	assert.WithinRange(t, seen.Pods[0].HasMachineAt, before, time.Now())
+	assert.True(t, scheduled.Equal(seen.Pods[0].ScheduledAt), "got %s, want %s", seen.Pods[0].ScheduledAt, scheduled)
 
 	running := placed.DeepCopy()
 	running.Status.Phase = corev1.PodRunning
@@ -118,9 +119,9 @@ func TestAPodPlacedBeforeTheWatchHasItsMachineSinceKubernetesSays(t *testing.T) 
 }
 
 // A pod that was given its machine without the scheduler carries no scheduled
-// condition at first: its machine shows once Kubernetes says since when it has
+// condition at first: since when it has its machine shows once Kubernetes says
 // it.
-func TestAPodWhoseMachineHasNoTimeYetShowsNone(t *testing.T) {
+func TestAPodWhoseMachineHasNoTimeYetShowsNoTime(t *testing.T) {
 	job, at := goldenJob(t), anHourAgo()
 	placed := onMachine(jobPod(job, "job-1-x"), "machine-1", at)
 	untimed := placed.DeepCopy()
@@ -130,32 +131,36 @@ func TestAPodWhoseMachineHasNoTimeYetShowsNone(t *testing.T) {
 	seen, err := jobs.Observe(context.Background(), job.Name)
 	require.NoError(t, err)
 	require.Len(t, seen.Pods, 1)
-	assert.Empty(t, seen.Pods[0].MachineName)
+	assert.Equal(t, "machine-1", seen.Pods[0].MachineName)
 	assert.Zero(t, seen.Pods[0].HasMachineAt)
+	assert.Zero(t, seen.Pods[0].ScheduledAt)
 
 	updatePod(t, cs, placed)
-	seen = jobstest.ObservedOnceChanged(t, jobs, job.Name, hasMachine)
+	seen = jobstest.ObservedOnceChanged(t, jobs, job.Name, func(o attempt.Observation) bool {
+		return len(o.Pods) == 1 && !o.Pods[0].HasMachineAt.IsZero()
+	})
 
 	assert.True(t, at.Equal(seen.Pods[0].HasMachineAt), "got %s, want %s", seen.Pods[0].HasMachineAt, at)
 }
 
-// A live read that runs ahead of the watch tells no machine yet, rather than
-// Kubernetes' whole second: the moment is the worker's own once the watch
-// shows it.
-func TestALiveReadAheadOfTheWatchTellsNoMachineYet(t *testing.T) {
-	job := goldenJob(t)
+// A live read that runs ahead of the watch shows the machine with the time
+// Kubernetes gives alone: the watch has not said since when the pod has it.
+func TestALiveReadAheadOfTheWatchShowsTheMachineWithKubernetesTimeAlone(t *testing.T) {
+	job, scheduled := goldenJob(t), anHourAgo()
 	pod := jobPod(job, "job-1-x")
 	jobs, cs := newJobs(t, job, pod)
 	deliver := watch.NewFake()
 	cs.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) { return true, deliver, nil })
 	watchUntilTheTestEnds(t, jobs)
-	placed := onMachine(pod, "machine-1", anHourAgo())
+	placed := onMachine(pod, "machine-1", scheduled)
 	updatePod(t, cs, placed)
 
 	ahead, err := jobs.ObserveLive(context.Background(), job.Name)
 	require.NoError(t, err)
 	require.Len(t, ahead.Pods, 1)
-	assert.Empty(t, ahead.Pods[0].MachineName)
+	assert.Equal(t, "machine-1", ahead.Pods[0].MachineName)
+	assert.Zero(t, ahead.Pods[0].HasMachineAt)
+	assert.True(t, scheduled.Equal(ahead.Pods[0].ScheduledAt), "got %s, want %s", ahead.Pods[0].ScheduledAt, scheduled)
 
 	before := time.Now()
 	deliver.Modify(placed)

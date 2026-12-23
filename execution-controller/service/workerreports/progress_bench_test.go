@@ -53,9 +53,9 @@ func BenchmarkProgress_OneAttempt(b *testing.B) {
 // Run intent, in order: it created the Job, the pod got its machine, and the
 // main container started. Each tells again what the ones before it told.
 func progressOf(attempt uuid.UUID, intent uint64) []workerconn.Progress {
-	created := workerconn.Progress{Attempt: attempt, AcceptedIntent: intent, JobCreatedAt: &jobCreated}
+	created := workerconn.Progress{Attempt: attempt, AcceptedIntent: intent, Telemetry: workerconn.Telemetry{JobCreatedAt: &jobCreated}}
 	placed := created
-	placed.PodHasMachineAt, placed.PodName, placed.MachineName = &podPlaced, podSeen, machineSeen
+	placed.Telemetry = allSeen
 	running := placed
 	running.Running = &workerconn.ContainerRunning{Container: "dbt-job", Main: true, Since: mainBegan}
 	created.DoneUpTo = intent

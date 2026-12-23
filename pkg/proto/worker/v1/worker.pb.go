@@ -2348,16 +2348,18 @@ func (x *Mount) GetReadOnly() bool {
 	return false
 }
 
-// Progress says what the worker did for an attempt. It is safe to repeat.
+// Progress tells all the worker knows of an attempt but how it ended, which its
+// exit record says. The worker sends one each time it learns something, so a
+// lost one loses nothing the next one does not tell, and it is safe to repeat.
 type Progress struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Attempt string                 `protobuf:"bytes,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	// The number of the Run intent the worker acted on for the attempt: it
 	// created the attempt's Job, adopted one of the same name and labels made
 	// for the same attempt, or already followed the attempt's Job.
-	// Zero when the progress reports something else.
+	// Zero in the snapshot's progress of an attempt that has no Job.
 	AcceptedIntent uint64 `protobuf:"varint,2,opt,name=accepted_intent,json=acceptedIntent,proto3" json:"accepted_intent,omitempty"`
-	// A container of the attempt that started running.
+	// The attempt's main container, once it started running.
 	Running *ContainerRunning `protobuf:"bytes,3,opt,name=running,proto3" json:"running,omitempty"`
 	// The worker's "done up to": it acted on every intent up to it, and no
 	// exit record of a Run it acted on without creating a Job waits for
@@ -2445,21 +2447,19 @@ func (x *Progress) GetTelemetry() *AttemptTelemetry {
 }
 
 // AttemptTelemetry is the node telemetry of an attempt the worker sees in
-// Kubernetes: its moments, and where its pod runs. Every Progress of the
-// attempt carries all the worker knows of it, so a lost one loses nothing. A
-// moment is in continuo's server time, the database's clock, which the worker
-// turns its own clock into with its clock offset; it is unset while the worker
-// does not know it or has measured no offset. A name is empty while the worker
-// does not know it.
+// Kubernetes: its moments, and where its pod runs. A moment is in continuo's
+// server time, the database's clock, in milliseconds: the worker takes its
+// clock offset off its own clock. It is unset while the worker does not know it
+// or has measured no offset. A name is empty while the worker does not know it.
 type AttemptTelemetry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// When the worker's call that created the attempt's Job returned, in
-	// milliseconds; the Job's creation time in Kubernetes, in whole seconds,
-	// when the worker missed that.
+	// When the worker's call that created the attempt's Job returned. When the
+	// worker missed that, the Job's creation time in Kubernetes, which is cut to
+	// the second.
 	JobCreatedAt *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=job_created_at,json=jobCreatedAt,proto3" json:"job_created_at,omitempty"`
-	// When the worker saw that the attempt's pod has a machine, in milliseconds;
-	// the time of the pod's PodScheduled condition, in whole seconds, when the
-	// worker missed that.
+	// When the worker saw that the attempt's pod has a machine. When the worker
+	// missed that or saw it late, the time of the pod's PodScheduled condition,
+	// which is cut to the second.
 	PodHasMachineAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=pod_has_machine_at,json=podHasMachineAt,proto3" json:"pod_has_machine_at,omitempty"`
 	// The name of the attempt's pod.
 	PodName string `protobuf:"bytes,3,opt,name=pod_name,json=podName,proto3" json:"pod_name,omitempty"`

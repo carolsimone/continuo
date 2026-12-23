@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 )
@@ -43,7 +44,8 @@ type AttemptFactsDTO struct {
 // AttemptFactsFromDomain maps attempt facts to their DTO.
 func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 	return AttemptFactsDTO{
-		JobCreatedAt: f.JobCreatedAt, PodHasMachineAt: f.PodHasMachineAt, PodName: f.PodName, MachineName: f.MachineName,
+		JobCreatedAt: f.Telemetry.JobCreatedAt, PodHasMachineAt: f.Telemetry.PodHasMachineAt,
+		PodName: f.Telemetry.PodName, MachineName: f.Telemetry.MachineName,
 		StartedAt: f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode, FailedContainer: f.FailedContainer,
 		TerminationReason: f.TerminationReason,
 		JobSucceeded:      f.JobSucceeded,
@@ -62,7 +64,8 @@ func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 // ToDomain maps a decoded DTO back to attempt facts.
 func (d AttemptFactsDTO) ToDomain() model.AttemptFacts {
 	return model.AttemptFacts{
-		JobCreatedAt: d.JobCreatedAt, PodHasMachineAt: d.PodHasMachineAt, PodName: d.PodName, MachineName: d.MachineName,
+		Telemetry: workerconn.Telemetry{JobCreatedAt: d.JobCreatedAt, PodHasMachineAt: d.PodHasMachineAt,
+			PodName: d.PodName, MachineName: d.MachineName},
 		StartedAt: d.StartedAt, FinishedAt: d.FinishedAt, ExitCode: d.ExitCode, FailedContainer: d.FailedContainer,
 		TerminationReason: d.TerminationReason,
 		JobSucceeded:      d.JobSucceeded,

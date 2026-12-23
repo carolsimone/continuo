@@ -2,6 +2,7 @@ package attempts
 
 import (
 	"context"
+	"time"
 
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -17,6 +18,10 @@ type facts struct {
 	telemetry attempt.Telemetry
 }
 
+// known is what the worker knows of an attempt, and told what of it the
+// connector was handed last.
+type known struct{ facts, told facts }
+
 // factsOf are the facts of the attempt of the Job j, which the worker did not
 // create just now: it missed when the call that created the Job returned, so
 // the Job's creation time stands for it.
@@ -24,12 +29,13 @@ func factsOf(j ports.HeldJob) facts {
 	return facts{telemetry: attempt.Telemetry{JobCreatedAt: j.CreatedAt}}
 }
 
-// seen is f with what obs shows.
-func (f facts) seen(obs attempt.Observation) facts {
+// seen is f with what obs shows of an attempt whose Job Kubernetes says it
+// created at created.
+func (f facts) seen(obs attempt.Observation, created time.Time) facts {
 	if since, started := obs.MainRunningSince(); started && f.running == nil {
 		f.running = &protocol.ContainerRunning{Container: mainName(obs), Main: true, Since: since}
 	}
-	f.telemetry = f.telemetry.Seen(obs)
+	f.telemetry = f.telemetry.Seen(obs, created)
 	return f
 }
 
@@ -48,7 +54,7 @@ func (o *Owner) reportHeld(h *held, intent uint64) {
 	defer o.mu.Unlock()
 	p := o.progressOf(h.attempt, intent, h.facts)
 	p.DoneUpTo = o.ledger.DoneUpTo()
-	o.tell(h, p)
+	o.tell(p, &h.known)
 }
 
 // reportSealed tells that the worker acted on the intent of the attempt whose
@@ -58,7 +64,7 @@ func (o *Owner) reportSealed(u *unstored) {
 	defer o.mu.Unlock()
 	p := o.progressOf(u.record.Attempt, u.record.Intent, u.facts)
 	p.DoneUpTo = o.ledger.DoneUpTo()
-	o.emit(protocol.Outgoing{Progress: &p})
+	o.tell(p, &u.known)
 }
 
 // tellNews takes what obs shows of the attempt h and tells the facts not told
@@ -69,24 +75,39 @@ func (o *Owner) reportSealed(u *unstored) {
 func (o *Owner) tellNews(h *held, obs attempt.Observation, periodic bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	h.facts = h.facts.seen(obs)
+	h.facts = h.facts.seen(obs, h.createdAt)
 	nameAlone := h.facts.running == nil && h.facts.telemetry.MachineName == ""
 	if h.facts == h.told || (nameAlone && !periodic && !obs.Ended()) {
 		return
 	}
-	o.tell(h, o.progressOf(h.attempt, h.intent, h.facts))
+	o.tell(o.progressOf(h.attempt, h.intent, h.facts), &h.known)
 }
 
-// tell hands the connector p, a Progress with every fact of the attempt h.
-// While the queue is full nothing is told, and the next periodic check tells
-// it. The caller holds o.mu.
-func (o *Owner) tell(h *held, p protocol.Progress) {
+// tell hands the connector p, a Progress with every fact of k, and reports
+// whether it did. While the queue is full nothing is told: the next periodic
+// check tells it or, once the attempt ended, the next sending of its exit
+// record. The caller holds o.mu.
+func (o *Owner) tell(p protocol.Progress, k *known) bool {
 	select {
 	case o.out <- protocol.Outgoing{Progress: &p}:
-		h.told = h.facts
+		k.told = k.facts
+		return true
 	default:
-		o.logger.Debug("The send queue is full; the next check tells the attempt's progress", "attempt", h.attempt)
+		o.logger.Debug("The send queue is full; the attempt's progress is told later", "attempt", p.Attempt)
+		return false
 	}
+}
+
+// send hands the connector the exit record u holds, after a Progress with what
+// was not told of its attempt yet: execution-controller takes nothing more of
+// an attempt whose record it stored. While the queue is full neither goes,
+// until the record is sent again. The caller holds o.mu.
+func (o *Owner) send(u *unstored) {
+	if u.facts != u.told && !o.tell(o.progressOf(u.record.Attempt, u.record.Intent, u.facts), &u.known) {
+		return
+	}
+	rec := o.toSendLocked(u)
+	o.emit(protocol.Outgoing{Exit: &rec})
 }
 
 // sealedOn is the exit record the Job j holds, to be sent until
@@ -97,7 +118,7 @@ func (o *Owner) sealedOn(ctx context.Context, j ports.HeldJob) *unstored {
 	if obs, err := o.jobs.Observe(ctx, j.Name); err != nil {
 		o.logger.Warn("Reading a Job that holds an exit record failed; the attempt's pod and machine are not told", "job_name", j.Name, "error", err)
 	} else {
-		f = f.seen(obs)
+		f = f.seen(obs, j.CreatedAt)
 	}
-	return &unstored{record: *j.Sealed, job: j.Name, facts: f}
+	return &unstored{record: *j.Sealed, job: j.Name, known: known{facts: f}}
 }

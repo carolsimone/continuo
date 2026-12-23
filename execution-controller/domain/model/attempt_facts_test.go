@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/stretchr/testify/assert"
@@ -60,37 +61,18 @@ func TestAttemptFacts_AStopRequestIsKeptOnceMade(t *testing.T) {
 	assert.Equal(t, at(5), merged.StopRequestedAt, "the first stop request stands")
 }
 
-// The pod's name, its machine and since when it has it are of one pod: the
-// name of a pod that waits for a machine gives way to the pod that got one, and
-// that pod's three facts stand from then on.
-func TestAttemptFacts_ThePodThatGotAMachineStands(t *testing.T) {
-	named, changed := model.AttemptFacts{JobCreatedAt: at(1)}.Merge(model.AttemptFacts{JobCreatedAt: at(2), PodName: "job-1-a"})
-	assert.True(t, changed)
-	assert.Equal(t, model.AttemptFacts{JobCreatedAt: at(1), PodName: "job-1-a"}, named)
+// What the worker saw in Kubernetes is merged like every other fact: what is
+// new is added, and what is known stands.
+func TestAttemptFacts_TheWorkersTelemetryIsMerged(t *testing.T) {
+	seen := workerconn.Telemetry{JobCreatedAt: at(1), PodName: "job-1-a", MachineName: "machine-1", PodHasMachineAt: at(2)}
 
-	placed, changed := named.Merge(model.AttemptFacts{PodName: "job-1-b", MachineName: "machine-1", PodHasMachineAt: at(3)})
+	merged, changed := model.AttemptFacts{StartedAt: at(4)}.Merge(model.AttemptFacts{Telemetry: seen})
 	assert.True(t, changed)
-	want := model.AttemptFacts{JobCreatedAt: at(1), PodName: "job-1-b", MachineName: "machine-1", PodHasMachineAt: at(3)}
-	assert.Equal(t, want, placed)
+	assert.Equal(t, model.AttemptFacts{Telemetry: seen, StartedAt: at(4)}, merged)
 
-	later, changed := placed.Merge(model.AttemptFacts{PodName: "job-1-c", MachineName: "machine-2", PodHasMachineAt: at(9)})
+	merged, changed = merged.Merge(model.AttemptFacts{Telemetry: workerconn.Telemetry{JobCreatedAt: at(9)}})
 	assert.False(t, changed)
-	assert.Equal(t, want, later)
-}
-
-// A worker that has not measured its clock tells the machine without since
-// when the pod has it. The moment it tells later is added when it is the same
-// pod's, and left out when it is another's.
-func TestAttemptFacts_AMomentToldAfterItsMachineIsTheSamePods(t *testing.T) {
-	untimed := model.AttemptFacts{PodName: "job-1-a", MachineName: "machine-1"}
-
-	timed, changed := untimed.Merge(model.AttemptFacts{PodName: "job-1-a", MachineName: "machine-1", PodHasMachineAt: at(3)})
-	assert.True(t, changed)
-	assert.Equal(t, at(3), timed.PodHasMachineAt)
-
-	others, changed := untimed.Merge(model.AttemptFacts{PodName: "job-1-b", MachineName: "machine-2", PodHasMachineAt: at(3)})
-	assert.False(t, changed)
-	assert.Equal(t, untimed, others)
+	assert.Equal(t, seen, merged.Telemetry)
 }
 
 func TestAttemptFacts_MergeKeepsTheFirstFindings(t *testing.T) {

@@ -806,7 +806,7 @@ func exitsOf(msgs []protocol.Outgoing) []attempt.Record {
 // no time.
 func clockAhead(d time.Duration) clock.Exchange {
 	now := time.Now()
-	return clock.Exchange{Sent: now.Add(d), Received: now, Replied: now, Answered: now.Add(d)}
+	return clock.Exchange{WorkerSent: now.Add(d), ServerReceived: now, ServerSent: now, WorkerReceived: now.Add(d)}
 }
 
 // waiting is a Job whose pod waits for a machine.
@@ -814,11 +814,12 @@ func waiting() attempt.Observation {
 	return attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Phase: "Pending", Main: attempt.Container{Name: "dbt-job"}}}}
 }
 
-// onMachine is obs with its pods on the machine since at.
+// onMachine is obs with its pods on the machine since at, which Kubernetes gives
+// in whole seconds.
 func onMachine(obs attempt.Observation, machine string, at time.Time) attempt.Observation {
 	obs.Pods = slices.Clone(obs.Pods)
 	for i := range obs.Pods {
-		obs.Pods[i].MachineName, obs.Pods[i].HasMachineAt = machine, at
+		obs.Pods[i].MachineName, obs.Pods[i].HasMachineAt, obs.Pods[i].ScheduledAt = machine, at, at.Truncate(time.Second)
 	}
 	return obs
 }

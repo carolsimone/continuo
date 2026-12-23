@@ -152,12 +152,12 @@ func TestMomentsAreLeftOutWhileTheClockIsNotMeasured(t *testing.T) {
 // most.
 const queuePlaces = 256
 
-// placedWhileTheQueueWasFull is an owner that saw the pod of attempt a-1 get
-// its machine while the queue to the connector was full of the accepted
-// progress of as many attempts.
-func placedWhileTheQueueWasFull(t *testing.T) rig {
+// placedWhileTheQueueWasFull is an owner with the settings of cfg that saw the
+// pod of attempt a-1 get its machine while the queue to the connector was full
+// of the accepted progress of as many attempts.
+func placedWhileTheQueueWasFull(t *testing.T, cfg attempts.Config) rig {
 	t.Helper()
-	r := startWith(t, newFakeJobs(), attempts.Config{})
+	r := startWith(t, newFakeJobs(), cfg)
 	for i := uint64(1); i <= queuePlaces; i++ {
 		require.NoError(t, r.owner.Take(context.Background(), run(i, fmt.Sprintf("a-%d", i), fmt.Sprintf("job-%d", i))))
 	}
@@ -173,7 +173,7 @@ func placedWhileTheQueueWasFull(t *testing.T) rig {
 // What the owner could not tell while the queue to the connector was full, it
 // tells at the next periodic check.
 func TestWhatAFullQueueKeptBackIsToldAtTheNextCheck(t *testing.T) {
-	r := placedWhileTheQueueWasFull(t)
+	r := placedWhileTheQueueWasFull(t, attempts.Config{})
 
 	for range queuePlaces {
 		require.Empty(t, r.next(t).Progress.Telemetry.MachineName, "queued before the pod got its machine")
@@ -181,10 +181,33 @@ func TestWhatAFullQueueKeptBackIsToldAtTheNextCheck(t *testing.T) {
 	assert.Equal(t, attempt.Telemetry{PodName: "job-1-0", MachineName: "machine-1"}, r.next(t).Progress.Telemetry)
 }
 
+// An attempt that ends while the queue to the connector is full loses nothing:
+// its exit record is sent again once the queue has room, and what no Progress
+// told of the attempt goes before it, since execution-controller takes nothing
+// more of an attempt whose record it stored.
+func TestWhatAFullQueueKeptBackIsToldBeforeTheRecordOfAnEndedAttempt(t *testing.T) {
+	r := placedWhileTheQueueWasFull(t, attempts.Config{Resend: 20 * time.Millisecond})
+	r.jobs.set("job-1", onMachine(ended(0), "machine-1", workerPlaced), "")
+	require.Eventually(t, func() bool { return r.jobs.job("job-1").sealed != nil }, 5*time.Second, time.Millisecond, "the attempt ended")
+
+	for range queuePlaces {
+		require.Empty(t, r.next(t).Progress.Telemetry.MachineName, "queued before the pod got its machine")
+	}
+	told := r.next(t)
+	require.NotNil(t, told.Progress, "the record waits for what was not told")
+	assert.Equal(t, "a-1", told.Progress.Attempt)
+	assert.Equal(t, attempt.Telemetry{PodName: "job-1-0", MachineName: "machine-1"}, told.Progress.Telemetry)
+	for range 2 {
+		again := r.next(t)
+		require.NotNil(t, again.Exit, "what was told is not told again")
+		assert.Equal(t, "a-1", again.Exit.Attempt)
+	}
+}
+
 // What a snapshot told is not told again: a worker that connects again after a
 // while sends one message for each attempt it holds, not two.
 func TestWhatASnapshotToldIsNotToldAgain(t *testing.T) {
-	r := placedWhileTheQueueWasFull(t)
+	r := placedWhileTheQueueWasFull(t, attempts.Config{})
 
 	require.Equal(t, "machine-1", r.owner.Snapshot()[0].Progress.Telemetry.MachineName)
 

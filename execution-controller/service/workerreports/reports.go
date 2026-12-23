@@ -185,8 +185,7 @@ func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p wo
 // progress p, moves a starting attempt whose main container started to
 // running, and reports whether d learned anything.
 func observe(d *model.Deployment, p workerconn.Progress) (bool, error) {
-	facts := model.AttemptFacts{JobCreatedAt: p.JobCreatedAt, PodHasMachineAt: p.PodHasMachineAt,
-		PodName: p.PodName, MachineName: p.MachineName}
+	facts := model.AttemptFacts{Telemetry: p.Telemetry}
 	mainStarted := p.Running != nil && p.Running.Main
 	if mainStarted {
 		facts.StartedAt = &p.Running.Since

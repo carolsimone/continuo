@@ -19,27 +19,30 @@ import (
 
 // Exchange is one message of the worker to execution-controller and the answer
 // it got, the four times the Network Time Protocol (NTP) measures a clock
-// with: Sent and Answered are when the message left the worker and when the
-// answer reached it, on the worker's clock; Received and Replied are when the
-// message reached execution-controller and when the answer left it, on the
-// database's clock. How long execution-controller held the message before it
-// answered does not matter.
+// with. How long execution-controller held the message before it answered does
+// not matter.
 type Exchange struct {
-	Sent     time.Time
-	Received time.Time
-	Replied  time.Time
-	Answered time.Time
+	// WorkerSent is when the message left the worker, on the worker's clock,
+	// and ServerReceived when it reached execution-controller, on the
+	// database's clock.
+	WorkerSent     time.Time
+	ServerReceived time.Time
+	// ServerSent is when the answer left execution-controller, on the
+	// database's clock, and WorkerReceived when it reached the worker, on the
+	// worker's clock.
+	ServerSent     time.Time
+	WorkerReceived time.Time
 }
 
 // whole reports whether x holds all four times.
 func (x Exchange) whole() bool {
-	return !x.Sent.IsZero() && !x.Received.IsZero() && !x.Replied.IsZero() && !x.Answered.IsZero()
+	return !x.WorkerSent.IsZero() && !x.ServerReceived.IsZero() && !x.ServerSent.IsZero() && !x.WorkerReceived.IsZero()
 }
 
 // offset is the worker's clock minus the database's, taking both messages to
 // have been on their way equally long. It is wrong by at most x's margin.
 func (x Exchange) offset() time.Duration {
-	return (x.Sent.Sub(x.Received) + x.Answered.Sub(x.Replied)) / 2
+	return (x.WorkerSent.Sub(x.ServerReceived) + x.WorkerReceived.Sub(x.ServerSent)) / 2
 }
 
 // margin is half the time the two messages were on their way together, which
@@ -47,12 +50,12 @@ func (x Exchange) offset() time.Duration {
 // while they were on their way can make that time negative, and offset wrong
 // by as much.
 func (x Exchange) margin() time.Duration {
-	return (x.Answered.Sub(x.Sent) - x.Replied.Sub(x.Received)).Abs() / 2
+	return (x.WorkerReceived.Sub(x.WorkerSent) - x.ServerSent.Sub(x.ServerReceived)).Abs() / 2
 }
 
-// Reading is the worker's clock minus the database's, as the worker last
-// measured it (Gauge): positive when the worker's clock is ahead. Known is
-// false until it was measured once.
+// Reading is the worker's clock minus the database's, by the surest of the
+// worker's exchanges (Gauge): positive when the worker's clock is ahead. Known
+// is false until it was measured once.
 type Reading struct {
 	Offset time.Duration
 	Known  bool
@@ -119,13 +122,13 @@ func (g *Gauge) Note(x Exchange) (was, now Reading) {
 	}
 	offset, margin := x.offset(), x.margin()
 	if was.Known {
-		held := g.margin + x.Answered.Sub(g.takenAt).Abs()/driftFraction
+		held := g.margin + x.WorkerReceived.Sub(g.takenAt).Abs()/driftFraction
 		bothCanBeTrue := (offset - was.Offset).Abs() <= held+margin
 		if held < margin && bothCanBeTrue {
 			return was, was
 		}
 	}
-	g.r, g.margin, g.takenAt = Reading{Offset: offset, Known: true}, margin, x.Answered
+	g.r, g.margin, g.takenAt = Reading{Offset: offset, Known: true}, margin, x.WorkerReceived
 	return was, g.r
 }
 

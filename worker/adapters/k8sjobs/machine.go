@@ -34,7 +34,7 @@ func (m *machines) saw(old, pod *corev1.Pod) {
 	}
 	if old != nil && old.Spec.NodeName == "" {
 		m.since[pod.UID] = now
-	} else if at, ok := scheduledAt(pod); ok {
+	} else if at := scheduledAt(pod); !at.IsZero() {
 		m.since[pod.UID] = at
 	}
 }
@@ -53,22 +53,21 @@ func (m *machines) forget(obj any) {
 	delete(m.since, pod.UID)
 }
 
-// of returns since when pod has its machine, false while the watch has not
-// shown it.
-func (m *machines) of(pod *corev1.Pod) (time.Time, bool) {
+// of returns since when pod has its machine, zero while the watch has not shown
+// it.
+func (m *machines) of(pod *corev1.Pod) time.Time {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	at, ok := m.since[pod.UID]
-	return at, ok
+	return m.since[pod.UID]
 }
 
 // scheduledAt is when Kubernetes gave pod its machine, the time of its
-// PodScheduled condition, in whole seconds.
-func scheduledAt(pod *corev1.Pod) (time.Time, bool) {
+// PodScheduled condition, in whole seconds; zero while it has none.
+func scheduledAt(pod *corev1.Pod) time.Time {
 	for _, c := range pod.Status.Conditions {
-		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionTrue && !c.LastTransitionTime.IsZero() {
-			return c.LastTransitionTime.Time, true
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionTrue {
+			return c.LastTransitionTime.Time
 		}
 	}
-	return time.Time{}, false
+	return time.Time{}
 }

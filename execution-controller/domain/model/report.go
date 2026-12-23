@@ -3,6 +3,7 @@ package model
 import (
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 )
@@ -13,16 +14,13 @@ import (
 // accepted and waits for Job capacity or its Job, running once its main container
 // started, succeeded, failed or stopped once it ended and no pod of it can run
 // again; stopped is an attempt that was asked to stop and did not succeed
-// first, and carries no failure. JobCreatedAt, PodHasMachineAt, PodName and
-// MachineName are what AttemptFacts says of them.
+// first, and carries no failure. Telemetry is what the worker saw of the
+// attempt in Kubernetes.
 // A report is cumulative, so the last one stands for all before it.
 type Report struct {
 	Status           pkgmodel.AttemptStatus
 	QueuedAt         *time.Time
-	JobCreatedAt     *time.Time
-	PodHasMachineAt  *time.Time
-	PodName          string
-	MachineName      string
+	Telemetry        workerconn.Telemetry
 	StartedAt        *time.Time
 	FinishedAt       *time.Time
 	ExecutionSeconds *float64
@@ -68,9 +66,7 @@ func (d *Deployment) ReportOf(status pkgmodel.AttemptStatus, errorMessage string
 	f := d.facts
 	queued := d.createdAt
 	r := Report{
-		Status: status, QueuedAt: &queued, JobCreatedAt: f.JobCreatedAt, PodHasMachineAt: f.PodHasMachineAt,
-		PodName: f.PodName, MachineName: f.MachineName,
-		StartedAt: f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode,
+		Status: status, QueuedAt: &queued, Telemetry: f.Telemetry, StartedAt: f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode,
 		LogKey: f.LogKey, RunResultsKey: f.RunResultsKey, ParseCache: f.ParseCache, ParseCacheReason: f.ParseCacheReason,
 		DependentsCheck: f.DependentsCheck,
 	}

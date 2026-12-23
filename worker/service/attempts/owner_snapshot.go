@@ -37,6 +37,7 @@ func (o *Owner) Snapshot() []protocol.Outgoing {
 			listed.AcceptedIntent = 0
 		}
 		byAttempt[att] = []protocol.Outgoing{{Progress: &listed}, {Exit: &rec}}
+		u.told = u.facts
 	}
 	attempts := make([]string, 0, len(byAttempt))
 	for att := range byAttempt {

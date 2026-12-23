@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/google/uuid"
@@ -28,15 +29,15 @@ func TestReportOf_CarriesEveryFactSeenOfTheAttempt(t *testing.T) {
 	started, finished := accepted.Add(4*time.Second), accepted.Add(31*time.Second)
 	code := int32(137)
 	d := NewDeployment(command.DeployTask{TaskID: uuid.NewString()}, nil, accepted)
-	d.Observe(AttemptFacts{JobCreatedAt: &created, PodHasMachineAt: &placed, PodName: "job-1-x", MachineName: "machine-1",
-		StartedAt: &started, FinishedAt: &finished, ExitCode: &code, LogKey: "logs/k",
+	telemetry := workerconn.Telemetry{JobCreatedAt: &created, PodHasMachineAt: &placed, PodName: "job-1-x", MachineName: "machine-1"}
+	d.Observe(AttemptFacts{Telemetry: telemetry, StartedAt: &started, FinishedAt: &finished, ExitCode: &code, LogKey: "logs/k",
 		RunResultsKey: "results/k", ParseCache: "degraded", ParseCacheReason: "missing", Reason: pkgmodel.FailureReasonOOMKilled})
 
 	r := d.ReportOf(pkgmodel.AttemptStatusFailed, "OOMKilled")
 
 	secs := 27.0
-	assert.Equal(t, Report{Status: pkgmodel.AttemptStatusFailed, QueuedAt: &accepted, JobCreatedAt: &created, PodHasMachineAt: &placed,
-		PodName: "job-1-x", MachineName: "machine-1", StartedAt: &started, FinishedAt: &finished,
+	assert.Equal(t, Report{Status: pkgmodel.AttemptStatusFailed, QueuedAt: &accepted, Telemetry: telemetry,
+		StartedAt: &started, FinishedAt: &finished,
 		ExecutionSeconds: &secs, ExitCode: &code, FailureReason: pkgmodel.FailureReasonOOMKilled, ErrorMessage: "OOMKilled",
 		LogKey: "logs/k", RunResultsKey: "results/k", ParseCache: "degraded", ParseCacheReason: "missing"}, r)
 }

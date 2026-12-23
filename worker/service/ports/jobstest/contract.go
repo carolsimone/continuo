@@ -98,6 +98,8 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		assert.Equal(t, waiting.Pods[0].Name, placed.Pods[0].Name)
 		assert.Equal(t, "machine-1", placed.Pods[0].MachineName)
 		assert.WithinRange(t, placed.Pods[0].HasMachineAt, before, time.Now(), "the worker's own clock, not Kubernetes' whole second")
+		assert.WithinRange(t, placed.Pods[0].ScheduledAt, before.Truncate(time.Second), time.Now(), "Kubernetes' whole second")
+		assert.Zero(t, placed.Pods[0].ScheduledAt.Nanosecond())
 		live, err := c.ObserveLive(ctx, "job-1")
 		require.NoError(t, err)
 		assert.Equal(t, placed, live)

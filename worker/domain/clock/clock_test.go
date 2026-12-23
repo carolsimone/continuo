@@ -17,7 +17,7 @@ var dbTime = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 func exchange(sent time.Time, offset, out, held, back time.Duration) clock.Exchange {
 	received := sent.Add(out)
 	replied := received.Add(held)
-	return clock.Exchange{Sent: sent.Add(offset), Received: received, Replied: replied, Answered: replied.Add(back).Add(offset)}
+	return clock.Exchange{WorkerSent: sent.Add(offset), ServerReceived: received, ServerSent: replied, WorkerReceived: replied.Add(back).Add(offset)}
 }
 
 // The offset is the worker's clock minus the database's, with the time both
@@ -32,10 +32,10 @@ func TestAnExchangeGivesTheWorkersClockOffsetWithoutTheNetworksDelay(t *testing.
 	assert.False(t, g.Read().Off())
 
 	was, now := g.Note(clock.Exchange{
-		Sent:     dbTime.Add(100 * time.Millisecond),
-		Received: dbTime.Add(20 * time.Millisecond),
-		Replied:  dbTime.Add(7020 * time.Millisecond),
-		Answered: dbTime.Add(7140 * time.Millisecond),
+		WorkerSent:     dbTime.Add(100 * time.Millisecond),
+		ServerReceived: dbTime.Add(20 * time.Millisecond),
+		ServerSent:     dbTime.Add(7020 * time.Millisecond),
+		WorkerReceived: dbTime.Add(7140 * time.Millisecond),
 	})
 
 	assert.Equal(t, clock.Reading{}, was)
@@ -48,10 +48,10 @@ func TestAnExchangeGivesTheWorkersClockOffsetWithoutTheNetworksDelay(t *testing.
 func TestAnExchangeWithATimeMissingChangesNothing(t *testing.T) {
 	whole := exchange(dbTime, 15*time.Second, 0, 0, 0)
 	for name, broken := range map[string]clock.Exchange{
-		"sent":     {Received: whole.Received, Replied: whole.Replied, Answered: whole.Answered},
-		"received": {Sent: whole.Sent, Replied: whole.Replied, Answered: whole.Answered},
-		"replied":  {Sent: whole.Sent, Received: whole.Received, Answered: whole.Answered},
-		"answered": {Sent: whole.Sent, Received: whole.Received, Replied: whole.Replied},
+		"worker sent":     {ServerReceived: whole.ServerReceived, ServerSent: whole.ServerSent, WorkerReceived: whole.WorkerReceived},
+		"server received": {WorkerSent: whole.WorkerSent, ServerSent: whole.ServerSent, WorkerReceived: whole.WorkerReceived},
+		"server sent":     {WorkerSent: whole.WorkerSent, ServerReceived: whole.ServerReceived, WorkerReceived: whole.WorkerReceived},
+		"worker received": {WorkerSent: whole.WorkerSent, ServerReceived: whole.ServerReceived, ServerSent: whole.ServerSent},
 	} {
 		var g clock.Gauge
 		was, now := g.Note(broken)

@@ -33,7 +33,8 @@ import (
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
-// sendQueue is how many messages wait for the control stream's sender.
+// sendQueue is how many of the connector's own messages (heartbeats, check
+// results, certificate renewals) wait for the control stream's sender.
 const sendQueue = 64
 
 // clockOffsetReportStep is how far the measured clock offset must move from
@@ -549,26 +550,43 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 
 	// A sender goroutine makes every Send after Welcome, so a Send that blocks
 	// (an execution-controller that stopped reading) never keeps this loop
-	// from closing the stream at the silence limit; the deferred Close ends
-	// the blocked Send. It sends the worker's snapshot first, whole and in
-	// order, whatever its size: everything the attempts queue meanwhile goes
-	// after SnapshotDone. A message that finds the queue full is not queued: a
-	// heartbeat waits for the next interval, a renewal is asked again at the
-	// next interval, a progress is lost, and the attempt's next one or the next
-	// snapshot tells again what it told, and an exit record is sent again until
-	// it is stored.
+	// from closing the stream at the silence limit, which ends the blocked
+	// Send. It sends the worker's snapshot first, whole and in order, whatever
+	// its size: everything the attempts queue meanwhile goes after
+	// SnapshotDone. It takes a message from the attempts only to send it next,
+	// so while execution-controller reads slowly they wait in the attempts' own
+	// queue, which knows what found it full. A message of this loop that finds
+	// the loop's queue full is not queued: a heartbeat waits for the next
+	// interval, and a renewal is asked again at the next interval.
 	snapshot := c.attempts.Snapshot()
 	out := make(chan protocol.Outgoing, sendQueue)
 	sendErr := make(chan error, 1)
-	defer close(out)
+	sent := make(chan struct{})
+	defer func() {
+		// The sender ends before the next connection asks for its snapshot,
+		// which then tells what the sender took and could not send.
+		close(out)
+		stream.Close()
+		<-sent
+	}()
 	go func() {
+		defer close(sent)
 		for _, m := range snapshot {
 			if err := stream.Send(m); err != nil {
 				sendErr <- err
 				return
 			}
 		}
-		for m := range out {
+		for {
+			var m protocol.Outgoing
+			open := true
+			select {
+			case m, open = <-out:
+			case m = <-c.attempts.Out():
+			}
+			if !open {
+				return
+			}
 			if m.Heartbeat != nil {
 				// The heartbeat leaves now, however long it was queued.
 				m.Heartbeat.SentAt = c.now()
@@ -637,10 +655,6 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			tell(c.checks(c.clock.Read()))
 		case <-c.startUp.Changed():
 			tell(c.checks(c.clock.Read()))
-		case m := <-c.attempts.Out():
-			if !queue(m) {
-				c.logger.Warn("The send queue is full; a progress message is lost, and an exit record is sent again later")
-			}
 		case err := <-recvErr:
 			return true, fmt.Errorf("the control stream ended: %w", err)
 		case <-ticker.C:
@@ -848,7 +862,7 @@ func (c *Connector) takeCertificate(ctx context.Context, r *renewal, answer prot
 // worker at arrived, warns when the clock goes off (clock.Reading.Off) and
 // tells when it is back, and returns the worker's check results with it.
 func (c *Connector) noteClock(hb protocol.Heartbeat, arrived time.Time) protocol.CheckResults {
-	was, now := c.clock.Note(clock.Exchange{Sent: hb.WorkerSentAt, Received: hb.ReceivedAt, Replied: hb.SentAt, Answered: arrived})
+	was, now := c.clock.Note(clock.Exchange{WorkerSent: hb.WorkerSentAt, ServerReceived: hb.ReceivedAt, ServerSent: hb.SentAt, WorkerReceived: arrived})
 	if now.Known {
 		c.observer.ClockOffset(now.Offset)
 	}
