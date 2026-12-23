@@ -1,4 +1,4 @@
-Continuo {{ .Chart.AppVersion }} (chart {{ .Chart.Version }}) {{ if .Release.IsUpgrade }}upgraded{{ else }}installed{{ end }} as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+continuo {{ .Chart.AppVersion }} (chart {{ .Chart.Version }}) {{ if .Release.IsUpgrade }}upgraded{{ else }}installed{{ end }} as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
 
 {{- if eq (include "continuo.maintenance.enabled" .) "true" }}
 
@@ -538,7 +538,7 @@ Nothing restricts the agents' outbound traffic.
 {{- end }}
 
 ACCESS
-  Continuo UI: {{ .Values.auth.publicUrl }}
+  continuo UI: {{ .Values.auth.publicUrl }}
 {{- if not .Values.ingress.enabled }}
 
   No Ingress configured (ingress.enabled=false) — port-forward first:

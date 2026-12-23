@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Continuo behaves incorrectly.
+description: Something in continuo behaves incorrectly.
 labels: ["bug"]
 body:
   - type: markdown

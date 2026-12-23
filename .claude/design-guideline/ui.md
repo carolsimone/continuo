@@ -1,4 +1,4 @@
-# Continuo UI design guidelines
+# continuo UI design guidelines
 
 Forward-looking reference for any change in `ui/`. Describes the
 design system as it stands once the

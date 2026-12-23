@@ -1951,7 +1951,7 @@ expiry:
   idTokens: 1h
 staticClients:
   - id: continuo-ui
-    name: Continuo UI
+    name: continuo UI
     redirectURIs:
       - {{ printf "%s/auth/callback" ($root.Values.auth.publicUrl | trimSuffix "/") | quote }}
     secret: {{ .clientSecret | quote }}

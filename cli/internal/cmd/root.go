@@ -80,7 +80,7 @@ func newRootCommand(stdout, stderr io.Writer) *cobra.Command {
 
 	root := &cobra.Command{
 		Use:           "continuo",
-		Short:         "LLM-friendly CLI for Continuo",
+		Short:         "LLM-friendly CLI for continuo",
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}

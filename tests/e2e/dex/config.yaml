@@ -12,7 +12,7 @@ staticClients:
   - id: continuo-ui
     redirectURIs:
       - http://ui-auth:8090/auth/callback
-    name: Continuo UI (auth e2e)
+    name: continuo UI (auth e2e)
     secret: e2e-secret
 enablePasswordDB: true
 staticPasswords:

@@ -256,7 +256,7 @@ Integration tests run against the schema the Flyway migrations in `db/migration/
 catalog's Neo4j schema lives in code (`InitSchema`). A catalog test that needs Neo4j DDL, such as the startup migration's tests, runs against its own throwaway Neo4j started with testcontainers (`ownNeo4j` in `catalog/adapters/neo4j`). Every other catalog test runs against the docker-compose Neo4j, on the schema `InitSchema` builds.
 
 # Deployment
-Continuo deploys as a Helm chart; see `deploy/README.md` for install modes and values.
+continuo deploys as a Helm chart; see `deploy/README.md` for install modes and values.
 Provisioning the infrastructure a production install runs against, and obtaining cluster
 credentials for it, are managed outside this repository.
 

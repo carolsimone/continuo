@@ -11,7 +11,7 @@ fullnameOverride: ""
 imagePullSecrets: []
 
 global:
-  # Continuo-owned images resolve to:
+  # continuo's own images resolve to:
   #   <imageRegistry>/<imageRepositoryPrefix>/continuo-<name>:<imageTag>
   # imageRegistry may be "" for images side-loaded into the cluster
   # (then the ref is <imageRepositoryPrefix>/continuo-<name>:<imageTag>, by tag
