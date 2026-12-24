@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
@@ -25,8 +26,11 @@ import (
 // it gets. The worker has no such port yet, so no test holds this one to the
 // worker's behaviour.
 type telemetryPort struct {
-	t      testing.TB
-	server *httptest.Server
+	t   testing.TB
+	url string
+	// closedFor is how long the port takes no connection at first, as the port
+	// of a worker that restarts does.
+	closedFor time.Duration
 	// ahead is how far the port's clock is ahead of this machine's.
 	ahead time.Duration
 	// onTheWay is how long request number n, counted from 1, is on its way
@@ -65,8 +69,25 @@ func newTelemetryPort(t testing.TB, change ...func(*telemetryPort)) *telemetryPo
 	for _, c := range change {
 		c(port)
 	}
-	port.server = httptest.NewServer(http.HandlerFunc(port.serve))
-	t.Cleanup(port.server.Close)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(port.serve))
+	t.Cleanup(server.Close)
+	if port.closedFor == 0 {
+		server.Start()
+		port.url = server.URL
+		return port
+	}
+	closed := newClosedPort(t)
+	port.url = closed.url
+	opening := time.AfterFunc(port.closedFor, func() {
+		listener, err := closed.listen(128)
+		if !assert.NoError(t, err) {
+			return
+		}
+		_ = server.Listener.Close()
+		server.Listener = listener
+		server.Start()
+	})
+	t.Cleanup(func() { opening.Stop() })
 	return port
 }
 
@@ -109,7 +130,7 @@ func (port *telemetryPort) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // env asks mask for its telemetry process, which sends to the port.
-func (port *telemetryPort) env() string { return recipe.TelemetryURLEnv + "=" + port.server.URL }
+func (port *telemetryPort) env() string { return recipe.TelemetryURLEnv + "=" + port.url }
 
 // all returns the requests the port got so far.
 func (port *telemetryPort) all() []*sent {
@@ -174,6 +195,14 @@ func (s *sent) peak(t testing.TB) int64 {
 func (s *sent) cpuTime(t testing.TB) float64 {
 	t.Helper()
 	return s.metric(t, nodetelemetry.MetricContainerCPUTime).GetSum().GetDataPoints()[0].GetAsDouble()
+}
+
+// readAfter is how long after mask started the numbers of a request to the
+// metrics path were read.
+func (s *sent) readAfter(t testing.TB) time.Duration {
+	t.Helper()
+	point := s.metric(t, nodetelemetry.MetricMemoryPeak).GetGauge().GetDataPoints()[0]
+	return time.Duration(point.GetTimeUnixNano() - point.GetStartTimeUnixNano()) //nolint:gosec // G115: no attempt of a test lasts longer than a minute
 }
 
 // runtimeSpan is the one span of a request to the traces path.

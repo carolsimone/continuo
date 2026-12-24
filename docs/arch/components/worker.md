@@ -530,7 +530,7 @@ continuo-dbt's tests (`execution-controller/cmd/continuo-dbt`) run it on a seed 
 
 The main container of a task's Job has the pod token: a short-lived token that Kubernetes writes into the pod, made for a program there to prove to the worker which pod it runs in.
 `mask` and continuo-dbt read it, to keep it out of the log and the termination message (see "Masking").
-`mask`'s telemetry process sends it with each request, so the worker can tell which attempt the numbers are of, and no Job of the worker has such a process (see "The telemetry process" in `components/execution-controller.md`).
+`mask`'s telemetry process sends it with each request, so the worker can tell which attempt the numbers are of, and the worker asks for no such process (see "The telemetry process" in `components/execution-controller.md`).
 It is a token of the Job ServiceAccount whose audience is continuo's worker (`continuo-worker`, `podTokenAudience`), which no setting changes, so the Kubernetes API refuses it, and the Job's pod holds no token for that API.
 The worker gives the pod one projected volume, `continuo-pod-token` (`recipe.PodTokenVolume`), whose one source is that token (`withPodToken` in `adapters/k8sjobs/job.go`): the Job says which token its pod asks for and holds none.
 The main container alone mounts the volume, read-only, at `/continuo/pod-token`, so the token is the file `/continuo/pod-token/token` (`recipe.PodTokenFile`), readable by whichever user its image names.

@@ -3,8 +3,9 @@
 // masks every line of a command's output with a Writer, and continuo-dbt
 // (cmd/continuo-dbt) masks its termination message with Mask, so the two mask
 // alike. A Masker holds the values of the Secrets the worker mounts
-// (ReadSecretValues) and the extra patterns of CONTINUO_MASK_PATTERNS, which
-// each program reads with recipe.ParseMaskPatterns.
+// (ReadSecretValues), the pod token, which a List reads again while a command
+// runs, and the extra patterns of CONTINUO_MASK_PATTERNS, which each program
+// reads with recipe.ParseMaskPatterns.
 package masking
 
 import (
@@ -213,26 +214,26 @@ func (m *Masker) covering(text string, lead, cut int) (span, bool) {
 // next. An extra pattern is matched within each piece. Flush writes what is
 // left.
 type Writer struct {
-	out    io.Writer
-	source Source
-	limit  int
-	buf    []byte
+	out   io.Writer
+	list  *List
+	limit int
+	buf   []byte
 	// lead is how many bytes at the start of buf are known to be secret.
 	lead int
 }
 
-// NewWriter returns a Writer that writes to out what the masker of source
-// leaves, holding back at most limit bytes of a line, or twice the longest
-// secret form when that is more.
-func NewWriter(out io.Writer, source Source, limit int) *Writer {
-	return &Writer{out: out, source: source, limit: limit}
+// NewWriter returns a Writer that writes to out what list leaves unmasked,
+// holding back at most limit bytes of a line, or twice the longest secret form
+// when that is more.
+func NewWriter(out io.Writer, list *List, limit int) *Writer {
+	return &Writer{out: out, list: list, limit: limit}
 }
 
 // Write masks and writes every whole line of what it holds, and the pieces
-// of a line past the limit. It asks its source for the masker now that p has
-// arrived, so a value p holds is one the source could know.
+// of a line past the limit. It refreshes its list now that p has arrived, so a
+// pod token p holds is one the list knows.
 func (w *Writer) Write(p []byte) (int, error) {
-	m := w.source.Masker()
+	m := w.list.Refresh()
 	// A piece must hold the longest needle whole, beside a cut kept back.
 	limit := max(w.limit, 2*m.longestNeedle())
 	w.buf = append(w.buf, p...)
@@ -271,7 +272,7 @@ func (w *Writer) Flush() error {
 	if len(w.buf) == 0 {
 		return nil
 	}
-	return w.emit(w.source.Masker(), len(w.buf))
+	return w.emit(w.list.Refresh(), len(w.buf))
 }
 
 // emit writes the first n bytes it holds, masked by m.

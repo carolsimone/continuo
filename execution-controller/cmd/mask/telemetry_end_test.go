@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net"
 	"syscall"
 	"testing"
 	"time"
@@ -82,18 +81,16 @@ func TestMaskEndsWithTheCommandsExitCodeOnceTheWorkerTookTheLastSend(t *testing.
 // line of its own, after the command's output. Before that it says nothing.
 func TestMaskWaitsAtMostTwoSecondsForAWorkerThatDoesNotTakeTheLastSend(t *testing.T) {
 	t.Parallel()
-	refuses, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	require.NoError(t, refuses.Close())
 	for name, c := range map[string]struct {
 		change func(*telemetryPort)
 		url    string
 		reason string
 	}{
-		"it refuses the connection": {url: "http://" + refuses.Addr().String(), reason: "connection refused"},
+		// No program listens on port 1, and the kernel gives it to none.
+		"it refuses the connection": {url: "http://127.0.0.1:1", reason: "connection refused"},
 		"it never answers": {
 			change: func(port *telemetryPort) { port.status = func(s *sent) int { <-s.gone; return 200 } },
-			reason: "/v1/traces: no answer in time",
+			reason: nodetelemetry.PortTracesPath + ": no answer in time",
 		},
 		"it answers with an error": {
 			change: func(port *telemetryPort) { port.status = func(*sent) int { return 500 } },
@@ -143,27 +140,36 @@ func TestMaskWaitsAtMostTwoSecondsForAWorkerThatDoesNotTakeTheLastSend(t *testin
 // gets the last send, and mask ends then.
 func TestAWorkerThatComesBackGetsTheLastSend(t *testing.T) {
 	t.Parallel()
-	var back time.Time
-	p := newPod(t)
-	port := newTelemetryPort(t, func(port *telemetryPort) {
-		port.status = func(s *sent) int {
-			if !s.at.Before(back) {
+	const away = 1200 * time.Millisecond
+	for name, change := range map[string]func(*telemetryPort){
+		"it took no connection": func(port *telemetryPort) { port.closedFor = away },
+		"it answered with an error": func(port *telemetryPort) {
+			back := time.Now().Add(away)
+			port.status = func(s *sent) int {
+				if s.at.Before(back) {
+					return 503
+				}
 				return 200
 			}
-			return 503
-		}
-		back = time.Now().Add(1200 * time.Millisecond)
-	})
-	p.writeToken(podToken("one"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newPod(t)
+			p.writeToken(podToken("one"))
+			back := time.Now().Add(away)
+			port := newTelemetryPort(t, change)
 
-	r := p.start("exit 3", port.env())
+			r := p.start("exit 3", port.env())
 
-	assert.Equal(t, 3, r.wait())
-	assert.Empty(t, r.stderr.String())
-	last := port.lastSend()
-	assert.False(t, last.at.Before(back))
-	assert.Less(t, last.at.Sub(back), 500*time.Millisecond)
-	assert.Less(t, last.length(t), 800*time.Millisecond, "the span ends when the command did, not when the worker came back")
+			assert.Equal(t, 3, r.wait())
+			assert.Empty(t, r.stderr.String())
+			last := port.lastSend()
+			assert.False(t, last.at.Before(back))
+			assert.Less(t, last.at.Sub(back), 500*time.Millisecond)
+			assert.Less(t, last.length(t), 800*time.Millisecond, "the span ends when the command did, not when the worker came back")
+		})
+	}
 }
 
 // A signal that reaches every process of the container ends the node's

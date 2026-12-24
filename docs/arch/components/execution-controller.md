@@ -678,7 +678,8 @@ A team's image holds only its own dbt, its project and a user named by number; a
 **The telemetry process** (`execution-controller/cmd/internal/telemetry`).
 `mask` can start a second process of its own program beside the command, `mask node-telemetry <url> <when mask started>`, which sends the node telemetry that comes from inside the pod to the worker's telemetry port at `<url>` ("Node Telemetry Convention" in `04-component-ownership.md`).
 It does so only when `CONTINUO_NODE_TELEMETRY_URL` (`recipe.TelemetryURLEnv`) names that port.
-The worker sets the variable in no container, so no Job has a telemetry process, and it refuses a recipe that sets it (`recipe_unsupported`), since the process sends the pod token to the address it names.
+The worker sets the variable in no container, and it refuses a recipe that sets it (`recipe_unsupported`), since the process sends the pod token to the address it names.
+So a Job has a telemetry process only when the team's own image sets the variable, which lets that image do nothing new: its code can read the pod token itself.
 The process sends when `mask` started, which is when the main container started, when the command ended, and the container's CPU time, its memory now and the highest memory read so far, by the contract in `pkg/nodetelemetry/spans.yaml`.
 It reads the CPU time and the memory from the counters of cgroup v2 under `/sys/fs/cgroup` (`cmd/internal/cgroup`: `usage_usec` of `cpu.stat`, and `memory.current` less `inactive_file` of `memory.stat`).
 Where one of them is missing, as on a machine with cgroup v1, it sends no metrics, so the CPU time and the memory stay "not measured".

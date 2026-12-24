@@ -116,8 +116,8 @@ func TestTheRuntimeSpanEndsWhenTheCommandEndedNotItsOutput(t *testing.T) {
 	assert.Less(t, port.lastSend().length(t), time.Second)
 }
 
-// While the node runs, a second passes between two sends. The last send does
-// not wait for that.
+// While the node runs, a second passes between two sends, and the span of each
+// ends when it is sent. The last send does not wait for that second.
 func TestARunningNodeSendsOnceASecondAndTheLastSendGoesAtOnce(t *testing.T) {
 	t.Parallel()
 	p, port := newPod(t), newTelemetryPort(t)
@@ -136,11 +136,13 @@ func TestARunningNodeSendsOnceASecondAndTheLastSendGoesAtOnce(t *testing.T) {
 	assert.Greater(t, sends[2].at.Sub(sends[1].at), 900*time.Millisecond)
 	assert.Less(t, sends[3].at.Sub(sends[2].at), 900*time.Millisecond)
 	assert.True(t, sends[3].isLast(t))
+	assert.GreaterOrEqual(t, sends[1].length(t), time.Second)
+	assert.GreaterOrEqual(t, sends[2].length(t), 2*time.Second)
 }
 
-// Each send has the container's counters as they are then. The peak stays when
-// the memory falls, and the last send reads the counters once more when the
-// node has ended.
+// Each send has the container's counters as they are then, and says when it
+// read them. The peak stays when the memory falls, and the last send reads the
+// counters once more when the node has ended.
 func TestTheNumbersFollowTheCounters(t *testing.T) {
 	t.Parallel()
 	p, port := newPod(t), newTelemetryPort(t)
@@ -160,6 +162,7 @@ func TestTheNumbersFollowTheCounters(t *testing.T) {
 	assert.Equal(t, []int64{200 * mib, 600 * mib, 50 * mib}, []int64{first.workingSet(t), second.workingSet(t), last.workingSet(t)})
 	assert.Equal(t, []int64{200 * mib, 600 * mib, 600 * mib}, []int64{first.peak(t), second.peak(t), last.peak(t)})
 	assert.InDeltaSlice(t, []float64{1, 2, 9.75}, []float64{first.cpuTime(t), second.cpuTime(t), last.cpuTime(t)}, 1e-9)
+	assert.GreaterOrEqual(t, second.readAfter(t), time.Second)
 }
 
 // On a machine that uses cgroup v1 the files are not there. The worker still

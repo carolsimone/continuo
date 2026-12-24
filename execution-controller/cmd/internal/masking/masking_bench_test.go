@@ -3,6 +3,7 @@ package masking
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -26,7 +27,7 @@ func BenchmarkMaskOutput(b *testing.B) {
 	}
 	output := []byte(sb.String())
 	values := []string{"db.acme.internal", "5432", "continuo_dbt", "continuo_wh_service_1", "local-continuo_wh_service_1"}
-	m := New(values, []*regexp.Regexp{regexp.MustCompile(`tok-[0-9a-f]{32}`)})
+	list := NewList(values, []*regexp.Regexp{regexp.MustCompile(`tok-[0-9a-f]{32}`)}, filepath.Join(b.TempDir(), "no-pod-token"))
 	chunk := 32 << 10
 	b.Run("plain", func(b *testing.B) {
 		b.SetBytes(int64(len(output)))
@@ -39,7 +40,7 @@ func BenchmarkMaskOutput(b *testing.B) {
 	b.Run("masked", func(b *testing.B) {
 		b.SetBytes(int64(len(output)))
 		for b.Loop() {
-			w := NewWriter(io.Discard, m, LineLimit)
+			w := NewWriter(io.Discard, list, LineLimit)
 			for i := 0; i < len(output); i += chunk {
 				_, _ = w.Write(output[i:min(i+chunk, len(output))])
 			}

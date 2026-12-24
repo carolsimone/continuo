@@ -75,9 +75,8 @@ const MaskPatternsEnv = "CONTINUO_MASK_PATTERNS"
 
 // TelemetryURLEnv names the setting that asks mask for its telemetry process:
 // the address of the worker's telemetry port, such as http://worker:4318. The
-// process sends the pod token to that address, so the worker alone sets it,
-// and a recipe sets no value of that name. Without it mask starts no telemetry
-// process.
+// process sends the pod token to that address, so a recipe sets no value of
+// that name. Without it mask starts no telemetry process.
 const TelemetryURLEnv = "CONTINUO_NODE_TELEMETRY_URL"
 
 // CompileMaskPatterns compiles the extra masking patterns: Go regular

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"os"
@@ -37,8 +38,10 @@ type sender struct {
 func newSender(url string, started time.Time, tokenFile, cgroupRoot string) *sender {
 	s := &sender{
 		url: strings.TrimSuffix(url, "/"), tokenFile: tokenFile, cgroupRoot: cgroupRoot,
-		// The worker is in the pod's own cluster, so no proxy is asked.
-		transport: &http.Transport{DisableCompression: true},
+		// The worker is in the pod's own cluster, so no proxy is asked. A
+		// connection nobody answers would outlive the request it is for by
+		// minutes, so it has a limit of its own.
+		transport: &http.Transport{DisableCompression: true, DialContext: (&net.Dialer{Timeout: pace}).DialContext},
 		clock:     clock{origin: time.Now()},
 		attempt:   attempt{started: started, traceID: make([]byte, 16), spanID: make([]byte, 8)},
 	}
@@ -63,8 +66,7 @@ func (s *sender) send(ctx context.Context, exited time.Time) error {
 	if usage, err := cgroup.Read(s.cgroupRoot); err == nil {
 		refused = s.post(ctx, nodetelemetry.PortMetricsPath, token, s.attempt.metrics(usage, s.clock.now()))
 	}
-	offset, known := s.worker.Offset()
-	if err := s.post(ctx, nodetelemetry.PortTracesPath, token, s.attempt.spans(s.clock.now(), exited, offset, known)); err != nil {
+	if err := s.post(ctx, nodetelemetry.PortTracesPath, token, s.attempt.spans(s.clock.now(), exited, &s.worker)); err != nil {
 		return err
 	}
 	return refused

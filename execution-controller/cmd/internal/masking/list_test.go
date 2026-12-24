@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,16 +26,28 @@ func TestAListMasksItsValuesAndEveryTokenTheFileHasHeld(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "token")
 	list := NewList([]string{password}, []*regexp.Regexp{regexp.MustCompile(`tok-[0-9a-f]{6}`)}, file)
 	text := password + ", tok-12ab3f, first-pod-token, second-pod-token"
-	assert.Equal(t, "[MASKED], [MASKED], first-pod-token, second-pod-token", list.Masker().Mask(text), "no file yet")
+	assert.Equal(t, "[MASKED], [MASKED], first-pod-token, second-pod-token", list.Refresh().Mask(text), "no file yet")
 
 	writeToken(t, file, "first-pod-token")
-	assert.Equal(t, "[MASKED], [MASKED], [MASKED], second-pod-token", list.Masker().Mask(text))
+	assert.Equal(t, "[MASKED], [MASKED], [MASKED], second-pod-token", list.Refresh().Mask(text))
 
 	writeToken(t, file, "second-pod-token")
-	assert.Equal(t, "[MASKED], [MASKED], [MASKED], [MASKED]", list.Masker().Mask(text))
+	assert.Equal(t, "[MASKED], [MASKED], [MASKED], [MASKED]", list.Refresh().Mask(text))
 
 	require.NoError(t, os.Remove(file))
-	assert.Equal(t, "[MASKED], [MASKED], [MASKED], [MASKED]", list.Masker().Mask(text), "a token stays secret when its file is gone")
+	assert.Equal(t, "[MASKED], [MASKED], [MASKED], [MASKED]", list.Refresh().Mask(text), "a token stays secret when its file is gone")
+}
+
+// The list holds the token the pod starts with from the moment it is made, so
+// the token is masked also when Kubernetes replaces it before anything looks.
+func TestAListHoldsTheTokenItWasMadeWith(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "token")
+	writeToken(t, file, "first-pod-token")
+	list := NewList(nil, nil, file)
+
+	writeToken(t, file, "second-pod-token")
+
+	assert.Equal(t, "held [MASKED], now [MASKED]", list.Refresh().Mask("held first-pod-token, now second-pod-token"))
 }
 
 // A long line that a command prints in parts is written in pieces. A token
@@ -86,9 +99,15 @@ func TestTwoWritersOfOneListLeakNoTokenWhileItChanges(t *testing.T) {
 	for n := range 100 {
 		writeToken(t, file, fmt.Sprintf("pod-token-%04d", n))
 		// mask looks at the file far more often than Kubernetes replaces it.
-		list.Masker()
+		list.Refresh()
 	}
-	streams.Wait()
+	ended := make(chan struct{})
+	go func() { streams.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		require.FailNow(t, "the two writers did not end")
+	}
 	for i := range outs {
 		assert.Equal(t, strings.Repeat("it holds [MASKED]\n", 300), outs[i].String())
 	}

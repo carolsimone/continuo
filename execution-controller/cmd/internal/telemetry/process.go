@@ -87,14 +87,17 @@ func (p *Process) Wait(deadline time.Time) error {
 	if p.notStarted != nil {
 		return fmt.Errorf("the telemetry process did not start: %w", p.notStarted)
 	}
-	stop := time.AfterFunc(time.Until(deadline), func() { _ = p.cmd.Process.Kill() })
-	defer stop.Stop()
+	kill := time.AfterFunc(time.Until(deadline), func() { _ = p.cmd.Process.Kill() })
 	err := <-p.ended
+	inTime := kill.Stop()
 	if err == nil {
 		return nil
 	}
 	if reason := strings.TrimSpace(p.printed.String()); reason != "" {
 		return errors.New(reason)
+	}
+	if !inTime {
+		return errors.New("the telemetry process did not end in time")
 	}
 	return fmt.Errorf("the telemetry process ended early: %w", err)
 }

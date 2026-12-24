@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/pkg/nodetelemetry"
+	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
 // The tests of this file look at mask's processes through /proc.
@@ -55,7 +57,32 @@ func TestAHangingTelemetryProcessHoldsMaskForTwoSeconds(t *testing.T) {
 	assert.Equal(t, 3, r.wait())
 	assert.Greater(t, time.Since(touched), 1900*time.Millisecond)
 	assert.Less(t, time.Since(touched), 3*time.Second)
-	assert.Contains(t, r.stderr.String(), "the telemetry process ended early: signal: killed")
+	assert.Contains(t, r.stderr.String(), "the telemetry process did not end in time")
+}
+
+// A network policy can drop every packet to the worker. The process then gives
+// each connection up soon after its request, so they do not pile up while a
+// long attempt runs.
+func TestTheTelemetryProcessKeepsNoConnectionItGaveUp(t *testing.T) {
+	t.Parallel()
+	p, port := newPod(t), newClosedPort(t)
+	p.writeToken(podToken("one"))
+	p.writeCounters(cgroupForTest, time.Second, 2*mib, mib)
+	port.dropPackets()
+
+	r := p.start("touch running; "+untilFile("looked"), recipe.TelemetryURLEnv+"="+port.url)
+	r.waitForFile("running")
+	most := 0
+	for range 35 {
+		most = max(most, r.connections())
+		time.Sleep(100 * time.Millisecond)
+	}
+	p.touch("looked")
+
+	assert.Equal(t, 0, r.wait())
+	assert.Positive(t, most)
+	assert.LessOrEqual(t, most, 3)
+	assert.Contains(t, r.stderr.String(), "no answer in time")
 }
 
 // Without the address of the telemetry port mask starts no second process.
@@ -123,6 +150,38 @@ func (r *running) telemetryProcess() int {
 	children := r.children()
 	require.Contains(r.pod.t, children, "mask")
 	return children["mask"]
+}
+
+// dropPackets makes the port answer nothing at all to a new connection, as a
+// network policy does: nobody accepts the connections that wait, and the
+// kernel drops each one it has no place for.
+func (p *closedPort) dropPackets() {
+	p.t.Helper()
+	listener, err := p.listen(0)
+	require.NoError(p.t, err)
+	p.t.Cleanup(func() { _ = listener.Close() })
+	for range 100 {
+		waiting, err := net.DialTimeout("tcp", listener.Addr().String(), 200*time.Millisecond)
+		if err != nil {
+			return
+		}
+		p.t.Cleanup(func() { _ = waiting.Close() })
+	}
+	require.FailNow(p.t, "the port still takes connections")
+}
+
+// connections counts the network connections the telemetry process holds.
+func (r *running) connections() int {
+	r.pod.t.Helper()
+	files, err := filepath.Glob(filepath.Join("/proc", strconv.Itoa(r.telemetryProcess()), "fd", "*"))
+	require.NoError(r.pod.t, err)
+	n := 0
+	for _, file := range files {
+		if name, err := os.Readlink(file); err == nil && strings.HasPrefix(name, "socket:") {
+			n++
+		}
+	}
+	return n
 }
 
 // children are the processes mask started, by the names of their programs.

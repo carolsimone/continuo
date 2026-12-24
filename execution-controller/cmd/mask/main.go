@@ -145,7 +145,7 @@ func runMasked(argv []string, started time.Time) int {
 	// replaced it, so the list learns each one while nothing is printed too.
 	go func() {
 		for range time.Tick(tokenLook) {
-			list.Masker()
+			list.Refresh()
 		}
 	}()
 	stdout, err := newStream(os.Stdout, list)

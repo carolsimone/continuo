@@ -8,6 +8,7 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
 	"github.com/carolsimone/continuo/execution-controller/cmd/internal/cgroup"
+	"github.com/carolsimone/continuo/pkg/clockoffset"
 	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 )
 
@@ -47,9 +48,9 @@ func (a *attempt) metrics(usage cgroup.Usage, at time.Time) *metricspb.MetricsDa
 
 // spans is the message with the runtime span. The span ends at exited, when
 // the node's command ended, which makes it the last send's. While the command
-// runs, exited is zero and the span ends at now. offset is the worker's clock
-// less this machine's, when it is known.
-func (a *attempt) spans(now, exited time.Time, offset time.Duration, known bool) *tracepb.TracesData {
+// runs, exited is zero and the span ends at now. worker is the reading of the
+// worker's clock, which the span tells once there is one.
+func (a *attempt) spans(now, exited time.Time, worker *clockoffset.Estimate) *tracepb.TracesData {
 	last, end := !exited.IsZero(), now
 	if last {
 		end = exited
@@ -57,7 +58,7 @@ func (a *attempt) spans(now, exited time.Time, offset time.Duration, known bool)
 	attributes := []*commonpb.KeyValue{{
 		Key: nodetelemetry.AttrLastSend, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: last}},
 	}}
-	if known {
+	if offset, known := worker.Offset(); known {
 		attributes = append(attributes, &commonpb.KeyValue{
 			Key: nodetelemetry.AttrMachineClockOffset, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: offset.Seconds()}},
 		})

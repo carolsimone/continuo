@@ -52,8 +52,9 @@ func TestATokenReplacedBeforeTheCommandPrintedItIsMasked(t *testing.T) {
 	t.Parallel()
 	p := newPod(t)
 	p.writeToken(podToken("one"))
-	r := p.start(untilFile("refreshed") + `; held=$(cat pod-token/token); touch read; ` + untilFile("replaced") + `; echo "late $held"`)
+	r := p.start("touch running; " + untilFile("refreshed") + `; held=$(cat pod-token/token); touch read; ` + untilFile("replaced") + `; echo "late $held"`)
 
+	r.waitForFile("running")
 	p.writeToken(podToken("two"))
 	p.touch("refreshed")
 	r.waitForFile("read")
