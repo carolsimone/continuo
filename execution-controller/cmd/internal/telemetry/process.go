@@ -36,19 +36,28 @@ type Process struct {
 	end io.WriteCloser
 	// printed is what the process printed, which is why it failed.
 	printed head
-	// ended gets the error the process ended with, or nil.
-	ended chan error
+	// ended gets how the process ended.
+	ended chan ending
 	// notStarted is why the process did not start.
 	notStarted error
+}
+
+// ending is when a process ended, and the error it ended with, or nil.
+type ending struct {
+	at  time.Time
+	err error
 }
 
 // Start starts the telemetry process, which sends to the telemetry port at
 // url, for a container that mask was started in at started. When it cannot
 // start, the node's command runs all the same, and Wait says why.
 func Start(url string, started time.Time) *Process {
-	p := &Process{ended: make(chan error, 1)}
+	p := &Process{ended: make(chan ending, 1)}
 	if p.notStarted = p.start(url, started); p.notStarted == nil {
-		go func() { p.ended <- p.cmd.Wait() }()
+		go func() {
+			err := p.cmd.Wait()
+			p.ended <- ending{at: time.Now(), err: err}
+		}()
 	}
 	return p
 }
@@ -88,18 +97,20 @@ func (p *Process) Wait(deadline time.Time) error {
 		return fmt.Errorf("the telemetry process did not start: %w", p.notStarted)
 	}
 	kill := time.AfterFunc(time.Until(deadline), func() { _ = p.cmd.Process.Kill() })
-	err := <-p.ended
-	inTime := kill.Stop()
-	if err == nil {
+	defer kill.Stop()
+	end := <-p.ended
+	if end.err == nil {
 		return nil
 	}
 	if reason := strings.TrimSpace(p.printed.String()); reason != "" {
 		return errors.New(reason)
 	}
-	if !inTime {
+	// mask can wait for the command's output until the deadline before it asks
+	// here, so only the time tells who ended the process.
+	if end.at.After(deadline) {
 		return errors.New("the telemetry process did not end in time")
 	}
-	return fmt.Errorf("the telemetry process ended early: %w", err)
+	return fmt.Errorf("the telemetry process ended early: %w", end.err)
 }
 
 // headLimit is how much a head keeps.

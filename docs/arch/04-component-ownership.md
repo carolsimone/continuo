@@ -285,7 +285,7 @@ The same file is the page a tenant reads to use node telemetry export.
 The worker tells two moments of an attempt, "Job created" and "pod has a machine", with the names of its pod and machine, in the attempt's Progress messages and once more with its exit record ("Attempts" in `components/worker.md`, steps 4 and 9).
 execution-controller puts them into the attempt's reports on `task.status.updated:v1` (`streams.md`), which run-controller reads, keeping the four only in its copy of each report (`message_processing.payload`).
 `mask`, the program each node's command runs under, can start a telemetry process, which sends the moments the node's runtime starts and exits and the main container's CPU time and memory to the telemetry port ("The telemetry process" in `components/execution-controller.md`).
-The worker has no telemetry port and asks for no telemetry process, so no component sends or receives any other node telemetry: no query's time, no CPU and no memory.
+The worker has no telemetry port and asks for no telemetry process, so no component receives any other node telemetry: no query's time, no CPU and no memory.
 `pkg/nodetelemetry/cmd/gen-node-telemetry` writes the names to `pkg/nodetelemetry/names.gen.go` as Go constants, run by `go generate ./pkg/nodetelemetry/...`.
 It refuses a list with an entry that leaves a field out, with an attribute on a span or event its receiver does not get, or with a name OpenTelemetry gives to SQL text or a printed message, such as `db.query.text` and `db.query.summary`.
 It also refuses what it would otherwise leave out: a field it does not know and a second YAML document.

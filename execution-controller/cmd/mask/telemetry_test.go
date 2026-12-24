@@ -117,7 +117,8 @@ func TestTheRuntimeSpanEndsWhenTheCommandEndedNotItsOutput(t *testing.T) {
 }
 
 // While the node runs, a second passes between two sends, and the span of each
-// ends when it is sent. The last send does not wait for that second.
+// ends when it is sent. The last send does not wait for that second, and its
+// span ends when the command did.
 func TestARunningNodeSendsOnceASecondAndTheLastSendGoesAtOnce(t *testing.T) {
 	t.Parallel()
 	p, port := newPod(t), newTelemetryPort(t)
@@ -138,6 +139,7 @@ func TestARunningNodeSendsOnceASecondAndTheLastSendGoesAtOnce(t *testing.T) {
 	assert.True(t, sends[3].isLast(t))
 	assert.GreaterOrEqual(t, sends[1].length(t), time.Second)
 	assert.GreaterOrEqual(t, sends[2].length(t), 2*time.Second)
+	assert.Greater(t, sends[3].length(t), sends[2].length(t))
 }
 
 // Each send has the container's counters as they are then, and says when it

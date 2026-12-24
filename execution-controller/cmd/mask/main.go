@@ -23,9 +23,9 @@
 //
 // COMMAND can read the pod token too, in the main container of a task's Job
 // (recipe.PodTokenFile), so mask masks it the same way. Kubernetes writes a new
-// token into the file while the pod runs. mask reads the file each time
-// COMMAND prints, and once a second while it does not, and masks every token
-// the file has held.
+// token into the file while the pod runs. mask reads the file before it starts
+// COMMAND, each time COMMAND prints, and once a second while it prints nothing,
+// and masks every token the file has held.
 //
 // When CONTINUO_NODE_TELEMETRY_URL names the worker's telemetry port, mask
 // starts its telemetry process before COMMAND: `mask node-telemetry URL

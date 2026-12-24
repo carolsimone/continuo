@@ -139,7 +139,7 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 		"the extra masking patterns, which the worker sets": func(r *recipe.Recipe) {
 			r.Containers[0].Env = append(r.Containers[0].Env, recipe.EnvVar{Name: recipe.MaskPatternsEnv, Value: "[]"})
 		},
-		"the telemetry port's address, which the worker sets": func(r *recipe.Recipe) {
+		"the telemetry port's address": func(r *recipe.Recipe) {
 			r.Containers[0].Env = append(r.Containers[0].Env, recipe.EnvVar{Name: recipe.TelemetryURLEnv, Value: "http://elsewhere:4318"})
 		},
 		"a container named as the stage-out step": func(r *recipe.Recipe) {

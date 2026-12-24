@@ -679,16 +679,18 @@ A team's image holds only its own dbt, its project and a user named by number; a
 `mask` can start a second process of its own program beside the command, `mask node-telemetry <url> <when mask started>`, which sends the node telemetry that comes from inside the pod to the worker's telemetry port at `<url>` ("Node Telemetry Convention" in `04-component-ownership.md`).
 It does so only when `CONTINUO_NODE_TELEMETRY_URL` (`recipe.TelemetryURLEnv`) names that port.
 The worker sets the variable in no container, and it refuses a recipe that sets it (`recipe_unsupported`), since the process sends the pod token to the address it names.
-So a Job has a telemetry process only when the team's own image sets the variable, which lets that image do nothing new: its code can read the pod token itself.
+So a Job has a telemetry process only when the tenant's own side sets the variable: the team's image, or a Secret or a plain value the worker's settings map to a secret role of the container.
+That gives neither a new power, since the node's code can read the pod token itself.
 The process sends when `mask` started, which is when the main container started, when the command ended, and the container's CPU time, its memory now and the highest memory read so far, by the contract in `pkg/nodetelemetry/spans.yaml`.
 It reads the CPU time and the memory from the counters of cgroup v2 under `/sys/fs/cgroup` (`cmd/internal/cgroup`: `usage_usec` of `cpu.stat`, and `memory.current` less `inactive_file` of `memory.stat`).
 Where one of them is missing, as on a machine with cgroup v1, it sends no metrics, so the CPU time and the memory stay "not measured".
-It sends at most once a second, reads the pod token's file again for each send, and gives a request up after half a second without an answer.
+It sends at most once a second, reads the pod token's file again for each send, gives a request up after half a second without an answer, and gives a connection up that did not open within a second.
 A send the worker did not take is not repeated, since the next one has its numbers too.
 From the worker's two times in each answer it measures how far the worker's clock is off the machine's (`pkg/clockoffset`), and sends that offset with the moments.
 Once the command ended, `mask` tells the process when, and the process makes the last send at once and repeats it until the worker took it.
 `mask` waits for that at most 2 seconds after the command's end (`telemetry.EndWait`), the same 2 seconds in which it waits for a process the command started that still holds its output, and then kills the telemetry process.
-When the worker did not take the last send, `mask` prints one line that says why, `the worker did not take the last node telemetry`, after all the command printed.
+When the worker did not take the last send, `mask` prints one line, `the worker did not take the last node telemetry`, after all the command printed.
+Its `reason` is why the last send failed, or that the process did not start, ended early or did not end in time.
 The process gets no environment, so it holds none of the container's Secrets, it leaves SIGTERM, SIGINT, SIGHUP and SIGQUIT to the command, and it prints nothing while the command runs.
 Whatever happens to it, the command runs on, and its output and its exit status stay the same.
 

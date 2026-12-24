@@ -18,6 +18,10 @@ const (
 	// requestWait is how long one request waits for its answer. The two
 	// requests of a send fit into one pace.
 	requestWait = pace / 2
+	// connectWait is how long a connection may take to open. It goes on opening
+	// when the request it is for is given up, so without a limit they would pile
+	// up for minutes at a port that answers nothing.
+	connectWait = time.Second
 	// repeatPause is the pause before the last send is made again.
 	repeatPause = 100 * time.Millisecond
 	// lastWords is the part of EndWait in which the process says why the last

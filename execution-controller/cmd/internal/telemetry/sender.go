@@ -31,17 +31,15 @@ type sender struct {
 	tokenFile, cgroupRoot string
 	transport             *http.Transport
 	clock                 clock
-	worker                clockoffset.Estimate
+	workerClock           clockoffset.Estimate
 	attempt               attempt
 }
 
 func newSender(url string, started time.Time, tokenFile, cgroupRoot string) *sender {
 	s := &sender{
 		url: strings.TrimSuffix(url, "/"), tokenFile: tokenFile, cgroupRoot: cgroupRoot,
-		// The worker is in the pod's own cluster, so no proxy is asked. A
-		// connection nobody answers would outlive the request it is for by
-		// minutes, so it has a limit of its own.
-		transport: &http.Transport{DisableCompression: true, DialContext: (&net.Dialer{Timeout: pace}).DialContext},
+		// The worker is in the pod's own cluster, so no proxy is asked.
+		transport: &http.Transport{DisableCompression: true, DialContext: (&net.Dialer{Timeout: connectWait}).DialContext},
 		clock:     clock{origin: time.Now()},
 		attempt:   attempt{started: started, traceID: make([]byte, 16), spanID: make([]byte, 8)},
 	}
@@ -66,7 +64,7 @@ func (s *sender) send(ctx context.Context, exited time.Time) error {
 	if usage, err := cgroup.Read(s.cgroupRoot); err == nil {
 		refused = s.post(ctx, nodetelemetry.PortMetricsPath, token, s.attempt.metrics(usage, s.clock.now()))
 	}
-	if err := s.post(ctx, nodetelemetry.PortTracesPath, token, s.attempt.spans(s.clock.now(), exited, &s.worker)); err != nil {
+	if err := s.post(ctx, nodetelemetry.PortTracesPath, token, s.attempt.spans(s.clock.now(), exited, &s.workerClock)); err != nil {
 		return err
 	}
 	return refused
@@ -97,7 +95,7 @@ func (s *sender) post(ctx context.Context, path, token string, message proto.Mes
 	}
 	defer func() { _ = answer.Body.Close() }()
 	_, _ = io.CopyN(io.Discard, answer.Body, answerLimit)
-	s.worker.Note(clockoffset.Exchange{
+	s.workerClock.Note(clockoffset.Exchange{
 		Sent: sent, Received: headerTime(answer, nodetelemetry.PortReceivedAtHeader),
 		Answered: headerTime(answer, nodetelemetry.PortAnsweredAtHeader), Got: got,
 	})

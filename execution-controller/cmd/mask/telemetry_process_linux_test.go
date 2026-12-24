@@ -42,6 +42,25 @@ func TestAKilledTelemetryProcessLeavesTheNodeRunning(t *testing.T) {
 	assert.Contains(t, printed[0], "the telemetry process ended early: signal: killed")
 }
 
+// A process the command left behind can hold the output for all of the 2
+// seconds. mask then asks what ended the telemetry process only after them, and
+// still names what ended it before.
+func TestAKilledTelemetryProcessIsNotCalledLate(t *testing.T) {
+	t.Parallel()
+	p, port := newPod(t), newTelemetryPort(t)
+	p.writeToken(podToken("one"))
+
+	r := p.start("sleep 30 & "+untilFile("killed")+"; exit 3", port.env())
+	port.waitFor(1, nodetelemetry.PortTracesPath)
+	require.NoError(t, syscall.Kill(r.telemetryProcess(), syscall.SIGKILL))
+	p.touch("killed")
+	touched := time.Now()
+
+	assert.Equal(t, 3, r.wait())
+	assert.Greater(t, time.Since(touched), 1900*time.Millisecond)
+	assert.Contains(t, r.stderr.String(), "the telemetry process ended early: signal: killed")
+}
+
 // A telemetry process that hangs holds mask for the same 2 seconds.
 func TestAHangingTelemetryProcessHoldsMaskForTwoSeconds(t *testing.T) {
 	t.Parallel()
