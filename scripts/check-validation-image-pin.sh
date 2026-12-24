@@ -30,8 +30,9 @@
 # the base image of the python-node e2e fixture, and fails unless they are all
 # one identical string.
 #
-# Scope note: every hand-maintained location here only ever pins the
-# postgres engine (the default/e2e engine) as a bare `repo:tag` ref. The only
+# Scope note: every hand-maintained location here pins a bare `repo:tag` ref.
+# It is the one of the postgres engine (the default/e2e engine), except in the
+# guide on contracts, which writes `<engine>` for every engine. The only
 # place an operator can legitimately move to a `tag@sha256:digest` pin is
 # `deploy/continuo/values.yaml`'s `validation.imageTag` (see its comment).
 # REF_RE captures that optional `@...` suffix rather than stopping at the

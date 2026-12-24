@@ -71,8 +71,8 @@ func TestWithoutAFileOfTheRuntimeThereIsNoBreakdown(t *testing.T) {
 }
 
 // The Python runtime creates its file before it writes a span, so an empty file
-// says that the node has sent no query. A line that holds no span then shows that
-// the file is not the runtime's, and what it said before no longer counts.
+// says that the node has sent no query. A file with text but no whole span says
+// nothing, so what it said while it was empty no longer counts.
 func TestAFileThatTurnsOutToHoldNoSpansSaysNothing(t *testing.T) {
 	t.Parallel()
 	python := startPython(t)

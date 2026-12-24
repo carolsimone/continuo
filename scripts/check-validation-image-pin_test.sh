@@ -152,6 +152,13 @@ out="$(bash "$G" "$tmp/guide-drift" 2>&1)"; rc=$?
 assert "the guide's base image drifting is caught" "[ $rc -ne 0 ]"
 assert "the guide's drift names docs/contracts.md" "[[ \"\$out\" == *'docs/contracts.md'* ]]"
 
+# --- the guide on contracts names no base image -----------------------------
+write_fixture "$tmp/guide-missing" "v0.2.0"
+printf '2. **Build the image** and push it.\n' > "$tmp/guide-missing/docs/contracts.md"
+out="$(bash "$G" "$tmp/guide-missing" 2>&1)"; rc=$?
+assert "the guide losing its base image is caught" "[ $rc -ne 0 ]"
+assert "the guide's missing base image names docs/contracts.md" "[[ \"\$out\" == *'no image ref found for docs/contracts.md'* ]]"
+
 # --- the chart's rendered default drifts, not the literal pins ------------
 write_fixture "$tmp/chart-drift" "v0.2.0"
 sed -i.bak 's/v0.2.0/v0.3.0/' "$tmp/chart-drift/deploy/continuo/values.yaml"

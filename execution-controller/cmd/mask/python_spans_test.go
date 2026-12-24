@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
@@ -157,7 +158,9 @@ func TestThePlaceOfAQueryCountsTheOnesASendLeavesOut(t *testing.T) {
 
 	assert.Equal(t, want, last.positions(t))
 	assert.Equal(t, []string{"DELETE: 1 queries, 100ms", "INSERT: 300 queries, 9ms, 600 rows", "SELECT: 300 queries, 3ms, 300 rows"}, last.totals(t))
-	assert.Equal(t, 100*ms, last.split(t).warehouse.Round(10*µs))
+	warehouse := last.split(t).warehouse
+	require.NotNil(t, warehouse)
+	assert.Equal(t, 100*ms, warehouse.Round(10*µs))
 }
 
 // The worker refuses a request of more than 1 MiB, and with it all of the

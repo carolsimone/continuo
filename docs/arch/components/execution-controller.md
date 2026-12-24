@@ -728,7 +728,7 @@ The runtime takes the folder from the same variable, and writes one line when a 
 
 The process passes over every other span.
 The runtime creates the file before it sends a query, so an empty file says that it has sent none.
-A file with text but no whole span says nothing, and counts as none.
+A file with text but no whole span says nothing, as if there were no file.
 A query is in the file only once it has ended.
 So one that still waits counts neither as a query nor as warehouse time, and one that waits when the runtime exits is missing.
 The runtime writes when it sent the query on the machine's clock, and measures how long it took apart from that clock, so the process counts with the setting the clock had when the query was sent.
