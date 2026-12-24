@@ -757,7 +757,7 @@ func (v WorkerRefusal) IsValid() bool {
 	return false
 }
 
-// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file and clock keep the worker from taking work whenever they fail. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason.
+// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file and clock keep the worker from taking work whenever they fail. node_telemetry never keeps the worker from taking work. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason.
 // Values come from the vocabulary "worker_check" in contract.yaml, in
 // declaration order.
 type WorkerCheck string
@@ -783,6 +783,8 @@ const (
 	WorkerCheckPolicyFile WorkerCheck = "policy_file"
 	// WorkerCheckClock — the worker's clock is within 10 seconds of continuo's database clock, which execution-controller's heartbeat carries.
 	WorkerCheckClock WorkerCheck = "clock"
+	// WorkerCheckNodeTelemetry — the worker can take node telemetry from the pods of its Jobs - it can read the keys the cluster signs pod tokens with, and, while the network policy check runs, that check's Job, or a newer pod that sent something, reached the worker's telemetry port. While it fails, continuo shows less of what a node does, and the worker takes work as before.
+	WorkerCheckNodeTelemetry WorkerCheck = "node_telemetry"
 )
 
 // WorkerChecks returns every value in contract.yaml declaration order.
@@ -798,6 +800,7 @@ func WorkerChecks() []WorkerCheck {
 		WorkerCheckFileFolder,
 		WorkerCheckPolicyFile,
 		WorkerCheckClock,
+		WorkerCheckNodeTelemetry,
 	}
 }
 
@@ -823,6 +826,8 @@ func (v WorkerCheck) IsValid() bool {
 	case WorkerCheckPolicyFile:
 		return true
 	case WorkerCheckClock:
+		return true
+	case WorkerCheckNodeTelemetry:
 		return true
 	}
 	return false

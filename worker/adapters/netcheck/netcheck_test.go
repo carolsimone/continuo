@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/worker/adapters/netcheck"
+	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -60,7 +61,11 @@ func env(addr string) func(string) string {
 }
 
 // once tries each address one time, each dial waiting at most a second.
-var once = netcheck.Timing{Dial: time.Second}
+var once = netcheck.Timing{Dial: time.Second, AfterOthers: time.Second}
+
+// dropped is an address of 192.0.2.0/24, which is reserved for documentation:
+// nothing answers there.
+const dropped = "192.0.2.1:9"
 
 // openOnce returns the address of a listener that accepts one connection and
 // then stops listening, as a pod's network does that a network plugin polices
@@ -112,9 +117,9 @@ func lastLine(out string) string {
 	return lines[len(lines)-1]
 }
 
-func TestAPodThatReachesOnlyTheFilePortPasses(t *testing.T) {
+func TestAPodThatReachesOnlyTheFileAndTheTelemetryPortPasses(t *testing.T) {
 	var out bytes.Buffer
-	code := netcheck.Run(context.Background(), []string{open(t), closed(t)}, env(closed(t)), once, &out)
+	code := netcheck.Run(context.Background(), []string{open(t), open(t), closed(t)}, env(closed(t)), once, &out)
 
 	assert.Equal(t, 0, code, out.String())
 	assert.Contains(t, out.String(), "reached "+"127.0.0.1")
@@ -125,13 +130,13 @@ func TestAPodThatReachesTheAPIServerOrTheStatusPortFailsNamingIt(t *testing.T) {
 	file, apiServer, status := open(t), open(t), open(t)
 
 	var out bytes.Buffer
-	code := netcheck.Run(context.Background(), []string{file, closed(t)}, env(apiServer), once, &out)
+	code := netcheck.Run(context.Background(), []string{file, open(t), closed(t)}, env(apiServer), once, &out)
 	assert.Equal(t, 1, code)
 	assert.Equal(t, "a Job pod reached the Kubernetes API server at "+apiServer+": this cluster does not enforce network policies, "+
 		"the worker's namespace has no Job network policy, or a destination of the Job network policy holds that address", lastLine(out.String()))
 
 	out.Reset()
-	code = netcheck.Run(context.Background(), []string{file, status}, env(closed(t)), once, &out)
+	code = netcheck.Run(context.Background(), []string{file, open(t), status}, env(closed(t)), once, &out)
 	assert.Equal(t, 1, code)
 	assert.Contains(t, lastLine(out.String()), "a Job pod reached the worker's status port at "+status)
 }
@@ -141,8 +146,8 @@ func TestAPodThatReachesTheAPIServerOrTheStatusPortFailsNamingIt(t *testing.T) {
 // one the policy keeps it from.
 func TestAnAddressReachedOnlyBeforeThePolicyAppliesPasses(t *testing.T) {
 	var out bytes.Buffer
-	code := netcheck.Run(context.Background(), []string{open(t), openOnce(t)}, env(openOnce(t)),
-		netcheck.Timing{Dial: time.Second, Settle: 2 * time.Second, Every: 20 * time.Millisecond}, &out)
+	code := netcheck.Run(context.Background(), []string{open(t), open(t), openOnce(t)}, env(openOnce(t)),
+		netcheck.Timing{Dial: time.Second, Settle: 2 * time.Second, Every: 20 * time.Millisecond, AfterOthers: time.Second}, &out)
 
 	assert.Equal(t, 0, code, out.String())
 }
@@ -153,20 +158,20 @@ func TestAnAddressReachedUntilTheStepStopsTryingFails(t *testing.T) {
 	apiServer := open(t)
 	start := time.Now()
 	var out bytes.Buffer
-	code := netcheck.Run(context.Background(), []string{open(t), closed(t)}, env(apiServer),
-		netcheck.Timing{Dial: time.Second, Settle: 200 * time.Millisecond, Every: 20 * time.Millisecond}, &out)
+	code := netcheck.Run(context.Background(), []string{open(t), open(t), closed(t)}, env(apiServer),
+		netcheck.Timing{Dial: time.Second, Settle: 200 * time.Millisecond, Every: 20 * time.Millisecond, AfterOthers: time.Second}, &out)
 
 	assert.Equal(t, 1, code)
 	assert.GreaterOrEqual(t, time.Since(start), 200*time.Millisecond, "the step tries until it stops trying")
 	assert.Contains(t, lastLine(out.String()), "a Job pod reached the Kubernetes API server at "+apiServer)
 }
 
-// The worker's file port may open a moment after the check Job's pod starts:
-// the step tries it again until it connects.
-func TestAFilePortThatOpensLaterPasses(t *testing.T) {
+// The worker's two ports may open a moment after the check Job's pod starts:
+// the step tries them again until they connect.
+func TestPortsThatOpenLaterPass(t *testing.T) {
 	var out bytes.Buffer
-	code := netcheck.Run(context.Background(), []string{openLater(t, 100*time.Millisecond), closed(t)}, env(closed(t)),
-		netcheck.Timing{Dial: time.Second, Settle: 2 * time.Second, Every: 20 * time.Millisecond}, &out)
+	code := netcheck.Run(context.Background(), []string{openLater(t, 100*time.Millisecond), openLater(t, 100*time.Millisecond), closed(t)}, env(closed(t)),
+		netcheck.Timing{Dial: time.Second, Settle: 2 * time.Second, Every: 20 * time.Millisecond, AfterOthers: time.Second}, &out)
 
 	assert.Equal(t, 0, code, out.String())
 }
@@ -174,7 +179,7 @@ func TestAFilePortThatOpensLaterPasses(t *testing.T) {
 func TestAPodThatCannotReachTheFilePortFails(t *testing.T) {
 	file := closed(t)
 	var out bytes.Buffer
-	code := netcheck.Run(context.Background(), []string{file, closed(t)}, env(closed(t)), once, &out)
+	code := netcheck.Run(context.Background(), []string{file, open(t), closed(t)}, env(closed(t)), once, &out)
 
 	assert.Equal(t, 1, code)
 	assert.Contains(t, lastLine(out.String()), "a Job pod cannot reach the worker's file port at "+file+" (")
@@ -183,22 +188,20 @@ func TestAPodThatCannotReachTheFilePortFails(t *testing.T) {
 
 func TestAPodThatNamesNoAPIServerFails(t *testing.T) {
 	var out bytes.Buffer
-	code := netcheck.Run(context.Background(), []string{open(t), closed(t)}, func(string) string { return "" }, once, &out)
+	code := netcheck.Run(context.Background(), []string{open(t), open(t), closed(t)}, func(string) string { return "" }, once, &out)
 
 	assert.Equal(t, 1, code)
 	assert.Contains(t, lastLine(out.String()), "names no Kubernetes API server (KUBERNETES_SERVICE_HOST")
 }
 
-// A dial the network drops never answers: the timeout ends it, and the three
+// A dial the network drops never answers: the timeout ends it, and the four
 // dials run at once, so with an address that never answers in two of them the
 // step still ends within about one timeout (where the network refuses the
 // documentation range at once, it ends sooner).
 func TestEachDialIsBoundedByTheTimeoutAndAllRunAtOnce(t *testing.T) {
-	// 192.0.2.0/24 is reserved for documentation: nothing answers there.
-	dropped := net.JoinHostPort("192.0.2.1", "9")
 	start := time.Now()
 	var out bytes.Buffer
-	code := netcheck.Run(context.Background(), []string{open(t), dropped}, env(dropped), netcheck.Timing{Dial: 300 * time.Millisecond}, &out)
+	code := netcheck.Run(context.Background(), []string{open(t), open(t), dropped}, env(dropped), netcheck.Timing{Dial: 300 * time.Millisecond, AfterOthers: time.Second}, &out)
 
 	assert.Equal(t, 0, code, out.String())
 	assert.Less(t, time.Since(start), 2*time.Second)
@@ -211,14 +214,66 @@ func TestAnIPv6APIServerAddressIsBracketed(t *testing.T) {
 	getenv := func(name string) string {
 		return map[string]string{"KUBERNETES_SERVICE_HOST": "::1", "KUBERNETES_SERVICE_PORT": port}[name]
 	}
-	code := netcheck.Run(context.Background(), []string{open(t), closed(t)}, getenv, once, &out)
+	code := netcheck.Run(context.Background(), []string{open(t), open(t), closed(t)}, getenv, once, &out)
 
 	assert.Equal(t, 0, code, out.String())
 	assert.Contains(t, out.String(), "[::1]:1")
 }
 
-func TestTheStepTakesTheFileAndTheStatusAddress(t *testing.T) {
+func TestTheStepTakesTheWorkersThreeAddresses(t *testing.T) {
 	var out bytes.Buffer
-	assert.Equal(t, 2, netcheck.Run(context.Background(), []string{"worker.analytics.svc:8099"}, env(closed(t)), once, &out))
-	assert.Contains(t, out.String(), "check-network takes the worker's file address and its status address")
+	assert.Equal(t, 2, netcheck.Run(context.Background(), []string{"worker.analytics.svc:8099", "10.244.0.5:8097"}, env(closed(t)), once, &out))
+	assert.Contains(t, out.String(), "check-network takes the worker's file address, its telemetry address and its status address")
+}
+
+// A Job runs without the telemetry port, so the step tells that problem apart
+// from the others by its exit code.
+func TestAPodThatCannotReachTheTelemetryPortAloneEndsWithACodeOfItsOwn(t *testing.T) {
+	telemetry := closed(t)
+	var out bytes.Buffer
+	code := netcheck.Run(context.Background(), []string{open(t), telemetry, closed(t)}, env(closed(t)), once, &out)
+
+	assert.Equal(t, 3, code)
+	assert.Contains(t, lastLine(out.String()), "a Job pod cannot reach the worker's telemetry port at "+telemetry+" (")
+	assert.Contains(t, lastLine(out.String()), "refused")
+}
+
+// With another problem beside it, the verdict on the others stays the last line,
+// and the worker still reads both.
+func TestAnotherProblemIsPrintedAfterTheTelemetryPorts(t *testing.T) {
+	file, telemetry := closed(t), closed(t)
+	var out bytes.Buffer
+	code := netcheck.Run(context.Background(), []string{file, telemetry, closed(t)}, env(closed(t)), once, &out)
+
+	require.Equal(t, 1, code)
+	assert.Contains(t, lastLine(out.String()), "a Job pod cannot reach the worker's file port at "+file)
+	outcome := checks.JobOutcome{Containers: []checks.ContainerOutcome{{Name: "network", Ended: true, ExitCode: 1, Message: out.String()}}}
+	problem, tried := checks.TelemetryPortProblem(outcome)
+	assert.True(t, tried)
+	assert.Contains(t, problem, "a Job pod cannot reach the worker's telemetry port at "+telemetry)
+}
+
+// The worker takes no work until the step ended, and a Job runs without the
+// telemetry port. So a port that gives no answer holds the step no longer than
+// AfterOthers past the moment the other addresses are as they must be.
+func TestASilentTelemetryPortHardlyHoldsTheStep(t *testing.T) {
+	var out bytes.Buffer
+	start := time.Now()
+	code := netcheck.Run(context.Background(), []string{open(t), dropped, closed(t)}, env(closed(t)),
+		netcheck.Timing{Dial: 5 * time.Second, Settle: 20 * time.Second, Every: 10 * time.Millisecond, AfterOthers: 200 * time.Millisecond}, &out)
+
+	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.Equal(t, 3, code)
+	assert.Contains(t, lastLine(out.String()), "a Job pod cannot reach the worker's telemetry port at "+dropped+" (")
+}
+
+// The end of the tries can cut one short. The step then names what the last whole
+// try met, which says more to a person than that there was no answer yet.
+func TestATryCutShortDoesNotHideWhatTheOneBeforeMet(t *testing.T) {
+	var out bytes.Buffer
+	code := netcheck.Run(context.Background(), []string{open(t), closed(t), closed(t)}, env(closed(t)),
+		netcheck.Timing{Dial: time.Second, Settle: 5 * time.Second, Every: time.Nanosecond, AfterOthers: 50 * time.Millisecond}, &out)
+
+	assert.Equal(t, 3, code)
+	assert.Contains(t, lastLine(out.String()), "refused")
 }

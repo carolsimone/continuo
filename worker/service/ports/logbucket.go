@@ -130,10 +130,11 @@ type FullLog struct {
 	Printed attempt.Printed
 }
 
-// Check is a check whose failure makes the worker not ready whenever it
-// fails, the check of the customer's bucket (log_bucket) or of the worker's
-// file folder (file_folder): the worker refuses every new Run as not_ready,
-// naming the check and the problem.
+// Check is a check that runs again and again beside the start-up checks. The
+// check of the customer's bucket (log_bucket) and the one of the worker's file
+// folder (file_folder) make the worker not ready whenever they fail: it refuses
+// every new Run as not_ready, naming the check and the problem. The node
+// telemetry check (node_telemetry) never does.
 type Check interface {
 	// Result is the check's last result.
 	Result() checks.Result

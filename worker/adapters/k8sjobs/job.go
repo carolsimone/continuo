@@ -22,6 +22,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -125,12 +126,6 @@ func jobTTL(s Settings) int32 {
 
 // nonrootUID is the user continuo's own images run as.
 const nonrootUID = int64(65532)
-
-// podTokenAudience is the audience of the pod token: continuo's worker alone,
-// so the Kubernetes API refuses the token. The chart's admission policy admits
-// a projected volume for this audience and no other
-// (continuo.objects.workerAdmissionPolicy).
-const podTokenAudience = "continuo-worker" //nolint:gosec // G101: whom the token is for, no credential
 
 // podTokenLifetime is how long a pod token lasts. The kubelet writes a new one
 // into the pod once 80% of that time has passed.
@@ -243,7 +238,7 @@ func withPodToken(spec *corev1.PodSpec, main *corev1.Container) {
 	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: recipe.PodTokenVolume, VolumeSource: corev1.VolumeSource{
 		Projected: &corev1.ProjectedVolumeSource{DefaultMode: &readable, Sources: []corev1.VolumeProjection{
 			{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-				Audience: podTokenAudience, ExpirationSeconds: &seconds, Path: path.Base(recipe.PodTokenFile)}}}}}})
+				Audience: telemetry.TokenAudience, ExpirationSeconds: &seconds, Path: path.Base(recipe.PodTokenFile)}}}}}})
 	main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{
 		Name: recipe.PodTokenVolume, MountPath: path.Dir(recipe.PodTokenFile), ReadOnly: true})
 }

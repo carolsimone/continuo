@@ -13,11 +13,11 @@ Both charts render the worker's objects from one library chart, `continuo-lib` (
 In the release's namespace:
 
 - The Deployment `worker`: one replica, `Recreate`, its image named by digest in the published chart. Its ServiceAccount `worker` and its Role reach exactly its two Secrets, by name, its policy and settings ConfigMaps, by name, the Jobs it runs, their pods and the pods' logs, and the namespace's ResourceQuotas.
-- The Service `worker`, the worker's file port, which only the pods of its Jobs reach.
+- The Service `worker`, with the worker's file port and its telemetry port, which only the pods of its Jobs reach.
 - The Secret `<release>-worker-registration` with your registration token and the worker certificate authority (unless you name your own), and the empty Secret `<release>-worker-identity`, where the worker keeps its own key and certificate.
 - The ConfigMaps `<release>-worker-policy` (your policy file, `worker.policy`), `<release>-worker-settings` (the pause switch, `worker.paused`) and `<release>-worker-config` (the worker's other settings).
 - The Job ServiceAccount (`worker.jobServiceAccount`, `continuo-job`), which every Job pod runs under, with no permission and no token for the Kubernetes API mounted. The main container of a task's Job has the pod token, a token for the worker alone.
-- With `networkPolicy.enabled` (the default), the Job network policy: the pods of the worker's Jobs reach only the cluster's DNS, the worker's file port and `networkPolicy.jobs.destinations`, never the Kubernetes API server or a cloud metadata address ([JOB-NETWORK.md](../JOB-NETWORK.md)). The worker takes no work until its network policy check proves that the cluster enforces it.
+- With `networkPolicy.enabled` (the default), the Job network policy: the pods of the worker's Jobs reach only the cluster's DNS, the worker's file and telemetry ports and `networkPolicy.jobs.destinations`, never the Kubernetes API server or a cloud metadata address ([JOB-NETWORK.md](../JOB-NETWORK.md)). The worker takes no work until its network policy check proves that the cluster enforces it.
 - On Kubernetes 1.30 or later, the worker's admission policy and its binding, both cluster-wide (`<release>-worker-jobs.<namespace>`): Kubernetes refuses every Job of the namespace that breaks the worker's rules, whoever creates it (`worker.admissionPolicy.mode`).
 
 ## Before you install

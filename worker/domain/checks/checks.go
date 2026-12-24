@@ -9,8 +9,9 @@
 // (Board.Proven); after that a failed one is reported and the worker keeps
 // taking work. The customer's pause, the customer's bucket, the file folder,
 // the policy file and the clock keep the worker from taking work whenever
-// they fail. A start-up check the worker's settings switch off (Off) never
-// runs and never keeps it from work.
+// they fail. The node telemetry check never keeps it from work. A start-up check
+// the worker's settings switch off (Off) never runs and never keeps it from work
+// either.
 package checks
 
 import (
@@ -205,8 +206,9 @@ type Report struct {
 // Judge returns the report of the start-up checks of board beside others, the
 // results of the checks that keep the worker from taking work whenever they
 // fail (the pause, the customer's bucket, the file folder, the policy file and
-// the clock): its blocker is the one Blocker names, and Results lists every
-// result in vocabulary order.
+// the clock) and of the node telemetry check, which never keeps it from work:
+// its blocker is the one Blocker names, and Results lists every result in
+// vocabulary order.
 func Judge(board Board, others ...Result) Report {
 	all := append(board.Results(), others...)
 	ordered := make([]Result, 0, len(all))
@@ -224,10 +226,12 @@ func Judge(board Board, others ...Result) Report {
 // Blocker returns the first check, in vocabulary order, that keeps the worker
 // from taking work, and false while none does: a failed start-up check of
 // board while board is not proven, or a failed check among others; a check
-// that is off never does. It allocates nothing, as the attempt owner judges
-// every Run with it.
+// that is off never does, and neither does the node telemetry check. It
+// allocates nothing, as the attempt owner judges every Run with it.
 func Blocker(board Board, others ...Result) (Result, bool) {
-	blocks := func(r Result) bool { return r.Failed() && (!board.proven || !StartUp(r.Check)) }
+	blocks := func(r Result) bool {
+		return r.Failed() && r.Check != model.WorkerCheckNodeTelemetry && (!board.proven || !StartUp(r.Check))
+	}
 	for _, c := range model.WorkerChecks() {
 		if r, ok := board.results[c]; ok && blocks(r) {
 			return r, true

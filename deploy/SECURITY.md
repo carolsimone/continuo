@@ -25,7 +25,9 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   mounts no token, and no Job pod mounts one for the Kubernetes API. The main
   container of a task's Job has the pod token instead: Kubernetes writes it
   for continuo's worker alone, it names that one pod and lasts an hour, and
-  the Kubernetes API refuses it. A team's code in that container can read it,
+  the Kubernetes API refuses it. The worker's telemetry port takes a request
+  only with the pod token of a live pod of one of its own Jobs, which it checks
+  against the public keys of its cluster. A team's code in that container can read it,
   and continuo's `mask` program writes `[MASKED]` in its place when that code
   prints it. Every container carries
   Kubernetes' Restricted settings (`runAsNonRoot`, `seccompProfile:
@@ -44,7 +46,8 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   policies for them, or disable the policies.
 - **The Job network policy.** A Job pod, which runs a team's code with a
   warehouse login, may connect only to the cluster's DNS, the worker's file
-  port, the bundled Postgres and the destinations `networkPolicy.jobs` lists;
+  and telemetry ports, the bundled Postgres and the destinations
+  `networkPolicy.jobs` lists;
   never to the Kubernetes API server or a cloud metadata address, which the
   chart cuts out of every range it admits. The worker proves at start-up that
   the cluster enforces it, and that the policy is there (its network policy

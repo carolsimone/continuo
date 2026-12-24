@@ -29,7 +29,7 @@ def policy(name, selector_key, egress):
 
 DNS = {"to": [{"namespaceSelector": {}}, {"ipBlock": {"cidr": "169.254.0.0/16"}}],
        "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]}
-FILES = {"to": [{"podSelector": {"matchLabels": {INSTANCE: "continuo", NAME: "worker"}}}], "ports": [{"protocol": "TCP", "port": 8099}]}
+FILES = {"to": [{"podSelector": {"matchLabels": {INSTANCE: "continuo", NAME: "worker"}}}], "ports": [{"protocol": "TCP", "port": 8099}, {"protocol": "TCP", "port": 8101}]}
 POSTGRES = {"to": [{"podSelector": {"matchLabels": {INSTANCE: "continuo", NAME: "postgresql"}}}],
             "ports": [{"protocol": "TCP", "port": 5432}]}
 
@@ -48,7 +48,8 @@ def render(job_egress, check_egress=None, network_policy="on"):
     the worker's Jobs (continuo.dev/worker), check_egress for those of its
     check Jobs (continuo.dev/worker-check)."""
     docs = [
-        workload("worker", {"WORKER_JOB_NETWORK_POLICY": network_policy, "WORKER_FILE_PORT": "8099", "HTTP_PORT": "8097"}),
+        workload("worker", {"WORKER_JOB_NETWORK_POLICY": network_policy, "WORKER_FILE_PORT": "8099",
+                            "WORKER_TELEMETRY_PORT": "8101", "HTTP_PORT": "8097"}),
         workload("postgresql"), workload("redis"), workload("ui"),
         {"kind": "ConfigMap", "metadata": {"name": "continuo-config"}, "data": {"METRICS_PORT": "9464"}},
     ]
@@ -79,6 +80,20 @@ class JobPodsTest(unittest.TestCase):
     def test_a_wide_range_that_keeps_the_api_servers_address_fails(self):
         got = failures(render([DNS, FILES, POSTGRES, https()]), WIDE)
         self.assertTrue(any("-> 172.18.0.2:443 is allowed, want refused" in f for f in got), got)
+
+    def test_a_job_pod_that_cannot_reach_the_workers_telemetry_port_fails(self):
+        files_alone = {**FILES, "ports": [{"protocol": "TCP", "port": 8099}]}
+        got = failures(render([DNS, files_alone, POSTGRES]))
+        self.assertTrue(any("-> worker:8101 is refused, want allowed" in f for f in got), got)
+
+    def test_a_worker_that_admits_no_job_pod_to_its_telemetry_port_fails(self):
+        admits = policy("continuo-allow-worker-files", "app.kubernetes.io/name", [])
+        admits["spec"] = {"podSelector": {"matchLabels": {INSTANCE: "continuo", NAME: "worker"}}, "policyTypes": ["Ingress"],
+                          "ingress": [{"from": [{"podSelector": {"matchExpressions": [
+                              {"key": "continuo.dev/job-network", "operator": "Exists"}]}}], "ports": [{"port": 8099}]}]}
+        got = failures(render([DNS, FILES, POSTGRES]) + [admits])
+        self.assertTrue(any("-> worker:8101 is refused, want admitted" in f and "telemetry port" in f for f in got), got)
+        self.assertFalse(any("-> worker:8099" in f for f in got), got)
 
     def test_a_job_pod_that_reaches_the_workers_status_port_fails(self):
         status = {"to": [{"podSelector": {"matchLabels": {INSTANCE: "continuo", NAME: "worker"}}}]}

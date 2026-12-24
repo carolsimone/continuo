@@ -699,9 +699,10 @@ worker:
   # step, which hands them to the worker; both run the worker's image. The
   # worker asks execution-controller for each input and keeps one copy of an
   # input that never changes, so the pods of one release cause one download.
-  # Its file port (8099, or 8100 when metrics.port is 8099) is on the Service
-  # worker; with networkPolicy.enabled only the pods of the worker's Jobs
-  # reach it.
+  # Its file port (8099, or 8100 when metrics.port is 8099) and its telemetry
+  # port (8101, or 8102 when metrics.port is 8101), which takes the node
+  # telemetry of the Jobs' pods, are on the Service worker; with
+  # networkPolicy.enabled only the pods of the worker's Jobs reach them.
   files:
     # How many bytes the copies of the inputs that never change may take in
     # the worker's file folder, from 67108864 (64 MiB) to 1099511627776 (1 TiB); the
@@ -1217,13 +1218,16 @@ networkPolicy:
   # network plugin.
   enabled: true
   # The Job network policy: the pods of the worker's Jobs, and of its check
-  # Jobs, may connect only to the cluster's DNS, the worker's file port, the
-  # bundled Postgres (with postgresql.enabled) and the destinations below.
+  # Jobs, may connect only to the cluster's DNS, the worker's file and telemetry
+  # ports, the bundled Postgres (with postgresql.enabled) and the destinations
+  # below.
   # Every other connection is dropped, the Kubernetes API server's and the
   # cloud metadata address's among them. At start-up the worker's network
   # policy check (worker_check network_policy) runs a Job pod that must reach
   # the worker's file port and must not reach the API server or the worker's
-  # status port, and the worker takes no work until it passes. The chart tells
+  # status port, and the worker takes no work until it passes. The same pod
+  # tries the telemetry port: a pod that cannot reach it fails the check
+  # node_telemetry, which never keeps the worker from work. The chart tells
   # the worker the policy is installed as WORKER_JOB_NETWORK_POLICY.
   # deploy/JOB-NETWORK.md explains what a Job pod reaches and how to list it.
   jobs:

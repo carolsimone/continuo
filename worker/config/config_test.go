@@ -33,6 +33,7 @@ func setRequired(t *testing.T) {
 	t.Setenv("WORKER_JOB_CAPACITY", "")
 	t.Setenv("WORKER_IMAGE", "ghcr.io/carolsimone/worker@sha256:77a1")
 	t.Setenv("WORKER_FILE_URL", "http://worker.continuo.svc:8099")
+	t.Setenv("WORKER_TELEMETRY_URL", "http://worker.continuo.svc:8101")
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v0.30.0@sha256:2c41")
 	t.Setenv("CONTINUO_IMAGES", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.19.0@sha256:9d07")
 	t.Setenv("WORKER_ALLOWED_IMAGES", "ghcr.io/carolsimone,acme")
@@ -49,7 +50,7 @@ func setRequired(t *testing.T) {
 		"AWS_ACCESS_KEY_ID_FILE", "AWS_SECRET_ACCESS_KEY_FILE"} {
 		t.Setenv(key, "")
 	}
-	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS", "WORKER_MASK_PATTERNS"} {
+	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_TELEMETRY_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS", "WORKER_MASK_PATTERNS"} {
 		t.Setenv(key, "")
 	}
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "WORKER_KUBE_CLIENT_QPS", "WORKER_KUBE_CLIENT_BURST"} {
@@ -71,6 +72,8 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "8099", cfg.FilePort)
 	assert.Equal(t, "http://worker.continuo.svc:8099", cfg.FileURL)
 	assert.Equal(t, "worker.continuo.svc:8099", cfg.FileAddress(), "the network policy check dials the file port at the URL's host:port")
+	assert.Equal(t, "8101", cfg.TelemetryPort)
+	assert.Equal(t, "worker.continuo.svc:8101", cfg.TelemetryAddress(), "the network policy check dials the telemetry port at the URL's host:port")
 	assert.Equal(t, "/worker-files", cfg.FileDir)
 	assert.Equal(t, int64(2<<30), cfg.FileCacheBytes)
 	assert.Equal(t, int64(1<<30), cfg.FileBufferBytes)
@@ -368,6 +371,34 @@ func TestLoad_RefusesAKubernetesClientRateLimitItCannotUse(t *testing.T) {
 			require.Len(t, v.Missing(), 1)
 			assert.True(t, strings.HasPrefix(v.Missing()[0], tc.refused+" "), "%q names %s", v.Missing()[0], tc.refused)
 		})
+	}
+}
+
+func TestLoad_ReadsTheTelemetryPortSettings(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WORKER_TELEMETRY_PORT", "9001")
+	t.Setenv("WORKER_TELEMETRY_URL", "http://10.96.0.12:9001/")
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	assert.Empty(t, v.Missing())
+	assert.Equal(t, []string{"9001", "http://10.96.0.12:9001", "10.96.0.12:9001"}, []string{cfg.TelemetryPort, cfg.TelemetryURL, cfg.TelemetryAddress()})
+}
+
+func TestLoad_RefusesTelemetryPortSettingsTheWorkerCannotUse(t *testing.T) {
+	for key, values := range map[string][]string{
+		"WORKER_TELEMETRY_PORT": {"0", "65536", "web"},
+		"WORKER_TELEMETRY_URL":  {"", "worker:8101", "https://worker:8101", "http://worker", "http://worker:8101/v1/metrics", "http://u:p@worker:8101"},
+	} {
+		for _, bad := range values {
+			t.Run(key+"="+bad, func(t *testing.T) {
+				setRequired(t)
+				t.Setenv(key, bad)
+				v := &pkgconfig.Validator{}
+				config.Load(v)
+				require.Len(t, v.Missing(), 1)
+				assert.True(t, strings.HasPrefix(v.Missing()[0], key), v.Missing()[0])
+			})
+		}
 	}
 }
 

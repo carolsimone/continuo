@@ -57,7 +57,7 @@ func TestACheckJobIsTheWorkersOwnAndRunsUnderMask(t *testing.T) {
 // meets the Restricted Pod Security Standard.
 func TestTheNetworkPolicyCheckJobIsLabelledAsEveryCheckJob(t *testing.T) {
 	job := k8sjobs.CheckJobOf(goldenSettings(t), checks.NetworkJob(checks.Network{Image: "w@sha256:1",
-		FileAddress: "worker.analytics.svc:8099", StatusAddress: "10.244.0.5:8097"}), "worker-check-0123456789", time.Now())
+		FileAddress: "worker.analytics.svc:8099", TelemetryAddress: "worker.analytics.svc:8101", StatusAddress: "10.244.0.5:8097"}), "worker-check-0123456789", time.Now())
 
 	for _, labels := range []map[string]string{job.Labels, job.Spec.Template.Labels} {
 		assert.Equal(t, "worker", labels[checks.JobLabel])
@@ -67,7 +67,7 @@ func TestTheNetworkPolicyCheckJobIsLabelledAsEveryCheckJob(t *testing.T) {
 		assert.NotContains(t, labels, recipe.WorkerLabel)
 	}
 	require.Len(t, job.Spec.Template.Spec.Containers, 1)
-	assert.Equal(t, []string{"worker", "check-network", "worker.analytics.svc:8099", "10.244.0.5:8097"},
+	assert.Equal(t, []string{"worker", "check-network", "worker.analytics.svc:8099", "worker.analytics.svc:8101", "10.244.0.5:8097"},
 		job.Spec.Template.Spec.Containers[0].Command)
 	why, allowed := restrictedCheck(t, &job.Spec.Template)
 	assert.True(t, allowed, "the network policy check's pod breaks the Restricted standard: %s", why)

@@ -40,8 +40,8 @@ export const WORKER_ENDINGS: readonly WorkerEnding[] = ['none', 'killed_by_signa
 export type WorkerRefusal = 'recipe_unsupported' | 'run_fenced' | 'start_by_passed' | 'clock_off' | 'stamp_mismatch' | 'image_without_digest' | 'image_not_allowed' | 'deadline_over_cap' | 'folder_refused' | 'stamp_refused' | 'unknown_secret_role' | 'mask_missing' | 'policy_refused' | 'not_ready';
 export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 'run_fenced', 'start_by_passed', 'clock_off', 'stamp_mismatch', 'image_without_digest', 'image_not_allowed', 'deadline_over_cap', 'folder_refused', 'stamp_refused', 'unknown_secret_role', 'mask_missing', 'policy_refused', 'not_ready'];
 
-export type WorkerCheck = 'pause' | 'kubernetes_permissions' | 'images' | 'warehouse' | 'quota' | 'network_policy' | 'log_bucket' | 'file_folder' | 'policy_file' | 'clock';
-export const WORKER_CHECKS: readonly WorkerCheck[] = ['pause', 'kubernetes_permissions', 'images', 'warehouse', 'quota', 'network_policy', 'log_bucket', 'file_folder', 'policy_file', 'clock'];
+export type WorkerCheck = 'pause' | 'kubernetes_permissions' | 'images' | 'warehouse' | 'quota' | 'network_policy' | 'log_bucket' | 'file_folder' | 'policy_file' | 'clock' | 'node_telemetry';
+export const WORKER_CHECKS: readonly WorkerCheck[] = ['pause', 'kubernetes_permissions', 'images', 'warehouse', 'quota', 'network_policy', 'log_bucket', 'file_folder', 'policy_file', 'clock', 'node_telemetry'];
 
 export type SecretRole = 'warehouse' | 'warehouse_verify' | 'csv_source' | 'api_secret';
 export const SECRET_ROLES: readonly SecretRole[] = ['warehouse', 'warehouse_verify', 'csv_source', 'api_secret'];

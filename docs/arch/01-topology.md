@@ -79,6 +79,7 @@ flowchart LR
   WK -->|"gRPC :50057, mutual TLS"| EC
   WK -->|"its two Secrets, its Jobs, their pods and logs"| K8S
   WJ -->|"HTTP :8099, file port, stage-in and stage-out"| WK
+  WJ -->|"HTTP :8101, telemetry port, telemetry process"| WK
   CAT --> S3
   ST --> S3
   MC --> S3
@@ -308,7 +309,7 @@ flowchart TD
   The docker-compose stack and the Helm chart route `agent-chat` and `agent-remediation` through it with `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`.
   The chart renders the allowlist from `llm.*`, `GITHUB_BASE_URL`, `s3.endpointUrl` and `egress.*`, and deploys the proxy and sets the variables only while that allowlist is not empty (an install whose every destination is an IP address has none: those addresses are direct destinations).
   With `networkPolicy.enabled` the chart adds egress NetworkPolicies: the agents may reach cluster DNS, the pods of the release namespace, the other-namespace in-cluster addresses they are given (one namespace and port per address), an external Postgres or Redis on its configured port, and direct destinations (`egress.directDestinations` and every IP address they are given); the proxy may reach public addresses on its allowlisted ports and private ones only on the ports of entries that allow them; only the two agents may connect to its proxy port.
-  With `networkPolicy.enabled` the chart also adds the Job network policy: the pods of the worker's Jobs and check Jobs may reach only cluster DNS, the worker's file port, the bundled Postgres and `networkPolicy.jobs.destinations`, never the Kubernetes API server or a cloud metadata address, and the worker's network policy check proves the cluster enforces it (`deploy/JOB-NETWORK.md`).
+  With `networkPolicy.enabled` the chart also adds the Job network policy: the pods of the worker's Jobs and check Jobs may reach only cluster DNS, the worker's file port and telemetry port, the bundled Postgres and `networkPolicy.jobs.destinations`, never the Kubernetes API server or a cloud metadata address, and the worker's network policy check proves the cluster enforces it (`deploy/JOB-NETWORK.md`).
   See `docs/arch/components/egress-proxy.md`.
 - `ui` relays browser chat over the `/ws/chat` WebSocket (operator-only, feature-flagged by `CHAT_BRIDGE_ENABLED`) onto a bidirectional gRPC `AgentChat.Chat` stream to `agent-chat`, forwarding the authenticated user identity.
   The browser-to-ui leg is WebSocket (JSON frames); the ui-to-agent-chat leg is gRPC bidi streaming.

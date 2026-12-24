@@ -77,7 +77,7 @@ func TestAMissingPolicyFileIsNamedBeforeAClockOff(t *testing.T) {
 func TestAConnectorGivenNoPolicyIsNotReady(t *testing.T) {
 	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
 	h.conn = connector.New(connector.Config{WorkerID: "worker", Version: "0.27.0", JobCapacity: 8,
-		Heartbeat: 20 * time.Millisecond, Silence: 200 * time.Millisecond},
+		Heartbeat: 20 * time.Millisecond, Silence: 10 * time.Second},
 		h.carrier, h.store, staticRegistration{}, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		connector.WithRegistrationCheck(validUnlessEmpty), connector.WithRandom(func() float64 { return 0 }))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})

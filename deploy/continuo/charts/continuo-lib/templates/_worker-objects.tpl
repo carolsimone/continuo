@@ -34,8 +34,8 @@ they read values only that chart has:
   chart's own warehouse, or nothing.
 */}}
 
-{{/* The worker: its Deployment, the Service of its file port, its
-ServiceAccount, Role and RoleBinding. */}}
+{{/* The worker: its Deployment, the Service of its file port and its telemetry
+port, its ServiceAccount, Role and RoleBinding. */}}
 {{- define "continuo.objects.worker" -}}
 {{- include "continuo.worker.jobImagesPinned" . }}
 {{- include "continuo.worker.assertSecretRolesNameEachEnvOnce" . }}
@@ -139,6 +139,12 @@ spec:
               value: {{ include "continuo.worker.filePort" . | quote }}
             - name: WORKER_FILE_URL
               value: {{ printf "http://worker.%s.svc:%s" .Release.Namespace (include "continuo.worker.filePort" .) | quote }}
+            # The telemetry processes of the Jobs' pods reach the telemetry
+            # port through the same Service.
+            - name: WORKER_TELEMETRY_PORT
+              value: {{ include "continuo.worker.telemetryPort" . | quote }}
+            - name: WORKER_TELEMETRY_URL
+              value: {{ printf "http://worker.%s.svc:%s" .Release.Namespace (include "continuo.worker.telemetryPort" .) | quote }}
             - name: WORKER_FILE_DIR
               value: /worker-files
             # The size limit of the file folder's emptyDir
@@ -243,6 +249,8 @@ spec:
               containerPort: {{ include "continuo.metrics.port" . }}
             - name: files
               containerPort: {{ include "continuo.worker.filePort" . }}
+            - name: telemetry
+              containerPort: {{ include "continuo.worker.telemetryPort" . }}
           readinessProbe:
             httpGet:
               path: /ready
@@ -287,10 +295,11 @@ spec:
               {{- $projection | nindent 14 }}
         {{- end }}
 ---
-# The worker's file port, which the stage steps of its Jobs reach. It sends
-# to the worker's pod while the pod is not ready too
-# (publishNotReadyAddresses): a worker that is not ready takes no new Run, but
-# the Jobs already running still hand it their files.
+# The worker's file port, which the stage steps of its Jobs reach, and its
+# telemetry port, where their telemetry processes send. It sends to the
+# worker's pod while the pod is not ready too (publishNotReadyAddresses): a
+# worker that is not ready takes no new Run, but the Jobs already running still
+# hand it their files and their node telemetry.
 apiVersion: v1
 kind: Service
 metadata:
@@ -308,6 +317,9 @@ spec:
     - name: files
       port: {{ include "continuo.worker.filePort" . }}
       targetPort: {{ include "continuo.worker.filePort" . }}
+    - name: telemetry
+      port: {{ include "continuo.worker.telemetryPort" . }}
+      targetPort: {{ include "continuo.worker.telemetryPort" . }}
 ---
 # The worker's ServiceAccount. Its Role reaches exactly the worker's two
 # Secrets, by name: its identity Secret (get, update) and its registration
@@ -481,14 +493,15 @@ imagePullSecrets:
 {{- end -}}
 
 {{/* The Job network policy: the NetworkPolicy that admits the pods of the
-worker's Jobs and check Jobs to its file port, and the one that limits
-where they connect (continuo.jobNetwork.egress). The chart renders it while
+worker's Jobs and check Jobs to its file port and its telemetry port, and the
+one that limits where they connect (continuo.jobNetwork.egress). The chart renders it while
 continuo.jobNetwork.enabled. */}}
 {{- define "continuo.objects.jobNetwork" -}}
 # The pods of the worker's Jobs reach the worker's file port, where their
-# stage steps read and write files, and so do the pods of its check Jobs: the
-# network policy check's Job must reach it. Both carry the label
-# continuo.dev/job-network; no other pod is admitted to the port.
+# stage steps read and write files, and its telemetry port, where their
+# telemetry processes send, and so do the pods of its check Jobs: the network
+# policy check's Job tries both. Both kinds carry the label
+# continuo.dev/job-network; no other pod is admitted to the two ports.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -510,11 +523,12 @@ spec:
                 operator: Exists
       ports:
         - port: {{ include "continuo.worker.filePort" . }}
+        - port: {{ include "continuo.worker.telemetryPort" . }}
 ---
 # The Job network policy: the pods of the worker's Jobs, which run the teams'
 # code, and of its check Jobs may connect only to the cluster's DNS, the
-# worker's file port, the chart's own warehouse (continuo.jobNetwork.chartEgress)
-# and networkPolicy.jobs.destinations,
+# worker's file port and telemetry port, the chart's own warehouse
+# (continuo.jobNetwork.chartEgress) and networkPolicy.jobs.destinations,
 # never to the Kubernetes API server or a cloud metadata address
 # (continuo.jobNetwork.egress). The worker labels every pod of both kinds
 # continuo.dev/job-network, so the network policy check's Job runs under this
@@ -644,7 +658,7 @@ spec:
         variables.namedSecrets.filter(s, !(s in variables.projectSecrets))
     # The volumes that hold the pod token: the projected ones whose only source
     # is a ServiceAccount token for continuo's worker (the audience the worker
-    # asks for, podTokenAudience in worker/adapters/k8sjobs).
+    # asks for, TokenAudience in worker/domain/telemetry).
     - name: podTokenVolumes
       expression: >-
         variables.pod.?volumes.orValue([]).filter(v, v.?projected.?sources[?0].?serviceAccountToken.?audience.orValue('') == 'continuo-worker' &&

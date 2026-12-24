@@ -187,6 +187,7 @@ Its gRPC callers are `ui` and the `continuo` CLI (including the subprocess `agen
 
 > `worker` has no Postgres, Redis, Neo4j or S3 edge of continuo's: the object store it writes and reads is the customer's bucket (`WORKER_LOG_BUCKET`), which holds the full log of every container its Jobs run; it puts and deletes a small check object there, and streams each log up in parts of 8 MiB.
 > In Kubernetes it reads and writes its own two Secrets, by name (`get`/`update` on its identity Secret, `get` on its registration Secret), and creates, watches, annotates and deletes the Jobs of the attempts it runs and reads their pods and logs, in its own namespace.
+> It also reads the two pages on which the API server publishes the issuer and the public keys of its tokens (`/.well-known/openid-configuration` and `/openid/v1/jwks`), by which it checks the pod token of a request to its telemetry port.
 > It also adopts, with a merge patch that adds its label and its notes and gives it the time-to-live of the worker's own Jobs, the Job an execution-controller of an earlier version created for an attempt it claims, and is the only part of continuo that talks to Kubernetes.
 > In a Kubernetes install the NetworkPolicy `<release>-allow-execution-controller-worker-port` admits the worker pod alone to port 50057 (so a connection that arrives from a proxy is refused), and `<release>-allow-execution-controller-internal-port` admits the ui alone to the internal port.
 
@@ -195,9 +196,11 @@ Its gRPC callers are `ui` and the `continuo` CLI (including the subprocess `agen
 | Caller | Methods used |
 |---|---|
 | the pods of the worker's Jobs (their `stage-in` and `stage-out` steps, the worker's own image) | `GET /files/<token>` (read an input) and `PUT /files/<token>` (hand over an output) on the worker's file port (`WORKER_FILE_PORT`, default 8099; the chart's Service `worker`), plain HTTP inside the worker's own cluster, each through a link that names the Job, the file and the direction and holds until the Job's deadline (see `components/worker.md`, "Staging") |
+| the telemetry process of a task's pod, when one runs (see "The telemetry process" in `components/execution-controller.md`) | `POST /v1/metrics` (the main container's CPU time and memory) and `POST /v1/traces` (the moments of the node's runtime) on the worker's telemetry port (`WORKER_TELEMETRY_PORT`, default 8101; the chart's Service `worker`), OpenTelemetry in binary protobuf over plain HTTP inside the worker's own cluster, each with the pod token; the worker counts what it takes and keeps nothing of it (see `components/worker.md`, "Telemetry port") |
 
 > The worker refuses a link from any pod but one of the link's Job that is not finished.
-In a Kubernetes install with `networkPolicy.enabled` the NetworkPolicy `<release>-allow-worker-files` admits only pods labelled `continuo.dev/job-network` (the pods of the worker's Jobs and of its check Jobs, the network policy check's among them) to the file port, and the Job network policy (`<release>-job-egress`) lets those pods reach only the cluster's DNS, this port, the bundled Postgres and `networkPolicy.jobs.destinations` (`deploy/JOB-NETWORK.md`).
+> It refuses node telemetry without the pod token of a live pod of one of its own Jobs.
+In a Kubernetes install with `networkPolicy.enabled` the NetworkPolicy `<release>-allow-worker-files` admits only pods labelled `continuo.dev/job-network` (the pods of the worker's Jobs and of its check Jobs, the network policy check's among them) to the file port and the telemetry port, and the Job network policy (`<release>-job-egress`) lets those pods reach only the cluster's DNS, these two ports, the bundled Postgres and `networkPolicy.jobs.destinations` (`deploy/JOB-NETWORK.md`).
 
 ### Calls to `release-controller`
 

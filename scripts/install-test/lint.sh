@@ -94,7 +94,7 @@ for entry in "${renders[@]:0:4}"; do
 done
 
 # The Job network policy: the pods of the worker's Jobs and check Jobs reach
-# only DNS, the worker's file port, the bundled Postgres and
+# only DNS, the worker's file and telemetry ports, the bundled Postgres and
 # networkPolicy.jobs.destinations, with the loopback, link-local and cloud
 # metadata ranges and networkPolicy.jobs.apiServerAddresses cut out of every
 # range; values-job-network.yaml sets every kind of destination over the

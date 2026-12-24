@@ -457,7 +457,7 @@ group's last-delivered id; rename the database; upgrade; destroy the old groups.
 {{- if and .Release.IsUpgrade (eq (include "continuo.jobNetwork.enabled" .) "true") }}
 
 BREAKING: the Job network policy limits the pods of the worker's Jobs to the
-cluster's DNS, the worker's file port, the bundled Postgres and
+cluster's DNS, the worker's file and telemetry ports, the bundled Postgres and
 networkPolicy.jobs.destinations (deploy/JOB-NETWORK.md): a Job that reaches
 anything else (a warehouse, a bucket, an API) fails until it is listed. The
 worker takes no work until its network policy check proves the cluster

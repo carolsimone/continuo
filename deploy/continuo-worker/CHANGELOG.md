@@ -10,6 +10,10 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- The worker has a telemetry port, on which the pods of its Jobs can send it node telemetry: when a node's runtime starts and ends, its CPU time and its memory. It is 8101, or 8102 when `metrics.port` is 8101, a second port on the Service `worker`, and the worker gets it as `WORKER_TELEMETRY_PORT` and `WORKER_TELEMETRY_URL`. The worker takes a request only with the pod token of a live pod of one of its own Jobs, which it checks against its cluster's public keys; every ServiceAccount may read those, so its Role gains no rule. It counts what it takes (`continuo_worker_node_telemetry_requests_total`) and what it refuses, by reason (`continuo_worker_node_telemetry_refusals_total`), and keeps nothing of it. No Job sends node telemetry yet. With `networkPolicy.enabled` the two NetworkPolicies of the file port, `<release>-allow-worker-files` and `<release>-job-egress`, admit the telemetry port too; a NetworkPolicy of your own that limits the Jobs' pods or the worker's should admit it. The worker's new check `node_telemetry`, on the worker page and in `continuo_worker_check`, fails while the worker cannot read the keys or a Job's pod cannot reach the port, so the example alert `WorkerCheckFailed` fires on it; it never keeps the worker from work. No value changes. Same as the chart `continuo`. PATCH.
+
 ### Changed
 
 - The worker tells its control plane when it created each attempt's Job and when the Job's pod got a machine, with the names of the pod and the machine (`spec.nodeName`). It needs no new Kubernetes permission. Its clock offset (`continuo_worker_local_clock_offset_seconds`) no longer counts the network's delay. The worker protocol moves to version 17, so upgrade the worker together with its control plane: a control plane of this release refuses a worker of an earlier one, naming the version to upgrade to. No value changes. Same as the chart `continuo`. PATCH.

@@ -11,6 +11,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/worker/domain/filefolder"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
@@ -92,6 +93,36 @@ func TestMetrics_CountRefusalsByRule(t *testing.T) {
 	for _, want := range []string{
 		`continuo_worker_refusals_total{component="worker",rule="stamp_mismatch"} 2`,
 		`continuo_worker_refusals_total{component="worker",rule="folder_refused"} 1`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+// Every request to the telemetry port is counted: a taken one by its kind, a
+// refused one by its reason, each exported at 0 from the start.
+func TestMetrics_CountTheTelemetryPortsRequests(t *testing.T) {
+	reg := pkgmetrics.New("worker")
+	m := New(reg)
+	body := scrape(reg)
+	for _, want := range []string{
+		`continuo_worker_node_telemetry_requests_total{component="worker",kind="metrics"} 0`,
+		`continuo_worker_node_telemetry_requests_total{component="worker",kind="traces"} 0`,
+		`continuo_worker_node_telemetry_refusals_total{component="worker",reason="no_token"} 0`,
+		`continuo_worker_node_telemetry_refusals_total{component="worker",reason="keys_unreadable"} 0`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("before any request: missing %q", want)
+		}
+	}
+	m.TelemetryTaken(telemetry.KindMetrics)
+	m.TelemetryTaken(telemetry.KindMetrics)
+	m.TelemetryRefused(telemetry.ReasonExpired)
+	body = scrape(reg)
+	for _, want := range []string{
+		`continuo_worker_node_telemetry_requests_total{component="worker",kind="metrics"} 2`,
+		`continuo_worker_node_telemetry_refusals_total{component="worker",reason="expired"} 1`,
 	} {
 		if !strings.Contains(body, want+"\n") {
 			t.Errorf("missing %q", want)

@@ -93,6 +93,15 @@ metrics port.
 {{- end -}}
 
 {{/*
+The port of the worker's telemetry port (WORKER_TELEMETRY_PORT), where the
+telemetry processes of its Jobs' pods send: 8101, or 8102 when the metrics port
+is 8101, so it never collides with another port of the worker.
+*/}}
+{{- define "continuo.worker.telemetryPort" -}}
+{{- if eq (include "continuo.metrics.port" . | int) 8101 }}8102{{ else }}8101{{ end -}}
+{{- end -}}
+
+{{/*
 The worker's file settings (worker.files), each with the default values.yaml
 gives it, so a release upgraded with --reuse-values from a chart that had no
 such block still renders.

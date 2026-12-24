@@ -145,6 +145,32 @@ describe('WorkersPage', () => {
     expect(card.querySelector('.info-strip--warning')!.textContent).toContain('Namespace quota failed when checked again. The worker still takes work');
   });
 
+  it('says a worker whose node telemetry check failed still takes work, and why it failed', async () => {
+    const ready: WorkerDTO = { ...CONNECTED, checks: [
+      { check: 'quota', passed: true, problem: '', checked_at: '2026-12-06T09:59:00Z', running: false, off: false },
+      { check: 'node_telemetry', passed: false, problem: "a Job pod cannot reach the worker's telemetry port at worker:8101 (i/o timeout)", checked_at: '2026-12-06T09:59:00Z', running: false, off: false },
+    ] };
+    vi.stubGlobal('fetch', vi.fn(() => answer({ workers: [ready] })));
+    const { container } = renderPage();
+    expect(await screen.findByText('analytics')).toBeInTheDocument();
+    const card = container.querySelector('.worker-card')!;
+    expect(Array.from(card.querySelectorAll('.worker-card__header .pill-sm')).map((e) => e.textContent)).toContain('Ready');
+    const warnings = Array.from(card.querySelectorAll('.info-strip--warning')).map((e) => e.textContent);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("Check Node telemetry failed: a Job pod cannot reach the worker's telemetry port at worker:8101 (i/o timeout).");
+    expect(warnings[0]).toContain('The worker still takes work, and every Job runs as before');
+  });
+
+  it('shows no warning before the worker looked at its node telemetry', async () => {
+    const ready: WorkerDTO = { ...CONNECTED, checks: [
+      { check: 'node_telemetry', passed: false, problem: 'not checked yet', checked_at: null, running: false, off: false },
+    ] };
+    vi.stubGlobal('fetch', vi.fn(() => answer({ workers: [ready] })));
+    const { container } = renderPage();
+    expect(await screen.findByText('analytics')).toBeInTheDocument();
+    expect(container.querySelector('.worker-card .info-strip--warning')).toBeNull();
+  });
+
   it('counts the network policy check as a start-up check: failed again, it leaves the worker taking work', async () => {
     const ready: WorkerDTO = { ...CONNECTED, checks: [
       { check: 'network_policy', passed: false, problem: 'a Job pod reached the Kubernetes API server at 10.96.0.1:443', checked_at: '2026-12-06T09:59:00Z', running: false, off: false },

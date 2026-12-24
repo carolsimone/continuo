@@ -196,7 +196,7 @@ deploy_worker() {
     }
 
     # The Job network policy, which kind's kindnet enforces: Job pods reach
-    # only DNS, the worker's file port and the compose Postgres and MinIO at
+    # only DNS, the worker's file and telemetry ports and the compose Postgres and MinIO at
     # the docker bridge's gateway, so the worker's network policy check passes.
     # shellcheck disable=SC2016 # envsubst reads the variables' names, not their values.
     WORKER_NAMESPACE="${ns}" envsubst '${DOCKER_BRIDGE_IP} ${WORKER_NAMESPACE}' < job-network-policy.yaml | kubectl apply -f - || {

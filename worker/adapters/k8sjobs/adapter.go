@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -63,6 +64,7 @@ type Jobs struct {
 var (
 	_ ports.Jobs         = (*Jobs)(nil)
 	_ ports.PodAddresses = (*Jobs)(nil)
+	_ ports.JobPods      = (*Jobs)(nil)
 )
 
 // New returns the adapter over clientset.
@@ -213,6 +215,31 @@ func addressesOf(pods []*corev1.Pod) []string {
 		}
 	}
 	return out
+}
+
+// LivePod implements ports.JobPods on the watch's copies of the worker's own
+// Jobs and their pods. The pod's owner reference has to name one of those Jobs,
+// by its UID, as the pod's controller, as the Job controller writes it: the
+// label with the Job's name is also on the pod of a deleted Job while a new Job
+// of that name runs. A pod that is being deleted lives until it is gone, so what
+// it sends while it stops is still its attempt's.
+func (j *Jobs) LivePod(pod telemetry.Pod) (telemetry.Sender, bool) {
+	if j.podLister == nil || pod.Namespace != j.settings.Namespace {
+		return telemetry.Sender{}, false
+	}
+	held, err := j.podLister.Pods(j.settings.Namespace).Get(pod.Name)
+	if err != nil || string(held.UID) != pod.UID || held.Status.Phase == corev1.PodSucceeded || held.Status.Phase == corev1.PodFailed {
+		return telemetry.Sender{}, false
+	}
+	owner := metav1.GetControllerOf(held)
+	if owner == nil {
+		return telemetry.Sender{}, false
+	}
+	job, err := j.jobLister.Jobs(j.settings.Namespace).Get(owner.Name)
+	if err != nil || job.UID != owner.UID {
+		return telemetry.Sender{}, false
+	}
+	return telemetry.Sender{Pod: held.Name, Job: job.Name, Attempt: job.Annotations[annotationAttempt], PodCreated: held.CreationTimestamp.Time}, true
 }
 
 // Changes receives the name of a Job whose Job or pods changed.
