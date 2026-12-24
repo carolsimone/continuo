@@ -6,6 +6,7 @@ import RunNodeTable from '../RunNodeTable';
 import RunProgressHeader from '../RunProgressHeader';
 import RunSwimlane from '../RunSwimlane';
 import type { runTabState } from '../detail-page-helpers';
+import { useOpenAttempts } from '../attempt-stages/useOpenAttempts';
 import { toggled } from '../expandable-row';
 import type { ScheduleGraph, Task, TaskAttempt } from '../types';
 
@@ -33,6 +34,7 @@ export default function RunView({
 }) {
   const [runView, setRunView] = useState<'list' | 'graph'>('list');
   const [laneCollapsed, setLaneCollapsed] = useState<Set<string>>(new Set());
+  const openAttempts = useOpenAttempts();
   const pageTabSpecs = [
     { slug: 'run', label: 'Run' },
     { slug: 'runs', label: 'Past runs', count: pastRuns.total },
@@ -85,6 +87,7 @@ export default function RunView({
                   edges={activeGraph?.edges ?? []}
                   expandedProjects={expandedProjects}
                   onProjectToggle={onProjectToggle}
+                  openAttempts={openAttempts}
                 />
               ) : (
                 <RunSwimlane

@@ -140,7 +140,7 @@ export function stageParts({ stages, whole_milliseconds }: AttemptTelemetry): Ba
     return {
       system: 'unknown',
       milliseconds: isUnknownInside(first) ? eachUnknown : 0,
-      text: `${inWords(run.map(s => markedName(stageLabel(s.stage))))} unknown${together}`,
+      text: `${inWords(run.map(s => withNoBreakdownMark(stageLabel(s.stage))))} unknown${together}`,
       current: false,
     };
   });
@@ -153,7 +153,7 @@ export function systemParts(split: TimeSplit, currentStage: string | null): BarP
   const { systems, unknown } = split;
   const parts = SYSTEMS.filter(s => systems[s].milliseconds !== null || systems[s].unknown).map((system): BarPart => {
     const current = currentStage !== null && systemOf(currentStage) === system;
-    const text = `${markedName(system)} ${systemTimeText(systems[system])}${current ? ' so far' : ''}`;
+    const text = `${withNoBreakdownMark(system)} ${systemTimeText(systems[system])}${current ? ' so far' : ''}`;
     return { system, milliseconds: systems[system].milliseconds ?? 0, text, current };
   });
   if (hasUnknown(split)) {
@@ -169,10 +169,10 @@ export function currentStageOf(attempt: TaskAttempt | undefined): string | null 
   return attempt?.telemetry?.stages.find(s => s.state === 'current')?.stage ?? null;
 }
 
-// markedName is the name of a system or a stage where its time stands, known or not.
-// The runtime's says "no breakdown": its start, its queries and its work are one part,
-// as run-controller knows of no moment between them.
-export function markedName(name: string): string {
+// withNoBreakdownMark is the name of a system or a stage as it reads where its time
+// stands, known or not. The runtime's gets the mark "no breakdown": its start, its
+// queries and its work are one part, as run-controller knows of no moment between them.
+export function withNoBreakdownMark(name: string): string {
   return name === 'runtime' ? 'runtime (no breakdown)' : name;
 }
 
@@ -185,7 +185,7 @@ export function stageTimeText({ state, milliseconds }: StageTime): string {
 
 // stageText writes a stage's name and its time: "Kubernetes start 2.980s".
 export function stageText(s: StageTime): string {
-  return `${markedName(stageLabel(s.stage))} ${stageTimeText(s)}`;
+  return `${withNoBreakdownMark(stageLabel(s.stage))} ${stageTimeText(s)}`;
 }
 
 // wholeTimeText writes the whole time of the attempts split adds up: "so far" while

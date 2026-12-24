@@ -42,8 +42,8 @@ function timestamp(date: Date | null | undefined): { seconds: string; nanos: num
   return { seconds: String(Math.floor(date.getTime() / 1000)), nanos: date.getUTCMilliseconds() * 1_000_000 };
 }
 
-// An RFC3339 string in whole seconds, or "" for none, for the fields the proto keeps
-// as text.
+// A time of a node as run-controller writes it: RFC3339 in UTC, to the second, or "" for
+// none.
 function rfc3339(date: Date | null | undefined): string {
   return date ? date.toISOString().replace(/\.\d{3}Z$/, 'Z') : '';
 }

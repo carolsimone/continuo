@@ -5,6 +5,7 @@ import { latestAttempt, taskNodeId } from './detail-page-helpers';
 import NodeTableBody from './NodeTableBody';
 import SystemsLegend from './attempt-stages/SystemsLegend';
 import { splitTime } from './attempt-stages/stages';
+import type { OpenAttempts } from './attempt-stages/useOpenAttempts';
 
 interface Props {
   tasks: Task[];
@@ -12,6 +13,7 @@ interface Props {
   edges: GraphEdge[]; // run graph edges, for intra-project order
   expandedProjects: Set<string>;
   onProjectToggle: (project: string) => void;
+  openAttempts: OpenAttempts; // kept above the table, which the Graph view and the Past runs tab take away
 }
 
 type Filter = 'all' | 'running' | 'failed';
@@ -32,6 +34,7 @@ export default function RunNodeTable({
   edges,
   expandedProjects,
   onProjectToggle,
+  openAttempts,
 }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
@@ -94,6 +97,7 @@ export default function RunNodeTable({
           forceExpanded={isFiltering}
           expandedProjects={expandedProjects}
           onProjectToggle={onProjectToggle}
+          openAttempts={openAttempts}
         />
       </div>
     </div>

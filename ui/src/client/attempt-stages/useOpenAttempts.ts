@@ -12,9 +12,10 @@ export interface OpenAttempts {
   toggleCard: (taskId: string, attempt: number) => void;
 }
 
-// useOpenAttempts keeps what a person opened. A component above the rows calls it, so
-// what is open outlives a row that a filter, a closed group or another tab hides, and a
-// poll that brings another attempt leaves it as it is.
+// useOpenAttempts keeps what a person opened. The component that holds a page's tabs
+// and views calls it, so what is open outlives a row that a filter, a closed project
+// group, another view or another tab hides, and a poll that brings another attempt
+// leaves it as it is.
 export function useOpenAttempts(): OpenAttempts {
   const [open, setOpen] = useState<ReadonlyMap<string, ReadonlySet<number>>>(new Map());
   return {

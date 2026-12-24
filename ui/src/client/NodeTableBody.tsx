@@ -12,10 +12,10 @@ import {
   taskStatusTitle,
 } from './detail-page-helpers';
 import { attemptLogHref } from './attempt-log';
-import AttemptsTable from './attempt-stages/AttemptsTable';
+import AttemptsRow from './attempt-stages/AttemptsRow';
 import { TaskTime } from './attempt-stages/TimeCell';
 import { longestOf } from './attempt-stages/stages';
-import { useOpenAttempts } from './attempt-stages/useOpenAttempts';
+import type { OpenAttempts } from './attempt-stages/useOpenAttempts';
 import ErrorCell from './ErrorCell';
 import { expandableRow } from './expandable-row';
 import LeaseWaitPill from './LeaseWaitPill';
@@ -43,13 +43,15 @@ interface Props {
   expandedProjects: Set<string>;
   onProjectToggle: (project: string) => void;
   // Row selection is optional: NodesPanel wires it to the graph/detail view,
-  // making each node row a selection button; callers with no notion of a
-  // "selected" node (RunNodeTable) omit it, and a row there expands into its
-  // task's attempts instead — or, for a task without attempts, renders as
-  // plain, non-interactive cells (no role/tabIndex/handlers).
+  // making each node row a selection button.
   selectedNodeId?: string | null;
   onNodeSelect?: (nodeId: string | null) => void;
   projectColors?: Map<string, string>;
+  // A caller with no notion of a "selected" node (RunNodeTable) gives what a
+  // person opened instead, and a row there expands into its task's attempts —
+  // or, for a task without attempts, renders as plain, non-interactive cells
+  // (no role/tabIndex/handlers).
+  openAttempts?: OpenAttempts;
   // Row/group DOM refs, populated as rows render. Optional so a caller with
   // no need to scroll a row/group into view (RunNodeTable) doesn't have to
   // supply one; NodeTableBody keeps its own map in that case.
@@ -68,6 +70,7 @@ export default function NodeTableBody({
   selectedNodeId,
   onNodeSelect,
   projectColors,
+  openAttempts,
   rowRefs,
   groupRefs,
 }: Props) {
@@ -75,11 +78,10 @@ export default function NodeTableBody({
   const fallbackGroupRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
   const rowRefMap = rowRefs ?? fallbackRowRefs;
   const groupRefMap = groupRefs ?? fallbackGroupRefs;
-  const opened = useOpenAttempts();
   const longest = longestOf(attemptsByTask.values());
 
   // Node rows select a node only when a caller wires row selection
-  // (NodesPanel). A caller that omits onNodeSelect (RunNodeTable) gets rows
+  // (NodesPanel). A caller that gives openAttempts (RunNodeTable) gets rows
   // that expand into their task's attempts; a task without attempts gets a
   // plain row — no role/tabIndex and no click/keyboard handlers — so it is
   // not tabbable, does not announce as a button, and carries no dead
@@ -145,9 +147,8 @@ export default function NodeTableBody({
                 const nid = taskNodeId(task);
                 const isSelected = nid === selectedNodeId;
                 const isRunning = task.status === 'running';
-                const expandable = !interactive && latest !== undefined;
-                const openCards = expandable ? opened.cardsOf(task.task_id) : undefined;
-                const isOpen = openCards !== undefined;
+                const expandable = openAttempts !== undefined && latest !== undefined;
+                const isOpen = expandable && openAttempts.cardsOf(task.task_id) !== undefined;
                 const rowClass = [
                   isSelected ? 'nodes-row--selected' : '',
                   !isSelected && isRunning ? 'nodes-row--active' : '',
@@ -170,7 +171,7 @@ export default function NodeTableBody({
                     },
                   }
                   : expandable
-                    ? expandableRow(isOpen, () => opened.toggleTask(task.task_id, latest.attempt))
+                    ? expandableRow(isOpen, () => openAttempts.toggleTask(task.task_id, latest.attempt))
                     : {};
 
                 const nameBlock = (
@@ -232,19 +233,14 @@ export default function NodeTableBody({
                       </td>
                       <td><LogLink href={latest && attemptLogHref(latest, !isLiveAttempt(latest))} label="logs" /></td>
                     </tr>
-                    {openCards && (
-                      <tr className="remediation-group__body nodes-row--static">
-                        <td colSpan={COLUMNS}>
-                          <div className="run-attempts">
-                            <AttemptsTable
-                              attempts={attempts}
-                              openCards={openCards}
-                              onCardToggle={attempt => opened.toggleCard(task.task_id, attempt)}
-                              liveOutput
-                            />
-                          </div>
-                        </td>
-                      </tr>
+                    {openAttempts && (
+                      <AttemptsRow
+                        taskId={task.task_id}
+                        attempts={attempts}
+                        openAttempts={openAttempts}
+                        columns={COLUMNS}
+                        liveOutput
+                      />
                     )}
                   </Fragment>
                 );

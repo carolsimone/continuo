@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
-import RunNodeTable from '../../src/client/RunNodeTable';
 import { groupAttemptsByTask } from '../../src/client/detail-page-helpers';
 import type { Task, TaskAttempt } from '../../src/client/types';
 import { anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START } from './fixtures/attempt-telemetry';
+import RunTable from './fixtures/RunTable';
 import { cellsOf, marksOf } from './fixtures/table';
 
 const task = (name: string, status: string, overrides: Partial<Task> = {}): Task => ({
@@ -21,7 +21,7 @@ const attempt = (task_id: string, n: number, overrides: Partial<TaskAttempt> = {
 describe('RunNodeTable', () => {
   it('filters to failed nodes only', () => {
     render(
-      <RunNodeTable tasks={tasks} attemptsByTask={noAttempts} edges={[]}
+      <RunTable tasks={tasks} attemptsByTask={noAttempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     expect(screen.getByText('ok_node')).toBeInTheDocument();
@@ -36,7 +36,7 @@ describe('RunNodeTable', () => {
 
   it('has a column for each thing it says of a node', () => {
     render(
-      <RunNodeTable tasks={tasks} attemptsByTask={noAttempts} edges={[]}
+      <RunTable tasks={tasks} attemptsByTask={noAttempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     expect(screen.getAllByRole('columnheader').map((th) => th.textContent))
@@ -47,7 +47,7 @@ describe('RunNodeTable', () => {
     const depTasks = [task('downstream', 'succeeded'), task('upstream', 'succeeded')];
     const edges = [{ from_node_id: 'core.a.upstream', to_node_id: 'core.a.downstream' }];
     const { container } = render(
-      <RunNodeTable tasks={depTasks} attemptsByTask={noAttempts} edges={edges}
+      <RunTable tasks={depTasks} attemptsByTask={noAttempts} edges={edges}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     const names = [...container.querySelectorAll('.nodes-node-name')].map((el) => el.textContent);
@@ -57,7 +57,7 @@ describe('RunNodeTable', () => {
   it('Failed badge counts failed AND skipped, matching what the filter reveals', () => {
     const mixed = [task('ok_node', 'succeeded'), task('bad_node', 'failed'), task('skip_node', 'skipped')];
     render(
-      <RunNodeTable tasks={mixed} attemptsByTask={noAttempts} edges={[]}
+      <RunTable tasks={mixed} attemptsByTask={noAttempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     // Badge reads failed(1) + skipped(1) = 2, matching the rows the click shows.
@@ -70,7 +70,7 @@ describe('RunNodeTable', () => {
 
   it('auto-expands and shows a matching group when filtering by text search', () => {
     render(
-      <RunNodeTable tasks={tasks} attemptsByTask={noAttempts} edges={[]}
+      <RunTable tasks={tasks} attemptsByTask={noAttempts} edges={[]}
         expandedProjects={new Set()} onProjectToggle={vi.fn()} />,
     );
     // Collapsed by default (expandedProjects is empty): rows are hidden.
@@ -82,7 +82,7 @@ describe('RunNodeTable', () => {
 
   it('reads the Attempt column as attempt+1 / max_retries+1', () => {
     const { container } = render(
-      <RunNodeTable tasks={[task('retried', 'running', { attempt: 1, max_retries: 2 })]}
+      <RunTable tasks={[task('retried', 'running', { attempt: 1, max_retries: 2 })]}
         attemptsByTask={noAttempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
@@ -93,7 +93,7 @@ describe('RunNodeTable', () => {
     // max_retries 0 is a task with no stored retry budget, or the default
     // one; "1 / 1" would claim it has a single allowed attempt.
     const { container } = render(
-      <RunNodeTable tasks={[task('unbudgeted', 'running', { attempt: 0, max_retries: 0 })]}
+      <RunTable tasks={[task('unbudgeted', 'running', { attempt: 0, max_retries: 0 })]}
         attemptsByTask={noAttempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
@@ -113,7 +113,7 @@ describe('RunNodeTable', () => {
       }),
     ]);
     const { container } = render(
-      <RunNodeTable tasks={[task('bad_node', 'failed', { attempt: 1 })]} attemptsByTask={attempts} edges={[]}
+      <RunTable tasks={[task('bad_node', 'failed', { attempt: 1 })]} attemptsByTask={attempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
 
@@ -162,7 +162,7 @@ describe('RunNodeTable', () => {
       attempt('retried', 1, { status: 'queued', telemetry: IN_KUBERNETES_START }),
     ]);
     const { container } = render(
-      <RunNodeTable tasks={[task('retried', 'queued', { attempt: 1 })]} attemptsByTask={attempts} edges={[]}
+      <RunTable tasks={[task('retried', 'queued', { attempt: 1 })]} attemptsByTask={attempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     const cards = () => Array.from(container.querySelectorAll('.stages-card__what'), (what) => what.textContent);
@@ -189,10 +189,10 @@ describe('RunNodeTable', () => {
       tasks: [task('retried', 'running')], edges: [], expandedProjects: new Set(['core']), onProjectToggle: vi.fn(),
     };
     const failed = attempt('retried', 0, { status: 'failed', telemetry: EVERY_STAGE_KNOWN });
-    const { container, rerender } = render(<RunNodeTable {...props} attemptsByTask={groupAttemptsByTask([failed])} />);
+    const { container, rerender } = render(<RunTable {...props} attemptsByTask={groupAttemptsByTask([failed])} />);
     fireEvent.click(screen.getByText('retried').closest('tr')!);
     rerender(
-      <RunNodeTable {...props} attemptsByTask={groupAttemptsByTask([
+      <RunTable {...props} attemptsByTask={groupAttemptsByTask([
         failed, attempt('retried', 1, { status: 'queued', telemetry: IN_KUBERNETES_START }),
       ])} />,
     );
@@ -205,14 +205,14 @@ describe('RunNodeTable', () => {
     const failed = attempt('retried', 0, { telemetry: EVERY_STAGE_KNOWN });
     const both = groupAttemptsByTask([failed, attempt('retried', 1, { status: 'queued', telemetry: IN_KUBERNETES_START })]);
     const { container, rerender } = render(
-      <RunNodeTable {...props} tasks={[task('retried', 'running')]} attemptsByTask={groupAttemptsByTask([failed])} />,
+      <RunTable {...props} tasks={[task('retried', 'running')]} attemptsByTask={groupAttemptsByTask([failed])} />,
     );
     fireEvent.click(screen.getByRole('button', { name: /^running/i }));
     fireEvent.click(screen.getByText('retried').closest('tr')!);
 
-    rerender(<RunNodeTable {...props} tasks={[task('retried', 'queued', { attempt: 1 })]} attemptsByTask={both} />);
+    rerender(<RunTable {...props} tasks={[task('retried', 'queued', { attempt: 1 })]} attemptsByTask={both} />);
     expect(screen.queryByText('retried')).toBeNull();
-    rerender(<RunNodeTable {...props} tasks={[task('retried', 'running', { attempt: 1 })]} attemptsByTask={both} />);
+    rerender(<RunTable {...props} tasks={[task('retried', 'running', { attempt: 1 })]} attemptsByTask={both} />);
     expect(Array.from(container.querySelectorAll('.attempt-row'), (row) => row.getAttribute('aria-expanded')))
       .toEqual(['true', 'false']);
   });
@@ -225,7 +225,7 @@ describe('RunNodeTable', () => {
       attempt('not_null_orders', 1, { status: 'queued', telemetry: IN_KUBERNETES_START }),
     ]);
     const { container } = render(
-      <RunNodeTable tasks={[task('not_null_orders', 'queued', { attempt: 1 })]} attemptsByTask={attempts} edges={[]}
+      <RunTable tasks={[task('not_null_orders', 'queued', { attempt: 1 })]} attemptsByTask={attempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     fireEvent.click(screen.getByText('not_null_orders').closest('tr')!);
@@ -244,7 +244,7 @@ describe('RunNodeTable', () => {
       }),
     ]);
     render(
-      <RunNodeTable tasks={tasks} attemptsByTask={attempts} edges={[]}
+      <RunTable tasks={tasks} attemptsByTask={attempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     const timeOf = (name: string) => {
@@ -267,7 +267,7 @@ describe('RunNodeTable', () => {
       },
     });
     render(
-      <RunNodeTable tasks={[task('quick', 'succeeded'), task('slow', 'succeeded')]}
+      <RunTable tasks={[task('quick', 'succeeded'), task('slow', 'succeeded')]}
         attemptsByTask={groupAttemptsByTask([ran('quick', 60_000), ran('slow', 6_000_000)])} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
@@ -279,7 +279,7 @@ describe('RunNodeTable', () => {
   it('says beside the filters which colour is which system, and "unknown" only when a bar has such a part', () => {
     const legend = (attempts: TaskAttempt[]) => {
       const { container, unmount } = render(
-        <RunNodeTable tasks={tasks} attemptsByTask={groupAttemptsByTask(attempts)} edges={[]}
+        <RunTable tasks={tasks} attemptsByTask={groupAttemptsByTask(attempts)} edges={[]}
           expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
       );
       const names = Array.from(container.querySelectorAll('.run-filters .system-name'), (name) => name.textContent);
@@ -296,7 +296,7 @@ describe('RunNodeTable', () => {
   it('a task without attempts has no expander', () => {
     const attempts = groupAttemptsByTask([attempt('bad_node', 0, { status: 'dispatched' })]);
     const { container } = render(
-      <RunNodeTable tasks={tasks} attemptsByTask={attempts} edges={[]}
+      <RunTable tasks={tasks} attemptsByTask={attempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     const okRow = screen.getByText('ok_node').closest('tr')!;
@@ -321,7 +321,7 @@ describe('RunNodeTable', () => {
 
   it('shows a task operation and its reason', () => {
     render(
-      <RunNodeTable
+      <RunTable
         tasks={[
           task('seed_table_1', 'succeeded', { operation: 'full_refresh', plan_reason: 'columns changed' }),
           task('seed_table_1_view', 'succeeded', {
@@ -352,7 +352,7 @@ describe('RunNodeTable', () => {
       },
     })]);
     render(
-      <RunNodeTable tasks={[task('seed_table_1', 'failed')]} attemptsByTask={attempts} edges={[]}
+      <RunTable tasks={[task('seed_table_1', 'failed')]} attemptsByTask={attempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     expect(screen.queryByText('bi.fx_rates_report (view, owner bi)')).toBeNull();
@@ -378,7 +378,7 @@ describe('RunNodeTable', () => {
       },
     })]);
     render(
-      <RunNodeTable tasks={[task('seed_table_1', 'succeeded')]} attemptsByTask={attempts} edges={[]}
+      <RunTable tasks={[task('seed_table_1', 'succeeded')]} attemptsByTask={attempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     fireEvent.click(screen.getByText('seed_table_1').closest('tr')!);
@@ -398,7 +398,7 @@ describe('RunNodeTable', () => {
       },
     })]);
     const { container } = render(
-      <RunNodeTable tasks={[task('seed_table_1', 'succeeded')]} attemptsByTask={attempts} edges={[]}
+      <RunTable tasks={[task('seed_table_1', 'succeeded')]} attemptsByTask={attempts} edges={[]}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     fireEvent.click(screen.getByText('seed_table_1').closest('tr')!);

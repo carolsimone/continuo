@@ -1258,10 +1258,10 @@ Rules:
   the release fallback and let everything land on grey.
 
 The run page's node table uses the same block, as `.run-attempts`, for the
-attempts of one task, and so does the node page's history table; both put
-`AttemptsTable` in it. The task's row is the parent, and the expansion row spans
-every column of the table it stands in, eight on the run page and ten on the node
-page:
+attempts of one task, and so does the node page's history table; both render the
+expansion row with `AttemptsRow`. The task's row is the parent, and the expansion
+row spans every column of the table it stands in, eight on the run page and ten on
+the node page:
 
 ```jsx
 <tr className="remediation-group remediation-group--open nodes-row--no-border" role="button" tabIndex={0} aria-expanded>
@@ -1310,9 +1310,10 @@ Rules:
   dispatched has no card: its row is `nodes-row--static`, with no chevron.
 - The newest attempt's card is open when the block opens. From then on only a
   person opens or closes a row or a card. A poll does not (see "Direct
-  manipulation outranks a background refresh"), and neither does a filter or
-  another tab that hides the task for a while: what is open is kept above the
-  rows (`useOpenAttempts`).
+  manipulation outranks a background refresh"), and neither does a filter, a
+  closed project group, another view or another tab that hides the task for a
+  while: what is open is kept by the component that holds the page's tabs and
+  views (`useOpenAttempts`).
 - Status pills for task attempts come from `attemptPillClass`
   (`detail-page-helpers.ts`): `dispatched` and `queued` get the pending
   pill; `running`, `succeeded`, `failed`, `cancelled` and `stopped` get their own.
@@ -1782,8 +1783,8 @@ Rules:
   `41.027s`, `1m 22.310s`) in tabular figures, always beside its bar. Where the
   column is narrow, the words go under the bar, in every row alike.
 - **The runtime is `runtime (no breakdown)`** wherever its time stands, known or
-  not (`markedName`): the legend, its column's head, its line on the Stages card
-  and its part's hover text.
+  not (`withNoBreakdownMark`): the legend, its column's head, its line on the
+  Stages card and its part's hover text.
 - **Unknown never looks like zero.** A stage of unknown length reads `unknown` and
   is hollow, as a pending node is; a system or a whole time that leaves one out
   reads `+ unknown`. `0ms` is a number like any other, and `—`

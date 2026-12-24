@@ -2,8 +2,8 @@ import { isLiveAttempt } from '../detail-page-helpers';
 import type { StageTime, TaskAttempt } from '../types';
 import SystemsLegend from './SystemsLegend';
 import {
-  axisTicks, formatMilliseconds, markedName, percent, splitTime, stageLabel, stagesOnAxis, stageText, stageTimeText,
-  systemOf, wholeTimeText, type Stretch,
+  axisTicks, formatMilliseconds, percent, splitTime, stageLabel, stagesOnAxis, stageText, stageTimeText, systemOf,
+  wholeTimeText, withNoBreakdownMark, type Stretch,
 } from './stages';
 
 // StagesCard lists the stages of one attempt in the order they happened, each with
@@ -56,7 +56,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait }: {
               className={`stage-row${s.state === 'current' ? ' stage-row--current' : ''}`}
               aria-current={s.state === 'current' ? 'step' : undefined}
             >
-              <span className="stage-row__name">{markedName(stageLabel(s.stage))}</span>
+              <span className="stage-row__name">{withNoBreakdownMark(stageLabel(s.stage))}</span>
               <span className="stage-row__time">{stageTimeText(s)}</span>
               <span className="stage-row__track" style={{ backgroundSize: `${percent(step, whole)} 100%` }}>
                 {s.stage === 'continuo_lease_wait' && s.milliseconds === null

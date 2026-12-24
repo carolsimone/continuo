@@ -144,8 +144,10 @@ write its node until its last attempt has ended.
   **continuo end** can each be wrong by about a second, or by more when that
   clock is wrong. What one of them has too much, another has too little, so the
   whole time stays exact.
-- There is one exception. When the machine's clock is ahead by more than the
-  **continuo end** took, the whole time is too long by the difference.
+- There is one exception. The whole time lasts until continuo recorded the end of
+  the attempt or, while the attempt runs, until now. When the machine's clock is
+  ahead, the container can seem to start or end after that. The whole time is then
+  too long by the difference.
 - With two clocks, a moment can seem to lie before the one ahead of it. The stage
   between them then counts as `0ms`, never as less.
 - An attempt that ended while the worker was offline can mislead. Perhaps nobody
