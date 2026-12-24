@@ -3,11 +3,8 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -15,8 +12,26 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/pkg/nodetelemetry"
-	"github.com/carolsimone/continuo/pkg/recipe"
 )
+
+// dbt writes a query down when it sends it, so its log has the queries in their
+// order. The times in it can say otherwise, such as when the machine set its clock
+// back a little between two queries. So a query of dbt keeps its place in the last
+// send.
+func TestTheLastSendLeavesTheQueriesOfDbtInTheOrderOfItsLog(t *testing.T) {
+	t.Parallel()
+	dbt := startDbt(t)
+	dbt.query("MainThread", 20*ms, 5*ms, "insert into orders select 1", "INSERT 0 1")
+	dbt.write()
+	dbt.query("MainThread", 18*ms, 1*ms, "commit", "COMMIT")
+
+	last := dbt.end()
+
+	assert.Equal(t, []string{
+		"1 INSERT at 20ms for 5ms, 1 rows, before the code start",
+		"2 COMMIT at 18ms for 1ms, before the code start",
+	}, last.queries(t, dbt.started))
+}
 
 // The last send tells when the node's code started, how the time splits up and
 // what each query did. dbt runs each of its nodes on a thread, and the first
@@ -467,65 +482,4 @@ func TestACodeStartAfterTheExitLeavesNoRuntimeWork(t *testing.T) {
 	split := last.split(t)
 	assert.InDelta(t, last.length(t), *split.start, float64(time.Microsecond))
 	assert.Zero(t, *split.work)
-}
-
-// Without a file of the runtime that it can read, mask sends the worker the
-// runtime span as it is, and neither the node nor its log hears of it.
-func TestWithoutAFileOfTheRuntimeThereIsNoBreakdown(t *testing.T) {
-	t.Parallel()
-	event := func(name, data string) string {
-		return `{"info": {"name": "` + name + `", "pid": 8, "thread": "Thread-1", "ts": "2026-12-24T10:00:00.000000Z"}, "data": ` + data + "}\n"
-	}
-	holds := func(name, text string) func(*testing.T, string) {
-		return func(t *testing.T, folder string) {
-			require.NoError(t, os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600))
-		}
-	}
-	for name, c := range map[string]struct {
-		// folder is the telemetry folder mask is given, in the pod's folder.
-		folder string
-		write  func(t *testing.T, folder string)
-	}{
-		// A log in the folder mask runs in is none of its telemetry folder.
-		"no telemetry folder": {"", holds("dbt.log", event("MainReportVersion", `{"version": "=1.12.8"}`))},
-		"no such folder":      {"telemetry", func(*testing.T, string) {}},
-		"no file":             {".", func(*testing.T, string) {}},
-		"a log in text":       {".", holds("dbt.log", "10:00:00  Running with dbt=1.12.0\n10:00:01  1 of 1 START sql table model\n")},
-		"a log in other JSON": {".", holds("dbt.log", "{\"message\": \"select 1\"}\n[]\n1\n")},
-		// It writes the event of a query once the query ended, and none for its
-		// answer.
-		"a log of dbt v2":     {".", holds("dbt.log", event("MainReportVersion", `{"version": "=2.0.15"}`)+event("NodeExecuting", "{}")+event("SQLQuery", `{"sql": "select 1"}`))},
-		"spans in text":       {".", holds(spansFile, "10:00:00  SELECT, 1 row\n10:00:01  node code starts\n")},
-		"spans in other JSON": {".", holds(spansFile, "{\"message\": \"select 1\"}\n{\"resourceSpans\": []}\n[]\n1\n")},
-		"files that cannot be read": {".", func(t *testing.T, folder string) {
-			require.NoError(t, os.Mkdir(filepath.Join(folder, "dbt.log"), 0o700))
-			require.NoError(t, os.Mkdir(filepath.Join(folder, spansFile), 0o700))
-		}},
-		// Who opens a pipe waits until a program writes into it, and who reads one
-		// takes the text away from the program that should get it.
-		"pipes": {".", func(t *testing.T, folder string) {
-			require.NoError(t, syscall.Mkfifo(filepath.Join(folder, "dbt.log"), 0o600))
-			require.NoError(t, syscall.Mkfifo(filepath.Join(folder, spansFile), 0o600))
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			p, port := newPod(t), newTelemetryPort(t)
-			p.writeToken(podToken("one"))
-			c.write(t, p.dir)
-
-			r := p.start("exit 3", port.env(), recipe.TelemetryFolderEnv+"="+c.folder)
-
-			assert.Equal(t, 3, r.wait())
-			assert.Empty(t, r.stderr.String())
-			sends := port.lastSends()
-			require.NotEmpty(t, sends)
-			runtime, queries := sends[0].allSpans(t)
-			assert.Empty(t, queries)
-			assert.Empty(t, runtime.GetEvents())
-			for _, a := range runtime.GetAttributes() {
-				assert.Contains(t, []string{nodetelemetry.AttrLastSend, nodetelemetry.AttrMachineClockOffset}, a.GetKey())
-			}
-		})
-	}
 }

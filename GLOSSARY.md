@@ -373,7 +373,7 @@ The stage from the moment the node's runtime exits until continuo has recorded t
 _Avoid_: wrap-up, teardown, reporting time
 
 **Node telemetry**:
-What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' times and rows, and its pod's CPU and memory. Part of it comes from inside the pod, and the worker adds what it sees in Kubernetes. It is the tenant's data.
+What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' kinds, tables, times and rows, and its pod's CPU and memory. Part of it comes from inside the pod, and the worker adds what it sees in Kubernetes. It is the tenant's data.
 _Avoid_: node metrics (continuo's metrics are continuo telemetry), attempt metrics, node trace
 
 **Node telemetry export**:

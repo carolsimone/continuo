@@ -19,10 +19,11 @@ type breakdown struct {
 	// codeStart is when the node's code started, once codeStarted.
 	codeStart   time.Duration
 	codeStarted bool
-	// sentCount is how many queries the runtime sent.
-	sentCount int64
-	// waiting are the queries without an answer yet, by the thread of the
-	// runtime that waits for it.
+	// count is how many queries the runtime told of: dbt tells of a query when it
+	// sends it, and the Python runtime once it has ended.
+	count int64
+	// waiting are the queries without an answer yet, by the thread of the runtime
+	// that waits for it. Only dbt tells of them.
 	waiting map[string]*query
 	// waited has the time each query that ended was waiting.
 	waited periods
@@ -37,9 +38,9 @@ type breakdown struct {
 type query struct {
 	// spanID is the same in every send, so the worker counts the query once.
 	spanID []byte
-	// position is the query's place among all of the attempt's, from 1: the order
-	// in which the runtime wrote them down, and once it exited the order in which
-	// it sent them.
+	// position is the query's place among all of the attempt's, from 1, in the
+	// order they were sent. Until the Python runtime exits, its queries are in the
+	// order they ended.
 	position int64
 	kind     string
 	// table is empty when the runtime names none.
@@ -70,8 +71,8 @@ func (b *breakdown) startCode(at time.Duration) {
 
 // number makes q the attempt's next query.
 func (b *breakdown) number(q *query) {
-	b.sentCount++
-	q.position, q.spanID = b.sentCount, make([]byte, 8)
+	b.count++
+	q.position, q.spanID = b.count, make([]byte, 8)
 	_, _ = rand.Read(q.spanID)
 }
 
@@ -119,10 +120,18 @@ func (b *breakdown) failAll(at time.Duration) {
 	}
 }
 
-// exit notes that the runtime exited at at. No more queries come, so each one
-// gets its place in the order they were sent.
+// exit notes that the runtime exited at at. No more queries come.
 func (b *breakdown) exit(at time.Duration) {
 	b.failAll(at)
+	if b.runtime == nodetelemetry.NodeRuntimePython {
+		b.numberBySent()
+	}
+}
+
+// numberBySent gives each query its place in the order they were sent. dbt writes
+// a query down when it sends it, so its queries have these places from the start.
+// The Python runtime writes one down once it has ended.
+func (b *breakdown) numberBySent() {
 	slices.SortFunc(b.slowest, func(a, b *query) int {
 		return cmp.Or(cmp.Compare(a.sent, b.sent), cmp.Compare(a.position, b.position))
 	})
@@ -204,14 +213,14 @@ func (l queries) with(q *query) queries {
 }
 
 // forSend are the queries of one send: at most as many as it can have, the
-// slowest ones, in the order they were sent.
+// slowest ones, in the order of their positions.
 func (l queries) forSend() queries {
-	bySent := func(a, b *query) int { return cmp.Compare(a.position, b.position) }
+	byPosition := func(a, b *query) int { return cmp.Compare(a.position, b.position) }
 	slices.SortFunc(l, func(a, b *query) int {
-		return cmp.Or(cmp.Compare(b.time(), a.time()), bySent(a, b))
+		return cmp.Or(cmp.Compare(b.time(), a.time()), byPosition(a, b))
 	})
 	l = l[:min(len(l), nodetelemetry.PortQueryLimit)]
-	slices.SortFunc(l, bySent)
+	slices.SortFunc(l, byPosition)
 	return l
 }
 

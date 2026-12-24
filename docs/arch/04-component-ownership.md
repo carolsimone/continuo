@@ -277,7 +277,7 @@ Series, labels and chart values are in `docs/arch/metrics.md`.
 
 ## Node Telemetry Convention
 
-Node telemetry is what continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' times and rows, and its pod's CPU and memory.
+Node telemetry is what continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' kinds, tables, times and rows, and its pod's CPU and memory.
 It is the tenant's data, and it is no part of the Prometheus metrics above, which are continuo's own.
 `pkg/nodetelemetry/spans.yaml` is the span list: every span, event, attribute and metric node telemetry can carry, each with its meaning, its receivers and when it is missing.
 It also states the contract of the worker's telemetry port: its encoding and paths, how a send carries the pod token, the worker's time in every answer, what each send carries and how the last one says so.

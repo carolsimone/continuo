@@ -10,7 +10,8 @@
 # local registry kind pulls from (scripts/lib/registry.sh), docker-compose's
 # execution-controller, which the e2e suite runs too, and the worker of
 # docker-compose and of the e2e cluster (each names the local registry's copy,
-# localhost:5001/<the published ref>), the
+# localhost:5001/<the published ref>), the guide on contracts, which tells a
+# team what to build its image on (docs/contracts.md), the
 # execution-controller Go test fixtures, the chart's own default (read by
 # rendering the chart, not by grepping values.yaml as text, since the actual
 # ref is composed from registry/prefix/engine/tag at template time), and the
@@ -132,6 +133,11 @@ record "scripts/lib/registry.sh (VALIDATION_IMAGE_REF)" \
 # the very ref the validation image does.
 record "tests/e2e/fixtures/py-probe/Dockerfile (FROM)" \
   "$(extract_all_refs "${REPO_ROOT}/tests/e2e/fixtures/py-probe/Dockerfile" | head -1)"
+
+# A team builds its image on the one the guide on contracts names. The guide
+# writes <engine> where the others write postgres.
+record "docs/contracts.md (the base of a project's image)" \
+  "$(sed 's/continuo-python-runtime-<engine>:/continuo-python-runtime-postgres:/' "${REPO_ROOT}/docs/contracts.md" 2>/dev/null | grep -oE "$REF_RE" | head -1)"
 
 # execution-controller names the validation image in its recipes
 # (VALIDATION_IMAGE); docker-compose's execution-controller is the one the e2e

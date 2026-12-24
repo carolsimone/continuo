@@ -46,7 +46,7 @@ func newSender(url, folder string, started time.Time, tokenFile, cgroupRoot stri
 		// The worker is in the pod's own cluster, so no proxy is asked.
 		transport:    &http.Transport{DisableCompression: true, DialContext: (&net.Dialer{Timeout: connectWait}).DialContext},
 		clock:        clock{origin: time.Now()},
-		machineClock: machineClock{started: started},
+		machineClock: newMachineClock(started),
 		attempt:      attempt{started: started, traceID: make([]byte, 16), spanID: make([]byte, 8)},
 	}
 	if folder != "" {

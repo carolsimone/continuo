@@ -19,13 +19,12 @@ const tableLimit = 1 << 10
 // ended, or the moment the node's code starts.
 type pythonSpans struct {
 	lines follower
-	// hasLines says that the file has a line, and hasSpans that a line holds a
-	// span.
-	hasLines, hasSpans bool
+	// hasSpans says that a line holds a span.
+	hasSpans bool
 }
 
 func newPythonSpans(folder fs.FS) *pythonSpans {
-	return &pythonSpans{lines: follower{folder: folder, log: "python-runtime-spans.jsonl"}}
+	return &pythonSpans{lines: follower{folder: folder, name: "python-runtime-spans.jsonl"}}
 }
 
 // spansLine is one line of the file.
@@ -58,7 +57,6 @@ type pythonSpan struct {
 // read adds to b the spans the runtime wrote since the last read.
 func (p *pythonSpans) read(b *breakdown, at sinceStart) {
 	p.lines.read(func(line []byte) {
-		p.hasLines = true
 		var l spansLine
 		if json.Unmarshal(line, &l) != nil {
 			return
@@ -76,10 +74,9 @@ func (p *pythonSpans) read(b *breakdown, at sinceStart) {
 		}
 	})
 	// The runtime creates the file before it sends a query, so an empty one says
-	// that it sent none. A file with lines and no span is not the runtime's, and
-	// says nothing.
+	// that it sent none. One with text but no whole span says nothing.
 	b.runtime = ""
-	if p.hasSpans || p.lines.file != nil && !p.hasLines {
+	if p.hasSpans || p.lines.empty() {
 		b.runtime = nodetelemetry.NodeRuntimePython
 	}
 }

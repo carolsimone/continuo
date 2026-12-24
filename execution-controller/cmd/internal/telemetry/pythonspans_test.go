@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 )
 
 // The Python runtime writes a query down when it has ended: the time the
@@ -57,7 +59,7 @@ func TestAQueryKeepsItsTimesThoughTheMachineSetsItsClockMeanwhile(t *testing.T) 
 			file, err := os.Create(filepath.Join(folder, "python-runtime-spans.jsonl")) //nolint:gosec // G304: the test's own file
 			require.NoError(t, err)
 			defer file.Close()
-			clock, python := machineClock{started: started}, newPythonSpans(os.DirFS(folder))
+			clock, python := newMachineClock(started), newPythonSpans(os.DirFS(folder))
 			var b breakdown
 
 			for look, written := 1000*ms, 0; look <= 9000*ms; look += 1000 * ms {
@@ -65,7 +67,7 @@ func TestAQueryKeepsItsTimesThoughTheMachineSetsItsClockMeanwhile(t *testing.T) 
 					sent := started.Add(queries[written].sent + set(queries[written].sent))
 					ended := sent.Add(queries[written].ended - queries[written].sent)
 					_, err := fmt.Fprintf(file, `{"resourceSpans":[{"scopeSpans":[{"spans":[{"name":"SELECT","startTimeUnixNano":"%d","endTimeUnixNano":"%d",`+
-						`"attributes":[{"key":"db.operation.name","value":{"stringValue":"SELECT"}}]}]}]}]}`+"\n", sent.UnixNano(), ended.UnixNano())
+						`"attributes":[{"key":%q,"value":{"stringValue":"SELECT"}}]}]}]}]}`+"\n", sent.UnixNano(), ended.UnixNano(), nodetelemetry.AttrDBOperationName)
 					require.NoError(t, err)
 				}
 				python.read(&b, clock.look(started.Add(look), started.Add(look+set(look))))

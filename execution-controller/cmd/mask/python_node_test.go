@@ -112,17 +112,23 @@ func failed(span *tracepb.Span) {
 	span.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR}
 }
 
+// worked makes a query's span tell that the query did not fail. The runtime's own
+// spans leave that open.
+func worked(span *tracepb.Span) {
+	span.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_OK}
+}
+
 func textAttribute(key, value string) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: value}}}
 }
 
-// spanLine is span as a line of the file: OpenTelemetry's JSON, in which each
-// line names who wrote it.
-func spanLine(t testing.TB, span *tracepb.Span) []byte {
+// spanLine is a line of the file that holds spans: OpenTelemetry's JSON, in which
+// each line names who wrote it. The runtime writes one span on each line.
+func spanLine(t testing.TB, spans ...*tracepb.Span) []byte {
 	t.Helper()
 	line, err := protojson.MarshalOptions{UseEnumNumbers: true}.Marshal(&tracepb.TracesData{ResourceSpans: []*tracepb.ResourceSpans{{
 		Resource:   &resourcepb.Resource{Attributes: []*commonpb.KeyValue{textAttribute(nodetelemetry.AttrServiceName, "continuo-python-runtime")}},
-		ScopeSpans: []*tracepb.ScopeSpans{{Scope: &commonpb.InstrumentationScope{Name: "continuo_python_runtime.query_spans"}, Spans: []*tracepb.Span{span}}},
+		ScopeSpans: []*tracepb.ScopeSpans{{Scope: &commonpb.InstrumentationScope{Name: "continuo_python_runtime.query_spans"}, Spans: spans}},
 	}}})
 	require.NoError(t, err)
 	return append(line, '\n')

@@ -23,7 +23,7 @@ type dbtLog struct {
 }
 
 func newDbtLog(folder fs.FS) *dbtLog {
-	return &dbtLog{lines: follower{folder: folder, log: "dbt.log"}}
+	return &dbtLog{lines: follower{folder: folder, name: "dbt.log"}}
 }
 
 // dbtEvent is one line of the log. What data holds depends on the event.

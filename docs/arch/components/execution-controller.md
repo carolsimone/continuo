@@ -702,6 +702,7 @@ When `mask` itself is killed, the process ends too, since its standard input and
 No recipe sets it, so a container has one only where the tenant's own side names one, through the worker's settings or the team's image.
 The process reads the spans of the Python runtime or the log of dbt v1 there.
 A node has one runtime, so what another one writes counts for nothing, such as a dbt that the script of a Python node runs.
+The file the process finds first says which one the node has, and when it finds both at once it is the Python runtime's, since a script can run dbt and dbt runs no Python node.
 The queries and the start of the node's code are missing without a telemetry folder, and while the folder has no file of either runtime, as with dbt v2 and with a Python runtime older than 0.22.0.
 Before each request with the spans the process reads the lines the runtime has written since the last one.
 It leaves a pipe with the name of such a file alone, since opening one waits until a program writes into it, and reading one takes the text away from the program that should get it.
@@ -711,8 +712,10 @@ Both runtimes write times of the machine's clock into their lines, and the proce
 When that moves the clock by less than the time between two sends, a time from around then can be off by as much as the clock moved.
 The start of the node's code splits the runtime's time into runtime start and runtime work, each without the warehouse time in it, and the time in which several queries waited counts once.
 Each send has the queries that ended since the last send the worker took, and the last send has those of the whole attempt: at most 300, the slowest ones, and the totals of each kind over all of them.
-A query's position is its place in the order in which the runtime wrote the queries down, so while the command runs a query keeps its position and no other gets the same one.
-In the last send it is the place in the order in which the queries were sent, which is another one when a script sent queries from several threads.
+A query's position is its place in the order in which the queries were sent, and no two queries share one.
+dbt writes a query down when it sends it, so the lines of its log have that order.
+The Python runtime writes a query down only when it has ended, so that order is known once the command has ended.
+Until then a query of a Python node has its place in the order in which the queries ended, and the last send gives each one its final place.
 The process sends times, numbers, words of the span list and names of tables, and no SQL and no message a runtime wrote.
 
 **From the Python runtime** (`pythonspans.go`) the process reads `python-runtime-spans.jsonl`.
@@ -725,7 +728,7 @@ The runtime takes the folder from the same variable, and writes one line when a 
 
 The process passes over every other span.
 The runtime creates the file before it sends a query, so an empty file says that it has sent none.
-A file with lines but no span is not the runtime's, and counts as none.
+A file with text but no whole span says nothing, and counts as none.
 A query is in the file only once it has ended.
 So one that still waits counts neither as a query nor as warehouse time, and one that waits when the runtime exits is missing.
 The runtime writes when it sent the query on the machine's clock, and measures how long it took apart from that clock, so the process counts with the setting the clock had when the query was sent.

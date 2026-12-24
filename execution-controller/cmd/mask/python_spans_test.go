@@ -27,7 +27,7 @@ func TestTheLastSendTellsWhatPythonDidWithTheTime(t *testing.T) {
 	python.query("SELECT", 60*ms, 40*ms, rows(3))
 	python.query("SELECT", 70*ms, 40*ms, rows(5))
 	python.query("SELECT", 115*ms, 5*ms, failed)
-	python.query("CREATE analytics.orders", 120*ms, 5*ms)
+	python.query("CREATE analytics.orders", 120*ms, 5*ms, worked)
 	python.query("INSERT analytics.orders", 130*ms, 10*ms, rows(8))
 
 	last := python.end()
@@ -63,55 +63,19 @@ func TestAPythonNodeThatSentNoQueryHasOnlyItsStart(t *testing.T) {
 	assert.Equal(t, []string{"python", "runtime start 30ms", "warehouse time 0s"}, python.told(last))
 }
 
-// A node has one runtime. What another one writes into the folder counts for
-// nothing, such as a dbt that the script of a Python node runs.
-func TestTheFileOfASecondRuntimeCountsForNothing(t *testing.T) {
+// The runtime writes one span on each line. OpenTelemetry's JSON allows several on
+// one line too, and then each of them counts.
+func TestEverySpanOfALineCounts(t *testing.T) {
 	t.Parallel()
-	t.Run("dbt in a Python node", func(t *testing.T) {
-		t.Parallel()
-		python := startPython(t)
-		dbt := &dbtNode{runtimeNode: python.beside("dbt.log"), pid: 8}
-		dbt.version(5*ms, "=1.12.8")
-		dbt.event("NodeExecuting", "Thread-1", 6*ms)
-		dbt.query("Thread-1", 10*ms, 10*ms, "drop table orders", "DROP TABLE")
-		dbt.write()
-		python.codeStart(30 * ms)
-		python.query("SELECT", 40*ms, 5*ms, rows(1))
+	python := startPython(t)
+	python.append(spanLine(t, querySpan("CREATE", python.nanos(1*ms), python.nanos(3*ms)), querySpan("INSERT", python.nanos(4*ms), python.nanos(5*ms))))
 
-		last := python.end()
+	last := python.exit()
 
-		assert.Equal(t, []string{
-			"python",
-			"code start at 30ms",
-			"runtime start 30ms",
-			"warehouse time 5ms",
-			"runtime work 10ms",
-			"SELECT: 1 queries, 5ms, 1 rows",
-			"1 SELECT at 40ms for 5ms, 1 rows",
-		}, python.told(last))
-	})
-	t.Run("the Python runtime in a dbt node", func(t *testing.T) {
-		t.Parallel()
-		dbt := startDbt(t)
-		dbt.query("MainThread", 10*ms, 10*ms, "select 1", "SELECT 1")
-		dbt.write()
-		dbt.firstWith(1)
-		python := &pythonNode{runtimeNode: dbt.beside(spansFile)}
-		python.codeStart(30 * ms)
-		python.query("INSERT analytics.orders", 40*ms, 5*ms, rows(8))
-		python.write()
-		dbt.until = 50 * ms
-
-		last := dbt.end()
-
-		assert.Equal(t, []string{
-			"dbt",
-			"runtime start 40ms",
-			"warehouse time 10ms",
-			"SELECT: 1 queries, 10ms, 1 rows",
-			"1 SELECT at 10ms for 10ms, 1 rows, before the code start",
-		}, dbt.told(last))
-	})
+	assert.Equal(t, []string{
+		"1 CREATE at 1ms for 2ms, before the code start",
+		"2 INSERT at 4ms for 1ms, before the code start",
+	}, last.queries(t, python.started))
 }
 
 // The Python runtime writes no SQL and no message. Even if it did, none would

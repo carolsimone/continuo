@@ -27,7 +27,7 @@ func TestAWrittenTimeCountsFromTheStartThoughTheMachineSetsItsClock(t *testing.T
 		"300 ms ahead":    {300 * ms, 300 * ms},
 		"300 ms back":     {-300 * ms, 300 * ms},
 	} {
-		clock := machineClock{started: started}
+		clock := newMachineClock(started)
 		// The two clocks also run apart by a little.
 		look := func(at, apart time.Duration) func(time.Time) time.Duration {
 			since := clock.look(started.Add(at), started.Add(at+apart))
@@ -55,12 +55,28 @@ func TestAWrittenTimeCountsFromTheStartThoughTheMachineSetsItsClock(t *testing.T
 	}
 }
 
+// The machine can set its clock before the first look. What was written before
+// that still counts with the clock mask started with.
+func TestAWrittenTimeCountsFromTheStartThoughTheClockWasSetBeforeTheFirstLook(t *testing.T) {
+	t.Parallel()
+	const ms = time.Millisecond
+	started := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	for name, set := range map[string]time.Duration{"5 seconds ahead": 5 * time.Second, "an hour back": -time.Hour} {
+		clock := newMachineClock(started)
+
+		at := clock.look(started.Add(500*ms), started.Add(500*ms+set))
+
+		assert.Equal(t, 200*ms, at(started.Add(200*ms), 0), name)
+		assert.Equal(t, 450*ms, at(started.Add(450*ms+set), 0), name)
+	}
+}
+
 // When the machine sets its clock twice between two looks, nobody knows the time
 // in between. What was written then stays between the two looks.
 func TestAWrittenTimeStaysBetweenTheLooksThatEncloseIt(t *testing.T) {
 	t.Parallel()
 	started := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
-	clock := machineClock{started: started}
+	clock := newMachineClock(started)
 	clock.look(started.Add(5*time.Second), started.Add(5*time.Second))
 
 	at := clock.look(started.Add(6*time.Second), started.Add(16*time.Second))

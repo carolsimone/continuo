@@ -21,8 +21,13 @@ type machineClock struct {
 	// from started.
 	started time.Time
 	looked  time.Duration
-	// settings are the ones the clock had, the oldest first.
+	// settings are the ones the clock had, the oldest first. The first one is that
+	// of mask's start.
 	settings []setting
+}
+
+func newMachineClock(started time.Time) machineClock {
+	return machineClock{started: started, settings: []setting{{}}}
 }
 
 // setting is how far the machine's clock was ahead of the attempt's until the
@@ -45,7 +50,7 @@ func (c *machineClock) look(now, wall time.Time) sinceStart {
 	last, this := c.looked, now.Sub(c.started)
 	c.looked = this
 	ahead := wall.Round(0).Sub(now.Round(0)).Round(setBy)
-	if n := len(c.settings); n == 0 || c.settings[n-1].ahead != ahead {
+	if c.settings[len(c.settings)-1].ahead != ahead {
 		c.settings = append(c.settings, setting{ahead, last, this})
 	}
 	return func(read time.Time, took time.Duration) time.Duration {
@@ -60,21 +65,22 @@ func (c *machineClock) look(now, wall time.Time) sinceStart {
 		for len(settings) > 1 && settings[len(settings)-1].since >= to {
 			settings = settings[:len(settings)-1]
 		}
-		at := func(s setting) time.Duration { return read.Sub(c.started) - s.ahead }
+		// under is the time that read stands for if the clock had the setting s.
+		under := func(s setting) time.Duration { return read.Sub(c.started) - s.ahead }
 		if len(settings) == 1 {
-			return at(settings[0])
+			return under(settings[0])
 		}
 		// The machine set its clock at about that time. The right setting is the one
 		// that puts the time between from and to, or the least far beside them. When
 		// two fit, the newer one counts.
 		nearest := func(at time.Duration) time.Duration { return min(max(at, from), to) }
-		off := func(s setting) time.Duration { return (at(s) - nearest(at(s))).Abs() }
+		off := func(s setting) time.Duration { return (under(s) - nearest(under(s))).Abs() }
 		right := settings[0]
 		for _, s := range settings[1:] {
 			if off(s) <= off(right) {
 				right = s
 			}
 		}
-		return nearest(at(right))
+		return nearest(under(right))
 	}
 }

@@ -1,9 +1,10 @@
 # The span list: every name in node telemetry.
 #
 # Node telemetry is what continuo learns about one attempt of a task while it
-# runs: the time of each of its stages, the time and the rows of each of its
-# queries, and the CPU and the memory of its pod. It is the tenant's data. It
-# never holds SQL text, an error message or a line the node printed.
+# runs: the time of each of its stages, the kind, the table, the time and the
+# rows of each of its queries, and the CPU and the memory of its pod. It is the
+# tenant's data. It never holds SQL text, an error message or a line the node
+# printed.
 #
 # This list is the contract of the two ways it travels, both as OpenTelemetry
 # over HTTP (OTLP). Each way has its receiver:
@@ -455,9 +456,10 @@ attributes:
     type: int
     meaning: >-
       The query's place among all queries of the attempt, in the order they were
-      sent. The first one is 1. On a Python node they are in the order they ended
-      until the last send, because the Python runtime writes a query down when it
-      ends. They stay so when the worker took no last send.
+      sent. The first one is 1, and no two queries share a place. On a Python node
+      this order is known only at the last send, because the Python runtime writes a
+      query down when it ends. Until then, and when the worker took no last send,
+      the queries are in the order they ended.
     missing: Never.
 
   - name: continuo.query.before_code_start
@@ -527,8 +529,9 @@ attributes:
       The node's runtime, whose files the telemetry process reads. The worker names
       the spans of runtime start and runtime work after it.
     missing: >-
-      Until the telemetry process has read a file of the runtime, and always on a
-      node of dbt v2. The queries are missing as long as it is.
+      Until the telemetry process has read a file of the runtime, and always with
+      dbt v2 or a Python runtime older than 0.22.0. The queries are missing as long
+      as it is.
 
   - name: continuo.machine.clock_offset
     to:

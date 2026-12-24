@@ -74,7 +74,7 @@ const (
 	AttrDBResponseReturnedRows = "db.response.returned_rows"
 	// AttrErrorType (string) — The query failed. The status of its span is then ERROR, with no message. `_OTHER` is OpenTelemetry's value for an error without a type. Missing: When the query did not fail.
 	AttrErrorType = "error.type"
-	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1. On a Python node they are in the order they ended until the last send, because the Python runtime writes a query down when it ends. They stay so when the worker took no last send. Missing: Never.
+	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1, and no two queries share a place. On a Python node this order is known only at the last send, because the Python runtime writes a query down when it ends. Until then, and when the worker took no last send, the queries are in the order they ended. Missing: Never.
 	AttrQueryPosition = "continuo.query.position"
 	// AttrQueryBeforeCodeStart (boolean) — True when the query was sent before the node's code started, and on every query when the code start is missing. Missing: Never.
 	AttrQueryBeforeCodeStart = "continuo.query.before_code_start"
@@ -88,7 +88,7 @@ const (
 	AttrRuntimeStartTime = "continuo.runtime_start.time"
 	// AttrRuntimeWorkTime (double, s) — The stage runtime work so far, dbt work or Python work, less the warehouse time inside it. Missing: Until the node's code starts, and when the code start is missing.
 	AttrRuntimeWorkTime = "continuo.runtime_work.time"
-	// AttrNodeRuntime (string) — The node's runtime, whose files the telemetry process reads. The worker names the spans of runtime start and runtime work after it. Missing: Until the telemetry process has read a file of the runtime, and always on a node of dbt v2. The queries are missing as long as it is.
+	// AttrNodeRuntime (string) — The node's runtime, whose files the telemetry process reads. The worker names the spans of runtime start and runtime work after it. Missing: Until the telemetry process has read a file of the runtime, and always with dbt v2 or a Python runtime older than 0.22.0. The queries are missing as long as it is.
 	AttrNodeRuntime = "continuo.node.runtime"
 	// AttrMachineClockOffset (double, s) — The worker's clock less the clock of the pod's machine. The worker adds it to every time of the send to get that time on its own clock. Missing: Until the worker has answered a request of this telemetry process.
 	AttrMachineClockOffset = "continuo.machine.clock_offset"
