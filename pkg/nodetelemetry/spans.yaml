@@ -413,7 +413,7 @@ attributes:
       The query's kind: its first SQL keyword, in capitals. A keyword that is not
       one of these values is `OTHER`, so a kind never holds a piece of the query.
       The kind is `OTHER` too when comments fill the first 64 KiB of the query's
-      text in the log.
+      text in dbt's log.
     missing: Never.
 
   - name: db.collection.name

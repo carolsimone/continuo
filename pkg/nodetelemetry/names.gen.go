@@ -66,7 +66,7 @@ const (
 	AttrWarehouseTime = "continuo.warehouse.time"
 	// AttrDBSystemName (string) — The warehouse's engine. The worker adds it from its own settings. OpenTelemetry has no name for DuckDB, so `duckdb` is continuo's. Missing: Never.
 	AttrDBSystemName = "db.system.name"
-	// AttrDBOperationName (string) — The query's kind: its first SQL keyword, in capitals. A keyword that is not one of these values is `OTHER`, so a kind never holds a piece of the query. The kind is `OTHER` too when comments fill the first 64 KiB of the query's text in the log. Missing: Never.
+	// AttrDBOperationName (string) — The query's kind: its first SQL keyword, in capitals. A keyword that is not one of these values is `OTHER`, so a kind never holds a piece of the query. The kind is `OTHER` too when comments fill the first 64 KiB of the query's text in dbt's log. Missing: Never.
 	AttrDBOperationName = "db.operation.name"
 	// AttrDBCollectionName (string) — The table of the query, such as `analytics.orders`. Missing: When the node's runtime does not name the table. dbt names none, and the Python runtime names the ones it knows.
 	AttrDBCollectionName = "db.collection.name"

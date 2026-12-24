@@ -32,8 +32,8 @@ type dbtNode struct {
 	log string
 	// started is when mask started. Every time of an event counts from it.
 	started time.Time
-	// process is the id of the dbt that logs the events the test adds next.
-	process int
+	// pid is the process id of the dbt that logs the events the test adds next.
+	pid int
 	// events are the ones the log does not have yet, and until is the latest
 	// time of all.
 	events []dbtEvent
@@ -42,7 +42,7 @@ type dbtNode struct {
 
 // dbtEvent is one line of dbt's log.
 type dbtEvent struct {
-	process      int
+	pid          int
 	name, thread string
 	at           time.Duration
 	data         map[string]any
@@ -58,7 +58,7 @@ func startDbt(t testing.TB, change ...func(*telemetryPort)) *dbtNode {
 	p.writeCounters(cgroupForTest, time.Second, 2*mib, mib)
 	folder := filepath.Join(p.dir, "telemetry")
 	require.NoError(t, os.Mkdir(folder, 0o700))
-	n := &dbtNode{port: port, log: filepath.Join(folder, "dbt.log"), process: 8}
+	n := &dbtNode{port: port, log: filepath.Join(folder, "dbt.log"), pid: 8}
 	n.running = p.start(untilFile("ended"), port.env(), recipe.TelemetryFolderEnv+"="+folder)
 	n.started = timeOf(port.waitFor(1, nodetelemetry.PortTracesPath).runtimeSpan(t).GetStartTimeUnixNano())
 	n.version(0, "=1.12.8")
@@ -101,7 +101,7 @@ func (n *dbtNode) query(thread string, at, took time.Duration, sql, status strin
 }
 
 func (n *dbtNode) add(e dbtEvent) {
-	e.process = n.process
+	e.pid = n.pid
 	n.events = append(n.events, e)
 	n.until = max(n.until, e.at)
 }
@@ -121,7 +121,7 @@ func (n *dbtNode) lines() []byte {
 	for _, e := range n.events {
 		line, err := json.Marshal(map[string]any{
 			"info": map[string]any{
-				"name": e.name, "pid": e.process, "thread": e.thread, "level": "debug", "msg": fmt.Sprint(e.data),
+				"name": e.name, "pid": e.pid, "thread": e.thread, "level": "debug", "msg": fmt.Sprint(e.data),
 				"ts": n.started.Add(e.at).UTC().Format(dbtTime),
 			},
 			"data": e.data,

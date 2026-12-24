@@ -409,27 +409,28 @@ func TestAQueryWithLongSQLCountsLikeAnyOther(t *testing.T) {
 	assert.Equal(t, []string{"COMMIT: 1 queries, 1ms", "DELETE: 1 queries, 8ms", "INSERT: 1 queries, 25ms, 6 rows"}, last.totals(t))
 }
 
-// A node's command can run a dbt v2 beside dbt v1. dbt 1.12 can even start one
-// itself, which reads the project for it and writes into the same log. dbt v2
-// writes the event of a query once the query has ended, and none for its answer,
-// so what it writes counts for nothing. What dbt v1 writes counts, also after that.
+// A node's command can run a dbt v2 beside dbt v1. Some releases of dbt 1.12 can
+// even start one themselves, which reads the project for them and writes into the
+// same log. dbt v2 writes the event of a query once the query has ended, and none
+// for its answer, so what it writes counts for nothing. What dbt v1 writes counts,
+// also after that.
 func TestWhatDbtV2WritesBesideDbtV1CountsForNothing(t *testing.T) {
 	t.Parallel()
 	dbt := startDbt(t)
-	v1, v2, nextV1 := dbt.process, 9, 10
+	v1, v2, nextV1 := dbt.pid, 9, 10
 	dbt.send("Thread-1", 10*ms, "select 1")
-	dbt.process = v2
+	dbt.pid = v2
 	dbt.version(12*ms, "=2.0.15")
 	dbt.event("NodeExecuting", "Thread-1", 13*ms)
 	dbt.sql("Thread-1", 14*ms, "insert into orders values (1)")
-	dbt.process = v1
+	dbt.pid = v1
 	dbt.answer("Thread-1", 21*ms, 0.01, "SELECT 1")
 	dbt.query("Thread-1", 30*ms, 5*ms, "commit", "COMMIT")
-	dbt.process = nextV1
+	dbt.pid = nextV1
 	dbt.version(40*ms, "=1.12.8")
-	dbt.process = v2
+	dbt.pid = v2
 	dbt.sql("Thread-1", 41*ms, "insert into orders values (2)")
-	dbt.process = nextV1
+	dbt.pid = nextV1
 	dbt.query("Thread-1", 50*ms, 5*ms, "select 2", "SELECT 2")
 	dbt.event("CommandCompleted", "MainThread", 60*ms)
 

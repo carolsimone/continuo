@@ -181,7 +181,7 @@ func TestWithoutCgroupV2TheWorkerGetsNoMetrics(t *testing.T) {
 // before any answer. On a busy machine its own answer can come too late, so the
 // test asks for an offset from the third send on. A slow answer makes a rough
 // offset, and the surest one stays. So the test checks the last send's, which had
-// at least three answers to choose from.
+// the most answers to choose from.
 func TestEverySendAfterTheFirstAnswerHasTheClockOffset(t *testing.T) {
 	t.Parallel()
 	p, port := newPod(t), newTelemetryPort(t, func(port *telemetryPort) {

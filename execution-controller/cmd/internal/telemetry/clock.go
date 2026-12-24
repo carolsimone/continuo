@@ -15,8 +15,8 @@ func (c clock) now() time.Time { return c.origin.Add(time.Since(c.origin)) }
 type machineClock struct {
 	// started is when mask started.
 	started time.Time
-	// set is how far the machine had set its clock since started when look was last
-	// called, and looked is when that was, counted from started.
+	// set is how far the machine's clock was ahead of the attempt's when look was
+	// last called, and looked is when that was, counted from started.
 	set, looked time.Duration
 }
 

@@ -703,7 +703,7 @@ No recipe sets it, so a container has one only where the tenant's own side names
 Without a telemetry folder the process reads no file, and the queries and the start of the node's code are missing.
 The process reads the log dbt v1 writes there, `dbt.log`, when `DBT_LOG_PATH` names the folder, `DBT_LOG_FORMAT_FILE` is `json` and `DBT_LOG_LEVEL_FILE` is `debug`.
 It passes over what dbt v2 writes, since dbt v2 writes the event of a query once the query has ended, and none for its answer.
-A command can run both, and dbt 1.12 can start a dbt v2 that reads the project for it and writes into the same log, so the telemetry process tells the two apart by the process id that each event names (`info.pid`).
+A command can run both, and some releases of dbt 1.12 can start a dbt v2 that reads the project for them and writes into the same log, so the telemetry process tells the two apart by the process id that each event names (`info.pid`).
 Before each request with the spans it reads what dbt has written since the last one: one event on each line.
 When `dbt.log` is full, dbt renames it to `dbt.log.1`, the file before it to `dbt.log.2`, and so on up to `dbt.log.5`, and starts a new `dbt.log`.
 The process reads a file to its end and then goes on with the one dbt started after it, whatever its name is by then, so a rename loses no line unless dbt fills six files between two sends.
@@ -720,7 +720,7 @@ When that moves the clock by less than the time between two sends, an event from
 | `SQLQuery` | A thread of dbt sent a query. Its kind is the first keyword of its SQL, after the comments in front of it: one the span list names, otherwise `OTHER`, also when the first 64 KiB are all comments. |
 | `SQLQueryStatus` | The thread's query was answered. Its time is the event's `elapsed`, or the time between its two events when `elapsed` is a whole number, to which older versions of dbt round it. Its rows are the number at the end of the event's `status`, such as `INSERT 0 5`, `INSERT (5 rows)` or `OK 5`. |
 | `Rollback`, `ConnectionClosed`, `ConnectionLeftOpen`, `ConnectionUsed`, or another `SQLQuery` | The query the thread still waited for failed, since dbt has no event for a query that failed. |
-| `MainReportVersion` | dbt started, and which version it is. From then on the events of this dbt count, if it is dbt v1, and a query for which another dbt v1 of the same command still waited failed. |
+| `MainReportVersion` | dbt started, and which version it is. If it is dbt v1, only the events of this dbt count from then on, and a query for which the dbt v1 before it still waited failed. |
 
 A query that still waits when the command ends failed at that moment.
 dbt names no table for a query, so no query has one.
