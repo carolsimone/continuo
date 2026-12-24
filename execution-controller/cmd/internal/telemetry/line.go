@@ -1,20 +1,20 @@
 package telemetry
 
 const (
-	// textLimit is how much of a text in a line is kept, and lineLimit how much of
-	// a line.
+	// textLimit is how many bytes of a string in a line are kept, and lineLimit
+	// how many of a line.
 	textLimit = 64 << 10
 	lineLimit = 1 << 20
 )
 
-// line is a line of JSON as far as it was read. It keeps only the start of a long
-// text, such as the SQL of a query, which dbt writes twice into its line. So it
-// stays JSON and takes little of the pod's memory. A line that is still too long
-// loses its end, and is no JSON then.
-type line struct {
+// jsonLine is a line of JSON as far as it was read. It keeps only the start of a
+// long text, a string of JSON such as the SQL of a query, which dbt writes twice
+// into its line. So it stays JSON and takes little of the pod's memory. A line
+// that is still too long loses its end, and is no JSON then.
+type jsonLine struct {
 	kept []byte
-	// inText says that the reading is inside a text, and length how much of the
-	// text was read.
+	// inText says that the reading is inside a text, and length how many bytes of
+	// the text were read.
 	inText bool
 	length int
 	// escape is how many bytes are missing of an escape, such as \n or \u00e9.
@@ -24,7 +24,7 @@ type line struct {
 }
 
 // add reads the next part of the line.
-func (l *line) add(part []byte) {
+func (l *jsonLine) add(part []byte) {
 	for _, c := range part {
 		if l.escape > 0 {
 			// An escape is kept or cut as a whole. After \u come four digits.

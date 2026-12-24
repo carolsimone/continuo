@@ -258,6 +258,15 @@ func (s *sent) attribute(t testing.TB, name string) *commonpb.AnyValue {
 	return valueOf(s.runtimeSpan(t).GetAttributes(), name)
 }
 
+// clockOffset is how far the worker's clock is ahead, as a request to the traces
+// path says.
+func (s *sent) clockOffset(t testing.TB) time.Duration {
+	t.Helper()
+	value := s.attribute(t, nodetelemetry.AttrMachineClockOffset)
+	require.NotNil(t, value, "the send has no clock offset")
+	return inSeconds(value)
+}
+
 // valueOf is the value of the attribute name, and nil when there is none.
 func valueOf(attributes []*commonpb.KeyValue, name string) *commonpb.AnyValue {
 	for _, a := range attributes {

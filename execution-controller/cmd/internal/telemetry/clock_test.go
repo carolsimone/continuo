@@ -37,6 +37,9 @@ func TestAWrittenTimeCountsFromTheStartThoughTheMachineSetsItsClock(t *testing.T
 		assert.Equal(t, 1200*ms, at(started.Add(1200*ms)), name)
 
 		at = look(6000*ms, c.set-20*ms)
+		// dbt can write a line a little later than the time in it, so the look at 5
+		// seconds can come between the two.
+		assert.InDelta(t, 4990*ms, at(started.Add(4990*ms)), float64(c.off+10*ms), name)
 		assert.InDelta(t, 5100*ms, at(started.Add(5100*ms)), float64(c.off), name)
 		assert.InDelta(t, 5400*ms, at(started.Add(5400*ms)), float64(c.off), name)
 		assert.Equal(t, 5600*ms, at(started.Add(5600*ms+c.set)), name)
@@ -46,7 +49,6 @@ func TestAWrittenTimeCountsFromTheStartThoughTheMachineSetsItsClock(t *testing.T
 
 		at = look(7000*ms, c.set+20*ms)
 		assert.Equal(t, 6500*ms, at(started.Add(6500*ms+c.set)), name)
-		// dbt can write a line a little later than the time in it.
 		assert.Equal(t, 5990*ms, at(started.Add(5990*ms+c.set)), name)
 		assert.Equal(t, 7002*ms, at(started.Add(7002*ms+c.set)), name)
 	}

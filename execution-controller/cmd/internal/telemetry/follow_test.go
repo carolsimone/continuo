@@ -60,10 +60,10 @@ func TestFollowerLosesNoLineWhileTheFilesAreRenamed(t *testing.T) {
 	}
 }
 
-// Of a long text only the start is read, and the line stays JSON: no escape is
+// Of a long text only the start is kept, and the line stays JSON: no escape is
 // cut in two, wherever it lies, and what follows the text is whole. The follower
 // can find any part of a line written when it reads.
-func TestOfALongTextOnlyTheStartIsRead(t *testing.T) {
+func TestOfALongTextOnlyTheStartIsKept(t *testing.T) {
 	t.Parallel()
 	// longest is the length of the longest end below.
 	const longest = 12
@@ -109,8 +109,8 @@ func TestOfALongTextOnlyTheStartIsRead(t *testing.T) {
 }
 
 // A line can be no JSON, or still too long though its texts are cut. At most
-// lineLimit bytes of it are read, and the line after it is whole.
-func TestALineAfterOneThatIsNotReadIsWhole(t *testing.T) {
+// lineLimit bytes of it are kept, and the line after it is whole.
+func TestALineAfterOneThatIsNoJSONIsWhole(t *testing.T) {
 	t.Parallel()
 	const next = `{"info": {"name": "SQLQuery"}}` + "\n"
 	for name, before := range map[string]string{

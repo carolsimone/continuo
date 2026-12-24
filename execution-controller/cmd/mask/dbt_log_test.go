@@ -76,7 +76,7 @@ func TestWithoutACodeStartEveryQueryCameBeforeIt(t *testing.T) {
 // The kind is the first keyword of a query, after the comments dbt and the
 // node put before it. dbt can also put its own comment last, or leave it out.
 // Any other word is OTHER, so no piece of a query gets out as its kind. Of a
-// long query only the first 64 KiB are read.
+// long query only the first 64 KiB are kept.
 func TestTheKindOfAQueryIsItsFirstKeyword(t *testing.T) {
 	t.Parallel()
 	queries := []struct{ sql, kind string }{
@@ -409,31 +409,41 @@ func TestAQueryWithLongSQLCountsLikeAnyOther(t *testing.T) {
 	assert.Equal(t, []string{"COMMIT: 1 queries, 1ms", "DELETE: 1 queries, 8ms", "INSERT: 1 queries, 25ms, 6 rows"}, last.totals(t))
 }
 
-// A node's command can run more than one dbt. dbt v2 writes the event of a query
-// once the query has ended, and none for its answer, so what it writes counts for
-// nothing, before the events of dbt v1 and after them.
-func TestOfTwoVersionsOfDbtOnlyV1Counts(t *testing.T) {
+// A node's command can run a dbt v2 beside dbt v1. dbt 1.12 can even start one
+// itself, which reads the project for it and writes into the same log. dbt v2
+// writes the event of a query once the query has ended, and none for its answer,
+// so what it writes counts for nothing. What dbt v1 writes counts, also after that.
+func TestWhatDbtV2WritesBesideDbtV1CountsForNothing(t *testing.T) {
 	t.Parallel()
 	dbt := startDbt(t)
-	dbt.query("Thread-1", 10*ms, 5*ms, "select 1", "SELECT 1")
-	dbt.version(20*ms, "=2.0.15")
-	dbt.event("NodeExecuting", "Thread-1", 21*ms)
-	dbt.sql("Thread-1", 25*ms, "insert into orders values (1)")
-	dbt.sql("Thread-1", 30*ms, "insert into orders values (2)")
+	v1, v2, nextV1 := dbt.process, 9, 10
+	dbt.send("Thread-1", 10*ms, "select 1")
+	dbt.process = v2
+	dbt.version(12*ms, "=2.0.15")
+	dbt.event("NodeExecuting", "Thread-1", 13*ms)
+	dbt.sql("Thread-1", 14*ms, "insert into orders values (1)")
+	dbt.process = v1
+	dbt.answer("Thread-1", 21*ms, 0.01, "SELECT 1")
+	dbt.query("Thread-1", 30*ms, 5*ms, "commit", "COMMIT")
+	dbt.process = nextV1
 	dbt.version(40*ms, "=1.12.8")
-	dbt.query("Thread-1", 50*ms, 5*ms, "commit", "COMMIT")
+	dbt.process = v2
+	dbt.sql("Thread-1", 41*ms, "insert into orders values (2)")
+	dbt.process = nextV1
+	dbt.query("Thread-1", 50*ms, 5*ms, "select 2", "SELECT 2")
 	dbt.event("CommandCompleted", "MainThread", 60*ms)
 
 	last := dbt.end()
 
 	assert.Equal(t, []string{
 		"dbt",
-		"runtime start 50ms",
-		"warehouse time 10ms",
+		"runtime start 40ms",
+		"warehouse time 20ms",
 		"COMMIT: 1 queries, 5ms",
-		"SELECT: 1 queries, 5ms, 1 rows",
-		"1 SELECT at 10ms for 5ms, 1 rows, before the code start",
-		"2 COMMIT at 50ms for 5ms, before the code start",
+		"SELECT: 2 queries, 15ms, 3 rows",
+		"1 SELECT at 10ms for 10ms, 1 rows, before the code start",
+		"2 COMMIT at 30ms for 5ms, before the code start",
+		"3 SELECT at 50ms for 5ms, 2 rows, before the code start",
 	}, dbt.told(last))
 }
 
@@ -458,7 +468,7 @@ func TestACodeStartAfterTheExitLeavesNoRuntimeWork(t *testing.T) {
 func TestWithoutALogOfDbtThereIsNoBreakdown(t *testing.T) {
 	t.Parallel()
 	event := func(name, data string) string {
-		return `{"info": {"name": "` + name + `", "thread": "Thread-1", "ts": "2026-12-24T10:00:00.000000Z"}, "data": ` + data + "}\n"
+		return `{"info": {"name": "` + name + `", "pid": 8, "thread": "Thread-1", "ts": "2026-12-24T10:00:00.000000Z"}, "data": ` + data + "}\n"
 	}
 	for name, c := range map[string]struct {
 		// folder is the telemetry folder mask is given, in the pod's folder.
@@ -483,8 +493,8 @@ func TestWithoutALogOfDbtThereIsNoBreakdown(t *testing.T) {
 			require.NoError(t, os.WriteFile(log, []byte(event("MainReportVersion", `{"version": "=2.0.15"}`)+event("NodeExecuting", "{}")+event("SQLQuery", `{"sql": "select 1"}`)), 0o600))
 		}},
 		"a log that cannot be read": {".", func(t *testing.T, log string) { require.NoError(t, os.Mkdir(log, 0o700)) }},
-		// Who opens a pipe waits until a program writes into it, and takes what it
-		// reads from the one that should.
+		// Who opens a pipe waits until a program writes into it, and who reads one
+		// takes the text away from the program that should get it.
 		"a pipe": {".", func(t *testing.T, log string) { require.NoError(t, syscall.Mkfifo(log, 0o600)) }},
 	} {
 		t.Run(name, func(t *testing.T) {

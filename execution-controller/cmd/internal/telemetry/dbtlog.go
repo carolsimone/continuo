@@ -15,8 +15,11 @@ import (
 // event, as JSON.
 type dbtLog struct {
 	lines follower
-	// v1 says that the last dbt that started is dbt v1.
-	v1 bool
+	// process is the process id of the dbt v1 that started last. Only its events
+	// count. dbt 1.12 can start a dbt v2, which reads the project for it and writes
+	// into the same log. dbt v2 writes the event of a query once the query has
+	// ended, and none for its answer.
+	process int
 }
 
 // newDbtLog is the log in folder, and nil without a folder.
@@ -30,14 +33,15 @@ func newDbtLog(folder string) *dbtLog {
 // dbtEvent is one line of the log. What data holds depends on the event.
 type dbtEvent struct {
 	Info struct {
-		Name   string    `json:"name"`
-		Thread string    `json:"thread"`
-		At     time.Time `json:"ts"`
+		Name    string    `json:"name"`
+		Process int       `json:"pid"`
+		Thread  string    `json:"thread"`
+		At      time.Time `json:"ts"`
 	} `json:"info"`
 	Data json.RawMessage `json:"data"`
 }
 
-// read adds to b what dbt logged since the last read. at turns the time of an
+// read adds to b what dbt v1 logged since the last read. at turns the time of an
 // event into one counted from when mask started.
 func (l *dbtLog) read(b *breakdown, at func(time.Time) time.Duration) {
 	l.lines.read(func(line []byte) {
@@ -47,29 +51,28 @@ func (l *dbtLog) read(b *breakdown, at func(time.Time) time.Duration) {
 		}
 		if e.Info.Name == "MainReportVersion" {
 			l.start(&e, b, at(e.Info.At))
-		} else if l.v1 {
+		} else if e.Info.Process == l.process {
 			e.addTo(b, at(e.Info.At))
 		}
 	})
 }
 
-// start notes that a dbt started at at, as e tells. dbt v2 writes the event of a
-// query once the query has ended, and none for its answer. So only what dbt v1
-// writes counts.
+// start notes that a dbt v1 started at at, as e tells. It passes over a dbt of
+// another version.
 func (l *dbtLog) start(e *dbtEvent, b *breakdown, at time.Duration) {
-	// Another dbt the node's command ran before has exited.
-	b.failAll(at)
 	var data struct {
 		Version string `json:"version"`
 	}
 	_ = json.Unmarshal(e.Data, &data)
-	l.v1 = strings.HasPrefix(data.Version, "=1.")
-	if l.v1 {
-		b.runtime = nodetelemetry.NodeRuntimeDbt
+	if !strings.HasPrefix(data.Version, "=1.") {
+		return
 	}
+	// Another dbt v1 the node's command ran before has exited.
+	b.failAll(at)
+	l.process, b.runtime = e.Info.Process, nodetelemetry.NodeRuntimeDbt
 }
 
-// addTo adds to b what the event of dbt v1 tells, which happened at at.
+// addTo adds to b what the event, one of dbt v1, tells. It happened at at.
 func (e *dbtEvent) addTo(b *breakdown, at time.Duration) {
 	thread := e.Info.Thread
 	switch e.Info.Name {

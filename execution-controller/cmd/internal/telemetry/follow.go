@@ -27,7 +27,7 @@ type follower struct {
 	info   fs.FileInfo
 	reader *bufio.Reader
 	// line is the one whose end is not written yet.
-	line line
+	line jsonLine
 }
 
 // read calls take with what is kept of each line the program wrote since the
@@ -48,7 +48,7 @@ func (f *follower) read(take func(line []byte)) {
 			_ = f.file.Close()
 		}
 		f.file, f.info, f.reader = newer, info, bufio.NewReaderSize(newer, readSize)
-		f.line = line{}
+		f.line = jsonLine{}
 	}
 }
 
@@ -64,7 +64,7 @@ func (f *follower) readFile(take func(line []byte)) {
 			return
 		}
 		take(f.line.kept)
-		f.line = line{kept: f.line.kept[:0]}
+		f.line = jsonLine{kept: f.line.kept[:0]}
 	}
 }
 
