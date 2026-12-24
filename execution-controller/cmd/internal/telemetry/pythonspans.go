@@ -19,8 +19,9 @@ const tableLimit = 1 << 10
 // ended, or the moment the node's code starts.
 type pythonSpans struct {
 	lines follower
-	// hasSpans says that a line holds one of these two.
-	hasSpans bool
+	// recognized says that a line holds one of these two, so the file is the
+	// Python runtime's.
+	recognized bool
 }
 
 func newPythonSpans(folder fs.FS) *pythonSpans {
@@ -68,7 +69,7 @@ func (p *pythonSpans) read(b *breakdown, at sinceStart) {
 					// it how long the span takes.
 					took := time.Duration(span.End - span.Start)
 					if span.addTo(b, at(time.Unix(0, span.Start), took), took) {
-						p.hasSpans = true
+						p.recognized = true
 					}
 				}
 			}
@@ -78,7 +79,7 @@ func (p *pythonSpans) read(b *breakdown, at sinceStart) {
 	// that it sent none. One with text but without a span of the runtime says
 	// nothing.
 	b.runtime = ""
-	if p.hasSpans || p.lines.empty() {
+	if p.recognized || p.lines.empty() {
 		b.runtime = nodetelemetry.NodeRuntimePython
 	}
 }
@@ -86,6 +87,10 @@ func (p *pythonSpans) read(b *breakdown, at sinceStart) {
 // addTo adds to b what the span tells, and reports whether the runtime writes
 // such a span. It started at started and took took.
 func (s *pythonSpan) addTo(b *breakdown, started, took time.Duration) bool {
+	// The runtime writes the start and the end of every span.
+	if s.Start <= 0 || s.End < s.Start {
+		return false
+	}
 	if s.Name == "node code starts" {
 		b.startCode(started)
 		return true

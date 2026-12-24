@@ -726,9 +726,9 @@ The runtime takes the folder from the same variable, and writes one line when a 
 | `node code starts` | The node's code started. |
 | a span with `db.operation.name` | A query: when it was sent and how long it took, its kind, the rows the warehouse reported (`db.response.returned_rows`), its table (`db.collection.name`), and that it failed when the span's status is ERROR. A kind the span list does not name is `OTHER`. The runtime names no table for what the node's script reads, since such a query can join several. The process leaves out a name longer than 1 KiB, so that a send with 300 queries fits the port's body limit. |
 
-The process passes over every other span.
+The process passes over every other span, and over one whose start or end is missing.
 The runtime creates the file before it sends a query, so an empty file says that it has sent none.
-A file with text but without one of these two spans says nothing, as if there were no file.
+A file with text but with neither of these two spans says nothing, as if there were no file.
 A query is in the file only once it has ended.
 So one that still waits counts neither as a query nor as warehouse time, and one that waits when the runtime exits is missing.
 The runtime writes when it sent the query on the machine's clock, and measures how long it took apart from that clock, so the process counts with the setting the clock had when the query was sent.

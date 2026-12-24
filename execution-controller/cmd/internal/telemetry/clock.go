@@ -78,11 +78,11 @@ func (c *machineClock) look(now, wall time.Time) sinceStart {
 		if len(settings) == 1 {
 			return under(settings[0])
 		}
-		// The machine set its clock at about that time. With the setting s the time can
-		// only lie between from and to, and between since and until. possible is the time
-		// there that is nearest to under, and off how far the two are apart. The right
-		// setting is the one for which they are the least far apart, and the newer one
-		// when two are equally near.
+		// The machine set its clock at about that time. With the setting s a time
+		// counts only between from and to, and between since and until. possible is the
+		// one there that is nearest to under, and off how far the two are apart. The
+		// right setting is the one for which they are the least far apart, and the newer
+		// one when two are equally near.
 		possible := func(s setting) time.Duration { return min(max(under(s), from, s.since), to, s.until) }
 		off := func(s setting) time.Duration { return (under(s) - possible(s)).Abs() }
 		right := settings[0]

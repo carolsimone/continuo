@@ -13,8 +13,13 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
-// otherSpans is a line with spans, none of which the Python runtime writes.
-const otherSpans = `{"resourceSpans": [{"scopeSpans": [{"spans": [null, {}, {"name": "SELECT"}]}]}]}` + "\n"
+// otherSpans is a line with spans, none of which the Python runtime writes: it
+// gives each query its kind, and each span its start and its end.
+const otherSpans = `{"resourceSpans": [{"scopeSpans": [{"spans": [null, {}, ` +
+	`{"name": "SELECT", "startTimeUnixNano": "1766570400000000000", "endTimeUnixNano": "1766570401000000000"}, ` +
+	`{"name": "SELECT", "attributes": [{"key": "db.operation.name", "value": {"stringValue": "SELECT"}}]}, ` +
+	`{"name": "node code starts"}, ` +
+	`{"name": "node code starts", "startTimeUnixNano": "1766570400000000000"}]}]}]}` + "\n"
 
 // Without a file of the runtime that it can read, mask sends the worker the
 // runtime span as it is, and neither the node nor its log hears of it.
@@ -88,6 +93,27 @@ func TestAFileThatTurnsOutToHoldNoSpansSaysNothing(t *testing.T) {
 	last.hasNoBreakdown(t)
 }
 
+// A file with the Python runtime's name but with none of its spans leaves the
+// node to dbt.
+func TestAFileWithOtherSpansDoesNotHideDbtsLog(t *testing.T) {
+	t.Parallel()
+	other := startPython(t)
+	other.append([]byte(otherSpans))
+	dbt := &dbtNode{runtimeNode: other.beside("dbt.log"), pid: 8}
+	dbt.version(5*ms, "=1.12.8")
+	dbt.query("MainThread", 10*ms, 10*ms, "select 1", "SELECT 1")
+
+	last := dbt.end()
+
+	assert.Equal(t, []string{
+		"dbt",
+		"runtime start 11ms",
+		"warehouse time 10ms",
+		"SELECT: 1 queries, 10ms, 1 rows",
+		"1 SELECT at 10ms for 10ms, 1 rows, before the code start",
+	}, dbt.told(last))
+}
+
 // A node has one runtime. What another one writes into the folder counts for
 // nothing, such as a dbt that the script of a Python node runs. The telemetry
 // process can find the files of both at once, as it does in the first case.
@@ -115,24 +141,6 @@ func TestTheFileOfASecondRuntimeCountsForNothing(t *testing.T) {
 			"SELECT: 1 queries, 5ms, 1 rows",
 			"1 SELECT at 40ms for 5ms, 1 rows",
 		}, python.told(last))
-	})
-	t.Run("a dbt node beside a file with other spans", func(t *testing.T) {
-		t.Parallel()
-		other := startPython(t)
-		other.append([]byte(otherSpans))
-		dbt := &dbtNode{runtimeNode: other.beside("dbt.log"), pid: 8}
-		dbt.version(5*ms, "=1.12.8")
-		dbt.query("MainThread", 10*ms, 10*ms, "select 1", "SELECT 1")
-
-		last := dbt.end()
-
-		assert.Equal(t, []string{
-			"dbt",
-			"runtime start 11ms",
-			"warehouse time 10ms",
-			"SELECT: 1 queries, 10ms, 1 rows",
-			"1 SELECT at 10ms for 10ms, 1 rows, before the code start",
-		}, dbt.told(last))
 	})
 	t.Run("the Python runtime in a dbt node", func(t *testing.T) {
 		t.Parallel()
