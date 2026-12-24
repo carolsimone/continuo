@@ -13,6 +13,9 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
+// otherSpans is a line with spans, none of which the Python runtime writes.
+const otherSpans = `{"resourceSpans": [{"scopeSpans": [{"spans": [null, {}, {"name": "SELECT"}]}]}]}` + "\n"
+
 // Without a file of the runtime that it can read, mask sends the worker the
 // runtime span as it is, and neither the node nor its log hears of it.
 func TestWithoutAFileOfTheRuntimeThereIsNoBreakdown(t *testing.T) {
@@ -42,6 +45,7 @@ func TestWithoutAFileOfTheRuntimeThereIsNoBreakdown(t *testing.T) {
 		"spans in text":       {".", holds(spansFile, "10:00:00  SELECT, 1 row\n10:00:01  node code starts\n")},
 		"spans in other JSON": {".", holds(spansFile, "{\"message\": \"select 1\"}\n{\"resourceSpans\": []}\n[]\n1\n")},
 		"half a span":         {".", holds(spansFile, "{\"resourceSpans\": [{\"scopeSpans\": [")},
+		"other spans":         {".", holds(spansFile, otherSpans)},
 		"files that cannot be read": {".", func(t *testing.T, folder string) {
 			require.NoError(t, os.Mkdir(filepath.Join(folder, "dbt.log"), 0o700))
 			require.NoError(t, os.Mkdir(filepath.Join(folder, spansFile), 0o700))
@@ -71,8 +75,8 @@ func TestWithoutAFileOfTheRuntimeThereIsNoBreakdown(t *testing.T) {
 }
 
 // The Python runtime creates its file before it writes a span, so an empty file
-// says that the node has sent no query. A file with text but no whole span says
-// nothing, so what it said while it was empty no longer counts.
+// says that the node has sent no query. A file with text but without a span of the
+// runtime says nothing, so what it said while it was empty no longer counts.
 func TestAFileThatTurnsOutToHoldNoSpansSaysNothing(t *testing.T) {
 	t.Parallel()
 	python := startPython(t)
@@ -111,6 +115,24 @@ func TestTheFileOfASecondRuntimeCountsForNothing(t *testing.T) {
 			"SELECT: 1 queries, 5ms, 1 rows",
 			"1 SELECT at 40ms for 5ms, 1 rows",
 		}, python.told(last))
+	})
+	t.Run("a dbt node beside a file with other spans", func(t *testing.T) {
+		t.Parallel()
+		other := startPython(t)
+		other.append([]byte(otherSpans))
+		dbt := &dbtNode{runtimeNode: other.beside("dbt.log"), pid: 8}
+		dbt.version(5*ms, "=1.12.8")
+		dbt.query("MainThread", 10*ms, 10*ms, "select 1", "SELECT 1")
+
+		last := dbt.end()
+
+		assert.Equal(t, []string{
+			"dbt",
+			"runtime start 11ms",
+			"warehouse time 10ms",
+			"SELECT: 1 queries, 10ms, 1 rows",
+			"1 SELECT at 10ms for 10ms, 1 rows, before the code start",
+		}, dbt.told(last))
 	})
 	t.Run("the Python runtime in a dbt node", func(t *testing.T) {
 		t.Parallel()

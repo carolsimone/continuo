@@ -19,7 +19,7 @@ const tableLimit = 1 << 10
 // ended, or the moment the node's code starts.
 type pythonSpans struct {
 	lines follower
-	// hasSpans says that a line holds a span.
+	// hasSpans says that a line holds one of these two.
 	hasSpans bool
 }
 
@@ -64,28 +64,31 @@ func (p *pythonSpans) read(b *breakdown, at sinceStart) {
 		for _, resource := range l.ResourceSpans {
 			for _, scope := range resource.ScopeSpans {
 				for _, span := range scope.Spans {
-					p.hasSpans = true
 					// The runtime reads the clock when a span starts, and measures apart from
 					// it how long the span takes.
 					took := time.Duration(span.End - span.Start)
-					span.addTo(b, at(time.Unix(0, span.Start), took), took)
+					if span.addTo(b, at(time.Unix(0, span.Start), took), took) {
+						p.hasSpans = true
+					}
 				}
 			}
 		}
 	})
 	// The runtime creates the file before it sends a query, so an empty one says
-	// that it sent none. One with text but no whole span says nothing.
+	// that it sent none. One with text but without a span of the runtime says
+	// nothing.
 	b.runtime = ""
 	if p.hasSpans || p.lines.empty() {
 		b.runtime = nodetelemetry.NodeRuntimePython
 	}
 }
 
-// addTo adds to b what the span tells. It started at started and took took.
-func (s *pythonSpan) addTo(b *breakdown, started, took time.Duration) {
+// addTo adds to b what the span tells, and reports whether the runtime writes
+// such a span. It started at started and took took.
+func (s *pythonSpan) addTo(b *breakdown, started, took time.Duration) bool {
 	if s.Name == "node code starts" {
 		b.startCode(started)
-		return
+		return true
 	}
 	q := &query{sent: started, failed: s.Status.Code == tracepb.Status_STATUS_CODE_ERROR}
 	for _, a := range s.Attributes {
@@ -101,8 +104,10 @@ func (s *pythonSpan) addTo(b *breakdown, started, took time.Duration) {
 		}
 	}
 	// Every query has a kind.
-	if q.kind != "" {
-		b.number(q)
-		b.add(q, started+took)
+	if q.kind == "" {
+		return false
 	}
+	b.number(q)
+	b.add(q, started+took)
+	return true
 }

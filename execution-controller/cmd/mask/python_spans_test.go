@@ -64,6 +64,19 @@ func TestAPythonNodeThatSentNoQueryHasOnlyItsStart(t *testing.T) {
 	assert.Equal(t, []string{"python", "runtime start 30ms", "warehouse time 0s"}, python.told(last))
 }
 
+// A script can compute for long before it sends a query, or send none. The file
+// then holds only the code start, and all of the time after it is runtime work.
+func TestAPythonNodeThatOnlyComputesHasItsWork(t *testing.T) {
+	t.Parallel()
+	python := startPython(t)
+	python.codeStart(10 * ms)
+	python.until = 30 * ms
+
+	last := python.end()
+
+	assert.Equal(t, []string{"python", "code start at 10ms", "runtime start 10ms", "warehouse time 0s", "runtime work 20ms"}, python.told(last))
+}
+
 // The runtime writes one span on each line. OpenTelemetry's JSON allows several on
 // one line too, and then each of them counts.
 func TestEverySpanOfALineCounts(t *testing.T) {
