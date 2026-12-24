@@ -101,8 +101,8 @@ func restoreCheckedLogins(ctx context.Context, clients *testClients) error {
 //	  checks again → the worker is ready within a few minutes and the next
 //	  run succeeds
 //	→ the button, pressed again, runs every start-up check, the bucket
-//	  check and the file folder check again: each check's last run moves past
-//	  the press.
+//	  check, the file folder check and the node telemetry check again: each
+//	  check's last run moves past the press.
 func TestE2E_Worker_StartUpChecksHoldWorkUntilTheyPass(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")

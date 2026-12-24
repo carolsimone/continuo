@@ -139,17 +139,13 @@ func TestAnAPIServerThatStopsAnsweringLeavesTheKeysReadBefore(t *testing.T) {
 func TestAReadATokenAsksForChangesTheCheckToo(t *testing.T) {
 	r := newRig(t, telemetrysends.Config{UnknownKeyEvery: time.Nanosecond, RetryEvery: 20 * time.Millisecond})
 	r.checked(t, true)
-	<-r.service.Changed()
+	within(t, r.service.Changed(), "nothing told of the first read")
 	r.cluster.addKey(t, "key-2")
 	r.cluster.refuse(http.StatusNotFound)
 
 	assert.Equal(t, http.StatusServiceUnavailable, r.sendAs(t, "key-2").status)
 
-	select {
-	case <-r.service.Changed():
-	case <-time.After(wait):
-		t.Fatal("nothing told of the failed check")
-	}
+	within(t, r.service.Changed(), "nothing told of the failed check")
 	r.checked(t, false)
 	r.cluster.publish(t, "key-1", "key-2")
 	r.cluster.refuse(0)
@@ -185,20 +181,32 @@ func TestTheCheckFailsWhileAJobPodCannotReachThePort(t *testing.T) {
 	r.checked(t, true)
 }
 
+// The network policy check runs every few hours. A send of a Job's pod shows
+// sooner that the port is in reach again.
+func TestASendThatArrivesShowsThatAJobPodReachesThePort(t *testing.T) {
+	r := newRig(t, telemetrysends.Config{PortIsTried: true})
+	r.takes(t, "job-1-x")
+	r.service.PortTried("a Job pod cannot reach the port")
+	r.checked(t, false)
+
+	assert.Equal(t, http.StatusUnauthorized, r.send(t, nodetelemetry.PortMetricsPath, "", usage(t)).status)
+	assert.False(t, r.service.Result().Passed, "a request that is refused can come from anywhere")
+
+	assert.Equal(t, http.StatusOK, r.sendAs(t, "key-1").status)
+	assert.True(t, r.service.Result().Passed, r.service.Result().Problem)
+	assert.Contains(t, r.logs.String(), "The check node_telemetry passes again")
+}
+
 // A person who asks for the checks on the worker page gets the keys read again,
 // and an answer also when nothing changed.
 func TestAPersonsAskReadsTheKeysAgain(t *testing.T) {
 	r := newRig(t, telemetrysends.Config{})
 	first := r.checked(t, true)
-	<-r.service.Changed()
+	within(t, r.service.Changed(), "nothing told of the first read")
 
 	r.service.RunAgain()
 
-	select {
-	case <-r.service.Changed():
-	case <-time.After(wait):
-		t.Fatal("no answer to the ask")
-	}
+	within(t, r.service.Changed(), "no answer to the ask")
 	assert.True(t, r.service.Result().CheckedAt.After(first.CheckedAt))
 	assert.Equal(t, 2, r.cluster.readCount())
 }

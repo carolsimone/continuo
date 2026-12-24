@@ -41,7 +41,15 @@ func newTelemetryCheck(t *testing.T, reads *atomic.Int32) *telemetrysends.Servic
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); check.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done; server.Close() })
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("the check never ended")
+		}
+		server.Close()
+	})
 	check.PortTried("")
 	require.Eventually(t, func() bool { return check.Result().Passed }, 5*time.Second, time.Millisecond, "the first read of the keys")
 	return check

@@ -159,7 +159,8 @@ addresses at once:
 - the worker's status port on the worker's own pod, which it must not reach;
 - the worker's telemetry port, which it should reach. A Job runs without it, so
   a pod that cannot reach it does not fail this check: it fails the check
-  `node_telemetry`, and the worker takes work as before.
+  `node_telemetry`, and the worker takes work as before. The check waits for
+  this port at most 2 seconds longer than for the others.
 
 The API server and the status port always answer when nothing stands in the
 way, so a connection to either proves the policy is not in force. A network

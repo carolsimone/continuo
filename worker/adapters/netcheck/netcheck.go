@@ -3,7 +3,8 @@
 // policy limits as it limits the pod of every Job of the worker, it tries the
 // worker's file port and telemetry port, the Kubernetes API server and the
 // worker's status port, all at once, each until it finds what the policy says or
-// stops trying, and prints what it found. When something is not as the policy
+// stops trying, the telemetry port hardly longer than the others, and prints what
+// it found. When something is not as the policy
 // says it prints its verdicts last, the one on the telemetry port
 // (checks.TelemetryPortVerdict) before the one on the others
 // (checks.NetworkVerdict), which the worker reads from the Job's termination
@@ -37,11 +38,16 @@ type Timing struct {
 	Settle time.Duration
 	// Every is the pause between two tries of one address.
 	Every time.Duration
+	// AfterOthers is how much longer than the other addresses the step tries the
+	// telemetry port: the worker takes no work until the step ended, and its Jobs
+	// run without that port.
+	AfterOthers time.Duration
 }
 
 // DefaultTiming is the timing of the network policy check's Job: dials of 5
-// seconds, tried again every second for 30 seconds.
-var DefaultTiming = Timing{Dial: 5 * time.Second, Settle: 30 * time.Second, Every: time.Second}
+// seconds, tried again every second for 30 seconds, the telemetry port for at most
+// 2 seconds after the others are done.
+var DefaultTiming = Timing{Dial: 5 * time.Second, Settle: 30 * time.Second, Every: time.Second, AfterOthers: 2 * time.Second}
 
 // Run is the step: args are the worker's file address, its telemetry address
 // and its status address, each host:port, and getenv reads the pod's
@@ -69,13 +75,21 @@ func Run(ctx context.Context, args []string, getenv func(string) string, timing 
 	}{{&file, new(int), true, "the worker's file port"}, {&telemetry, new(int), true, "the worker's telemetry port"}, {&apiServer, new(int), false, "the Kubernetes API server"},
 		{&status, new(int), false, "the worker's status port"}}
 	start := time.Now()
-	var wg sync.WaitGroup
+	telemetryCtx, giveUp := context.WithCancel(ctx)
+	defer giveUp()
+	var telemetryPort, others sync.WaitGroup
 	for _, t := range targets {
+		tryCtx, group := ctx, &others
+		if t.reach == &telemetry {
+			tryCtx, group = telemetryCtx, &telemetryPort
+		}
 		if t.reach.Address != "" {
-			wg.Go(func() { *t.reach, *t.tries = try(ctx, t.reach.Address, t.want, timing, start) })
+			group.Go(func() { *t.reach, *t.tries = try(tryCtx, t.reach.Address, t.want, timing, start) })
 		}
 	}
-	wg.Wait()
+	others.Wait()
+	defer time.AfterFunc(timing.AfterOthers, giveUp).Stop()
+	telemetryPort.Wait()
 	for _, t := range targets {
 		switch r := *t.reach; {
 		case r.Address == "":
@@ -118,10 +132,14 @@ func try(ctx context.Context, address string, want bool, timing Timing, start ti
 	}
 }
 
-// dial opens a TCP connection to address, waiting at most timeout, and closes
-// it at once.
+// dial opens a TCP connection to address, waiting at most timeout and until ctx
+// ends, and closes it at once.
 func dial(ctx context.Context, address string, timeout time.Duration) checks.Reach {
+	start := time.Now()
 	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", address)
+	if err != nil && ctx.Err() != nil {
+		return checks.Reach{Address: address, Err: "no answer in " + time.Since(start).Round(100*time.Millisecond).String()}
+	}
 	if err != nil {
 		return checks.Reach{Address: address, Err: err.Error()}
 	}

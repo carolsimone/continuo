@@ -27,7 +27,9 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
 )
 
-// taker takes every request and keeps what it told.
+// taker takes every request and keeps what the port read of it. No contract test
+// holds it to the real telemetrysends.Service: that keeps nothing of a request, so
+// no test can ask it what the port read.
 type taker struct{ took []telemetry.Request }
 
 func (k *taker) Take(_ context.Context, _ string, read func() (telemetry.Request, *telemetry.Refusal)) *telemetry.Refusal {

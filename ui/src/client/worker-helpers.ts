@@ -80,10 +80,10 @@ export function isStartUpCheck(check: string): boolean {
 
 // NODE_TELEMETRY is the check of whether the worker can take node telemetry
 // from the pods of its Jobs, which never keeps it from work.
-const NODE_TELEMETRY: WorkerCheck = 'node_telemetry';
+export const NODE_TELEMETRY: WorkerCheck = 'node_telemetry';
 
-// nodeTelemetryProblem is why the worker takes no node telemetry, empty while it
-// does and before it looked.
+// nodeTelemetryProblem is why the node telemetry check failed, empty while it
+// passes and before it ran.
 export function nodeTelemetryProblem(checks: { check: string; passed: boolean; running: boolean; checked_at: string | null; problem: string; off: boolean }[]): string {
   const c = checks.find((result) => result.check === NODE_TELEMETRY);
   return c && checkState(c, isWatched(c.check)) === 'Failed' ? c.problem : '';

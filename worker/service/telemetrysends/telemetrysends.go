@@ -6,8 +6,9 @@
 // It checks a token with the keys the cluster publishes, which it reads at the
 // start, every hour and when a token names a key it does not have. The check
 // node_telemetry says whether it can: whether the last read of the keys worked
-// and, while the network policy check runs, whether that check's Job reached the
-// port. The check never keeps the worker from taking work.
+// and, while the network policy check runs, whether that check's Job, or a pod
+// that sent something since, reached the port. The check never keeps the worker
+// from taking work.
 package telemetrysends
 
 import (
@@ -62,7 +63,8 @@ type Service struct {
 	logger *slog.Logger
 
 	mu sync.Mutex
-	// port is what the network policy check last found of the port.
+	// port is whether a Job's pod reaches the port: what the network policy check
+	// last found, or that a pod has sent something since.
 	port checks.Part
 	// said is the result the log and changed last told of.
 	said checks.Result
@@ -125,6 +127,7 @@ func (s *Service) Take(ctx context.Context, token string, read func() (telemetry
 		return refusal
 	}
 	s.counts.TelemetryTaken(request.Kind)
+	s.portReached()
 	s.logger.Debug("Took node telemetry", "attempt", sender.Attempt, "job_name", sender.Job, "pod", sender.Pod, "kind", request.Kind)
 	return nil
 }
@@ -156,6 +159,18 @@ func (s *Service) PortTried(problem string) {
 	s.port = checks.Part{Problem: problem, At: time.Now()}
 	s.mu.Unlock()
 	s.tell(false)
+}
+
+// portReached notes that a pod's request arrived, which proves wrong what the
+// network policy check said of the port. That check may run again only hours
+// later.
+func (s *Service) portReached() {
+	s.mu.Lock()
+	failed := s.port.Problem != ""
+	s.mu.Unlock()
+	if failed {
+		s.PortTried("")
+	}
 }
 
 // Result implements ports.Check: the check node_telemetry.

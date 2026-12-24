@@ -50,5 +50,5 @@ func TestStart_ServesTheTelemetryPortListenBound(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	require.NoError(t, s.Shutdown(ctx))
-	assert.NoError(t, <-done)
+	assert.NoError(t, within(t, done, "Start never returned"))
 }

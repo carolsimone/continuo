@@ -19,8 +19,7 @@ import (
 // The two decoders read what the span list sends to the worker, by its names,
 // and drop everything else, since the sender can come from another version of
 // continuo. A value of another type than the list's, or one no telemetry
-// process can mean, such as a time before the attempt or a negative number of
-// rows, is missing.
+// process can mean, such as the time 0 or a negative number of rows, is missing.
 
 // metricsOf reads the body of a request to the metrics path.
 func metricsOf(body []byte) (telemetry.Request, error) {

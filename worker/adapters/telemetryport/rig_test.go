@@ -149,13 +149,17 @@ func tokenOf(pod string) token {
 		issued: now, expires: now.Add(time.Hour)}
 }
 
+// sign is tok, signed. Like the helpers that send, it reports with assert, since
+// tests call it in goroutines.
 func (c *cluster) sign(t testing.TB, tok token) string {
 	t.Helper()
 	c.mu.Lock()
 	key := c.keys[tok.key]
 	c.mu.Unlock()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: key, KeyID: tok.key}}, nil)
-	require.NoError(t, err)
+	if !assert.NoError(t, err) {
+		return ""
+	}
 	kubernetes := map[string]any{"namespace": tok.namespace, "serviceaccount": map[string]string{"name": "continuo-job", "uid": "sa-1"}}
 	if tok.pod != "" {
 		kubernetes["pod"] = map[string]string{"name": tok.pod, "uid": tok.uid}
@@ -164,7 +168,7 @@ func (c *cluster) sign(t testing.TB, tok token) string {
 		"iss": tok.issuer, "aud": []string{tok.audience}, "sub": "system:serviceaccount:" + tok.namespace + ":continuo-job",
 		"iat": tok.issued.Unix(), "nbf": tok.issued.Unix(), "exp": tok.expires.Unix(), "kubernetes.io": kubernetes,
 	}).Serialize()
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return signed
 }
 
@@ -199,8 +203,20 @@ func newRigOf(t testing.TB, c *cluster, cfg telemetrysends.Config) *rig {
 	go func() { defer close(ended); r.service.Run(ctx) }()
 	server := httptest.NewServer(telemetryport.Handler(r.service, logger))
 	r.url = server.URL
-	t.Cleanup(func() { server.Close(); cancel(); <-ended })
+	t.Cleanup(func() { server.Close(); cancel(); within(t, ended, "the service never ended") })
 	return r
+}
+
+// within waits for a value of ch, or its end, at most wait long.
+func within[T any](t testing.TB, ch <-chan T, otherwise string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(wait):
+		t.Fatal(otherwise)
+		panic("unreachable")
+	}
 }
 
 // addPod gives the cluster the Job of the name for attempt, with its pod,
@@ -228,7 +244,9 @@ type answer struct {
 func (r *rig) send(t testing.TB, path, authorization string, body []byte) answer {
 	t.Helper()
 	request, err := http.NewRequest(http.MethodPost, r.url+path, bytes.NewReader(body))
-	require.NoError(t, err)
+	if !assert.NoError(t, err) {
+		return answer{}
+	}
 	request.Header.Set("Content-Type", nodetelemetry.PortContentType)
 	if authorization != "" {
 		request.Header.Set("Authorization", authorization)
@@ -240,10 +258,12 @@ func (r *rig) do(t testing.TB, request *http.Request) answer {
 	t.Helper()
 	before := time.Now()
 	response, err := http.DefaultClient.Do(request)
-	require.NoError(t, err)
+	if !assert.NoError(t, err) {
+		return answer{}
+	}
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	a := answer{status: response.StatusCode, body: string(body),
 		received: timeOf(t, response, "Continuo-Received-At"), answered: timeOf(t, response, "Continuo-Answered-At")}
 	assert.False(t, a.received.Before(before), "received before it was sent")
@@ -256,7 +276,7 @@ func (r *rig) do(t testing.TB, request *http.Request) answer {
 func timeOf(t testing.TB, response *http.Response, name string) time.Time {
 	t.Helper()
 	nanos, err := strconv.ParseInt(response.Header.Get(name), 10, 64)
-	require.NoError(t, err, "%s: %q", name, response.Header.Get(name))
+	assert.NoError(t, err, "%s: %q", name, response.Header.Get(name))
 	return time.Unix(0, nanos)
 }
 
@@ -302,7 +322,7 @@ func usage(t testing.TB) []byte {
 	body, err := proto.Marshal(&metricspb.MetricsData{ResourceMetrics: []*metricspb.ResourceMetrics{{ScopeMetrics: []*metricspb.ScopeMetrics{{
 		Metrics: []*metricspb.Metric{{Name: nodetelemetry.MetricMemoryPeak, Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{
 			DataPoints: []*metricspb.NumberDataPoint{{TimeUnixNano: 1, Value: &metricspb.NumberDataPoint_AsInt{AsInt: 1 << 20}}}}}}}}}}}})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return body
 }
 

@@ -145,7 +145,7 @@ describe('WorkersPage', () => {
     expect(card.querySelector('.info-strip--warning')!.textContent).toContain('Namespace quota failed when checked again. The worker still takes work');
   });
 
-  it('says a worker that cannot take node telemetry still takes work, and what is missing', async () => {
+  it('says a worker whose node telemetry check failed still takes work, and why it failed', async () => {
     const ready: WorkerDTO = { ...CONNECTED, checks: [
       { check: 'quota', passed: true, problem: '', checked_at: '2026-12-06T09:59:00Z', running: false, off: false },
       { check: 'node_telemetry', passed: false, problem: "a Job pod cannot reach the worker's telemetry port at worker:8101 (i/o timeout)", checked_at: '2026-12-06T09:59:00Z', running: false, off: false },
@@ -157,7 +157,7 @@ describe('WorkersPage', () => {
     expect(Array.from(card.querySelectorAll('.worker-card__header .pill-sm')).map((e) => e.textContent)).toContain('Ready');
     const warnings = Array.from(card.querySelectorAll('.info-strip--warning')).map((e) => e.textContent);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("Takes no node telemetry: a Job pod cannot reach the worker's telemetry port at worker:8101 (i/o timeout).");
+    expect(warnings[0]).toContain("Check Node telemetry failed: a Job pod cannot reach the worker's telemetry port at worker:8101 (i/o timeout).");
     expect(warnings[0]).toContain('The worker still takes work, and every Job runs as before');
   });
 

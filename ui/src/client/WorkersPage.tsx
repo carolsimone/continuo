@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import PageHeader from './PageHeader';
 import { readJson } from './read-json';
 import { formatDate } from './detail-page-helpers';
-import { checkLabel, checkState, clockOffsetOff, clockOffsetText, isPaused, isStartUpCheck, isWatched, nodeTelemetryProblem, versionText } from './worker-helpers';
+import { checkLabel, checkState, clockOffsetOff, clockOffsetText, isPaused, isStartUpCheck, isWatched, NODE_TELEMETRY, nodeTelemetryProblem, versionText } from './worker-helpers';
 import type { WorkerCheckDTO, WorkerDTO, WorkersResponse } from './types';
 
 // How often the page reads the workers again.
@@ -152,7 +152,7 @@ function Readiness({ worker: w }: { worker: WorkerDTO }) {
       {telemetry && (
         <div className="info-strip info-strip--warning">
           <span className="info-strip__icon" aria-hidden="true">⚠</span>
-          Takes no node telemetry: {telemetry}. The worker still takes work, and every Job runs as before.
+          Check {checkLabel(NODE_TELEMETRY)} failed: {telemetry}. The worker still takes work, and every Job runs as before.
         </div>
       )}
     </>

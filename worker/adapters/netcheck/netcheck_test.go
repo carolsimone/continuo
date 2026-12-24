@@ -61,7 +61,11 @@ func env(addr string) func(string) string {
 }
 
 // once tries each address one time, each dial waiting at most a second.
-var once = netcheck.Timing{Dial: time.Second}
+var once = netcheck.Timing{Dial: time.Second, AfterOthers: time.Second}
+
+// dropped is an address of 192.0.2.0/24, which is reserved for documentation:
+// nothing answers there.
+const dropped = "192.0.2.1:9"
 
 // openOnce returns the address of a listener that accepts one connection and
 // then stops listening, as a pod's network does that a network plugin polices
@@ -143,7 +147,7 @@ func TestAPodThatReachesTheAPIServerOrTheStatusPortFailsNamingIt(t *testing.T) {
 func TestAnAddressReachedOnlyBeforeThePolicyAppliesPasses(t *testing.T) {
 	var out bytes.Buffer
 	code := netcheck.Run(context.Background(), []string{open(t), open(t), openOnce(t)}, env(openOnce(t)),
-		netcheck.Timing{Dial: time.Second, Settle: 2 * time.Second, Every: 20 * time.Millisecond}, &out)
+		netcheck.Timing{Dial: time.Second, Settle: 2 * time.Second, Every: 20 * time.Millisecond, AfterOthers: time.Second}, &out)
 
 	assert.Equal(t, 0, code, out.String())
 }
@@ -155,7 +159,7 @@ func TestAnAddressReachedUntilTheStepStopsTryingFails(t *testing.T) {
 	start := time.Now()
 	var out bytes.Buffer
 	code := netcheck.Run(context.Background(), []string{open(t), open(t), closed(t)}, env(apiServer),
-		netcheck.Timing{Dial: time.Second, Settle: 200 * time.Millisecond, Every: 20 * time.Millisecond}, &out)
+		netcheck.Timing{Dial: time.Second, Settle: 200 * time.Millisecond, Every: 20 * time.Millisecond, AfterOthers: time.Second}, &out)
 
 	assert.Equal(t, 1, code)
 	assert.GreaterOrEqual(t, time.Since(start), 200*time.Millisecond, "the step tries until it stops trying")
@@ -167,7 +171,7 @@ func TestAnAddressReachedUntilTheStepStopsTryingFails(t *testing.T) {
 func TestPortsThatOpenLaterPass(t *testing.T) {
 	var out bytes.Buffer
 	code := netcheck.Run(context.Background(), []string{openLater(t, 100*time.Millisecond), openLater(t, 100*time.Millisecond), closed(t)}, env(closed(t)),
-		netcheck.Timing{Dial: time.Second, Settle: 2 * time.Second, Every: 20 * time.Millisecond}, &out)
+		netcheck.Timing{Dial: time.Second, Settle: 2 * time.Second, Every: 20 * time.Millisecond, AfterOthers: time.Second}, &out)
 
 	assert.Equal(t, 0, code, out.String())
 }
@@ -195,11 +199,9 @@ func TestAPodThatNamesNoAPIServerFails(t *testing.T) {
 // step still ends within about one timeout (where the network refuses the
 // documentation range at once, it ends sooner).
 func TestEachDialIsBoundedByTheTimeoutAndAllRunAtOnce(t *testing.T) {
-	// 192.0.2.0/24 is reserved for documentation: nothing answers there.
-	dropped := net.JoinHostPort("192.0.2.1", "9")
 	start := time.Now()
 	var out bytes.Buffer
-	code := netcheck.Run(context.Background(), []string{open(t), open(t), dropped}, env(dropped), netcheck.Timing{Dial: 300 * time.Millisecond}, &out)
+	code := netcheck.Run(context.Background(), []string{open(t), open(t), dropped}, env(dropped), netcheck.Timing{Dial: 300 * time.Millisecond, AfterOthers: time.Second}, &out)
 
 	assert.Equal(t, 0, code, out.String())
 	assert.Less(t, time.Since(start), 2*time.Second)
@@ -249,4 +251,18 @@ func TestAnotherProblemIsPrintedAfterTheTelemetryPorts(t *testing.T) {
 	problem, tried := checks.TelemetryPortProblem(outcome)
 	assert.True(t, tried)
 	assert.Contains(t, problem, "a Job pod cannot reach the worker's telemetry port at "+telemetry)
+}
+
+// The worker takes no work until the step ended, and a Job runs without the
+// telemetry port. So a port that gives no answer holds the step no longer than
+// AfterOthers past the moment the other addresses are as they must be.
+func TestASilentTelemetryPortHardlyHoldsTheStep(t *testing.T) {
+	var out bytes.Buffer
+	start := time.Now()
+	code := netcheck.Run(context.Background(), []string{open(t), dropped, closed(t)}, env(closed(t)),
+		netcheck.Timing{Dial: 5 * time.Second, Settle: 20 * time.Second, Every: 10 * time.Millisecond, AfterOthers: 200 * time.Millisecond}, &out)
+
+	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.Equal(t, 3, code)
+	assert.Contains(t, lastLine(out.String()), "a Job pod cannot reach the worker's telemetry port at "+dropped+" (")
 }
