@@ -2109,9 +2109,10 @@ a.release-author:hover { text-decoration: underline; }
 .run-attempts__table tbody tr.attempt-row--open:hover { background: #eef2f7; }
 
 /* The Stages card: one line per stage, on the time axis of the whole attempt. The
-   lines share the card's columns, so every name, time and bar starts at the same x. */
+   lines share the card's columns, so every name, time and bar starts at the same x.
+   The card starts under the attempt's number: 12px of chevron and its 8px gap. */
 .stages-card {
-  margin: 4px 6px 6px 18px;
+  margin: 4px 6px 6px 20px;
   padding: 12px 16px 14px;
   background: #fff;
   border: 1px solid #e2e8f0;

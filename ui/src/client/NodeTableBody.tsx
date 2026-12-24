@@ -148,6 +148,7 @@ export default function NodeTableBody({
                 const isSelected = nid === selectedNodeId;
                 const isRunning = task.status === 'running';
                 const expandable = openAttempts !== undefined && latest !== undefined;
+                const toggle = expandable ? () => openAttempts.toggleTask(task.task_id, latest.attempt) : undefined;
                 const isOpen = expandable && openAttempts.cardsOf(task.task_id) !== undefined;
                 const rowClass = [
                   isSelected ? 'nodes-row--selected' : '',
@@ -170,9 +171,7 @@ export default function NodeTableBody({
                       }
                     },
                   }
-                  : expandable
-                    ? { onClick: () => openAttempts.toggleTask(task.task_id, latest.attempt) }
-                    : {};
+                  : { onClick: toggle };
 
                 const nameBlock = (
                   <>
@@ -194,7 +193,7 @@ export default function NodeTableBody({
                     >
                       <td>
                         {interactive ? nameBlock : (
-                          <RowToggle opens={expandable ? `Attempts of ${task.table_name}` : undefined} isOpen={isOpen}>
+                          <RowToggle label={`Attempts of ${task.table_name}`} isOpen={isOpen} onToggle={toggle}>
                             {nameBlock}
                           </RowToggle>
                         )}

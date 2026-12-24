@@ -167,6 +167,7 @@ describe('RunNodeTable', () => {
     );
     const row = screen.getByText('bad_node').closest('tr')!;
     expect(screen.getAllByRole('row')).toContain(row);
+    expect(row).not.toHaveAttribute('tabindex');
     const attemptsButton = within(row.children[0] as HTMLElement).getByRole('button', { name: 'Attempts of bad_node' });
     expect(attemptsButton.getAttribute('aria-expanded')).toBe('false');
 
@@ -175,6 +176,7 @@ describe('RunNodeTable', () => {
     expect(attemptsButton.getAttribute('aria-expanded')).toBe('true');
     const attemptRow = container.querySelector<HTMLElement>('.attempt-row')!;
     expect(screen.getAllByRole('row')).toContain(attemptRow);
+    expect(attemptRow).not.toHaveAttribute('tabindex');
     const stagesButton = within(attemptRow.children[0] as HTMLElement).getByRole('button', { name: 'Stages of attempt 1' });
     expect(stagesButton.getAttribute('aria-expanded')).toBe('true');
 
@@ -329,6 +331,8 @@ describe('RunNodeTable', () => {
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     const okRow = screen.getByText('ok_node').closest('tr')!;
+    expect(screen.getAllByRole('row')).toContain(okRow);
+    expect(okRow).not.toHaveAttribute('tabindex');
     expect(within(okRow).queryByRole('button')).toBeNull();
     fireEvent.click(okRow);
     expect(container.querySelector('.run-attempts')).toBeNull();
@@ -342,6 +346,7 @@ describe('RunNodeTable', () => {
     expect(cells).toEqual(['1', 'dispatched', '—', '—', '—', '—', '—', '—']);
     const only = within(block).getAllByRole('row')[1];
     expect(only.querySelector('.pill-sm')?.className).toContain('pill-sm--pending');
+    expect(only).not.toHaveAttribute('tabindex');
     expect(within(only).queryByRole('button')).toBeNull();
     fireEvent.click(only);
     expect(container.querySelector('.stages-card')).toBeNull();

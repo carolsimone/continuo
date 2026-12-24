@@ -1602,8 +1602,9 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     const { container } = renderPage();
     const row = await rowOf('Cron run');
     expect(screen.getAllByRole('row')).toContain(row);
+    expect(row).not.toHaveAttribute('tabindex');
     const button = within(row.children[0] as HTMLElement).getByRole('button', {
-      name: `Attempts of the run created ${new Date('2026-06-01T00:00:00Z').toLocaleString()}`,
+      name: `Attempts in the run created ${new Date('2026-06-01T00:00:00Z').toLocaleString()}`,
     });
     expect(button.getAttribute('aria-expanded')).toBe('false');
 
@@ -1666,22 +1667,30 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     const { container } = renderPage();
     const row = await rowOf('Cron run');
     expect(cellsOf(row).slice(3)).toEqual(['1', '—', '—', '—', '—', 'v1', '—']);
+    expect(screen.getAllByRole('row')).toContain(row);
+    expect(row).not.toHaveAttribute('tabindex');
     expect(within(row).queryByRole('button')).toBeNull();
     expect(container.querySelector('.systems-legend')).toBeNull();
     fireEvent.click(row);
     expect(container.querySelector('.run-attempts')).toBeNull();
   });
 
-  it('does not open a task when its error text or its log is clicked', async () => {
+  it('opens and closes nothing when an error text or a log is clicked', async () => {
     serve(mkRun({
       task_status: 'failed', error_message: 'relation "raw.orders" does not exist',
       attempts: [{ ...failedAttempt, log_s3_key: 'logs/t1-0.log' }],
     }));
-    renderPage();
+    const { container } = renderPage();
     const row = await rowOf('Cron run');
     fireEvent.click(screen.getByRole('button', { name: 'more' }));
+    expect(openStateOf(row)).toBe('false');
     fireEvent.click(screen.getByRole('link', { name: 'logs' }));
     expect(openStateOf(row)).toBe('false');
+
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole('link', { name: 'open log ↗' }));
+    expect(openStateOf(row)).toBe('true');
+    expect(openStateOf(container.querySelector('.attempt-row')!)).toBe('true');
   });
 
   it('keeps the task and the cards a person opened while they look at the data contract', async () => {

@@ -56,6 +56,7 @@ const HISTORY_COLUMNS = 10;
 function NodeRunRow({ run: r, longest, openAttempts }: { run: NodeRun; longest: number; openAttempts: OpenAttempts }) {
   const attempts = r.attempts ?? [];
   const newest = latestAttempt(attempts);
+  const toggle = newest && (() => openAttempts.toggleTask(r.task_id, newest.attempt));
   const isOpen = openAttempts.cardsOf(r.task_id) !== undefined;
   const created = formatTime(r.created_at);
   const logHref = attemptLogHref(r, r.task_status === 'succeeded' || r.task_status === 'failed' || r.task_status === 'cancelled');
@@ -64,10 +65,12 @@ function NodeRunRow({ run: r, longest, openAttempts }: { run: NodeRun; longest: 
     <Fragment>
       <tr
         className={newest ? (isOpen ? 'nodes-row--no-border remediation-group--open' : '') : 'nodes-row--static'}
-        onClick={newest && (() => openAttempts.toggleTask(r.task_id, newest.attempt))}
+        onClick={toggle}
       >
         <td>
-          <RowToggle opens={newest && `Attempts of the run created ${created}`} isOpen={isOpen}>{created}</RowToggle>
+          <RowToggle label={`Attempts in the run created ${created}`} isOpen={isOpen} onToggle={toggle}>
+            {created}
+          </RowToggle>
         </td>
         <td>{kindLabel(r.kind)}</td>
         <td>

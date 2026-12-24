@@ -2,21 +2,28 @@ import type { ReactNode } from 'react';
 
 // RowToggle is what the first cell of a row holds when the row can open the row beneath
 // it: the chevron, then the cell's own words. The chevron is a button, which takes the
-// focus, says what it opens (`opens`) and whether that is open, and the row around it
-// stays a row of cells for a screen reader. The button has no handler of its own: a
-// click on it, which Enter and Space make too, reaches the row, and the row's onClick
-// does the opening and closing. A row with nothing to open gives no `opens`, and an empty
-// space keeps its words in line with those of the other rows.
-export default function RowToggle({ opens, isOpen, children }: {
-  opens: string | undefined;
+// focus and says what it opens (`label`) and whether that is open, so the row around it
+// stays a row of cells for a screen reader. The row takes the same onToggle as its
+// onClick, which makes all of it a target for the mouse; a click on the button stops at
+// the button. A row with nothing to open has no onToggle, and an empty space keeps its
+// words in line with those of the other rows.
+export default function RowToggle({ label, isOpen, onToggle, children }: {
+  label: string;
   isOpen: boolean;
+  onToggle: (() => void) | undefined;
   children: ReactNode;
 }) {
   return (
     <div className="row-toggle">
-      {opens
+      {onToggle
         ? (
-          <button type="button" className="row-toggle__button" aria-label={opens} aria-expanded={isOpen}>
+          <button
+            type="button"
+            className="row-toggle__button"
+            aria-label={label}
+            aria-expanded={isOpen}
+            onClick={e => { e.stopPropagation(); onToggle(); }}
+          >
             <span className={`remediation-chevron${isOpen ? ' remediation-chevron--open' : ''}`} aria-hidden="true">▸</span>
           </button>
         )

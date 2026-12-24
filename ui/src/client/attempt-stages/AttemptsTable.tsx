@@ -42,15 +42,16 @@ export default function AttemptsTable({ attempts, openCards, onCardToggle, liveO
           const classReason = attemptClassReason(a);
           const live = isLiveAttempt(a);
           const expandable = Boolean(a.telemetry);
+          const toggle = expandable ? () => onCardToggle(a.attempt) : undefined;
           const isOpen = expandable && openCards.has(a.attempt);
           return (
             <Fragment key={a.attempt}>
               <tr
                 className={`attempt-row${expandable ? '' : ' nodes-row--static'}${isOpen ? ' attempt-row--open nodes-row--no-border' : ''}`}
-                onClick={expandable ? () => onCardToggle(a.attempt) : undefined}
+                onClick={toggle}
               >
                 <td className="nodes-attempt">
-                  <RowToggle opens={expandable ? `Stages of attempt ${a.attempt + 1}` : undefined} isOpen={isOpen}>
+                  <RowToggle label={`Stages of attempt ${a.attempt + 1}`} isOpen={isOpen} onToggle={toggle}>
                     {a.attempt + 1}
                   </RowToggle>
                 </td>

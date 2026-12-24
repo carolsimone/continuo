@@ -1187,9 +1187,10 @@ A `.nodes-table` may group its rows under collapsible per-group header rows:
 Rules:
 
 - The header row spans every column and toggles its group on click and on
-  Enter/Space (`role="button"`, `tabIndex={0}`, `aria-expanded`). A new row
-  that opens something takes a button in its first cell instead (`RowToggle`,
-  see "Nested child rows").
+  Enter/Space (`role="button"`, `tabIndex={0}`, `aria-expanded`). Only this
+  header, the rows of the Nodes tab and those of the Remediation tab have this
+  contract. Any other row that opens something takes a button in its first cell
+  instead (`RowToggle`, see "Nested child rows").
 - `.nodes-group-count` uses the same count-pill treatment as
   `.section-header__count` / `.tabs__count` (bare number, `#f1f3f5` pill).
 - The trailing status pill is the group's rolled-up status using the
@@ -1268,7 +1269,7 @@ the node page:
 ```jsx
 <tr className="remediation-group remediation-group--open nodes-row--no-border" onClick={toggle}>
   <td>
-    <RowToggle opens="Attempts of orders" isOpen>
+    <RowToggle label="Attempts of orders" isOpen onToggle={toggle}>
       <div className="nodes-node-name">orders</div>
       <div className="nodes-node-schema">core · sales</div>
     </RowToggle>
@@ -1281,7 +1282,9 @@ the node page:
       <table className="nodes-table run-attempts__table">
         {/* # · Status · Class · reason · Time · continuo · Kubernetes · runtime (no breakdown) · Log */}
         <tr className="attempt-row attempt-row--open nodes-row--no-border" onClick={toggle}>
-          <td className="nodes-attempt"><RowToggle opens="Stages of attempt 2" isOpen>2</RowToggle></td>
+          <td className="nodes-attempt">
+            <RowToggle label="Stages of attempt 2" isOpen onToggle={toggle}>2</RowToggle>
+          </td>
           {/* … the other cells */}
         </tr>
         <tr className="nodes-row--static"><td colSpan={8}>{/* the attempt's Stages card */}</td></tr>
@@ -1293,16 +1296,16 @@ the node page:
 
 Rules:
 
-- The expander is a button in the row's first cell (`RowToggle`): the chevron,
-  with a name that says what it opens (`Attempts of orders`, `Attempts of the
-  run created …`, `Stages of attempt 2`) and `aria-expanded`. It takes the focus,
-  with the usual focus ring.
-- The row itself stays a table row: it has an `onClick`, so the whole row is the
-  click target, and no `role` and no `tabIndex`. With `role="button"` on a `<tr>`
-  a screen reader finds neither the row nor its cells, and the row's links and
-  buttons stand inside a button. The button needs no handler: its click, which
-  Enter and Space make too, reaches the row. A link or a button elsewhere in the
-  row keeps its click to itself (`LogLink`, `ErrorCell`).
+- The expander is a button in the row's first cell (`RowToggle`,
+  `.row-toggle__button`): the chevron alone, with no border and no fill, a name
+  that says what it opens (`Attempts of orders`, `Attempts in the run created …`,
+  `Stages of attempt 2`) and `aria-expanded`. It takes the focus, with the usual
+  focus ring.
+- The row itself stays a table row, with no `role` and no `tabIndex`. With
+  `role="button"` on a `<tr>` a screen reader finds neither the row nor its cells,
+  and the row's links and buttons stand inside a button. The row's `onClick` is the
+  button's `onToggle`, so the whole row is the click target. Each control in the row
+  keeps its click to itself (`RowToggle`, `LogLink`, `ErrorCell`).
 - The expander sits in the Node cell, before the node name, not in a column of
   its own: the node table keeps its eight columns, and the expansion row has
   `colSpan={8}`. The block's indent lines it up under the node name. On the node
@@ -1373,7 +1376,7 @@ Rules:
   not have.
 - A task without attempts (pending, or skipped before it ran) has no
   expander: no button and no click handler. Its first cell keeps a chevron-wide
-  space (`RowToggle` without `opens`), so the names stay aligned.
+  space (`RowToggle` without `onToggle`), so the names stay aligned.
 - A node row whose click already selects the node (the nodes panel beside
   a graph) never doubles as an attempts toggle; only a table whose rows select
   nothing expands into attempts: the run page's node table and the node page's
