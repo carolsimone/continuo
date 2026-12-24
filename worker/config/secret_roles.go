@@ -13,6 +13,7 @@ import (
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -145,7 +146,7 @@ func parseRoleMapping(raw json.RawMessage) (secretroles.Mapping, error) {
 
 // checkEnvName refuses an environment name that is no C identifier.
 func checkEnvName(env string) error {
-	if len(validation.IsCIdentifier(env)) > 0 {
+	if len(content.IsCIdentifier(env)) > 0 {
 		return fmt.Errorf("the environment name %q is no C identifier", env)
 	}
 	return nil
