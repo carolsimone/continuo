@@ -71,7 +71,7 @@ func TestAQueryKeepsItsTimesThoughTheMachineSetsItsClockMeanwhile(t *testing.T) 
 						`"attributes":[{"key":%q,"value":{"stringValue":"SELECT"}}]}]}]}]}`+"\n", sent.UnixNano(), ended.UnixNano(), nodetelemetry.AttrDBOperationName)
 					require.NoError(t, err)
 				}
-				python.read(&b, clock.look(started.Add(look), started.Add(look+set(look))))
+				python.read(&b, lookAt(&clock, look, set(look)))
 			}
 
 			var got []times

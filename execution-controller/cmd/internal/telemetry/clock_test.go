@@ -7,6 +7,12 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// lookAt has clock look at at, counted from when mask started, while the
+// machine's clock is ahead by ahead.
+func lookAt(clock *machineClock, at, ahead time.Duration) sinceStart {
+	return clock.look(clock.started.Add(at), clock.started.Add(at+ahead))
+}
+
 // dbt writes the times the machine's clock has. No test can set that clock, so
 // each case gives what it reads. The machine sets it 5.5 seconds after mask
 // started, between the looks at 5 and at 6 seconds.
@@ -30,7 +36,7 @@ func TestAWrittenTimeCountsFromTheStartThoughTheMachineSetsItsClock(t *testing.T
 		clock := newMachineClock(started)
 		// The two clocks also run apart by a little.
 		look := func(at, apart time.Duration) func(time.Time) time.Duration {
-			since := clock.look(started.Add(at), started.Add(at+apart))
+			since := lookAt(&clock, at, apart)
 			return func(read time.Time) time.Duration { return since(read, 0) }
 		}
 
@@ -55,8 +61,8 @@ func TestAWrittenTimeCountsFromTheStartThoughTheMachineSetsItsClock(t *testing.T
 	}
 }
 
-// The machine can set its clock before the first look. What was written before
-// that still counts with the clock mask started with.
+// The machine can set its clock before the first look. A time that a program read
+// before that still counts with the setting the clock had when mask started.
 func TestAWrittenTimeCountsFromTheStartThoughTheClockWasSetBeforeTheFirstLook(t *testing.T) {
 	t.Parallel()
 	const ms = time.Millisecond
@@ -64,14 +70,14 @@ func TestAWrittenTimeCountsFromTheStartThoughTheClockWasSetBeforeTheFirstLook(t 
 	for name, set := range map[string]time.Duration{"5 seconds ahead": 5 * time.Second, "an hour back": -time.Hour, "300 ms ahead": 300 * ms} {
 		clock := newMachineClock(started)
 
-		at := clock.look(started.Add(500*ms), started.Add(500*ms+set))
+		at := lookAt(&clock, 500*ms, set)
 
 		assert.Equal(t, 200*ms, at(started.Add(200*ms), 0), name)
 		assert.Equal(t, 450*ms, at(started.Add(450*ms+set), 0), name)
 
 		// The Python runtime writes a query down once it has ended, here after 3 seconds.
-		clock.look(started.Add(2500*ms), started.Add(2500*ms+set))
-		at = clock.look(started.Add(3500*ms), started.Add(3500*ms+set))
+		lookAt(&clock, 2500*ms, set)
+		at = lookAt(&clock, 3500*ms, set)
 
 		assert.Equal(t, 100*ms, at(started.Add(100*ms), 3*time.Second), name)
 	}
@@ -85,10 +91,10 @@ func TestAQueryKeepsItsTimeThoughALookComesBeforeItsLine(t *testing.T) {
 	const ms = time.Millisecond
 	started := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
 	clock, set := newMachineClock(started), 300*ms
-	clock.look(started.Add(5000*ms), started.Add(5000*ms))
-	clock.look(started.Add(6000*ms), started.Add(6000*ms+set))
+	lookAt(&clock, 5000*ms, 0)
+	lookAt(&clock, 6000*ms, set)
 
-	at := clock.look(started.Add(7000*ms), started.Add(7000*ms+set))
+	at := lookAt(&clock, 7000*ms, set)
 
 	assert.Equal(t, 1995*ms, at(started.Add(1995*ms), 4000*ms))
 	assert.InDelta(t, 5745*ms, at(started.Add(5745*ms+set), 250*ms), float64(5*ms))
@@ -100,9 +106,9 @@ func TestAWrittenTimeStaysBetweenTheLooksThatEncloseIt(t *testing.T) {
 	t.Parallel()
 	started := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
 	clock := newMachineClock(started)
-	clock.look(started.Add(5*time.Second), started.Add(5*time.Second))
+	lookAt(&clock, 5*time.Second, 0)
 
-	at := clock.look(started.Add(6*time.Second), started.Add(16*time.Second))
+	at := lookAt(&clock, 6*time.Second, 10*time.Second)
 
 	assert.Equal(t, 6*time.Second, at(started.Add(time.Hour), 0))
 	assert.Equal(t, 5*time.Second, at(started.Add(-time.Hour), 0))
