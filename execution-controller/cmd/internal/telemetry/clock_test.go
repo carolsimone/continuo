@@ -61,14 +61,37 @@ func TestAWrittenTimeCountsFromTheStartThoughTheClockWasSetBeforeTheFirstLook(t 
 	t.Parallel()
 	const ms = time.Millisecond
 	started := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
-	for name, set := range map[string]time.Duration{"5 seconds ahead": 5 * time.Second, "an hour back": -time.Hour} {
+	for name, set := range map[string]time.Duration{"5 seconds ahead": 5 * time.Second, "an hour back": -time.Hour, "300 ms ahead": 300 * ms} {
 		clock := newMachineClock(started)
 
 		at := clock.look(started.Add(500*ms), started.Add(500*ms+set))
 
 		assert.Equal(t, 200*ms, at(started.Add(200*ms), 0), name)
 		assert.Equal(t, 450*ms, at(started.Add(450*ms+set), 0), name)
+
+		// The Python runtime writes a query down once it has ended, here after 3 seconds.
+		clock.look(started.Add(2500*ms), started.Add(2500*ms+set))
+		at = clock.look(started.Add(3500*ms), started.Add(3500*ms+set))
+
+		assert.Equal(t, 100*ms, at(started.Add(100*ms), 3*time.Second), name)
 	}
+}
+
+// The Python runtime writes a query down a little after it ended, so a look can
+// come between the two. Here both queries ended 5 ms before the look at 6 seconds,
+// and the machine set its clock 5.5 seconds after mask started.
+func TestAQueryKeepsItsTimeThoughALookComesBeforeItsLine(t *testing.T) {
+	t.Parallel()
+	const ms = time.Millisecond
+	started := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	clock, set := newMachineClock(started), 300*ms
+	clock.look(started.Add(5000*ms), started.Add(5000*ms))
+	clock.look(started.Add(6000*ms), started.Add(6000*ms+set))
+
+	at := clock.look(started.Add(7000*ms), started.Add(7000*ms+set))
+
+	assert.Equal(t, 1995*ms, at(started.Add(1995*ms), 4000*ms))
+	assert.InDelta(t, 5745*ms, at(started.Add(5745*ms+set), 250*ms), float64(5*ms))
 }
 
 // When the machine sets its clock twice between two looks, nobody knows the time

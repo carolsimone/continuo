@@ -1,6 +1,9 @@
 package telemetry
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // clock tells the time as the machine's clock had it at origin, plus the time
 // since. A machine can set its clock while the attempt runs, for example soon
@@ -27,16 +30,17 @@ type machineClock struct {
 }
 
 func newMachineClock(started time.Time) machineClock {
-	return machineClock{started: started, settings: []setting{{}}}
+	return machineClock{started: started, settings: []setting{{until: math.MaxInt64}}}
 }
 
 // setting is how far the machine's clock was ahead of the attempt's until the
 // machine set it again.
 type setting struct {
 	ahead time.Duration
-	// found is the look that found the setting, and since the one before it. The
-	// machine set its clock between the two.
-	since, found time.Duration
+	// The clock had the setting at no time before since and at none after until.
+	// The machine sets its clock between two looks. So since is the look before the
+	// one that found the setting, and until the one that found the next setting.
+	since, until time.Duration
 }
 
 // setBy is the unit in which look counts how far the clock was set. The two
@@ -50,8 +54,9 @@ func (c *machineClock) look(now, wall time.Time) sinceStart {
 	last, this := c.looked, now.Sub(c.started)
 	c.looked = this
 	ahead := wall.Round(0).Sub(now.Round(0)).Round(setBy)
-	if c.settings[len(c.settings)-1].ahead != ahead {
-		c.settings = append(c.settings, setting{ahead, last, this})
+	if newest := &c.settings[len(c.settings)-1]; newest.ahead != ahead {
+		newest.until = this
+		c.settings = append(c.settings, setting{ahead: ahead, since: last, until: math.MaxInt64})
 	}
 	return func(read time.Time, took time.Duration) time.Duration {
 		// The program wrote the line since the last look. So it read the clock
@@ -59,7 +64,7 @@ func (c *machineClock) look(now, wall time.Time) sinceStart {
 		// have had then are the ones that are left here.
 		from, to := last-took, this-took
 		settings := c.settings
-		for len(settings) > 1 && settings[1].found <= from {
+		for len(settings) > 1 && settings[0].until <= from {
 			settings = settings[1:]
 		}
 		for len(settings) > 1 && settings[len(settings)-1].since >= to {
@@ -71,16 +76,16 @@ func (c *machineClock) look(now, wall time.Time) sinceStart {
 			return under(settings[0])
 		}
 		// The machine set its clock at about that time. The right setting is the one
-		// that puts the time between from and to, or the least far beside them. When
-		// two fit, the newer one counts.
-		nearest := func(at time.Duration) time.Duration { return min(max(at, from), to) }
-		off := func(s setting) time.Duration { return (under(s) - nearest(under(s))).Abs() }
+		// that puts the time between from and to, and where the clock can have had that
+		// setting, or the least far beside. When two fit, the newer one counts.
+		nearest := func(s setting) time.Duration { return min(max(under(s), from, s.since), to, s.until) }
+		off := func(s setting) time.Duration { return (under(s) - nearest(s)).Abs() }
 		right := settings[0]
 		for _, s := range settings[1:] {
 			if off(s) <= off(right) {
 				right = s
 			}
 		}
-		return nearest(under(right))
+		return nearest(right)
 	}
 }

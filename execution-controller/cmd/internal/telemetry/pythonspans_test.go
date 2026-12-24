@@ -47,6 +47,7 @@ func TestAQueryKeepsItsTimesThoughTheMachineSetsItsClockMeanwhile(t *testing.T) 
 			type times struct{ sent, ended time.Duration }
 			queries := []times{
 				{100 * ms, 1100 * ms},
+				{1600 * ms, 2550 * ms},
 				{1200 * ms, 3400 * ms},
 				{1300 * ms, 4400 * ms},
 				{4100 * ms, 4500 * ms},
