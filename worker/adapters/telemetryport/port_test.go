@@ -90,9 +90,9 @@ func TestARequestWithoutTheTokenOfALivePodIsRefusedAndCounted(t *testing.T) {
 	assert.Zero(t, r.taken(t, "metrics"))
 }
 
-// A pod belongs to the Job that is its controller. The label with a Job's name
-// does not say it: a pod somebody else made can carry it, and so does the pod of
-// a deleted Job while a new Job of the same name runs.
+// The port takes a pod's request for the Job that is the pod's controller. The
+// label with a Job's name does not count: a pod somebody else made can carry it,
+// and so does the pod of a deleted Job while a new Job of the same name runs.
 func TestAPodThatOnlyCarriesTheLabelOfAJobIsRefused(t *testing.T) {
 	r := newRig(t, telemetrysends.Config{})
 	r.addPodAlone(t, "job-1-stray", "job-1", corev1.PodRunning)

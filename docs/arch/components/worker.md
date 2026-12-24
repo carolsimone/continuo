@@ -565,8 +565,8 @@ A request passes three steps, in this order (`service/telemetrysends.Service.Tak
 1. **The pod token.**
    It is signed with a key the cluster publishes, names the cluster's issuer, is for the audience `continuo-worker` (`telemetry.TokenAudience`, no setting) and has not expired, with a minute of leeway for the two clocks.
 2. **The pod.**
-   The pod the token names, by its namespace, its name and its UID, is a live pod of one of the worker's own Jobs: the copy the worker's watch keeps holds it, in a phase other than `Succeeded` and `Failed`, and holds the Job Kubernetes names, by its UID, as the pod's controller (`k8sjobs.Jobs.LivePod`).
-   The label with the Job's name does not count: the pod of a deleted Job still carries it while a new Job of that name runs.
+   The pod the token names, by its namespace, its name and its UID, is a live pod of one of the worker's own Jobs: the copy the worker's watch keeps holds it, in a phase other than `Succeeded` and `Failed`, and holds the Job the pod's owner reference names, by its UID, as the pod's controller (`k8sjobs.Jobs.LivePod`).
+   The label with the Job's name does not count here: the pod of a deleted Job still carries it while a new Job of that name runs.
    A pod Kubernetes is ending is live until it is gone, so it still sends what it has.
    The worker does not look at the address a request comes from, so a worker outside the cluster, as in docker-compose, takes requests too.
 3. **The request.**

@@ -218,11 +218,11 @@ func addressesOf(pods []*corev1.Pod) []string {
 }
 
 // LivePod implements ports.JobPods on the watch's copies of the worker's own
-// Jobs and their pods. A pod is a Job's when Kubernetes names that Job, by its
-// UID, as the pod's controller: another pod can carry the label with the Job's
-// name, as the pod of a deleted Job does while a new Job of that name runs. A
-// pod that is being deleted lives until it is gone, so what it sends while it
-// stops is still its attempt's.
+// Jobs and their pods. The pod's owner reference has to name one of those Jobs,
+// by its UID, as the pod's controller, as the Job controller writes it: the
+// label with the Job's name is also on the pod of a deleted Job while a new Job
+// of that name runs. A pod that is being deleted lives until it is gone, so what
+// it sends while it stops is still its attempt's.
 func (j *Jobs) LivePod(pod telemetry.Pod) (telemetry.Sender, bool) {
 	if j.podLister == nil || pod.Namespace != j.settings.Namespace {
 		return telemetry.Sender{}, false
