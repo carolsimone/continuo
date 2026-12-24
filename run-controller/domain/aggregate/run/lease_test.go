@@ -157,9 +157,52 @@ func TestGrantLease_DispatchesTheWaitingTask(t *testing.T) {
 	require.True(t, ok)
 	at := grantAt
 	assert.Equal(t, run.Attempt{TaskID: a, Number: 0, JobName: task.JobName, Status: run.AttemptDispatched,
-		DispatchedAt: &at, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour}, attempt)
+		DispatchedAt: &at, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour,
+		Telemetry: &run.AttemptTelemetry{TaskReadyAt: &startNow}}, attempt)
 	assert.Equal(t, grantAt, *r.LastProgressAt())
 	assert.True(t, r.Changes().IsHeartbeatDirty())
+}
+
+// Attempt 0 keeps when its task was ready: the moment the task began to wait
+// for its node's lease, or the dispatch itself when the lease was free. A task
+// that takes no lease waits for none, and neither does a later attempt.
+func TestDispatch_TheFirstAttemptKeepsWhenItsTaskWasReady(t *testing.T) {
+	t.Run("the lease was free", func(t *testing.T) {
+		r, tc, _ := startedFailureRun(t)
+
+		assert.Equal(t, &run.AttemptTelemetry{TaskReadyAt: &startNow}, telemetryOf(t, tc, r, "ftable_a", 0))
+	})
+
+	t.Run("the task waited for the lease", func(t *testing.T) {
+		r, tc, g := waitingFailureRun(t)
+		a := taskOf(r, "ftable_a")
+		assert.Equal(t, startNow, tc.waitSince[a], "it waits since the moment it was ready, on run-controller's clock")
+		delete(tc.leases, fkey("ftable_a"))
+
+		_, dispatched, err := r.GrantLease(context.Background(), tc, g, a, taskDefaults, grantAt)
+
+		require.NoError(t, err)
+		require.True(t, dispatched)
+		assert.Equal(t, &run.AttemptTelemetry{TaskReadyAt: &startNow}, telemetryOf(t, tc, r, "ftable_a", 0))
+	})
+
+	t.Run("a test run takes no lease", func(t *testing.T) {
+		plan := runplan.Plan{Tasks: []runplan.PlannedTask{{Key: fkey("ftable_a")}}, Ready: []topology.NodeKey{fkey("ftable_a")}}
+		r, tc := newCronRun(t, model.OperationTest), newFakeTaskCollection()
+
+		_, err := r.Start(context.Background(), tc, plan, failureSchedule(), taskDefaults, startNow)
+
+		require.NoError(t, err)
+		assert.Equal(t, &run.AttemptTelemetry{}, telemetryOf(t, tc, r, "ftable_a", 0))
+	})
+
+	t.Run("a later attempt", func(t *testing.T) {
+		r, tc, g := startedFailureRun(t)
+
+		report(t, r, tc, g, "ftable_a", 0, run.AttemptFailed, model.FailureReasonOOMKilled)
+
+		assert.Equal(t, &run.AttemptTelemetry{}, telemetryOf(t, tc, r, "ftable_a", 1))
+	})
 }
 
 // The grant dispatches nothing unless the run is running and the task still
@@ -238,7 +281,6 @@ func TestGrantLease_LeavesATaskWhoseNodeIsStillHeld(t *testing.T) {
 func idleWaitingRun(t *testing.T) (*run.Run, *fakeTaskCollection, *memTaskGraph) {
 	t.Helper()
 	r, tc, g := waitingFailureRun(t)
-	tc.waitSince[taskOf(r, "ftable_a")] = startNow
 	report(t, r, tc, g, "ftable_b", 0, run.AttemptSucceeded, "")
 	r.ResetChanges()
 	return r, tc, g

@@ -171,15 +171,18 @@ func TestNodeLeases_ANewlyReadyTaskWaitsBehindAnOlderWaiter(t *testing.T) {
 	waiterRun, waiter := pendingTasks(t, db, tenant, x)
 	newRun, newer := pendingTasks(t, db, tenant, x)
 	require.Equal(t, []uuid.UUID{holder[x]}, takeLeases(t, db, tenant, claim(holderRun, holder[x], x)))
+	// run-controller's clock, an hour behind the database's.
+	readyAt := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
 
 	assert.Empty(t, takeLeases(t, db, tenant, claim(waiterRun, waiter[x], x)), "the node is held")
 	inLeaseTx(t, db, tenant, func(tasks run.TaskCollection) {
-		require.NoError(t, tasks.WaitForLeases(ctx, []uuid.UUID{waiter[x]}))
+		require.NoError(t, tasks.WaitForLeases(ctx, []uuid.UUID{waiter[x]}, readyAt))
 	})
 	older := waitOf(t, db, waiter[x])
 	require.NotNil(t, older.Reason)
 	assert.Equal(t, string(run.WaitReasonNodeLease), *older.Reason)
 	require.NotNil(t, older.Since)
+	assert.True(t, readyAt.Equal(*older.Since), "the task waits since the time it was ready, on run-controller's clock")
 	inLeaseTx(t, db, tenant, func(tasks run.TaskCollection) {
 		require.NoError(t, tasks.ReleaseLease(ctx, holder[x]))
 	})
@@ -190,13 +193,13 @@ func TestNodeLeases_ANewlyReadyTaskWaitsBehindAnOlderWaiter(t *testing.T) {
 	_, held = leaseOn(t, db, tenant, x)
 	assert.False(t, held, "the node stays free for its waiter")
 	inLeaseTx(t, db, tenant, func(tasks run.TaskCollection) {
-		require.NoError(t, tasks.WaitForLeases(ctx, []uuid.UUID{newer[x]}))
+		require.NoError(t, tasks.WaitForLeases(ctx, []uuid.UUID{newer[x]}, readyAt.Add(time.Second)))
 	})
 	later := waitOf(t, db, newer[x])
 	require.NotNil(t, later.Since)
 	assert.True(t, older.Since.Before(*later.Since), "the newly ready task waits behind the older waiter")
 	inLeaseTx(t, db, tenant, func(tasks run.TaskCollection) {
-		require.NoError(t, tasks.WaitForLeases(ctx, []uuid.UUID{newer[x]}))
+		require.NoError(t, tasks.WaitForLeases(ctx, []uuid.UUID{newer[x]}, readyAt.Add(time.Minute)))
 	})
 	assert.Equal(t, later.Since, waitOf(t, db, newer[x]).Since, "a task already waiting keeps its place")
 
@@ -591,7 +594,7 @@ func TestNodeLeases_LeavingPendingClearsTheWait(t *testing.T) {
 	cancelRun, cancel := pendingTasks(t, db, tenant, c)
 	all := []uuid.UUID{first[d], first[s], skip[p], cancel[c]}
 	inLeaseTx(t, db, tenant, func(tasks run.TaskCollection) {
-		require.NoError(t, tasks.WaitForLeases(ctx, all))
+		require.NoError(t, tasks.WaitForLeases(ctx, all, time.Now()))
 	})
 	for _, id := range all {
 		w := waitOf(t, db, id)

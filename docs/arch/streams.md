@@ -489,6 +489,18 @@ Three more vocabularies describe runs and travel as strings on
   The
   TypeScript bindings expose `OPERATIONS` and `SINGLE_NODE_ONLY_OPERATIONS`.
 
+Two vocabularies name where the time of an attempt went and travel as strings on
+`run.v1.RunService.ListRunAttempts`, not on a stream:
+
+- **`attempt_stage`** (`model.AttemptStage`) — the stages of an attempt, in the
+  order they happen: `continuo_lease_wait`, `continuo_wait`,
+  `kubernetes_wait`, `kubernetes_start`, `runtime` and `continuo_end`.
+  "The stages of an attempt" in `components/run-controller.md` says when each
+  starts and ends.
+- **`attempt_stage_state`** (`model.AttemptStageState`) — what is known of the
+  length of a stage: `ended`, `current` (the attempt is in it now) or `unknown`
+  (when it started, when it ended or whether the attempt got to it was not told).
+
 The graph-node vocabularies are `node_type` (`model.NodeType`: `dbt-model`,
 `dbt-seed`, `dbt-snapshot`, `python-node`, `python-csv`, `python-api`,
 `dbt-test`, `unknown-external`) and `node_runtime` (`model.NodeRuntime`:
@@ -1500,18 +1512,20 @@ the attempt so far, with an unknown fact omitted and times in UTC.
 `job_created_at` is when the attempt's Job was created and `pod_has_machine_at`
 when its pod got a machine; `pod_name` and `machine_name` name the pod and the
 machine it runs on.
+`run-controller` stores the four with the attempt (`attempt_telemetry`).
 execution-controller writes another `queued` or `running` report
 each time the worker tells it one of these.
-The times come from several clocks and are only displayed, so nothing is
-decided by comparing two of them.
+The times come from several clocks.
+People read them, as an attempt's stages or a node's usual duration, and nothing
+is decided by comparing two of them.
 `queued_at` is execution-controller's clock.
 `job_created_at` and `pod_has_machine_at` are continuo's server time, the
 database's clock, which the worker turns its own into, in milliseconds.
 For a moment the worker missed or saw late, Kubernetes' own time stands, which
 is cut to the second; "Attempts" in `components/worker.md` says how far off it
 can be.
-`started_at` and `finished_at` are the clock of the machine the pod ran on, in
-whole seconds.
+`started_at` and `finished_at` are the times the kubelet of the machine the pod
+ran on wrote: that machine's clock, in whole seconds.
 `pkg/events.DecodeTaskStatusReport` refuses, as
 permanent, an unreadable envelope or another `schema_version`, a `run_id` or
 `task_id` that is not a UUID, a missing or negative `attempt`, a `status` other

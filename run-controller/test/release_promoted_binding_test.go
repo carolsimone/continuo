@@ -127,8 +127,7 @@ func TestReleasePromotedBinding(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	h := newPromotionHarness(db)
 
 	t.Run("the first promotion stores the release and moves the pointer", func(t *testing.T) {

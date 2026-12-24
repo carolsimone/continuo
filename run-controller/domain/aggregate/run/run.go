@@ -762,12 +762,14 @@ func (r *Run) dispatchReady(ctx context.Context, tasks TaskCollection, graph Tas
 
 // readyTask is a pending, undispatched task of a run that is ready to
 // dispatch: its id, its node as the run's release holds it, its Job name and
-// the spec its dispatch carries.
+// the spec its dispatch carries. readyAt is since when a task that holds its
+// node's lease has been ready; nil on one that takes no lease.
 type readyTask struct {
 	taskID  uuid.UUID
 	node    topology.Node
 	jobName string
 	spec    DispatchSpec
+	readyAt *time.Time
 }
 
 // dispatch dispatches attempt 0 of each ready task of r, in the order given.
@@ -779,7 +781,7 @@ func (r *Run) dispatch(ctx context.Context, tasks TaskCollection, ready []readyT
 		return nil, nil
 	}
 	if r.writes() {
-		leased, err := r.takeLeases(ctx, tasks, ready)
+		leased, err := r.takeLeases(ctx, tasks, ready, now)
 		if err != nil {
 			return nil, err
 		}
@@ -790,8 +792,9 @@ func (r *Run) dispatch(ctx context.Context, tasks TaskCollection, ready []readyT
 
 // dispatchAttemptZero makes each task of ready dispatched at now
 // (MarkDispatched). Each one it makes dispatched gets its attempt 0, stored
-// dispatched and due for its first check, and records a TaskDispatched of
-// attempt 0, in the order given, with its node's timeout.
+// dispatched, due for its first check and keeping when its task was ready, and
+// records a TaskDispatched of attempt 0, in the order given, with its node's
+// timeout.
 func (r *Run) dispatchAttemptZero(ctx context.Context, tasks TaskCollection, ready []readyTask, d TaskDefaults, now time.Time) ([]DomainEvent, error) {
 	if len(ready) == 0 {
 		return nil, nil
@@ -816,7 +819,7 @@ func (r *Run) dispatchAttemptZero(ctx context.Context, tasks TaskCollection, rea
 			continue
 		}
 		timeout := TaskTimeout(t.node, d)
-		attempts = append(attempts, firstAttempt(t.taskID, t.jobName, &at, timeout))
+		attempts = append(attempts, dispatchedAttempt(t.taskID, 0, t.jobName, &at, timeout, AttemptTelemetry{TaskReadyAt: t.readyAt}))
 		events = append(events, r.dispatchEvent(t.taskID, 0, t.node, t.jobName, t.spec, timeout))
 	}
 	if err := tasks.AddAttempts(ctx, attempts); err != nil {
@@ -825,11 +828,11 @@ func (r *Run) dispatchAttemptZero(ctx context.Context, tasks TaskCollection, rea
 	return events, nil
 }
 
-// firstAttempt is attempt 0 of a task run-controller dispatches at at with
-// timeout: dispatched, due for its first check.
-func firstAttempt(taskID uuid.UUID, jobName string, at *time.Time, timeout time.Duration) Attempt {
-	return Attempt{TaskID: taskID, Number: 0, JobName: jobName, Status: AttemptDispatched,
-		DispatchedAt: at, NextCheckIn: NextCheckAfter(AttemptDispatched, 0), Timeout: timeout}
+// dispatchedAttempt is attempt n of a task, dispatched at at with timeout, due
+// for its first check, and keeping what telemetry holds of its node telemetry.
+func dispatchedAttempt(taskID uuid.UUID, n int32, jobName string, at *time.Time, timeout time.Duration, telemetry AttemptTelemetry) Attempt {
+	return Attempt{TaskID: taskID, Number: n, JobName: jobName, Status: AttemptDispatched, DispatchedAt: at,
+		NextCheckIn: NextCheckAfter(AttemptDispatched, 0), Timeout: timeout, Telemetry: &telemetry}
 }
 
 // dispatchEvent records the first send of attempt n of the task at node, in

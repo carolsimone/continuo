@@ -21,8 +21,9 @@ type TaskCollection interface {
 	// LoadAttemptState returns what an attempt report or a lease grant needs
 	// of one task: the run that holds it, its status, the attempt it is at,
 	// its retry budget, its node key, its identity (job name and node), its
-	// first dispatch time, its wait reason and its dispatch spec, locking the row FOR UPDATE so
-	// concurrent writers of the task serialize. The attempt is what the
+	// first dispatch time, its wait reason and since when it waits, and its
+	// dispatch spec, locking the row FOR UPDATE so concurrent writers of the
+	// task serialize. The attempt is what the
 	// aggregate compares a report's attempt with: a report for the task's
 	// current attempt moves the task, one for an older attempt moves only
 	// that attempt's row. The second return is false when the row does not
@@ -42,7 +43,9 @@ type TaskCollection interface {
 	// a stored dispatch time is never changed. The attempt's last report time
 	// is savedAt and never moves backwards. Its next check is NextCheckIn
 	// after savedAt when that is set, unchanged when it is not, and cleared
-	// once the attempt is final.
+	// once the attempt is final. Of its node telemetry a save replaces what
+	// reports told, never when its task was ready; an attempt stored without
+	// any stays without, and one saved without any keeps what is stored.
 	SaveAttempt(ctx context.Context, a Attempt, savedAt time.Time) error
 
 	// FailureReasons returns the failure reason of every failed attempt of
@@ -52,8 +55,9 @@ type TaskCollection interface {
 
 	// AddAttempts inserts the attempts run-controller has just dispatched, in one
 	// statement: each with its DispatchedAt, run-controller's time of the
-	// dispatch, which it must carry, no report yet, and its first check
-	// NextCheckIn after its DispatchedAt.
+	// dispatch, which it must carry, its first check NextCheckIn after its
+	// DispatchedAt and, when it keeps node telemetry, when its task was ready.
+	// It holds nothing a report tells: none has come yet.
 	AddAttempts(ctx context.Context, attempts []Attempt) error
 
 	// HasFailed reports whether any task in the given run ended FAILED or
@@ -137,10 +141,11 @@ type TaskCollection interface {
 	TakeLeases(ctx context.Context, claims []LeaseClaim) (taken []uuid.UUID, err error)
 
 	// WaitForLeases marks each pending task of taskIDs as waiting for its
-	// node's write lease: wait_reason node_lease, lease_wait_since the
-	// database clock. A task already waiting keeps the time it began to wait,
-	// and with it its place among the node's waiters.
-	WaitForLeases(ctx context.Context, taskIDs []uuid.UUID) error
+	// node's write lease since since, the time on run-controller's clock its
+	// task was ready: wait_reason node_lease, lease_wait_since since. A task
+	// already waiting keeps the time it began to wait, and with it its place
+	// among the node's waiters.
+	WaitForLeases(ctx context.Context, taskIDs []uuid.UUID, since time.Time) error
 
 	// ReleaseLease deletes the write lease the task holds; a task that holds
 	// none is left as it is.
@@ -173,8 +178,9 @@ type TaskCollection interface {
 // the run that holds it, its status, the attempt it is at, its retry budget,
 // its node in the run's release, its identity (the job name and node it was
 // planned with), when it was first dispatched, what it waits for besides its
-// upstream tasks, and the spec every dispatch of it carries. NodeKey is empty on a task whose run names no release;
-// DispatchedAt is nil on a task that was never dispatched; WaitReason is empty
+// upstream tasks and since when, and the spec every dispatch of it carries.
+// NodeKey is empty on a task whose run names no release; DispatchedAt is nil on
+// a task that was never dispatched; WaitReason is empty and LeaseWaitSince nil
 // on a task that waits for nothing else.
 type TaskAttemptState struct {
 	RunID        uuid.UUID
@@ -188,7 +194,10 @@ type TaskAttemptState struct {
 	TableName    string
 	DispatchedAt *time.Time
 	WaitReason   WaitReason
-	Spec         DispatchSpec
+	// LeaseWaitSince is when the task began to wait for its node's lease, on
+	// run-controller's clock.
+	LeaseWaitSince *time.Time
+	Spec           DispatchSpec
 }
 
 // StopCounts is what BeginStop changed: the pending tasks it cancelled and the

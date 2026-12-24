@@ -146,7 +146,8 @@ func TestRecordAttemptReport_ARetryableFailureDispatchesTheNextAttempt(t *testin
 	next, ok := attemptOf(t, tc, r, "ftable_a", 1)
 	require.True(t, ok)
 	assert.Equal(t, run.Attempt{TaskID: id, Number: 1, JobName: jobName, Status: run.AttemptDispatched,
-		DispatchedAt: &reportAt, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour}, next,
+		DispatchedAt: &reportAt, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour,
+		Telemetry: &run.AttemptTelemetry{}}, next,
 		"the retry is stored dispatched when the report was recorded, with the timeout its dispatch carries")
 	assert.Equal(t, run.TaskStatusDispatched, tc.statuses[id])
 	assert.Equal(t, int32(1), tc.attempts[id])

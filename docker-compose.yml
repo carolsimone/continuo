@@ -130,7 +130,6 @@ services:
       - ./go.work:/app/go.work
       - ./agent-chat:/app/agent-chat
       - ./agent-remediation:/app/agent-remediation
-      - /var/run/docker.sock:/var/run/docker.sock  # For testcontainers
     networks:
       - default
     tty: true

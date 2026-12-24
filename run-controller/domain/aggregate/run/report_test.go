@@ -92,6 +92,85 @@ func TestAttempt_ApplyKeepsEveryFactTheReportCarries(t *testing.T) {
 	assert.Zero(t, a.NextCheckIn, "a final attempt is never asked about")
 }
 
+// An applied report adds what it tells to the node telemetry the attempt keeps;
+// an attempt that keeps none stays without.
+func TestAttempt_ApplyAddsToTheNodeTelemetryItKeeps(t *testing.T) {
+	ready := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	after := func(seconds int) *time.Time {
+		at := ready.Add(time.Duration(seconds) * time.Second)
+		return &at
+	}
+	first, second, machine := "orders-a", "orders-b", "machine-1"
+	for _, tc := range []struct {
+		name   string
+		kept   AttemptTelemetry
+		report AttemptReport
+		want   AttemptTelemetry
+	}{
+		{
+			"every fact of a report to an attempt that was told nothing",
+			AttemptTelemetry{TaskReadyAt: &ready},
+			AttemptReport{JobCreatedAt: after(1), PodHasMachineAt: after(2), PodName: &first, MachineName: &machine},
+			AttemptTelemetry{TaskReadyAt: &ready, JobCreatedAt: after(1), PodHasMachineAt: after(2), PodName: first, MachineName: machine},
+		},
+		{
+			"nothing of a report that tells none",
+			AttemptTelemetry{TaskReadyAt: &ready, JobCreatedAt: after(1), PodName: first},
+			AttemptReport{},
+			AttemptTelemetry{TaskReadyAt: &ready, JobCreatedAt: after(1), PodName: first},
+		},
+		{
+			"no later time once one is known",
+			AttemptTelemetry{JobCreatedAt: after(1), PodHasMachineAt: after(2), PodName: first, MachineName: machine},
+			AttemptReport{JobCreatedAt: after(5), PodHasMachineAt: after(6), PodName: &first, MachineName: &machine},
+			AttemptTelemetry{JobCreatedAt: after(1), PodHasMachineAt: after(2), PodName: first, MachineName: machine},
+		},
+		{
+			"nothing of another pod once one has a machine",
+			AttemptTelemetry{PodName: first, MachineName: machine},
+			AttemptReport{PodHasMachineAt: after(6), PodName: &second, MachineName: &machine},
+			AttemptTelemetry{PodName: first, MachineName: machine},
+		},
+		{
+			"no second pod while none has a machine",
+			AttemptTelemetry{PodName: first},
+			AttemptReport{PodName: &second},
+			AttemptTelemetry{PodName: first},
+		},
+		{
+			"the pod that got a machine in place of one that has none",
+			AttemptTelemetry{JobCreatedAt: after(1), PodName: first},
+			AttemptReport{JobCreatedAt: after(1), PodHasMachineAt: after(6), PodName: &second, MachineName: &machine},
+			AttemptTelemetry{JobCreatedAt: after(1), PodHasMachineAt: after(6), PodName: second, MachineName: machine},
+		},
+		{
+			"no pod without a machine in place of the one that has it",
+			AttemptTelemetry{PodHasMachineAt: after(6), PodName: second, MachineName: machine},
+			AttemptReport{JobCreatedAt: after(1), PodName: &first},
+			AttemptTelemetry{JobCreatedAt: after(1), PodHasMachineAt: after(6), PodName: second, MachineName: machine},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kept, before := tc.kept, tc.kept
+			a := Attempt{Status: AttemptQueued, Telemetry: &kept}
+			tc.report.Status = AttemptQueued
+
+			applied, _ := a.Apply(tc.report)
+
+			assert.True(t, applied)
+			assert.Equal(t, &tc.want, a.Telemetry)
+			assert.Equal(t, before, kept, "whoever else holds the attempt's telemetry sees no change")
+		})
+	}
+
+	t.Run("nothing to an attempt that keeps none", func(t *testing.T) {
+		a := Attempt{Status: AttemptQueued}
+		applied, _ := a.Apply(AttemptReport{Status: AttemptRunning, JobCreatedAt: after(1), PodName: &first})
+		assert.True(t, applied)
+		assert.Nil(t, a.Telemetry)
+	})
+}
+
 // An applied report copies the dependents check findings it carries; a report
 // without findings keeps the stored ones.
 func TestAttemptReport_ApplyCopiesTheDependentsCheckFindings(t *testing.T) {

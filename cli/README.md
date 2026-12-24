@@ -109,7 +109,7 @@ A schedule is a group of models that run together, picked by their first dbt tag
 |---|---|:--:|
 | `run show <run-id>` | Shows one run and, for each task, its operation, why the planner chose it, its status, attempt, failure, and the run it waits for if another run holds its node. | |
 | `run graph <run-id>` | Shows the run's nodes with their status, and the dependencies between them. | |
-| `run attempts <run-id> [task-id]` | Lists the attempts of the run's tasks, or of one task: job name, status, exit code, times and log location. | |
+| `run attempts <run-id> [task-id]` | Lists the attempts of the run's tasks, or of one task: job name, status, exit code, times and log location, and where the time of each attempt went: waiting for continuo, waiting for Kubernetes, or running, with its pod and machine. | |
 | `run cancel <run-id> <reason>` | Cancels a run. It shows `cancelling` until its Jobs stop, then `cancelled`. Cancelling again changes nothing. | yes |
 | `run rerun <run-id>` | Starts a new run of what did not succeed in a failed or cancelled run, on the release that run used. | yes |
 | `run rebase-preview <run-id> [with-changed-upstream]` | Shows, as counts, what a rebase on the live release would run again. Only for a failed or cancelled run, otherwise it exits 4. `with-changed-upstream` is `true` or `false` (default `false`) and adds changed nodes upstream. | |

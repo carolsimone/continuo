@@ -17,6 +17,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/events"
 	repository "github.com/carolsimone/continuo/run-controller/domain/repository"
+	"github.com/carolsimone/continuo/run-controller/domain/repository/repositorytest"
 	"github.com/carolsimone/continuo/run-controller/domain/seeds"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/carolsimone/continuo/run-controller/service/handlers"
@@ -128,54 +129,17 @@ type fakeTaskStatusTaskCollection struct {
 	task   run.Task
 	getErr error
 
-	// attemptRows holds the stored attempts; lockOrder the LoadAttemptState
+	// FakeAttempts holds the stored attempts; lockOrder the LoadAttemptState
 	// ("task <id>") and LoadAttempt ("attempt <id>/<n>") calls in call order.
-	attemptRows map[statusAttemptKey]run.Attempt
-	lockOrder   []string
+	repositorytest.FakeAttempts
+	lockOrder []string
 }
 
-// statusAttemptKey identifies one stored attempt.
-type statusAttemptKey struct {
-	task    uuid.UUID
-	attempt int32
-}
-
-func (f *fakeTaskStatusTaskCollection) LoadAttempt(_ context.Context, id uuid.UUID, attempt int32) (run.Attempt, bool, error) {
+func (f *fakeTaskStatusTaskCollection) LoadAttempt(ctx context.Context, id uuid.UUID, attempt int32) (run.Attempt, bool, error) {
 	f.lockOrder = append(f.lockOrder, fmt.Sprintf("attempt %s/%d", id, attempt))
-	a, ok := f.attemptRows[statusAttemptKey{id, attempt}]
-	return a, ok, nil
+	return f.FakeAttempts.LoadAttempt(ctx, id, attempt)
 }
 
-// FailureReasons returns the reason of each stored failed attempt of the
-// task, in attempt order.
-func (f *fakeTaskStatusTaskCollection) FailureReasons(_ context.Context, id uuid.UUID) ([]model.FailureReason, error) {
-	var out []model.FailureReason
-	for n := int32(0); ; n++ {
-		a, ok := f.attemptRows[statusAttemptKey{id, n}]
-		if !ok {
-			return out, nil
-		}
-		if a.Status == run.AttemptFailed && a.FailureReason != nil {
-			out = append(out, model.FailureReason(*a.FailureReason))
-		}
-	}
-}
-
-func (f *fakeTaskStatusTaskCollection) SaveAttempt(_ context.Context, a run.Attempt, _ time.Time) error {
-	if f.attemptRows == nil {
-		f.attemptRows = map[statusAttemptKey]run.Attempt{}
-	}
-	f.attemptRows[statusAttemptKey{a.TaskID, a.Number}] = a
-	return nil
-}
-func (f *fakeTaskStatusTaskCollection) AddAttempts(ctx context.Context, attempts []run.Attempt) error {
-	for _, a := range attempts {
-		if err := f.SaveAttempt(ctx, a, time.Time{}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 func (f *fakeTaskStatusTaskCollection) HasInFlight(context.Context, uuid.UUID) (bool, error) {
 	return false, nil
 }
@@ -251,7 +215,7 @@ func (f *fakeTaskStatusTaskCollection) ReleaseLease(context.Context, uuid.UUID) 
 func (f *fakeTaskStatusTaskCollection) TakeLeases(context.Context, []run.LeaseClaim) ([]uuid.UUID, error) {
 	panic("TakeLeases not implemented in fake")
 }
-func (f *fakeTaskStatusTaskCollection) WaitForLeases(context.Context, []uuid.UUID) error {
+func (f *fakeTaskStatusTaskCollection) WaitForLeases(context.Context, []uuid.UUID, time.Time) error {
 	panic("WaitForLeases not implemented in fake")
 }
 func (f *fakeTaskStatusTaskCollection) TakeLeaseForWaiter(context.Context, run.LeaseClaim) (bool, error) {
@@ -349,10 +313,7 @@ func newTerminalTaskStatusRunOfKind(kind run.Kind, id uuid.UUID, name string, st
 // held stores attempt n of taskID in status, as the transaction that
 // dispatched it wrote it.
 func (f *fakeTaskStatusTaskCollection) held(taskID uuid.UUID, n int32, status run.AttemptStatus) *fakeTaskStatusTaskCollection {
-	if f.attemptRows == nil {
-		f.attemptRows = map[statusAttemptKey]run.Attempt{}
-	}
-	f.attemptRows[statusAttemptKey{taskID, n}] = run.Attempt{TaskID: taskID, Number: n, Status: status}
+	f.Plant(run.Attempt{TaskID: taskID, Number: n, Status: status})
 	return f
 }
 
@@ -556,7 +517,8 @@ func TestAttemptReport_AReportThatStartsTheAttemptSendsNothing(t *testing.T) {
 
 			assert.True(t, runRepo.saveCalled, "SaveRun must be called")
 			assert.Empty(t, outbox.appended)
-			assert.Equal(t, status, taskColl.attemptRows[statusAttemptKey{taskID, 0}].Status)
+			attempt, _ := taskColl.Attempt(taskID, 0)
+			assert.Equal(t, status, attempt.Status)
 		})
 	}
 }
@@ -610,7 +572,8 @@ func TestAttemptReport_ARetryableFailureDispatchesTheNextAttempt(t *testing.T) {
 	assert.Equal(t, int32(1), d.Attempt)
 	assert.Equal(t, run.AttemptDispatched, d.KnownStatus)
 	assert.Equal(t, 24*time.Hour, d.Timeout)
-	assert.Equal(t, run.AttemptDispatched, taskColl.attemptRows[statusAttemptKey{taskID, 1}].Status)
+	next, _ := taskColl.Attempt(taskID, 1)
+	assert.Equal(t, run.AttemptDispatched, next.Status)
 }
 
 // A report for a run that has ended changes nothing: every attempt of such a

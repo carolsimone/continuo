@@ -2,13 +2,13 @@ package test
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"testing"
 	"time"
 
+	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/run-controller/adapters/cron"
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
 	grpcserver "github.com/carolsimone/continuo/run-controller/internal/grpc"
@@ -23,11 +23,8 @@ import (
 	"github.com/carolsimone/continuo/run-controller/service/uow"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
-	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -56,83 +53,47 @@ func TestMain(m *testing.M) {
 	os.Exit(runTests(m))
 }
 
-// runTests sets up a real PostgreSQL testcontainer and a live gRPC run-controller server,
-// shared across all tests in the package, and returns the exit code of the run. It holds
-// the teardown in deferred calls, so they run before TestMain's os.Exit, on a failed
-// setup as well as after the tests.
+// needServer ends t when the package has no database and so no server under
+// test: it skips t, or fails it when REQUIRE_TEST_DEPS is set. Otherwise the
+// tables are t's own (ownTables). A test that uses runClient, runCommands,
+// scheduleService or runControllerDB calls it first.
+func needServer(t *testing.T) {
+	t.Helper()
+	if runClient == nil {
+		OpenPostgres(t)
+		t.Fatal("the server under test did not start, though the database answers")
+	}
+	ownTables(t, runControllerDB)
+}
+
+// runTests starts a live gRPC run-controller server on the test database, shared by
+// the tests of the package, and returns the exit code of the run. A database that
+// is in use (checkUnused) ends the run before the first test, so the reason is
+// printed once rather than by every test. Without a database it starts no server,
+// and each test that needs either says so (needServer, setupPostgres).
+// It holds the teardown in deferred calls, so they run before TestMain's os.Exit,
+// on a failed setup as well as after the tests.
 func runTests(m *testing.M) int {
 	ctx := context.Background()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
 
-	// ---- Start PostgreSQL ----
-	req := testcontainers.ContainerRequest{
-		Image:        "postgres:16-alpine",
-		ExposedPorts: []string{"5432/tcp"},
-		Env: map[string]string{
-			"POSTGRES_USER":     "testuser",
-			"POSTGRES_PASSWORD": "testpass",
-			"POSTGRES_DB":       "testdb",
-		},
-		WaitingFor: wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).
-			WithStartupTimeout(60 * time.Second),
-	}
-
-	pgContainer, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
-	})
-	defer func() {
-		if err := testcontainers.TerminateContainer(pgContainer); err != nil {
-			logger.Error("Failed to terminate PostgreSQL container", "error", err)
-		}
-	}()
+	db, err := openPostgres(ctx)
 	if err != nil {
-		logger.Error("Failed to start PostgreSQL container", "error", err)
-		return 1
-	}
-
-	host, err := pgContainer.Host(ctx)
-	if err != nil {
-		logger.Error("Failed to get PostgreSQL host", "error", err)
-		return 1
-	}
-	if host == "localhost" {
-		host = "127.0.0.1"
-	}
-	port, err := pgContainer.MappedPort(ctx, "5432")
-	if err != nil {
-		logger.Error("Failed to get PostgreSQL port", "error", err)
-		return 1
-	}
-
-	connStr := fmt.Sprintf("host=%s port=%s user=testuser password=testpass dbname=testdb sslmode=disable", host, port.Port())
-
-	var db *sqlx.DB
-	for i := 0; i < 10; i++ {
-		db, err = sqlx.Connect("postgres", connStr)
-		if err == nil {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if err != nil {
-		logger.Error("Failed to connect to PostgreSQL", "error", err)
-		return 1
+		return m.Run()
 	}
 	defer db.Close()
-
-	// ---- Run migrations from db/migration/run_controller/V*.sql ----
-	// Loaded from disk rather than hardcoded so the test schema stays in
-	// lock-step with production. See run-controller/test/migrations.go.
-	if err := ApplyMigrations(db.DB); err != nil {
-		logger.Error("Failed to apply migrations", "error", err)
+	if err := checkUnused(ctx, db); err != nil {
+		logger.Error("The tests do not run on this database", "error", err)
 		return 1
 	}
 	runControllerDB = db
-	runControllerDSN = connStr
+	runControllerDSN, err = pkgconfig.LoadPostgres(&pkgconfig.Validator{}).DSN()
+	if err != nil {
+		logger.Error("Failed to build the connection string", "error", err)
+		return 1
+	}
 
 	// ---- Build repositories ----
 	schedulerRepo := postgres.NewRunRepository(db, logger)
@@ -161,7 +122,7 @@ func runTests(m *testing.M) int {
 	)
 	runService := runservice.NewServer(runservice.Reads{
 		Runs:     runreads.NewRunDetails(schedulerRepo, postgres.NewTaskReadRepository(taskRepo)),
-		Attempts: runreads.NewAttempts(attemptRepo),
+		Attempts: runreads.NewAttempts(attemptRepo, clk),
 		Nodes:    runreads.NewNodes(postgres.NewNodeReadRepository(nodeRunsOf), postgres.NewViewOutageRepository(db, nil), 24*time.Hour),
 		Graphs:   runreads.New(runReadRepo),
 		Rebases:  runreads.NewRebasePreviewer(defaultPlanner, integrationUoWFactory, runReadRepo),
@@ -182,6 +143,7 @@ func runTests(m *testing.M) int {
 			logger.Error("gRPC server stopped", "error", err)
 		}
 	}()
+	defer runControllerServer.Shutdown(ctx)
 	time.Sleep(500 * time.Millisecond)
 
 	// ---- Create gRPC client ----
@@ -190,14 +152,10 @@ func runTests(m *testing.M) int {
 		logger.Error("Failed to create gRPC client", "error", err)
 		return 1
 	}
+	defer runControllerConn.Close()
 	runClient = runv1.NewRunServiceClient(runControllerConn)
 
-	// ---- Run tests ----
-	code := m.Run()
-
-	runControllerConn.Close()
-	runControllerServer.Shutdown(ctx)
-	return code
+	return m.Run()
 }
 
 // ============================================================================
@@ -205,6 +163,7 @@ func runTests(m *testing.M) int {
 // ============================================================================
 
 func TestRunService_StartAndCancelByName(t *testing.T) {
+	needServer(t)
 	t.Run("CancelActiveRun/success", func(t *testing.T) {
 		ctx := context.Background()
 

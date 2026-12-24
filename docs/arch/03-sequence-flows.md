@@ -652,7 +652,7 @@ sequenceDiagram
   ST->>R: task.dispatch:v1 (run C, table_a)
   R->>EC: consume — table_a's Job of run C runs (Flow 1)
   U->>ST: StartSingleNodeRun(table_a, latest) — run S
-  Note over ST,PG: Planner.SingleNode, Run.Start — the task claims its node's lease: the node is held, so TakeLeases inserts nothing<br/>WaitForLeases: task pending, wait_reason node_lease, lease_wait_since = now(), no attempt, no task.dispatch:v1
+  Note over ST,PG: Planner.SingleNode, Run.Start — the task claims its node's lease: the node is held, so TakeLeases inserts nothing<br/>WaitForLeases: task pending, wait_reason node_lease, lease_wait_since = run-controller's time, no attempt, no task.dispatch:v1
   ST-->>U: StartSingleNodeRunResponse { run_id, schedule_name }
   U->>ST: ListTasks(run S) and GetRunGraph(run S)
   ST-->>U: status pending, wait_reason node_lease, waiting_on_run_id = run C (joined from node_leases when read), waiting_since
@@ -661,7 +661,7 @@ sequenceDiagram
   Note over ST,PG: Run.RecordAttemptReport (run C) — table_a succeeded, the tasks it readies take their leases,<br/>then ReleaseLease deletes the table_a row<br/>the statement trigger sends pg_notify('node_leases'), delivered at the commit
   PG-->>W: notification on node_leases (else the 60 s pass, or the attempt reconcile's pass)
   W->>PG: RepairEnded (nothing to repair), Grantable → run S's table_a task, the oldest waiter of the free node
-  Note over W,PG: one transaction — LoadRunForUpdate(run S), Run.GrantLease: TakeLeaseForWaiter inserts the row for run S's task<br/>MarkDispatched (wait_reason and lease_wait_since cleared), attempt 0 added, TaskDispatched, progress clock<br/>SaveRun, run_controller_outbox task.dispatch:v1
+  Note over W,PG: one transaction — LoadRunForUpdate(run S), Run.GrantLease: TakeLeaseForWaiter inserts the row for run S's task<br/>MarkDispatched (wait_reason and lease_wait_since cleared), attempt 0 added with that time as its task_ready_at, TaskDispatched, progress clock<br/>SaveRun, run_controller_outbox task.dispatch:v1
   ST->>R: (relay) publish task.dispatch:v1 (run S, table_a)
   R->>EC: consume — table_a's Job of run S starts only now (Flow 1)
   EC->>R: task.status.updated:v1 (run S, table_a, succeeded)

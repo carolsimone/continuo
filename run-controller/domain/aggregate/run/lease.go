@@ -35,9 +35,9 @@ func (r *Run) writes() bool { return r.operation != model.OperationTest }
 
 // takeLeases claims the write lease on the node of each ready task of r and
 // returns, in their given order, the tasks that hold their node's lease
-// (TakeLeases). Every other task waits for its node's lease (WaitForLeases)
-// and is not dispatched.
-func (r *Run) takeLeases(ctx context.Context, tasks TaskCollection, ready []readyTask) ([]readyTask, error) {
+// (TakeLeases), each ready since now. Every other task waits for its node's
+// lease since now (WaitForLeases) and is not dispatched.
+func (r *Run) takeLeases(ctx context.Context, tasks TaskCollection, ready []readyTask, now time.Time) ([]readyTask, error) {
 	claims := make([]LeaseClaim, 0, len(ready))
 	for _, t := range ready {
 		claims = append(claims, LeaseClaim{TaskID: t.taskID, RunID: r.runID, NodeKey: t.node.Key})
@@ -54,13 +54,14 @@ func (r *Run) takeLeases(ctx context.Context, tasks TaskCollection, ready []read
 	var waiting []uuid.UUID
 	for _, t := range ready {
 		if holds[t.taskID] {
+			t.readyAt = &now
 			leased = append(leased, t)
 		} else {
 			waiting = append(waiting, t.taskID)
 		}
 	}
 	if len(waiting) > 0 {
-		if err := tasks.WaitForLeases(ctx, waiting); err != nil {
+		if err := tasks.WaitForLeases(ctx, waiting, now); err != nil {
 			return nil, fmt.Errorf("make %d ready tasks of run %s wait for their leases: %w", len(waiting), r.runID, err)
 		}
 	}
@@ -73,10 +74,10 @@ func (r *Run) takeLeases(ctx context.Context, tasks TaskCollection, ready []read
 // (LoadAttemptState), is still pending, undispatched and waiting for its
 // node's lease. It takes the lease for the task as the waiter being served
 // (TakeLeaseForWaiter); once the task holds it, the task is made dispatched at
-// now, which ends its wait, its attempt 0 is stored dispatched and due for its
-// first check, a TaskDispatched of attempt 0 is recorded with the task's
-// stored spec and the timeout r's release gives its node, and r's progress
-// clock is stamped.
+// now, which ends its wait, its attempt 0 is stored dispatched, due for its
+// first check and keeping when the wait began, a TaskDispatched of attempt 0 is
+// recorded with the task's stored spec and the timeout r's release gives its
+// node, and r's progress clock is stamped.
 //
 // The boolean result reports whether it dispatched the task. A run that is
 // not running is left before the task is read, and a task that no longer
@@ -122,7 +123,8 @@ func (r *Run) GrantLease(
 	if !found {
 		return nil, false, fmt.Errorf("grant task %s: release %s holds no node %s", taskID, r.release.ReleaseID, task.NodeKey)
 	}
-	events, err := r.dispatchAttemptZero(ctx, tasks, []readyTask{{taskID: taskID, node: node, jobName: task.JobName, spec: task.Spec}}, d, now)
+	granted := readyTask{taskID: taskID, node: node, jobName: task.JobName, spec: task.Spec, readyAt: task.LeaseWaitSince}
+	events, err := r.dispatchAttemptZero(ctx, tasks, []readyTask{granted}, d, now)
 	if err != nil {
 		return nil, false, fmt.Errorf("dispatch task %s: %w", taskID, err)
 	}

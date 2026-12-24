@@ -115,8 +115,8 @@ func NextStopCheckAfter(checksSent int) time.Duration {
 // running, succeeded, failed or stopped; a failed report carries its
 // FailureReason. JobCreatedAt and PodHasMachineAt are when the attempt's Job
 // was created and when its pod got its machine, in continuo's server time, and
-// PodName and MachineName name the two; the attempt keeps none of the four
-// (Apply). A nil fact is one the report does not carry.
+// PodName and MachineName name the two. A nil fact is one the report does not
+// carry.
 type AttemptReport struct {
 	TaskID           uuid.UUID
 	Attempt          int32
@@ -146,10 +146,13 @@ type AttemptReport struct {
 // the attempt's status moves the status; one of equal rank on an attempt that
 // has not ended (the usual answer to a question about a long attempt) moves
 // nothing but its facts and its next check. A report of lower rank, and any
-// report for an attempt that has ended, changes nothing. applied reports
-// whether the attempt took the report, changed whether its status moved. An
-// applied report copies every fact it carries that the attempt keeps; a fact it
-// omits keeps its stored value.
+// report for an attempt that has ended, changes nothing: a report carries
+// everything known of the attempt when it was written, so a late one tells
+// nothing the attempt does not hold. applied reports whether the attempt took
+// the report, changed whether its status moved. An applied report copies every
+// fact it carries; a fact it omits keeps its stored value. Its node telemetry
+// adds to what the attempt keeps (AttemptTelemetry), and is dropped on an
+// attempt that keeps none.
 func (a *Attempt) Apply(rep AttemptReport) (applied, changed bool) {
 	if a.Status.IsFinal() || rep.Status.Rank() < a.Status.Rank() {
 		return false, false
@@ -169,6 +172,10 @@ func (a *Attempt) copyFacts(rep AttemptReport) {
 	}
 	if rep.FinishedAt != nil {
 		a.FinishedAt = rep.FinishedAt
+	}
+	if a.Telemetry != nil {
+		telemetry := a.Telemetry.with(rep)
+		a.Telemetry = &telemetry
 	}
 	if rep.ExecutionSeconds != nil {
 		a.ExecutionSeconds = rep.ExecutionSeconds

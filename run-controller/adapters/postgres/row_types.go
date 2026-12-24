@@ -107,4 +107,5 @@ type taskAttemptRow struct {
 	ParseCacheReason        *string    `db:"parse_cache_reason"`
 	DependentsCheckFindings *string    `db:"dependents_check_findings"`
 	TimeoutSeconds          *int64     `db:"timeout_seconds"`
+	attemptTelemetryRow
 }

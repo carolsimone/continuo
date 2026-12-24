@@ -155,7 +155,14 @@ func (s *stubRunServer) ListTasks(context.Context, *runv1.ListTasksRequest) (*ru
 
 func (s *stubRunServer) ListRunAttempts(context.Context, *runv1.ListRunAttemptsRequest) (*runv1.ListRunAttemptsResponse, error) {
 	return &runv1.ListRunAttemptsResponse{TotalCount: 1, Attempts: []*runv1.TaskAttempt{
-		{TaskId: "t1", Attempt: 1, Status: "failed", FailureClass: "task", FailureReason: "dbt_error"},
+		{TaskId: "t1", Attempt: 1, Status: "failed", FailureClass: "task", FailureReason: "dbt_error",
+			Telemetry: &runv1.AttemptTelemetry{
+				Stages: []*runv1.AttemptStage{
+					{Stage: "continuo_wait", State: "ended", Milliseconds: 120},
+					{Stage: "kubernetes_wait", State: "unknown"},
+				},
+				WholeMilliseconds: 9350, PodName: "orders-x7k2m", MachineName: "machine-1",
+			}},
 	}}, nil
 }
 
@@ -453,6 +460,23 @@ func TestCLI_RunShowAgainstInProcessServer(t *testing.T) {
 	require.Len(t, payload.Tasks, 1)
 	assert.Equal(t, "svc.raw.orders", payload.Tasks[0].Node)
 	assert.Equal(t, "dbt_error", payload.Tasks[0].FailureReason)
+}
+
+func TestCLI_RunAttemptsAgainstInProcessServer(t *testing.T) {
+	endpoint := serveRun(t, &stubRunServer{})
+
+	out, err := cliCommand(endpoint, "run", "attempts", integRunID).Output()
+	require.NoError(t, err)
+
+	var payload struct {
+		Attempts []struct {
+			Telemetry json.RawMessage `json:"telemetry"`
+		} `json:"attempts"`
+	}
+	require.NoError(t, json.Unmarshal(out, &payload))
+	require.Len(t, payload.Attempts, 1)
+	assert.JSONEq(t, `{"stages":[{"stage":"continuo_wait","state":"ended","milliseconds":120},{"stage":"kubernetes_wait","state":"unknown"}],
+		"whole_milliseconds":9350,"pod_name":"orders-x7k2m","machine_name":"machine-1"}`, string(payload.Attempts[0].Telemetry))
 }
 
 func TestCLI_RunShowOfAnUnknownRunExitsNotFound(t *testing.T) {

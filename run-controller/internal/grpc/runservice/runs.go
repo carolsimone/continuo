@@ -16,6 +16,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/projection"
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
+	"github.com/carolsimone/continuo/run-controller/service/runreads"
 )
 
 // runSummaryTimeLayout is the RFC3339 UTC, whole-second layout of a run
@@ -194,7 +195,7 @@ func (s *Server) ListRunAttempts(ctx context.Context, req *runv1.ListRunAttempts
 	return resp, nil
 }
 
-func toProtoAttempt(a projection.TaskAttempt) *runv1.TaskAttempt {
+func toProtoAttempt(a runreads.Attempt) *runv1.TaskAttempt {
 	out := &runv1.TaskAttempt{
 		TaskId:        a.TaskID.String(),
 		Attempt:       num.ClampInt32(a.Attempt),
@@ -209,6 +210,7 @@ func toProtoAttempt(a projection.TaskAttempt) *runv1.TaskAttempt {
 		ErrorMessage:  stringOrEmpty(a.ErrorMessage),
 		LogS3Key:      stringOrEmpty(a.LogS3Key),
 		RunResultsUri: stringOrEmpty(a.RunResultsURI),
+		Telemetry:     toProtoTelemetry(a),
 	}
 	out.DependentsCheck = toProtoFindings(a.DependentsCheck)
 	if a.ExitCode != nil {
@@ -216,6 +218,28 @@ func toProtoAttempt(a projection.TaskAttempt) *runv1.TaskAttempt {
 	}
 	if a.ExecutionSeconds != nil {
 		out.ExecutionSeconds = *a.ExecutionSeconds
+	}
+	return out
+}
+
+// toProtoTelemetry is where a's time went and where its pod ran; nil on an
+// attempt with no stages: it was refused, so it has neither.
+func toProtoTelemetry(a runreads.Attempt) *runv1.AttemptTelemetry {
+	if len(a.Stages) == 0 {
+		return nil
+	}
+	out := &runv1.AttemptTelemetry{
+		Stages:            make([]*runv1.AttemptStage, 0, len(a.Stages)),
+		WholeMilliseconds: a.Whole.Milliseconds(),
+		EndRecordedAt:     timestampOrNil(a.EndRecordedAt),
+	}
+	for _, s := range a.Stages {
+		out.Stages = append(out.Stages, &runv1.AttemptStage{Stage: string(s.Name), State: string(s.State), Milliseconds: s.Length.Milliseconds()})
+	}
+	if t := a.Telemetry; t != nil {
+		out.TaskReadyAt, out.JobCreatedAt = timestampOrNil(t.TaskReadyAt), timestampOrNil(t.JobCreatedAt)
+		out.PodHasMachineAt = timestampOrNil(t.PodHasMachineAt)
+		out.PodName, out.MachineName = t.PodName, t.MachineName
 	}
 	return out
 }

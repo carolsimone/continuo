@@ -116,3 +116,14 @@ func TestCheckSchema_RequiresTheAttemptsTimeoutColumn(t *testing.T) {
 		t.Error("RequiredColumns lacks task_attempts.timeout_seconds")
 	}
 }
+
+// run-controller refuses to start until the table of the attempts' node
+// telemetry exists, since every dispatch writes a row of it.
+func TestCheckSchema_RequiresTheAttemptTelemetryColumns(t *testing.T) {
+	for _, c := range []string{"attempt_telemetry.task_ready_at", "attempt_telemetry.job_created_at",
+		"attempt_telemetry.pod_has_machine_at", "attempt_telemetry.pod_name", "attempt_telemetry.machine_name"} {
+		if !slices.Contains(RequiredColumns, c) {
+			t.Errorf("RequiredColumns lacks %s", c)
+		}
+	}
+}
