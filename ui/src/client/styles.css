@@ -2132,7 +2132,6 @@ a.release-author:hover { text-decoration: underline; }
 .stage-row { align-items: center; height: 24px; font-size: 12px; color: #334155; }
 .stage-row--current { background: #f5f3ff; font-weight: 600; }
 .stage-row__name, .stage-row__time { white-space: nowrap; }
-.stage-row__mark { color: #64748b; }
 .stage-row__time { text-align: right; color: #1e293b; font-variant-numeric: tabular-nums; }
 /* The track draws the axis's grid lines: StagesCard sets how far apart they are. */
 .stage-row__track {

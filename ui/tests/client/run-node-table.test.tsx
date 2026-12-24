@@ -4,7 +4,7 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import RunNodeTable from '../../src/client/RunNodeTable';
 import { groupAttemptsByTask } from '../../src/client/detail-page-helpers';
 import type { Task, TaskAttempt } from '../../src/client/types';
-import { EVERY_STAGE_KNOWN, IN_KUBERNETES_START, LEASE_WAIT_UNKNOWN } from './fixtures/attempt-telemetry';
+import { anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START } from './fixtures/attempt-telemetry';
 import { cellsOf, marksOf } from './fixtures/table';
 
 const task = (name: string, status: string, overrides: Partial<Task> = {}): Task => ({
@@ -15,15 +15,8 @@ const task = (name: string, status: string, overrides: Partial<Task> = {}): Task
 const tasks = [task('ok_node', 'succeeded'), task('bad_node', 'failed')];
 const noAttempts = new Map<string, TaskAttempt[]>();
 
-function attempt(task_id: string, n: number, overrides: Partial<TaskAttempt> = {}): TaskAttempt {
-  return {
-    task_id, attempt: n, job_name: `${task_id}-${n}`, status: 'failed',
-    failure_class: null, failure_reason: null,
-    dispatched_at: null, queued_at: null, started_at: null, finished_at: null,
-    execution_seconds: null, error_message: null, log_s3_key: null, run_results_uri: null, telemetry: null,
-    ...overrides,
-  };
-}
+const attempt = (task_id: string, n: number, overrides: Partial<TaskAttempt> = {}) =>
+  anAttempt({ task_id, attempt: n, job_name: `${task_id}-${n}`, status: 'failed', ...overrides });
 
 describe('RunNodeTable', () => {
   it('filters to failed nodes only', () => {
@@ -115,7 +108,7 @@ describe('RunNodeTable', () => {
       }),
       attempt('bad_node', 1, {
         status: 'failed', failure_class: 'task', failure_reason: 'exit_code',
-        telemetry: { ...LEASE_WAIT_UNKNOWN, stages: LEASE_WAIT_UNKNOWN.stages.slice(1) },
+        telemetry: { ...CONTINUO_LEASE_WAIT_UNKNOWN, stages: CONTINUO_LEASE_WAIT_UNKNOWN.stages.slice(1) },
         error_message: 'second failure', log_s3_key: 'logs/bad_node-1.log',
       }),
     ]);
@@ -180,7 +173,7 @@ describe('RunNodeTable', () => {
     expect([first.getAttribute('aria-expanded'), second.getAttribute('aria-expanded')]).toEqual(['false', 'true']);
     fireEvent.click(first);
     expect(cards()).toEqual(['attempt 1 · 48.300s', 'attempt 2 · 9.000s so far']);
-    // The lease wait is a stage of the first attempt, and only of it.
+    // The continuo lease wait is a stage of the first attempt, and only of it.
     const leaseWaits = screen.getAllByText('continuo lease wait').map((name) => name.closest('li')!);
     expect(leaseWaits.map((li) => Array.from(li.children, (c) => c.textContent))).toEqual([
       ['continuo lease wait', '1.500s', ''],
@@ -205,6 +198,39 @@ describe('RunNodeTable', () => {
     );
     expect(Array.from(container.querySelectorAll('.attempt-row'), (row) => row.getAttribute('aria-expanded')))
       .toEqual(['true', 'false']);
+  });
+
+  it('keeps the cards a person opened while a filter hides the task between two attempts', () => {
+    const props = { edges: [], expandedProjects: new Set(['core']), onProjectToggle: vi.fn() };
+    const failed = attempt('retried', 0, { telemetry: EVERY_STAGE_KNOWN });
+    const both = groupAttemptsByTask([failed, attempt('retried', 1, { status: 'queued', telemetry: IN_KUBERNETES_START })]);
+    const { container, rerender } = render(
+      <RunNodeTable {...props} tasks={[task('retried', 'running')]} attemptsByTask={groupAttemptsByTask([failed])} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^running/i }));
+    fireEvent.click(screen.getByText('retried').closest('tr')!);
+
+    rerender(<RunNodeTable {...props} tasks={[task('retried', 'queued', { attempt: 1 })]} attemptsByTask={both} />);
+    expect(screen.queryByText('retried')).toBeNull();
+    rerender(<RunNodeTable {...props} tasks={[task('retried', 'running', { attempt: 1 })]} attemptsByTask={both} />);
+    expect(Array.from(container.querySelectorAll('.attempt-row'), (row) => row.getAttribute('aria-expanded')))
+      .toEqual(['true', 'false']);
+  });
+
+  it('says nothing of a continuo lease wait on a later attempt of a task that never has one, such as a test', () => {
+    const attempts = groupAttemptsByTask([
+      attempt('not_null_orders', 0, {
+        telemetry: { ...EVERY_STAGE_KNOWN, stages: EVERY_STAGE_KNOWN.stages.slice(1), whole_milliseconds: 46_800 },
+      }),
+      attempt('not_null_orders', 1, { status: 'queued', telemetry: IN_KUBERNETES_START }),
+    ]);
+    const { container } = render(
+      <RunNodeTable tasks={[task('not_null_orders', 'queued', { attempt: 1 })]} attemptsByTask={attempts} edges={[]}
+        expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByText('not_null_orders').closest('tr')!);
+    expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 2 · 9.000s so far');
+    expect(screen.queryByText('continuo lease wait')).toBeNull();
   });
 
   it('shows where the time of each node went, to the scale of the longest node of the run', () => {
@@ -262,7 +288,7 @@ describe('RunNodeTable', () => {
     };
     expect(legend([attempt('ok_node', 0, { telemetry: EVERY_STAGE_KNOWN })]))
       .toEqual(['continuo', 'Kubernetes', 'runtime (no breakdown)']);
-    expect(legend([attempt('ok_node', 0, { telemetry: LEASE_WAIT_UNKNOWN })]))
+    expect(legend([attempt('ok_node', 0, { telemetry: CONTINUO_LEASE_WAIT_UNKNOWN })]))
       .toEqual(['continuo', 'Kubernetes', 'runtime (no breakdown)', 'unknown']);
     expect(legend([])).toEqual([]);
   });

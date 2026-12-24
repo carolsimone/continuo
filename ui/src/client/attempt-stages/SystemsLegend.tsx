@@ -1,4 +1,4 @@
-import { formatMilliseconds, hasUnknown, NO_BREAKDOWN, SYSTEMS, systemTimeText, type System, type TimeSplit } from './stages';
+import { formatMilliseconds, hasUnknown, markedName, SYSTEMS, systemTimeText, type System, type TimeSplit } from './stages';
 
 // SystemSwatch is the square of a system's colour that stands beside its name; the
 // one of unknown time is hollow, as its part of a bar is.
@@ -7,13 +7,11 @@ export function SystemSwatch({ system }: { system: System | 'unknown' }) {
 }
 
 // SystemName is a system's name beside its swatch, and its time when it is given one.
-// The runtime says that it has no breakdown: its start, its queries and its work are
-// one part.
 export function SystemName({ system, time }: { system: System; time?: string }) {
   return (
     <span className="system-name">
       <SystemSwatch system={system} />
-      {system}{system === 'runtime' && ` (${NO_BREAKDOWN})`}{time && <b>{` ${time}`}</b>}
+      {markedName(system)}{time && <b>{` ${time}`}</b>}
     </span>
   );
 }

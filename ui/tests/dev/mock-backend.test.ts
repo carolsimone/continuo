@@ -18,7 +18,7 @@ let app: Express;
 let state: MockState;
 
 beforeAll(async () => {
-  state = buildMockState(Date.parse('2026-12-05T12:00:00Z'));
+  state = buildMockState(Date.parse('2026-12-05T12:00:00.250Z'));
   backend = await startMockBackend(state, {
     runController: 'localhost:0', remediation: 'localhost:0', catalog: 'localhost:0', releaseController: 'localhost:0',
     execution: 'localhost:0',
@@ -68,14 +68,14 @@ describe('the mock of the ui API', () => {
   it('serves the workers page: a connected worker, one not ready, a disconnected one and one whose lease ran out', async () => {
     const res = await request(app).get('/api/workers');
     expect(res.status).toBe(200);
-    expect(res.body.read_at).toBe('2026-12-05T12:00:00.000Z');
+    expect(res.body.read_at).toBe('2026-12-05T12:00:00.250Z');
     const rows = res.body.workers.map((w: any) => [
       w.tenant_id, w.worker_id, w.connected, w.disconnected_since, w.clock_offset_seconds, w.takeovers,
     ]);
     expect(rows).toEqual([
       ['acme', 'analytics', true, null, 0.4, 0],
       ['acme', 'reporting', true, null, -0.2, 0],
-      ['acme', 'finance', false, '2026-12-05T11:20:00.000Z', null, 0],
+      ['acme', 'finance', false, '2026-12-05T11:20:00.250Z', null, 0],
       ['globex', 'warehouse', false, null, -12.3, 1],
     ]);
     expect(res.body.workers[0].version).toBe('0.27.0');
@@ -155,6 +155,10 @@ describe('the mock of the ui API', () => {
     expect(statuses.filter((s: string) => s === 'cancelled')).toHaveLength(1);
     const second = await request(app).get('/api/schedules/daily/runs?limit=10&offset=10');
     expect(second.body.runs).toHaveLength(2);
+    // run-controller gives the two times of a run to the millisecond, in the list as on the run itself.
+    const { run_id, created_at, completed_at } = first.body.runs[0];
+    expect(created_at).toMatch(/\.250Z$/);
+    expect((await request(app).get(`/api/runs/${run_id}`)).body).toMatchObject({ created_at, completed_at });
   });
 
   it('skips every node downstream of the failed node of a failed run', async () => {

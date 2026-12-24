@@ -1349,7 +1349,10 @@ describe('DetailPage — historical run attempts', () => {
       ...failedRoutes(),
       [`/api/schedules/${SCHED}/runs`]: async () => ({
         runs: [
-          { run_id: OLD_RUN_ID, schedule_name: SCHED, status: 'failed', created_at: '2026-09-01T10:00:00Z', completed_at: '2026-09-01T10:05:00Z' },
+          {
+            run_id: OLD_RUN_ID, schedule_name: SCHED, status: 'failed',
+            created_at: '2026-09-01T10:00:00.850Z', completed_at: '2026-09-01T10:05:00.007Z',
+          },
         ],
       }),
       [`/api/runs/${OLD_RUN_ID}/graph`]: async () => ({
@@ -1402,7 +1405,7 @@ describe('DetailPage — historical run attempts', () => {
       expect(screen.queryByText('orders')).toBeNull();
       // The header gives the past run's own length, and the time of its two attempts.
       expect(container.querySelector('.node-time__what')?.textContent)
-        .toBe('Run length 5m 0.000s · node time 1m 36.600s');
+        .toBe('Run length 4m 59.157s · node time 1m 36.600s');
 
       fireEvent.click(row);
       const block = container.querySelector('.run-attempts') as HTMLElement;

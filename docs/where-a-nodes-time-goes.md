@@ -66,9 +66,9 @@ sends it off to run.
 The node's runtime is what builds the node: dbt for a dbt node, continuo's
 Python runtime for a Python node.
 
-A task that writes nothing, such as a test, has no lease wait. An attempt does
-not list a stage it never got to: when Kubernetes cannot download the image, the
-attempt ends in **Kubernetes start**.
+A task that writes nothing, such as a test, has no **continuo lease wait**. An
+attempt does not list a stage it never got to: when Kubernetes cannot download
+the image, the attempt ends in **Kubernetes start**.
 
 The nodes that wait for this one start only when **continuo end** is over.
 
@@ -90,8 +90,9 @@ Split by system, continuo took 2.920s, Kubernetes 3.380s and the runtime
 42.000s. Most of the time is the node's own work. So the place to look is the
 node's code and its queries, not the cluster.
 
-A `0ms` is a real zero: the stage took no time. A `—` in the column of a system
-means that the attempt never got to it.
+A `0ms` means that the stage took no time that continuo could measure: see
+[how exact the times are](#how-exact-the-times-are). A `—` in the column of a
+system means that the attempt never got to it.
 
 ## `no breakdown`
 
@@ -122,8 +123,9 @@ continuo still knows the whole time, and how long the unknown stages took
 together. The list of an attempt's stages shows both. There, the hollow bar of an
 unknown stage covers the time in which the stage lies.
 
-The lease wait is different. It lies before the first moment continuo knows of.
-So when it is unknown, the whole time leaves it out and reads `+ unknown`.
+The **continuo lease wait** is different. It lies before the first moment
+continuo knows of. So when it is unknown, the whole time leaves it out and reads
+`+ unknown`.
 
 ## A task with more than one attempt
 
@@ -131,8 +133,8 @@ When an attempt fails, continuo can try the task again. Each attempt has stages
 of its own. The bar of the node adds up all of them, so you see what the failed
 attempt cost.
 
-Only the first attempt has a lease wait. The task keeps the right to write its
-node until its last attempt has ended.
+Only the first attempt has a **continuo lease wait**. The task keeps the right to
+write its node until its last attempt has ended.
 
 ## How exact the times are
 
@@ -142,6 +144,8 @@ node until its last attempt has ended.
   **continuo end** can each be wrong by about a second, or by more when that
   clock is wrong. What one of them has too much, another has too little, so the
   whole time stays exact.
+- There is one exception. When the machine's clock is ahead by more than the
+  **continuo end** took, the whole time is too long by the difference.
 - With two clocks, a moment can seem to lie before the one ahead of it. The stage
   between them then counts as `0ms`, never as less.
 - An attempt that ended while the worker was offline can mislead. Perhaps nobody

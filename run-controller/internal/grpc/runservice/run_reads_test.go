@@ -728,7 +728,7 @@ func TestListRuns_ListsTheRunsOfARelease(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, all.GetRuns(), 2, "every status and kind of the release")
 	assert.Equal(t, int32(2), all.GetTotalCount())
-	assert.Equal(t, "2026-10-27T08:01:00Z", all.GetRuns()[1].GetCompletedAt())
+	assert.Equal(t, "2026-10-27T08:01:00.000Z", all.GetRuns()[1].GetCompletedAt())
 }
 
 func TestListRuns_RefusesAnAmbiguousOrUnknownList(t *testing.T) {
@@ -750,7 +750,7 @@ func TestListRuns_MapsEveryField(t *testing.T) {
 	id := uuid.New()
 	store.completed[tenantA] = []projection.RunSummary{{
 		RunID: id, ScheduleName: "daily", Kind: run.KindCron, Status: run.RunStatusFailed, FailureReason: "stalled",
-		ReleaseID: "rel-1", CreatedAt: base, CompletedAt: ptr(base.Add(time.Hour)),
+		ReleaseID: "rel-1", CreatedAt: base.Add(850 * time.Millisecond), CompletedAt: ptr(base.Add(time.Hour + 7*time.Millisecond)),
 	}}
 
 	resp, err := newServer(store).ListRuns(ctxOf(tenantA), &runv1.ListRunsRequest{ScheduleName: "daily"})
@@ -763,8 +763,8 @@ func TestListRuns_MapsEveryField(t *testing.T) {
 	assert.Equal(t, "daily", r.GetScheduleName())
 	assert.Equal(t, "failed", r.GetStatus())
 	assert.Equal(t, "stalled", r.GetFailureReason())
-	assert.Equal(t, "2026-10-27T08:00:00Z", r.GetCreatedAt())
-	assert.Equal(t, "2026-10-27T09:00:00Z", r.GetCompletedAt())
+	assert.Equal(t, "2026-10-27T08:00:00.850Z", r.GetCreatedAt())
+	assert.Equal(t, "2026-10-27T09:00:00.007Z", r.GetCompletedAt())
 	assert.Equal(t, "cron", r.GetKind())
 	assert.Equal(t, "rel-1", r.GetReleaseId())
 }

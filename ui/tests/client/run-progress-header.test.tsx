@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import RunProgressHeader from '../../src/client/RunProgressHeader';
 import type { Task, TaskAttempt } from '../../src/client/types';
 import {
-  anAttempt, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, LEASE_WAIT_UNKNOWN, NOTHING_KEPT,
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, NOTHING_KEPT,
 } from './fixtures/attempt-telemetry';
 
 const t = (status: string): Task => ({
@@ -117,7 +117,7 @@ describe('RunProgressHeader — node time', () => {
     expect(shown.what).toBe('Run length 1m 10.500s · node time 1m 36.600s');
     expect(shown.systems).toEqual(['continuo 5.840s', 'Kubernetes 6.760s', 'runtime (no breakdown) 1m 24.000s']);
     expect(screen.getByRole('img').getAttribute('aria-label'))
-      .toBe('continuo 5.840s; Kubernetes 6.760s; runtime 1m 24.000s (no breakdown)');
+      .toBe('continuo 5.840s; Kubernetes 6.760s; runtime (no breakdown) 1m 24.000s');
     // Two nodes at once take longer together than the run did.
     expect(screen.getByText(/nodes run in parallel, so it can be longer than the run/i)).toBeInTheDocument();
   });
@@ -134,7 +134,7 @@ describe('RunProgressHeader — node time', () => {
   });
 
   it('says what of the node time is unknown', () => {
-    expect(nodeTime(ended, [anAttempt({ telemetry: LEASE_WAIT_UNKNOWN })])).toEqual({
+    expect(nodeTime(ended, [anAttempt({ telemetry: CONTINUO_LEASE_WAIT_UNKNOWN })])).toEqual({
       what: 'Run length 1m 10.500s · node time 46.800s + unknown',
       systems: ['continuo 1.420s + unknown', 'Kubernetes 3.380s', 'runtime (no breakdown) 42.000s', 'unknown'],
     });

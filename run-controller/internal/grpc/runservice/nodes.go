@@ -49,7 +49,8 @@ func (s *Server) ListNodeTasks(ctx context.Context, req *runv1.ListNodeTasksRequ
 	return resp, nil
 }
 
-func toProtoNodeTask(t runreads.NodeTask) *runv1.NodeTask {
+func toProtoNodeTask(n runreads.NodeTask) *runv1.NodeTask {
+	t := n.Task
 	out := &runv1.NodeTask{
 		RunId:          t.ScheduleID.String(),
 		ScheduleName:   t.ScheduleName,
@@ -67,9 +68,9 @@ func toProtoNodeTask(t runreads.NodeTask) *runv1.NodeTask {
 		WaitingSince:   rfc3339OrEmpty(t.WaitingSince),
 
 		BlockingObjects: t.BlockingObjects,
-		Attempts:        make([]*runv1.TaskAttempt, 0, len(t.Attempts)),
+		Attempts:        make([]*runv1.TaskAttempt, 0, len(n.Attempts)),
 	}
-	for _, a := range t.Attempts {
+	for _, a := range n.Attempts {
 		out.Attempts = append(out.Attempts, toProtoAttempt(a))
 	}
 	if latest := t.LatestAttempt(); latest != nil {

@@ -19,9 +19,9 @@ import (
 	"github.com/carolsimone/continuo/run-controller/service/runreads"
 )
 
-// runSummaryTimeLayout is the RFC3339 UTC, whole-second layout of a run
-// summary's timestamps.
-const runSummaryTimeLayout = "2006-01-02T15:04:05Z"
+// runSummaryTimeLayout is the RFC3339 UTC layout of a run summary's timestamps, to
+// the millisecond: as exact as the stages of the run's attempts.
+const runSummaryTimeLayout = "2006-01-02T15:04:05.000Z"
 
 // operationName is the operation as the API names it: the empty operation is
 // "run".

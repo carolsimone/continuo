@@ -87,7 +87,7 @@ func (r *nodeRunRepository) List(
 	const query = `
 		-- the limit is applied before the attempts are joined, so the read
 		-- looks up the attempts of at most $5 tasks, however many the node has
-		WITH t AS (
+		WITH newest AS (
 			SELECT t.task_id, t.run_id, t.status, t.attempt, t.image_tag, t.operation, t.node_key,
 			       t.wait_reason, t.lease_wait_since, t.dispatched_at,
 			       s.schedule_name, s.kind, s.status AS run_status, s.release_id, s.created_at AS run_created_at
@@ -101,34 +101,34 @@ func (r *nodeRunRepository) List(
 			ORDER BY s.created_at DESC, t.task_id
 			LIMIT $5
 		)
-		SELECT t.run_id             AS run_id,
-		       t.schedule_name      AS schedule_name,
-		       t.kind               AS kind,
-		       t.run_status         AS terminal_status,
-		       t.task_id            AS task_id,
-		       t.status             AS task_status,
-		       t.attempt            AS current_attempt,
-		       t.image_tag          AS image_tag,
-		       t.run_created_at     AS created_at,
-		       t.operation          AS operation,
+		SELECT newest.run_id           AS run_id,
+		       newest.schedule_name    AS schedule_name,
+		       newest.kind             AS kind,
+		       newest.run_status       AS terminal_status,
+		       newest.task_id          AS task_id,
+		       newest.status           AS task_status,
+		       newest.attempt          AS current_attempt,
+		       newest.image_tag        AS image_tag,
+		       newest.run_created_at   AS created_at,
+		       newest.operation        AS operation,
 		       COALESCE(n.content_hash, '') AS content_hash,
-		       COALESCE(t.wait_reason, '') AS wait_reason,
-		       t.lease_wait_since   AS waiting_since,
-		       l.run_id             AS waiting_on_run_id,
-		       t.dispatched_at IS NULL AS refused,
+		       COALESCE(newest.wait_reason, '') AS wait_reason,
+		       newest.lease_wait_since AS waiting_since,
+		       l.run_id                AS waiting_on_run_id,
+		       newest.dispatched_at IS NULL AS refused,
 		       ` + attemptReadColumns + `,
 		       ` + attemptTelemetryColumns + `
-		FROM t
-		LEFT JOIN task_attempts a ON a.tenant_id = $6 AND a.task_id = t.task_id
+		FROM newest
+		LEFT JOIN task_attempts a ON a.tenant_id = $6 AND a.task_id = newest.task_id
 		` + attemptTelemetryJoin + `
 		LEFT JOIN topology_nodes n
-		  ON n.tenant_id = $6 AND n.release_id = t.release_id AND n.node_key = t.node_key
+		  ON n.tenant_id = $6 AND n.release_id = newest.release_id AND n.node_key = newest.node_key
 		-- the lease another task holds on the node a waiting task waits for: at
 		-- most one per tenant and node, and never the task's own
 		LEFT JOIN node_leases l
-		  ON t.wait_reason = 'node_lease' AND l.tenant_id = $6
-		 AND l.node_key = t.node_key AND l.task_id <> t.task_id
-		ORDER BY t.run_created_at DESC, t.task_id, a.attempt
+		  ON newest.wait_reason = 'node_lease' AND l.tenant_id = $6
+		 AND l.node_key = newest.node_key AND l.task_id <> newest.task_id
+		ORDER BY newest.run_created_at DESC, newest.task_id, a.attempt
 	`
 
 	rows := []nodeRunRow{}

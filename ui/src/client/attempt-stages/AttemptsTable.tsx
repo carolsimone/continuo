@@ -1,7 +1,7 @@
-import { Fragment, useState } from 'react';
+import { Fragment } from 'react';
 import { attemptLogHref } from '../attempt-log';
 import { attemptClassReason, attemptPillClass, isLiveAttempt } from '../detail-page-helpers';
-import { expandableRow, toggled } from '../expandable-row';
+import { expandableRow } from '../expandable-row';
 import LiveOutputPanel from '../live-output/LiveOutputPanel';
 import LogLink from '../LogLink';
 import type { DependentsCheck, TaskAttempt } from '../types';
@@ -14,12 +14,16 @@ const COLUMNS = 8;
 
 // AttemptsTable lists every attempt of one task, in attempt order, inside the task's
 // expansion block, with where the time of each went. A row opens and closes its
-// attempt's Stages card. The newest attempt's card is open when the table appears, and
-// from then on only a person opens or closes one: a poll that brings another attempt
-// leaves the cards as they are. liveOutput adds the output of each attempt that has not
-// ended.
-export default function AttemptsTable({ attempts, liveOutput }: { attempts: TaskAttempt[]; liveOutput: boolean }) {
-  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set([attempts[attempts.length - 1].attempt]));
+// attempt's Stages card: openCards are the attempts whose card is open. liveOutput adds
+// the output of each attempt that has not ended.
+export default function AttemptsTable({ attempts, openCards, onCardToggle, liveOutput }: {
+  attempts: TaskAttempt[];
+  openCards: ReadonlySet<number>;
+  onCardToggle: (attempt: number) => void;
+  liveOutput: boolean;
+}) {
+  // Only a task's first attempt can have a continuo lease wait, and a test's has none.
+  const hasContinuoLeaseWait = attempts.some(a => a.telemetry?.stages.some(s => s.stage === 'continuo_lease_wait'));
   const longest = longestOf(attempts.map(a => [a]));
   return (
     <table className="nodes-table run-attempts__table">
@@ -38,12 +42,12 @@ export default function AttemptsTable({ attempts, liveOutput }: { attempts: Task
           const classReason = attemptClassReason(a);
           const live = isLiveAttempt(a);
           const expandable = Boolean(a.telemetry);
-          const isOpen = expandable && open.has(a.attempt);
+          const isOpen = expandable && openCards.has(a.attempt);
           return (
             <Fragment key={a.attempt}>
               <tr
                 className={`attempt-row${expandable ? '' : ' nodes-row--static'}${isOpen ? ' attempt-row--open nodes-row--no-border' : ''}`}
-                {...(expandable ? expandableRow(isOpen, () => setOpen(prev => toggled(prev, a.attempt))) : {})}
+                {...(expandable ? expandableRow(isOpen, () => onCardToggle(a.attempt)) : {})}
               >
                 <td className="nodes-attempt">
                   <span className={`remediation-chevron${isOpen ? ' remediation-chevron--open' : ''}`} aria-hidden="true">
@@ -61,7 +65,7 @@ export default function AttemptsTable({ attempts, liveOutput }: { attempts: Task
               </tr>
               {isOpen && (
                 <tr className="nodes-row--static">
-                  <td colSpan={COLUMNS}><StagesCard attempt={a} /></td>
+                  <td colSpan={COLUMNS}><StagesCard attempt={a} taskHasContinuoLeaseWait={hasContinuoLeaseWait} /></td>
                 </tr>
               )}
               <DependentsCheckFindings dependentsCheck={a.dependents_check} />

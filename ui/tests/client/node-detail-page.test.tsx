@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
 import type { NodeDetailFrom, TaskAttempt } from '../../src/client/types';
-import { anAttempt, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, LEASE_WAIT_UNKNOWN } from './fixtures/attempt-telemetry';
+import { anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START } from './fixtures/attempt-telemetry';
 import { cellsOf, marksOf } from './fixtures/table';
 
 const mockFetch = vi.fn();
@@ -1632,8 +1632,8 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     expect(marksOf(slow)).toEqual(marksOf(await rowOf('Cron run')));
   });
 
-  it('says that the lease wait is unknown, and which colour is which', async () => {
-    serve(mkRun({ attempts: [anAttempt({ telemetry: LEASE_WAIT_UNKNOWN })] }));
+  it('says that the continuo lease wait is unknown, and which colour is which', async () => {
+    serve(mkRun({ attempts: [anAttempt({ telemetry: CONTINUO_LEASE_WAIT_UNKNOWN })] }));
     const { container } = renderPage();
     expect(cellsOf(await rowOf('Cron run')).slice(4, 8))
       .toEqual(['46.800s + unknown', '1.420s + unknown', '3.380s', '42.000s']);
@@ -1662,6 +1662,20 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     fireEvent.click(screen.getByRole('button', { name: 'more' }));
     fireEvent.click(screen.getByRole('link', { name: 'logs' }));
     expect(row.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps the task and the cards a person opened while they look at the data contract', async () => {
+    serve(mkRun({ task_status: 'queued', attempt: 1, attempts: [failedAttempt, startingAttempt] }));
+    const { container } = renderPage();
+    fireEvent.click(await rowOf('Cron run'));
+    fireEvent.click(container.querySelector('.attempt-row')!);
+    const cards = () => Array.from(container.querySelectorAll('.stages-card__what'), (what) => what.textContent);
+    expect(cards()).toEqual(['attempt 1 · 48.300s', 'attempt 2 · 9.000s so far']);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Data contract' }));
+    expect(cards()).toEqual([]);
+    fireEvent.click(screen.getByRole('tab', { name: /^History/ }));
+    expect(cards()).toEqual(['attempt 1 · 48.300s', 'attempt 2 · 9.000s so far']);
   });
 
   it('keeps a task open when a poll brings its next attempt', async () => {

@@ -24,10 +24,10 @@ type NodeCatalogEntry struct {
 	TimeoutDeclared bool
 }
 
-// NodeTask is one task of a node's history. Its Attempts are the task's attempts
-// in attempt order, each with where its time went when the history was read.
+// NodeTask is one task of a node's history, and its attempts in attempt order, each
+// with where its time went when the history was read.
 type NodeTask struct {
-	*projection.NodeRun
+	Task     *projection.NodeRun
 	Attempts []Attempt
 }
 
@@ -66,7 +66,7 @@ func (n *Nodes) ListNodeTasks(ctx context.Context, tenantID, projectName, schema
 	now := n.clock.Now()
 	out := make([]NodeTask, len(stored))
 	for i, task := range stored {
-		out[i] = NodeTask{NodeRun: task, Attempts: withStages(task.Attempts, now)}
+		out[i] = NodeTask{Task: task, Attempts: withStages(task.Attempts, now)}
 	}
 	return out, nil
 }

@@ -13,7 +13,7 @@ import * as protoLoader from '@grpc/proto-loader';
 import path from 'node:path';
 import type { GraphEdge } from '../src/client/types';
 import {
-  allNodes, MOCK_RELEASE_ID, type MockAttempt, type MockRun, type MockSchedule, type MockState, type MockTask,
+  allNodes, jobName, MOCK_RELEASE_ID, type MockAttempt, type MockRun, type MockSchedule, type MockState, type MockTask,
 } from './mock-scenarios';
 import { startMockReleaseController } from './mock-release-controller';
 
@@ -39,10 +39,11 @@ function loadService(protoFile: string, ...name: string[]): grpc.ServiceDefiniti
 // A protobuf Timestamp; null leaves the field unset.
 function timestamp(date: Date | null | undefined): { seconds: string; nanos: number } | null {
   if (!date) return null;
-  return { seconds: String(Math.floor(date.getTime() / 1000)), nanos: 0 };
+  return { seconds: String(Math.floor(date.getTime() / 1000)), nanos: date.getUTCMilliseconds() * 1_000_000 };
 }
 
-// An RFC3339 string, or "" for none, for the fields the proto keeps as text.
+// An RFC3339 string in whole seconds, or "" for none, for the fields the proto keeps
+// as text.
 function rfc3339(date: Date | null | undefined): string {
   return date ? date.toISOString().replace(/\.\d{3}Z$/, 'Z') : '';
 }
@@ -95,7 +96,6 @@ function taskAttempt(task: MockTask, a: MockAttempt) {
 
 const builtNodes = (s: MockSchedule) => s.graph.nodes.filter((n) => n.node_type !== 'unknown-external' && !n.dormant);
 const isActive = (run: MockRun) => run.completed_at === null;
-const jobName = (nodeId: string) => nodeId.replace(/[._]/g, '-').toLowerCase();
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -189,8 +189,8 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
           run_id: r.run_id,
           schedule_name: r.schedule_name,
           status: r.status,
-          created_at: rfc3339(r.created_at),
-          completed_at: rfc3339(r.completed_at),
+          created_at: r.created_at.toISOString(),
+          completed_at: r.completed_at?.toISOString() ?? '',
           failure_reason: '',
           kind: 'cron',
           release_id: MOCK_RELEASE_ID,

@@ -214,8 +214,8 @@ function stageLengths(nodeId: string): Record<AttemptStage, number> {
 }
 
 // How one attempt goes: how it ended or, when it has not, the stage it is in now, and
-// the stages whose length nobody told, with the time those after the lease wait took
-// together.
+// the stages whose length nobody told, with the time those after the continuo lease
+// wait took together.
 interface AttemptCase {
   status: AttemptStatus;
   failure?: { class: string; reason: string; message: string };
@@ -265,11 +265,14 @@ function buildAttempt(nodeId: string, attempt: number, readyAt: number, now: num
     telemetry: {
       stages,
       whole_milliseconds: stages.reduce((sum, s) => sum + s.milliseconds, how.unknown?.milliseconds ?? 0),
-      pod_name: hasMachine ? `${nodeId.replace(/[._]/g, '-').toLowerCase()}-${attempt + 1}-x7k2m` : '',
+      pod_name: hasMachine ? `${jobName(nodeId)}-${attempt + 1}-x7k2m` : '',
       machine_name: hasMachine ? `worker-${1 + (lengths.runtime % 3)}` : '',
     },
   };
 }
+
+// jobName is the name of a node's Jobs, which their pods' names start with.
+export const jobName = (nodeId: string) => nodeId.replace(/[._]/g, '-').toLowerCase();
 
 const endOf = (a: MockAttempt) =>
   a.dispatched_at.getTime() + a.telemetry.whole_milliseconds

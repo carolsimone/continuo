@@ -13,6 +13,7 @@ import {
   toScheduleGraph,
 } from '../../src/client/detail-page-helpers';
 import { GraphNode, RunGraph, ScheduleGraph, Task, TaskAttempt } from '../../src/client/types';
+import { anAttempt } from './fixtures/attempt-telemetry';
 
 describe('detail page graph helpers', () => {
   it('converts a run graph into a schedule graph payload', () => {
@@ -182,15 +183,8 @@ describe('detail page graph helpers', () => {
   });
 });
 
-function attempt(task_id: string, n: number, overrides: Partial<TaskAttempt> = {}): TaskAttempt {
-  return {
-    task_id, attempt: n, job_name: `${task_id}-${n}`, status: 'succeeded',
-    failure_class: null, failure_reason: null,
-    dispatched_at: null, queued_at: null, started_at: null, finished_at: null,
-    execution_seconds: null, error_message: null, log_s3_key: null, run_results_uri: null, telemetry: null,
-    ...overrides,
-  };
-}
+const attempt = (task_id: string, n: number, overrides: Partial<TaskAttempt> = {}) =>
+  anAttempt({ task_id, attempt: n, job_name: `${task_id}-${n}`, ...overrides });
 
 describe('task attempt helpers', () => {
   it('groups attempts per task in attempt order', () => {

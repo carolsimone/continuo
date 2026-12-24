@@ -27,7 +27,7 @@ export const EVERY_STAGE_KNOWN: AttemptTelemetry = {
 
 // The same attempt when nobody recorded that its task was ready: its whole time starts
 // at its dispatch.
-export const LEASE_WAIT_UNKNOWN: AttemptTelemetry = {
+export const CONTINUO_LEASE_WAIT_UNKNOWN: AttemptTelemetry = {
   stages: [unknown('continuo_lease_wait'), ...EVERY_STAGE_KNOWN.stages.slice(1)],
   whole_milliseconds: 46_800, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
 };

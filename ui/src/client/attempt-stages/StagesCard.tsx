@@ -2,14 +2,19 @@ import { isLiveAttempt } from '../detail-page-helpers';
 import type { StageTime, TaskAttempt } from '../types';
 import SystemsLegend from './SystemsLegend';
 import {
-  axisTicks, formatMilliseconds, NO_BREAKDOWN, percent, splitTime, stageLabel, stagesOnAxis, stageText, stageTimeText,
+  axisTicks, formatMilliseconds, markedName, percent, splitTime, stageLabel, stagesOnAxis, stageText, stageTimeText,
   systemOf, wholeTimeText, type Stretch,
 } from './stages';
 
 // StagesCard lists the stages of one attempt in the order they happened, each with
 // its time and a bar where it lies in the whole time, and names the attempt's pod and
-// the machine it ran on. An attempt that was never dispatched has no card.
-export default function StagesCard({ attempt }: { attempt: TaskAttempt }) {
+// the machine it ran on. When the task's first attempt has a continuo lease wait, the
+// card of a later attempt says that only the first one has it. An attempt that was
+// never dispatched has no card.
+export default function StagesCard({ attempt, taskHasContinuoLeaseWait }: {
+  attempt: TaskAttempt;
+  taskHasContinuoLeaseWait: boolean;
+}) {
   const { telemetry } = attempt;
   const split = splitTime([attempt]);
   if (!telemetry || !split) return null;
@@ -38,7 +43,7 @@ export default function StagesCard({ attempt }: { attempt: TaskAttempt }) {
           </div>
         </div>
         <ol className="stages-list">
-          {attempt.attempt > 0 && (
+          {attempt.attempt > 0 && taskHasContinuoLeaseWait && (
             <li className="stage-row">
               <span className="stage-row__name">{stageLabel('continuo_lease_wait')}</span>
               <span className="stage-row__time">—</span>
@@ -51,10 +56,7 @@ export default function StagesCard({ attempt }: { attempt: TaskAttempt }) {
               className={`stage-row${s.state === 'current' ? ' stage-row--current' : ''}`}
               aria-current={s.state === 'current' ? 'step' : undefined}
             >
-              <span className="stage-row__name">
-                {stageLabel(s.stage)}
-                {s.stage === 'runtime' && s.milliseconds !== null && <span className="stage-row__mark">{` · ${NO_BREAKDOWN}`}</span>}
-              </span>
+              <span className="stage-row__name">{markedName(stageLabel(s.stage))}</span>
               <span className="stage-row__time">{stageTimeText(s)}</span>
               <span className="stage-row__track" style={{ backgroundSize: `${percent(step, whole)} 100%` }}>
                 {s.stage === 'continuo_lease_wait' && s.milliseconds === null
@@ -67,7 +69,7 @@ export default function StagesCard({ attempt }: { attempt: TaskAttempt }) {
       </div>
       {split.unknown > 0 && (
         <p className="stages-card__note">
-          {split.leaseWaitUnknown ? 'The other stages' : 'The stages'} marked unknown
+          {split.continuoLeaseWaitUnknown ? 'The other stages' : 'The stages'} marked unknown
           took {formatMilliseconds(split.unknown)} together{live && ' so far'}.
         </p>
       )}

@@ -48,7 +48,7 @@ export interface TimeSplit {
   // Whether nobody recorded how long the task waited for its node's write lease.
   // That wait lies before the first moment known of its first attempt, so whole
   // leaves it out.
-  leaseWaitUnknown: boolean;
+  continuoLeaseWaitUnknown: boolean;
 }
 
 // splitTime adds up where the time of a task's attempts went, or gives null when
@@ -61,7 +61,7 @@ export function splitTime(attempts: TaskAttempt[]): TimeSplit | null {
     Kubernetes: { milliseconds: null, unknown: false },
     runtime: { milliseconds: null, unknown: false },
   };
-  const split: TimeSplit = { whole: 0, systems, unknown: 0, leaseWaitUnknown: false };
+  const split: TimeSplit = { whole: 0, systems, unknown: 0, continuoLeaseWaitUnknown: false };
   for (const { stages, whole_milliseconds } of kept) {
     split.whole += whole_milliseconds;
     split.unknown += whole_milliseconds;
@@ -69,7 +69,7 @@ export function splitTime(attempts: TaskAttempt[]): TimeSplit | null {
       const system = systems[systemOf(stage)];
       if (milliseconds === null) {
         system.unknown = true;
-        split.leaseWaitUnknown ||= stage === 'continuo_lease_wait';
+        split.continuoLeaseWaitUnknown ||= stage === 'continuo_lease_wait';
       } else {
         system.milliseconds = (system.milliseconds ?? 0) + milliseconds;
         split.unknown -= milliseconds;
@@ -112,8 +112,8 @@ export interface BarPart {
 
 // stageParts lays an attempt's stages out as the parts of its bar, in the order
 // they happened. Unknown stages that follow each other are one part, since only
-// the time they took together is known. The lease wait is a part of its own when
-// it is unknown: it lies before the whole time, so it has no length there. When
+// the time they took together is known. The continuo lease wait is a part of its own
+// when it is unknown: it lies before the whole time, so it has no length there. When
 // the unknown stages are not all next to each other, nobody told how much of the
 // unknown time each part took: every part is drawn as long as the others and its
 // text gives no number.
@@ -140,7 +140,7 @@ export function stageParts({ stages, whole_milliseconds }: AttemptTelemetry): Ba
     return {
       system: 'unknown',
       milliseconds: isUnknownInside(first) ? eachUnknown : 0,
-      text: `${inWords(run.map(s => stageLabel(s.stage)))} unknown${together}`,
+      text: `${inWords(run.map(s => markedName(stageLabel(s.stage))))} unknown${together}`,
       current: false,
     };
   });
@@ -152,10 +152,9 @@ export function stageParts({ stages, whole_milliseconds }: AttemptTelemetry): Ba
 export function systemParts(split: TimeSplit, currentStage: string | null): BarPart[] {
   const { systems, unknown } = split;
   const parts = SYSTEMS.filter(s => systems[s].milliseconds !== null || systems[s].unknown).map((system): BarPart => {
-    const { milliseconds } = systems[system];
     const current = currentStage !== null && systemOf(currentStage) === system;
-    const marks = `${current ? ' so far' : ''}${system === 'runtime' && milliseconds !== null ? ` (${NO_BREAKDOWN})` : ''}`;
-    return { system, milliseconds: milliseconds ?? 0, text: `${system} ${systemTimeText(systems[system])}${marks}`, current };
+    const text = `${markedName(system)} ${systemTimeText(systems[system])}${current ? ' so far' : ''}`;
+    return { system, milliseconds: systems[system].milliseconds ?? 0, text, current };
   });
   if (hasUnknown(split)) {
     const text = unknown > 0 ? `stages of unknown length ${formatMilliseconds(unknown)}` : 'a stage of unknown length';
@@ -166,13 +165,16 @@ export function systemParts(split: TimeSplit, currentStage: string | null): BarP
 
 // currentStageOf is the stage an attempt is in now, null when it has ended or
 // nobody told.
-export function currentStageOf(attempt: TaskAttempt): string | null {
-  return attempt.telemetry?.stages.find(s => s.state === 'current')?.stage ?? null;
+export function currentStageOf(attempt: TaskAttempt | undefined): string | null {
+  return attempt?.telemetry?.stages.find(s => s.state === 'current')?.stage ?? null;
 }
 
-// NO_BREAKDOWN marks the runtime: its start, its queries and its work are one
-// part, as run-controller knows of no moment between them.
-export const NO_BREAKDOWN = 'no breakdown';
+// markedName is the name of a system or a stage where its time stands, known or not.
+// The runtime's says "no breakdown": its start, its queries and its work are one part,
+// as run-controller knows of no moment between them.
+export function markedName(name: string): string {
+  return name === 'runtime' ? 'runtime (no breakdown)' : name;
+}
 
 // stageTimeText writes how long a stage took: "unknown" when nobody told, and
 // "so far" beside the time of the stage the attempt is in.
@@ -183,13 +185,14 @@ export function stageTimeText({ state, milliseconds }: StageTime): string {
 
 // stageText writes a stage's name and its time: "Kubernetes start 2.980s".
 export function stageText(s: StageTime): string {
-  return `${stageLabel(s.stage)} ${stageTimeText(s)}${s.stage === 'runtime' ? ` (${NO_BREAKDOWN})` : ''}`;
+  return `${markedName(stageLabel(s.stage))} ${stageTimeText(s)}`;
 }
 
 // wholeTimeText writes the whole time of the attempts split adds up: "so far" while
-// the newest of them goes on, and "+ unknown" when it leaves out the lease wait.
-export function wholeTimeText({ whole, leaseWaitUnknown }: TimeSplit, live: boolean): string {
-  return `${formatMilliseconds(whole)}${live ? ' so far' : ''}${leaseWaitUnknown ? ' + unknown' : ''}`;
+// the newest of them goes on, and "+ unknown" when it leaves out the continuo lease
+// wait.
+export function wholeTimeText({ whole, continuoLeaseWaitUnknown }: TimeSplit, live: boolean): string {
+  return `${formatMilliseconds(whole)}${live ? ' so far' : ''}${continuoLeaseWaitUnknown ? ' + unknown' : ''}`;
 }
 
 // Stretch is a part of an attempt's whole time, in milliseconds from its start.
@@ -201,8 +204,8 @@ export interface Stretch {
 // stagesOnAxis tells where each stage of an attempt lies in the whole time. An unknown
 // stage lies somewhere in the stretch it gets, which is as long as all the unknown
 // stages took together. null is a stage with no place to show: one that took no time,
-// the lease wait nobody recorded, and a stage with unknown ones both before and after
-// it.
+// the continuo lease wait nobody recorded, and a stage with unknown ones both before and
+// after it.
 export function stagesOnAxis({ stages, whole_milliseconds }: AttemptTelemetry): (Stretch | null)[] {
   const unknown = whole_milliseconds - knownTime(stages);
   return stages.map((s, i) => {
@@ -251,7 +254,7 @@ export function percent(part: number, whole: number): string {
 }
 
 // isUnknownInside tells a stage of unknown length that lies in the whole time:
-// any but the lease wait, which lies before it.
+// any but the continuo lease wait, which lies before it.
 function isUnknownInside({ stage, milliseconds }: StageTime): boolean {
   return milliseconds === null && stage !== 'continuo_lease_wait';
 }

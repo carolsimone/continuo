@@ -1,4 +1,4 @@
-import { isLiveAttempt } from '../detail-page-helpers';
+import { isLiveAttempt, latestAttempt } from '../detail-page-helpers';
 import type { TaskAttempt } from '../types';
 import StageBar from './StageBar';
 import {
@@ -21,23 +21,23 @@ export function TaskTime({ attempts, longest }: { attempts: TaskAttempt[]; longe
     <Time
       attempts={attempts}
       longest={longest}
-      partsOf={split => systemParts(split, currentStageOf(attempts[attempts.length - 1]))}
+      partsOf={split => systemParts(split, currentStageOf(latestAttempt(attempts)))}
     />
   );
 }
 
 // Time shows a bar and, beside it, the whole time in words: "so far" while the
 // newest attempt goes on, with the stage it is in, "+ unknown" when nobody recorded
-// the lease wait, which the whole time then leaves out, and how many attempts it
-// adds up. It is a dash when no attempt was dispatched.
+// the continuo lease wait, which the whole time then leaves out, and how many attempts
+// it adds up. It is a dash when no attempt was dispatched.
 function Time({ attempts, longest, partsOf }: {
   attempts: TaskAttempt[];
   longest: number;
   partsOf: (split: TimeSplit) => BarPart[];
 }) {
   const split = splitTime(attempts);
-  if (!split) return <span className="nodes-dash">—</span>;
-  const newest = attempts[attempts.length - 1];
+  const newest = latestAttempt(attempts);
+  if (!split || !newest) return <span className="nodes-dash">—</span>;
   const live = isLiveAttempt(newest);
   const notes: string[] = [];
   if (live) {

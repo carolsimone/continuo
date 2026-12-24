@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, type MutableRefObject } from 'react';
+import { Fragment, useRef, type MutableRefObject } from 'react';
 import type { Task, TaskAttempt, GraphEdge } from './types';
 import type { ProjectGroup } from './NodesPanel';
 import { intraProjectOrder } from './run-graph-helpers';
@@ -15,8 +15,9 @@ import { attemptLogHref } from './attempt-log';
 import AttemptsTable from './attempt-stages/AttemptsTable';
 import { TaskTime } from './attempt-stages/TimeCell';
 import { longestOf } from './attempt-stages/stages';
+import { useOpenAttempts } from './attempt-stages/useOpenAttempts';
 import ErrorCell from './ErrorCell';
-import { expandableRow, toggled } from './expandable-row';
+import { expandableRow } from './expandable-row';
 import LeaseWaitPill from './LeaseWaitPill';
 import LogLink from './LogLink';
 
@@ -74,7 +75,7 @@ export default function NodeTableBody({
   const fallbackGroupRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
   const rowRefMap = rowRefs ?? fallbackRowRefs;
   const groupRefMap = groupRefs ?? fallbackGroupRefs;
-  const [openTasks, setOpenTasks] = useState<ReadonlySet<string>>(new Set());
+  const opened = useOpenAttempts();
   const longest = longestOf(attemptsByTask.values());
 
   // Node rows select a node only when a caller wires row selection
@@ -144,8 +145,9 @@ export default function NodeTableBody({
                 const nid = taskNodeId(task);
                 const isSelected = nid === selectedNodeId;
                 const isRunning = task.status === 'running';
-                const expandable = !interactive && attempts.length > 0;
-                const isOpen = expandable && openTasks.has(task.task_id);
+                const expandable = !interactive && latest !== undefined;
+                const openCards = expandable ? opened.cardsOf(task.task_id) : undefined;
+                const isOpen = openCards !== undefined;
                 const rowClass = [
                   isSelected ? 'nodes-row--selected' : '',
                   !isSelected && isRunning ? 'nodes-row--active' : '',
@@ -168,7 +170,7 @@ export default function NodeTableBody({
                     },
                   }
                   : expandable
-                    ? expandableRow(isOpen, () => setOpenTasks(prev => toggled(prev, task.task_id)))
+                    ? expandableRow(isOpen, () => opened.toggleTask(task.task_id, latest.attempt))
                     : {};
 
                 const nameBlock = (
@@ -230,11 +232,16 @@ export default function NodeTableBody({
                       </td>
                       <td><LogLink href={latest && attemptLogHref(latest, !isLiveAttempt(latest))} label="logs" /></td>
                     </tr>
-                    {isOpen && (
+                    {openCards && (
                       <tr className="remediation-group__body nodes-row--static">
                         <td colSpan={COLUMNS}>
                           <div className="run-attempts">
-                            <AttemptsTable attempts={attempts} liveOutput />
+                            <AttemptsTable
+                              attempts={attempts}
+                              openCards={openCards}
+                              onCardToggle={attempt => opened.toggleCard(task.task_id, attempt)}
+                              liveOutput
+                            />
                           </div>
                         </td>
                       </tr>

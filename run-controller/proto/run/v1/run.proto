@@ -780,8 +780,8 @@ message RunSummary {
   string run_id = 1;
   string schedule_name = 2;
   string status = 3;          // a run_status value; a schedule's list holds only completed runs
-  string created_at = 4;      // RFC3339, UTC, seconds
-  string completed_at = 5;    // RFC3339, UTC, seconds; empty while the run is active
+  string created_at = 4;      // RFC3339, UTC, milliseconds
+  string completed_at = 5;    // RFC3339, UTC, milliseconds; empty while the run is active
   string failure_reason = 6;  // stalled | empty_selection | invalid_node_type when the run failed without a failed task; empty otherwise
   string kind = 7;            // cron | manual | rerun | rebase | single_node_run | promote_seed
   string release_id = 8;      // the release the run executes on; empty when it names none

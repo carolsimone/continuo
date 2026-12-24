@@ -490,7 +490,7 @@ Three more vocabularies describe runs and travel as strings on
   TypeScript bindings expose `OPERATIONS` and `SINGLE_NODE_ONLY_OPERATIONS`.
 
 Two vocabularies name where the time of an attempt went and travel as strings on
-`run.v1.RunService.ListRunAttempts`, not on a stream:
+`ListRunAttempts` and `ListNodeTasks` of `run.v1.RunService`, not on a stream:
 
 - **`attempt_stage`** (`model.AttemptStage`) — the stages of an attempt, in the
   order they happen: `continuo_lease_wait`, `continuo_wait`,

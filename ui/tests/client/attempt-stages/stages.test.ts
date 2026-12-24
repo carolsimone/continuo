@@ -5,7 +5,7 @@ import {
 import { ATTEMPT_STAGES } from '../../../src/server/generated/vocabulary.gen';
 import type { AttemptTelemetry } from '../../../src/client/types';
 import {
-  anAttempt, END_UNSEEN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, LEASE_WAIT_UNKNOWN, NOTHING_KEPT, UNKNOWN_TWICE,
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, NOTHING_KEPT, UNKNOWN_TWICE,
 } from '../fixtures/attempt-telemetry';
 
 describe('formatMilliseconds', () => {
@@ -50,19 +50,19 @@ describe('splitTime', () => {
       whole: time.whole,
       systems: [continuo, Kubernetes, runtime].map(systemTimeText),
       unknown: time.unknown,
-      leaseWaitUnknown: time.leaseWaitUnknown,
+      continuoLeaseWaitUnknown: time.continuoLeaseWaitUnknown,
     };
   };
 
   it("adds up each system's stages", () => {
     expect(split(EVERY_STAGE_KNOWN)).toEqual({
-      whole: 48_300, systems: ['2.920s', '3.380s', '42.000s'], unknown: 0, leaseWaitUnknown: false,
+      whole: 48_300, systems: ['2.920s', '3.380s', '42.000s'], unknown: 0, continuoLeaseWaitUnknown: false,
     });
   });
 
   it('adds up every attempt of a task', () => {
     expect(split(EVERY_STAGE_KNOWN, IN_KUBERNETES_START)).toEqual({
-      whole: 57_300, systems: ['3.010s', '12.290s', '42.000s'], unknown: 0, leaseWaitUnknown: false,
+      whole: 57_300, systems: ['3.010s', '12.290s', '42.000s'], unknown: 0, continuoLeaseWaitUnknown: false,
     });
   });
 
@@ -71,14 +71,14 @@ describe('splitTime', () => {
   });
 
   it('says that a system has an unknown part, or is unknown', () => {
-    expect(split(LEASE_WAIT_UNKNOWN)).toEqual({
-      whole: 46_800, systems: ['1.420s + unknown', '3.380s', '42.000s'], unknown: 0, leaseWaitUnknown: true,
+    expect(split(CONTINUO_LEASE_WAIT_UNKNOWN)).toEqual({
+      whole: 46_800, systems: ['1.420s + unknown', '3.380s', '42.000s'], unknown: 0, continuoLeaseWaitUnknown: true,
     });
     expect(split(NOTHING_KEPT)).toEqual({
-      whole: 48_300, systems: ['1.300s + unknown', 'unknown', '42.000s'], unknown: 5_000, leaseWaitUnknown: true,
+      whole: 48_300, systems: ['1.300s + unknown', 'unknown', '42.000s'], unknown: 5_000, continuoLeaseWaitUnknown: true,
     });
     expect(split(END_UNSEEN)).toEqual({
-      whole: 300_000, systems: ['120ms + unknown', '3.380s', 'unknown'], unknown: 296_500, leaseWaitUnknown: false,
+      whole: 300_000, systems: ['120ms + unknown', '3.380s', 'unknown'], unknown: 296_500, continuoLeaseWaitUnknown: false,
     });
   });
 
@@ -97,7 +97,7 @@ describe('stageParts', () => {
       ['continuo', 120, 'continuo wait 120ms'],
       ['Kubernetes', 400, 'Kubernetes wait 400ms'],
       ['Kubernetes', 2_980, 'Kubernetes start 2.980s'],
-      ['runtime', 42_000, 'runtime 42.000s (no breakdown)'],
+      ['runtime', 42_000, 'runtime (no breakdown) 42.000s'],
       ['continuo', 1_300, 'continuo end 1.300s'],
     ]);
   });
@@ -111,25 +111,25 @@ describe('stageParts', () => {
     expect(stageParts(IN_KUBERNETES_START).map(p => p.current)).toEqual([false, false, true]);
   });
 
-  it('holds an unknown lease wait as a part with no length, as it is not in the whole time', () => {
-    expect(parts(LEASE_WAIT_UNKNOWN)[0]).toEqual(['unknown', 0, 'continuo lease wait unknown']);
+  it('holds an unknown continuo lease wait as a part with no length, as it is not in the whole time', () => {
+    expect(parts(CONTINUO_LEASE_WAIT_UNKNOWN)[0]).toEqual(['unknown', 0, 'continuo lease wait unknown']);
   });
 
   it('joins unknown stages that follow each other into one part, with the time they took together', () => {
     expect(parts(NOTHING_KEPT)).toEqual([
       ['unknown', 0, 'continuo lease wait unknown'],
       ['unknown', 5_000, 'continuo wait, Kubernetes wait and Kubernetes start unknown (5.000s together)'],
-      ['runtime', 42_000, 'runtime 42.000s (no breakdown)'],
+      ['runtime', 42_000, 'runtime (no breakdown) 42.000s'],
       ['continuo', 1_300, 'continuo end 1.300s'],
     ]);
-    expect(parts(END_UNSEEN)[4]).toEqual(['unknown', 296_500, 'runtime and continuo end unknown (4m 56.500s together)']);
+    expect(parts(END_UNSEEN)[4]).toEqual(['unknown', 296_500, 'runtime (no breakdown) and continuo end unknown (4m 56.500s together)']);
   });
 
   it('gives each of two unknown parts half of the unknown time, and no number, as nobody told how much each took', () => {
     expect(parts(UNKNOWN_TWICE)).toEqual([
       ['unknown', 30_000, 'continuo wait and Kubernetes wait unknown'],
       ['Kubernetes', 3_000, 'Kubernetes start 3.000s'],
-      ['unknown', 30_000, 'runtime and continuo end unknown'],
+      ['unknown', 30_000, 'runtime (no breakdown) and continuo end unknown'],
     ]);
   });
 });

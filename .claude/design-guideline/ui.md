@@ -752,7 +752,7 @@ inside `.page-content`. One markup pattern for every page.
     <span className="section-header__title">Node history</span>
     <span className="section-header__count">13</span>
   </div>
-  <div className="section-header__sub">75% succeeded · median 8s (last 10 runs)</div>
+  <div className="section-header__sub">75% succeeded · runtime median 8s (last 10 runs)</div>
 </div>
 ```
 
@@ -893,7 +893,9 @@ Rules:
 
 ## Tables
 
-- Reuse `.nodes-table` shape. Header row is uppercase 10.5px gray.
+- Reuse `.nodes-table` shape. Header row is uppercase 10.5px gray. The head of a
+  system's column (`.system-head`) keeps the case of the system's name, because
+  `continuo` is never written in capitals.
   Body rows have hover background and pointer cursor when clickable.
 - Long error/log text NEVER expands a row to multiple visual lines by
   default. Truncate with `.nodes-error-short` (single-line ellipsis,
@@ -1307,8 +1309,10 @@ Rules:
   the `Log` link stays at the link (`LogLink`). An attempt that was never
   dispatched has no card: its row is `nodes-row--static`, with no chevron.
 - The newest attempt's card is open when the block opens. From then on only a
-  person opens or closes a row or a card, and no poll does (see "Direct
-  manipulation outranks a background refresh").
+  person opens or closes a row or a card. A poll does not (see "Direct
+  manipulation outranks a background refresh"), and neither does a filter or
+  another tab that hides the task for a while: what is open is kept above the
+  rows (`useOpenAttempts`).
 - Status pills for task attempts come from `attemptPillClass`
   (`detail-page-helpers.ts`): `dispatched` and `queued` get the pending
   pill; `running`, `succeeded`, `failed`, `cancelled` and `stopped` get their own.
@@ -1740,10 +1744,10 @@ attempt out; the ui adds them up and draws them, and derives none.
 <div className="time-cell">
   <div className="time-cell__track">
     <div className="stage-bar" role="img" style={{ width: '64%' }}
-         aria-label="continuo 2.920s; Kubernetes 3.380s; runtime 42.000s (no breakdown)">
+         aria-label="continuo 2.920s; Kubernetes 3.380s; runtime (no breakdown) 42.000s">
       <span className="stage-part stage-part--continuo" style={{ flexGrow: 2920 }} title="continuo 2.920s" />
       <span className="stage-part stage-part--kubernetes" style={{ flexGrow: 3380 }} title="Kubernetes 3.380s" />
-      <span className="stage-part stage-part--runtime" style={{ flexGrow: 42000 }} title="runtime 42.000s (no breakdown)" />
+      <span className="stage-part stage-part--runtime" style={{ flexGrow: 42000 }} title="runtime (no breakdown) 42.000s" />
     </div>
   </div>
   <div className="time-cell__text"><b>48.300s</b> · 2 attempts</div>
@@ -1777,12 +1781,13 @@ Rules:
 - **A time is written to the millisecond** (`formatMilliseconds`: `850ms`,
   `41.027s`, `1m 22.310s`) in tabular figures, always beside its bar. Where the
   column is narrow, the words go under the bar, in every row alike.
-- **The runtime says `no breakdown`** wherever it is named: the legend, its
-  column's head, its line on the Stages card and its part's hover text.
+- **The runtime is `runtime (no breakdown)`** wherever its time stands, known or
+  not (`markedName`): the legend, its column's head, its line on the Stages card
+  and its part's hover text.
 - **Unknown never looks like zero.** A stage of unknown length reads `unknown` and
   is hollow, as a pending node is; a system or a whole time that leaves one out
-  reads `+ unknown`. `0ms` is a real zero, and `—` (`.nodes-dash`) a system the
-  attempt never got to.
+  reads `+ unknown`. `0ms` is a number like any other, and `—`
+  (`.nodes-dash`) a system the attempt never got to.
 - **What goes on pulses**, and stops under `prefers-reduced-motion`. Its time reads
   `so far`, followed by the stage the attempt is in: `9.000s so far · in Kubernetes
   start`.
@@ -1794,10 +1799,10 @@ Rules:
   its whole time, the legend), one line per stage with its name, its time and a bar
   where the stage lies in the whole time, over an axis of at most six round times,
   and the names of the pod and the machine in monospace. The stage a running attempt
-  is in has a tinted line (`.stage-row--current`, `#f5f3ff`). A later attempt keeps
-  the line of the lease wait, which reads `—` and `first attempt only`. The hollow bar of an
-  unknown stage covers the time it lies in, and a note says how long the unknown
-  stages took together.
+  is in has a tinted line (`.stage-row--current`, `#f5f3ff`). When the task's first
+  attempt has a continuo lease wait, a later attempt keeps its line, which reads
+  `—` and `first attempt only`. The hollow bar of an unknown stage covers the time
+  it lies in, and a note says how long the unknown stages took together.
 - **The run's node time** (`NodeTime`) stands under the counts of the run's status
   bar, below a hairline: the run's length once the run has completed, the node time,
   a bar 12px high over the whole width, the legend with each system's time, and one

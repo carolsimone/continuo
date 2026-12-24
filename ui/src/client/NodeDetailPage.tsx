@@ -7,7 +7,7 @@ import NodeDataContractPanel from './NodeDataContractPanel';
 import { useSingleNodeRun } from './useSingleNodeRun';
 import type { NodeOutage, NodeRun, NodeRunsResponse, NodeDetailFrom, NodesResponse } from './types';
 import { MEDIAN_RUNS, kindLabel, computeNodeStats, dormantTitle, formatDuration, formatRelative, formatTimeout } from './node-helpers';
-import { isTerminalStatus, taskPillClass, taskStatusTitle } from './detail-page-helpers';
+import { isTerminalStatus, latestAttempt, taskPillClass, taskStatusTitle } from './detail-page-helpers';
 import LiveOutputPanel from './live-output/LiveOutputPanel';
 import { attemptLogHref } from './attempt-log';
 import AttemptsTable from './attempt-stages/AttemptsTable';
@@ -15,6 +15,7 @@ import { SystemCells, SystemHeads } from './attempt-stages/SystemColumns';
 import SystemsLegend from './attempt-stages/SystemsLegend';
 import { TaskTime } from './attempt-stages/TimeCell';
 import { longestOf, splitTime } from './attempt-stages/stages';
+import { useOpenAttempts, type OpenAttempts } from './attempt-stages/useOpenAttempts';
 import ErrorCell from './ErrorCell';
 import { expandableRow } from './expandable-row';
 import LogLink from './LogLink';
@@ -50,24 +51,25 @@ const HISTORY_COLUMNS = 10;
 
 // NodeRunRow is one task of the node's history: how it ended and where the time of all
 // its attempts went, on the scale of longest, the time of the longest task of the
-// history. The row opens and closes the table of every attempt beneath it; a poll
-// leaves it as it is.
-function NodeRunRow({ run: r, longest }: { run: NodeRun; longest: number }) {
-  const [open, setOpen] = useState(false);
+// history. The row opens and closes the table of every attempt beneath it, which
+// opened keeps.
+function NodeRunRow({ run: r, longest, opened }: { run: NodeRun; longest: number; opened: OpenAttempts }) {
   const attempts = r.attempts ?? [];
-  const expandable = attempts.length > 0;
+  const newest = latestAttempt(attempts);
+  const openCards = newest && opened.cardsOf(r.task_id);
+  const open = openCards !== undefined;
   const logHref = attemptLogHref(r, r.task_status === 'succeeded' || r.task_status === 'failed' || r.task_status === 'cancelled');
 
   return (
     <Fragment>
       <tr
-        className={expandable ? (open ? 'nodes-row--no-border remediation-group--open' : '') : 'nodes-row--static'}
-        {...(expandable ? expandableRow(open, () => setOpen(!open)) : {})}
+        className={newest ? (open ? 'nodes-row--no-border remediation-group--open' : '') : 'nodes-row--static'}
+        {...(newest ? expandableRow(open, () => opened.toggleTask(r.task_id, newest.attempt)) : {})}
       >
         <td>
           <span className="nodes-node-toggle">
             <span className={`remediation-chevron${open ? ' remediation-chevron--open' : ''}`} aria-hidden="true">
-              {expandable && '▸'}
+              {newest && '▸'}
             </span>
             {formatTime(r.created_at)}
           </span>
@@ -87,11 +89,16 @@ function NodeRunRow({ run: r, longest }: { run: NodeRun; longest: number }) {
         <td><code>{r.image_tag || '—'}</code></td>
         <td><LogLink href={logHref} label="logs" /></td>
       </tr>
-      {open && (
+      {openCards && (
         <tr className="remediation-group__body nodes-row--static">
           <td colSpan={HISTORY_COLUMNS}>
             <div className="run-attempts">
-              <AttemptsTable attempts={attempts} liveOutput={false} />
+              <AttemptsTable
+                attempts={attempts}
+                openCards={openCards}
+                onCardToggle={attempt => opened.toggleCard(r.task_id, attempt)}
+                liveOutput={false}
+              />
             </div>
           </td>
         </tr>
@@ -128,6 +135,7 @@ export default function NodeDetailPage() {
   // The outage of the node's production object the latest history read
   // reported, null when it has none.
   const [outage, setOutage] = useState<NodeOutage | null>(null);
+  const opened = useOpenAttempts();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [operation, setOperation] = useState<NodeOperation>(initialOperation);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -546,7 +554,7 @@ export default function NodeDetailPage() {
                   </thead>
                   <tbody>
                     {runs.map(r => (
-                      <NodeRunRow key={r.task_id} run={r} longest={longest} />
+                      <NodeRunRow key={r.task_id} run={r} longest={longest} opened={opened} />
                     ))}
                   </tbody>
                 </table>
