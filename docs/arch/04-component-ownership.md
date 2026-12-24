@@ -277,7 +277,7 @@ Series, labels and chart values are in `docs/arch/metrics.md`.
 
 ## Node Telemetry Convention
 
-Node telemetry is what continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' times and rows, and its pod's CPU and memory.
+Node telemetry is what continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' kinds, tables, times and rows, and its pod's CPU and memory.
 It is the tenant's data, and it is no part of the Prometheus metrics above, which are continuo's own.
 `pkg/nodetelemetry/spans.yaml` is the span list: every span, event, attribute and metric node telemetry can carry, each with its meaning, its receivers and when it is missing.
 It also states the contract of the worker's telemetry port: its encoding and paths, how a send carries the pod token, the worker's time in every answer, what each send carries and how the last one says so.
@@ -285,6 +285,7 @@ The same file is the page a tenant reads to use node telemetry export.
 The worker tells two moments of an attempt, "Job created" and "pod has a machine", with the names of its pod and machine, in the attempt's Progress messages and once more with its exit record ("Attempts" in `components/worker.md`, steps 4 and 9).
 execution-controller puts them into the attempt's reports on `task.status.updated:v1` (`streams.md`), which run-controller reads, keeping the four only in its copy of each report (`message_processing.payload`).
 `mask`, the program each node's command runs under, can start a telemetry process, which sends the moments the node's runtime starts and exits and the main container's CPU time and memory to the telemetry port ("The telemetry process" in `components/execution-controller.md`).
+From the log of dbt v1 or the spans of the Python runtime it also sends the moment the node's code starts and each query's kind, time, rows and table, as far as the runtime tells them ("What the telemetry process reads from the node's runtime" in `components/execution-controller.md`).
 The worker takes such a request on its telemetry port only with the pod token of a live pod of one of its own Jobs, reads it by the span list and counts it ("Telemetry port" in `components/worker.md`).
 It keeps nothing of what it reads and asks for no telemetry process, so no component keeps or shows any other node telemetry: no query's time, no CPU and no memory.
 `pkg/nodetelemetry/cmd/gen-node-telemetry` writes the names to `pkg/nodetelemetry/names.gen.go` as Go constants, run by `go generate ./pkg/nodetelemetry/...`.

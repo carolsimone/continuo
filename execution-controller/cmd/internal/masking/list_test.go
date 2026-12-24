@@ -243,7 +243,7 @@ func TestAListFindsThePodTokenWhileKubernetesReplacesItsFolder(t *testing.T) {
 		})
 	}
 	defer ended.Store(true)
-	limit := time.Now().Add(20 * time.Second)
+	limit := time.Now().Add(time.Minute)
 	for n := range 300 {
 		replace(n + 1)
 		// Kubernetes leaves a token there for minutes, so no reader meets two

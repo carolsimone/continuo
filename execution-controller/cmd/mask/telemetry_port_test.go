@@ -23,8 +23,9 @@ import (
 
 // telemetryPort plays the worker's telemetry port, by the contract in
 // pkg/nodetelemetry/spans.yaml ("the telemetry port"). It keeps every request
-// it gets. The worker has no such port yet, so no test holds this one to the
-// worker's behaviour.
+// it gets. The real port cannot run in a test of this component, because it is
+// the worker's (worker/adapters/telemetryport), whose tests read a recorded last
+// send of mask.
 type telemetryPort struct {
 	t   testing.TB
 	url string
@@ -37,7 +38,7 @@ type telemetryPort struct {
 	// before it reaches the port. Nil is no time.
 	onTheWay func(n int) time.Duration
 	// status is the status the port answers r with, once it returns. Nil
-	// answers 200 to every request.
+	// answers 200 to every request. It runs in a goroutine of the server.
 	status func(r *sent) int
 
 	mu       sync.Mutex
@@ -153,6 +154,21 @@ func (port *telemetryPort) waitFor(n int, path string) *sent {
 	return port.to(path)[n-1]
 }
 
+// first waits for the first request to the traces path that has what has looks
+// for, and returns it.
+func (port *telemetryPort) first(has func(s *sent) bool) *sent {
+	port.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		for _, s := range port.to(nodetelemetry.PortTracesPath) {
+			if has(s) {
+				return s
+			}
+		}
+	}
+	require.FailNow(port.t, "the port never got the request")
+	return nil
+}
+
 // lastSends are the requests to the traces path of the last send, more than
 // one when it was made again. A request that was given up when the command
 // ended can reach the port after them.
@@ -202,13 +218,30 @@ func (s *sent) readAfter(t testing.TB) time.Duration {
 	return time.Duration(point.GetTimeUnixNano() - point.GetStartTimeUnixNano()) //nolint:gosec // G115: no attempt of a test lasts longer than a minute
 }
 
-// runtimeSpan is the one span of a request to the traces path.
+// allSpans are the spans of a request to the traces path: the one that is
+// under no other, and the ones under it.
+func (s *sent) allSpans(t testing.TB) (runtime *tracepb.Span, queries []*tracepb.Span) {
+	t.Helper()
+	if !assert.Len(t, s.spans.GetResourceSpans(), 1) || !assert.Len(t, s.spans.GetResourceSpans()[0].GetScopeSpans(), 1) {
+		return nil, nil
+	}
+	for _, span := range s.spans.GetResourceSpans()[0].GetScopeSpans()[0].GetSpans() {
+		if len(span.GetParentSpanId()) != 0 {
+			queries = append(queries, span)
+			continue
+		}
+		assert.Nil(t, runtime, "a send has one runtime span")
+		runtime = span
+	}
+	assert.NotNil(t, runtime, "every send has the runtime span")
+	return runtime, queries
+}
+
+// runtimeSpan is the runtime span of a request to the traces path.
 func (s *sent) runtimeSpan(t testing.TB) *tracepb.Span {
 	t.Helper()
-	require.Len(t, s.spans.GetResourceSpans(), 1)
-	require.Len(t, s.spans.GetResourceSpans()[0].GetScopeSpans(), 1)
-	require.Len(t, s.spans.GetResourceSpans()[0].GetScopeSpans()[0].GetSpans(), 1)
-	return s.spans.GetResourceSpans()[0].GetScopeSpans()[0].GetSpans()[0]
+	runtime, _ := s.allSpans(t)
+	return runtime
 }
 
 // length is how long the runtime span of a request lasts.
@@ -222,7 +255,21 @@ func (s *sent) length(t testing.TB) time.Duration {
 // and nil when it has none.
 func (s *sent) attribute(t testing.TB, name string) *commonpb.AnyValue {
 	t.Helper()
-	for _, a := range s.runtimeSpan(t).GetAttributes() {
+	return valueOf(s.runtimeSpan(t).GetAttributes(), name)
+}
+
+// clockOffset is how far the worker's clock is ahead, as a request to the traces
+// path says.
+func (s *sent) clockOffset(t testing.TB) time.Duration {
+	t.Helper()
+	value := s.attribute(t, nodetelemetry.AttrMachineClockOffset)
+	require.NotNil(t, value, "the send has no clock offset")
+	return inSeconds(value)
+}
+
+// valueOf is the value of the attribute name, and nil when there is none.
+func valueOf(attributes []*commonpb.KeyValue, name string) *commonpb.AnyValue {
+	for _, a := range attributes {
 		if a.GetKey() == name {
 			return a.GetValue()
 		}
@@ -234,6 +281,15 @@ func (s *sent) attribute(t testing.TB, name string) *commonpb.AnyValue {
 func (s *sent) isLast(t testing.TB) bool {
 	t.Helper()
 	value := s.attribute(t, nodetelemetry.AttrLastSend)
-	require.NotNil(t, value, "every send says whether it is the last")
+	assert.NotNil(t, value, "every send says whether it is the last")
 	return value.GetBoolValue()
+}
+
+// hang leaves a request without an answer until the sender gives it up, and for
+// 10 seconds at most.
+func (s *sent) hang() {
+	select {
+	case <-s.gone:
+	case <-time.After(10 * time.Second):
+	}
 }

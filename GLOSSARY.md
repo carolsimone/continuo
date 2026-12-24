@@ -373,7 +373,7 @@ The stage from the moment the node's runtime exits until continuo has recorded t
 _Avoid_: wrap-up, teardown, reporting time
 
 **Node telemetry**:
-What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' times and rows, and its pod's CPU and memory. Part of it comes from inside the pod, and the worker adds what it sees in Kubernetes. It is the tenant's data.
+What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' kinds, tables, times and rows, and its pod's CPU and memory. Part of it comes from inside the pod, and the worker adds what it sees in Kubernetes. It is the tenant's data.
 _Avoid_: node metrics (continuo's metrics are continuo telemetry), attempt metrics, node trace
 
 **Node telemetry export**:
@@ -383,6 +383,10 @@ _Avoid_: copy 2, telemetry forwarding
 **Telemetry process**:
 The second process of continuo's `mask` program, beside the node's command in the attempt's pod. It sends the node telemetry that comes from inside the pod to the worker's telemetry port, and whatever happens to it, the node runs on.
 _Avoid_: sidecar (a container of its own), telemetry agent, collector
+
+**Telemetry folder**:
+The folder in an attempt's pod into which the node's runtime writes the file the telemetry process reads: dbt's log, or the spans of the Python runtime.
+_Avoid_: log folder, telemetry directory, spool
 
 ### Operating continuo
 

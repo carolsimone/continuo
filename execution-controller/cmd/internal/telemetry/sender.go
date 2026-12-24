@@ -31,17 +31,27 @@ type sender struct {
 	tokenFile, cgroupRoot string
 	transport             *http.Transport
 	clock                 clock
+	machineClock          machineClock
 	workerClock           clockoffset.Estimate
-	attempt               attempt
+	// python and dbt are the files of the two runtimes, and nil without a telemetry
+	// folder.
+	python  *pythonSpans
+	dbt     *dbtLog
+	attempt attempt
 }
 
-func newSender(url string, started time.Time, tokenFile, cgroupRoot string) *sender {
+func newSender(url, folder string, started time.Time, tokenFile, cgroupRoot string) *sender {
 	s := &sender{
 		url: strings.TrimSuffix(url, "/"), tokenFile: tokenFile, cgroupRoot: cgroupRoot,
 		// The worker is in the pod's own cluster, so no proxy is asked.
-		transport: &http.Transport{DisableCompression: true, DialContext: (&net.Dialer{Timeout: connectWait}).DialContext},
-		clock:     clock{origin: time.Now()},
-		attempt:   attempt{started: started, traceID: make([]byte, 16), spanID: make([]byte, 8)},
+		transport:    &http.Transport{DisableCompression: true, DialContext: (&net.Dialer{Timeout: connectWait}).DialContext},
+		clock:        clock{origin: time.Now()},
+		machineClock: newMachineClock(started),
+		attempt:      attempt{started: started, traceID: make([]byte, 16), spanID: make([]byte, 8)},
+	}
+	if folder != "" {
+		files := os.DirFS(folder)
+		s.python, s.dbt = newPythonSpans(files), newDbtLog(files)
 	}
 	_, _ = rand.Read(s.attempt.traceID)
 	_, _ = rand.Read(s.attempt.spanID)
@@ -49,9 +59,9 @@ func newSender(url string, started time.Time, tokenFile, cgroupRoot string) *sen
 }
 
 // send makes one send: a request with the metrics, when the container's
-// counters can be read, then one with the runtime span. exited is when the
-// node's command ended, and zero while it runs. It returns why the worker did
-// not take one of the two.
+// counters can be read, then one with the runtime span and the queries. exited
+// is when the node's command ended, and zero while it runs. It returns why the
+// worker did not take one of the two.
 func (s *sender) send(ctx context.Context, exited time.Time) error {
 	raw, err := os.ReadFile(s.tokenFile)
 	if err != nil {
@@ -64,10 +74,32 @@ func (s *sender) send(ctx context.Context, exited time.Time) error {
 	if usage, err := cgroup.Read(s.cgroupRoot); err == nil {
 		refused = s.post(ctx, nodetelemetry.PortMetricsPath, token, s.attempt.metrics(usage, s.clock.now()))
 	}
+	s.readRuntime(exited)
 	if err := s.post(ctx, nodetelemetry.PortTracesPath, token, s.attempt.spans(s.clock.now(), exited, &s.workerClock)); err != nil {
 		return err
 	}
+	s.attempt.breakdown.unsent = nil
 	return refused
+}
+
+// readRuntime reads what the node's runtime wrote into the telemetry folder
+// since the last send. What cannot be read stays missing.
+func (s *sender) readRuntime(exited time.Time) {
+	b := &s.attempt.breakdown
+	if s.dbt != nil {
+		at := s.machineClock.look(s.clock.now(), time.Now())
+		// A node has one runtime. What another one writes counts for nothing, such as
+		// a dbt that the script of a Python node runs.
+		if b.runtime != nodetelemetry.NodeRuntimeDbt {
+			s.python.read(b, at)
+		}
+		if b.runtime != nodetelemetry.NodeRuntimePython {
+			s.dbt.read(b, at)
+		}
+	}
+	if !exited.IsZero() {
+		b.exit(exited.Sub(s.attempt.started))
+	}
 }
 
 // post sends message to path and returns nil when the worker took it. Every
@@ -114,10 +146,3 @@ func headerTime(answer *http.Response, name string) time.Time {
 	}
 	return time.Unix(0, nanos)
 }
-
-// clock tells the time as the machine's clock had it at origin, plus the time
-// since. A machine can set its clock while the attempt runs, for example soon
-// after it booted, and that moves none of the attempt's times.
-type clock struct{ origin time.Time }
-
-func (c clock) now() time.Time { return c.origin.Add(time.Since(c.origin)) }

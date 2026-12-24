@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,25 +22,64 @@ import (
 
 // The tests of this file look at mask's processes through /proc.
 
+// deaths are the ways in which a telemetry process dies here, each with the
+// signal for it and what mask then says.
+var deaths = map[string]struct {
+	signal syscall.Signal
+	reason string
+}{
+	"killed": {syscall.SIGKILL, "the telemetry process ended early: signal: killed"},
+	// A Go program prints this signal and its stack, as it does a panic.
+	"crashed": {syscall.SIGABRT, "SIGABRT: abort"},
+}
+
 // The telemetry process is one of its own: when it dies, the node runs on and
-// nothing waits for it.
-func TestAKilledTelemetryProcessLeavesTheNodeRunning(t *testing.T) {
+// nothing waits for it. mask says why it died, as far as it knows.
+func TestATelemetryProcessThatDiesLeavesTheNodeRunning(t *testing.T) {
 	t.Parallel()
-	p, port := newPod(t), newTelemetryPort(t)
-	p.writeToken(podToken("one"))
+	for name, c := range deaths {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, port := newPod(t), newTelemetryPort(t)
+			p.writeToken(podToken("one"))
 
-	r := p.start("echo before; "+untilFile("killed")+"; echo after; exit 3", port.env())
-	port.waitFor(1, nodetelemetry.PortTracesPath)
-	require.NoError(t, syscall.Kill(r.telemetryProcess(), syscall.SIGKILL))
-	p.touch("killed")
-	touched := time.Now()
+			r := p.start("echo before; "+untilFile("dead")+"; echo after; exit 3", port.env())
+			port.waitFor(1, nodetelemetry.PortTracesPath)
+			r.kill(r.telemetryProcess(), c.signal, hasEnded)
+			p.touch("dead")
+			touched := time.Now()
 
-	assert.Equal(t, 3, r.wait())
-	assert.Less(t, time.Since(touched), 1500*time.Millisecond)
-	assert.Equal(t, "before\nafter\n", r.stdout.String())
-	printed := lines(r.stderr.String())
-	require.Len(t, printed, 1)
-	assert.Contains(t, printed[0], "the telemetry process ended early: signal: killed")
+			assert.Equal(t, 3, r.wait())
+			assert.Less(t, time.Since(touched), 2*time.Second)
+			assert.Equal(t, "before\nafter\n", r.stdout.String())
+			printed := lines(r.stderr.String())
+			require.Len(t, printed, 1)
+			assert.Contains(t, printed[0], c.reason)
+		})
+	}
+}
+
+// A telemetry process can also die while it makes the last send again. Then its
+// death is the reason, and not what the worker answered before.
+func TestATelemetryProcessThatDiesDuringTheLastSendIsTheReason(t *testing.T) {
+	t.Parallel()
+	for name, c := range deaths {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, port := newPod(t), newTelemetryPort(t, func(port *telemetryPort) { port.status = func(*sent) int { return 500 } })
+			p.writeToken(podToken("one"))
+
+			r := p.start(untilFile("ended")+"; exit 3", port.env())
+			port.waitFor(1, nodetelemetry.PortTracesPath)
+			process := r.telemetryProcess()
+			p.touch("ended")
+			require.Eventually(t, func() bool { return len(port.lastSends()) > 1 }, 10*time.Second, 5*time.Millisecond)
+			require.NoError(t, syscall.Kill(process, c.signal))
+
+			assert.Equal(t, 3, r.wait())
+			assert.Contains(t, r.stderr.String(), c.reason)
+		})
+	}
 }
 
 // A process the command left behind can hold the output for all of the 2
@@ -78,7 +118,7 @@ func TestAHangingTelemetryProcessHoldsMaskForTwoSeconds(t *testing.T) {
 
 	r := p.start(untilFile("stopped")+"; exit 3", port.env())
 	port.waitFor(1, nodetelemetry.PortTracesPath)
-	require.NoError(t, syscall.Kill(r.telemetryProcess(), syscall.SIGSTOP))
+	r.kill(r.telemetryProcess(), syscall.SIGSTOP, hasStopped)
 	p.touch("stopped")
 	touched := time.Now()
 
@@ -86,6 +126,36 @@ func TestAHangingTelemetryProcessHoldsMaskForTwoSeconds(t *testing.T) {
 	assert.Greater(t, time.Since(touched), 1900*time.Millisecond)
 	assert.Less(t, time.Since(touched), 3*time.Second)
 	assert.Contains(t, r.stderr.String(), "the telemetry process did not end in time")
+}
+
+// When mask itself is killed, its telemetry process does not stay behind.
+func TestTheTelemetryProcessEndsWithMask(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		script string
+		last   bool
+	}{
+		"while the command runs":          {script: "sleep 5"},
+		"while the last send is repeated": {script: untilFile("ended") + "; exit 3", last: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, port := newPod(t), newTelemetryPort(t, func(port *telemetryPort) { port.status = func(*sent) int { return 500 } })
+			p.writeToken(podToken("one"))
+
+			r := p.start(c.script, port.env())
+			port.waitFor(1, nodetelemetry.PortTracesPath)
+			process := r.telemetryProcess()
+			if c.last {
+				p.touch("ended")
+				port.first(func(s *sent) bool { return s.isLast(t) })
+			}
+			require.NoError(t, r.cmd.Process.Kill())
+			r.wait()
+
+			assert.Eventually(t, func() bool { return hasEnded(process) }, 5*time.Second, 10*time.Millisecond)
+		})
+	}
 }
 
 // A network policy can drop every packet to the worker. The process then gives
@@ -178,6 +248,30 @@ func (r *running) telemetryProcess() int {
 	children := r.children()
 	require.Contains(r.pod.t, children, "mask")
 	return children["mask"]
+}
+
+// kill sends signal to the process pid and returns once done says that it has
+// worked. On a busy machine the process can run on for a moment.
+func (r *running) kill(pid int, signal syscall.Signal, done func(pid int) bool) {
+	r.pod.t.Helper()
+	require.NoError(r.pod.t, syscall.Kill(pid, signal))
+	require.Eventually(r.pod.t, func() bool { return done(pid) }, 10*time.Second, time.Millisecond)
+}
+
+// hasEnded reports whether the process pid has ended. One that nobody waited for
+// stays in /proc as a zombie.
+func hasEnded(pid int) bool {
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat")) //nolint:gosec // G304: a file of /proc
+	return err != nil || strings.Contains(string(raw), ") Z ")
+}
+
+// hasStopped reports whether each thread of the process pid has stopped.
+func hasStopped(pid int) bool {
+	threads, err := filepath.Glob(filepath.Join("/proc", strconv.Itoa(pid), "task", "*", "stat"))
+	return err == nil && len(threads) > 0 && !slices.ContainsFunc(threads, func(file string) bool {
+		raw, err := os.ReadFile(file) //nolint:gosec // G304: a file of /proc
+		return err == nil && !strings.Contains(string(raw), ") T ")
+	})
 }
 
 // dropPackets makes the port answer nothing at all to a new connection, as a

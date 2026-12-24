@@ -454,9 +454,10 @@ test-topology:
 # - check-validation-image-pin: the hand-maintained continuo-python-runtime
 #   image tag must not drift between the Makefile, scripts/lib/registry.sh
 #   (which pushes it to the local registry kind pulls from), docker-compose's
-#   execution-controller and worker, the e2e worker Deployment, the
-#   execution-controller Go test fixtures, and the chart's rendered default;
-#   its _test.sh runs it against fixture trees.
+#   execution-controller and worker, the e2e worker Deployment, the guide on
+#   contracts (docs/contracts.md), the execution-controller Go test fixtures,
+#   and the chart's rendered default; its _test.sh runs it against fixture
+#   trees.
 # - lib/registry_test.sh runs scripts/lib/registry.sh, the local registry the
 #   setup and e2e scripts push every Job image to, with stub docker, kind and
 #   curl: the registry and kind wiring, the digest read from the registry, the

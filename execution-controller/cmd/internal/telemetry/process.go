@@ -1,9 +1,12 @@
 // Package telemetry is the telemetry process of mask: a second process of
 // mask's own program, beside the node's command, that tells the worker when
 // the node's runtime started and ended, and what CPU time and memory the
-// container used. It sends OpenTelemetry over HTTP to the worker's telemetry
-// port, by the contract in pkg/nodetelemetry/spans.yaml. It is a process of
-// its own, so whatever happens to it, the node's command runs on.
+// container used. From the file the runtime writes, the log of dbt v1 or the
+// spans of the Python runtime, it also tells when the node's code started and
+// what queries it sent, without their SQL. It sends OpenTelemetry over HTTP to
+// the worker's telemetry port, by the contract in pkg/nodetelemetry/spans.yaml.
+// It is a process of its own, so whatever happens to it, the node's command runs
+// on.
 //
 // mask starts it (Start), tells it when the node's command ended (Process.End)
 // and waits for its last send (Process.Wait). Run is the process itself.
@@ -11,6 +14,7 @@ package telemetry
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -34,7 +38,10 @@ type Process struct {
 	// end is the process's standard input. It carries one text, the time the
 	// node's command ended.
 	end io.WriteCloser
-	// printed is what the process printed, which is why it failed.
+	// notTaken is the process's standard output: a line for each time the worker
+	// did not take the last send, which says why.
+	notTaken bytes.Buffer
+	// printed is the process's standard error, which says why it failed.
 	printed head
 	// ended gets how the process ended.
 	ended chan ending
@@ -49,11 +56,12 @@ type ending struct {
 }
 
 // Start starts the telemetry process, which sends to the telemetry port at
-// url, for a container that mask was started in at started. When it cannot
-// start, the node's command runs all the same, and Wait says why.
-func Start(url string, started time.Time) *Process {
+// url, for a container that mask was started in at started. The node's runtime
+// writes its files into folder, and with an empty folder the process reads none.
+// When it cannot start, the node's command runs all the same, and Wait says why.
+func Start(url, folder string, started time.Time) *Process {
 	p := &Process{ended: make(chan ending, 1)}
-	if p.notStarted = p.start(url, started); p.notStarted == nil {
+	if p.notStarted = p.start(url, folder, started); p.notStarted == nil {
 		go func() {
 			err := p.cmd.Wait()
 			p.ended <- ending{at: time.Now(), err: err}
@@ -62,15 +70,15 @@ func Start(url string, started time.Time) *Process {
 	return p
 }
 
-func (p *Process) start(url string, started time.Time) error {
+func (p *Process) start(url, folder string, started time.Time) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	p.cmd = exec.Command(self, Command, url, started.Format(time.RFC3339Nano)) //nolint:gosec // G204: this very program
+	p.cmd = exec.Command(self, Command, url, started.Format(time.RFC3339Nano), folder) //nolint:gosec // G204: this very program
 	// The secrets and the settings in mask's environment are for the node.
 	p.cmd.Env = []string{}
-	p.cmd.Stderr = &p.printed
+	p.cmd.Stdout, p.cmd.Stderr = &p.notTaken, &p.printed
 	if p.end, err = p.cmd.StdinPipe(); err != nil {
 		return err
 	}
@@ -102,15 +110,16 @@ func (p *Process) Wait(deadline time.Time) error {
 	if ended.err == nil {
 		return nil
 	}
-	if reason := strings.TrimSpace(p.printed.String()); reason != "" {
-		return errors.New(reason)
+	if printed := strings.TrimSpace(p.printed.String()); printed != "" {
+		return errors.New(printed)
 	}
 	// mask can wait for the command's output until the deadline before it asks
 	// here, so only the time tells who ended the process.
-	if ended.at.After(deadline) {
-		return errors.New("the telemetry process did not end in time")
+	if !ended.at.After(deadline) {
+		return fmt.Errorf("the telemetry process ended early: %w", ended.err)
 	}
-	return fmt.Errorf("the telemetry process ended early: %w", ended.err)
+	lines := strings.Split(strings.TrimSpace(p.notTaken.String()), "\n")
+	return errors.New(cmp.Or(lines[len(lines)-1], "the telemetry process did not end in time"))
 }
 
 // headLimit is how much a head keeps.

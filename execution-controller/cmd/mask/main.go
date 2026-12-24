@@ -31,12 +31,16 @@
 // container with no such file when mask starts has no pod token.
 //
 // When CONTINUO_NODE_TELEMETRY_URL names the worker's telemetry port, mask
-// starts its telemetry process before COMMAND: `mask node-telemetry URL
-// STARTED`, this program a second time (cmd/internal/telemetry). It tells the
+// starts its telemetry process before COMMAND: `mask node-telemetry URL STARTED
+// FOLDER`, this program a second time (cmd/internal/telemetry). It tells the
 // worker when mask started and when COMMAND ended, and what CPU time and memory
-// the container used. Nothing that happens to it changes what COMMAND does,
-// prints or returns. When the worker did not take its last send, mask prints
-// one line that says why, after all COMMAND printed.
+// the container used. When CONTINUO_NODE_TELEMETRY_FOLDER names the folder into
+// which dbt v1 writes its log and the Python runtime its spans, it also tells
+// when the node's code started, and the kind, the time, the rows and the table of
+// each query, as far as the runtime says them, but nothing of its SQL. Nothing
+// that happens to it changes what COMMAND does, prints or returns. When the
+// worker did not take its last send, mask prints one line that says why, after
+// all COMMAND printed.
 //
 // mask passes SIGTERM, SIGINT, SIGHUP and SIGQUIT on to COMMAND, and its
 // standard input. Once COMMAND ended, mask runs on for at most 2 seconds: for a
@@ -158,7 +162,7 @@ func runMasked(argv []string, started time.Time) int {
 	}
 	var process *telemetry.Process
 	if url := os.Getenv(recipe.TelemetryURLEnv); url != "" {
-		process = telemetry.Start(url, started)
+		process = telemetry.Start(url, os.Getenv(recipe.TelemetryFolderEnv), started)
 	}
 
 	cmd := exec.Command(command[0], command[1:]...) //nolint:gosec // G204: the container's own command, which the worker's policy file checked
@@ -192,8 +196,9 @@ func runMasked(argv []string, started time.Time) int {
 	return status
 }
 
-// sendTelemetry is the telemetry process on args, and returns its exit
-// status. The mask that started it prints what it writes to its standard error.
+// sendTelemetry is the telemetry process on args, and returns its exit status.
+// The mask that started it takes what it writes to its standard error as the
+// reason why it failed.
 func sendTelemetry(args []string) int {
 	if err := telemetry.Run(args, podTokenFile, cgroupRoot); err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)

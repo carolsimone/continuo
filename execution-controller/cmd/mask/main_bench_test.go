@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,10 +20,14 @@ import (
 // container does, and the command alone ("plain") beside it: one that ends at
 // once ("start", what mask adds to a container), and one that prints 100,000
 // dbt-like lines, each with a write of its own, as a program that flushes
-// every line does ("lines"). "pod-token" is mask in a pod with a pod token, the
-// main container of a task's Job, and "telemetry" the same with the telemetry
-// process and a port that takes every send. Run it on Linux, where Job pods
-// run:
+// every line does ("lines"). The others write the file of a runtime into the
+// telemetry folder: a recorded log of dbt ("log"), one of 10 MiB, the size at
+// which dbt starts a new file ("full-log"), recorded spans of the Python runtime
+// ("spans"), and its spans of 1,000 and of 10,000 queries ("spans-1k" and
+// "spans-10k"). "pod-token" is mask in a pod with a pod token, the main container
+// of a task's Job, and "telemetry" the same with the telemetry process, which
+// reads that file in its last send, and a port that takes every send. Run it on
+// Linux, where Job pods run:
 //
 //	cd execution-controller && go test ./cmd/mask -run '^$' -bench 'BenchmarkMask(Run|Install)' -count 10 -benchmem
 func BenchmarkMaskRun(b *testing.B) {
@@ -33,6 +39,30 @@ func BenchmarkMaskRun(b *testing.B) {
 	if err := os.WriteFile(printed, []byte(lines.String()), 0o600); err != nil {
 		b.Fatal(err)
 	}
+	log, err := os.ReadFile(filepath.Join("testdata", "dbt-logs", "postgres", "dbt.log"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	spans, err := os.ReadFile(filepath.Join("testdata", "python-spans", "postgres", spansFile))
+	if err != nil {
+		b.Fatal(err)
+	}
+	spansOf := func(queries int) []byte {
+		var text []byte
+		for i := range queries {
+			sent := uint64(time.Now().Add(time.Duration(i) * 10 * ms).UnixNano()) //nolint:gosec // G115: a time of today
+			text = append(text, spanLine(b, querySpan("INSERT analytics.orders", sent, sent+uint64(5*ms), rows(1000)))...)
+		}
+		return text
+	}
+	files := b.TempDir()
+	write := func(name, target string, text []byte) []string {
+		file := filepath.Join(files, name)
+		if err := os.WriteFile(file, text, 0o600); err != nil { //nolint:gosec // G703: a file in the benchmark's own folder
+			b.Fatal(err)
+		}
+		return []string{"cp", file, filepath.Join(telemetryForTest, target)}
+	}
 	for _, c := range []struct {
 		name    string
 		command []string
@@ -40,6 +70,11 @@ func BenchmarkMaskRun(b *testing.B) {
 	}{
 		{"start", []string{"true"}, 0},
 		{"lines", []string{"grep", "--line-buffered", "", printed}, lines.Len()},
+		{"log", write("log", "dbt.log", log), 0},
+		{"full-log", write("full-log", "dbt.log", bytes.Repeat(log, 10<<20/len(log))), 0},
+		{"spans", write("spans", spansFile, spans), 0},
+		{"spans-1k", write("spans-1k", spansFile, spansOf(1000)), 0},
+		{"spans-10k", write("spans-10k", spansFile, spansOf(10_000)), 0},
 	} {
 		masked := append([]string{maskBinary, "--"}, c.command...)
 		b.Run(c.name+"/plain", func(b *testing.B) { benchmarkCommand(b, newPod(b), nil, c.bytes, c.command...) })
@@ -55,7 +90,7 @@ func BenchmarkMaskRun(b *testing.B) {
 			p := newPod(b)
 			p.writeToken(podToken("one"))
 			p.writeCounters(cgroupForTest, time.Second, 2<<20, 1<<20)
-			benchmarkCommand(b, p, []string{recipe.TelemetryURLEnv + "=" + port.URL}, c.bytes, masked...)
+			benchmarkCommand(b, p, []string{recipe.TelemetryURLEnv + "=" + port.URL, recipe.TelemetryFolderEnv + "=" + telemetryForTest}, c.bytes, masked...)
 		})
 	}
 }
@@ -75,12 +110,22 @@ func (n *printedBytes) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// telemetryForTest is the telemetry folder in the pod of a benchmark.
+const telemetryForTest = "telemetry"
+
 // benchmarkCommand runs command in the pod p once per iteration, with env
 // added to its environment, and requires it to print the given number of bytes.
+// The telemetry folder is empty then, as it is in a new pod.
 func benchmarkCommand(b *testing.B, p *pod, env []string, bytes int, command ...string) {
 	b.Helper()
 	b.SetBytes(int64(bytes))
+	folder := filepath.Join(p.dir, telemetryForTest)
 	for b.Loop() {
+		b.StopTimer()
+		if err := errors.Join(os.RemoveAll(folder), os.Mkdir(folder, 0o700)); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
 		var printed printedBytes
 		cmd := exec.Command(command[0], command[1:]...) //nolint:gosec // G204: the program the test built, or a command of the benchmark
 		cmd.Dir, cmd.Env, cmd.Stdout = p.dir, append(os.Environ(), env...), &printed
