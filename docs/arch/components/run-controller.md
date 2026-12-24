@@ -602,6 +602,8 @@ The three fields are empty on every task that waits for nothing, a dispatched ta
 | `continuo_end` | its main container ended (`task_attempts.finished_at`) | `run-controller` recorded its end (`task_attempts.last_report_at`) |
 
 The root `GLOSSARY.md` defines every stage but `runtime`, which holds its runtime start, warehouse time and runtime work in one part, with no breakdown: `run-controller` knows of no moment between the start and the end of the main container.
+It is not told when the node's runtime exits, so it takes the end of the main container for it.
+`mask`, which runs the runtime, can end up to 2 seconds later ("The telemetry process" in `components/execution-controller.md`), and that time counts as `runtime`.
 
 Each stage has a `state`, a value of the `attempt_stage_state` vocabulary, and a length in `milliseconds`:
 - **`ended`** — it is over, and its length is known.
@@ -616,10 +618,11 @@ The rules (`stages.Of`):
   A stage the attempt did not reach is not listed: an attempt whose image could not be pulled ends in `kubernetes_start`.
 - An attempt whose end nobody saw can have got further than the last moment known, so every stage after that moment is `unknown`, up to `continuo_end`.
   It is an attempt whose main container ran and of whose end no time was told: its start was told, or it succeeded, as an attempt does whose Job completed and whose pod was gone before the worker saw it.
+  An attempt whose Job ran past its deadline is usually one too: Kubernetes deletes its pod before it marks the Job failed, so the worker tells the start of its main container and no end.
   It is also an attempt that failed `node_lost`, `job_missing` or `attempt_lost`: its main container can have run.
   Its `whole_milliseconds` is known, because `run-controller` recorded its end.
   In every other attempt that ended, a main container with no start told counts as one that never started, so the stage after the last moment known lasts until the end was recorded.
-  That is wrong when the container started and ended while the worker was offline, such as in a stopped attempt that execution-controller settled without the worker.
+  That is wrong when the container ran and `run-controller` was not told so: in a stopped attempt that execution-controller settled while the worker was offline, or in an attempt that failed `worker_offline` or `control_plane_unavailable` although its Run had reached the worker.
 - Only a task's first attempt can have `continuo_lease_wait`.
   It is 0 when the node's write lease was free, and it is not listed on a task that takes no lease, such as a test.
 - The moments come from several clocks, and the kubelet's are in whole seconds, so one can lie before the moment ahead of it.

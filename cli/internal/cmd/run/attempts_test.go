@@ -38,7 +38,8 @@ func attemptsFake() *fakeRunClient {
 				PodName: "job-0-x7k2m", MachineName: "machine-1",
 			},
 		}, {
-			TaskId: testTaskID, Attempt: 1, JobName: "job-1", Status: "running", DispatchedAt: msAfter(ts(2026, 10, 27, 9, 3), 350),
+			TaskId: testTaskID, Attempt: 1, JobName: "job-1", Status: "running",
+			DispatchedAt: msAfter(ts(2026, 10, 27, 9, 3), 350), QueuedAt: msAfter(ts(2026, 10, 27, 9, 3), 360),
 			Telemetry: &runv1.AttemptTelemetry{
 				Stages: []*runv1.AttemptStage{
 					{Stage: "continuo_wait", State: "unknown"},
@@ -114,6 +115,7 @@ func TestRunAttempts_PrintsWhereTheTimeOfEachAttemptWent(t *testing.T) {
 		"pod_has_machine_at":"2026-10-27T09:04:00.000Z",
 		"pod_name":"job-1-b9q4z","machine_name":"machine-2"}`, string(p.Attempts[1]["telemetry"]))
 	assert.JSONEq(t, `"2026-10-27T09:03:00.350Z"`, string(p.Attempts[1]["dispatched_at"]), "the dispatch ends one stage and starts the next")
+	assert.JSONEq(t, `"2026-10-27T09:03:00.360Z"`, string(p.Attempts[1]["queued_at"]), "it was queued after its dispatch, never before")
 	assert.NotContains(t, p.Attempts[2], "telemetry", "an attempt that was refused was never dispatched")
 }
 

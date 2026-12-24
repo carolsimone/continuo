@@ -88,11 +88,13 @@ Output (stdout, JSON):
   state is one of ended|current|unknown. current is the stage the attempt is in now,
   with its milliseconds so far. unknown means continuo was not told when the stage
   started, when it ended or whether the attempt got to it, as when the attempt's Job was
-  lost: it has no milliseconds and does not mean 0. A stage the attempt did not reach is
-  not listed. dispatched_at and the times of telemetry have milliseconds: when the task
-  was ready, its Job was created, its pod got its machine and continuo recorded its end,
-  each omitted while unknown. telemetry is omitted for an attempt that was refused
-  before its dispatch.
+  lost or ran past its deadline: it has no milliseconds and does not mean 0. A stage the
+  attempt did not reach is not listed. The times of telemetry are when the task was
+  ready, its Job was created, its pod got its machine and continuo recorded its end, each
+  omitted while unknown. They have milliseconds, and so do dispatched_at and queued_at;
+  started_at and finished_at, the main container's, are in whole seconds, as Kubernetes
+  tells them.
+  telemetry is omitted for an attempt that was refused before its dispatch.
   The output is ONE page of at most 200 attempts, in that order. total_count counts every
   attempt the filter matches: when it exceeds the length of "attempts", the list is
   truncated, so name a task-id to read one task's attempts.
@@ -164,7 +166,7 @@ func toAttemptsPayload(resp *runv1.ListRunAttemptsResponse) attemptsPayload {
 			FailureReason:    a.GetFailureReason(),
 			ExitCode:         a.GetExitCode(),
 			DispatchedAt:     moment(a.GetDispatchedAt()),
-			QueuedAt:         runview.Timestamp(a.GetQueuedAt()),
+			QueuedAt:         moment(a.GetQueuedAt()),
 			StartedAt:        runview.Timestamp(a.GetStartedAt()),
 			FinishedAt:       runview.Timestamp(a.GetFinishedAt()),
 			ExecutionSeconds: a.GetExecutionSeconds(),

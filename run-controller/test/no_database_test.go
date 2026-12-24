@@ -18,7 +18,7 @@ import (
 // because nothing else ends it once this binary is killed.
 func runWithoutDatabase(t *testing.T, extra ...string) (string, error) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), os.Args[0], //nolint:gosec // G204: the binary of this test.
+	cmd := exec.Command(os.Args[0], //nolint:gosec // G204: the binary of this test.
 		"-test.v", "-test.count=1", "-test.timeout=10s", "-test.skip=^TestWithoutADatabase_")
 	for _, setting := range os.Environ() {
 		if !strings.HasPrefix(setting, "POSTGRES_") && !strings.HasPrefix(setting, "REQUIRE_TEST_DEPS=") {

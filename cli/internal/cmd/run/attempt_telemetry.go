@@ -20,9 +20,9 @@ const (
 // inside the server knows nothing of.
 const stageRuntime = "runtime"
 
-// momentLayout is RFC3339 with milliseconds, the precision of the stages. It is
-// for the moments continuo tells; the main container's start and end are the
-// kubelet's, in whole seconds.
+// momentLayout is RFC3339 with milliseconds, the precision of the stages. Every
+// time of an attempt prints in it but the main container's start and end, which
+// the kubelet tells in whole seconds.
 const momentLayout = "2006-01-02T15:04:05.000Z07:00"
 
 // telemetryEntry is where the time of an attempt went, and where its pod ran.

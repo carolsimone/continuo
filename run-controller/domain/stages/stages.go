@@ -11,8 +11,8 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 )
 
-// Moments is what run-controller knows of when the parts of one attempt
-// happened. A nil moment is one nobody told it.
+// Moments is what run-controller knows of one attempt's life: when its parts
+// happened, and how it ended. A nil moment is one nobody told it.
 type Moments struct {
 	// First marks a task's first attempt, the only one that can have waited for
 	// its node's lease.
@@ -54,11 +54,11 @@ type point struct {
 // happened, and the whole time from the first moment known of the attempt to its
 // end, or to now while it goes on. A stage lasts from the moment that starts it
 // to the moment that starts the next one, and is unknown when either was not
-// told. The stage after the last moment known is the one the attempt is in now,
-// or the one it ended in, which lasts until its end was recorded; the attempt has
-// no stage after it. When the attempt can have got further than that stage
-// (furthest), that stage and every later one it can have been in are unknown. An
-// attempt that was never dispatched has no stages.
+// told. The stage after the last moment known is the last one listed: the attempt
+// is in it now, or ended in it, and then it lasts until that end was recorded.
+// But when the attempt can have got further (furthest), that stage and every
+// later one it can have been in are listed, all unknown. An attempt that was
+// never dispatched has no stages.
 //
 // The moments come from several clocks, one of them in whole seconds. A moment
 // earlier than the one before it counts as that one, and every moment as a whole

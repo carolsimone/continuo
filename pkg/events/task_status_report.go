@@ -22,12 +22,12 @@ const TaskStatusReportSchemaVersion = 1
 // PodHasMachineAt when its pod got its machine; PodName and MachineName name
 // the two. Each of the four is absent until the worker has told it.
 //
-// The times only tell people where an attempt's time went. They come from several
-// clocks, so nothing is decided by comparing two of them: QueuedAt is
-// execution-controller's clock, JobCreatedAt and PodHasMachineAt are the
-// worker's, turned into continuo's server time by the worker, and StartedAt and
-// FinishedAt are the times the kubelet of the machine the pod ran on wrote, in
-// whole seconds.
+// The times come from several clocks. People read them, as an attempt's stages or
+// a node's usual duration, and nothing is decided by comparing two of them:
+// QueuedAt is execution-controller's clock, JobCreatedAt and PodHasMachineAt are
+// the worker's, turned into continuo's server time by the worker, and StartedAt
+// and FinishedAt are the times the kubelet of the machine the pod ran on wrote,
+// in whole seconds.
 type TaskStatusReport struct {
 	RunID            string              `json:"run_id"`
 	TaskID           string              `json:"task_id"`
