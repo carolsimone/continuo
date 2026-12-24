@@ -54,20 +54,23 @@ func TestMain(m *testing.M) {
 }
 
 // needServer ends t when the package has no database and so no server under
-// test: it skips t, or fails it when REQUIRE_TEST_DEPS is set. A test that uses
-// runClient, runCommands, scheduleService or runControllerDB calls it first.
+// test: it skips t, or fails it when REQUIRE_TEST_DEPS is set. Otherwise the
+// tables are t's own (ownTables). A test that uses runClient, runCommands,
+// scheduleService or runControllerDB calls it first.
 func needServer(t *testing.T) {
 	t.Helper()
 	if runClient == nil {
 		OpenPostgres(t)
 		t.Fatal("the server under test did not start, though the database answers")
 	}
+	ownTables(t, runControllerDB)
 }
 
 // runTests starts a live gRPC run-controller server on the test database, shared by
-// the tests of the package, and returns the exit code of the run. It empties the
-// database before the first test and after the last. Without a database it starts
-// no server, and each test that needs either says so (needServer, setupPostgres).
+// the tests of the package, and returns the exit code of the run. A database that
+// is in use (unusedTables) ends the run before the first test, so the reason is
+// printed once rather than by every test. Without a database it starts no server,
+// and each test that needs either says so (needServer, setupPostgres).
 // It holds the teardown in deferred calls, so they run before TestMain's os.Exit,
 // on a failed setup as well as after the tests.
 func runTests(m *testing.M) int {
@@ -81,15 +84,10 @@ func runTests(m *testing.M) int {
 		return m.Run()
 	}
 	defer db.Close()
-	if err := emptyTables(ctx, db); err != nil {
-		logger.Error("Failed to empty the test database", "error", err)
+	if _, err := unusedTables(ctx, db); err != nil {
+		logger.Error("The tests do not run on this database", "error", err)
 		return 1
 	}
-	defer func() {
-		if err := emptyTables(ctx, db); err != nil {
-			logger.Error("Failed to empty the test database", "error", err)
-		}
-	}()
 	runControllerDB = db
 	runControllerDSN, err = pkgconfig.LoadPostgres(&pkgconfig.Validator{}).DSN()
 	if err != nil {

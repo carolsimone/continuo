@@ -833,7 +833,9 @@ execution-controller database suites share `execution-controller/test.SetupPostg
 The database must have no running controllers or other writers.
 The helper covers the Redis bindings, Postgres adapters, deployer integration suites and execution schema/outbox tests.
 agent-remediation's Postgres tests likewise require a dedicated, externally migrated database with empty application tables and no other writers; that package runs serially.
-Both helpers fail with a run-migrations instruction when the schema is missing, execute no DDL or migration replay, and clean up only test-owned rows.
+run-controller's Postgres tests open the database with `run-controller/test.OpenPostgres`, which reads the same settings, requires the production Flyway schema and keeps the database for one test binary at a time with a session advisory lock.
+The tests of the package `run-controller/test` also require empty application tables and no session of another login; those of its other packages run beside rows that are already there.
+Each of these helpers fails with a run-migrations instruction when the schema is missing, executes no DDL or migration replay, and cleans up only test-owned rows.
 
 The empty and shared single-node-run e2e cleanups delete run-owned rows from `run_controller_outbox` by `aggregate_id`.
 Each failed delete produces a test-log warning naming the table and run.

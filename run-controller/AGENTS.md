@@ -61,7 +61,10 @@ run-controller keeps no other copy of an attempt's failure message in its tables
 `make test-go COMPONENT=run-controller` starts the Postgres and Redis of `docker-compose.yml`, applies the migrations of `db/migration/run_controller/` and runs every test on them.
 A test that needs the database opens it with `OpenPostgres` of `run-controller/test`, or `OpenPostgresAsRunController` for the component's own login: with no `POSTGRES_HOST` set the test is skipped, and with `REQUIRE_TEST_DEPS=1`, which `make test-go` sets, it fails.
 All packages share that one database and `go test` runs several at once, so the first `OpenPostgres` of a test binary takes the database for the whole binary (a Postgres advisory lock), and the others wait for it to end.
-A test deletes the rows it wrote; the tests of `run-controller/test` empty every table instead, and refuse a database that a running `run-controller` uses.
+A test deletes only the rows it wrote.
+The tests of `run-controller/test` count rows and pass over every tenant, so each of them requires empty tables, which makes every row written until it ends its own.
+The package refuses a database that holds rows or that a running `run-controller` uses, says why, and deletes nothing in it.
+A test run that is killed can leave its rows behind: `make test-deps-down` deletes the databases of the checkout, and the next `make test-go` starts new ones.
 
 ## Ports
 
