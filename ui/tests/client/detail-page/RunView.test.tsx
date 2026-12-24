@@ -19,6 +19,7 @@ function renderRunView(overrides: Partial<React.ComponentProps<typeof RunView>> 
   const props: React.ComponentProps<typeof RunView> = {
     state: 'ready',
     selectedRunId: null,
+    run: null,
     tasks: [task],
     attemptsByTask: new Map(),
     activeGraph: graph,

@@ -175,9 +175,54 @@ describe('the mock of the ui API', () => {
     const tasks = await request(app).get(`/api/runs/${runId}/tasks?limit=200&offset=0`);
     expect(tasks.body.total_count).toBe(46);
     const counts = tasks.body.tasks.reduce((acc: Record<string, number>, t: any) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }), {});
-    expect(counts).toEqual({ succeeded: 18, running: 3, pending: 25 });
+    expect(counts).toEqual({ succeeded: 18, running: 2, queued: 1, pending: 25 });
     const attempts = await request(app).get(`/api/runs/${runId}/attempts?limit=200&offset=0`);
     expect(attempts.body.attempts.filter((a: any) => a.failure_reason === 'oom_killed')).toHaveLength(1);
+  });
+
+  // The stages of an attempt, each with its state unless it ended.
+  const stagesOf = (a: any): string[] =>
+    a.telemetry.stages.map((s: any) => (s.state === 'ended' ? s.stage : `${s.stage} ${s.state}`));
+  const BEFORE_RUNTIME = ['continuo_wait', 'kubernetes_wait', 'kubernetes_start'];
+
+  it('serves where the time of each attempt of the live run went, in every case the page draws', async () => {
+    const runId = await runIdOf('hourly');
+    const { attempts } = (await request(app).get(`/api/runs/${runId}/attempts?limit=200&offset=0`)).body;
+    const taskOf = (reason: string) => {
+      const { task_id } = attempts.find((a: any) => a.failure_reason === reason);
+      return attempts.filter((a: any) => a.task_id === task_id);
+    };
+    expect(taskOf('oom_killed').map(stagesOf)).toEqual([
+      ['continuo_lease_wait', ...BEFORE_RUNTIME, 'runtime', 'continuo_end'],
+      [...BEFORE_RUNTIME, 'runtime current'],
+    ]);
+    expect(taskOf('node_lost').map(stagesOf)).toEqual([
+      ['continuo_lease_wait', ...BEFORE_RUNTIME, 'runtime unknown', 'continuo_end unknown'],
+      [...BEFORE_RUNTIME, 'runtime current'],
+    ]);
+    expect(attempts.filter((a: any) => a.status === 'queued').map(stagesOf)).toEqual([
+      ['continuo_lease_wait', 'continuo_wait', 'kubernetes_wait current'],
+    ]);
+    // The stages add up to the whole time, unless one of them is unknown.
+    for (const { telemetry } of attempts) {
+      const known = telemetry.stages.reduce((sum: number, s: any) => sum + (s.milliseconds ?? 0), 0);
+      if (telemetry.stages.every((s: any) => s.state !== 'unknown')) expect(telemetry.whole_milliseconds).toBe(known);
+      else expect(telemetry.whole_milliseconds).toBeGreaterThanOrEqual(known);
+      // run-controller names a pod once it has a machine, and both together.
+      if (telemetry.stages.some((s: any) => s.stage === 'kubernetes_start')) {
+        expect(telemetry.pod_name).toMatch(/^[a-z0-9-]+$/);
+        expect(telemetry.machine_name).toMatch(/^worker-\d$/);
+      } else expect(telemetry).toMatchObject({ pod_name: null, machine_name: null });
+    }
+  });
+
+  it("serves a node's history with the attempts of each task, of the oldest ones no more than their runtime", async () => {
+    const { tasks } = (await request(app).get('/api/nodes/crm/analytics/accounts_clean/runs')).body;
+    expect(tasks.map((t: any) => t.attempts.map(stagesOf))).toEqual([
+      [['continuo_lease_wait', ...BEFORE_RUNTIME, 'runtime', 'continuo_end']],
+      [['continuo_lease_wait unknown', ...BEFORE_RUNTIME.map((stage) => `${stage} unknown`), 'runtime', 'continuo_end']],
+    ]);
+    expect(tasks[1].attempts[0].telemetry).toMatchObject({ pod_name: null, machine_name: null });
   });
 
   it('answers the empty reads of a schedule that never ran', async () => {

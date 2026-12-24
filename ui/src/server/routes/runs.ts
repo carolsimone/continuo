@@ -5,6 +5,7 @@ import { executionOrderEdges } from './graph-edges';
 import { sendGrpcError } from './grpc-status';
 import { parseLimit, parseOffset } from './paging';
 import { requireRequestId } from './request-id';
+import { toTaskAttempt } from './task-attempt';
 import { toISO } from './timestamp';
 
 // RELEASE_MOVED_MESSAGE is the exact text run-controller's StartRebase refuses with
@@ -68,32 +69,6 @@ function toRun(r: any) {
     cancelled_at: toISO(r.cancelled_at),
     cancelled_by: r.cancelled_by || null,
     cancellation_reason: r.cancellation_reason || null,
-  };
-}
-
-// toDependentsCheck maps an attempt's DependentsCheckFindings onto the HTTP
-// response, field by field; an attempt that ran no dependents check has none (null).
-function toDependentsCheck(p: any) {
-  if (!p) return null;
-  return {
-    drop_semantics: p.drop_semantics,
-    completeness: p.completeness,
-    checked: Boolean(p.checked),
-    dependents: (p.dependents ?? []).map((d: any) => ({
-      schema: d.schema,
-      name: d.name,
-      kind: d.kind,
-      owner: d.owner,
-      depth: Number(d.depth ?? 0),
-      allowed: Boolean(d.allowed),
-    })),
-    drops: (p.drops ?? []).map((d: any) => ({
-      schema: d.schema,
-      name: d.name,
-      kind: d.kind,
-      outcome: d.outcome,
-      error: d.error,
-    })),
   };
 }
 
@@ -199,9 +174,9 @@ export function createRunsRouter(client: GrpcClient) {
 
   // GET /api/runs/:id/attempts?task_id=&limit=&offset= — one page of a run's
   // task attempts in (task_id, attempt) order, or of one task's when task_id
-  // is set. The max of 200 is run-controller's own page cap, so the page size requested
-  // is the page size returned. run-controller sends "" and 0 for a value it does not
-  // have; those cross this route as null.
+  // is set, each with where its time went (telemetry). The max of 200 is
+  // run-controller's own page cap, so the page size requested is the page size
+  // returned.
   router.get('/:id/attempts', (req, res) => {
     client.listRunAttempts(
       {
@@ -214,24 +189,7 @@ export function createRunsRouter(client: GrpcClient) {
         if (err) {
           return sendGrpcError(res, err);
         }
-        const attempts = (response.attempts || []).map((a: any) => ({
-          task_id: a.task_id,
-          attempt: Number(a.attempt ?? 0),
-          job_name: a.job_name,
-          status: a.status,
-          failure_class: a.failure_class || null,
-          failure_reason: a.failure_reason || null,
-          dispatched_at: toISO(a.dispatched_at),
-          queued_at: toISO(a.queued_at),
-          started_at: toISO(a.started_at),
-          finished_at: toISO(a.finished_at),
-          execution_seconds: a.execution_seconds || null,
-          error_message: a.error_message || null,
-          log_s3_key: a.log_s3_key || null,
-          run_results_uri: a.run_results_uri || null,
-          dependents_check: toDependentsCheck(a.dependents_check),
-        }));
-        res.json({ total_count: Number(response.total_count ?? 0), attempts });
+        res.json({ total_count: Number(response.total_count ?? 0), attempts: (response.attempts || []).map(toTaskAttempt) });
       }
     );
   });

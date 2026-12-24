@@ -3,6 +3,8 @@ import type { Task, TaskAttempt, GraphEdge } from './types';
 import { groupTasksByProject, type ProjectGroup } from './NodesPanel';
 import { latestAttempt, taskNodeId } from './detail-page-helpers';
 import NodeTableBody from './NodeTableBody';
+import SystemsLegend from './attempt-stages/SystemsLegend';
+import { splitTime } from './attempt-stages/stages';
 
 interface Props {
   tasks: Task[];
@@ -52,8 +54,10 @@ export default function RunNodeTable({
   // its badge counts both — the number matches what clicking it shows.
   const failedCount = tasks.filter((t) => t.status === 'failed' || t.status === 'skipped').length;
 
+  const time = splitTime([...attemptsByTask.values()].flat());
+
   return (
-    <div>
+    <div className="run-node-table">
       <div className="run-filters">
         <button
           className={`rf-btn${filter === 'all' ? ' on' : ''}`}
@@ -73,6 +77,7 @@ export default function RunNodeTable({
         >
           Failed {failedCount}
         </button>
+        {time && <div className="run-filters__legend">Time: <SystemsLegend split={time} /></div>}
         <input
           className="run-search"
           placeholder="Filter nodes…"
@@ -80,15 +85,17 @@ export default function RunNodeTable({
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
-      <NodeTableBody
-        groups={groups}
-        attemptsByTask={attemptsByTask}
-        edges={edges}
-        startedAt={startedAt}
-        forceExpanded={isFiltering}
-        expandedProjects={expandedProjects}
-        onProjectToggle={onProjectToggle}
-      />
+      <div className="run-table-wrap">
+        <NodeTableBody
+          groups={groups}
+          attemptsByTask={attemptsByTask}
+          edges={edges}
+          startedAt={startedAt}
+          forceExpanded={isFiltering}
+          expandedProjects={expandedProjects}
+          onProjectToggle={onProjectToggle}
+        />
+      </div>
     </div>
   );
 }

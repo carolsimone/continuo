@@ -384,16 +384,24 @@ func TestListNodeTasks_CarriesTheOutageAndTheBlockingObjects(t *testing.T) {
 	assert.Nil(t, foreign.Outage, "another tenant's outage is not read")
 }
 
-func TestListNodeTasks_MapsRunStatus(t *testing.T) {
+// A node's task is mapped with its run and, in its own fields, what its latest
+// attempt says.
+func TestListNodeTasks_MapsTheTaskAndItsLatestAttempt(t *testing.T) {
 	store := newStore()
 	runID, taskID, holder := uuid.New(), uuid.New(), uuid.New()
 	store.nodeTasks = []*projection.NodeRun{{
 		ScheduleID: runID, ScheduleName: "daily", Kind: "cron", TerminalStatus: "failed",
-		TaskID: taskID, TaskStatus: run.TaskStatusFailed, Attempt: 1, ImageTag: "v1",
-		CreatedAt: base, StartedAt: ptr(base.Add(time.Minute)), CompletedAt: ptr(base.Add(2 * time.Minute)),
-		ErrorMessage: ptr("bad"), LogS3Key: ptr("logs"), RunResultsURI: ptr("res"),
-		FailureClass: ptr("task"), FailureReason: ptr("exit_nonzero"), Operation: "run", ContentHash: "abc",
+		TaskID: taskID, TaskStatus: run.TaskStatusFailed, Attempt: 1, ImageTag: "v1", CreatedAt: base, Operation: "run", ContentHash: "abc",
 		WaitReason: run.WaitReasonNodeLease, WaitingSince: ptr(base.Add(time.Second)), WaitingOnRunID: &holder,
+		Attempts: []projection.TaskAttempt{
+			{TaskID: taskID, Status: "failed", DispatchedAt: base, StartedAt: ptr(base.Add(5 * time.Second)), ErrorMessage: ptr("first try")},
+			{
+				TaskID: taskID, Attempt: 1, Status: "failed", DispatchedAt: base,
+				StartedAt: ptr(base.Add(time.Minute)), FinishedAt: ptr(base.Add(2 * time.Minute)),
+				ErrorMessage: ptr("bad"), LogS3Key: ptr("logs"), RunResultsURI: ptr("res"),
+				FailureClass: ptr("task"), FailureReason: ptr("exit_nonzero"),
+			},
+		},
 	}}
 
 	resp, err := newServer(store).ListNodeTasks(ctxOf(tenantA), &runv1.ListNodeTasksRequest{
@@ -424,6 +432,66 @@ func TestListNodeTasks_MapsRunStatus(t *testing.T) {
 	assert.Equal(t, "node_lease", n.GetWaitReason())
 	assert.Equal(t, holder.String(), n.GetWaitingOnRunId())
 	assert.Equal(t, "2026-10-27T08:00:01Z", n.GetWaitingSince())
+}
+
+// A node's task comes with every attempt of it, in attempt order, each the
+// attempt ListRunAttempts returns: its stages and its whole time worked out at
+// the time it is read, so an attempt still going on has the stage it is in now,
+// its pod and its machine. A task with no attempt yet has none.
+func TestListNodeTasks_CarriesEveryAttemptAndWhereItsTimeWent(t *testing.T) {
+	after := func(ms int) *time.Time { return ptr(base.Add(time.Duration(ms) * time.Millisecond)) }
+	store := newStore()
+	store.now = *after(60000)
+	runID, taskID := uuid.New(), uuid.New()
+	attempts := []projection.TaskAttempt{
+		{
+			TaskID: taskID, JobName: "orders", Status: "failed", FailureClass: ptr("resource"), FailureReason: ptr("oom_killed"), ExitCode: ptr(137),
+			DispatchedAt: *after(1500), StartedAt: after(4000), FinishedAt: after(9000), EndRecordedAt: after(9350),
+			Telemetry: &run.AttemptTelemetry{TaskReadyAt: after(0), JobCreatedAt: after(1620), PodHasMachineAt: after(2020),
+				PodName: "orders-x7k2m", MachineName: "machine-1"},
+		},
+		{
+			TaskID: taskID, Attempt: 1, JobName: "orders-r1", Status: "running", DispatchedAt: *after(9350), StartedAt: after(12000),
+			Telemetry: &run.AttemptTelemetry{JobCreatedAt: after(9500), PodHasMachineAt: after(9900),
+				PodName: "orders-r1-b9q4z", MachineName: "machine-2"},
+		},
+	}
+	store.putAttempts(tenantA, runID, attempts...)
+	store.nodeTasks = []*projection.NodeRun{
+		{ScheduleID: uuid.New(), TaskID: uuid.New(), CreatedAt: base},
+		{ScheduleID: runID, TaskID: taskID, CreatedAt: base, Attempts: attempts},
+	}
+	srv := newServer(store)
+
+	resp, err := srv.ListNodeTasks(ctxOf(tenantA), &runv1.ListNodeTasksRequest{ProjectName: "svc", SchemaName: "sch", TableName: "orders"})
+
+	require.NoError(t, err)
+	require.Len(t, resp.GetTasks(), 2)
+	assert.Empty(t, resp.GetTasks()[0].GetAttempts())
+	got := resp.GetTasks()[1].GetAttempts()
+	require.Len(t, got, 2)
+	assert.Equal(t, "oom_killed", got[0].GetFailureReason())
+	assert.Equal(t, int64(9350), got[0].GetTelemetry().GetWholeMilliseconds())
+	assert.Equal(t, "orders-x7k2m", got[0].GetTelemetry().GetPodName())
+	want := &runv1.AttemptTelemetry{
+		Stages: []*runv1.AttemptStage{
+			{Stage: "continuo_wait", State: "ended", Milliseconds: 150},
+			{Stage: "kubernetes_wait", State: "ended", Milliseconds: 400},
+			{Stage: "kubernetes_start", State: "ended", Milliseconds: 2100},
+			{Stage: "runtime", State: "current", Milliseconds: 48000},
+		},
+		WholeMilliseconds: 50650,
+		JobCreatedAt:      timestamppb.New(*after(9500)), PodHasMachineAt: timestamppb.New(*after(9900)),
+		PodName: "orders-r1-b9q4z", MachineName: "machine-2",
+	}
+	assert.True(t, proto.Equal(want, got[1].GetTelemetry()), "want %v, got %v", want, got[1].GetTelemetry())
+
+	ofRun, err := srv.ListRunAttempts(ctxOf(tenantA), &runv1.ListRunAttemptsRequest{RunId: runID.String()})
+	require.NoError(t, err)
+	require.Len(t, ofRun.GetAttempts(), 2)
+	for i, a := range ofRun.GetAttempts() {
+		assert.True(t, proto.Equal(a, got[i]), "attempt %d: a run's attempts read %v, the node's history %v", i, a, got[i])
+	}
 }
 
 // A node read refuses an operation the operation vocabulary does not declare.

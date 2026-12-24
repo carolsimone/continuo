@@ -1605,7 +1605,7 @@ a.release-author:hover { text-decoration: underline; }
 .contract-panel .detail-card > .info-strip { margin: 12px 16px; }
 
 /* A wide table scrolls inside its card instead of widening the page. */
-.contract-table-wrap { overflow-x: auto; }
+.contract-table-wrap, .history-table-wrap { overflow-x: auto; }
 .contract-table-wrap .pill-sm + .pill-sm { margin-left: 6px; }
 
 /* A release link reads like the links of the provenance line. */
@@ -1642,9 +1642,11 @@ a.release-author:hover { text-decoration: underline; }
 
 .section-header__main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
+.section-header__main .systems-legend { margin-left: auto; }
 
 .section-header__title {
   font-size: 11px;
@@ -1875,12 +1877,14 @@ a.release-author:hover { text-decoration: underline; }
 .remediation-tries__table tbody tr.nodes-row--static:hover, .run-attempts__table tbody tr.nodes-row--static:hover { background: transparent; }
 .remediation-tries__table tbody td, .run-attempts__table tbody td { padding: 7px 12px; }
 /* The try's name, confidence and source are short: keep them shoulder to
-   shoulder on one line and give the status column the remaining width. A
+   shoulder on one line and give the status column the remaining width. An
+   attempt's cells are short too: its Time column shares the remaining width with
+   the last one, so that the time stands beside its bar where there is room. A
    colspan cell — the release-check sub-row, the detail card — wraps as
    normal text, so a long rationale or file path never widens the table. */
 .remediation-tries__table td:not([colspan]), .run-attempts__table td:not([colspan]) { white-space: nowrap; }
-.remediation-tries__table th:not(:last-child), .run-attempts__table th:not(:last-child),
-.remediation-tries__table td:not(:last-child):not([colspan]), .run-attempts__table td:not(:last-child):not([colspan]) { width: 1%; }
+.remediation-tries__table th:not(:last-child), .run-attempts__table th:not(:last-child):not(.attempt-time),
+.remediation-tries__table td:not(:last-child):not([colspan]), .run-attempts__table td:not(:last-child):not([colspan]):not(.attempt-time) { width: 1%; }
 
 /* Sub-row lines: one compact labelled line per entry beneath its row (a
    try's release checks, a seed load's outside objects). */
@@ -2029,7 +2033,127 @@ a.release-author:hover { text-decoration: underline; }
 .rf-btn { font-size: 12.5px; padding: 6px 12px; border-radius: 8px; border: 1px solid #e6e9ee; background: #fff; color: #565c66; cursor: pointer; }
 .rf-btn.on { background: #4f46e5; border-color: #4f46e5; color: #fff; }
 .rf-btn.fail.on { background: #dc2626; border-color: #dc2626; }
+.run-filters__legend { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 11.5px; color: #475569; }
 .run-search { margin-left: auto; font-size: 12.5px; border: 1px solid #e6e9ee; border-radius: 8px; padding: 7px 11px; min-width: 170px; }
+.run-filters__legend + .run-search { margin-left: 0; }
+/* The table's head sticks to the page. Only where the page is too narrow for the
+   table does it scroll sideways in a box of its own, which its head then sticks to. */
+.run-node-table { container-type: inline-size; }
+@container (max-width: 1000px) { .run-table-wrap { overflow-x: auto; } }
+
+/* ---- Where an attempt's time went ----
+   One colour per system, in the order a bar draws them: continuo, Kubernetes, the
+   node's runtime. The time each took always stands beside its colour as text, because
+   the orange and the green are light on white. Unknown time is hollow, as a pending
+   node is. */
+.stage-part--continuo   { background: #257de0; }
+.stage-part--kubernetes { background: #f47230; }
+.stage-part--runtime    { background: #00b894; }
+.stage-part--unknown    { background: transparent; box-shadow: inset 0 0 0 1.5px #94a3b8; }
+/* The part that goes on pulses, as the running segment of a run's status bar does. */
+.stage-part--current { animation: rp-pulse 2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .stage-part--current { animation: none; } }
+
+/* A bar fills its share of the track it stands in, and is never narrower than its
+   parts, each of which stays visible however short it is. */
+.stage-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  min-width: min-content;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.stage-part { flex: 0 1 0; min-width: 3px; }
+/* Hollow parts keep their outline whole at the bar's rounded ends. */
+.stage-part.stage-part--unknown { min-width: 8px; border-radius: 2px; }
+.stage-part.stage-part--unknown:first-child { border-radius: 4px 2px 2px 4px; }
+.stage-part.stage-part--unknown:last-child { border-radius: 2px 4px 4px 2px; }
+.stage-part.stage-part--unknown:only-child { border-radius: 4px; }
+
+.system-swatch { flex: none; width: 14px; height: 8px; border-radius: 2px; }
+.system-name { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.system-name b { font-weight: 600; color: #1a1a1a; }
+.systems-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 11.5px; color: #475569; }
+.nodes-table thead th.system-head { text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.system-head .system-swatch { width: 12px; height: 7px; }
+
+/* A Time cell: the bar on a track of one width in every row, so that bars compare,
+   and the whole time in words, which go under the bar where the column is narrow. The
+   words are never narrower than a time of some hours, so that a short time goes under
+   its bar where the longer ones beside it do. */
+.time-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.time-cell__track { flex: none; width: 150px; }
+.time-cell__text { min-width: 80px; font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
+.time-cell__text b { font-weight: 600; color: #334155; white-space: nowrap; }
+
+/* The node time of a run, under the counts of its status bar. */
+.node-time {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #f1f5f9;
+}
+.node-time__what { font-size: 13px; color: #374151; }
+.node-time__what b { font-weight: 600; color: #1a1a1a; }
+.node-time .stage-bar { height: 12px; }
+.node-time .systems-legend { gap: 6px 16px; font-size: 12.5px; color: #334155; }
+.node-time__note { margin: 0; font-size: 12px; color: #64748b; }
+
+/* An attempt's row opens and closes its Stages card beneath it. */
+.attempt-row .remediation-chevron { width: 12px; margin-right: 6px; text-align: center; }
+.run-attempts__table tbody tr.attempt-row--open,
+.run-attempts__table tbody tr.attempt-row--open:hover { background: #eef2f7; }
+
+/* The Stages card: one line per stage, on the time axis of the whole attempt. The
+   lines share the card's columns, so every name, time and bar starts at the same x. */
+.stages-card {
+  margin: 4px 6px 6px 18px;
+  padding: 12px 16px 14px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+.stages-card__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.stages-card__head .systems-legend { margin-left: auto; }
+.stages-card__what { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
+.stages-grid { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); column-gap: 12px; }
+.stages-axis, .stages-list, .stage-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.stages-axis { height: 18px; font-size: 10.5px; color: #64748b; }
+.stages-axis__time { text-align: right; }
+.stages-axis__ticks { position: relative; }
+.stages-axis__tick { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.stages-axis__tick--start { transform: none; }
+.stages-axis__tick--end { transform: translateX(-100%); }
+.stages-list { margin: 0; padding: 0; list-style: none; }
+.stage-row { align-items: center; height: 24px; font-size: 12px; color: #334155; }
+.stage-row--current { background: #f5f3ff; font-weight: 600; }
+.stage-row__name, .stage-row__time { white-space: nowrap; }
+.stage-row__mark { color: #64748b; }
+.stage-row__time { text-align: right; color: #1e293b; font-variant-numeric: tabular-nums; }
+/* The track draws the axis's grid lines: StagesCard sets how far apart they are. */
+.stage-row__track {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  background-image: linear-gradient(to right, #eef2f6 1px, transparent 1px);
+  font-size: 11.5px;
+  color: #64748b;
+}
+.stage-row__bar { flex: none; height: 10px; min-width: 3px; border-radius: 4px; }
+.stages-card__note { margin: 8px 0 0; font-size: 12px; color: #64748b; }
+.stages-card__where {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
+  font-size: 12px;
+  color: #64748b;
+}
+.stages-card__where code { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 11.5px; color: #334155; }
+.stages-card__sep { color: #cbd5e1; }
 
 /* ---- Run swimlane (status graph: lane = project, column = dependency depth) ----
    The lane/node grid itself is laid out with inline styles from

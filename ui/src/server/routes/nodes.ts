@@ -7,6 +7,7 @@ import { requireRequestId } from './request-id';
 import { parseLimit, parseOffset } from './paging';
 import { operationFromWire } from '../shared/operation';
 import { parseNodeOperation, parseNodeRunOperation } from './operation';
+import { toTaskAttempt } from './task-attempt';
 import { type NodeType } from '../generated/vocabulary.gen';
 
 const PYTHON_CSV: NodeType = 'python-csv';
@@ -126,7 +127,9 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
     });
   });
 
-  // GET /api/nodes/:project/:schema/:table/runs — last 50 raw runs on this node
+  // GET /api/nodes/:project/:schema/:table/runs — the node's last 50 tasks,
+  // newest run first, each with its attempts as GET /api/runs/:id/attempts
+  // returns them
   router.get('/:project/:schema/:table/runs', (req, res) => {
     const operation = parseNodeOperation(req.query.operation);
     if (operation === null) return res.status(400).json({ error: 'invalid operation' });
@@ -159,6 +162,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
           run_results_uri:  r.run_results_uri || null,
           operation:        operationFromWire(r.operation),
           blocking_objects: r.blocking_objects ?? [],
+          attempts:         (r.attempts ?? []).map(toTaskAttempt),
         }));
         const outage = response.outage
           ? {

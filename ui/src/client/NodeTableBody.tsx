@@ -1,29 +1,32 @@
 import { Fragment, useRef, useState, type MutableRefObject } from 'react';
-import type { Task, TaskAttempt, GraphEdge, DependentsCheck } from './types';
-import type { AttemptStatus } from '../server/generated/vocabulary.gen';
+import type { Task, TaskAttempt, GraphEdge } from './types';
 import type { ProjectGroup } from './NodesPanel';
 import { intraProjectOrder } from './run-graph-helpers';
 import { UNKNOWN_PROJECT_ACCENT } from './project-helpers';
 import {
-  attemptClassReason,
-  attemptPillClass,
-  attemptWaitSeconds,
-  formatAttemptSeconds,
+  isLiveAttempt,
   latestAttempt,
   leaseWaitOf,
   taskNodeId,
   taskPillClass,
   taskStatusTitle,
 } from './detail-page-helpers';
-import ErrorCell from './ErrorCell';
-import LeaseWaitPill from './LeaseWaitPill';
-import LiveOutputPanel from './live-output/LiveOutputPanel';
 import { attemptLogHref } from './attempt-log';
+import AttemptsTable from './attempt-stages/AttemptsTable';
+import { TaskTime } from './attempt-stages/TimeCell';
+import { longestOf } from './attempt-stages/stages';
+import ErrorCell from './ErrorCell';
+import { expandableRow, toggled } from './expandable-row';
+import LeaseWaitPill from './LeaseWaitPill';
+import LogLink from './LogLink';
+
+const COLUMNS = 8;
 
 interface Props {
   groups: ProjectGroup[];
-  // Each task's attempts in attempt order. A row's Error, Started, Completed
-  // and Logs cells read the task's highest-numbered attempt.
+  // Each task's attempts in attempt order. A row's Time cell adds them all up,
+  // on the scale of the longest task here; its Error, Started, Completed and Logs
+  // cells read the task's highest-numbered attempt.
   attemptsByTask: Map<string, TaskAttempt[]>;
   // Run graph edges and each node's started_at, used to order a group's rows
   // by intraProjectOrder. An empty edges array carries no dependency
@@ -71,13 +74,8 @@ export default function NodeTableBody({
   const fallbackGroupRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
   const rowRefMap = rowRefs ?? fallbackRowRefs;
   const groupRefMap = groupRefs ?? fallbackGroupRefs;
-  const [openTasks, setOpenTasks] = useState<Set<string>>(new Set());
-  const toggleTask = (taskId: string) => setOpenTasks(prev => {
-    const next = new Set(prev);
-    if (next.has(taskId)) next.delete(taskId);
-    else next.add(taskId);
-    return next;
-  });
+  const [openTasks, setOpenTasks] = useState<ReadonlySet<string>>(new Set());
+  const longest = longestOf(attemptsByTask.values());
 
   // Node rows select a node only when a caller wires row selection
   // (NodesPanel). A caller that omits onNodeSelect (RunNodeTable) gets rows
@@ -94,6 +92,7 @@ export default function NodeTableBody({
           <th>Node</th>
           <th>Status</th>
           <th>Attempt</th>
+          <th>Time</th>
           <th>Error</th>
           <th>Started</th>
           <th>Completed</th>
@@ -125,7 +124,7 @@ export default function NodeTableBody({
                   }
                 }}
               >
-                <td colSpan={7}>
+                <td colSpan={COLUMNS}>
                   <div className="nodes-group-header">
                     <span className="nodes-group-chevron">{isExpanded ? '▾' : '▸'}</span>
                     <span
@@ -169,18 +168,7 @@ export default function NodeTableBody({
                     },
                   }
                   : expandable
-                    ? {
-                      onClick: () => toggleTask(task.task_id),
-                      tabIndex: 0,
-                      role: 'button',
-                      'aria-expanded': isOpen,
-                      onKeyDown: (e: React.KeyboardEvent) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          toggleTask(task.task_id);
-                        }
-                      },
-                    }
+                    ? expandableRow(isOpen, () => setOpenTasks(prev => toggled(prev, task.task_id)))
                     : {};
 
                 const nameBlock = (
@@ -224,6 +212,7 @@ export default function NodeTableBody({
                             : `${task.attempt + 1}`}
                         </span>
                       </td>
+                      <td><TaskTime attempts={attempts} longest={longest} /></td>
                       <td>
                         {latest?.error_message
                           ? <ErrorCell message={latest.error_message} />
@@ -239,17 +228,13 @@ export default function NodeTableBody({
                           ? <span className="nodes-ts">{new Date(latest.finished_at).toLocaleTimeString()}</span>
                           : <span className="nodes-ts nodes-ts--dim">—</span>}
                       </td>
-                      <td>
-                        {latest && attemptLogHref(latest, !LIVE_ATTEMPT_STATUSES.has(latest.status))
-                          ? <LogLink attempt={latest} label="logs" />
-                          : <span className="nodes-dash">—</span>}
-                      </td>
+                      <td><LogLink href={latest && attemptLogHref(latest, !isLiveAttempt(latest))} label="logs" /></td>
                     </tr>
                     {isOpen && (
                       <tr className="remediation-group__body nodes-row--static">
-                        <td colSpan={7}>
+                        <td colSpan={COLUMNS}>
                           <div className="run-attempts">
-                            <AttemptRows attempts={attempts} />
+                            <AttemptsTable attempts={attempts} liveOutput />
                           </div>
                         </td>
                       </tr>
@@ -262,117 +247,5 @@ export default function NodeTableBody({
         })}
       </tbody>
     </table>
-  );
-}
-
-// LogLink opens an attempt's log: continuo's copy of a failed attempt's log,
-// or, for one continuo keeps no copy of, the full log the worker reads from
-// the customer's bucket (attemptLogHref).
-function LogLink({ attempt, label }: { attempt: TaskAttempt; label: string }) {
-  return (
-    <a
-      href={attemptLogHref(attempt, !LIVE_ATTEMPT_STATUSES.has(attempt.status)) ?? undefined}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="nodes-log-link"
-      onClick={e => e.stopPropagation()}
-      onKeyDown={e => e.stopPropagation()}
-    >
-      {label}
-    </a>
-  );
-}
-
-// LIVE_ATTEMPT_STATUSES are the statuses of an attempt that has not ended,
-// whose output its row shows live.
-const LIVE_ATTEMPT_STATUSES = new Set<AttemptStatus>(['dispatched', 'queued', 'running']);
-
-// AttemptRows lists every attempt of one task, in attempt order, inside the
-// task row's expansion block.
-function AttemptRows({ attempts }: { attempts: TaskAttempt[] }) {
-  return (
-    <table className="nodes-table run-attempts__table">
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>Status</th>
-          <th>Class · reason</th>
-          <th>Wait</th>
-          <th>Run time</th>
-          <th>Log</th>
-        </tr>
-      </thead>
-      <tbody>
-        {attempts.map(a => {
-          const classReason = attemptClassReason(a);
-          return (
-            <Fragment key={a.attempt}>
-              <tr className="nodes-row--static">
-                <td className="nodes-attempt">{a.attempt + 1}</td>
-                <td><span className={`pill-sm ${attemptPillClass(a.status)}`}>{a.status}</span></td>
-                <td>
-                  {classReason === '—'
-                    ? <span className="nodes-dash">—</span>
-                    : <span className="nodes-reason">{classReason}</span>}
-                </td>
-                <td><span className="nodes-ts">{formatAttemptSeconds(attemptWaitSeconds(a))}</span></td>
-                <td><span className="nodes-ts">{formatAttemptSeconds(a.execution_seconds)}</span></td>
-                <td>
-                  {attemptLogHref(a, !LIVE_ATTEMPT_STATUSES.has(a.status))
-                    ? <LogLink attempt={a} label="open log ↗" />
-                    : <span className="nodes-dash">—</span>}
-                </td>
-              </tr>
-              <DependentsCheckFindings dependentsCheck={a.dependents_check} />
-              {LIVE_ATTEMPT_STATUSES.has(a.status) && (
-                <tr className="nodes-row--static">
-                  <td colSpan={6}>
-                    <LiveOutputPanel key={`${a.task_id}/${a.attempt}`} taskId={a.task_id} attempt={a.attempt} />
-                  </td>
-                </tr>
-              )}
-            </Fragment>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-}
-
-// DependentsCheckFindings is the sub-row under a seed attempt that lists what its
-// dependents check found wrong: each dependant outside the set the load may drop and
-// each acknowledged object the drop after the load could not remove. It renders
-// nothing when there is neither.
-function DependentsCheckFindings({ dependentsCheck }: { dependentsCheck: DependentsCheck | null | undefined }) {
-  const outside = (dependentsCheck?.dependents ?? []).filter(d => !d.allowed);
-  const failed = (dependentsCheck?.drops ?? []).filter(d => d.outcome === 'failed');
-  if (outside.length === 0 && failed.length === 0) return null;
-  return (
-    <tr className="remediation-subrow nodes-row--static">
-      <td colSpan={6}>
-        <div className="remediation-subrow__lines">
-          {outside.length > 0 && (
-            <>
-              <span className="remediation-subrow__label">outside objects</span>
-              {outside.map(d => (
-                <div className="remediation-subrow__line" key={`${d.schema}.${d.name}`}>
-                  {`${d.schema}.${d.name} (${d.kind}${d.owner ? `, owner ${d.owner}` : ''})`}
-                </div>
-              ))}
-            </>
-          )}
-          {failed.length > 0 && (
-            <>
-              <span className="remediation-subrow__label">not dropped</span>
-              {failed.map(d => (
-                <div className="remediation-subrow__line" key={`${d.schema}.${d.name}`}>
-                  {`${d.schema}.${d.name}: ${d.error}`}
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-      </td>
-    </tr>
   );
 }

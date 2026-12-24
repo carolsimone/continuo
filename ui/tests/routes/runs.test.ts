@@ -306,7 +306,7 @@ describe('routes/runs: GET /:id/attempts', () => {
         execution_seconds: 19.5, error_message: 'boom',
         log_s3_key: 'logs/task-attempts/svc/sc/tbl/task-1-1.log',
         run_results_uri: 'run-results/task-attempts/svc/sc/tbl/task-1-1.json',
-        dependents_check: null,
+        dependents_check: null, telemetry: null,
       },
       {
         // Empty strings and a zero run time are run-controller's "not set": they cross
@@ -315,7 +315,7 @@ describe('routes/runs: GET /:id/attempts', () => {
         failure_class: null, failure_reason: null,
         dispatched_at: '2026-01-01T10:00:00.000Z', queued_at: null, started_at: null, finished_at: null,
         execution_seconds: null, error_message: null, log_s3_key: null, run_results_uri: null,
-        dependents_check: null,
+        dependents_check: null, telemetry: null,
       },
     ]);
   });

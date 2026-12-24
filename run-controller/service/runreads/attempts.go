@@ -51,13 +51,17 @@ func (a *Attempts) ListRunAttempts(ctx context.Context, tenantID string, runID u
 	if err != nil {
 		return nil, 0, err
 	}
-	now := a.clock.Now()
+	return withStages(stored, a.clock.Now()), total, nil
+}
+
+// withStages is each stored attempt with where its time went, read at now.
+func withStages(stored []projection.TaskAttempt, now time.Time) []Attempt {
 	out := make([]Attempt, len(stored))
 	for i, s := range stored {
 		out[i].TaskAttempt = s
 		out[i].Stages, out[i].Whole = stages.Of(momentsOf(s), now)
 	}
-	return out, total, nil
+	return out
 }
 
 // momentsOf is when the parts of a happened, as far as run-controller was told.

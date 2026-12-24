@@ -4,7 +4,9 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
-import type { NodeDetailFrom } from '../../src/client/types';
+import type { NodeDetailFrom, TaskAttempt } from '../../src/client/types';
+import { anAttempt, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, LEASE_WAIT_UNKNOWN } from './fixtures/attempt-telemetry';
+import { cellsOf, marksOf } from './fixtures/table';
 
 const mockFetch = vi.fn();
 beforeEach(() => {
@@ -74,7 +76,7 @@ async function confirmFullRefresh() {
   await userEvent.click(button);
 }
 
-const mkRun = (over: Partial<{ run_id: string; task_id: string; kind: string; task_status: string; created_at: string; started_at: string | null; completed_at: string | null; error_message: string | null; failure_class: string | null; failure_reason: string | null }>) => ({
+const mkRun = (over: Partial<{ run_id: string; task_id: string; kind: string; task_status: string; attempt: number; created_at: string; started_at: string | null; completed_at: string | null; error_message: string | null; failure_class: string | null; failure_reason: string | null; attempts: TaskAttempt[] }>) => ({
   run_id: 'r1', schedule_name: 'daily', kind: 'cron',
   run_status: 'succeeded', task_id: 't1',
   task_status: 'succeeded', attempt: 0, failure_class: null, failure_reason: null,
@@ -357,7 +359,7 @@ describe('NodeDetailPage — section-header alignment', () => {
     });
   });
 
-  it('shows the median of the last 10 runs, which one very slow run does not move, and p95', async () => {
+  it('shows the median runtime of the last 10 runs, which one very slow run does not move, and p95', async () => {
     const took = (i: number, sec: number) => mkRun({
       run_id: `r${i}`, task_id: `t${i}`, task_status: 'succeeded',
       created_at: `2026-05-10T10:0${i}:00Z`, started_at: `2026-05-10T10:0${i}:00Z`,
@@ -367,7 +369,7 @@ describe('NodeDetailPage — section-header alignment', () => {
     renderPage();
     await waitFor(() => {
       expect(document.querySelector('.section-header__sub')?.textContent)
-        .toContain('median 10s (last 10 runs) · p95 1m 26s');
+        .toContain('runtime median 10s (last 10 runs) · p95 1m 26s');
     });
   });
 
@@ -1539,6 +1541,139 @@ describe('NodeDetailPage — request id', () => {
     await waitFor(() => expect(ids).toHaveLength(2));
     expect(ids[1]).toMatch(UUID);
     expect(ids[1]).not.toBe(ids[0]);
+  });
+});
+
+describe("NodeDetailPage — where the time of each attempt went", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  function serve(...tasks: ReturnType<typeof mkRun>[]) {
+    mockFetch.mockImplementation((input: RequestInfo | URL) =>
+      jsonResp(String(input).includes('/runs?') ? { tasks } : {}));
+  }
+  const rowOf = async (kind: string) => (await screen.findByText(kind)).closest('tr')!;
+  const failedAttempt = anAttempt({ status: 'failed', telemetry: EVERY_STAGE_KNOWN });
+  const startingAttempt = anAttempt({ attempt: 1, status: 'queued', telemetry: IN_KUBERNETES_START });
+
+  it('has a column for the time a task took and one for the part of each system', async () => {
+    serve(mkRun({ attempts: [anAttempt({ telemetry: EVERY_STAGE_KNOWN })] }));
+    renderPage();
+    const row = await rowOf('Cron run');
+    expect(screen.getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
+      'Run created', 'Kind', 'Status', 'Attempt', 'Time', 'continuo', 'Kubernetes', 'runtime (no breakdown)',
+      'Image tag', 'Logs',
+    ]);
+    expect(cellsOf(row).slice(1))
+      .toEqual(['Cron run', 'succeeded', '1', '48.300s', '2.920s', '3.380s', '42.000s', 'v1', 'logs']);
+  });
+
+  it('opens a retried task into every attempt, each with its stages, its pod and its machine', async () => {
+    serve(mkRun({ task_status: 'queued', attempt: 1, attempts: [failedAttempt, startingAttempt] }));
+    const { container } = renderPage();
+    const row = await rowOf('Cron run');
+    // The task's own cells add up both attempts, and say the stage it is in now.
+    expect(cellsOf(row).slice(3, 8))
+      .toEqual(['2', '57.300s so far · in Kubernetes start · 2 attempts', '3.010s', '12.290s', '42.000s']);
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('.run-attempts')).toBeNull();
+
+    fireEvent.click(row);
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    const [first, second] = Array.from(container.querySelectorAll('.attempt-row'));
+    expect(cellsOf(first)).toEqual(['1', 'failed', '—', '48.300s', '2.920s', '3.380s', '42.000s', 'open log ↗']);
+    expect(cellsOf(second))
+      .toEqual(['2', 'queued', '—', '9.000s so far · in Kubernetes start', '90ms', '8.910s', '—', '—']);
+
+    fireEvent.click(first);
+    expect(Array.from(container.querySelectorAll('.stages-card'), (card) => [
+      card.querySelector('.stages-card__what')!.textContent, card.querySelector('.stages-card__where')!.textContent,
+    ])).toEqual([
+      ['attempt 1 · 48.300s', 'pod orders-t1-x7k2m · machine machine-1'],
+      ['attempt 2 · 9.000s so far', 'pod orders-t1-r1-b9q4z · machine machine-2'],
+    ]);
+
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(container.querySelector('.run-attempts')).toBeNull();
+  });
+
+  it('shows the output of a running attempt once, also when its task is open', async () => {
+    serve(mkRun({ task_status: 'queued', attempt: 1, attempts: [failedAttempt, startingAttempt] }));
+    renderPage();
+    fireEvent.click(await rowOf('Cron run'));
+    expect(screen.getAllByText('Live output')).toHaveLength(1);
+  });
+
+  it('draws every bar to the scale of the longest task', async () => {
+    serve(
+      mkRun({ run_id: 'r1', task_id: 't1', kind: 'cron', attempts: [failedAttempt, { ...failedAttempt, attempt: 1 }] }),
+      mkRun({ run_id: 'r2', task_id: 't2', kind: 'manual', attempts: [failedAttempt] }),
+    );
+    renderPage();
+    const widthOf = (row: Element) => row.querySelector<HTMLElement>('.stage-bar')!.style.width;
+    expect(widthOf(await rowOf('Cron run'))).toBe('100%');
+    expect(widthOf(await rowOf('Manual run'))).toBe('50%');
+  });
+
+  it('marks no task as slower than another', async () => {
+    const ran = (id: string, kind: string, milliseconds: number) => mkRun({
+      run_id: id, task_id: id, kind,
+      attempts: [anAttempt({
+        task_id: id,
+        telemetry: {
+          stages: [{ stage: 'runtime', state: 'ended', milliseconds }],
+          whole_milliseconds: milliseconds, pod_name: null, machine_name: null,
+        },
+      })],
+    });
+    serve(ran('slow', 'manual', 6_000_000), ran('quick', 'cron', 60_000));
+    renderPage();
+    const slow = await rowOf('Manual run');
+    expect(cellsOf(slow).slice(4, 8)).toEqual(['1h 40m 0.000s', '—', '—', '1h 40m 0.000s']);
+    expect(marksOf(slow)).toEqual(marksOf(await rowOf('Cron run')));
+  });
+
+  it('says that the lease wait is unknown, and which colour is which', async () => {
+    serve(mkRun({ attempts: [anAttempt({ telemetry: LEASE_WAIT_UNKNOWN })] }));
+    const { container } = renderPage();
+    expect(cellsOf(await rowOf('Cron run')).slice(4, 8))
+      .toEqual(['46.800s + unknown', '1.420s + unknown', '3.380s', '42.000s']);
+    expect(Array.from(container.querySelectorAll('.systems-legend .system-name'), (name) => name.textContent))
+      .toEqual(['continuo', 'Kubernetes', 'runtime (no breakdown)', 'unknown']);
+  });
+
+  it('shows no time, no legend and nothing to open for a task without attempts', async () => {
+    serve(mkRun({ task_status: 'skipped', attempts: [] }));
+    const { container } = renderPage();
+    const row = await rowOf('Cron run');
+    expect(cellsOf(row).slice(3)).toEqual(['1', '—', '—', '—', '—', 'v1', '—']);
+    expect(row.getAttribute('aria-expanded')).toBeNull();
+    expect(container.querySelector('.systems-legend')).toBeNull();
+    fireEvent.click(row);
+    expect(container.querySelector('.run-attempts')).toBeNull();
+  });
+
+  it('does not open a task when its error text or its log is clicked', async () => {
+    serve(mkRun({
+      task_status: 'failed', error_message: 'relation "raw.orders" does not exist',
+      attempts: [{ ...failedAttempt, log_s3_key: 'logs/t1-0.log' }],
+    }));
+    renderPage();
+    const row = await rowOf('Cron run');
+    fireEvent.click(screen.getByRole('button', { name: 'more' }));
+    fireEvent.click(screen.getByRole('link', { name: 'logs' }));
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps a task open when a poll brings its next attempt', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    serve(mkRun({ task_status: 'running', attempts: [failedAttempt] }));
+    const { container } = renderPage();
+    fireEvent.click(await rowOf('Cron run'));
+
+    serve(mkRun({ task_status: 'queued', attempt: 1, attempts: [failedAttempt, startingAttempt] }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+
+    await waitFor(() => expect(container.querySelectorAll('.attempt-row')).toHaveLength(2));
   });
 });
 

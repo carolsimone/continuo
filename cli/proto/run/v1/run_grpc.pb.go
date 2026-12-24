@@ -293,9 +293,10 @@ type RunServiceClient interface {
 	GetRunGraph(ctx context.Context, in *GetRunGraphRequest, opts ...grpc.CallOption) (*GetRunGraphResponse, error)
 	// ListNodeTasks returns the most recent tasks of a node applying operation,
 	// newest run first; the tasks of run (the empty default) include the node's
-	// full refreshes. The identity fields are required; limit is capped
-	// server-side at 50 (0 uses the default of 50). A node with no task returns
-	// no tasks.
+	// full refreshes. Each task comes with every attempt of it and where the time
+	// of each went. The identity fields are required; limit counts tasks and is
+	// capped server-side at 50 (0 uses the default of 50). A node with no task
+	// returns no tasks.
 	// Errors: INVALID_ARGUMENT (project_name, schema_name or table_name is
 	// empty, or operation is not an operation value).
 	ListNodeTasks(ctx context.Context, in *ListNodeTasksRequest, opts ...grpc.CallOption) (*ListNodeTasksResponse, error)
@@ -896,9 +897,10 @@ type RunServiceServer interface {
 	GetRunGraph(context.Context, *GetRunGraphRequest) (*GetRunGraphResponse, error)
 	// ListNodeTasks returns the most recent tasks of a node applying operation,
 	// newest run first; the tasks of run (the empty default) include the node's
-	// full refreshes. The identity fields are required; limit is capped
-	// server-side at 50 (0 uses the default of 50). A node with no task returns
-	// no tasks.
+	// full refreshes. Each task comes with every attempt of it and where the time
+	// of each went. The identity fields are required; limit counts tasks and is
+	// capped server-side at 50 (0 uses the default of 50). A node with no task
+	// returns no tasks.
 	// Errors: INVALID_ARGUMENT (project_name, schema_name or table_name is
 	// empty, or operation is not an operation value).
 	ListNodeTasks(context.Context, *ListNodeTasksRequest) (*ListNodeTasksResponse, error)

@@ -12,7 +12,9 @@ import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import path from 'node:path';
 import type { GraphEdge } from '../src/client/types';
-import { allNodes, MOCK_RELEASE_ID, type MockRun, type MockSchedule, type MockState, type MockTask } from './mock-scenarios';
+import {
+  allNodes, MOCK_RELEASE_ID, type MockAttempt, type MockRun, type MockSchedule, type MockState, type MockTask,
+} from './mock-scenarios';
 import { startMockReleaseController } from './mock-release-controller';
 
 type Handler = grpc.handleUnaryCall<any, any>;
@@ -66,6 +68,29 @@ function tasksOfNode(state: MockState, nodeId: string): { run: MockRun; task: Mo
   return [...state.runs.values()]
     .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
     .flatMap((run) => run.tasks.filter((t) => t.node_id === nodeId).map((task) => ({ run, task })));
+}
+
+// One attempt of a task, as both a run's attempts and a node's history send it.
+function taskAttempt(task: MockTask, a: MockAttempt) {
+  return {
+    task_id: task.task_id,
+    attempt: a.attempt,
+    job_name: jobName(task.node_id),
+    status: a.status,
+    failure_class: a.failure_class,
+    failure_reason: a.failure_reason,
+    exit_code: a.failure_reason === 'exit_code' ? 1 : 0,
+    dispatched_at: timestamp(a.dispatched_at),
+    queued_at: timestamp(a.dispatched_at),
+    started_at: timestamp(a.started_at),
+    finished_at: timestamp(a.finished_at),
+    execution_seconds: a.started_at && a.finished_at ? (a.finished_at.getTime() - a.started_at.getTime()) / 1000 : 0,
+    error_message: a.error_message,
+    log_s3_key: '',
+    run_results_uri: '',
+    dependents_check: null,
+    telemetry: a.telemetry,
+  };
 }
 
 const builtNodes = (s: MockSchedule) => s.graph.nodes.filter((n) => n.node_type !== 'unknown-external' && !n.dormant);
@@ -236,24 +261,8 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
         .filter((t) => !call.request.task_id || t.task_id === call.request.task_id)
         .flatMap((t) => t.attempts.map((a) => ({ task: t, attempt: a })));
       callback(null, {
-        attempts: page(attempts, call.request.page_size, call.request.page_offset, 200).map(({ task, attempt }) => ({
-          task_id: task.task_id,
-          attempt: attempt.attempt,
-          job_name: jobName(task.node_id),
-          status: attempt.status,
-          failure_class: attempt.failure_class,
-          failure_reason: attempt.failure_reason,
-          exit_code: attempt.failure_reason === 'exit_code' ? 1 : 0,
-          dispatched_at: timestamp(attempt.started_at),
-          queued_at: timestamp(attempt.started_at),
-          started_at: timestamp(attempt.started_at),
-          finished_at: timestamp(attempt.finished_at),
-          execution_seconds: attempt.finished_at ? (attempt.finished_at.getTime() - attempt.started_at.getTime()) / 1000 : 0,
-          error_message: attempt.error_message,
-          log_s3_key: '',
-          run_results_uri: '',
-          dependents_check: null,
-        })),
+        attempts: page(attempts, call.request.page_size, call.request.page_offset, 200)
+          .map(({ task, attempt }) => taskAttempt(task, attempt)),
         total_count: attempts.length,
       });
     },
@@ -353,6 +362,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
             waiting_on_run_id: '',
             waiting_since: '',
             blocking_objects: [],
+            attempts: task.attempts.map((a) => taskAttempt(task, a)),
           };
         }),
         outage: null,

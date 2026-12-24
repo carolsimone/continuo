@@ -19,8 +19,9 @@ import (
 //
 //  1. Calls StartSingleNodeRun (gRPC) for a known seed node.
 //  2. Waits for the synthesised run to reach 'succeeded' in runs.
-//  3. Asserts exactly ONE tasks row exists with non-empty image_tag.
-//  4. Asserts the run is stored with kind = "single_node_run" and no
+//  3. Asserts the ui's API tells where the time of its attempt went.
+//  4. Asserts exactly ONE tasks row exists with non-empty image_tag.
+//  5. Asserts the run is stored with kind = "single_node_run" and no
 //     source_run_id.
 func TestSingleNodeRunLatest(t *testing.T) {
 	if testing.Short() {
@@ -89,6 +90,8 @@ func TestSingleNodeRunLatest(t *testing.T) {
 	require.NoError(t, clients.dbtDB.GetContext(ctx, &owner,
 		`SELECT tableowner FROM pg_tables WHERE schemaname = $1 AND tablename = $2`, targetSchema, targetTable))
 	assert.Equal(t, warehouseLoginOf(targetProject), owner, "the project's own login owns its table")
+
+	verifyAttemptStages(t, ctx, clients, runID, targetProject+"/"+targetSchema+"/"+targetTable)
 
 	// Assert exactly one task was dispatched.
 	t.Log("Verifying tasks has exactly 1 row...")

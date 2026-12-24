@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import PageHeader from './PageHeader';
@@ -10,6 +10,14 @@ import { MEDIAN_RUNS, kindLabel, computeNodeStats, dormantTitle, formatDuration,
 import { isTerminalStatus, taskPillClass, taskStatusTitle } from './detail-page-helpers';
 import LiveOutputPanel from './live-output/LiveOutputPanel';
 import { attemptLogHref } from './attempt-log';
+import AttemptsTable from './attempt-stages/AttemptsTable';
+import { SystemCells, SystemHeads } from './attempt-stages/SystemColumns';
+import SystemsLegend from './attempt-stages/SystemsLegend';
+import { TaskTime } from './attempt-stages/TimeCell';
+import { longestOf, splitTime } from './attempt-stages/stages';
+import ErrorCell from './ErrorCell';
+import { expandableRow } from './expandable-row';
+import LogLink from './LogLink';
 import NodeTypeIcon from './NodeTypeIcon';
 import RunSourcePickerDialog from './RunSourcePickerDialog';
 import FullRefreshConfirmDialog from './FullRefreshConfirmDialog';
@@ -38,57 +46,57 @@ function formatTime(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
-function durationSec(r: NodeRun): number | null {
-  if (!r.started_at || !r.completed_at) return null;
-  const ms = new Date(r.completed_at).getTime() - new Date(r.started_at).getTime();
-  if (Number.isNaN(ms) || ms < 0) return null;
-  return Math.round(ms / 1000);
-}
+const HISTORY_COLUMNS = 10;
 
-function NodeRunRow({ run: r }: { run: NodeRun }) {
-  const [expanded, setExpanded] = useState(false);
+// NodeRunRow is one task of the node's history: how it ended and where the time of all
+// its attempts went, on the scale of longest, the time of the longest task of the
+// history. The row opens and closes the table of every attempt beneath it; a poll
+// leaves it as it is.
+function NodeRunRow({ run: r, longest }: { run: NodeRun; longest: number }) {
+  const [open, setOpen] = useState(false);
+  const attempts = r.attempts ?? [];
+  const expandable = attempts.length > 0;
   const logHref = attemptLogHref(r, r.task_status === 'succeeded' || r.task_status === 'failed' || r.task_status === 'cancelled');
 
   return (
-    <tr key={r.task_id}>
-      <td>{formatTime(r.created_at)}</td>
-      <td>{kindLabel(r.kind)}</td>
-      <td>
-        <span className={`pill-sm ${taskPillClass(r.task_status)}`} title={taskStatusTitle(r.task_status)}>{r.task_status || '—'}</span>
-        {(r.failure_class || r.failure_reason) && (
-          <div className="nodes-reason">{[r.failure_class, r.failure_reason].filter(Boolean).join(' · ')}</div>
-        )}
-        {r.operation === 'full_refresh' && <span className="pill-sm pill-sm--muted">Full refresh</span>}
-        {r.error_message && (
-          <div className="nodes-error-text">
-            <span
-              className={['nodes-error-short', expanded ? 'nodes-error-short--hidden' : ''].filter(Boolean).join(' ')}
-              title={r.error_message}
-            >
-              {r.error_message}
+    <Fragment>
+      <tr
+        className={expandable ? (open ? 'nodes-row--no-border remediation-group--open' : '') : 'nodes-row--static'}
+        {...(expandable ? expandableRow(open, () => setOpen(!open)) : {})}
+      >
+        <td>
+          <span className="nodes-node-toggle">
+            <span className={`remediation-chevron${open ? ' remediation-chevron--open' : ''}`} aria-hidden="true">
+              {expandable && '▸'}
             </span>
-            <span className={['nodes-error-full', expanded ? 'nodes-error-full--visible' : ''].filter(Boolean).join(' ')}>
-              {r.error_message}
-            </span>
-            <button
-              type="button"
-              className="nodes-error-toggle"
-              onClick={() => setExpanded(e => !e)}
-            >
-              {expanded ? 'less' : 'more'}
-            </button>
-          </div>
-        )}
-      </td>
-      <td>{r.attempt + 1}</td>
-      <td>{formatDuration(durationSec(r))}</td>
-      <td><code>{r.image_tag || '—'}</code></td>
-      <td>
-        {logHref
-          ? <a href={logHref} target="_blank" rel="noopener noreferrer">logs</a>
-          : <span className="nodes-dash">—</span>}
-      </td>
-    </tr>
+            {formatTime(r.created_at)}
+          </span>
+        </td>
+        <td>{kindLabel(r.kind)}</td>
+        <td>
+          <span className={`pill-sm ${taskPillClass(r.task_status)}`} title={taskStatusTitle(r.task_status)}>{r.task_status || '—'}</span>
+          {(r.failure_class || r.failure_reason) && (
+            <div className="nodes-reason">{[r.failure_class, r.failure_reason].filter(Boolean).join(' · ')}</div>
+          )}
+          {r.operation === 'full_refresh' && <span className="pill-sm pill-sm--muted">Full refresh</span>}
+          {r.error_message && <ErrorCell message={r.error_message} />}
+        </td>
+        <td>{r.attempt + 1}</td>
+        <td><TaskTime attempts={attempts} longest={longest} /></td>
+        <SystemCells attempts={attempts} />
+        <td><code>{r.image_tag || '—'}</code></td>
+        <td><LogLink href={logHref} label="logs" /></td>
+      </tr>
+      {open && (
+        <tr className="remediation-group__body nodes-row--static">
+          <td colSpan={HISTORY_COLUMNS}>
+            <div className="run-attempts">
+              <AttemptsTable attempts={attempts} liveOutput={false} />
+            </div>
+          </td>
+        </tr>
+      )}
+    </Fragment>
   );
 }
 
@@ -325,6 +333,9 @@ export default function NodeDetailPage() {
     : undefined;
 
   const stats = computeNodeStats(runs);
+  const attemptsOfRuns = runs.map(r => r.attempts ?? []);
+  const longest = longestOf(attemptsOfRuns);
+  const time = splitTime(attemptsOfRuns.flat());
 
   const runLatestClass = ['btn', 'btn--secondary', runState === 'loading' ? 'is-loading' : '', runState === 'success' ? 'is-success' : ''].filter(Boolean).join(' ');
 
@@ -504,10 +515,11 @@ export default function NodeDetailPage() {
               <div className="section-header__main">
                 <span className="section-header__title">Node history</span>
                 <span className="section-header__count">{stats.total}</span>
+                {time && <SystemsLegend split={time} />}
               </div>
               <div className="section-header__sub">
                 {stats.successRatePct !== null ? `${stats.successRatePct}% succeeded` : 'no terminal runs'}
-                {' · '}median {formatDuration(stats.medianDurationSec)} (last {MEDIAN_RUNS} runs)
+                {' · '}runtime median {formatDuration(stats.medianDurationSec)} (last {MEDIAN_RUNS} runs)
                 {' · '}p95 {formatDuration(stats.p95DurationSec)}
                 {stats.lastRunAt && <> {' · '}last {formatRelative(stats.lastRunAt)}</>}
               </div>
@@ -518,24 +530,27 @@ export default function NodeDetailPage() {
             {runs.length === 0 ? (
               <p className="empty">No runs yet on this node.</p>
             ) : (
-              <table className="nodes-table">
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>Kind</th>
-                    <th>Status</th>
-                    <th>Attempt</th>
-                    <th>Duration</th>
-                    <th>Image tag</th>
-                    <th>Logs</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {runs.map(r => (
-                    <NodeRunRow key={r.task_id} run={r} />
-                  ))}
-                </tbody>
-              </table>
+              <div className="history-table-wrap">
+                <table className="nodes-table">
+                  <thead>
+                    <tr>
+                      <th>Run created</th>
+                      <th>Kind</th>
+                      <th>Status</th>
+                      <th>Attempt</th>
+                      <th>Time</th>
+                      <SystemHeads />
+                      <th>Image tag</th>
+                      <th>Logs</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {runs.map(r => (
+                      <NodeRunRow key={r.task_id} run={r} longest={longest} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </section>
         )}

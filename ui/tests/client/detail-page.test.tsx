@@ -4,6 +4,8 @@ import { render, screen, waitFor, fireEvent, within, act } from '@testing-librar
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router';
 import DetailPage from '../../src/client/DetailPage';
 import { TaskAttempt } from '../../src/client/types';
+import { EVERY_STAGE_KNOWN } from './fixtures/attempt-telemetry';
+import { cellsOf } from './fixtures/table';
 
 // The `url` argument lets a route handler inspect query params (e.g. `offset`)
 // to serve a distinct page per request. Existing handlers that ignore the
@@ -1293,6 +1295,7 @@ describe('DetailPage — attempts pagination regression', () => {
         error_message: i === LATEST_INDEX ? LATEST_ERROR_MESSAGE : `stale-error-${i}`,
         log_s3_key: i === LATEST_INDEX ? LATEST_LOG_S3_KEY : `logs/attempt-${i}.log`,
         run_results_uri: null,
+        telemetry: null,
       });
     }
     return rows;
@@ -1373,7 +1376,7 @@ describe('DetailPage — historical run attempts', () => {
           failure_class: 'user_code', failure_reason: n === 0 ? 'timeout' : 'compile_error',
           dispatched_at: null, queued_at: null, started_at: null, finished_at: null,
           execution_seconds: null, error_message: `old failure ${n}`,
-          log_s3_key: `logs/old-t1-${n}.log`, run_results_uri: null,
+          log_s3_key: `logs/old-t1-${n}.log`, run_results_uri: null, telemetry: EVERY_STAGE_KNOWN,
         })),
       }),
     };
@@ -1397,12 +1400,15 @@ describe('DetailPage — historical run attempts', () => {
       const row = nameCell.closest('tr')!;
       expect(row.querySelector('.nodes-attempt')?.textContent).toBe('2 / 2');
       expect(screen.queryByText('orders')).toBeNull();
+      // The header gives the past run's own length, and the time of its two attempts.
+      expect(container.querySelector('.node-time__what')?.textContent)
+        .toBe('Run length 5m 0.000s · node time 1m 36.600s');
 
       fireEvent.click(row);
       const block = container.querySelector('.run-attempts') as HTMLElement;
       expect(block).toBeTruthy();
-      const rows = within(block).getAllByRole('row').slice(1);
-      expect(rows.map(r => r.querySelector('td')?.textContent)).toEqual(['1', '2']);
+      const rows = Array.from(block.querySelectorAll<HTMLElement>('.attempt-row'));
+      expect(rows.map(r => cellsOf(r)[0])).toEqual(['1', '2']);
       expect(within(block).getByText('user_code · compile_error')).toBeInTheDocument();
       expect(within(rows[0]).getByRole('link', { name: 'open log ↗' }).getAttribute('href'))
         .toContain(encodeURIComponent('logs/old-t1-0.log'));

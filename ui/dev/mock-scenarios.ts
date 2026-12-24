@@ -3,8 +3,8 @@
 // same cases. Times are relative to the moment the state is built, so a live
 // run always reads as started a few minutes ago.
 import type { GraphEdge, GraphNode, ScheduleGraph } from '../src/client/types';
-import type { AttemptStatus, RunStatus, TaskStatus } from '../src/server/generated/vocabulary.gen';
-import { WORKER_CHECKS } from '../src/server/generated/vocabulary.gen';
+import type { AttemptStage, AttemptStageState, AttemptStatus, RunStatus, TaskStatus } from '../src/server/generated/vocabulary.gen';
+import { ATTEMPT_STAGES, WORKER_CHECKS } from '../src/server/generated/vocabulary.gen';
 import { isWatched } from '../src/client/worker-helpers';
 import {
   DAILY_GRAPH,
@@ -23,14 +23,25 @@ const DAY = 24 * HOUR;
 // The release every mock run executes on, which is the live release.
 export const MOCK_RELEASE_ID = 'rel-mock-0014';
 
+// Where an attempt's time went, as run-controller works it out: the length of an
+// unknown stage is 0.
+export interface MockTelemetry {
+  stages: { stage: AttemptStage; state: AttemptStageState; milliseconds: number }[];
+  whole_milliseconds: number;
+  pod_name: string;
+  machine_name: string;
+}
+
 export interface MockAttempt {
   attempt: number;
   status: AttemptStatus;
   failure_class: string;
   failure_reason: string;
-  started_at: Date;
+  dispatched_at: Date;
+  started_at: Date | null;
   finished_at: Date | null;
   error_message: string;
+  telemetry: MockTelemetry;
 }
 
 export interface MockTask {
@@ -128,8 +139,12 @@ export interface MockState {
 // - failed: the node halfway through the order failed, every node downstream
 //   of it was skipped, and the rest succeeded.
 // - cancelled: the first half of the order succeeded, the rest was cancelled.
-// - running: the first 40% of the order succeeded, the next three run (the
-//   first of them on its second attempt), and the rest wait.
+// - running: the first 40% of the order succeeded, the next three are in work
+//   and the rest wait. Of the three, the first runs on its second attempt after
+//   one that ran out of memory, the second after one whose machine was lost, and
+//   the third waits for a machine.
+// Of the oldest run of a schedule that has several, continuo kept no more of each
+// attempt than its start and its end.
 interface RunPlan {
   status: 'succeeded' | 'failed' | 'cancelled' | 'running';
   ageMs: number;
@@ -182,12 +197,83 @@ function downstreamOf(start: string, edges: GraphEdge[]): Set<string> {
   return found;
 }
 
-// A run time in seconds between 20 and 140 that stays the same for a node.
-function secondsFor(nodeId: string): number {
+// How long an attempt of a node spends in each stage, in milliseconds. It stays the
+// same for a node: its runtime takes between 20 and 140 seconds, and one node in nine
+// waits for its lease.
+function stageLengths(nodeId: string): Record<AttemptStage, number> {
   let h = 0;
   for (const c of nodeId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return 20 + (h % 120);
+  return {
+    continuo_lease_wait: h % 9 === 0 ? 12_000 + (h % 1_000) : 0,
+    continuo_wait: 80 + (h % 90),
+    kubernetes_wait: 300 + (h % 900),
+    kubernetes_start: 2_000 + (h % 3_000),
+    runtime: 20_000 + (h % 120_000),
+    continuo_end: 600 + (h % 900),
+  };
 }
+
+// How one attempt goes: how it ended or, when it has not, the stage it is in now, and
+// the stages whose length nobody told, with the time those after the lease wait took
+// together.
+interface AttemptCase {
+  status: AttemptStatus;
+  failure?: { class: string; reason: string; message: string };
+  current?: AttemptStage;
+  unknown?: { stages: AttemptStage[]; milliseconds: number };
+}
+
+const LOST_MACHINE: AttemptCase = {
+  status: 'failed',
+  failure: { class: 'infra', reason: 'node_lost', message: 'the machine of the pod is gone' },
+  unknown: { stages: ['runtime', 'continuo_end'], milliseconds: 48_250 },
+};
+const NOTHING_KEPT = {
+  stages: ['continuo_lease_wait', 'continuo_wait', 'kubernetes_wait', 'kubernetes_start'] as AttemptStage[],
+  milliseconds: 4_900,
+};
+
+// buildAttempt gives one attempt of a node its times: readyAt is when its task was
+// ready to be dispatched, or, for a later attempt, when the one before it ended.
+function buildAttempt(nodeId: string, attempt: number, readyAt: number, now: number, how: AttemptCase): MockAttempt {
+  const lengths = stageLengths(nodeId);
+  const own = ATTEMPT_STAGES.filter((stage) => stage !== 'continuo_lease_wait' || attempt === 0);
+  const reached = how.current ? own.slice(0, own.indexOf(how.current) + 1) : own;
+  const unknown = (stage: AttemptStage) => how.unknown?.stages.includes(stage) ?? false;
+  const lengthOf = (stage: AttemptStage) => (unknown(stage) ? 0 : lengths[stage]);
+  const until = (stage: AttemptStage) =>
+    own.slice(0, own.indexOf(stage)).reduce((sum, s) => sum + lengthOf(s), readyAt + (unknown('continuo_wait') ? how.unknown!.milliseconds : 0));
+
+  const stages = reached.map((stage) => {
+    if (unknown(stage)) return { stage, state: 'unknown' as const, milliseconds: 0 };
+    if (stage === how.current) return { stage, state: 'current' as const, milliseconds: now - until(stage) };
+    return { stage, state: 'ended' as const, milliseconds: lengths[stage] };
+  });
+  const ran = reached.includes('runtime');
+  const ended = ran && !how.current && !unknown('runtime');
+  // run-controller names a pod once it has a machine.
+  const hasMachine = reached.includes('kubernetes_start') && !unknown('kubernetes_wait');
+  return {
+    attempt,
+    status: how.status,
+    failure_class: how.failure?.class ?? '',
+    failure_reason: how.failure?.reason ?? '',
+    dispatched_at: new Date(readyAt + (attempt === 0 ? lengthOf('continuo_lease_wait') : 0)),
+    started_at: ran ? new Date(until('runtime')) : null,
+    finished_at: ended ? new Date(until('continuo_end')) : null,
+    error_message: how.failure?.message ?? '',
+    telemetry: {
+      stages,
+      whole_milliseconds: stages.reduce((sum, s) => sum + s.milliseconds, how.unknown?.milliseconds ?? 0),
+      pod_name: hasMachine ? `${nodeId.replace(/[._]/g, '-').toLowerCase()}-${attempt + 1}-x7k2m` : '',
+      machine_name: hasMachine ? `worker-${1 + (lengths.runtime % 3)}` : '',
+    },
+  };
+}
+
+const endOf = (a: MockAttempt) =>
+  a.dispatched_at.getTime() + a.telemetry.whole_milliseconds
+  - (a.telemetry.stages.find((s) => s.stage === 'continuo_lease_wait')?.milliseconds ?? 0);
 
 // A UUID that names one schedule's run, or one task of it: run-controller's ids
 // are UUIDs, and the mock's look the same.
@@ -196,7 +282,9 @@ function mockUuid(kind: 'run' | 'task', scheduleIndex: number, runNumber: number
   return `${kind === 'run' ? 'a0' : 'b0'}${pad(scheduleIndex, 6)}-${pad(runNumber, 4)}-4000-8000-${pad(taskIndex, 12)}`;
 }
 
-function buildRun(scheduleName: string, scheduleIndex: number, runNumber: number, graph: ScheduleGraph, plan: RunPlan, now: number): MockRun {
+function buildRun(
+  scheduleName: string, scheduleIndex: number, runNumber: number, graph: ScheduleGraph, plan: RunPlan, oldest: boolean, now: number,
+): MockRun {
   const { order, types, edges } = builtOrder(graph);
   const runId = mockUuid('run', scheduleIndex, runNumber);
   const created = new Date(now - plan.ageMs);
@@ -207,27 +295,32 @@ function buildRun(scheduleName: string, scheduleIndex: number, runNumber: number
 
   const tasks = order.map((nodeId, i): MockTask => {
     let status: TaskStatus;
-    if (plan.status === 'running') status = i < liveDone ? 'succeeded' : i < liveDone + 3 ? 'running' : 'pending';
+    if (plan.status === 'running') status = i < liveDone ? 'succeeded' : i < liveDone + 2 ? 'running' : i === liveDone + 2 ? 'queued' : 'pending';
     else if (plan.status === 'cancelled') status = i < half ? 'succeeded' : 'cancelled';
     else if (nodeId === failing) status = 'failed';
     else status = skipped.has(nodeId) ? 'skipped' : 'succeeded';
 
-    const started = new Date(created.getTime() + i * 5_000);
-    const finished = new Date(started.getTime() + secondsFor(nodeId) * 1000);
     const attempts: MockAttempt[] = [];
+    const next = (how: AttemptCase) => {
+      const last = attempts[attempts.length - 1];
+      attempts.push(buildAttempt(nodeId, attempts.length, last ? endOf(last) : created.getTime() + i * 5_000, now, how));
+    };
     if (status === 'succeeded') {
-      attempts.push({ attempt: 0, status: 'succeeded', failure_class: '', failure_reason: '', started_at: started, finished_at: finished, error_message: '' });
+      next({ status: 'succeeded', unknown: oldest ? NOTHING_KEPT : undefined });
     } else if (status === 'failed') {
-      attempts.push({
-        attempt: 0, status: 'failed', failure_class: 'task', failure_reason: 'exit_code', started_at: started, finished_at: finished,
-        error_message: `Database Error in model ${nodeId.split('.')[2]}: relation "analytics.missing_input" does not exist`,
+      next({
+        status: 'failed',
+        failure: {
+          class: 'task', reason: 'exit_code',
+          message: `Database Error in model ${nodeId.split('.')[2]}: relation "analytics.missing_input" does not exist`,
+        },
+        unknown: oldest ? NOTHING_KEPT : undefined,
       });
-    } else if (status === 'running' && i === liveDone) {
-      // The first running task is on its second attempt: the first ran out of memory.
-      attempts.push({ attempt: 0, status: 'failed', failure_class: 'resource', failure_reason: 'oom_killed', started_at: started, finished_at: finished, error_message: 'container ran out of memory' });
-      attempts.push({ attempt: 1, status: 'running', failure_class: '', failure_reason: '', started_at: finished, finished_at: null, error_message: '' });
     } else if (status === 'running') {
-      attempts.push({ attempt: 0, status: 'running', failure_class: '', failure_reason: '', started_at: started, finished_at: null, error_message: '' });
+      next(i === liveDone ? { status: 'failed', failure: { class: 'resource', reason: 'oom_killed', message: 'container ran out of memory' } } : LOST_MACHINE);
+      next({ status: 'running', current: 'runtime' });
+    } else if (status === 'queued') {
+      next({ status: 'queued', current: 'kubernetes_wait' });
     }
     return { task_id: mockUuid('task', scheduleIndex, runNumber, i), node_id: nodeId, node_type: types.get(nodeId)!, status, attempts };
   });
@@ -277,7 +370,7 @@ const SPECS: ScheduleSpec[] = [
   },
   {
     name: 'hourly', cron: '0 * * * *', cron_words: 'At minute 0', timezone: 'UTC',
-    description: 'A live run, one task on its second attempt',
+    description: 'A live run, two tasks on their second attempt',
     graph: DAILY_GRAPH,
     plans: [live(), succeeded(HOUR), succeeded(2 * HOUR), failed(3 * HOUR)],
   },
@@ -323,7 +416,8 @@ export function buildMockState(now: number = Date.now()): MockState {
   const schedules = SPECS.map((spec, scheduleIndex): MockSchedule => {
     const graph = ownedBy(spec.name, spec.graph);
     const scheduleRuns = spec.plans.map((plan, k) => {
-      const run = buildRun(spec.name, scheduleIndex, spec.plans.length - k, graph, plan, now);
+      const oldest = k > 0 && k === spec.plans.length - 1;
+      const run = buildRun(spec.name, scheduleIndex, spec.plans.length - k, graph, plan, oldest, now);
       runs.set(run.run_id, run);
       return run;
     });

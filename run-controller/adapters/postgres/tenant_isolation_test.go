@@ -191,8 +191,9 @@ func TestTenantIsolation_AnotherTenantsRunReadsAsNotFound(t *testing.T) {
 	})
 }
 
-// Two tenants can hold a task of the same id, and each reads the node telemetry
-// of its own attempt only.
+// Two tenants can hold a task of the same id at the same node, and each reads
+// the attempts and the node telemetry of its own only, in a run's attempts and
+// in the node's history.
 func TestTenantIsolation_AnotherTenantsNodeTelemetryIsNotRead(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
@@ -217,6 +218,11 @@ func TestTenantIsolation_AnotherTenantsNodeTelemetryIsNotRead(t *testing.T) {
 		require.Equal(t, 1, total)
 		require.Len(t, listed, 1, "the attempt is listed once")
 		assert.Equal(t, "pod-of-"+tenant, listed[0].Telemetry.PodName)
+		history, err := postgres.NewNodeRunRepository(db, tenant, discardLogger()).
+			List(ctx, "service-1", "e2e_schema", "orders", model.OperationRun, 50)
+		require.NoError(t, err)
+		require.Len(t, history, 1, "the node's one task of the tenant")
+		assert.Equal(t, listed, history[0].Attempts)
 		inTenantTx(t, db, tenant, func(tasks run.TaskCollection) {
 			loaded, found, err := tasks.LoadAttempt(ctx, taskID, 0)
 			require.NoError(t, err)

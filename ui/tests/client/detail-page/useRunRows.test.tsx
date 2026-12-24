@@ -25,7 +25,7 @@ const attemptsOf = (taskId: string) => ({
     task_id: taskId, attempt: 0, job_name: taskId, status: 'running',
     failure_class: null, failure_reason: null,
     dispatched_at: null, queued_at: null, started_at: null, finished_at: null,
-    execution_seconds: null, error_message: null, log_s3_key: null, run_results_uri: null,
+    execution_seconds: null, error_message: null, log_s3_key: null, run_results_uri: null, telemetry: null,
   }],
 });
 

@@ -10,6 +10,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
 	"github.com/carolsimone/continuo/run-controller/domain/seeds"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
 )
 
 // NodeCatalogEntry is one row of the node list with the task timeout the
@@ -23,19 +24,28 @@ type NodeCatalogEntry struct {
 	TimeoutDeclared bool
 }
 
+// NodeTask is one task of a node's history. Its Attempts are the task's attempts
+// in attempt order, each with where its time went when the history was read.
+type NodeTask struct {
+	*projection.NodeRun
+	Attempts []Attempt
+}
+
 // Nodes reads the history and node list of the nodes of the tenant each read is
 // given.
 type Nodes struct {
 	nodes          repository.NodeReader
 	outages        repository.ViewOutageReader
 	defaultTimeout time.Duration
+	clock          ports.Clock
 }
 
-// NewNodes returns a Nodes over nodes and the view outages in outages;
+// NewNodes returns a Nodes over nodes and the view outages in outages, which
+// measures how long the attempts still going on have lasted on clock;
 // defaultTimeout is the task timeout of a node whose live release declares
 // none.
-func NewNodes(nodes repository.NodeReader, outages repository.ViewOutageReader, defaultTimeout time.Duration) *Nodes {
-	return &Nodes{nodes: nodes, outages: outages, defaultTimeout: defaultTimeout}
+func NewNodes(nodes repository.NodeReader, outages repository.ViewOutageReader, defaultTimeout time.Duration, clock ports.Clock) *Nodes {
+	return &Nodes{nodes: nodes, outages: outages, defaultTimeout: defaultTimeout, clock: clock}
 }
 
 // ViewOutage returns the open outage of tenantID's node that builds
@@ -46,9 +56,19 @@ func (n *Nodes) ViewOutage(ctx context.Context, tenantID, schemaName, tableName 
 }
 
 // ListNodeTasks returns the most recent tasks of a node of tenantID applying
-// operation, newest run first. The repository caps limit at 50.
-func (n *Nodes) ListNodeTasks(ctx context.Context, tenantID, projectName, schemaName, tableName string, operation model.Operation, limit int) ([]*projection.NodeRun, error) {
-	return n.nodes.ListNodeTasks(ctx, tenantID, projectName, schemaName, tableName, operation, limit)
+// operation, newest run first, each with every attempt of it and where the time
+// of each went. The repository caps limit, which counts tasks, at 50.
+func (n *Nodes) ListNodeTasks(ctx context.Context, tenantID, projectName, schemaName, tableName string, operation model.Operation, limit int) ([]NodeTask, error) {
+	stored, err := n.nodes.ListNodeTasks(ctx, tenantID, projectName, schemaName, tableName, operation, limit)
+	if err != nil {
+		return nil, err
+	}
+	now := n.clock.Now()
+	out := make([]NodeTask, len(stored))
+	for i, task := range stored {
+		out[i] = NodeTask{NodeRun: task, Attempts: withStages(task.Attempts, now)}
+	}
+	return out, nil
 }
 
 // ListNodes returns one page of tenantID's node list, the nodes of its live

@@ -267,9 +267,10 @@ service RunService {
 
   // ListNodeTasks returns the most recent tasks of a node applying operation,
   // newest run first; the tasks of run (the empty default) include the node's
-  // full refreshes. The identity fields are required; limit is capped
-  // server-side at 50 (0 uses the default of 50). A node with no task returns
-  // no tasks.
+  // full refreshes. Each task comes with every attempt of it and where the time
+  // of each went. The identity fields are required; limit counts tasks and is
+  // capped server-side at 50 (0 uses the default of 50). A node with no task
+  // returns no tasks.
   // Errors: INVALID_ARGUMENT (project_name, schema_name or table_name is
   // empty, or operation is not an operation value).
   rpc ListNodeTasks(ListNodeTasksRequest) returns (ListNodeTasksResponse);
@@ -887,7 +888,7 @@ message ViewOutage {
   string run_id = 4;        // the run of that load
 }
 
-// NodeTask is one task of a node, with the run it belongs to.
+// NodeTask is one task of a node, with the run it belongs to and its attempts.
 message NodeTask {
   string run_id = 1;
   string schedule_name = 2;
@@ -914,6 +915,11 @@ message NodeTask {
   // dependents check did not allow, on a seed task whose latest attempt failed
   // unowned_dependents; empty otherwise.
   repeated string blocking_objects = 22;
+  // attempts are every attempt of the task, in attempt order, each as
+  // ListRunAttempts returns it; empty while the task has none. started_at,
+  // completed_at, error_message, log_s3_key, run_results_uri, failure_class and
+  // failure_reason above are those of the last one.
+  repeated TaskAttempt attempts = 23;
 }
 
 message ListNodesRequest {

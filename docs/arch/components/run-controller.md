@@ -588,9 +588,9 @@ The three fields are empty on every task that waits for nothing, a dispatched ta
 
 #### The stages of an attempt
 
-`ListRunAttempts` returns with each attempt where its time went: its stages, one after the other, each named after the system that spent it.
+`ListRunAttempts` and `ListNodeTasks` return with each attempt where its time went: its stages, one after the other, each named after the system that spent it.
 `run-controller/domain/stages` works them out and nothing else does, so every reader shows the same numbers.
-`runreads.Attempts` calls it on each read, over the times of `task_attempts` and `attempt_telemetry`; no stage is stored.
+`service/runreads` calls it on each of the two reads, over the times of `task_attempts` and `attempt_telemetry`; no stage is stored.
 
 | Stage | It starts when | It ends when |
 |---|---|---|
@@ -657,21 +657,24 @@ Beside the stages `AttemptTelemetry` carries the moments the attempt itself does
 Request fields: `project_name`, `schema_name`, `table_name`, `limit` (capped server-side at 50; passing 0 or a value greater than 50 yields 50), `operation` (`""` \| `"run"` \| `"test"` \| `"build"` \| `"full_refresh"`, default `run`; any other value is `INVALID_ARGUMENT`).
 
 Response: an ordered list of `NodeTask` rows, most recent first (`runs.created_at DESC`), scoped to the requested `operation` — a node's `run`-operation history and `test`-operation history are always disjoint slices, never blended, except that requesting `operation=run` (or the default) also matches `full_refresh` tasks, since a full refresh materializes the node just as a run does; each returned row still carries its own `operation` value (`run` or `full_refresh`), so the caller can tell them apart.
-Each row joins `tasks × runs × task_attempts` (each task's highest-numbered attempt via `DISTINCT ON`), filtered by `tasks.operation = <operation>` (or, for `operation=run`, `tasks.operation IN ('run','full_refresh')`), and carries:
+Tasks whose runs were created at the same moment keep one order, by `task_id`.
+Each row is one task with `tasks.operation = <operation>` (or, for `operation=run`, `tasks.operation IN ('run','full_refresh')`), and carries:
 
 - run-level: `run_id` (= `runs.run_id`), `schedule_name`, `kind` (`cron` | `manual` | `rerun` | `rebase` | `single_node_run` | `promote_seed`), `run_status` (the run's `runs.status`, active statuses included)
 - task-level: `task_id`, `task_status`, `attempt` (the number of the task's current attempt, 0-based), `image_tag`, `operation` (`run` | `test` | `build` | `full_refresh`), `content_hash` (the node's content hash in the run's release, read from `topology_nodes` through `runs.release_id` and the task's `node_key`; empty when the run names no release or its release lacks the node), and, while the task waits for its node's write lease, `wait_reason` (`node_lease`), `waiting_on_run_id` (the run whose task holds the lease) and `waiting_since` (RFC3339), fields 19, 20 and 21, each empty otherwise
 - attempt-level, from the task's latest attempt: `started_at`, `completed_at` (the attempt's `finished_at`), `error_message`, `log_s3_key`, `run_results_uri`, `failure_class`, `failure_reason` — empty/null when the task has no attempt yet (e.g. a task still in `pending`) or the attempt has not reported the fact; `run_results_uri` is additionally empty for any attempt whose container printed no structured result block (every dbt attempt), and `failure_class` and `failure_reason` are empty unless the latest attempt failed
 - `blocking_objects` (field 22): on a task whose latest attempt failed `unowned_dependents`, the lowercased `<schema>.<name>` of each dependant its dependents check found and did not allow, in the findings' order; empty otherwise.
   ui's full-refresh dialog offers them to be acknowledged
+- `attempts` (field 23): every attempt of the task, in attempt order, each a `TaskAttempt` as `ListRunAttempts` returns it, with where its time went and where its pod ran (`telemetry`); empty when the task has no attempt.
+  `limit` counts tasks, not attempts
 
 Besides the rows, the response carries `outage` (field 2, a `ViewOutage`): the node's open row in `view_outages` (`state` `missing` or `stale`, `since` RFC3339, `seed_node_id` the seed whose load did it, lowercased `schema.table`, and `run_id` that load's run), read by `runreads.Nodes.ViewOutage` under the request's tenant, whatever the requested `operation`; unset when the node has none.
 
 All timestamps are RFC3339 strings; empty string indicates the field is not yet populated.
 
-Implementation: `postgres.NodeRunRepository.List`.
-A single SQL query uses a `target_tasks → latest_attempt` CTE chain: `target_tasks` filters `tasks` to the node coordinates and the requested `operation`; `latest_attempt` applies `DISTINCT ON (task_id)` ordered by `attempt DESC`, scoped to the matched task set only (not the full `task_attempts` table) and served by the table's primary key.
-The two CTEs join with `runs` to produce the response rows in one round-trip.
+Implementation: `postgres.NodeRunRepository.List` reads the history in one SQL statement, so a task and its attempts are of the same moment.
+A CTE picks the node's newest tasks of the requested `operation`, `limit` of them; the statement then joins to those tasks alone their `task_attempts` and `attempt_telemetry` rows, both by primary key, their node in the run's release and the lease a waiting task waits for.
+It returns one row per attempt, and one for a task with no attempt; the repository gathers the rows into one `NodeRun` per task, and the task's attempt-level facts are those of its last attempt.
 
 Error contract:
 - `INVALID_ARGUMENT` — any of `project_name`, `schema_name`, `table_name` missing, or an unknown `operation`
