@@ -14,10 +14,12 @@ import (
 // runWithoutDatabase runs this test binary again with none of the caller's
 // database settings, with extra added to its environment, and returns what it
 // printed. It leaves out the tests of this file, which would run the binary
-// again themselves.
+// again themselves. The run takes well under a second and ends itself after ten,
+// because nothing else ends it once this binary is killed.
 func runWithoutDatabase(t *testing.T, extra ...string) (string, error) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.v", "-test.count=1", "-test.skip=^TestWithoutADatabase_") //nolint:gosec // G204: the binary of this test.
+	cmd := exec.CommandContext(t.Context(), os.Args[0], //nolint:gosec // G204: the binary of this test.
+		"-test.v", "-test.count=1", "-test.timeout=10s", "-test.skip=^TestWithoutADatabase_")
 	for _, setting := range os.Environ() {
 		if !strings.HasPrefix(setting, "POSTGRES_") && !strings.HasPrefix(setting, "REQUIRE_TEST_DEPS=") {
 			cmd.Env = append(cmd.Env, setting)

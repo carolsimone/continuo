@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/projection"
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
@@ -63,10 +64,13 @@ func (a *Attempts) ListRunAttempts(ctx context.Context, tenantID string, runID u
 func momentsOf(a projection.TaskAttempt) stages.Moments {
 	m := stages.Moments{
 		First: a.Attempt == 0, Telemetry: a.Telemetry, StartedAt: a.StartedAt, FinishedAt: a.FinishedAt,
-		Ended: run.AttemptStatus(a.Status).IsFinal(), EndRecordedAt: a.EndRecordedAt,
+		Status: run.AttemptStatus(a.Status), EndRecordedAt: a.EndRecordedAt,
 	}
 	if !a.Refused {
 		m.DispatchedAt = &a.DispatchedAt
+	}
+	if a.FailureReason != nil {
+		m.FailureReason = model.FailureReason(*a.FailureReason)
 	}
 	return m
 }

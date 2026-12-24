@@ -1515,16 +1515,16 @@ machine it runs on.
 `run-controller` stores the four with the attempt (`attempt_telemetry`).
 execution-controller writes another `queued` or `running` report
 each time the worker tells it one of these.
-The times come from several clocks and are only displayed, so nothing is
-decided by comparing two of them.
+The times come from several clocks and only tell people where an attempt's time
+went, so nothing is decided by comparing two of them.
 `queued_at` is execution-controller's clock.
 `job_created_at` and `pod_has_machine_at` are continuo's server time, the
 database's clock, which the worker turns its own into, in milliseconds.
 For a moment the worker missed or saw late, Kubernetes' own time stands, which
 is cut to the second; "Attempts" in `components/worker.md` says how far off it
 can be.
-`started_at` and `finished_at` are the clock of the machine the pod ran on, in
-whole seconds.
+`started_at` and `finished_at` are the times the kubelet of the machine the pod
+ran on wrote: that machine's clock, in whole seconds.
 `pkg/events.DecodeTaskStatusReport` refuses, as
 permanent, an unreadable envelope or another `schema_version`, a `run_id` or
 `task_id` that is not a UUID, a missing or negative `attempt`, a `status` other

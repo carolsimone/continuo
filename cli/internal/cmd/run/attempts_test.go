@@ -38,7 +38,7 @@ func attemptsFake() *fakeRunClient {
 				PodName: "job-0-x7k2m", MachineName: "machine-1",
 			},
 		}, {
-			TaskId: testTaskID, Attempt: 1, JobName: "job-1", Status: "running", DispatchedAt: ts(2026, 10, 27, 9, 4),
+			TaskId: testTaskID, Attempt: 1, JobName: "job-1", Status: "running", DispatchedAt: msAfter(ts(2026, 10, 27, 9, 3), 350),
 			Telemetry: &runv1.AttemptTelemetry{
 				Stages: []*runv1.AttemptStage{
 					{Stage: "continuo_wait", State: "unknown"},
@@ -81,8 +81,9 @@ func TestRunAttempts_PrintsOnePageAndTheTotalCount(t *testing.T) {
 }
 
 // Each attempt prints its stages in the order they happened, the moments they
-// come from and where its pod ran. A stage of no length prints 0, one whose
-// length is unknown prints no number, and a refused attempt has no telemetry.
+// come from, its dispatch included, and where its pod ran. A stage of no length
+// prints 0, one whose length is unknown prints no number, and a refused attempt
+// has no telemetry.
 func TestRunAttempts_PrintsWhereTheTimeOfEachAttemptWent(t *testing.T) {
 	stdout, _, exit := execute(t, NewAttemptsCommand, attemptsFake(), testRunID)
 
@@ -112,6 +113,7 @@ func TestRunAttempts_PrintsWhereTheTimeOfEachAttemptWent(t *testing.T) {
 		"whole_milliseconds":9000,
 		"pod_has_machine_at":"2026-10-27T09:04:00.000Z",
 		"pod_name":"job-1-b9q4z","machine_name":"machine-2"}`, string(p.Attempts[1]["telemetry"]))
+	assert.JSONEq(t, `"2026-10-27T09:03:00.350Z"`, string(p.Attempts[1]["dispatched_at"]), "the dispatch ends one stage and starts the next")
 	assert.NotContains(t, p.Attempts[2], "telemetry", "an attempt that was refused was never dispatched")
 }
 

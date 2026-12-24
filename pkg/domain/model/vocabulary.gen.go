@@ -1386,7 +1386,7 @@ func (v AttemptStatus) IsValid() bool {
 	return false
 }
 
-// AttemptStage — The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments, and RunService returns them, in this order, to the ui, the CLI and the chat.
+// AttemptStage — The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments, and RunService returns them in this order.
 // Values come from the vocabulary "attempt_stage" in contract.yaml, in
 // declaration order.
 type AttemptStage string
@@ -1400,9 +1400,9 @@ const (
 	AttemptStageKubernetesWait AttemptStage = "kubernetes_wait"
 	// AttemptStageKubernetesStart — from the moment the attempt's pod has a machine until its main container starts, the image downloads and the init steps included.
 	AttemptStageKubernetesStart AttemptStage = "kubernetes_start"
-	// AttemptStageRuntime — from the start of the main container until the node's runtime exits, as one part with no breakdown, because how much of it was runtime start, warehouse time and runtime work is not known.
+	// AttemptStageRuntime — from the start of the main container until it ends, as one part with no breakdown, because how much of it was runtime start, warehouse time and runtime work is not known.
 	AttemptStageRuntime AttemptStage = "runtime"
-	// AttemptStageContinuoEnd — from the moment the node's runtime exits until run-controller has recorded the attempt's end.
+	// AttemptStageContinuoEnd — from the end of the main container until run-controller has recorded the attempt's end.
 	AttemptStageContinuoEnd AttemptStage = "continuo_end"
 )
 
@@ -1447,7 +1447,7 @@ const (
 	AttemptStageStateEnded AttemptStageState = "ended"
 	// AttemptStageStateCurrent — the attempt is in this stage now, and its length is the time spent in it so far.
 	AttemptStageStateCurrent AttemptStageState = "current"
-	// AttemptStageStateUnknown — the stage has no length, because continuo was not told when it started or when it ended.
+	// AttemptStageStateUnknown — the stage has no length, because continuo was not told when it started, when it ended or whether the attempt got to it.
 	AttemptStageStateUnknown AttemptStageState = "unknown"
 )
 

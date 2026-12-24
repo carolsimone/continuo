@@ -203,8 +203,16 @@ func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 			Telemetry: &run.AttemptTelemetry{JobCreatedAt: after(9500), PodHasMachineAt: after(9900),
 				PodName: "orders-r1-b9q4z", MachineName: "machine-2"},
 		},
+		"lost with its machine": {
+			Attempt: 1, Status: "failed", FailureReason: ptr("node_lost"), DispatchedAt: *after(9350), EndRecordedAt: after(40000),
+			Telemetry: &run.AttemptTelemetry{JobCreatedAt: after(9500), PodHasMachineAt: after(9900),
+				PodName: "orders-r1-c2w8k", MachineName: "machine-3"},
+		},
 		"keeps none": {Status: "succeeded", DispatchedAt: base, StartedAt: after(2000), FinishedAt: after(5000), EndRecordedAt: after(5100)},
-		"refused":    {Status: "failed", Refused: true, DispatchedAt: base, FinishedAt: after(0), EndRecordedAt: after(0)},
+		"retry that keeps none": {
+			Attempt: 1, Status: "succeeded", DispatchedAt: base, StartedAt: after(2000), FinishedAt: after(5000), EndRecordedAt: after(5100),
+		},
+		"refused": {Status: "failed", Refused: true, DispatchedAt: base, FinishedAt: after(0), EndRecordedAt: after(0)},
 	}
 	want := map[string]*runv1.AttemptTelemetry{
 		"ended": {
@@ -231,9 +239,31 @@ func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 			JobCreatedAt:      stamp(9500), PodHasMachineAt: stamp(9900),
 			PodName: "orders-r1-b9q4z", MachineName: "machine-2",
 		},
+		"lost with its machine": {
+			Stages: []*runv1.AttemptStage{
+				{Stage: "continuo_wait", State: "ended", Milliseconds: 150},
+				{Stage: "kubernetes_wait", State: "ended", Milliseconds: 400},
+				{Stage: "kubernetes_start", State: "unknown"},
+				{Stage: "runtime", State: "unknown"},
+				{Stage: "continuo_end", State: "unknown"},
+			},
+			WholeMilliseconds: 30650,
+			JobCreatedAt:      stamp(9500), PodHasMachineAt: stamp(9900), EndRecordedAt: stamp(40000),
+			PodName: "orders-r1-c2w8k", MachineName: "machine-3",
+		},
 		"keeps none": {
 			Stages: []*runv1.AttemptStage{
 				{Stage: "continuo_lease_wait", State: "unknown"},
+				{Stage: "continuo_wait", State: "unknown"},
+				{Stage: "kubernetes_wait", State: "unknown"},
+				{Stage: "kubernetes_start", State: "unknown"},
+				{Stage: "runtime", State: "ended", Milliseconds: 3000},
+				{Stage: "continuo_end", State: "ended", Milliseconds: 100},
+			},
+			WholeMilliseconds: 5100, EndRecordedAt: stamp(5100),
+		},
+		"retry that keeps none": {
+			Stages: []*runv1.AttemptStage{
 				{Stage: "continuo_wait", State: "unknown"},
 				{Stage: "kubernetes_wait", State: "unknown"},
 				{Stage: "kubernetes_start", State: "unknown"},

@@ -333,7 +333,7 @@ The foreign key to `tasks` cascades, so a swept task takes its attempts with it.
 | `stop_requested_at` | `timestamptz` NULL | When `run-controller` asked execution-controller to stop the attempt because its run was cancelled (`TaskCollection.RequestStops`), at the cancel's time on run-controller's clock; NULL until then. An attempt with it set is never asked about with a dispatch: the cancel's re-send stands in for the question. |
 | `failure_class`, `failure_reason` | `varchar(32)` NULL | Why the attempt failed, as its failed report names them: a `failure_reason` of the contract's vocabulary and the `failure_class` it is filed under. NULL on an attempt that did not fail. |
 | `dispatched_at` | `timestamptz` NOT NULL | When `run-controller` dispatched the attempt, on its own clock (`Attempt.DispatchedAt`): the task's `dispatched_at` for attempt 0, the time of the report that failed the attempt before it for a retry, and the time of the refusal for the attempt 0 a refusal stores, which is never dispatched. The column has no default, so a row written without it is refused. |
-| `queued_at`, `started_at`, `finished_at` | `timestamptz` NULL | Stored as execution-controller reported them, and nothing is decided from them. `queued_at` is when execution-controller accepted the attempt, on its own clock. `started_at` and `finished_at` are when the main container started and ended, as the kubelet of the machine the pod ran on wrote them: that machine's clock, in whole seconds. When the main container never started, `finished_at` is the end of the init container that failed in its place. |
+| `queued_at`, `started_at`, `finished_at` | `timestamptz` NULL | Stored as execution-controller reported them, and nothing is decided from them: when it accepted the attempt, and when the main container started and ended, the kubelet's own times. When the main container never started, `finished_at` is the end of the init container that failed in its place. The `task.status.updated:v1` payload in `streams.md` says which clock each is on. |
 | `execution_seconds`, `exit_code`, `error_message` | `numeric(10,3)`, `integer`, `text` NULL | The attempt's measured duration, the container's exit code and its error message, as reported. |
 | `log_s3_key` | `varchar(500)` NULL | S3 key of continuo's copy of a failed attempt's log, its long runs of printed rows cut by the worker; NULL for an attempt the worker did not count as failed, whose full log lies only in the customer's bucket. |
 | `run_results_uri` | `varchar(500)` NULL | S3 key of the structured result block the pod printed as its last stdout line, stored with continuo's copy of a failed attempt's log and NULL for every other attempt. Python-family containers (`python-node`, `python-csv`) always print one — its message carries a deterministic error class (`ContractError` / `ReadError` / `ScriptError` / `ConformError` / `LoadError`) — while dbt containers never do, so the column is NULL for every dbt attempt. |
@@ -588,7 +588,7 @@ The three fields are empty on every task that waits for nothing, a dispatched ta
 
 #### The stages of an attempt
 
-`ListRunAttempts` returns with each attempt where its time went: its stages, one after the other, each named after the system that spent it (the root `GLOSSARY.md` defines them).
+`ListRunAttempts` returns with each attempt where its time went: its stages, one after the other, each named after the system that spent it.
 `run-controller/domain/stages` works them out and nothing else does, so every reader shows the same numbers.
 `runreads.Attempts` calls it on each read, over the times of `task_attempts` and `attempt_telemetry`; no stage is stored.
 
@@ -601,18 +601,25 @@ The three fields are empty on every task that waits for nothing, a dispatched ta
 | `runtime` | its main container started (`task_attempts.started_at`) | its main container ended |
 | `continuo_end` | its main container ended (`task_attempts.finished_at`) | `run-controller` recorded its end (`task_attempts.last_report_at`) |
 
-`runtime` is one part with no breakdown: `run-controller` knows of no moment between the start and the end of the main container, so it cannot tell the start of the node's code from its queries.
+The root `GLOSSARY.md` defines every stage but `runtime`, which holds its runtime start, warehouse time and runtime work in one part, with no breakdown: `run-controller` knows of no moment between the start and the end of the main container.
 
 Each stage has a `state`, a value of the `attempt_stage_state` vocabulary, and a length in `milliseconds`:
-- **`ended`** — both its moments are known.
+- **`ended`** — it is over, and its length is known.
   A length of 0 is a stage that took no time.
 - **`current`** — the attempt is in it now, and the length is the time spent in it so far.
-- **`unknown`** — `run-controller` was not told when it started or when it ended.
+- **`unknown`** — `run-controller` was not told when it started, when it ended or whether the attempt got to it.
   Its length is 0 on the wire and says nothing, so a reader shows it as unknown.
 
 The rules (`stages.Of`):
-- The last stage of the list is the one the attempt is in, or the one it ended in, which lasts until its end was recorded.
+- A stage lasts from the moment that starts it to the moment that starts the next one, and it is `unknown` when one of the two was not told.
+- The stage after the last moment known is the one the attempt is in, or the one it ended in, which lasts until its end was recorded.
   A stage the attempt did not reach is not listed: an attempt whose image could not be pulled ends in `kubernetes_start`.
+- An attempt whose end nobody saw can have got further than the last moment known, so every stage after that moment is `unknown`, up to `continuo_end`.
+  It is an attempt whose main container ran and of whose end no time was told: its start was told, or it succeeded, as an attempt does whose Job completed and whose pod was gone before the worker saw it.
+  It is also an attempt that failed `node_lost`, `job_missing` or `attempt_lost`: its main container can have run.
+  Its `whole_milliseconds` is known, because `run-controller` recorded its end.
+  In every other attempt that ended, a main container with no start told counts as one that never started, so the stage after the last moment known lasts until the end was recorded.
+  That is wrong when the container started and ended while the worker was offline, such as in a stopped attempt that execution-controller settled without the worker.
 - Only a task's first attempt can have `continuo_lease_wait`.
   It is 0 when the node's write lease was free, and it is not listed on a task that takes no lease, such as a test.
 - The moments come from several clocks, and the kubelet's are in whole seconds, so one can lie before the moment ahead of it.
@@ -620,7 +627,7 @@ The rules (`stages.Of`):
   Every moment counts in whole milliseconds, so the stages add up to `whole_milliseconds` exactly when none is `unknown`.
 - `whole_milliseconds` runs from the first moment known of the attempt to its recorded end, or to now while it goes on.
 - A `finished_at` counts only when the main container has a start and does not end before it.
-  With no start it is the end of an init step, which is part of `kubernetes_start`; before the start it is no time at all, which is what an attempt has whose container Kubernetes lost.
+  With no start it is the end of an init step, which is part of `kubernetes_start`; before the start it is no time at all, as when Kubernetes lost the container, and nobody saw the attempt's end.
 - An attempt with no `attempt_telemetry` row has an `unknown` `continuo_lease_wait` when it is a task's first, and `unknown` stages up to the start of its main container.
 - An attempt 0 that a refusal stored was never dispatched and has no `telemetry`.
 
@@ -1570,7 +1577,7 @@ Cron fire (kind cron)                          StartRun (kind manual, request_id
 
 Published by: `execution-controller`, one report per change of an attempt it runs (`queued` once it accepts the attempt, `running` once the main container starts, each again when the worker tells something new of the attempt, then `succeeded`, `failed` or, for an attempt of a cancelled run that did not succeed first, `stopped` once no pod of the attempt can run again), and the attempt's latest report again in answer to each repeated dispatch and each cancel that names it; consumer group `run-controller-task-status-updated`.
 
-Payload: the shared event envelope (`event_id` is execution-controller's outbox row id, `producer` is `execution-controller`, `schema_version` 1) beside a JSON `payload` of `run_id`, `task_id`, `attempt`, `job_name`, `status` (`queued`, `running`, `succeeded`, `failed` or `stopped`) and every fact known of the attempt so far: `queued_at`, `started_at`, `finished_at` (only displayed), `job_created_at`, `pod_has_machine_at`, `pod_name`, `machine_name` (when the attempt's Job was created, when its pod got a machine and the names of both, stored in `attempt_telemetry`), `execution_seconds`, `exit_code`, `failure_class` and `failure_reason` (a failed report only), `error_message`, `log_s3_key`, `run_results_uri`, `parse_cache`, `parse_cache_reason`, and `dependents_check` (what a seed load's dependents check found in the warehouse, omitted on a report of an attempt that ran none; stored in `task_attempts.dependents_check_findings`).
+Payload: the shared event envelope (`event_id` is execution-controller's outbox row id, `producer` is `execution-controller`, `schema_version` 1) beside a JSON `payload` of `run_id`, `task_id`, `attempt`, `job_name`, `status` (`queued`, `running`, `succeeded`, `failed` or `stopped`) and every fact known of the attempt so far: `queued_at`, `started_at`, `finished_at`, `job_created_at`, `pod_has_machine_at`, `pod_name`, `machine_name` (when the attempt's Job was created, when its pod got a machine and the names of both, stored in `attempt_telemetry`), `execution_seconds`, `exit_code`, `failure_class` and `failure_reason` (a failed report only), `error_message`, `log_s3_key`, `run_results_uri`, `parse_cache`, `parse_cache_reason`, and `dependents_check` (what a seed load's dependents check found in the warehouse, omitted on a report of an attempt that ran none; stored in `task_attempts.dependents_check_findings`).
 `ParseTaskStatusReport` (through `pkg/events.DecodeTaskStatusReport`) refuses, as a permanent parse error, an entry without an envelope or with another `schema_version`, a `run_id` or `task_id` that is not a UUID, a missing or negative `attempt`, a `status` other than `queued`, `running`, `succeeded`, `failed` or `stopped` (`dispatched`, which only `run-controller` sends, included), a failed report without a declared `failure_reason` or whose `failure_class` is not that reason's class, and any other report, a `stopped` one included, that names a failure.
 A fact the report leaves empty is not reported, so the attempt keeps what it holds.
 

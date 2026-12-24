@@ -151,7 +151,8 @@ func saveAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, a run.Attemp
 // time of the dispatch, which every attempt must carry (the column has no
 // default), next_check_at NextCheckIn after its dispatched_at, and its timeout in
 // whole seconds (timeout_seconds, NULL when it has none). The same statement
-// inserts the attempt_telemetry row of each one that keeps node telemetry.
+// inserts the attempt_telemetry row of each one that keeps node telemetry, with
+// when its task was ready: reports tell the rest.
 func addAttempts(ctx context.Context, tx *sqlx.Tx, tenantID string, attempts []run.Attempt) error {
 	n := len(attempts)
 	if n == 0 {
@@ -160,23 +161,19 @@ func addAttempts(ctx context.Context, tx *sqlx.Tx, tenantID string, attempts []r
 	taskIDs, numbers := make([]uuid.UUID, n), make([]int32, n)
 	jobNames, statuses := make([]string, n), make([]string, n)
 	dispatched, checkIn, timeouts := make([]*time.Time, n), make([]float64, n), make([]int64, n)
-	keeps, ready := make([]bool, n), make([]*time.Time, n)
-	jobCreated, hasMachine := make([]*time.Time, n), make([]*time.Time, n)
-	pods, machines := make([]string, n), make([]string, n)
+	keepsTelemetry, taskReady := make([]bool, n), make([]*time.Time, n)
 	for i, a := range attempts {
 		taskIDs[i], numbers[i], jobNames[i], statuses[i] = a.TaskID, a.Number, a.JobName, string(a.Status)
 		dispatched[i], checkIn[i], timeouts[i] = a.DispatchedAt, a.NextCheckIn.Seconds(), int64(a.Timeout/time.Second)
-		if t := a.Telemetry; t != nil {
-			keeps[i], ready[i], jobCreated[i], hasMachine[i] = true, t.TaskReadyAt, t.JobCreatedAt, t.PodHasMachineAt
-			pods[i], machines[i] = t.PodName, t.MachineName
+		if a.Telemetry != nil {
+			keepsTelemetry[i], taskReady[i] = true, a.Telemetry.TaskReadyAt
 		}
 	}
 	_, err := tx.ExecContext(ctx, `
 		WITH u AS (
 			SELECT * FROM unnest($1::uuid[], $2::int[], $3::text[], $4::text[], $5::timestamptz[], $6::float8[], $8::bigint[],
-			                     $9::boolean[], $10::timestamptz[], $11::timestamptz[], $12::timestamptz[], $13::text[], $14::text[])
-			     AS u(task_id, attempt, job_name, status, dispatched_at, check_in, timeout_seconds,
-			          keeps_telemetry, task_ready_at, job_created_at, pod_has_machine_at, pod_name, machine_name)
+			                     $9::boolean[], $10::timestamptz[])
+			     AS u(task_id, attempt, job_name, status, dispatched_at, check_in, timeout_seconds, keeps_telemetry, task_ready_at)
 		), attempts AS (
 			INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at, next_check_at, timeout_seconds)
 			SELECT $7, task_id, attempt, job_name, status, dispatched_at,
@@ -184,13 +181,10 @@ func addAttempts(ctx context.Context, tx *sqlx.Tx, tenantID string, attempts []r
 			       NULLIF(timeout_seconds, 0)
 			FROM u
 		)
-		INSERT INTO attempt_telemetry (tenant_id, task_id, attempt, task_ready_at, job_created_at, pod_has_machine_at, pod_name, machine_name)
-		SELECT $7, task_id, attempt, task_ready_at, job_created_at, pod_has_machine_at, NULLIF(pod_name, ''), NULLIF(machine_name, '')
-		FROM u
-		WHERE keeps_telemetry`,
+		INSERT INTO attempt_telemetry (tenant_id, task_id, attempt, task_ready_at)
+		SELECT $7, task_id, attempt, task_ready_at FROM u WHERE keeps_telemetry`,
 		pq.Array(taskIDs), pq.Array(numbers), pq.Array(jobNames), pq.Array(statuses), pq.Array(dispatched), pq.Array(checkIn),
-		tenantID, pq.Array(timeouts),
-		pq.Array(keeps), pq.Array(ready), pq.Array(jobCreated), pq.Array(hasMachine), pq.Array(pods), pq.Array(machines))
+		tenantID, pq.Array(timeouts), pq.Array(keepsTelemetry), pq.Array(taskReady))
 	if err != nil {
 		return fmt.Errorf("add %d attempts: %w", n, err)
 	}

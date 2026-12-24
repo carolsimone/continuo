@@ -40,7 +40,7 @@ func show(list []stages.Stage, whole time.Duration) []string {
 	return append(out, "whole "+whole.String())
 }
 
-// ended is a first attempt that waited 1.5 s for its node's lease and ended:
+// ended is a first attempt that waited 1.5 s for its node's lease and succeeded:
 // every moment of it is known.
 func ended() stages.Moments {
 	return stages.Moments{
@@ -51,7 +51,7 @@ func ended() stages.Moments {
 			PodName: "orders-x7k2m", MachineName: "machine-1",
 		},
 		StartedAt: at(4000), FinishedAt: at(9000),
-		Ended: true, EndRecordedAt: at(9350),
+		Status: run.AttemptSucceeded, EndRecordedAt: at(9350),
 	}
 }
 
@@ -71,7 +71,7 @@ func TestOf_EachStageIsTheTimeBetweenTwoMoments(t *testing.T) {
 // nothing later is known.
 func running() stages.Moments {
 	m := ended()
-	m.FinishedAt, m.Ended, m.EndRecordedAt = nil, false, nil
+	m.FinishedAt, m.Status, m.EndRecordedAt = nil, run.AttemptRunning, nil
 	return m
 }
 
@@ -130,6 +130,7 @@ func TestOf_TheStageAnAttemptEndedInLastsUntilItsEndIsRecorded(t *testing.T) {
 	neverGotAMachine := ended()
 	neverGotAMachine.Telemetry = &run.AttemptTelemetry{TaskReadyAt: at(0), JobCreatedAt: at(1620)}
 	neverGotAMachine.StartedAt, neverGotAMachine.FinishedAt = nil, nil
+	neverGotAMachine.Status, neverGotAMachine.FailureReason = run.AttemptFailed, model.FailureReasonStartTimeout
 
 	assert.Equal(t, []string{
 		"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 7.73s", "whole 9.35s",
@@ -158,6 +159,11 @@ func TestOf_TheLeaseWait(t *testing.T) {
 			want:   []string{wait},
 			whole:  "whole 7.85s",
 		},
+		"is no stage of a later attempt that keeps no node telemetry": {
+			change: func(m *stages.Moments) { m.First, m.Telemetry = false, nil },
+			want:   []string{"continuo_wait ?"},
+			whole:  "whole 7.85s",
+		},
 		"is unknown on a first attempt that keeps no node telemetry": {
 			change: func(m *stages.Moments) { m.Telemetry = nil },
 			want:   []string{"continuo_lease_wait ?", "continuo_wait ?"},
@@ -176,7 +182,7 @@ func TestOf_TheLeaseWait(t *testing.T) {
 }
 
 func TestOf_AnAttemptThatWasNeverDispatchedHasNoStages(t *testing.T) {
-	refused := stages.Moments{First: true, Ended: true, EndRecordedAt: at(0)}
+	refused := stages.Moments{First: true, Status: run.AttemptFailed, EndRecordedAt: at(0)}
 
 	assert.Equal(t, []string{"whole 0s"}, show(stages.Of(refused, *at(60000))))
 }
@@ -299,14 +305,22 @@ func TestOf_AnAttemptThatKeepsNoTelemetry(t *testing.T) {
 		"runtime 5s", "continuo_end 350ms", "whole 7.85s",
 	}, show(stages.Of(old, *at(60000))), "its main container ran")
 
+	goesOn := running()
+	goesOn.Telemetry = nil
+	assert.Equal(t, []string{
+		"continuo_lease_wait ?", "continuo_wait ?", "kubernetes_wait ?", "kubernetes_start ?",
+		"runtime 6s so far", "whole 8.5s",
+	}, show(stages.Of(goesOn, *at(10000))), "its main container is running")
+
 	old.StartedAt, old.FinishedAt = nil, nil
+	old.Status, old.FailureReason = run.AttemptFailed, model.FailureReasonStartTimeout
 	neverRan := []string{
 		"continuo_lease_wait ?", "continuo_wait ?", "kubernetes_wait ?", "kubernetes_start ?", "whole 7.85s",
 	}
 	assert.Equal(t, neverRan, show(stages.Of(old, *at(60000))),
 		"nothing says in which of the stages before its main container it ended")
 
-	old.Ended, old.EndRecordedAt = false, nil
+	old.Status, old.FailureReason, old.EndRecordedAt = run.AttemptQueued, "", nil
 	assert.Equal(t, neverRan, show(stages.Of(old, *at(9350))),
 		"nothing says in which of the stages before its main container it is")
 }
@@ -314,6 +328,7 @@ func TestOf_AnAttemptThatKeepsNoTelemetry(t *testing.T) {
 func TestOf_TheEndOfTheMainContainerCountsOnlyAfterItsStart(t *testing.T) {
 	initStepFailed := ended()
 	initStepFailed.StartedAt, initStepFailed.FinishedAt = nil, at(3000)
+	initStepFailed.Status, initStepFailed.FailureReason = run.AttemptFailed, model.FailureReasonExitCode
 	assert.Equal(t, []string{
 		"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start 7.33s",
 		"whole 9.35s",
@@ -323,6 +338,69 @@ func TestOf_TheEndOfTheMainContainerCountsOnlyAfterItsStart(t *testing.T) {
 	noEndTime.FinishedAt = &time.Time{}
 	assert.Equal(t, []string{
 		"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start 1.98s",
-		"runtime 5.35s", "whole 9.35s",
+		"runtime ?", "continuo_end ?", "whole 9.35s",
 	}, show(stages.Of(noEndTime, *at(60000))), "Kubernetes gave no time for the end")
+}
+
+// An attempt's Job can be deleted, and its machine lost, while nobody watches:
+// continuo then records an end it did not see.
+func TestOf_AnEndNobodySawLeavesEveryStageSinceTheLastKnownMomentUnknown(t *testing.T) {
+	// lost is ended whose end nobody saw, for reason.
+	lost := func(reason model.FailureReason) stages.Moments {
+		m := ended()
+		m.FinishedAt, m.Status, m.FailureReason = nil, run.AttemptFailed, reason
+		return m
+	}
+	started := lost(model.FailureReasonJobMissing)
+	stopped := lost("")
+	stopped.Status = run.AttemptStopped
+	// Its Job reported success, and its pod was gone by then.
+	succeeded := lost("")
+	succeeded.Status, succeeded.StartedAt = run.AttemptSucceeded, nil
+	hadAMachine := lost(model.FailureReasonNodeLost)
+	hadAMachine.StartedAt = nil
+	hadAJob := lost(model.FailureReasonJobMissing)
+	hadAJob.StartedAt, hadAJob.Telemetry.PodHasMachineAt = nil, nil
+	wasDispatched := lost(model.FailureReasonAttemptLost)
+	wasDispatched.StartedAt, wasDispatched.Telemetry = nil, &run.AttemptTelemetry{TaskReadyAt: at(0)}
+	keepsNoTelemetry := lost(model.FailureReasonJobMissing)
+	keepsNoTelemetry.StartedAt, keepsNoTelemetry.Telemetry = nil, nil
+
+	for name, tc := range map[string]struct {
+		m    stages.Moments
+		want []string
+	}{
+		"its main container started": {started, []string{
+			"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start 1.98s",
+			"runtime ?", "continuo_end ?", "whole 9.35s",
+		}},
+		"its main container started, and it was stopped": {stopped, []string{
+			"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start 1.98s",
+			"runtime ?", "continuo_end ?", "whole 9.35s",
+		}},
+		"it succeeded, and nobody told when its main container started": {succeeded, []string{
+			"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start ?",
+			"runtime ?", "continuo_end ?", "whole 9.35s",
+		}},
+		"its pod had a machine": {hadAMachine, []string{
+			"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start ?",
+			"runtime ?", "continuo_end ?", "whole 9.35s",
+		}},
+		"its Job was created": {hadAJob, []string{
+			"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait ?", "kubernetes_start ?",
+			"runtime ?", "continuo_end ?", "whole 9.35s",
+		}},
+		"it was dispatched": {wasDispatched, []string{
+			"continuo_lease_wait 1.5s", "continuo_wait ?", "kubernetes_wait ?", "kubernetes_start ?",
+			"runtime ?", "continuo_end ?", "whole 9.35s",
+		}},
+		"it keeps no node telemetry": {keepsNoTelemetry, []string{
+			"continuo_lease_wait ?", "continuo_wait ?", "kubernetes_wait ?", "kubernetes_start ?",
+			"runtime ?", "continuo_end ?", "whole 7.85s",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, show(stages.Of(tc.m, *at(60000))))
+		})
+	}
 }

@@ -16,11 +16,6 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/stages"
 )
 
-// stoppedClock is a clock that always reads the same time.
-type stoppedClock time.Time
-
-func (c stoppedClock) Now() time.Time { return time.Time(c) }
-
 // ordersOf returns every order of the numbers 0 to n-1.
 func ordersOf(n int) [][]int {
 	if n == 0 {
@@ -80,7 +75,7 @@ func TestAttemptReport_TheReportsOfAnAttemptGiveTheSameStagesInAnyOrder(t *testi
 		tasks.Plant(run.Attempt{TaskID: taskID, Status: run.AttemptDispatched, DispatchedAt: after(1500),
 			Telemetry: &run.AttemptTelemetry{TaskReadyAt: after(0)}})
 		u := newTaskStatusHandlerUoW(&fakeTaskStatusRunRepo{stored: newRunningTaskStatusRun(runID, "daily", 2, 0)}, &fakeTaskStatusOutboxPub{}, tasks)
-		u.SetClock(stoppedClock(*now))
+		u.SetClock(fixedClock{*now})
 
 		for i := range order {
 			evt := events.AttemptReported{TenantID: pkgevents.DefaultTenantID, RunID: runID, Report: reports[order[i]]}
@@ -89,9 +84,10 @@ func TestAttemptReport_TheReportsOfAnAttemptGiveTheSameStagesInAnyOrder(t *testi
 
 			a, found := tasks.Attempt(taskID, 0)
 			require.True(t, found)
-			m := stages.Moments{First: true, DispatchedAt: a.DispatchedAt, Telemetry: a.Telemetry, StartedAt: a.StartedAt, FinishedAt: a.FinishedAt}
+			m := stages.Moments{First: true, DispatchedAt: a.DispatchedAt, Telemetry: a.Telemetry,
+				StartedAt: a.StartedAt, FinishedAt: a.FinishedAt, Status: a.Status}
 			if a.Status.IsFinal() {
-				m.Ended, m.EndRecordedAt = true, now
+				m.EndRecordedAt = now
 			}
 			list, whole := stages.Of(m, *now)
 			arrived := order[:i+1]

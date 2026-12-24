@@ -55,9 +55,9 @@ type TaskCollection interface {
 
 	// AddAttempts inserts the attempts run-controller has just dispatched, in one
 	// statement: each with its DispatchedAt, run-controller's time of the
-	// dispatch, which it must carry, no report yet, its first check
-	// NextCheckIn after its DispatchedAt, and what it keeps of its node
-	// telemetry, when it keeps any.
+	// dispatch, which it must carry, its first check NextCheckIn after its
+	// DispatchedAt and, when it keeps node telemetry, when its task was ready.
+	// It holds nothing a report tells: none has come yet.
 	AddAttempts(ctx context.Context, attempts []Attempt) error
 
 	// HasFailed reports whether any task in the given run ended FAILED or

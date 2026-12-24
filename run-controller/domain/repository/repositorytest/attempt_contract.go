@@ -55,8 +55,7 @@ func RunAttemptContract(t *testing.T, newStore func(t *testing.T) AttemptStore) 
 			dispatched(waited, 0, &run.AttemptTelemetry{TaskReadyAt: at(0)}),
 			dispatched(retried, 1, &run.AttemptTelemetry{}),
 			dispatched(keepsNone, 0, nil),
-			dispatched(waited, 1, &run.AttemptTelemetry{JobCreatedAt: at(1620), PodHasMachineAt: at(2020),
-				PodName: "orders-x7k2m", MachineName: "machine-1"}),
+			dispatched(waited, 1, &run.AttemptTelemetry{}),
 		}
 
 		require.NoError(t, store.AddAttempts(ctx, added))
@@ -70,9 +69,12 @@ func RunAttemptContract(t *testing.T, newStore func(t *testing.T) AttemptStore) 
 		store := newStore(t)
 		taskID := store.PlantTask(t)
 		require.NoError(t, store.AddAttempts(ctx, []run.Attempt{
-			dispatched(taskID, 0, &run.AttemptTelemetry{TaskReadyAt: at(0), PodName: "orders-a"}),
-			dispatched(taskID, 1, &run.AttemptTelemetry{TaskReadyAt: at(0), PodName: "orders-a"}),
+			dispatched(taskID, 0, &run.AttemptTelemetry{TaskReadyAt: at(0)}), dispatched(taskID, 1, &run.AttemptTelemetry{}),
 		}))
+		first := dispatched(taskID, 0, &run.AttemptTelemetry{JobCreatedAt: at(1610), PodName: "orders-a"})
+		other := dispatched(taskID, 1, &run.AttemptTelemetry{JobCreatedAt: at(1610), PodName: "orders-a"})
+		require.NoError(t, store.SaveAttempt(ctx, first, *at(1700)))
+		require.NoError(t, store.SaveAttempt(ctx, other, *at(1700)))
 		seconds, code := 5.25, int32(1)
 		class, reason, message := string(model.FailureClassTask), string(model.FailureReasonExitCode), "exit 1"
 		logKey, results, cache, why := "logs/0.log", "s3://results/0.json", "miss", "no parse yet"
@@ -93,8 +95,7 @@ func RunAttemptContract(t *testing.T, newStore func(t *testing.T) AttemptStore) 
 		telemetry.TaskReadyAt = at(0)
 		want.Telemetry = &telemetry
 		assert.Equal(t, want, load(t, store, taskID, 0))
-		assert.Equal(t, dispatched(taskID, 1, &run.AttemptTelemetry{TaskReadyAt: at(0), PodName: "orders-a"}),
-			load(t, store, taskID, 1), "the other attempt of the task is left as it is")
+		assert.Equal(t, other, load(t, store, taskID, 1), "the other attempt of the task is left as it is")
 	})
 
 	t.Run("a save never makes an attempt keep node telemetry, and one without any leaves it as it is", func(t *testing.T) {
@@ -102,11 +103,12 @@ func RunAttemptContract(t *testing.T, newStore func(t *testing.T) AttemptStore) 
 		taskID := store.PlantTask(t)
 		told := &run.AttemptTelemetry{JobCreatedAt: at(1620), PodName: "orders-a"}
 		require.NoError(t, store.AddAttempts(ctx, []run.Attempt{
-			dispatched(taskID, 0, nil), dispatched(taskID, 1, told),
+			dispatched(taskID, 0, nil), dispatched(taskID, 1, &run.AttemptTelemetry{}),
 		}))
 		refused := dispatched(taskID, 2, told)
 
 		require.NoError(t, store.SaveAttempt(ctx, dispatched(taskID, 0, told), *at(2000)))
+		require.NoError(t, store.SaveAttempt(ctx, dispatched(taskID, 1, told), *at(2000)))
 		require.NoError(t, store.SaveAttempt(ctx, dispatched(taskID, 1, nil), *at(2000)))
 		require.NoError(t, store.SaveAttempt(ctx, refused, *at(2000)))
 
@@ -120,13 +122,14 @@ func RunAttemptContract(t *testing.T, newStore func(t *testing.T) AttemptStore) 
 	t.Run("a change to a loaded attempt does not reach the store", func(t *testing.T) {
 		store := newStore(t)
 		taskID := store.PlantTask(t)
-		require.NoError(t, store.AddAttempts(ctx, []run.Attempt{dispatched(taskID, 0, &run.AttemptTelemetry{PodName: "orders-a"})}))
+		stored := dispatched(taskID, 0, &run.AttemptTelemetry{TaskReadyAt: at(0)})
+		require.NoError(t, store.AddAttempts(ctx, []run.Attempt{stored}))
 
 		loaded, _, err := store.LoadAttempt(ctx, taskID, 0)
 		require.NoError(t, err)
-		loaded.Status, loaded.Telemetry.PodName = run.AttemptRunning, "orders-b"
+		loaded.Status, loaded.Telemetry.PodName = run.AttemptRunning, "orders-a"
 
-		assert.Equal(t, dispatched(taskID, 0, &run.AttemptTelemetry{PodName: "orders-a"}), load(t, store, taskID, 0))
+		assert.Equal(t, stored, load(t, store, taskID, 0))
 	})
 
 	t.Run("an attempt nobody stored is not found", func(t *testing.T) {

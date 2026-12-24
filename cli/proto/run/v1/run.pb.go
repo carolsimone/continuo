@@ -558,9 +558,10 @@ type AttemptTelemetry struct {
 	// stages are the parts of the attempt's time, in the order they happened, each
 	// starting when the one before it ends. The last one is the stage the attempt
 	// is in now, or the one it ended in: a stage it did not reach is not listed.
-	// The first attempt of a task that takes its node's write lease starts with
-	// continuo_lease_wait, which is 0 when the lease was free; no other attempt
-	// has that stage.
+	// When nobody saw how the attempt ended, every stage it can have been in since
+	// the last moment known is listed as unknown. The first attempt of a task that
+	// takes its node's write lease starts with continuo_lease_wait, which is 0 when
+	// the lease was free; no other attempt has that stage.
 	Stages []*AttemptStage `protobuf:"bytes,1,rep,name=stages,proto3" json:"stages,omitempty"`
 	// whole_milliseconds is the time from the first moment known of the attempt to
 	// the moment run-controller recorded its end, or to now while it goes on. The
@@ -667,7 +668,7 @@ func (x *AttemptTelemetry) GetMachineName() string {
 type AttemptStage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Stage         string                 `protobuf:"bytes,1,opt,name=stage,proto3" json:"stage,omitempty"`                // continuo_lease_wait | continuo_wait | kubernetes_wait | kubernetes_start | runtime | continuo_end
-	State         string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`                // ended | current (the attempt is in it now) | unknown (continuo was not told when it started or when it ended)
+	State         string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`                // ended | current (the attempt is in it now) | unknown (continuo was not told when it started, when it ended or whether the attempt got to it)
 	Milliseconds  int64                  `protobuf:"varint,3,opt,name=milliseconds,proto3" json:"milliseconds,omitempty"` // how long it lasted, or has lasted so far while it is current; 0 when unknown
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

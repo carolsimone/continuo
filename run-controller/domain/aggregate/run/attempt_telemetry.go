@@ -4,9 +4,10 @@ import "time"
 
 // AttemptTelemetry is the part of an attempt's node telemetry run-controller
 // keeps beside the attempt: the moments the attempt itself does not hold, and
-// where its pod ran. Every moment is in continuo's server time. A moment is nil,
-// and a name empty, until a report told it. It is for showing people where the
-// attempt's time went (package stages): nothing is decided from it.
+// where its pod ran. TaskReadyAt is set at the attempt's dispatch, on
+// run-controller's clock; reports tell the rest, the moments in continuo's server
+// time, and until then a moment is nil and a name empty. It is for showing people
+// where the attempt's time went (package stages): nothing is decided from it.
 type AttemptTelemetry struct {
 	// TaskReadyAt is when the attempt's task was ready to be dispatched: its
 	// continuo lease wait starts there and ends at the dispatch. It is the time

@@ -4,6 +4,7 @@
 package stages
 
 import (
+	"slices"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -27,10 +28,11 @@ type Moments struct {
 	// all when Kubernetes could not tell when the container ended.
 	StartedAt  *time.Time
 	FinishedAt *time.Time
-	// Ended is whether the attempt has ended, and EndRecordedAt when
-	// run-controller recorded it.
-	Ended         bool
+	// Status is the attempt's status, EndRecordedAt when run-controller recorded
+	// its end, and FailureReason why it failed, "" when it did not.
+	Status        run.AttemptStatus
 	EndRecordedAt *time.Time
+	FailureReason model.FailureReason
 }
 
 // Stage is one part of an attempt's time. Length is how long it lasted, how long
@@ -54,7 +56,9 @@ type point struct {
 // to the moment that starts the next one, and is unknown when either was not
 // told. The stage after the last moment known is the one the attempt is in now,
 // or the one it ended in, which lasts until its end was recorded; the attempt has
-// no stage after it. An attempt that was never dispatched has no stages.
+// no stage after it. When the attempt can have got further than that stage
+// (furthest), that stage and every later one it can have been in are unknown. An
+// attempt that was never dispatched has no stages.
 //
 // The moments come from several clocks, one of them in whole seconds. A moment
 // earlier than the one before it counts as that one, and every moment as a whole
@@ -94,24 +98,56 @@ func Of(m Moments, now time.Time) (list []Stage, whole time.Duration) {
 		list = append(list, s)
 	}
 
-	open, end := model.AttemptStageStateCurrent, now
+	state, end := model.AttemptStageStateCurrent, now
 	switch {
-	case m.Ended && m.EndRecordedAt == nil:
-		open, end = model.AttemptStageStateUnknown, latest
-	case m.Ended:
-		open, end = model.AttemptStageStateEnded, *m.EndRecordedAt
+	case m.Status.IsFinal() && m.EndRecordedAt == nil:
+		state, end = model.AttemptStageStateUnknown, latest
+	case m.Status.IsFinal():
+		state, end = model.AttemptStageStateEnded, *m.EndRecordedAt
 	}
 	end = settle(end)
-	if m.Telemetry == nil && m.StartedAt == nil {
-		// Only the main container's moments say how far such an attempt got, and
-		// it has none: any of the three stages before them can be its last.
-		for _, p := range points[last : last+3] {
-			list = append(list, Stage{Name: p.starts, State: model.AttemptStageStateUnknown})
-		}
-		return list, end.Sub(first)
+	since, furthest := *points[last].at, m.furthest(points[last].starts)
+	if furthest != points[last].starts {
+		state = model.AttemptStageStateUnknown
 	}
-	list = append(list, Stage{Name: points[last].starts, State: open, Length: end.Sub(*points[last].at)})
+	for _, p := range points[last:] {
+		s := Stage{Name: p.starts, State: state}
+		if state != model.AttemptStageStateUnknown {
+			s.Length = end.Sub(since)
+		}
+		list = append(list, s)
+		if p.starts == furthest {
+			break
+		}
+	}
 	return list, end.Sub(first)
+}
+
+// unseenEnds are the failure reasons of an attempt whose end nobody saw: its
+// pod, its Job or continuo's own record of it was gone by then. Its main
+// container can have run, though nobody told when it started.
+var unseenEnds = []model.FailureReason{
+	model.FailureReasonNodeLost, model.FailureReasonJobMissing, model.FailureReasonAttemptLost,
+}
+
+// furthest is the last stage the attempt can have been in, when after is the
+// stage after its last known moment. It is after itself unless a moment can have
+// happened that nobody told:
+//   - the end of the main container of an attempt that has ended, when that
+//     container ran, as its start was told or the attempt succeeded, or can have
+//     run, as nobody saw how the attempt ended;
+//   - any moment before the start of the main container, on an attempt that keeps
+//     no node telemetry.
+func (m Moments) furthest(after model.AttemptStage) model.AttemptStage {
+	ran := m.StartedAt != nil || m.Status == run.AttemptSucceeded
+	switch {
+	case m.Status.IsFinal() && (ran || slices.Contains(unseenEnds, m.FailureReason)):
+		return model.AttemptStageContinuoEnd
+	case m.Telemetry == nil && m.StartedAt == nil:
+		return model.AttemptStageKubernetesStart
+	default:
+		return after
+	}
 }
 
 // points is the line of the attempt's life. It starts with the lease wait only

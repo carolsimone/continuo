@@ -223,9 +223,9 @@ func toProtoAttempt(a runreads.Attempt) *runv1.TaskAttempt {
 }
 
 // toProtoTelemetry is where a's time went and where its pod ran; nil on an
-// attempt that was refused, which has neither.
+// attempt with no stages: it was refused, so it has neither.
 func toProtoTelemetry(a runreads.Attempt) *runv1.AttemptTelemetry {
-	if a.Refused {
+	if len(a.Stages) == 0 {
 		return nil
 	}
 	out := &runv1.AttemptTelemetry{

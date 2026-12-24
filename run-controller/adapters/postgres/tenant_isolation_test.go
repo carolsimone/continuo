@@ -85,12 +85,19 @@ func tenantRelease(t *testing.T, db *sqlx.DB, tenant string, tables ...string) s
 func tenantTask(t *testing.T, db *sqlx.DB, tenant string, runID uuid.UUID, table string, status run.TaskStatus) uuid.UUID {
 	t.Helper()
 	taskID := uuid.New()
+	storeTenantTask(t, db, tenant, runID, taskID, table, status)
+	return taskID
+}
+
+// storeTenantTask stores the task taskID of tenant's run on the node of table
+// with status.
+func storeTenantTask(t *testing.T, db *sqlx.DB, tenant string, runID, taskID uuid.UUID, table string, status run.TaskStatus) {
+	t.Helper()
 	_, err := db.Exec(`
 		INSERT INTO tasks (tenant_id, task_id, run_id, project_name, schema_name, table_name, job_name, status, max_retries, node_key)
 		VALUES ($1, $2, $3, 'service-1', 'e2e_schema', $4, $4, $5, 2, $6)`,
 		tenant, taskID, runID, table, string(status), string(leaseKey(table)))
 	require.NoError(t, err)
-	return taskID
 }
 
 // waitingTask stores a pending task of tenant's run waiting for the lease on
@@ -182,6 +189,41 @@ func TestTenantIsolation_AnotherTenantsRunReadsAsNotFound(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, pkgevents.DefaultTenantID, theirs.TenantID())
 	})
+}
+
+// Two tenants can hold a task of the same id, and each reads the node telemetry
+// of its own attempt only.
+func TestTenantIsolation_AnotherTenantsNodeTelemetryIsNotRead(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	taskID := uuid.New()
+	runOf := map[string]uuid.UUID{pkgevents.DefaultTenantID: uuid.Nil, acmeTenant: uuid.Nil}
+	for tenant := range runOf {
+		runOf[tenant] = tenantRun(t, db, tenant, "running")
+		storeTenantTask(t, db, tenant, runOf[tenant], taskID, "orders", run.TaskStatusDispatched)
+		dispatched := time.Now()
+		attempt := run.Attempt{TaskID: taskID, JobName: "orders", Status: run.AttemptDispatched, DispatchedAt: &dispatched,
+			Telemetry: &run.AttemptTelemetry{}}
+		inTenantTx(t, db, tenant, func(tasks run.TaskCollection) {
+			require.NoError(t, tasks.AddAttempts(ctx, []run.Attempt{attempt}))
+			attempt.Telemetry.PodName = "pod-of-" + tenant
+			require.NoError(t, tasks.SaveAttempt(ctx, attempt, dispatched))
+		})
+	}
+
+	for tenant, runID := range runOf {
+		listed, total, err := postgres.NewTaskAttemptReadRepository(db).ListRunAttempts(ctx, tenant, runID, nil, 50, 0)
+		require.NoError(t, err)
+		require.Equal(t, 1, total)
+		require.Len(t, listed, 1, "the attempt is listed once")
+		assert.Equal(t, "pod-of-"+tenant, listed[0].Telemetry.PodName)
+		inTenantTx(t, db, tenant, func(tasks run.TaskCollection) {
+			loaded, found, err := tasks.LoadAttempt(ctx, taskID, 0)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, "pod-of-"+tenant, loaded.Telemetry.PodName)
+		})
+	}
 }
 
 // Each tenant has its own active run of a schedule: default and acme both run

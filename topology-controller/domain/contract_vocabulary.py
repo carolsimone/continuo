@@ -279,7 +279,7 @@ class AttemptStatus(StrEnum):
 
 
 class AttemptStage(StrEnum):
-    """The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments, and RunService returns them, in this order, to the ui, the CLI and the chat."""
+    """The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments, and RunService returns them in this order."""
     CONTINUO_LEASE_WAIT = "continuo_lease_wait"
     CONTINUO_WAIT = "continuo_wait"
     KUBERNETES_WAIT = "kubernetes_wait"

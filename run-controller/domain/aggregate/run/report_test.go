@@ -92,8 +92,8 @@ func TestAttempt_ApplyKeepsEveryFactTheReportCarries(t *testing.T) {
 	assert.Zero(t, a.NextCheckIn, "a final attempt is never asked about")
 }
 
-// An applied report copies the dependents check findings it carries; a report
-// without findings keeps the stored ones.
+// An applied report adds what it tells to the node telemetry the attempt keeps;
+// an attempt that keeps none stays without.
 func TestAttempt_ApplyAddsToTheNodeTelemetryItKeeps(t *testing.T) {
 	ready := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 	after := func(seconds int) *time.Time {
@@ -120,10 +120,22 @@ func TestAttempt_ApplyAddsToTheNodeTelemetryItKeeps(t *testing.T) {
 			AttemptTelemetry{TaskReadyAt: &ready, JobCreatedAt: after(1), PodName: first},
 		},
 		{
-			"no later time and no other pod once they are known",
+			"no later time once one is known",
 			AttemptTelemetry{JobCreatedAt: after(1), PodHasMachineAt: after(2), PodName: first, MachineName: machine},
-			AttemptReport{JobCreatedAt: after(5), PodHasMachineAt: after(6), PodName: &second, MachineName: &machine},
+			AttemptReport{JobCreatedAt: after(5), PodHasMachineAt: after(6), PodName: &first, MachineName: &machine},
 			AttemptTelemetry{JobCreatedAt: after(1), PodHasMachineAt: after(2), PodName: first, MachineName: machine},
+		},
+		{
+			"nothing of another pod once one has a machine",
+			AttemptTelemetry{PodName: first, MachineName: machine},
+			AttemptReport{PodHasMachineAt: after(6), PodName: &second, MachineName: &machine},
+			AttemptTelemetry{PodName: first, MachineName: machine},
+		},
+		{
+			"no second pod while none has a machine",
+			AttemptTelemetry{PodName: first},
+			AttemptReport{PodName: &second},
+			AttemptTelemetry{PodName: first},
 		},
 		{
 			"the pod that got a machine in place of one that has none",
@@ -159,6 +171,8 @@ func TestAttempt_ApplyAddsToTheNodeTelemetryItKeeps(t *testing.T) {
 	})
 }
 
+// An applied report copies the dependents check findings it carries; a report
+// without findings keeps the stored ones.
 func TestAttemptReport_ApplyCopiesTheDependentsCheckFindings(t *testing.T) {
 	findings := &seedreload.Findings{
 		DropSemantics: "cascade", Completeness: "complete", Checked: true,
