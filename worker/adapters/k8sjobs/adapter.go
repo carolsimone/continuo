@@ -232,7 +232,7 @@ func (j *Jobs) LivePod(pod telemetry.Pod) (telemetry.Sender, bool) {
 	if err != nil {
 		return telemetry.Sender{}, false
 	}
-	return telemetry.Sender{Pod: held.Name, Job: job.Name, Attempt: job.Annotations[annotationAttempt]}, true
+	return telemetry.Sender{Pod: held.Name, Job: job.Name, Attempt: job.Annotations[annotationAttempt], PodCreated: held.CreationTimestamp.Time}, true
 }
 
 // Changes receives the name of a Job whose Job or pods changed.

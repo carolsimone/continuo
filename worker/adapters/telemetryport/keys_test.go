@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/nodetelemetry"
@@ -181,9 +182,11 @@ func TestTheCheckFailsWhileAJobPodCannotReachThePort(t *testing.T) {
 	r.checked(t, true)
 }
 
-// The network policy check runs every few hours. A send of a Job's pod shows
-// sooner that the port is in reach again.
-func TestASendThatArrivesShowsThatAJobPodReachesThePort(t *testing.T) {
+// The network policy check runs every few hours. A pod that sends something shows
+// sooner that the port is in reach again, unless the pod is older than the try
+// that failed: its connection can be an old one, which many network plugins leave
+// open when they block new ones.
+func TestANewPodThatSendsShowsThatJobPodsReachThePort(t *testing.T) {
 	r := newRig(t, telemetrysends.Config{PortIsTried: true})
 	r.takes(t, "job-1-x")
 	r.service.PortTried("a Job pod cannot reach the port")
@@ -191,8 +194,11 @@ func TestASendThatArrivesShowsThatAJobPodReachesThePort(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, r.send(t, nodetelemetry.PortMetricsPath, "", usage(t)).status)
 	assert.False(t, r.service.Result().Passed, "a request that is refused can come from anywhere")
-
 	assert.Equal(t, http.StatusOK, r.sendAs(t, "key-1").status)
+	assert.False(t, r.service.Result().Passed, "the pod is older than the failed try")
+
+	r.addPod(t, "job-2", "a-2", corev1.PodRunning)
+	r.takes(t, "job-2-x")
 	assert.True(t, r.service.Result().Passed, r.service.Result().Problem)
 	assert.Contains(t, r.logs.String(), "The check node_telemetry passes again")
 }

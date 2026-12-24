@@ -167,7 +167,8 @@ way, so a connection to either proves the policy is not in force. A network
 plugin may police a new pod only a moment after it starts (kindnet about a
 second later), so the check tries each address again every second, each try
 for at most 5 seconds, until it finds what the policy says or 30 seconds have
-passed; only an address it still reaches then counts as reached. Some plugins
+passed (the telemetry port, as said, hardly longer than the others); only an
+address it still reaches then counts as reached. Some plugins
 leave that first moment open: a Job's pod could connect anywhere before the
 policy applies to it. Until the
 check passes, the worker takes no work: every Run fails `worker_not_ready`,

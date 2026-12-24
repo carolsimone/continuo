@@ -33,6 +33,8 @@ type Pod struct {
 // Sender is the attempt whose pod sent a request.
 type Sender struct {
 	Pod, Job, Attempt string
+	// PodCreated is when Kubernetes created the pod.
+	PodCreated time.Time
 }
 
 // Check returns why a token that says c, signed by the cluster whose tokens

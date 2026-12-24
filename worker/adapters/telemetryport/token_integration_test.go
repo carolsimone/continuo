@@ -58,7 +58,7 @@ func newClusterRig(t *testing.T) (*rig, kubernetes.Interface, string) {
 	go func() { defer close(ended); r.service.Run(ctx) }()
 	server := httptest.NewServer(telemetryport.Handler(r.service, logger))
 	r.url = server.URL
-	t.Cleanup(func() { server.Close(); cancel(); <-ended })
+	t.Cleanup(func() { server.Close(); cancel(); within(t, ended, "the service never ended") })
 	return r, apiservertest.Admin(t), ns
 }
 

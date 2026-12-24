@@ -266,3 +266,14 @@ func TestASilentTelemetryPortHardlyHoldsTheStep(t *testing.T) {
 	assert.Equal(t, 3, code)
 	assert.Contains(t, lastLine(out.String()), "a Job pod cannot reach the worker's telemetry port at "+dropped+" (")
 }
+
+// The end of the tries can cut one short. The step then names what the last whole
+// try met, which says more to a person than that there was no answer yet.
+func TestATryCutShortDoesNotHideWhatTheOneBeforeMet(t *testing.T) {
+	var out bytes.Buffer
+	code := netcheck.Run(context.Background(), []string{open(t), closed(t), closed(t)}, env(closed(t)),
+		netcheck.Timing{Dial: time.Second, Settle: 5 * time.Second, Every: time.Nanosecond, AfterOthers: 50 * time.Millisecond}, &out)
+
+	assert.Equal(t, 3, code)
+	assert.Contains(t, lastLine(out.String()), "refused")
+}

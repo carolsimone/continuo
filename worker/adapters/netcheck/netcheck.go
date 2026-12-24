@@ -34,7 +34,8 @@ type Timing struct {
 	// after the worker starts. An address the pod must not reach is tried
 	// until a dial fails, and the file and the telemetry port until a dial
 	// connects, or until Settle has passed since the step started; zero tries
-	// each address once.
+	// each address once. AfterOthers can end the tries of the telemetry port
+	// sooner.
 	Settle time.Duration
 	// Every is the pause between two tries of one address.
 	Every time.Duration
@@ -115,15 +116,21 @@ func Run(ctx context.Context, args []string, getenv func(string) string, timing 
 	return code
 }
 
-// try dials address until a dial connects (want) or fails (!want), or until
-// timing.Settle has passed since start, and returns the last dial's Reach and
-// how many dials it made.
+// try dials address until a dial connects (want) or fails (!want), until
+// timing.Settle has passed since start, or until ctx ends, and returns the last
+// dial's Reach and how many dials it made. A dial that the end of ctx cut short
+// counts only when it is the first.
 func try(ctx context.Context, address string, want bool, timing Timing, start time.Time) (checks.Reach, int) {
+	var last checks.Reach
 	for tries := 1; ; tries++ {
 		r := dial(ctx, address, timing.Dial)
+		if ctx.Err() != nil && !r.Connected && tries > 1 {
+			return last, tries - 1
+		}
 		if r.Connected == want || time.Since(start) >= timing.Settle {
 			return r, tries
 		}
+		last = r
 		select {
 		case <-ctx.Done():
 			return r, tries

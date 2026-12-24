@@ -2,9 +2,7 @@ package telemetryport_test
 
 import (
 	"bytes"
-	"context"
 	"io/fs"
-	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -27,19 +25,6 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
 )
 
-// taker takes every request and keeps what the port read of it. No contract test
-// holds it to the real telemetrysends.Service: that keeps nothing of a request, so
-// no test can ask it what the port read.
-type taker struct{ took []telemetry.Request }
-
-func (k *taker) Take(_ context.Context, _ string, read func() (telemetry.Request, *telemetry.Refusal)) *telemetry.Refusal {
-	request, refusal := read()
-	if refusal == nil {
-		k.took = append(k.took, request)
-	}
-	return refusal
-}
-
 // told is what the port reads from message, posted to path.
 func told(t *testing.T, path string, message proto.Message) telemetry.Request {
 	t.Helper()
@@ -50,14 +35,11 @@ func told(t *testing.T, path string, message proto.Message) telemetry.Request {
 
 func toldBy(t *testing.T, path string, body []byte) telemetry.Request {
 	t.Helper()
-	k := &taker{}
 	request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 	request.Header.Set("Content-Type", nodetelemetry.PortContentType)
-	answer := httptest.NewRecorder()
-	telemetryport.Handler(k, slog.New(slog.DiscardHandler)).ServeHTTP(answer, request)
-	require.Equal(t, http.StatusOK, answer.Code, answer.Body.String())
-	require.Len(t, k.took, 1)
-	return k.took[0]
+	read, refusal := telemetryport.Read(httptest.NewRecorder(), request)
+	require.Nil(t, refusal)
+	return read
 }
 
 // The two requests in testdata are the last send of a real run: mask, built

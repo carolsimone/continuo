@@ -783,7 +783,7 @@ const (
 	WorkerCheckPolicyFile WorkerCheck = "policy_file"
 	// WorkerCheckClock — the worker's clock is within 10 seconds of continuo's database clock, which execution-controller's heartbeat carries.
 	WorkerCheckClock WorkerCheck = "clock"
-	// WorkerCheckNodeTelemetry — the worker can take node telemetry from the pods of its Jobs - it can read the keys the cluster signs pod tokens with, and, while the network policy check runs, that check's Job reached the worker's telemetry port. While it fails, continuo shows less of what a node does, and the worker takes work as before.
+	// WorkerCheckNodeTelemetry — the worker can take node telemetry from the pods of its Jobs - it can read the keys the cluster signs pod tokens with, and, while the network policy check runs, that check's Job, or a newer pod that sent something, reached the worker's telemetry port. While it fails, continuo shows less of what a node does, and the worker takes work as before.
 	WorkerCheckNodeTelemetry WorkerCheck = "node_telemetry"
 )
 

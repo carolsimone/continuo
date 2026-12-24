@@ -227,7 +227,7 @@ func (r *rig) addPod(t testing.TB, job, attempt string, phase corev1.PodPhase) {
 	_, err := r.kube.BatchV1().Jobs(namespace).Create(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: job,
 		Labels: map[string]string{recipe.WorkerLabel: "w1"}, Annotations: map[string]string{"continuo-worker/attempt": attempt}}}, metav1.CreateOptions{})
 	require.NoError(t, err)
-	_, err = r.kube.CoreV1().Pods(namespace).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: job + "-x", UID: types.UID("uid-" + job + "-x"),
+	_, err = r.kube.CoreV1().Pods(namespace).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: job + "-x", UID: types.UID("uid-" + job + "-x"), CreationTimestamp: metav1.Now(),
 		Labels: map[string]string{recipe.WorkerLabel: "w1", "job-name": job}}, Status: corev1.PodStatus{Phase: phase}}, metav1.CreateOptions{})
 	require.NoError(t, err)
 }
