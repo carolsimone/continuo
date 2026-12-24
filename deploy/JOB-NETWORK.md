@@ -23,7 +23,7 @@ and what to do on a cluster whose network plugin enforces no NetworkPolicy.
 |---|---|---|
 | The cluster's DNS | To look up the warehouse's name | Any pod on port 53, UDP and TCP, and a link-local address on port 53 (a node-local DNS cache) |
 | The worker's file port (8099) | The Job's staged files: its inputs, such as a dbt task's parse cache, and its outputs | The worker's pod, on that port |
-| The worker's telemetry port (8101) | The node telemetry of the Job: when the node's runtime starts and ends, when the node's code starts, the kind, the time and the rows of each of its queries but never the SQL, its CPU time and its memory | The worker's pod, on that port |
+| The worker's telemetry port (8101) | The node telemetry of the Job: when the node's runtime starts and ends, when the node's code starts, the kind, the time, the rows and the table of each of its queries but never the SQL, its CPU time and its memory | The worker's pod, on that port |
 | The bundled Postgres (5432) | The quickstart's warehouse, with `postgresql.enabled` (the chart `continuo` alone) | Its pod, on that port |
 | Each entry of `networkPolicy.jobs.destinations` | Your warehouse, and anything else your Jobs read | An address range, or pods of the cluster, on the entry's ports |
 

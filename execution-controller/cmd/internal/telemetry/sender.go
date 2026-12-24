@@ -33,7 +33,9 @@ type sender struct {
 	clock                 clock
 	machineClock          machineClock
 	workerClock           clockoffset.Estimate
-	// dbt is the log dbt writes, and nil without a telemetry folder.
+	// python and dbt are the files of the two runtimes, and nil without a telemetry
+	// folder.
+	python  *pythonSpans
 	dbt     *dbtLog
 	attempt attempt
 }
@@ -44,9 +46,12 @@ func newSender(url, folder string, started time.Time, tokenFile, cgroupRoot stri
 		// The worker is in the pod's own cluster, so no proxy is asked.
 		transport:    &http.Transport{DisableCompression: true, DialContext: (&net.Dialer{Timeout: connectWait}).DialContext},
 		clock:        clock{origin: time.Now()},
-		machineClock: machineClock{started: started},
-		dbt:          newDbtLog(folder),
+		machineClock: newMachineClock(started),
 		attempt:      attempt{started: started, traceID: make([]byte, 16), spanID: make([]byte, 8)},
+	}
+	if folder != "" {
+		files := os.DirFS(folder)
+		s.python, s.dbt = newPythonSpans(files), newDbtLog(files)
 	}
 	_, _ = rand.Read(s.attempt.traceID)
 	_, _ = rand.Read(s.attempt.spanID)
@@ -80,11 +85,20 @@ func (s *sender) send(ctx context.Context, exited time.Time) error {
 // readRuntime reads what the node's runtime wrote into the telemetry folder
 // since the last send. What cannot be read stays missing.
 func (s *sender) readRuntime(exited time.Time) {
+	b := &s.attempt.breakdown
 	if s.dbt != nil {
-		s.dbt.read(&s.attempt.breakdown, s.machineClock.look(s.clock.now(), time.Now()))
+		at := s.machineClock.look(s.clock.now(), time.Now())
+		// A node has one runtime. What another one writes counts for nothing, such as
+		// a dbt that the script of a Python node runs.
+		if b.runtime != nodetelemetry.NodeRuntimeDbt {
+			s.python.read(b, at)
+		}
+		if b.runtime != nodetelemetry.NodeRuntimePython {
+			s.dbt.read(b, at)
+		}
 	}
 	if !exited.IsZero() {
-		s.attempt.breakdown.failAll(exited.Sub(s.attempt.started))
+		b.exit(exited.Sub(s.attempt.started))
 	}
 }
 

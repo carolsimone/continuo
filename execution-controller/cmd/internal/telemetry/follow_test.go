@@ -45,7 +45,7 @@ func TestFollowerLosesNoLineWhileTheFilesAreRenamed(t *testing.T) {
 			}
 		}
 
-		follow := follower{folder: steppedFolder{os.DirFS(folder).(fs.StatFS), before}, log: "dbt.log"}
+		follow := follower{folder: steppedFolder{os.DirFS(folder).(fs.StatFS), before}, name: "dbt.log"}
 		take := func(line []byte) {
 			read = append(read, string(line))
 			require.LessOrEqual(t, len(read), len(want), "seed %d", seed)
@@ -80,7 +80,7 @@ func TestOfALongTextOnlyTheStartIsKept(t *testing.T) {
 	file, err := os.Create(filepath.Join(folder, "dbt.log"))   //nolint:gosec // G304: the test's own file
 	require.NoError(t, err)
 	defer func() { require.NoError(t, file.Close()) }()
-	follow := follower{folder: os.DirFS(folder), log: "dbt.log"}
+	follow := follower{folder: os.DirFS(folder), name: "dbt.log"}
 
 	read := 0
 	for rest := log.String(); rest != ""; {
@@ -135,7 +135,7 @@ func TestALineAfterOneThatIsNoJSONIsWhole(t *testing.T) {
 				}
 
 				var read []string
-				follow := follower{folder: os.DirFS(folder), log: "dbt.log"}
+				follow := follower{folder: os.DirFS(folder), name: "dbt.log"}
 				follow.read(func(line []byte) { read = append(read, string(line)) })
 
 				require.NotEmpty(t, read)

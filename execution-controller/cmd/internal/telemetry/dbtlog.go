@@ -2,7 +2,7 @@ package telemetry
 
 import (
 	"encoding/json"
-	"os"
+	"io/fs"
 	"strconv"
 	"strings"
 	"time"
@@ -22,12 +22,8 @@ type dbtLog struct {
 	pid int
 }
 
-// newDbtLog is the log in folder, and nil without a folder.
-func newDbtLog(folder string) *dbtLog {
-	if folder == "" {
-		return nil
-	}
-	return &dbtLog{lines: follower{folder: os.DirFS(folder), log: "dbt.log"}}
+func newDbtLog(folder fs.FS) *dbtLog {
+	return &dbtLog{lines: follower{folder: folder, name: "dbt.log"}}
 }
 
 // dbtEvent is one line of the log. What data holds depends on the event.
@@ -41,18 +37,18 @@ type dbtEvent struct {
 	Data json.RawMessage `json:"data"`
 }
 
-// read adds to b what dbt v1 logged since the last read. at turns the time of an
-// event into one counted from when mask started.
-func (l *dbtLog) read(b *breakdown, at func(time.Time) time.Duration) {
+// read adds to b what dbt v1 logged since the last read. dbt writes an event
+// down at once.
+func (l *dbtLog) read(b *breakdown, at sinceStart) {
 	l.lines.read(func(line []byte) {
 		var e dbtEvent
 		if json.Unmarshal(line, &e) != nil {
 			return
 		}
 		if e.Info.Name == "MainReportVersion" {
-			l.start(&e, b, at(e.Info.At))
+			l.start(&e, b, at(e.Info.At, 0))
 		} else if e.Info.PID == l.pid {
-			e.addTo(b, at(e.Info.At))
+			e.addTo(b, at(e.Info.At, 0))
 		}
 	})
 }

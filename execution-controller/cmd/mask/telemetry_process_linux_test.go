@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,7 +45,7 @@ func TestATelemetryProcessThatDiesLeavesTheNodeRunning(t *testing.T) {
 
 			r := p.start("echo before; "+untilFile("dead")+"; echo after; exit 3", port.env())
 			port.waitFor(1, nodetelemetry.PortTracesPath)
-			require.NoError(t, syscall.Kill(r.telemetryProcess(), c.signal))
+			r.kill(r.telemetryProcess(), c.signal, hasEnded)
 			p.touch("dead")
 			touched := time.Now()
 
@@ -117,7 +118,7 @@ func TestAHangingTelemetryProcessHoldsMaskForTwoSeconds(t *testing.T) {
 
 	r := p.start(untilFile("stopped")+"; exit 3", port.env())
 	port.waitFor(1, nodetelemetry.PortTracesPath)
-	require.NoError(t, syscall.Kill(r.telemetryProcess(), syscall.SIGSTOP))
+	r.kill(r.telemetryProcess(), syscall.SIGSTOP, hasStopped)
 	p.touch("stopped")
 	touched := time.Now()
 
@@ -249,11 +250,28 @@ func (r *running) telemetryProcess() int {
 	return children["mask"]
 }
 
+// kill sends signal to the process pid and returns once done says that it has
+// worked. On a busy machine the process can run on for a moment.
+func (r *running) kill(pid int, signal syscall.Signal, done func(pid int) bool) {
+	r.pod.t.Helper()
+	require.NoError(r.pod.t, syscall.Kill(pid, signal))
+	require.Eventually(r.pod.t, func() bool { return done(pid) }, 10*time.Second, time.Millisecond)
+}
+
 // hasEnded reports whether the process pid has ended. One that nobody waited for
 // stays in /proc as a zombie.
 func hasEnded(pid int) bool {
 	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat")) //nolint:gosec // G304: a file of /proc
 	return err != nil || strings.Contains(string(raw), ") Z ")
+}
+
+// hasStopped reports whether each thread of the process pid has stopped.
+func hasStopped(pid int) bool {
+	threads, err := filepath.Glob(filepath.Join("/proc", strconv.Itoa(pid), "task", "*", "stat"))
+	return err == nil && len(threads) > 0 && !slices.ContainsFunc(threads, func(file string) bool {
+		raw, err := os.ReadFile(file) //nolint:gosec // G304: a file of /proc
+		return err == nil && !strings.Contains(string(raw), ") T ")
+	})
 }
 
 // dropPackets makes the port answer nothing at all to a new connection, as a

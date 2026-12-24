@@ -697,22 +697,48 @@ The process gets no environment, so it holds none of the container's Secrets, it
 Whatever happens to it, the command runs on, and its output and its exit status stay the same.
 When `mask` itself is killed, the process ends too, since its standard input and its standard output are closed then.
 
-**What the telemetry process reads from dbt** (`dbtlog.go`, `follow.go`, `line.go`, `breakdown.go` and `clock.go` in `execution-controller/cmd/internal/telemetry`).
+**What the telemetry process reads from the node's runtime** (`pythonspans.go`, `dbtlog.go`, `follow.go`, `line.go`, `clock.go` and `breakdown.go` in `execution-controller/cmd/internal/telemetry`).
 `CONTINUO_NODE_TELEMETRY_FOLDER` (`recipe.TelemetryFolderEnv`) names the telemetry folder, the folder of the pod into which the node's runtime writes its files.
 No recipe sets it, so a container has one only where the tenant's own side names one, through the worker's settings or the team's image.
-Without a telemetry folder the process reads no file, and the queries and the start of the node's code are missing.
-The process reads the log dbt v1 writes there, `dbt.log`, when `DBT_LOG_PATH` names the folder, `DBT_LOG_FORMAT_FILE` is `json` and `DBT_LOG_LEVEL_FILE` is `debug`.
+The process reads the spans of the Python runtime or the log of dbt v1 there.
+A node has one runtime, so what another one writes counts for nothing, such as a dbt that the script of a Python node runs.
+The file the process finds first says which one the node has, and when it finds both at once it is the Python runtime's, since a script can run dbt and dbt runs no Python node.
+The queries and the start of the node's code are missing without a telemetry folder, and while the folder has no file of either runtime, as with dbt v2 and with a Python runtime older than 0.22.0.
+Before each request with the spans the process reads the lines the runtime has written since the last one.
+It leaves a pipe with the name of such a file alone, since opening one waits until a program writes into it, and reading one takes the text away from the program that should get it.
+Of each text in a line, such as the SQL of a query in dbt's log, it keeps only the first 64 KiB, so a long one takes little of the pod's memory.
+It passes over a line that is still longer than 1 MiB, since no line it needs has that many texts, and over one it cannot read.
+Both runtimes write times of the machine's clock into their lines, and the process counts each from when `mask` started, also when the machine sets its clock meanwhile.
+When that moves the clock by less than the time between two sends, a time from around then can be off by as much as the clock moved.
+The start of the node's code splits the runtime's time into runtime start and runtime work, each without the warehouse time in it, and the time in which several queries waited counts once.
+Each send has the queries that ended since the last send the worker took, and the last send has those of the whole attempt: at most 300, the slowest ones, and the totals of each kind over all of them.
+A query's position is its place in the order in which the queries were sent, and no two queries share one.
+dbt writes a query down when it sends it, so the lines of its log have that order.
+The Python runtime writes a query down only when it has ended, so that order is known once the command has ended.
+Until then a query of a Python node has its place in the order in which the queries ended, and the last send gives each one its final place.
+The process sends times, numbers, words of the span list and names of tables, and no SQL and no message a runtime wrote.
+
+**From the Python runtime** (`pythonspans.go`) the process reads `python-runtime-spans.jsonl`.
+The runtime takes the folder from the same variable, and writes one line when a span ends: the span in OpenTelemetry's JSON.
+
+| The runtime's span | What the process takes from it |
+|---|---|
+| `node code starts` | The node's code started. |
+| a span with `db.operation.name` | A query: when it was sent and how long it took, its kind, the rows the warehouse reported (`db.response.returned_rows`), its table (`db.collection.name`), and that it failed when the span's status is ERROR. A kind the span list does not name is `OTHER`. The runtime names no table for what the node's script reads, since such a query can join several. The process leaves out a name longer than 1 KiB, so that a send with 300 queries fits the port's body limit. |
+
+The process passes over every other span, and over one whose start or end is missing.
+The runtime creates the file before it sends a query, so an empty file says that it has sent none.
+A file with text but with neither of these two spans says nothing, as if there were no file.
+A query is in the file only once it has ended.
+So one that still waits counts neither as a query nor as warehouse time, and one that waits when the runtime exits is missing.
+The runtime writes when it sent the query on the machine's clock, and measures how long it took apart from that clock, so the process counts with the setting the clock had when the query was sent.
+
+**From dbt** (`dbtlog.go`) the process reads the log dbt v1 writes, `dbt.log`, when `DBT_LOG_PATH` names the folder, `DBT_LOG_FORMAT_FILE` is `json` and `DBT_LOG_LEVEL_FILE` is `debug`.
 It passes over what dbt v2 writes, since dbt v2 writes the event of a query once the query has ended, and none for its answer.
 A command can run both, and some releases of dbt 1.12 can start a dbt v2 that reads the project for them and writes into the same log, so the telemetry process tells the two apart by the process id that each event names (`info.pid`).
-Before each request with the spans it reads what dbt has written since the last one: one event on each line.
+Each line of the log is one event.
 When `dbt.log` is full, dbt renames it to `dbt.log.1`, the file before it to `dbt.log.2`, and so on up to `dbt.log.5`, and starts a new `dbt.log`.
 The process reads a file to its end and then goes on with the one dbt started after it, whatever its name is by then, so a rename loses no line unless dbt fills six files between two sends.
-It leaves a pipe with such a name alone, since opening one waits until a program writes into it, and reading one takes the text away from the program that should get it.
-It passes over a line that is no event of dbt.
-Of each text in a line, such as the SQL of a query, it keeps only the first 64 KiB, so a long one takes little of the pod's memory.
-It passes over a line that is still longer than 1 MiB, since none of the events below has that many texts.
-dbt writes the time of the machine's clock into each event, and the process counts it from when `mask` started, also when the machine sets its clock meanwhile.
-When that moves the clock by less than the time between two sends, an event from around then can be off by as much as the clock moved.
 
 | dbt's event | What the process takes from it |
 |---|---|
@@ -722,11 +748,8 @@ When that moves the clock by less than the time between two sends, an event from
 | `Rollback`, `ConnectionClosed`, `ConnectionLeftOpen`, `ConnectionUsed`, or another `SQLQuery` | The query the thread still waited for failed, since dbt has no event for a query that failed. |
 | `MainReportVersion` | dbt started, and which version it is. If it is dbt v1, only the events of this dbt count from then on, and a query for which the dbt v1 before it still waited failed. |
 
-A query that still waits when the command ends failed at that moment.
-dbt names no table for a query, so no query has one.
-The start of the node's code splits the runtime's time into runtime start and runtime work, each without the warehouse time in it, and the time in which several queries waited counts once.
-Each send has the queries that ended since the last send the worker took, and the last send has those of the whole attempt: at most 300, the slowest ones, in the order dbt sent them, and the totals of each kind over all of them.
-The process sends times, numbers and words of the span list, and no SQL and no message of the log.
+A query that still waits counts as warehouse time so far, and when the command ends it failed at that moment.
+dbt names no table for a query, so no query of dbt has one.
 
 **Override of a seed's full refresh setting.**
 `model.DispatchProblem` records a dispatch with `overrides_full_refresh_setting` on a node type other than `dbt-seed`, on a seed without a `dependents_check` (whose relation is the one the macro matches, and which every full refresh of a seed carries), or with an operation other than `run`, failed `invalid` / `malformed_dispatch` at once, before any Job.

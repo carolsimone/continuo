@@ -125,6 +125,10 @@ func (a *attempt) querySpan(q *query) *tracepb.Span {
 			boolean(nodetelemetry.AttrQueryBeforeCodeStart, !b.codeStarted || q.sent < b.codeStart),
 		},
 	}
+	if q.table != "" {
+		span.Name += " " + q.table
+		span.Attributes = append(span.Attributes, text(nodetelemetry.AttrDBCollectionName, q.table))
+	}
 	if q.rows != nil {
 		span.Attributes = append(span.Attributes, integer(nodetelemetry.AttrDBResponseReturnedRows, *q.rows))
 	}

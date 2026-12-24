@@ -15,20 +15,26 @@ const (
 	readSize = 64 << 10
 )
 
-// follower reads the lines of a log while a program writes it. When the file
-// log in folder is full, the program renames it to log.1, the one before it to
-// log.2 and so on, and starts a new one, as Python's RotatingFileHandler does.
+// follower reads the lines of a file while a program writes it. A program can
+// keep to the one file name in folder, as the Python runtime does. Or it renames
+// the file to name.1 when it is full, the one before it to name.2 and so on, and
+// starts a new one, as dbt does with Python's RotatingFileHandler.
 type follower struct {
 	folder fs.FS
-	log    string
+	name   string
 	// file is the one that is read, and info tells it from the others. Both are
 	// nil until there is one.
 	file   fs.File
 	info   fs.FileInfo
 	reader *bufio.Reader
+	// hasText says that the program has written something.
+	hasText bool
 	// line is the one whose end is not written yet.
 	line jsonLine
 }
+
+// empty reports whether there is a file and the program has written nothing yet.
+func (f *follower) empty() bool { return f.file != nil && !f.hasText }
 
 // read calls take with what is kept of each line the program wrote since the
 // last read. What cannot be read is left out. The line is take's only until it
@@ -56,6 +62,7 @@ func (f *follower) read(take func(line []byte)) {
 func (f *follower) readFile(take func(line []byte)) {
 	for {
 		part, err := f.reader.ReadSlice('\n')
+		f.hasText = f.hasText || len(part) > 0
 		f.line.add(part)
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
@@ -78,16 +85,16 @@ func (f *follower) newer() (fs.File, fs.FileInfo) {
 	var name string
 	var next fs.FileInfo
 	for number := range oldFiles + 1 {
-		info, err := fs.Stat(f.folder, f.name(number))
-		// A pipe is no log. Opening it waits until a program writes into it, and
-		// reading it takes the text away from the program that should get it.
+		info, err := fs.Stat(f.folder, f.numbered(number))
+		// A pipe is no such file. Opening it waits until a program writes into it,
+		// and reading it takes the text away from the program that should get it.
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		if os.SameFile(info, f.info) {
 			break
 		}
-		name, next = f.name(number), info
+		name, next = f.numbered(number), info
 	}
 	if next == nil {
 		return nil, nil
@@ -103,10 +110,10 @@ func (f *follower) newer() (fs.File, fs.FileInfo) {
 	return file, next
 }
 
-// name is the name of the file with a number.
-func (f *follower) name(number int) string {
+// numbered is the name of the file with a number.
+func (f *follower) numbered(number int) string {
 	if number == 0 {
-		return f.log
+		return f.name
 	}
-	return f.log + "." + strconv.Itoa(number)
+	return f.name + "." + strconv.Itoa(number)
 }
