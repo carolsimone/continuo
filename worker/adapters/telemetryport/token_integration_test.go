@@ -71,15 +71,17 @@ func runPod(t *testing.T, admin kubernetes.Interface, ns, name, job string) *cor
 	spec := corev1.PodSpec{ServiceAccountName: jobAccount, RestartPolicy: corev1.RestartPolicyNever,
 		Containers: []corev1.Container{{Name: "main", Image: "registry.k8s.io/pause:3.10"}}}
 	labels := map[string]string{}
+	var owners []metav1.OwnerReference
 	if job != "" {
 		labels[recipe.WorkerLabel] = "worker"
-		_, err := admin.BatchV1().Jobs(ns).Create(ctx, &batchv1.Job{
+		made, err := admin.BatchV1().Jobs(ns).Create(ctx, &batchv1.Job{
 			ObjectMeta: metav1.ObjectMeta{Name: job, Labels: labels, Annotations: map[string]string{"continuo-worker/attempt": "a-1"}},
 			Spec:       batchv1.JobSpec{Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: spec}}}, metav1.CreateOptions{})
 		require.NoError(t, err)
 		labels = map[string]string{recipe.WorkerLabel: "worker", "job-name": job}
+		owners = append(owners, jobAsController(job, string(made.UID)))
 	}
-	pod, err := admin.CoreV1().Pods(ns).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}, Spec: spec}, metav1.CreateOptions{})
+	pod, err := admin.CoreV1().Pods(ns).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels, OwnerReferences: owners}, Spec: spec}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	pod.Status.Phase = corev1.PodRunning
 	pod, err = admin.CoreV1().Pods(ns).UpdateStatus(ctx, pod, metav1.UpdateOptions{})

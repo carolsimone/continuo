@@ -294,7 +294,7 @@ func TestAnExpiredWorkerRegistersAgainByItself(t *testing.T) {
 // its own side.
 func TestARenewalWithNoAnswerIsAskedAgain(t *testing.T) {
 	now := time.Now()
-	h := newHarnessLogging(t, &memoryStore{id: selfSigned(t, "worker", now.Add(-20*time.Hour), now.Add(4*time.Hour))}, nil,
+	h := newHarnessWaiting(t, shortSilence, &memoryStore{id: selfSigned(t, "worker", now.Add(-20*time.Hour), now.Add(4*time.Hour))}, nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	h.carrier.streams <- s

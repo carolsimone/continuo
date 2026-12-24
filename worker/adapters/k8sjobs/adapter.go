@@ -217,9 +217,12 @@ func addressesOf(pods []*corev1.Pod) []string {
 	return out
 }
 
-// LivePod implements ports.JobPods on the watch's copy of the pods, which holds
-// the pods of the worker's own Jobs alone. A pod that is being deleted lives
-// until it is gone, so what it sends while it stops is still its attempt's.
+// LivePod implements ports.JobPods on the watch's copies of the worker's own
+// Jobs and their pods. A pod is a Job's when Kubernetes names that Job, by its
+// UID, as the pod's controller: another pod can carry the label with the Job's
+// name, as the pod of a deleted Job does while a new Job of that name runs. A
+// pod that is being deleted lives until it is gone, so what it sends while it
+// stops is still its attempt's.
 func (j *Jobs) LivePod(pod telemetry.Pod) (telemetry.Sender, bool) {
 	if j.podLister == nil || pod.Namespace != j.settings.Namespace {
 		return telemetry.Sender{}, false
@@ -228,8 +231,12 @@ func (j *Jobs) LivePod(pod telemetry.Pod) (telemetry.Sender, bool) {
 	if err != nil || string(held.UID) != pod.UID || held.Status.Phase == corev1.PodSucceeded || held.Status.Phase == corev1.PodFailed {
 		return telemetry.Sender{}, false
 	}
-	job, err := j.jobLister.Jobs(j.settings.Namespace).Get(held.Labels[jobNameLabel])
-	if err != nil {
+	owner := metav1.GetControllerOf(held)
+	if owner == nil {
+		return telemetry.Sender{}, false
+	}
+	job, err := j.jobLister.Jobs(j.settings.Namespace).Get(owner.Name)
+	if err != nil || job.UID != owner.UID {
 		return telemetry.Sender{}, false
 	}
 	return telemetry.Sender{Pod: held.Name, Job: job.Name, Attempt: job.Annotations[annotationAttempt], PodCreated: held.CreationTimestamp.Time}, true

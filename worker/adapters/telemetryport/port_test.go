@@ -90,6 +90,26 @@ func TestARequestWithoutTheTokenOfALivePodIsRefusedAndCounted(t *testing.T) {
 	assert.Zero(t, r.taken(t, "metrics"))
 }
 
+// A pod belongs to the Job that is its controller. The label with a Job's name
+// does not say it: a pod somebody else made can carry it, and so does the pod of
+// a deleted Job while a new Job of the same name runs.
+func TestAPodThatOnlyCarriesTheLabelOfAJobIsRefused(t *testing.T) {
+	r := newRig(t, telemetrysends.Config{})
+	r.addPodAlone(t, "job-1-stray", "job-1", corev1.PodRunning)
+	r.addPodAlone(t, "job-1-earlier", "job-1", corev1.PodRunning, jobAsController("job-1", "uid-of-the-earlier-job"))
+	// The worker hears of the pods in the order they were made, so it knows
+	// both once it takes what a later one sends.
+	r.addPod(t, "job-2", "a-2", corev1.PodRunning)
+	r.takes(t, "job-2-x")
+
+	for _, pod := range []string{"job-1-stray", "job-1-earlier"} {
+		before := r.refused(t, "no_live_pod")
+		a := r.send(t, nodetelemetry.PortMetricsPath, "Bearer "+r.cluster.sign(t, tokenOf(pod)), usage(t))
+		assert.Equal(t, http.StatusForbidden, a.status, "%s: %s", pod, a.body)
+		assert.Equal(t, before+1, r.refused(t, "no_live_pod"), pod)
+	}
+}
+
 // The clocks of the worker's machine and of the API server's can differ a
 // little, so a token counts a minute before and after its times.
 func TestATokenAMomentOutsideItsTimesIsTaken(t *testing.T) {

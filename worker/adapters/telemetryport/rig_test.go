@@ -223,13 +223,26 @@ func within[T any](t testing.TB, ch <-chan T, otherwise string) T {
 // which is named as the Job with "-x" behind it.
 func (r *rig) addPod(t testing.TB, job, attempt string, phase corev1.PodPhase) {
 	t.Helper()
-	ctx := context.Background()
-	_, err := r.kube.BatchV1().Jobs(namespace).Create(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: job,
+	_, err := r.kube.BatchV1().Jobs(namespace).Create(context.Background(), &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: job, UID: types.UID("uid-" + job),
 		Labels: map[string]string{recipe.WorkerLabel: "w1"}, Annotations: map[string]string{"continuo-worker/attempt": attempt}}}, metav1.CreateOptions{})
 	require.NoError(t, err)
-	_, err = r.kube.CoreV1().Pods(namespace).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: job + "-x", UID: types.UID("uid-" + job + "-x"), CreationTimestamp: metav1.Now(),
+	r.addPodAlone(t, job+"-x", job, phase, jobAsController(job, "uid-"+job))
+}
+
+// addPodAlone gives the cluster the pod of the name with the label of the Job
+// job and the owners given, and no Job.
+func (r *rig) addPodAlone(t testing.TB, name, job string, phase corev1.PodPhase, owners ...metav1.OwnerReference) {
+	t.Helper()
+	_, err := r.kube.CoreV1().Pods(namespace).Create(context.Background(), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name),
+		CreationTimestamp: metav1.Now(), OwnerReferences: owners,
 		Labels: map[string]string{recipe.WorkerLabel: "w1", "job-name": job}}, Status: corev1.PodStatus{Phase: phase}}, metav1.CreateOptions{})
 	require.NoError(t, err)
+}
+
+// jobAsController is what Kubernetes writes on each pod of the Job of the name
+// and UID.
+func jobAsController(name, uid string) metav1.OwnerReference {
+	return *metav1.NewControllerRef(&metav1.ObjectMeta{Name: name, UID: types.UID(uid)}, batchv1.SchemeGroupVersion.WithKind("Job"))
 }
 
 // answer is what the port answered.

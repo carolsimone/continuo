@@ -152,9 +152,8 @@ func (s *Service) senderOf(ctx context.Context, token string) (telemetry.Sender,
 	return sender, nil
 }
 
-// PortTried notes what a pod of a Job found when it tried the port, the network
-// policy check's or one that sent something: why it cannot reach the port, empty
-// when it can.
+// PortTried notes what the network policy check's pod found when it tried the
+// port: why it cannot reach the port, empty when it can.
 func (s *Service) PortTried(problem string) {
 	s.mu.Lock()
 	s.port = checks.Part{Problem: problem, At: time.Now()}
@@ -165,13 +164,18 @@ func (s *Service) PortTried(problem string) {
 // reachedBy notes that a request of sender arrived. From a pod created after the
 // last try of the port failed, it is a newer sign that a pod reaches the port than
 // that try, and the network policy check may try again only hours later. An older
-// pod can send on a connection it opened before the port was blocked.
+// pod can send on a connection it opened before the port was blocked. The times
+// are compared and the problem ended under one lock, so a try that fails meanwhile
+// is not lost.
 func (s *Service) reachedBy(sender telemetry.Sender) {
 	s.mu.Lock()
 	newer := s.port.Problem != "" && sender.PodCreated.After(s.port.At)
+	if newer {
+		s.port = checks.Part{At: time.Now()}
+	}
 	s.mu.Unlock()
 	if newer {
-		s.PortTried("")
+		s.tell(false)
 	}
 }
 
