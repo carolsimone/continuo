@@ -182,7 +182,8 @@ the release check).
 
 In a run, not in a release check, your container also holds the pod token: a
 short-lived token for continuo's worker alone, as a file in the read-only
-folder `/continuo/pod-token`. Your image needs nothing for it.
+folder `/continuo/pod-token`. Your image needs nothing for it, and when your
+code prints it, the log shows `[MASKED]`.
 
 Your image never receives S3 credentials. The compile Job runs your `compile`
 and `parse` commands as they are, as plain commands, with dbt's target path

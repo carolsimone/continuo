@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/clockoffset"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 )
 
@@ -32,25 +33,6 @@ type Exchange struct {
 	// worker's clock.
 	ServerSent     time.Time
 	WorkerReceived time.Time
-}
-
-// whole reports whether x holds all four times.
-func (x Exchange) whole() bool {
-	return !x.WorkerSent.IsZero() && !x.ServerReceived.IsZero() && !x.ServerSent.IsZero() && !x.WorkerReceived.IsZero()
-}
-
-// offset is the worker's clock minus the database's, taking both messages to
-// have been on their way equally long. It is wrong by at most x's margin.
-func (x Exchange) offset() time.Duration {
-	return (x.WorkerSent.Sub(x.ServerReceived) + x.WorkerReceived.Sub(x.ServerSent)) / 2
-}
-
-// margin is half the time the two messages were on their way together, which
-// is what offset is wrong by when one of them took all of it. A clock set
-// while they were on their way can make that time negative, and offset wrong
-// by as much.
-func (x Exchange) margin() time.Duration {
-	return (x.WorkerReceived.Sub(x.WorkerSent) - x.ServerSent.Sub(x.ServerReceived)).Abs() / 2
 }
 
 // Reading is the worker's clock minus the database's, by the surest of the
@@ -90,53 +72,38 @@ func (r Reading) ServerTime(at time.Time) (time.Time, bool) {
 	return at.Add(-r.Offset).UTC().Truncate(time.Millisecond), true
 }
 
-// driftFraction bounds how much a clock gains or loses on another: one part in
-// driftFraction, 0.1 ms a second.
-const driftFraction = 10_000
-
-// Gauge holds the surest Reading of the worker's clock. The connector notes
-// each exchange with execution-controller on it, and the attempt owner reads
-// it before it acts on a Run and to tell an attempt's moments in server time;
-// it is safe for concurrent use. Its zero value holds no reading.
+// Gauge holds the surest Reading of the worker's clock
+// (clockoffset.Estimate). The connector notes each exchange with
+// execution-controller on it, and the attempt owner reads it before it acts on
+// a Run and to tell an attempt's moments in server time; it is safe for
+// concurrent use. Its zero value holds no reading.
 type Gauge struct {
-	mu sync.Mutex
-	r  Reading
-	// margin is how far r could be wrong when it was taken, takenAt on the
-	// worker's clock.
-	margin  time.Duration
-	takenAt time.Time
+	mu       sync.Mutex
+	database clockoffset.Estimate
 }
 
 // Note takes the reading of exchange x, and returns the reading held before
-// and the one held now. The reading held stays when it is the surer of the two
-// and both can be true, so an exchange whose messages waited behind others
-// does not move the offset. A reading gets less sure with its age, by what a
-// clock can drift. Two readings that cannot both be true show that a clock was
-// set: the later one holds. An exchange with a time missing changes nothing.
+// and the one held now. clockoffset.Estimate says which of the two holds.
 func (g *Gauge) Note(x Exchange) (was, now Reading) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	was = g.r
-	if !x.whole() {
-		return was, was
-	}
-	offset, margin := x.offset(), x.margin()
-	if was.Known {
-		held := g.margin + x.WorkerReceived.Sub(g.takenAt).Abs()/driftFraction
-		bothCanBeTrue := (offset - was.Offset).Abs() <= held+margin
-		if held < margin && bothCanBeTrue {
-			return was, was
-		}
-	}
-	g.r, g.margin, g.takenAt = Reading{Offset: offset, Known: true}, margin, x.WorkerReceived
-	return was, g.r
+	was = g.reading()
+	g.database.Note(clockoffset.Exchange{Sent: x.WorkerSent, Received: x.ServerReceived, Answered: x.ServerSent, Got: x.WorkerReceived})
+	return was, g.reading()
 }
 
 // Read returns the reading held.
 func (g *Gauge) Read() Reading {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.r
+	return g.reading()
+}
+
+// reading is the reading held: the estimate tells the database's clock less
+// the worker's, and a Reading the worker's less the database's.
+func (g *Gauge) reading() Reading {
+	offset, known := g.database.Offset()
+	return Reading{Offset: -offset, Known: known}
 }
 
 // Refusal is the text of the refusal of a Run while the clock reads r.

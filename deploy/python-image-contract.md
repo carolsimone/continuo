@@ -102,7 +102,7 @@ only read them:
 |---|---|
 | `/continuo-bin` | continuo's programs, which a first container of continuo's image copies into the pod |
 | `/continuo/secrets` | the Secrets above as files, which `mask`, one of those programs, reads to keep their values out of the log |
-| `/continuo/pod-token` | the pod token, a short-lived token for continuo's worker alone |
+| `/continuo/pod-token` | the pod token, a short-lived token for continuo's worker alone, which `mask` keeps out of the log too |
 
 ## Run as a non-root user
 

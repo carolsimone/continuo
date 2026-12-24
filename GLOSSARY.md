@@ -303,7 +303,7 @@ The lines a running attempt's containers print, shown to users as they are print
 _Avoid_: live log, log stream, tail
 
 **Masking**:
-Replacing each secret value in the lines a Job prints, inside the Job's own pod, before a line leaves it. continuo's `mask` program does it: every container that receives a secret runs its command under `mask`, which reads the values of that container's secrets and the extra patterns the tenant's worker settings give, and writes each match as `[MASKED]`. continuo-dbt masks its termination message the same way, since that message leaves the pod without passing through `mask`. The worker refuses a recipe that runs a container with a secret role outside `mask`.
+Replacing each secret value in the lines a Job prints, inside the Job's own pod, before a line leaves it. continuo's `mask` program does it: every container that receives a secret runs its command under `mask`, which reads the values of that container's secrets, its pod token and the extra patterns the tenant's worker settings give, and writes each match as `[MASKED]`. continuo-dbt masks its termination message the same way, since that message leaves the pod without passing through `mask`. The worker refuses a recipe that runs a container with a secret role outside `mask`.
 _Avoid_: redaction (the markers continuo puts over credentials and email addresses in text it already holds), scrubbing, sanitising
 
 **Customer bucket**:
@@ -379,6 +379,10 @@ _Avoid_: node metrics (continuo's metrics are continuo telemetry), attempt metri
 **Node telemetry export**:
 The worker's copy of node telemetry, sent as OpenTelemetry spans to an address the tenant sets, so that the tenant's own tools receive it. It is off until the tenant sets the address.
 _Avoid_: copy 2, telemetry forwarding
+
+**Telemetry process**:
+The second process of continuo's `mask` program, beside the node's command in the attempt's pod. It sends the node telemetry that comes from inside the pod to the worker's telemetry port, and whatever happens to it, the node runs on.
+_Avoid_: sidecar (a container of its own), telemetry agent, collector
 
 ### Operating continuo
 

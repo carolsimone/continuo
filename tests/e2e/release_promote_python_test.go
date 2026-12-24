@@ -365,8 +365,9 @@ func promotePythonContractRelease(t *testing.T, ctx context.Context, clients *te
 // scriptless node in the same mixed topology — fetches its declared S3 source
 // itself and materializes the csv's rows with the declared column types.
 // Finally the python-api node runs twice: with its continuo-api-* Secret
-// present the script sees the Secret's key as an env var, and with the Secret
-// deleted the pod cannot start and the run fails rather than hanging.
+// present the script sees the Secret's key as an env var, and the pod token it
+// logs is masked in its log; with the Secret deleted the pod cannot start and
+// the run fails rather than hanging.
 func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -513,7 +514,9 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		require.NoError(t, clients.dbtDB.QueryRowContext(ctx,
 			`SELECT key_present FROM e2e_schema.py_api WHERE id = 1`).Scan(&present))
 		assert.Equal(t, 1, present, "PROBE_API_KEY from continuo-api-probe must reach the script")
-		t.Log("✅ python-api node ran with its continuo-api-* Secret attached")
+		assert.Regexp(t, `(?m)pod token: \[MASKED\]$`, customerLogText(t, ctx, clients, taskOfRun(t, ctx, clients, runID, "py_api")),
+			"the script logs the pod token, and its log holds none of it")
+		t.Log("✅ python-api node ran with its continuo-api-* Secret attached, and its log holds no pod token")
 	})
 
 	t.Run("python-api node fails when its Secret is missing", func(t *testing.T) {

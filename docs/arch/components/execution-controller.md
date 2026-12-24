@@ -675,6 +675,25 @@ A pod with neither gets no `mask-setup` and no `continuo-bin`.
 The worker refuses a recipe in which a container with a role does not run under the `mask` its `mask-setup` installed (`mask_missing`, see `components/worker.md`), and mounts each role's Secret where `mask` reads it.
 A team's image holds only its own dbt, its project and a user named by number; a setup image that cannot be pulled ends the attempt with the ordinary start error (`image_pull`).
 
+**The telemetry process** (`execution-controller/cmd/internal/telemetry`).
+`mask` can start a second process of its own program beside the command, `mask node-telemetry <url> <when mask started>`, which sends the node telemetry that comes from inside the pod to the worker's telemetry port at `<url>` ("Node Telemetry Convention" in `04-component-ownership.md`).
+It does so only when `CONTINUO_NODE_TELEMETRY_URL` (`recipe.TelemetryURLEnv`) names that port.
+The worker never asks for the process: it refuses a recipe that sets the variable (`recipe_unsupported`), since the process sends the pod token to the address it names, and it writes the variable into a container only where its settings map a Secret or a plain value of that name to one of the container's secret roles.
+So a Job has a telemetry process only when the tenant's own side asks for one, through those settings or the team's image.
+Such an address gets the pod token, which names this one pod and which only the worker accepts ("Pod token" in `components/worker.md`).
+The process sends when `mask` started, which is when the main container started, when the command ended, and the container's CPU time, its memory now and the highest memory read so far, by the contract in `pkg/nodetelemetry/spans.yaml`.
+It reads the CPU time and the memory from the counters of cgroup v2 under `/sys/fs/cgroup` (`cmd/internal/cgroup`: `usage_usec` of `cpu.stat`, and `memory.current` less `inactive_file` of `memory.stat`).
+Where one of them is missing, as on a machine with cgroup v1, it sends no metrics, so the CPU time and the memory stay "not measured".
+It sends at most once a second, reads the pod token's file again for each send, gives a request up after half a second without an answer, and gives a connection up that did not open within a second.
+A send the worker did not take is not repeated, since the next one has its numbers too.
+From the worker's two times in each answer it measures how far the worker's clock is off the machine's (`pkg/clockoffset`), and sends that offset with the moments.
+Once the command ended, `mask` tells the process when, and the process makes the last send at once and repeats it until the worker took it.
+`mask` waits for that at most 2 seconds after the command's end (`telemetry.EndWait`), the same 2 seconds in which it waits for a process the command started that still holds its output, and then kills the telemetry process.
+When the worker did not take the last send, `mask` prints one line, `the worker did not take the last node telemetry`, after all the command printed.
+Its `reason` is why the last send failed, or that the process did not start, ended early or did not end in time.
+The process gets no environment, so it holds none of the container's Secrets, it leaves SIGTERM, SIGINT, SIGHUP and SIGQUIT to the command, and it prints nothing while the command runs.
+Whatever happens to it, the command runs on, and its output and its exit status stay the same.
+
 **Override of a seed's full refresh setting.**
 `model.DispatchProblem` records a dispatch with `overrides_full_refresh_setting` on a node type other than `dbt-seed`, on a seed without a `dependents_check` (whose relation is the one the macro matches, and which every full refresh of a seed carries), or with an operation other than `run`, failed `invalid` / `malformed_dispatch` at once, before any Job.
 For a seed, `dbtTaskPod` runs the block's ordinary `seed` command through continuo-dbt (`withSeedMacros`): the team container's command is `continuo-dbt --workdir=/work --full-refresh=<relation> [--project-dir=<dir>] -- <seed command>`, with the `/work` workdir emptyDir.

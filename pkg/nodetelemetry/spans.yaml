@@ -664,6 +664,16 @@ port:
       same trace id, and a query has the same span id in every send, so the worker
       counts it once.
 
+  - name: order
+    meaning: >-
+      The telemetry process sends one request after the other. It gives one up
+      when no answer came within half a second, or when the node's runtime exits,
+      and sends the next one on another connection. So the worker can read a
+      request after a newer one. It then keeps the newer numbers: of two metrics
+      requests the ones read later, and of two spans requests the one whose
+      runtime span ends later. The last send is newer than every other one, also
+      when its runtime span ends a moment earlier than theirs.
+
   - name: received at header
     value: Continuo-Received-At
     meaning: >-

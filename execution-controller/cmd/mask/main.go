@@ -21,14 +21,33 @@
 // pattern is matched within each piece. The worker reads no Secret: mask does,
 // inside the pod.
 //
+// COMMAND can read the pod token too, in the main container of a task's Job
+// (recipe.PodTokenFile), so mask masks it the same way. Kubernetes writes a new
+// token into the file while the pod runs. mask reads the file before it starts
+// COMMAND, each time COMMAND prints, and once a second, and masks every token
+// it read. What COMMAND prints while mask cannot read the file can hold a token
+// mask does not know, so each line of it that is not empty is written as
+// [MASKED], and mask prints one line that says why, after all COMMAND printed. A
+// container with no such file when mask starts has no pod token.
+//
+// When CONTINUO_NODE_TELEMETRY_URL names the worker's telemetry port, mask
+// starts its telemetry process before COMMAND: `mask node-telemetry URL
+// STARTED`, this program a second time (cmd/internal/telemetry). It tells the
+// worker when mask started and when COMMAND ended, and what CPU time and memory
+// the container used. Nothing that happens to it changes what COMMAND does,
+// prints or returns. When the worker did not take its last send, mask prints
+// one line that says why, after all COMMAND printed.
+//
 // mask passes SIGTERM, SIGINT, SIGHUP and SIGQUIT on to COMMAND, and its
-// standard input. Once COMMAND ended, mask waits at most 2 seconds for a
-// process COMMAND started that still holds its output.
+// standard input. Once COMMAND ended, mask runs on for at most 2 seconds: for a
+// process COMMAND started that still holds its output, and for the last send of
+// the telemetry process.
 //
 // Exit status: COMMAND's own status (128 plus the signal's number when a
 // signal ended it); 127 when COMMAND cannot be started; 2 when mask does not
-// understand its arguments; 1 when it cannot read the secrets or the extra
-// patterns, before COMMAND starts.
+// understand its arguments; 1 when it cannot read the secrets, the pod token or
+// the extra patterns, before COMMAND starts, or when COMMAND succeeded and mask
+// cannot write all it printed.
 //
 // `mask install DIR` copies the program, and the continuo-dbt beside it, into
 // DIR as DIR/mask and DIR/continuo-dbt, readable and runnable by every user,
@@ -37,6 +56,9 @@
 package main
 
 import (
+	"cmp"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -45,8 +67,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/cmd/internal/cgroup"
 	"github.com/carolsimone/continuo/execution-controller/cmd/internal/child"
 	"github.com/carolsimone/continuo/execution-controller/cmd/internal/masking"
+	"github.com/carolsimone/continuo/execution-controller/cmd/internal/telemetry"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
@@ -61,9 +85,13 @@ const (
 // build sets it otherwise (-ldflags -X).
 var secretsRoot = recipe.SecretsRoot
 
-// outputWait is how long mask waits, once its command ended, for a process
-// the command started that still holds its output.
-const outputWait = 2 * time.Second
+// podTokenFile holds the pod token in the main container of a task's Job
+// (recipe.PodTokenFile), and cgroupRoot the container's CPU and memory
+// counters. Only a test build sets them otherwise, as secretsRoot.
+var (
+	podTokenFile = recipe.PodTokenFile
+	cgroupRoot   = cgroup.Root
+)
 
 var logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 	ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
@@ -81,9 +109,21 @@ func main() {
 // run is the program on argv, without the program's own name, and returns
 // its exit status.
 func run(argv []string) int {
-	if len(argv) > 0 && argv[0] == "install" {
-		return install(argv[1:])
+	started := time.Now()
+	if len(argv) > 0 {
+		switch argv[0] {
+		case "install":
+			return install(argv[1:])
+		case telemetry.Command:
+			return sendTelemetry(argv[1:])
+		}
 	}
+	return runMasked(argv, started)
+}
+
+// runMasked runs the command after argv's `--`, masks what it prints and
+// returns mask's exit status. started is when mask started.
+func runMasked(argv []string, started time.Time) int {
 	relay := child.RelaySignals(syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT)
 	first, command, ok := recipe.WrappedCommand(argv)
 	if !ok || len(first) != 0 || len(command) == 0 {
@@ -100,24 +140,66 @@ func run(argv []string) int {
 		logger.Error("mask starts no command: "+recipe.MaskPatternsEnv+" cannot be read", "error", err)
 		return failedExit
 	}
-	m := masking.New(values, patterns)
-	stdout := masking.NewWriter(os.Stdout, m, masking.LineLimit)
-	stderr := masking.NewWriter(os.Stderr, m, masking.LineLimit)
+	list, err := masking.NewList(values, patterns, podTokenFile)
+	if err != nil {
+		logger.Error("mask starts no command", "error", err)
+		return failedExit
+	}
+	go list.Follow()
+	stdout, err := newStream(os.Stdout, list)
+	if err != nil {
+		logger.Error("mask starts no command", "error", err)
+		return failedExit
+	}
+	stderr, err := newStream(os.Stderr, list)
+	if err != nil {
+		logger.Error("mask starts no command", "error", err)
+		return failedExit
+	}
+	var process *telemetry.Process
+	if url := os.Getenv(recipe.TelemetryURLEnv); url != "" {
+		process = telemetry.Start(url, started)
+	}
+
 	cmd := exec.Command(command[0], command[1:]...) //nolint:gosec // G204: the container's own command, which the worker's policy file checked
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
-	cmd.WaitDelay = outputWait
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout.command, stderr.command
 	status, err := relay.Run(cmd)
+	// Counted from the start, so a machine that set its clock meanwhile does
+	// not move the end.
+	exited := started.Add(time.Since(started))
+	process.End(exited)
 	if err != nil {
 		logger.Error("cannot run the command", "command", command[0], "error", err)
-		return notStartedExit
+		status = notStartedExit
 	}
-	if err := stdout.Flush(); err != nil {
-		logger.Error("cannot write the command's output", "error", err)
+
+	deadline := exited.Add(telemetry.EndWait)
+	if err := errors.Join(stdout.finish(deadline), stderr.finish(deadline)); err != nil {
+		stderr.out.endLine()
+		logger.Error("cannot write all the command printed", "error", err)
+		if status == 0 {
+			status = failedExit
+		}
 	}
-	if err := stderr.Flush(); err != nil {
-		logger.Error("cannot write the command's errors", "error", err)
+	if err := cmp.Or(stdout.masked.PodTokenErr(), stderr.masked.PodTokenErr()); err != nil {
+		stderr.out.endLine()
+		logger.Warn("some of what the command printed is written as "+masking.Replacement, "reason", err)
+	}
+	if err := process.Wait(deadline); err != nil {
+		stderr.out.endLine()
+		logger.Warn("the worker did not take the last node telemetry", "reason", err)
 	}
 	return status
+}
+
+// sendTelemetry is the telemetry process on args, and returns its exit
+// status. The mask that started it prints what it writes to its standard error.
+func sendTelemetry(args []string) int {
+	if err := telemetry.Run(args, podTokenFile, cgroupRoot); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		return failedExit
+	}
+	return 0
 }
 
 // install copies the running program, and the continuo-dbt beside it, into
