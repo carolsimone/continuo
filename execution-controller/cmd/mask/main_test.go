@@ -103,22 +103,13 @@ func TestACommandASignalKillsEndsMaskWithTheContainerRuntimesCode(t *testing.T) 
 }
 
 func TestASIGTERMSentToMaskReachesTheCommand(t *testing.T) {
-	cmd := exec.Command(maskBinary, "--", "sh", "-c", `trap 'echo stopping; exit 7' TERM; echo ready; while :; do sleep 0.1; done`)
-	stdout, err := cmd.StdoutPipe()
-	require.NoError(t, err)
-	require.NoError(t, cmd.Start())
-	buf := make([]byte, len("ready\n"))
-	_, err = stdout.Read(buf)
-	require.NoError(t, err)
-	require.Equal(t, "ready\n", string(buf))
-	require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
-	rest := new(bytes.Buffer)
-	_, _ = rest.ReadFrom(stdout)
-	err = cmd.Wait()
-	var exit *exec.ExitError
-	require.ErrorAs(t, err, &exit)
-	assert.Equal(t, 7, exit.ExitCode())
-	assert.Equal(t, "stopping\n", rest.String())
+	r := newPod(t).start("trap 'echo stopping; exit 7' TERM; touch ready; " + untilFile("never"))
+	r.waitForFile("ready")
+
+	require.NoError(t, r.cmd.Process.Signal(syscall.SIGTERM))
+
+	assert.Equal(t, 7, r.wait())
+	assert.Equal(t, "stopping\n", r.stdout.String())
 }
 
 func TestStandardInputReachesTheCommand(t *testing.T) {

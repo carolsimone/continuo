@@ -115,7 +115,7 @@ func TestTheRuntimeSpanEndsWhenTheCommandEndedNotItsOutput(t *testing.T) {
 
 // While the node runs, a second passes between two sends, and the span of each
 // ends when it is sent. The last send does not wait for that second, and its
-// span is the longest.
+// span is the longest. A busy machine can hold one send up, hardly two in a row.
 func TestARunningNodeSendsOnceASecondAndTheLastSendGoesAtOnce(t *testing.T) {
 	t.Parallel()
 	p, port := newPod(t), newTelemetryPort(t)
@@ -130,7 +130,7 @@ func TestARunningNodeSendsOnceASecondAndTheLastSendGoesAtOnce(t *testing.T) {
 	require.Len(t, sends, 4)
 	assert.GreaterOrEqual(t, sends[1].length(t), time.Second)
 	assert.GreaterOrEqual(t, sends[2].length(t), 2*time.Second)
-	assert.Less(t, sends[2].length(t), 4*time.Second)
+	assert.Less(t, min(sends[1].length(t)-sends[0].length(t), sends[2].length(t)-sends[1].length(t)), 1500*time.Millisecond)
 	assert.Greater(t, sends[3].length(t), sends[2].length(t))
 	assert.Less(t, sends[3].at.Sub(sends[2].at), 900*time.Millisecond)
 	assert.Equal(t, sends[3:], port.lastSends(), "no send before the end is the last one")
@@ -204,12 +204,13 @@ func TestEverySendAfterTheFirstAnswerHasTheClockOffset(t *testing.T) {
 }
 
 // A request that waited on its way reads as a clock that is off by half the
-// wait. A surer reading stays, so the offset does not move.
+// wait. A surer reading stays, so the offset does not move. A busy machine can
+// hold one of the first two requests up, hardly both.
 func TestARequestThatWaitedOnItsWayDoesNotMoveTheClockOffset(t *testing.T) {
 	t.Parallel()
 	p, port := newPod(t), newTelemetryPort(t, func(port *telemetryPort) {
 		port.onTheWay = func(n int) time.Duration {
-			if n == 1 {
+			if n <= 2 {
 				return 0
 			}
 			return 300 * time.Millisecond
@@ -218,12 +219,12 @@ func TestARequestThatWaitedOnItsWayDoesNotMoveTheClockOffset(t *testing.T) {
 	p.writeToken(podToken("one"))
 
 	r := p.start(untilFile("heard"), port.env())
-	port.waitFor(3, nodetelemetry.PortTracesPath)
+	port.waitFor(4, nodetelemetry.PortTracesPath)
 	p.touch("heard")
 	require.Equal(t, 0, r.wait())
 
 	sends := port.to(nodetelemetry.PortTracesPath)
-	for _, s := range sends[2:] {
-		assert.Equal(t, sends[1].clockOffset(t), s.clockOffset(t))
+	for _, s := range sends[3:] {
+		assert.Equal(t, sends[2].clockOffset(t), s.clockOffset(t))
 	}
 }

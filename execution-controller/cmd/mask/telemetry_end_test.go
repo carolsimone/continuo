@@ -189,7 +189,7 @@ func TestASignalToEveryProcessLeavesTheTelemetryProcessItsLastSend(t *testing.T)
 	p, port := newPod(t), newTelemetryPort(t)
 	p.writeToken(podToken("one"))
 
-	r := p.start("trap 'exit 7' TERM; touch ready; while :; do sleep 0.02; done", port.env())
+	r := p.start("trap 'exit 7' TERM; touch ready; "+untilFile("never"), port.env())
 	r.waitForFile("ready")
 	port.waitFor(1, nodetelemetry.PortTracesPath)
 	require.NoError(t, syscall.Kill(-r.cmd.Process.Pid, syscall.SIGTERM))

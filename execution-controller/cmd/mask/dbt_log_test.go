@@ -412,12 +412,17 @@ func TestAQueryWithLongSQLCountsLikeAnyOther(t *testing.T) {
 // A node's command can run a dbt v2 beside dbt v1. Some releases of dbt 1.12 can
 // even start one themselves, which reads the project for them and writes into the
 // same log. dbt v2 writes the event of a query once the query has ended, and none
-// for its answer, so what it writes counts for nothing. What dbt v1 writes counts,
-// also after that.
+// for its answer, so what it writes counts for nothing, also before dbt v1 starts.
+// What dbt v1 writes counts, also after that.
 func TestWhatDbtV2WritesBesideDbtV1CountsForNothing(t *testing.T) {
 	t.Parallel()
 	dbt := startDbt(t)
 	v1, v2, nextV1 := dbt.pid, 9, 10
+	dbt.events[0].at = 5 * ms // dbt v1 starts.
+	dbt.pid = v2
+	dbt.version(1*ms, "=2.0.15")
+	dbt.sql("Thread-1", 2*ms, "insert into orders values (0)")
+	dbt.pid = v1
 	dbt.send("Thread-1", 10*ms, "select 1")
 	dbt.pid = v2
 	dbt.version(12*ms, "=2.0.15")
