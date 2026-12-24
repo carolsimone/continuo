@@ -118,7 +118,7 @@ func TestTheRuntimeSpanEndsWhenTheCommandEndedNotItsOutput(t *testing.T) {
 
 // While the node runs, a second passes between two sends, and the span of each
 // ends when it is sent. The last send does not wait for that second, and its
-// span ends when the command did.
+// span is the longest.
 func TestARunningNodeSendsOnceASecondAndTheLastSendGoesAtOnce(t *testing.T) {
 	t.Parallel()
 	p, port := newPod(t), newTelemetryPort(t)

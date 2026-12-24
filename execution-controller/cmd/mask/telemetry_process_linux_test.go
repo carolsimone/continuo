@@ -44,21 +44,30 @@ func TestAKilledTelemetryProcessLeavesTheNodeRunning(t *testing.T) {
 
 // A process the command left behind can hold the output for all of the 2
 // seconds. mask then asks what ended the telemetry process only after them, and
-// still names what ended it before.
+// still names what ended it before. The two moments can lie microseconds apart,
+// so 20 pods end at once.
 func TestAKilledTelemetryProcessIsNotCalledLate(t *testing.T) {
 	t.Parallel()
-	p, port := newPod(t), newTelemetryPort(t)
-	p.writeToken(podToken("one"))
-
-	r := p.start("sleep 30 & "+untilFile("killed")+"; exit 3", port.env())
-	port.waitFor(1, nodetelemetry.PortTracesPath)
-	require.NoError(t, syscall.Kill(r.telemetryProcess(), syscall.SIGKILL))
-	p.touch("killed")
+	var pods []*running
+	for range 20 {
+		p, port := newPod(t), newTelemetryPort(t)
+		p.writeToken(podToken("one"))
+		pods = append(pods, p.start("sleep 30 & "+untilFile("killed")+"; exit 3", port.env()))
+		port.waitFor(1, nodetelemetry.PortTracesPath)
+	}
+	for _, r := range pods {
+		require.NoError(t, syscall.Kill(r.telemetryProcess(), syscall.SIGKILL))
+	}
 	touched := time.Now()
+	for _, r := range pods {
+		r.pod.touch("killed")
+	}
 
-	assert.Equal(t, 3, r.wait())
+	for _, r := range pods {
+		assert.Equal(t, 3, r.wait())
+		assert.Contains(t, r.stderr.String(), "the telemetry process ended early: signal: killed")
+	}
 	assert.Greater(t, time.Since(touched), 1900*time.Millisecond)
-	assert.Contains(t, r.stderr.String(), "the telemetry process ended early: signal: killed")
 }
 
 // A telemetry process that hangs holds mask for the same 2 seconds.

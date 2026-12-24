@@ -98,8 +98,8 @@ func (p *Process) Wait(deadline time.Time) error {
 	}
 	kill := time.AfterFunc(time.Until(deadline), func() { _ = p.cmd.Process.Kill() })
 	defer kill.Stop()
-	end := <-p.ended
-	if end.err == nil {
+	ended := <-p.ended
+	if ended.err == nil {
 		return nil
 	}
 	if reason := strings.TrimSpace(p.printed.String()); reason != "" {
@@ -107,10 +107,10 @@ func (p *Process) Wait(deadline time.Time) error {
 	}
 	// mask can wait for the command's output until the deadline before it asks
 	// here, so only the time tells who ended the process.
-	if end.at.After(deadline) {
+	if ended.at.After(deadline) {
 		return errors.New("the telemetry process did not end in time")
 	}
-	return fmt.Errorf("the telemetry process ended early: %w", end.err)
+	return fmt.Errorf("the telemetry process ended early: %w", ended.err)
 }
 
 // headLimit is how much a head keeps.
