@@ -1135,7 +1135,7 @@ Call: include "continuo.egress.allowlistAdmits" (dict "host" $h "port" $p "allow
 {{- end -}}
 
 {{/* The names of every Service the chart can render for a workload (each
-`components` entry, egress-proxy, the worker's file port, and the bundled
+`components` entry, egress-proxy, the worker, and the bundled
 Postgres, Redis, Neo4j, MinIO and Dex) in the forms a client may use: <name>, <name>.<namespace>,
 <name>.<namespace>.svc and <name>.<namespace>.svc.cluster.local, as a JSON list.
 They are pods of the release's namespace. */}}

@@ -39,7 +39,8 @@ policy in the render, a pod made to satisfy it.
     schema Job's, a dependents drop's) and of its check Jobs (labelled
     continuo.dev/worker-check), while the worker's WORKER_JOB_NETWORK_POLICY
     is on, may reach cluster DNS (any pod, or a link-local cache, on port 53),
-    the worker's file port (WORKER_FILE_PORT), the bundled Postgres on 5432,
+    the worker's file port (WORKER_FILE_PORT) and its telemetry port
+    (WORKER_TELEMETRY_PORT), the bundled Postgres on 5432,
     and each destination of networkPolicy.jobs in the values given with
     --values: a cidr on its ports, less the ranges no Job pod may reach
     (JOB_NEVER) and networkPolicy.jobs.apiServerAddresses with the NAT64 form
@@ -117,10 +118,11 @@ INSTANCE = "app.kubernetes.io/instance"
 NAME = "app.kubernetes.io/name"
 NAMESPACE_NAME = "kubernetes.io/metadata.name"
 
-# The worker's file port when the render does not name one (the worker
-# Deployment's WORKER_FILE_PORT), and execution-controller's worker port in
-# every topology this checker renders: none sets worker.port.
-WORKER_FILE_PORT = 8099
+# The worker's ports for the pods of its Jobs, each with the variable of the
+# worker's Deployment that names it and its number when the render does not, and
+# execution-controller's worker port in every topology this checker renders:
+# none sets worker.port.
+WORKER_JOB_PORTS = {"file port": ("WORKER_FILE_PORT", 8099), "telemetry port": ("WORKER_TELEMETRY_PORT", 8101)}
 WORKER_PORT = 50057
 # The worker's status port when the render does not name one (the worker
 # Deployment's HTTP_PORT).
@@ -531,7 +533,8 @@ class Facts:
             if d.get("kind") == "Deployment" and d["metadata"]["name"] == "worker":
                 worker_env = {e["name"]: e.get("value") for e in d["spec"]["template"]["spec"]["containers"][0].get("env", [])}
         self.job_network_policy = worker_env.get("WORKER_JOB_NETWORK_POLICY")
-        self.worker_file_port = int(worker_env.get("WORKER_FILE_PORT") or WORKER_FILE_PORT)
+        self.worker_job_ports = {what: int(worker_env.get(name) or default)
+                                 for what, (name, default) in WORKER_JOB_PORTS.items()}
         self.worker_status_port = int(worker_env.get("HTTP_PORT") or WORKER_STATUS_PORT)
         jobs = ((values or {}).get("networkPolicy") or {}).get("jobs") or {}
         self.job_destinations = [JobDestination(e) for e in jobs.get("destinations") or []]
@@ -638,7 +641,7 @@ class Facts:
             return False
         if isinstance(target, Pod) and target.namespace == self.namespace and target.labels.get(INSTANCE) == self.instance:
             name = target.labels.get(NAME)
-            if name == "worker" and port == self.worker_file_port:
+            if name == "worker" and port in self.worker_job_ports.values():
                 return True
             if name == "postgresql" and "postgresql" in self.workloads and port == 5432:
                 return True
@@ -663,7 +666,7 @@ def compute_probe_ports(facts):
         extra |= ports
     for d in facts.job_destinations:
         extra |= d.ports
-    extra |= {facts.worker_file_port, facts.worker_status_port, WORKER_PORT}
+    extra |= {*facts.worker_job_ports.values(), facts.worker_status_port, WORKER_PORT}
     ports = set(PROBE_PORTS)
     for p in extra:
         for q in (p - 1, p, p + 1):
@@ -887,11 +890,12 @@ def job_failures(facts, pods, addresses):
     worker = facts.pod("worker")
     targets = pods + addresses + [Address(str(net.network_address)) for net in facts.api_servers]
     for src in sources:
-        # The stage steps of every Job, and the network policy check, reach the
-        # worker's file port; the bundled Postgres admits every Job pod.
-        if not ingress_allowed(facts.policies, src, worker, facts.worker_file_port):
-            failures.append(f"ingress {src} -> worker:{facts.worker_file_port} is refused, want admitted  "
-                            "(every Job's staging and the network policy check reach the worker's file port)")
+        # Every Job, and the network policy check, reach the worker's file port
+        # and telemetry port; the bundled Postgres admits every Job pod.
+        for what, port in facts.worker_job_ports.items():
+            if not ingress_allowed(facts.policies, src, worker, port):
+                failures.append(f"ingress {src} -> worker:{port} is refused, want admitted  "
+                                f"(every Job and the network policy check reach the worker's {what})")
         if "postgresql" in facts.workloads and not ingress_allowed(facts.policies, src, facts.pod("postgresql"), 5432):
             failures.append(f"ingress {src} -> postgresql:5432 is refused, want admitted  (every Job pod reaches the "
                             "bundled warehouse)")
@@ -904,7 +908,7 @@ def job_failures(facts, pods, addresses):
                     shown = "worker" if target is worker else target
                     failures.append(f"egress {src} -> {describe(shown, port, protocol)} is "
                                     f"{'allowed' if got else 'refused'}, want {'allowed' if want else 'refused'}  "
-                                    "(a Job pod reaches only DNS, the worker's file port, the bundled Postgres and "
+                                    "(a Job pod reaches only DNS, the worker's file and telemetry ports, the bundled Postgres and "
                                     "networkPolicy.jobs.destinations)")
         # Reverse: every point a rule admits must be one a Job pod may reach.
         for spec in selecting(facts.policies, src, "Egress"):
@@ -912,7 +916,7 @@ def job_failures(facts, pods, addresses):
                 for target, port, protocol in rule_samples(rule, facts, pods, "to"):
                     if not facts.expected_job(target, port, protocol):
                         failures.append(f"egress {src} -> {describe(target, port, protocol)} is allowed, want refused  "
-                                        "(a Job pod reaches only DNS, the worker's file port, the bundled Postgres and "
+                                        "(a Job pod reaches only DNS, the worker's file and telemetry ports, the bundled Postgres and "
                                         "networkPolicy.jobs.destinations)")
     return failures
 
@@ -982,9 +986,10 @@ def main(argv):
             failures.append(f"ingress {source} -> {dest}:{port} is admitted, want refused  ({why})")
     if "worker" in facts.workloads:
         # The stage steps of the worker's Jobs read and write files on the
-        # worker's file port, and the network policy check's Job reaches it:
-        # a pod of one of its Jobs or of its check Jobs, each labelled
-        # continuo.dev/job-network, reaches it, and no other pod does.
+        # worker's file port, their telemetry processes send to its telemetry
+        # port, and the network policy check's Job tries both: a pod of one of
+        # its Jobs or of its check Jobs, each labelled continuo.dev/job-network,
+        # reaches them, and no other pod does.
         worker = facts.pod("worker")
         job_pod = Pod(facts.namespace, {"app": "dbt-job", WORKER_LABEL: "worker", JOB_NETWORK_LABEL: "worker"},
                       "a pod of the worker's Job")
@@ -993,11 +998,12 @@ def main(argv):
         for source, want in ((job_pod, True), (check_pod, True),
                              (Pod(facts.namespace, {"app": "dbt-job"}, "a dbt Job pod of no worker"), False),
                              (facts.pod("ui"), False)):
-            checks["edges"] += 1
-            if ingress_allowed(policies, source, worker, facts.worker_file_port) != want:
-                failures.append(f"ingress {source.name} -> worker:{facts.worker_file_port} is "
-                                f"{'refused' if want else 'admitted'}, want {'admitted' if want else 'refused'}  "
-                                "(only the pods of the worker's Jobs and check Jobs reach its file port)")
+            for what, port in facts.worker_job_ports.items():
+                checks["edges"] += 1
+                if ingress_allowed(policies, source, worker, port) != want:
+                    failures.append(f"ingress {source.name} -> worker:{port} is "
+                                    f"{'refused' if want else 'admitted'}, want {'admitted' if want else 'refused'}  "
+                                    f"(only the pods of the worker's Jobs and check Jobs reach its {what})")
         job = job_failures(facts, pods, addresses)
         checks["job"] += len(job_pods(facts))
         failures += job

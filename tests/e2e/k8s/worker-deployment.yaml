@@ -12,8 +12,8 @@
 # DOCKER_BRIDGE_IP, and the namespace the worker runs in as WORKER_NAMESPACE,
 # default; it installs the second tenant's worker with the chart
 # continuo-worker instead.
-# Its file port is on the Service worker, where the stage steps of its Jobs
-# read and write files.
+# Its file port, where the stage steps of its Jobs read and write files, and its
+# telemetry port, where their telemetry processes send, are on the Service worker.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -123,6 +123,8 @@ spec:
               name: metrics
             - containerPort: 8099
               name: files
+            - containerPort: 8101
+              name: telemetry
           env:
             # The worker sends this name in its CONNECT, unresolved, and the
             # proxy resolves it through compose's DNS; execution-controller's
@@ -171,6 +173,10 @@ spec:
               value: "8099"
             - name: WORKER_FILE_URL
               value: "http://worker.${WORKER_NAMESPACE}.svc:8099"
+            - name: WORKER_TELEMETRY_PORT
+              value: "8101"
+            - name: WORKER_TELEMETRY_URL
+              value: "http://worker.${WORKER_NAMESPACE}.svc:8101"
             - name: WORKER_FILE_DIR
               value: "/worker-files"
             # The size limit of the file folder's emptyDir below, which the
@@ -278,3 +284,6 @@ spec:
     - name: files
       port: 8099
       targetPort: 8099
+    - name: telemetry
+      port: 8101
+      targetPort: 8101

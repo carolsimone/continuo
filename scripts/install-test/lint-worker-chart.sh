@@ -89,6 +89,16 @@ for render in agree-default main-agree-default; do
   uv run --project scripts scripts/install-test/assert-worker-chart.py --file-folder 6Gi "${tmp}/${render}.yaml"
 done
 
+echo "--- in both charts the pods of the worker's Jobs reach its file port and its telemetry port"
+for render in agree main-agree agree-default main-agree-default; do
+  uv run --project scripts scripts/install-test/assert-worker-chart.py --job-ports "${tmp}/${render}.yaml"
+done
+# Each of the two moves off a metrics port of the same number.
+for port in 8099 8101; do
+  render "metrics-${port}" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set "metrics.port=${port}"
+  uv run --project scripts scripts/install-test/assert-worker-chart.py --job-ports "${tmp}/metrics-${port}.yaml"
+done
+
 echo "--- the worker's connection, its registration and its settings"
 # The registration Secret holds the example's token, base64-encoded.
 has "${tmp}/settings.yaml" \

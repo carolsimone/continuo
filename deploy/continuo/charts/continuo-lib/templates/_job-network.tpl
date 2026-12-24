@@ -195,7 +195,7 @@ Call: include "continuo.jobNetwork.destinations" $ | fromJsonArray */}}
 
 {{/* The egress rules of the Job network policy, as YAML list items with no
 indentation: the cluster's DNS ("continuo.egress.dnsRule"), the worker's pod
-on its file port, the rules of the chart's own warehouse
+on its file port and its telemetry port, the rules of the chart's own warehouse
 ("continuo.jobNetwork.chartEgress", which each chart defines: the bundled
 Postgres of the chart continuo, none in the chart continuo-worker), and each
 destination of "continuo.jobNetwork.destinations" on its TCP ports. */}}
@@ -208,6 +208,8 @@ destination of "continuo.jobNetwork.destinations" on its TCP ports. */}}
   ports:
     - protocol: TCP
       port: {{ include "continuo.worker.filePort" . }}
+    - protocol: TCP
+      port: {{ include "continuo.worker.telemetryPort" . }}
 {{- with include "continuo.jobNetwork.chartEgress" . }}
 {{ . }}
 {{- end }}

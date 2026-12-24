@@ -601,7 +601,9 @@ stream:
   `pause` (the customer's pause switch, listed first), `log_bucket`,
   `file_folder` (the worker's file folder is nearly full; "File folder" in
   `components/worker.md`), `policy_file` and `clock`, which keep it from
-  work whenever they fail;
+  work whenever they fail, and `node_telemetry` (the worker can take node
+  telemetry; "Telemetry port" in `components/worker.md`), which never keeps
+  it from work;
   declaration order is the order the worker lists them in and
   the first failed one is the check a `not_ready` refusal names.
   A check the worker's settings switch off (`network_policy`, with

@@ -198,8 +198,8 @@ func TestE2E_Worker_StartUpChecksHoldWorkUntilTheyPass(t *testing.T) {
 	runID, _ := runPolicyNode(t, ctx, clients)
 	verifySchedulerSucceeded(t, ctx, clients, runID)
 
-	// 4. The button again: every start-up check, the bucket check and the file
-	// folder check run again.
+	// 4. The button again: every start-up check, the bucket check, the file
+	// folder check and the node telemetry check run again.
 	before := time.Now()
 	askChecksAgain(t, ctx, clients)
 	pollUntilDescribed(t, ctx, 4*time.Minute, 2*time.Second, func() (bool, error) {
@@ -208,7 +208,8 @@ func TestE2E_Worker_StartUpChecksHoldWorkUntilTheyPass(t *testing.T) {
 			return false, err
 		}
 		for _, c := range []model.WorkerCheck{model.WorkerCheckKubernetesPermissions, model.WorkerCheckImages,
-			model.WorkerCheckWarehouse, model.WorkerCheckQuota, model.WorkerCheckNetworkPolicy, model.WorkerCheckLogBucket, model.WorkerCheckFileFolder} {
+			model.WorkerCheckWarehouse, model.WorkerCheckQuota, model.WorkerCheckNetworkPolicy, model.WorkerCheckLogBucket, model.WorkerCheckFileFolder,
+			model.WorkerCheckNodeTelemetry} {
 			r := checks[string(c)]
 			if r.CheckedAt == nil || !r.CheckedAt.After(before.Add(-2*time.Second)) || !r.Passed {
 				return false, nil

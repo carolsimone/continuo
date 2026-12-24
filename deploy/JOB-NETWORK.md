@@ -23,6 +23,7 @@ and what to do on a cluster whose network plugin enforces no NetworkPolicy.
 |---|---|---|
 | The cluster's DNS | To look up the warehouse's name | Any pod on port 53, UDP and TCP, and a link-local address on port 53 (a node-local DNS cache) |
 | The worker's file port (8099) | The Job's staged files: its inputs, such as a dbt task's parse cache, and its outputs | The worker's pod, on that port |
+| The worker's telemetry port (8101) | The node telemetry of the Job: when the node's runtime starts and ends, its CPU time and its memory | The worker's pod, on that port |
 | The bundled Postgres (5432) | The quickstart's warehouse, with `postgresql.enabled` (the chart `continuo` alone) | Its pod, on that port |
 | Each entry of `networkPolicy.jobs.destinations` | Your warehouse, and anything else your Jobs read | An address range, or pods of the cluster, on the entry's ports |
 
@@ -148,14 +149,17 @@ endpoint private, let only the addresses that need it reach it (on EKS,
 ## How the worker proves the policy holds
 
 The worker's network policy check (the start-up check `network_policy`) runs a
-check Job, under the very policy every Job runs under, that tries three
+check Job, under the very policy every Job runs under, that tries these
 addresses at once:
 
 - the worker's file port, which it must reach: this proves that the pod's own
   network and DNS work;
 - the Kubernetes API server, at the address Kubernetes gives every container
   (`KUBERNETES_SERVICE_HOST`), which it must not reach;
-- the worker's status port on the worker's own pod, which it must not reach.
+- the worker's status port on the worker's own pod, which it must not reach;
+- the worker's telemetry port, which it should reach. A Job runs without it, so
+  a pod that cannot reach it does not fail this check: it fails the check
+  `node_telemetry`, and the worker takes work as before.
 
 The API server and the status port always answer when nothing stands in the
 way, so a connection to either proves the policy is not in force. A network
@@ -176,6 +180,7 @@ check again every minute, and the page's button runs it at once.
 | `a Job pod reached the Kubernetes API server at …` | The cluster enforces no NetworkPolicy, the namespace has no `<release>-job-egress`, or a `cidr` entry holds the API server's address | On a network plugin that enforces no NetworkPolicy, see below; apply the chart again when the policy is missing; otherwise list the API server's addresses in `apiServerAddresses`, or narrow the range |
 | `a Job pod reached the worker's status port at …` | The cluster enforces no NetworkPolicy, the namespace has no `<release>-job-egress`, or a destination admits the worker's pod | See below; apply the chart again when the policy is missing; or narrow the destination that admits it |
 | `a Job pod cannot reach the worker's file port at …` | The cluster's DNS, or the worker's file port, is out of a Job pod's reach: often a NetworkPolicy of your own that denies egress | Let Job pods reach DNS and the worker's pod on port 8099 |
+| `a Job pod cannot reach the worker's telemetry port at …` (the check `node_telemetry`) | The worker's telemetry port is out of a Job pod's reach: often a NetworkPolicy of your own that denies egress. The worker still takes work, and continuo shows less of what the nodes do | Let Job pods reach the worker's pod on port 8101 |
 | `the network policy check's Job did not start a container within 2m0s: …` | The check Job could not run, for the reason Kubernetes gives (a quota, an admission policy, no room on the nodes) | Mend what the reason names |
 
 ## A network plugin that enforces no NetworkPolicy

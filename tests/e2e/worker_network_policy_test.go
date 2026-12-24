@@ -96,7 +96,9 @@ func workerPageCheck(t *testing.T, ctx context.Context, clients *testClients, ch
 //	naming the check
 //	→ the policy is applied again and the checks are asked for again from
 //	  the worker page's route → the worker is ready, its network policy check
-//	  passed
+//	  passed, and so did its node telemetry check: the pod of the network
+//	  policy check's Job reached the worker's telemetry port under the policy,
+//	  and the worker read the cluster's keys
 //	→ WORKER_JOB_NETWORK_POLICY off → the restarted worker is ready, and its
 //	  network policy check is off, with the reason, in execution-controller
 //	  and on the worker page.
@@ -170,17 +172,22 @@ func TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited(t *test
 	require.Contains(t, attemptError(t, ctx, clients, taskID, 0), "check network_policy failed")
 
 	// 3. The policy again, and the checks asked for again from the worker
-	// page: the worker is ready, its network policy check passed.
+	// page: the worker is ready, its network policy check passed, and so did
+	// its node telemetry check since.
 	out, err = kubectlApply(ctx, policy)
 	require.NoError(t, err, out)
 	asked := time.Now()
 	askChecksAgain(t, ctx, clients)
+	var nodeTelemetry storedCheck
 	pollUntilDescribed(t, ctx, 4*time.Minute, 2*time.Second, func() (bool, error) {
 		ready, _, checks, err := workerReport(ctx, clients)
 		network = checks[string(model.WorkerCheckNetworkPolicy)]
-		return ready && network.Passed, err
+		nodeTelemetry = checks[string(model.WorkerCheckNodeTelemetry)]
+		return ready && network.Passed && nodeTelemetry.Passed && nodeTelemetry.CheckedAt != nil &&
+			nodeTelemetry.CheckedAt.After(asked.Add(-2*time.Second)), err
 	}, func() string {
-		return fmt.Sprintf("the worker never became ready once the Job network policy was back: %+v", network)
+		return fmt.Sprintf("the worker never became ready, or its telemetry port never answered a Job pod, once the Job network policy was back: %+v, %+v",
+			network, nodeTelemetry)
 	})
 	// Asking again runs every start-up check, the warehouse check's Jobs for
 	// each login of e2e's projects among them, so the time logged is that of

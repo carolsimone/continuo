@@ -11,13 +11,15 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/worker/domain/filefolder"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/prometheus/client_golang/prometheus"
 	clientmetrics "k8s.io/client-go/tools/metrics"
 )
 
 // Metrics hears the connector, the attempt owner, the file service, the file
-// folder check and the worker's Kubernetes client, and exports what it hears.
+// folder check, the telemetry port's service and the worker's Kubernetes client,
+// and exports what it hears.
 type Metrics struct {
 	open        prometheus.Gauge
 	connections *prometheus.CounterVec
@@ -32,6 +34,10 @@ type Metrics struct {
 	// last measured.
 	folderBytes *prometheus.GaugeVec
 	folderLimit prometheus.Gauge
+	// telemetryTaken counts the requests the telemetry port took, by kind, and
+	// telemetryRefused the ones it refused, by reason.
+	telemetryTaken   *prometheus.CounterVec
+	telemetryRefused *prometheus.CounterVec
 
 	// reg registers clockOffset with the first offset the worker measures,
 	// so no offset shows before there is one.
@@ -41,14 +47,17 @@ type Metrics struct {
 }
 
 var (
-	_ ports.Observer     = (*Metrics)(nil)
-	_ ports.Refusals     = (*Metrics)(nil)
-	_ ports.FolderGauges = (*Metrics)(nil)
+	_ ports.Observer        = (*Metrics)(nil)
+	_ ports.Refusals        = (*Metrics)(nil)
+	_ ports.FolderGauges    = (*Metrics)(nil)
+	_ ports.TelemetryCounts = (*Metrics)(nil)
 )
 
 // New registers continuo_worker_connection_open,
 // continuo_worker_connections_total, continuo_worker_intents_taken_total,
 // continuo_worker_refusals_total,
+// continuo_worker_node_telemetry_requests_total,
+// continuo_worker_node_telemetry_refusals_total,
 // continuo_worker_kubernetes_api_throttle_seconds, once the worker measured
 // one, continuo_worker_local_clock_offset_seconds, and, once it measured its
 // file folder, continuo_worker_file_folder_bytes and
@@ -88,6 +97,14 @@ func New(reg *pkgmetrics.Registry) *Metrics {
 			Name: "continuo_worker_file_folder_limit_bytes",
 			Help: "The limit of the worker's file folder in bytes (WORKER_FILE_DIR_SIZE_LIMIT), past which Kubernetes evicts the worker.",
 		}),
+		telemetryTaken: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "continuo_worker_node_telemetry_requests_total",
+			Help: "Requests with node telemetry the worker's telemetry port took from the pods of its Jobs, by kind: metrics (CPU and memory) or traces (the runtime and its queries).",
+		}, []string{"kind"}),
+		telemetryRefused: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "continuo_worker_node_telemetry_refusals_total",
+			Help: "Requests the worker's telemetry port refused, by reason.",
+		}, []string{"reason"}),
 	}
 	for _, r := range ports.ConnectionResults() {
 		m.connections.WithLabelValues(string(r))
@@ -95,13 +112,29 @@ func New(reg *pkgmetrics.Registry) *Metrics {
 	for _, rule := range pkgmodel.WorkerRefusals() {
 		m.refusals.WithLabelValues(string(rule))
 	}
-	reg.Register(m.open, m.connections, m.intents, m.refusals, m.kubeWaits)
+	for _, kind := range telemetry.Kinds() {
+		m.telemetryTaken.WithLabelValues(string(kind))
+	}
+	for _, reason := range telemetry.Reasons() {
+		m.telemetryRefused.WithLabelValues(string(reason))
+	}
+	reg.Register(m.open, m.connections, m.intents, m.refusals, m.kubeWaits, m.telemetryTaken, m.telemetryRefused)
 	return m
 }
 
 // Refused counts one refusal for rule.
 func (m *Metrics) Refused(rule pkgmodel.WorkerRefusal) {
 	m.refusals.WithLabelValues(string(rule)).Inc()
+}
+
+// TelemetryTaken counts one request of the kind the telemetry port took.
+func (m *Metrics) TelemetryTaken(kind telemetry.Kind) {
+	m.telemetryTaken.WithLabelValues(string(kind)).Inc()
+}
+
+// TelemetryRefused counts one request the telemetry port refused for reason.
+func (m *Metrics) TelemetryRefused(reason telemetry.Reason) {
+	m.telemetryRefused.WithLabelValues(string(reason)).Inc()
 }
 
 // Connection counts one connection that ended up with result.

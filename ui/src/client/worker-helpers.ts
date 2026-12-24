@@ -37,6 +37,7 @@ const CHECK_LABELS: Record<WorkerCheck, string> = {
   file_folder: 'File folder',
   policy_file: 'Policy file',
   clock: 'Clock',
+  node_telemetry: 'Node telemetry',
 };
 
 // checkLabel is a check's name for a person, the vocabulary word itself for
@@ -75,6 +76,17 @@ export function isWatched(check: string): boolean {
 // stops no work once every start-up check has passed at once.
 export function isStartUpCheck(check: string): boolean {
   return START_UP_CHECKS.has(check);
+}
+
+// NODE_TELEMETRY is the check of whether the worker can take node telemetry
+// from the pods of its Jobs, which never keeps it from work.
+const NODE_TELEMETRY: WorkerCheck = 'node_telemetry';
+
+// nodeTelemetryProblem is why the worker takes no node telemetry, empty while it
+// does and before it looked.
+export function nodeTelemetryProblem(checks: { check: string; passed: boolean; running: boolean; checked_at: string | null; problem: string; off: boolean }[]): string {
+  const c = checks.find((result) => result.check === NODE_TELEMETRY);
+  return c && checkState(c, isWatched(c.check)) === 'Failed' ? c.problem : '';
 }
 
 // PAUSE is the check of the customer's pause switch, the first word of the

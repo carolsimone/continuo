@@ -75,7 +75,8 @@ func TestOnlyTheMainContainerOfATasksJobHasThePodToken(t *testing.T) {
 	require.NotZero(t, plan.Logins())
 	for name, r := range map[string]recipe.Recipe{
 		"images": checks.ImagesJob(goldenImages), "create": plan.CreateJob(), "login": plan.LoginJob(0, true), "drop": plan.DropJob(),
-		"network": checks.NetworkJob(checks.Network{Image: goldenImage, FileAddress: "worker.analytics.svc:8099", StatusAddress: "10.244.0.5:8097"}),
+		"network": checks.NetworkJob(checks.Network{Image: goldenImage, FileAddress: "worker.analytics.svc:8099",
+			TelemetryAddress: "worker.analytics.svc:8101", StatusAddress: "10.244.0.5:8097"}),
 	} {
 		assert.Empty(t, projectedVolumes(k8sjobs.CheckJobOf(settings, r, "worker-check-"+name, goldenNow)), "the check Job %s", name)
 	}

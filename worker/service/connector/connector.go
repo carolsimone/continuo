@@ -97,6 +97,9 @@ type Connector struct {
 	// worker not ready; one that always passes when the connector was given
 	// none.
 	folder ports.Check
+	// telemetry is the node telemetry check, whose failure leaves the worker
+	// ready; one that always passes when the connector was given none.
+	telemetry ports.Check
 	// startUp are the worker's start-up checks; none when the connector was
 	// given none.
 	startUp ports.StartUpChecks
@@ -157,10 +160,18 @@ func WithBucketCheck(check ports.Check) Option { return func(c *Connector) { c.b
 // folder again when execution-controller asks (RunChecks).
 func WithFileFolderCheck(check ports.Check) Option { return func(c *Connector) { c.folder = check } }
 
+// WithNodeTelemetryCheck reports the result of check, which says whether the
+// worker can take its Jobs' node telemetry (node_telemetry), in Hello and as
+// soon as it changes, and runs it again when execution-controller asks
+// (RunChecks). The worker stays ready while it fails.
+func WithNodeTelemetryCheck(check ports.Check) Option {
+	return func(c *Connector) { c.telemetry = check }
+}
+
 // WithStartUpChecks reports the results of the worker's start-up checks, in
 // Hello and as soon as one changes, and runs them again, with the bucket
-// check and the file folder check, when execution-controller asks
-// (RunChecks).
+// check, the file folder check and the node telemetry check, when
+// execution-controller asks (RunChecks).
 func WithStartUpChecks(sc ports.StartUpChecks) Option { return func(c *Connector) { c.startUp = sc } }
 
 // WithLogReads answers each ReadLog execution-controller sends with reads,
@@ -198,7 +209,8 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, pause: notPaused{}, bucket: passingCheck{pkgmodel.WorkerCheckLogBucket}, folder: passingCheck{pkgmodel.WorkerCheckFileFolder}, startUp: noStartUpChecks{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
+		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, pause: notPaused{}, bucket: passingCheck{pkgmodel.WorkerCheckLogBucket}, folder: passingCheck{pkgmodel.WorkerCheckFileFolder},
+		telemetry: passingCheck{pkgmodel.WorkerCheckNodeTelemetry}, startUp: noStartUpChecks{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
 		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}, stamps: &stamp.Keyring{}}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
@@ -644,6 +656,7 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 				c.startUp.RunAgain()
 				c.bucket.RunAgain()
 				c.folder.RunAgain()
+				c.telemetry.RunAgain()
 			}
 		case <-c.policy.Changed():
 			tell(c.checks(c.clock.Read()))
@@ -652,6 +665,8 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 		case <-c.bucket.Changed():
 			tell(c.checks(c.clock.Read()))
 		case <-c.folder.Changed():
+			tell(c.checks(c.clock.Read()))
+		case <-c.telemetry.Changed():
 			tell(c.checks(c.clock.Read()))
 		case <-c.startUp.Changed():
 			tell(c.checks(c.clock.Read()))
@@ -879,21 +894,23 @@ func (c *Connector) noteClock(hb protocol.Heartbeat, arrived time.Time) protocol
 
 // checks is the worker's check results while its clock reads r: the start-up
 // checks as their service holds them, the pause as its switch says, the
-// customer's bucket and the file folder as their checks say, the policy file
-// as the policy port holds it and the clock, judged together (checks.Judge).
+// customer's bucket, the file folder and node telemetry as their checks say,
+// the policy file as the policy port holds it and the clock, judged together
+// (checks.Judge).
 func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
 	_, policyProblem := c.policy.Current()
 	clockCheck := checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})
 	if r.Off() {
 		clockCheck = checks.Fail(pkgmodel.WorkerCheckClock, "the clock is "+r.String()+", more than "+workerprotocol.ClockOffsetLimit.String()+" off", time.Time{})
 	}
-	report := checks.Judge(c.startUp.Board(), checks.Pause(c.pause.Paused()), c.bucket.Result(), c.folder.Result(), checks.PolicyFile(policyProblem), clockCheck)
+	report := checks.Judge(c.startUp.Board(), checks.Pause(c.pause.Paused()), c.bucket.Result(), c.folder.Result(), checks.PolicyFile(policyProblem), clockCheck,
+		c.telemetry.Result())
 	return protocol.CheckResults{Ready: report.Ready, FailedCheck: string(report.Blocker.Check),
 		ClockOffset: r.Offset, ClockOffsetKnown: r.Known, Results: report.Results}
 }
 
-// passingCheck is a check a connector was given none of, the bucket check or
-// the file folder check: it always passes.
+// passingCheck is a check a connector was given none of, the bucket check, the
+// file folder check or the node telemetry check: it always passes.
 type passingCheck struct{ check pkgmodel.WorkerCheck }
 
 func (p passingCheck) Result() checks.Result {

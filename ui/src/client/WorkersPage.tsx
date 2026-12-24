@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import PageHeader from './PageHeader';
 import { readJson } from './read-json';
 import { formatDate } from './detail-page-helpers';
-import { checkLabel, checkState, clockOffsetOff, clockOffsetText, isPaused, isStartUpCheck, isWatched, versionText } from './worker-helpers';
+import { checkLabel, checkState, clockOffsetOff, clockOffsetText, isPaused, isStartUpCheck, isWatched, nodeTelemetryProblem, versionText } from './worker-helpers';
 import type { WorkerCheckDTO, WorkerDTO, WorkersResponse } from './types';
 
 // How often the page reads the workers again.
@@ -118,8 +118,8 @@ function RecheckButton({ worker: w }: { worker: WorkerDTO }) {
 
 // readiness is the notice of a worker's checks: one that keeps it from work
 // names the check and its problem, the pause says the Jobs already running
-// finish, and a start-up check that failed after the worker was ready says the
-// worker still takes work.
+// finish, and a start-up check that failed after the worker was ready, or node
+// telemetry the worker cannot take, says the worker still takes work.
 function Readiness({ worker: w }: { worker: WorkerDTO }) {
   if (!w.ready) {
     const failed = (w.checks ?? []).find((c) => c.check === w.failed_check);
@@ -140,12 +140,22 @@ function Readiness({ worker: w }: { worker: WorkerDTO }) {
     );
   }
   const failed = (w.checks ?? []).filter((c) => !c.passed && !c.running && !c.off && isStartUpCheck(c.check));
-  if (failed.length === 0) return null;
+  const telemetry = nodeTelemetryProblem(w.checks ?? []);
   return (
-    <div className="info-strip info-strip--warning">
-      <span className="info-strip__icon" aria-hidden="true">⚠</span>
-      {failed.map((c) => checkLabel(c.check)).join(', ')} failed when checked again. The worker still takes work; a Job that meets the same problem fails on its own.
-    </div>
+    <>
+      {failed.length > 0 && (
+        <div className="info-strip info-strip--warning">
+          <span className="info-strip__icon" aria-hidden="true">⚠</span>
+          {failed.map((c) => checkLabel(c.check)).join(', ')} failed when checked again. The worker still takes work; a Job that meets the same problem fails on its own.
+        </div>
+      )}
+      {telemetry && (
+        <div className="info-strip info-strip--warning">
+          <span className="info-strip__icon" aria-hidden="true">⚠</span>
+          Takes no node telemetry: {telemetry}. The worker still takes work, and every Job runs as before.
+        </div>
+      )}
+    </>
   );
 }
 

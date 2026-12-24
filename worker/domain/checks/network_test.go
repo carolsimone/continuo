@@ -1,6 +1,7 @@
 package checks_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -10,15 +11,16 @@ import (
 )
 
 var network = checks.Network{
-	Image:         "ghcr.io/carolsimone/continuo-worker@sha256:1",
-	FileAddress:   "worker.analytics.svc:8099",
-	StatusAddress: "10.244.0.5:8097",
+	Image:            "ghcr.io/carolsimone/continuo-worker@sha256:1",
+	FileAddress:      "worker.analytics.svc:8099",
+	TelemetryAddress: "worker.analytics.svc:8101",
+	StatusAddress:    "10.244.0.5:8097",
 }
 
 // The network policy check runs one container of the worker's own image,
-// with no secret role, that tries the worker's file port and its status port;
-// it reads the API server's address from its own pod.
-func TestTheNetworkCheckJobRunsTheWorkersOwnImageWithBothAddresses(t *testing.T) {
+// with no secret role, that tries the worker's file port, its telemetry port and
+// its status port; it reads the API server's address from its own pod.
+func TestTheNetworkCheckJobRunsTheWorkersOwnImageWithTheWorkersAddresses(t *testing.T) {
 	r := checks.NetworkJob(network)
 
 	require.NoError(t, r.Check())
@@ -29,7 +31,7 @@ func TestTheNetworkCheckJobRunsTheWorkersOwnImageWithBothAddresses(t *testing.T)
 	require.Len(t, r.Containers, 1)
 	c := r.Containers[0]
 	assert.Equal(t, network.Image, c.Image)
-	assert.Equal(t, []string{"worker", "check-network", "worker.analytics.svc:8099", "10.244.0.5:8097"}, c.Command)
+	assert.Equal(t, []string{"worker", "check-network", "worker.analytics.svc:8099", "worker.analytics.svc:8101", "10.244.0.5:8097"}, c.Command)
 	assert.Empty(t, c.Roles)
 	assert.Equal(t, recipe.ProfileNonroot, c.Profile)
 	assert.False(t, c.Init)
@@ -102,6 +104,43 @@ func TestTheNetworkProblemIsTheVerdictItsContainerPrinted(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.want, checks.NetworkProblem(tc.outcome))
+		})
+	}
+}
+
+// The step tells apart what stops the worker's Jobs from what stops their node
+// telemetry alone: a telemetry port no Job pod reaches fails no network policy
+// check.
+func TestTheTelemetryPortProblemIsReadBesideTheNetworkProblem(t *testing.T) {
+	ended := func(exit int32, lines ...string) checks.JobOutcome {
+		return checks.JobOutcome{Containers: []checks.ContainerOutcome{{Name: "network", Image: network.Image, Ended: true,
+			ExitCode: exit, Message: strings.Join(lines, "\n") + "\n"}}}
+	}
+	unreached := checks.TelemetryPortVerdict(checks.Reach{Address: "worker.analytics.svc:8101", Err: "i/o timeout"})
+	require.Equal(t, "a Job pod cannot reach the worker's telemetry port at worker.analytics.svc:8101 (i/o timeout), so continuo shows "+
+		"less of what the nodes do: the Job network policy, the worker's own network policy, or the cluster's DNS, keeps Job pods from it", unreached)
+	require.Empty(t, checks.TelemetryPortVerdict(checks.Reach{Address: "worker.analytics.svc:8101", Connected: true}))
+	const other = "a Job pod reached the worker's status port at 10.244.0.5:8097: this cluster does not enforce network policies"
+
+	for name, tc := range map[string]struct {
+		outcome            checks.JobOutcome
+		network, telemetry string
+		tried              bool
+	}{
+		"every address is as the policy says": {outcome: ended(0, "did not reach 10.244.0.5:8097"), tried: true},
+		"the telemetry port alone is not":     {outcome: ended(checks.TelemetryPortVerdictExit, "tried", unreached), telemetry: unreached, tried: true},
+		"another address alone is not":        {outcome: ended(checks.NetworkVerdictExit, "tried", other), network: other, tried: true},
+		"both are not": {outcome: ended(checks.NetworkVerdictExit, "tried", unreached, other), network: other,
+			telemetry: unreached, tried: true},
+		"the step failed": {outcome: ended(2, "wrong arguments"),
+			network: "the network policy check's Job did not run to its end: its container network exited 2: wrong arguments"},
+		"the Job did not run": {outcome: checks.JobOutcome{Problem: "could not run: no"}, network: "the network policy check's Job could not run: no"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.network, checks.NetworkProblem(tc.outcome))
+			telemetry, tried := checks.TelemetryPortProblem(tc.outcome)
+			assert.Equal(t, tc.telemetry, telemetry)
+			assert.Equal(t, tc.tried, tried)
 		})
 	}
 }
