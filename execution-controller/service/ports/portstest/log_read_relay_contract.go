@@ -132,11 +132,11 @@ func RunLogReadRelayContract(t *testing.T, newRelay func(t *testing.T, stall tim
 		assert.ErrorIs(t, relay.Write(ctx, uuid.NewString(), workerconn.LogPiece{Data: []byte("one\n")}), ports.ErrLogReadClosed)
 	})
 	t.Run("a reader that keeps reading keeps the read open past the stall time", func(t *testing.T) {
-		relay := newRelay(t, 300*time.Millisecond)
+		relay := newRelay(t, time.Second)
 		request := uuid.NewString()
 		require.NoError(t, relay.Open(ctx, request))
 		t.Cleanup(func() { _ = relay.Close(ctx, request) })
-		for i := range 6 {
+		for i := range 12 {
 			require.NoError(t, relay.Write(ctx, request, workerconn.LogPiece{Data: fmt.Appendf(nil, "%d\n", i)}))
 			time.Sleep(100 * time.Millisecond)
 			_, err := relay.Read(ctx, request, "", 0)

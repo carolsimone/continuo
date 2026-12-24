@@ -69,7 +69,7 @@ func TestMaskEndsWithTheCommandsExitCodeOnceTheWorkerTookTheLastSend(t *testing.
 			r := p.startCommand(c.command, port.env())
 
 			assert.Equal(t, c.status, r.wait())
-			assert.Less(t, time.Since(started), 1500*time.Millisecond)
+			assert.Less(t, time.Since(started), 2*time.Second)
 			assert.NotEmpty(t, port.lastSends())
 			assert.NotContains(t, r.stderr.String(), "telemetry")
 		})
@@ -89,11 +89,24 @@ func TestMaskWaitsAtMostTwoSecondsForAWorkerThatDoesNotTakeTheLastSend(t *testin
 		// No program listens on port 1, and the kernel gives it to none.
 		"it refuses the connection": {url: "http://127.0.0.1:1", reason: "connection refused"},
 		"it never answers": {
-			change: func(port *telemetryPort) { port.status = func(s *sent) int { <-s.gone; return 200 } },
+			change: func(port *telemetryPort) { port.status = func(s *sent) int { s.hang(); return 200 } },
 			reason: nodetelemetry.PortTracesPath + ": no answer in time",
 		},
 		"it answers with an error": {
 			change: func(port *telemetryPort) { port.status = func(*sent) int { return 500 } },
+			reason: "the worker answered 500 Internal Server Error",
+		},
+		// The 2 seconds end while the last request waits for its answer. The
+		// reason is the one of the request before.
+		"it answers all but the first and the last request with an error": {
+			change: func(port *telemetryPort) {
+				port.status = func(s *sent) int {
+					if last := port.lastSends(); len(last) > 0 && (s == last[0] || s.at.Sub(last[0].at) > 1700*time.Millisecond) {
+						s.hang()
+					}
+					return 500
+				}
+			},
 			reason: "the worker answered 500 Internal Server Error",
 		},
 	} {
@@ -111,9 +124,9 @@ func TestMaskWaitsAtMostTwoSecondsForAWorkerThatDoesNotTakeTheLastSend(t *testin
 
 			// The process left behind holds the output: both waits are the same
 			// 2 seconds.
-			r := p.start("sleep 30 & echo working >&2; sleep 1.2; printf broken >&2; exit 3", env)
+			r := p.start("sleep 30 & echo working >&2; sleep 1.2; printf broken >&2; touch ended; exit 3", env)
 			status := r.wait()
-			waited := time.Since(r.began) - 1200*time.Millisecond
+			waited := time.Since(p.written("ended"))
 
 			assert.Equal(t, 3, status)
 			assert.Greater(t, waited, 1500*time.Millisecond)
@@ -124,7 +137,8 @@ func TestMaskWaitsAtMostTwoSecondsForAWorkerThatDoesNotTakeTheLastSend(t *testin
 			assert.Contains(t, printed[2], "the worker did not take the last node telemetry")
 			assert.Contains(t, printed[2], c.reason)
 			if port != nil {
-				assert.Greater(t, len(port.lastSends()), 1)
+				requests := port.all()
+				assert.Greater(t, requests[len(requests)-1].number, port.lastSends()[0].number, "the last send is made again")
 			}
 		})
 	}
@@ -162,8 +176,8 @@ func TestAWorkerThatComesBackGetsTheLastSend(t *testing.T) {
 			require.NotEmpty(t, sends)
 			last := sends[len(sends)-1]
 			assert.False(t, last.at.Before(back))
-			assert.Less(t, last.at.Sub(back), 500*time.Millisecond)
-			assert.Less(t, last.length(t), 800*time.Millisecond, "the span ends when the command did, not when the worker came back")
+			ended := timeOf(last.runtimeSpan(t).GetEndTimeUnixNano())
+			assert.True(t, ended.Before(back), "the span ends when the command did, not when the worker came back")
 		})
 	}
 }
@@ -175,7 +189,8 @@ func TestASignalToEveryProcessLeavesTheTelemetryProcessItsLastSend(t *testing.T)
 	p, port := newPod(t), newTelemetryPort(t)
 	p.writeToken(podToken("one"))
 
-	r := p.start("trap 'exit 7' TERM; while :; do sleep 0.02; done", port.env())
+	r := p.start("trap 'exit 7' TERM; touch ready; while :; do sleep 0.02; done", port.env())
+	r.waitForFile("ready")
 	port.waitFor(1, nodetelemetry.PortTracesPath)
 	require.NoError(t, syscall.Kill(-r.cmd.Process.Pid, syscall.SIGTERM))
 

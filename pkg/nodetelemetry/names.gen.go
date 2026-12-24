@@ -66,7 +66,7 @@ const (
 	AttrWarehouseTime = "continuo.warehouse.time"
 	// AttrDBSystemName (string) — The warehouse's engine. The worker adds it from its own settings. OpenTelemetry has no name for DuckDB, so `duckdb` is continuo's. Missing: Never.
 	AttrDBSystemName = "db.system.name"
-	// AttrDBOperationName (string) — The query's kind: its first SQL keyword, in capitals. A keyword that is not one of these values is `OTHER`, so a kind never holds a piece of the query. Missing: Never.
+	// AttrDBOperationName (string) — The query's kind: its first SQL keyword, in capitals. A keyword that is not one of these values is `OTHER`, so a kind never holds a piece of the query. The kind is `OTHER` too when more than 64 KiB of comments come before the keyword. Missing: Never.
 	AttrDBOperationName = "db.operation.name"
 	// AttrDBCollectionName (string) — The table of the query, such as `analytics.orders`. Missing: When the node's runtime does not name the table. dbt names none, and the Python runtime names the ones it knows.
 	AttrDBCollectionName = "db.collection.name"
@@ -88,7 +88,7 @@ const (
 	AttrRuntimeStartTime = "continuo.runtime_start.time"
 	// AttrRuntimeWorkTime (double, s) — The stage runtime work so far, dbt work or Python work, less the warehouse time inside it. Missing: Until the node's code starts, and when the code start is missing.
 	AttrRuntimeWorkTime = "continuo.runtime_work.time"
-	// AttrNodeRuntime (string) — The node's runtime, whose files the telemetry process reads. The worker names the spans of runtime start and runtime work after it. Missing: Until the telemetry process has read a file of the runtime. The queries are missing as long as it is.
+	// AttrNodeRuntime (string) — The node's runtime, whose files the telemetry process reads. The worker names the spans of runtime start and runtime work after it. Missing: Until the telemetry process has read a file of the runtime, and always on a node of dbt v2. The queries are missing as long as it is.
 	AttrNodeRuntime = "continuo.node.runtime"
 	// AttrMachineClockOffset (double, s) — The worker's clock less the clock of the pod's machine. The worker adds it to every time of the send to get that time on its own clock. Missing: Until the worker has answered a request of this telemetry process.
 	AttrMachineClockOffset = "continuo.machine.clock_offset"

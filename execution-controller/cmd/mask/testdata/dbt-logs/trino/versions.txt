@@ -1,0 +1,7 @@
+dbt-adapters==1.24.6
+dbt-common==1.39.0
+dbt-core-experimental-parser==2.0.11
+dbt-core==1.12.7
+dbt-extractor==0.6.0
+dbt-protos==1.0.615
+dbt-trino==1.12.0

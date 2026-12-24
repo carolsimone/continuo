@@ -79,11 +79,18 @@ func (p *pod) touch(name string) {
 	require.NoError(p.t, os.WriteFile(filepath.Join(p.dir, name), nil, 0o600))
 }
 
+// written is when the file name was written.
+func (p *pod) written(name string) time.Time {
+	p.t.Helper()
+	file, err := os.Stat(filepath.Join(p.dir, name))
+	require.NoError(p.t, err)
+	return file.ModTime()
+}
+
 // running is mask running a command in the pod.
 type running struct {
 	pod            *pod
 	cmd            *exec.Cmd
-	began          time.Time
 	stdout, stderr bytes.Buffer
 	ended          chan error
 }
@@ -104,7 +111,6 @@ func (p *pod) startCommand(command []string, env ...string) *running {
 	r.cmd.Stdout, r.cmd.Stderr = &r.stdout, &r.stderr
 	// A process group of its own, so that a test can signal all its processes.
 	r.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	r.began = time.Now()
 	require.NoError(p.t, r.cmd.Start())
 	p.t.Cleanup(func() { _ = r.cmd.Process.Kill() })
 	go func() { r.ended <- r.cmd.Wait() }()

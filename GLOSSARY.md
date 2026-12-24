@@ -384,6 +384,10 @@ _Avoid_: copy 2, telemetry forwarding
 The second process of continuo's `mask` program, beside the node's command in the attempt's pod. It sends the node telemetry that comes from inside the pod to the worker's telemetry port, and whatever happens to it, the node runs on.
 _Avoid_: sidecar (a container of its own), telemetry agent, collector
 
+**Telemetry folder**:
+The folder in an attempt's pod into which the node's runtime writes the files the telemetry process reads, such as dbt's log.
+_Avoid_: log folder, telemetry directory, spool
+
 ### Operating continuo
 
 **Component**:

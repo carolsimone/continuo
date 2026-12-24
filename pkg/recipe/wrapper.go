@@ -79,6 +79,11 @@ const MaskPatternsEnv = "CONTINUO_MASK_PATTERNS"
 // that name. Without it mask starts no telemetry process.
 const TelemetryURLEnv = "CONTINUO_NODE_TELEMETRY_URL"
 
+// TelemetryFolderEnv names the telemetry folder: the folder of the pod the
+// node's runtime writes the files into that mask's telemetry process reads, such
+// as dbt its log. Without it the process reads none.
+const TelemetryFolderEnv = "CONTINUO_NODE_TELEMETRY_FOLDER"
+
 // CompileMaskPatterns compiles the extra masking patterns: Go regular
 // expressions, every match of which mask masks. A pattern that does not
 // compile, or that matches an empty text (it would mask between every two
