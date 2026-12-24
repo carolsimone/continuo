@@ -68,7 +68,7 @@ func needServer(t *testing.T) {
 
 // runTests starts a live gRPC run-controller server on the test database, shared by
 // the tests of the package, and returns the exit code of the run. A database that
-// is in use (unusedTables) ends the run before the first test, so the reason is
+// is in use (checkUnused) ends the run before the first test, so the reason is
 // printed once rather than by every test. Without a database it starts no server,
 // and each test that needs either says so (needServer, setupPostgres).
 // It holds the teardown in deferred calls, so they run before TestMain's os.Exit,
@@ -84,7 +84,7 @@ func runTests(m *testing.M) int {
 		return m.Run()
 	}
 	defer db.Close()
-	if _, err := unusedTables(ctx, db); err != nil {
+	if err := checkUnused(ctx, db); err != nil {
 		logger.Error("The tests do not run on this database", "error", err)
 		return 1
 	}
@@ -143,6 +143,7 @@ func runTests(m *testing.M) int {
 			logger.Error("gRPC server stopped", "error", err)
 		}
 	}()
+	defer runControllerServer.Shutdown(ctx)
 	time.Sleep(500 * time.Millisecond)
 
 	// ---- Create gRPC client ----
@@ -151,14 +152,10 @@ func runTests(m *testing.M) int {
 		logger.Error("Failed to create gRPC client", "error", err)
 		return 1
 	}
+	defer runControllerConn.Close()
 	runClient = runv1.NewRunServiceClient(runControllerConn)
 
-	// ---- Run tests ----
-	code := m.Run()
-
-	runControllerConn.Close()
-	runControllerServer.Shutdown(ctx)
-	return code
+	return m.Run()
 }
 
 // ============================================================================

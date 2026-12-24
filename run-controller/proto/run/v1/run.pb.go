@@ -558,11 +558,11 @@ type AttemptTelemetry struct {
 	// stages are the parts of the attempt's time, in the order they happened, each
 	// starting when the one before it ends. The last one is the stage the attempt
 	// is in now, or the one it ended in: a stage it did not reach is not listed.
-	// When it is not known how far the attempt got, because nobody saw its end or
-	// told when its main container ended, every stage it can have been in since the
-	// last moment known is listed as unknown. The first attempt of a task that
-	// takes its node's write lease starts with continuo_lease_wait, which is 0 when
-	// the lease was free; no other attempt has that stage.
+	// When it is not known how far the attempt got, as when nobody saw its end,
+	// every stage it can have been in since the last moment known is listed as
+	// unknown. The first attempt of a task that takes its node's write lease starts
+	// with continuo_lease_wait, which is 0 when the lease was free; no other attempt
+	// has that stage.
 	Stages []*AttemptStage `protobuf:"bytes,1,rep,name=stages,proto3" json:"stages,omitempty"`
 	// whole_milliseconds is the time from the first moment known of the attempt to
 	// the moment run-controller recorded its end, or to now while it goes on. The

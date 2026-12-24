@@ -32,7 +32,6 @@ func TestStartRun_ANameNoModelHasIsNotFound(t *testing.T) {
 	assert.Zero(t, countOf(t, runControllerDB, `SELECT count(*) FROM runs WHERE schedule_name = $1`, unknown))
 
 	runID := startRun(t, known)
-	t.Cleanup(func() { finishRun(t, runID) })
 	assert.Equal(t, "running", runStatusOf(t, runID), "a name a model of the live release carries starts")
 	assert.Zero(t, scheduleRowsOf(t, known), "with no cron")
 }
@@ -43,7 +42,7 @@ func TestStartRun_ANameNoModelHasIsNotFound(t *testing.T) {
 func TestStartRun_ANameWithACronButNoModelsIsAnEmptySelection(t *testing.T) {
 	needServer(t)
 	ctx := context.Background()
-	name := newScheduleName(t, "start-cron-only")
+	name := newScheduleName("start-cron-only")
 	promoteSchedules(t, runControllerDB, name)
 	upsertYearly(t, "alice@example.com", name, 0, true)
 	promoteSchedules(t, runControllerDB, "start-elsewhere-"+uuid.NewString()[:8])
@@ -84,7 +83,6 @@ func TestStartRun_ANameLongerThanARunCarriesIsInvalidArgument(t *testing.T) {
 	}
 
 	runID := startRun(t, fifty)
-	t.Cleanup(func() { finishRun(t, runID) })
 	assert.Equal(t, "running", runStatusOf(t, runID), "a name of 50 characters starts")
 }
 
@@ -93,7 +91,7 @@ func TestStartRun_ANameLongerThanARunCarriesIsInvalidArgument(t *testing.T) {
 func TestStartRun_ANameWhoseStoredCronNoLongerParsesIsKnown(t *testing.T) {
 	needServer(t)
 	ctx := context.Background()
-	name := newScheduleName(t, "start-bad-cron")
+	name := newScheduleName("start-bad-cron")
 	insertUnparsableRow(t, name, 1)
 	promoteSchedules(t, runControllerDB, "start-elsewhere-"+uuid.NewString()[:8])
 
@@ -125,7 +123,6 @@ func TestStartRun_TheMadeUpNameOfASingleNodeRunNeedsNoModelOrCron(t *testing.T) 
 
 	rerun, err := runClient.StartRerun(ctx, &runv1.StartRerunRequest{RequestId: uuid.NewString(), SourceRunId: single.GetRunId()})
 	require.NoError(t, err, "a rerun of it starts under the same name")
-	t.Cleanup(func() { finishRun(t, rerun.GetRunId()) })
 	assert.Equal(t, single.GetScheduleName(), rerun.GetScheduleName())
 
 	_, err = runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: uuid.NewString(), ScheduleName: single.GetScheduleName()})

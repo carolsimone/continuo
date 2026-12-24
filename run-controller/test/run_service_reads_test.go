@@ -125,9 +125,6 @@ func TestRunService_AnotherTenantsRunDoesNotExist(t *testing.T) {
 		INSERT INTO runs (tenant_id, run_id, schedule_name, status, created_at) VALUES ('acme', $1, $2, 'running', $3)`,
 		runID, "acme-"+runID.String()[:8], time.Now())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = runControllerDB.Exec(`DELETE FROM runs WHERE tenant_id = 'acme' AND run_id = $1`, runID)
-	})
 
 	_, err = runClient.GetRun(ctx, &runv1.GetRunRequest{RunId: runID.String()})
 	assert.Equal(t, codes.NotFound, status.Code(err))

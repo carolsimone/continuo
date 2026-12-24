@@ -81,7 +81,6 @@ func TestStartRun_ARetryReturnsTheSameRun(t *testing.T) {
 
 	first, err := runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: requestID, ScheduleName: schedule})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, first.GetRunId()) })
 	dispatched := outboxRowsOf(t, first.GetRunId())
 	require.Equal(t, 1, dispatched, "the run dispatched the schedule's one node")
 	again, err := runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: requestID, ScheduleName: schedule})
@@ -131,7 +130,6 @@ func TestStartRun_TwoConcurrentIdenticalCallsStartOneRun(t *testing.T) {
 
 	require.NoError(t, errs[0])
 	require.NoError(t, errs[1])
-	t.Cleanup(func() { finishRun(t, ids[0]) })
 	assert.Equal(t, ids[0], ids[1], "both calls answer with the one run")
 	assert.Equal(t, 1, countOf(t, runControllerDB, `SELECT count(*) FROM runs WHERE schedule_name = $1`, schedule))
 	assert.Equal(t, 1, commandRecords(t, req.GetRequestId()))
@@ -155,7 +153,6 @@ func TestStartRun_ARefusedCallStoresNothing(t *testing.T) {
 	finishRun(t, active)
 	retry, err := runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: requestID, ScheduleName: schedule})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, retry.GetRunId()) })
 	assert.NotEqual(t, active, retry.GetRunId())
 	assert.Equal(t, 1, commandRecords(t, requestID))
 }
@@ -178,14 +175,10 @@ func TestStartRun_TheSameRequestIDInTwoTenantsIsTwoRuns(t *testing.T) {
 		TenantID: pkgevents.DefaultTenantID, RequestID: requestID, ScheduleName: schedule, Initiator: alice,
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, mine.RunID.String()) })
 	theirs, err := runCommands.StartRun(ctx, svchandlers.StartRunCommand{
 		TenantID: other.id, RequestID: requestID, ScheduleName: other.schedule, Initiator: alice,
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = runControllerDB.Exec(`DELETE FROM run_controller_outbox WHERE aggregate_id = $1`, theirs.RunID)
-	})
 
 	assert.False(t, mine.Replayed)
 	assert.False(t, theirs.Replayed, "another tenant's record of the id is not a repeat")
@@ -217,7 +210,6 @@ func TestStartRerun_ARetryReturnsTheSameRun(t *testing.T) {
 
 	first, err := runClient.StartRerun(ctx, &runv1.StartRerunRequest{RequestId: requestID, SourceRunId: src})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, first.GetRunId()) })
 	again, err := runClient.StartRerun(ctx, &runv1.StartRerunRequest{RequestId: requestID, SourceRunId: src})
 	require.NoError(t, err)
 	assert.Equal(t, first.GetRunId(), again.GetRunId())
@@ -240,7 +232,6 @@ func TestStartRebase_ARetryReturnsTheSameRun(t *testing.T) {
 
 	first, err := runClient.StartRebase(ctx, req)
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, first.GetRunId()) })
 	again, err := runClient.StartRebase(ctx, req)
 	require.NoError(t, err)
 	assert.Equal(t, first.GetRunId(), again.GetRunId())
@@ -270,7 +261,6 @@ func TestStartSingleNodeRun_ReuseForAnotherNodeIsAlreadyExists(t *testing.T) {
 
 	first, err := runClient.StartSingleNodeRun(ctx, nodeRun("rs_single_a"))
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, first.GetRunId()) })
 	assert.True(t, strings.HasPrefix(first.GetScheduleName(), "single-node-run-"), first.GetScheduleName())
 	again, err := runClient.StartSingleNodeRun(ctx, nodeRun("rs_single_a"))
 	require.NoError(t, err)
@@ -304,7 +294,6 @@ func TestCancelActiveRun_ARetryAfterCronStartedTheNextRunCancelsNothingMore(t *t
 	r2, outcome, err := h.fire(ctx, pkgevents.DefaultTenantID, schedule, time.Now().Truncate(time.Minute))
 	require.NoError(t, err)
 	require.Equal(t, svchandlers.OutcomeRunStarted, outcome)
-	t.Cleanup(func() { finishRun(t, r2.String()) })
 
 	retry, err := runClient.CancelActiveRun(ctx, cancel)
 	require.NoError(t, err)
@@ -331,7 +320,6 @@ func TestCancelActiveRun_NoActiveRunStoresNothing(t *testing.T) {
 	assert.Zero(t, commandRecords(t, requestID))
 
 	r := startRun(t, schedule)
-	t.Cleanup(func() { endCancelled(t, r) })
 	got, err := runClient.CancelActiveRun(ctx, cancel)
 	require.NoError(t, err)
 	assert.Equal(t, r, got.GetRunId())
@@ -418,7 +406,6 @@ func TestStartSingleNodeRun_TheAcknowledgedObjectsArePartOfTheFingerprint(t *tes
 
 	first, err := commands.StartSingleNodeRun(ctx, fullRefresh("bi.a", "bi.b"))
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, first.RunID.String()) })
 	assert.False(t, first.Replayed)
 
 	again, err := commands.StartSingleNodeRun(ctx, fullRefresh("bi.a", "bi.b"))
@@ -455,7 +442,6 @@ func TestStartSingleNodeRun_AFullRefreshOfASeedThatKeepsItsTableOverridesTheSett
 			MetadataSource: run.MetadataSourceLatest, Operation: model.OperationFullRefresh,
 		}})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, started.RunID.String()) })
 
 	var stored struct {
 		Operation  string `db:"operation"`
@@ -501,9 +487,8 @@ func TestStartSingleNodeRun_ARefusedCallStoresNothing(t *testing.T) {
 		assert.Zero(t, commandRecords(t, requestID.String()))
 		assert.Zero(t, tasksAt(table))
 
-		retry, err := commands.StartSingleNodeRun(ctx, single(requestID, table, model.OperationRun))
+		_, err = commands.StartSingleNodeRun(ctx, single(requestID, table, model.OperationRun))
 		require.NoError(t, err)
-		t.Cleanup(func() { finishRun(t, retry.RunID.String()) })
 		assert.Equal(t, 1, commandRecords(t, requestID.String()))
 	})
 }

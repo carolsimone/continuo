@@ -17,7 +17,6 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/identity"
 	"github.com/carolsimone/continuo/run-controller/adapters/cron"
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
@@ -29,34 +28,16 @@ import (
 	"github.com/carolsimone/continuo/run-controller/service/schedules"
 )
 
-// The schedules these tests save fire once a year, or are paused, so no pass
-// of a cron loop sharing this database ever finds one of them due while it
-// exists.
+// The cron and the zone of the schedules these tests save. None of the tests
+// waits for a schedule to fire.
 const (
 	yearlyCron = "0 3 1 1 *"
 	parisZone  = "Europe/Paris"
 )
 
-// newScheduleName returns a schedule name no other test uses, short enough to
-// be a run's schedule name, whose rows of the default tenant are deleted when
-// the test ends.
-func newScheduleName(t *testing.T, prefix string) string {
-	t.Helper()
-	name := prefix + "-" + uuid.NewString()[:8]
-	deleteScheduleRowsAtEnd(t, pkgevents.DefaultTenantID, name)
-	return name
-}
-
-// deleteScheduleRowsAtEnd deletes the tenant's schedule rows of names when the
-// test ends.
-func deleteScheduleRowsAtEnd(t *testing.T, tenant string, names ...string) {
-	t.Helper()
-	t.Cleanup(func() {
-		for _, name := range names {
-			_, _ = runControllerDB.Exec(`DELETE FROM schedules WHERE tenant_id = $1 AND name = $2`, tenant, name)
-		}
-	})
-}
+// newScheduleName returns a new schedule name that starts with prefix, short
+// enough to be a run's schedule name.
+func newScheduleName(prefix string) string { return prefix + "-" + uuid.NewString()[:8] }
 
 // asUser is the context of a call whose identity metadata names user.
 func asUser(user string) context.Context {
@@ -123,16 +104,11 @@ func testParser(t *testing.T) *cron.Parser {
 }
 
 // promoteTenantRelease stores a release of tenant holding specs and makes it
-// the tenant's live release; the tenant's releases are deleted when the test
-// ends.
+// the tenant's live release.
 func promoteTenantRelease(t *testing.T, tenant string, specs ...topology.NodeSpec) {
 	t.Helper()
 	ctx := context.Background()
 	releaseID := "rel-" + uuid.NewString()[:8]
-	t.Cleanup(func() {
-		_, _ = runControllerDB.Exec(`DELETE FROM live_release WHERE tenant_id = $1`, tenant)
-		_, _ = runControllerDB.Exec(`DELETE FROM topology_releases WHERE tenant_id = $1`, tenant)
-	})
 	tx, err := runControllerDB.BeginTxx(ctx, nil)
 	require.NoError(t, err)
 	defer tx.Rollback() //nolint:errcheck
@@ -152,7 +128,7 @@ func promoteTenantRelease(t *testing.T, tenant string, specs ...topology.NodeSpe
 // fires, the first of which is the stored next fire.
 func TestSchedules_UpsertCreatesAndReturnsTheNextThreeFires(t *testing.T) {
 	needServer(t)
-	name := newScheduleName(t, "sched-create")
+	name := newScheduleName("sched-create")
 	promoteSchedules(t, runControllerDB, name)
 
 	resp, err := runClient.UpsertSchedule(asUser("alice@example.com"), &runv1.UpsertScheduleRequest{
@@ -200,7 +176,7 @@ func TestSchedules_UpsertCreatesAndReturnsTheNextThreeFires(t *testing.T) {
 // A call that names no user is recorded as the system's edit.
 func TestSchedules_AnUnnamedCallerIsRecordedAsTheSystem(t *testing.T) {
 	needServer(t)
-	name := newScheduleName(t, "sched-system")
+	name := newScheduleName("sched-system")
 	promoteSchedules(t, runControllerDB, name)
 
 	resp, err := runClient.UpsertSchedule(context.Background(), &runv1.UpsertScheduleRequest{
@@ -215,7 +191,7 @@ func TestSchedules_AnUnnamedCallerIsRecordedAsTheSystem(t *testing.T) {
 // is NotFound and writes nothing.
 func TestSchedules_UpsertRefusesANewNameWithNoModels(t *testing.T) {
 	needServer(t)
-	name := newScheduleName(t, "sched-unknown")
+	name := newScheduleName("sched-unknown")
 	promoteSchedules(t, runControllerDB, "sched-other-"+uuid.NewString()[:8])
 
 	_, err := runClient.UpsertSchedule(asUser("alice@example.com"), &runv1.UpsertScheduleRequest{
@@ -232,7 +208,7 @@ func TestSchedules_UpsertRefusesANewNameWithNoModels(t *testing.T) {
 // with no models, and can still be paused and resumed.
 func TestSchedules_UpsertEditsAFlaggedScheduleWhoseModelsAreGone(t *testing.T) {
 	needServer(t)
-	name := newScheduleName(t, "sched-flagged")
+	name := newScheduleName("sched-flagged")
 	promoteSchedules(t, runControllerDB, name)
 	upsertYearly(t, "alice@example.com", name, 0, false)
 	promoteSchedules(t, runControllerDB, "sched-other-"+uuid.NewString()[:8])
@@ -258,7 +234,7 @@ func TestSchedules_UpsertEditsAFlaggedScheduleWhoseModelsAreGone(t *testing.T) {
 // leaves the newer edit in place.
 func TestSchedules_AStaleVersionIsAborted(t *testing.T) {
 	needServer(t)
-	name := newScheduleName(t, "sched-stale")
+	name := newScheduleName("sched-stale")
 	promoteSchedules(t, runControllerDB, name)
 	upsertYearly(t, "alice@example.com", name, 0, false)
 	upsertYearly(t, "bob@example.com", name, 1, true)
@@ -276,7 +252,7 @@ func TestSchedules_AStaleVersionIsAborted(t *testing.T) {
 	assert.Equal(t, "bob@example.com", got.GetUpdatedBy())
 
 	_, err = runClient.UpsertSchedule(asUser("carol@example.com"), &runv1.UpsertScheduleRequest{
-		ScheduleName: newScheduleName(t, "sched-gone"), Cron: yearlyCron, Timezone: parisZone, ExpectedVersion: 1,
+		ScheduleName: newScheduleName("sched-gone"), Cron: yearlyCron, Timezone: parisZone, ExpectedVersion: 1,
 	})
 	require.Equal(t, codes.Aborted, status.Code(err), "an expected version of a schedule with no cron is stale: %v", err)
 }
@@ -286,11 +262,11 @@ func TestSchedules_AStaleVersionIsAborted(t *testing.T) {
 func TestSchedules_DeleteOfAMissingCronSucceeds(t *testing.T) {
 	needServer(t)
 	ctx := context.Background()
-	never := newScheduleName(t, "sched-never")
+	never := newScheduleName("sched-never")
 	_, err := runClient.DeleteSchedule(ctx, &runv1.DeleteScheduleRequest{ScheduleName: never})
 	require.NoError(t, err)
 
-	name := newScheduleName(t, "sched-delete")
+	name := newScheduleName("sched-delete")
 	promoteSchedules(t, runControllerDB, name)
 	upsertYearly(t, "alice@example.com", name, 0, false)
 	for range 2 {
@@ -314,14 +290,10 @@ func TestSchedules_DeleteOfAMissingCronSucceeds(t *testing.T) {
 func TestSchedules_DeletingACronLeavesItsActiveRunRunning(t *testing.T) {
 	needServer(t)
 	ctx := context.Background()
-	name := newScheduleName(t, "sched-active")
+	name := newScheduleName("sched-active")
 	promoteSchedules(t, runControllerDB, name)
 	upsertYearly(t, "alice@example.com", name, 0, false)
 	runID := startRun(t, name)
-	t.Cleanup(func() {
-		_, _ = runClient.CancelRun(context.Background(), &runv1.CancelRunRequest{RunId: runID, CancelledBy: "test"})
-		endCancelled(t, runID)
-	})
 
 	_, err := runClient.DeleteSchedule(ctx, &runv1.DeleteScheduleRequest{ScheduleName: name})
 	require.NoError(t, err)
@@ -345,7 +317,6 @@ func TestSchedules_ListIsTheUnionOfTheLiveReleaseAndTheRows(t *testing.T) {
 	needServer(t)
 	prefix := "u" + uuid.NewString()[:6]
 	daily, hourly, manual, weekly := prefix+"-daily", prefix+"-hourly", prefix+"-e2e", prefix+"-weekly"
-	deleteScheduleRowsAtEnd(t, pkgevents.DefaultTenantID, daily, hourly, manual, weekly)
 	table := func(name string, i int) string {
 		return fmt.Sprintf("%s_%d", strings.ReplaceAll(name, "-", "_"), i)
 	}
@@ -420,7 +391,7 @@ func TestSchedules_ListIsTheUnionOfTheLiveReleaseAndTheRows(t *testing.T) {
 // and an edit saves over it, raising its version.
 func TestSchedules_UpsertRepairsARowWhoseStoredCronNoLongerParses(t *testing.T) {
 	needServer(t)
-	name := newScheduleName(t, "sched-broken")
+	name := newScheduleName("sched-broken")
 	promoteSchedules(t, runControllerDB, name)
 	insertUnparsableRow(t, name, 4)
 
@@ -444,7 +415,7 @@ func TestSchedules_UpsertRepairsARowWhoseStoredCronNoLongerParses(t *testing.T) 
 // removes it.
 func TestSchedules_ListShowsAnUnparsableRowOfANameWithNoModelsWithNoCron(t *testing.T) {
 	needServer(t)
-	name := newScheduleName(t, "sched-broken-gone")
+	name := newScheduleName("sched-broken-gone")
 	promoteSchedules(t, runControllerDB, "sched-other-"+uuid.NewString()[:8])
 	insertUnparsableRow(t, name, 3)
 
@@ -469,8 +440,6 @@ func TestSchedules_AnotherTenantsSchedulesAreInvisible(t *testing.T) {
 	ctx := context.Background()
 	tenant := "sched-tenant-" + uuid.NewString()[:8]
 	name := "theirs-" + uuid.NewString()[:8]
-	deleteScheduleRowsAtEnd(t, tenant, name)
-	deleteScheduleRowsAtEnd(t, pkgevents.DefaultTenantID, name)
 	promoteTenantRelease(t, tenant, scheduledNode("mart", strings.ReplaceAll(name, "-", "_"), "dbt-model", name))
 	_, _, err := scheduleService.Upsert(ctx, tenant, schedules.UpsertInput{Name: name, Cron: yearlyCron, Timezone: parisZone}, "bob@example.com")
 	require.NoError(t, err)
@@ -593,12 +562,10 @@ func storedVersionOf(t *testing.T, tenant, name string) (version int64, cronText
 	return row.Version, row.Cron, row.UpdatedBy
 }
 
-// raceTenant returns a tenant of its own whose live release carries name, and
-// whose rows of name are deleted when the test ends.
+// raceTenant returns a tenant of its own whose live release carries name.
 func raceTenant(t *testing.T, name string) string {
 	t.Helper()
 	tenant := "sched-race-" + uuid.NewString()[:8]
-	deleteScheduleRowsAtEnd(t, tenant, name)
 	promoteTenantRelease(t, tenant, scheduledNode("mart", strings.ReplaceAll(name, "-", "_"), "dbt-model", name))
 	return tenant
 }
@@ -667,7 +634,7 @@ func TestPreviewSchedule_InvalidCronIsInvalidArgumentWithTheParsersMessage(t *te
 	needServer(t)
 	ctx := context.Background()
 	parser := testParser(t)
-	name := newScheduleName(t, "sched-preview")
+	name := newScheduleName("sched-preview")
 	promoteSchedules(t, runControllerDB, name)
 	for _, c := range []struct{ cron, timezone string }{
 		{"CRON_TZ=Europe/Paris 0 1 * * *", parisZone},

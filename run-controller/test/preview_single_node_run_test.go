@@ -71,7 +71,6 @@ func TestPreviewSingleNodeRun_EqualsTheRunAStartCreatesAndWritesNothing(t *testi
 
 	started, err := commands.StartSingleNodeRun(ctx, svchandlers.StartSingleNodeRunCommand{RequestID: uuid.New(), StartSingleNodeRunInput: in})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, started.RunID.String()) })
 	var stored []storedTask
 	require.NoError(t, runControllerDB.Select(&stored, `SELECT node_key, operation, plan_reason, rebuild_seed_key, overrides_full_refresh_setting
 		FROM tasks WHERE run_id = $1 ORDER BY node_key`, started.RunID))

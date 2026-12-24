@@ -31,7 +31,7 @@ func runWithoutDatabase(t *testing.T, extra ...string) (string, error) {
 }
 
 // On a machine with no database, go test ./... passes and reports the tests
-// that need one as skipped: those on an emptied database (TestRunRepository_Create)
+// that need one as skipped: those that open it themselves (TestRunRepository_Create)
 // and those on the server under test (TestStartRun_ARetryReturnsTheSameRun,
 // TestCronLoop_TwoPassesOnOneSlotMakeOneRun). A test that reaches for the
 // database without saying that it needs one stops this run.

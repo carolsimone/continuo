@@ -149,7 +149,6 @@ func newCronTenantOf(t *testing.T, specs ...topology.NodeSpec) *cronTenant {
 		id: "cron-" + uuid.NewString(), clock: &cronClock{now: march(1, 0, 0)}, parser: parser,
 		logs: logs, logger: slog.New(slog.NewTextHandler(logs, nil)), metrics: &cronMetrics{fires: map[string]int{}},
 	}
-	t.Cleanup(func() { c.cleanup() })
 
 	releaseID := "rel-" + uuid.NewString()[:8]
 	rel, err := topology.NewRelease(c.id, releaseID, 1,
@@ -166,15 +165,6 @@ func newCronTenantOf(t *testing.T, specs ...topology.NodeSpec) *cronTenant {
 	require.NoError(t, topo.SetLivePointer(ctx, c.id, topology.Pointer{ReleaseID: releaseID, PromotionSeq: 1}, time.Now()))
 	require.NoError(t, tx.Commit())
 	return c
-}
-
-// cleanup deletes every row of the tenant.
-func (c *cronTenant) cleanup() {
-	ctx := context.Background()
-	_, _ = runControllerDB.ExecContext(ctx, `DELETE FROM run_controller_outbox WHERE aggregate_id IN (SELECT run_id FROM runs WHERE tenant_id = $1)`, c.id)
-	for _, table := range []string{"runs", "node_leases", "schedules", "live_release", "topology_releases"} {
-		_, _ = runControllerDB.ExecContext(ctx, `DELETE FROM `+table+` WHERE tenant_id = $1`, c.id)
-	}
 }
 
 // factory returns a unit of work that reads the tenant's clock.

@@ -622,7 +622,7 @@ The rules (`stages.Of`):
   It is also an attempt that failed `node_lost`, `job_missing` or `attempt_lost`: its main container can have run.
   Its `whole_milliseconds` is known, because `run-controller` recorded its end.
   In every other attempt that ended, a main container with no start told counts as one that never started, so the stage after the last moment known lasts until the end was recorded.
-  That is wrong when the container ran and `run-controller` was not told so: in a stopped attempt that execution-controller settled while the worker was offline, or in an attempt that failed `worker_offline` or `control_plane_unavailable` although its Run had reached the worker.
+  That is wrong when the container ran and `run-controller` was not told so: in a stopped attempt that execution-controller settled while the worker was offline, in an attempt that failed `worker_offline` or `control_plane_unavailable` although its Run had reached the worker, or in one whose main container started and whose Job then ran past its deadline, both while the worker was down.
 - Only a task's first attempt can have `continuo_lease_wait`.
   It is 0 when the node's write lease was free, and it is not listed on a task that takes no lease, such as a test.
 - The moments come from several clocks, and the kubelet's are in whole seconds, so one can lie before the moment ahead of it.

@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,8 +29,7 @@ import (
 
 // edgeTenant is a tenant of its own, holding one live release with one node in
 // its own schedule, and one running run of that schedule whose task's attempt
-// 0 is dispatched. Every row of the tenant, and every dedup row of the reports
-// the test delivers, is deleted when the test ends.
+// 0 is dispatched.
 type edgeTenant struct {
 	id       string
 	schedule string
@@ -48,7 +46,6 @@ func newEdgeTenant(t *testing.T, db *sqlx.DB) *edgeTenant {
 	ctx := context.Background()
 	suffix := uuid.NewString()[:8]
 	e := &edgeTenant{id: "t-" + uuid.NewString(), schedule: "edge-" + suffix, table: "edge_" + suffix}
-	t.Cleanup(func() { e.cleanup(db) })
 
 	releaseID := "rel-" + suffix
 	rel, err := topology.NewRelease(e.id, releaseID, 1,
@@ -71,20 +68,6 @@ func newEdgeTenant(t *testing.T, db *sqlx.DB) *edgeTenant {
 	e.runID = id
 	e.taskID = run.TaskIDFor(e.id, id, topology.KeyOf("raw", e.table))
 	return e
-}
-
-// cleanup deletes every row of the tenant and the dedup rows of its reports.
-func (e *edgeTenant) cleanup(db *sqlx.DB) {
-	ctx := context.Background()
-	_, _ = db.ExecContext(ctx, `DELETE FROM run_controller_outbox WHERE aggregate_id = $1`, e.runID)
-	_, _ = db.ExecContext(ctx, `DELETE FROM message_processing WHERE message_id = ANY($1) AND stream_name = $2`,
-		pq.Array(e.messages), streams.TaskStatusUpdatedV1)
-	for _, table := range []string{
-		"runs", "node_leases", "node_materializations", "schedules",
-		"live_release", "topology_releases",
-	} {
-		_, _ = db.ExecContext(ctx, `DELETE FROM `+table+` WHERE tenant_id = $1`, e.id)
-	}
 }
 
 // node is the request fields naming the tenant's node.
