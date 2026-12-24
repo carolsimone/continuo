@@ -24,8 +24,11 @@
 // COMMAND can read the pod token too, in the main container of a task's Job
 // (recipe.PodTokenFile), so mask masks it the same way. Kubernetes writes a new
 // token into the file while the pod runs. mask reads the file before it starts
-// COMMAND, each time COMMAND prints, and once a second while it prints nothing,
-// and masks every token the file has held.
+// COMMAND, each time COMMAND prints, and once a second, and masks every token
+// it read. What COMMAND prints while mask cannot read the file can hold a token
+// mask does not know, so each line of it that is not empty is written as
+// [MASKED], and mask prints one line that says why, after all COMMAND printed. A
+// container with no such file when mask starts has no pod token.
 //
 // When CONTINUO_NODE_TELEMETRY_URL names the worker's telemetry port, mask
 // starts its telemetry process before COMMAND: `mask node-telemetry URL
@@ -42,9 +45,9 @@
 //
 // Exit status: COMMAND's own status (128 plus the signal's number when a
 // signal ended it); 127 when COMMAND cannot be started; 2 when mask does not
-// understand its arguments; 1 when it cannot read the secrets or the extra
-// patterns, before COMMAND starts, or when COMMAND succeeded and mask cannot
-// write all it printed.
+// understand its arguments; 1 when it cannot read the secrets, the pod token or
+// the extra patterns, before COMMAND starts, or when COMMAND succeeded and mask
+// cannot write all it printed.
 //
 // `mask install DIR` copies the program, and the continuo-dbt beside it, into
 // DIR as DIR/mask and DIR/continuo-dbt, readable and runnable by every user,
@@ -53,6 +56,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -88,10 +92,6 @@ var (
 	podTokenFile = recipe.PodTokenFile
 	cgroupRoot   = cgroup.Root
 )
-
-// tokenLook is how often mask looks at the pod token's file while its command
-// prints nothing. Kubernetes leaves each token there for minutes at least.
-const tokenLook = time.Second
 
 var logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 	ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
@@ -140,14 +140,12 @@ func runMasked(argv []string, started time.Time) int {
 		logger.Error("mask starts no command: "+recipe.MaskPatternsEnv+" cannot be read", "error", err)
 		return failedExit
 	}
-	list := masking.NewList(values, patterns, podTokenFile)
-	// The command can read a token and print it only once Kubernetes has
-	// replaced it, so the list learns each one while nothing is printed too.
-	go func() {
-		for range time.Tick(tokenLook) {
-			list.Refresh()
-		}
-	}()
+	list, err := masking.NewList(values, patterns, podTokenFile)
+	if err != nil {
+		logger.Error("mask starts no command", "error", err)
+		return failedExit
+	}
+	go list.Follow()
 	stdout, err := newStream(os.Stdout, list)
 	if err != nil {
 		logger.Error("mask starts no command", "error", err)
@@ -182,6 +180,10 @@ func runMasked(argv []string, started time.Time) int {
 		if status == 0 {
 			status = failedExit
 		}
+	}
+	if err := cmp.Or(stdout.masked.PodTokenErr(), stderr.masked.PodTokenErr()); err != nil {
+		stderr.out.endLine()
+		logger.Warn("some of what the command printed is written as "+masking.Replacement, "reason", err)
 	}
 	if err := process.Wait(deadline); err != nil {
 		stderr.out.endLine()

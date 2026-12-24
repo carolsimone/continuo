@@ -153,15 +153,12 @@ func (port *telemetryPort) waitFor(n int, path string) *sent {
 	return port.to(path)[n-1]
 }
 
-// lastSend is the request to the traces path of the last send, the newest one
-// when it was made again.
-func (port *telemetryPort) lastSend() *sent {
+// lastSends are the requests to the traces path of the last send, more than
+// one when it was made again. A request that was given up when the command
+// ended can reach the port after them.
+func (port *telemetryPort) lastSends() []*sent {
 	port.t.Helper()
-	sends := port.to(nodetelemetry.PortTracesPath)
-	require.NotEmpty(port.t, sends)
-	last := sends[len(sends)-1]
-	require.True(port.t, last.isLast(port.t), "the port got no last send")
-	return last
+	return slices.DeleteFunc(port.to(nodetelemetry.PortTracesPath), func(s *sent) bool { return !s.isLast(port.t) })
 }
 
 // metric is the metric name of a request to the metrics path.

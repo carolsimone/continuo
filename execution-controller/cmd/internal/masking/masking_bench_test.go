@@ -27,7 +27,10 @@ func BenchmarkMaskOutput(b *testing.B) {
 	}
 	output := []byte(sb.String())
 	values := []string{"db.acme.internal", "5432", "continuo_dbt", "continuo_wh_service_1", "local-continuo_wh_service_1"}
-	list := NewList(values, []*regexp.Regexp{regexp.MustCompile(`tok-[0-9a-f]{32}`)}, filepath.Join(b.TempDir(), "no-pod-token"))
+	list, err := NewList(values, []*regexp.Regexp{regexp.MustCompile(`tok-[0-9a-f]{32}`)}, filepath.Join(b.TempDir(), "no-pod-token"))
+	if err != nil {
+		b.Fatal(err)
+	}
 	chunk := 32 << 10
 	b.Run("plain", func(b *testing.B) {
 		b.SetBytes(int64(len(output)))

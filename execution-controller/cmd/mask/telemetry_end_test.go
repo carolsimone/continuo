@@ -14,7 +14,7 @@ import (
 
 // Kubernetes replaces the token while the pod runs. Each send has the one the
 // file holds then.
-func TestEachSendHasTheTokenTheFileHoldsThen(t *testing.T) {
+func TestEachSendHasThePodTokenTheFileHoldsThen(t *testing.T) {
 	t.Parallel()
 	p, port := newPod(t), newTelemetryPort(t)
 	p.writeToken(podToken("one"))
@@ -70,7 +70,7 @@ func TestMaskEndsWithTheCommandsExitCodeOnceTheWorkerTookTheLastSend(t *testing.
 
 			assert.Equal(t, c.status, r.wait())
 			assert.Less(t, time.Since(started), 1500*time.Millisecond)
-			assert.True(t, port.lastSend().isLast(t))
+			assert.NotEmpty(t, port.lastSends())
 			assert.NotContains(t, r.stderr.String(), "telemetry")
 		})
 	}
@@ -124,13 +124,7 @@ func TestMaskWaitsAtMostTwoSecondsForAWorkerThatDoesNotTakeTheLastSend(t *testin
 			assert.Contains(t, printed[2], "the worker did not take the last node telemetry")
 			assert.Contains(t, printed[2], c.reason)
 			if port != nil {
-				again := 0
-				for _, s := range port.to(nodetelemetry.PortTracesPath) {
-					if s.isLast(t) {
-						again++
-					}
-				}
-				assert.Greater(t, again, 1)
+				assert.Greater(t, len(port.lastSends()), 1)
 			}
 		})
 	}
@@ -164,7 +158,9 @@ func TestAWorkerThatComesBackGetsTheLastSend(t *testing.T) {
 
 			assert.Equal(t, 3, r.wait())
 			assert.Empty(t, r.stderr.String())
-			last := port.lastSend()
+			sends := port.lastSends()
+			require.NotEmpty(t, sends)
+			last := sends[len(sends)-1]
 			assert.False(t, last.at.Before(back))
 			assert.Less(t, last.at.Sub(back), 500*time.Millisecond)
 			assert.Less(t, last.length(t), 800*time.Millisecond, "the span ends when the command did, not when the worker came back")
@@ -185,5 +181,5 @@ func TestASignalToEveryProcessLeavesTheTelemetryProcessItsLastSend(t *testing.T)
 
 	assert.Equal(t, 7, r.wait())
 	assert.NotContains(t, r.stderr.String(), "telemetry")
-	assert.True(t, port.lastSend().isLast(t))
+	assert.NotEmpty(t, port.lastSends())
 }

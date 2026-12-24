@@ -17,7 +17,13 @@ import (
 const password = "S3cr3t!pa ss/word" //nolint:gosec // G101: a made-up value the tests mask, no credential
 
 // newTestList is the list of values in a container with no pod token.
-func newTestList(values ...string) *List { return NewList(values, nil, "no-such-file") }
+func newTestList(values ...string) *List {
+	list, err := NewList(values, nil, "no-such-file")
+	if err != nil {
+		panic(err)
+	}
+	return list
+}
 
 func newTestMasker(t *testing.T, values []string, patterns ...string) *Masker {
 	t.Helper()

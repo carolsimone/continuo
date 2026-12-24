@@ -30,12 +30,7 @@ func TestTheWorkerHearsOfARunningNodeAndOnceItEnded(t *testing.T) {
 	assert.Equal(t, "done\n", r.stdout.String())
 	assert.Empty(t, r.stderr.String())
 	assert.False(t, first.isLast(t))
-	sends := port.to(nodetelemetry.PortTracesPath)
-	require.Greater(t, len(sends), 1)
-	for _, s := range sends[:len(sends)-1] {
-		assert.False(t, s.isLast(t))
-	}
-	assert.True(t, sends[len(sends)-1].isLast(t))
+	assert.NotEmpty(t, port.lastSends())
 }
 
 // Every send is one request with the three metrics and then one with the
@@ -113,7 +108,9 @@ func TestTheRuntimeSpanEndsWhenTheCommandEndedNotItsOutput(t *testing.T) {
 	require.Equal(t, 0, r.wait())
 
 	assert.Equal(t, "left\n", r.stdout.String())
-	assert.Less(t, port.lastSend().length(t), time.Second)
+	last := port.lastSends()
+	require.NotEmpty(t, last)
+	assert.Less(t, last[0].length(t), time.Second)
 }
 
 // While the node runs, a second passes between two sends, and the span of each
@@ -136,7 +133,7 @@ func TestARunningNodeSendsOnceASecondAndTheLastSendGoesAtOnce(t *testing.T) {
 	assert.Greater(t, sends[1].at.Sub(sends[0].at), 900*time.Millisecond)
 	assert.Greater(t, sends[2].at.Sub(sends[1].at), 900*time.Millisecond)
 	assert.Less(t, sends[3].at.Sub(sends[2].at), 900*time.Millisecond)
-	assert.True(t, sends[3].isLast(t))
+	assert.Equal(t, sends[3:], port.lastSends(), "no send before the end is the last one")
 	assert.GreaterOrEqual(t, sends[1].length(t), time.Second)
 	assert.GreaterOrEqual(t, sends[2].length(t), 2*time.Second)
 	assert.Greater(t, sends[3].length(t), sends[2].length(t))
@@ -178,7 +175,7 @@ func TestWithoutCgroupV2TheWorkerGetsNoMetrics(t *testing.T) {
 
 	assert.Equal(t, 3, r.wait())
 	assert.Empty(t, r.stderr.String())
-	assert.True(t, port.lastSend().isLast(t))
+	assert.NotEmpty(t, port.lastSends())
 	assert.Empty(t, port.to(nodetelemetry.PortMetricsPath))
 }
 
