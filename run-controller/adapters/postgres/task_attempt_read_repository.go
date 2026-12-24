@@ -8,12 +8,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/projection"
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
 )
 
 // TaskAttemptReadRepository reads a tenant's run's task attempts from
-// task_attempts, reaching the run through each attempt's task row.
+// task_attempts and what they keep of their node telemetry from
+// attempt_telemetry, reaching the run through each attempt's task row.
 type TaskAttemptReadRepository struct {
 	db *sqlx.DB
 }
@@ -30,6 +32,7 @@ type taskAttemptReadRow struct {
 	Attempt                 int        `db:"attempt"`
 	JobName                 string     `db:"job_name"`
 	Status                  string     `db:"status"`
+	Refused                 bool       `db:"refused"`
 	FailureClass            *string    `db:"failure_class"`
 	FailureReason           *string    `db:"failure_reason"`
 	ExitCode                *int       `db:"exit_code"`
@@ -37,11 +40,23 @@ type taskAttemptReadRow struct {
 	QueuedAt                *time.Time `db:"queued_at"`
 	StartedAt               *time.Time `db:"started_at"`
 	FinishedAt              *time.Time `db:"finished_at"`
+	LastReportAt            *time.Time `db:"last_report_at"`
 	ExecutionSeconds        *float64   `db:"execution_seconds"`
 	ErrorMessage            *string    `db:"error_message"`
 	LogS3Key                *string    `db:"log_s3_key"`
 	RunResultsURI           *string    `db:"run_results_uri"`
 	DependentsCheckFindings *string    `db:"dependents_check_findings"`
+	attemptTelemetryRow
+}
+
+// endRecordedAt is when run-controller recorded the attempt's end: an attempt
+// that has ended is never saved again, so its last save is the one that ended
+// it. Nil while the attempt goes on.
+func (r taskAttemptReadRow) endRecordedAt() *time.Time {
+	if !run.AttemptStatus(r.Status).IsFinal() {
+		return nil
+	}
+	return r.LastReportAt
 }
 
 // ListRunAttempts implements repository.TaskAttemptReader.
@@ -58,13 +73,24 @@ func (r *TaskAttemptReadRepository) ListRunAttempts(
 		return nil, 0, fmt.Errorf("count attempts of run %s: %w", runID, err)
 	}
 
+	// The node telemetry is joined to the page, so a read looks up at most
+	// pageSize rows of it, however many attempts the run has.
 	var rows []taskAttemptReadRow
 	if err := r.db.SelectContext(ctx, &rows, `
-		SELECT a.task_id, a.attempt, a.job_name, a.status, a.failure_class, a.failure_reason, a.exit_code,
-		       a.dispatched_at, a.queued_at, a.started_at, a.finished_at, a.execution_seconds,
-		       a.error_message, a.log_s3_key, a.run_results_uri, a.dependents_check_findings`+filter+`
-		ORDER BY a.task_id, a.attempt
-		LIMIT $4 OFFSET $5`, tenantID, runID, taskID, pageSize, pageOffset); err != nil {
+		WITH a AS (
+			SELECT a.tenant_id, a.task_id, a.attempt, a.job_name, a.status, t.dispatched_at IS NULL AS refused,
+			       a.failure_class, a.failure_reason, a.exit_code,
+			       a.dispatched_at, a.queued_at, a.started_at, a.finished_at, a.last_report_at, a.execution_seconds,
+			       a.error_message, a.log_s3_key, a.run_results_uri, a.dependents_check_findings`+filter+`
+			ORDER BY a.task_id, a.attempt
+			LIMIT $4 OFFSET $5
+		)
+		SELECT a.task_id, a.attempt, a.job_name, a.status, a.refused, a.failure_class, a.failure_reason, a.exit_code,
+		       a.dispatched_at, a.queued_at, a.started_at, a.finished_at, a.last_report_at, a.execution_seconds,
+		       a.error_message, a.log_s3_key, a.run_results_uri, a.dependents_check_findings,
+		       `+attemptTelemetryColumns+`
+		FROM a `+attemptTelemetryJoin+`
+		ORDER BY a.task_id, a.attempt`, tenantID, runID, taskID, pageSize, pageOffset); err != nil {
 		return nil, 0, fmt.Errorf("list attempts of run %s: %w", runID, err)
 	}
 
@@ -75,9 +101,10 @@ func (r *TaskAttemptReadRepository) ListRunAttempts(
 			return nil, 0, fmt.Errorf("read attempt %d of task %s: %w", row.Attempt, row.TaskID, err)
 		}
 		out = append(out, projection.TaskAttempt{
-			TaskID: row.TaskID, Attempt: row.Attempt, JobName: row.JobName, Status: row.Status,
+			TaskID: row.TaskID, Attempt: row.Attempt, JobName: row.JobName, Status: row.Status, Refused: row.Refused,
 			FailureClass: row.FailureClass, FailureReason: row.FailureReason, ExitCode: row.ExitCode,
-			DispatchedAt: row.DispatchedAt, QueuedAt: row.QueuedAt, StartedAt: row.StartedAt, FinishedAt: row.FinishedAt,
+			DispatchedAt: row.DispatchedAt, EndRecordedAt: row.endRecordedAt(),
+			QueuedAt: row.QueuedAt, StartedAt: row.StartedAt, FinishedAt: row.FinishedAt, Telemetry: row.telemetry(),
 			ExecutionSeconds: row.ExecutionSeconds, ErrorMessage: row.ErrorMessage,
 			LogS3Key: row.LogS3Key, RunResultsURI: row.RunResultsURI, DependentsCheck: findings,
 		})

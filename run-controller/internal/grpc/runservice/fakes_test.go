@@ -75,6 +75,9 @@ type fakeStore struct {
 
 	failWith error
 
+	// now is the time on run-controller's clock.
+	now time.Time
+
 	// Arguments of the last read.
 	taskFilter            *run.TaskStatus
 	taskLimit, taskOffset int
@@ -395,11 +398,16 @@ func newCommandServer(store *fakeStore, cmds *fakeCommands) *runservice.Server {
 	return runservice.NewServer(reads, cmds, fakeSchedules{store}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
+// storeClock is a run-controller clock that reads the store's now.
+type storeClock struct{ *fakeStore }
+
+func (c storeClock) Now() time.Time { return c.now }
+
 // readsOf is the read services over the fakes of store.
 func readsOf(store *fakeStore) runservice.Reads {
 	return runservice.Reads{
 		Runs:     runreads.NewRunDetails(fakeRunDetails{store}, fakeTaskDetails{store}),
-		Attempts: runreads.NewAttempts(fakeAttempts{store}),
+		Attempts: runreads.NewAttempts(fakeAttempts{store}, storeClock{store}),
 		Nodes:    runreads.NewNodes(fakeNodes{store}, fakeOutages{store}, 30*time.Minute),
 		Graphs:   runreads.New(fakeRunReads{store}),
 

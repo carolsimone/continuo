@@ -19,6 +19,7 @@ import (
 // and stores nothing, while a name a model carries starts with no cron and
 // nothing else to say it exists.
 func TestStartRun_ANameNoModelHasIsNotFound(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	known := "start-known-" + uuid.NewString()[:8]
 	unknown := "start-unknown-" + uuid.NewString()[:8]
@@ -40,6 +41,7 @@ func TestStartRun_ANameNoModelHasIsNotFound(t *testing.T) {
 // carrying it) is a schedule run-controller knows with nothing to run: a manual run of it
 // is refused as an empty selection, creates no run and stores no record.
 func TestStartRun_ANameWithACronButNoModelsIsAnEmptySelection(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	name := newScheduleName(t, "start-cron-only")
 	promoteSchedules(t, runControllerDB, name)
@@ -60,6 +62,7 @@ func TestStartRun_ANameWithACronButNoModelsIsAnEmptySelection(t *testing.T) {
 // whether or not a model of the live release carries the name, and creates
 // no run and stores no record; a name of 50 characters starts.
 func TestStartRun_ANameLongerThanARunCarriesIsInvalidArgument(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	prefix := "start-long-" + uuid.NewString()[:8] + "-"
 	fifty := prefix + strings.Repeat("f", 50-len(prefix))
@@ -88,6 +91,7 @@ func TestStartRun_ANameLongerThanARunCarriesIsInvalidArgument(t *testing.T) {
 // A schedule whose stored cron no longer parses is still a schedule run-controller
 // knows: a manual run of it with no models is the empty selection, not NotFound.
 func TestStartRun_ANameWhoseStoredCronNoLongerParsesIsKnown(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	name := newScheduleName(t, "start-bad-cron")
 	insertUnparsableRow(t, name, 1)
@@ -105,6 +109,7 @@ func TestStartRun_ANameWhoseStoredCronNoLongerParsesIsKnown(t *testing.T) {
 // the seed reconcile's, which TestSeedReconcile starts in tenants with no
 // schedules.)
 func TestStartRun_TheMadeUpNameOfASingleNodeRunNeedsNoModelOrCron(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	table := "made_up_" + uuid.NewString()[:8]
 	promoteRelease(t, runControllerDB, scheduledNode("mart", table, "dbt-model", ""))

@@ -141,6 +141,7 @@ func newCronTenant(t *testing.T, schedules ...string) *cronTenant {
 // newCronTenantOf is a tenant of its own whose live release holds specs.
 func newCronTenantOf(t *testing.T, specs ...topology.NodeSpec) *cronTenant {
 	t.Helper()
+	needServer(t)
 	parser, err := cron.NewParser()
 	require.NoError(t, err)
 	logs := &syncBuffer{}

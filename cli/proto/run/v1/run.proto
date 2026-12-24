@@ -10,8 +10,10 @@ import "google/protobuf/timestamp.proto";
 // schedules that start them and the topology of the live release.
 //
 // Statuses travel as the lowercase strings of the run_status and task_status
-// vocabularies and an operation as a string of the operation vocabulary, all
-// declared in pkg/streams/contract.yaml.
+// vocabularies, an operation as a string of the operation vocabulary, and a
+// stage of an attempt and what is known of it as strings of the attempt_stage
+// and attempt_stage_state vocabularies, all declared in
+// pkg/streams/contract.yaml.
 //
 // The tenant of a call is the one the caller's identity carries; no request
 // names it. Every error below is a gRPC status code. A call whose request
@@ -475,6 +477,40 @@ message TaskAttempt {
   // dependents_check is what the attempt's dependents check found in the warehouse;
   // unset when the attempt ran no dependents check.
   DependentsCheckFindings dependents_check = 16;
+  // telemetry is where the attempt's time went and where its pod ran; unset on
+  // an attempt run-controller refused, which was never dispatched.
+  AttemptTelemetry telemetry = 17;
+}
+
+// AttemptTelemetry is what the node telemetry of one attempt tells: its stages,
+// the moments they are worked out from that the attempt itself does not carry,
+// and where its pod ran. The stages are worked out each time they are read.
+message AttemptTelemetry {
+  // stages are the parts of the attempt's time, in the order they happened, each
+  // starting when the one before it ends. The last one is the stage the attempt
+  // is in now, or the one it ended in: a stage it did not reach is not listed.
+  // The first attempt of a task that takes its node's write lease starts with
+  // continuo_lease_wait, which is 0 when the lease was free; no other attempt
+  // has that stage.
+  repeated AttemptStage stages = 1;
+  // whole_milliseconds is the time from the first moment known of the attempt to
+  // the moment run-controller recorded its end, or to now while it goes on. The
+  // stages add up to it when none of them is unknown.
+  int64 whole_milliseconds = 2;
+  google.protobuf.Timestamp task_ready_at = 3;       // when the attempt's task was ready to be dispatched; unset when its lease wait is unknown or it has none
+  google.protobuf.Timestamp job_created_at = 4;      // when the attempt's Job was created; unset until reported
+  google.protobuf.Timestamp pod_has_machine_at = 5;  // when the attempt's pod got its machine; unset until reported
+  google.protobuf.Timestamp end_recorded_at = 6;     // when run-controller recorded the attempt's end; unset until it ended
+  string pod_name = 7;                               // the attempt's pod; empty until reported
+  string machine_name = 8;                           // the machine the pod runs on; empty until reported
+}
+
+// AttemptStage is one part of an attempt's time, named after the system that
+// spent it.
+message AttemptStage {
+  string stage = 1;        // continuo_lease_wait | continuo_wait | kubernetes_wait | kubernetes_start | runtime | continuo_end
+  string state = 2;        // ended | current (the attempt is in it now) | unknown (continuo was not told when it started or when it ended)
+  int64 milliseconds = 3;  // how long it lasted, or has lasted so far while it is current; 0 when unknown
 }
 
 // DependentsCheckFindings is what a seed's dependents check found in the warehouse before

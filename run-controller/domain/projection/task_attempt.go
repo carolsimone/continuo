@@ -6,29 +6,40 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/carolsimone/continuo/pkg/seedreload"
+	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 )
 
-// TaskAttempt is one attempt of a task as ListRunAttempts shows it: one
-// dispatch of the task's Kubernetes Job and what became of it. A fact not
-// reported yet is nil.
+// TaskAttempt is one attempt of a task as run-controller stores it: one
+// dispatch of the task's Kubernetes Job and what became of it, or the refusal
+// of a task that was never dispatched. A fact not reported yet is nil.
 type TaskAttempt struct {
 	TaskID uuid.UUID
 	// Attempt is the 0-based attempt number.
 	Attempt int
 	JobName string
-	// Status is dispatched, queued, running, succeeded, failed or cancelled.
+	// Status is dispatched, queued, running, succeeded, failed or stopped.
 	Status string
+	// Refused marks the attempt 0 of a task its run refused, which was never
+	// dispatched.
+	Refused bool
 	// FailureClass and FailureReason say why the attempt failed; nil while
 	// it has not failed.
 	FailureClass  *string
 	FailureReason *string
 	ExitCode      *int
-	// DispatchedAt is when run-controller dispatched the attempt, on the database
-	// clock.
-	DispatchedAt     time.Time
-	QueuedAt         *time.Time
-	StartedAt        *time.Time
-	FinishedAt       *time.Time
+	// DispatchedAt is when run-controller dispatched the attempt, or refused it,
+	// and EndRecordedAt when it recorded the attempt's end, nil until it ended;
+	// both on its own clock.
+	DispatchedAt  time.Time
+	EndRecordedAt *time.Time
+	// QueuedAt, StartedAt and FinishedAt are as execution-controller reported
+	// them.
+	QueuedAt   *time.Time
+	StartedAt  *time.Time
+	FinishedAt *time.Time
+	// Telemetry is what the attempt keeps of its node telemetry; nil when it
+	// keeps none.
+	Telemetry        *run.AttemptTelemetry
 	ExecutionSeconds *float64
 	ErrorMessage     *string
 	LogS3Key         *string

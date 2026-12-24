@@ -19,6 +19,7 @@ import (
 // suggestions hold the live release's dormant node, which never ran, beside
 // the run's node.
 func TestRunService_ServesTheReadsOfAManualRun(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "run-service-reads"
 	promoteRelease(t, runControllerDB,
@@ -117,6 +118,7 @@ func TestRunService_ServesTheReadsOfAManualRun(t *testing.T) {
 // A run of another tenant is a run that does not exist: GetRun is NotFound and
 // the run's lists are empty.
 func TestRunService_AnotherTenantsRunDoesNotExist(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	runID := uuid.New()
 	_, err := runControllerDB.ExecContext(ctx, `

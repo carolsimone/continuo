@@ -145,8 +145,7 @@ func TestSeedReconcile(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	ctx := context.Background()
 
 	t.Run("a changed seed gets one run, a build request and a dispatch, then waits", func(t *testing.T) {
@@ -368,8 +367,7 @@ func TestSeedReconcile_ReplayOfSeveralRetainedPromotions(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	ctx := context.Background()
 	h := newReconcileHarness(db)
 	relA, relB, relC := "rel-a-"+uuid.NewString()[:8], "rel-b-"+uuid.NewString()[:8], "rel-c-"+uuid.NewString()[:8]

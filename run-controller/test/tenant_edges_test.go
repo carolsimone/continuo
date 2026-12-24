@@ -142,6 +142,7 @@ func TestTenantEdges(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
+	needServer(t)
 	ctx := context.Background()
 	e := newEdgeTenant(t, runControllerDB)
 	require.Equal(t, string(run.RunStatusRunning), e.runStatus(t, runControllerDB))

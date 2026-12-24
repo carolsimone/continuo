@@ -240,7 +240,7 @@ What each series measures:
   A run a cancel ends at once, with nothing in flight, or that the stall rule ends, is not observed.
 - `continuo_node_lease_waiters` is the number of tasks waiting for the write lease on their node, whatever their run's status: a ready task whose node another run's task holds, or an older task waits for.
   `run-controller`'s lease waker sets it at the end of every pass (at startup, on each lease release, every 60 seconds and before each stall scan).
-- `continuo_node_lease_wait_seconds` observes, for each task granted its node's lease, by the lease waker or by the attempt reconcile's stall check, how long the task waited (from `lease_wait_since` to the grant), once the grant's transaction has committed.
+- `continuo_node_lease_wait_seconds` observes, for each task granted its node's lease, by the lease waker or by the attempt reconcile's stall check, how long the task waited (from `lease_wait_since` to the grant, both on `run-controller`'s clock), once the grant's transaction has committed.
   Buckets run from 1 s to 4 h.
 - `continuo_node_leases_repaired_total` counts the node leases the lease waker deleted because the task that held one had ended without releasing it.
   A task releases its lease in the transaction that ends it, so only a defect in `run-controller` leaves one, and any increase calls for a look; each deletion is also logged at ERROR with the node, task, run and the status the task ended in.

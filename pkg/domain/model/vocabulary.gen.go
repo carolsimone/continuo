@@ -1386,6 +1386,93 @@ func (v AttemptStatus) IsValid() bool {
 	return false
 }
 
+// AttemptStage — The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments, and RunService returns them, in this order, to the ui, the CLI and the chat.
+// Values come from the vocabulary "attempt_stage" in contract.yaml, in
+// declaration order.
+type AttemptStage string
+
+const (
+	// AttemptStageContinuoLeaseWait — the task was ready but waited for its node's write lease, until its first attempt was dispatched. A later attempt never has it, nor has a task that takes no lease, such as a test.
+	AttemptStageContinuoLeaseWait AttemptStage = "continuo_lease_wait"
+	// AttemptStageContinuoWait — from the attempt's dispatch until the worker has created its Job, any wait for Job capacity included.
+	AttemptStageContinuoWait AttemptStage = "continuo_wait"
+	// AttemptStageKubernetesWait — from the creation of the attempt's Job until Kubernetes has given its pod a machine.
+	AttemptStageKubernetesWait AttemptStage = "kubernetes_wait"
+	// AttemptStageKubernetesStart — from the moment the attempt's pod has a machine until its main container starts, the image downloads and the init steps included.
+	AttemptStageKubernetesStart AttemptStage = "kubernetes_start"
+	// AttemptStageRuntime — from the start of the main container until the node's runtime exits, as one part with no breakdown, because how much of it was runtime start, warehouse time and runtime work is not known.
+	AttemptStageRuntime AttemptStage = "runtime"
+	// AttemptStageContinuoEnd — from the moment the node's runtime exits until run-controller has recorded the attempt's end.
+	AttemptStageContinuoEnd AttemptStage = "continuo_end"
+)
+
+// AttemptStages returns every value in contract.yaml declaration order.
+func AttemptStages() []AttemptStage {
+	return []AttemptStage{
+		AttemptStageContinuoLeaseWait,
+		AttemptStageContinuoWait,
+		AttemptStageKubernetesWait,
+		AttemptStageKubernetesStart,
+		AttemptStageRuntime,
+		AttemptStageContinuoEnd,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v AttemptStage) IsValid() bool {
+	switch v {
+	case AttemptStageContinuoLeaseWait:
+		return true
+	case AttemptStageContinuoWait:
+		return true
+	case AttemptStageKubernetesWait:
+		return true
+	case AttemptStageKubernetesStart:
+		return true
+	case AttemptStageRuntime:
+		return true
+	case AttemptStageContinuoEnd:
+		return true
+	}
+	return false
+}
+
+// AttemptStageState — What is known of the length of one stage of an attempt.
+// Values come from the vocabulary "attempt_stage_state" in contract.yaml, in
+// declaration order.
+type AttemptStageState string
+
+const (
+	// AttemptStageStateEnded — the stage is over and its length is known. It is 0 when the stage took no time.
+	AttemptStageStateEnded AttemptStageState = "ended"
+	// AttemptStageStateCurrent — the attempt is in this stage now, and its length is the time spent in it so far.
+	AttemptStageStateCurrent AttemptStageState = "current"
+	// AttemptStageStateUnknown — the stage has no length, because continuo was not told when it started or when it ended.
+	AttemptStageStateUnknown AttemptStageState = "unknown"
+)
+
+// AttemptStageStates returns every value in contract.yaml declaration order.
+func AttemptStageStates() []AttemptStageState {
+	return []AttemptStageState{
+		AttemptStageStateEnded,
+		AttemptStageStateCurrent,
+		AttemptStageStateUnknown,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v AttemptStageState) IsValid() bool {
+	switch v {
+	case AttemptStageStateEnded:
+		return true
+	case AttemptStageStateCurrent:
+		return true
+	case AttemptStageStateUnknown:
+		return true
+	}
+	return false
+}
+
 // FailureClass — What kind of failure ended an attempt of a task. execution-controller classifies each attempt that fails and records the class with the attempt's facts.
 // Values come from the vocabulary "failure_class" in contract.yaml, in
 // declaration order.

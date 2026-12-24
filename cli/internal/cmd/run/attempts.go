@@ -18,21 +18,22 @@ import (
 const attemptsPageSize = runview.PageSize
 
 type attemptEntry struct {
-	TaskID           string  `json:"task_id"`
-	Attempt          int32   `json:"attempt"`
-	JobName          string  `json:"job_name"`
-	Status           string  `json:"status"`
-	FailureClass     string  `json:"failure_class,omitempty"`
-	FailureReason    string  `json:"failure_reason,omitempty"`
-	ExitCode         int32   `json:"exit_code"`
-	DispatchedAt     string  `json:"dispatched_at,omitempty"`
-	QueuedAt         string  `json:"queued_at,omitempty"`
-	StartedAt        string  `json:"started_at,omitempty"`
-	FinishedAt       string  `json:"finished_at,omitempty"`
-	ExecutionSeconds float64 `json:"execution_seconds"`
-	ErrorMessage     string  `json:"error_message,omitempty"`
-	LogS3Key         string  `json:"log_s3_key,omitempty"`
-	RunResultsURI    string  `json:"run_results_uri,omitempty"`
+	TaskID           string          `json:"task_id"`
+	Attempt          int32           `json:"attempt"`
+	JobName          string          `json:"job_name"`
+	Status           string          `json:"status"`
+	FailureClass     string          `json:"failure_class,omitempty"`
+	FailureReason    string          `json:"failure_reason,omitempty"`
+	ExitCode         int32           `json:"exit_code"`
+	DispatchedAt     string          `json:"dispatched_at,omitempty"`
+	QueuedAt         string          `json:"queued_at,omitempty"`
+	StartedAt        string          `json:"started_at,omitempty"`
+	FinishedAt       string          `json:"finished_at,omitempty"`
+	ExecutionSeconds float64         `json:"execution_seconds"`
+	Telemetry        *telemetryEntry `json:"telemetry,omitempty"`
+	ErrorMessage     string          `json:"error_message,omitempty"`
+	LogS3Key         string          `json:"log_s3_key,omitempty"`
+	RunResultsURI    string          `json:"run_results_uri,omitempty"`
 }
 
 type attemptsPayload struct {
@@ -48,8 +49,9 @@ func NewAttemptsCommand(factory RunClientFactory, cfg *config.Config, stdout, st
 		Long: `List the attempts of a run's tasks, or of one task.
 
 Use when the user asks why a task failed, how often it was retried, how long an
-attempt took, or where its logs and results are. "run show" gives each task's
-latest failure; this lists every attempt with its timings and error.
+attempt took and where that time went (waiting for continuo, waiting for
+Kubernetes, or running), or where its logs and results are. "run show" gives each
+task's latest failure; this lists every attempt with its timings and error.
 
 Arguments:
   <run-id>   The UUID of the run.
@@ -60,8 +62,12 @@ Output (stdout, JSON):
   {"attempts":[{"task_id":string,"attempt":number,"job_name":string,"status":string,
                 "failure_class":string,"failure_reason":string,"exit_code":number,
                 "dispatched_at":string,"queued_at":string,"started_at":string,
-                "finished_at":string,"execution_seconds":number,"error_message":string,
-                "log_s3_key":string,"run_results_uri":string}],
+                "finished_at":string,"execution_seconds":number,
+                "telemetry":{"stages":[{"stage":string,"state":string,"milliseconds":number}],
+                             "whole_milliseconds":number,"task_ready_at":string,
+                             "job_created_at":string,"pod_has_machine_at":string,
+                             "end_recorded_at":string,"pod_name":string,"machine_name":string},
+                "error_message":string,"log_s3_key":string,"run_results_uri":string}],
    "total_count":number}
   Attempts are ordered by task id, then attempt number (0-based). status is one of
   dispatched|queued|running|succeeded|failed|stopped. failure_class and failure_reason
@@ -69,6 +75,23 @@ Output (stdout, JSON):
   run_results_uri are omitted until recorded. Timestamps are RFC3339 in UTC.
   exit_code 0 is a clean exit only for a succeeded attempt; it is also what an
   unknown exit code reads as.
+  telemetry says where the attempt's time went. stages are the parts of that time in
+  the order they happened, and add up to whole_milliseconds when none is unknown:
+    continuo_lease_wait  the task was ready but waited for its node's write lease, which
+                         another run's task held; only a task's first attempt has it
+    continuo_wait        from its dispatch until its Job was created
+    kubernetes_wait      until Kubernetes gave its pod a machine
+    kubernetes_start     until the main container started, image downloads and init steps
+                         included
+    runtime              the node's runtime ran, its queries included, with no breakdown
+    continuo_end         until continuo recorded the attempt's end
+  state is one of ended|current|unknown. current is the stage the attempt is in now,
+  with its milliseconds so far. unknown means continuo was not told when the stage
+  started or ended: it has no milliseconds and does not mean 0. A stage the attempt did
+  not reach is not listed. The times of telemetry have milliseconds: when the task was
+  ready, its Job was created, its pod got its machine and continuo recorded its end,
+  each omitted while unknown. telemetry is omitted for an attempt that was refused
+  before its dispatch.
   The output is ONE page of at most 200 attempts, in that order. total_count counts every
   attempt the filter matches: when it exceeds the length of "attempts", the list is
   truncated, so name a task-id to read one task's attempts.
@@ -80,7 +103,7 @@ Errors:
   internal   (exit 6)  unexpected server error`,
 		Example: "  continuo run attempts 0b6f4a52-3c1d-4d7e-9a0b-1f2e3d4c5b6a\n  continuo run attempts 0b6f4a52-3c1d-4d7e-9a0b-1f2e3d4c5b6a 7c9e6679-7425-40de-944b-e07fc1f90ae7",
 		Annotations: map[string]string{
-			"output_schema": `{"attempts":[{"task_id":"string","attempt":"number","job_name":"string","status":"string","failure_class":"string","failure_reason":"string","exit_code":"number","dispatched_at":"string","queued_at":"string","started_at":"string","finished_at":"string","execution_seconds":"number","error_message":"string","log_s3_key":"string","run_results_uri":"string"}],"total_count":"number"}`,
+			"output_schema": `{"attempts":[{"task_id":"string","attempt":"number","job_name":"string","status":"string","failure_class":"string","failure_reason":"string","exit_code":"number","dispatched_at":"string","queued_at":"string","started_at":"string","finished_at":"string","execution_seconds":"number","telemetry":{"stages":[{"stage":"string","state":"string","milliseconds":"number"}],"whole_milliseconds":"number","task_ready_at":"string","job_created_at":"string","pod_has_machine_at":"string","end_recorded_at":"string","pod_name":"string","machine_name":"string"},"error_message":"string","log_s3_key":"string","run_results_uri":"string"}],"total_count":"number"}`,
 			"exit_codes":    `[0,2,5,6]`,
 		},
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -144,6 +167,7 @@ func toAttemptsPayload(resp *runv1.ListRunAttemptsResponse) attemptsPayload {
 			StartedAt:        runview.Timestamp(a.GetStartedAt()),
 			FinishedAt:       runview.Timestamp(a.GetFinishedAt()),
 			ExecutionSeconds: a.GetExecutionSeconds(),
+			Telemetry:        toTelemetryEntry(a.GetTelemetry()),
 			ErrorMessage:     a.GetErrorMessage(),
 			LogS3Key:         a.GetLogS3Key(),
 			RunResultsURI:    a.GetRunResultsUri(),
@@ -152,7 +176,8 @@ func toAttemptsPayload(resp *runv1.ListRunAttemptsResponse) attemptsPayload {
 	return p
 }
 
-// humanAttempts writes one line per attempt to w.
+// humanAttempts writes one line per attempt to w, and under it where its time
+// went and where its pod ran.
 func humanAttempts(w io.Writer, p attemptsPayload) error {
 	if _, err := fmt.Fprintf(w, "%d of %d attempts\n", len(p.Attempts), p.TotalCount); err != nil {
 		return err
@@ -161,6 +186,11 @@ func humanAttempts(w io.Writer, p attemptsPayload) error {
 		line := fmt.Sprintf("  %s  attempt %d  %s", a.TaskID, a.Attempt, a.Status)
 		if a.FailureClass != "" {
 			line += fmt.Sprintf("  %s %s", a.FailureClass, a.FailureReason)
+		}
+		if a.Telemetry != nil {
+			for _, l := range a.Telemetry.lines() {
+				line += "\n    " + l
+			}
 		}
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err

@@ -46,8 +46,7 @@ func TestSettle(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	h := newBuiltHarness(db)
 	ctx := context.Background()
 
@@ -95,8 +94,7 @@ func TestSettle_AnUnplannedRunWithATaskInFlightEndsCancelledAtOnce(t *testing.T)
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	h := newBuiltHarness(db)
 	ctx := context.Background()
 
@@ -132,8 +130,7 @@ func TestSettle_ACancellingRunIsLeftAlone(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	h := newBuiltHarness(db)
 	ctx := context.Background()
 

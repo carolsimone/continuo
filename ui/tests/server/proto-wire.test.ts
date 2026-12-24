@@ -468,8 +468,39 @@ describe('proto wire: run.proto', () => {
         dependents: [{ schema: 'bi', name: 'fx_rates_report', kind: 'view', owner: 'bi_owner', depth: 2, allowed: false }],
         drops: [{ schema: 'bi', name: 'fx_rates_report', kind: 'view', outcome: 'failed', error: 'Access Denied' }],
       },
+      telemetry: {
+        stages: [
+          { stage: 'continuo_wait', state: 'ended', milliseconds: '400' },
+          { stage: 'kubernetes_wait', state: 'ended', milliseconds: '600' },
+          { stage: 'kubernetes_start', state: 'ended', milliseconds: '4000' },
+          { stage: 'runtime', state: 'ended', milliseconds: '20000' },
+          { stage: 'continuo_end', state: 'ended', milliseconds: '300' },
+        ],
+        whole_milliseconds: '25300',
+        task_ready_at: null,
+        job_created_at: { seconds: '100', nanos: 400_000_000 },
+        pod_has_machine_at: { seconds: '101', nanos: 0 },
+        end_recorded_at: { seconds: '125', nanos: 300_000_000 },
+        pod_name: 'core-sales-orders-2-x7k2p',
+        machine_name: 'machine-a',
+      },
     };
-    const second = { ...attempt, task_id: 'task-2', attempt: 0, status: 'succeeded', dependents_check: null };
+    const second = {
+      ...attempt, task_id: 'task-2', attempt: 0, status: 'running', dependents_check: null,
+      telemetry: {
+        stages: [
+          { stage: 'continuo_lease_wait', state: 'ended', milliseconds: '3000' },
+          { stage: 'continuo_wait', state: 'current', milliseconds: '2000' },
+        ],
+        whole_milliseconds: '5000',
+        task_ready_at: { seconds: '97', nanos: 0 },
+        job_created_at: null,
+        pod_has_machine_at: null,
+        end_recorded_at: null,
+        pod_name: '',
+        machine_name: '',
+      },
+    };
     const resp = method.responseDeserialize(method.responseSerialize({
       attempts: [attempt, second], total_count: 2,
     }));

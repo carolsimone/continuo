@@ -142,7 +142,7 @@ func benchmarkReports(b *testing.B, shape releaseShape, next func(keys []string,
 	var keys []string
 	require.NoError(b, db.Select(&keys,
 		`SELECT node_key FROM tasks WHERE run_id = $1 ORDER BY node_key COLLATE "C"`, r.RunID()))
-	_, err := db.Exec(`ANALYZE runs, tasks, task_attempts`)
+	_, err := db.Exec(`ANALYZE runs, tasks, task_attempts, attempt_telemetry`)
 	require.NoError(b, err)
 	handler := handlers.NewAttemptReportHandler(testTaskDefaults, noRunMetrics{}, noRunMetrics{}, warehouse.SchemaBound, discardLogger())
 	u := newPlanningUoW(db)
@@ -227,8 +227,9 @@ func (noRunMetrics) ViewRebuilt(time.Duration)      {}
 
 // restoreRun returns a started run to how Start stored it: the tasks it
 // dispatched at creation (their dispatched_at equals their created_at)
-// dispatched at attempt 0 with only their attempt 0, dispatched; every other
-// task pending with no attempt; and the run running with no terminal task.
+// dispatched at attempt 0 with only their attempt 0, dispatched, whose node
+// telemetry no report has added to; every other task pending with no attempt;
+// and the run running with no terminal task.
 // The run's outbox rows are deleted; no relay publishes them here.
 func restoreRun(tb testing.TB, db *sqlx.DB, runID uuid.UUID) {
 	tb.Helper()
@@ -241,6 +242,10 @@ func restoreRun(tb testing.TB, db *sqlx.DB, runID uuid.UUID) {
 		UPDATE task_attempts a SET status = 'dispatched', finished_at = NULL, failure_class = NULL, failure_reason = NULL,
 		       next_check_at = $2::timestamptz + interval '5 minutes', last_report_at = NULL
 		FROM tasks t WHERE a.task_id = t.task_id AND t.run_id = $1`, runID, time.Now())
+	require.NoError(tb, err)
+	_, err = db.Exec(`
+		UPDATE attempt_telemetry k SET job_created_at = NULL, pod_has_machine_at = NULL, pod_name = NULL, machine_name = NULL
+		FROM tasks t WHERE k.task_id = t.task_id AND t.run_id = $1`, runID)
 	require.NoError(tb, err)
 	_, err = db.Exec(`
 		UPDATE tasks

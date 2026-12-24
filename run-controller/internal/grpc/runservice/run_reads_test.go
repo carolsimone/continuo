@@ -183,6 +183,84 @@ func TestListRunAttempts_MapsEveryField(t *testing.T) {
 	assert.Equal(t, "results/1", a.GetRunResultsUri())
 }
 
+// Every attempt comes with its stages, worked out at the time it is read, the
+// moments they come from and where its pod ran. An attempt that was refused has
+// none of it.
+func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
+	after := func(ms int) *time.Time { return ptr(base.Add(time.Duration(ms) * time.Millisecond)) }
+	stamp := func(ms int) *timestamppb.Timestamp { return timestamppb.New(*after(ms)) }
+	store := newStore()
+	store.now = *after(60000)
+	runID := uuid.New()
+	attempts := map[string]projection.TaskAttempt{
+		"ended": {
+			Status: "failed", DispatchedAt: *after(1500), StartedAt: after(4000), FinishedAt: after(9000), EndRecordedAt: after(9350),
+			Telemetry: &run.AttemptTelemetry{TaskReadyAt: after(0), JobCreatedAt: after(1620), PodHasMachineAt: after(2020),
+				PodName: "orders-x7k2m", MachineName: "machine-1"},
+		},
+		"running": {
+			Attempt: 1, Status: "running", DispatchedAt: *after(9350), StartedAt: after(12000),
+			Telemetry: &run.AttemptTelemetry{JobCreatedAt: after(9500), PodHasMachineAt: after(9900),
+				PodName: "orders-r1-b9q4z", MachineName: "machine-2"},
+		},
+		"keeps none": {Status: "succeeded", DispatchedAt: base, StartedAt: after(2000), FinishedAt: after(5000), EndRecordedAt: after(5100)},
+		"refused":    {Status: "failed", Refused: true, DispatchedAt: base, FinishedAt: after(0), EndRecordedAt: after(0)},
+	}
+	want := map[string]*runv1.AttemptTelemetry{
+		"ended": {
+			Stages: []*runv1.AttemptStage{
+				{Stage: "continuo_lease_wait", State: "ended", Milliseconds: 1500},
+				{Stage: "continuo_wait", State: "ended", Milliseconds: 120},
+				{Stage: "kubernetes_wait", State: "ended", Milliseconds: 400},
+				{Stage: "kubernetes_start", State: "ended", Milliseconds: 1980},
+				{Stage: "runtime", State: "ended", Milliseconds: 5000},
+				{Stage: "continuo_end", State: "ended", Milliseconds: 350},
+			},
+			WholeMilliseconds: 9350,
+			TaskReadyAt:       stamp(0), JobCreatedAt: stamp(1620), PodHasMachineAt: stamp(2020), EndRecordedAt: stamp(9350),
+			PodName: "orders-x7k2m", MachineName: "machine-1",
+		},
+		"running": {
+			Stages: []*runv1.AttemptStage{
+				{Stage: "continuo_wait", State: "ended", Milliseconds: 150},
+				{Stage: "kubernetes_wait", State: "ended", Milliseconds: 400},
+				{Stage: "kubernetes_start", State: "ended", Milliseconds: 2100},
+				{Stage: "runtime", State: "current", Milliseconds: 48000},
+			},
+			WholeMilliseconds: 50650,
+			JobCreatedAt:      stamp(9500), PodHasMachineAt: stamp(9900),
+			PodName: "orders-r1-b9q4z", MachineName: "machine-2",
+		},
+		"keeps none": {
+			Stages: []*runv1.AttemptStage{
+				{Stage: "continuo_lease_wait", State: "unknown"},
+				{Stage: "continuo_wait", State: "unknown"},
+				{Stage: "kubernetes_wait", State: "unknown"},
+				{Stage: "kubernetes_start", State: "unknown"},
+				{Stage: "runtime", State: "ended", Milliseconds: 3000},
+				{Stage: "continuo_end", State: "ended", Milliseconds: 100},
+			},
+			WholeMilliseconds: 5100, EndRecordedAt: stamp(5100),
+		},
+		"refused": nil,
+	}
+	var stored []projection.TaskAttempt
+	for name, a := range attempts {
+		a.TaskID, a.JobName = uuid.New(), name
+		stored = append(stored, a)
+	}
+	store.putAttempts(tenantA, runID, stored...)
+
+	resp, err := newServer(store).ListRunAttempts(ctxOf(tenantA), &runv1.ListRunAttemptsRequest{RunId: runID.String()})
+
+	require.NoError(t, err)
+	require.Len(t, resp.GetAttempts(), len(attempts))
+	for _, a := range resp.GetAttempts() {
+		got := a.GetTelemetry()
+		assert.True(t, proto.Equal(want[a.GetJobName()], got), "%s: want %v, got %v", a.GetJobName(), want[a.GetJobName()], got)
+	}
+}
+
 func TestListTasks_CarriesEachTasksOperationAndPlanReason(t *testing.T) {
 	store := newStore()
 	runID := uuid.New()

@@ -151,6 +151,7 @@ func promoteTenantRelease(t *testing.T, tenant string, specs ...topology.NodeSpe
 // authored by the caller, and answers with the schedule and its next three
 // fires, the first of which is the stored next fire.
 func TestSchedules_UpsertCreatesAndReturnsTheNextThreeFires(t *testing.T) {
+	needServer(t)
 	name := newScheduleName(t, "sched-create")
 	promoteSchedules(t, runControllerDB, name)
 
@@ -198,6 +199,7 @@ func TestSchedules_UpsertCreatesAndReturnsTheNextThreeFires(t *testing.T) {
 
 // A call that names no user is recorded as the system's edit.
 func TestSchedules_AnUnnamedCallerIsRecordedAsTheSystem(t *testing.T) {
+	needServer(t)
 	name := newScheduleName(t, "sched-system")
 	promoteSchedules(t, runControllerDB, name)
 
@@ -212,6 +214,7 @@ func TestSchedules_AnUnnamedCallerIsRecordedAsTheSystem(t *testing.T) {
 // A name no model of the live release has cannot get a first cron: the call
 // is NotFound and writes nothing.
 func TestSchedules_UpsertRefusesANewNameWithNoModels(t *testing.T) {
+	needServer(t)
 	name := newScheduleName(t, "sched-unknown")
 	promoteSchedules(t, runControllerDB, "sched-other-"+uuid.NewString()[:8])
 
@@ -228,6 +231,7 @@ func TestSchedules_UpsertRefusesANewNameWithNoModels(t *testing.T) {
 // A schedule whose models a later release dropped keeps its cron, is listed
 // with no models, and can still be paused and resumed.
 func TestSchedules_UpsertEditsAFlaggedScheduleWhoseModelsAreGone(t *testing.T) {
+	needServer(t)
 	name := newScheduleName(t, "sched-flagged")
 	promoteSchedules(t, runControllerDB, name)
 	upsertYearly(t, "alice@example.com", name, 0, false)
@@ -253,6 +257,7 @@ func TestSchedules_UpsertEditsAFlaggedScheduleWhoseModelsAreGone(t *testing.T) {
 // An edit that names a version the schedule is no longer at is Aborted and
 // leaves the newer edit in place.
 func TestSchedules_AStaleVersionIsAborted(t *testing.T) {
+	needServer(t)
 	name := newScheduleName(t, "sched-stale")
 	promoteSchedules(t, runControllerDB, name)
 	upsertYearly(t, "alice@example.com", name, 0, false)
@@ -279,6 +284,7 @@ func TestSchedules_AStaleVersionIsAborted(t *testing.T) {
 // Deleting the cron of a schedule that has none succeeds, as does deleting one
 // twice; the schedule is then listed as manual.
 func TestSchedules_DeleteOfAMissingCronSucceeds(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	never := newScheduleName(t, "sched-never")
 	_, err := runClient.DeleteSchedule(ctx, &runv1.DeleteScheduleRequest{ScheduleName: never})
@@ -306,6 +312,7 @@ func TestSchedules_DeleteOfAMissingCronSucceeds(t *testing.T) {
 // Removing the cron of a schedule while a run of it is in progress leaves the
 // run running: the schedule only stops starting runs on its own.
 func TestSchedules_DeletingACronLeavesItsActiveRunRunning(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	name := newScheduleName(t, "sched-active")
 	promoteSchedules(t, runControllerDB, name)
@@ -335,6 +342,7 @@ func TestSchedules_DeletingACronLeavesItsActiveRunRunning(t *testing.T) {
 // and no cron) and a flagged one (a cron whose models a later release
 // dropped).
 func TestSchedules_ListIsTheUnionOfTheLiveReleaseAndTheRows(t *testing.T) {
+	needServer(t)
 	prefix := "u" + uuid.NewString()[:6]
 	daily, hourly, manual, weekly := prefix+"-daily", prefix+"-hourly", prefix+"-e2e", prefix+"-weekly"
 	deleteScheduleRowsAtEnd(t, pkgevents.DefaultTenantID, daily, hourly, manual, weekly)
@@ -411,6 +419,7 @@ func TestSchedules_ListIsTheUnionOfTheLiveReleaseAndTheRows(t *testing.T) {
 // A row whose stored cron no longer parses is listed as a name with no cron,
 // and an edit saves over it, raising its version.
 func TestSchedules_UpsertRepairsARowWhoseStoredCronNoLongerParses(t *testing.T) {
+	needServer(t)
 	name := newScheduleName(t, "sched-broken")
 	promoteSchedules(t, runControllerDB, name)
 	insertUnparsableRow(t, name, 4)
@@ -434,6 +443,7 @@ func TestSchedules_UpsertRepairsARowWhoseStoredCronNoLongerParses(t *testing.T) 
 // release has, is listed with no cron and no models, and DeleteSchedule
 // removes it.
 func TestSchedules_ListShowsAnUnparsableRowOfANameWithNoModelsWithNoCron(t *testing.T) {
+	needServer(t)
 	name := newScheduleName(t, "sched-broken-gone")
 	promoteSchedules(t, runControllerDB, "sched-other-"+uuid.NewString()[:8])
 	insertUnparsableRow(t, name, 3)
@@ -455,6 +465,7 @@ func TestSchedules_ListShowsAnUnparsableRowOfANameWithNoModelsWithNoCron(t *test
 // Another tenant's schedules are invisible: its live release does not let the
 // default tenant create a name, and neither tenant lists the other's.
 func TestSchedules_AnotherTenantsSchedulesAreInvisible(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	tenant := "sched-tenant-" + uuid.NewString()[:8]
 	name := "theirs-" + uuid.NewString()[:8]
@@ -597,6 +608,7 @@ func raceTenant(t *testing.T, name string) string {
 // over it: both are saved, the last write wins, and the versions they saved at
 // strictly increase.
 func TestSchedules_TwoLastWriteWinsEditsSaveAtIncreasingVersions(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	name := "race-" + uuid.NewString()[:8]
 	tenant := raceTenant(t, name)
@@ -624,6 +636,7 @@ func TestSchedules_TwoLastWriteWinsEditsSaveAtIncreasingVersions(t *testing.T) {
 // and saves over it at version 3: the version never goes back to 1, and no
 // caller sees the primary key's conflict.
 func TestSchedules_ACreateRacingACreateAndAnEditSavesAtIncreasingVersions(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	name := "race-" + uuid.NewString()[:8]
 	tenant := raceTenant(t, name)
@@ -651,6 +664,7 @@ func TestSchedules_ACreateRacingACreateAndAnEditSavesAtIncreasingVersions(t *tes
 // parser's own message, as UpsertSchedule does; a cron it reads previews its
 // words and three fires.
 func TestPreviewSchedule_InvalidCronIsInvalidArgumentWithTheParsersMessage(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	parser := testParser(t)
 	name := newScheduleName(t, "sched-preview")

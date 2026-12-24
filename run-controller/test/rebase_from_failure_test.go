@@ -48,6 +48,7 @@ func finishRun(t *testing.T, runID string) {
 // rebuilds rff_y and then rff_z; without it rff_z alone; rff_q, on the other
 // branch, is inherited either way.
 func TestRebaseFromFailure(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rebase-from-failure"
 	h := newBuiltHarness(runControllerDB)

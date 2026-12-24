@@ -43,6 +43,7 @@ func writtenRows(t *testing.T) int {
 // view below it, each with the operation and plan reason the run stores. The
 // table below the seed is no task: it refreshes on its own schedule.
 func TestPreviewSingleNodeRun_EqualsTheRunAStartCreatesAndWritesNothing(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	h := newBuiltHarness(runControllerDB)
 	planner := runstart.Planner{Tasks: defaultPlanner.Tasks, Family: warehouse.SchemaBound, Engine: "postgres"}
@@ -100,6 +101,7 @@ func TestPreviewSingleNodeRun_EqualsTheRunAStartCreatesAndWritesNothing(t *testi
 // model's one task, and a node the live release does not hold is answered
 // with the NotFound refusal the start gives.
 func TestPreviewSingleNodeRun_IsServedOnRunService(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	live := promoteRelease(t, runControllerDB, scheduledNode("mart", "pv_orders", "dbt-model", "pv-orders"))
 

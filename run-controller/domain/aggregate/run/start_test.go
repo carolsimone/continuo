@@ -109,8 +109,10 @@ func TestStart_StoresEveryTaskAndDispatchesTheReadyOnes(t *testing.T) {
 	}
 	at := startNow
 	assert.Equal(t, []run.Attempt{
-		{TaskID: a.TaskID, Number: 0, JobName: a.JobName, Status: run.AttemptDispatched, DispatchedAt: &at, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour},
-		{TaskID: b.TaskID, Number: 0, JobName: b.JobName, Status: run.AttemptDispatched, DispatchedAt: &at, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour},
+		{TaskID: a.TaskID, Number: 0, JobName: a.JobName, Status: run.AttemptDispatched, DispatchedAt: &at,
+			NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour, Telemetry: &run.AttemptTelemetry{TaskReadyAt: &at}},
+		{TaskID: b.TaskID, Number: 0, JobName: b.JobName, Status: run.AttemptDispatched, DispatchedAt: &at,
+			NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour, Telemetry: &run.AttemptTelemetry{TaskReadyAt: &at}},
 	}, tc.added, "each ready task's attempt 0 is stored dispatched, due for its first check in 5 minutes")
 	assert.Equal(t, [][]run.LeaseClaim{{claimOf(r, "ftable_a"), claimOf(r, "ftable_b")}}, tc.leaseTakes,
 		"a run writes its nodes: its ready tasks claim their nodes' leases in one call")
@@ -479,7 +481,7 @@ func TestStart_StoresARefusedSeedFailedAndSkipsWhatReadsIt(t *testing.T) {
 	seed := tasks["analytics.seed_fx_rates_eur"]
 	assert.Equal(t, run.TaskStatusFailed, seed.Status)
 	assert.Nil(t, seed.DispatchedAt)
-	a, ok := tc.attemptRows[attemptKey{seed.TaskID, 0}]
+	a, ok := tc.Attempt(seed.TaskID, 0)
 	require.True(t, ok, "the refused seed has its attempt 0")
 	assert.Equal(t, run.AttemptFailed, a.Status)
 	assert.Equal(t, "invalid", *a.FailureClass)
@@ -490,6 +492,7 @@ func TestStart_StoresARefusedSeedFailedAndSkipsWhatReadsIt(t *testing.T) {
 	assert.Equal(t, startNow, *a.DispatchedAt)
 	require.NotNil(t, a.FinishedAt)
 	assert.Equal(t, startNow, *a.FinishedAt)
+	assert.Nil(t, a.Telemetry, "an attempt that was never dispatched keeps no node telemetry")
 	assert.Equal(t, run.TaskStatusSkipped, tasks["analytics.fx_transactions_eur"].Status)
 	assert.Empty(t, dispatchesOf(events))
 	assert.Empty(t, tc.leaseTakes, "a refused or skipped task claims no lease")

@@ -56,6 +56,13 @@ A pull request that stores a new field updates this list in the same pull reques
 | `log_s3_key`, `run_results_uri` | Where the attempt's log and result block sit in object storage | For good | As above; the UI opens the log through them | Failed-log erasure (`continuo erase`) blanks them, with the objects they name |
 | `dependents_check_findings` | What a seed's dependents check found in the warehouse: the names of the objects that read the seed's table, and, after a late-binding load, what the drop of the acknowledged objects did to each of them (dropped, skipped or failed, with the warehouse's error) | For good | As above | No delete path today |
 
+#### `attempt_telemetry`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `task_id`, `attempt`, `task_ready_at`, `job_created_at`, `pod_has_machine_at` | The summary of the attempt's node telemetry: when its task was ready, when its Job was created and when its pod got a machine. Each read works out the attempt's stages, where its time went, from these and the times of `task_attempts`; the stages are not stored | For good, like its attempt | run-controller. People: `continuo run attempts`, the chat | No delete path today (a deleted attempt would take its row with it) |
+| `pod_name`, `machine_name` | The names of the attempt's pod and of the machine of the tenant's cluster it ran on | For good | As above | No delete path today |
+
 #### `schedules`
 
 | Field | What it is | How long it is kept | Who can read it | How it is deleted |

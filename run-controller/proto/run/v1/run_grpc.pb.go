@@ -53,8 +53,10 @@ const (
 // schedules that start them and the topology of the live release.
 //
 // Statuses travel as the lowercase strings of the run_status and task_status
-// vocabularies and an operation as a string of the operation vocabulary, all
-// declared in pkg/streams/contract.yaml.
+// vocabularies, an operation as a string of the operation vocabulary, and a
+// stage of an attempt and what is known of it as strings of the attempt_stage
+// and attempt_stage_state vocabularies, all declared in
+// pkg/streams/contract.yaml.
 //
 // The tenant of a call is the one the caller's identity carries; no request
 // names it. Every error below is a gRPC status code. A call whose request
@@ -654,8 +656,10 @@ func (c *runServiceClient) ListScheduleTopologies(ctx context.Context, in *ListS
 // schedules that start them and the topology of the live release.
 //
 // Statuses travel as the lowercase strings of the run_status and task_status
-// vocabularies and an operation as a string of the operation vocabulary, all
-// declared in pkg/streams/contract.yaml.
+// vocabularies, an operation as a string of the operation vocabulary, and a
+// stage of an attempt and what is known of it as strings of the attempt_stage
+// and attempt_stage_state vocabularies, all declared in
+// pkg/streams/contract.yaml.
 //
 // The tenant of a call is the one the caller's identity carries; no request
 // names it. Every error below is a gRPC status code. A call whose request
