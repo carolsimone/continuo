@@ -1,0 +1,213 @@
+package main
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/carolsimone/continuo/pkg/nodetelemetry"
+	"github.com/carolsimone/continuo/pkg/recipe"
+)
+
+// telemetryPort plays the worker's telemetry port, by the contract in
+// pkg/nodetelemetry/spans.yaml ("the telemetry port"). It keeps every request
+// it gets. The worker has no such port yet, so no test holds this one to the
+// worker's behaviour.
+type telemetryPort struct {
+	t      testing.TB
+	server *httptest.Server
+	// ahead is how far the port's clock is ahead of this machine's.
+	ahead time.Duration
+	// onTheWay is how long request number n, counted from 1, is on its way
+	// before it reaches the port. Nil is no time.
+	onTheWay func(n int) time.Duration
+	// status is the status the port answers r with, once it returns. Nil
+	// answers 200 to every request.
+	status func(r *sent) int
+
+	mu       sync.Mutex
+	numbers  int
+	requests []*sent
+}
+
+// sent is one request the port got.
+type sent struct {
+	// number counts the requests of the port from 1.
+	number        int
+	method, path  string
+	authorization string
+	contentType   string
+	at            time.Time
+	// metrics is what a request to the metrics path holds, and spans what one
+	// to the traces path holds.
+	metrics *metricspb.MetricsData
+	spans   *tracepb.TracesData
+	// gone is closed when the sender has given the request up.
+	gone <-chan struct{}
+}
+
+// newTelemetryPort starts a port, which change can alter before its first
+// request.
+func newTelemetryPort(t testing.TB, change ...func(*telemetryPort)) *telemetryPort {
+	t.Helper()
+	port := &telemetryPort{t: t}
+	for _, c := range change {
+		c(port)
+	}
+	port.server = httptest.NewServer(http.HandlerFunc(port.serve))
+	t.Cleanup(port.server.Close)
+	return port
+}
+
+func (port *telemetryPort) serve(w http.ResponseWriter, r *http.Request) {
+	port.mu.Lock()
+	port.numbers++
+	n := port.numbers
+	port.mu.Unlock()
+	if port.onTheWay != nil {
+		time.Sleep(port.onTheWay(n))
+	}
+	received := time.Now().Add(port.ahead)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, nodetelemetry.PortBodyLimit))
+	if err != nil {
+		return // The sender gave the request up while it wrote it.
+	}
+	s := &sent{number: n, method: r.Method, path: r.URL.Path, authorization: r.Header.Get("Authorization"), contentType: r.Header.Get("Content-Type"), at: time.Now(), gone: r.Context().Done()}
+	switch s.path {
+	case nodetelemetry.PortMetricsPath:
+		s.metrics = &metricspb.MetricsData{}
+		err = proto.Unmarshal(body, s.metrics)
+	case nodetelemetry.PortTracesPath:
+		s.spans = &tracepb.TracesData{}
+		err = proto.Unmarshal(body, s.spans)
+	}
+	if err != nil {
+		port.t.Errorf("the body of a request to %s is no OTLP: %v", s.path, err)
+	}
+	port.mu.Lock()
+	port.requests = append(port.requests, s)
+	port.mu.Unlock()
+
+	status := http.StatusOK
+	if port.status != nil {
+		status = port.status(s)
+	}
+	w.Header().Set(nodetelemetry.PortReceivedAtHeader, strconv.FormatInt(received.UnixNano(), 10))
+	w.Header().Set(nodetelemetry.PortAnsweredAtHeader, strconv.FormatInt(time.Now().Add(port.ahead).UnixNano(), 10))
+	w.WriteHeader(status)
+}
+
+// env asks mask for its telemetry process, which sends to the port.
+func (port *telemetryPort) env() string { return recipe.TelemetryURLEnv + "=" + port.server.URL }
+
+// all returns the requests the port got so far.
+func (port *telemetryPort) all() []*sent {
+	port.mu.Lock()
+	defer port.mu.Unlock()
+	return slices.Clone(port.requests)
+}
+
+// to returns the requests to path the port got so far.
+func (port *telemetryPort) to(path string) []*sent {
+	return slices.DeleteFunc(port.all(), func(s *sent) bool { return s.path != path })
+}
+
+// waitFor waits until the port got n requests to path, and returns the last
+// of them.
+func (port *telemetryPort) waitFor(n int, path string) *sent {
+	port.t.Helper()
+	require.Eventually(port.t, func() bool { return len(port.to(path)) >= n }, 10*time.Second, 5*time.Millisecond,
+		"the port never got request %d to %s", n, path)
+	return port.to(path)[n-1]
+}
+
+// lastSend is the request to the traces path of the last send, the newest one
+// when it was made again.
+func (port *telemetryPort) lastSend() *sent {
+	port.t.Helper()
+	sends := port.to(nodetelemetry.PortTracesPath)
+	require.NotEmpty(port.t, sends)
+	last := sends[len(sends)-1]
+	require.True(port.t, last.isLast(port.t), "the port got no last send")
+	return last
+}
+
+// metric is the metric name of a request to the metrics path.
+func (s *sent) metric(t testing.TB, name string) *metricspb.Metric {
+	t.Helper()
+	require.Len(t, s.metrics.GetResourceMetrics(), 1)
+	require.Len(t, s.metrics.GetResourceMetrics()[0].GetScopeMetrics(), 1)
+	metrics := s.metrics.GetResourceMetrics()[0].GetScopeMetrics()[0].GetMetrics()
+	require.Len(t, metrics, 3)
+	for _, m := range metrics {
+		if m.GetName() == name {
+			return m
+		}
+	}
+	require.FailNow(t, "a metrics request without "+name)
+	return nil
+}
+
+// workingSet, peak and cpuTime are the numbers of a request to the metrics
+// path.
+func (s *sent) workingSet(t testing.TB) int64 {
+	t.Helper()
+	return s.metric(t, nodetelemetry.MetricContainerMemoryWorkingSet).GetSum().GetDataPoints()[0].GetAsInt()
+}
+
+func (s *sent) peak(t testing.TB) int64 {
+	t.Helper()
+	return s.metric(t, nodetelemetry.MetricMemoryPeak).GetGauge().GetDataPoints()[0].GetAsInt()
+}
+
+func (s *sent) cpuTime(t testing.TB) float64 {
+	t.Helper()
+	return s.metric(t, nodetelemetry.MetricContainerCPUTime).GetSum().GetDataPoints()[0].GetAsDouble()
+}
+
+// runtimeSpan is the one span of a request to the traces path.
+func (s *sent) runtimeSpan(t testing.TB) *tracepb.Span {
+	t.Helper()
+	require.Len(t, s.spans.GetResourceSpans(), 1)
+	require.Len(t, s.spans.GetResourceSpans()[0].GetScopeSpans(), 1)
+	require.Len(t, s.spans.GetResourceSpans()[0].GetScopeSpans()[0].GetSpans(), 1)
+	return s.spans.GetResourceSpans()[0].GetScopeSpans()[0].GetSpans()[0]
+}
+
+// length is how long the runtime span of a request lasts.
+func (s *sent) length(t testing.TB) time.Duration {
+	t.Helper()
+	span := s.runtimeSpan(t)
+	return time.Duration(span.GetEndTimeUnixNano() - span.GetStartTimeUnixNano()) //nolint:gosec // G115: no span of a test lasts longer than a minute
+}
+
+// attribute is the value of the attribute name of a request's runtime span,
+// and nil when it has none.
+func (s *sent) attribute(t testing.TB, name string) *commonpb.AnyValue {
+	t.Helper()
+	for _, a := range s.runtimeSpan(t).GetAttributes() {
+		if a.GetKey() == name {
+			return a.GetValue()
+		}
+	}
+	return nil
+}
+
+// isLast reports whether a request to the traces path is of the last send.
+func (s *sent) isLast(t testing.TB) bool {
+	t.Helper()
+	value := s.attribute(t, nodetelemetry.AttrLastSend)
+	require.NotNil(t, value, "every send says whether it is the last")
+	return value.GetBoolValue()
+}

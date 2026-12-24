@@ -73,6 +73,13 @@ func InWorkerFolder(p string) bool {
 // recipe sets no value of that name.
 const MaskPatternsEnv = "CONTINUO_MASK_PATTERNS"
 
+// TelemetryURLEnv names the setting that asks mask for its telemetry process:
+// the address of the worker's telemetry port, such as http://worker:4318. The
+// process sends the pod token to that address, so the worker alone sets it,
+// and a recipe sets no value of that name. Without it mask starts no telemetry
+// process.
+const TelemetryURLEnv = "CONTINUO_NODE_TELEMETRY_URL"
+
 // CompileMaskPatterns compiles the extra masking patterns: Go regular
 // expressions, every match of which mask masks. A pattern that does not
 // compile, or that matches an empty text (it would mask between every two

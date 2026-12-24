@@ -2,8 +2,11 @@ package deploycheck
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // continuoDbtImageKey names the image the setup step of a dbt Job copies
@@ -71,4 +74,38 @@ func imageByTag(v string) string {
 		return m[1]
 	}
 	return v
+}
+
+// copiedFolder matches a line of a Dockerfile that copies a folder of the
+// repository.
+var copiedFolder = regexp.MustCompile(`(?m)^COPY (\S+/) \./\S+$`)
+
+// deploy.yml publishes the last continuo-dbt image again, mask and
+// continuo-dbt as they were, unless a changed file matches its continuo_dbt
+// filter. So the filter covers every folder the image's Dockerfile copies.
+func TestDeployBuildsTheContinuoDbtImageWhenAnyOfItsSourcesChanged(t *testing.T) {
+	var wf ciWorkflow
+	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "workflows", "deploy.yml")), &wf); err != nil {
+		t.Fatalf("parse deploy.yml: %v", err)
+	}
+	filters := map[string][]string{}
+	for _, step := range wf.Jobs["detect-changes"].Steps {
+		if step.ID == "filter" {
+			if err := yaml.Unmarshal([]byte(step.With["filters"]), &filters); err != nil {
+				t.Fatalf("parse the filters of deploy.yml: %v", err)
+			}
+		}
+	}
+	copies := copiedFolder.FindAllStringSubmatch(readRepoFile(t, "execution-controller", "Dockerfile.continuo-dbt"), -1)
+	if len(copies) == 0 {
+		t.Fatal("Dockerfile.continuo-dbt copies no folder")
+	}
+	for _, c := range copies {
+		if !slices.ContainsFunc(filters["continuo_dbt"], func(glob string) bool {
+			folder, all := strings.CutSuffix(glob, "**")
+			return all && strings.HasPrefix(c[1], folder)
+		}) {
+			t.Errorf("deploy.yml's continuo_dbt filter does not cover %s, which Dockerfile.continuo-dbt copies: a change there would publish the old image", c[1])
+		}
+	}
 }

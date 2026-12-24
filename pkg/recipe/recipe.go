@@ -314,11 +314,11 @@ func (r Recipe) Main() Container {
 // role that is not a model.SecretRole, an api_secret role whose Secret is no
 // continuo-api-<name> name, a Secret on any other role, a role twice in one
 // container, a container with a role on a Job of no project, a value named
-// MaskPatternsEnv, which the worker sets itself, a mount of a scratch folder
-// r does not name, at a path that is not absolute, or where the worker itself
-// mounts files (InWorkerFolder), or a file (File) with an id that is
-// no plain word or that another file has, in a scratch folder r does not
-// name, with a name that is no plain file name, at the place of another
+// MaskPatternsEnv or TelemetryURLEnv, which the worker sets itself, a mount of
+// a scratch folder r does not name, at a path that is not absolute, or where
+// the worker itself mounts files (InWorkerFolder), or a file (File) with an id
+// that is no plain word or that another file has, in a scratch folder r does
+// not name, with a name that is no plain file name, at the place of another
 // file, or with a cache key that is too long or on an output.
 func (r Recipe) Check() error {
 	var problems []error
@@ -469,8 +469,8 @@ func (c Container) check(scratch, names map[string]bool) []error {
 		}
 	}
 	for _, e := range c.Env {
-		if e.Name == MaskPatternsEnv {
-			problems = append(problems, fmt.Errorf("container %q sets %s, which the worker sets itself", c.Name, MaskPatternsEnv))
+		if e.Name == MaskPatternsEnv || e.Name == TelemetryURLEnv {
+			problems = append(problems, fmt.Errorf("container %q sets %s, which the worker sets itself", c.Name, e.Name))
 		}
 	}
 	return problems

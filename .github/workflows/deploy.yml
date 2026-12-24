@@ -164,7 +164,7 @@ jobs:
               - 'execution-controller/go.mod'
               - 'execution-controller/go.sum'
               - 'execution-controller/Dockerfile.continuo-dbt'
-              - 'execution-controller/cmd/continuo-dbt/**'
+              - 'execution-controller/cmd/**'
 
       - name: Build publish matrix
         id: matrix

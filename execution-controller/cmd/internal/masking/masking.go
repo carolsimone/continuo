@@ -214,46 +214,49 @@ func (m *Masker) covering(text string, lead, cut int) (span, bool) {
 // left.
 type Writer struct {
 	out    io.Writer
-	masker *Masker
+	source Source
 	limit  int
 	buf    []byte
 	// lead is how many bytes at the start of buf are known to be secret.
 	lead int
 }
 
-// NewWriter returns a Writer that writes to out masked by m, holding back at
-// most limit bytes of a line, or twice the longest secret form when that is
-// more.
-func NewWriter(out io.Writer, m *Masker, limit int) *Writer {
-	// A piece must hold the longest needle whole, beside a cut kept back.
-	return &Writer{out: out, masker: m, limit: max(limit, 2*m.longestNeedle())}
+// NewWriter returns a Writer that writes to out what the masker of source
+// leaves, holding back at most limit bytes of a line, or twice the longest
+// secret form when that is more.
+func NewWriter(out io.Writer, source Source, limit int) *Writer {
+	return &Writer{out: out, source: source, limit: limit}
 }
 
 // Write masks and writes every whole line of what it holds, and the pieces
-// of a line past the limit.
+// of a line past the limit. It asks its source for the masker now that p has
+// arrived, so a value p holds is one the source could know.
 func (w *Writer) Write(p []byte) (int, error) {
+	m := w.source.Masker()
+	// A piece must hold the longest needle whole, beside a cut kept back.
+	limit := max(w.limit, 2*m.longestNeedle())
 	w.buf = append(w.buf, p...)
 	for {
 		if i := bytes.IndexByte(w.buf, '\n'); i >= 0 {
-			if err := w.emit(i + 1); err != nil {
+			if err := w.emit(m, i+1); err != nil {
 				return len(p), err
 			}
 			continue
 		}
-		if len(w.buf) <= w.limit {
+		if len(w.buf) <= limit {
 			return len(p), nil
 		}
 		// Every needle that crosses cut starts before it and is at most
 		// keep+1 bytes long, so it lies whole in buf, where covering sees it.
-		keep := max(w.masker.longestNeedle()-1, 0)
+		keep := max(m.longestNeedle()-1, 0)
 		cut := len(w.buf) - keep
-		sp, covered := w.masker.covering(string(w.buf), w.lead, cut)
+		sp, covered := m.covering(string(w.buf), w.lead, cut)
 		var err error
 		switch {
 		case !covered:
-			err = w.emit(cut)
+			err = w.emit(m, cut)
 		case sp.start > 0:
-			err = w.emit(sp.start)
+			err = w.emit(m, sp.start)
 		default:
 			err = w.emitSecret(cut, sp.end)
 		}
@@ -268,12 +271,12 @@ func (w *Writer) Flush() error {
 	if len(w.buf) == 0 {
 		return nil
 	}
-	return w.emit(len(w.buf))
+	return w.emit(w.source.Masker(), len(w.buf))
 }
 
-// emit masks and writes the first n bytes it holds.
-func (w *Writer) emit(n int) error {
-	_, err := io.WriteString(w.out, w.masker.mask(string(w.buf[:n]), min(w.lead, n)))
+// emit writes the first n bytes it holds, masked by m.
+func (w *Writer) emit(m *Masker, n int) error {
+	_, err := io.WriteString(w.out, m.mask(string(w.buf[:n]), min(w.lead, n)))
 	w.drop(n)
 	return err
 }

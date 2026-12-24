@@ -1,0 +1,113 @@
+// Package telemetry is the telemetry process of mask: a second process of
+// mask's own program, beside the node's command, that tells the worker when
+// the node's runtime started and ended, and what CPU time and memory the
+// container used. It sends OpenTelemetry over HTTP to the worker's telemetry
+// port, by the contract in pkg/nodetelemetry/spans.yaml. It is a process of
+// its own, so whatever happens to it, the node's command runs on.
+//
+// mask starts it (Start), tells it when the node's command ended (Process.End)
+// and waits for its last send (Process.Wait). Run is the process itself.
+package telemetry
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// Command is the first argument with which mask is the telemetry process.
+const Command = "node-telemetry"
+
+// EndWait is how long mask runs on, at most, once the node's command ended.
+// The telemetry process makes its last send in that time.
+const EndWait = 2 * time.Second
+
+// Process is the telemetry process as mask sees it. A nil Process is one mask
+// was not asked for.
+type Process struct {
+	cmd *exec.Cmd
+	// end is the process's standard input. It carries one text, the time the
+	// node's command ended.
+	end io.WriteCloser
+	// printed is what the process printed, which is why it failed.
+	printed head
+	// ended gets the error the process ended with, or nil.
+	ended chan error
+	// notStarted is why the process did not start.
+	notStarted error
+}
+
+// Start starts the telemetry process, which sends to the telemetry port at
+// url, for a container that mask was started in at started. When it cannot
+// start, the node's command runs all the same, and Wait says why.
+func Start(url string, started time.Time) *Process {
+	p := &Process{ended: make(chan error, 1)}
+	if p.notStarted = p.start(url, started); p.notStarted == nil {
+		go func() { p.ended <- p.cmd.Wait() }()
+	}
+	return p
+}
+
+func (p *Process) start(url string, started time.Time) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	p.cmd = exec.Command(self, Command, url, started.Format(time.RFC3339Nano)) //nolint:gosec // G204: this very program
+	// The secrets and the settings in mask's environment are for the node.
+	p.cmd.Env = []string{}
+	p.cmd.Stderr = &p.printed
+	if p.end, err = p.cmd.StdinPipe(); err != nil {
+		return err
+	}
+	return p.cmd.Start()
+}
+
+// End tells the process that the node's command ended at exited.
+func (p *Process) End(exited time.Time) {
+	if p == nil || p.notStarted != nil {
+		return
+	}
+	// A process that ended early reads nothing any more. Wait tells how it ended.
+	_, _ = io.WriteString(p.end, exited.Format(time.RFC3339Nano))
+	_ = p.end.Close()
+}
+
+// Wait waits until the process has made its last send, and returns nil when
+// the worker took it, or why it did not. At deadline it stops the process.
+func (p *Process) Wait(deadline time.Time) error {
+	if p == nil {
+		return nil
+	}
+	if p.notStarted != nil {
+		return fmt.Errorf("the telemetry process did not start: %w", p.notStarted)
+	}
+	stop := time.AfterFunc(time.Until(deadline), func() { _ = p.cmd.Process.Kill() })
+	defer stop.Stop()
+	err := <-p.ended
+	if err == nil {
+		return nil
+	}
+	if reason := strings.TrimSpace(p.printed.String()); reason != "" {
+		return errors.New(reason)
+	}
+	return fmt.Errorf("the telemetry process ended early: %w", err)
+}
+
+// headLimit is how much a head keeps.
+const headLimit = 1 << 10
+
+// head keeps the first headLimit bytes written to it.
+type head struct{ kept bytes.Buffer }
+
+func (h *head) Write(p []byte) (int, error) {
+	h.kept.Write(p[:min(len(p), headLimit-h.kept.Len())])
+	return len(p), nil
+}
+
+func (h *head) String() string { return h.kept.String() }

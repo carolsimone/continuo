@@ -17,8 +17,8 @@ import (
 )
 
 // The program is built once, with its secrets folder pointed at a temporary
-// one, and every test runs it as the container runs it, around a real
-// command.
+// one and the pod token's file at one in the folder it runs in (pod), and every
+// test runs it as the container runs it, around a real command.
 var (
 	binDir     string
 	maskBinary string
@@ -43,7 +43,7 @@ func TestMain(m *testing.M) {
 		if err := os.WriteFile(filepath.Join(secretsDir, "warehouse", "POSTGRES_PASSWORD"), []byte(secret), 0o600); err != nil {
 			panic(err)
 		}
-		build := exec.Command("go", "build", "-o", maskBinary, "-ldflags", "-X main.secretsRoot="+secretsDir, ".") //nolint:gosec // G204: the test builds the program into its own temporary folder
+		build := exec.Command("go", "build", "-o", maskBinary, "-ldflags", "-X main.secretsRoot="+secretsDir+" -X main.podTokenFile="+podTokenForTest+" -X main.cgroupRoot="+cgroupForTest, ".") //nolint:gosec // G204: the test builds the program into its own temporary folder
 		build.Stderr = os.Stderr
 		if err := build.Run(); err != nil {
 			panic(err)

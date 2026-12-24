@@ -89,9 +89,9 @@
 //
 // Every message it writes to the termination message is masked first, as mask
 // masks a line of output, since the termination message leaves the pod without
-// passing through mask: each value of the Secrets under /continuo/secrets,
-// read when the program starts and again when it writes (none when the folder
-// is absent), with its encoded forms
+// passing through mask: each value of the Secrets under /continuo/secrets (none
+// when the folder is absent) and the pod token (none when its file is absent),
+// read when the program starts and again when it writes, with its encoded forms
 // (cmd/internal/masking), and each match of CONTINUO_MASK_PATTERNS becomes
 // [MASKED]; when it cannot read them, the whole message after the
 // reason is written as [MASKED].
@@ -132,6 +132,10 @@ const (
 // (recipe.SecretsRoot), which the program reads to mask its termination
 // message.
 var secretsRoot = recipe.SecretsRoot
+
+// podTokenFile holds the pod token in the main container of a task's Job
+// (recipe.PodTokenFile). Tests set another.
+var podTokenFile = recipe.PodTokenFile
 
 // refusal is a step that refused, for reason.
 type refusal struct {
@@ -297,17 +301,18 @@ func copiedProject(cwd string, opts options) (string, error) {
 	return projectCopy, nil
 }
 
-// startSecrets are the values of the Secrets mounted under secretsRoot when the
-// program started, or the error that kept it from reading them. dbt reads a
-// Secret from its environment, which keeps the value the container started
-// with when Kubernetes later updates the mounted Secret, so a message is masked
-// with the values read at the start as well as those read when it is written.
+// startSecrets are the secret values (secretValues) when the program started,
+// or the error that kept it from reading them. dbt reads a Secret from its
+// environment, which keeps the value the container started with when Kubernetes
+// later updates the mounted Secret, and it can hold a pod token Kubernetes has
+// replaced since, so a message is masked with the values read at the start as
+// well as those read when it is written.
 type startSecrets struct {
 	values []string
 	err    error
 }
 
-// readStartSecrets reads the values of the Secrets as the program starts.
+// readStartSecrets reads the secret values as the program starts.
 func readStartSecrets() startSecrets {
 	values, err := secretValues()
 	return startSecrets{values: values, err: err}
@@ -317,8 +322,9 @@ func readStartSecrets() startSecrets {
 // reason is empty, to the container's termination message, which
 // execution-controller reads back. message is masked first, as mask masks a
 // line of output: it can quote what dbt printed, and the termination message
-// leaves the pod without passing through mask. When the Secrets or the extra
-// patterns cannot be read, the whole message is written as [MASKED].
+// leaves the pod without passing through mask. When the Secrets, the pod token
+// or the extra patterns cannot be read, the whole message is written as
+// [MASKED].
 func writeTerminationMessage(start startSecrets, reason pkgmodel.FailureReason, message string) {
 	m, err := terminationMasker(start)
 	if err != nil {
@@ -339,7 +345,7 @@ func writeTerminationMessage(start startSecrets, reason pkgmodel.FailureReason, 
 	}
 }
 
-// terminationMasker is the masker of the Secret values read when the program
+// terminationMasker is the masker of the secret values read when the program
 // started (start) and now, and of the extra patterns of CONTINUO_MASK_PATTERNS.
 func terminationMasker(start startSecrets) (*masking.Masker, error) {
 	if start.err != nil {
@@ -356,14 +362,26 @@ func terminationMasker(start startSecrets) (*masking.Masker, error) {
 	return masking.New(append(slices.Clone(start.values), values...), patterns), nil
 }
 
-// secretValues are the values of every Secret mounted under secretsRoot. With
-// no Secrets folder there is none: a container with no secret role gets
-// neither the folder nor the patterns, and nothing is masked.
+// secretValues are the values of every Secret mounted under secretsRoot, and
+// the pod token in podTokenFile. Without the Secrets folder there is no Secret:
+// a container with no secret role gets neither the folder nor the patterns.
+// Without the token's file there is no token: only the main container of a
+// task's Job has one.
 func secretValues() ([]string, error) {
-	if _, err := os.Stat(secretsRoot); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
+	var values []string
+	if _, err := os.Stat(secretsRoot); err == nil {
+		if values, err = masking.ReadSecretValues(secretsRoot); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("cannot read the secrets under %s: %w", secretsRoot, err)
 	}
-	return masking.ReadSecretValues(secretsRoot)
+	token, err := os.ReadFile(podTokenFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return values, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the pod token: %w", err)
+	}
+	return append(values, string(token)), nil
 }
