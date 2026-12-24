@@ -163,14 +163,14 @@ func (s *Service) PortTried(problem string) {
 }
 
 // reachedBy notes that a request of sender arrived. From a pod created after the
-// last try of the port failed, it proves that a new pod reaches the port, which
-// the network policy check may find only hours later. An older pod can send on a
-// connection it opened before the port was blocked.
+// last try of the port failed, it is a newer sign that a pod reaches the port than
+// that try, and the network policy check may try again only hours later. An older
+// pod can send on a connection it opened before the port was blocked.
 func (s *Service) reachedBy(sender telemetry.Sender) {
 	s.mu.Lock()
-	proof := s.port.Problem != "" && sender.PodCreated.After(s.port.At)
+	newer := s.port.Problem != "" && sender.PodCreated.After(s.port.At)
 	s.mu.Unlock()
-	if proof {
+	if newer {
 		s.PortTried("")
 	}
 }
