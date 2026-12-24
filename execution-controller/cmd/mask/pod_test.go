@@ -79,11 +79,18 @@ func (p *pod) touch(name string) {
 	require.NoError(p.t, os.WriteFile(filepath.Join(p.dir, name), nil, 0o600))
 }
 
+// written is when the file name was written.
+func (p *pod) written(name string) time.Time {
+	p.t.Helper()
+	file, err := os.Stat(filepath.Join(p.dir, name))
+	require.NoError(p.t, err)
+	return file.ModTime()
+}
+
 // running is mask running a command in the pod.
 type running struct {
 	pod            *pod
 	cmd            *exec.Cmd
-	began          time.Time
 	stdout, stderr bytes.Buffer
 	ended          chan error
 }
@@ -104,9 +111,9 @@ func (p *pod) startCommand(command []string, env ...string) *running {
 	r.cmd.Stdout, r.cmd.Stderr = &r.stdout, &r.stderr
 	// A process group of its own, so that a test can signal all its processes.
 	r.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	r.began = time.Now()
 	require.NoError(p.t, r.cmd.Start())
-	p.t.Cleanup(func() { _ = r.cmd.Process.Kill() })
+	// The command goes on when only mask is killed.
+	p.t.Cleanup(func() { _ = syscall.Kill(-r.cmd.Process.Pid, syscall.SIGKILL) })
 	go func() { r.ended <- r.cmd.Wait() }()
 	return r
 }
@@ -132,9 +139,11 @@ func (r *running) wait() int {
 	}
 }
 
-// untilFile is the shell command that waits until the test created name.
+// untilFile is the shell command that waits until the test created name. It gives
+// up after a minute or two, so it does not go on forever when the tests are
+// killed.
 func untilFile(name string) string {
-	return "while [ ! -e " + name + " ]; do sleep 0.02; done"
+	return "n=0; while [ ! -e " + name + " ] && [ $n -lt 3000 ]; do sleep 0.02; n=$((n+1)); done"
 }
 
 // lines are the lines of a text, without their line breaks.

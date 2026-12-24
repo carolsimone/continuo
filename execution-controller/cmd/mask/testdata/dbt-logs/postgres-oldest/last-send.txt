@@ -1,0 +1,43 @@
+dbt
+code start at 331.52ms
+runtime start 307.34ms
+warehouse time 74.97ms
+runtime work 107.38ms
+ALTER: 2 queries, 3.06ms
+BEGIN: 10 queries, 44.92ms
+COMMIT: 6 queries, 8.69ms
+CREATE: 5 queries, 14ms, 6 rows
+DROP: 2 queries, 1.84ms
+INSERT: 1 queries, 520µs, 3 rows
+SELECT: 3 queries, 8.16ms, 5 rows
+WITH: 1 queries, 2.11ms, 0 rows
+1 SELECT at 279.23ms for 6.09ms, 4 rows, before the code start
+2 BEGIN at 289.87ms for 4.29ms, before the code start
+3 CREATE at 294.6ms for 400µs, before the code start
+4 COMMIT at 295.91ms for 600µs, before the code start
+5 BEGIN at 300.12ms for 4.46ms, before the code start
+6 SELECT at 305.02ms for 1.35ms, 0 rows, before the code start
+7 BEGIN at 311.62ms for 4.32ms, before the code start
+8 WITH at 316.37ms for 2.11ms, 0 rows, before the code start
+9 BEGIN at 319.47ms for 380µs, before the code start
+10 COMMIT at 320.34ms for 180µs, before the code start
+11 BEGIN at 344.42ms for 5.48ms
+12 CREATE at 350.33ms for 5.61ms
+13 INSERT at 363.06ms for 520µs, 3 rows
+14 COMMIT at 374.91ms for 760µs
+15 BEGIN at 410.79ms for 6.67ms
+16 BEGIN at 412.12ms for 4.45ms
+17 CREATE at 417.16ms for 2.81ms, 3 rows
+18 CREATE at 417.9ms for 2.38ms, 3 rows
+19 ALTER at 425.47ms for 650µs
+20 ALTER at 425.66ms for 2.41ms
+21 COMMIT at 427.36ms for 2.01ms
+22 COMMIT at 429.67ms for 4.8ms
+23 DROP at 432.78ms for 360µs
+24 DROP at 436.04ms for 1.48ms
+25 BEGIN at 452.66ms for 6.24ms
+26 SELECT at 459.43ms for 720µs, 1 rows
+27 BEGIN at 467.05ms for 4.03ms
+28 CREATE at 471.49ms for 2.81ms, failed
+29 BEGIN at 478.14ms for 4.61ms
+30 COMMIT at 483.37ms for 340µs

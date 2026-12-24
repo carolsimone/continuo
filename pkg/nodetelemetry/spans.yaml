@@ -44,23 +44,23 @@
 # the attempt's end, and the later stages are missing.
 #
 # The telemetry process learns what happens inside the runtime from the files
-# the node's runtime writes. dbt writes a query down when it sends it and again
+# the node's runtime writes. dbt v1 writes a query down when it sends it and again
 # when it is answered, the Python runtime only when it has ended. So a query that
-# still waits is known on a dbt node alone. Two things can be missing:
+# still waits is known on a node of dbt v1 alone. Two things can be missing:
 #
 #   the code start   The moment the node's code starts. It is missing when the
 #                    code never started, such as after a compile error. When the
 #                    main container started, one runtime span then stands in for
 #                    runtime start and runtime work, with the queries under it.
 #   the queries      They are missing when the telemetry process finds no file it
-#                    can read, such as with an older Python runtime. They are
-#                    also missing when the worker took no last send, such as when
-#                    the telemetry process stopped while the runtime went on,
-#                    unless the main container was killed at once (SIGKILL). The
-#                    code start is then missing too, and the runtime span stands
-#                    in for warehouse time as well. The CPU time and the memory
-#                    peak stay: they are those of the newest send the worker
-#                    took.
+#                    can take them from, such as with dbt v2 or an older Python
+#                    runtime. They are also missing when the worker took no last
+#                    send, such as when the telemetry process stopped while the
+#                    runtime went on, unless the main container was killed at once
+#                    (SIGKILL). The code start is then missing too, and the runtime
+#                    span stands in for warehouse time as well. The CPU time and
+#                    the memory peak stay: they are those of the newest send the
+#                    worker took.
 #
 # A main container is killed at once when it uses too much memory, for example, or
 # when its machine is lost. Its attempt has the numbers of the newest send the
@@ -412,6 +412,8 @@ attributes:
     meaning: >-
       The query's kind: its first SQL keyword, in capitals. A keyword that is not
       one of these values is `OTHER`, so a kind never holds a piece of the query.
+      The kind is `OTHER` too when comments fill the first 64 KiB of the query's
+      text in dbt's log.
     missing: Never.
 
   - name: db.collection.name
@@ -523,8 +525,8 @@ attributes:
       The node's runtime, whose files the telemetry process reads. The worker names
       the spans of runtime start and runtime work after it.
     missing: >-
-      Until the telemetry process has read a file of the runtime. The queries are
-      missing as long as it is.
+      Until the telemetry process has read a file of the runtime, and always on a
+      node of dbt v2. The queries are missing as long as it is.
 
   - name: continuo.machine.clock_offset
     to:

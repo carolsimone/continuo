@@ -24,9 +24,6 @@ const (
 	connectWait = time.Second
 	// repeatPause is the pause before the last send is made again.
 	repeatPause = 100 * time.Millisecond
-	// lastWords is the part of EndWait in which the process says why the last
-	// send was not taken, and ends.
-	lastWords = 100 * time.Millisecond
 )
 
 // errNoAnswer is why a request failed that the worker did not answer in time.
@@ -36,20 +33,20 @@ var errNoAnswer = errors.New("no answer in time")
 // tokenFile holds the pod token, and cgroupRoot the container's counters. It
 // sends once a second until mask tells it on its standard input that the
 // node's command ended, and then makes the last send, again and again until
-// the worker took it or the time is up. It returns why the worker did not
-// take the last send.
+// the worker took it or mask stops the process. Each time the worker did not
+// take it, a line on the standard output says why.
 func Run(args []string, tokenFile, cgroupRoot string) error {
 	// A signal to every process of the container, or a Ctrl-C, is for the
 	// node's command. Only mask ends this process.
 	signal.Ignore(syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT)
-	if len(args) != 2 {
-		return fmt.Errorf("%s takes the address of the telemetry port and the time mask started, not %q", Command, args)
+	if len(args) != 3 {
+		return fmt.Errorf("%s takes the address of the telemetry port, the time mask started and the telemetry folder, not %q", Command, args)
 	}
 	started, err := time.Parse(time.RFC3339Nano, args[1])
 	if err != nil {
 		return err
 	}
-	s := newSender(args[0], started, tokenFile, cgroupRoot)
+	s := newSender(args[0], args[2], started, tokenFile, cgroupRoot)
 
 	running, end := context.WithCancel(context.Background())
 	var exited time.Time
@@ -72,18 +69,15 @@ func Run(args []string, tokenFile, cgroupRoot string) error {
 		return told
 	}
 
-	left, cancel := context.WithTimeoutCause(context.Background(), EndWait-lastWords, errNoAnswer)
-	defer cancel()
 	for {
-		err := s.send(left, exited)
+		err := s.send(context.Background(), exited)
 		if err == nil {
 			return nil
 		}
-		select {
-		case <-left.Done():
-			return err
-		case <-time.After(repeatPause):
-		}
+		// When mask is gone, nobody reads the line, and writing it ends the
+		// process (SIGPIPE).
+		_, _ = fmt.Fprintln(os.Stdout, err)
+		time.Sleep(repeatPause)
 	}
 }
 
