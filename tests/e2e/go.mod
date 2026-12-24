@@ -1,6 +1,6 @@
 module github.com/carolsimone/continuo/e2e
 
-go 1.26.12
+go 1.27.5
 
 replace (
 	github.com/carolsimone/continuo/catalog => ../../catalog

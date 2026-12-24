@@ -1,6 +1,6 @@
 module github.com/carolsimone/continuo/worker
 
-go 1.27.0
+go 1.27.5
 
 require (
 	github.com/carolsimone/continuo/pkg v0.0.0-00010101000000-000000000000
