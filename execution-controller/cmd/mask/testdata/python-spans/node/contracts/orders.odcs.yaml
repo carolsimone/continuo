@@ -1,0 +1,21 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: analytics.orders
+name: orders
+version: "0"
+team:
+  name: shop
+customProperties:
+  - {vendor: continuo, property: schedule, value: daily}
+  - {vendor: continuo, property: criticality, value: SECONDARY}
+  - {vendor: continuo, property: script, value: scripts/orders.py}
+  - vendor: continuo
+    property: readQueries
+    value:
+      missing: select id from analytics.missing
+      orders: select 1 as id union all select 2 union all select 3
+schema:
+  - name: orders
+    physicalType: table
+    properties:
+      - {name: id, physicalType: INTEGER, required: true}

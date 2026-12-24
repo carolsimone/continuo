@@ -30,7 +30,8 @@ func TestAWrittenTimeCountsFromTheStartThoughTheMachineSetsItsClock(t *testing.T
 		clock := machineClock{started: started}
 		// The two clocks also run apart by a little.
 		look := func(at, apart time.Duration) func(time.Time) time.Duration {
-			return clock.look(started.Add(at), started.Add(at+apart))
+			since := clock.look(started.Add(at), started.Add(at+apart))
+			return func(read time.Time) time.Duration { return since(read, 0) }
 		}
 
 		at := look(5000*ms, 20*ms)
@@ -64,6 +65,6 @@ func TestAWrittenTimeStaysBetweenTheLooksThatEncloseIt(t *testing.T) {
 
 	at := clock.look(started.Add(6*time.Second), started.Add(16*time.Second))
 
-	assert.Equal(t, 6*time.Second, at(started.Add(time.Hour)))
-	assert.Equal(t, 5*time.Second, at(started.Add(-time.Hour)))
+	assert.Equal(t, 6*time.Second, at(started.Add(time.Hour), 0))
+	assert.Equal(t, 5*time.Second, at(started.Add(-time.Hour), 0))
 }

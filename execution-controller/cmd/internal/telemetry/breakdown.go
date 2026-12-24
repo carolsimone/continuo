@@ -24,7 +24,7 @@ type breakdown struct {
 	// waiting are the queries without an answer yet, by the thread of the
 	// runtime that waits for it.
 	waiting map[string]*query
-	// waited is the time in which one of the queries that ended was waiting.
+	// waited has the time each query that ended was waiting.
 	waited periods
 	// totals adds up the queries that ended, by their kind.
 	totals map[string]*total
@@ -37,9 +37,13 @@ type breakdown struct {
 type query struct {
 	// spanID is the same in every send, so the worker counts the query once.
 	spanID []byte
-	// position is the query's place among all of the attempt's, from 1.
-	position    int64
-	kind        string
+	// position is the query's place among all of the attempt's, from 1: the order
+	// in which the runtime wrote them down, and once it exited the order in which
+	// it sent them.
+	position int64
+	kind     string
+	// table is empty when the runtime names none.
+	table       string
 	sent, ended time.Duration
 	// rows is nil when the warehouse reported no number of rows.
 	rows   *int64
@@ -64,16 +68,22 @@ func (b *breakdown) startCode(at time.Duration) {
 	}
 }
 
+// number makes q the attempt's next query.
+func (b *breakdown) number(q *query) {
+	b.sentCount++
+	q.position, q.spanID = b.sentCount, make([]byte, 8)
+	_, _ = rand.Read(q.spanID)
+}
+
 // send notes that thread sent a query of the kind at at. A query it still
 // waited for has failed.
 func (b *breakdown) send(thread, kind string, at time.Duration) {
 	b.fail(thread, at)
-	b.sentCount++
-	q := &query{spanID: make([]byte, 8), position: b.sentCount, kind: kind, sent: at}
-	_, _ = rand.Read(q.spanID)
 	if b.waiting == nil {
 		b.waiting = map[string]*query{}
 	}
+	q := &query{kind: kind, sent: at}
+	b.number(q)
 	b.waiting[thread] = q
 }
 
@@ -109,13 +119,34 @@ func (b *breakdown) failAll(at time.Duration) {
 	}
 }
 
+// exit notes that the runtime exited at at. No more queries come, so each one
+// gets its place in the order they were sent.
+func (b *breakdown) exit(at time.Duration) {
+	b.failAll(at)
+	slices.SortFunc(b.slowest, func(a, b *query) int {
+		return cmp.Or(cmp.Compare(a.sent, b.sent), cmp.Compare(a.position, b.position))
+	})
+	var last int64
+	for _, q := range b.slowest {
+		// Queries sent at the same moment have places next to each other.
+		last = max(last, b.waited.before(q.sent)) + 1
+		q.position = last
+	}
+}
+
 // end notes that the query thread waits for ended at at, with the rows the
 // warehouse reported.
 func (b *breakdown) end(thread string, at time.Duration, rows *int64) {
 	q := b.waiting[thread]
 	delete(b.waiting, thread)
-	q.ended, q.rows = max(at, q.sent), rows
-	b.waited = b.waited.with(q.sent, q.ended)
+	q.rows = rows
+	b.add(q, at)
+}
+
+// add counts q, which ended at at.
+func (b *breakdown) add(q *query, at time.Duration) {
+	q.ended = max(at, q.sent)
+	b.waited = b.waited.with(period{q.sent, q.ended})
 	b.slowest, b.unsent = b.slowest.with(q), b.unsent.with(q)
 
 	if b.totals == nil {
@@ -128,11 +159,11 @@ func (b *breakdown) end(thread string, at time.Duration, rows *int64) {
 	}
 	t.count++
 	t.time += q.time()
-	if rows != nil {
+	if q.rows != nil {
 		if t.rows == nil {
 			t.rows = new(int64)
 		}
-		*t.rows += *rows
+		*t.rows += *q.rows
 	}
 }
 
@@ -184,30 +215,35 @@ func (l queries) forSend() queries {
 	return l
 }
 
-// periods are stretches of time that lie apart, in order.
+// periods are stretches of time, in the order they start. They can overlap.
 type periods []period
 
 type period struct{ from, to time.Duration }
 
-// with returns the periods and the time between from and to.
-func (p periods) with(from, to time.Duration) periods {
-	first := len(p)
-	for first > 0 && p[first-1].to >= from {
-		first--
+// with returns the periods and q.
+func (p periods) with(q period) periods {
+	place := len(p)
+	for place > 0 && p[place-1].from > q.from {
+		place--
 	}
-	last := first
-	for last < len(p) && p[last].from <= to {
-		from, to = min(from, p[last].from), max(to, p[last].to)
-		last++
-	}
-	return slices.Replace(p, first, last, period{from, to})
+	return slices.Insert(p, place, q)
 }
 
-// within is how much of the time between from and to is in the periods.
+// before is how many of the periods start before at.
+func (p periods) before(at time.Duration) int64 {
+	n, _ := slices.BinarySearchFunc(p, at, func(q period, at time.Duration) int { return cmp.Compare(q.from, at) })
+	return int64(n)
+}
+
+// within is how much of the time between from and to is in the periods. Time
+// that several share counts once.
 func (p periods) within(from, to time.Duration) time.Duration {
 	var sum time.Duration
 	for _, q := range p {
-		sum += max(0, min(q.to, to)-max(q.from, from))
+		if start, end := max(q.from, from), min(q.to, to); start < end {
+			sum += end - start
+			from = end
+		}
 	}
 	return sum
 }

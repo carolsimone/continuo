@@ -15,9 +15,10 @@ const (
 	readSize = 64 << 10
 )
 
-// follower reads the lines of a log while a program writes it. When the file
-// log in folder is full, the program renames it to log.1, the one before it to
-// log.2 and so on, and starts a new one, as Python's RotatingFileHandler does.
+// follower reads the lines of a log while a program writes it. A program can
+// keep to the one file log in folder, as the Python runtime does. Or it renames
+// the file to log.1 when it is full, the one before it to log.2 and so on, and
+// starts a new one, as dbt does with Python's RotatingFileHandler.
 type follower struct {
 	folder fs.FS
 	log    string

@@ -53,13 +53,13 @@
 #                    main container started, one runtime span then stands in for
 #                    runtime start and runtime work, with the queries under it.
 #   the queries      They are missing when the telemetry process finds no file it
-#                    can take them from, such as with dbt v2 or an older Python
-#                    runtime. They are also missing when the worker took no last
-#                    send, such as when the telemetry process stopped while the
-#                    runtime went on, unless the main container was killed at once
-#                    (SIGKILL). The code start is then missing too, and the runtime
-#                    span stands in for warehouse time as well. The CPU time and
-#                    the memory peak stay: they are those of the newest send the
+#                    can take them from, such as with dbt v2 or a Python runtime
+#                    older than 0.22.0. They are also missing when the worker took
+#                    no last send, such as when the telemetry process stopped while
+#                    the runtime went on, unless the main container was killed at
+#                    once (SIGKILL). The code start is then missing too, and the
+#                    runtime span stands in for warehouse time as well. The CPU time
+#                    and the memory peak stay: they are those of the newest send the
 #                    worker took.
 #
 # A main container is killed at once when it uses too much memory, for example, or
@@ -423,8 +423,8 @@ attributes:
     type: string
     meaning: The table of the query, such as `analytics.orders`.
     missing: >-
-      When the node's runtime does not name the table. dbt names none, and the
-      Python runtime names the ones it knows.
+      When the node's runtime does not name the table, or gives it a name longer
+      than 1 KiB. dbt names none, and the Python runtime names the ones it knows.
 
   - name: db.response.returned_rows
     to:
@@ -455,7 +455,9 @@ attributes:
     type: int
     meaning: >-
       The query's place among all queries of the attempt, in the order they were
-      sent. The first one is 1.
+      sent. The first one is 1. On a Python node they are in the order they ended
+      until the last send, because the Python runtime writes a query down when it
+      ends. They stay so when the worker took no last send.
     missing: Never.
 
   - name: continuo.query.before_code_start
@@ -632,7 +634,8 @@ port:
     value: 300
     meaning: >-
       The most query spans one send can have. When there are more, the slowest are
-      sent, in the order the node's runtime sent them. The totals count them all.
+      sent. They come in the order of their `continuo.query.position`. The totals
+      count them all.
       The exit record has 16 KiB for the attempt's queries, and the worker cuts
       them to that when it seals the record.
 
@@ -654,8 +657,10 @@ port:
       The telemetry process always makes one, when the node's runtime has exited.
       `continuo.last_send` is true on its runtime span, which ends when the runtime
       exited. It carries the final numbers, and the query spans of the whole
-      attempt up to the query limit, the ones the worker already took included.
-      The text above the spans says what is missing when the worker took none.
+      attempt up to the query limit, the ones the worker already took included,
+      each with its final `continuo.query.position`. So its queries take the place
+      of the ones in the sends before it. The text above the spans says what is
+      missing when the worker took none.
 
   - name: taken
     meaning: >-

@@ -68,13 +68,13 @@ const (
 	AttrDBSystemName = "db.system.name"
 	// AttrDBOperationName (string) — The query's kind: its first SQL keyword, in capitals. A keyword that is not one of these values is `OTHER`, so a kind never holds a piece of the query. The kind is `OTHER` too when comments fill the first 64 KiB of the query's text in dbt's log. Missing: Never.
 	AttrDBOperationName = "db.operation.name"
-	// AttrDBCollectionName (string) — The table of the query, such as `analytics.orders`. Missing: When the node's runtime does not name the table. dbt names none, and the Python runtime names the ones it knows.
+	// AttrDBCollectionName (string) — The table of the query, such as `analytics.orders`. Missing: When the node's runtime does not name the table, or gives it a name longer than 1 KiB. dbt names none, and the Python runtime names the ones it knows.
 	AttrDBCollectionName = "db.collection.name"
 	// AttrDBResponseReturnedRows (int) — The rows the warehouse reported for the query, such as the rows a SELECT returned or an INSERT wrote. OpenTelemetry still develops this name, so it can change there. Missing: When the warehouse reported no number of rows.
 	AttrDBResponseReturnedRows = "db.response.returned_rows"
 	// AttrErrorType (string) — The query failed. The status of its span is then ERROR, with no message. `_OTHER` is OpenTelemetry's value for an error without a type. Missing: When the query did not fail.
 	AttrErrorType = "error.type"
-	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1. Missing: Never.
+	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1. On a Python node they are in the order they ended until the last send, because the Python runtime writes a query down when it ends. They stay so when the worker took no last send. Missing: Never.
 	AttrQueryPosition = "continuo.query.position"
 	// AttrQueryBeforeCodeStart (boolean) — True when the query was sent before the node's code started, and on every query when the code start is missing. Missing: Never.
 	AttrQueryBeforeCodeStart = "continuo.query.before_code_start"
@@ -244,7 +244,7 @@ const (
 	PortMetricsPath = "/v1/metrics"
 	// PortTracesPath — Takes the spans: the runtime span with the attempt's numbers so far, and under it one query span for each query that ended since the last send the worker took.
 	PortTracesPath = "/v1/traces"
-	// PortQueryLimit — The most query spans one send can have. When there are more, the slowest are sent, in the order the node's runtime sent them. The totals count them all. The exit record has 16 KiB for the attempt's queries, and the worker cuts them to that when it seals the record.
+	// PortQueryLimit — The most query spans one send can have. When there are more, the slowest are sent. They come in the order of their `continuo.query.position`. The totals count them all. The exit record has 16 KiB for the attempt's queries, and the worker cuts them to that when it seals the record.
 	PortQueryLimit = 300
 	// PortBodyLimit — The most bytes the body of a request can have. The worker refuses a longer one.
 	PortBodyLimit = 1048576

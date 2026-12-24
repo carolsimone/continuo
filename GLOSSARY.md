@@ -385,7 +385,7 @@ The second process of continuo's `mask` program, beside the node's command in th
 _Avoid_: sidecar (a container of its own), telemetry agent, collector
 
 **Telemetry folder**:
-The folder in an attempt's pod into which the node's runtime writes the files the telemetry process reads, such as dbt's log.
+The folder in an attempt's pod into which the node's runtime writes the file the telemetry process reads: dbt's log, or the spans of the Python runtime.
 _Avoid_: log folder, telemetry directory, spool
 
 ### Operating continuo

@@ -35,8 +35,9 @@
 // FOLDER`, this program a second time (cmd/internal/telemetry). It tells the
 // worker when mask started and when COMMAND ended, and what CPU time and memory
 // the container used. When CONTINUO_NODE_TELEMETRY_FOLDER names the folder into
-// which dbt v1 writes its log, it also tells when the node's code started, and
-// the kind, the time and the rows of each query, but nothing of its SQL. Nothing
+// which dbt v1 writes its log and the Python runtime its spans, it also tells
+// when the node's code started, and the kind, the time, the rows and the table of
+// each query, as far as the runtime says them, but nothing of its SQL. Nothing
 // that happens to it changes what COMMAND does, prints or returns. When the
 // worker did not take its last send, mask prints one line that says why, after
 // all COMMAND printed.

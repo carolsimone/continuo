@@ -1,11 +1,12 @@
 // Package telemetry is the telemetry process of mask: a second process of
 // mask's own program, beside the node's command, that tells the worker when
 // the node's runtime started and ended, and what CPU time and memory the
-// container used. From the log dbt v1 writes it also tells when the node's code
-// started and what queries it sent, without their SQL. It sends OpenTelemetry
-// over HTTP to the worker's telemetry port, by the contract in
-// pkg/nodetelemetry/spans.yaml. It is a process of its own, so whatever happens
-// to it, the node's command runs on.
+// container used. From the file the runtime writes, the log of dbt v1 or the
+// spans of the Python runtime, it also tells when the node's code started and
+// what queries it sent, without their SQL. It sends OpenTelemetry over HTTP to
+// the worker's telemetry port, by the contract in pkg/nodetelemetry/spans.yaml.
+// It is a process of its own, so whatever happens to it, the node's command runs
+// on.
 //
 // mask starts it (Start), tells it when the node's command ended (Process.End)
 // and waits for its last send (Process.Wait). Run is the process itself.

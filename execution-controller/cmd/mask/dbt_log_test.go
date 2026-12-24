@@ -469,45 +469,50 @@ func TestACodeStartAfterTheExitLeavesNoRuntimeWork(t *testing.T) {
 	assert.Zero(t, *split.work)
 }
 
-// Without the events of dbt the worker gets the runtime span as it is, and
-// neither the node nor its log hears of it.
-func TestWithoutALogOfDbtThereIsNoBreakdown(t *testing.T) {
+// Without a file of the runtime that it can read, mask sends the worker the
+// runtime span as it is, and neither the node nor its log hears of it.
+func TestWithoutAFileOfTheRuntimeThereIsNoBreakdown(t *testing.T) {
 	t.Parallel()
 	event := func(name, data string) string {
 		return `{"info": {"name": "` + name + `", "pid": 8, "thread": "Thread-1", "ts": "2026-12-24T10:00:00.000000Z"}, "data": ` + data + "}\n"
 	}
+	holds := func(name, text string) func(*testing.T, string) {
+		return func(t *testing.T, folder string) {
+			require.NoError(t, os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600))
+		}
+	}
 	for name, c := range map[string]struct {
 		// folder is the telemetry folder mask is given, in the pod's folder.
 		folder string
-		write  func(t *testing.T, log string)
+		write  func(t *testing.T, folder string)
 	}{
 		// A log in the folder mask runs in is none of its telemetry folder.
-		"no telemetry folder": {"", func(t *testing.T, log string) {
-			require.NoError(t, os.WriteFile(log, []byte(event("MainReportVersion", `{"version": "=1.12.8"}`)), 0o600))
-		}},
-		"no such folder": {"telemetry", func(*testing.T, string) {}},
-		"no log":         {".", func(*testing.T, string) {}},
-		"a log in text": {".", func(t *testing.T, log string) {
-			require.NoError(t, os.WriteFile(log, []byte("10:00:00  Running with dbt=1.12.0\n10:00:01  1 of 1 START sql table model\n"), 0o600))
-		}},
-		"a log in other JSON": {".", func(t *testing.T, log string) {
-			require.NoError(t, os.WriteFile(log, []byte("{\"message\": \"select 1\"}\n[]\n1\n"), 0o600))
-		}},
+		"no telemetry folder": {"", holds("dbt.log", event("MainReportVersion", `{"version": "=1.12.8"}`))},
+		"no such folder":      {"telemetry", func(*testing.T, string) {}},
+		"no file":             {".", func(*testing.T, string) {}},
+		"a log in text":       {".", holds("dbt.log", "10:00:00  Running with dbt=1.12.0\n10:00:01  1 of 1 START sql table model\n")},
+		"a log in other JSON": {".", holds("dbt.log", "{\"message\": \"select 1\"}\n[]\n1\n")},
 		// It writes the event of a query once the query ended, and none for its
 		// answer.
-		"a log of dbt v2": {".", func(t *testing.T, log string) {
-			require.NoError(t, os.WriteFile(log, []byte(event("MainReportVersion", `{"version": "=2.0.15"}`)+event("NodeExecuting", "{}")+event("SQLQuery", `{"sql": "select 1"}`)), 0o600))
+		"a log of dbt v2":     {".", holds("dbt.log", event("MainReportVersion", `{"version": "=2.0.15"}`)+event("NodeExecuting", "{}")+event("SQLQuery", `{"sql": "select 1"}`))},
+		"spans in text":       {".", holds(spansFile, "10:00:00  SELECT, 1 row\n10:00:01  node code starts\n")},
+		"spans in other JSON": {".", holds(spansFile, "{\"message\": \"select 1\"}\n{\"resourceSpans\": []}\n[]\n1\n")},
+		"files that cannot be read": {".", func(t *testing.T, folder string) {
+			require.NoError(t, os.Mkdir(filepath.Join(folder, "dbt.log"), 0o700))
+			require.NoError(t, os.Mkdir(filepath.Join(folder, spansFile), 0o700))
 		}},
-		"a log that cannot be read": {".", func(t *testing.T, log string) { require.NoError(t, os.Mkdir(log, 0o700)) }},
 		// Who opens a pipe waits until a program writes into it, and who reads one
 		// takes the text away from the program that should get it.
-		"a pipe": {".", func(t *testing.T, log string) { require.NoError(t, syscall.Mkfifo(log, 0o600)) }},
+		"pipes": {".", func(t *testing.T, folder string) {
+			require.NoError(t, syscall.Mkfifo(filepath.Join(folder, "dbt.log"), 0o600))
+			require.NoError(t, syscall.Mkfifo(filepath.Join(folder, spansFile), 0o600))
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p, port := newPod(t), newTelemetryPort(t)
 			p.writeToken(podToken("one"))
-			c.write(t, filepath.Join(p.dir, "dbt.log"))
+			c.write(t, p.dir)
 
 			r := p.start("exit 3", port.env(), recipe.TelemetryFolderEnv+"="+c.folder)
 
