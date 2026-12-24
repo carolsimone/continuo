@@ -79,7 +79,9 @@ func (f *follower) newer() (fs.File, fs.FileInfo) {
 	var next fs.FileInfo
 	for number := range oldFiles + 1 {
 		info, err := fs.Stat(f.folder, f.name(number))
-		if err != nil {
+		// A pipe is no log. Opening it waits until a program writes into it, and
+		// reading it takes the text away from the program that should get it.
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		if os.SameFile(info, f.info) {

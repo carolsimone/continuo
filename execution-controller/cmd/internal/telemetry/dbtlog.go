@@ -13,7 +13,11 @@ import (
 
 // dbtLog reads the log dbt v1 writes into the telemetry folder. Each line is an
 // event, as JSON.
-type dbtLog struct{ lines follower }
+type dbtLog struct {
+	lines follower
+	// v1 says that the last dbt that started is dbt v1.
+	v1 bool
+}
 
 // newDbtLog is the log in folder, and nil without a folder.
 func newDbtLog(folder string) *dbtLog {
@@ -38,28 +42,37 @@ type dbtEvent struct {
 func (l *dbtLog) read(b *breakdown, at func(time.Time) time.Duration) {
 	l.lines.read(func(line []byte) {
 		var e dbtEvent
-		if json.Unmarshal(line, &e) == nil {
+		if json.Unmarshal(line, &e) != nil {
+			return
+		}
+		if e.Info.Name == "MainReportVersion" {
+			l.start(&e, b, at(e.Info.At))
+		} else if l.v1 {
 			e.addTo(b, at(e.Info.At))
 		}
 	})
 }
 
-// addTo adds to b what the event tells, which happened at at.
+// start notes that a dbt started at at, as e tells. dbt v2 writes the event of a
+// query once the query has ended, and none for its answer. So only what dbt v1
+// writes counts.
+func (l *dbtLog) start(e *dbtEvent, b *breakdown, at time.Duration) {
+	// Another dbt the node's command ran before has exited.
+	b.failAll(at)
+	var data struct {
+		Version string `json:"version"`
+	}
+	_ = json.Unmarshal(e.Data, &data)
+	l.v1 = strings.HasPrefix(data.Version, "=1.")
+	if l.v1 {
+		b.runtime = nodetelemetry.NodeRuntimeDbt
+	}
+}
+
+// addTo adds to b what the event of dbt v1 tells, which happened at at.
 func (e *dbtEvent) addTo(b *breakdown, at time.Duration) {
 	thread := e.Info.Thread
 	switch e.Info.Name {
-	case "MainReportVersion":
-		// dbt starts, so another dbt the node's command ran before has exited.
-		b.failAll(at)
-		var data struct {
-			Version string `json:"version"`
-		}
-		_ = json.Unmarshal(e.Data, &data)
-		// dbt v2 writes the event of a query once the query has ended, and none
-		// for its answer. So only dbt v1 makes a breakdown.
-		if strings.HasPrefix(data.Version, "=1.") {
-			b.runtime = nodetelemetry.NodeRuntimeDbt
-		}
 	case "NodeExecuting":
 		b.startCode(at)
 	case "SQLQuery":

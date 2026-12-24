@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -171,7 +172,7 @@ func TestAQueryWithoutAnAnswerFailedWhenDbtGoesOn(t *testing.T) {
 	dbt.answer("Thread-1", 47*ms, 0.001, "SELECT 1")
 	dbt.answer("Thread-2", 49*ms, 0.001, "SELECT 1")
 	dbt.send("Thread-1", 51*ms, "select 1")
-	dbt.version(55 * ms)
+	dbt.version(55*ms, "=1.12.8")
 
 	last := dbt.end()
 
@@ -408,6 +409,34 @@ func TestAQueryWithLongSQLCountsLikeAnyOther(t *testing.T) {
 	assert.Equal(t, []string{"COMMIT: 1 queries, 1ms", "DELETE: 1 queries, 8ms", "INSERT: 1 queries, 25ms, 6 rows"}, last.totals(t))
 }
 
+// A node's command can run more than one dbt. dbt v2 writes the event of a query
+// once the query has ended, and none for its answer, so what it writes counts for
+// nothing, before the events of dbt v1 and after them.
+func TestOfTwoVersionsOfDbtOnlyV1Counts(t *testing.T) {
+	t.Parallel()
+	dbt := startDbt(t)
+	dbt.query("Thread-1", 10*ms, 5*ms, "select 1", "SELECT 1")
+	dbt.version(20*ms, "=2.0.15")
+	dbt.event("NodeExecuting", "Thread-1", 21*ms)
+	dbt.sql("Thread-1", 25*ms, "insert into orders values (1)")
+	dbt.sql("Thread-1", 30*ms, "insert into orders values (2)")
+	dbt.version(40*ms, "=1.12.8")
+	dbt.query("Thread-1", 50*ms, 5*ms, "commit", "COMMIT")
+	dbt.event("CommandCompleted", "MainThread", 60*ms)
+
+	last := dbt.end()
+
+	assert.Equal(t, []string{
+		"dbt",
+		"runtime start 50ms",
+		"warehouse time 10ms",
+		"COMMIT: 1 queries, 5ms",
+		"SELECT: 1 queries, 5ms, 1 rows",
+		"1 SELECT at 10ms for 5ms, 1 rows, before the code start",
+		"2 COMMIT at 50ms for 5ms, before the code start",
+	}, dbt.told(last))
+}
+
 // The machine's clock, whose times dbt writes, can run a little ahead of the one
 // mask counts with. So the node's code can seem to start after dbt exited.
 func TestACodeStartAfterTheExitLeavesNoRuntimeWork(t *testing.T) {
@@ -454,6 +483,9 @@ func TestWithoutALogOfDbtThereIsNoBreakdown(t *testing.T) {
 			require.NoError(t, os.WriteFile(log, []byte(event("MainReportVersion", `{"version": "=2.0.15"}`)+event("NodeExecuting", "{}")+event("SQLQuery", `{"sql": "select 1"}`)), 0o600))
 		}},
 		"a log that cannot be read": {".", func(t *testing.T, log string) { require.NoError(t, os.Mkdir(log, 0o700)) }},
+		// Who opens a pipe waits until a program writes into it, and takes what it
+		// reads from the one that should.
+		"a pipe": {".", func(t *testing.T, log string) { require.NoError(t, syscall.Mkfifo(log, 0o600)) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

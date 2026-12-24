@@ -58,13 +58,13 @@ func startDbt(t testing.TB, change ...func(*telemetryPort)) *dbtNode {
 	n := &dbtNode{port: port, log: filepath.Join(folder, "dbt.log")}
 	n.running = p.start(untilFile("ended"), port.env(), recipe.TelemetryFolderEnv+"="+folder)
 	n.started = timeOf(port.waitFor(1, nodetelemetry.PortTracesPath).runtimeSpan(t).GetStartTimeUnixNano())
-	n.version(0)
+	n.version(0, "=1.12.8")
 	return n
 }
 
 // version has dbt log at at that it starts, and which version it is.
-func (n *dbtNode) version(at time.Duration) {
-	n.add(dbtEvent{name: "MainReportVersion", thread: "MainThread", at: at, data: map[string]any{"version": "=1.12.8"}})
+func (n *dbtNode) version(at time.Duration, version string) {
+	n.add(dbtEvent{name: "MainReportVersion", thread: "MainThread", at: at, data: map[string]any{"version": version}})
 }
 
 // event has dbt log the event name on thread at at.

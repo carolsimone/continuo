@@ -702,10 +702,11 @@ When `mask` itself is killed, the process ends too, since its standard input and
 No recipe sets it, so a container has one only where the tenant's own side names one, through the worker's settings or the team's image.
 Without a telemetry folder the process reads no file, and the queries and the start of the node's code are missing.
 The process reads the log dbt v1 writes there, `dbt.log`, when `DBT_LOG_PATH` names the folder, `DBT_LOG_FORMAT_FILE` is `json` and `DBT_LOG_LEVEL_FILE` is `debug`.
-It sends nothing from the log of dbt v2, which writes the event of a query once the query has ended, and none for its answer.
+It passes over what dbt v2 writes, also when the same command runs dbt v1 too, since dbt v2 writes the event of a query once the query has ended, and none for its answer.
 Before each request with the spans it reads what dbt has written since the last one: one event on each line.
 When `dbt.log` is full, dbt renames it to `dbt.log.1`, the file before it to `dbt.log.2`, and so on up to `dbt.log.5`, and starts a new `dbt.log`.
 The process reads a file to its end and then goes on with the one dbt started after it, whatever its name is by then, so a rename loses no line unless dbt fills six files between two sends.
+It leaves a pipe with such a name alone, since opening one waits until a program writes into it, and reading one takes the text away from the program that should get it.
 It passes over a line that is no event of dbt.
 Of each text in a line, such as the SQL of a query, it keeps only the first 64 KiB, so a long one takes little of the pod's memory.
 It passes over a line that is still longer than 1 MiB, since none of the events below has that many texts.
