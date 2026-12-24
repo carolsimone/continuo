@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
 import type { NodeDetailFrom, TaskAttempt } from '../../src/client/types';
 import { anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START } from './fixtures/attempt-telemetry';
-import { cellsOf, marksOf } from './fixtures/table';
+import { cellsOf, marksOf, openStateOf } from './fixtures/table';
 
 const mockFetch = vi.fn();
 beforeEach(() => {
@@ -1574,11 +1574,11 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     // The task's own cells add up both attempts, and say the stage it is in now.
     expect(cellsOf(row).slice(3, 8))
       .toEqual(['2', '57.300s so far · in Kubernetes start · 2 attempts', '3.010s', '12.290s', '42.000s']);
-    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(openStateOf(row)).toBe('false');
     expect(container.querySelector('.run-attempts')).toBeNull();
 
     fireEvent.click(row);
-    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect(openStateOf(row)).toBe('true');
     const [first, second] = Array.from(container.querySelectorAll('.attempt-row'));
     expect(cellsOf(first)).toEqual(['1', 'failed', '—', '48.300s', '2.920s', '3.380s', '42.000s', 'open log ↗']);
     expect(cellsOf(second))
@@ -1592,7 +1592,27 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
       ['attempt 2 · 9.000s so far', 'pod orders-t1-r1-b9q4z · machine machine-2'],
     ]);
 
-    fireEvent.keyDown(row, { key: 'Enter' });
+    fireEvent.click(row);
+    expect(container.querySelector('.run-attempts')).toBeNull();
+  });
+
+  it('stays a table row with cells, and opens from a button in its first cell', async () => {
+    const user = userEvent.setup();
+    serve(mkRun({ created_at: '2026-06-01T00:00:00Z', attempts: [failedAttempt] }));
+    const { container } = renderPage();
+    const row = await rowOf('Cron run');
+    expect(screen.getAllByRole('row')).toContain(row);
+    const button = within(row.children[0] as HTMLElement).getByRole('button', {
+      name: `Attempts of the run created ${new Date('2026-06-01T00:00:00Z').toLocaleString()}`,
+    });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelectorAll('.attempt-row')).toHaveLength(1);
+
+    await user.keyboard(' ');
     expect(container.querySelector('.run-attempts')).toBeNull();
   });
 
@@ -1646,7 +1666,7 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     const { container } = renderPage();
     const row = await rowOf('Cron run');
     expect(cellsOf(row).slice(3)).toEqual(['1', '—', '—', '—', '—', 'v1', '—']);
-    expect(row.getAttribute('aria-expanded')).toBeNull();
+    expect(within(row).queryByRole('button')).toBeNull();
     expect(container.querySelector('.systems-legend')).toBeNull();
     fireEvent.click(row);
     expect(container.querySelector('.run-attempts')).toBeNull();
@@ -1661,7 +1681,7 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     const row = await rowOf('Cron run');
     fireEvent.click(screen.getByRole('button', { name: 'more' }));
     fireEvent.click(screen.getByRole('link', { name: 'logs' }));
-    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(openStateOf(row)).toBe('false');
   });
 
   it('keeps the task and the cards a person opened while they look at the data contract', async () => {

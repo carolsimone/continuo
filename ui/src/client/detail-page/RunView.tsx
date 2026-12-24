@@ -7,7 +7,7 @@ import RunProgressHeader from '../RunProgressHeader';
 import RunSwimlane from '../RunSwimlane';
 import type { runTabState } from '../detail-page-helpers';
 import { useOpenAttempts } from '../attempt-stages/useOpenAttempts';
-import { toggled } from '../expandable-row';
+import { toggled } from '../toggled';
 import type { ScheduleGraph, Task, TaskAttempt } from '../types';
 
 // The run layout: full-width tabs, status first (Run) then history (Past

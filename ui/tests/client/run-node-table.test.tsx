@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { groupAttemptsByTask } from '../../src/client/detail-page-helpers';
 import type { Task, TaskAttempt } from '../../src/client/types';
 import { anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START } from './fixtures/attempt-telemetry';
 import RunTable from './fixtures/RunTable';
-import { cellsOf, marksOf } from './fixtures/table';
+import { cellsOf, marksOf, openStateOf } from './fixtures/table';
 
 const task = (name: string, status: string, overrides: Partial<Task> = {}): Task => ({
   task_id: name, project_name: 'core', schema_name: 'a', table_name: name,
@@ -125,13 +126,13 @@ describe('RunNodeTable', () => {
 
     // Collapsed by default: no attempts block until the row is opened.
     const row = screen.getByText('bad_node').closest('tr')!;
-    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(openStateOf(row)).toBe('false');
     expect(container.querySelector('.run-attempts')).toBeNull();
     // Its Time cell adds up both attempts.
     expect(cellsOf(row)[3]).toBe('1m 35.100s · 2 attempts');
 
     fireEvent.click(row);
-    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect(openStateOf(row)).toBe('true');
     const block = container.querySelector('.run-attempts') as HTMLElement;
     expect(block.closest('td')?.getAttribute('colspan')).toBe('8');
     const headers = within(block).getAllByRole('columnheader').map((th) => th.textContent);
@@ -151,8 +152,38 @@ describe('RunNodeTable', () => {
     expect(Array.from(block.querySelectorAll<HTMLElement>('.stage-bar'), (bar) => bar.style.width))
       .toEqual(['100%', `${(100 * 46_800) / 48_300}%`]);
 
-    // Enter on the row closes it again (Grouped table rows keyboard contract).
-    fireEvent.keyDown(row, { key: 'Enter' });
+    fireEvent.click(row);
+    expect(container.querySelector('.run-attempts')).toBeNull();
+  });
+
+  it('stays a table row with cells, and opens from a button in its first cell', async () => {
+    const user = userEvent.setup();
+    const attempts = groupAttemptsByTask([
+      attempt('bad_node', 0, { telemetry: EVERY_STAGE_KNOWN, log_s3_key: 'logs/bad_node-0.log' }),
+    ]);
+    const { container } = render(
+      <RunTable tasks={[task('bad_node', 'failed')]} attemptsByTask={attempts} edges={[]}
+        expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
+    );
+    const row = screen.getByText('bad_node').closest('tr')!;
+    expect(screen.getAllByRole('row')).toContain(row);
+    const attemptsButton = within(row.children[0] as HTMLElement).getByRole('button', { name: 'Attempts of bad_node' });
+    expect(attemptsButton.getAttribute('aria-expanded')).toBe('false');
+
+    attemptsButton.focus();
+    await user.keyboard('{Enter}');
+    expect(attemptsButton.getAttribute('aria-expanded')).toBe('true');
+    const attemptRow = container.querySelector<HTMLElement>('.attempt-row')!;
+    expect(screen.getAllByRole('row')).toContain(attemptRow);
+    const stagesButton = within(attemptRow.children[0] as HTMLElement).getByRole('button', { name: 'Stages of attempt 1' });
+    expect(stagesButton.getAttribute('aria-expanded')).toBe('true');
+
+    stagesButton.focus();
+    await user.keyboard(' ');
+    expect(stagesButton.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('.stages-card')).toBeNull();
+
+    await user.click(attemptsButton);
     expect(container.querySelector('.run-attempts')).toBeNull();
   });
 
@@ -170,7 +201,7 @@ describe('RunNodeTable', () => {
     expect(cards()).toEqual(['attempt 2 · 9.000s so far']);
 
     const [first, second] = Array.from(container.querySelectorAll('.attempt-row'));
-    expect([first.getAttribute('aria-expanded'), second.getAttribute('aria-expanded')]).toEqual(['false', 'true']);
+    expect([first, second].map(openStateOf)).toEqual(['false', 'true']);
     fireEvent.click(first);
     expect(cards()).toEqual(['attempt 1 · 48.300s', 'attempt 2 · 9.000s so far']);
     // The continuo lease wait is a stage of the first attempt, and only of it.
@@ -180,7 +211,7 @@ describe('RunNodeTable', () => {
       ['continuo lease wait', '—', 'first attempt only'],
     ]);
 
-    fireEvent.keyDown(second, { key: ' ' });
+    fireEvent.click(second);
     expect(cards()).toEqual(['attempt 1 · 48.300s']);
   });
 
@@ -196,8 +227,7 @@ describe('RunNodeTable', () => {
         failed, attempt('retried', 1, { status: 'queued', telemetry: IN_KUBERNETES_START }),
       ])} />,
     );
-    expect(Array.from(container.querySelectorAll('.attempt-row'), (row) => row.getAttribute('aria-expanded')))
-      .toEqual(['true', 'false']);
+    expect(Array.from(container.querySelectorAll('.attempt-row'), openStateOf)).toEqual(['true', 'false']);
   });
 
   it('keeps the cards a person opened while a filter hides the task between two attempts', () => {
@@ -213,8 +243,7 @@ describe('RunNodeTable', () => {
     rerender(<RunTable {...props} tasks={[task('retried', 'queued', { attempt: 1 })]} attemptsByTask={both} />);
     expect(screen.queryByText('retried')).toBeNull();
     rerender(<RunTable {...props} tasks={[task('retried', 'running', { attempt: 1 })]} attemptsByTask={both} />);
-    expect(Array.from(container.querySelectorAll('.attempt-row'), (row) => row.getAttribute('aria-expanded')))
-      .toEqual(['true', 'false']);
+    expect(Array.from(container.querySelectorAll('.attempt-row'), openStateOf)).toEqual(['true', 'false']);
   });
 
   it('says nothing of a continuo lease wait on a later attempt of a task that never has one, such as a test', () => {
@@ -300,22 +329,21 @@ describe('RunNodeTable', () => {
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     const okRow = screen.getByText('ok_node').closest('tr')!;
-    expect(okRow.getAttribute('aria-expanded')).toBeNull();
-    expect(okRow.getAttribute('role')).toBeNull();
-    expect(okRow.querySelector('.remediation-chevron')).toBeNull();
+    expect(within(okRow).queryByRole('button')).toBeNull();
     fireEvent.click(okRow);
     expect(container.querySelector('.run-attempts')).toBeNull();
 
     const badRow = screen.getByText('bad_node').closest('tr')!;
-    expect(badRow.querySelector('.remediation-chevron')).toBeTruthy();
+    expect(within(badRow).getByRole('button', { name: 'Attempts of bad_node' })).toBeInTheDocument();
     fireEvent.click(badRow);
     const block = container.querySelector('.run-attempts') as HTMLElement;
     const cells = Array.from(within(block).getAllByRole('row')[1].querySelectorAll('td'), (td) => td.textContent);
-    // An attempt with no stages has nothing to open: no chevron and no card.
+    // An attempt with no stages has nothing to open: no button and no card.
     expect(cells).toEqual(['1', 'dispatched', '—', '—', '—', '—', '—', '—']);
     const only = within(block).getAllByRole('row')[1];
     expect(only.querySelector('.pill-sm')?.className).toContain('pill-sm--pending');
-    expect(only.getAttribute('aria-expanded')).toBeNull();
+    expect(within(only).queryByRole('button')).toBeNull();
+    fireEvent.click(only);
     expect(container.querySelector('.stages-card')).toBeNull();
   });
 

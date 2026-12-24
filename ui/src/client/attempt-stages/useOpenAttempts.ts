@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { toggled } from '../expandable-row';
+import { toggled } from '../toggled';
 
 // OpenAttempts is what a person opened in a table of tasks: the tasks whose attempts
 // are listed, and in each the attempts whose Stages card is shown.

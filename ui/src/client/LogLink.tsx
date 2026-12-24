@@ -1,5 +1,5 @@
 // LogLink opens a log in a new tab, or is a dash while there is no log to open. Its
-// click and key events stop here, so the row around it does not open or close.
+// click and key events stop here, so the row around it does not act on them.
 export default function LogLink({ href, label }: { href: string | null | undefined; label: string }) {
   if (!href) return <span className="nodes-dash">—</span>;
   return (

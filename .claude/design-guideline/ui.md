@@ -1187,7 +1187,9 @@ A `.nodes-table` may group its rows under collapsible per-group header rows:
 Rules:
 
 - The header row spans every column and toggles its group on click and on
-  Enter/Space (`role="button"`, `tabIndex={0}`, `aria-expanded`).
+  Enter/Space (`role="button"`, `tabIndex={0}`, `aria-expanded`). A new row
+  that opens something takes a button in its first cell instead (`RowToggle`,
+  see "Nested child rows").
 - `.nodes-group-count` uses the same count-pill treatment as
   `.section-header__count` / `.tabs__count` (bare number, `#f1f3f5` pill).
 - The trailing status pill is the group's rolled-up status using the
@@ -1264,15 +1266,12 @@ row spans every column of the table it stands in, eight on the run page and ten 
 the node page:
 
 ```jsx
-<tr className="remediation-group remediation-group--open nodes-row--no-border" role="button" tabIndex={0} aria-expanded>
+<tr className="remediation-group remediation-group--open nodes-row--no-border" onClick={toggle}>
   <td>
-    <div className="nodes-node-toggle">
-      <span className="remediation-chevron remediation-chevron--open" aria-hidden="true">▸</span>
-      <div>
-        <div className="nodes-node-name">orders</div>
-        <div className="nodes-node-schema">core · sales</div>
-      </div>
-    </div>
+    <RowToggle opens="Attempts of orders" isOpen>
+      <div className="nodes-node-name">orders</div>
+      <div className="nodes-node-schema">core · sales</div>
+    </RowToggle>
   </td>
   {/* … Status · Attempt (2 / 3) · Time · Error · Started · Completed · Logs */}
 </tr>
@@ -1281,7 +1280,10 @@ the node page:
     <div className="run-attempts">
       <table className="nodes-table run-attempts__table">
         {/* # · Status · Class · reason · Time · continuo · Kubernetes · runtime (no breakdown) · Log */}
-        <tr className="attempt-row attempt-row--open nodes-row--no-border" role="button" tabIndex={0} aria-expanded>…</tr>
+        <tr className="attempt-row attempt-row--open nodes-row--no-border" onClick={toggle}>
+          <td className="nodes-attempt"><RowToggle opens="Stages of attempt 2" isOpen>2</RowToggle></td>
+          {/* … the other cells */}
+        </tr>
         <tr className="nodes-row--static"><td colSpan={8}>{/* the attempt's Stages card */}</td></tr>
       </table>
     </div>
@@ -1291,11 +1293,21 @@ the node page:
 
 Rules:
 
-- The expander chevron sits in the Node cell, before the node name
-  (`.nodes-node-toggle`), not in a column of its own: the node table keeps
-  its eight columns, and the expansion row has `colSpan={8}`. The block's
-  indent lines it up under the node name. On the node page the chevron sits
-  in the first cell, before the time the run was created.
+- The expander is a button in the row's first cell (`RowToggle`): the chevron,
+  with a name that says what it opens (`Attempts of orders`, `Attempts of the
+  run created …`, `Stages of attempt 2`) and `aria-expanded`. It takes the focus,
+  with the usual focus ring.
+- The row itself stays a table row: it has an `onClick`, so the whole row is the
+  click target, and no `role` and no `tabIndex`. With `role="button"` on a `<tr>`
+  a screen reader finds neither the row nor its cells, and the row's links and
+  buttons stand inside a button. The button needs no handler: its click, which
+  Enter and Space make too, reaches the row. A link or a button elsewhere in the
+  row keeps its click to itself (`LogLink`, `ErrorCell`).
+- The expander sits in the Node cell, before the node name, not in a column of
+  its own: the node table keeps its eight columns, and the expansion row has
+  `colSpan={8}`. The block's indent lines it up under the node name. On the node
+  page it sits before the time the run was created, and in the block before the
+  attempt's number.
 - The inner columns are `#`, `Status`, `Class · reason`, `Time`, one per
   system (`continuo`, `Kubernetes`, `runtime (no breakdown)`) and `Log`. `#`
   is the 1-based attempt number; `Class · reason` joins the failure class and
@@ -1303,11 +1315,9 @@ Rules:
   when neither is); `Time` and the systems say where the attempt's time went
   (see "Stage bars"); `Log` is an `open log ↗` link-out (`.nodes-log-link`)
   when the attempt has a log, `—` otherwise.
-- An inner row opens and closes its attempt's Stages card beneath it, with the
-  contract its parent row has: a chevron before the number, the whole row as the
-  click target, `role="button"` and `aria-expanded` (`expandableRow`). A click on
-  the `Log` link stays at the link (`LogLink`). An attempt that was never
-  dispatched has no card: its row is `nodes-row--static`, with no chevron.
+- An inner row opens and closes its attempt's Stages card beneath it, the way its
+  parent row opens the block. An attempt that was never dispatched has no card:
+  its row is `nodes-row--static`, with no expander.
 - The newest attempt's card is open when the block opens. From then on only a
   person opens or closes a row or a card. A poll does not (see "Direct
   manipulation outranks a background refresh"), and neither does a filter, a
@@ -1362,8 +1372,8 @@ Rules:
   carries, so a denominator would claim a single allowed attempt it may
   not have.
 - A task without attempts (pending, or skipped before it ran) has no
-  expander: no chevron, no `role="button"`, no click or keyboard handler.
-  Its Node cell keeps a chevron-wide spacer so node names stay aligned.
+  expander: no button and no click handler. Its first cell keeps a chevron-wide
+  space (`RowToggle` without `opens`), so the names stay aligned.
 - A node row whose click already selects the node (the nodes panel beside
   a graph) never doubles as an attempts toggle; only a table whose rows select
   nothing expands into attempts: the run page's node table and the node page's

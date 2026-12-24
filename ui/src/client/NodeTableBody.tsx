@@ -17,9 +17,9 @@ import { TaskTime } from './attempt-stages/TimeCell';
 import { longestOf } from './attempt-stages/stages';
 import type { OpenAttempts } from './attempt-stages/useOpenAttempts';
 import ErrorCell from './ErrorCell';
-import { expandableRow } from './expandable-row';
 import LeaseWaitPill from './LeaseWaitPill';
 import LogLink from './LogLink';
+import RowToggle from './RowToggle';
 
 const COLUMNS = 8;
 
@@ -50,7 +50,7 @@ interface Props {
   // A caller with no notion of a "selected" node (RunNodeTable) gives what a
   // person opened instead, and a row there expands into its task's attempts —
   // or, for a task without attempts, renders as plain, non-interactive cells
-  // (no role/tabIndex/handlers).
+  // (no button, no click handler).
   openAttempts?: OpenAttempts;
   // Row/group DOM refs, populated as rows render. Optional so a caller with
   // no need to scroll a row/group into view (RunNodeTable) doesn't have to
@@ -82,10 +82,10 @@ export default function NodeTableBody({
 
   // Node rows select a node only when a caller wires row selection
   // (NodesPanel). A caller that gives openAttempts (RunNodeTable) gets rows
-  // that expand into their task's attempts; a task without attempts gets a
-  // plain row — no role/tabIndex and no click/keyboard handlers — so it is
-  // not tabbable, does not announce as a button, and carries no dead
-  // affordance that clicks to nothing.
+  // that expand into their task's attempts from a button in the first cell
+  // or a click anywhere on the row; a task without attempts gets a plain row
+  // with neither, so it takes no focus and carries no dead affordance that
+  // clicks to nothing.
   const interactive = onNodeSelect !== undefined;
 
   return (
@@ -171,7 +171,7 @@ export default function NodeTableBody({
                     },
                   }
                   : expandable
-                    ? expandableRow(isOpen, () => openAttempts.toggleTask(task.task_id, latest.attempt))
+                    ? { onClick: () => openAttempts.toggleTask(task.task_id, latest.attempt) }
                     : {};
 
                 const nameBlock = (
@@ -194,12 +194,9 @@ export default function NodeTableBody({
                     >
                       <td>
                         {interactive ? nameBlock : (
-                          <div className="nodes-node-toggle">
-                            {expandable
-                              ? <span className={`remediation-chevron${isOpen ? ' remediation-chevron--open' : ''}`} aria-hidden="true">▸</span>
-                              : <span className="nodes-node-toggle__spacer" aria-hidden="true" />}
-                            <div>{nameBlock}</div>
-                          </div>
+                          <RowToggle opens={expandable ? `Attempts of ${task.table_name}` : undefined} isOpen={isOpen}>
+                            {nameBlock}
+                          </RowToggle>
                         )}
                       </td>
                       <td>

@@ -1,9 +1,9 @@
 import { Fragment } from 'react';
 import { attemptLogHref } from '../attempt-log';
 import { attemptClassReason, attemptPillClass, isLiveAttempt } from '../detail-page-helpers';
-import { expandableRow } from '../expandable-row';
 import LiveOutputPanel from '../live-output/LiveOutputPanel';
 import LogLink from '../LogLink';
+import RowToggle from '../RowToggle';
 import type { DependentsCheck, TaskAttempt } from '../types';
 import StagesCard from './StagesCard';
 import { SystemCells, SystemHeads } from './SystemColumns';
@@ -47,13 +47,12 @@ export default function AttemptsTable({ attempts, openCards, onCardToggle, liveO
             <Fragment key={a.attempt}>
               <tr
                 className={`attempt-row${expandable ? '' : ' nodes-row--static'}${isOpen ? ' attempt-row--open nodes-row--no-border' : ''}`}
-                {...(expandable ? expandableRow(isOpen, () => onCardToggle(a.attempt)) : {})}
+                onClick={expandable ? () => onCardToggle(a.attempt) : undefined}
               >
                 <td className="nodes-attempt">
-                  <span className={`remediation-chevron${isOpen ? ' remediation-chevron--open' : ''}`} aria-hidden="true">
-                    {expandable && '▸'}
-                  </span>
-                  {a.attempt + 1}
+                  <RowToggle opens={expandable ? `Stages of attempt ${a.attempt + 1}` : undefined} isOpen={isOpen}>
+                    {a.attempt + 1}
+                  </RowToggle>
                 </td>
                 <td><span className={`pill-sm ${attemptPillClass(a.status)}`}>{a.status}</span></td>
                 <td>

@@ -17,9 +17,9 @@ import { TaskTime } from './attempt-stages/TimeCell';
 import { longestOf, splitTime } from './attempt-stages/stages';
 import { useOpenAttempts, type OpenAttempts } from './attempt-stages/useOpenAttempts';
 import ErrorCell from './ErrorCell';
-import { expandableRow } from './expandable-row';
 import LogLink from './LogLink';
 import NodeTypeIcon from './NodeTypeIcon';
+import RowToggle from './RowToggle';
 import RunSourcePickerDialog from './RunSourcePickerDialog';
 import FullRefreshConfirmDialog from './FullRefreshConfirmDialog';
 import { type NodeType, type RunStatus, NODE_TYPES_SUPPORTING_FULL_REFRESH } from '../server/generated/vocabulary.gen';
@@ -56,22 +56,18 @@ const HISTORY_COLUMNS = 10;
 function NodeRunRow({ run: r, longest, openAttempts }: { run: NodeRun; longest: number; openAttempts: OpenAttempts }) {
   const attempts = r.attempts ?? [];
   const newest = latestAttempt(attempts);
-  const open = openAttempts.cardsOf(r.task_id) !== undefined;
+  const isOpen = openAttempts.cardsOf(r.task_id) !== undefined;
+  const created = formatTime(r.created_at);
   const logHref = attemptLogHref(r, r.task_status === 'succeeded' || r.task_status === 'failed' || r.task_status === 'cancelled');
 
   return (
     <Fragment>
       <tr
-        className={newest ? (open ? 'nodes-row--no-border remediation-group--open' : '') : 'nodes-row--static'}
-        {...(newest ? expandableRow(open, () => openAttempts.toggleTask(r.task_id, newest.attempt)) : {})}
+        className={newest ? (isOpen ? 'nodes-row--no-border remediation-group--open' : '') : 'nodes-row--static'}
+        onClick={newest && (() => openAttempts.toggleTask(r.task_id, newest.attempt))}
       >
         <td>
-          <span className="nodes-node-toggle">
-            <span className={`remediation-chevron${open ? ' remediation-chevron--open' : ''}`} aria-hidden="true">
-              {newest && '▸'}
-            </span>
-            {formatTime(r.created_at)}
-          </span>
+          <RowToggle opens={newest && `Attempts of the run created ${created}`} isOpen={isOpen}>{created}</RowToggle>
         </td>
         <td>{kindLabel(r.kind)}</td>
         <td>

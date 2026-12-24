@@ -1840,12 +1840,14 @@ a.release-author:hover { text-decoration: underline; }
 .remediation-group__count { background: #f1f3f5; color: #555; font-size: 11px;
                             padding: 1px 7px; border-radius: 999px; font-weight: 500; }
 
-/* Run page node rows: the attempts expander sits in the Node cell, before the
-   node name. A row without attempts keeps a chevron-wide spacer so every
-   name in the table starts at the same x — the attempts block's 34px indent. */
-.nodes-node-toggle { display: flex; align-items: flex-start; gap: 8px; }
-.nodes-node-toggle > .remediation-chevron,
-.nodes-node-toggle__spacer { flex: none; width: 12px; text-align: center; }
+/* The first cell of a row that can open the row beneath it: the chevron, as a
+   button, before the cell's own words. A row with nothing to open keeps a
+   chevron-wide space, so the words of the column start at the same x — on a
+   task's row, the attempts block's 34px indent. */
+.row-toggle { display: flex; align-items: flex-start; gap: 8px; }
+.row-toggle__button, .row-toggle__space { flex: none; width: 12px; }
+.row-toggle__button { display: flex; justify-content: center; padding: 0; border: 0; background: none; cursor: pointer; }
+.row-toggle__button:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; border-radius: 2px; }
 
 /* Tries block: the group's expansion row hosts one contained block —
    indented under the release id, tinted, with a left accent rail — so the
@@ -2102,8 +2104,7 @@ a.release-author:hover { text-decoration: underline; }
 .node-time .systems-legend { gap: 6px 16px; font-size: 12.5px; color: #334155; }
 .node-time__note { margin: 0; font-size: 12px; color: #64748b; }
 
-/* An attempt's row opens and closes its Stages card beneath it. */
-.attempt-row .remediation-chevron { width: 12px; margin-right: 6px; text-align: center; }
+/* An attempt's row, tinted while its Stages card beneath it is open. */
 .run-attempts__table tbody tr.attempt-row--open,
 .run-attempts__table tbody tr.attempt-row--open:hover { background: #eef2f7; }
 
