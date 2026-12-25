@@ -129,14 +129,28 @@ func TestAMomentInsideThePodThatCanWaitIsToldAtTheNextCheck(t *testing.T) {
 	r.nothingFor(t, 50*time.Millisecond)
 }
 
+// waitedFor is the log copies of an owner whose attempt ends once. It closes began
+// when the owner starts to wait until the bucket holds the attempt's log.
+type waitedFor struct {
+	ports.LogCopies
+	began chan struct{}
+}
+
+func (w waitedFor) Copied(ctx context.Context, attemptID, container string) ports.FullLog {
+	close(w.began)
+	return w.LogCopies.Copied(ctx, attemptID, container)
+}
+
 // The record of an attempt that ended can wait for minutes until a slow bucket
-// holds the attempt's log. The worker tells when the runtime exited meanwhile, so
-// the wait does not look like the node's work.
+// holds the attempt's log. A last send that was still on its way when the attempt
+// ended counts meanwhile: the worker tells when the runtime exited, so the wait does
+// not look like the node's work, and the record has the numbers.
 func TestTheRuntimesExitIsToldWhileTheRecordWaitsForTheLog(t *testing.T) {
 	slow := newBucketRig(t)
 	slow.bucket.Stall()
+	log := waitedFor{LogCopies: slow.copies, began: make(chan struct{})}
 	r := startWith(t, slow.jobs, attempts.Config{Check: 50 * time.Millisecond, StoreWait: time.Minute},
-		attempts.WithClock(threeSecondsAhead()), attempts.WithLogCopies(slow.copies))
+		attempts.WithClock(threeSecondsAhead()), attempts.WithLogCopies(log))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	r.next(t)
 	r.jobs.set("job-1", onMachine(running(time.Now()), "machine-1", workerPlaced), "")
@@ -145,14 +159,21 @@ func TestTheRuntimesExitIsToldWhileTheRecordWaitsForTheLog(t *testing.T) {
 	r.keeps(t, withCode(sentAt(time.Second), 500*time.Millisecond))
 	require.Equal(t, mainStartedOnTheDB.Add(500*time.Millisecond), r.next(t).Progress.Telemetry.CodeStartedAt)
 
-	r.keeps(t, lastSend(withCode(sentAt(2*time.Second), 500*time.Millisecond)))
 	r.jobs.set("job-1", ended(0), "done")
+	select {
+	case <-log.began:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the owner did not wait for the log")
+	}
+	r.keeps(t, lastSend(withCode(sentAt(2*time.Second), 500*time.Millisecond)))
 
 	told := r.next(t).Progress
 	require.NotNil(t, told, "the exit record waits for the log")
 	assert.Equal(t, mainStartedOnTheDB.Add(2*time.Second), told.Telemetry.RuntimeExitedAt)
 	slow.bucket.Unstall()
-	assert.NotNil(t, r.next(t).Exit)
+	exit := r.next(t).Exit
+	require.NotNil(t, exit)
+	assert.Len(t, exit.NodeTelemetry.Queries, 2)
 }
 
 // The worker keeps what a pod sends only for an attempt it follows. Any other
@@ -167,6 +188,61 @@ func TestASendIsKeptOnlyForAnAttemptTheWorkerFollows(t *testing.T) {
 	r.jobs.set("job-1", ended(0), "")
 	r.nextExit(t)
 	assert.False(t, r.owner.KeepTelemetry(firstPod, lastSend(sentAt(2*time.Second))), "its exit record is sealed")
+}
+
+// endsUpToTheSeal ends attempt a-1 as end shows, and returns once the owner seals
+// its exit record, which has the attempt's numbers by then. That call goes on once
+// the test closes release.
+func (r rig) endsUpToTheSeal(t *testing.T, end attempt.Observation) (release chan struct{}) {
+	t.Helper()
+	held, release := r.jobs.holdNextSeal()
+	r.jobs.set("job-1", end, "")
+	select {
+	case <-held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no one sealed the exit record")
+	}
+	return release
+}
+
+// A send can be on its way when its attempt ends. One that comes once the exit
+// record took the numbers would be in no record, so the pod gets no yes for it, and
+// execution-controller is told nothing the record does not have.
+func TestASendIsRefusedOnceTheExitRecordTookTheNumbers(t *testing.T) {
+	r, _ := runningOnMachine(t, attempts.Config{Check: time.Hour})
+	r.keeps(t, sentAt(time.Second))
+	release := r.endsUpToTheSeal(t, ended(137))
+
+	assert.False(t, r.owner.KeepTelemetry(firstPod, withCode(sentAt(2*time.Second), 1500*time.Millisecond)))
+	close(release)
+
+	exit := r.next(t).Exit
+	require.NotNil(t, exit, "nothing is told of a send that was refused")
+	assert.Len(t, exit.NodeTelemetry.Queries, 1)
+	assert.Zero(t, exit.Telemetry.CodeStartedAt)
+}
+
+// Sealing the exit record can fail, and the worker then makes the record again at a
+// later check. That one has what the pod sent until then.
+func TestASendCountsAgainOnceSealingTheExitRecordFailed(t *testing.T) {
+	r, _ := runningOnMachine(t, attempts.Config{Check: time.Hour})
+	r.jobs.failSealing(1000)
+	release := r.endsUpToTheSeal(t, ended(0))
+	last := lastSend(sentAt(2 * time.Second))
+	require.False(t, r.owner.KeepTelemetry(firstPod, last))
+	close(release)
+
+	kept := false
+	for deadline := time.Now().Add(5 * time.Second); !kept && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		kept = r.owner.KeepTelemetry(firstPod, last)
+	}
+	require.True(t, kept)
+	r.jobs.failSealing(0)
+	r.jobs.set("job-1", ended(0), "")
+
+	exit := r.nextExit(t)
+	assert.Len(t, exit.NodeTelemetry.Queries, 2)
+	assert.Equal(t, mainStartedOnTheDB.Add(2*time.Second), exit.Telemetry.RuntimeExitedAt)
 }
 
 // The exit record holds the attempt's moments and its final numbers, sealed on

@@ -134,7 +134,7 @@ func (i intake) Take(ctx context.Context, token string, read func() (telemetry.R
 		request, refusal = read()
 	}
 	if refusal == nil && !i.attempts.KeepTelemetry(sender, request) {
-		refusal = telemetry.Refuse(telemetry.ReasonNoLivePod, "the worker does not follow attempt %s", sender.Attempt)
+		refusal = telemetry.Refuse(telemetry.ReasonNoLivePod, "attempt %s ended, or the worker does not follow it", sender.Attempt)
 	}
 	if refusal != nil {
 		i.counts.TelemetryRefused(refusal.Reason)

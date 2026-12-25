@@ -61,12 +61,13 @@ func (o *Owner) observe(ctx context.Context, h *held, read func(ctx context.Cont
 }
 
 // KeepTelemetry implements ports.AttemptTelemetry: it keeps the request with the
-// attempt, for its exit record, and tells the moments in it (tellNews).
+// attempt, for its exit record, and tells the moments in it (tellNews). Once the
+// record took what the pod sent, it keeps nothing more: no record would have it.
 func (o *Owner) KeepTelemetry(from telemetry.Sender, request telemetry.Request) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	h := o.held[from.Job]
-	if h == nil || h.attempt != from.Attempt {
+	if h == nil || h.attempt != from.Attempt || h.sealing {
 		return false
 	}
 	if h.taken.Take(from.Pod, request) && request.Runtime != nil {

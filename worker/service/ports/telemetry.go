@@ -20,8 +20,8 @@ type NodeTelemetry interface {
 // (service/attempts).
 type AttemptTelemetry interface {
 	// KeepTelemetry keeps what request, which the pod from sent, tells of its
-	// attempt. It returns false when the worker follows no such attempt, as once
-	// the attempt's exit record is sealed.
+	// attempt. It returns false when no exit record would have it: the worker
+	// follows no such attempt, or the attempt's record has its numbers already.
 	KeepTelemetry(from telemetry.Sender, request telemetry.Request) bool
 }
 

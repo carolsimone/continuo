@@ -195,7 +195,7 @@ type Owner struct {
 
 // held is one attempt whose Job the worker follows. Owner.mu guards the
 // fields that change while the worker follows it: judged, deleted, deleting,
-// facts, told, taken, seenStarted and finishing.
+// facts, told, taken, seenStarted, finishing and sealing.
 type held struct {
 	name, attempt    string
 	run              string
@@ -237,6 +237,10 @@ type held struct {
 	// finishing is true while the attempt's log is delivered and its record
 	// sealed.
 	finishing bool
+	// sealing is true once the attempt's record has taken what the pod sent, so a
+	// later send would be in no record. When sealing fails it is false again: the
+	// next record takes what came until then.
+	sealing bool
 }
 
 // heldOf returns the attempt the worker follows for the Job j describes, which it
@@ -1036,9 +1040,9 @@ func (o *Owner) heldNames() []string {
 // it reads the Job live first and acts on what that read shows, since deleting
 // the Job and sealing the record cannot be undone, and the copy may lag
 // Kubernetes. Of an attempt it finishes, which can wait minutes for its log, it
-// only tells what its telemetry process sent since. periodic is true for the
-// check of every held attempt every Config.Check, and false for one a change of
-// the Job or its pod called for.
+// only tells what it took from its telemetry process since. periodic is true for
+// the check of every held attempt every Config.Check, and false for one a change
+// of the Job or its pod called for.
 func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 	o.mu.Lock()
 	h, ok := o.held[name]
@@ -1306,6 +1310,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	}
 	o.mu.Lock()
 	rec = rec.Measured(h.facts.telemetry, &h.taken, o.clock.Read())
+	h.sealing = true
 	o.mu.Unlock()
 	rec = rec.Bounded().Sealed()
 	job := ""
@@ -1314,7 +1319,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 			o.logger.Warn("Sealing the exit record on the Job failed; the attempt is finished again at the next check",
 				"job_name", h.name, "error", err)
 			o.mu.Lock()
-			h.finishing = false
+			h.finishing, h.sealing = false, false
 			o.mu.Unlock()
 			return
 		}

@@ -180,7 +180,7 @@ func TestASendOfAnAttemptTheWorkerDoesNotFollowIsRefused(t *testing.T) {
 	var a answer
 	require.Eventually(t, func() bool {
 		a = r.sendsAs(t, "job-2-x", nodetelemetry.PortMetricsPath, spent(time.Second, 100))
-		return a.body == "the worker does not follow attempt a-2\n"
+		return a.body == "attempt a-2 ended, or the worker does not follow it\n"
 	}, wait, 10*time.Millisecond, "the last answer: %+v", &a)
 
 	assert.Equal(t, http.StatusForbidden, a.status)
