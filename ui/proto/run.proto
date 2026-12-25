@@ -10,9 +10,10 @@ import "google/protobuf/timestamp.proto";
 // schedules that start them and the topology of the live release.
 //
 // Statuses travel as the lowercase strings of the run_status and task_status
-// vocabularies, an operation as a string of the operation vocabulary, and a
-// stage of an attempt and what is known of it as strings of the attempt_stage
-// and attempt_stage_state vocabularies, all declared in
+// vocabularies, an operation as a string of the operation vocabulary, a stage of
+// an attempt and what is known of it as strings of the attempt_stage and
+// attempt_stage_state vocabularies, and what became of an attempt's query list as
+// a string of the query_list_state vocabulary, all declared in
 // pkg/streams/contract.yaml.
 //
 // The tenant of a call is the one the caller's identity carries; no request
@@ -251,6 +252,18 @@ service RunService {
   // and is not a UUID).
   rpc ListRunAttempts(ListRunAttemptsRequest) returns (ListRunAttemptsResponse);
 
+  // ListAttemptQueries returns the query list of one attempt: its queries that
+  // ended, as its pod told them, never their text, or the slowest of them when
+  // they are more than a list holds, with how many they are in all and their
+  // totals per kind. A query that still waited for its answer when dbt exited is
+  // one of them, as a failed one. run-controller deletes a list after the days the
+  // install keeps query lists (the chart's nodeTelemetry.queryListDays); state
+  // says when there is no list, and why.
+  // Errors:
+  //   INVALID_ARGUMENT - task_id is empty or not a UUID, or attempt is negative.
+  //   NOT_FOUND        - the tenant has no such attempt.
+  rpc ListAttemptQueries(ListAttemptQueriesRequest) returns (ListAttemptQueriesResponse);
+
   // GetRunGraph returns a run's tasks as nodes and the dependencies among them
   // in the run's own release, with the promotion seq that release was live
   // under and the live one. Edges point from the dependent node to its
@@ -478,14 +491,15 @@ message TaskAttempt {
   // dependents_check is what the attempt's dependents check found in the warehouse;
   // unset when the attempt ran no dependents check.
   DependentsCheckFindings dependents_check = 16;
-  // telemetry is where the attempt's time went and where its pod ran; unset on
-  // an attempt run-controller refused, which was never dispatched.
+  // telemetry is what the attempt's node telemetry tells; unset on an attempt
+  // run-controller refused, which was never dispatched.
   AttemptTelemetry telemetry = 17;
 }
 
 // AttemptTelemetry is what the node telemetry of one attempt tells: its stages,
 // the moments they are worked out from that the attempt itself does not carry,
-// and where its pod ran. The stages are worked out each time they are read.
+// where its pod ran, what its main container used and its queries added up. The
+// stages are worked out each time they are read.
 message AttemptTelemetry {
   // stages are the parts of the attempt's time, in the order they happened, each
   // starting when the one before it ends. The last one is the stage the attempt
@@ -506,12 +520,53 @@ message AttemptTelemetry {
   google.protobuf.Timestamp end_recorded_at = 6;     // when run-controller recorded the attempt's end; unset until it ended
   string pod_name = 7;                               // the attempt's pod; empty until reported
   string machine_name = 8;                           // the machine the pod runs on; empty until reported
+  // The next three are moments the attempt's pod told; each is unset until
+  // reported, and stays unset when the pod did not tell it.
+  google.protobuf.Timestamp main_container_started_at = 9;  // when the pod's main container started; the attempt's started_at is the same moment in whole seconds, as Kubernetes tells it
+  google.protobuf.Timestamp code_started_at = 10;           // when the node's runtime handed over to the node's code
+  google.protobuf.Timestamp runtime_exited_at = 11;         // when the node's runtime exited
+  // cpu_time_milliseconds is the CPU time the main container used: one second on
+  // two cores is 2000. It is unset when it was not measured, and until the
+  // attempt's end is reported.
+  optional int64 cpu_time_milliseconds = 12;
+  // memory_peak_bytes is the most memory the main container used at once. It is
+  // unset when it was not measured, and until the attempt's end is reported.
+  optional int64 memory_peak_bytes = 13;
+  // query_totals are the attempt's queries that ended, as its pod told them, added
+  // up, one entry for each kind. ListAttemptQueries returns the queries.
+  repeated QueryTotals query_totals = 14;
+}
+
+// QueryTotals are all the queries of one kind, added up.
+message QueryTotals {
+  string kind = 1;          // the first SQL keyword of the queries, such as SELECT, or OTHER
+  int64 count = 2;
+  double milliseconds = 3;  // how long the node's runtime waited for their answers
+  optional int64 rows = 4;  // the rows the warehouse reported; unset when it reported none for any of them
+}
+
+// ListedQuery is one query of an attempt's query list. It never holds the
+// query's text.
+message ListedQuery {
+  int64 position = 1;                  // its place among all the queries of the attempt, from 1, in the order they were sent
+  string kind = 2;                     // its first SQL keyword, such as SELECT, or OTHER
+  string table = 3;                    // the table it is about; empty when the node's runtime does not name one
+  double sent_after_milliseconds = 4;  // how long after the start of the main container it was sent
+  double milliseconds = 5;             // how long the node's runtime waited for the answer
+  optional int64 rows = 6;             // the rows the warehouse reported; unset when it reported none
+  bool before_code_start = 7;          // it was sent before the node's code started
+  bool failed = 8;                     // it failed, or still waited for its answer when dbt exited
 }
 
 // AttemptStage is one part of an attempt's time, named after the system that
 // spent it.
 message AttemptStage {
-  string stage = 1;        // continuo_lease_wait | continuo_wait | kubernetes_wait | kubernetes_start | runtime | continuo_end
+  // stage is continuo_lease_wait | continuo_wait | kubernetes_wait |
+  // kubernetes_start | runtime_start | warehouse_time | runtime_work | runtime |
+  // continuo_end. runtime stands in place of the three before it while the
+  // attempt goes on, and when nobody told how the time of its runtime splits up.
+  // runtime_work is left out when the node's code never started.
+  string stage = 1;
   string state = 2;        // ended | current (the attempt is in it now) | unknown (continuo was not told when it started, when it ended or whether the attempt got to it)
   int64 milliseconds = 3;  // how long it lasted, or has lasted so far while it is current; 0 when unknown
 }
@@ -827,6 +882,20 @@ message ListRunAttemptsRequest {
 message ListRunAttemptsResponse {
   repeated TaskAttempt attempts = 1;
   int32 total_count = 2;   // attempts matching the filter, ignoring paging
+}
+
+message ListAttemptQueriesRequest {
+  string task_id = 1;      // Required
+  int32 attempt = 2;       // the 0-based attempt number
+}
+
+message ListAttemptQueriesResponse {
+  // state is what became of the query list: not_ended | no_breakdown | listed |
+  // lost | deleted. queries is empty in every state but listed.
+  string state = 1;
+  repeated ListedQuery queries = 2;  // in the order they were sent
+  int64 total_count = 3;             // how many queries totals counts: when they are more than the queries listed, those are the slowest
+  repeated QueryTotals totals = 4;   // the attempt's queries that ended, as its pod told them, listed or not, added up per kind
 }
 
 message RunGraphNode {

@@ -138,7 +138,10 @@ func (s *stubRunServer) PreviewSchedule(_ context.Context, _ *runv1.PreviewSched
 	return &runv1.PreviewScheduleResponse{CronWords: s.previewMsg}, nil
 }
 
-const integRunID = "11111111-1111-4111-8111-111111111111"
+const (
+	integRunID  = "11111111-1111-4111-8111-111111111111"
+	integTaskID = "33333333-3333-4333-8333-333333333333"
+)
 
 func (s *stubRunServer) GetRun(_ context.Context, req *runv1.GetRunRequest) (*runv1.RunResponse, error) {
 	if req.GetRunId() != integRunID {
@@ -164,6 +167,17 @@ func (s *stubRunServer) ListRunAttempts(context.Context, *runv1.ListRunAttemptsR
 				WholeMilliseconds: 9350, PodName: "orders-x7k2m", MachineName: "machine-1",
 			}},
 	}}, nil
+}
+
+func (s *stubRunServer) ListAttemptQueries(_ context.Context, req *runv1.ListAttemptQueriesRequest) (*runv1.ListAttemptQueriesResponse, error) {
+	if req.GetTaskId() != integTaskID || req.GetAttempt() != 1 {
+		return nil, status.Error(codes.NotFound, "attempt not found")
+	}
+	return &runv1.ListAttemptQueriesResponse{
+		State: "listed", TotalCount: 1,
+		Queries: []*runv1.ListedQuery{{Position: 1, Kind: "CREATE", Table: "raw.orders", SentAfterMilliseconds: 9125, Milliseconds: 16000}},
+		Totals:  []*runv1.QueryTotals{{Kind: "CREATE", Count: 1, Milliseconds: 16000}},
+	}, nil
 }
 
 // serveRun serves srv on a loopback port and returns its address.
@@ -477,6 +491,17 @@ func TestCLI_RunAttemptsAgainstInProcessServer(t *testing.T) {
 	require.Len(t, payload.Attempts, 1)
 	assert.JSONEq(t, `{"stages":[{"stage":"continuo_wait","state":"ended","milliseconds":120},{"stage":"kubernetes_wait","state":"unknown"}],
 		"whole_milliseconds":9350,"pod_name":"orders-x7k2m","machine_name":"machine-1"}`, string(payload.Attempts[0].Telemetry))
+}
+
+func TestCLI_RunQueriesAgainstInProcessServer(t *testing.T) {
+	endpoint := serveRun(t, &stubRunServer{})
+
+	out, err := cliCommand(endpoint, "run", "queries", integTaskID, "1").Output()
+	require.NoError(t, err)
+
+	assert.JSONEq(t, `{"state":"listed",
+		"queries":[{"position":1,"kind":"CREATE","table":"raw.orders","sent_after_milliseconds":9125,"milliseconds":16000,"before_code_start":false,"failed":false}],
+		"total_count":1,"totals":[{"kind":"CREATE","count":1,"milliseconds":16000}]}`, string(out))
 }
 
 func TestCLI_RunShowOfAnUnknownRunExitsNotFound(t *testing.T) {

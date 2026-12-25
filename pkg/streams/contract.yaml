@@ -978,8 +978,10 @@ vocabularies:
     const: AttemptStage
     description: >-
       The stages of an attempt: where its time went, each named after the system
-      that spent it. run-controller works them out from the attempt's moments, and
-      RunService returns them in this order.
+      that spent it. run-controller works them out from the attempt's moments and
+      the split of its runtime, and RunService returns them in this order. The time
+      of the node's runtime is either split into runtime_start, warehouse_time and
+      runtime_work, or one stage, runtime.
     values:
       - value: continuo_lease_wait
         const: ContinuoLeaseWait
@@ -993,12 +995,21 @@ vocabularies:
       - value: kubernetes_start
         const: KubernetesStart
         description: from the moment the attempt's pod has a machine until its main container starts, the image downloads and the init steps included.
+      - value: runtime_start
+        const: RuntimeStart
+        description: from the start of the main container until the node's code starts, outside the queries the runtime sends before that, which are warehouse time.
+      - value: warehouse_time
+        const: WarehouseTime
+        description: the time the node's runtime waited for the warehouse, from sending each query until its answer was back. The runtime's own queries count too, and time that several share counts once.
+      - value: runtime_work
+        const: RuntimeWork
+        description: from the start of the node's code until the runtime exits, outside its queries. An attempt whose code never started has no such stage.
       - value: runtime
         const: Runtime
-        description: from the start of the main container until it ends, as one part with no breakdown, because how much of it was runtime start, warehouse time and runtime work is not known.
+        description: from the start of the main container until the runtime exits, as one part with no breakdown. It stands in place of the three stages before it while the attempt goes on, and when nobody told how the time splits up.
       - value: continuo_end
         const: ContinuoEnd
-        description: from the end of the main container until run-controller has recorded the attempt's end.
+        description: from the moment the node's runtime exits until run-controller has recorded the attempt's end.
 
   - name: attempt_stage_state
     const: AttemptStageState
@@ -1014,6 +1025,28 @@ vocabularies:
       - value: unknown
         const: Unknown
         description: the stage has no length, because continuo was not told when it started, when it ended or whether the attempt got to it.
+
+  - name: query_list_state
+    const: QueryListState
+    description: >-
+      What became of the query list of an attempt: the queries its node's runtime
+      sent, the slowest ones when they are many. RunService returns it with the list.
+    values:
+      - value: not_ended
+        const: NotEnded
+        description: the attempt goes on, and its queries are told with its end.
+      - value: no_breakdown
+        const: NoBreakdown
+        description: the attempt ended and nobody told how the time of its runtime splits up, so nothing is known of its queries. An attempt that never got to its runtime is one too.
+      - value: listed
+        const: Listed
+        description: the list is there. It is empty when the attempt sent no query, or ended before it told of one.
+      - value: lost
+        const: Lost
+        description: the attempt sent queries, but no report brought their list, because a restart of the worker may have lost some of them or because the end was told a second time, which leaves the list out. Only the totals are known.
+      - value: deleted
+        const: Deleted
+        description: the list was older than the install keeps query lists and was deleted. The totals of the queries stay.
 
   - name: failure_class
     const: FailureClass

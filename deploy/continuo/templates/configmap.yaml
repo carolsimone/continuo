@@ -58,6 +58,7 @@ data:
   JOB_SERVICE_ACCOUNT: {{ (include "continuo.worker.jobServiceAccount" . | fromJson).name | quote }}
   TASK_MAX_RETRIES: {{ include "continuo.runs.taskMaxRetries" . | quote }}
   TASK_TIMEOUT_SECONDS: {{ include "continuo.runs.taskTimeoutSeconds" . | quote }}
+  NODE_TELEMETRY_QUERY_LIST_DAYS: {{ include "continuo.nodeTelemetry.queryListDays" . | quote }}
   CATALOG_BACKUP_ENABLED: {{ include "continuo.catalog.backup.enabled" . | quote }}
   {{- /* The continuo release of this chart. execution-controller takes a worker
          of its own minor version or the one before it, and the worker names

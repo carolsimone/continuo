@@ -46,15 +46,20 @@ func BenchmarkListNodeTasks(b *testing.B) {
 }
 
 // storeAttemptTelemetry stores what every attempt of tenant keeps of its node
-// telemetry, as an attempt that ran keeps it, and analyzes the table.
+// telemetry but its query list, as an attempt that ran keeps it, and analyzes the
+// table.
 func storeAttemptTelemetry(b *testing.B, db *sqlx.DB, tenant string) {
 	b.Helper()
 	ctx := context.Background()
 	_, err := db.ExecContext(ctx, `
-		INSERT INTO attempt_telemetry (tenant_id, task_id, attempt, task_ready_at, job_created_at, pod_has_machine_at, pod_name, machine_name)
+		INSERT INTO attempt_telemetry (tenant_id, task_id, attempt, task_ready_at, job_created_at, pod_has_machine_at, pod_name, machine_name,
+		                               main_container_started_at, code_started_at, runtime_exited_at, cpu_time_seconds, memory_peak_bytes,
+		                               runtime_start_seconds, warehouse_time_seconds, runtime_work_seconds, query_totals)
 		SELECT tenant_id, task_id, attempt, CASE WHEN attempt = 0 THEN dispatched_at END,
 		       dispatched_at + interval '300 milliseconds', dispatched_at + interval '700 milliseconds',
-		       job_name || '-x7k2p', 'machine-' || (hashtext(task_id::text) & 7)
+		       job_name || '-x7k2p', 'machine-' || (hashtext(task_id::text) & 7),
+		       started_at, started_at + interval '2 seconds', finished_at, 6.4, 419430400, 1.8, 2.4, 0.8,
+		       '[{"kind":"SELECT","count":8,"time_seconds":1.9,"rows":40},{"kind":"INSERT","count":1,"time_seconds":0.5,"rows":1200}]'
 		FROM task_attempts WHERE tenant_id = $1`, tenant)
 	require.NoError(b, err)
 	_, err = db.ExecContext(ctx, `VACUUM ANALYZE attempt_telemetry`)

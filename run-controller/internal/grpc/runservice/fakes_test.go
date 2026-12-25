@@ -14,6 +14,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/projection"
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
+	"github.com/carolsimone/continuo/run-controller/domain/repository/repositorytest"
 	"github.com/carolsimone/continuo/run-controller/domain/schedule"
 	"github.com/carolsimone/continuo/run-controller/domain/seeds"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
@@ -44,6 +45,8 @@ type fakeStore struct {
 	drifts    map[string][]projection.ActiveRunDrift
 	latest    map[string]int64
 	completed map[string][]projection.RunSummary
+	// queryLists are the attempts of tenantA with their query lists.
+	queryLists *repositorytest.FakeAttempts
 	// releaseRuns are the runs of every release, by tenant.
 	releaseRuns map[string][]projection.RunSummary
 	// outages are the open view outages by tenant and node key.
@@ -107,6 +110,7 @@ func newStore() *fakeStore {
 		latest:    map[string]int64{},
 		completed: map[string][]projection.RunSummary{},
 
+		queryLists:  &repositorytest.FakeAttempts{TenantID: tenantA},
 		releaseRuns: map[string][]projection.RunSummary{},
 		outages:     map[string]map[topology.NodeKey]seeds.ViewOutage{},
 
@@ -208,6 +212,18 @@ func (f fakeAttempts) ListRunAttempts(_ context.Context, tenantID string, runID 
 		}
 	}
 	return matching, len(matching), nil
+}
+
+// fakeQueryLists reads the query lists of the store.
+type fakeQueryLists struct{ *fakeStore }
+
+var _ repository.QueryListReader = fakeQueryLists{}
+
+func (f fakeQueryLists) GetAttemptQueries(ctx context.Context, tenantID string, taskID uuid.UUID, attempt int32) (projection.AttemptQueries, error) {
+	if f.failWith != nil {
+		return projection.AttemptQueries{}, f.failWith
+	}
+	return f.queryLists.GetAttemptQueries(ctx, tenantID, taskID, attempt)
 }
 
 type fakeRunReads struct{ *fakeStore }
@@ -408,6 +424,7 @@ func readsOf(store *fakeStore) runservice.Reads {
 	return runservice.Reads{
 		Runs:     runreads.NewRunDetails(fakeRunDetails{store}, fakeTaskDetails{store}),
 		Attempts: runreads.NewAttempts(fakeAttempts{store}, storeClock{store}),
+		Queries:  runreads.NewQueryLists(fakeQueryLists{store}),
 		Nodes:    runreads.NewNodes(fakeNodes{store}, fakeOutages{store}, 30*time.Minute, storeClock{store}),
 		Graphs:   runreads.New(fakeRunReads{store}),
 

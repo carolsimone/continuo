@@ -64,6 +64,9 @@ type UnitOfWork interface {
 	// have not ended, and the failure text of its attempts, read and removed
 	// inside the transaction.
 	FailureTexts() repository.FailureTextRepository
+	// QueryLists serves the deletion of the old query lists of every tenant's
+	// attempts.
+	QueryLists() repository.QueryListRepository
 
 	Begin(ctx context.Context) error
 	Commit() error

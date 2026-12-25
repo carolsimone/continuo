@@ -101,6 +101,12 @@ func TestAttempt_ApplyAddsToTheNodeTelemetryItKeeps(t *testing.T) {
 		return &at
 	}
 	first, second, machine := "orders-a", "orders-b", "machine-1"
+	cpu, start, warehouse, work := 6*time.Second, 5*time.Second, 11*time.Second, time.Second
+	measured := model.NodeTelemetry{
+		CPUTime: &cpu, RuntimeStart: &start, WarehouseTime: &warehouse, RuntimeWork: &work,
+		QueryTotals: []model.QueryTotals{{Kind: "SELECT", Count: 1, Time: warehouse}},
+		Queries:     []model.ListedQuery{{Position: 1, Kind: "SELECT", SentAfter: start, Time: warehouse}},
+	}
 	for _, tc := range []struct {
 		name   string
 		kept   AttemptTelemetry
@@ -148,6 +154,24 @@ func TestAttempt_ApplyAddsToTheNodeTelemetryItKeeps(t *testing.T) {
 			AttemptTelemetry{PodHasMachineAt: after(6), PodName: second, MachineName: machine},
 			AttemptReport{JobCreatedAt: after(1), PodName: &first},
 			AttemptTelemetry{JobCreatedAt: after(1), PodHasMachineAt: after(6), PodName: second, MachineName: machine},
+		},
+		{
+			"the pod's own moments",
+			AttemptTelemetry{TaskReadyAt: &ready},
+			AttemptReport{MainContainerStartedAt: after(3), CodeStartedAt: after(8), RuntimeExitedAt: after(20)},
+			AttemptTelemetry{TaskReadyAt: &ready, MainContainerStartedAt: after(3), CodeStartedAt: after(8), RuntimeExitedAt: after(20)},
+		},
+		{
+			"none of the pod's moments again once it is known",
+			AttemptTelemetry{MainContainerStartedAt: after(3), CodeStartedAt: after(8)},
+			AttemptReport{MainContainerStartedAt: after(4), CodeStartedAt: after(9), RuntimeExitedAt: after(20)},
+			AttemptTelemetry{MainContainerStartedAt: after(3), CodeStartedAt: after(8), RuntimeExitedAt: after(20)},
+		},
+		{
+			"the numbers the report of its end carries",
+			AttemptTelemetry{TaskReadyAt: &ready},
+			AttemptReport{NodeTelemetry: &measured},
+			AttemptTelemetry{TaskReadyAt: &ready, Measured: measured},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

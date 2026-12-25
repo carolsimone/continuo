@@ -136,7 +136,7 @@ describe('RunNodeTable', () => {
     const block = container.querySelector('.run-attempts') as HTMLElement;
     expect(block.closest('td')?.getAttribute('colspan')).toBe('8');
     const headers = within(block).getAllByRole('columnheader').map((th) => th.textContent);
-    expect(headers).toEqual(['#', 'Status', 'Class · reason', 'Time', 'continuo', 'Kubernetes', 'runtime (no breakdown)', 'Log']);
+    expect(headers).toEqual(['#', 'Status', 'Class · reason', 'Time', 'continuo', 'Kubernetes', 'runtime', 'Log']);
 
     const [first, second] = Array.from(block.querySelectorAll('.attempt-row'));
     expect(cellsOf(first)).toEqual([
@@ -318,9 +318,9 @@ describe('RunNodeTable', () => {
       return names;
     };
     expect(legend([attempt('ok_node', 0, { telemetry: EVERY_STAGE_KNOWN })]))
-      .toEqual(['continuo', 'Kubernetes', 'runtime (no breakdown)']);
+      .toEqual(['continuo', 'Kubernetes', 'runtime']);
     expect(legend([attempt('ok_node', 0, { telemetry: CONTINUO_LEASE_WAIT_UNKNOWN })]))
-      .toEqual(['continuo', 'Kubernetes', 'runtime (no breakdown)', 'unknown']);
+      .toEqual(['continuo', 'Kubernetes', 'runtime', 'unknown']);
     expect(legend([])).toEqual([]);
   });
 

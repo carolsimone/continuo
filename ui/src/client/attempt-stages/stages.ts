@@ -116,8 +116,8 @@ export interface BarPart {
 // when it is unknown: it lies before the whole time, so it has no length there. When
 // the unknown stages are not all next to each other, nobody told how much of the
 // unknown time each part took: every part is drawn as long as the others and its
-// text gives no number.
-export function stageParts({ stages, whole_milliseconds }: AttemptTelemetry): BarPart[] {
+// text gives no number. live tells that the attempt goes on.
+export function stageParts({ stages, whole_milliseconds }: AttemptTelemetry, live: boolean): BarPart[] {
   const runs: StageTime[][] = [];
   for (const s of stages) {
     const last = runs[runs.length - 1];
@@ -132,7 +132,7 @@ export function stageParts({ stages, whole_milliseconds }: AttemptTelemetry): Ba
       return {
         system: systemOf(first.stage),
         milliseconds: first.milliseconds,
-        text: stageText(first),
+        text: stageText(first, live),
         current: first.state === 'current',
       };
     }
@@ -140,7 +140,7 @@ export function stageParts({ stages, whole_milliseconds }: AttemptTelemetry): Ba
     return {
       system: 'unknown',
       milliseconds: isUnknownInside(first) ? eachUnknown : 0,
-      text: `${inWords(run.map(s => withNoBreakdownMark(stageLabel(s.stage))))} unknown${together}`,
+      text: `${inWords(run.map(s => stageName(s, live)))} unknown${together}`,
       current: false,
     };
   });
@@ -153,7 +153,7 @@ export function systemParts(split: TimeSplit, currentStage: string | null): BarP
   const { systems, unknown } = split;
   const parts = SYSTEMS.filter(s => systems[s].milliseconds !== null || systems[s].unknown).map((system): BarPart => {
     const current = currentStage !== null && systemOf(currentStage) === system;
-    const text = `${withNoBreakdownMark(system)} ${systemTimeText(systems[system])}${current ? ' so far' : ''}`;
+    const text = `${system} ${systemTimeText(systems[system])}${current ? ' so far' : ''}`;
     return { system, milliseconds: systems[system].milliseconds ?? 0, text, current };
   });
   if (hasUnknown(split)) {
@@ -169,11 +169,12 @@ export function currentStageOf(attempt: TaskAttempt | undefined): string | null 
   return attempt?.telemetry?.stages.find(s => s.state === 'current')?.stage ?? null;
 }
 
-// withNoBreakdownMark is the name of a system or a stage as it reads where its time
-// stands, known or not. The runtime's gets the mark "no breakdown": its start, its
-// queries and its work are one part, as run-controller tells no moment between them.
-export function withNoBreakdownMark(name: string): string {
-  return name === 'runtime' ? 'runtime (no breakdown)' : name;
+// stageName is a stage's name as it reads where its time stands, known or not. A runtime
+// that is one part gets the mark "no breakdown" once its attempt has ended: nobody told
+// how long its start, its queries and its work took. While the attempt goes on (live) it
+// has no mark, also when it has exited: its split comes with the end of the attempt.
+export function stageName({ stage }: StageTime, live: boolean): string {
+  return `${stageLabel(stage)}${stage === 'runtime' && !live ? ' (no breakdown)' : ''}`;
 }
 
 // stageTimeText writes how long a stage took: "unknown" when nobody told, and
@@ -184,8 +185,8 @@ export function stageTimeText({ state, milliseconds }: StageTime): string {
 }
 
 // stageText writes a stage's name and its time: "Kubernetes start 2.980s".
-export function stageText(s: StageTime): string {
-  return `${withNoBreakdownMark(stageLabel(s.stage))} ${stageTimeText(s)}`;
+export function stageText(s: StageTime, live: boolean): string {
+  return `${stageName(s, live)} ${stageTimeText(s)}`;
 }
 
 // wholeTimeText writes the whole time of the attempts split adds up: "so far" while

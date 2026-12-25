@@ -184,8 +184,9 @@ func TestListRunAttempts_MapsEveryField(t *testing.T) {
 }
 
 // Every attempt comes with its stages, worked out at the time it is read, the
-// moments they come from and where its pod ran. An attempt that was refused has
-// none of it.
+// moments they come from, where its pod ran, what its main container used and its
+// queries added up. A number that was not measured is unset, never 0. An attempt
+// that was refused has none of it.
 func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 	after := func(ms int) *time.Time { return ptr(base.Add(time.Duration(ms) * time.Millisecond)) }
 	stamp := func(ms int) *timestamppb.Timestamp { return timestamppb.New(*after(ms)) }
@@ -197,6 +198,22 @@ func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 			Status: "failed", DispatchedAt: *after(1500), StartedAt: after(4000), FinishedAt: after(9000), EndRecordedAt: after(9350),
 			Telemetry: &run.AttemptTelemetry{TaskReadyAt: after(0), JobCreatedAt: after(1620), PodHasMachineAt: after(2020),
 				PodName: "orders-x7k2m", MachineName: "machine-1"},
+		},
+		"measured": {
+			Attempt: 2, Status: "succeeded", DispatchedAt: base, StartedAt: after(2000), FinishedAt: after(32000), EndRecordedAt: after(32100),
+			Telemetry: &run.AttemptTelemetry{
+				JobCreatedAt: after(100), PodHasMachineAt: after(500),
+				MainContainerStartedAt: after(2318), CodeStartedAt: after(10655), RuntimeExitedAt: after(29902),
+				PodName: "orders-r2-k5m1p", MachineName: "machine-1",
+				Measured: model.NodeTelemetry{
+					CPUTime: ptr(6412 * time.Millisecond), MemoryPeakBytes: ptr(int64(412876800)),
+					RuntimeStart: ptr(8086 * time.Millisecond), WarehouseTime: ptr(16300 * time.Millisecond), RuntimeWork: ptr(3197 * time.Millisecond),
+					QueryTotals: []model.QueryTotals{
+						{Kind: "SELECT", Count: 2, Time: 300512 * time.Microsecond, Rows: ptr(int64(14))},
+						{Kind: "CREATE", Count: 1, Time: 16 * time.Second},
+					},
+				},
+			},
 		},
 		"running": {
 			Attempt: 1, Status: "running", DispatchedAt: *after(9350), StartedAt: after(12000),
@@ -227,6 +244,26 @@ func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 			WholeMilliseconds: 9350,
 			TaskReadyAt:       stamp(0), JobCreatedAt: stamp(1620), PodHasMachineAt: stamp(2020), EndRecordedAt: stamp(9350),
 			PodName: "orders-x7k2m", MachineName: "machine-1",
+		},
+		"measured": {
+			Stages: []*runv1.AttemptStage{
+				{Stage: "continuo_wait", State: "ended", Milliseconds: 100},
+				{Stage: "kubernetes_wait", State: "ended", Milliseconds: 400},
+				{Stage: "kubernetes_start", State: "ended", Milliseconds: 1818},
+				{Stage: "runtime_start", State: "ended", Milliseconds: 8086},
+				{Stage: "warehouse_time", State: "ended", Milliseconds: 16300},
+				{Stage: "runtime_work", State: "ended", Milliseconds: 3198},
+				{Stage: "continuo_end", State: "ended", Milliseconds: 2198},
+			},
+			WholeMilliseconds: 32100,
+			JobCreatedAt:      stamp(100), PodHasMachineAt: stamp(500), EndRecordedAt: stamp(32100),
+			MainContainerStartedAt: stamp(2318), CodeStartedAt: stamp(10655), RuntimeExitedAt: stamp(29902),
+			PodName: "orders-r2-k5m1p", MachineName: "machine-1",
+			CpuTimeMilliseconds: ptr(int64(6412)), MemoryPeakBytes: ptr(int64(412876800)),
+			QueryTotals: []*runv1.QueryTotals{
+				{Kind: "SELECT", Count: 2, Milliseconds: 300.512, Rows: ptr(int64(14))},
+				{Kind: "CREATE", Count: 1, Milliseconds: 16000},
+			},
 		},
 		"running": {
 			Stages: []*runv1.AttemptStage{
@@ -880,6 +917,10 @@ func TestRunReads_ARequestWithoutATenantIsInternal(t *testing.T) {
 		"GetRun":          func() error { _, err := srv.GetRun(ctx, &runv1.GetRunRequest{RunId: id}); return err },
 		"ListTasks":       func() error { _, err := srv.ListTasks(ctx, &runv1.ListTasksRequest{RunId: id}); return err },
 		"ListRunAttempts": func() error { _, err := srv.ListRunAttempts(ctx, &runv1.ListRunAttemptsRequest{RunId: id}); return err },
+		"ListAttemptQueries": func() error {
+			_, err := srv.ListAttemptQueries(ctx, &runv1.ListAttemptQueriesRequest{TaskId: id})
+			return err
+		},
 		"ListNodeTasks": func() error {
 			_, err := srv.ListNodeTasks(ctx, &runv1.ListNodeTasksRequest{ProjectName: "a", SchemaName: "b", TableName: "c"})
 			return err
@@ -915,6 +956,10 @@ func TestRunReads_AFailingReadIsInternal(t *testing.T) {
 		"GetRun":          func() error { _, err := srv.GetRun(ctx, &runv1.GetRunRequest{RunId: id}); return err },
 		"ListTasks":       func() error { _, err := srv.ListTasks(ctx, &runv1.ListTasksRequest{RunId: id}); return err },
 		"ListRunAttempts": func() error { _, err := srv.ListRunAttempts(ctx, &runv1.ListRunAttemptsRequest{RunId: id}); return err },
+		"ListAttemptQueries": func() error {
+			_, err := srv.ListAttemptQueries(ctx, &runv1.ListAttemptQueriesRequest{TaskId: id})
+			return err
+		},
 		"ListNodeTasks": func() error {
 			_, err := srv.ListNodeTasks(ctx, &runv1.ListNodeTasksRequest{ProjectName: "a", SchemaName: "b", TableName: "c"})
 			return err

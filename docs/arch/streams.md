@@ -489,17 +489,26 @@ Three more vocabularies describe runs and travel as strings on
   The
   TypeScript bindings expose `OPERATIONS` and `SINGLE_NODE_ONLY_OPERATIONS`.
 
-Two vocabularies name where the time of an attempt went and travel as strings on
-`ListRunAttempts` and `ListNodeTasks` of `run.v1.RunService`, not on a stream:
+Three vocabularies name where the time of an attempt went and what became of its
+query list, and travel as strings on `run.v1.RunService`, not on a stream:
 
 - **`attempt_stage`** (`model.AttemptStage`) — the stages of an attempt, in the
   order they happen: `continuo_lease_wait`, `continuo_wait`,
-  `kubernetes_wait`, `kubernetes_start`, `runtime` and `continuo_end`.
+  `kubernetes_wait`, `kubernetes_start`, `runtime_start`, `warehouse_time`,
+  `runtime_work`, `runtime` and `continuo_end`.
+  `runtime` stands in the place of the three before it while the attempt goes on,
+  and when nobody told how the time of its runtime splits up.
   "The stages of an attempt" in `components/run-controller.md` says when each
   starts and ends.
+  `ListRunAttempts` and `ListNodeTasks` carry it, with the next one.
 - **`attempt_stage_state`** (`model.AttemptStageState`) — what is known of the
   length of a stage: `ended`, `current` (the attempt is in it now) or `unknown`
   (when it started, when it ended or whether the attempt got to it was not told).
+- **`query_list_state`** (`model.QueryListState`) — what became of the query list
+  of an attempt, which `ListAttemptQueries` returns: `not_ended`, `no_breakdown`,
+  `listed`, `lost` or `deleted`.
+  "The query list of an attempt" in `components/run-controller.md` says what each
+  means.
 
 The graph-node vocabularies are `node_type` (`model.NodeType`: `dbt-model`,
 `dbt-seed`, `dbt-snapshot`, `python-node`, `python-csv`, `python-api`,
@@ -1534,7 +1543,7 @@ Warehouse time is all the time in which at least one query waited for the
 warehouse; runtime start is what is left of the time until the node's code
 started, and runtime work what is left of the time after that.
 `query_totals` has one `{kind, count, time_seconds, rows}` for each kind of query,
-over all of the attempt's queries.
+over the attempt's queries that ended, as its pod told them.
 `queries` is the query list, at most the 300 slowest queries that fit the exit
 record ("Telemetry port" in `components/worker.md`), in the order the node sent
 them: each `{position, kind, table, sent_after_seconds, time_seconds, rows,
@@ -1550,9 +1559,9 @@ A reader goes by the split: without it, a `code_started_at` that an earlier repo
 told is still there and divides nothing.
 The answer to a repeated dispatch or a cancel tells the last report again without
 its `queries`, since an attempt's row keeps no list a report told.
-`run-controller` reads the three moments and `node_telemetry` and copies none of
-them to a row of the run: only its copy of the message holds them
-(`message_processing`).
+`run-controller` stores the three moments and the numbers of `node_telemetry` with
+the attempt (`attempt_telemetry`), and `queries` in rows of their own
+(`attempt_queries`), which it deletes after the days the install keeps query lists.
 The times come from several clocks.
 People read them, as an attempt's stages or a node's usual duration, and nothing
 is decided by comparing two of them.

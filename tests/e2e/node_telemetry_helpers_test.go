@@ -3,12 +3,14 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,8 +22,9 @@ import (
 // the split of its runtime, which adds up to the time between the first and the
 // last of those moments; and every query it sent. One of them is the INSERT that
 // loaded rows rows into the node's table. The list names that table as table,
-// which is empty for a dbt node, because dbt's log names no table.
-func verifyNodeTelemetry(t *testing.T, ctx context.Context, reports *streamTap, runID uuid.UUID, table string, rows int64) {
+// which is empty for a dbt node, because dbt's log names no table. run-controller
+// returns the same list for the attempt.
+func verifyNodeTelemetry(t *testing.T, ctx context.Context, clients *testClients, reports *streamTap, runID uuid.UUID, table string, rows int64) {
 	t.Helper()
 
 	final := waitForReport(t, ctx, reports, runID, model.AttemptStatusSucceeded)
@@ -76,6 +79,21 @@ func verifyNodeTelemetry(t *testing.T, ctx context.Context, reports *streamTap, 
 	require.NotNil(t, loads[0].Rows, "the warehouse reported the INSERT's rows")
 	assert.Equal(t, rows, *loads[0].Rows, "the rows the INSERT wrote")
 	assert.False(t, loads[0].Failed, "the INSERT succeeded")
+
+	stored, err := clients.runClient.ListAttemptQueries(ctx, &runv1.ListAttemptQueriesRequest{TaskId: final.TaskID, Attempt: final.Attempt})
+	require.NoError(t, err, "read the attempt's query list from run-controller")
+	assert.Equal(t, string(model.QueryListStateListed), stored.GetState())
+	assert.Equal(t, sent, stored.GetTotalCount(), "how many queries the attempt sent")
+	microseconds := func(ms float64) time.Duration { return time.Duration(math.Round(ms*1000)) * time.Microsecond }
+	var listed []model.ListedQuery
+	for _, q := range stored.GetQueries() {
+		listed = append(listed, model.ListedQuery{
+			Position: q.GetPosition(), Kind: q.GetKind(), Table: q.GetTable(),
+			SentAfter: microseconds(q.GetSentAfterMilliseconds()), Time: microseconds(q.GetMilliseconds()),
+			Rows: q.Rows, BeforeCodeStart: q.GetBeforeCodeStart(), Failed: q.GetFailed(),
+		})
+	}
+	assert.Equal(t, node.ToDomain().Queries, listed, "run-controller returns the query list the report carried")
 
 	t.Logf("✅ run %s's final report carries its pod's moments, its split of %.3f s and its %d queries", runID, split, sent)
 }

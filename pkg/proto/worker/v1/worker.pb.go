@@ -2577,7 +2577,7 @@ type NodeTelemetry struct {
 	RuntimeStart  *durationpb.Duration `protobuf:"bytes,3,opt,name=runtime_start,json=runtimeStart,proto3" json:"runtime_start,omitempty"`
 	WarehouseTime *durationpb.Duration `protobuf:"bytes,4,opt,name=warehouse_time,json=warehouseTime,proto3" json:"warehouse_time,omitempty"`
 	RuntimeWork   *durationpb.Duration `protobuf:"bytes,5,opt,name=runtime_work,json=runtimeWork,proto3" json:"runtime_work,omitempty"`
-	// Every query of the attempt, one entry for each kind.
+	// The attempt's queries that ended, as its pod told them, one entry for each kind.
 	QueryTotals []*QueryTotals `protobuf:"bytes,6,rep,name=query_totals,json=queryTotals,proto3" json:"query_totals,omitempty"`
 	// The attempt's query list, in the order the queries were sent: its slowest
 	// ones when it has more than the exit record carries, so query_totals say how

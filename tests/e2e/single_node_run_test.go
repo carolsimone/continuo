@@ -98,7 +98,7 @@ func TestSingleNodeRunLatest(t *testing.T) {
 	verifyAttemptStages(t, ctx, clients, runID, targetProject+"/"+targetSchema+"/"+targetTable)
 	var rows int64
 	require.NoError(t, clients.dbtDB.GetContext(ctx, &rows, `SELECT count(*) FROM e2e_schema.seed_table_1`))
-	verifyNodeTelemetry(t, ctx, reports, runID, "", rows)
+	verifyNodeTelemetry(t, ctx, clients, reports, runID, "", rows)
 
 	// Assert exactly one task was dispatched.
 	t.Log("Verifying tasks has exactly 1 row...")

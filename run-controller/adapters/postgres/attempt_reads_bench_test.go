@@ -18,7 +18,8 @@ import (
 
 // BenchmarkListRunAttempts measures the largest page of a run's attempts, as
 // the run page, `continuo run attempts` and the chat read it: the first and
-// the last page of a run with 2,000 attempts, each reported to its end.
+// the last page of a run with 2,000 attempts, each reported to its end by a node
+// that sent 10 queries.
 //
 //	go test -tags integration -run '^$' -bench ListRunAttempts -benchtime 200x ./adapters/postgres/
 func BenchmarkListRunAttempts(b *testing.B) {
@@ -72,7 +73,7 @@ func endEveryAttempt(tb testing.TB, db *sqlx.DB, tenant string, r *run.Run) {
 	_, err = tasks.MarkDispatched(ctx, ids, now)
 	require.NoError(tb, err)
 	require.NoError(tb, tasks.AddAttempts(ctx, undispatched))
-	reports := reportsOfOneAttempt()
+	reports := reportsOfOneAttempt(measuredWith(10))
 	for _, t := range all {
 		a, found, err := tasks.LoadAttempt(ctx, t.TaskID, 0)
 		require.NoError(tb, err)
@@ -81,6 +82,6 @@ func endEveryAttempt(tb testing.TB, db *sqlx.DB, tenant string, r *run.Run) {
 		require.NoError(tb, tasks.SaveAttempt(ctx, a, now))
 	}
 	require.NoError(tb, u.Commit())
-	_, err = db.Exec(`ANALYZE runs, tasks, task_attempts, attempt_telemetry`)
+	_, err = db.Exec(`ANALYZE runs, tasks, task_attempts, attempt_telemetry, attempt_queries`)
 	require.NoError(tb, err)
 }

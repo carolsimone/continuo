@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -18,9 +19,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// releaseShape is a synthetic release: levels of dbt models named nKK_IIII, each reading fanIn nodes of
-// the level above. With failRoot, level 0 is the single node fail_root. With
-// tests, every node has one data test.
+// releaseShape is a synthetic release: levels of dbt models named
+// n<level>_<index>, each reading fanIn nodes of the level above. The level is
+// padded with zeros, so the names sort in level order. With failRoot, level 0 is
+// the single node fail_root. With tests, every node has one data test.
 type releaseShape struct {
 	name     string
 	nodes    int
@@ -54,6 +56,7 @@ func (s releaseShape) levelSizes() []int {
 // release builds the shape as release releaseID of tenant.
 func (s releaseShape) release(tb testing.TB, tenant, releaseID string) topology.Release {
 	tb.Helper()
+	digits := max(2, len(strconv.Itoa(s.levels-1)))
 	var names [][]string
 	for level, size := range s.levelSizes() {
 		row := make([]string, 0, size)
@@ -61,7 +64,7 @@ func (s releaseShape) release(tb testing.TB, tenant, releaseID string) topology.
 			row = append(row, "fail_root")
 		} else {
 			for index := range size {
-				row = append(row, fmt.Sprintf("n%02d_%04d", level, index))
+				row = append(row, fmt.Sprintf("n%0*d_%04d", digits, level, index))
 			}
 		}
 		names = append(names, row)

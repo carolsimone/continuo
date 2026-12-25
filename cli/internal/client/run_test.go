@@ -35,6 +35,7 @@ type scriptedRunServer struct {
 	gotPreviewSingleNode *runv1.PreviewSingleNodeRunRequest
 	gotCancel            *runv1.CancelActiveRunRequest
 	gotAttempts          *runv1.ListRunAttemptsRequest
+	gotQueries           *runv1.ListAttemptQueriesRequest
 	gotRuns              *runv1.ListRunsRequest
 	gotNodes             []*runv1.ListNodesRequest
 	gotRunID             string
@@ -151,6 +152,13 @@ func (s *scriptedRunServer) ListRunAttempts(_ context.Context, req *runv1.ListRu
 	defer s.mu.Unlock()
 	s.gotAttempts = req
 	return &runv1.ListRunAttemptsResponse{TotalCount: 3}, nil
+}
+
+func (s *scriptedRunServer) ListAttemptQueries(_ context.Context, req *runv1.ListAttemptQueriesRequest) (*runv1.ListAttemptQueriesResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gotQueries = req
+	return &runv1.ListAttemptQueriesResponse{TotalCount: 312}, nil
 }
 
 func (s *scriptedRunServer) StartRun(ctx context.Context, req *runv1.StartRunRequest) (*runv1.StartRunResponse, error) {
@@ -464,6 +472,12 @@ func TestRunClient_RunReadsForwardTheirArguments(t *testing.T) {
 	assert.Equal(t, "task-1", srv.gotAttempts.GetTaskId())
 	assert.Equal(t, int32(200), srv.gotAttempts.GetPageSize())
 	assert.Equal(t, int32(400), srv.gotAttempts.GetPageOffset())
+
+	queries, err := c.ListAttemptQueries(ctx, "task-1", 2)
+	require.NoError(t, err)
+	assert.Equal(t, int64(312), queries.GetTotalCount())
+	assert.Equal(t, "task-1", srv.gotQueries.GetTaskId())
+	assert.Equal(t, int32(2), srv.gotQueries.GetAttempt())
 }
 
 // ListNodes sends dormant_only exactly as it is asked, with every other

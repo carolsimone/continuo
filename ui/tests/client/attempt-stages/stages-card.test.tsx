@@ -4,7 +4,8 @@ import { render, screen } from '@testing-library/react';
 import StagesCard from '../../../src/client/attempt-stages/StagesCard';
 import type { AttemptTelemetry, StageTime, TaskAttempt } from '../../../src/client/types';
 import {
-  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, NOTHING_KEPT,
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START, IN_RUNTIME,
+  NO_BREAKDOWN, NOTHING_KEPT,
 } from '../fixtures/attempt-telemetry';
 
 // The card of an attempt whose task has a continuo lease wait.
@@ -26,7 +27,9 @@ describe('StagesCard', () => {
       ['continuo wait', '120ms', ''],
       ['Kubernetes wait', '400ms', ''],
       ['Kubernetes start', '2.980s', ''],
-      ['runtime (no breakdown)', '42.000s', ''],
+      ['runtime start', '3.100s', ''],
+      ['warehouse time', '35.600s', ''],
+      ['runtime work', '3.300s', ''],
       ['continuo end', '1.300s', ''],
     ]);
     expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 1 · 48.300s');
@@ -66,6 +69,19 @@ describe('StagesCard', () => {
     expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 2 · 9.000s so far');
     expect(Array.from(container.querySelectorAll('[aria-current="step"]'), row => row.firstChild?.textContent)).toEqual(['Kubernetes start']);
     expect(container.querySelectorAll('.stage-part--current')).toHaveLength(1);
+  });
+
+  it('marks the runtime of an ended attempt "no breakdown" when nobody told how it splits', () => {
+    const { rerender } = render(card({ telemetry: NO_BREAKDOWN }));
+    expect(rows()[4]).toEqual(['runtime (no breakdown)', '42.000s', '']);
+    expect(screen.getByTitle('runtime (no breakdown) 42.000s')).toBeInTheDocument();
+    // One that goes on has no mark, also when its runtime has exited: the split comes with
+    // the end of the attempt.
+    rerender(card({ attempt: 1, status: 'running', telemetry: IN_RUNTIME }));
+    expect(rows()[4]).toEqual(['runtime', '12.000s so far', '']);
+    rerender(card({ attempt: 1, status: 'running', telemetry: IN_CONTINUO_END }));
+    expect(rows().slice(4)).toEqual([['runtime', '42.000s', ''], ['continuo end', '4.000s so far', '']]);
+    expect(screen.getByTitle('runtime 42.000s')).toBeInTheDocument();
   });
 
   it('says "unknown" for a stage nobody told the length of, and how long such stages took together', () => {

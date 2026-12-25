@@ -2,6 +2,7 @@ package stages_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -65,6 +66,202 @@ func TestOf_EachStageIsTheTimeBetweenTwoMoments(t *testing.T) {
 		"continuo_end 350ms",
 		"whole 9.35s",
 	}, show(stages.Of(ended(), nine)))
+}
+
+// measured is ended with what its pod told: its main container started at 4.318 s
+// and its runtime exited at 9.102 s, and that time splits into 800 ms of runtime
+// start, 3 s of queries, 200 ms of them before the node's code started, and 984 ms
+// of runtime work.
+func measured() stages.Moments {
+	m := ended()
+	m.Telemetry.MainContainerStartedAt = at(4318)
+	m.Telemetry.CodeStartedAt = at(5318)
+	m.Telemetry.RuntimeExitedAt = at(9102)
+	m.Telemetry.Measured = model.NodeTelemetry{
+		RuntimeStart: length(800), WarehouseTime: length(3000), RuntimeWork: length(984),
+	}
+	return m
+}
+
+// length is ms milliseconds.
+func length(ms int) *time.Duration {
+	d := time.Duration(ms) * time.Millisecond
+	return &d
+}
+
+func TestOf_TheSplitOfTheRuntimeTakesItsPlace(t *testing.T) {
+	assert.Equal(t, []string{
+		"continuo_lease_wait 1.5s",
+		"continuo_wait 120ms",
+		"kubernetes_wait 400ms",
+		"kubernetes_start 2.298s",
+		"runtime_start 800ms",
+		"warehouse_time 3s",
+		"runtime_work 984ms",
+		"continuo_end 248ms",
+		"whole 9.35s",
+	}, show(stages.Of(measured(), *at(60000))))
+}
+
+// waits are the stages of every measured attempt until its main container
+// started.
+var waits = []string{"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start 2.298s"}
+
+func TestOf_AnAttemptWhoseCodeNeverStartedHasNoRuntimeWork(t *testing.T) {
+	m := measured()
+	m.Status, m.FailureReason = run.AttemptFailed, model.FailureReasonExitCode
+	m.Telemetry.CodeStartedAt = nil
+	m.Telemetry.Measured = model.NodeTelemetry{RuntimeStart: length(1784), WarehouseTime: length(3000)}
+
+	assert.Equal(t, append(slices.Clone(waits),
+		"runtime_start 1.784s", "warehouse_time 3s", "continuo_end 248ms", "whole 9.35s",
+	), show(stages.Of(m, *at(60000))))
+}
+
+// A container that is killed tells nothing of its last moments: the split stops
+// with the last thing the pod told, and Kubernetes tells the end, here at 9 s.
+func TestOf_WhatTheSplitDoesNotCoverIsTheRuntimesOwnTime(t *testing.T) {
+	killed := func(split model.NodeTelemetry) stages.Moments {
+		m := measured()
+		m.Status, m.FailureReason = run.AttemptFailed, model.FailureReasonOOMKilled
+		m.Telemetry.RuntimeExitedAt, m.Telemetry.Measured = nil, split
+		return m
+	}
+	started := killed(model.NodeTelemetry{RuntimeStart: length(800), WarehouseTime: length(2500), RuntimeWork: length(200)})
+	starting := killed(model.NodeTelemetry{RuntimeStart: length(700), WarehouseTime: length(2500)})
+
+	for name, tc := range map[string]struct {
+		m    stages.Moments
+		want []string
+	}{
+		"its code had started": {started, []string{
+			"runtime_start 800ms", "warehouse_time 2.5s", "runtime_work 1.382s", "continuo_end 350ms", "whole 9.35s",
+		}},
+		"its code had not started": {starting, []string{
+			"runtime_start 2.182s", "warehouse_time 2.5s", "continuo_end 350ms", "whole 9.35s",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, append(slices.Clone(waits), tc.want...), show(stages.Of(tc.m, *at(60000))))
+		})
+	}
+}
+
+// When nobody saw the end, the split says how the time went until the pod's last
+// words, not after them: only a runtime start that was over by then is known.
+func TestOf_AnEndNobodySawLeavesTheStagesAfterTheSplitUnknown(t *testing.T) {
+	lost := measured()
+	lost.Status, lost.FailureReason, lost.FinishedAt = run.AttemptFailed, model.FailureReasonNodeLost, nil
+	lost.Telemetry.RuntimeExitedAt = nil
+	assert.Equal(t, append(slices.Clone(waits),
+		"runtime_start 800ms", "warehouse_time ?", "runtime_work ?", "continuo_end ?", "whole 9.35s",
+	), show(stages.Of(lost, *at(60000))))
+
+	lost.Telemetry.CodeStartedAt = nil
+	lost.Telemetry.Measured = model.NodeTelemetry{RuntimeStart: length(700), WarehouseTime: length(2500)}
+	assert.Equal(t, append(slices.Clone(waits),
+		"runtime_start ?", "warehouse_time ?", "runtime_work ?", "continuo_end ?", "whole 9.35s",
+	), show(stages.Of(lost, *at(60000))), "its code can have started after the pod's last words")
+}
+
+// The numbers come from the pod, where the node's own code can write them, and
+// the end can come from Kubernetes, in whole seconds.
+func TestOf_ASplitThatDoesNotFitTheMoments(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*stages.Moments)
+		want   []string
+	}{
+		"more queries than time never make the attempt longer": {
+			change: func(m *stages.Moments) { m.Telemetry.Measured.WarehouseTime = length(3600_000) },
+			want: []string{
+				"runtime_start 800ms", "warehouse_time 4.232s", "runtime_work 0s", "continuo_end 0s", "whole 9.35s",
+			},
+		},
+		"an end in whole seconds never cuts the split short": {
+			change: func(m *stages.Moments) { m.Telemetry.RuntimeExitedAt = nil },
+			want: []string{
+				"runtime_start 800ms", "warehouse_time 3s", "runtime_work 984ms", "continuo_end 248ms", "whole 9.35s",
+			},
+		},
+		"nor when the code never started": {
+			change: func(m *stages.Moments) {
+				m.Telemetry.RuntimeExitedAt, m.Telemetry.Measured.RuntimeWork = nil, nil
+				m.Telemetry.Measured.RuntimeStart = length(1784)
+			},
+			want: []string{"runtime_start 1.784s", "warehouse_time 3s", "continuo_end 248ms", "whole 9.35s"},
+		},
+		"more queries than time, and the code never started": {
+			change: func(m *stages.Moments) {
+				m.Telemetry.Measured.RuntimeWork, m.Telemetry.Measured.WarehouseTime = nil, length(3600_000)
+			},
+			want: []string{"runtime_start 0s", "warehouse_time 5.032s", "continuo_end 0s", "whole 9.35s"},
+		},
+		"the recorded end is not known": {
+			change: func(m *stages.Moments) {
+				m.Telemetry.Measured.WarehouseTime, m.EndRecordedAt = length(3600_000), nil
+			},
+			want: []string{"runtime_start 800ms", "warehouse_time 3.984s", "runtime_work 0s", "continuo_end ?", "whole 9.102s"},
+		},
+		"the end was recorded before it happened": {
+			change: func(m *stages.Moments) {
+				m.Telemetry.Measured.WarehouseTime, m.EndRecordedAt = length(3600_000), at(9000)
+			},
+			want: []string{"runtime_start 800ms", "warehouse_time 3.984s", "runtime_work 0s", "continuo_end 0s", "whole 9.102s"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := measured()
+			tc.change(&m)
+			assert.Equal(t, append(slices.Clone(waits), tc.want...), show(stages.Of(m, *at(60000))))
+		})
+	}
+}
+
+func TestOf_ASplitWithNoStartOfTheMainContainerGivesNoLengths(t *testing.T) {
+	noStart := func() stages.Moments {
+		m := measured()
+		m.StartedAt, m.FinishedAt, m.Telemetry.MainContainerStartedAt = nil, nil, nil
+		return m
+	}
+	before := []string{"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start ?"}
+	assert.Equal(t, append(slices.Clone(before),
+		"runtime_start ?", "warehouse_time ?", "runtime_work ?", "continuo_end 248ms", "whole 9.35s",
+	), show(stages.Of(noStart(), *at(60000))))
+
+	notStarted := noStart()
+	notStarted.Telemetry.Measured.RuntimeWork = nil
+	assert.Equal(t, append(slices.Clone(before),
+		"runtime_start ?", "warehouse_time ?", "continuo_end 248ms", "whole 9.35s",
+	), show(stages.Of(notStarted, *at(60000))), "its code never started")
+}
+
+func TestOf_WithoutTheSplitTheRuntimeIsOneStageOnThePodsOwnMoments(t *testing.T) {
+	noSplit := measured()
+	noSplit.Telemetry.Measured = model.NodeTelemetry{CPUTime: length(6000)}
+	assert.Equal(t, append(slices.Clone(waits), "runtime 4.784s", "continuo_end 248ms", "whole 9.35s"),
+		show(stages.Of(noSplit, *at(60000))), "nobody told how the runtime's time splits up")
+
+	goesOn := measured()
+	goesOn.Telemetry.RuntimeExitedAt, goesOn.Telemetry.Measured = nil, model.NodeTelemetry{}
+	goesOn.FinishedAt, goesOn.Status, goesOn.EndRecordedAt = nil, run.AttemptRunning, nil
+	assert.Equal(t, append(slices.Clone(waits), "runtime 5.682s so far", "whole 10s"),
+		show(stages.Of(goesOn, *at(10000))), "the split comes with the attempt's end")
+}
+
+// The pod can tell that its main container ran when Kubernetes no longer can.
+func TestOf_AMainContainerOnlyThePodToldOfDidRun(t *testing.T) {
+	m := measured()
+	m.Status, m.FailureReason = run.AttemptFailed, model.FailureReasonDeadlineExceeded
+	m.StartedAt, m.FinishedAt = nil, nil
+	m.Telemetry.RuntimeExitedAt, m.Telemetry.Measured = nil, model.NodeTelemetry{}
+	assert.Equal(t, append(slices.Clone(waits), "runtime ?", "continuo_end ?", "whole 9.35s"),
+		show(stages.Of(m, *at(60000))), "it told when the container started")
+
+	m.Telemetry.MainContainerStartedAt, m.Telemetry.Measured = nil, measured().Telemetry.Measured
+	assert.Equal(t, []string{
+		"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start ?",
+		"runtime_start ?", "warehouse_time ?", "runtime_work ?", "continuo_end ?", "whole 9.35s",
+	}, show(stages.Of(m, *at(60000))), "it told how the container's time splits up")
 }
 
 // running is ended before it was over: its main container started at 4 s and
@@ -280,20 +477,31 @@ func TestOf_TheStagesAddUpToTheWholeTime(t *testing.T) {
 		t := at(ms).Add(700 * time.Microsecond)
 		return &t
 	}
+	addsUp := func(t *testing.T, m stages.Moments) {
+		list, whole := stages.Of(m, *at(60000))
+		var sum int64
+		for _, s := range list {
+			assert.Zero(t, s.Length%time.Millisecond, "%s is not a whole number of milliseconds", s.Name)
+			sum += s.Length.Milliseconds()
+		}
+		assert.Equal(t, int64(9350), whole.Milliseconds())
+		assert.Equal(t, whole.Milliseconds(), sum)
+	}
 	m := ended()
 	m.Telemetry.TaskReadyAt, m.Telemetry.PodHasMachineAt = between(0), between(2020)
-	m.StartedAt = at(4000)
 	m.EndRecordedAt = between(9350)
+	addsUp(t, m)
 
-	list, whole := stages.Of(m, *at(60000))
-
-	var sum int64
-	for _, s := range list {
-		assert.Zero(t, s.Length%time.Millisecond, "%s is not a whole number of milliseconds", s.Name)
-		sum += s.Length.Milliseconds()
+	split := measured()
+	split.Telemetry.TaskReadyAt, split.EndRecordedAt = between(0), between(9350)
+	split.Telemetry.MainContainerStartedAt, split.Telemetry.RuntimeExitedAt = between(4318), between(9102)
+	for _, part := range []**time.Duration{
+		&split.Telemetry.Measured.RuntimeStart, &split.Telemetry.Measured.WarehouseTime, &split.Telemetry.Measured.RuntimeWork,
+	} {
+		longer := **part + 333*time.Microsecond
+		*part = &longer
 	}
-	assert.Equal(t, int64(9350), whole.Milliseconds())
-	assert.Equal(t, whole.Milliseconds(), sum)
+	addsUp(t, split)
 }
 
 func TestOf_AnAttemptThatKeepsNoTelemetry(t *testing.T) {

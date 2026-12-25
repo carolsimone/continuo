@@ -123,6 +123,7 @@ func runTests(m *testing.M) int {
 	runService := runservice.NewServer(runservice.Reads{
 		Runs:     runreads.NewRunDetails(schedulerRepo, postgres.NewTaskReadRepository(taskRepo)),
 		Attempts: runreads.NewAttempts(attemptRepo, clk),
+		Queries:  runreads.NewQueryLists(postgres.NewQueryListRepository(db, nil)),
 		Nodes:    runreads.NewNodes(postgres.NewNodeReadRepository(nodeRunsOf), postgres.NewViewOutageRepository(db, nil), 24*time.Hour, clk),
 		Graphs:   runreads.New(runReadRepo),
 		Rebases:  runreads.NewRebasePreviewer(defaultPlanner, integrationUoWFactory, runReadRepo),

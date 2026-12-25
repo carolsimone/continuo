@@ -799,6 +799,19 @@
       }
     },
 
+    "nodeTelemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "queryListDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 36500,
+          "description": "How many days after an attempt's end run-controller keeps its query list, from 1 to 36500 (100 years). Its retention sweeper deletes an older list; the attempt keeps its other numbers and the totals of its queries per kind. The message that brought a list stays in run-controller's database for at least 30 days, also with a lower value here."
+        }
+      }
+    },
+
     "catalog": {
       "type": "object",
       "additionalProperties": false,

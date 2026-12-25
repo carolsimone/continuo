@@ -1386,7 +1386,7 @@ func (v AttemptStatus) IsValid() bool {
 	return false
 }
 
-// AttemptStage — The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments, and RunService returns them in this order.
+// AttemptStage — The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments and the split of its runtime, and RunService returns them in this order. The time of the node's runtime is either split into runtime_start, warehouse_time and runtime_work, or one stage, runtime.
 // Values come from the vocabulary "attempt_stage" in contract.yaml, in
 // declaration order.
 type AttemptStage string
@@ -1400,9 +1400,15 @@ const (
 	AttemptStageKubernetesWait AttemptStage = "kubernetes_wait"
 	// AttemptStageKubernetesStart — from the moment the attempt's pod has a machine until its main container starts, the image downloads and the init steps included.
 	AttemptStageKubernetesStart AttemptStage = "kubernetes_start"
-	// AttemptStageRuntime — from the start of the main container until it ends, as one part with no breakdown, because how much of it was runtime start, warehouse time and runtime work is not known.
+	// AttemptStageRuntimeStart — from the start of the main container until the node's code starts, outside the queries the runtime sends before that, which are warehouse time.
+	AttemptStageRuntimeStart AttemptStage = "runtime_start"
+	// AttemptStageWarehouseTime — the time the node's runtime waited for the warehouse, from sending each query until its answer was back. The runtime's own queries count too, and time that several share counts once.
+	AttemptStageWarehouseTime AttemptStage = "warehouse_time"
+	// AttemptStageRuntimeWork — from the start of the node's code until the runtime exits, outside its queries. An attempt whose code never started has no such stage.
+	AttemptStageRuntimeWork AttemptStage = "runtime_work"
+	// AttemptStageRuntime — from the start of the main container until the runtime exits, as one part with no breakdown. It stands in place of the three stages before it while the attempt goes on, and when nobody told how the time splits up.
 	AttemptStageRuntime AttemptStage = "runtime"
-	// AttemptStageContinuoEnd — from the end of the main container until run-controller has recorded the attempt's end.
+	// AttemptStageContinuoEnd — from the moment the node's runtime exits until run-controller has recorded the attempt's end.
 	AttemptStageContinuoEnd AttemptStage = "continuo_end"
 )
 
@@ -1413,6 +1419,9 @@ func AttemptStages() []AttemptStage {
 		AttemptStageContinuoWait,
 		AttemptStageKubernetesWait,
 		AttemptStageKubernetesStart,
+		AttemptStageRuntimeStart,
+		AttemptStageWarehouseTime,
+		AttemptStageRuntimeWork,
 		AttemptStageRuntime,
 		AttemptStageContinuoEnd,
 	}
@@ -1428,6 +1437,12 @@ func (v AttemptStage) IsValid() bool {
 	case AttemptStageKubernetesWait:
 		return true
 	case AttemptStageKubernetesStart:
+		return true
+	case AttemptStageRuntimeStart:
+		return true
+	case AttemptStageWarehouseTime:
+		return true
+	case AttemptStageRuntimeWork:
 		return true
 	case AttemptStageRuntime:
 		return true
@@ -1468,6 +1483,52 @@ func (v AttemptStageState) IsValid() bool {
 	case AttemptStageStateCurrent:
 		return true
 	case AttemptStageStateUnknown:
+		return true
+	}
+	return false
+}
+
+// QueryListState — What became of the query list of an attempt: the queries its node's runtime sent, the slowest ones when they are many. RunService returns it with the list.
+// Values come from the vocabulary "query_list_state" in contract.yaml, in
+// declaration order.
+type QueryListState string
+
+const (
+	// QueryListStateNotEnded — the attempt goes on, and its queries are told with its end.
+	QueryListStateNotEnded QueryListState = "not_ended"
+	// QueryListStateNoBreakdown — the attempt ended and nobody told how the time of its runtime splits up, so nothing is known of its queries. An attempt that never got to its runtime is one too.
+	QueryListStateNoBreakdown QueryListState = "no_breakdown"
+	// QueryListStateListed — the list is there. It is empty when the attempt sent no query, or ended before it told of one.
+	QueryListStateListed QueryListState = "listed"
+	// QueryListStateLost — the attempt sent queries, but no report brought their list, because a restart of the worker may have lost some of them or because the end was told a second time, which leaves the list out. Only the totals are known.
+	QueryListStateLost QueryListState = "lost"
+	// QueryListStateDeleted — the list was older than the install keeps query lists and was deleted. The totals of the queries stay.
+	QueryListStateDeleted QueryListState = "deleted"
+)
+
+// QueryListStates returns every value in contract.yaml declaration order.
+func QueryListStates() []QueryListState {
+	return []QueryListState{
+		QueryListStateNotEnded,
+		QueryListStateNoBreakdown,
+		QueryListStateListed,
+		QueryListStateLost,
+		QueryListStateDeleted,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v QueryListState) IsValid() bool {
+	switch v {
+	case QueryListStateNotEnded:
+		return true
+	case QueryListStateNoBreakdown:
+		return true
+	case QueryListStateListed:
+		return true
+	case QueryListStateLost:
+		return true
+	case QueryListStateDeleted:
 		return true
 	}
 	return false

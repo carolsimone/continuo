@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 )
@@ -47,4 +48,19 @@ type TaskAttempt struct {
 	// DependentsCheck is what the attempt's dependents check found in the
 	// warehouse; nil when the attempt ran no dependents check.
 	DependentsCheck *seedreload.Findings
+}
+
+// AttemptQueries is the query list of one attempt of a task, and what says what
+// became of the list.
+type AttemptQueries struct {
+	Status run.AttemptStatus
+	// Telemetry is what the attempt keeps of its node telemetry, nil when it keeps
+	// none: Measured.QueryTotals say how many queries there are.
+	Telemetry *run.AttemptTelemetry
+	// Queries is the query list, in the order the queries were sent: all of them, or
+	// the slowest when they are more than a list holds.
+	Queries []model.ListedQuery
+	// ListDeleted marks an attempt whose query list run-controller deleted
+	// because of its age.
+	ListDeleted bool
 }

@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { AttemptTime, TaskTime } from '../../../src/client/attempt-stages/TimeCell';
 import {
-  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, NOTHING_KEPT,
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START, NOTHING_KEPT,
 } from '../fixtures/attempt-telemetry';
 
 const bar = () => screen.getByRole('img');
@@ -15,11 +15,11 @@ describe('AttemptTime', () => {
     expect(container.textContent).toBe('48.300s');
     expect(bar()).toHaveAccessibleName(
       'continuo lease wait 1.500s; continuo wait 120ms; Kubernetes wait 400ms; Kubernetes start 2.980s; '
-      + 'runtime (no breakdown) 42.000s; continuo end 1.300s',
+      + 'runtime start 3.100s; warehouse time 35.600s; runtime work 3.300s; continuo end 1.300s',
     );
     expect(partsDrawn()).toEqual([
       'continuo lease wait 1.500s', 'continuo wait 120ms', 'Kubernetes wait 400ms', 'Kubernetes start 2.980s',
-      'runtime (no breakdown) 42.000s', 'continuo end 1.300s',
+      'runtime start 3.100s', 'warehouse time 35.600s', 'runtime work 3.300s', 'continuo end 1.300s',
     ]);
     // The bar's length is the attempt's share of the longest one beside it.
     expect(bar().style.width).toBe('50%');
@@ -32,6 +32,11 @@ describe('AttemptTime', () => {
     expect(container.textContent).toBe('9.000s so far · in Kubernetes start');
     const pulsing = container.querySelectorAll('.stage-part--current');
     expect(Array.from(pulsing, part => part.getAttribute('title'))).toEqual(['Kubernetes start 7.000s so far']);
+  });
+
+  it('marks no runtime "no breakdown" while the attempt goes on, also when its runtime has exited', () => {
+    render(<AttemptTime attempt={anAttempt({ attempt: 1, status: 'running', telemetry: IN_CONTINUO_END })} longest={55_000} />);
+    expect(partsDrawn().slice(3)).toEqual(['runtime 42.000s', 'continuo end 4.000s so far']);
   });
 
   it('says so when it is not known which stage a running attempt is in', () => {
@@ -82,7 +87,7 @@ describe('TaskTime', () => {
       />,
     );
     expect(container.textContent).toBe('57.300s so far · in Kubernetes start · 2 attempts');
-    expect(bar()).toHaveAccessibleName('continuo 3.010s; Kubernetes 12.290s so far; runtime (no breakdown) 42.000s');
+    expect(bar()).toHaveAccessibleName('continuo 3.010s; Kubernetes 12.290s so far; runtime 42.000s');
     const pulsing = container.querySelectorAll('.stage-part--current');
     expect(Array.from(pulsing, part => part.getAttribute('title'))).toEqual(['Kubernetes 12.290s so far']);
   });
@@ -91,17 +96,17 @@ describe('TaskTime', () => {
     const { container } = render(<TaskTime attempts={[anAttempt({ telemetry: NOTHING_KEPT })]} longest={48_300} />);
     expect(container.textContent).toBe('48.300s + unknown');
     expect(bar()).toHaveAccessibleName(
-      'continuo 1.300s + unknown; Kubernetes unknown; runtime (no breakdown) 42.000s; stages of unknown length 5.000s',
+      'continuo 1.300s + unknown; Kubernetes unknown; runtime 42.000s; stages of unknown length 5.000s',
     );
     expect(partsDrawn()).toEqual([
-      'continuo 1.300s + unknown', 'runtime (no breakdown) 42.000s', 'stages of unknown length 5.000s',
+      'continuo 1.300s + unknown', 'runtime 42.000s', 'stages of unknown length 5.000s',
     ]);
   });
 
   it('draws an unknown continuo lease wait hollow too, though it is not in the whole time', () => {
     render(<TaskTime attempts={[anAttempt({ telemetry: CONTINUO_LEASE_WAIT_UNKNOWN })]} longest={46_800} />);
     expect(partsDrawn()).toEqual([
-      'continuo 1.420s + unknown', 'Kubernetes 3.380s', 'runtime (no breakdown) 42.000s', 'a stage of unknown length',
+      'continuo 1.420s + unknown', 'Kubernetes 3.380s', 'runtime 42.000s', 'a stage of unknown length',
     ]);
   });
 

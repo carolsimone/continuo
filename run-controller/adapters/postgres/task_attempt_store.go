@@ -17,8 +17,8 @@ import (
 )
 
 // loadAttempt reads one of the tenant's task_attempts rows with FOR UPDATE, and
-// what the attempt keeps of its node telemetry. A missing row yields found ==
-// false and no error.
+// what the attempt keeps of its node telemetry, without its query list. A missing
+// row yields found == false and no error.
 func loadAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, taskID uuid.UUID, attempt int32) (run.Attempt, bool, error) {
 	var row taskAttemptRow
 	err := tx.GetContext(ctx, &row, `
@@ -44,10 +44,14 @@ func loadAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, taskID uuid.
 }
 
 // attemptFromRow maps a task_attempts row, with the node telemetry joined to it,
-// onto the domain attempt; it fails on stored dependents check findings it cannot
-// decode.
+// onto the domain attempt; it fails on stored dependents check findings or query
+// totals it cannot decode.
 func attemptFromRow(r taskAttemptRow) (run.Attempt, error) {
 	findings, err := dependentsCheckFindingsFromColumn(r.DependentsCheckFindings)
+	if err != nil {
+		return run.Attempt{}, err
+	}
+	telemetry, err := r.telemetry()
 	if err != nil {
 		return run.Attempt{}, err
 	}
@@ -72,7 +76,7 @@ func attemptFromRow(r taskAttemptRow) (run.Attempt, error) {
 		ParseCacheReason: r.ParseCacheReason,
 		DependentsCheck:  findings,
 		Timeout:          secondsOf(r.TimeoutSeconds),
-		Telemetry:        r.telemetry(),
+		Telemetry:        telemetry,
 	}, nil
 }
 
@@ -86,7 +90,9 @@ func attemptFromRow(r taskAttemptRow) (run.Attempt, error) {
 // NULL once the attempt has ended (a final attempt's NextCheckIn is ignored), and
 // otherwise left as it is. The same statement replaces what reports told of the
 // attempt's node telemetry, in the row addAttempts stored; it writes that row
-// only when one of those facts differs, and never adds one.
+// only when one of those facts differs, and never adds one. A query list, which
+// only the report of an attempt's end carries, takes a statement of its own
+// (storeQueryList).
 func saveAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, a run.Attempt, savedAt time.Time) error {
 	checkIn := a.NextCheckIn
 	if a.Status.IsFinal() {
@@ -100,13 +106,26 @@ func saveAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, a run.Attemp
 	if a.Telemetry != nil {
 		telemetry = *a.Telemetry
 	}
+	measured, err := measuredColumnsOf(telemetry.Measured)
+	if err != nil {
+		return fmt.Errorf("save attempt %d of task_id %s: %w", a.Number, a.TaskID, err)
+	}
+	const (
+		toldColumns = `job_created_at, pod_has_machine_at, pod_name, machine_name,
+			     main_container_started_at, code_started_at, runtime_exited_at,
+			     cpu_time_seconds, memory_peak_bytes, runtime_start_seconds, warehouse_time_seconds, runtime_work_seconds, query_totals`
+		toldValues = `$23::timestamptz, $24::timestamptz, NULLIF($25::text, ''), NULLIF($26::text, ''),
+			     $27::timestamptz, $28::timestamptz, $29::timestamptz,
+			     $30::float8, $31::bigint, $32::float8, $33::float8, $34::float8, $35::jsonb`
+	)
 	_, err = tx.ExecContext(ctx, `
 		WITH telemetry AS (
 			UPDATE attempt_telemetry
-			SET job_created_at = $23, pod_has_machine_at = $24, pod_name = NULLIF($25, ''), machine_name = NULLIF($26, '')
+			SET (`+toldColumns+`)
+			  = ROW(`+toldValues+`)
 			WHERE $22::boolean AND tenant_id = $19 AND task_id = $1 AND attempt = $2
-			  AND (job_created_at, pod_has_machine_at, COALESCE(pod_name, ''), COALESCE(machine_name, ''))
-			      IS DISTINCT FROM ($23::timestamptz, $24::timestamptz, $25::text, $26::text)
+			  AND (`+toldColumns+`)
+			      IS DISTINCT FROM ROW(`+toldValues+`)
 		)
 		INSERT INTO task_attempts (
 			tenant_id, task_id, attempt, job_name, status, failure_class, failure_reason,
@@ -139,9 +158,15 @@ func saveAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, a run.Attemp
 		a.DispatchedAt, a.QueuedAt, a.StartedAt, a.FinishedAt,
 		a.ExecutionSeconds, a.ExitCode, a.ErrorMessage, a.LogS3Key,
 		a.RunResultsURI, a.ParseCache, a.ParseCacheReason, checkIn.Seconds(), tenantID, findings, savedAt,
-		a.Telemetry != nil, telemetry.JobCreatedAt, telemetry.PodHasMachineAt, telemetry.PodName, telemetry.MachineName)
+		a.Telemetry != nil, telemetry.JobCreatedAt, telemetry.PodHasMachineAt, telemetry.PodName, telemetry.MachineName,
+		telemetry.MainContainerStartedAt, telemetry.CodeStartedAt, telemetry.RuntimeExitedAt,
+		measured.CPUTimeSeconds, measured.MemoryPeakBytes, measured.RuntimeStartSeconds, measured.WarehouseTimeSeconds,
+		measured.RuntimeWorkSeconds, measured.QueryTotals)
 	if err != nil {
 		return fmt.Errorf("save attempt %d of task_id %s: %w", a.Number, a.TaskID, err)
+	}
+	if len(telemetry.Measured.Queries) > 0 {
+		return storeQueryList(ctx, tx, tenantID, a.TaskID, a.Number, telemetry.Measured.Queries, savedAt)
 	}
 	return nil
 }

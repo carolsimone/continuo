@@ -553,7 +553,7 @@ message NodeTelemetry {
   google.protobuf.Duration runtime_start = 3;
   google.protobuf.Duration warehouse_time = 4;
   google.protobuf.Duration runtime_work = 5;
-  // Every query of the attempt, one entry for each kind.
+  // The attempt's queries that ended, as its pod told them, one entry for each kind.
   repeated QueryTotals query_totals = 6;
   // The attempt's query list, in the order the queries were sent: its slowest
   // ones when it has more than the exit record carries, so query_totals say how

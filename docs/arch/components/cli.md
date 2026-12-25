@@ -20,7 +20,8 @@ It provides:
 - `schedule graph <name>` — the dependency graph (nodes and edges) of a schedule, including an `unknown-external` node for each table its nodes read and no node builds and each dormant node they read (a node continuo builds that belongs to no schedule, marked `dormant`)
 - `run show <run-id>` — one run and, for each of its tasks, its own operation, its plan reason (why the planner chose it, such as a seed's load reason or `rebuild: …`), the status, attempt number, failure class and reason of its latest attempt and node-lease wait
 - `run graph <run-id>` — the nodes of a run and the dependencies among them, with the run's promotion sequence beside the live one
-- `run attempts <run-id> [task-id]` — every attempt of a run's tasks, or of one task, with timings, exit code, error and the locations of its log and results, and its stages: where its time went, with the pod and the machine it ran on
+- `run attempts <run-id> [task-id]` — every attempt of a run's tasks, or of one task, with timings, exit code, error and the locations of its log and results, its stages: where its time went, with the pod and the machine it ran on, its CPU time, its memory peak and its queries added up per kind
+- `run queries <task-id> <attempt>` — the queries one attempt sent its warehouse, or the slowest of them, each with its kind, table, time and rows and never its text
 - `run cancel <run-id> <reason>` — cancel one run by id, recording why
 - `run rerun <run-id>` — re-execute what did not succeed in a failed or cancelled run, on the release it ran on
 - `run rebase-preview <run-id> [with-changed-upstream]` — what a rebase of a failed or cancelled run on the live release would re-execute, and the `release_id` of that live release; creates no run
@@ -101,6 +102,7 @@ None.
 | `run show <run-id>` | `run-controller` | `GetRun` + `ListTasks` + `ListRunAttempts` (composed client-side) |
 | `run graph <run-id>` | `run-controller` | `GetRunGraph` |
 | `run attempts <run-id> [task-id]` | `run-controller` | `ListRunAttempts` |
+| `run queries <task-id> <attempt>` | `run-controller` | `ListAttemptQueries` |
 | `run cancel <run-id> <reason>` | `run-controller` | `CancelRun` |
 | `run rerun <run-id>` | `run-controller` | `StartRerun` |
 | `run rebase-preview <run-id> [with-changed-upstream]` | `run-controller` | `PreviewRebase` |
@@ -153,8 +155,12 @@ The `run` commands address one run by its UUID; an id that is not a UUID is a `u
 `run show` prints the same JSON as `schedule status`.
 `run graph` prints `{nodes:[{project_name, schema_name, table_name, schedule_name, node_type, status, task_id, wait_reason, waiting_on_run_id, waiting_since}], edges:[{from_node_id, to_node_id}], run_promotion_seq, latest_promotion_seq}` from `GetRunGraph`: an edge points from the dependent node to its dependency, node ids are `<project>.<schema>.<table>`, and the two promotion sequences differ when a release was promoted after the run started (0 means unknown).
 `run attempts` prints `{attempts:[{task_id, attempt, job_name, status, failure_class, failure_reason, exit_code, dispatched_at, queued_at, started_at, finished_at, execution_seconds, telemetry, error_message, log_s3_key, run_results_uri}], total_count}`, ordered by task id and attempt number, as one page of at most 200 attempts; the optional `[task-id]` restricts it to one task, and a count above the length of `attempts` means the list is truncated.
-`telemetry` is `{stages:[{stage, state, milliseconds}], whole_milliseconds, task_ready_at, job_created_at, pod_has_machine_at, end_recorded_at, pod_name, machine_name}`, as `run-controller` works it out ("The stages of an attempt" in `docs/arch/components/run-controller.md`): its times and the attempt's `dispatched_at` and `queued_at` carry milliseconds, `started_at` and `finished_at` are in whole seconds, a stage whose length is `unknown` has no `milliseconds`, and an attempt that was refused has no `telemetry`.
-With `--human` the command writes a line of the stages under each attempt, and a line with its pod and machine once one is known.
+`telemetry` is `{stages:[{stage, state, milliseconds}], whole_milliseconds, task_ready_at, job_created_at, pod_has_machine_at, main_container_started_at, code_started_at, runtime_exited_at, end_recorded_at, pod_name, machine_name, cpu_time_milliseconds, memory_peak_bytes, query_totals:[{kind, count, milliseconds, rows}]}`, as `run-controller` works it out ("The stages of an attempt" in `docs/arch/components/run-controller.md`): its times and the attempt's `dispatched_at` and `queued_at` carry milliseconds, `started_at` and `finished_at` are in whole seconds, a stage whose length is `unknown` has no `milliseconds`, a number that was not measured is left out, and an attempt that was refused has no `telemetry`.
+With `--human` the command writes a line of the stages under each attempt, a line with its CPU time and memory peak (or `not measured`), a line with its queries per kind when it has any, and a line with its pod and machine once one is known.
+The split of the runtime, the CPU time and the memory peak come with the attempt's end: only once an attempt has ended does a `runtime` with no split read `runtime (no breakdown)`, whether its length is known or not, and only then is the line with the CPU time there, when the attempt can have got to its runtime.
+`run queries` prints `{state, queries:[{position, kind, table, sent_after_milliseconds, milliseconds, rows, before_code_start, failed}], total_count, totals:[{kind, count, milliseconds, rows}]}` from `ListAttemptQueries` ("The query list of an attempt" in `docs/arch/components/run-controller.md`): `queries` is empty in every `state` but `listed`, and a `total_count` above its length means it holds the slowest queries.
+With `--human` it says how many queries it shows (`300 of 1204 queries shown: the slowest`) or why there is no list, writes a line per query, with `before the model started` on one sent before the node's code started, and ends with the queries per kind.
+Its `<attempt>` counts from 0; one that is no whole number of 0 or more is a `usage` error (exit 2), and an attempt that does not exist is `not_found` (exit 3).
 An unknown run lists nothing for `run graph` and `run attempts` and exits 0, where `run show` is `not_found` (exit 3).
 
 `run cancel <run-id> <reason>` calls `CancelRun` and prints `{run}` with the run as the cancel left it: `cancelling` while an attempt is still being stopped, `cancelled` when nothing was in flight.
@@ -343,7 +349,7 @@ The CLI runs no server and consumes no Redis streams.
 
 | Component | Methods used |
 |---|---|
-| `run-controller` | `ListSchedules`, `GetScheduleGraph`, `GetRun`, `ListRuns`, `GetRunGraph`, `ListRunAttempts`, `ListTasks`, `CancelRun`, `StartRerun`, `PreviewRebase`, `StartRebase`, `StartRun` (`operation` in `{"", "test", "build"}`), `CancelActiveRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule`, `ListNodes`, `ListNodeTasks`, `StartSingleNodeRun` (`operation` in `{"", "test", "build", "full_refresh"}`); `EraseTenant`, `EraseAttempts` (`run.v1.FailedLogErasure`) |
+| `run-controller` | `ListSchedules`, `GetScheduleGraph`, `GetRun`, `ListRuns`, `GetRunGraph`, `ListRunAttempts`, `ListAttemptQueries`, `ListTasks`, `CancelRun`, `StartRerun`, `PreviewRebase`, `StartRebase`, `StartRun` (`operation` in `{"", "test", "build"}`), `CancelActiveRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule`, `ListNodes`, `ListNodeTasks`, `StartSingleNodeRun` (`operation` in `{"", "test", "build", "full_refresh"}`); `EraseTenant`, `EraseAttempts` (`run.v1.FailedLogErasure`) |
 | `catalog` | `GetNodeVersions`, `GetNodeVersionDiff`, `GetUpstreamChanges`, `GetCodeUnitVersions`, `GetPrecedents`, `GetNodeDataContract`, `ListNodeDataContractVersions`, `GetNodeDataContractDiff`; `EraseTenant`, `ErasePrecedents` (`catalog.v1.FailedLogErasure`) |
 | `release-controller` | `GetReleaseNotices` (`release.v1.ReleaseQuery`); `EraseTenant`, `ErasePrecedents` (`release.v1.FailedLogErasure`) |
 | `execution-controller` | `EraseTenant`, `EraseAttempts`, `ErasePrecedents` (`execution.v1.FailedLogErasure`, the internal port) |

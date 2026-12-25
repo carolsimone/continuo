@@ -144,6 +144,8 @@ func TestTenantEdges(t *testing.T) {
 		attempts, err := runClient.ListRunAttempts(ctx, &runv1.ListRunAttemptsRequest{RunId: runID})
 		require.NoError(t, err)
 		assert.Empty(t, attempts.GetAttempts())
+		_, err = runClient.ListAttemptQueries(ctx, &runv1.ListAttemptQueriesRequest{TaskId: e.taskID.String()})
+		requireCode(t, err, codes.NotFound, "ListAttemptQueries")
 		graph, err := runClient.GetRunGraph(ctx, &runv1.GetRunGraphRequest{RunId: runID})
 		require.NoError(t, err)
 		assert.Empty(t, graph.GetNodes(), "another tenant's run has no graph")

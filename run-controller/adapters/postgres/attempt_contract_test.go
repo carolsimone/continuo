@@ -16,14 +16,17 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/repository/repositorytest"
 )
 
-// plantedAttempts is the task collection the contract suite drives, bound to a
-// transaction that is rolled back when the test ends, with a way to plant a
-// task in that transaction.
+// plantedAttempts is the task collection the contract suite drives and the query
+// lists of its attempts, bound to a transaction that is rolled back when the test
+// ends, with a way to plant a task in that transaction.
 type plantedAttempts struct {
 	run.TaskCollection
+	*postgres.QueryListRepository
 	tx       *sqlx.Tx
 	tenantID string
 }
+
+func (p plantedAttempts) Tenant() string { return p.tenantID }
 
 func (p plantedAttempts) PlantTask(t *testing.T) uuid.UUID {
 	t.Helper()
@@ -33,8 +36,8 @@ func (p plantedAttempts) PlantTask(t *testing.T) uuid.UUID {
 		VALUES ($1, $2, $3, 'running', $4)`, p.tenantID, runID, "attempts-"+runID.String()[:8], time.Now())
 	require.NoError(t, err)
 	_, err = p.tx.Exec(`
-		INSERT INTO tasks (tenant_id, task_id, run_id, project_name, schema_name, table_name, job_name, status, max_retries)
-		VALUES ($1, $2, $3, 'svc', 'sch', 'tbl', 'job', 'pending', 2)`, p.tenantID, taskID, runID)
+		INSERT INTO tasks (tenant_id, task_id, run_id, project_name, schema_name, table_name, job_name, status, dispatched_at, max_retries)
+		VALUES ($1, $2, $3, 'svc', 'sch', 'tbl', 'job', 'dispatched', $4, 2)`, p.tenantID, taskID, runID, time.Now())
 	require.NoError(t, err)
 	return taskID
 }
@@ -50,8 +53,9 @@ func TestTaskCollection_HoldsTheAttemptContract(t *testing.T) {
 		t.Cleanup(func() { _ = tx.Rollback() })
 		tenantID := "contract-" + uuid.NewString()
 		return plantedAttempts{
-			TaskCollection: postgres.NewTaskCollection(db, discardLogger()).ForTenant(tenantID).WithTx(tx),
-			tx:             tx, tenantID: tenantID,
+			TaskCollection:      postgres.NewTaskCollection(db, discardLogger()).ForTenant(tenantID).WithTx(tx),
+			QueryListRepository: postgres.NewQueryListRepository(db, tx),
+			tx:                  tx, tenantID: tenantID,
 		}
 	})
 }

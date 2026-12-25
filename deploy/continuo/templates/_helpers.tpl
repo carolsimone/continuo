@@ -2131,6 +2131,17 @@ value outside 1-168 fails the render.
 {{- end -}}
 
 {{/*
+NODE_TELEMETRY_QUERY_LIST_DAYS for the shared ConfigMap:
+nodeTelemetry.queryListDays. A release without a nodeTelemetry block, or without
+the key (for example after helm upgrade --reuse-values), gets 90; a value that is
+not a whole number from 1 to 36500 (100 years) fails the render.
+*/ -}}
+{{- define "continuo.nodeTelemetry.queryListDays" -}}
+{{- $n := .Values.nodeTelemetry | default dict -}}
+{{- include "continuo.wholeNumber" (dict "key" "nodeTelemetry.queryListDays" "value" (dig "queryListDays" 90 $n) "min" 1 "max" 36500 "rule" "from 1 to 36500") -}}
+{{- end -}}
+
+{{/*
 CATALOG_BACKUP_ENABLED for the shared ConfigMap: "true" or "false" from
 catalog.backup.enabled. A release without a catalog block, or without the key
 (for example after helm upgrade --reuse-values), gets true; a value that is not

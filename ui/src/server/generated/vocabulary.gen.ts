@@ -78,11 +78,14 @@ export const SINGLE_NODE_ONLY_OPERATIONS: readonly SingleNodeOnlyOperation[] = [
 export type AttemptStatus = 'dispatched' | 'queued' | 'running' | 'succeeded' | 'failed' | 'stopped';
 export const ATTEMPT_STATUSES: readonly AttemptStatus[] = ['dispatched', 'queued', 'running', 'succeeded', 'failed', 'stopped'];
 
-export type AttemptStage = 'continuo_lease_wait' | 'continuo_wait' | 'kubernetes_wait' | 'kubernetes_start' | 'runtime' | 'continuo_end';
-export const ATTEMPT_STAGES: readonly AttemptStage[] = ['continuo_lease_wait', 'continuo_wait', 'kubernetes_wait', 'kubernetes_start', 'runtime', 'continuo_end'];
+export type AttemptStage = 'continuo_lease_wait' | 'continuo_wait' | 'kubernetes_wait' | 'kubernetes_start' | 'runtime_start' | 'warehouse_time' | 'runtime_work' | 'runtime' | 'continuo_end';
+export const ATTEMPT_STAGES: readonly AttemptStage[] = ['continuo_lease_wait', 'continuo_wait', 'kubernetes_wait', 'kubernetes_start', 'runtime_start', 'warehouse_time', 'runtime_work', 'runtime', 'continuo_end'];
 
 export type AttemptStageState = 'ended' | 'current' | 'unknown';
 export const ATTEMPT_STAGE_STATES: readonly AttemptStageState[] = ['ended', 'current', 'unknown'];
+
+export type QueryListState = 'not_ended' | 'no_breakdown' | 'listed' | 'lost' | 'deleted';
+export const QUERY_LIST_STATES: readonly QueryListState[] = ['not_ended', 'no_breakdown', 'listed', 'lost', 'deleted'];
 
 export type FailureClass = 'task' | 'resource' | 'infra' | 'start' | 'timeout' | 'invalid';
 export const FAILURE_CLASSES: readonly FailureClass[] = ['task', 'resource', 'infra', 'start', 'timeout', 'invalid'];
