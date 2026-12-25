@@ -57,8 +57,9 @@ func TestAReadLogReachesTheWorkerAndItsAnswerTheReader(t *testing.T) {
 		WorkerUp: true, CustomerLog: location, CustomerLogComplete: true}
 	attempts.Put(t, taskID, 0, attempt)
 	whole := strings.Repeat("a line of the log\n", 100000)
-	answered := make(chan string, 1)
+	answered, delivered := make(chan string, 1), make(chan struct{})
 	go func() {
+		defer close(delivered)
 		for {
 			m, err := stream.Recv()
 			if err != nil {
@@ -101,6 +102,9 @@ func TestAReadLogReachesTheWorkerAndItsAnswerTheReader(t *testing.T) {
 	assert.Equal(t, len(whole), got.Len())
 	assert.Equal(t, whole, got.String())
 	assert.Contains(t, <-answered, "is no read execution-controller asked worker worker for")
+	// The reader has the whole log before the worker is told that it was taken. The
+	// end of the test closes the worker's connection, so it waits for that answer.
+	<-delivered
 }
 
 // lateSessions hands a read to the server's sessions, which the server the

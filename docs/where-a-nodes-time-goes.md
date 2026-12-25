@@ -267,18 +267,18 @@ write its node until its last attempt has ended.
   runtime ended. continuo measures how wrong the clock of the pod's machine is, and
   corrects these moments.
 - **Runtime start**, **warehouse time** and **runtime work** are measured in the
-  pod, so a wrong clock does not change them.
+  pod, so a wrong clock does not change them as long as they fit into the attempt.
 - When the pod told nothing, continuo uses the start and the end of the container
   that Kubernetes recorded. These are in whole seconds, on the clock of the pod's
   machine. So **Kubernetes start**, **runtime** and **continuo end** can each be
-  wrong by about a second, or by more when that clock is wrong. What one of them
-  has too much, another has too little, so the whole time stays exact.
-- There is one exception. The whole time lasts until continuo recorded the end of
-  the attempt or, while the attempt runs, until now. When continuo uses the times
-  of Kubernetes and the machine's clock is ahead, the container can seem to start
-  or end after that. The whole time is then too long by the difference.
+  wrong by about a second, or by more when that clock is wrong.
+- A wrong clock never changes the whole time, because continuo records the first
+  moment of the attempt and its end itself. What one stage has too much, another
+  has too little.
 - With two clocks, a moment can seem to lie before the one ahead of it. The stage
-  between them then counts as `0ms`, never as less.
+  between them then counts as `0ms`, never as less. A moment that seems to lie
+  after the end of the attempt counts as that end. While the attempt runs, it
+  counts as now.
 - An attempt that ended while the worker was offline can mislead. Perhaps nobody
   told continuo that its container started. All the time that followed then
   counts as the last stage continuo knows of, such as **continuo wait**.

@@ -206,7 +206,20 @@ func TestOf_ASplitThatDoesNotFitTheMoments(t *testing.T) {
 			change: func(m *stages.Moments) {
 				m.Telemetry.Measured.WarehouseTime, m.EndRecordedAt = length(3600_000), at(9000)
 			},
-			want: []string{"runtime_start 800ms", "warehouse_time 3.984s", "runtime_work 0s", "continuo_end 0s", "whole 9.102s"},
+			want: []string{"runtime_start 800ms", "warehouse_time 3.882s", "runtime_work 0s", "continuo_end 0s", "whole 9s"},
+		},
+		"the pod's clock puts the exit after the recorded end": {
+			change: func(m *stages.Moments) { m.Telemetry.RuntimeExitedAt = at(12000) },
+			want: []string{
+				"runtime_start 800ms", "warehouse_time 3s", "runtime_work 1.232s", "continuo_end 0s", "whole 9.35s",
+			},
+		},
+		"the pod's clock puts the exit after the recorded end, and the code never started": {
+			change: func(m *stages.Moments) {
+				m.Telemetry.RuntimeExitedAt, m.Telemetry.Measured.RuntimeWork = at(12000), nil
+				m.Telemetry.Measured.RuntimeStart = length(1784)
+			},
+			want: []string{"runtime_start 2.032s", "warehouse_time 3s", "continuo_end 0s", "whole 9.35s"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -214,6 +227,60 @@ func TestOf_ASplitThatDoesNotFitTheMoments(t *testing.T) {
 			tc.change(&m)
 			assert.Equal(t, append(slices.Clone(waits), tc.want...), show(stages.Of(m, *at(60000))))
 		})
+	}
+}
+
+// run-controller stamps the first moment of an attempt and its end itself. Every
+// moment between them is told by others: by the worker, by Kubernetes, and by the
+// pod, where the node's own code can write it.
+func TestOf_AMomentToldAfterTheEndNeverMakesTheAttemptLonger(t *testing.T) {
+	tomorrow := at(24 * 3600_000)
+	attempts := map[string]struct {
+		m     func() stages.Moments
+		whole time.Duration
+	}{
+		"split": {measured, 9350 * time.Millisecond},
+		"not split": {func() stages.Moments {
+			m := measured()
+			m.Telemetry.Measured = model.NodeTelemetry{}
+			return m
+		}, 9350 * time.Millisecond},
+		"still running": {func() stages.Moments {
+			m := measured()
+			m.Telemetry.Measured, m.Status, m.EndRecordedAt = model.NodeTelemetry{}, run.AttemptRunning, nil
+			return m
+		}, 10 * time.Second},
+	}
+	for moment, tell := range map[string]func(*stages.Moments){
+		"the Job's creation":             func(m *stages.Moments) { m.Telemetry.JobCreatedAt = tomorrow },
+		"the pod's machine":              func(m *stages.Moments) { m.Telemetry.PodHasMachineAt = tomorrow },
+		"the container's start, the pod": func(m *stages.Moments) { m.Telemetry.MainContainerStartedAt = tomorrow },
+		"the runtime's exit, the pod":    func(m *stages.Moments) { m.Telemetry.RuntimeExitedAt = tomorrow },
+		"the container's start, Kubernetes": func(m *stages.Moments) {
+			m.Telemetry.MainContainerStartedAt, m.Telemetry.RuntimeExitedAt = nil, nil
+			m.StartedAt, m.FinishedAt = tomorrow, tomorrow
+		},
+		"the container's end, Kubernetes": func(m *stages.Moments) {
+			m.Telemetry.RuntimeExitedAt, m.FinishedAt = nil, tomorrow
+		},
+	} {
+		for name, attempt := range attempts {
+			t.Run(moment+", "+name, func(t *testing.T) {
+				m := attempt.m()
+				tell(&m)
+
+				list, whole := stages.Of(m, *at(10000))
+
+				assert.Equal(t, attempt.whole, whole)
+				var sum time.Duration
+				for _, s := range list {
+					assert.NotEqual(t, model.AttemptStageStateUnknown, s.State, "%s", s.Name)
+					assert.GreaterOrEqual(t, s.Length, time.Duration(0), "%s", s.Name)
+					sum += s.Length
+				}
+				assert.Equal(t, whole, sum, "the stages add up to the whole time")
+			})
+		}
 	}
 }
 
@@ -452,7 +519,7 @@ func TestOf_AMomentEarlierThanTheOneBeforeItGivesAStageOfNoLength(t *testing.T) 
 			change: func(m *stages.Moments) { m.EndRecordedAt = at(8900) },
 			want: []string{
 				"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start 1.98s",
-				"runtime 5s", "continuo_end 0s", "whole 9s",
+				"runtime 4.9s", "continuo_end 0s", "whole 8.9s",
 			},
 		},
 	} {
@@ -466,7 +533,7 @@ func TestOf_AMomentEarlierThanTheOneBeforeItGivesAStageOfNoLength(t *testing.T) 
 	t.Run("the clock of the reader", func(t *testing.T) {
 		list, whole := stages.Of(running(), *at(3000))
 		assert.Equal(t, "runtime 0s so far", show(list, whole)[4])
-		assert.Equal(t, 4*time.Second, whole)
+		assert.Equal(t, 3*time.Second, whole)
 	})
 }
 

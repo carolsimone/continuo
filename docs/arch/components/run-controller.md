@@ -666,13 +666,15 @@ The rules (`stages.Of`):
   The time it does not cover counts as `runtime_work`, or as `runtime_start` when the node's code had not started.
 - When the split was told and nobody saw the end, only a `runtime_start` that was over by the pod's last words is known, and the stages after it are `unknown`.
 - The split can end after the end that was told, which Kubernetes tells in whole seconds and the pod on a clock that can drift from continuo's.
-  Then the runtime exited when its split ends, but never after the attempt's end was recorded.
+  Then the runtime exited when its split ends.
 - Only a task's first attempt can have `continuo_lease_wait`.
   It is 0 when the node's write lease was free, and it is not listed on a task that takes no lease, such as a test.
 - The moments come from several clocks, and the kubelet's are in whole seconds, so one can lie before the moment ahead of it.
   Such a moment counts as the one ahead of it, so no stage is below zero.
   Every moment counts in whole milliseconds, so the stages add up to `whole_milliseconds` exactly when none is `unknown`.
 - `whole_milliseconds` runs from the first moment known of the attempt to its recorded end, or to now while it goes on.
+  `run-controller` stamps these moments itself, and one that others tell later than the recorded end, or than now, counts as that end or as now.
+  So nothing the worker, Kubernetes or the pod tells can make an attempt longer.
 - A `finished_at` counts only when the pod did not tell when the runtime exited, and when the main container has a start and does not end before it.
   With no start it is the end of an init step, which is part of `kubernetes_start`; before the start it is no time at all, as when Kubernetes lost the container, and nobody saw the attempt's end.
 - An attempt with no `attempt_telemetry` row has an `unknown` `continuo_lease_wait` when it is a task's first, and `unknown` stages up to the start of its main container.

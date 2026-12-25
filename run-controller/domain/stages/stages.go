@@ -66,18 +66,31 @@ type point struct {
 // The moments come from several clocks, one of them in whole seconds. A moment
 // earlier than the one before it counts as that one, and every moment as a whole
 // number of milliseconds: so no stage is below zero, and the stages add up to the
-// whole time to the millisecond when none is unknown.
+// whole time to the millisecond when none is unknown. A moment later than the
+// attempt's end, or than now while it goes on, counts as that end or as now.
+// run-controller stamps these two itself, as it does the first moment, so nothing
+// that others tell of the attempt changes its whole time.
 func Of(m Moments, now time.Time) (list []Stage, whole time.Duration) {
 	if m.DispatchedAt == nil {
 		return nil, 0
+	}
+	state, end := model.AttemptStageStateCurrent, &now
+	switch {
+	case m.Status.IsFinal() && m.EndRecordedAt == nil:
+		state, end = model.AttemptStageStateUnknown, nil
+	case m.Status.IsFinal():
+		state, end = model.AttemptStageStateEnded, m.EndRecordedAt
 	}
 	points := m.points()
 	list = make([]Stage, 0, len(points))
 
 	var first, latest time.Time
-	settle := func(t time.Time) time.Time {
-		if t = t.Truncate(time.Millisecond); t.After(latest) {
-			latest = t
+	settle := func(t *time.Time) time.Time {
+		if end != nil {
+			t = earlier(t, end)
+		}
+		if at := t.Truncate(time.Millisecond); at.After(latest) {
+			latest = at
 		}
 		return latest
 	}
@@ -86,7 +99,7 @@ func Of(m Moments, now time.Time) (list []Stage, whole time.Duration) {
 		if p.at == nil {
 			continue
 		}
-		at := settle(*p.at)
+		at := settle(p.at)
 		if last < 0 {
 			first = at
 		}
@@ -101,14 +114,10 @@ func Of(m Moments, now time.Time) (list []Stage, whole time.Duration) {
 		list = append(list, s)
 	}
 
-	state, end := model.AttemptStageStateCurrent, now
-	switch {
-	case m.Status.IsFinal() && m.EndRecordedAt == nil:
-		state, end = model.AttemptStageStateUnknown, latest
-	case m.Status.IsFinal():
-		state, end = model.AttemptStageStateEnded, *m.EndRecordedAt
+	over := latest
+	if end != nil {
+		over = settle(end)
 	}
-	end = settle(end)
 	since, furthest := *points[last].at, m.furthest(points[last].starts)
 	if furthest != points[last].starts {
 		state = model.AttemptStageStateUnknown
@@ -116,14 +125,14 @@ func Of(m Moments, now time.Time) (list []Stage, whole time.Duration) {
 	for _, p := range points[last:] {
 		s := Stage{Name: p.starts, State: state}
 		if state != model.AttemptStageStateUnknown {
-			s.Length = end.Sub(since)
+			s.Length = over.Sub(since)
 		}
 		list = append(list, s)
 		if p.starts == furthest {
 			break
 		}
 	}
-	return list, end.Sub(first)
+	return list, over.Sub(first)
 }
 
 // unseenEnds are the failure reasons of an attempt whose end nobody saw: its
@@ -221,18 +230,18 @@ func (m Moments) runtimePoints(kept run.AttemptTelemetry) []point {
 }
 
 // runtimeEnd is when the runtime exited, given that moment as it was told and the
-// moment its split ends. The split can end after the told moment, which Kubernetes
-// tells in whole seconds and the pod on a clock that can drift from continuo's:
-// then the runtime exited when its split ends, but never after the attempt's end
-// was recorded, however long the pod said it took.
+// moment its split ends: the later of the two, because Kubernetes tells it in whole
+// seconds and the pod on a clock that can drift from continuo's. But the runtime
+// never exited after the attempt's end was recorded, whatever the two say. When
+// that end is not known, nothing limits the split, and the told moment stands.
 func (m Moments) runtimeEnd(exited, split *time.Time) *time.Time {
 	if m.EndRecordedAt == nil {
 		return exited
 	}
-	if split = earlier(split, m.EndRecordedAt); split.After(*exited) {
-		return split
+	if split.After(*exited) {
+		exited = split
 	}
-	return exited
+	return earlier(exited, m.EndRecordedAt)
 }
 
 // after is the moment d after t.
