@@ -172,12 +172,12 @@ func TestARequestThatIsNoneOfThePortsIsRefusedAndCounted(t *testing.T) {
 		status                    int
 		reason                    string
 	}{
-		"another path":          {"POST", "/v1/logs", "application/x-protobuf", usage(t), 400, "not_telemetry"},
-		"another method":        {"PUT", "/v1/metrics", "application/x-protobuf", usage(t), 400, "not_telemetry"},
-		"another content type":  {"POST", "/v1/metrics", "application/json", []byte("{}"), 400, "not_telemetry"},
-		"no protobuf":           {"POST", "/v1/metrics", "application/x-protobuf", []byte("CPU: a lot"), 400, "not_telemetry"},
-		"a body at the limit":   {"POST", "/v1/traces", "application/x-protobuf", atLimit, 400, "not_telemetry"},
-		"a body over the limit": {"POST", "/v1/traces", "application/x-protobuf", append(atLimit, 0), 413, "too_large"},
+		"another path":          {"POST", "/v1/logs", nodetelemetry.PortContentType, usage(t), 400, "not_telemetry"},
+		"another method":        {"PUT", nodetelemetry.PortMetricsPath, nodetelemetry.PortContentType, usage(t), 400, "not_telemetry"},
+		"another content type":  {"POST", nodetelemetry.PortMetricsPath, "application/json", []byte("{}"), 400, "not_telemetry"},
+		"no protobuf":           {"POST", nodetelemetry.PortMetricsPath, nodetelemetry.PortContentType, []byte("CPU: a lot"), 400, "not_telemetry"},
+		"a body at the limit":   {"POST", nodetelemetry.PortTracesPath, nodetelemetry.PortContentType, atLimit, 400, "not_telemetry"},
+		"a body over the limit": {"POST", nodetelemetry.PortTracesPath, nodetelemetry.PortContentType, append(atLimit, 0), 413, "too_large"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := r.refused(t, c.reason)

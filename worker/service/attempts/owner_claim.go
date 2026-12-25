@@ -81,9 +81,8 @@ func (o *Owner) answerFromJobs(ctx context.Context, c pendingClaim, att string, 
 	case found && job.Sealed != nil:
 		// The record waits to be stored like any sealed one, so it is sent again
 		// until execution-controller answers, and a snapshot lists it.
-		u := o.sealedOn(ctx, job)
 		o.mu.Lock()
-		o.unstored[att] = u
+		o.unstored[att] = sealedOn(job)
 		o.mu.Unlock()
 		o.emitAccepted(att, job.Intent)
 		o.resendAttempt(att)

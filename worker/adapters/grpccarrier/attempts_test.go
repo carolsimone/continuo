@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -127,10 +128,17 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 			ResultBlock: `{"op": "dependents_check"}`}},
 		Output: []attempt.OutputTotal{{Container: "dbt-job", Bytes: 9, Complete: true}}}
 	createdAt, machineAt := at.Add(123*time.Millisecond), at.Add(456*time.Millisecond)
-	seen := attempt.Telemetry{JobCreatedAt: createdAt, PodHasMachineAt: machineAt, PodName: "job-1-x7k2p", MachineName: "machine-3"}
+	startedAt, codeAt, exitedAt := at.Add(1789*time.Millisecond), at.Add(2*time.Second), at.Add(9*time.Second)
+	rec.Telemetry = attempt.Telemetry{JobCreatedAt: createdAt, PodHasMachineAt: machineAt, PodName: "job-1-x7k2p", MachineName: "machine-3",
+		MainContainerStartedAt: startedAt, CodeStartedAt: codeAt, RuntimeExitedAt: exitedAt}
+	rec.NodeTelemetry = pkgmodel.NodeTelemetry{CPUTime: new(4 * time.Second), MemoryPeakBytes: new(int64(900)),
+		RuntimeStart: new(1250 * time.Millisecond), WarehouseTime: new(6 * time.Second), RuntimeWork: new(1750 * time.Microsecond),
+		QueryTotals: []pkgmodel.QueryTotals{{Kind: "INSERT", Count: 1, Time: 5 * time.Second, Rows: new(int64(0))}, {Kind: "SHOW", Count: 2, Time: time.Second}},
+		Queries: []pkgmodel.ListedQuery{{Position: 2, Kind: "SHOW", SentAfter: time.Second, Time: 750 * time.Millisecond, BeforeCodeStart: true},
+			{Position: 3, Kind: "INSERT", Table: "analytics.orders", SentAfter: 2 * time.Second, Time: 5 * time.Second, Rows: new(int64(1200)), Failed: true}}}
 	require.NoError(t, stream.Send(protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-7", AcceptedIntent: 7, DoneUpTo: 7,
-		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at}, Telemetry: seen}}))
-	require.NoError(t, stream.Send(protocol.Outgoing{Exit: &protocol.Exit{Record: rec, Telemetry: seen}}))
+		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at}, Telemetry: rec.Telemetry}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Exit: &protocol.Exit{Record: rec}}))
 	require.Eventually(t, func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -148,7 +156,18 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 		assert.Equal(t, createdAt, told.GetJobCreatedAt().AsTime())
 		assert.Equal(t, machineAt, told.GetPodHasMachineAt().AsTime())
 		assert.Equal(t, []string{"job-1-x7k2p", "machine-3"}, []string{told.GetPodName(), told.GetMachineName()})
+		assert.Equal(t, []time.Time{startedAt, codeAt, exitedAt},
+			[]time.Time{told.GetMainContainerStartedAt().AsTime(), told.GetCodeStartedAt().AsTime(), told.GetRuntimeExitedAt().AsTime()})
 	}
+	numbers := &workerv1.NodeTelemetry{CpuTime: durationpb.New(4 * time.Second), MemoryPeakBytes: new(int64(900)),
+		RuntimeStart: durationpb.New(1250 * time.Millisecond), WarehouseTime: durationpb.New(6 * time.Second), RuntimeWork: durationpb.New(1750 * time.Microsecond),
+		QueryTotals: []*workerv1.QueryTotals{{Kind: "INSERT", Count: 1, Time: durationpb.New(5 * time.Second), Rows: new(int64(0))},
+			{Kind: "SHOW", Count: 2, Time: durationpb.New(time.Second)}},
+		Queries: []*workerv1.ListedQuery{
+			{Position: 2, Kind: "SHOW", SentAfter: durationpb.New(time.Second), Time: durationpb.New(750 * time.Millisecond), BeforeCodeStart: true},
+			{Position: 3, Kind: "INSERT", Table: "analytics.orders", SentAfter: durationpb.New(2 * time.Second), Time: durationpb.New(5 * time.Second),
+				Rows: new(int64(1200)), Failed: true}}}
+	assert.True(t, proto.Equal(numbers, e.GetNodeTelemetry()), "%v", e.GetNodeTelemetry())
 	assert.Equal(t, workerprotocol.ExitVersion, e.GetVersion())
 	assert.Equal(t, []string{"a-7", "sha256:d", "refused", "recipe_unsupported", "text", "logs/x", "{}", "last"},
 		[]string{e.GetAttempt(), e.GetDigest(), e.GetEnding(), e.GetRefusal(), e.GetPlatformText(), e.GetLogLocation(), e.GetResultBlock(), e.GetLastLines()})

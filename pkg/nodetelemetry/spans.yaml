@@ -67,6 +67,13 @@
 # when its machine is lost. Its attempt has the numbers of the newest send the
 # worker took, and the queries of every send it took.
 #
+# The worker keeps what it takes in memory until the attempt ends. When it restarts
+# meanwhile, it loses that. The next send tells everything again but the queries the
+# worker had taken, and the last send tells those too. When the main container is
+# killed at once after a restart that may have lost queries, no query has a span,
+# while the numbers that count and add up the queries stay. An attempt that sent
+# nothing after the restart has none of these numbers.
+#
 # The worker gets times on the clock of the pod's machine, and the tenant gets
 # them on the clock of the worker. When continuo did not see a moment itself, it
 # takes the time Kubernetes keeps, in whole seconds. When two clocks disagree so
@@ -192,8 +199,10 @@ spans:
     missing: >-
       When the queries are missing. A query has no span until it ends, so it has
       none when the main container was killed before a send carried it, or when
-      the Python runtime exited while it waited. An attempt that sent many queries
-      has only its slowest ones, at most the telemetry port's `query limit`, and
+      the Python runtime exited while it waited. No query of an attempt has one
+      when the main container was killed at once after the worker restarted and
+      may have lost some of them. An attempt that sent many queries has only its
+      slowest ones, at most the telemetry port's `query limit`.
       `continuo.query.count` says how many there were.
 
 # ----------------------------------------------------------------- attributes
@@ -425,7 +434,8 @@ attributes:
     meaning: The table of the query, such as `analytics.orders`.
     missing: >-
       When the node's runtime does not name the table, or gives it a name longer
-      than 1 KiB. dbt names none, and the Python runtime names the ones it knows.
+      than 1 KiB or one with a control character. dbt names none, and the Python
+      runtime names the ones it knows.
 
   - name: db.response.returned_rows
     to:

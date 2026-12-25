@@ -6,8 +6,9 @@
 // wait when the connection ends. It tunnels through the proxy HTTPS_PROXY
 // names, and when a proxy opens the traffic it says so in its log and on
 // /status. Its own metrics are served on METRICS_PORT, and the files its Jobs
-// read and write on WORKER_FILE_PORT. On WORKER_TELEMETRY_PORT it takes and
-// counts the node telemetry of its Jobs' pods. It writes the full log of every
+// read and write on WORKER_FILE_PORT. On WORKER_TELEMETRY_PORT it takes the
+// node telemetry of its Jobs' pods, which it tells execution-controller while an
+// attempt runs and in its exit record. It writes the full log of every
 // container its Jobs run into the customer's bucket (WORKER_LOG_BUCKET) as
 // the container prints it, and reads it from there when execution-controller
 // asks (ReadLog).
@@ -191,7 +192,7 @@ func main() {
 	// attempt to its sealed exit record.
 	jobs := k8sjobs.New(clientset, k8sjobs.Settings{Namespace: cfg.Namespace, WorkerID: cfg.WorkerID,
 		JobServiceAccount: cfg.JobServiceAccount, JobTTL: cfg.JobTTL,
-		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}, Rules: cfg.Rules,
+		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}, TelemetryURL: cfg.TelemetryURL, Rules: cfg.Rules,
 		ScratchSizeLimitBytes: cfg.ScratchSizeLimitBytes, MaskPatterns: cfg.MaskPatterns})
 	if err := jobs.Watch(ctx); err != nil {
 		logger.Error("Failed to watch the worker's Jobs", "error", err)
@@ -276,12 +277,6 @@ func main() {
 	// it. The check never keeps the worker from work, so /ready leaves it out.
 	telemetry := telemetrysends.New(telemetrysends.Config{PortIsTried: cfg.JobNetworkPolicy}, clusterkeys.New(clientset), jobs, observed, logger)
 	lifecycleManager.Go(func() { telemetry.Run(ctx) })
-	go func() {
-		if err := telemetryServer.Start(telemetry); err != nil {
-			logger.Error("Telemetry port error", "error", err)
-		}
-	}()
-	lifecycleManager.RegisterShutdownHandler(telemetryServer.Shutdown)
 	// The start-up checks: the worker's Kubernetes permissions, continuo's
 	// images, the warehouse logins it maps, its namespace's quota and, while
 	// the install puts the Job network policy in its namespace, that policy,
@@ -330,6 +325,14 @@ func main() {
 		logger.Error("Failed to read the worker's Jobs", "error", err)
 		os.Exit(1)
 	}
+	// The owner keeps the node telemetry of the attempts it follows, so the
+	// telemetry port, bound above, answers once the owner knows them.
+	go func() {
+		if err := telemetryServer.Start(telemetry.Into(owner)); err != nil {
+			logger.Error("Telemetry port error", "error", err)
+		}
+	}()
+	lifecycleManager.RegisterShutdownHandler(telemetryServer.Shutdown)
 
 	// The connector keeps stamps up to date with the worker's identity: the key
 	// every registration makes, for the tenant the certificate names.

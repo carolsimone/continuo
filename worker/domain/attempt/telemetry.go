@@ -4,11 +4,13 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/worker/domain/clock"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 )
 
-// Telemetry is the node telemetry of an attempt the worker sees in
-// Kubernetes: two of the attempt's moments, and where its pod runs. A field is
-// zero while the worker does not know it.
+// Telemetry is the moments of an attempt and where its pod runs: what the
+// worker sees in Kubernetes, and what the telemetry process tells from inside
+// the pod. The moments are on the worker's clock. A field is zero while the
+// worker does not know it.
 type Telemetry struct {
 	// JobCreatedAt is when the call that created the attempt's Job returned
 	// to the worker. When the worker did not see it return, as after a
@@ -24,6 +26,12 @@ type Telemetry struct {
 	// the machine it runs on.
 	PodName     string
 	MachineName string
+	// MainContainerStartedAt is when mask started in the attempt's main
+	// container, CodeStartedAt when the node's code started, and RuntimeExitedAt
+	// when the node's runtime exited. The telemetry process tells all three.
+	MainContainerStartedAt time.Time
+	CodeStartedAt          time.Time
+	RuntimeExitedAt        time.Time
 }
 
 // lateAfter is how much later than Kubernetes the worker may see that a pod has a
@@ -77,15 +85,44 @@ func (t Telemetry) hasMachineSince(p Pod, created, now time.Time) time.Time {
 	return saw
 }
 
+// FromPod is t with the moments that r, which a send of the attempt's pod told,
+// adds to it. The pod's machine has a clock of its own, and the offset in r gives
+// them on the worker's. A send that does not know the offset yet adds nothing.
+// Each send measures it again, so a moment t knows stands, and what the worker
+// told of it does not change.
+func (t Telemetry) FromPod(r telemetry.Runtime) Telemetry {
+	if r.ClockOffset == nil {
+		return t
+	}
+	add := func(moment *time.Time, at time.Time) {
+		if moment.IsZero() && !at.IsZero() {
+			*moment = at.Add(*r.ClockOffset)
+		}
+	}
+	add(&t.MainContainerStartedAt, r.Started)
+	if r.CodeStarted != nil {
+		add(&t.CodeStartedAt, *r.CodeStarted)
+	}
+	if r.LastSend {
+		add(&t.RuntimeExitedAt, r.Ended)
+	}
+	return t
+}
+
 // InServerTime is t with its moments, which are on the worker's clock, in
 // continuo's server time by the clock's reading r. While the clock has not
 // been measured the moments are left out, since nobody could compare them with
 // a time of another clock.
 func (t Telemetry) InServerTime(r clock.Reading) Telemetry {
-	for _, moment := range []*time.Time{&t.JobCreatedAt, &t.PodHasMachineAt} {
+	for _, moment := range t.moments() {
 		if !moment.IsZero() {
 			*moment, _ = r.ServerTime(*moment)
 		}
 	}
 	return t
+}
+
+// moments are the moments of t, in the order they come.
+func (t *Telemetry) moments() []*time.Time {
+	return []*time.Time{&t.JobCreatedAt, &t.PodHasMachineAt, &t.MainContainerStartedAt, &t.CodeStartedAt, &t.RuntimeExitedAt}
 }

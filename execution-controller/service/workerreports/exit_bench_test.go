@@ -4,6 +4,7 @@ package workerreports_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -15,7 +16,8 @@ import (
 // time Service.Exit storing one exit record of an attempt handed to the
 // worker, in one transaction against the real execution-controller Postgres:
 // the record of a Run the worker refused, and the record of an attempt whose
-// container ended. Each iteration hands a new attempt outside the timer.
+// container ended, with the node telemetry of a node that sent 20 queries. Each
+// iteration hands a new attempt outside the timer.
 //
 // Run from execution-controller, with `make test-deps-up` running and the
 // database settings `make test-go` passes:
@@ -31,7 +33,13 @@ func BenchmarkExit_ARefusedRunsRecord(b *testing.B) {
 }
 
 func BenchmarkExit_AnEndedAttemptsRecord(b *testing.B) {
-	benchExit(b, func() model.ExitRecord { return ended(0, "Completed successfully") })
+	told := numbers()
+	told.Queries = slices.Repeat(told.Queries, 20)
+	benchExit(b, func() model.ExitRecord {
+		rec := ended(0, "Completed successfully")
+		rec.NodeTelemetry = told
+		return rec
+	})
 }
 
 func benchExit(b *testing.B, record func() model.ExitRecord) {

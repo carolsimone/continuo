@@ -20,6 +20,7 @@
     "project": "crm"
   },
   "scratch": [
+    "telemetry",
     "continuo-bin",
     "tmp-mask-setup"
   ],
@@ -72,6 +73,10 @@
           "value": "1"
         },
         {
+          "name": "CONTINUO_NODE_TELEMETRY_FOLDER",
+          "value": "/continuo/telemetry"
+        },
+        {
           "name": "CONTENT_HASH",
           "value": "sha256:5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3a"
         }
@@ -82,6 +87,10 @@
         }
       ],
       "mounts": [
+        {
+          "scratch": "telemetry",
+          "path": "/continuo/telemetry"
+        },
         {
           "scratch": "continuo-bin",
           "path": "/continuo-bin",

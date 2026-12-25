@@ -129,8 +129,9 @@ var ErrLeaseLost = errors.New("the worker's lease is no longer held at this epoc
 // Progress is what the worker knows of an attempt it holds. AcceptedIntent is
 // the Run of the attempt the worker acted on, or the Claim it adopted the
 // attempt's Job for, zero when there is none, Running the attempt's main
-// container once it started, and Telemetry what the worker saw of the attempt in
-// Kubernetes so far. DoneUpTo, when not zero, is the worker's "done up to".
+// container once it started, and Telemetry the attempt's moments and where its pod
+// runs, as far as the worker knows them. DoneUpTo, when not zero, is the worker's
+// "done up to".
 // Snapshot is true for the progress of an attempt in the worker's snapshot,
 // which lists the attempts the worker holds.
 type Progress struct {

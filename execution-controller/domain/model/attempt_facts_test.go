@@ -75,6 +75,17 @@ func TestAttemptFacts_TheWorkersTelemetryIsMerged(t *testing.T) {
 	assert.Equal(t, seen, merged.Telemetry)
 }
 
+func TestAttemptFacts_MergeKeepsTheFirstNodeTelemetry(t *testing.T) {
+	first, second := &pkgmodel.NodeTelemetry{MemoryPeakBytes: new(int64(1))}, &pkgmodel.NodeTelemetry{MemoryPeakBytes: new(int64(2))}
+
+	merged, changed := model.AttemptFacts{}.Merge(model.AttemptFacts{NodeTelemetry: first})
+	assert.True(t, changed)
+	merged, changed = merged.Merge(model.AttemptFacts{NodeTelemetry: second})
+	assert.False(t, changed)
+
+	assert.Equal(t, model.AttemptFacts{NodeTelemetry: first}, merged)
+}
+
 func TestAttemptFacts_MergeKeepsTheFirstFindings(t *testing.T) {
 	first := &seedreload.Findings{DropSemantics: "cascade", Completeness: "exact", Checked: true,
 		Dependents: []seedreload.Dependent{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi", Depth: 1}}}

@@ -14,13 +14,15 @@ import (
 // accepted and waits for Job capacity or its Job, running once its main container
 // started, succeeded, failed or stopped once it ended and no pod of it can run
 // again; stopped is an attempt that was asked to stop and did not succeed
-// first, and carries no failure. Telemetry is what the worker saw of the
-// attempt in Kubernetes.
+// first, and carries no failure. Telemetry is the attempt's moments and where its
+// pod runs, and NodeTelemetry what the rest of its node telemetry adds up to, nil
+// until the attempt ended.
 // A report is cumulative, so the last one stands for all before it.
 type Report struct {
 	Status           pkgmodel.AttemptStatus
 	QueuedAt         *time.Time
 	Telemetry        workerconn.Telemetry
+	NodeTelemetry    *pkgmodel.NodeTelemetry
 	StartedAt        *time.Time
 	FinishedAt       *time.Time
 	ExecutionSeconds *float64
@@ -56,9 +58,8 @@ func (d *Deployment) InterimStatus() (pkgmodel.AttemptStatus, bool) {
 }
 
 // ReportOf builds the report of d's attempt with status from everything
-// observed of it: queued when the deployment was accepted, when its Job was
-// created, its pod, the pod's machine and since when it has it, the main
-// container's start and end and the time between them, its exit code, the
+// observed of it: queued when the deployment was accepted, its node telemetry, the
+// main container's start and end and the time between them, its exit code, the
 // log and result keys, the parse cache and the dependents check's findings, and, for a failure, its reason
 // and errorMessage. A stopped report carries errorMessage as its note, such
 // as since when an offline worker stayed away, and no reason.
@@ -66,7 +67,8 @@ func (d *Deployment) ReportOf(status pkgmodel.AttemptStatus, errorMessage string
 	f := d.facts
 	queued := d.createdAt
 	r := Report{
-		Status: status, QueuedAt: &queued, Telemetry: f.Telemetry, StartedAt: f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode,
+		Status: status, QueuedAt: &queued, Telemetry: f.Telemetry, NodeTelemetry: f.NodeTelemetry,
+		StartedAt: f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode,
 		LogKey: f.LogKey, RunResultsKey: f.RunResultsKey, ParseCache: f.ParseCache, ParseCacheReason: f.ParseCacheReason,
 		DependentsCheck: f.DependentsCheck,
 	}
@@ -84,8 +86,17 @@ func (d *Deployment) ReportOf(status pkgmodel.AttemptStatus, errorMessage string
 }
 
 // RecordReport keeps r as the report last emitted for the attempt, which a
-// repeated dispatch of the attempt is answered with.
-func (d *Deployment) RecordReport(r Report) { d.lastReport = &r }
+// repeated dispatch of the attempt is answered with. d keeps no copy of the
+// query list that r told, neither in the report nor in its facts: the list names
+// the tenant's tables, and execution-controller has no use for it.
+func (d *Deployment) RecordReport(r Report) {
+	if r.NodeTelemetry != nil {
+		kept := *r.NodeTelemetry
+		kept.Queries = nil
+		r.NodeTelemetry, d.facts.NodeTelemetry = &kept, &kept
+	}
+	d.lastReport = &r
+}
 
 // LastReport is the report last emitted for the attempt; nil before any.
 func (d *Deployment) LastReport() *Report { return d.lastReport }

@@ -202,15 +202,18 @@ func TestARecordGivesTheResultBlockOfAnInitContainer(t *testing.T) {
 	assert.Empty(t, rec.InitResultBlock("mask-setup"))
 }
 
-// The facts of a record hold what the worker saw of the attempt in Kubernetes,
-// which the record's message tells.
-func TestARecordGivesWhatTheWorkerSawInKubernetes(t *testing.T) {
+// The facts of a record hold the attempt's node telemetry: its moments, where
+// its pod ran, and what the rest adds up to.
+func TestARecordGivesTheAttemptsNodeTelemetry(t *testing.T) {
 	created, placed := time.Date(2026, 12, 23, 9, 0, 0, 380_000_000, time.UTC), time.Date(2026, 12, 23, 9, 0, 0, 904_000_000, time.UTC)
 	seen := workerconn.Telemetry{JobCreatedAt: &created, PodHasMachineAt: &placed, PodName: "job-1-x7k2m", MachineName: "machine-1"}
 
-	facts := model.ExitRecord{Ending: pkgmodel.WorkerEndingVanished, Telemetry: seen}.Facts(false)
+	numbers := &pkgmodel.NodeTelemetry{MemoryPeakBytes: new(int64(268435456))}
+
+	facts := model.ExitRecord{Ending: pkgmodel.WorkerEndingVanished, Telemetry: seen, NodeTelemetry: numbers}.Facts(false)
 
 	assert.Equal(t, seen, facts.Telemetry)
+	assert.Equal(t, numbers, facts.NodeTelemetry)
 }
 
 // The parse cache the worker staged is recorded hydrated, and one it did not

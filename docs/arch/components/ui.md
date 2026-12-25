@@ -936,7 +936,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   Neither a poll nor anything that hides the task for a while does, such as a filter, a closed project group, the run page's Graph view or another tab, because `RunView` and `NodeDetailPage` keep what is open (`useOpenAttempts`).
   Only a task's first attempt can have a continuo lease wait: when it has one, the card of a later attempt says `first attempt only` in its place.
   Time nobody told never looks like no time.
-  The runtime reads `runtime (no breakdown)` wherever its time stands, known or not (`withNoBreakdownMark`), since run-controller knows of no moment between the start and the end of the main container.
+  The runtime reads `runtime (no breakdown)` wherever its time stands, known or not (`withNoBreakdownMark`), since run-controller tells no moment between the start and the end of the main container.
   A stage of unknown length reads `unknown`, never `0ms`, and is hollow in a bar; on the card its hollow bar covers the stretch of time it lies in, and a note says how long the unknown stages took together.
   A continuo lease wait nobody recorded is `unknown` too, and the whole time, which leaves it out, reads `+ unknown`.
   An attempt with no `telemetry` shows `—` and has no card.

@@ -84,12 +84,12 @@ func BenchmarkReportsOfOneAttempt(b *testing.B) {
 
 // reportsOfOneAttempt is every report execution-controller writes of an
 // attempt that succeeds, in order: it took the dispatch, the Job was created,
-// the pod got its machine, the main container started, the attempt succeeded.
-// Each carries what the ones before it carried.
+// the pod got its machine, the main container started, the node's code started,
+// the attempt succeeded. Each carries what the ones before it carried.
 func reportsOfOneAttempt() []run.AttemptReport {
 	queuedAt := time.Now().Add(-time.Minute)
 	createdAt, placedAt := queuedAt.Add(time.Second), queuedAt.Add(2*time.Second)
-	startedAt, finishedAt := queuedAt.Add(10*time.Second), queuedAt.Add(time.Minute)
+	startedAt, codeStartedAt, finishedAt := queuedAt.Add(10*time.Second), queuedAt.Add(15*time.Second), queuedAt.Add(time.Minute)
 	pod, machine := "bench-attempt-x7k2m", "machine-1"
 
 	queued := run.AttemptReport{Status: run.AttemptQueued, QueuedAt: &queuedAt}
@@ -99,9 +99,11 @@ func reportsOfOneAttempt() []run.AttemptReport {
 	placed.PodHasMachineAt, placed.PodName, placed.MachineName = &placedAt, &pod, &machine
 	running := placed
 	running.Status, running.StartedAt = run.AttemptRunning, &startedAt
-	succeeded := running
-	succeeded.Status, succeeded.FinishedAt = run.AttemptSucceeded, &finishedAt
-	return []run.AttemptReport{queued, created, placed, running, succeeded}
+	coding := running
+	coding.MainContainerStartedAt, coding.CodeStartedAt = &startedAt, &codeStartedAt
+	succeeded := coding
+	succeeded.Status, succeeded.FinishedAt, succeeded.RuntimeExitedAt = run.AttemptSucceeded, &finishedAt, &finishedAt
+	return []run.AttemptReport{queued, created, placed, running, coding, succeeded}
 }
 
 // BenchmarkTaskFailedRetry measures the same transaction for a retryable

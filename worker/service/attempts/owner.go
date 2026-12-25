@@ -4,18 +4,24 @@
 // Stop ends an attempt and waits until no pod of it can run; a Claim tells
 // what the worker holds of an attempt and starts nothing), follows each Job
 // from the watch's copy, reading it live before a step that cannot be
-// undone, tells what it sees of each attempt as it happens (when its Job was
-// created, its pod, the machine the pod runs on and since when, and when its
-// main container started), ends an attempt that cannot start or ran past its
-// deadline, and once an attempt ended delivers its log, seals its exit record
-// on the Job and sends it until execution-controller answers that it stored
-// it. A stored record's Job is deleted after the debugging window. It lists
-// every attempt it holds in a snapshot (Snapshot) and keeps the worker's
-// "done up to" (attempt.Ledger). What it must remember lives on the Jobs, so
-// a restarted worker finds it again (Restore).
+// undone, tells what it knows of each attempt as it happens (when its Job was
+// created, its pod, the machine the pod runs on and since when, when its main
+// container started, and what the telemetry process in that container tells:
+// when the node's code started and its runtime exited), ends an attempt that
+// cannot start or ran past its deadline, and once an attempt ended delivers its
+// log, seals its exit record on the Job, with what its node telemetry adds up
+// to, and sends it until execution-controller answers that it stored it. A
+// stored record's Job is deleted after the debugging window. It lists every
+// attempt it holds in a snapshot (Snapshot) and keeps the worker's "done up to"
+// (attempt.Ledger). What it must remember lives on the Jobs, so a restarted
+// worker finds it again (Restore). Only the node telemetry it had taken is lost:
+// the next send of a pod that runs on tells all but the queries again and its last
+// send those too, and the exit record of an attempt whose last send came before the
+// restart, or while no worker ran, goes without it.
 package attempts
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +39,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/rules"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
@@ -188,7 +195,7 @@ type Owner struct {
 
 // held is one attempt whose Job the worker follows. Owner.mu guards the
 // fields that change while the worker follows it: judged, deleted, deleting,
-// facts, told, seenStarted and finishing.
+// facts, told, taken, seenStarted and finishing.
 type held struct {
 	name, attempt    string
 	run              string
@@ -217,6 +224,10 @@ type held struct {
 	// facts are what the worker knows of the attempt, and told what of them
 	// the connector was handed last.
 	facts, told facts
+	// taken is what the attempt's pod sent to the telemetry port. It lives in
+	// memory only: after a restart the worker has what the pod sends from then
+	// on.
+	taken telemetry.Taken
 	// seenStarted is true once a read showed a container of the attempt
 	// started. The start timeout no longer applies then, even to a read that
 	// shows no pod: Kubernetes deletes the pods of a Job at its deadline
@@ -228,21 +239,20 @@ type held struct {
 	finishing bool
 }
 
-// heldOf returns the attempt the worker follows for the Job j describes.
+// heldOf returns the attempt the worker follows for the Job j describes, which it
+// found.
 func heldOf(j ports.HeldJob) *held {
 	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, intent: j.Intent, createdAt: j.CreatedAt,
 		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, inputs: j.Inputs, outputs: j.Outputs,
-		judged: j.Judged, facts: facts{telemetry: telemetryOf(j)}}
+		judged: j.Judged, facts: facts{telemetry: telemetryOf(j)}, taken: telemetry.Resumed()}
 }
 
 // unstored is an exit record waiting to be stored; job is the Job it is
 // sealed on, empty for a record with no Job (a Run that got none, or a Claim or
-// a StopRun of an attempt the worker holds nothing of), and telemetry what the
-// worker knows of its attempt in Kubernetes, the moments on the worker's clock.
+// a StopRun of an attempt the worker holds nothing of).
 type unstored struct {
-	record    attempt.Record
-	job       string
-	telemetry attempt.Telemetry
+	record attempt.Record
+	job    string
 }
 
 // Option changes how New builds an Owner.
@@ -319,7 +329,10 @@ func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owne
 	return o
 }
 
-var _ ports.Attempts = (*Owner)(nil)
+var (
+	_ ports.Attempts         = (*Owner)(nil)
+	_ ports.AttemptTelemetry = (*Owner)(nil)
+)
 
 // noLiveOutput is the live output of an owner given none: it sends nothing.
 type noLiveOutput struct{}
@@ -397,7 +410,7 @@ func (o *Owner) Restore(ctx context.Context) error {
 	for _, j := range jobs {
 		switch {
 		case j.Sealed != nil && j.StoredAt == nil:
-			o.unstored[j.Attempt] = o.sealedOn(ctx, j)
+			o.unstored[j.Attempt] = sealedOn(j)
 		case j.Sealed == nil:
 			o.held[j.Name] = heldOf(j)
 			o.record.Info("Found a Job of the worker's at start; the worker follows it", "event", eventJobFound,
@@ -945,11 +958,12 @@ func (o *Owner) heldAttempt(att string) *held {
 	return nil
 }
 
-// toSendLocked returns the record u holds as it is sent now, with its attempt's
-// telemetry, the moments in continuo's server time. A record with no Job carries
-// the "done up to" of now, which covers its own intent only when no other record
-// with no Job of that intent waits to be stored (a StopRun answers several
-// attempts). The caller holds o.mu.
+// toSendLocked returns the record u holds as it is sent now, its moments in
+// continuo's server time by the clock it was sealed with or, when that was not
+// measured then, by the worker's clock now. A record with no Job carries the
+// "done up to" of now, which covers its own intent only when no other record with
+// no Job of that intent waits to be stored (a StopRun answers several attempts).
+// The caller holds o.mu.
 func (o *Owner) toSendLocked(u *unstored) protocol.Exit {
 	if u.job == "" {
 		if o.sharesIntentLocked(u) {
@@ -959,7 +973,9 @@ func (o *Owner) toSendLocked(u *unstored) protocol.Exit {
 		}
 		u.record = u.record.Sealed()
 	}
-	return protocol.Exit{Record: u.record, Telemetry: u.telemetry.InServerTime(o.clock.Read())}
+	sent := u.record
+	sent.Telemetry = sent.Telemetry.InServerTime(cmp.Or(sent.ClockOffset, o.clock.Read()))
+	return protocol.Exit{Record: sent}
 }
 
 // sharesIntentLocked reports whether another record with no Job of u's
@@ -1019,11 +1035,16 @@ func (o *Owner) heldNames() []string {
 // the copy shows an attempt to end, one that ended or a judged Job to delete,
 // it reads the Job live first and acts on what that read shows, since deleting
 // the Job and sealing the record cannot be undone, and the copy may lag
-// Kubernetes. periodic is true for the check of every held attempt every
-// Config.Check, and false for one a change of the Job or its pod called for.
+// Kubernetes. Of an attempt it finishes, which can wait minutes for its log, it
+// only tells what its telemetry process sent since. periodic is true for the
+// check of every held attempt every Config.Check, and false for one a change of
+// the Job or its pod called for.
 func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 	o.mu.Lock()
 	h, ok := o.held[name]
+	if ok && h.finishing {
+		o.tellNews(h, periodic)
+	}
 	if !ok || h.finishing {
 		o.mu.Unlock()
 		return
@@ -1064,7 +1085,9 @@ func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 	}
 	o.live.Seen(ctx, h.attempt, obs)
 	o.copies.Seen(ctx, h.attempt, h.name, obs)
+	o.mu.Lock()
 	o.tellNews(h, periodic)
+	o.mu.Unlock()
 	if obs.Ended() {
 		o.mu.Lock()
 		if h.finishing {
@@ -1281,6 +1304,9 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	if logContainer != "" {
 		rec.Output = []attempt.OutputTotal{{Container: logContainer, Bytes: full.Printed.Bytes, Complete: full.ReadToEnd}}
 	}
+	o.mu.Lock()
+	rec = rec.Measured(h.facts.telemetry, &h.taken, o.clock.Read())
+	o.mu.Unlock()
 	rec = rec.Bounded().Sealed()
 	job := ""
 	if obs.JobPresent {
@@ -1308,7 +1334,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	}
 	o.mu.Lock()
 	delete(o.held, h.name)
-	o.unstored[h.attempt] = &unstored{record: rec, job: job, telemetry: h.facts.telemetry}
+	o.unstored[h.attempt] = &unstored{record: rec, job: job}
 	o.mu.Unlock()
 	o.live.Release(h.attempt)
 	o.copies.Release(h.attempt)

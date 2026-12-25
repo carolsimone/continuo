@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 	"github.com/carolsimone/continuo/worker/adapters/telemetryport"
 	"github.com/carolsimone/continuo/worker/service/telemetrysends"
 )
@@ -41,11 +42,11 @@ func TestStart_ServesTheTelemetryPortListenBound(t *testing.T) {
 	s := telemetryport.NewServer(port, slog.New(slog.DiscardHandler))
 	require.NoError(t, s.Listen())
 	done := make(chan error, 1)
-	go func() { done <- s.Start(r.service) }()
+	go func() { done <- s.Start(r.port) }()
 	r.url = "http://127.0.0.1:" + port
 
 	r.takes(t, "job-1-x")
-	assert.Equal(t, http.StatusUnauthorized, r.send(t, "/v1/metrics", "", usage(t)).status)
+	assert.Equal(t, http.StatusUnauthorized, r.send(t, nodetelemetry.PortMetricsPath, "", usage(t)).status)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

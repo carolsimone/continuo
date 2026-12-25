@@ -390,6 +390,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 	defer cleanup()
 
 	t.Run("conforming node materializes its declared rows", func(t *testing.T) {
+		reports := startStreamTap(t, ctx, clients.redisClient, streams.TaskStatusUpdatedV1)
 		runID, scheduleName := startPythonNodeRun(t, ctx, clients, "py_probe")
 		defer cleanupSingleNodeRun(t, ctx, clients, runID, scheduleName)
 
@@ -399,6 +400,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		assertJobRunsImage(t, ctx, "run-id="+runID.String(), "python-job", recordedJobImage(t, pyFixtureSource).ByDigest)
 		assertJobRanOnTheWorker(t, ctx, "run-id="+runID.String())
 		verifyAttemptStages(t, ctx, clients, runID, pyE2EProject+"/e2e_schema/py_probe")
+		verifyNodeTelemetry(t, ctx, reports, runID, "e2e_schema.py_probe", 3)
 
 		var count int
 		require.NoError(t, clients.dbtDB.QueryRowContext(ctx,

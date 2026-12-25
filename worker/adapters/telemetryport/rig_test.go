@@ -38,6 +38,9 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/adapters/telemetryport"
+	"github.com/carolsimone/continuo/worker/domain/clock"
+	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/carolsimone/continuo/worker/service/telemetrysends"
 )
 
@@ -172,12 +175,14 @@ func (c *cluster) sign(t testing.TB, tok token) string {
 	return signed
 }
 
-// rig is a worker's telemetry port over a fake cluster: the Job job-1 of
-// attempt a-1 with its running pod job-1-x.
+// rig is a worker's telemetry port over a fake cluster, with the attempts the
+// worker follows: the Job job-1 of attempt a-1 with its running pod job-1-x.
 type rig struct {
 	cluster *cluster
 	kube    *fake.Clientset
 	service *telemetrysends.Service
+	owner   *attempts.Owner
+	port    ports.NodeTelemetry
 	metrics *pkgmetrics.Registry
 	logs    *logs
 	url     string
@@ -190,21 +195,46 @@ func newRig(t testing.TB, cfg telemetrysends.Config) *rig {
 
 func newRigOf(t testing.TB, c *cluster, cfg telemetrysends.Config) *rig {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
 	r := &rig{cluster: c, kube: fake.NewClientset(), metrics: pkgmetrics.New("worker"), logs: &logs{}}
-	r.addPod(t, "job-1", "a-1", corev1.PodRunning)
-	jobs := k8sjobs.New(r.kube, k8sjobs.Settings{Namespace: namespace, WorkerID: "w1"})
-	require.NoError(t, jobs.Watch(ctx))
+	r.addJob(t, "job-1", "a-1", corev1.PodRunning)
 	api, err := kubernetes.NewForConfig(&rest.Config{Host: c.URL})
 	require.NoError(t, err)
+	r.serve(t, cfg, api, r.jobs())
+	r.follow(t)
+	return r
+}
+
+// jobs is the worker's view of the fake cluster's Jobs.
+func (r *rig) jobs() *k8sjobs.Jobs {
+	return k8sjobs.New(r.kube, k8sjobs.Settings{Namespace: namespace, WorkerID: "w1"})
+}
+
+// serve gives r the telemetry port of the worker of jobs, which reads the keys
+// that sign the pod tokens from api. The worker's clock is 3 seconds ahead of
+// continuo's server time.
+func (r *rig) serve(t testing.TB, cfg telemetrysends.Config, api kubernetes.Interface, jobs *k8sjobs.Jobs) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, jobs.Watch(ctx))
 	logger := slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	r.service = telemetrysends.New(cfg, clusterkeys.New(api), jobs, workermetrics.New(r.metrics), logger)
+	var gauge clock.Gauge
+	now := time.Now()
+	gauge.Note(clock.Exchange{WorkerSent: now.Add(3 * time.Second), ServerReceived: now, ServerSent: now, WorkerReceived: now.Add(3 * time.Second)})
+	r.owner = attempts.New(attempts.Config{}, jobs, logger, attempts.WithClock(&gauge))
+	r.port = r.service.Into(r.owner)
 	ended := make(chan struct{})
 	go func() { defer close(ended); r.service.Run(ctx) }()
-	server := httptest.NewServer(telemetryport.Handler(r.service, logger))
+	server := httptest.NewServer(telemetryport.Handler(r.port, logger))
 	r.url = server.URL
 	t.Cleanup(func() { server.Close(); cancel(); within(t, ended, "the service never ended") })
-	return r
+}
+
+// follow makes the worker follow every Job of the cluster that has no exit
+// record, as it does when it starts.
+func (r *rig) follow(t testing.TB) {
+	t.Helper()
+	require.NoError(t, r.owner.Restore(context.Background()))
 }
 
 // within waits for a value of ch, or its end, at most wait long.
@@ -219,12 +249,20 @@ func within[T any](t testing.TB, ch <-chan T, otherwise string) T {
 	}
 }
 
-// addPod gives the cluster the Job of the name for attempt, with its pod,
-// which is named as the Job with "-x" behind it.
+// addPod is addJob with a worker that follows the attempt.
 func (r *rig) addPod(t testing.TB, job, attempt string, phase corev1.PodPhase) {
 	t.Helper()
+	r.addJob(t, job, attempt, phase)
+	r.follow(t)
+}
+
+// addJob gives the cluster the Job of the name for attempt, with its pod,
+// which is named as the Job with "-x" behind it.
+func (r *rig) addJob(t testing.TB, job, attempt string, phase corev1.PodPhase) {
+	t.Helper()
 	_, err := r.kube.BatchV1().Jobs(namespace).Create(context.Background(), &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: job, UID: types.UID("uid-" + job),
-		Labels: map[string]string{recipe.WorkerLabel: "w1"}, Annotations: map[string]string{"continuo-worker/attempt": attempt}}}, metav1.CreateOptions{})
+		CreationTimestamp: metav1.Now(), Labels: map[string]string{recipe.WorkerLabel: "w1"}, Annotations: map[string]string{"continuo-worker/attempt": attempt,
+			"continuo-worker/start-timeout-seconds": "900", "continuo-worker/deadline-seconds": "4500"}}}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	r.addPodAlone(t, job+"-x", job, phase, jobAsController(job, "uid-"+job))
 }
@@ -235,8 +273,23 @@ func (r *rig) addPodAlone(t testing.TB, name, job string, phase corev1.PodPhase,
 	t.Helper()
 	_, err := r.kube.CoreV1().Pods(namespace).Create(context.Background(), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name),
 		CreationTimestamp: metav1.Now(), OwnerReferences: owners,
-		Labels: map[string]string{recipe.WorkerLabel: "w1", "job-name": job}}, Status: corev1.PodStatus{Phase: phase}}, metav1.CreateOptions{})
+		Labels: map[string]string{recipe.WorkerLabel: "w1", "job-name": job}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "main"}}},
+		Status: corev1.PodStatus{Phase: phase, ContainerStatuses: []corev1.ContainerStatus{{Name: "main", State: stateIn(phase)}}}}, metav1.CreateOptions{})
 	require.NoError(t, err)
+}
+
+// stateIn is the state of the main container of a pod in phase.
+func stateIn(phase corev1.PodPhase) corev1.ContainerState {
+	now := metav1.NewTime(time.Now().UTC().Truncate(time.Second)) // as Kubernetes gives it
+	ended := &corev1.ContainerStateTerminated{StartedAt: now, FinishedAt: now}
+	switch phase {
+	case corev1.PodSucceeded:
+	case corev1.PodFailed:
+		ended.ExitCode = 1
+	default:
+		return corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: now}}
+	}
+	return corev1.ContainerState{Terminated: ended}
 }
 
 // jobAsController is what Kubernetes writes on each pod of the Job of the name
@@ -278,7 +331,7 @@ func (r *rig) do(t testing.TB, request *http.Request) answer {
 	body, err := io.ReadAll(response.Body)
 	assert.NoError(t, err)
 	a := answer{status: response.StatusCode, body: string(body),
-		received: timeOf(t, response, "Continuo-Received-At"), answered: timeOf(t, response, "Continuo-Answered-At")}
+		received: timeOf(t, response, nodetelemetry.PortReceivedAtHeader), answered: timeOf(t, response, nodetelemetry.PortAnsweredAtHeader)}
 	assert.False(t, a.received.Before(before), "received before it was sent")
 	assert.False(t, a.answered.Before(a.received), "answered before it was received")
 	assert.False(t, a.answered.After(time.Now()), "answered after the answer came")

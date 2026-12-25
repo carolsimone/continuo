@@ -11,15 +11,20 @@ import (
 // AttemptFacts is what execution-controller has observed of one attempt of a
 // Job so far. Observations only add to it: a fact once known is never
 // replaced, so a fact seen before the pod that showed it disappeared survives
-// it. There are two exceptions. The name of a pod that has no machine gives way
-// to the pod that got one (workerconn.Telemetry). And failed-log erasure
+// it. There are three exceptions. The name of a pod that has no machine gives way
+// to the pod that got one (workerconn.Telemetry). The query list leaves with the
+// report that tells it (Deployment.RecordReport). And failed-log erasure
 // (Deployment.EraseFailureText) removes, at an admin's request, the failure
 // messages and log addresses of an attempt that has ended, since they can hold
 // personal data. An attempt that has ended is observed no more, so nothing
 // fills them in again.
 type AttemptFacts struct {
-	// Telemetry is what the worker saw of the attempt in Kubernetes.
-	Telemetry workerconn.Telemetry
+	// Telemetry is the attempt's moments and where its pod ran, and NodeTelemetry
+	// what the rest of its node telemetry adds up to, nil until the exit record
+	// tells it. Its query list stays only until a report has told it
+	// (Deployment.RecordReport).
+	Telemetry     workerconn.Telemetry
+	NodeTelemetry *pkgmodel.NodeTelemetry
 	// StartedAt is when the main container started.
 	StartedAt *time.Time
 	// FinishedAt is when the main container terminated, or the init container
@@ -127,6 +132,9 @@ func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
 		if *s.dst == "" && s.src != "" {
 			*s.dst, changed = s.src, true
 		}
+	}
+	if f.NodeTelemetry == nil && next.NodeTelemetry != nil {
+		f.NodeTelemetry, changed = next.NodeTelemetry, true
 	}
 	if f.DependentsCheck == nil && next.DependentsCheck != nil {
 		f.DependentsCheck, changed = next.DependentsCheck, true

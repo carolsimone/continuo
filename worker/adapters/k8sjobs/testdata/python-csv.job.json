@@ -46,6 +46,12 @@
       "spec": {
         "volumes": [
           {
+            "name": "telemetry",
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
+          },
+          {
             "name": "continuo-bin",
             "emptyDir": {
               "sizeLimit": "10Gi"
@@ -195,12 +201,24 @@
                 "value": "1"
               },
               {
+                "name": "CONTINUO_NODE_TELEMETRY_FOLDER",
+                "value": "/continuo/telemetry"
+              },
+              {
                 "name": "CONTENT_HASH",
                 "value": "sha256:5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3a"
+              },
+              {
+                "name": "CONTINUO_NODE_TELEMETRY_URL",
+                "value": "http://worker.continuo:8101"
               }
             ],
             "resources": {},
             "volumeMounts": [
+              {
+                "name": "telemetry",
+                "mountPath": "/continuo/telemetry"
+              },
               {
                 "name": "continuo-bin",
                 "readOnly": true,

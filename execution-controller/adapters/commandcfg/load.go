@@ -162,29 +162,36 @@ func validate(cfg *fileConfig) error {
 // podScratchReason is why a node command (run, seed, snapshot, test, build,
 // full_refresh, seed_full_refresh, seed_build) may not name where dbt writes:
 // its pod runs dbt on a read-only root filesystem, with a scratch folder for
-// its target and one for its log; and parseCacheReason is why a node command
+// its target and one for its log; parseCacheReason is why a node command
 // may not name where dbt reads its parse cache: the pod puts the release's
 // parse cache in dbt's target folder, which dbt reads only when no
-// --partial-parse-file-path names another file.
+// --partial-parse-file-path names another file; and nodeTelemetryLogReason is
+// why a node command may not name the level, the format or the size of dbt's
+// log file: in a task's pod node telemetry reads the queries and the start of
+// the node's code from that file, in JSON at debug level. A seed build has no
+// node telemetry, and its command follows the same rule as the others.
 const (
 	scratchFolderReason = "keeps dbt from writing into the compile Job's scratch folder (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
 	rehearsalLogReason  = "keeps dbt from writing the rehearsal's debug log where the compile Job reads it (continuo sets DBT_LOG_PATH, DBT_LOG_LEVEL_FILE and DBT_LOG_FILE_MAX_BYTES)"
 	podScratchReason    = "sends what dbt writes outside the scratch folders of the Job's pod, whose root filesystem is read-only (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
 	parseCacheReason    = "keeps dbt from reading the parse cache continuo puts in its target folder (DBT_TARGET_PATH)"
+
+	nodeTelemetryLogReason = "no node command may set, since continuo reads a task's queries from dbt's log file (it sets DBT_LOG_LEVEL_FILE, DBT_LOG_FORMAT_FILE and DBT_LOG_FILE_MAX_BYTES in the task's pod)"
 )
 
 // ReservedTargetDirs are the directories manifest_path may not sit in. A run or
 // seed-build pod mounts its dbt container's target folder, an emptyDir, at the
 // directory of manifest_path, and these are the root filesystem itself and the
 // folders the recipe already mounts in that container: its /tmp, dbt's log
-// folder /dbt-logs, continuo-dbt's workdir /work and its program folder
-// /continuo-bin, and the shared folder /shared of a fix's overlay. The recipe
+// folder, which is the telemetry folder /continuo/telemetry in a run pod and
+// /dbt-logs in a seed-build pod, continuo-dbt's workdir /work and its program
+// folder /continuo-bin, and the shared folder /shared of a fix's overlay. The recipe
 // builder's tests pin the set to the mounts of every recipe it builds. Kubernetes
 // refuses a pod that mounts two volumes at one path. manifest_path may not sit
 // where the worker itself mounts files either (recipe.InWorkerFolder): the
 // worker refuses a recipe that mounts a folder there.
 var ReservedTargetDirs = map[string]bool{
-	"/": true, "/tmp": true, "/dbt-logs": true, "/work": true, "/continuo-bin": true, "/shared": true,
+	"/": true, "/tmp": true, "/continuo/telemetry": true, "/dbt-logs": true, "/work": true, "/continuo-bin": true, "/shared": true,
 }
 
 // reservedMountDirs lists the folders of ReservedTargetDirs, without the root,
@@ -224,6 +231,9 @@ var (
 		"--target-path":             podScratchReason,
 		"--partial-parse-file-path": parseCacheReason,
 		"--log-path":                podScratchReason,
+		"--log-level-file":          nodeTelemetryLogReason,
+		"--log-format-file":         nodeTelemetryLogReason,
+		"--log-file-max-bytes":      nodeTelemetryLogReason,
 	}
 )
 

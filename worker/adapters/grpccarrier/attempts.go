@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe/recipepb"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
@@ -14,6 +16,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/carolsimone/continuo/worker/service/ports"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -219,14 +222,37 @@ func progressToProto(p protocol.Progress) *workerv1.Progress {
 
 func telemetryToProto(t attempt.Telemetry) *workerv1.AttemptTelemetry {
 	return &workerv1.AttemptTelemetry{JobCreatedAt: timestampOf(t.JobCreatedAt), PodHasMachineAt: timestampOf(t.PodHasMachineAt),
-		PodName: t.PodName, MachineName: t.MachineName}
+		PodName: t.PodName, MachineName: t.MachineName, MainContainerStartedAt: timestampOf(t.MainContainerStartedAt),
+		CodeStartedAt: timestampOf(t.CodeStartedAt), RuntimeExitedAt: timestampOf(t.RuntimeExitedAt)}
+}
+
+func nodeTelemetryToProto(n pkgmodel.NodeTelemetry) *workerv1.NodeTelemetry {
+	out := &workerv1.NodeTelemetry{CpuTime: durationOf(n.CPUTime), MemoryPeakBytes: n.MemoryPeakBytes,
+		RuntimeStart: durationOf(n.RuntimeStart), WarehouseTime: durationOf(n.WarehouseTime), RuntimeWork: durationOf(n.RuntimeWork)}
+	for _, t := range n.QueryTotals {
+		out.QueryTotals = append(out.QueryTotals, &workerv1.QueryTotals{Kind: t.Kind, Count: t.Count, Time: durationpb.New(t.Time), Rows: t.Rows})
+	}
+	for _, q := range n.Queries {
+		out.Queries = append(out.Queries, &workerv1.ListedQuery{Position: q.Position, Kind: q.Kind, Table: q.Table, SentAfter: durationpb.New(q.SentAfter),
+			Time: durationpb.New(q.Time), Rows: q.Rows, BeforeCodeStart: q.BeforeCodeStart, Failed: q.Failed})
+	}
+	return out
+}
+
+// durationOf is d, unset when it is missing.
+func durationOf(d *time.Duration) *durationpb.Duration {
+	if d == nil {
+		return nil
+	}
+	return durationpb.New(*d)
 }
 
 func exitToProto(r protocol.Exit) *workerv1.Exit {
 	out := &workerv1.Exit{Version: workerprotocol.ExitVersion, Attempt: r.Attempt, Digest: r.Digest, Ending: string(r.Ending),
 		Refusal: string(r.Refusal), PlatformText: r.PlatformText, LogLocation: r.LogLocation, ResultBlock: r.ResultBlock,
 		LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Intent: r.Intent, DoneUpTo: r.DoneUpTo,
-		CustomerLog: r.CustomerLog, CustomerLogComplete: r.CustomerLogComplete, Telemetry: telemetryToProto(r.Telemetry)}
+		CustomerLog: r.CustomerLog, CustomerLogComplete: r.CustomerLogComplete, Telemetry: telemetryToProto(r.Telemetry),
+		NodeTelemetry: nodeTelemetryToProto(r.NodeTelemetry)}
 	for _, c := range r.Containers {
 		end := &workerv1.ContainerEnd{Name: c.Name, Init: c.Init, Terminated: c.Terminated, ExitCode: c.ExitCode,
 			Reason: c.Reason, Message: c.Message, ResultBlock: c.ResultBlock}

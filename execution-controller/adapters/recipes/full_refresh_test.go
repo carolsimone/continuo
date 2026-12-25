@@ -55,7 +55,8 @@ func TestDbtTaskPod_ALoadThatOverridesTheFullRefreshSettingRunsContinuoDbt(t *te
 	env := teamEnv(team)
 	assert.Equal(t, "/work/project/target", env["DBT_TARGET_PATH"], "dbt writes its run results where continuo-dbt reads them")
 	for name, value := range env {
-		assert.False(t, strings.HasPrefix(name, "CONTINUO_"), "the recipe carries no macro, script or step setting: %s", name)
+		assert.False(t, strings.HasPrefix(name, "CONTINUO_") && name != recipe.TelemetryFolderEnv,
+			"the recipe carries no macro, script or step setting: %s", name)
 		assert.NotContains(t, value, "should_full_refresh", name)
 	}
 	assert.Equal(t, "a1c3e5f7-2b4d-4f60-8a1c-3e5f7b9d1a2c", env["TASK_ID"], "the ordinary dbt env stays")

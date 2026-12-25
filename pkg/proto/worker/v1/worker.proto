@@ -504,15 +504,18 @@ message Progress {
   // True for the progress of an attempt in the worker's snapshot: the worker
   // holds the attempt's Job, or its sealed exit record.
   bool snapshot = 5;
-  // What the worker knows of the attempt in Kubernetes so far.
+  // The attempt's moments and where its pod runs, as far as the worker knows
+  // them.
   AttemptTelemetry telemetry = 6;
 }
 
-// AttemptTelemetry is the node telemetry of an attempt the worker sees in
-// Kubernetes: its moments, and where its pod runs. A moment is in continuo's
-// server time, the database's clock, in milliseconds: the worker takes its
-// clock offset off its own clock. It is unset while the worker does not know it
-// or has measured no offset. A name is empty while the worker does not know it.
+// AttemptTelemetry is the moments of an attempt, and where its pod runs. A
+// moment is in continuo's server time, the database's clock, in milliseconds: the
+// worker takes its clock offset off its own clock. It is unset while the worker
+// does not know it or has measured no offset. A name is empty while the worker
+// does not know it. The worker sees the first two moments and the names in
+// Kubernetes. The pod's telemetry process tells it the other three, which the
+// worker turns from the clock of the pod's machine into its own first.
 message AttemptTelemetry {
   // When the worker's call that created the attempt's Job returned. When the
   // worker missed that, the Job's creation time in Kubernetes, which is cut to
@@ -526,6 +529,68 @@ message AttemptTelemetry {
   string pod_name = 3;
   // The name of the machine the pod runs on (spec.nodeName).
   string machine_name = 4;
+  // When the attempt's main container started: when mask, its first process,
+  // did.
+  google.protobuf.Timestamp main_container_started_at = 5;
+  // When the node's code started.
+  google.protobuf.Timestamp code_started_at = 6;
+  // When the node's runtime exited, which the last send of the telemetry process
+  // tells.
+  google.protobuf.Timestamp runtime_exited_at = 7;
+}
+
+// NodeTelemetry is what the node telemetry of an attempt that ended adds up to.
+// A number is unset when the worker does not have it. With no runtime_start,
+// warehouse_time and runtime_work there is no breakdown of the attempt, and then
+// there are no query_totals and no queries either. The times are whole
+// microseconds.
+message NodeTelemetry {
+  // The CPU time and the most memory the main container used, mask's own
+  // processes included.
+  google.protobuf.Duration cpu_time = 1;
+  optional int64 memory_peak_bytes = 2;
+  // How the runtime's time splits up.
+  google.protobuf.Duration runtime_start = 3;
+  google.protobuf.Duration warehouse_time = 4;
+  google.protobuf.Duration runtime_work = 5;
+  // Every query of the attempt, one entry for each kind.
+  repeated QueryTotals query_totals = 6;
+  // The attempt's query list, in the order the queries were sent: its slowest
+  // ones when it has more than the exit record carries, so query_totals say how
+  // many there were. Empty beside query_totals when a restart of the worker may
+  // have lost some of the queries.
+  repeated ListedQuery queries = 7;
+}
+
+// QueryTotals are all the queries of one kind, added up.
+message QueryTotals {
+  // The queries' first SQL keyword, a value of db.operation.name in
+  // pkg/nodetelemetry/spans.yaml.
+  string kind = 1;
+  int64 count = 2;
+  google.protobuf.Duration time = 3;
+  // Unset when the warehouse reported none for any of them.
+  optional int64 rows = 4;
+}
+
+// ListedQuery is one query of an attempt's query list. It never holds the
+// query's text.
+message ListedQuery {
+  // The query's place among all of the attempt's, from 1.
+  int64 position = 1;
+  // As QueryTotals.kind.
+  string kind = 2;
+  // Empty when the runtime does not name it.
+  string table = 3;
+  // How long after the main container's start the runtime sent the query, and how
+  // long it then waited for the answer.
+  google.protobuf.Duration sent_after = 4;
+  google.protobuf.Duration time = 5;
+  // Unset when the warehouse reported none.
+  optional int64 rows = 6;
+  // True for a query the runtime sent before the node's code started.
+  bool before_code_start = 7;
+  bool failed = 8;
 }
 
 // SnapshotDone ends the worker's snapshot, which the worker sends after
@@ -600,10 +665,16 @@ message Exit {
   // True once that copy is complete in the bucket; false while the worker
   // still holds some of it in a log backup, or lost some of it.
   bool customer_log_complete = 17;
-  // What the worker knows of the attempt in Kubernetes, all of it once more: a
-  // Progress that told it may be lost, while the record is sent until it is
-  // stored. It is no part of the sealed record, nor of its digest.
+  // The attempt's moments and where its pod ran, once more: a Progress that told
+  // it may be lost, while the record is sent until it is stored. code_started_at
+  // is unset when node_telemetry does not say how the runtime's time splits up.
+  // The sealed record holds the moments on the worker's own clock, with that
+  // clock's offset, and its digest is of those: each time the record is sent they
+  // are turned into server time by that offset, or by the one of now when none
+  // was known at the seal.
   AttemptTelemetry telemetry = 18;
+  // What the attempt's node telemetry adds up to.
+  NodeTelemetry node_telemetry = 19;
 }
 
 // FileEnd says what became of one file an attempt's recipe names.

@@ -309,6 +309,7 @@ var (
 	jobCreated = time.Date(2026, 12, 23, 9, 0, 0, 380_000_000, time.UTC)
 	podPlaced  = jobCreated.Add(520 * time.Millisecond)
 	mainBegan  = time.Date(2026, 12, 23, 9, 0, 4, 0, time.UTC)
+	codeBegan  = mainBegan.Add(8655 * time.Millisecond)
 )
 
 const (
@@ -332,15 +333,16 @@ func (f *fixture) told(t *testing.T) []told {
 	var out []told
 	for _, r := range f.reports(t) {
 		out = append(out, told{Status: r.Status, StartedAt: r.StartedAt, Telemetry: workerconn.Telemetry{JobCreatedAt: r.JobCreatedAt,
-			PodHasMachineAt: r.PodHasMachineAt, PodName: r.PodName, MachineName: r.MachineName}})
+			PodHasMachineAt: r.PodHasMachineAt, PodName: r.PodName, MachineName: r.MachineName,
+			MainContainerStartedAt: r.MainContainerStartedAt, CodeStartedAt: r.CodeStartedAt, RuntimeExitedAt: r.RuntimeExitedAt}})
 	}
 	return out
 }
 
-// What the worker saw of an attempt in Kubernetes is reported as it arrives:
-// each Progress that brings something new gives one report of all that is known
-// by then, queued until the main container started. A repeated Progress gives
-// none.
+// What the worker saw of an attempt in Kubernetes, and what the attempt's pod
+// told it, is reported as it arrives: each Progress that brings something new
+// gives one report of all that is known by then, queued until the main container
+// started. A repeated Progress gives none.
 func TestProgress_EachNewFactIsReportedOnce(t *testing.T) {
 	f := newFixture(t)
 	d := f.handed(t)
@@ -351,7 +353,9 @@ func TestProgress_EachNewFactIsReportedOnce(t *testing.T) {
 	placed.Telemetry = allSeen
 	running := placed
 	running.Running = &workerconn.ContainerRunning{Container: "dbt-job", Main: true, Since: mainBegan}
-	for _, p := range []workerconn.Progress{created, created, placed, placed, running, running} {
+	coding := running
+	coding.Telemetry.CodeStartedAt = &codeBegan
+	for _, p := range []workerconn.Progress{created, created, placed, placed, running, running, coding, coding} {
 		require.NoError(t, f.svc.Progress(context.Background(), acme, p))
 	}
 
@@ -359,6 +363,7 @@ func TestProgress_EachNewFactIsReportedOnce(t *testing.T) {
 		{Status: pkgmodel.AttemptStatusQueued, Telemetry: onlyCreated},
 		{Status: pkgmodel.AttemptStatusQueued, Telemetry: allSeen},
 		{Status: pkgmodel.AttemptStatusRunning, Telemetry: allSeen, StartedAt: &mainBegan},
+		{Status: pkgmodel.AttemptStatusRunning, Telemetry: coding.Telemetry, StartedAt: &mainBegan},
 	}, f.told(t))
 }
 
@@ -428,6 +433,40 @@ func TestExit_SucceededSettlesTheAttemptOnce(t *testing.T) {
 	reports := f.reports(t)
 	require.Len(t, reports, 1)
 	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
+}
+
+// numbers is the node telemetry a dbt node's exit record carries: one query, its
+// time and the peak of the container's memory.
+func numbers() *pkgmodel.NodeTelemetry {
+	const took = 250512 * time.Microsecond
+	return &pkgmodel.NodeTelemetry{MemoryPeakBytes: new(int64(268435456)), WarehouseTime: new(took),
+		QueryTotals: []pkgmodel.QueryTotals{{Kind: "INSERT", Count: 1, Time: took, Rows: new(int64(14))}},
+		Queries:     []pkgmodel.ListedQuery{{Position: 1, Kind: "INSERT", Table: "analytics.fx_rates", Time: took, Rows: new(int64(14))}}}
+}
+
+// The report that carries the attempt's node telemetry is written in the
+// transaction that stores the outcome. While it cannot be written, the attempt
+// still awaits its record; the record sent again is stored and reported whole.
+func TestExit_TheNodeTelemetryIsReportedInTheOutcomesTransaction(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	ctx := context.Background()
+	rec := ended(0, "Completed successfully")
+	rec.NodeTelemetry = numbers()
+
+	require.Error(t, f.refusing(d).Exit(ctx, acme, d.ID(), rec))
+
+	got := f.load(t, d.ID())
+	assert.True(t, got.AwaitingResult())
+	assert.Nil(t, got.Facts().NodeTelemetry)
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+	assert.Equal(t, model.StatusDone, f.load(t, d.ID()).Status())
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
+	assert.Equal(t, numbers(), reports[0].NodeTelemetry.ToDomain())
 }
 
 // A failed exit record reports the failure with the record's last lines as
@@ -1079,6 +1118,16 @@ func (u refusingUoW) OutboxRepo() outbox.Repository {
 	return refusingOutbox{Repository: u.UnitOfWork.OutboxRepo(), task: u.task}
 }
 
+// refusing is a Service that can write no report of d.
+func (f *fixture) refusing(d *model.Deployment) *workerreports.Service {
+	return workerreports.New(workerreports.Deps{
+		NewUoW: func() uow.UnitOfWork {
+			return refusingUoW{UnitOfWork: postgres.NewPostgresUnitOfWork(f.db, logger()), task: uuid.MustParse(d.Command().TaskID)}
+		},
+		StopMetrics: f.stops, Intents: f.notified, Logger: logger(), ErrorMessageMaxLen: 2000,
+	})
+}
+
 // An attempt that cannot be failed (here its report cannot be written) keeps
 // no other from failing on time: each attempt is failed in a transaction of
 // its own, the failure is returned, and the attempt is left for the next pass.
@@ -1087,14 +1136,8 @@ func TestFailUnansweredRuns_AnAttemptThatCannotFailKeepsNoOtherWaiting(t *testin
 	f.goOffline(t)
 	broken := f.unanswered(t, 31*time.Second)
 	healthy := f.unanswered(t, 31*time.Second)
-	svc := workerreports.New(workerreports.Deps{
-		NewUoW: func() uow.UnitOfWork {
-			return refusingUoW{UnitOfWork: postgres.NewPostgresUnitOfWork(f.db, logger()), task: uuid.MustParse(broken.Command().TaskID)}
-		},
-		StopMetrics: f.stops, Intents: f.notified, Logger: logger(), ErrorMessageMaxLen: 2000,
-	})
 
-	failed, err := svc.FailUnansweredRuns(context.Background())
+	failed, err := f.refusing(broken).FailUnansweredRuns(context.Background())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), broken.ID().String())

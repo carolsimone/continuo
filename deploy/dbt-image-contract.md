@@ -99,12 +99,28 @@ container also gets a `/tmp` of its own, an empty folder for temporary files.
 A command in the dbt-commands file that names `--target-path` or `--log-path`
 would send dbt's writes elsewhere, and one that names
 `--partial-parse-file-path` would make dbt read another parse cache than the
-release's, so execution-controller refuses to start on one. Your project may
-write nothing else inside the image while it runs, and that includes your
-image's home folder: a tool that caches files under `~` needs its cache moved
-to `/tmp` (for example `ENV XDG_CACHE_HOME=/tmp/.cache` in your image). dbt's
-own write there, its anonymous usage cookie (`.user.yml`), fails without
-stopping dbt.
+release's, so execution-controller refuses to start on one.
+
+In the pod of a task (a node of a run, not of a release check) dbt's log file
+belongs to continuo: it lies in `/continuo/telemetry`, the pod's telemetry
+folder, and continuo reads from it when your node's code starts and what each
+query took ("What continuo measures in the pod" in
+[where-a-nodes-time-goes.md](../docs/where-a-nodes-time-goes.md)). So continuo
+also sets its level (`DBT_LOG_LEVEL_FILE=debug`), its format
+(`DBT_LOG_FORMAT_FILE=json`) and its size (`DBT_LOG_FILE_MAX_BYTES=10485760`,
+dbt's own default: a new file every 10 MiB, with the five files before it
+kept). Each variable is there under dbt's newer name too
+(`DBT_ENGINE_LOG_PATH` and so on), which dbt reads first, so no setting of your
+image or of `dbt_project.yml` takes its place. A node command that names
+`--log-level-file`, `--log-format-file` or `--log-file-max-bytes` would win over
+them, so execution-controller refuses to start on one. What dbt prints, which
+is the attempt's log, keeps the level and the format you chose.
+
+Your project may write nothing else inside the image while it runs, and that
+includes your image's home folder: a tool that caches files under `~` needs its
+cache moved to `/tmp` (for example `ENV XDG_CACHE_HOME=/tmp/.cache` in your
+image). dbt's own write there, its anonymous usage cookie (`.user.yml`), fails
+without stopping dbt.
 
 Some containers run `continuo-dbt`, continuo's own program, as their one plain
 command, never through a shell. It is a static program in continuo's own

@@ -956,7 +956,7 @@ func TestTheResultBlockOfAnInitContainerTravelsOnItsEnd(t *testing.T) {
 			assert.Equal(t, block, rec.Containers[0].ResultBlock)
 			assert.Empty(t, rec.Containers[1].ResultBlock, "the main container's block is the record's")
 			assert.Equal(t, c.mainBlock, rec.ResultBlock)
-			assert.Equal(t, rec.Digest, rec.Sealed().Digest)
+			assert.Equal(t, rec.Digest, r.jobs.job("job-1").sealed.Sealed().Digest)
 		})
 	}
 }
@@ -1095,7 +1095,7 @@ func TestTheRecordSaysWhatBecameOfEachInput(t *testing.T) {
 	r.jobs.set("job-1", endedAfterInit(recipe.StageInContainer, 0), "done")
 	rec := r.nextExit(t)
 	assert.Equal(t, []attempt.FileEnd{staged}, rec.Files)
-	assert.Equal(t, rec.Digest, rec.Sealed().Digest)
+	assert.Equal(t, rec.Digest, r.jobs.job("job-1").sealed.Sealed().Digest)
 }
 
 // endedWithStageOut is a Job whose recipe's main container exited 0 and
