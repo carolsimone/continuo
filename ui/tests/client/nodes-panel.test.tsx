@@ -4,6 +4,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import NodesPanel from '../../src/client/NodesPanel';
 import { groupAttemptsByTask } from '../../src/client/detail-page-helpers';
 import type { Task, TaskAttempt } from '../../src/client/types';
+import { anAttempt } from './fixtures/attempt-telemetry';
 
 function task(nodeId: string, status: string): Task {
   const [project_name, schema_name, table_name] = nodeId.split('.');
@@ -21,15 +22,7 @@ const TASKS: Task[] = [
 
 const COLORS = new Map([['svc-a', '#0ea5e9'], ['svc-b', '#f59e0b']]);
 
-function attempt(task_id: string, overrides: Partial<TaskAttempt>): TaskAttempt {
-  return {
-    task_id, attempt: 0, job_name: task_id, status: 'succeeded',
-    failure_class: null, failure_reason: null,
-    dispatched_at: null, queued_at: null, started_at: null, finished_at: null,
-    execution_seconds: null, error_message: null, log_s3_key: null, run_results_uri: null,
-    ...overrides,
-  };
-}
+const attempt = (task_id: string, overrides: Partial<TaskAttempt>) => anAttempt({ task_id, job_name: task_id, ...overrides });
 
 function setup(overrides: {
   expandedProjects?: Set<string>;
@@ -150,8 +143,8 @@ describe('NodesPanel project grouping', () => {
   });
 
   it('renders a Completed column sourced from the latest attempt finished_at, dash when absent', () => {
-    // Column order: Node, Status, Attempt, Error, Started, Completed, Logs.
-    const COMPLETED_COL = 5;
+    // Column order: Node, Status, Attempt, Time, Error, Started, Completed, Logs.
+    const COMPLETED_COL = 6;
     const attempts: TaskAttempt[] = [
       attempt('svc-a.sch.n1', { attempt: 0, started_at: '2025-12-31T23:00:00Z', finished_at: '2025-12-31T23:01:00Z' }),
       attempt('svc-a.sch.n1', { attempt: 1, started_at: '2026-01-01T00:00:00Z', finished_at: '2026-01-01T00:01:00Z' }),

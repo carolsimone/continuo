@@ -12,7 +12,9 @@ import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import path from 'node:path';
 import type { GraphEdge } from '../src/client/types';
-import { allNodes, MOCK_RELEASE_ID, type MockRun, type MockSchedule, type MockState, type MockTask } from './mock-scenarios';
+import {
+  allNodes, jobName, MOCK_RELEASE_ID, type MockAttempt, type MockRun, type MockSchedule, type MockState, type MockTask,
+} from './mock-scenarios';
 import { startMockReleaseController } from './mock-release-controller';
 
 type Handler = grpc.handleUnaryCall<any, any>;
@@ -37,10 +39,11 @@ function loadService(protoFile: string, ...name: string[]): grpc.ServiceDefiniti
 // A protobuf Timestamp; null leaves the field unset.
 function timestamp(date: Date | null | undefined): { seconds: string; nanos: number } | null {
   if (!date) return null;
-  return { seconds: String(Math.floor(date.getTime() / 1000)), nanos: 0 };
+  return { seconds: String(Math.floor(date.getTime() / 1000)), nanos: date.getUTCMilliseconds() * 1_000_000 };
 }
 
-// An RFC3339 string, or "" for none, for the fields the proto keeps as text.
+// A time of a node as run-controller writes it: RFC3339 in UTC, to the second, or "" for
+// none.
 function rfc3339(date: Date | null | undefined): string {
   return date ? date.toISOString().replace(/\.\d{3}Z$/, 'Z') : '';
 }
@@ -68,9 +71,31 @@ function tasksOfNode(state: MockState, nodeId: string): { run: MockRun; task: Mo
     .flatMap((run) => run.tasks.filter((t) => t.node_id === nodeId).map((task) => ({ run, task })));
 }
 
+// One attempt of a task, as both a run's attempts and a node's history send it.
+function taskAttempt(task: MockTask, a: MockAttempt) {
+  return {
+    task_id: task.task_id,
+    attempt: a.attempt,
+    job_name: jobName(task.node_id),
+    status: a.status,
+    failure_class: a.failure_class,
+    failure_reason: a.failure_reason,
+    exit_code: a.failure_reason === 'exit_code' ? 1 : 0,
+    dispatched_at: timestamp(a.dispatched_at),
+    queued_at: timestamp(a.dispatched_at),
+    started_at: timestamp(a.started_at),
+    finished_at: timestamp(a.finished_at),
+    execution_seconds: a.started_at && a.finished_at ? (a.finished_at.getTime() - a.started_at.getTime()) / 1000 : 0,
+    error_message: a.error_message,
+    log_s3_key: '',
+    run_results_uri: '',
+    dependents_check: null,
+    telemetry: a.telemetry,
+  };
+}
+
 const builtNodes = (s: MockSchedule) => s.graph.nodes.filter((n) => n.node_type !== 'unknown-external' && !n.dormant);
 const isActive = (run: MockRun) => run.completed_at === null;
-const jobName = (nodeId: string) => nodeId.replace(/[._]/g, '-').toLowerCase();
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -164,8 +189,8 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
           run_id: r.run_id,
           schedule_name: r.schedule_name,
           status: r.status,
-          created_at: rfc3339(r.created_at),
-          completed_at: rfc3339(r.completed_at),
+          created_at: r.created_at.toISOString(),
+          completed_at: r.completed_at?.toISOString() ?? '',
           failure_reason: '',
           kind: 'cron',
           release_id: MOCK_RELEASE_ID,
@@ -236,24 +261,8 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
         .filter((t) => !call.request.task_id || t.task_id === call.request.task_id)
         .flatMap((t) => t.attempts.map((a) => ({ task: t, attempt: a })));
       callback(null, {
-        attempts: page(attempts, call.request.page_size, call.request.page_offset, 200).map(({ task, attempt }) => ({
-          task_id: task.task_id,
-          attempt: attempt.attempt,
-          job_name: jobName(task.node_id),
-          status: attempt.status,
-          failure_class: attempt.failure_class,
-          failure_reason: attempt.failure_reason,
-          exit_code: attempt.failure_reason === 'exit_code' ? 1 : 0,
-          dispatched_at: timestamp(attempt.started_at),
-          queued_at: timestamp(attempt.started_at),
-          started_at: timestamp(attempt.started_at),
-          finished_at: timestamp(attempt.finished_at),
-          execution_seconds: attempt.finished_at ? (attempt.finished_at.getTime() - attempt.started_at.getTime()) / 1000 : 0,
-          error_message: attempt.error_message,
-          log_s3_key: '',
-          run_results_uri: '',
-          dependents_check: null,
-        })),
+        attempts: page(attempts, call.request.page_size, call.request.page_offset, 200)
+          .map(({ task, attempt }) => taskAttempt(task, attempt)),
         total_count: attempts.length,
       });
     },
@@ -353,6 +362,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
             waiting_on_run_id: '',
             waiting_since: '',
             blocking_objects: [],
+            attempts: task.attempts.map((a) => taskAttempt(task, a)),
           };
         }),
         outage: null,

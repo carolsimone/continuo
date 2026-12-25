@@ -11,10 +11,12 @@ import (
 	"github.com/carolsimone/continuo/pkg/num"
 	"github.com/carolsimone/continuo/run-controller/domain/seeds"
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
+	"github.com/carolsimone/continuo/run-controller/service/runreads"
 )
 
-// ListNodeTasks returns the most recent tasks of a node, newest run first. An
-// operation the operation vocabulary does not declare is InvalidArgument.
+// ListNodeTasks returns the most recent tasks of a node, newest run first, each
+// with its attempts and where the time of each went. An operation the operation
+// vocabulary does not declare is InvalidArgument.
 func (s *Server) ListNodeTasks(ctx context.Context, req *runv1.ListNodeTasksRequest) (*runv1.ListNodeTasksResponse, error) {
 	tenantID, err := requestTenant(ctx)
 	if err != nil {
@@ -37,39 +39,47 @@ func (s *Server) ListNodeTasks(ctx context.Context, req *runv1.ListNodeTasksRequ
 		return nil, s.internalError("ListNodeTasks", err,
 			"project", req.GetProjectName(), "schema", req.GetSchemaName(), "table", req.GetTableName())
 	}
-	out := make([]*runv1.NodeTask, 0, len(rows))
+	resp := &runv1.ListNodeTasksResponse{Tasks: make([]*runv1.NodeTask, 0, len(rows))}
 	for _, r := range rows {
-		out = append(out, &runv1.NodeTask{
-			RunId:          r.ScheduleID.String(),
-			ScheduleName:   r.ScheduleName,
-			Kind:           r.Kind,
-			RunStatus:      r.TerminalStatus,
-			TaskId:         r.TaskID.String(),
-			TaskStatus:     string(r.TaskStatus),
-			Attempt:        num.ClampInt32(r.Attempt),
-			ImageTag:       r.ImageTag,
-			CreatedAt:      r.CreatedAt.UTC().Format(time.RFC3339),
-			StartedAt:      rfc3339OrEmpty(r.StartedAt),
-			CompletedAt:    rfc3339OrEmpty(r.CompletedAt),
-			ErrorMessage:   stringOrEmpty(r.ErrorMessage),
-			LogS3Key:       stringOrEmpty(r.LogS3Key),
-			Operation:      r.Operation,
-			RunResultsUri:  stringOrEmpty(r.RunResultsURI),
-			ContentHash:    r.ContentHash,
-			FailureClass:   stringOrEmpty(r.FailureClass),
-			FailureReason:  stringOrEmpty(r.FailureReason),
-			WaitReason:     string(r.WaitReason),
-			WaitingOnRunId: uuidOrEmpty(r.WaitingOnRunID),
-			WaitingSince:   rfc3339OrEmpty(r.WaitingSince),
-
-			BlockingObjects: r.BlockingObjects,
-		})
+		resp.Tasks = append(resp.Tasks, toProtoNodeTask(r))
 	}
-	resp := &runv1.ListNodeTasksResponse{Tasks: out}
 	if found {
 		resp.Outage = toProtoOutage(outage)
 	}
 	return resp, nil
+}
+
+func toProtoNodeTask(n runreads.NodeTask) *runv1.NodeTask {
+	t := n.Task
+	out := &runv1.NodeTask{
+		RunId:          t.ScheduleID.String(),
+		ScheduleName:   t.ScheduleName,
+		Kind:           t.Kind,
+		RunStatus:      t.TerminalStatus,
+		TaskId:         t.TaskID.String(),
+		TaskStatus:     string(t.TaskStatus),
+		Attempt:        num.ClampInt32(t.Attempt),
+		ImageTag:       t.ImageTag,
+		CreatedAt:      t.CreatedAt.UTC().Format(time.RFC3339),
+		Operation:      t.Operation,
+		ContentHash:    t.ContentHash,
+		WaitReason:     string(t.WaitReason),
+		WaitingOnRunId: uuidOrEmpty(t.WaitingOnRunID),
+		WaitingSince:   rfc3339OrEmpty(t.WaitingSince),
+
+		BlockingObjects: t.BlockingObjects,
+		Attempts:        make([]*runv1.TaskAttempt, 0, len(n.Attempts)),
+	}
+	for _, a := range n.Attempts {
+		out.Attempts = append(out.Attempts, toProtoAttempt(a))
+	}
+	if latest := t.LatestAttempt(); latest != nil {
+		out.StartedAt, out.CompletedAt = rfc3339OrEmpty(latest.StartedAt), rfc3339OrEmpty(latest.FinishedAt)
+		out.ErrorMessage = stringOrEmpty(latest.ErrorMessage)
+		out.LogS3Key, out.RunResultsUri = stringOrEmpty(latest.LogS3Key), stringOrEmpty(latest.RunResultsURI)
+		out.FailureClass, out.FailureReason = stringOrEmpty(latest.FailureClass), stringOrEmpty(latest.FailureReason)
+	}
+	return out
 }
 
 func toProtoOutage(o seeds.ViewOutage) *runv1.ViewOutage {

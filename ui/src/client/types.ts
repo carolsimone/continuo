@@ -1,5 +1,5 @@
 import type { WireOperation } from '../server/shared/operation';
-import type { ApproverSource, AttemptStatus, DependentsDropOutcome, HandoverReason, RunStatus, TaskStatus, WorkerCheck } from '../server/generated/vocabulary.gen';
+import type { ApproverSource, AttemptStage, AttemptStageState, AttemptStatus, DependentsDropOutcome, HandoverReason, RunStatus, TaskStatus, WorkerCheck } from '../server/generated/vocabulary.gen';
 
 // ScheduleSummary is one schedule name: its cron when it has one, how many
 // models of the live release carry its tag, and its last run.
@@ -170,6 +170,28 @@ export interface TaskAttempt {
   // What a seed's dependents check found before its load; null on an attempt that ran
   // none.
   dependents_check?: DependentsCheck | null;
+  // Where the attempt's time went, and where its pod ran; null on an attempt that was
+  // refused, so never dispatched.
+  telemetry: AttemptTelemetry | null;
+}
+
+// Where an attempt's time went: its stages, in the order they happened, which add up to
+// whole_milliseconds when none is unknown. run-controller works them out, and the pages
+// only show them. whole_milliseconds runs from the first moment known of the attempt to
+// its end, or to now while it goes on.
+export interface AttemptTelemetry {
+  stages: StageTime[];
+  whole_milliseconds: number;
+  pod_name: string | null;
+  machine_name: string | null;
+}
+
+// One stage of an attempt. milliseconds is the time spent in it so far while it is
+// current, and null when it is unknown.
+export interface StageTime {
+  stage: AttemptStage;
+  state: AttemptStageState;
+  milliseconds: number | null;
 }
 
 // A dependents check's findings: the objects that depend on the seed (allowed
@@ -223,6 +245,9 @@ export interface NodeRun {
   // The objects (lowercased schema.name) a seed load stopped on because they
   // read the seed and no run rebuilds them; empty on every other task.
   blocking_objects?: string[];
+  // Every attempt of the task, in attempt order; absent in the answer of a server
+  // that does not send them.
+  attempts?: TaskAttempt[];
 }
 
 // A view the load of a seed took out of production: missing (dropped) or stale

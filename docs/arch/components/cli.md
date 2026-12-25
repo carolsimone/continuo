@@ -145,7 +145,7 @@ A schedule that has never run prints `{"run":null,"tasks":[]}`, and a name `sche
 `model_count` counts the models of the live release with the schedule's tag, so a schedule with a cron and a `model_count` of 0 records a failed run at each fire.
 `cron_words`, `next_fire_at`, `description`, `last_run_at`, `updated_by` and `updated_at` are omitted when empty, and `next_fire_at` is absent while the schedule is paused.
 
-`schedule runs <name>` prints `{runs:[{run_id, schedule_name, status, created_at, completed_at, failure_reason}], total_count}` from one `ListRuns` page: the newest completed runs (`succeeded`, `failed`, `cancelled` or `skipped`) at the server's default page size.
+`schedule runs <name>` prints `{runs:[{run_id, schedule_name, status, created_at, completed_at, failure_reason}], total_count}` from one `ListRuns` page: the newest completed runs (`succeeded`, `failed`, `cancelled` or `skipped`) at the server's default page size, each with its two times in UTC to the millisecond.
 `total_count` counts every completed run of the schedule, so a count above the length of `runs` means older runs exist that the command does not list.
 A run that has not ended is not listed (`schedule status` shows it), and a schedule with no completed run, or one that does not exist, prints `{"runs":[],"total_count":0}` with exit 0.
 
@@ -202,7 +202,8 @@ Its JSON is `{run_id, schedule_name, cancelled_at}`, where `cancelled_at` is the
 The cancelling identity (`cancelled_by`) is sourced from the `CONTINUO_ACTOR` environment variable rather than a command argument — when it is unset or empty, the `run-controller` component records its own system identity as the canceller.
 
 `node history` and `node run` both address a single model node by its `<project> <schema> <table>` identity triple.
-`node history` requests the newest 50 tasks of that node (the page size is fixed; `run-controller` clamps it) and passes every `NodeTask` field through to JSON under `runs` (`run_status` is the run's status, `task_status` the task's), so the caller sees the image each run used alongside its status and any error.
+`node history` requests the newest 50 tasks of that node (the page size is fixed; `run-controller` clamps it) and passes every `NodeTask` field but the task's `attempts` through to JSON under `runs` (`run_status` is the run's status, `task_status` the task's), so the caller sees the image each run used alongside its status and any error.
+`run attempts <run-id> <task-id>` prints the attempts of one of these tasks.
 An unknown node yields `{"runs":[]}`, not an error.
 
 Each run's JSON carries `wait_reason`, `waiting_on_run_id` and `waiting_since` (RFC3339, as `NodeTask` carries it) while the run's pending task waits for its node's write lease: `wait_reason` is `node_lease`, `waiting_on_run_id` the run whose task holds the lease (empty while no task holds it and the grant is on its way).

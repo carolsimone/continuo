@@ -408,7 +408,7 @@ func readsOf(store *fakeStore) runservice.Reads {
 	return runservice.Reads{
 		Runs:     runreads.NewRunDetails(fakeRunDetails{store}, fakeTaskDetails{store}),
 		Attempts: runreads.NewAttempts(fakeAttempts{store}, storeClock{store}),
-		Nodes:    runreads.NewNodes(fakeNodes{store}, fakeOutages{store}, 30*time.Minute),
+		Nodes:    runreads.NewNodes(fakeNodes{store}, fakeOutages{store}, 30*time.Minute, storeClock{store}),
 		Graphs:   runreads.New(fakeRunReads{store}),
 
 		ScheduleGraphs: runreads.NewScheduleGraphs(fakeScheduleGraphs{store}),

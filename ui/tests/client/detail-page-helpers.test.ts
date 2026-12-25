@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   attemptClassReason,
   attemptPillClass,
-  attemptWaitSeconds,
-  formatAttemptSeconds,
   groupAttemptsByTask,
   headerDriftLabel,
   externalNodeName,
@@ -15,6 +13,7 @@ import {
   toScheduleGraph,
 } from '../../src/client/detail-page-helpers';
 import { GraphNode, RunGraph, ScheduleGraph, Task, TaskAttempt } from '../../src/client/types';
+import { anAttempt } from './fixtures/attempt-telemetry';
 
 describe('detail page graph helpers', () => {
   it('converts a run graph into a schedule graph payload', () => {
@@ -184,15 +183,8 @@ describe('detail page graph helpers', () => {
   });
 });
 
-function attempt(task_id: string, n: number, overrides: Partial<TaskAttempt> = {}): TaskAttempt {
-  return {
-    task_id, attempt: n, job_name: `${task_id}-${n}`, status: 'succeeded',
-    failure_class: null, failure_reason: null,
-    dispatched_at: null, queued_at: null, started_at: null, finished_at: null,
-    execution_seconds: null, error_message: null, log_s3_key: null, run_results_uri: null,
-    ...overrides,
-  };
-}
+const attempt = (task_id: string, n: number, overrides: Partial<TaskAttempt> = {}) =>
+  anAttempt({ task_id, attempt: n, job_name: `${task_id}-${n}`, ...overrides });
 
 describe('task attempt helpers', () => {
   it('groups attempts per task in attempt order', () => {
@@ -249,28 +241,5 @@ describe('task attempt helpers', () => {
     expect(attemptClassReason(attempt('a', 0, { failure_class: 'infra' }))).toBe('infra');
     expect(attemptClassReason(attempt('a', 0, { failure_reason: 'oom' }))).toBe('oom');
     expect(attemptClassReason(attempt('a', 0))).toBe('—');
-  });
-
-  it('measures the wait from queued to started, null when either is missing', () => {
-    expect(attemptWaitSeconds(attempt('a', 0, {
-      queued_at: '2026-01-01T10:00:00Z', started_at: '2026-01-01T10:01:05Z',
-    }))).toBe(65);
-    expect(attemptWaitSeconds(attempt('a', 0, { queued_at: '2026-01-01T10:00:00Z' }))).toBeNull();
-    expect(attemptWaitSeconds(attempt('a', 0, { started_at: '2026-01-01T10:00:00Z' }))).toBeNull();
-  });
-
-  it('reads a start stamped before its queue time as no wait', () => {
-    // queued_at and started_at are separate status reports, stamped by
-    // separate clocks; a start a few milliseconds "before" the queue time is
-    // clock skew, not a negative wait.
-    expect(attemptWaitSeconds(attempt('a', 0, {
-      queued_at: '2026-01-01T10:00:00.050Z', started_at: '2026-01-01T10:00:00.010Z',
-    }))).toBe(0);
-  });
-
-  it('formats fractional seconds as whole seconds', () => {
-    expect(formatAttemptSeconds(75.3)).toBe('1m 15s');
-    expect(formatAttemptSeconds(19.5)).toBe('20s');
-    expect(formatAttemptSeconds(null)).toBe('—');
   });
 });

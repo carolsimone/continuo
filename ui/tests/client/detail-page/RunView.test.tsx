@@ -3,8 +3,9 @@ import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import RunView from '../../../src/client/detail-page/RunView';
-import { resolveActiveGraph } from '../../../src/client/detail-page-helpers';
+import { groupAttemptsByTask, resolveActiveGraph } from '../../../src/client/detail-page-helpers';
 import type { RunGraph, ScheduleGraph, Task } from '../../../src/client/types';
+import { anAttempt, EVERY_STAGE_KNOWN, IN_KUBERNETES_START } from '../fixtures/attempt-telemetry';
 
 const task = {
   task_id: 't1', project_name: 'svc1', schema_name: 'public', table_name: 'orders',
@@ -19,6 +20,7 @@ function renderRunView(overrides: Partial<React.ComponentProps<typeof RunView>> 
   const props: React.ComponentProps<typeof RunView> = {
     state: 'ready',
     selectedRunId: null,
+    run: null,
     tasks: [task],
     attemptsByTask: new Map(),
     activeGraph: graph,
@@ -84,6 +86,32 @@ describe('RunView', () => {
     await waitFor(() => expect(container.querySelector('.swim-node')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /^list$/i }));
     expect(container.querySelector('.swim-node')).toBeNull();
+  });
+
+  it('keeps the rows and the cards a person opened while the graph or the past runs stand in place of the list', async () => {
+    const { container } = renderRunView({
+      attemptsByTask: groupAttemptsByTask([
+        anAttempt({ attempt: 0, status: 'failed', telemetry: EVERY_STAGE_KNOWN }),
+        anAttempt({ attempt: 1, status: 'queued', telemetry: IN_KUBERNETES_START }),
+      ]),
+    });
+    const openCards = () => Array.from(container.querySelectorAll('.stages-card__what'), (what) => what.textContent);
+    fireEvent.click(screen.getByText('orders').closest('tr')!);
+    const [first, second] = Array.from(container.querySelectorAll('.attempt-row'));
+    fireEvent.click(first);
+    fireEvent.click(second);
+    expect(openCards()).toEqual(['attempt 1 · 48.300s']);
+
+    fireEvent.click(screen.getByRole('button', { name: /^graph$/i }));
+    await waitFor(() => expect(container.querySelector('.swim-node')).toBeTruthy());
+    expect(openCards()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: /^list$/i }));
+    expect(openCards()).toEqual(['attempt 1 · 48.300s']);
+
+    fireEvent.click(screen.getByRole('tab', { name: /past runs/i }));
+    expect(openCards()).toEqual([]);
+    fireEvent.click(screen.getByRole('tab', { name: /^run$/i }));
+    expect(openCards()).toEqual(['attempt 1 · 48.300s']);
   });
 
   it('shows the past runs list on the Past runs tab, with the history size on the tab', () => {

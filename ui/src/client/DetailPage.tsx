@@ -240,6 +240,7 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
             })}
             selectedRunId={selectedRunId}
             releaseId={shownReleaseId}
+            run={selectedRunId ? selectedRun : scheduler}
             tasks={tasks}
             attemptsByTask={attemptsByTask}
             activeGraph={activeGraph}

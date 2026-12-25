@@ -752,7 +752,7 @@ inside `.page-content`. One markup pattern for every page.
     <span className="section-header__title">Node history</span>
     <span className="section-header__count">13</span>
   </div>
-  <div className="section-header__sub">75% succeeded · median 8s (last 10 runs)</div>
+  <div className="section-header__sub">75% succeeded · runtime median 8s (last 10 runs)</div>
 </div>
 ```
 
@@ -893,7 +893,9 @@ Rules:
 
 ## Tables
 
-- Reuse `.nodes-table` shape. Header row is uppercase 10.5px gray.
+- Reuse `.nodes-table` shape. Header row is uppercase 10.5px gray. The head of a
+  system's column (`.system-head`) keeps the case of the system's name, because
+  `continuo` is never written in capitals.
   Body rows have hover background and pointer cursor when clickable.
 - Long error/log text NEVER expands a row to multiple visual lines by
   default. Truncate with `.nodes-error-short` (single-line ellipsis,
@@ -1185,7 +1187,10 @@ A `.nodes-table` may group its rows under collapsible per-group header rows:
 Rules:
 
 - The header row spans every column and toggles its group on click and on
-  Enter/Space (`role="button"`, `tabIndex={0}`, `aria-expanded`).
+  Enter/Space (`role="button"`, `tabIndex={0}`, `aria-expanded`). Only this
+  header, the rows of the Nodes tab and those of the Remediation tab have this
+  contract. Any other row that opens something takes a button in its first cell
+  instead (`RowToggle`, see "Nested child rows").
 - `.nodes-group-count` uses the same count-pill treatment as
   `.section-header__count` / `.tabs__count` (bare number, `#f1f3f5` pill).
 - The trailing status pill is the group's rolled-up status using the
@@ -1256,27 +1261,33 @@ Rules:
   the release fallback and let everything land on grey.
 
 The run page's node table uses the same block, as `.run-attempts`, for the
-attempts of one task. Its node row is the parent, and the expansion row spans the node
-table's seven columns:
+attempts of one task, and so does the node page's history table; both render the
+expansion row with `AttemptsRow`. The task's row is the parent, and the expansion
+row spans every column of the table it stands in, eight on the run page and ten on
+the node page:
 
 ```jsx
-<tr className="remediation-group remediation-group--open nodes-row--no-border" role="button" tabIndex={0} aria-expanded>
+<tr className="remediation-group remediation-group--open nodes-row--no-border" onClick={toggle}>
   <td>
-    <div className="nodes-node-toggle">
-      <span className="remediation-chevron remediation-chevron--open" aria-hidden="true">▸</span>
-      <div>
-        <div className="nodes-node-name">orders</div>
-        <div className="nodes-node-schema">core · sales</div>
-      </div>
-    </div>
+    <RowToggle label="Attempts of orders" isOpen onToggle={toggle}>
+      <div className="nodes-node-name">orders</div>
+      <div className="nodes-node-schema">core · sales</div>
+    </RowToggle>
   </td>
-  {/* … Status · Attempt (2 / 3) · Error · Started · Completed · Logs */}
+  {/* … Status · Attempt (2 / 3) · Time · Error · Started · Completed · Logs */}
 </tr>
 <tr className="remediation-group__body nodes-row--static">
-  <td colSpan={7}>
+  <td colSpan={8}>
     <div className="run-attempts">
       <table className="nodes-table run-attempts__table">
-        {/* # · Status · Class · reason · Wait · Run time · Log */}
+        {/* # · Status · Class · reason · Time · continuo · Kubernetes · runtime (no breakdown) · Log */}
+        <tr className="attempt-row attempt-row--open nodes-row--no-border" onClick={toggle}>
+          <td className="nodes-attempt">
+            <RowToggle label="Stages of attempt 2" isOpen onToggle={toggle}>2</RowToggle>
+          </td>
+          {/* … the other cells */}
+        </tr>
+        <tr className="nodes-row--static"><td colSpan={8}>{/* the attempt's Stages card */}</td></tr>
       </table>
     </div>
   </td>
@@ -1285,19 +1296,37 @@ table's seven columns:
 
 Rules:
 
-- The expander chevron sits in the Node cell, before the node name
-  (`.nodes-node-toggle`), not in a column of its own: the node table keeps
-  its seven columns, and the expansion row has `colSpan={7}`. The block's
-  indent lines it up under the node name.
-- The inner columns are `#`, `Status`, `Class · reason`, `Wait`,
-  `Run time` and `Log`. `#` is the 1-based attempt number; `Class · reason`
-  joins the failure class and reason (`.nodes-reason`, either alone when
-  only one is known, `.nodes-dash` when neither is); `Wait` is
-  `started_at − queued_at` and `—` when either is unknown; `Run time` is the
-  attempt's recorded run time; `Log` is an `open log ↗` link-out
-  (`.nodes-log-link`) when the attempt has a log, `—` otherwise. Inner rows
-  are `nodes-row--static`: nothing in the block is a click target except
-  its links.
+- The expander is a button in the row's first cell (`RowToggle`,
+  `.row-toggle__button`): the chevron alone, with no border and no fill, a name
+  that says what it opens (`Attempts of orders`, `Attempts in the run created …`,
+  `Stages of attempt 2`) and `aria-expanded`. It takes the focus, with the usual
+  focus ring.
+- The row itself stays a table row, with no `role` and no `tabIndex`. With
+  `role="button"` on a `<tr>` a screen reader finds neither the row nor its cells,
+  and the row's links and buttons stand inside a button. The row's `onClick` is the
+  button's `onToggle`, so the whole row is the click target. Each control in the row
+  keeps its click to itself (`RowToggle`, `LogLink`, `ErrorCell`).
+- The expander sits in the Node cell, before the node name, not in a column of
+  its own: the node table keeps its eight columns, and the expansion row has
+  `colSpan={8}`. The block's indent lines it up under the node name. On the node
+  page it sits before the time the run was created, and in the block before the
+  attempt's number.
+- The inner columns are `#`, `Status`, `Class · reason`, `Time`, one per
+  system (`continuo`, `Kubernetes`, `runtime (no breakdown)`) and `Log`. `#`
+  is the 1-based attempt number; `Class · reason` joins the failure class and
+  reason (`.nodes-reason`, either alone when only one is known, `.nodes-dash`
+  when neither is); `Time` and the systems say where the attempt's time went
+  (see "Stage bars"); `Log` is an `open log ↗` link-out (`.nodes-log-link`)
+  when the attempt has a log, `—` otherwise.
+- An inner row opens and closes its attempt's Stages card beneath it, the way its
+  parent row opens the block. An attempt that was never dispatched has no card:
+  its row is `nodes-row--static`, with no expander.
+- The newest attempt's card is open when the block opens. From then on only a
+  person opens or closes a row or a card. A poll does not (see "Direct
+  manipulation outranks a background refresh"), and neither does a filter, a
+  closed project group, another view or another tab that hides the task for a
+  while: what is open is kept by the component that holds the page's tabs and
+  views (`useOpenAttempts`).
 - Status pills for task attempts come from `attemptPillClass`
   (`detail-page-helpers.ts`): `dispatched` and `queued` get the pending
   pill; `running`, `succeeded`, `failed`, `cancelled` and `stopped` get their own.
@@ -1338,18 +1367,20 @@ Rules:
 - A node page's run row shows the failure class and reason of its latest
   attempt (`.nodes-reason`, joined with ` · `) under its status pill.
 - The node row's own cells stay the task's summary: its Attempt cell reads
-  `attempt + 1 / max_retries + 1`, and its Error, Started, Completed and
-  Logs cells come from the task's highest-numbered attempt. A task whose
+  `attempt + 1 / max_retries + 1`, its Time cell adds up all its attempts, and
+  its Error, Started, Completed and Logs cells come from the task's
+  highest-numbered attempt. A task whose
   `max_retries` is 0 shows the attempt number alone (`1`, not `1 / 1`):
   0 is what a task with no stored retry budget, or the default one,
   carries, so a denominator would claim a single allowed attempt it may
   not have.
 - A task without attempts (pending, or skipped before it ran) has no
-  expander: no chevron, no `role="button"`, no click or keyboard handler.
-  Its Node cell keeps a chevron-wide spacer so node names stay aligned.
+  expander: no button and no click handler. Its first cell keeps a chevron-wide
+  space (`RowToggle` without `onToggle`), so the names stay aligned.
 - A node row whose click already selects the node (the nodes panel beside
-  a graph) never doubles as an attempts toggle; only the run page's node
-  table, whose rows select nothing, expands into attempts.
+  a graph) never doubles as an attempts toggle; only a table whose rows select
+  nothing expands into attempts: the run page's node table and the node page's
+  history.
 
 ### Inline actionable rows
 
@@ -1713,6 +1744,87 @@ Rules:
   carries `taskStatusTitle` on hover.
 - The bar repeats the counts, so it is `aria-hidden` and assistive technology
   reads the counts.
+- Under the counts, the run page's header shows the run's node time (see "Stage
+  bars"). The schedule card does not.
+
+## Stage bars
+
+Where the time of an attempt, a task or a run went, on the run page and the node
+page (`ui/src/client/attempt-stages/`). run-controller works the stages of an
+attempt out; the ui adds them up and draws them, and derives none.
+
+```jsx
+{/* A Time cell. The bar fills the row's share of the longest row beside it. */}
+<div className="time-cell">
+  <div className="time-cell__track">
+    <div className="stage-bar" role="img" style={{ width: '64%' }}
+         aria-label="continuo 2.920s; Kubernetes 3.380s; runtime (no breakdown) 42.000s">
+      <span className="stage-part stage-part--continuo" style={{ flexGrow: 2920 }} title="continuo 2.920s" />
+      <span className="stage-part stage-part--kubernetes" style={{ flexGrow: 3380 }} title="Kubernetes 3.380s" />
+      <span className="stage-part stage-part--runtime" style={{ flexGrow: 42000 }} title="runtime (no breakdown) 42.000s" />
+    </div>
+  </div>
+  <div className="time-cell__text"><b>48.300s</b> · 2 attempts</div>
+</div>
+```
+
+```css
+.stage-bar              { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; }
+.stage-part             { flex: 0 1 0; min-width: 3px; }
+.stage-part--continuo   { background: #257de0; }
+.stage-part--kubernetes { background: #f47230; }
+.stage-part--runtime    { background: #00b894; }
+.stage-part--unknown    { background: transparent; box-shadow: inset 0 0 0 1.5px #94a3b8; }
+.stage-part--current    { animation: rp-pulse 2s ease-in-out infinite; }
+```
+
+Rules:
+
+- **One colour per system, always in one order**: continuo, Kubernetes, runtime.
+  A colour names a system and never says good or bad. The orange and the green are
+  light on white, so colour is never alone: `SystemsLegend` stands above every
+  table of bars (beside the filters on the run page, at the right of the section
+  header on the node page) and on every Stages card, and each part says its name
+  and time on hover.
+- **A task's bar and a run's bar have one part per system**, with every attempt
+  added up. **An attempt's bar has one part per stage**, in the order the stages
+  happened, so a colour can come back in it.
+- **Bars beside each other share one scale.** The track has one width in every
+  row, and the longest row fills it. A part keeps a `min-width`, so a short stage
+  stays visible; a stage that took no time draws no part.
+- **A time is written to the millisecond** (`formatMilliseconds`: `850ms`,
+  `41.027s`, `1m 22.310s`) in tabular figures, always beside its bar. Where the
+  column is narrow, the words go under the bar, in every row alike.
+- **The runtime is `runtime (no breakdown)`** wherever its time stands, known or
+  not (`withNoBreakdownMark`): the legend, its column's head, its line on the
+  Stages card and its part's hover text.
+- **Unknown never looks like zero.** A stage of unknown length reads `unknown` and
+  is hollow, as a pending node is; a system or a whole time that leaves one out
+  reads `+ unknown`. `0ms` is a number like any other, and `—`
+  (`.nodes-dash`) a system the attempt never got to.
+- **What goes on pulses**, and stops under `prefers-reduced-motion`. Its time reads
+  `so far`, followed by the stage the attempt is in: `9.000s so far · in Kubernetes
+  start`.
+- **Nothing says that a node got slower**: no chip, no alert, no colour and no
+  percentage of change. The numbers stand below each other on one scale, and the
+  reader judges.
+- **The Stages card** (`StagesCard`, `.stages-card`) is a white card in the block
+  of attempts: a head like a section header's (`Stages`, the count, the attempt and
+  its whole time, the legend), one line per stage with its name, its time and a bar
+  where the stage lies in the whole time, over an axis of at most six round times,
+  and the names of the pod and the machine in monospace. The stage a running attempt
+  is in has a tinted line (`.stage-row--current`, `#f5f3ff`). When the task's first
+  attempt has a continuo lease wait, a later attempt keeps its line, which reads
+  `—` and `first attempt only`. The hollow bar of an unknown stage covers the time
+  it lies in, and a note says how long the unknown stages took together.
+- **The run's node time** (`NodeTime`) stands under the counts of the run's status
+  bar, below a hairline: the run's length once the run has completed, the node time,
+  a bar 12px high over the whole width, the legend with each system's time, and one
+  sentence that says why the node time can be longer than the run.
+- **A table too wide for its window scrolls in a box of its own**, never the page.
+  The run page's table has that box only while it is narrower than 1,000px
+  (`.run-table-wrap`, a container query), since a box that scrolls stops the table's
+  sticky head; the node page's history always has it (`.history-table-wrap`).
 
 ## Schedule cards
 

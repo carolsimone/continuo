@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -130,29 +132,105 @@ func verifyUIHTTPAPI(t *testing.T, ctx context.Context, runID string) {
 	t.Logf("✅ ui /api/releases: commit-author enrichment resolved login=%q", authoredLogin)
 }
 
+// uiAttempt is what the tests read of an attempt in the ui's HTTP API: where its time
+// went, and where its pod ran.
+type uiAttempt struct {
+	Telemetry struct {
+		Stages []struct {
+			Stage        model.AttemptStage      `json:"stage"`
+			State        model.AttemptStageState `json:"state"`
+			Milliseconds *int64                  `json:"milliseconds"`
+		} `json:"stages"`
+		WholeMilliseconds int64  `json:"whole_milliseconds"`
+		PodName           string `json:"pod_name"`
+		MachineName       string `json:"machine_name"`
+	} `json:"telemetry"`
+}
+
+// verifyAttemptStages asserts that the ui's HTTP API tells where the time of a
+// succeeded single-node run's one attempt went, in both of its reads: the run's
+// attempts, which the run page shows, and the node's history, which the node page
+// shows. The six stages of a task's first attempt have all ended, each with a known
+// time, and add up to the attempt's whole time. The attempt names its pod and the
+// machine the pod ran on, as Kubernetes does. nodePath is the run's node as
+// "<project>/<schema>/<table>".
+func verifyAttemptStages(t *testing.T, ctx context.Context, clients *testClients, runID uuid.UUID, nodePath string) {
+	t.Helper()
+
+	var run struct {
+		Attempts []uiAttempt `json:"attempts"`
+	}
+	require.NoError(t, getJSONInto(fmt.Sprintf("%s/api/runs/%s/attempts", clients.uiBase, runID), &run))
+	require.Len(t, run.Attempts, 1, "the run's one task succeeded on its first attempt")
+	telemetry := run.Attempts[0].Telemetry
+
+	var stages []model.AttemptStage
+	var sum int64
+	for _, s := range telemetry.Stages {
+		stages = append(stages, s.Stage)
+		assert.Equal(t, model.AttemptStageStateEnded, s.State, "the state of %s", s.Stage)
+		require.NotNil(t, s.Milliseconds, "%s has a known time", s.Stage)
+		sum += *s.Milliseconds
+	}
+	assert.Equal(t, []model.AttemptStage{
+		model.AttemptStageContinuoLeaseWait, model.AttemptStageContinuoWait,
+		model.AttemptStageKubernetesWait, model.AttemptStageKubernetesStart,
+		model.AttemptStageRuntime, model.AttemptStageContinuoEnd,
+	}, stages, "the stages of a first attempt, in the order they happen")
+	assert.Positive(t, telemetry.WholeMilliseconds, "the attempt took time")
+	assert.Equal(t, telemetry.WholeMilliseconds, sum, "the stages add up to the attempt's whole time")
+
+	pods, err := getK8sPods(ctx, "run-id="+runID.String())
+	require.NoError(t, err, "list the pods of run %s", runID)
+	require.Len(t, pods.Items, 1, "the run's one attempt ran in one pod")
+	assert.Equal(t, pods.Items[0].Metadata.Name, telemetry.PodName, "the pod the attempt names")
+	assert.Equal(t, pods.Items[0].Spec.NodeName, telemetry.MachineName, "the machine the attempt names")
+
+	var history struct {
+		Tasks []struct {
+			RunID    uuid.UUID   `json:"run_id"`
+			Attempts []uiAttempt `json:"attempts"`
+		} `json:"tasks"`
+	}
+	require.NoError(t, getJSONInto(fmt.Sprintf("%s/api/nodes/%s/runs", clients.uiBase, nodePath), &history))
+	require.NotEmpty(t, history.Tasks, "the history of %s holds the run", nodePath)
+	require.Equal(t, runID, history.Tasks[0].RunID, "the newest run comes first")
+	assert.Equal(t, run.Attempts, history.Tasks[0].Attempts, "the node's history tells the same of the attempt as its run")
+
+	t.Logf("✅ ui: the %d stages of run %s's attempt add up to its %d ms", len(stages), runID, sum)
+}
+
 // getJSON performs a GET request and returns the parsed JSON body.
 // Returns an error on any network, HTTP, or parse failure (safe to use inside pollUntil).
 func getJSON(url string) (map[string]interface{}, error) {
-	resp, err := http.Get(url) //nolint:noctx,gosec // getJSON is only ever called with internally-built ui base-URL requests from this harness, not external input
+	var result map[string]interface{}
+	if err := getJSONInto(url, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// getJSONInto is getJSON for a caller that reads the body as a type of its own: it
+// decodes the body into out.
+func getJSONInto(url string, out any) error {
+	resp, err := http.Get(url) //nolint:noctx,gosec // only ever called with internally-built ui base-URL requests from this harness, not external input
 	if err != nil {
-		return nil, fmt.Errorf("GET %s: %w", url, err)
+		return fmt.Errorf("GET %s: %w", url, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: status %d", url, resp.StatusCode)
+		return fmt.Errorf("GET %s: status %d", url, resp.StatusCode)
 	}
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("reading body from GET %s: %w", url, err)
+		return fmt.Errorf("reading body from GET %s: %w", url, err)
 	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("unmarshalling JSON from GET %s: %w", url, err)
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("unmarshalling JSON from GET %s: %w", url, err)
 	}
-	return result, nil
+	return nil
 }
 
 // mustGetJSON wraps getJSON and fails the test immediately on any error.

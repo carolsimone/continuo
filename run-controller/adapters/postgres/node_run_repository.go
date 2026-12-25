@@ -2,13 +2,13 @@
 //
 // NodeRunRepository is the read-only audit projection of the per-node history
 // surface. It joins runs × tasks × task_attempts filtered
-// by node identity and emits a flat NodeRun row per task instance.
+// by node identity and emits one NodeRun per task, holding its attempts.
 //
 // Why a separate repo (not a method on TaskCollection):
 //   - The query joins three tables; living on the per-table CRUD repo would
 //     pull cross-table concerns into single-table code.
 //   - The shape is read-only (no Create/Update/Delete) and audit-shaped (one
-//     row per task instance with run-level joins). Distinct enough to deserve
+//     NodeRun per task with run-level joins). Distinct enough to deserve
 //     its own port.
 //   - Future per-node queries (counts, latest-N-failures) can land here without
 //     widening unrelated repos.
@@ -54,20 +54,22 @@ func NewNodeRunRepository(db *sqlx.DB, tenantID string, logger *slog.Logger) Nod
 	return &nodeRunRepository{db: db, tenantID: tenantID, logger: logger}
 }
 
-// List returns the most recent task instances for the given node identity,
-// ordered by runs.created_at DESC.
+// List returns the most recent tasks of the given node identity, ordered by
+// runs.created_at DESC; tasks whose runs were created at the same moment keep
+// one order, by task id.
 //
-// Each row carries:
+// Each carries:
 //   - run-level: run_id, schedule_name, kind, terminal_status
 //   - task-level: task_status, attempt, image_tag, and, while the task waits
 //     for the node's lease, wait_reason, lease_wait_since and the run whose
 //     task holds the lease in the repository's tenant
-//   - attempt-level (latest attempt per task): started_at, completed_at
-//     (the attempt's finished_at), error_message, log_s3_key, run_results_uri,
-//     failure_class, failure_reason
+//   - every attempt of the task, in attempt order, as ListRunAttempts reads it;
+//     none for a task with no attempt row
 //
-// Tasks with no attempt row yield rows with nil timings.
-// limit is clamped to (0, 50]; non-positive or oversized values default to 50.
+// All of it is read in one statement, so a task and its attempts are of the
+// same moment.
+// limit counts tasks and is clamped to (0, 50]; non-positive or oversized
+// values default to 50.
 // operation is matched as stored (operationWithDefault); the run dimension
 // includes full_refresh tasks, since a full refresh materializes the node just
 // as a run does.
@@ -83,61 +85,50 @@ func (r *nodeRunRepository) List(
 	operation := operationWithDefault(string(op))
 
 	const query = `
-		WITH target_tasks AS (
-			SELECT t.task_id, t.run_id, t.status AS task_status,
-			       t.attempt, t.image_tag, t.operation, t.node_key,
-			       t.wait_reason, t.lease_wait_since
+		-- the limit is applied before the attempts are joined, so the read
+		-- looks up the attempts of at most $5 tasks, however many the node has
+		WITH newest AS (
+			SELECT t.task_id, t.run_id, t.status, t.attempt, t.image_tag, t.operation, t.node_key,
+			       t.wait_reason, t.lease_wait_since, t.dispatched_at,
+			       s.schedule_name, s.kind, s.status AS run_status, s.release_id, s.created_at AS run_created_at
 			FROM tasks t
+			JOIN runs s ON s.tenant_id = t.tenant_id AND s.run_id = t.run_id
 			WHERE t.tenant_id    = $6
 			  AND t.project_name = $1
 			  AND t.schema_name  = $2
 			  AND t.table_name   = $3
 			  AND (t.operation = $4 OR ($4 = 'run' AND t.operation = 'full_refresh'))
-		),
-		-- latest attempt per task; DISTINCT ON is satisfied by task_attempts_pkey
-		latest_attempt AS (
-			SELECT DISTINCT ON (a.task_id)
-			       a.task_id, a.started_at, a.finished_at AS completed_at,
-			       a.error_message, a.log_s3_key, a.run_results_uri,
-			       a.failure_class, a.failure_reason, a.dependents_check_findings
-			FROM task_attempts a
-			JOIN target_tasks tt ON a.tenant_id = $6 AND tt.task_id = a.task_id
-			ORDER BY a.task_id, a.attempt DESC
+			ORDER BY s.created_at DESC, t.task_id
+			LIMIT $5
 		)
-		SELECT s.run_id,
-		       s.schedule_name      AS schedule_name,
-		       s.kind               AS kind,
-		       s.status             AS terminal_status,
-		       tt.task_id           AS task_id,
-		       tt.task_status       AS task_status,
-		       tt.attempt           AS attempt,
-		       tt.image_tag         AS image_tag,
-		       s.created_at         AS created_at,
-		       le.started_at        AS started_at,
-		       le.completed_at      AS completed_at,
-		       le.error_message     AS error_message,
-		       le.log_s3_key        AS log_s3_key,
-		       le.run_results_uri   AS run_results_uri,
-		       le.failure_class     AS failure_class,
-		       le.failure_reason    AS failure_reason,
-		       le.dependents_check_findings AS dependents_check_findings,
-		       tt.operation         AS operation,
+		SELECT newest.run_id           AS run_id,
+		       newest.schedule_name    AS schedule_name,
+		       newest.kind             AS kind,
+		       newest.run_status       AS terminal_status,
+		       newest.task_id          AS task_id,
+		       newest.status           AS task_status,
+		       newest.attempt          AS current_attempt,
+		       newest.image_tag        AS image_tag,
+		       newest.run_created_at   AS created_at,
+		       newest.operation        AS operation,
 		       COALESCE(n.content_hash, '') AS content_hash,
-		       COALESCE(tt.wait_reason, '') AS wait_reason,
-		       tt.lease_wait_since  AS waiting_since,
-		       l.run_id             AS waiting_on_run_id
-		FROM target_tasks tt
-		JOIN runs s ON s.tenant_id = $6 AND s.run_id = tt.run_id
-		LEFT JOIN latest_attempt le ON le.task_id = tt.task_id
+		       COALESCE(newest.wait_reason, '') AS wait_reason,
+		       newest.lease_wait_since AS waiting_since,
+		       l.run_id                AS waiting_on_run_id,
+		       newest.dispatched_at IS NULL AS refused,
+		       ` + attemptReadColumns + `,
+		       ` + attemptTelemetryColumns + `
+		FROM newest
+		LEFT JOIN task_attempts a ON a.tenant_id = $6 AND a.task_id = newest.task_id
+		` + attemptTelemetryJoin + `
 		LEFT JOIN topology_nodes n
-		  ON n.tenant_id = $6 AND n.release_id = s.release_id AND n.node_key = tt.node_key
+		  ON n.tenant_id = $6 AND n.release_id = newest.release_id AND n.node_key = newest.node_key
 		-- the lease another task holds on the node a waiting task waits for: at
 		-- most one per tenant and node, and never the task's own
 		LEFT JOIN node_leases l
-		  ON tt.wait_reason = 'node_lease' AND l.tenant_id = $6
-		 AND l.node_key = tt.node_key AND l.task_id <> tt.task_id
-		ORDER BY s.created_at DESC
-		LIMIT $5
+		  ON newest.wait_reason = 'node_lease' AND l.tenant_id = $6
+		 AND l.node_key = newest.node_key AND l.task_id <> newest.task_id
+		ORDER BY newest.run_created_at DESC, newest.task_id, a.attempt
 	`
 
 	rows := []nodeRunRow{}
@@ -148,85 +139,93 @@ func (r *nodeRunRepository) List(
 			"error", err)
 		return nil, fmt.Errorf("failed to list node runs: %w", err)
 	}
-	out := make([]*projection.NodeRun, 0, len(rows))
-	for _, row := range rows {
-		nr, err := toNodeRun(row)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list node runs: %w", err)
-		}
-		out = append(out, nr)
+	out, err := toNodeRuns(rows)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list node runs: %w", err)
 	}
 	return out, nil
 }
 
 // nodeRunRow is the adapter-side scan carrier for the per-node run-history
-// query. The db column tags live here, keeping projection.NodeRun free of
-// storage concerns.
+// query: a task and one attempt of it, or the task alone when it has none. The
+// db column tags live here, keeping projection.NodeRun free of storage
+// concerns.
 type nodeRunRow struct {
-	ScheduleID              uuid.UUID      `db:"run_id"`
-	ScheduleName            string         `db:"schedule_name"`
-	Kind                    string         `db:"kind"`
-	TerminalStatus          string         `db:"terminal_status"`
-	TaskID                  uuid.UUID      `db:"task_id"`
-	TaskStatus              run.TaskStatus `db:"task_status"`
-	Attempt                 int            `db:"attempt"`
-	ImageTag                string         `db:"image_tag"`
-	CreatedAt               time.Time      `db:"created_at"`
-	StartedAt               *time.Time     `db:"started_at"`
-	CompletedAt             *time.Time     `db:"completed_at"`
-	ErrorMessage            *string        `db:"error_message"`
-	LogS3Key                *string        `db:"log_s3_key"`
-	RunResultsURI           *string        `db:"run_results_uri"`
-	FailureClass            *string        `db:"failure_class"`
-	FailureReason           *string        `db:"failure_reason"`
-	DependentsCheckFindings *string        `db:"dependents_check_findings"`
-	Operation               string         `db:"operation"`
-	ContentHash             string         `db:"content_hash"`
-	WaitReason              string         `db:"wait_reason"`
-	WaitingSince            *time.Time     `db:"waiting_since"`
-	WaitingOnRunID          *uuid.UUID     `db:"waiting_on_run_id"`
+	ScheduleID     uuid.UUID      `db:"run_id"`
+	ScheduleName   string         `db:"schedule_name"`
+	Kind           string         `db:"kind"`
+	TerminalStatus string         `db:"terminal_status"`
+	TaskID         uuid.UUID      `db:"task_id"`
+	TaskStatus     run.TaskStatus `db:"task_status"`
+	CurrentAttempt int            `db:"current_attempt"`
+	ImageTag       string         `db:"image_tag"`
+	CreatedAt      time.Time      `db:"created_at"`
+	Operation      string         `db:"operation"`
+	ContentHash    string         `db:"content_hash"`
+	WaitReason     string         `db:"wait_reason"`
+	WaitingSince   *time.Time     `db:"waiting_since"`
+	WaitingOnRunID *uuid.UUID     `db:"waiting_on_run_id"`
+	Refused        bool           `db:"refused"`
+	attemptReadRow
 }
 
-// toNodeRun maps a scanned row. A seed task whose latest attempt failed
-// unowned_dependents lists the dependents the attempt's dependents check found and did
-// not allow as its blocking objects.
-func toNodeRun(row nodeRunRow) (*projection.NodeRun, error) {
-	var blocking []string
-	if row.FailureReason != nil && *row.FailureReason == string(model.FailureReasonUnownedDependents) {
-		findings, err := dependentsCheckFindingsFromColumn(row.DependentsCheckFindings)
+// toNodeRuns maps the scanned rows, in which the rows of one task follow each
+// other in attempt order, to one NodeRun per task.
+func toNodeRuns(rows []nodeRunRow) ([]*projection.NodeRun, error) {
+	out := []*projection.NodeRun{}
+	for _, row := range rows {
+		if len(out) == 0 || out[len(out)-1].TaskID != row.TaskID {
+			out = append(out, toNodeRun(row))
+		}
+		if row.Attempt == nil {
+			continue
+		}
+		attempt, err := row.taskAttempt(row.TaskID, row.Refused)
 		if err != nil {
-			return nil, fmt.Errorf("task %s: %w", row.TaskID, err)
+			return nil, err
 		}
-		if findings != nil {
-			for _, d := range findings.Outside() {
-				blocking = append(blocking, d.Object())
-			}
-		}
+		task := out[len(out)-1]
+		task.Attempts = append(task.Attempts, attempt)
 	}
+	for _, task := range out {
+		task.BlockingObjects = blockingObjects(task.LatestAttempt())
+	}
+	return out, nil
+}
+
+// toNodeRun maps the task a row holds, without its attempts.
+func toNodeRun(row nodeRunRow) *projection.NodeRun {
 	return &projection.NodeRun{
-		ScheduleID:      row.ScheduleID,
-		ScheduleName:    row.ScheduleName,
-		Kind:            row.Kind,
-		TerminalStatus:  row.TerminalStatus,
-		TaskID:          row.TaskID,
-		TaskStatus:      row.TaskStatus,
-		Attempt:         row.Attempt,
-		ImageTag:        row.ImageTag,
-		CreatedAt:       row.CreatedAt,
-		StartedAt:       row.StartedAt,
-		CompletedAt:     row.CompletedAt,
-		ErrorMessage:    row.ErrorMessage,
-		LogS3Key:        row.LogS3Key,
-		RunResultsURI:   row.RunResultsURI,
-		FailureClass:    row.FailureClass,
-		FailureReason:   row.FailureReason,
-		Operation:       row.Operation,
-		ContentHash:     row.ContentHash,
-		WaitReason:      run.WaitReason(row.WaitReason),
-		WaitingSince:    row.WaitingSince,
-		WaitingOnRunID:  row.WaitingOnRunID,
-		BlockingObjects: blocking,
-	}, nil
+		ScheduleID:     row.ScheduleID,
+		ScheduleName:   row.ScheduleName,
+		Kind:           row.Kind,
+		TerminalStatus: row.TerminalStatus,
+		TaskID:         row.TaskID,
+		TaskStatus:     row.TaskStatus,
+		Attempt:        row.CurrentAttempt,
+		ImageTag:       row.ImageTag,
+		CreatedAt:      row.CreatedAt,
+		Operation:      row.Operation,
+		ContentHash:    row.ContentHash,
+		WaitReason:     run.WaitReason(row.WaitReason),
+		WaitingSince:   row.WaitingSince,
+		WaitingOnRunID: row.WaitingOnRunID,
+	}
+}
+
+// blockingObjects are the dependents that the dependents check of a seed
+// task's latest attempt found and did not allow, when that attempt failed
+// unowned_dependents; none for any other attempt and for a task with none.
+func blockingObjects(latest *projection.TaskAttempt) []string {
+	if latest == nil || latest.DependentsCheck == nil || latest.FailureReason == nil ||
+		*latest.FailureReason != string(model.FailureReasonUnownedDependents) {
+		return nil
+	}
+	var blocking []string
+	for _, d := range latest.DependentsCheck.Outside() {
+		blocking = append(blocking, d.Object())
+	}
+	return blocking
 }
 
 // nodeSummaryRow is the adapter-side scan carrier of the node-list query. A

@@ -4,6 +4,7 @@ import * as grpc from '@grpc/grpc-js';
 import path from 'path';
 import express from 'express';
 import request from 'supertest';
+import { createNodesRouter } from '../../src/server/routes/nodes';
 import { createRunsRouter } from '../../src/server/routes/runs';
 import { createSchedulesRouter } from '../../src/server/routes/schedules';
 
@@ -331,6 +332,89 @@ describe('proto wire: run.proto', () => {
     expect(graph.body.nodes[0]).toMatchObject({ node_id: 's.a.b', node_type: 'dbt-model', schedule_name: 'daily' });
     expect(graph.body.edges).toEqual([{ from_node_id: 's.a.c', to_node_id: 's.a.b' }]);
     expect(graph.body.promotion_seq).toBe(4);
+  });
+
+  it("a run's attempts and a node's history read each attempt, and where its time went, as the proto declares it", async () => {
+    // Both fake RPCs answer through the real serializers, so a misspelled field
+    // is dropped, an int64 reaches the route as the string the wire gives, and
+    // an unknown stage has the 0 run-controller sends for it.
+    const attempts = [
+      {
+        task_id: 't1', attempt: 0, job_name: 'orders-t1', status: 'failed', failure_class: 'resource', failure_reason: 'oom_killed',
+        dispatched_at: { seconds: 1798178400, nanos: 0 }, started_at: { seconds: 1798178403, nanos: 0 },
+        finished_at: { seconds: 1798178413, nanos: 0 }, execution_seconds: 10,
+        telemetry: {
+          stages: [
+            { stage: 'continuo_lease_wait', state: 'unknown', milliseconds: 0 },
+            { stage: 'continuo_wait', state: 'ended', milliseconds: 120 },
+            { stage: 'kubernetes_wait', state: 'ended', milliseconds: 0 },
+            { stage: 'kubernetes_start', state: 'ended', milliseconds: 2880 },
+            { stage: 'runtime', state: 'ended', milliseconds: 3_000_000_000 },
+            { stage: 'continuo_end', state: 'ended', milliseconds: 500 },
+          ],
+          whole_milliseconds: 3_000_003_500, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+        },
+      },
+      {
+        task_id: 't1', attempt: 1, job_name: 'orders-t1-r1', status: 'dispatched', dispatched_at: { seconds: 1798178414, nanos: 0 },
+        telemetry: { stages: [{ stage: 'continuo_wait', state: 'current', milliseconds: 90 }], whole_milliseconds: 90 },
+      },
+      { task_id: 't1', attempt: 2, job_name: 'orders-t1-r2', status: 'failed', dispatched_at: { seconds: 1798178415, nanos: 0 } },
+    ];
+    const wanted = [
+      {
+        task_id: 't1', attempt: 0, job_name: 'orders-t1', status: 'failed', failure_class: 'resource', failure_reason: 'oom_killed',
+        dispatched_at: '2026-12-25T06:00:00.000Z', queued_at: null, started_at: '2026-12-25T06:00:03.000Z',
+        finished_at: '2026-12-25T06:00:13.000Z', execution_seconds: 10,
+        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
+        telemetry: {
+          stages: [
+            { stage: 'continuo_lease_wait', state: 'unknown', milliseconds: null },
+            { stage: 'continuo_wait', state: 'ended', milliseconds: 120 },
+            { stage: 'kubernetes_wait', state: 'ended', milliseconds: 0 },
+            { stage: 'kubernetes_start', state: 'ended', milliseconds: 2880 },
+            { stage: 'runtime', state: 'ended', milliseconds: 3_000_000_000 },
+            { stage: 'continuo_end', state: 'ended', milliseconds: 500 },
+          ],
+          whole_milliseconds: 3_000_003_500, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+        },
+      },
+      {
+        task_id: 't1', attempt: 1, job_name: 'orders-t1-r1', status: 'dispatched', failure_class: null, failure_reason: null,
+        dispatched_at: '2026-12-25T06:00:14.000Z', queued_at: null, started_at: null, finished_at: null, execution_seconds: null,
+        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
+        telemetry: {
+          stages: [{ stage: 'continuo_wait', state: 'current', milliseconds: 90 }],
+          whole_milliseconds: 90, pod_name: null, machine_name: null,
+        },
+      },
+      {
+        task_id: 't1', attempt: 2, job_name: 'orders-t1-r2', status: 'failed', failure_class: null, failure_reason: null,
+        dispatched_at: '2026-12-25T06:00:15.000Z', queued_at: null, started_at: null, finished_at: null, execution_seconds: null,
+        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
+        telemetry: null,
+      },
+    ];
+    const through = (rpc: string, res: Record<string, unknown>) => {
+      const m = runMethod(rpc);
+      return m.responseDeserialize(m.responseSerialize(res));
+    };
+    const client = {
+      listRunAttempts: (_req: any, cb: any) => cb(null, through('ListRunAttempts', { attempts, total_count: 3 })),
+      listNodeTasks: (_req: any, cb: any) => cb(null, through('ListNodeTasks', {
+        tasks: [{ run_id: 'run-1', task_id: 't1', attempts }, { run_id: 'run-0', task_id: 't0' }],
+      })),
+    };
+    const app = express();
+    app.use('/api/runs', createRunsRouter(client as any));
+    app.use('/api/nodes', createNodesRouter(client as any, {} as any));
+
+    const ofRun = await request(app).get('/api/runs/run-1/attempts');
+    const ofNode = await request(app).get('/api/nodes/svc/sch/orders/runs');
+
+    expect(ofRun.body.attempts).toEqual(wanted);
+    expect(ofNode.body.tasks[0].attempts).toEqual(wanted);
+    expect(ofNode.body.tasks[1].attempts).toEqual([]);
   });
 
   it('UpsertSchedule request carries expected_version as an int64 at field 6, above 2^31 and at 0', () => {

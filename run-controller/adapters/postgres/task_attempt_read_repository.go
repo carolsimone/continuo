@@ -27,16 +27,23 @@ func NewTaskAttemptReadRepository(db *sqlx.DB) *TaskAttemptReadRepository {
 	return &TaskAttemptReadRepository{db: db}
 }
 
-type taskAttemptReadRow struct {
-	TaskID                  uuid.UUID  `db:"task_id"`
-	Attempt                 int        `db:"attempt"`
-	JobName                 string     `db:"job_name"`
-	Status                  string     `db:"status"`
-	Refused                 bool       `db:"refused"`
+// attemptReadColumns select what a read returns of the attempt a, beside its
+// task and its node telemetry (attemptTelemetryColumns).
+const attemptReadColumns = `a.attempt, a.job_name, a.status, a.failure_class, a.failure_reason, a.exit_code,
+		       a.dispatched_at, a.queued_at, a.started_at, a.finished_at, a.last_report_at, a.execution_seconds,
+		       a.error_message, a.log_s3_key, a.run_results_uri, a.dependents_check_findings`
+
+// attemptReadRow scans attemptReadColumns and attemptTelemetryColumns. A read
+// that starts from the tasks scans one row with every column NULL for a task
+// that has no attempt: its Attempt is nil.
+type attemptReadRow struct {
+	Attempt                 *int       `db:"attempt"`
+	JobName                 *string    `db:"job_name"`
+	Status                  *string    `db:"status"`
 	FailureClass            *string    `db:"failure_class"`
 	FailureReason           *string    `db:"failure_reason"`
 	ExitCode                *int       `db:"exit_code"`
-	DispatchedAt            time.Time  `db:"dispatched_at"`
+	DispatchedAt            *time.Time `db:"dispatched_at"`
 	QueuedAt                *time.Time `db:"queued_at"`
 	StartedAt               *time.Time `db:"started_at"`
 	FinishedAt              *time.Time `db:"finished_at"`
@@ -49,14 +56,42 @@ type taskAttemptReadRow struct {
 	attemptTelemetryRow
 }
 
+// taskAttempt is the attempt the row holds, one of the task taskID; refused is
+// true when that task was never dispatched. A row that holds no attempt is an
+// error.
+func (r attemptReadRow) taskAttempt(taskID uuid.UUID, refused bool) (projection.TaskAttempt, error) {
+	if r.Attempt == nil || r.JobName == nil || r.Status == nil || r.DispatchedAt == nil {
+		return projection.TaskAttempt{}, fmt.Errorf("read an attempt of task %s: the row holds none", taskID)
+	}
+	findings, err := dependentsCheckFindingsFromColumn(r.DependentsCheckFindings)
+	if err != nil {
+		return projection.TaskAttempt{}, fmt.Errorf("read attempt %d of task %s: %w", *r.Attempt, taskID, err)
+	}
+	return projection.TaskAttempt{
+		TaskID: taskID, Attempt: *r.Attempt, JobName: *r.JobName, Status: *r.Status, Refused: refused,
+		FailureClass: r.FailureClass, FailureReason: r.FailureReason, ExitCode: r.ExitCode,
+		DispatchedAt: *r.DispatchedAt, EndRecordedAt: r.endRecordedAt(),
+		QueuedAt: r.QueuedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Telemetry: r.telemetry(),
+		ExecutionSeconds: r.ExecutionSeconds, ErrorMessage: r.ErrorMessage,
+		LogS3Key: r.LogS3Key, RunResultsURI: r.RunResultsURI, DependentsCheck: findings,
+	}, nil
+}
+
 // endRecordedAt is when run-controller recorded the attempt's end: an attempt
 // that has ended is never saved again, so its last save is the one that ended
 // it. Nil while the attempt goes on.
-func (r taskAttemptReadRow) endRecordedAt() *time.Time {
-	if !run.AttemptStatus(r.Status).IsFinal() {
+func (r attemptReadRow) endRecordedAt() *time.Time {
+	if !run.AttemptStatus(*r.Status).IsFinal() {
 		return nil
 	}
 	return r.LastReportAt
+}
+
+// runAttemptRow is one attempt of a run and its task.
+type runAttemptRow struct {
+	TaskID  uuid.UUID `db:"task_id"`
+	Refused bool      `db:"refused"`
+	attemptReadRow
 }
 
 // ListRunAttempts implements repository.TaskAttemptReader.
@@ -75,19 +110,16 @@ func (r *TaskAttemptReadRepository) ListRunAttempts(
 
 	// The node telemetry is joined to the page, so a read looks up at most
 	// pageSize rows of it, however many attempts the run has.
-	var rows []taskAttemptReadRow
+	var rows []runAttemptRow
 	if err := r.db.SelectContext(ctx, &rows, `
 		WITH a AS (
-			SELECT a.tenant_id, a.task_id, a.attempt, a.job_name, a.status, t.dispatched_at IS NULL AS refused,
-			       a.failure_class, a.failure_reason, a.exit_code,
-			       a.dispatched_at, a.queued_at, a.started_at, a.finished_at, a.last_report_at, a.execution_seconds,
-			       a.error_message, a.log_s3_key, a.run_results_uri, a.dependents_check_findings`+filter+`
+			SELECT a.tenant_id, a.task_id, t.dispatched_at IS NULL AS refused,
+			       `+attemptReadColumns+filter+`
 			ORDER BY a.task_id, a.attempt
 			LIMIT $4 OFFSET $5
 		)
-		SELECT a.task_id, a.attempt, a.job_name, a.status, a.refused, a.failure_class, a.failure_reason, a.exit_code,
-		       a.dispatched_at, a.queued_at, a.started_at, a.finished_at, a.last_report_at, a.execution_seconds,
-		       a.error_message, a.log_s3_key, a.run_results_uri, a.dependents_check_findings,
+		SELECT a.task_id, a.refused,
+		       `+attemptReadColumns+`,
 		       `+attemptTelemetryColumns+`
 		FROM a `+attemptTelemetryJoin+`
 		ORDER BY a.task_id, a.attempt`, tenantID, runID, taskID, pageSize, pageOffset); err != nil {
@@ -96,18 +128,11 @@ func (r *TaskAttemptReadRepository) ListRunAttempts(
 
 	out := make([]projection.TaskAttempt, 0, len(rows))
 	for _, row := range rows {
-		findings, err := dependentsCheckFindingsFromColumn(row.DependentsCheckFindings)
+		attempt, err := row.taskAttempt(row.TaskID, row.Refused)
 		if err != nil {
-			return nil, 0, fmt.Errorf("read attempt %d of task %s: %w", row.Attempt, row.TaskID, err)
+			return nil, 0, err
 		}
-		out = append(out, projection.TaskAttempt{
-			TaskID: row.TaskID, Attempt: row.Attempt, JobName: row.JobName, Status: row.Status, Refused: row.Refused,
-			FailureClass: row.FailureClass, FailureReason: row.FailureReason, ExitCode: row.ExitCode,
-			DispatchedAt: row.DispatchedAt, EndRecordedAt: row.endRecordedAt(),
-			QueuedAt: row.QueuedAt, StartedAt: row.StartedAt, FinishedAt: row.FinishedAt, Telemetry: row.telemetry(),
-			ExecutionSeconds: row.ExecutionSeconds, ErrorMessage: row.ErrorMessage,
-			LogS3Key: row.LogS3Key, RunResultsURI: row.RunResultsURI, DependentsCheck: findings,
-		})
+		out = append(out, attempt)
 	}
 	return out, total, nil
 }

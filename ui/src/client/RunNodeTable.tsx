@@ -3,6 +3,9 @@ import type { Task, TaskAttempt, GraphEdge } from './types';
 import { groupTasksByProject, type ProjectGroup } from './NodesPanel';
 import { latestAttempt, taskNodeId } from './detail-page-helpers';
 import NodeTableBody from './NodeTableBody';
+import SystemsLegend from './attempt-stages/SystemsLegend';
+import { splitTime } from './attempt-stages/stages';
+import type { OpenAttempts } from './attempt-stages/useOpenAttempts';
 
 interface Props {
   tasks: Task[];
@@ -10,6 +13,7 @@ interface Props {
   edges: GraphEdge[]; // run graph edges, for intra-project order
   expandedProjects: Set<string>;
   onProjectToggle: (project: string) => void;
+  openAttempts: OpenAttempts; // kept above the table, which the Graph view and the Past runs tab take away
 }
 
 type Filter = 'all' | 'running' | 'failed';
@@ -30,6 +34,7 @@ export default function RunNodeTable({
   edges,
   expandedProjects,
   onProjectToggle,
+  openAttempts,
 }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
@@ -52,8 +57,10 @@ export default function RunNodeTable({
   // its badge counts both — the number matches what clicking it shows.
   const failedCount = tasks.filter((t) => t.status === 'failed' || t.status === 'skipped').length;
 
+  const time = splitTime([...attemptsByTask.values()].flat());
+
   return (
-    <div>
+    <div className="run-node-table">
       <div className="run-filters">
         <button
           className={`rf-btn${filter === 'all' ? ' on' : ''}`}
@@ -73,6 +80,7 @@ export default function RunNodeTable({
         >
           Failed {failedCount}
         </button>
+        {time && <div className="run-filters__legend">Time: <SystemsLegend split={time} /></div>}
         <input
           className="run-search"
           placeholder="Filter nodes…"
@@ -80,15 +88,18 @@ export default function RunNodeTable({
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
-      <NodeTableBody
-        groups={groups}
-        attemptsByTask={attemptsByTask}
-        edges={edges}
-        startedAt={startedAt}
-        forceExpanded={isFiltering}
-        expandedProjects={expandedProjects}
-        onProjectToggle={onProjectToggle}
-      />
+      <div className="run-table-wrap">
+        <NodeTableBody
+          groups={groups}
+          attemptsByTask={attemptsByTask}
+          edges={edges}
+          startedAt={startedAt}
+          forceExpanded={isFiltering}
+          expandedProjects={expandedProjects}
+          onProjectToggle={onProjectToggle}
+          openAttempts={openAttempts}
+        />
+      </div>
     </div>
   );
 }

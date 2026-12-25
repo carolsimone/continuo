@@ -4,7 +4,7 @@ continuo has one glossary for the words its components share and one per compone
 
 | Context | Glossary | Covers |
 |---|---|---|
-| Shared | [`GLOSSARY.md`](GLOSSARY.md) | Words more than one component uses: node, project, data contract, schedule, release, release check, run, task, attempt, heal trigger, round, fix, worker, pod token, recipe, intent, exit record, tenant's folder, sealed file, install key, runtime, machine, server time, the stages of a task's time, node telemetry, node telemetry export, telemetry process, telemetry folder, continuo telemetry |
+| Shared | [`GLOSSARY.md`](GLOSSARY.md) | Words more than one component uses: node, project, data contract, schedule, release, release check, run, task, attempt, heal trigger, round, fix, worker, pod token, recipe, intent, exit record, tenant's folder, sealed file, install key, runtime, machine, server time, the stages of a task's time, node time, node telemetry, node telemetry export, telemetry process, telemetry folder, continuo telemetry |
 | run-controller | [`run-controller/GLOSSARY.md`](run-controller/GLOSSARY.md) | Run lifecycle, tasks, attempts, schedules, write leases |
 | catalog | [`catalog/GLOSSARY.md`](catalog/GLOSSARY.md) | The topology graph, code versions, contracts, exports |
 | execution-controller | [`execution-controller/GLOSSARY.md`](execution-controller/GLOSSARY.md) | The Jobs of attempts and release legs, their recipes and capacity, fences |

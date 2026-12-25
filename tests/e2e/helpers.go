@@ -287,6 +287,10 @@ type k8sPodList struct {
 			Name   string            `json:"name"`
 			Labels map[string]string `json:"labels"`
 		} `json:"metadata"`
+		Spec struct {
+			// NodeName is the machine Kubernetes gave the pod; "" until then.
+			NodeName string `json:"nodeName"`
+		} `json:"spec"`
 		Status struct {
 			Phase string `json:"phase"`
 			// StartTime is when the kubelet accepted the pod, before any of its
