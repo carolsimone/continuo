@@ -4,14 +4,15 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/carolsimone/continuo/pkg/nodetelemetry"
@@ -20,20 +21,27 @@ import (
 )
 
 // BenchmarkAcceptedSend measures one send of a running attempt, its metrics
-// request and then its traces request as mask's telemetry process sends them,
-// while the worker's watch holds 50 and 500 pods: the pod token's check, the
-// pod's look-up and the decoding. No network is in it. A running attempt sends
-// once a second. key-reads/op is what a send asks of the API server.
+// request and then its traces request with 20 queries, about as many as a short
+// dbt node sends in all, while the worker follows 50 and 500 attempts: the pod
+// token's check, the pod's look-up, the decoding and what the worker keeps of
+// the attempt. No network is in it. A running attempt sends once a second.
+// key-reads/op is what a send asks of the API server.
 //
 // Run it with:
 //
 //	go test ./adapters/telemetryport/ -run '^$' -bench AcceptedSend -benchmem -count 10
 func BenchmarkAcceptedSend(b *testing.B) {
+	spans := []*tracepb.Span{ran(time.Minute)}
+	for i := range 20 {
+		query := inserted()
+		query.SpanId = fmt.Appendf(nil, "query%03d", i)
+		spans = append(spans, query)
+	}
 	bodies := map[string][]byte{}
-	for path, file := range map[string]string{
-		nodetelemetry.PortMetricsPath: "last-send-metrics.binpb", nodetelemetry.PortTracesPath: "last-send-traces.binpb",
+	for path, message := range map[string]proto.Message{
+		nodetelemetry.PortMetricsPath: spent(time.Minute, 100<<20), nodetelemetry.PortTracesPath: trace(spans...),
 	} {
-		body, err := fs.ReadFile(os.DirFS("testdata"), file)
+		body, err := proto.Marshal(message)
 		require.NoError(b, err)
 		bodies[path] = body
 	}
@@ -41,12 +49,13 @@ func BenchmarkAcceptedSend(b *testing.B) {
 		b.Run(fmt.Sprintf("pods=%d", pods), func(b *testing.B) {
 			r := newRig(b, telemetrysends.Config{})
 			for i := 2; i <= pods; i++ {
-				r.addPod(b, fmt.Sprintf("job-%d", i), fmt.Sprintf("a-%d", i), corev1.PodRunning)
+				r.addJob(b, fmt.Sprintf("job-%d", i), fmt.Sprintf("a-%d", i), corev1.PodRunning)
 			}
+			r.follow(b)
 			last := fmt.Sprintf("job-%d-x", pods)
 			r.takes(b, last)
 			bearer := "Bearer " + r.cluster.sign(b, tokenOf(last))
-			port := telemetryport.Handler(r.service, slog.New(slog.DiscardHandler))
+			port := telemetryport.Handler(r.port, slog.New(slog.DiscardHandler))
 			before := r.cluster.readCount()
 			b.ReportAllocs()
 			b.ResetTimer()

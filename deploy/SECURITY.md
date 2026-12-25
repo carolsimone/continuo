@@ -37,6 +37,13 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   as the user it names, which must be a number other than 0, with a read-only
   root filesystem for dbt (whose target, log and temporary files go to scratch
   folders) and a writable one for a Python node.
+- **Node telemetry without SQL.** In the pod of each task, continuo's `mask`
+  program sends the worker how long the parts of the node took, its CPU time
+  and memory, and of each query the kind, the time, the rows and the table,
+  never the SQL. It reads the queries from a file the node's runtime writes
+  into a folder of the pod: dbt's debug log, which does hold the SQL, or the
+  spans of the Python runtime. That folder is on the machine's disk, nothing
+  copies it, and it is gone with the pod.
 - **Default-deny NetworkPolicies** (`networkPolicy.enabled: true` by
   default) with allow rules derived from the real component graph. On
   policy-enforcing CNIs these are load-bearing — the CI install test

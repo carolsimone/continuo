@@ -39,13 +39,15 @@ func TestPythonTaskPod_InjectsExactlyTheNormativeEnv(t *testing.T) {
 		"TABLE_NAME":    "py_probe",
 		"TARGET_SCHEMA": "analytics",
 		"TASK_ATTEMPT":  "0",
+
+		"CONTINUO_NODE_TELEMETRY_FOLDER": "/continuo/telemetry",
 	}, envMap(spec.Main().Env),
-		"the python pod env is exactly the four normative variables")
+		"the python pod env is exactly the five normative variables")
 }
 
-// TestPythonTaskPod_InjectsExactlyFiveVariablesWithAContentHash extends the
+// TestPythonTaskPod_InjectsExactlySixVariablesWithAContentHash extends the
 // closed set by the one variable a dispatch's content hash adds.
-func TestPythonTaskPod_InjectsExactlyFiveVariablesWithAContentHash(t *testing.T) {
+func TestPythonTaskPod_InjectsExactlySixVariablesWithAContentHash(t *testing.T) {
 	p := pythonParams()
 	p.ContentHash = "sha256:91d4c0"
 
@@ -56,7 +58,7 @@ func TestPythonTaskPod_InjectsExactlyFiveVariablesWithAContentHash(t *testing.T)
 	for _, v := range spec.Main().Env {
 		names = append(names, v.Name)
 	}
-	assert.ElementsMatch(t, []string{"NODE_ID", "TABLE_NAME", "TARGET_SCHEMA", "TASK_ATTEMPT", "CONTENT_HASH"}, names)
+	assert.ElementsMatch(t, []string{"NODE_ID", "TABLE_NAME", "TARGET_SCHEMA", "TASK_ATTEMPT", "CONTINUO_NODE_TELEMETRY_FOLDER", "CONTENT_HASH"}, names)
 }
 
 func TestPythonTaskPod_SetsContentHashFromTheDispatch(t *testing.T) {
@@ -128,8 +130,9 @@ func TestPythonTaskPod_OmitsDbtPlumbing(t *testing.T) {
 
 	assert.Equal(t, []string{recipe.MaskSetupContainer, "python-job"}, containerNames(spec.Containers),
 		"the only init container copies mask into the pod")
-	assert.Equal(t, []string{"continuo-bin"}, scratchNames(spec), "no dbt scratch folder")
-	assert.Equal(t, []string{"continuo-bin /continuo-bin ro"}, mountsOf(spec.Main()), "mask is the container's only mount")
+	assert.Equal(t, []string{"telemetry", "continuo-bin"}, scratchNames(spec), "no dbt scratch folder")
+	assert.Equal(t, []string{"telemetry /continuo/telemetry", "continuo-bin /continuo-bin ro"}, mountsOf(spec.Main()),
+		"the telemetry folder and mask are the container's only mounts")
 
 	env := envMap(spec.Main().Env)
 	for _, name := range []string{

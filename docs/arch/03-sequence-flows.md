@@ -1847,6 +1847,12 @@ sequenceDiagram
   K-->>W: watch: the main container started
   W->>EC2: Progress(attempt, all of the above, running since)
   EC2->>PG: starting → running, running report in the outbox
+  loop at most once a second while the command runs, and once after it ended (the last send)
+    J->>W: mask's telemetry process: POST /v1/traces and /v1/metrics, with the pod token
+    Note over W: keeps in memory what they add to the attempt
+  end
+  W->>EC2: Progress(attempt, all of the above, main container starts, the node's code starts)
+  EC2->>PG: facts, running report in the outbox
   K-->>W: watch: the pod succeeded (a pod that failed: and the Job finished)
   W->>K: live read: Get the Job, List its pods (the copy may lag)
   Note over W: has written each container's log into the customer's bucket as it printed (customer_log)
@@ -1857,7 +1863,7 @@ sequenceDiagram
     EC2-->>W: FileStored(location)
   end
   W->>K: seal the exit record on the Job (annotation)
-  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, customer_log, files: parse-cache staged, digest, and once more when the Job was created, when the pod had a machine and both names)
+  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, customer_log, files: parse-cache staged, digest, once more the moments told and both names, when the node's runtime exited, and the numbers and the query list of its node telemetry)
   alt a late-binding seed load that succeeded, with objects an operator acknowledged
     Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts, dependents check findings stored, the report held back<br/>+ the dependents drop's try (dependents_drop) and its Run intent to the same worker
     EC2-->>W: ExitStored(attempt, digest)
@@ -1865,7 +1871,7 @@ sequenceDiagram
     W->>EC2: Exit(drop, result block with what it did to each object)
     Note over EC2,PG: 1 tx: the drop ends, the load's drops from the block (or failed: why) → model.Classify → report, row done<br/>no answer within 55 s → overdue_drops_settler reports each object failed
   else every other attempt
-    Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts (parse_cache hydrated), dependents check findings → model.Classify → report, row done (capacity released)
+    Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts (parse_cache hydrated), dependents check findings → model.Classify → report with the numbers and the query list, row done (capacity released)
     EC2-->>W: ExitStored(attempt, digest)
   end
   EC2->>R: publish task.status.updated:v1
@@ -1884,12 +1890,13 @@ Step by step:
    An optional input that is absent or cannot be read is left out, and dbt parses the project in full.
 4. The worker follows the Job from the watch's copy, on each change and every 5 seconds, with no request to the API server, and reads it live before a step that cannot be undone.
    It tells when the pod got its machine, with the names of both, and when the main container started ("Attempts" in `components/worker.md`, step 4).
+   From inside the pod `mask`'s telemetry process tells the worker, on its telemetry port, when `mask` started, when the node's code started, the container's CPU time and memory, and the node's queries; the worker passes the two moments on and keeps the rest for the exit record ("Telemetry port" in `components/worker.md`).
    execution-controller keeps each new thing it tells in the attempt's facts and writes one report of all it knows by then, `queued` until the main container's start and `running` from then on.
    A start error, the start timeout or the deadline, once a live read shows it too, make the worker delete the Job and keep the word it judged.
-5. While the containers print, the worker writes each one's full log into the customer's bucket, in one pass that also finds what the exit record carries of the log and writes its failed-log copy in the worker's file folder ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, the failed-log copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), takes the result block each init container printed from the pass over its log and reads the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
+5. While the containers print, the worker writes each one's full log into the customer's bucket, in one pass that also finds what the exit record carries of the log and writes its failed-log copy in the worker's file folder ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, the failed-log copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), takes the result block each init container printed from the pass over its log and reads the stage-in step's log for what became of each input, seals the exit record on the Job, with what the attempt's node telemetry adds up to, and sends it.
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
    A late-binding seed load the record shows succeeded, whose dependents check names objects an operator acknowledged, has those objects dropped by a dependents drop the same worker runs: the record's transaction stores the record, writes the drop's try and its Run intent, and holds the load's report back until the drop's exit record arrives or 55 seconds pass (`model.Deployment.DependentsDropDue`, `workerreports.Service.SettleOverdueDrops`).
-7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
+7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings, its node telemetry and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
    The worker deletes the Job once `JOB_TTL_SECONDS` passed.
 
 - A Run the worker refuses, or whose Job it cannot create (a refused recipe, a Job name that is another task's or attempt's, a Job Kubernetes refused three times), is answered by an exit record that carries the worker's "done up to".
@@ -1914,7 +1921,7 @@ sequenceDiagram
   EC->>PG: take the lease: epoch + 1
   EC-->>W: Welcome(epoch, saved done up to)
   W->>EC: Progress(attempt, accepted intent, snapshot, all the worker knows of it while it follows it) for every attempt it holds
-  W->>EC: Exit(sealed record, what Kubernetes still shows of the attempt) for each one execution-controller has not stored
+  W->>EC: Exit(sealed record) for each one execution-controller has not stored
   W->>EC: SnapshotDone
   Note over EC,PG: 1 tx: hold the lease row at epoch and instance,<br/>lock the attempts the worker accepted that have no exit record,<br/>each one the snapshot did not list: fail job_missing (infra) and write a Stop intent
   EC->>PG: commit, then NOTIFY worker_intents (tenant/worker)
@@ -1928,7 +1935,9 @@ Step by step:
 
 1. A worker pod that replaced an earlier one lists its Jobs by their labels and reads the notes on them (the intent, the judgement, the sealed exit record), follows the Jobs without a record again, and learns its "done up to" from Welcome.
    It missed when those Jobs were created, and when a pod that already has a machine got it, so it tells the times Kubernetes gives for these, in whole seconds; execution-controller keeps the moment the earlier pod told when it holds one.
-2. After Welcome the worker sends its snapshot: for each attempt it holds, in the order of the attempt ids, a Progress with `snapshot` set (the Run or the Claim it acted on and, while it follows the attempt, all it knows of it: when its Job was created, its pod, when the pod got a machine and which, and when its main container started) and, when the attempt's record is sealed and execution-controller has not stored it, the Exit; then SnapshotDone.
+   What the pods sent to the earlier pod's telemetry port is gone with it.
+   The next send of a pod that still runs tells all but the queries again and its last send those too, and an attempt whose last send came before, or while no worker ran, has none of these numbers in its exit record.
+2. After Welcome the worker sends its snapshot: for each attempt it holds, in the order of the attempt ids, a Progress with `snapshot` set (the Run or the Claim it acted on and, while it follows the attempt, all it knows of it: when its Job was created, its pod, when the pod got a machine and which, and when its main container and its node's code started) and, when the attempt's record is sealed and execution-controller has not stored it, the Exit; then SnapshotDone.
    The snapshot is built in one critical section and sent before anything else, whatever its size.
 3. execution-controller handles each Progress and Exit as it arrives.
    At SnapshotDone one transaction fails every attempt it holds as accepted, with no exit record, that the snapshot does not list: the Job was deleted while no worker watched it.

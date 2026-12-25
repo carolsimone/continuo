@@ -15,6 +15,8 @@ This page says:
 - [the eight stages](#the-eight-stages), and what makes each one long
 - [how to read the numbers](#how-to-read-the-numbers), with an example
 - [what `no breakdown` means](#no-breakdown)
+- [what continuo measures in the pod](#what-continuo-measures-in-the-pod), and
+  what you can notice of it
 - [what `unknown` means](#unknown), and when it happens
 - [how a retried task looks](#a-task-with-more-than-one-attempt)
 - [how exact the times are](#how-exact-the-times-are)
@@ -96,12 +98,60 @@ system means that the attempt never got to it.
 
 ## `no breakdown`
 
-continuo knows when the main container started and when it ended. It knows no
-moment between the two. So the **runtime start**, the **warehouse time** and the
-**runtime work** are one part, called **runtime** and marked `no breakdown`. You
-see this on every attempt.
+The pages and the command know when the main container started and when it ended.
+They know no moment between the two. So the **runtime start**, the **warehouse
+time** and the **runtime work** are one part, called **runtime** and marked
+`no breakdown`. You see this on every attempt.
 
 The attempt's log can say more: dbt prints how long it took to build the model.
+
+## What continuo measures in the pod
+
+Your node runs in a pod, under a small program of continuo called `mask`, which
+keeps secrets out of the log. Beside your node, `mask` starts a second process,
+the **telemetry process**. It measures the node and sends the numbers to
+continuo's worker, while the node runs and once more when it has ended:
+
+- when the node's code starts, and when the node's runtime ends
+- the kind, the time and the rows of each query, and its table when the runtime
+  names it, but never the SQL
+- the CPU time and the highest memory of the node's container. The memory is read
+  once a second. So a short peak can be missed, and a node that runs for less than
+  a second shows too little memory
+
+continuo adds these numbers to its report of the attempt. No page and no command
+shows them.
+
+You can notice five things:
+
+- **dbt's log file belongs to continuo.** The telemetry process reads the queries
+  of a dbt node from dbt's own log file. So continuo sets where dbt writes it (the
+  pod's folder `/continuo/telemetry`), its level (`debug`), its format (JSON) and
+  its size: a new file every 10 MiB, with the five files before it kept. These
+  settings win over the ones in your image and in `dbt_project.yml`. The folder is
+  gone with the pod. What dbt prints, which is the log you read in continuo, keeps
+  the level and the format you chose.
+- **Some dbt options are refused.** An option in a command wins over these
+  settings. So continuo's execution-controller does not start when a command for
+  a node in the dbt-commands file names `--log-path`, `--log-level-file`,
+  `--log-format-file` or `--log-file-max-bytes`. Its error names the option.
+- **The end can take up to 2 seconds longer.** When your node has ended, `mask`
+  waits until the worker has the last numbers, but never longer than 2 seconds.
+  Usually it takes only milliseconds.
+- **The memory includes continuo's own processes.** `mask` and the telemetry
+  process run in your node's container. They take about 15 MB of its memory. So
+  that is part of the memory continuo measures, and it counts when your cluster
+  limits the memory of the container.
+- **One line in the log** says `the worker did not take the last node telemetry`,
+  with the reason, when the last numbers did not reach the worker.
+
+None of this changes what your node does. When the telemetry process fails, or
+cannot reach the worker, the node runs on. Its output, its exit code and its
+result stay the same, and only the numbers are missing. They are missing too when
+the node ends while the worker restarts.
+
+For some nodes the queries and the start of the code are always missing: with dbt
+v2, and with a Python runtime older than 0.22.0.
 
 ## `unknown`
 

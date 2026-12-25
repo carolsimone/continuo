@@ -1,7 +1,8 @@
 // Package telemetrysends takes what the telemetry processes of the worker's
-// Jobs send to its telemetry port. It takes a request only from a live pod of
-// one of the worker's Jobs, which the pod token proves, and counts each request
-// it takes and each one it refuses.
+// Jobs send to its telemetry port, and hands it to the attempts the worker
+// follows. It takes a request only from a live pod of one of the worker's Jobs,
+// which the pod token proves, and counts each request it takes and each one it
+// refuses.
 //
 // It checks a token with the keys the cluster publishes, which it reads at the
 // start, every hour and when a token names a key it does not have. The check
@@ -53,8 +54,8 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// Service implements ports.NodeTelemetry, and the check node_telemetry
-// (ports.Check).
+// Service takes the requests of the telemetry port (Into), and is the check
+// node_telemetry (ports.Check).
 type Service struct {
 	cfg    Config
 	keys   *keyring
@@ -74,10 +75,7 @@ type Service struct {
 	changed, again chan struct{}
 }
 
-var (
-	_ ports.NodeTelemetry = (*Service)(nil)
-	_ ports.Check         = (*Service)(nil)
-)
+var _ ports.Check = (*Service)(nil)
 
 // New returns a Service that checks tokens with the keys source reads and the
 // pods it knows from pods.
@@ -115,20 +113,36 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
+// Into is the service behind the telemetry port. It hands each request it takes
+// to attempts, which keep it with the attempt that sent it.
+func (s *Service) Into(attempts ports.AttemptTelemetry) ports.NodeTelemetry {
+	return intake{Service: s, attempts: attempts}
+}
+
+// intake is a Service with the attempts it hands the requests to. The Service is
+// there without them, since its check runs before the worker knows its attempts.
+type intake struct {
+	*Service
+	attempts ports.AttemptTelemetry
+}
+
 // Take implements ports.NodeTelemetry.
-func (s *Service) Take(ctx context.Context, token string, read func() (telemetry.Request, *telemetry.Refusal)) *telemetry.Refusal {
-	sender, refusal := s.senderOf(ctx, token)
+func (i intake) Take(ctx context.Context, token string, read func() (telemetry.Request, *telemetry.Refusal)) *telemetry.Refusal {
+	sender, refusal := i.senderOf(ctx, token)
 	var request telemetry.Request
 	if refusal == nil {
 		request, refusal = read()
 	}
+	if refusal == nil && !i.attempts.KeepTelemetry(sender, request) {
+		refusal = telemetry.Refuse(telemetry.ReasonNoLivePod, "attempt %s ended, or the worker does not follow it", sender.Attempt)
+	}
 	if refusal != nil {
-		s.counts.TelemetryRefused(refusal.Reason)
+		i.counts.TelemetryRefused(refusal.Reason)
 		return refusal
 	}
-	s.counts.TelemetryTaken(request.Kind)
-	s.reachedBy(sender)
-	s.logger.Debug("Took node telemetry", "attempt", sender.Attempt, "job_name", sender.Job, "pod", sender.Pod, "kind", request.Kind)
+	i.counts.TelemetryTaken(request.Kind)
+	i.reachedBy(sender)
+	i.logger.Debug("Took node telemetry", "attempt", sender.Attempt, "job_name", sender.Job, "pod", sender.Pod, "kind", request.Kind)
 	return nil
 }
 

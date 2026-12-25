@@ -489,9 +489,10 @@ func seedCheckPod(main recipe.Container, p legParams) (legPlan, error) {
 	return plan, nil
 }
 
-// onlyPod is the pod of one container, main, and its /tmp.
-func onlyPod(main recipe.Container) pod {
-	p := pod{main: main}
+// onlyPod is the pod of one container, main, with scratch, the scratch folders
+// main mounts, and its /tmp.
+func onlyPod(main recipe.Container, scratch ...string) pod {
+	p := pod{scratch: scratch, main: main}
 	finishPod(&p)
 	return p
 }
@@ -580,7 +581,7 @@ func seedBuildPod(p legParams, command []string, partialParsePath, engine string
 		Roles:   []recipe.Role{loginRole(p.runsFixCode())},
 		Profile: recipe.ProfileBase,
 	}
-	withDbtScratch(&plan.pod, partialParsePath)
+	withDbtScratch(&plan.pod, partialParsePath, recipe.Mount{Scratch: dbtLogsScratch, Path: dbtLogsDir})
 
 	team := &plan.pod.main
 	if p.laysFixCode() {

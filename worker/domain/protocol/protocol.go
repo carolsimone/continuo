@@ -131,13 +131,12 @@ type AdoptableJob struct {
 // Progress is all the worker knows of an attempt it follows. AcceptedIntent is
 // the Run it acted on, or the Claim it adopted the attempt's Job for (zero in
 // the snapshot's progress of an attempt that has no Job), Running the attempt's
-// main container once that started, and Telemetry what the worker sees of the
-// attempt in Kubernetes, its moments in continuo's server time
-// (clock.Reading.ServerTime). Of an attempt whose exit record the worker sealed
-// it names the intent alone: the Exit after it tells the rest. DoneUpTo is the
-// worker's "done up to". Snapshot is true for the progress of an attempt in the
-// worker's snapshot: the worker holds the attempt's Job, or its sealed exit
-// record.
+// main container once that started, and Telemetry the attempt's moments, in
+// continuo's server time (clock.Reading.ServerTime), and where its pod runs. Of
+// an attempt whose exit record the worker sealed it names the intent alone: the
+// Exit after it tells the rest. DoneUpTo is the worker's "done up to". Snapshot
+// is true for the progress of an attempt in the worker's snapshot: the worker
+// holds the attempt's Job, or its sealed exit record.
 type Progress struct {
 	Attempt        string
 	AcceptedIntent uint64
@@ -148,13 +147,14 @@ type Progress struct {
 }
 
 // Exit hands over the exit record of an attempt, which the worker sends until
-// execution-controller answers that it stored it (ExitStored). Telemetry is all
-// the worker knows of the attempt in Kubernetes, its moments in continuo's
-// server time: each sending tells it once more, so a Progress that was lost
-// takes nothing with it. It is no part of the sealed record.
+// execution-controller answers that it stored it (ExitStored). The moments of its
+// Telemetry are in continuo's server time by the clock offset the record was sealed
+// with, or by the offset of now when none was known then, while the record's Digest
+// is of the moments the worker sealed, on its own clock. They repeat what each
+// Progress told, so one that was lost takes nothing with it. Only the start of the
+// node's code is left out, when NodeTelemetry has no split.
 type Exit struct {
 	attempt.Record
-	Telemetry attempt.Telemetry
 }
 
 // SnapshotDone ends the worker's snapshot, the list of every attempt it holds

@@ -55,9 +55,12 @@ UPGRADE NOTES
   folders for dbt's target and log, so a dbt-commands file whose node
   commands name --target-path, --log-path or --partial-parse-file-path, or
   whose compile command names --log-path, or whose compile.manifest_path sits
-  directly under / or a folder the pod mounts itself (/tmp, /dbt-logs, /work,
-  /continuo-bin, /shared), or anywhere under /continuo/secrets or
-  /continuo/pod-token, stops execution-controller from starting. Job pods run
+  directly under / or a folder the pod mounts itself (/tmp,
+  /continuo/telemetry, /dbt-logs, /work, /continuo-bin, /shared), or anywhere
+  under /continuo/secrets or /continuo/pod-token, stops execution-controller
+  from starting. So does one whose node commands name --log-level-file,
+  --log-format-file or --log-file-max-bytes: continuo sets these itself for
+  dbt's log file, from which it reads how long each query took. Job pods run
   under the ServiceAccount
   {{ (include "continuo.worker.jobServiceAccount" . | fromJson).name }}
   instead of the namespace's default one, and it holds no permission. Pull

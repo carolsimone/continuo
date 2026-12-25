@@ -1,5 +1,5 @@
 package telemetryport
 
-// Read is what the port reads from a request once its token holds. The service
-// keeps nothing of it, so no test sees it through the port's answer.
+// Read is what the port reads from a request once its token holds. The port's
+// answer says nothing of it, so the tests of the format call it themselves.
 var Read = read

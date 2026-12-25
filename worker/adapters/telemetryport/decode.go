@@ -4,7 +4,9 @@ import (
 	"encoding/hex"
 	"math"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
@@ -20,6 +22,13 @@ import (
 // and drop everything else, since the sender can come from another version of
 // continuo. A value of another type than the list's, or one no telemetry
 // process can mean, such as the time 0 or a negative number of rows, is missing.
+
+// spanIDSize is how many bytes a span ID has in OpenTelemetry, and tableLimit how
+// many the name of a table has at most by the span list.
+const (
+	spanIDSize = 8
+	tableLimit = 1 << 10
+)
 
 // metricsOf reads the body of a request to the metrics path.
 func metricsOf(body []byte) (telemetry.Request, error) {
@@ -112,14 +121,14 @@ func runtimeOf(span *tracepb.Span) *telemetry.Runtime {
 				out.CodeStarted = &at
 			}
 		case nodetelemetry.EventQueryTotals:
-			out.Totals = append(out.Totals, totalsOf(event))
+			out.Totals = with(out.Totals, totalsOf(event))
 		}
 	}
 	return out
 }
 
-func totalsOf(event *tracepb.Span_Event) telemetry.QueryTotals {
-	out := telemetry.QueryTotals{Kind: nodetelemetry.DBOperationNameOther}
+func totalsOf(event *tracepb.Span_Event) model.QueryTotals {
+	out := model.QueryTotals{Kind: nodetelemetry.DBOperationNameOther}
 	for _, a := range event.GetAttributes() {
 		switch a.GetKey() {
 		case nodetelemetry.AttrDBOperationName:
@@ -139,7 +148,36 @@ func totalsOf(event *tracepb.Span_Event) telemetry.QueryTotals {
 	return out
 }
 
-// queryOf reads a query span, and false when span is none.
+// with is totals with t, added to the ones of its kind when there are any: a
+// sender of a later version can know several kinds the worker counts as OTHER.
+func with(totals []model.QueryTotals, t model.QueryTotals) []model.QueryTotals {
+	i := slices.IndexFunc(totals, func(have model.QueryTotals) bool { return have.Kind == t.Kind })
+	if i < 0 {
+		return append(totals, t)
+	}
+	have := &totals[i]
+	have.Count, have.Time = sum(have.Count, t.Count), sum(have.Time, t.Time)
+	switch {
+	case have.Rows == nil:
+		have.Rows = t.Rows
+	case t.Rows != nil:
+		rows := sum(*have.Rows, *t.Rows)
+		have.Rows = &rows
+	}
+	return totals
+}
+
+// sum is a plus b, of which neither is negative, or the greatest number there is
+// when that is less.
+func sum[T int64 | time.Duration](a, b T) T {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
+}
+
+// queryOf reads a query span, and false when span is none, or has an ID the
+// worker could not tell from another query's.
 func queryOf(span *tracepb.Span) (telemetry.Query, bool) {
 	out := telemetry.Query{ID: hex.EncodeToString(span.GetSpanId()), Sent: timeOf(span.GetStartTimeUnixNano()), Ended: timeOf(span.GetEndTimeUnixNano())}
 	isQuery := false
@@ -148,7 +186,10 @@ func queryOf(span *tracepb.Span) (telemetry.Query, bool) {
 		case nodetelemetry.AttrDBOperationName:
 			isQuery, out.Kind = true, kindOf(a)
 		case nodetelemetry.AttrDBCollectionName:
-			out.Table = a.GetValue().GetStringValue()
+			table := a.GetValue().GetStringValue()
+			if len(table) <= tableLimit && !strings.ContainsFunc(table, unicode.IsControl) {
+				out.Table = table
+			}
 		case nodetelemetry.AttrDBResponseReturnedRows:
 			out.Rows = countOf(a)
 		case nodetelemetry.AttrErrorType:
@@ -161,7 +202,7 @@ func queryOf(span *tracepb.Span) (telemetry.Query, bool) {
 			out.BeforeCodeStart = a.GetValue().GetBoolValue()
 		}
 	}
-	return out, isQuery
+	return out, isQuery && len(span.GetSpanId()) == spanIDSize
 }
 
 // unmarshal reads body into message and keeps nothing message has no field for.

@@ -137,14 +137,13 @@ func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt 
 
 // Progress records what the worker knows of an attempt: its "done up to",
 // that it created or adopted the attempt's Job (for an attempt asked to stop
-// before then, the StopRun numbered after its Run stops that Job), and what it
-// saw of the attempt in Kubernetes: when the Job was created, the pod, its
-// machine and since when it has it, and that the main container started, which
-// moves a starting attempt to running. A progress that tells something new of
-// a task's attempt that goes on (model.Deployment.InterimStatus) writes a
-// report of all that is known by then; for any other attempt what it tells is
-// only kept. A progress repeated, or of an attempt that already ended,
-// changes nothing.
+// before then, the StopRun numbered after its Run stops that Job), the
+// attempt's moments and where its pod runs (workerconn.Telemetry), and that the
+// main container started, which moves a starting attempt to running. A progress
+// that tells something new of a task's attempt that goes on
+// (model.Deployment.InterimStatus) writes a report of all that is known by
+// then; for any other attempt what it tells is only kept. A progress repeated,
+// or of an attempt that already ended, changes nothing.
 func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p workerconn.Progress) error {
 	err := s.inTx(ctx, worker, p.Attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
 		if p.DoneUpTo > 0 {
@@ -181,8 +180,8 @@ func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p wo
 	return nil
 }
 
-// observe adds to d what the worker saw of its attempt in Kubernetes by the
-// progress p, moves a starting attempt whose main container started to
+// observe adds to d what the progress p tells of its attempt (its moments and
+// where its pod runs), moves a starting attempt whose main container started to
 // running, and reports whether d learned anything.
 func observe(d *model.Deployment, p workerconn.Progress) (bool, error) {
 	facts := model.AttemptFacts{Telemetry: p.Telemetry}

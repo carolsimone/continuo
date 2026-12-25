@@ -16,6 +16,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/streams"
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -253,6 +254,11 @@ const (
 //	  deadline_exceeded)
 //	→ run-controller fails the task without a retry, skips ftable_deadline_down and
 //	  fails the run.
+//
+// The attempt runs for about a minute, so its reports also show what the
+// telemetry process in its pod tells: while the attempt runs, when its main
+// container and the node's code started; once it has ended, what the main container
+// used.
 func TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -276,6 +282,7 @@ func TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry(t *testing.T) {
 
 	waitForRunControllerLiveRelease(t, ctx, clients, seedTopology(t, ctx, clients))
 
+	reports := startStreamTap(t, ctx, clients.redisClient, streams.TaskStatusUpdatedV1)
 	resp, err := clients.runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: uuid.NewString(), ScheduleName: deadlineScheduleName})
 	require.NoError(t, err, "StartRun(%s)", deadlineScheduleName)
 	runID, err := uuid.Parse(resp.RunId)
@@ -306,6 +313,14 @@ func TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry(t *testing.T) {
 		"the attempt must not fail before its Job's deadline")
 	require.Less(t, elapsed, deadline+3*time.Minute,
 		"the attempt fails once its pod has stopped after the deadline")
+
+	failed := waitForReport(t, ctx, reports, runID, model.AttemptStatusFailed)
+	require.NotNil(t, failed.NodeTelemetry, "the final report carries what the pod told until the deadline")
+	assert.NotNil(t, failed.NodeTelemetry.CPUTimeSeconds, "the main container's CPU time")
+	assert.NotNil(t, failed.NodeTelemetry.MemoryPeakBytes, "the main container's memory peak")
+	running := waitForReport(t, ctx, reports, runID, model.AttemptStatusRunning)
+	assert.NotNil(t, running.MainContainerStartedAt, "while the attempt ran, a report told when its main container started")
+	assert.NotNil(t, running.CodeStartedAt, "while the attempt ran, a report told when the node's code started")
 
 	verifyTasksSkipped(t, ctx, clients, runID, []string{deadlineDownTable})
 	verifyNoJobsDeployed(t, ctx, []string{deadlineDownTable})

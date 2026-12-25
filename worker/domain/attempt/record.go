@@ -5,12 +5,16 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
+	"github.com/carolsimone/continuo/worker/domain/clock"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 )
 
 // Record is the exit record of one attempt: how it ended, in a word, and what
@@ -58,6 +62,13 @@ type Record struct {
 	// stage-in step reported on, then each output but an optional one the
 	// containers did not write.
 	Files []FileEnd
+	// Telemetry is the attempt's moments, on the worker's clock, and where its
+	// pod ran, and NodeTelemetry what the rest of its node telemetry adds up to.
+	// ClockOffset is how far that clock was off when the worker sealed the record:
+	// a worker that restarts on another machine has another clock.
+	Telemetry     Telemetry
+	NodeTelemetry pkgmodel.NodeTelemetry
+	ClockOffset   clock.Reading
 	// Digest identifies what the record says; Sealed sets it.
 	Digest string
 }
@@ -90,8 +101,9 @@ type OutputTotal struct {
 }
 
 // The budgets of a record's free text, counted in the bytes each takes once
-// escaped in a quoted string (TextCost), which keep a sealed record far
-// below the 256 KiB Kubernetes allows for all of a Job's annotations.
+// escaped in a quoted string (TextCost), and of its query list (QueryCost),
+// which keep a sealed record far below the 256 KiB Kubernetes allows for all of a
+// Job's annotations.
 const (
 	MaxLastLinesBytes        = 32 << 10
 	MaxResultBlockBytes      = 96 << 10
@@ -101,6 +113,9 @@ const (
 	// together, the main container's (within MaxResultBlockBytes) and the
 	// init containers', which share what the main container's leaves.
 	MaxResultBlocksBytes = 128 << 10
+	// MaxQueryListBytes is what the queries of the attempt's query list take
+	// together, about 300 of them.
+	MaxQueryListBytes = 16 << 10
 )
 
 // TextCost is how many bytes s takes escaped in a quoted string: six for a
@@ -128,6 +143,21 @@ func runeCost(s string) (cost, size int) {
 	}
 	return size, size
 }
+
+// QueryCost is how many bytes q takes at most in the record on the Job: its kind
+// and its table quoted, its numbers, a time in microseconds, and what stands
+// between them.
+func QueryCost(q pkgmodel.ListedQuery) int {
+	const quotesAndSeparators = 14
+	rows := len("null")
+	if q.Rows != nil {
+		rows = digits(*q.Rows)
+	}
+	return digits(q.Position) + TextCost(q.Kind) + TextCost(q.Table) + digits(q.SentAfter.Microseconds()) + digits(q.Time.Microseconds()) + rows + quotesAndSeparators
+}
+
+// digits is how many characters n has written down.
+func digits(n int64) int { return len(strconv.FormatInt(n, 10)) }
 
 // keepStart returns the longest start of s, valid UTF-8, whose TextCost is
 // at most n.
@@ -172,9 +202,11 @@ func keepEnd(s string, n int) string {
 // not hold, left out, the platform text naming its container. A main
 // container's end carries no result block, each file's detail keeps its
 // start within MaxFileDetailBytes, and no ResultBlockBytes is left set. The
+// query list keeps its slowest queries within MaxQueryListBytes. The
 // pass over a log bounds the last lines (Printed).
 func (r Record) Bounded() Record {
 	r.PlatformText = keepStart(r.PlatformText, MaxPlatformTextBytes)
+	r.NodeTelemetry.Queries = telemetry.SlowestWithin(r.NodeTelemetry.Queries, MaxQueryListBytes, QueryCost)
 	if r.Files != nil {
 		files := make([]FileEnd, len(r.Files))
 		for i, f := range r.Files {
@@ -260,6 +292,29 @@ func (o Observation) ContainerEnds() []ContainerEnd {
 	return append(ends, endOf(pod.Main, false))
 }
 
+// KilledAtOnce reports whether the attempt's main container was killed with no
+// time for anything first: by SIGKILL, as the kernel does to one that takes too
+// much memory, or with its machine, so that nobody saw it end. Its telemetry
+// process then made no last send.
+func (r Record) KilledAtOnce() bool {
+	return !slices.ContainsFunc(r.Containers, func(c ContainerEnd) bool { return !c.Init && c.Terminated && c.ExitCode != exitSIGKILL })
+}
+
+// Measured returns r with the attempt's node telemetry: its moments t, on the
+// worker's clock, which is off by c, and what taken adds up to for the way r says
+// the main container ended. With no breakdown r does not say when the node's code
+// started: that moment divides the runtime's time, and nobody knows how it splits
+// up.
+func (r Record) Measured(t Telemetry, taken *telemetry.Taken, c clock.Reading) Record {
+	r.Telemetry, r.NodeTelemetry = t, taken.Final(r.KilledAtOnce())
+	if r.NodeTelemetry.WarehouseTime == nil {
+		r.Telemetry.CodeStartedAt = time.Time{}
+	}
+	// The record on the Job has it in microseconds.
+	r.ClockOffset = clock.Reading{Offset: c.Offset.Round(time.Microsecond), Known: c.Known}
+	return r
+}
+
 func endOf(c Container, init bool) ContainerEnd {
 	return ContainerEnd{Name: c.Name, Init: init, Terminated: c.Terminated, ExitCode: c.ExitCode,
 		Reason: c.Reason, Message: c.Message, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt}
@@ -310,8 +365,37 @@ func (r Record) Sealed() Record {
 			field(v)
 		}
 	}
+	field(r.Telemetry.PodName)
+	field(r.Telemetry.MachineName)
+	for _, at := range r.Telemetry.moments() {
+		timeField(h, at)
+	}
+	field(r.ClockOffset.Known)
+	field(r.ClockOffset.Offset)
+	n := r.NodeTelemetry
+	for _, v := range []any{valueOf(n.CPUTime), valueOf(n.MemoryPeakBytes), valueOf(n.RuntimeStart), valueOf(n.WarehouseTime), valueOf(n.RuntimeWork)} {
+		field(v)
+	}
+	for _, t := range n.QueryTotals {
+		for _, v := range []any{t.Kind, t.Count, t.Time, valueOf(t.Rows)} {
+			field(v)
+		}
+	}
+	for _, q := range n.Queries {
+		for _, v := range []any{q.Position, q.Kind, q.Table, q.SentAfter, q.Time, valueOf(q.Rows), q.BeforeCodeStart, q.Failed} {
+			field(v)
+		}
+	}
 	r.Digest = "sha256:" + hex.EncodeToString(h.Sum(nil))
 	return r
+}
+
+// valueOf is the number p points at, nil when it is missing.
+func valueOf[T any](p *T) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 func timeField(h hash.Hash, t *time.Time) {

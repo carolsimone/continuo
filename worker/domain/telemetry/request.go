@@ -62,16 +62,8 @@ type Runtime struct {
 	// WarehouseTime, StartTime and WorkTime are the stages warehouse time,
 	// runtime start and runtime work.
 	WarehouseTime, StartTime, WorkTime *time.Duration
-	Totals                             []QueryTotals
-}
-
-// QueryTotals are all the queries of one kind that ended so far, added up.
-type QueryTotals struct {
-	Kind  string
-	Count int64
-	Time  time.Duration
-	// Rows is nil when the warehouse reported none for any of them.
-	Rows *int64
+	// Totals count the queries that ended so far, one entry for each kind.
+	Totals []model.QueryTotals
 }
 
 // Query is one query that ended.

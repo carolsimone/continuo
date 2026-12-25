@@ -20,7 +20,7 @@
   },
   "scratch": [
     "parse-cache",
-    "dbt-logs",
+    "telemetry",
     "continuo-bin",
     "tmp-mask-setup",
     "tmp-dependents-check",
@@ -160,7 +160,7 @@
         },
         {
           "name": "DBT_LOG_PATH",
-          "value": "/dbt-logs"
+          "value": "/continuo/telemetry"
         },
         {
           "name": "DO_NOT_TRACK",
@@ -169,6 +169,38 @@
         {
           "name": "DBT_SEND_ANONYMOUS_USAGE_STATS",
           "value": "false"
+        },
+        {
+          "name": "CONTINUO_NODE_TELEMETRY_FOLDER",
+          "value": "/continuo/telemetry"
+        },
+        {
+          "name": "DBT_ENGINE_LOG_PATH",
+          "value": "/continuo/telemetry"
+        },
+        {
+          "name": "DBT_LOG_FORMAT_FILE",
+          "value": "json"
+        },
+        {
+          "name": "DBT_ENGINE_LOG_FORMAT_FILE",
+          "value": "json"
+        },
+        {
+          "name": "DBT_LOG_LEVEL_FILE",
+          "value": "debug"
+        },
+        {
+          "name": "DBT_ENGINE_LOG_LEVEL_FILE",
+          "value": "debug"
+        },
+        {
+          "name": "DBT_LOG_FILE_MAX_BYTES",
+          "value": "10485760"
+        },
+        {
+          "name": "DBT_ENGINE_LOG_FILE_MAX_BYTES",
+          "value": "10485760"
         }
       ],
       "roles": [
@@ -182,8 +214,8 @@
           "path": "/project/target"
         },
         {
-          "scratch": "dbt-logs",
-          "path": "/dbt-logs"
+          "scratch": "telemetry",
+          "path": "/continuo/telemetry"
         },
         {
           "scratch": "continuo-bin",

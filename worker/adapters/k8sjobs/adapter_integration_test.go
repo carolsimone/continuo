@@ -5,14 +5,17 @@ package k8sjobs_test
 import (
 	"context"
 	"maps"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -234,7 +237,7 @@ func TestTheSealedRecordAndTheNotesSurviveAReadFromTheAPIServer(t *testing.T) {
 
 // largestRecord is the largest exit record the budgets allow: every bounded
 // text at its budget, counted in escaped bytes, so each byte costs the most
-// it can in JSON.
+// it can in JSON, and a query list that fills its budget.
 func largestRecord() attempt.Record {
 	var ends []attempt.ContainerEnd
 	for i := 0; i < 4; i++ {
@@ -243,7 +246,21 @@ func largestRecord() attempt.Record {
 	}
 	return attempt.Record{Attempt: "a-1", Intent: 1041, Ending: pkgmodel.WorkerEndingNone, Containers: ends,
 		ResultBlock: strings.Repeat("\"", attempt.MaxResultBlockBytes/2), LastLines: strings.Repeat("\x01", attempt.MaxLastLinesBytes/6),
-		PlatformText: strings.Repeat("&", attempt.MaxPlatformTextBytes)}.Bounded().Sealed()
+		PlatformText: strings.Repeat("&", attempt.MaxPlatformTextBytes), Telemetry: measured().Telemetry, NodeTelemetry: largestNodeTelemetry()}.Bounded().Sealed()
+}
+
+// largestNodeTelemetry has more queries than fit, and the totals of every kind.
+func largestNodeTelemetry() pkgmodel.NodeTelemetry {
+	n := measured().NodeTelemetry
+	n.QueryTotals = nil
+	for _, kind := range nodetelemetry.DBOperationNameValues {
+		n.QueryTotals = append(n.QueryTotals, pkgmodel.QueryTotals{Kind: kind, Count: math.MaxInt64, Time: time.Duration(math.MaxInt64).Truncate(time.Microsecond), Rows: new(int64(math.MaxInt64))})
+	}
+	n.Queries = nil
+	for i := range int64(telemetry.MaxQueries) {
+		n.Queries = append(n.Queries, pkgmodel.ListedQuery{Position: i + 1, Kind: "TRUNCATE", Table: strings.Repeat("\"", 100), Time: time.Second})
+	}
+	return n
 }
 
 // List returns only the Jobs labelled with the worker's id, with their notes;

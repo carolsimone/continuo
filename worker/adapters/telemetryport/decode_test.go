@@ -2,12 +2,14 @@ package telemetryport_test
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,8 +55,8 @@ func TestTheLastSendOfMaskIsRead(t *testing.T) {
 	}
 	started, read := time.Unix(0, 1798097257949314436), time.Unix(0, 1798097259258725390)
 
-	metrics := toldBy(t, "/v1/metrics", recorded("last-send-metrics.binpb"))
-	traces := toldBy(t, "/v1/traces", recorded("last-send-traces.binpb"))
+	metrics := toldBy(t, nodetelemetry.PortMetricsPath, recorded("last-send-metrics.binpb"))
+	traces := toldBy(t, nodetelemetry.PortTracesPath, recorded("last-send-traces.binpb"))
 
 	assert.Equal(t, telemetry.Request{Kind: telemetry.KindMetrics, Usage: telemetry.Usage{
 		WorkingSet: &telemetry.Reading[int64]{Value: 22589440, At: read},
@@ -95,20 +97,20 @@ func measured(metrics ...*metricspb.Metric) *metricspb.MetricsData {
 // sent is the send of a dbt node that has every name the span list sends to
 // the worker, and tells is what the worker reads from it.
 func sent() (*tracepb.Span, *tracepb.Span) {
-	runtime := &tracepb.Span{Name: "runtime", SpanId: []byte("runtime!"), StartTimeUnixNano: 1_000, EndTimeUnixNano: 9_000,
+	runtime := &tracepb.Span{Name: nodetelemetry.SpanRuntime, SpanId: []byte("runtime!"), StartTimeUnixNano: 1_000, EndTimeUnixNano: 9_000,
 		Attributes: []*commonpb.KeyValue{
-			double("continuo.warehouse.time", 1.5), double("continuo.runtime_start.time", 0.25), double("continuo.runtime_work.time", 2),
-			text("continuo.node.runtime", "dbt"), double("continuo.machine.clock_offset", -0.5), boolean("continuo.last_send", true)},
+			double(nodetelemetry.AttrWarehouseTime, 1.5), double(nodetelemetry.AttrRuntimeStartTime, 0.25), double(nodetelemetry.AttrRuntimeWorkTime, 2),
+			text(nodetelemetry.AttrNodeRuntime, "dbt"), double(nodetelemetry.AttrMachineClockOffset, -0.5), boolean(nodetelemetry.AttrLastSend, true)},
 		Events: []*tracepb.Span_Event{
-			{Name: "continuo.node.code_start", TimeUnixNano: 4_000},
-			{Name: "continuo.query.totals", TimeUnixNano: 9_000, Attributes: []*commonpb.KeyValue{text("db.operation.name", "SELECT"),
-				whole("continuo.query.count", 12), double("continuo.query.time", 1.25), whole("continuo.query.rows", 340)}},
+			{Name: nodetelemetry.EventNodeCodeStart, TimeUnixNano: 4_000},
+			{Name: nodetelemetry.EventQueryTotals, TimeUnixNano: 9_000, Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "SELECT"),
+				whole(nodetelemetry.AttrQueryCount, 12), double(nodetelemetry.AttrQueryTime, 1.25), whole(nodetelemetry.AttrQueryRows, 340)}},
 		}}
 	query := &tracepb.Span{Name: "INSERT analytics.orders", Kind: tracepb.Span_SPAN_KIND_CLIENT, SpanId: []byte("\x01\x02\x03\x04\x05\x06\x07\xff"),
 		ParentSpanId: []byte("runtime!"), StartTimeUnixNano: 5_000, EndTimeUnixNano: 6_000,
-		Attributes: []*commonpb.KeyValue{text("db.operation.name", "INSERT"), text("db.collection.name", "analytics.orders"),
-			whole("db.response.returned_rows", 7), text("error.type", "_OTHER"), whole("continuo.query.position", 3),
-			boolean("continuo.query.before_code_start", true)}}
+		Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "INSERT"), text(nodetelemetry.AttrDBCollectionName, "analytics.orders"),
+			whole(nodetelemetry.AttrDBResponseReturnedRows, 7), text(nodetelemetry.AttrErrorType, nodetelemetry.ErrorTypeOther), whole(nodetelemetry.AttrQueryPosition, 3),
+			boolean(nodetelemetry.AttrQueryBeforeCodeStart, true)}}
 	return runtime, query
 }
 
@@ -117,18 +119,18 @@ func tells() telemetry.Request {
 		Runtime: &telemetry.Runtime{Started: time.Unix(0, 1_000), Ended: time.Unix(0, 9_000), LastSend: true, ClockOffset: ptr(-500 * time.Millisecond),
 			Program: model.NodeRuntimeDbt, CodeStarted: ptr(time.Unix(0, 4_000)), WarehouseTime: ptr(1500 * time.Millisecond),
 			StartTime: ptr(250 * time.Millisecond), WorkTime: ptr(2 * time.Second),
-			Totals: []telemetry.QueryTotals{{Kind: "SELECT", Count: 12, Time: 1250 * time.Millisecond, Rows: ptr(int64(340))}}},
+			Totals: []model.QueryTotals{{Kind: "SELECT", Count: 12, Time: 1250 * time.Millisecond, Rows: ptr(int64(340))}}},
 		Queries: []telemetry.Query{{ID: "01020304050607ff", Sent: time.Unix(0, 5_000), Ended: time.Unix(0, 6_000), Kind: "INSERT",
 			Table: "analytics.orders", Rows: ptr(int64(7)), Failed: true, Position: 3, BeforeCodeStart: true}}}
 }
 
 func used() []*metricspb.Metric {
 	return []*metricspb.Metric{
-		{Name: "container.memory.working_set", Data: &metricspb.Metric_Sum{Sum: &metricspb.Sum{DataPoints: []*metricspb.NumberDataPoint{
+		{Name: nodetelemetry.MetricContainerMemoryWorkingSet, Data: &metricspb.Metric_Sum{Sum: &metricspb.Sum{DataPoints: []*metricspb.NumberDataPoint{
 			{TimeUnixNano: 2_000, Value: &metricspb.NumberDataPoint_AsInt{AsInt: 100}}}}}},
-		{Name: "continuo.memory.peak", Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{DataPoints: []*metricspb.NumberDataPoint{
+		{Name: nodetelemetry.MetricMemoryPeak, Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{DataPoints: []*metricspb.NumberDataPoint{
 			{TimeUnixNano: 2_000, Value: &metricspb.NumberDataPoint_AsInt{AsInt: 120}}}}}},
-		{Name: "container.cpu.time", Data: &metricspb.Metric_Sum{Sum: &metricspb.Sum{DataPoints: []*metricspb.NumberDataPoint{
+		{Name: nodetelemetry.MetricContainerCPUTime, Data: &metricspb.Metric_Sum{Sum: &metricspb.Sum{DataPoints: []*metricspb.NumberDataPoint{
 			{TimeUnixNano: 2_000, Value: &metricspb.NumberDataPoint_AsDouble{AsDouble: 0.75}}}}}},
 	}
 }
@@ -144,8 +146,8 @@ func usedTells() telemetry.Request {
 func TestEveryNameTheListSendsToTheWorkerIsRead(t *testing.T) {
 	runtime, query := sent()
 
-	assert.Equal(t, tells(), told(t, "/v1/traces", trace(runtime, query)))
-	assert.Equal(t, usedTells(), told(t, "/v1/metrics", measured(used()...)))
+	assert.Equal(t, tells(), told(t, nodetelemetry.PortTracesPath, trace(runtime, query)))
+	assert.Equal(t, usedTells(), told(t, nodetelemetry.PortMetricsPath, measured(used()...)))
 }
 
 // The telemetry process can be older or newer than the worker, so it can send
@@ -161,31 +163,32 @@ func TestANameTheListDoesNotSendToTheWorkerIsDropped(t *testing.T) {
 	metrics := append(used(), &metricspb.Metric{Name: "container.threads", Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{
 		DataPoints: []*metricspb.NumberDataPoint{{TimeUnixNano: 1, Value: &metricspb.NumberDataPoint_AsInt{AsInt: 8}}}}}})
 
-	assert.Equal(t, tells(), told(t, "/v1/traces", trace(stage, runtime, query)))
-	assert.Equal(t, usedTells(), told(t, "/v1/metrics", measured(metrics...)))
+	assert.Equal(t, tells(), told(t, nodetelemetry.PortTracesPath, trace(stage, runtime, query)))
+	assert.Equal(t, usedTells(), told(t, nodetelemetry.PortMetricsPath, measured(metrics...)))
 }
 
 // A number that is not there is missing to the worker, and so is one that no
 // telemetry process can mean.
 func TestANumberThatIsNotThereIsMissing(t *testing.T) {
-	bare := telemetry.Request{Kind: telemetry.KindTraces, Runtime: &telemetry.Runtime{}, Queries: []telemetry.Query{{Kind: "OTHER"}}}
-	assert.Equal(t, bare, told(t, "/v1/traces", trace(&tracepb.Span{Name: "runtime"},
-		&tracepb.Span{Attributes: []*commonpb.KeyValue{text("db.operation.name", "")}})))
+	id := []byte("\x01\x02\x03\x04\x05\x06\x07\xff")
+	bare := telemetry.Request{Kind: telemetry.KindTraces, Runtime: &telemetry.Runtime{}, Queries: []telemetry.Query{{ID: "01020304050607ff", Kind: "OTHER"}}}
+	assert.Equal(t, bare, told(t, nodetelemetry.PortTracesPath, trace(&tracepb.Span{Name: nodetelemetry.SpanRuntime},
+		&tracepb.Span{SpanId: id, Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "")}})))
 
-	assert.Equal(t, bare, told(t, "/v1/traces", trace(
-		&tracepb.Span{Name: "runtime", StartTimeUnixNano: math.MaxUint64, Attributes: []*commonpb.KeyValue{
-			text("continuo.warehouse.time", "2 seconds"), double("continuo.runtime_start.time", math.NaN()),
-			double("continuo.runtime_work.time", -1), text("continuo.node.runtime", "ruby"),
-			double("continuo.machine.clock_offset", math.Inf(1)), text("continuo.last_send", "yes")},
-			Events: []*tracepb.Span_Event{{Name: "continuo.node.code_start"}}},
-		&tracepb.Span{Attributes: []*commonpb.KeyValue{text("db.operation.name", "SELECT 1"), whole("db.collection.name", 1),
-			whole("db.response.returned_rows", -1), whole("continuo.query.position", -4)}})))
+	assert.Equal(t, bare, told(t, nodetelemetry.PortTracesPath, trace(
+		&tracepb.Span{Name: nodetelemetry.SpanRuntime, StartTimeUnixNano: math.MaxUint64, Attributes: []*commonpb.KeyValue{
+			text(nodetelemetry.AttrWarehouseTime, "2 seconds"), double(nodetelemetry.AttrRuntimeStartTime, math.NaN()),
+			double(nodetelemetry.AttrRuntimeWorkTime, -1), text(nodetelemetry.AttrNodeRuntime, "ruby"),
+			double(nodetelemetry.AttrMachineClockOffset, math.Inf(1)), text(nodetelemetry.AttrLastSend, "yes")},
+			Events: []*tracepb.Span_Event{{Name: nodetelemetry.EventNodeCodeStart}}},
+		&tracepb.Span{SpanId: id, Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "SELECT 1"), whole(nodetelemetry.AttrDBCollectionName, 1),
+			whole(nodetelemetry.AttrDBResponseReturnedRows, -1), whole(nodetelemetry.AttrQueryPosition, -4)}})))
 
 	none := &metricspb.NumberDataPoint{TimeUnixNano: 1}
-	assert.Equal(t, telemetry.Request{Kind: telemetry.KindMetrics}, told(t, "/v1/metrics", measured(
-		&metricspb.Metric{Name: "container.cpu.time"},
-		&metricspb.Metric{Name: "container.memory.working_set", Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{}}},
-		&metricspb.Metric{Name: "continuo.memory.peak", Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{DataPoints: []*metricspb.NumberDataPoint{none}}}},
+	assert.Equal(t, telemetry.Request{Kind: telemetry.KindMetrics}, told(t, nodetelemetry.PortMetricsPath, measured(
+		&metricspb.Metric{Name: nodetelemetry.MetricContainerCPUTime},
+		&metricspb.Metric{Name: nodetelemetry.MetricContainerMemoryWorkingSet, Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{}}},
+		&metricspb.Metric{Name: nodetelemetry.MetricMemoryPeak, Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{DataPoints: []*metricspb.NumberDataPoint{none}}}},
 	)))
 }
 
@@ -194,13 +197,73 @@ func TestANumberThatIsNotThereIsMissing(t *testing.T) {
 func TestQuerySpansPastTheLimitAreDropped(t *testing.T) {
 	var spans []*tracepb.Span
 	for i := range int64(302) {
-		spans = append(spans, &tracepb.Span{Attributes: []*commonpb.KeyValue{text("db.operation.name", "SELECT"), whole("continuo.query.position", i+1)}})
+		spans = append(spans, &tracepb.Span{SpanId: fmt.Appendf(nil, "q%07d", i),
+			Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "SELECT"), whole(nodetelemetry.AttrQueryPosition, i+1)}})
 	}
 
-	queries := told(t, "/v1/traces", trace(spans...)).Queries
+	queries := told(t, nodetelemetry.PortTracesPath, trace(spans...)).Queries
 
 	require.Len(t, queries, 300)
 	assert.Equal(t, int64(300), queries[299].Position)
+}
+
+// The worker keeps what a request tells for as long as the attempt runs, so a
+// broken telemetry process cannot make it keep much: a query without a span ID of
+// OpenTelemetry's 8 bytes, which could be any other query too, is dropped, and a
+// table's name longer than the list's 1 KiB is missing.
+func TestAQueryHasAnIDAndATableOfABoundedSize(t *testing.T) {
+	query := func(id, table string) *tracepb.Span {
+		return &tracepb.Span{SpanId: []byte(id), Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "INSERT"), text(nodetelemetry.AttrDBCollectionName, table)}}
+	}
+	longest := strings.Repeat("t", 1024)
+
+	got := told(t, nodetelemetry.PortTracesPath, trace(query("", "a"), query("7 bytes", "b"), query("9 bytes..", "c"), query(strings.Repeat("x", 1000), "d"),
+		query("8 bytes.", longest), query("8 bytes:", longest+"t")))
+
+	tables := map[string]int{}
+	for _, q := range got.Queries {
+		tables[q.ID] = len(q.Table)
+	}
+	assert.Equal(t, map[string]int{"382062797465732e": 1024, "382062797465733a": 0}, tables, "the length of each query's table")
+}
+
+// A node's code can name a table as it likes. continuo stores the names, and its
+// database cannot hold every control character, so a name with one is missing.
+func TestATablesNameWithAControlCharacterIsMissing(t *testing.T) {
+	query := func(id, table string) *tracepb.Span {
+		return &tracepb.Span{SpanId: []byte(id), Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "INSERT"), text(nodetelemetry.AttrDBCollectionName, table)}}
+	}
+
+	got := told(t, nodetelemetry.PortTracesPath, trace(query("8 bytes.", "analytics.or\x00ders"), query("8 bytes:", "analytics.\"ord\ners\""),
+		query("8 bytes;", "analytics.\"Bestellungen f\u00fcr M\u00fcnchen\"")))
+
+	var tables []string
+	for _, q := range got.Queries {
+		tables = append(tables, q.Table)
+	}
+	assert.Equal(t, []string{"", "", "analytics.\"Bestellungen f\u00fcr M\u00fcnchen\""}, tables)
+}
+
+// A runtime span has one event of totals for each kind. A telemetry process of
+// a later version can know kinds the worker counts as OTHER, so several events
+// can be of one kind to the worker, which adds them up.
+func TestThereIsOneTotalForEachKind(t *testing.T) {
+	totals := func(kind string, count int64, seconds float64, more ...*commonpb.KeyValue) *tracepb.Span_Event {
+		return &tracepb.Span_Event{Name: nodetelemetry.EventQueryTotals, Attributes: append(more,
+			text(nodetelemetry.AttrDBOperationName, kind), whole(nodetelemetry.AttrQueryCount, count), double(nodetelemetry.AttrQueryTime, seconds))}
+	}
+
+	got := told(t, nodetelemetry.PortTracesPath, trace(&tracepb.Span{Name: nodetelemetry.SpanRuntime, Events: []*tracepb.Span_Event{
+		totals("SELECT", 2, 1), totals("A_LATER_KIND", 1, 0.5, whole(nodetelemetry.AttrQueryRows, 5)),
+		totals("OTHER", 3, 2), totals("ANOTHER_LATER_KIND", 1, 0.25, whole(nodetelemetry.AttrQueryRows, 6)),
+		totals("SHOW", math.MaxInt64, 9e9), totals("SHOW", 1, 9e9),
+	}}))
+
+	assert.Equal(t, []model.QueryTotals{
+		{Kind: "SELECT", Count: 2, Time: time.Second},
+		{Kind: "OTHER", Count: 5, Time: 2750 * time.Millisecond, Rows: ptr(int64(11))},
+		{Kind: "SHOW", Count: math.MaxInt64, Time: math.MaxInt64},
+	}, got.Runtime.Totals)
 }
 
 // A name added to the span list for the worker is one the worker reads: without
@@ -230,7 +293,7 @@ func TestTheWorkerReadsEveryNameOfTheSpanListThatIsForIt(t *testing.T) {
 		switch on {
 		case "query":
 			drop(&query.Attributes)
-		case "runtime":
+		case nodetelemetry.SpanRuntime:
 			drop(&runtime.Attributes)
 		case "event":
 			runtime.Events = slices.DeleteFunc(runtime.Events, func(e *tracepb.Span_Event) bool { return e.GetName() == name })
@@ -241,7 +304,7 @@ func TestTheWorkerReadsEveryNameOfTheSpanListThatIsForIt(t *testing.T) {
 				}
 			}
 		}
-		return told(t, "/v1/traces", trace(runtime, query))
+		return told(t, nodetelemetry.PortTracesPath, trace(runtime, query))
 	}
 	checked := 0
 	for _, a := range list.Attributes {
@@ -256,7 +319,7 @@ func TestTheWorkerReadsEveryNameOfTheSpanListThatIsForIt(t *testing.T) {
 	}
 	for _, m := range list.Metrics {
 		metrics := slices.DeleteFunc(used(), func(have *metricspb.Metric) bool { return have.GetName() == m.Name })
-		assert.NotEqual(t, usedTells(), told(t, "/v1/metrics", measured(metrics...)), m.Name)
+		assert.NotEqual(t, usedTells(), told(t, nodetelemetry.PortMetricsPath, measured(metrics...)), m.Name)
 		checked++
 	}
 	var spans []string
@@ -265,6 +328,6 @@ func TestTheWorkerReadsEveryNameOfTheSpanListThatIsForIt(t *testing.T) {
 			spans = append(spans, s.Name)
 		}
 	}
-	assert.Equal(t, []string{"runtime", "query"}, spans)
+	assert.Equal(t, []string{nodetelemetry.SpanRuntime, "query"}, spans)
 	assert.Equal(t, 21, checked, "the names of the list that go to the worker, counted once for each span or event they are on")
 }

@@ -43,6 +43,10 @@ type Settings struct {
 	JobTTL time.Duration
 	// Steps is how the worker's stage-in and stage-out steps run.
 	Steps Steps
+	// TelemetryURL is the address of the worker's telemetry port
+	// (WORKER_TELEMETRY_URL), to which mask's telemetry process sends the node
+	// telemetry of a task's attempt.
+	TelemetryURL string
 	// Rules say which inputs reach the pod only once their stamp matched
 	// (rules.Rules.Stamped), which their links name.
 	Rules rules.Rules
@@ -139,7 +143,8 @@ const podTokenLifetime = time.Hour
 // past the worker's debugging window, a pod that never restarts and runs under
 // the Job ServiceAccount with no token for the Kubernetes API and with
 // Kubernetes' Restricted settings, an emptyDir for each scratch folder, the pod
-// token in the main container of a task's Job (withPodToken), and each
+// token and the address of the worker's telemetry port in the main container of
+// a task's Job (withPodToken, withTelemetryProcess), and each
 // container with the security context of its profile. A recipe with inputs gets
 // the stage-in step right after its mask-setup step or first (stageInPlace);
 // one with outputs, which no task's recipe has, runs every container of its own
@@ -215,6 +220,7 @@ func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) cor
 		}
 		if r.Job.Kind == recipe.KindTask {
 			withPodToken(&spec, &out)
+			withTelemetryProcess(&out, s.TelemetryURL)
 		}
 		spec.Containers = append(spec.Containers, out)
 	}
@@ -241,6 +247,15 @@ func withPodToken(spec *corev1.PodSpec, main *corev1.Container) {
 				Audience: telemetry.TokenAudience, ExpirationSeconds: &seconds, Path: path.Base(recipe.PodTokenFile)}}}}}})
 	main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{
 		Name: recipe.PodTokenVolume, MountPath: path.Dir(recipe.PodTokenFile), ReadOnly: true})
+}
+
+// withTelemetryProcess asks for mask's telemetry process in main, the main
+// container of a task's pod: mask starts it when recipe.TelemetryURLEnv gives
+// it url, the address of the worker's telemetry port. The value comes after
+// every other one, so it is the one main gets whatever the mapping of a secret
+// role names: the process sends the pod token to that address.
+func withTelemetryProcess(main *corev1.Container, url string) {
+	main.Env = append(main.Env, corev1.EnvVar{Name: recipe.TelemetryURLEnv, Value: url})
 }
 
 // stageInPlace is the place of the stage-in step among the init containers of

@@ -6,6 +6,7 @@ import (
 
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/clock"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -145,16 +146,82 @@ func TestSeenNamesThePodThatGotAMachine(t *testing.T) {
 	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-b", MachineName: "machine-1", PodHasMachineAt: placed}, known)
 }
 
+// The clock of the pod's machine is 40 seconds behind the worker's in these
+// tests. inPod is what the telemetry process says of the runtime by it: the main
+// container started at half past, and the send was made 2.5 seconds later.
+var (
+	aheadOfMachine = 40 * time.Second
+	inPod          = telemetry.Runtime{
+		Started:     time.Date(2026, 12, 23, 8, 59, 30, 250_000_000, time.UTC),
+		Ended:       time.Date(2026, 12, 23, 8, 59, 32, 750_000_000, time.UTC),
+		ClockOffset: &aheadOfMachine,
+	}
+	mainStarted = time.Date(2026, 12, 23, 9, 0, 10, 250_000_000, time.UTC)
+)
+
+// The telemetry process tells the pod's moments by its machine's clock, and how
+// far the worker's is ahead of that, so the worker keeps them on its own: when
+// the main container started, when the node's code did, and when the runtime
+// exited, which only the last send tells.
+func TestFromPodAddsTheMomentsInsideThePod(t *testing.T) {
+	known := attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-x"}
+
+	known = known.FromPod(inPod)
+	want := attempt.Telemetry{JobCreatedAt: created, PodName: "job-1-x", MainContainerStartedAt: mainStarted}
+	assert.Equal(t, want, known, "the end of a send that is not the last is when it was made")
+
+	codeStarted := inPod
+	codeStarted.CodeStarted = new(inPod.Started.Add(1500 * time.Millisecond))
+	known = known.FromPod(codeStarted)
+	want.CodeStartedAt = time.Date(2026, 12, 23, 9, 0, 11, 750_000_000, time.UTC)
+	assert.Equal(t, want, known)
+
+	exited := codeStarted
+	exited.LastSend = true
+	known = known.FromPod(exited)
+	want.RuntimeExitedAt = time.Date(2026, 12, 23, 9, 0, 12, 750_000_000, time.UTC)
+	assert.Equal(t, want, known)
+}
+
+// Each send measures the offset again, a little better or worse, and a moment
+// that was told must not move: the first time the worker knows stands.
+func TestFromPodKeepsAMomentItKnows(t *testing.T) {
+	known := attempt.Telemetry{}.FromPod(inPod)
+
+	again := inPod
+	again.ClockOffset = new(aheadOfMachine + 3*time.Millisecond)
+
+	assert.Equal(t, known, known.FromPod(again))
+}
+
+// Before the worker answered a send, the telemetry process does not know how far
+// the clocks are apart. Its times then say nothing on another clock, and a later
+// send tells them again.
+func TestFromPodAddsNothingWhileTheClocksAreNotCompared(t *testing.T) {
+	early := inPod
+	early.ClockOffset = nil
+
+	assert.Equal(t, attempt.Telemetry{}, attempt.Telemetry{}.FromPod(early))
+	assert.Equal(t, attempt.Telemetry{MainContainerStartedAt: mainStarted}, attempt.Telemetry{}.FromPod(early).FromPod(inPod))
+
+	exited := telemetry.Runtime{ClockOffset: &aheadOfMachine, LastSend: true}
+	assert.Equal(t, attempt.Telemetry{}, attempt.Telemetry{}.FromPod(exited), "a time that is missing is no moment")
+}
+
 // The worker tells its moments in continuo's server time: a clock 3 seconds
 // ahead is taken back 3 seconds. While it has not measured its clock it tells
 // the names alone.
 func TestInServerTimeTakesTheClockOffsetOff(t *testing.T) {
-	known := attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placed, PodName: "job-1-x", MachineName: "machine-1"}
+	known := attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placed, PodName: "job-1-x", MachineName: "machine-1",
+		MainContainerStartedAt: mainStarted, CodeStartedAt: mainStarted.Add(time.Second), RuntimeExitedAt: mainStarted.Add(2 * time.Second)}
 
 	assert.Equal(t, attempt.Telemetry{
 		JobCreatedAt:    time.Date(2026, 12, 23, 8, 59, 57, 120_000_000, time.UTC),
 		PodHasMachineAt: time.Date(2026, 12, 23, 8, 59, 58, 480_000_000, time.UTC),
 		PodName:         "job-1-x", MachineName: "machine-1",
+		MainContainerStartedAt: time.Date(2026, 12, 23, 9, 0, 7, 250_000_000, time.UTC),
+		CodeStartedAt:          time.Date(2026, 12, 23, 9, 0, 8, 250_000_000, time.UTC),
+		RuntimeExitedAt:        time.Date(2026, 12, 23, 9, 0, 9, 250_000_000, time.UTC),
 	}, known.InServerTime(clock.Reading{Offset: 3 * time.Second, Known: true}))
 	assert.Equal(t, attempt.Telemetry{PodName: "job-1-x", MachineName: "machine-1"}, known.InServerTime(clock.Reading{}))
 	assert.Equal(t, attempt.Telemetry{PodName: "job-1-x"},

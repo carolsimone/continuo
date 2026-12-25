@@ -29,7 +29,8 @@ const (
 	// ReasonNotYetValid is for a token whose time has not come: a clock is off.
 	ReasonNotYetValid Reason = "not_yet_valid"
 	// ReasonNoLivePod is for a token of a pod that is none of the worker's
-	// Jobs', or that ended or is gone.
+	// Jobs', or that ended or is gone, and for one whose attempt the worker does
+	// not follow, or whose exit record has its numbers already.
 	ReasonNoLivePod Reason = "no_live_pod"
 	// ReasonKeysUnreadable is for every request the worker cannot check,
 	// because it cannot read the cluster's keys.

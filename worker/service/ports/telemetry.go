@@ -16,6 +16,15 @@ type NodeTelemetry interface {
 	Take(ctx context.Context, token string, read func() (telemetry.Request, *telemetry.Refusal)) *telemetry.Refusal
 }
 
+// AttemptTelemetry keeps the node telemetry of the attempts the worker follows
+// (service/attempts).
+type AttemptTelemetry interface {
+	// KeepTelemetry keeps what request, which the pod from sent, tells of its
+	// attempt. It returns false when no exit record would have it: the worker
+	// follows no such attempt, or the attempt's record has its numbers already.
+	KeepTelemetry(from telemetry.Sender, request telemetry.Request) bool
+}
+
 // TokenKeys reads who signs the tokens of the worker's cluster.
 type TokenKeys interface {
 	// Read reads the cluster's issuer and the keys it signs with now.

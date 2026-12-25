@@ -25,6 +25,8 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -581,10 +583,41 @@ func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
 	return out, nil
 }
 
-// telemetryFromProto is what the worker told of an attempt in Kubernetes.
+// telemetryFromProto is the attempt's moments the worker told, and where its pod
+// runs.
 func telemetryFromProto(t *workerv1.AttemptTelemetry) domain.Telemetry {
 	return domain.Telemetry{JobCreatedAt: timeFromProto(t.GetJobCreatedAt()), PodHasMachineAt: timeFromProto(t.GetPodHasMachineAt()),
-		PodName: t.GetPodName(), MachineName: t.GetMachineName()}
+		PodName: t.GetPodName(), MachineName: t.GetMachineName(), MainContainerStartedAt: timeFromProto(t.GetMainContainerStartedAt()),
+		CodeStartedAt: timeFromProto(t.GetCodeStartedAt()), RuntimeExitedAt: timeFromProto(t.GetRuntimeExitedAt())}
+}
+
+// nodeTelemetryFromProto is what the exit record says the rest of an attempt's
+// node telemetry adds up to, nil when it tells nothing of it.
+func nodeTelemetryFromProto(t *workerv1.NodeTelemetry) *pkgmodel.NodeTelemetry {
+	if proto.Size(t) == 0 {
+		return nil
+	}
+	out := &pkgmodel.NodeTelemetry{CPUTime: lengthFromProto(t.GetCpuTime()), MemoryPeakBytes: t.MemoryPeakBytes,
+		RuntimeStart: lengthFromProto(t.GetRuntimeStart()), WarehouseTime: lengthFromProto(t.GetWarehouseTime()),
+		RuntimeWork: lengthFromProto(t.GetRuntimeWork())}
+	for _, q := range t.GetQueryTotals() {
+		out.QueryTotals = append(out.QueryTotals, pkgmodel.QueryTotals{Kind: q.GetKind(), Count: q.GetCount(), Time: q.GetTime().AsDuration(), Rows: q.Rows})
+	}
+	for _, q := range t.GetQueries() {
+		out.Queries = append(out.Queries, pkgmodel.ListedQuery{Position: q.GetPosition(), Kind: q.GetKind(), Table: q.GetTable(),
+			SentAfter: q.GetSentAfter().AsDuration(), Time: q.GetTime().AsDuration(), Rows: q.Rows,
+			BeforeCodeStart: q.GetBeforeCodeStart(), Failed: q.GetFailed()})
+	}
+	return out
+}
+
+// lengthFromProto is the length of time d carries, nil when the worker left it
+// unset.
+func lengthFromProto(d *durationpb.Duration) *time.Duration {
+	if d == nil {
+		return nil
+	}
+	return new(d.AsDuration())
 }
 
 // timeFromProto is the time ts carries, nil when the worker left it unset.
@@ -607,6 +640,7 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 		JobSucceeded: e.GetJobSucceeded(), LogLocation: e.GetLogLocation(), Digest: e.GetDigest(),
 		CustomerLog: e.GetCustomerLog(), CustomerLogComplete: e.GetCustomerLogComplete(),
 		Intent: e.GetIntent(), DoneUpTo: e.GetDoneUpTo(), Telemetry: telemetryFromProto(e.GetTelemetry()),
+		NodeTelemetry: nodeTelemetryFromProto(e.GetNodeTelemetry()),
 	}
 	for _, c := range e.GetContainers() {
 		end := model.ContainerEnd{Name: c.GetName(), Init: c.GetInit(), Terminated: c.GetTerminated(),

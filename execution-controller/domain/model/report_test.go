@@ -51,6 +51,26 @@ func TestDeployment_RecordReportKeepsTheLastReport(t *testing.T) {
 	assert.Equal(t, &Report{Status: pkgmodel.AttemptStatusRunning}, d.LastReport())
 }
 
+// The report of an attempt that ended carries the whole of its node telemetry.
+// The attempt then keeps all of it but the query list: execution-controller
+// never deletes an attempt, and a query list does not stay for good.
+func TestDeployment_TheQueryListLeavesWithTheReport(t *testing.T) {
+	d := NewDeployment(command.DeployTask{TaskID: uuid.NewString()}, nil, time.Now())
+	totals := []pkgmodel.QueryTotals{{Kind: "SELECT", Count: 1, Time: time.Second}}
+	whole := &pkgmodel.NodeTelemetry{MemoryPeakBytes: new(int64(268435456)), WarehouseTime: new(time.Second), QueryTotals: totals,
+		Queries: []pkgmodel.ListedQuery{{Position: 1, Kind: "SELECT", Table: "analytics.orders", Time: time.Second}}}
+	d.Observe(AttemptFacts{NodeTelemetry: whole})
+
+	r := d.ReportOf(pkgmodel.AttemptStatusSucceeded, "")
+	d.RecordReport(r)
+
+	assert.Equal(t, whole, r.NodeTelemetry)
+	assert.Len(t, r.NodeTelemetry.Queries, 1, "the report keeps its list")
+	kept := &pkgmodel.NodeTelemetry{MemoryPeakBytes: new(int64(268435456)), WarehouseTime: new(time.Second), QueryTotals: totals}
+	assert.Equal(t, kept, d.LastReport().NodeTelemetry)
+	assert.Equal(t, kept, d.Facts().NodeTelemetry)
+}
+
 // A stopped attempt reports what was seen of it and no failure.
 func TestReportOf_AStoppedAttemptCarriesItsFactsButNoFailure(t *testing.T) {
 	accepted := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)

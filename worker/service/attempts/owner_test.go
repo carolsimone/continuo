@@ -85,8 +85,9 @@ type fakeJobs struct {
 	// judgeErr makes every Judge fail; judges counts the calls.
 	judgeErr error
 	judges   int
-	// judgeHeld and judgeRelease hold the next Judge call (holdNextJudge).
-	judgeHeld, judgeRelease chan struct{}
+	// judgeGate holds the next Judge call and sealGate the next Seal call
+	// (holdNextJudge, holdNextSeal).
+	judgeGate, sealGate *gate
 	// podsOutliveDelete makes a deleted Job keep its pods, as Kubernetes does
 	// while they terminate: the Job is deleting until the test shows its pods
 	// finished.
@@ -285,26 +286,40 @@ func (f *fakeJobs) ObserveLive(_ context.Context, name string) (attempt.Observat
 	return f.printed(name, j, j.live), nil
 }
 
-// holdNextJudge holds the next Judge call before it notes anything, as a
-// slow Kubernetes API would: held is closed once the call waits, and the call
-// goes on once the test closes release. Every other call goes straight on.
-func (f *fakeJobs) holdNextJudge() (held, release chan struct{}) {
+// gate holds one call before it notes anything, as a slow Kubernetes API would:
+// held is closed once the call waits, and the call goes on once the test closes
+// release.
+type gate struct{ held, release chan struct{} }
+
+// holdNextJudge holds the next Judge call, and holdNextSeal the next Seal call.
+// Every other call goes straight on.
+func (f *fakeJobs) holdNextJudge() (held, release chan struct{}) { return f.hold(&f.judgeGate) }
+
+func (f *fakeJobs) holdNextSeal() (held, release chan struct{}) { return f.hold(&f.sealGate) }
+
+func (f *fakeJobs) hold(next **gate) (held, release chan struct{}) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.judgeHeld, f.judgeRelease = make(chan struct{}), make(chan struct{})
-	return f.judgeHeld, f.judgeRelease
+	g := &gate{held: make(chan struct{}), release: make(chan struct{})}
+	*next = g
+	return g.held, g.release
+}
+
+// passGate waits at the gate next holds, if any, and takes it away.
+func (f *fakeJobs) passGate(next **gate) {
+	f.mu.Lock()
+	g := *next
+	*next = nil
+	f.mu.Unlock()
+	if g != nil {
+		close(g.held)
+		<-g.release
+	}
 }
 
 // Judge notes the judgement on the Job.
 func (f *fakeJobs) Judge(_ context.Context, name string, judged attempt.Judged) error {
-	f.mu.Lock()
-	held, release := f.judgeHeld, f.judgeRelease
-	f.judgeHeld, f.judgeRelease = nil, nil
-	f.mu.Unlock()
-	if held != nil {
-		close(held)
-		<-release
-	}
+	f.passGate(&f.judgeGate)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.judges++
@@ -363,7 +378,15 @@ func (f *fakeJobs) setInitLog(name, container, log string) {
 	f.jobs[name].initLogs[container] = log
 }
 
+// failSealing makes the next n Seal calls fail.
+func (f *fakeJobs) failSealing(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sealFailures = n
+}
+
 func (f *fakeJobs) Seal(_ context.Context, name string, rec attempt.Record) error {
+	f.passGate(&f.sealGate)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.sealFailures > 0 {
@@ -956,7 +979,7 @@ func TestTheResultBlockOfAnInitContainerTravelsOnItsEnd(t *testing.T) {
 			assert.Equal(t, block, rec.Containers[0].ResultBlock)
 			assert.Empty(t, rec.Containers[1].ResultBlock, "the main container's block is the record's")
 			assert.Equal(t, c.mainBlock, rec.ResultBlock)
-			assert.Equal(t, rec.Digest, rec.Sealed().Digest)
+			assert.Equal(t, rec.Digest, r.jobs.job("job-1").sealed.Sealed().Digest)
 		})
 	}
 }
@@ -1095,7 +1118,7 @@ func TestTheRecordSaysWhatBecameOfEachInput(t *testing.T) {
 	r.jobs.set("job-1", endedAfterInit(recipe.StageInContainer, 0), "done")
 	rec := r.nextExit(t)
 	assert.Equal(t, []attempt.FileEnd{staged}, rec.Files)
-	assert.Equal(t, rec.Digest, rec.Sealed().Digest)
+	assert.Equal(t, rec.Digest, r.jobs.job("job-1").sealed.Sealed().Digest)
 }
 
 // endedWithStageOut is a Job whose recipe's main container exited 0 and
@@ -1175,9 +1198,7 @@ func TestOutputsAreReleasedOnlyOnceTheRecordIsSealed(t *testing.T) {
 	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", StampName: recipe.StampName{Release: "rel-1", Path: "sales/manifest.json"}}}
 	require.NoError(t, r.owner.Take(context.Background(), in))
 	r.next(t)
-	jobs.mu.Lock()
-	jobs.sealFailures = 1
-	jobs.mu.Unlock()
+	jobs.failSealing(1)
 	r.jobs.set("job-1", endedWithStageOut(true), "done")
 	rec := r.nextExit(t)
 

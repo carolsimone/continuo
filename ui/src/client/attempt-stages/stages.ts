@@ -171,7 +171,7 @@ export function currentStageOf(attempt: TaskAttempt | undefined): string | null 
 
 // withNoBreakdownMark is the name of a system or a stage as it reads where its time
 // stands, known or not. The runtime's gets the mark "no breakdown": its start, its
-// queries and its work are one part, as run-controller knows of no moment between them.
+// queries and its work are one part, as run-controller tells no moment between them.
 export function withNoBreakdownMark(name: string): string {
   return name === 'runtime' ? 'runtime (no breakdown)' : name;
 }

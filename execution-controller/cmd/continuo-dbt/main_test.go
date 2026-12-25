@@ -140,6 +140,44 @@ func TestRun_TheCommandRunsInACopyOfTheProjectWithTheCopyAsItsPwd(t *testing.T) 
 	assert.Contains(t, strings.Split(out, "\n"), "PWD="+b.copyOf())
 }
 
+// The dbt of a seed load on Trino gets every setting the load's recipe gives
+// the container, those of the log node telemetry reads among them.
+func TestRun_ASeedLoadPassesTheSettingsOfItsRecipeOnToDbt(t *testing.T) {
+	raw, err := os.ReadFile("../../../pkg/recipe/testdata/seed-load-trino.recipe.json")
+	require.NoError(t, err)
+	r, err := recipe.Decode(raw)
+	require.NoError(t, err)
+	b := newBox(t)
+	settings := map[string]string{}
+	var env []string
+	for _, e := range r.Main().Env {
+		if e.Name == "DBT_TARGET_PATH" { // a folder of the pod, so the box's own stands in for it
+			e.Value = filepath.Join(b.copyOf(), "target")
+		}
+		settings[e.Name] = e.Value
+		env = append(env, e.Name+"="+e.Value)
+	}
+	for _, name := range []string{"DBT_ENGINE_LOG_PATH", "DBT_ENGINE_LOG_FORMAT_FILE", "DBT_ENGINE_LOG_LEVEL_FILE", "DBT_ENGINE_LOG_FILE_MAX_BYTES"} {
+		require.NotEmpty(t, settings[name], name)
+	}
+	loads := `mkdir -p "$DBT_TARGET_PATH" && echo '{"results": [{"unique_id": "seed.finance.seed_fx_rates_eur", "status": "success", ` +
+		`"adapter_response": {"_message": "INSERT 1 (continuo seed load)"}}]}' > "$DBT_TARGET_PATH/run_results.json"`
+
+	code, msg, out := b.run(t, []string{"--seed-load=trino"}, seedCommand,
+		append(env, `FAKE_SCRIPT=env > "$FAKE_OUT/env"; `+loads)...)
+
+	require.Equal(t, 0, code, out)
+	assert.Empty(t, msg)
+	got := map[string]string{}
+	for _, line := range strings.Split(readFile(t, filepath.Join(b.out, "env")), "\n") {
+		name, value, _ := strings.Cut(line, "=")
+		got[name] = value
+	}
+	for name, value := range settings {
+		assert.Equal(t, value, got[name], name)
+	}
+}
+
 func TestRun_AFailedCommandKeepsItsExitStatusAndNamesNoReason(t *testing.T) {
 	b := newBox(t)
 	code, msg, out := b.run(t, nil, seedCommand, "FAKE_EXIT=5")

@@ -200,20 +200,39 @@ func (b *Builder) taskPod(params taskParams) (pod, error) {
 // The scratch folders of the dbt container of a task or seed-build pod
 // (withDbtScratch): parseCacheScratch is its target folder, which the worker
 // stages the parse cache into before that container runs, and
-// dbtLogsScratch, mounted at dbtLogsDir, its log folder.
+// dbtLogsScratch, mounted at dbtLogsDir, the log folder of a seed build. A
+// task's dbt writes its log into the telemetry folder (telemetryMount).
 const (
 	parseCacheScratch = "parse-cache"
 	dbtLogsScratch    = "dbt-logs"
 	dbtLogsDir        = "/dbt-logs"
 )
 
+// telemetryScratch is the telemetry folder of a task's pod, which its main
+// container alone mounts, at telemetryDir: the node's runtime writes there the
+// file from which mask's telemetry process reads the node's queries and the
+// start of its code, and the folder is gone with the pod.
+// recipe.TelemetryFolderEnv names it to mask and to the Python runtime, which
+// writes its spans there; dbt writes its log there (withDbtTelemetryLog).
+const (
+	telemetryScratch = "telemetry"
+	telemetryDir     = "/continuo/telemetry"
+)
+
+// telemetryMount mounts the telemetry folder in the main container of a task's
+// pod.
+func telemetryMount() recipe.Mount {
+	return recipe.Mount{Scratch: telemetryScratch, Path: telemetryDir}
+}
+
 // withDbtScratch gives the dbt container of a task or seed-build pod (p's main
 // container) a scratch folder for each place dbt writes, so it runs on a
 // read-only root filesystem: its target folder, the parse-cache scratch folder
 // mounted at the directory of the project's partial_parse.msgpack
 // (partialParsePath), where dbt reads the parse cache, and named to dbt by
-// DBT_TARGET_PATH; and its log folder, the dbt-logs scratch folder named by
-// DBT_LOG_PATH. Both variables win over the target and log paths the image or
+// DBT_TARGET_PATH; and its log folder, logs, named by DBT_LOG_PATH: the
+// telemetry folder in a task's pod and the dbt-logs scratch folder in a seed
+// build's. Both variables win over the target and log paths the image or
 // the project sets, and a dbt command that names --target-path, --log-path or
 // --partial-parse-file-path is refused when execution-controller starts. A
 // container that runs continuo-dbt points DBT_TARGET_PATH at the target folder
@@ -222,17 +241,37 @@ const (
 // the staged parse cache included. Like every read-only container, it also
 // gets a /tmp of its own (withTmps, in finishPod), and like every dbt
 // container it runs with dbt's usage tracking off (dbtUsageTrackingOff).
-func withDbtScratch(p *pod, partialParsePath string) {
+func withDbtScratch(p *pod, partialParsePath string, logs recipe.Mount) {
 	c := &p.main
 	targetDir := path.Dir(partialParsePath)
-	p.scratch = append(p.scratch, parseCacheScratch, dbtLogsScratch)
-	c.Mounts = append(c.Mounts,
-		recipe.Mount{Scratch: parseCacheScratch, Path: targetDir},
-		recipe.Mount{Scratch: dbtLogsScratch, Path: dbtLogsDir})
+	p.scratch = append(p.scratch, parseCacheScratch, logs.Scratch)
+	c.Mounts = append(c.Mounts, recipe.Mount{Scratch: parseCacheScratch, Path: targetDir}, logs)
 	setEnv(c, "DBT_TARGET_PATH", targetDir)
-	setEnv(c, "DBT_LOG_PATH", dbtLogsDir)
+	setEnv(c, "DBT_LOG_PATH", logs.Path)
 	for _, e := range dbtUsageTrackingOff() {
 		setEnv(c, e.Name, e.Value)
+	}
+}
+
+// withDbtTelemetryLog has the dbt of c, a task's main container, write the log
+// mask's telemetry process reads: into the telemetry folder, in JSON, at debug
+// level, with a new file every 10 MiB, which is dbt's own default (dbt keeps
+// the five files before it). Each setting is under both names dbt knows it by,
+// DBT_ENGINE_LOG_... and DBT_LOG_..., of which dbt reads the first one first,
+// so no image puts its own value in its place, and a node command that names one
+// of the options is refused when execution-controller starts. The settings are
+// those of dbt's log file alone: what dbt prints keeps the level and the
+// format the team chose.
+func withDbtTelemetryLog(c *recipe.Container) {
+	setEnv(c, recipe.TelemetryFolderEnv, telemetryDir)
+	for _, setting := range []recipe.EnvVar{
+		{Name: "LOG_PATH", Value: telemetryDir},
+		{Name: "LOG_FORMAT_FILE", Value: "json"},
+		{Name: "LOG_LEVEL_FILE", Value: "debug"},
+		{Name: "LOG_FILE_MAX_BYTES", Value: "10485760"},
+	} {
+		setEnv(c, "DBT_"+setting.Name, setting.Value)
+		setEnv(c, "DBT_ENGINE_"+setting.Name, setting.Value)
 	}
 }
 
@@ -254,7 +293,8 @@ func dbtUsageTrackingOff() []recipe.EnvVar {
 // refused: content-addressed tags must be explicit, and falling back to
 // "latest" is refused on purpose. The dbt container writes only into scratch
 // folders (withDbtScratch): its target folder at the directory of the
-// project's partial_parse.msgpack (partialParsePath) and its log folder. When
+// project's partial_parse.msgpack (partialParsePath) and the telemetry folder,
+// where it writes the log node telemetry reads (withDbtTelemetryLog). When
 // params overrides the seed's full refresh setting or is marked for the seed
 // load macro, the dbt container runs command through continuo-dbt
 // (withSeedMacros). When params carries a DependentsCheck, its init container
@@ -286,7 +326,8 @@ func dbtTaskPod(params taskParams, command []string, partialParsePath string) (p
 		Roles:   []recipe.Role{warehouseRole},
 		Profile: recipe.ProfileBase,
 	}}
-	withDbtScratch(&p, partialParsePath)
+	withDbtScratch(&p, partialParsePath, telemetryMount())
+	withDbtTelemetryLog(&p.main)
 
 	if params.OverridesFullRefreshSetting || params.SeedLoadMacro {
 		macros := seedMacros{seedLoad: params.SeedLoadMacro}
@@ -427,10 +468,12 @@ var pythonRunCommand = []string{"continuo-runtime", "run"}
 // the command is the same whatever the image declares. execution-controller
 // resolves no dbt command dialect.
 //
-// The environment is four variables: the three the harness requires,
+// The environment is five variables: the three the harness requires,
 // NODE_ID (whose trailing schema.table segments select the node), TABLE_NAME
-// and TARGET_SCHEMA, and TASK_ATTEMPT, the attempt of the task the pod runs,
-// which the harness does not read. A fifth, CONTENT_HASH, is added when the
+// and TARGET_SCHEMA; TASK_ATTEMPT, the attempt of the task the pod runs,
+// which the harness does not read; and recipe.TelemetryFolderEnv, the
+// telemetry folder, into which a harness that knows it writes the node's
+// queries and the start of its code. A sixth, CONTENT_HASH, is added when the
 // dispatch carries the node's content hash: the harness recomputes the hash
 // of the image's contract and refuses to run on a mismatch. The variables
 // deliberately differ from the dbt Job's — the harness recognizes no
@@ -440,7 +483,8 @@ var pythonRunCommand = []string{"continuo-runtime", "run"}
 // Job; its engine-native keys are what the image's baked runtime adapter
 // reads.
 //
-// None of the dbt Job's plumbing applies: no parse cache, no scratch folder.
+// None of the dbt Job's plumbing applies: no parse cache, and no scratch
+// folder but the telemetry folder.
 // A domain image never receives storage keys — its contract files travel
 // inside the image itself — except a python-csv node, whose harness fetches
 // its own source and so names the csv_source role, which the worker maps to
@@ -494,8 +538,10 @@ func pythonTaskPod(p taskParams) (pod, error) {
 			{Name: "TABLE_NAME", Value: p.TableName},
 			{Name: "TARGET_SCHEMA", Value: p.SchemaName},
 			{Name: "TASK_ATTEMPT", Value: strconv.Itoa(p.Attempt)},
+			{Name: recipe.TelemetryFolderEnv, Value: telemetryDir},
 		},
 		Roles:   roles,
+		Mounts:  []recipe.Mount{telemetryMount()},
 		Profile: recipe.ProfileBaseWritableRoot,
 	}
 	kindRoles, ok := pythonKindRoles[p.NodeType]
@@ -508,7 +554,7 @@ func pythonTaskPod(p taskParams) (pod, error) {
 	}
 	main.Roles = append(main.Roles, kindRoles...)
 
-	return onlyPod(main), nil
+	return onlyPod(main, telemetryScratch), nil
 }
 
 // withAPISecret puts the api_secret role of the node's continuo-api-*

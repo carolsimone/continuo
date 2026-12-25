@@ -4,9 +4,7 @@ package telemetryport_test
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -21,11 +19,8 @@ import (
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 	"github.com/carolsimone/continuo/pkg/recipe"
-	"github.com/carolsimone/continuo/worker/adapters/clusterkeys"
 	"github.com/carolsimone/continuo/worker/adapters/internal/apiservertest"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
-	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
-	"github.com/carolsimone/continuo/worker/adapters/telemetryport"
 	"github.com/carolsimone/continuo/worker/service/telemetrysends"
 )
 
@@ -48,17 +43,8 @@ func newClusterRig(t *testing.T) (*rig, kubernetes.Interface, string) {
 	ns := apiservertest.Namespace("telemetry-port")
 	worker, err := kubernetes.NewForConfig(apiservertest.WorkerConfig(t, ns, nil, []string{jobAccount}, nil))
 	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
 	r := &rig{metrics: pkgmetrics.New("worker"), logs: &logs{}}
-	logger := slog.New(slog.NewTextHandler(r.logs, nil))
-	jobs := k8sjobs.New(worker, k8sjobs.Settings{Namespace: ns, WorkerID: "worker"})
-	require.NoError(t, jobs.Watch(ctx))
-	r.service = telemetrysends.New(telemetrysends.Config{}, clusterkeys.New(worker), jobs, workermetrics.New(r.metrics), logger)
-	ended := make(chan struct{})
-	go func() { defer close(ended); r.service.Run(ctx) }()
-	server := httptest.NewServer(telemetryport.Handler(r.service, logger))
-	r.url = server.URL
-	t.Cleanup(func() { server.Close(); cancel(); within(t, ended, "the service never ended") })
+	r.serve(t, telemetrysends.Config{}, worker, k8sjobs.New(worker, k8sjobs.Settings{Namespace: ns, WorkerID: "worker"}))
 	return r, apiservertest.Admin(t), ns
 }
 
@@ -106,6 +92,7 @@ func TestThePortTakesTheTokenKubernetesMintsForALiveJobPodAlone(t *testing.T) {
 	// other once it takes what pod sends.
 	other := runPod(t, admin, ns, "job-1-stray")
 	pod := runPod(t, admin, ns, "job-1-x", addJob(t, admin, ns, "job-1"))
+	r.follow(t)
 	token := apiservertest.PodToken(t, pod, "continuo-worker")
 
 	require.Eventually(t, func() bool { return r.sendToken(t, token).status == http.StatusOK }, wait, 20*time.Millisecond,

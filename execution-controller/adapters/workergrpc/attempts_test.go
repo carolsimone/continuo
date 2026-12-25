@@ -41,6 +41,8 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -327,8 +329,8 @@ func TestTheWorkerGetsItsRunAndItsReportsSettleTheAttempt(t *testing.T) {
 	assert.Equal(t, second.ID().String(), next.GetRun().GetAttempt())
 }
 
-// What the worker tells of an attempt in Kubernetes crosses the connection and
-// leaves by the outbox for task.status.updated:v1: each report carries the
+// The moments the worker tells of an attempt cross the connection while it runs
+// and leave by the outbox for task.status.updated:v1: each report carries the
 // moments, in milliseconds, the pod's name and the machine's name told by then,
 // and nothing for what was not told.
 func TestTheWorkersMomentsReachTheAttemptsPublishedReports(t *testing.T) {
@@ -338,36 +340,109 @@ func TestTheWorkersMomentsReachTheAttemptsPublishedReports(t *testing.T) {
 	stream, cancel := connect(t, h, cert, 0)
 	defer cancel()
 	require.Equal(t, uint64(1), recvIntent(t, stream).GetNumber())
-	created := time.Date(2026, 12, 23, 9, 0, 0, 380_000_000, time.UTC)
-	placed := time.Date(2026, 12, 23, 9, 0, 0, 904_000_000, time.UTC)
-
-	for _, telemetry := range []*workerv1.AttemptTelemetry{
-		{JobCreatedAt: timestamppb.New(created)},
-		{JobCreatedAt: timestamppb.New(created), PodHasMachineAt: timestamppb.New(placed), PodName: "prod-fct-orders-x7k2m", MachineName: "machine-1"},
-	} {
+	at := func(milliseconds int) *time.Time {
+		return new(time.Date(2026, 12, 23, 9, 0, 0, milliseconds*1_000_000, time.UTC))
+	}
+	told := &workerv1.AttemptTelemetry{}
+	tell := func(running bool, add func()) {
+		add()
 		m := progress(d.ID().String(), 1, 1)
-		m.GetProgress().Telemetry = telemetry
+		m.GetProgress().Telemetry = proto.CloneOf(told)
+		if running {
+			m.GetProgress().Running = &workerv1.ContainerRunning{Container: "dbt-job", Main: true, Since: timestamppb.New(*at(2000))}
+		}
 		require.NoError(t, stream.Send(m))
 	}
+
+	tell(false, func() { told.JobCreatedAt = timestamppb.New(*at(380)) })
+	tell(false, func() {
+		told.PodHasMachineAt, told.PodName, told.MachineName = timestamppb.New(*at(904)), "prod-fct-orders-x7k2m", "machine-1"
+	})
+	tell(true, func() { told.MainContainerStartedAt = timestamppb.New(*at(2310)) })
+	tell(false, func() { told.CodeStartedAt = timestamppb.New(*at(10_655)) })
+	tell(false, func() { told.RuntimeExitedAt = timestamppb.New(*at(29_902)) })
 	require.NoError(t, stream.Send(exit(d.ID().String(), "sha256:one", 0)))
 	recvExitStored(t, stream)
 
-	reports := publishedReports(t, h.db, d.Command().TaskID)
-	require.Len(t, reports, 3)
-	first := reports[0]
-	assert.Equal(t, pkgmodel.AttemptStatusQueued, first.Status)
-	assert.Equal(t, &created, first.JobCreatedAt)
-	assert.Nil(t, first.PodHasMachineAt)
-	assert.Empty(t, first.PodName)
-	assert.Empty(t, first.MachineName)
-	for i, status := range []pkgmodel.AttemptStatus{pkgmodel.AttemptStatusQueued, pkgmodel.AttemptStatusSucceeded} {
-		r := reports[i+1]
-		assert.Equal(t, status, r.Status)
-		assert.Equal(t, &created, r.JobCreatedAt)
-		assert.Equal(t, &placed, r.PodHasMachineAt)
-		assert.Equal(t, "prod-fct-orders-x7k2m", r.PodName)
-		assert.Equal(t, "machine-1", r.MachineName)
+	type report struct {
+		Status                                                                                pkgmodel.AttemptStatus
+		JobCreatedAt, PodHasMachineAt, MainContainerStartedAt, CodeStartedAt, RuntimeExitedAt *time.Time
+		Pod, Machine                                                                          string
 	}
+	var got []report
+	for _, r := range publishedReports(t, h.db, d.Command().TaskID) {
+		got = append(got, report{Status: r.Status, JobCreatedAt: r.JobCreatedAt, PodHasMachineAt: r.PodHasMachineAt,
+			MainContainerStartedAt: r.MainContainerStartedAt, CodeStartedAt: r.CodeStartedAt, RuntimeExitedAt: r.RuntimeExitedAt,
+			Pod: r.PodName, Machine: r.MachineName})
+	}
+	want := report{Status: pkgmodel.AttemptStatusQueued, JobCreatedAt: at(380)}
+	var all []report
+	then := func(change func(r *report)) {
+		change(&want)
+		all = append(all, want)
+	}
+	then(func(*report) {})
+	then(func(r *report) { r.PodHasMachineAt, r.Pod, r.Machine = at(904), "prod-fct-orders-x7k2m", "machine-1" })
+	then(func(r *report) { r.Status, r.MainContainerStartedAt = pkgmodel.AttemptStatusRunning, at(2310) })
+	then(func(r *report) { r.CodeStartedAt = at(10_655) })
+	then(func(r *report) { r.RuntimeExitedAt = at(29_902) })
+	then(func(r *report) { r.Status = pkgmodel.AttemptStatusSucceeded })
+	assert.Equal(t, all, got)
+}
+
+// The exit record carries what the attempt's node telemetry adds up to, and the
+// report that tells the outcome has all of it. A number the record leaves out is
+// left out of the report too.
+func TestTheNodeTelemetryOfTheExitRecordReachesTheFinalReport(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	whole, killed := assignToWorker(t, h.db), assignToWorker(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	defer cancel()
+
+	m := exit(whole.ID().String(), "sha256:one", 0)
+	m.GetExit().NodeTelemetry = &workerv1.NodeTelemetry{
+		CpuTime: durationpb.New(6412345 * time.Microsecond), MemoryPeakBytes: new(int64(412876800)),
+		RuntimeStart: durationpb.New(8086488 * time.Microsecond), WarehouseTime: durationpb.New(16300512 * time.Microsecond),
+		RuntimeWork: durationpb.New(3197 * time.Millisecond),
+		QueryTotals: []*workerv1.QueryTotals{
+			{Kind: "SELECT", Count: 2, Time: durationpb.New(300512 * time.Microsecond), Rows: new(int64(14))},
+			{Kind: "CREATE", Count: 1, Time: durationpb.New(16 * time.Second)},
+		},
+		Queries: []*workerv1.ListedQuery{
+			{Position: 1, Kind: "SELECT", Table: "information_schema.tables", SentAfter: durationpb.New(5500 * time.Millisecond),
+				Time: durationpb.New(250512 * time.Microsecond), Rows: new(int64(14)), BeforeCodeStart: true},
+			{Position: 2, Kind: "CREATE", Table: "analytics.fct_orders", SentAfter: durationpb.New(9125 * time.Millisecond), Time: durationpb.New(16 * time.Second)},
+			{Position: 3, Kind: "SELECT", SentAfter: durationpb.New(25750 * time.Millisecond), Time: durationpb.New(50 * time.Millisecond), Failed: true},
+		},
+	}
+	require.NoError(t, stream.Send(m))
+	recvExitStored(t, stream)
+	m = exit(killed.ID().String(), "sha256:two", 137)
+	m.GetExit().NodeTelemetry = &workerv1.NodeTelemetry{MemoryPeakBytes: new(int64(268435456))}
+	require.NoError(t, stream.Send(m))
+	recvExitStored(t, stream)
+
+	reports := publishedReports(t, h.db, whole.Command().TaskID)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
+	assert.Equal(t, &pkgevents.NodeTelemetry{
+		CPUTimeSeconds: new(6.412345), MemoryPeakBytes: new(int64(412876800)),
+		RuntimeStartSeconds: new(8.086488), WarehouseTimeSeconds: new(16.300512), RuntimeWorkSeconds: new(3.197),
+		QueryTotals: []pkgevents.QueryTotals{
+			{Kind: "SELECT", Count: 2, TimeSeconds: 0.300512, Rows: new(int64(14))},
+			{Kind: "CREATE", Count: 1, TimeSeconds: 16},
+		},
+		Queries: []pkgevents.ListedQuery{
+			{Position: 1, Kind: "SELECT", Table: "information_schema.tables", SentAfterSeconds: 5.5, TimeSeconds: 0.250512, Rows: new(int64(14)), BeforeCodeStart: true},
+			{Position: 2, Kind: "CREATE", Table: "analytics.fct_orders", SentAfterSeconds: 9.125, TimeSeconds: 16},
+			{Position: 3, Kind: "SELECT", SentAfterSeconds: 25.75, TimeSeconds: 0.05, Failed: true},
+		},
+	}, reports[0].NodeTelemetry)
+	reports = publishedReports(t, h.db, killed.Command().TaskID)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+	assert.Equal(t, &pkgevents.NodeTelemetry{MemoryPeakBytes: new(int64(268435456))}, reports[0].NodeTelemetry)
 }
 
 // A Progress is told once, and storing it can fail, as when the database does

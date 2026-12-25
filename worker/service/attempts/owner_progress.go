@@ -6,13 +6,15 @@ import (
 
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
 // facts are what the worker knows of an attempt it follows that its Progress
 // messages tell: the start of its main container, nil until a read showed it,
 // and its telemetry, the moments on the worker's clock. They live in memory
-// only: a restarted worker reads them again from Kubernetes.
+// only: a restarted worker reads them again from Kubernetes and, when the pod still
+// sends, has what the pod told from its next send, which tells it all again.
 type facts struct {
 	running   *protocol.ContainerRunning
 	telemetry attempt.Telemetry
@@ -26,6 +28,20 @@ func (f facts) seen(obs attempt.Observation, created, now time.Time) facts {
 	}
 	f.telemetry = f.telemetry.Seen(obs, created, now)
 	return f
+}
+
+// pressing reports whether f holds news that told does not, which cannot wait for
+// the next periodic check: that the main container runs, which changes the
+// task's status, that the pod has a machine, and that the node's code started.
+// When the main container started, by its own telemetry process, goes with one of
+// them, and when the runtime exited with the exit record a moment later. A name
+// waits too: most pods get their machine at once, and the names go with that
+// moment, while a pod that waits for a machine is named at the next check, so a
+// person can look it up in the cluster.
+func (f facts) pressing(told facts) bool {
+	news := func(now, before time.Time) bool { return !now.IsZero() && before.IsZero() }
+	return f.running != nil && told.running == nil ||
+		news(f.telemetry.PodHasMachineAt, told.telemetry.PodHasMachineAt) || news(f.telemetry.CodeStartedAt, told.telemetry.CodeStartedAt)
 }
 
 // observe reads the Job of the attempt h with read, from the watch's copy or
@@ -42,6 +58,23 @@ func (o *Owner) observe(ctx context.Context, h *held, read func(ctx context.Cont
 	defer o.mu.Unlock()
 	h.facts = h.facts.seen(obs, h.createdAt, now)
 	return obs, nil
+}
+
+// KeepTelemetry implements ports.AttemptTelemetry: it keeps the request with the
+// attempt, for its exit record, and tells the moments in it (tellNews). Once the
+// record took what the pod sent, it keeps nothing more: no record would have it.
+func (o *Owner) KeepTelemetry(from telemetry.Sender, request telemetry.Request) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	h := o.held[from.Job]
+	if h == nil || h.attempt != from.Attempt || h.sealing {
+		return false
+	}
+	if h.taken.Take(from.Pod, request) && request.Runtime != nil {
+		h.facts.telemetry = h.facts.telemetry.FromPod(*request.Runtime)
+		o.tellNews(h, false)
+	}
+	return true
 }
 
 // telemetryOf is what the Job j alone tells of its attempt. The worker did not
@@ -68,18 +101,14 @@ func (o *Owner) reportHeld(h *held, intent uint64) {
 	o.tell(h, intent, o.ledger.DoneUpTo())
 }
 
-// tellNews tells the facts of the attempt h not told yet, in one Progress. A
-// name with no moment waits for a periodic check: most pods get their machine at
-// once, and the names go with that moment, while a pod that waits for a machine
-// is named at the next check, so a person can look it up in the cluster.
+// tellNews tells the facts of the attempt h not told yet, in one Progress: at
+// once when they are pressing, and otherwise at a periodic check. The caller
+// holds o.mu since it found h among the held attempts, so nothing is told of an
+// attempt after its exit record.
 func (o *Owner) tellNews(h *held, periodic bool) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	namesAlone := h.facts.running == nil && h.facts.telemetry.PodHasMachineAt.IsZero()
-	if h.facts == h.told || (namesAlone && !periodic) {
-		return
+	if h.facts != h.told && (periodic || h.facts.pressing(h.told)) {
+		o.tell(h, h.intent, 0)
 	}
-	o.tell(h, h.intent, 0)
 }
 
 // tell hands the connector a Progress of the attempt h (progressOf) with, when
@@ -98,14 +127,5 @@ func (o *Owner) tell(h *held, intent, doneUpTo uint64) {
 }
 
 // sealedOn is the exit record the Job j holds, to be sent until
-// execution-controller stored it, with what Kubernetes still shows of its
-// attempt.
-func (o *Owner) sealedOn(ctx context.Context, j ports.HeldJob) *unstored {
-	telemetry := telemetryOf(j)
-	if obs, err := o.jobs.Observe(ctx, j.Name); err != nil {
-		o.logger.Warn("Reading a Job that holds an exit record failed; the attempt's pod and machine are not told", "job_name", j.Name, "error", err)
-	} else {
-		telemetry = telemetry.Seen(obs, j.CreatedAt, o.now())
-	}
-	return &unstored{record: *j.Sealed, job: j.Name, telemetry: telemetry}
-}
+// execution-controller stored it.
+func sealedOn(j ports.HeldJob) *unstored { return &unstored{record: *j.Sealed, job: j.Name} }

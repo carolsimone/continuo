@@ -14,7 +14,7 @@ import (
 
 // goldenAttemptFacts is the exact JSON every fact of an attempt is stored as
 // in deployments.facts. failure_class is derived from failure_reason.
-const goldenAttemptFacts = `{"job_created_at":"2026-10-20T23:01:20.987Z","pod_has_machine_at":"2026-10-20T23:01:21.356Z","pod_name":"svc-s-t-7f3e1a2b-x7k2m","machine_name":"machine-1","started_at":"2026-10-20T23:01:24.105Z","finished_at":"2026-10-20T23:01:51.93Z","exit_code":137,"failed_container":"dbt-job","termination_reason":"OOMKilled","job_succeeded":true,"message":"OOMKilled: out of memory","nothing_to_do":true,"log_s3_key":"logs/task-executions/svc/s/t/e.log","run_results_uri":"run-results/task-executions/svc/s/t/e.json","log_message":"Killed","parse_cache":"hydrated","parse_cache_reason":"cache miss","stop_requested_at":"2026-10-20T23:01:40Z","failure_class":"resource","failure_reason":"oom_killed","ending_reason":"oom_killed","worker_stop":"own_end"}`
+const goldenAttemptFacts = `{"job_created_at":"2026-10-20T23:01:20.987Z","pod_has_machine_at":"2026-10-20T23:01:21.356Z","pod_name":"svc-s-t-7f3e1a2b-x7k2m","machine_name":"machine-1","main_container_started_at":"2026-10-20T23:01:24.318Z","code_started_at":"2026-10-20T23:01:32.655Z","runtime_exited_at":"2026-10-20T23:01:51.902Z","started_at":"2026-10-20T23:01:24.105Z","finished_at":"2026-10-20T23:01:51.93Z","exit_code":137,"failed_container":"dbt-job","termination_reason":"OOMKilled","job_succeeded":true,"message":"OOMKilled: out of memory","nothing_to_do":true,"log_s3_key":"logs/task-executions/svc/s/t/e.log","run_results_uri":"run-results/task-executions/svc/s/t/e.json","log_message":"Killed","parse_cache":"hydrated","parse_cache_reason":"cache miss","stop_requested_at":"2026-10-20T23:01:40Z","failure_class":"resource","failure_reason":"oom_killed","ending_reason":"oom_killed","worker_stop":"own_end"}`
 
 func TestAttemptFactsDTORoundTrip(t *testing.T) {
 	created := time.Date(2026, 10, 20, 23, 1, 20, 987_000_000, time.UTC)
@@ -25,7 +25,10 @@ func TestAttemptFactsDTORoundTrip(t *testing.T) {
 	code := int32(137)
 	want := model.AttemptFacts{
 		Telemetry: workerconn.Telemetry{JobCreatedAt: &created, PodHasMachineAt: &placed,
-			PodName: "svc-s-t-7f3e1a2b-x7k2m", MachineName: "machine-1"},
+			PodName: "svc-s-t-7f3e1a2b-x7k2m", MachineName: "machine-1",
+			MainContainerStartedAt: new(time.Date(2026, 10, 20, 23, 1, 24, 318_000_000, time.UTC)),
+			CodeStartedAt:          new(time.Date(2026, 10, 20, 23, 1, 32, 655_000_000, time.UTC)),
+			RuntimeExitedAt:        new(time.Date(2026, 10, 20, 23, 1, 51, 902_000_000, time.UTC))},
 		StartedAt: &started, FinishedAt: &finished, ExitCode: &code, FailedContainer: "dbt-job",
 		TerminationReason: "OOMKilled", JobSucceeded: true,
 		Message: "OOMKilled: out of memory", NothingToDo: true,
@@ -89,6 +92,30 @@ func TestAttemptFactsDTO_StoresTheDependentsCheckFindings(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	const golden = `{"dependents_check":{"drop_semantics":"cascade","completeness":"exact","checked":true,"dependents":[{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":false}]}}`
+	if string(out) != golden {
+		t.Fatalf("bytes changed:\n got %s\nwant %s", out, golden)
+	}
+	var dto AttemptFactsDTO
+	if err := json.Unmarshal(out, &dto); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got := dto.ToDomain(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("toDomain:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// The node telemetry of an attempt that ended is stored with its facts, query
+// list included: the report of a seed's load that waits for its dependents drop
+// is written from them later.
+func TestAttemptFactsDTO_StoresTheNodeTelemetry(t *testing.T) {
+	want := model.AttemptFacts{NodeTelemetry: &pkgmodel.NodeTelemetry{WarehouseTime: new(250512 * time.Microsecond),
+		Queries: []pkgmodel.ListedQuery{{Position: 1, Kind: "INSERT", Table: "analytics.fx_rates", Time: 250512 * time.Microsecond, Rows: new(int64(14))}}}}
+
+	out, err := json.Marshal(AttemptFactsFromDomain(want))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	const golden = `{"node_telemetry":{"warehouse_time_seconds":0.250512,"queries":[{"position":1,"kind":"INSERT","table":"analytics.fx_rates","sent_after_seconds":0,"time_seconds":0.250512,"rows":14}]}}`
 	if string(out) != golden {
 		t.Fatalf("bytes changed:\n got %s\nwant %s", out, golden)
 	}

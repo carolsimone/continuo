@@ -114,29 +114,37 @@ func NextStopCheckAfter(checksSent int) time.Duration {
 // task: its status and every fact known of it so far. Status is queued,
 // running, succeeded, failed or stopped; a failed report carries its
 // FailureReason. JobCreatedAt and PodHasMachineAt are when the attempt's Job
-// was created and when its pod got its machine, in continuo's server time, and
-// PodName and MachineName name the two. A nil fact is one the report does not
-// carry.
+// was created and when its pod got its machine, and PodName and MachineName name
+// the two. MainContainerStartedAt, CodeStartedAt and RuntimeExitedAt are when the
+// node's main container started, when its runtime handed over to the node's code
+// and when the runtime exited, as the pod told them. These five moments are in
+// continuo's server time. NodeTelemetry is what the rest of the attempt's node
+// telemetry adds up to, carried by the report of how the attempt ended. A nil fact
+// is one the report does not carry.
 type AttemptReport struct {
-	TaskID           uuid.UUID
-	Attempt          int32
-	JobName          string
-	Status           AttemptStatus
-	QueuedAt         *time.Time
-	JobCreatedAt     *time.Time
-	PodHasMachineAt  *time.Time
-	PodName          *string
-	MachineName      *string
-	StartedAt        *time.Time
-	FinishedAt       *time.Time
-	ExecutionSeconds *float64
-	ExitCode         *int32
-	FailureReason    model.FailureReason
-	ErrorMessage     *string
-	LogS3Key         *string
-	RunResultsURI    *string
-	ParseCache       *string
-	ParseCacheReason *string
+	TaskID                 uuid.UUID
+	Attempt                int32
+	JobName                string
+	Status                 AttemptStatus
+	QueuedAt               *time.Time
+	JobCreatedAt           *time.Time
+	PodHasMachineAt        *time.Time
+	PodName                *string
+	MachineName            *string
+	MainContainerStartedAt *time.Time
+	CodeStartedAt          *time.Time
+	RuntimeExitedAt        *time.Time
+	NodeTelemetry          *model.NodeTelemetry
+	StartedAt              *time.Time
+	FinishedAt             *time.Time
+	ExecutionSeconds       *float64
+	ExitCode               *int32
+	FailureReason          model.FailureReason
+	ErrorMessage           *string
+	LogS3Key               *string
+	RunResultsURI          *string
+	ParseCache             *string
+	ParseCacheReason       *string
 	// DependentsCheck is what the dependents check of a seed's load found in the
 	// warehouse; nil when no dependents check ran.
 	DependentsCheck *seedreload.Findings

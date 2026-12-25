@@ -65,6 +65,7 @@ declared columns, and performs the only write.
 | `NODE_ID` | The node's identity, `<schema>.<table>`. The harness matches its trailing two dot-separated segments against the contract files in your image. |
 | `TABLE_NAME` | The target table. Must match the selected node's `table`. |
 | `TARGET_SCHEMA` | The node's declared schema. Must match the selected node's `schema`. There is **no fallback** — `SCHEMA` and `DBT_TARGET_SCHEMA` are dbt names and are deliberately not set. |
+| `CONTINUO_NODE_TELEMETRY_FOLDER` | The telemetry folder of a task's pod, `/continuo/telemetry`. The harness of continuo-python-runtime 0.22.0 or later writes there when your script starts and what each query took, which continuo reads ("What continuo measures in the pod" in [where-a-nodes-time-goes.md](../docs/where-a-nodes-time-goes.md)). An older one ignores it: the node runs the same, and only these numbers are missing. Not set in a release check. |
 
 Plus the warehouse connection: the login Secret `worker.secretRoles` maps your
 project's `warehouse` role to (the company's login for your project, or, in a
@@ -103,6 +104,10 @@ only read them:
 | `/continuo-bin` | continuo's programs, which a first container of continuo's image copies into the pod |
 | `/continuo/secrets` | the Secrets above as files, which `mask`, one of those programs, reads to keep their values out of the log |
 | `/continuo/pod-token` | the pod token, a short-lived token for continuo's worker alone, which `mask` keeps out of the log too |
+
+It can also write into one more folder, `/continuo/telemetry`, the telemetry
+folder. It starts empty, lies on the machine's disk and is gone with the pod.
+Your code should leave it alone.
 
 ## Run as a non-root user
 
