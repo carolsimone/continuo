@@ -14,6 +14,7 @@ This page says:
 - [where you see it](#where-you-see-it)
 - [the eight stages](#the-eight-stages), and what makes each one long
 - [how to read the numbers](#how-to-read-the-numbers), with an example
+- [which queries an attempt sent](#the-queries-of-an-attempt)
 - [what `no breakdown` means](#no-breakdown)
 - [what continuo measures in the pod](#what-continuo-measures-in-the-pod), and
   what you can notice of it
@@ -41,10 +42,15 @@ same bars. A row opens in the same way. The bars have one scale here too, so
 you can compare last night with the nights before.
 
 **The command line.** `continuo run attempts <run-id>` prints the attempts of a
-run with their stages. Add a task id to see one task.
+run with their stages. Add a task id to see one task. When an attempt has ended,
+the command also prints the CPU time and the highest memory of the node's
+container, and the node's queries added up per kind. `continuo run queries
+<task-id> <attempt>` lists the queries one by one: see
+[the queries of an attempt](#the-queries-of-an-attempt).
 
 An attempt that still runs shows the stage it is in, and its time says
-`so far`.
+`so far`. While the node's runtime works, that stage is called **runtime**. The
+three stages it is made of, and its queries, come when the attempt has ended.
 
 continuo does not mark a node as slower than before. It shows the numbers, and
 you judge them.
@@ -61,7 +67,7 @@ sends it off to run.
 | **Kubernetes wait** | Kubernetes | the Job is created | Kubernetes has given its pod a machine | No machine has enough free CPU or memory for the pod, or the cluster first has to add a machine. |
 | **Kubernetes start** | Kubernetes | the pod has a machine | the pod's main container starts | The machine downloads the node's image, which takes longest the first time. The first steps of the pod, such as copying the node's files into it, count too. |
 | **runtime start** | the node's runtime | the main container starts | the node's code starts | dbt reads and compiles a large project, or the Python runtime loads the script. |
-| **warehouse time** | the warehouse | a query is sent | its answer is back; all queries are added up | A query reads or writes many rows, or the warehouse is busy. |
+| **warehouse time** | the warehouse | a query is sent | its answer is back; dbt's own queries count too, and time that several share counts once | A query reads or writes many rows, or the warehouse is busy. |
 | **runtime work** | the node's runtime | the node's code starts | the runtime ends; queries do not count | A Python script computes a lot in the pod. |
 | **continuo end** | continuo | the node's runtime ends | continuo has recorded the end of the attempt | The log is large, or the bucket is slow: the worker saves the log before it reports the end. |
 
@@ -84,26 +90,95 @@ This attempt took 48.3 seconds:
 | continuo wait | 120ms |
 | Kubernetes wait | 400ms |
 | Kubernetes start | 2.980s |
-| runtime (`no breakdown`) | 42.000s |
+| runtime start | 3.100s |
+| warehouse time | 35.600s |
+| runtime work | 3.300s |
 | continuo end | 1.300s |
 | **whole time** | **48.300s** |
 
 Split by system, continuo took 2.920s, Kubernetes 3.380s and the runtime
-42.000s. Most of the time is the node's own work. So the place to look is the
-node's code and its queries, not the cluster.
+42.000s: its start, its queries and its work. Most of that is warehouse time. So
+the place to look is the node's queries, not its script and not the cluster.
+
+The three stages of the runtime are listed one after the other. In truth the
+queries lie inside the other two: dbt sends some while it starts, and the rest
+while it works. A stage says how long something took, not when.
 
 A `0ms` means that the stage took no time that continuo could measure: see
 [how exact the times are](#how-exact-the-times-are). A `—` in the column of a
 system means that the attempt never got to it.
 
+## The queries of an attempt
+
+`continuo run attempts` adds the queries of an attempt up per kind: how many
+`SELECT`, `CREATE`, `INSERT` and so on, and how long they took. `continuo run
+queries <task-id> <attempt>` lists them one by one, in the order they were sent.
+`<attempt>` is the number of the attempt, from 0. This is the attempt from the
+example above:
+
+```
+$ continuo run queries 7c9e6679-7425-40de-944b-e07fc1f90ae7 0 --human
+300 of 312 queries shown: the slowest
+  #1  SELECT  sent after 2.1s  took 251ms  14 rows  before the model started
+  ...
+  #312  CREATE  sent after 26s  took 16s
+312 queries: 311 SELECT in 19.6s, 1 CREATE in 16s
+```
+
+A line says:
+
+- the query's place among all queries of the attempt, and its kind
+- the table it writes, for a Python node. dbt does not tell the table of a query
+- when it was sent, counted from the start of the main container
+- how long it took, and its rows when the warehouse tells them
+- whether it was sent before the model started, and whether it failed.
+
+Good to know:
+
+- **dbt's own queries are warehouse time too.** dbt asks the warehouse which
+  schemas and tables it has before it builds the model. Such a query is marked
+  `before the model started`. Many of them, or slow ones, mean that dbt's own
+  questions cost the time, not your model.
+- **The list holds at most the 300 slowest queries.** The first line says so. The
+  numbers per kind count the faster ones too.
+- **The numbers per kind can be more than the warehouse time.** Two queries that
+  run at the same moment count twice in them, and once in the warehouse time.
+- **The last queries of a node that was killed or stopped can be missing** from the
+  list and from the numbers per kind. The pod sends its numbers to continuo once a
+  second. When it is killed at once, for example because it took too much memory,
+  the queries after its last message are missing. When a Python node is stopped, the
+  query that ran at that moment is missing, and its time counts as **runtime work**.
+  When a dbt node is stopped, that query is in the list, marked `failed`.
+- **continuo never keeps the SQL.** The log of the attempt shows what dbt or your
+  script prints of it.
+- **continuo keeps the list for 90 days** after the attempt ended. Then it deletes
+  the list, and the command says so. The stages, the CPU time, the memory and the
+  numbers per kind stay. Your admin can set another number of days: the chart value
+  `nodeTelemetry.queryListDays`. The message that brought the list to continuo stays
+  in continuo's database for at least 30 days, also when that number is lower.
+
 ## `no breakdown`
 
-The pages and the command know when the main container started and when it ended.
-They know no moment between the two. So the **runtime start**, the **warehouse
-time** and the **runtime work** are one part, called **runtime** and marked
-`no breakdown`. You see this on every attempt.
+The node's pod tells continuo how the time of the runtime splits up. When nobody
+told it, the **runtime start**, the **warehouse time** and the **runtime work**
+are one part, called **runtime** and marked `no breakdown` once the attempt has
+ended. continuo then knows nothing of the queries. This happens when:
+
+- the node runs with dbt v2, or with a Python runtime older than 0.22.0. These two
+  do not tell continuo when their queries start and end
+- the numbers did not reach continuo: see
+  [what continuo measures in the pod](#what-continuo-measures-in-the-pod)
+- an older version of continuo ran the attempt.
+
+`continuo run queries` also says `no breakdown` for an attempt that ended before
+its runtime started.
 
 The attempt's log can say more: dbt prints how long it took to build the model.
+
+The CPU time and the memory do not need the queries, so a node on dbt v2 has them
+too. When they are missing, they read `not measured`, never 0. That happens when
+the numbers did not reach continuo, and on a machine whose Linux still uses the
+old version 1 of control groups (cgroup v1).
 
 ## What continuo measures in the pod
 
@@ -119,8 +194,8 @@ continuo's worker, while the node runs and once more when it has ended:
   once a second. So a short peak can be missed, and a node that runs for less than
   a second shows too little memory
 
-continuo adds these numbers to its report of the attempt. No page and no command
-shows them.
+The stages of the runtime, the CPU time, the memory and the queries come from
+these numbers.
 
 You can notice five things:
 
@@ -148,10 +223,9 @@ You can notice five things:
 None of this changes what your node does. When the telemetry process fails, or
 cannot reach the worker, the node runs on. Its output, its exit code and its
 result stay the same, and only the numbers are missing. They are missing too when
-the node ends while the worker restarts.
-
-For some nodes the queries and the start of the code are always missing: with dbt
-v2, and with a Python runtime older than 0.22.0.
+the node ends while the worker restarts. In rare cases only the list of its
+queries is missing, for example when a node is killed after such a restart
+because it took too much memory. `continuo run queries` then says so.
 
 ## `unknown`
 
@@ -189,17 +263,22 @@ write its node until its last attempt has ended.
 ## How exact the times are
 
 - continuo records its own moments in milliseconds.
-- Kubernetes records the start and the end of a container in whole seconds, on
-  the clock of the pod's machine. So **Kubernetes start**, **runtime** and
-  **continuo end** can each be wrong by about a second, or by more when that
-  clock is wrong. What one of them has too much, another has too little, so the
-  whole time stays exact.
-- There is one exception. The whole time lasts until continuo recorded the end of
-  the attempt or, while the attempt runs, until now. When the machine's clock is
-  ahead, the container can seem to start or end after that. The whole time is then
-  too long by the difference.
+- The pod tells in milliseconds when the main container started and when the
+  runtime ended. continuo measures how wrong the clock of the pod's machine is, and
+  corrects these moments.
+- **Runtime start**, **warehouse time** and **runtime work** are measured in the
+  pod, so a wrong clock does not change them as long as they fit into the attempt.
+- When the pod told nothing, continuo uses the start and the end of the container
+  that Kubernetes recorded. These are in whole seconds, on the clock of the pod's
+  machine. So **Kubernetes start**, **runtime** and **continuo end** can each be
+  wrong by about a second, or by more when that clock is wrong.
+- A wrong clock never changes the whole time, because continuo records the first
+  moment of the attempt and its end itself. What one stage has too much, another
+  has too little.
 - With two clocks, a moment can seem to lie before the one ahead of it. The stage
-  between them then counts as `0ms`, never as less.
+  between them then counts as `0ms`, never as less. A moment that seems to lie
+  after the end of the attempt counts as that end. While the attempt runs, it
+  counts as now.
 - An attempt that ended while the worker was offline can mislead. Perhaps nobody
   told continuo that its container started. All the time that followed then
   counts as the last stage continuo knows of, such as **continuo wait**.

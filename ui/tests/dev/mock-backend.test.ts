@@ -188,6 +188,7 @@ describe('the mock of the ui API', () => {
   const stagesOf = (a: any): string[] =>
     a.telemetry.stages.map((s: any) => (s.state === 'ended' ? s.stage : `${s.stage} ${s.state}`));
   const BEFORE_RUNTIME = ['continuo_wait', 'kubernetes_wait', 'kubernetes_start'];
+  const SPLIT_RUNTIME = ['runtime_start', 'warehouse_time', 'runtime_work'];
 
   it('serves where the time of each attempt of the live run went, in every case the page draws', async () => {
     const runId = await runIdOf('hourly');
@@ -197,7 +198,7 @@ describe('the mock of the ui API', () => {
       return attempts.filter((a: any) => a.task_id === task_id);
     };
     expect(taskOf('oom_killed').map(stagesOf)).toEqual([
-      ['continuo_lease_wait', ...BEFORE_RUNTIME, 'runtime', 'continuo_end'],
+      ['continuo_lease_wait', ...BEFORE_RUNTIME, ...SPLIT_RUNTIME, 'continuo_end'],
       [...BEFORE_RUNTIME, 'runtime current'],
     ]);
     expect(taskOf('node_lost').map(stagesOf)).toEqual([
@@ -223,7 +224,7 @@ describe('the mock of the ui API', () => {
   it("serves a node's history with the attempts of each task, of the oldest ones no more than their runtime", async () => {
     const { tasks } = (await request(app).get('/api/nodes/crm/analytics/accounts_clean/runs')).body;
     expect(tasks.map((t: any) => t.attempts.map(stagesOf))).toEqual([
-      [['continuo_lease_wait', ...BEFORE_RUNTIME, 'runtime', 'continuo_end']],
+      [['continuo_lease_wait', ...BEFORE_RUNTIME, ...SPLIT_RUNTIME, 'continuo_end']],
       [['continuo_lease_wait unknown', ...BEFORE_RUNTIME.map((stage) => `${stage} unknown`), 'runtime', 'continuo_end']],
     ]);
     expect(tasks[1].attempts[0].telemetry).toMatchObject({ pod_name: null, machine_name: null });

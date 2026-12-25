@@ -307,7 +307,7 @@ func (r Record) KilledAtOnce() bool {
 // up.
 func (r Record) Measured(t Telemetry, taken *telemetry.Taken, c clock.Reading) Record {
 	r.Telemetry, r.NodeTelemetry = t, taken.Final(r.KilledAtOnce())
-	if r.NodeTelemetry.WarehouseTime == nil {
+	if !r.NodeTelemetry.HasBreakdown() {
 		r.Telemetry.CodeStartedAt = time.Time{}
 	}
 	// The record on the Job has it in microseconds.

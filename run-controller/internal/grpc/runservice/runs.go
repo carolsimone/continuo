@@ -222,8 +222,9 @@ func toProtoAttempt(a runreads.Attempt) *runv1.TaskAttempt {
 	return out
 }
 
-// toProtoTelemetry is where a's time went and where its pod ran; nil on an
-// attempt with no stages: it was refused, so it has neither.
+// toProtoTelemetry is where a's time went, where its pod ran and what was
+// measured of it; nil on an attempt with no stages: it was refused, so it has none
+// of it.
 func toProtoTelemetry(a runreads.Attempt) *runv1.AttemptTelemetry {
 	if len(a.Stages) == 0 {
 		return nil
@@ -240,6 +241,13 @@ func toProtoTelemetry(a runreads.Attempt) *runv1.AttemptTelemetry {
 		out.TaskReadyAt, out.JobCreatedAt = timestampOrNil(t.TaskReadyAt), timestampOrNil(t.JobCreatedAt)
 		out.PodHasMachineAt = timestampOrNil(t.PodHasMachineAt)
 		out.PodName, out.MachineName = t.PodName, t.MachineName
+		out.MainContainerStartedAt, out.CodeStartedAt = timestampOrNil(t.MainContainerStartedAt), timestampOrNil(t.CodeStartedAt)
+		out.RuntimeExitedAt = timestampOrNil(t.RuntimeExitedAt)
+		if used := t.Measured.CPUTime; used != nil {
+			out.CpuTimeMilliseconds = new(used.Milliseconds())
+		}
+		out.MemoryPeakBytes = t.Measured.MemoryPeakBytes
+		out.QueryTotals = toProtoQueryTotals(t.Measured.QueryTotals)
 	}
 	return out
 }

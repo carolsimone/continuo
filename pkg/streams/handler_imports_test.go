@@ -26,6 +26,7 @@ var handlerDirs = []string{
 	"run-controller/service/handlers",
 	"run-controller/service/leasewaker",
 	"run-controller/service/ports",
+	"run-controller/service/querylistretention",
 	"run-controller/service/runreads",
 	"run-controller/service/runsettle",
 	"run-controller/service/runstart",

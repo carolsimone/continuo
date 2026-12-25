@@ -557,7 +557,9 @@ describe('proto wire: run.proto', () => {
           { stage: 'continuo_wait', state: 'ended', milliseconds: '400' },
           { stage: 'kubernetes_wait', state: 'ended', milliseconds: '600' },
           { stage: 'kubernetes_start', state: 'ended', milliseconds: '4000' },
-          { stage: 'runtime', state: 'ended', milliseconds: '20000' },
+          { stage: 'runtime_start', state: 'ended', milliseconds: '3200' },
+          { stage: 'warehouse_time', state: 'ended', milliseconds: '15800' },
+          { stage: 'runtime_work', state: 'ended', milliseconds: '1000' },
           { stage: 'continuo_end', state: 'ended', milliseconds: '300' },
         ],
         whole_milliseconds: '25300',
@@ -567,6 +569,19 @@ describe('proto wire: run.proto', () => {
         end_recorded_at: { seconds: '125', nanos: 300_000_000 },
         pod_name: 'core-sales-orders-2-x7k2p',
         machine_name: 'machine-a',
+        main_container_started_at: { seconds: '105', nanos: 0 },
+        code_started_at: { seconds: '108', nanos: 700_000_000 },
+        runtime_exited_at: { seconds: '125', nanos: 0 },
+        // A number that was measured, a 0 included, stands on the wire: the loader
+        // names it in a field of its own too. One that was not measured has neither.
+        cpu_time_milliseconds: '0',
+        _cpu_time_milliseconds: 'cpu_time_milliseconds',
+        memory_peak_bytes: '412876800',
+        _memory_peak_bytes: 'memory_peak_bytes',
+        query_totals: [
+          { kind: 'SELECT', count: '311', milliseconds: 15_500.5, rows: '1204', _rows: 'rows' },
+          { kind: 'CREATE', count: '1', milliseconds: 299.5 },
+        ],
       },
     };
     const second = {
@@ -583,6 +598,10 @@ describe('proto wire: run.proto', () => {
         end_recorded_at: null,
         pod_name: '',
         machine_name: '',
+        main_container_started_at: null,
+        code_started_at: null,
+        runtime_exited_at: null,
+        query_totals: [],
       },
     };
     const resp = method.responseDeserialize(method.responseSerialize({

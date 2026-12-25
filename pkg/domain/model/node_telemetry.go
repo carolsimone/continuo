@@ -15,14 +15,18 @@ type NodeTelemetry struct {
 	// RuntimeStart, WarehouseTime and RuntimeWork are the split. RuntimeWork is
 	// missing alone when the node's code never started.
 	RuntimeStart, WarehouseTime, RuntimeWork *time.Duration
-	// QueryTotals count every query of the attempt, one entry for each kind.
+	// QueryTotals count the attempt's queries that ended, as its pod told them, one
+	// entry for each kind.
 	QueryTotals []QueryTotals
-	// Queries is the attempt's query list, in the order the queries were sent. An
-	// attempt that sent more queries than its exit record carries has its slowest
-	// ones here, and QueryTotals say how many there were. It is empty beside
-	// QueryTotals when a restart of the worker may have lost some of the queries.
+	// Queries is the attempt's query list: the queries QueryTotals count, in the
+	// order they were sent, or the slowest of them when they are more than the exit
+	// record carries. It is empty beside QueryTotals when a restart of the worker may
+	// have lost some of them, and in a report that tells the attempt's end again.
 	Queries []ListedQuery
 }
+
+// HasBreakdown reports whether t tells how the time of the runtime splits up.
+func (t NodeTelemetry) HasBreakdown() bool { return t.RuntimeStart != nil && t.WarehouseTime != nil }
 
 // QueryTotals are all the queries of one kind, added up.
 type QueryTotals struct {

@@ -10,7 +10,13 @@ import {
 // whole time of the longest attempt beside it.
 export function AttemptTime({ attempt, longest }: { attempt: TaskAttempt; longest: number }) {
   const { telemetry } = attempt;
-  return <Time attempts={[attempt]} longest={longest} partsOf={() => (telemetry ? stageParts(telemetry) : [])} />;
+  return (
+    <Time
+      attempts={[attempt]}
+      longest={longest}
+      partsOf={() => (telemetry ? stageParts(telemetry, isLiveAttempt(attempt)) : [])}
+    />
+  );
 }
 
 // TaskTime is a task's Time cell: the time of all its attempts added up, and a bar

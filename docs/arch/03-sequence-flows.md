@@ -194,6 +194,7 @@ Step by step:
 4. `run-controller` consumes it on `run-controller-task-status-updated`, deduplicated on the message id and the carried `outbox_entry_id`.
 5. In one transaction `AttemptReportHandler` locks the run row, then the task row, then the attempt row.
    The report ranks higher than `running`, so the attempt becomes `succeeded` with the report's facts and no next check; it names the task's current attempt, so the task becomes `succeeded` and counts terminal.
+   What the node telemetry of the attempt adds up to is stored with it, and its query list in `attempt_queries` ("The stages of an attempt" and "The query list of an attempt" in `components/run-controller.md`).
 6. On a run whose `planned_at` is set, `TaskGraph.ReadyCandidates` reads the tasks that read this node directly over the run's release edges; each whose every in-run upstream has succeeded is ready.
    On a run that writes its nodes each ready task first claims its node's write lease (`TakeLeases`), and one that gets none stays `pending` and waits for the lease waker (Flow 9a).
    Each other ready task is made `dispatched` by `MarkDispatched`, gets its attempt 0 (`dispatched`, first check in 5 minutes) and one `task.dispatch:v1` row.

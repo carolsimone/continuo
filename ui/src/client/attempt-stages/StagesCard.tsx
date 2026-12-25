@@ -2,8 +2,8 @@ import { isLiveAttempt } from '../detail-page-helpers';
 import type { StageTime, TaskAttempt } from '../types';
 import SystemsLegend from './SystemsLegend';
 import {
-  axisTicks, formatMilliseconds, percent, splitTime, stageLabel, stagesOnAxis, stageText, stageTimeText, systemOf,
-  wholeTimeText, withNoBreakdownMark, type Stretch,
+  axisTicks, formatMilliseconds, percent, splitTime, stageLabel, stageName, stagesOnAxis, stageText, stageTimeText,
+  systemOf, wholeTimeText, type Stretch,
 } from './stages';
 
 // StagesCard lists the stages of one attempt in the order they happened, each with
@@ -56,12 +56,12 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait }: {
               className={`stage-row${s.state === 'current' ? ' stage-row--current' : ''}`}
               aria-current={s.state === 'current' ? 'step' : undefined}
             >
-              <span className="stage-row__name">{withNoBreakdownMark(stageLabel(s.stage))}</span>
+              <span className="stage-row__name">{stageName(s, live)}</span>
               <span className="stage-row__time">{stageTimeText(s)}</span>
               <span className="stage-row__track" style={{ backgroundSize: `${percent(step, whole)} 100%` }}>
                 {s.stage === 'continuo_lease_wait' && s.milliseconds === null
                   ? 'not recorded, so the whole time leaves it out'
-                  : <StageOnAxis stage={s} place={places[i]} whole={whole} />}
+                  : <StageOnAxis stage={s} place={places[i]} whole={whole} live={live} />}
               </span>
             </li>
           ))}
@@ -84,14 +84,19 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait }: {
 
 // StageOnAxis is a stage's bar, where it lies in the whole time. The bar of an unknown
 // stage is hollow: the stage lies somewhere in it.
-function StageOnAxis({ stage: s, place, whole }: { stage: StageTime; place: Stretch | null; whole: number }) {
+function StageOnAxis({ stage: s, place, whole, live }: {
+  stage: StageTime;
+  place: Stretch | null;
+  whole: number;
+  live: boolean;
+}) {
   if (!place) return null;
   const colour = s.milliseconds === null ? 'unknown' : systemOf(s.stage).toLowerCase();
   return (
     <span
       className={`stage-row__bar stage-part--${colour}${s.state === 'current' ? ' stage-part--current' : ''}`}
       style={{ marginLeft: percent(place.start, whole), width: percent(place.length, whole) }}
-      title={stageText(s)}
+      title={stageText(s, live)}
     />
   );
 }

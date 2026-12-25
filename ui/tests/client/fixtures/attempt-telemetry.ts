@@ -20,8 +20,15 @@ export function anAttempt(over: Partial<TaskAttempt> = {}): TaskAttempt {
 export const EVERY_STAGE_KNOWN: AttemptTelemetry = {
   stages: [
     ended('continuo_lease_wait', 1_500), ended('continuo_wait', 120), ended('kubernetes_wait', 400),
-    ended('kubernetes_start', 2_980), ended('runtime', 42_000), ended('continuo_end', 1_300),
+    ended('kubernetes_start', 2_980), ended('runtime_start', 3_100), ended('warehouse_time', 35_600),
+    ended('runtime_work', 3_300), ended('continuo_end', 1_300),
   ],
+  whole_milliseconds: 48_300, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+};
+
+// The same attempt when nobody told how its runtime splits.
+export const NO_BREAKDOWN: AttemptTelemetry = {
+  stages: [...EVERY_STAGE_KNOWN.stages.slice(0, 4), ended('runtime', 42_000), ended('continuo_end', 1_300)],
   whole_milliseconds: 48_300, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
 };
 
@@ -49,6 +56,25 @@ export const IN_KUBERNETES_START: AttemptTelemetry = {
     { stage: 'kubernetes_start', state: 'current', milliseconds: 7_000 },
   ],
   whole_milliseconds: 9_000, pod_name: 'orders-t1-r1-b9q4z', machine_name: 'machine-2',
+};
+
+// A second attempt whose runtime goes on.
+export const IN_RUNTIME: AttemptTelemetry = {
+  stages: [
+    ended('continuo_wait', 90), ended('kubernetes_wait', 1_910), ended('kubernetes_start', 7_000),
+    { stage: 'runtime', state: 'current', milliseconds: 12_000 },
+  ],
+  whole_milliseconds: 21_000, pod_name: 'orders-t1-r1-b9q4z', machine_name: 'machine-2',
+};
+
+// A second attempt whose runtime has exited and whose end continuo has not recorded yet, as
+// while the worker saves its log. How the time of the runtime splits comes with that end.
+export const IN_CONTINUO_END: AttemptTelemetry = {
+  stages: [
+    ended('continuo_wait', 90), ended('kubernetes_wait', 1_910), ended('kubernetes_start', 7_000), ended('runtime', 42_000),
+    { stage: 'continuo_end', state: 'current', milliseconds: 4_000 },
+  ],
+  whole_milliseconds: 55_000, pod_name: 'orders-t1-r1-b9q4z', machine_name: 'machine-2',
 };
 
 // An attempt whose machine was lost, so nobody saw when its main container ended.

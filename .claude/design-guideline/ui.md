@@ -1280,7 +1280,7 @@ the node page:
   <td colSpan={8}>
     <div className="run-attempts">
       <table className="nodes-table run-attempts__table">
-        {/* # · Status · Class · reason · Time · continuo · Kubernetes · runtime (no breakdown) · Log */}
+        {/* # · Status · Class · reason · Time · continuo · Kubernetes · runtime · Log */}
         <tr className="attempt-row attempt-row--open nodes-row--no-border" onClick={toggle}>
           <td className="nodes-attempt">
             <RowToggle label="Stages of attempt 2" isOpen onToggle={toggle}>2</RowToggle>
@@ -1312,7 +1312,7 @@ Rules:
   page it sits before the time the run was created, and in the block before the
   attempt's number.
 - The inner columns are `#`, `Status`, `Class · reason`, `Time`, one per
-  system (`continuo`, `Kubernetes`, `runtime (no breakdown)`) and `Log`. `#`
+  system (`continuo`, `Kubernetes`, `runtime`) and `Log`. `#`
   is the 1-based attempt number; `Class · reason` joins the failure class and
   reason (`.nodes-reason`, either alone when only one is known, `.nodes-dash`
   when neither is); `Time` and the systems say where the attempt's time went
@@ -1758,10 +1758,10 @@ attempt out; the ui adds them up and draws them, and derives none.
 <div className="time-cell">
   <div className="time-cell__track">
     <div className="stage-bar" role="img" style={{ width: '64%' }}
-         aria-label="continuo 2.920s; Kubernetes 3.380s; runtime (no breakdown) 42.000s">
+         aria-label="continuo 2.920s; Kubernetes 3.380s; runtime 42.000s">
       <span className="stage-part stage-part--continuo" style={{ flexGrow: 2920 }} title="continuo 2.920s" />
       <span className="stage-part stage-part--kubernetes" style={{ flexGrow: 3380 }} title="Kubernetes 3.380s" />
-      <span className="stage-part stage-part--runtime" style={{ flexGrow: 42000 }} title="runtime (no breakdown) 42.000s" />
+      <span className="stage-part stage-part--runtime" style={{ flexGrow: 42000 }} title="runtime 42.000s" />
     </div>
   </div>
   <div className="time-cell__text"><b>48.300s</b> · 2 attempts</div>
@@ -1795,9 +1795,13 @@ Rules:
 - **A time is written to the millisecond** (`formatMilliseconds`: `850ms`,
   `41.027s`, `1m 22.310s`) in tabular figures, always beside its bar. Where the
   column is narrow, the words go under the bar, in every row alike.
-- **The runtime is `runtime (no breakdown)`** wherever its time stands, known or
-  not (`withNoBreakdownMark`): the legend, its column's head, its line on the
-  Stages card and its part's hover text.
+- **The runtime is one system and three stages**: `runtime start`,
+  `warehouse time` and `runtime work`, in the runtime's colour. An attempt that
+  goes on has one stage `runtime` in their place, because its split comes with
+  its end. An attempt that ended without a split has it too, and there the stage
+  reads `runtime (no breakdown)`, known or not (`stageName`): its line on the
+  Stages card and its part's hover text. The system, in the legend and at the
+  head of its column, never has the mark.
 - **Unknown never looks like zero.** A stage of unknown length reads `unknown` and
   is hollow, as a pending node is; a system or a whole time that leaves one out
   reads `+ unknown`. `0ms` is a number like any other, and `—`

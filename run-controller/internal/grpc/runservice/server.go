@@ -29,6 +29,8 @@ type Reads struct {
 	Runs *runreads.RunDetails
 	// Attempts serves ListRunAttempts.
 	Attempts *runreads.Attempts
+	// Queries serves ListAttemptQueries.
+	Queries *runreads.QueryLists
 	// Nodes serves ListNodeTasks, ListNodes, ListNodeNames and
 	// ListNodeProjects.
 	Nodes *runreads.Nodes

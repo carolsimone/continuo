@@ -33,7 +33,8 @@ type TaskCollection interface {
 	// LoadAttempt returns attempt number attempt of the task, locking its row
 	// FOR UPDATE so concurrent writers of that attempt serialize. The second
 	// return is false when the task has no such attempt; err is non-nil only
-	// for genuine I/O failures. A caller that also locks the task row
+	// for genuine I/O failures. It leaves the attempt's query list out, which
+	// nothing decides from. A caller that also locks the task row
 	// (LoadAttemptState) takes that lock first.
 	LoadAttempt(ctx context.Context, taskID uuid.UUID, attempt int32) (Attempt, bool, error)
 
@@ -45,7 +46,9 @@ type TaskCollection interface {
 	// after savedAt when that is set, unchanged when it is not, and cleared
 	// once the attempt is final. Of its node telemetry a save replaces what
 	// reports told, never when its task was ready; an attempt stored without
-	// any stays without, and one saved without any keeps what is stored.
+	// any stays without, and one saved without any keeps what is stored. The
+	// first query list an attempt is saved with is stored beside it at savedAt,
+	// and stays as it is.
 	SaveAttempt(ctx context.Context, a Attempt, savedAt time.Time) error
 
 	// FailureReasons returns the failure reason of every failed attempt of

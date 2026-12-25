@@ -127,3 +127,11 @@ func TestCheckSchema_RequiresTheAttemptTelemetryColumns(t *testing.T) {
 		}
 	}
 }
+
+// run-controller refuses to start until the table of the attempts' query lists
+// exists, since the report of an attempt's end writes it.
+func TestCheckSchema_RequiresTheQueryListsTable(t *testing.T) {
+	if !slices.Contains(RequiredColumns, "attempt_queries.list_index") {
+		t.Error("RequiredColumns lacks attempt_queries.list_index")
+	}
+}

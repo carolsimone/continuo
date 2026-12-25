@@ -996,6 +996,19 @@ runs:
   taskMaxRetries: 2
   taskTimeoutHours: 24
 
+# How long run-controller keeps the query list of each attempt of a node: which
+# queries the node's runtime sent, with their kind, table, time and rows, never
+# their text. `queryListDays` is a whole number of days from 1 to 36500 (100
+# years), counted from the attempt's end. run-controller's retention sweeper
+# deletes an older list; the attempt keeps its other numbers and the totals of
+# its queries per kind. The message that brought a list to run-controller is a
+# copy of it, which stays in run-controller's database for at least 30 days, also
+# with a lower value here. The value reaches run-controller through the shared
+# ConfigMap as NODE_TELEMETRY_QUERY_LIST_DAYS; one outside this rule fails the
+# install, and run-controller refuses to start on it.
+nodeTelemetry:
+  queryListDays: 90
+
 # catalog's backup. On `schedule`, catalog backs up each tenant's whole graph
 # (nodes and relationships, including the code-version history and the
 # remediation case base that nothing else holds) as one gzipped JSON-lines file

@@ -150,7 +150,7 @@ type uiAttempt struct {
 // verifyAttemptStages asserts that the ui's HTTP API tells where the time of a
 // succeeded single-node run's one attempt went, in both of its reads: the run's
 // attempts, which the run page shows, and the node's history, which the node page
-// shows. The six stages of a task's first attempt have all ended, each with a known
+// shows. The eight stages of a task's first attempt have all ended, each with a known
 // time, and add up to the attempt's whole time. The attempt names its pod and the
 // machine the pod ran on, as Kubernetes does. nodePath is the run's node as
 // "<project>/<schema>/<table>".
@@ -175,7 +175,8 @@ func verifyAttemptStages(t *testing.T, ctx context.Context, clients *testClients
 	assert.Equal(t, []model.AttemptStage{
 		model.AttemptStageContinuoLeaseWait, model.AttemptStageContinuoWait,
 		model.AttemptStageKubernetesWait, model.AttemptStageKubernetesStart,
-		model.AttemptStageRuntime, model.AttemptStageContinuoEnd,
+		model.AttemptStageRuntimeStart, model.AttemptStageWarehouseTime, model.AttemptStageRuntimeWork,
+		model.AttemptStageContinuoEnd,
 	}, stages, "the stages of a first attempt, in the order they happen")
 	assert.Positive(t, telemetry.WholeMilliseconds, "the attempt took time")
 	assert.Equal(t, telemetry.WholeMilliseconds, sum, "the stages add up to the attempt's whole time")

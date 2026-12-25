@@ -361,7 +361,7 @@ The stage from the start of an attempt's main container until the node's code st
 _Avoid_: preparation, setup (`mask-setup` is an init step), compile (a Python node compiles nothing)
 
 **Warehouse time**:
-The stage in which an attempt waits for the warehouse, before or after the node's code starts: from sending each query until its answer is back, as the node's runtime measures it, added up over the queries. The runtime's own queries count too, such as dbt's before the model starts.
+The stage in which an attempt waits for the warehouse, before or after the node's code starts: from sending each query until its answer is back, as the node's runtime measures it. Time in which several queries wait counts once. The runtime's own queries count too, such as dbt's before the model starts.
 _Avoid_: query time, execution time (execution is avoided for an attempt), SQL time
 
 **Runtime work**:
@@ -379,6 +379,10 @@ _Avoid_: total time, run time, compute time
 **Node telemetry**:
 What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' kinds, tables, times and rows, and its pod's CPU and memory. Part of it comes from inside the pod, and the worker adds what it sees in Kubernetes. It is the tenant's data.
 _Avoid_: node metrics (continuo's metrics are continuo telemetry), attempt metrics, node trace
+
+**Query list**:
+The queries one attempt sent to the warehouse, one entry per query: its kind (its first SQL keyword), its table when known, when it was sent, its time and its rows, and never its text. When the attempt sent many, it holds only the slowest, at most 300. The last queries of an attempt that was killed or stopped can be missing. continuo deletes it after 90 days, or the number of days an admin sets, and keeps the rest of the attempt's node telemetry.
+_Avoid_: query log, query history, SQL log
 
 **Node telemetry export**:
 The worker's copy of node telemetry, sent as OpenTelemetry spans to an address the tenant sets, so that the tenant's own tools receive it. It is off until the tenant sets the address.

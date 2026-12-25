@@ -115,9 +115,9 @@ describe('RunProgressHeader — node time', () => {
       anAttempt({ task_id: 't1', telemetry: EVERY_STAGE_KNOWN }), anAttempt({ task_id: 't2', telemetry: EVERY_STAGE_KNOWN }),
     ]);
     expect(shown.what).toBe('Run length 1m 10.500s · node time 1m 36.600s');
-    expect(shown.systems).toEqual(['continuo 5.840s', 'Kubernetes 6.760s', 'runtime (no breakdown) 1m 24.000s']);
+    expect(shown.systems).toEqual(['continuo 5.840s', 'Kubernetes 6.760s', 'runtime 1m 24.000s']);
     expect(screen.getByRole('img').getAttribute('aria-label'))
-      .toBe('continuo 5.840s; Kubernetes 6.760s; runtime (no breakdown) 1m 24.000s');
+      .toBe('continuo 5.840s; Kubernetes 6.760s; runtime 1m 24.000s');
     // Two nodes at once take longer together than the run did.
     expect(screen.getByText(/nodes run in parallel, so it can be longer than the run/i)).toBeInTheDocument();
   });
@@ -136,13 +136,13 @@ describe('RunProgressHeader — node time', () => {
   it('says what of the node time is unknown', () => {
     expect(nodeTime(ended, [anAttempt({ telemetry: CONTINUO_LEASE_WAIT_UNKNOWN })])).toEqual({
       what: 'Run length 1m 10.500s · node time 46.800s + unknown',
-      systems: ['continuo 1.420s + unknown', 'Kubernetes 3.380s', 'runtime (no breakdown) 42.000s', 'unknown'],
+      systems: ['continuo 1.420s + unknown', 'Kubernetes 3.380s', 'runtime 42.000s', 'unknown'],
     });
   });
 
   it('gives the time that went to stages of unknown length', () => {
     expect(nodeTime(ended, [anAttempt({ telemetry: NOTHING_KEPT })]).systems).toEqual([
-      'continuo 1.300s + unknown', 'Kubernetes unknown', 'runtime (no breakdown) 42.000s', 'unknown 5.000s',
+      'continuo 1.300s + unknown', 'Kubernetes unknown', 'runtime 42.000s', 'unknown 5.000s',
     ]);
   });
 

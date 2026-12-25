@@ -1560,7 +1560,7 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     renderPage();
     const row = await rowOf('Cron run');
     expect(screen.getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
-      'Run created', 'Kind', 'Status', 'Attempt', 'Time', 'continuo', 'Kubernetes', 'runtime (no breakdown)',
+      'Run created', 'Kind', 'Status', 'Attempt', 'Time', 'continuo', 'Kubernetes', 'runtime',
       'Image tag', 'Logs',
     ]);
     expect(cellsOf(row).slice(1))
@@ -1659,7 +1659,7 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     expect(cellsOf(await rowOf('Cron run')).slice(4, 8))
       .toEqual(['46.800s + unknown', '1.420s + unknown', '3.380s', '42.000s']);
     expect(Array.from(container.querySelectorAll('.systems-legend .system-name'), (name) => name.textContent))
-      .toEqual(['continuo', 'Kubernetes', 'runtime (no breakdown)', 'unknown']);
+      .toEqual(['continuo', 'Kubernetes', 'runtime', 'unknown']);
   });
 
   it('shows no time, no legend and nothing to open for a task without attempts', async () => {

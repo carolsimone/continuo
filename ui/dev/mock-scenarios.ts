@@ -198,17 +198,23 @@ function downstreamOf(start: string, edges: GraphEdge[]): Set<string> {
 }
 
 // How long an attempt of a node spends in each stage, in milliseconds. It stays the
-// same for a node: its runtime takes between 20 and 140 seconds, and one node in nine
-// waits for its lease.
+// same for a node: its runtime takes between 20 and 140 seconds, split into its start,
+// its queries and its work, and one node in nine waits for its lease.
 function stageLengths(nodeId: string): Record<AttemptStage, number> {
   let h = 0;
   for (const c of nodeId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const runtime = 20_000 + (h % 120_000);
+  const runtimeStart = 2_500 + (h % 4_000);
+  const warehouseTime = Math.floor((runtime - runtimeStart) * 0.8);
   return {
     continuo_lease_wait: h % 9 === 0 ? 12_000 + (h % 1_000) : 0,
     continuo_wait: 80 + (h % 90),
     kubernetes_wait: 300 + (h % 900),
     kubernetes_start: 2_000 + (h % 3_000),
-    runtime: 20_000 + (h % 120_000),
+    runtime_start: runtimeStart,
+    warehouse_time: warehouseTime,
+    runtime_work: runtime - runtimeStart - warehouseTime,
+    runtime,
     continuo_end: 600 + (h % 900),
   };
 }
@@ -233,11 +239,19 @@ const NOTHING_KEPT = {
   milliseconds: 4_900,
 };
 
+// The stages of a runtime that is split. The split comes with the end of an attempt:
+// the runtime of one that goes on, or of which not every stage is known, is one stage.
+const SPLIT_RUNTIME: AttemptStage[] = ['runtime_start', 'warehouse_time', 'runtime_work'];
+
 // buildAttempt gives one attempt of a node its times: readyAt is when its task was
 // ready to be dispatched, or, for a later attempt, when the one before it ended.
 function buildAttempt(nodeId: string, attempt: number, readyAt: number, now: number, how: AttemptCase): MockAttempt {
   const lengths = stageLengths(nodeId);
-  const own = ATTEMPT_STAGES.filter((stage) => stage !== 'continuo_lease_wait' || attempt === 0);
+  const runtime = how.current || how.unknown ? (['runtime'] as AttemptStage[]) : SPLIT_RUNTIME;
+  const own = ATTEMPT_STAGES.filter((stage) => {
+    if (stage === 'continuo_lease_wait') return attempt === 0;
+    return runtime.includes(stage) || !(stage === 'runtime' || SPLIT_RUNTIME.includes(stage));
+  });
   const reached = how.current ? own.slice(0, own.indexOf(how.current) + 1) : own;
   const unknown = (stage: AttemptStage) => how.unknown?.stages.includes(stage) ?? false;
   const lengthOf = (stage: AttemptStage) => (unknown(stage) ? 0 : lengths[stage]);
@@ -249,8 +263,8 @@ function buildAttempt(nodeId: string, attempt: number, readyAt: number, now: num
     if (stage === how.current) return { stage, state: 'current' as const, milliseconds: now - until(stage) };
     return { stage, state: 'ended' as const, milliseconds: lengths[stage] };
   });
-  const ran = reached.includes('runtime');
-  const ended = ran && !how.current && !unknown('runtime');
+  const ran = reached.includes(runtime[0]);
+  const ended = ran && !how.current && !unknown(runtime[0]);
   // run-controller names a pod once it has a machine.
   const hasMachine = reached.includes('kubernetes_start') && !unknown('kubernetes_wait');
   return {
@@ -259,7 +273,7 @@ function buildAttempt(nodeId: string, attempt: number, readyAt: number, now: num
     failure_class: how.failure?.class ?? '',
     failure_reason: how.failure?.reason ?? '',
     dispatched_at: new Date(readyAt + (attempt === 0 ? lengthOf('continuo_lease_wait') : 0)),
-    started_at: ran ? new Date(until('runtime')) : null,
+    started_at: ran ? new Date(until(runtime[0])) : null,
     finished_at: ended ? new Date(until('continuo_end')) : null,
     error_message: how.failure?.message ?? '',
     telemetry: {

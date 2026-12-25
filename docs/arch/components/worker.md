@@ -623,7 +623,7 @@ None was lost when a send after the restart lists as many queries as its totals 
 The split, the totals and the queries are missing too when the telemetry process found nothing it can read them from, such as with dbt v2.
 Without a split the record does not say when the node's code started either (`Record.Measured`), since that moment divides a time whose parts nobody knows.
 The query list has the slowest 300 queries at most, and the slowest that fit 16 KiB of the record (`attempt.MaxQueryListBytes`), in the order the node sent them: 300 queries that name no table, as dbt's do not, fit, and about 250 whose tables have names of 20 characters.
-The totals count every query, on the list or not.
+The totals count the queries that are not on the list too.
 On the Job the part is JSON inside the record, each query a list of seven values (`adapters/k8sjobs/record_telemetry.go`); when a restarted worker cannot read the part, it leaves the part out and sends the rest of the record.
 Nothing that happens to an attempt's node telemetry changes how the attempt ends, keeps its record from being sealed or keeps its Job.
 

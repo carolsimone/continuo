@@ -21,14 +21,15 @@ import (
 // resolved relation, a release's bootstrap flag, a task's plan reason, seed
 // dependents check and rebuild seed, an attempt's dependents check findings, the
 // timeout each attempt stores at its dispatch, the view_outages table, and the
-// attempt_telemetry table, what an attempt keeps of its node telemetry. A
-// migration applies whole, so a column also stands for what else its migration
-// adds: task_attempts.stop_requested_at for the cancelling, stopping and stopped
-// statuses, the node lease columns for node_leases' release trigger and the
-// values tasks.wait_reason accepts, the tenant columns for the keys that
+// attempt_telemetry and attempt_queries tables, what an attempt keeps of its node
+// telemetry. A migration applies whole, so a column also stands for what else its
+// migration adds: task_attempts.stop_requested_at for the cancelling, stopping
+// and stopped statuses, the node lease columns for node_leases' release trigger
+// and the values tasks.wait_reason accepts, the tenant columns for the keys that
 // lead with tenant_id, command_requests.request_id for the command requests
-// table, and runs.scheduled_for for the index that allows one run per
-// schedule slot.
+// table, runs.scheduled_for for the index that allows one run per schedule slot,
+// and attempt_queries.list_index for the rest of that table and for the columns of
+// attempt_telemetry that hold what the attempt's pod told.
 var RequiredColumns = []string{"task_attempts.attempt", "tasks.attempt", "topology_nodes.timeout_seconds",
 	"runs.failure_reason", "task_attempts.stop_requested_at",
 	"node_leases.node_key", "tasks.wait_reason", "tasks.lease_wait_since",
@@ -45,7 +46,7 @@ var RequiredColumns = []string{"task_attempts.attempt", "tasks.attempt", "topolo
 	"view_outages.tenant_id", "view_outages.node_key", "view_outages.state", "view_outages.since",
 	"view_outages.seed_key", "view_outages.run_id",
 	"attempt_telemetry.task_ready_at", "attempt_telemetry.job_created_at", "attempt_telemetry.pod_has_machine_at",
-	"attempt_telemetry.pod_name", "attempt_telemetry.machine_name"}
+	"attempt_telemetry.pod_name", "attempt_telemetry.machine_name", "attempt_queries.list_index"}
 
 // ErrSchemaNotReady reports a run-controller database that lacks a column the running
 // code reads.

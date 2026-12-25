@@ -4,6 +4,7 @@
 package stages
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -23,9 +24,11 @@ type Moments struct {
 	// keeps none, so nothing is known of its lease wait, its Job or its pod.
 	Telemetry *run.AttemptTelemetry
 	// StartedAt and FinishedAt are when the attempt's main container started and
-	// ended. A FinishedAt with no StartedAt before it does not count: it is the
-	// end of an init step when the main container never started, and no time at
-	// all when Kubernetes could not tell when the container ended.
+	// ended, as Kubernetes tells it in whole seconds; the pod's own moments in
+	// Telemetry come before them. A FinishedAt with no StartedAt before it does
+	// not count: it is the end of an init step when the main container never
+	// started, and no time at all when Kubernetes could not tell when the
+	// container ended.
 	StartedAt  *time.Time
 	FinishedAt *time.Time
 	// Status is the attempt's status, EndRecordedAt when run-controller recorded
@@ -63,18 +66,31 @@ type point struct {
 // The moments come from several clocks, one of them in whole seconds. A moment
 // earlier than the one before it counts as that one, and every moment as a whole
 // number of milliseconds: so no stage is below zero, and the stages add up to the
-// whole time to the millisecond when none is unknown.
+// whole time to the millisecond when none is unknown. A moment later than the
+// attempt's end, or than now while it goes on, counts as that end or as now.
+// run-controller stamps these two itself, as it does the first moment, so nothing
+// that others tell of the attempt changes its whole time.
 func Of(m Moments, now time.Time) (list []Stage, whole time.Duration) {
 	if m.DispatchedAt == nil {
 		return nil, 0
+	}
+	state, end := model.AttemptStageStateCurrent, &now
+	switch {
+	case m.Status.IsFinal() && m.EndRecordedAt == nil:
+		state, end = model.AttemptStageStateUnknown, nil
+	case m.Status.IsFinal():
+		state, end = model.AttemptStageStateEnded, m.EndRecordedAt
 	}
 	points := m.points()
 	list = make([]Stage, 0, len(points))
 
 	var first, latest time.Time
-	settle := func(t time.Time) time.Time {
-		if t = t.Truncate(time.Millisecond); t.After(latest) {
-			latest = t
+	settle := func(t *time.Time) time.Time {
+		if end != nil {
+			t = earlier(t, end)
+		}
+		if at := t.Truncate(time.Millisecond); at.After(latest) {
+			latest = at
 		}
 		return latest
 	}
@@ -83,7 +99,7 @@ func Of(m Moments, now time.Time) (list []Stage, whole time.Duration) {
 		if p.at == nil {
 			continue
 		}
-		at := settle(*p.at)
+		at := settle(p.at)
 		if last < 0 {
 			first = at
 		}
@@ -98,14 +114,10 @@ func Of(m Moments, now time.Time) (list []Stage, whole time.Duration) {
 		list = append(list, s)
 	}
 
-	state, end := model.AttemptStageStateCurrent, now
-	switch {
-	case m.Status.IsFinal() && m.EndRecordedAt == nil:
-		state, end = model.AttemptStageStateUnknown, latest
-	case m.Status.IsFinal():
-		state, end = model.AttemptStageStateEnded, *m.EndRecordedAt
+	over := latest
+	if end != nil {
+		over = settle(end)
 	}
-	end = settle(end)
 	since, furthest := *points[last].at, m.furthest(points[last].starts)
 	if furthest != points[last].starts {
 		state = model.AttemptStageStateUnknown
@@ -113,14 +125,14 @@ func Of(m Moments, now time.Time) (list []Stage, whole time.Duration) {
 	for _, p := range points[last:] {
 		s := Stage{Name: p.starts, State: state}
 		if state != model.AttemptStageStateUnknown {
-			s.Length = end.Sub(since)
+			s.Length = over.Sub(since)
 		}
 		list = append(list, s)
 		if p.starts == furthest {
 			break
 		}
 	}
-	return list, end.Sub(first)
+	return list, over.Sub(first)
 }
 
 // unseenEnds are the failure reasons of an attempt whose end nobody saw: its
@@ -134,20 +146,26 @@ var unseenEnds = []model.FailureReason{
 // stage after its last known moment. It is after itself unless a moment can have
 // happened that nobody told:
 //   - the end of the main container of an attempt that has ended, when that
-//     container ran, as its start was told or the attempt succeeded, or can have
-//     run, as nobody saw how the attempt ended;
+//     container ran (ran), or can have run, as nobody saw how the attempt ended;
 //   - any moment before the start of the main container, on an attempt that keeps
 //     no node telemetry.
 func (m Moments) furthest(after model.AttemptStage) model.AttemptStage {
-	ran := m.StartedAt != nil || m.Status == run.AttemptSucceeded
 	switch {
-	case m.Status.IsFinal() && (ran || slices.Contains(unseenEnds, m.FailureReason)):
+	case m.Status.IsFinal() && (m.ran() || slices.Contains(unseenEnds, m.FailureReason)):
 		return model.AttemptStageContinuoEnd
 	case m.Telemetry == nil && m.StartedAt == nil:
 		return model.AttemptStageKubernetesStart
 	default:
 		return after
 	}
+}
+
+// ran reports whether it is known that the attempt's main container ran:
+// Kubernetes or the pod told when it started, the pod told how its time splits up,
+// or the attempt succeeded.
+func (m Moments) ran() bool {
+	told := m.Telemetry != nil && (m.Telemetry.MainContainerStartedAt != nil || m.Telemetry.Measured.HasBreakdown())
+	return told || m.StartedAt != nil || m.Status == run.AttemptSucceeded
 }
 
 // points is the line of the attempt's life. It starts with the lease wait only
@@ -157,20 +175,85 @@ func (m Moments) points() []point {
 	if m.Telemetry != nil {
 		kept = *m.Telemetry
 	}
-	finished := m.FinishedAt
-	if m.StartedAt == nil || finished != nil && finished.Before(*m.StartedAt) {
-		finished = nil
-	}
-	line := []point{
+	line := append([]point{
 		{model.AttemptStageContinuoLeaseWait, kept.TaskReadyAt},
 		{model.AttemptStageContinuoWait, m.DispatchedAt},
 		{model.AttemptStageKubernetesWait, kept.JobCreatedAt},
 		{model.AttemptStageKubernetesStart, kept.PodHasMachineAt},
-		{model.AttemptStageRuntime, m.StartedAt},
-		{model.AttemptStageContinuoEnd, finished},
-	}
+	}, m.runtimePoints(kept)...)
 	if !m.First || (m.Telemetry != nil && kept.TaskReadyAt == nil) {
 		return line[1:]
 	}
 	return line
+}
+
+// runtimePoints is the line from the start of the main container to the start of
+// the continuo end. The pod's own moments, to the millisecond, come before the
+// ones Kubernetes tells.
+//
+// With the split of the runtime the line has its three stages, each as long as
+// the pod told. The split of a container that was killed stops before its end:
+// the time it does not cover is runtime work, or runtime start while the node's
+// code had not started. When nobody saw the end, only a runtime start that was
+// over by the pod's last words is known. Without the split the runtime is one
+// stage.
+func (m Moments) runtimePoints(kept run.AttemptTelemetry) []point {
+	started, exited := cmp.Or(kept.MainContainerStartedAt, m.StartedAt), kept.RuntimeExitedAt
+	if exited == nil && m.StartedAt != nil && m.FinishedAt != nil && !m.FinishedAt.Before(*m.StartedAt) {
+		exited = m.FinishedAt
+	}
+	split := kept.Measured
+	if !split.HasBreakdown() {
+		return []point{{model.AttemptStageRuntime, started}, {model.AttemptStageContinuoEnd, exited}}
+	}
+
+	codeStarted := split.RuntimeWork != nil
+	var queries, work *time.Time
+	switch {
+	case started == nil, exited == nil && !codeStarted:
+	case exited == nil:
+		queries = after(started, *split.RuntimeStart)
+	case codeStarted:
+		queries = after(started, *split.RuntimeStart)
+		work = after(queries, *split.WarehouseTime)
+		exited = m.runtimeEnd(exited, after(work, *split.RuntimeWork))
+		queries, work = earlier(queries, exited), earlier(work, exited)
+	default:
+		exited = m.runtimeEnd(exited, after(after(started, *split.RuntimeStart), *split.WarehouseTime))
+		queries = after(exited, -*split.WarehouseTime)
+	}
+	line := []point{{model.AttemptStageRuntimeStart, started}, {model.AttemptStageWarehouseTime, queries}}
+	if codeStarted || exited == nil {
+		line = append(line, point{model.AttemptStageRuntimeWork, work})
+	}
+	return append(line, point{model.AttemptStageContinuoEnd, exited})
+}
+
+// runtimeEnd is when the runtime exited, given that moment as it was told and the
+// moment its split ends: the later of the two, because Kubernetes tells it in whole
+// seconds and the pod on a clock that can drift from continuo's. But the runtime
+// never exited after the attempt's end was recorded, whatever the two say. When
+// that end is not known, nothing limits the split, and the told moment stands.
+func (m Moments) runtimeEnd(exited, split *time.Time) *time.Time {
+	if m.EndRecordedAt == nil {
+		return exited
+	}
+	if split.After(*exited) {
+		exited = split
+	}
+	return earlier(exited, m.EndRecordedAt)
+}
+
+// after is the moment d after t.
+func after(t *time.Time, d time.Duration) *time.Time {
+	at := t.Add(d)
+	return &at
+}
+
+// earlier is the first of two moments.
+func earlier(a, b *time.Time) *time.Time {
+	if a.After(*b) {
+		return b
+	}
+	return a
 }

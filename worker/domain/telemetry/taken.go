@@ -9,8 +9,8 @@ import (
 	"github.com/carolsimone/continuo/pkg/domain/model"
 )
 
-// MaxQueries is how many queries the query list of an attempt has at most. An
-// attempt that sent more keeps its slowest ones, and its totals count them all.
+// MaxQueries is how many queries the query list of an attempt has at most. When
+// there are more, it has the slowest, and the totals count them all.
 const MaxQueries = 300
 
 // SlowestWithin is the query list queries with only the slowest ones, whose

@@ -9,6 +9,7 @@ One sentence per line, so git merges edits to different sentences.
 - task lifecycle (`tasks`)
 - task attempts (`task_attempts`), one row per attempt of every task
 - what each attempt keeps of its node telemetry (`attempt_telemetry`), from which its stages, where its time went, are worked out when it is read (see "The stages of an attempt")
+- the query list of each attempt (`attempt_queries`): the queries its node's runtime sent, never their text, kept for a number of days the install sets (see "The query list of an attempt")
 - the crons of its schedules (`schedules`); a schedule is a schedule name, the first dbt tag of the live release's models
 - promoted topologies (`topology_releases`, `topology_nodes`, `topology_edges`) and the pointer to the live release (`live_release`)
 - the version of each node last loaded into the warehouse (`node_materializations`)
@@ -31,7 +32,8 @@ No other component writes to these tables directly.
 | `runs` | One row per schedule run, keyed `(tenant_id, run_id)`; owns status (`pending`, `running`, `cancelling`, `succeeded`, `failed`, `cancelled`, `skipped`; CHECK constraint); a run is planned once its `planned_at` is set; includes `total_task_count` and `terminal_task_count` columns, and `failure_reason` for a run that failed without a failed task |
 | `tasks` | One row per task within a run, keyed `(tenant_id, task_id)`; its status (`pending`, `dispatched`, `queued`, `running`, `stopping`, `succeeded`, `failed`, `cancelled`, `skipped`; CHECK constraint), `attempt` the number of the task's current attempt and `max_retries` its retry budget, and, while a pending task waits for a node's write lease, `wait_reason` and `lease_wait_since` |
 | `task_attempts` | One row per attempt of a task, keyed `(tenant_id, task_id, attempt)`, written by `run-controller` in the transaction that dispatches the attempt: the attempt's Kubernetes Job name, status, failure class and reason, times, exit code, error message, log key, run-results key, parse-cache state and when `run-controller` next asks about it. Deleted with its task (`ON DELETE CASCADE`). |
-| `attempt_telemetry` | What an attempt keeps of its node telemetry beside the times of its `task_attempts` row: one row per attempt `run-controller` dispatched, keyed `(tenant_id, task_id, attempt)`, written with the attempt's row: when its task was ready, when its Job was created, when its pod got a machine, and the names of the pod and the machine. An attempt 0 that a refusal stores has none. Deleted with its attempt (`ON DELETE CASCADE`). |
+| `attempt_telemetry` | What an attempt keeps of its node telemetry beside the times of its `task_attempts` row: one row per attempt `run-controller` dispatched, keyed `(tenant_id, task_id, attempt)`, written with the attempt's row: when its task was ready, when its Job was created, when its pod got a machine, the names of the pod and the machine, the moments its pod told, what its main container used, how the time of its runtime splits up, its queries added up per kind, and when its query list was stored. An attempt 0 that a refusal stores has none. Deleted with its attempt (`ON DELETE CASCADE`). |
+| `attempt_queries` | The query list of each attempt: one row per query, keyed `(tenant_id, task_id, attempt, list_index)`, written in the transaction that records the attempt's end and never changed. The retention sweeper deletes a list whole once it is older than `NODE_TELEMETRY_QUERY_LIST_DAYS`, and a list goes with its `attempt_telemetry` row (`ON DELETE CASCADE`). |
 | `schedules` | One row per schedule that has a cron, keyed `(tenant_id, name)`, where `name` is the schedule name (the `schedule_name` of the live release's models that carry it, and of the runs it fires): `cron` (five fields or a descriptor such as `@daily`), `timezone` (the IANA zone the cron is read in), `description` (empty when none was given), `paused`, `next_fire_at` (the instant of the next slot; NULL while paused or when the cron fires no more), `version` (1 when the row is created, raised by each operator edit; a fire leaves it; a `CHECK` keeps it at 1 or more), `updated_by` and `updated_at` (the latest edit). A schedule with no row runs only when someone starts it, and a new install has none. A statement-level `AFTER INSERT OR UPDATE OR DELETE` trigger, `schedules_changed`, sends `pg_notify('schedules')`, delivered when its transaction commits, which wakes the cron loop. Written by the schedule commands and by each fire of the cron loop (see "Schedules and the cron loop"). |
 | `topology_releases` | One row per `(tenant_id, release_id)` `run-controller` has loaded from the release's topology artifact: the highest `promotion_seq` the release was announced under, the artifact's `topology_uri` and `topology_sha256`, `loaded_at`, and `bootstrap` (`boolean` NOT NULL DEFAULT false: the promotion's `bootstrap`, true for a release promoted without validation; the seed reload rules flag a column change of such a release `unvalidated`) |
 | `topology_nodes` | The release's nodes other than dbt tests, keyed `(tenant_id, release_id, node_key)` where `node_key` is the lowercased `<schema>.<table>`. Carries `unique_id`, `project_name`, `schema_name`, `table_name`, `node_type`, `test_count` (NULL when unknown), `content_hash`, `seed_columns_hash` (a dbt seed's column fingerprint from the topology artifact, `''` when the artifact carries none and on every other node), `materialized` (`text` NOT NULL DEFAULT `''`: the node's dbt materialization from the artifact, such as `seed`, `view`, `materialized_view`, `table`, `incremental` or `ephemeral`; `''` on a node that carries none), `full_refresh` (`boolean` NULL: a dbt seed's `+full_refresh` setting, NULL when the seed leaves it unset and on every other node), `resolved_relation_id` (`text` NOT NULL DEFAULT `''`: the relation the node writes, `<schema>.<name>` with an alias applied, `''` when it is the node's own key), `image_tag`, `image_digest` (`text` NOT NULL DEFAULT `''`: the digest of the image, from the artifact, `''` when the release named none; every dispatch of a task of the node carries it), `secret_ref`, `schedule_name` and `timeout_seconds` (`integer` NULL, the task timeout the node's domain team declared in this release, NULL when it declared none). A versioned dbt model is one row per version: its `table_name` is `<name>.v<version>`, so its `node_key` is `<schema>.<name>.v<version>`. An `unknown-external` node (a table that nodes read and no node builds) is stored like any other: `node_type` `unknown-external`, `node_key` `<schema>.<table>`, an empty `project_name`, `content_hash`, `image_tag` and `schedule_name` and `test_count` 0, with an edge in `topology_edges` from it to each of its readers. A dormant node (a node of a type a release builds with an empty `schedule_name`, `topology.Node.IsDormant`) is stored like any node of its type, with `schedule_name` `''`. Written once with its release and never changed, so a run keeps the timeouts of the release it runs on. `idx_topology_nodes_schedule` on `(tenant_id, release_id, schedule_name)` serves the read of one schedule's nodes in a release. |
@@ -46,8 +48,8 @@ No other component writes to these tables directly.
 
 ### Tenants
 
-Every row of the run tables belongs to one tenant, and `tenant_id` leads every primary key, unique index and composite foreign key of `runs`, `tasks`, `task_attempts`, `attempt_telemetry`, `node_leases`, `schedules` and `command_requests`: a run is `(tenant_id, run_id)`, a task `(tenant_id, task_id)` and an attempt `(tenant_id, task_id, attempt)`.
-The foreign keys that tie a task to its run, an attempt or a node lease to its task, and what an attempt keeps of its node telemetry to the attempt include the tenant, so the database refuses a row whose tenant differs from its parent's.
+Every row of the run tables belongs to one tenant, and `tenant_id` leads every primary key, unique index and composite foreign key of `runs`, `tasks`, `task_attempts`, `attempt_telemetry`, `attempt_queries`, `node_leases`, `schedules` and `command_requests`: a run is `(tenant_id, run_id)`, a task `(tenant_id, task_id)` and an attempt `(tenant_id, task_id, attempt)`.
+The foreign keys that tie a task to its run, an attempt or a node lease to its task, what an attempt keeps of its node telemetry to the attempt, and its query list to that, include the tenant, so the database refuses a row whose tenant differs from its parent's.
 The column has no default: an insert names its tenant.
 A schedule has at most one active run per tenant, and the queue of tasks waiting for a node's write lease is kept per tenant.
 Task ids (`TaskIDFor(tenant, run, node)`) and a promote-seed run's id (`seeds.RunID(tenant, release_id, n)`) are derived from the tenant, so one release id promoted under two tenants plans two runs.
@@ -62,7 +64,7 @@ The tenant is chosen once, where work enters `run-controller`, and the data carr
 | `release.promoted:v1` | the event envelope's `tenant_id` |
 | `task.status.updated:v1` | the report envelope's `tenant_id`: the report finds its run by that tenant and its run id, so a report whose envelope names another tenant than the run's finds no run and is dead-lettered |
 
-The background loops (the cron loop, attempt reconcile, lease waker, seed reconcile, topology retention and the startup settle) read the rows of every tenant, each row naming its tenant, and act on each row under that row's tenant.
+The background loops (the cron loop, attempt reconcile, lease waker, seed reconcile, topology and query list retention and the startup settle) read the rows of every tenant, each row naming its tenant, and act on each row under that row's tenant.
 The seed reconcile makes one pass per `live_release` row.
 
 ### Postgres connection
@@ -86,7 +88,7 @@ The `TopologyArtifactReader` adapter in `run-controller/adapters/s3` implements 
 
 Two domain aggregates own the write-side logic for the run tables and `schedules`; the topology tables and `node_materializations` are written through repositories of their own (see "Promoted topologies and the live release" and "Seed Reconcile"):
 
-- **`run.Run`** (`run-controller/domain/aggregate/run`) — owns `runs`, its associated `tasks` rows and those tasks' `task_attempts` and `attempt_telemetry` rows (read and written through the `TaskCollection` port: `LoadAttemptState`, `LoadAttempt`, `SaveAttempt`, `FailureReasons`, `AddAttempts`, for a cancel `BeginStop` and `RequestStops`, and for the node write leases `TakeLeases`, `WaitForLeases`, `ReleaseLease` and `TakeLeaseForWaiter`; `UnitOfWork.TaskCollection(tenantID)` binds the collection to the tenant whose leases it takes).
+- **`run.Run`** (`run-controller/domain/aggregate/run`) — owns `runs`, its associated `tasks` rows and those tasks' `task_attempts`, `attempt_telemetry` and `attempt_queries` rows (read and written through the `TaskCollection` port: `LoadAttemptState`, `LoadAttempt`, `SaveAttempt`, `FailureReasons`, `AddAttempts`, for a cancel `BeginStop` and `RequestStops`, and for the node write leases `TakeLeases`, `WaitForLeases`, `ReleaseLease` and `TakeLeaseForWaiter`; `UnitOfWork.TaskCollection(tenantID)` binds the collection to the tenant whose leases it takes).
   Every run, task and attempt transition, the decision whether a failed attempt is followed by another, the finalization check and the `terminal_task_count`/`total_task_count` bookkeeping are encapsulated in `Run.Start`, `Run.RecordAttemptReport`, `Run.GrantLease`, `Run.FailStalled`, `Run.Cancel` and `Run.MarkDispatchTerminal`.
   The application layer loads and persists `Run` through the `repository.RunRepository` port (`run-controller/domain/repository`), implemented by `postgres.RunRepository`; every method names the tenant it reads or writes, and a loaded `Run` is saved under its own tenant.
   A run's tasks are inserted with one `COPY` (`TaskCollection.BulkCreate`), so a run of any size is one round trip; a task already stored fails the copy.
@@ -147,6 +149,10 @@ See "Attempt reconcile".
 The lease waker reads and deletes `node_leases` through `repository.LeaseRepository` (`run-controller/domain/repository`, adapter `postgres.LeaseRepository`, reached through `UnitOfWork.Leases()`): across every tenant, the oldest waiter of each free node whose run is `running`, among the waiters of the node's own tenant (`Grantable`; the stall check's `TaskCollection.GrantableWaits` picks a node's next waiter with the same ordering), the deletion of the leases whose holder task has ended (`RepairEnded`) and the count of tasks waiting for a lease (`CountWaiters`).
 A grant itself is made by `Run.GrantLease`.
 See "Lease waker".
+
+Old query lists are deleted through `repository.QueryListRepository` (`run-controller/domain/repository`, adapter `postgres.QueryListRepository`, reached through `UnitOfWork.QueryLists()`): the lists stored before an instant, across every tenant (`DeleteStoredBefore`).
+The same adapter reads the query list of one attempt for display, with the attempt's status and node telemetry (`repository.QueryListReader`).
+See "The query list of an attempt".
 
 Row carrier structs for Postgres (`RunRow`, `TaskRow` and the task-attempt row) live in `run-controller/adapters/postgres` — they are infrastructure types used for scanning database rows, not domain objects.
 
@@ -220,7 +226,7 @@ ui maps `NOT_FOUND`, `INVALID_ARGUMENT`, `FAILED_PRECONDITION`, `ALREADY_EXISTS`
 ### Startup schema check
 
 Right after it opens Postgres, and before it waits for Redis, settles runs or starts a consumer, `main` calls `handlers.CheckSchema` (`run-controller/service/handlers/schema_check.go`) with a `ports.SchemaColumns` adapter that reads `information_schema` for the connection's schema (`postgres.NewSchemaColumns`).
-The check requires the columns `task_attempts.attempt`, `tasks.attempt`, `topology_nodes.timeout_seconds`, `runs.failure_reason`, `task_attempts.stop_requested_at`, `node_leases.node_key`, `tasks.wait_reason`, `tasks.lease_wait_since`, `runs.tenant_id`, `tasks.tenant_id`, `task_attempts.tenant_id`, `command_requests.request_id`, every column of `schedules` (`tenant_id`, `name`, `cron`, `timezone`, `description`, `paused`, `next_fire_at`, `version`, `updated_by`, `updated_at`), `runs.scheduled_for`, `topology_nodes.seed_columns_hash`, `node_materializations.seed_columns_hash`, the seed reload columns (`topology_nodes.materialized`, `topology_nodes.full_refresh`, `topology_nodes.resolved_relation_id`, `topology_releases.bootstrap`, `tasks.plan_reason`, `tasks.dependents_check`, `tasks.rebuild_seed_key`, `tasks.overrides_full_refresh_setting`, `task_attempts.dependents_check_findings`), the timeout each attempt stores at its dispatch (`task_attempts.timeout_seconds`), every column of `view_outages` (`tenant_id`, `node_key`, `state`, `since`, `seed_key`, `run_id`) and what `attempt_telemetry` holds of an attempt (`task_ready_at`, `job_created_at`, `pod_has_machine_at`, `pod_name`, `machine_name`) to exist.
+The check requires the columns `task_attempts.attempt`, `tasks.attempt`, `topology_nodes.timeout_seconds`, `runs.failure_reason`, `task_attempts.stop_requested_at`, `node_leases.node_key`, `tasks.wait_reason`, `tasks.lease_wait_since`, `runs.tenant_id`, `tasks.tenant_id`, `task_attempts.tenant_id`, `command_requests.request_id`, every column of `schedules` (`tenant_id`, `name`, `cron`, `timezone`, `description`, `paused`, `next_fire_at`, `version`, `updated_by`, `updated_at`), `runs.scheduled_for`, `topology_nodes.seed_columns_hash`, `node_materializations.seed_columns_hash`, the seed reload columns (`topology_nodes.materialized`, `topology_nodes.full_refresh`, `topology_nodes.resolved_relation_id`, `topology_releases.bootstrap`, `tasks.plan_reason`, `tasks.dependents_check`, `tasks.rebuild_seed_key`, `tasks.overrides_full_refresh_setting`, `task_attempts.dependents_check_findings`), the timeout each attempt stores at its dispatch (`task_attempts.timeout_seconds`), every column of `view_outages` (`tenant_id`, `node_key`, `state`, `since`, `seed_key`, `run_id`), what `attempt_telemetry` holds of an attempt (`task_ready_at`, `job_created_at`, `pod_has_machine_at`, `pod_name`, `machine_name`) and `attempt_queries.list_index`, which stands for that table and for the columns of `attempt_telemetry` its migration adds, to exist.
 When any is missing, `run-controller` logs which and exits non-zero, so the pod restarts until the run-controller database migration (the chart's `db-init-migrate` Job) has applied them; a failure to read the schema also exits.
 
 ### Task defaults
@@ -355,11 +361,37 @@ Two replicas whose clocks differ ask about an attempt at most that difference ea
 | `task_ready_at` | `timestamptz` NULL | When the attempt's task was ready to be dispatched, on `run-controller`'s clock: when it began to wait for its node's write lease (`tasks.lease_wait_since`), or its dispatch when the lease was free. Written with the row and never changed. NULL when there was no lease to wait for: on a task that takes none, such as a test, and on every attempt after a task's first. |
 | `job_created_at`, `pod_has_machine_at` | `timestamptz` NULL | When the attempt's Job was created and when its pod got a machine, in continuo's server time, as execution-controller reported them. NULL until a report tells them. |
 | `pod_name`, `machine_name` | `text` NULL | The attempt's pod and the machine it runs on. NULL until a report tells them. |
+| `main_container_started_at`, `code_started_at`, `runtime_exited_at` | `timestamptz` NULL | When the attempt's main container started, when the node's runtime handed over to the node's code and when the runtime exited, as the attempt's pod told them, in continuo's server time. NULL until a report tells them, and for good when the pod did not. `task_attempts.started_at` and `finished_at` are the first and the end of the main container as Kubernetes tells them, in whole seconds. |
+| `runtime_start_seconds`, `warehouse_time_seconds`, `runtime_work_seconds` | `double precision` NULL | How the time of the node's runtime splits up, as the pod worked it out on its own clock. All three are NULL when nobody told the split ("no breakdown"), and `runtime_work_seconds` alone is NULL when the node's code never started. |
+| `cpu_time_seconds`, `memory_peak_bytes` | `double precision`, `bigint` NULL | The CPU time the main container used and the most memory it used at once. NULL when it was not measured. |
+| `query_totals` | `jsonb` NULL | The attempt's queries that ended, as its pod told them, added up per kind: a list of `kind`, `count`, `time_seconds` and, when the warehouse reported any, `rows`. NULL when there are none. It stays when the attempt's query list is deleted. |
+| `query_list_stored_at` | `timestamptz` NULL | When `run-controller` stored the attempt's query list, on its own clock, with the attempt's end. The age of the list counts from here. NULL when the attempt has no list. |
+| `query_list_deleted` | `boolean` NOT NULL DEFAULT false | True once the retention sweeper deleted the list. The partial index `idx_attempt_telemetry_query_list_age` on `query_list_stored_at` covers the rows whose list is there. |
 
 The statement that inserts attempts (`TaskCollection.AddAttempts`) inserts these rows too, and the statement that saves an attempt (`SaveAttempt`) writes one only when the report told something new of it.
-Each fact stays as the first report that told it (`AttemptTelemetry.with` in `run-controller/domain/aggregate/run`), and the pod's name, its machine and since when it has it are always of one pod: the first one told with a machine.
+Each moment and each name stays as the first report that told it (`AttemptTelemetry.with` in `run-controller/domain/aggregate/run`), and the pod's name, its machine and since when it has it are always of one pod: the first one told with a machine.
+The split, the numbers of the main container and the totals come with the report of the attempt's end (`node_telemetry`, see "Consumes: `task.status.updated:v1`").
 A report the attempt does not take, because it ranks lower or the attempt has ended, adds nothing here: each report carries everything known of the attempt when it was written, so a late one tells nothing the attempt does not hold.
-Nothing is decided from this table: it is read to show people where an attempt's time went.
+No run, task or attempt is decided from this table: it is read to show people where an attempt's time went, and to find the query lists that are old enough to delete.
+
+### Columns of `attempt_queries`
+
+One row per query of an attempt's query list: its queries that ended, as its pod told them, or at most the 300 slowest when they are more than the report of its end lists.
+
+| Column | Type | Purpose |
+|---|---|---|
+| `tenant_id`, `task_id`, `attempt`, `list_index` | `text`, `uuid`, `integer`, `integer` | The primary key; the first three are the foreign key to the attempt's `attempt_telemetry` row. `list_index` is the query's place in the list, from 1, in the order the queries were sent. |
+| `position` | `bigint` NOT NULL | The query's place among all the queries of the attempt, from 1, as the pod told it. It has gaps when the list holds only the slowest queries. A pod can tell one place twice, so it is no key. |
+| `kind` | `text` NOT NULL | The query's first SQL keyword, such as `SELECT`, or `OTHER`: a value `pkg/nodetelemetry/spans.yaml` lists for `db.operation.name`. |
+| `table_name` | `text` NULL | The table the query is about. NULL when the node's runtime does not name one. |
+| `sent_after_seconds`, `time_seconds` | `double precision` NOT NULL | How long after the start of the main container the query was sent, and how long the runtime then waited for the answer. |
+| `row_count` | `bigint` NULL | The rows the warehouse reported. NULL when it reported none. |
+| `before_code_start`, `failed` | `boolean` NOT NULL | Whether the query was sent before the node's code started, and whether it failed or still waited for its answer when dbt exited. |
+
+No column holds a query's text.
+`SaveAttempt` stores the list of the report that ends the attempt with one statement (`storeQueryList` in `run-controller/adapters/postgres/query_list_repository.go`), whatever the number of queries, and an attempt that was given a list keeps that one.
+The primary key keeps the rows of one list together, so a read or a delete of a list touches no other.
+The component's database login may only read and write rows, so there are no partitions to drop: an old list is deleted row by row, found through `attempt_telemetry` (see "Redis producers (via transactional outbox)").
 
 ### `runs` indexes for schedule_name access
 
@@ -421,12 +453,12 @@ The `run.cancelled:v1` event carries `cancelled_by`, defaulting to the
 
 `run-controller` serves one gRPC service, `run.v1.RunService` (`run-controller/proto/run/v1/run.proto`), the only service registered on port 50051.
 It serves the reads and the user-initiated commands; the cron loop calls the same start use case in process.
-Each request acts for the tenant the identity interceptor placed on its context (see "Tenants"), and every handler reads and writes only that tenant's rows: a run of another tenant is a run that does not exist (`GetRun` answers `NOT_FOUND`; `ListTasks`, `ListRunAttempts` and `GetRunGraph` return nothing).
+Each request acts for the tenant the identity interceptor placed on its context (see "Tenants"), and every handler reads and writes only that tenant's rows: a run of another tenant is a run that does not exist (`GetRun` and `ListAttemptQueries` answer `NOT_FOUND`; `ListTasks`, `ListRunAttempts` and `GetRunGraph` return nothing).
 Every other internal write arrives through a Redis consumer or the attempt reconcile.
 Under the chart's NetworkPolicies the port admits `agent-chat` (whose CLI subprocess calls it) and `ui` only; no other component calls `run-controller` over gRPC.
 
 The handlers in `run-controller/internal/grpc/runservice` are thin: they take the tenant from `identity.TenantFromContext` (a request with none is `INTERNAL`), validate the request and delegate.
-The reads are `run-controller/service/runreads` (`RunDetails`, `Attempts`, `Nodes`, `ScheduleGraphs`, `RebasePreviewer`) over read ports in `run-controller/domain/repository`; the commands are `RunCommands` in `run-controller/service/handlers`; the schedule commands and `ListSchedules` are `schedules.Service` (`run-controller/service/schedules`), reached through the port-typed `runservice.Schedules` interface.
+The reads are `run-controller/service/runreads` (`RunDetails`, `Attempts`, `QueryLists`, `Nodes`, `ScheduleGraphs`, `RebasePreviewer`) over read ports in `run-controller/domain/repository`; the commands are `RunCommands` in `run-controller/service/handlers`; the schedule commands and `ListSchedules` are `schedules.Service` (`run-controller/service/schedules`), reached through the port-typed `runservice.Schedules` interface.
 Statuses, run kinds and operations travel as lowercase strings of the contract's `run_status`, `task_status` and `operation` vocabularies (see `docs/arch/streams.md`, "Vocabularies"), not as enums; the `status` filter of `ListTasks` is a `task_status` value and an unknown one is `INVALID_ARGUMENT`.
 
 | Group | Methods |
@@ -434,7 +466,7 @@ Statuses, run kinds and operations travel as lowercase strings of the contract's
 | Commands that start a run (take a `request_id`) | `StartRun`, `StartRerun`, `StartRebase`, `StartSingleNodeRun` |
 | Commands that cancel | `CancelRun` (by run id), `CancelActiveRun` (by schedule name, takes a `request_id`) |
 | Schedule commands (take no `request_id`) | `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
-| Run and task reads | `GetRun`, `ListRuns`, `ListActiveRunDrifts`, `ListTasks`, `ListRunAttempts`, `GetRunGraph`, `PreviewRebase`, `PreviewSingleNodeRun` |
+| Run and task reads | `GetRun`, `ListRuns`, `ListActiveRunDrifts`, `ListTasks`, `ListRunAttempts`, `ListAttemptQueries`, `GetRunGraph`, `PreviewRebase`, `PreviewSingleNodeRun` |
 | Node reads | `ListNodeTasks`, `ListNodes`, `ListNodeNames`, `ListNodeProjects` |
 | Schedule reads | `ListSchedules`, `GetScheduleGraph`, `ListScheduleTopologies` |
 
@@ -564,7 +596,8 @@ Maintenance mode does not refuse it: it creates no run.
 | `ListRuns` | With `schedule_name`, a schedule's completed runs; with `release_id` (field 4), every run of any status that names the release, optionally only those of one `kind` (field 5: `cron`, `manual`, `rerun`, `rebase`, `single_node_run` or `promote_seed`; empty keeps every kind; `RunReadRepository.ListReleaseRuns`). Newest first (`RunSummary`: `run_id`, `schedule_name`, `status` (a `run_status` value), `created_at` and `completed_at` (UTC, to the millisecond, as the stages of the run's attempts are; `completed_at` is empty while the run is active), `failure_reason` — `stalled`, `empty_selection` or `invalid_node_type` for a run that failed without a failed task, empty otherwise — `kind` (field 7) and `release_id` (field 8, empty when the run names none)), with `total_count` of every run the filter matches. `page_size` is clamped to `[1, 200]`, `0` meaning 50; a negative `page_offset` is 0. Naming both or neither of `schedule_name` and `release_id` is `INVALID_ARGUMENT` (`exactly one of schedule_name and release_id is required`), and so is a `kind` that is not a run kind, whichever list is asked for. ui reads a release's `promote_seed` runs this way |
 | `ListActiveRunDrifts` | `latest_promotion_seq` and, for each schedule, its newest active (`pending`, `running` or `cancelling`) run with that run's `promotion_seq` (0 when it names no release) |
 | `ListTasks` | A page of a run's tasks, newest first, optionally only those in one `task_status`. A `page_size` of 0 or less means 50, with no upper bound; a `page_offset` of 0 or less is 0; `total_count` counts every task the filter matches. A run that does not exist or belongs to another tenant returns no task |
-| `ListRunAttempts` | The attempts of a run's tasks, or of one task when `task_id` is set, ordered by `task_id` then `attempt`. `page_size` is clamped to `[1, 200]`, default 50 when unset; negatives in `page_offset` are treated as 0; `total_count` counts every attempt the filter matches. Per attempt: `task_id`, `attempt`, `job_name`, `status`, `failure_class`, `failure_reason`, `exit_code` (0 when unknown, so a 0 is a clean exit only on a `succeeded` attempt), `dispatched_at`, `queued_at`, `started_at`, `finished_at`, `execution_seconds` (0 until recorded), `error_message`, `log_s3_key`, `run_results_uri`, `telemetry` (field 17, an `AttemptTelemetry`: where the attempt's time went and where its pod ran, unset on an attempt that was refused; see "The stages of an attempt") and `dependents_check` (field 16, a `DependentsCheckFindings` read from `task_attempts.dependents_check_findings`: `drop_semantics`, `completeness`, `checked`, `dependents` (`DependentObject`: `schema`, `name`, `kind`, `owner`, `depth`, `allowed`) and `drops` (field 6, `DependentDrop`: `schema`, `name`, `kind`, `outcome`, `error`; field 5 is reserved), unset on an attempt that ran no dependents check); an unreported fact is unset or empty. An empty or malformed `run_id`, or a malformed `task_id`, is `INVALID_ARGUMENT` |
+| `ListRunAttempts` | The attempts of a run's tasks, or of one task when `task_id` is set, ordered by `task_id` then `attempt`. `page_size` is clamped to `[1, 200]`, default 50 when unset; negatives in `page_offset` are treated as 0; `total_count` counts every attempt the filter matches. Per attempt: `task_id`, `attempt`, `job_name`, `status`, `failure_class`, `failure_reason`, `exit_code` (0 when unknown, so a 0 is a clean exit only on a `succeeded` attempt), `dispatched_at`, `queued_at`, `started_at`, `finished_at`, `execution_seconds` (0 until recorded), `error_message`, `log_s3_key`, `run_results_uri`, `telemetry` (field 17, an `AttemptTelemetry`: where the attempt's time went, where its pod ran, what its main container used and its queries added up, unset on an attempt that was refused; see "The stages of an attempt") and `dependents_check` (field 16, a `DependentsCheckFindings` read from `task_attempts.dependents_check_findings`: `drop_semantics`, `completeness`, `checked`, `dependents` (`DependentObject`: `schema`, `name`, `kind`, `owner`, `depth`, `allowed`) and `drops` (field 6, `DependentDrop`: `schema`, `name`, `kind`, `outcome`, `error`; field 5 is reserved), unset on an attempt that ran no dependents check); an unreported fact is unset or empty. An empty or malformed `run_id`, or a malformed `task_id`, is `INVALID_ARGUMENT` |
+| `ListAttemptQueries` | The query list of one attempt, and its queries added up per kind; see "The query list of an attempt" |
 | `GetRunGraph` | See below |
 
 `GetRunGraph(run_id)` returns the run's tasks (`project_name`, `schema_name`, `table_name`, `task_id`, the task's `status`, the node's `schedule_name` and `node_type` in the run's release, and, for a task that waits for its node's write lease, `wait_reason`, `waiting_on_run_id` and `waiting_since`, fields 8, 9 and 10, then the task's own `operation` (field 11, `run` for the empty operation) and `plan_reason` (field 12)), the edges among them (`from_node_id` the dependent, `to_node_id` its dependency, ids `project.schema.table`), `run_promotion_seq` (the run's `promotion_seq`) and `latest_promotion_seq` (the live one).
@@ -598,12 +631,17 @@ The three fields are empty on every task that waits for nothing, a dispatched ta
 | `continuo_wait` | the attempt was dispatched (`task_attempts.dispatched_at`) | its Job was created |
 | `kubernetes_wait` | its Job was created (`attempt_telemetry.job_created_at`) | its pod got a machine |
 | `kubernetes_start` | its pod got a machine (`attempt_telemetry.pod_has_machine_at`) | its main container started |
-| `runtime` | its main container started (`task_attempts.started_at`) | its main container ended |
-| `continuo_end` | its main container ended (`task_attempts.finished_at`) | `run-controller` recorded its end (`task_attempts.last_report_at`) |
+| `runtime_start` | its main container started (`attempt_telemetry.main_container_started_at`, else `task_attempts.started_at`) | the node's code started; the queries sent before that do not count |
+| `warehouse_time` | a query was sent | its answer was back; every query the pod told of counts, dbt's own included, and time that several share counts once |
+| `runtime_work` | the node's code started | the node's runtime exited; the queries sent in between do not count |
+| `runtime` | its main container started | the node's runtime exited |
+| `continuo_end` | the node's runtime exited (`attempt_telemetry.runtime_exited_at`, else the end of the main container, `task_attempts.finished_at`) | `run-controller` recorded its end (`task_attempts.last_report_at`) |
 
-The root `GLOSSARY.md` defines every stage but `runtime`, which holds its runtime start, warehouse time and runtime work in one part, with no breakdown: `run-controller` keeps no moment between the start and the end of the main container with the attempt, though the attempt's reports tell some.
-It keeps no time of the runtime's exit with the attempt either, so it takes the end of the main container for it.
-`mask`, which runs the runtime, can end up to 2 seconds later ("The telemetry process" in `components/execution-controller.md`), and that time counts as `runtime`.
+The root `GLOSSARY.md` defines every stage but `runtime`, which stands in the place of runtime start, warehouse time and runtime work while the attempt goes on, and on an attempt that ended when nobody told how the time of its runtime splits up ("no breakdown").
+The split comes with the report of the attempt's end (`attempt_telemetry.runtime_start_seconds`, `warehouse_time_seconds` and `runtime_work_seconds`).
+The pod worked it out on its own clock, so each of the three stages is as long as the pod told, and they are listed one after the other, though the queries lie inside the other two.
+The moments the pod told come before the ones Kubernetes tells, which are in whole seconds.
+`mask`, which runs the runtime, can end up to 2 seconds after it ("The telemetry process" in `components/execution-controller.md`): that time counts as `continuo_end`, or as `runtime` when the pod did not tell when the runtime exited.
 
 Each stage has a `state`, a value of the `attempt_stage_state` vocabulary, and a length in `milliseconds`:
 - **`ended`** — it is over, and its length is known.
@@ -617,19 +655,27 @@ The rules (`stages.Of`):
 - The stage after the last moment known is the one the attempt is in, or the one it ended in, which lasts until its end was recorded.
   A stage the attempt did not reach is not listed: an attempt whose image could not be pulled ends in `kubernetes_start`.
 - An attempt whose end nobody saw can have got further than the last moment known, so every stage after that moment is `unknown`, up to `continuo_end`.
-  It is an attempt whose main container ran and of whose end no time was told: its start was told, or it succeeded, as an attempt does whose Job completed and whose pod was gone before the worker saw it.
+  It is an attempt whose main container ran and of whose end no time was told: its start or the split of its runtime was told, or it succeeded, as an attempt does whose Job completed and whose pod was gone before the worker saw it.
   An attempt whose Job ran past its deadline is usually one too: Kubernetes deletes its pod before it marks the Job failed, so the worker tells the start of its main container and no end.
   It is also an attempt that failed `node_lost`, `job_missing` or `attempt_lost`: its main container can have run.
   Its `whole_milliseconds` is known, because `run-controller` recorded its end.
   In every other attempt that ended, a main container with no start told counts as one that never started, so the stage after the last moment known lasts until the end was recorded.
   That is wrong when the container ran and `run-controller` was not told so: in a stopped attempt that execution-controller settled while the worker was offline, in an attempt that failed `worker_offline` or `control_plane_unavailable` although its Run had reached the worker, or in one whose main container started and whose Job then ran past its deadline, both while the worker was down.
+- `runtime_work` is not listed when the pod told that the node's code never started.
+- The split of a container that was killed stops before the container's end.
+  The time it does not cover counts as `runtime_work`, or as `runtime_start` when the node's code had not started.
+- When the split was told and nobody saw the end, only a `runtime_start` that was over by the pod's last words is known, and the stages after it are `unknown`.
+- The split can end after the end that was told, which Kubernetes tells in whole seconds and the pod on a clock that can drift from continuo's.
+  Then the runtime exited when its split ends.
 - Only a task's first attempt can have `continuo_lease_wait`.
   It is 0 when the node's write lease was free, and it is not listed on a task that takes no lease, such as a test.
 - The moments come from several clocks, and the kubelet's are in whole seconds, so one can lie before the moment ahead of it.
   Such a moment counts as the one ahead of it, so no stage is below zero.
   Every moment counts in whole milliseconds, so the stages add up to `whole_milliseconds` exactly when none is `unknown`.
 - `whole_milliseconds` runs from the first moment known of the attempt to its recorded end, or to now while it goes on.
-- A `finished_at` counts only when the main container has a start and does not end before it.
+  `run-controller` stamps these moments itself, and one that others tell later than the recorded end, or than now, counts as that end or as now.
+  So nothing the worker, Kubernetes or the pod tells can make an attempt longer.
+- A `finished_at` counts only when the pod did not tell when the runtime exited, and when the main container has a start and does not end before it.
   With no start it is the end of an init step, which is part of `kubernetes_start`; before the start it is no time at all, as when Kubernetes lost the container, and nobody saw the attempt's end.
 - An attempt with no `attempt_telemetry` row has an `unknown` `continuo_lease_wait` when it is a task's first, and `unknown` stages up to the start of its main container.
 - An attempt 0 that a refusal stored was never dispatched and has no `telemetry`.
@@ -642,13 +688,51 @@ For example, this first attempt waited 1.5 seconds for its node's write lease:
 | dispatched | `09:00:01.500` | `continuo_wait` | 120 ms |
 | its Job was created | `09:00:01.620` | `kubernetes_wait` | 400 ms |
 | its pod got a machine | `09:00:02.020` | `kubernetes_start` | 2980 ms |
-| its main container started | `09:00:05` | `runtime` | 42000 ms |
-| its main container ended | `09:00:47` | `continuo_end` | 1300 ms |
+| its main container started | `09:00:05.000` | `runtime_start` | 3100 ms |
+| its split puts the queries here | `09:00:08.100` | `warehouse_time` | 35600 ms |
+| its split puts the work here | `09:00:43.700` | `runtime_work` | 3300 ms |
+| its runtime exited | `09:00:47.000` | `continuo_end` | 1300 ms |
 | its end was recorded | `09:00:48.300` | — | whole 48300 ms |
 
-Had the kubelet written `09:00:02` as the start of the main container, 20 ms before the pod got its machine, `kubernetes_start` would be 0 and `runtime` would count from `09:00:02.020`.
+With no split told, the three stages in the middle would be one, `runtime`, of 42000 ms.
+Had its main container started at `09:00:02`, 20 ms before the pod got its machine, `kubernetes_start` would be 0 and `runtime_start` would count from `09:00:02.020`.
 
-Beside the stages `AttemptTelemetry` carries the moments the attempt itself does not (`task_ready_at`, `job_created_at`, `pod_has_machine_at` and `end_recorded_at`), `pod_name` and `machine_name`; one that is not known is unset or empty.
+Beside the stages `AttemptTelemetry` carries:
+- the moments the attempt itself does not hold: `task_ready_at`, `job_created_at`, `pod_has_machine_at`, `main_container_started_at`, `code_started_at`, `runtime_exited_at` and `end_recorded_at`
+- `pod_name` and `machine_name`
+- what the main container used: `cpu_time_milliseconds` and `memory_peak_bytes`, both `optional`, so a number that was not measured is unset and never 0
+- `query_totals`, the attempt's queries that ended, as its pod told them, added up, one entry per kind: `kind`, `count`, `milliseconds` and `rows`, which is unset when the warehouse reported none
+
+One that is not known is unset or empty.
+
+#### The query list of an attempt
+
+`ListAttemptQueries` returns which queries the runtime of one attempt sent to the warehouse.
+It takes `task_id` and `attempt`, the attempt's number from 0, and answers with:
+
+| Field | What it holds |
+|---|---|
+| `state` | What became of the list, a value of the `query_list_state` vocabulary (below) |
+| `queries` | The list, in the order the queries were sent: of each query its `position` among all of the attempt's, its `kind`, its `table` (empty when the runtime does not name one), `sent_after_milliseconds` from the start of the main container, `milliseconds`, `rows` (unset when the warehouse reported none), `before_code_start` and `failed`. Never its text. Empty in every state but `listed` |
+| `total_count` | How many queries `totals` counts. When they are more than the queries listed, those are the slowest |
+| `totals` | The same `query_totals` the attempt's `telemetry` carries |
+
+The list and the totals hold the queries that ended, as the attempt's pod told them.
+"The telemetry process" in `components/execution-controller.md` says what they have of a query that never ended, and "Telemetry port" in `components/worker.md` what they have when the main container was killed at once, such as for its memory.
+
+| `state` | What it says |
+|---|---|
+| `not_ended` | The attempt goes on; its list comes with its end |
+| `no_breakdown` | The attempt ended and nobody told how the time of its runtime splits up, so nothing is known of its queries. An attempt that never got to its runtime is one too |
+| `listed` | `queries` holds the list. It is empty when the split was told and no query: the attempt sent none, or ended before it told of one |
+| `lost` | The attempt sent queries, which `totals` counts, and no report brought its list: a restart of the worker may have lost some of them, or the only report of the end that arrived was an answer told again, which leaves the list out |
+| `deleted` | `run-controller` deleted the list because it was older than `NODE_TELEMETRY_QUERY_LIST_DAYS`; `totals` stays |
+
+`runreads.QueryLists` (`run-controller/service/runreads/query_lists.go`) works the state out over one read of the attempt and its list (`repository.QueryListReader`), made with one statement, so the state and the list are of the same moment.
+
+Error contract:
+- `INVALID_ARGUMENT` — an empty or malformed `task_id`, or an `attempt` below 0
+- `NOT_FOUND` — the tenant has no such attempt; another tenant's attempt is one it does not have
 
 #### Node reads
 
@@ -665,7 +749,7 @@ Each row is one task with `tasks.operation = <operation>` (or, for `operation=ru
 - attempt-level, from the task's latest attempt: `started_at`, `completed_at` (the attempt's `finished_at`), `error_message`, `log_s3_key`, `run_results_uri`, `failure_class`, `failure_reason` — empty/null when the task has no attempt yet (e.g. a task still in `pending`) or the attempt has not reported the fact; `run_results_uri` is additionally empty for any attempt whose container printed no structured result block (every dbt attempt), and `failure_class` and `failure_reason` are empty unless the latest attempt failed
 - `blocking_objects` (field 22): on a task whose latest attempt failed `unowned_dependents`, the lowercased `<schema>.<name>` of each dependant its dependents check found and did not allow, in the findings' order; empty otherwise.
   ui's full-refresh dialog offers them to be acknowledged
-- `attempts` (field 23): every attempt of the task, in attempt order, each a `TaskAttempt` as `ListRunAttempts` returns it, with where its time went and where its pod ran (`telemetry`); empty when the task has no attempt.
+- `attempts` (field 23): every attempt of the task, in attempt order, each a `TaskAttempt` as `ListRunAttempts` returns it, with what its node telemetry tells (`telemetry`: where its time went, where its pod ran, what its main container used and its queries added up per kind); empty when the task has no attempt.
   `limit` counts tasks, not attempts
 
 Besides the rows, the response carries `outage` (field 2, a `ViewOutage`): the node's open row in `view_outages` (`state` `missing` or `stale`, `since` RFC3339, `seed_node_id` the seed whose load did it, lowercased `schema.table`, and `run_id` that load's run), read by `runreads.Nodes.ViewOutage` under the request's tenant, whatever the requested `operation`; unset when the node has none.
@@ -954,7 +1038,7 @@ See `docs/arch/streams.md`, "Dead-letter streams and redrive".
 
 Each XADD appends without a length cap; `dead-letter-controller`'s trim loop bounds stream length, keeping every entry until each contract consumer group has acknowledged it and quarantining entries a lagging group still needs once they pass the retention cap (see `docs/arch/streams.md`, "Stream trimming").
 
-A retention sweeper (`pkg/retention.Sweeper`, default hourly, `RETENTION_SWEEP_INTERVAL_MINUTES`) prunes four otherwise-unbounded tables on one timer.
+A retention sweeper (`pkg/retention.Sweeper`, default hourly, `RETENTION_SWEEP_INTERVAL_MINUTES`) prunes five otherwise-unbounded tables on one timer.
 The first three use DB-clock cutoffs:
 - `run_controller_outbox` rows with `status='processed'` older than the retention window (`RETENTION_DAYS`, default 7).
 - `message_processing` dedup rows, whatever their state, older than the longer of that window and the 30-day replay horizon (`model.ReplayHorizon`), so a dead letter redriven inside the horizon is still deduplicated.
@@ -965,8 +1049,15 @@ The first three use DB-clock cutoffs:
   The cutoff comes from the component clock.
   The sweep runs in a transaction of its own that takes the topology advisory lock, so it never interleaves with a promotion moving the live release or with a seed reconcile pass, and one statement deletes every eligible release.
   `node_materializations` rows belong to a node rather than to a release and are not pruned.
-The outbox and dedup deletes are each bounded by a per-statement `LIMIT` loop to keep lock footprints small.
+- `attempt_queries` rows of any tenant whose list was stored more than `NODE_TELEMETRY_QUERY_LIST_DAYS` ago, whatever `RETENTION_DAYS` is, deleted by `querylistretention.Pruner` (`run-controller/service/querylistretention`).
+  The cutoff comes from the component clock, which stamped `attempt_telemetry.query_list_stored_at`.
+  One statement deletes up to 1,000 lists, each whole and the oldest first, and marks their attempts (`query_list_deleted`); it reads the lists to delete in `idx_attempt_telemetry_query_list_age` and touches no list it keeps.
+  The attempt keeps everything else, `query_totals` included.
+  The report that brought a list is a consumed message, kept in `message_processing` as said above, so a value below 30 leaves that copy of the list there for at least 30 days.
+The outbox, dedup and query list deletes are each bounded by a per-statement `LIMIT` loop to keep lock footprints small.
 All knobs have safe defaults, so no configuration is required.
+`NODE_TELEMETRY_QUERY_LIST_DAYS` (default 90) is a key of the shared ConfigMap, rendered from the chart's `nodeTelemetry.queryListDays` and mirrored in `docker-compose.yml`: a whole number of days from 1 to 36500 (100 years).
+`run-controller` refuses to start on any other value.
 
 Each outbox row `run-controller` writes:
 
@@ -1305,7 +1396,8 @@ A failed repair or grant is joined into the pass's error and logged, and does no
 - `runs` — on the creation and planning of every run (cron, with its slot in `scheduled_for`; `StartRun`, `StartRerun`, `StartRebase`, `StartSingleNodeRun`, seed reconcile), status transitions, finalization (with `failure_reason` for a run that failed without a failed task), cancellation (`cancelling`, or `cancelled` at once), the startup settle and the end of a stalled run
 - `tasks` — every task of a run with one `COPY` when the run is created; status `dispatched` and `dispatched_at` when a task is first dispatched; `wait_reason` and `lease_wait_since` when a ready task cannot take its node's lease, cleared when the task is dispatched, skipped or cancelled; status and `attempt` on each `task.status.updated:v1` report that moves the task and on the dispatch of its next attempt; `skipped` on the tasks a final failure blocks and the pending tasks of a stalled run; `stopping` or `cancelled`, with `cancelled_by` and `cancelled_at`, on a cancel; `cancelled`, `succeeded` or `failed` on the report that ends a stopping task
 - `task_attempts` — each attempt's row, `dispatched`, in the transaction that dispatches it; the reported attempt's status (only moving up its rank) and facts on `task.status.updated:v1`; `checks_sent` and `next_check_at` on each question of the attempt reconcile; `stop_requested_at`, `checks_sent` and `next_check_at` when a cancel asks the attempt to stop, and `checks_sent` and `next_check_at` on each re-send of the cancel
-- `attempt_telemetry` — each dispatched attempt's row, with when its task was ready, in the statement that inserts the attempt; when its Job was created, when its pod got a machine and the names of the two on the `task.status.updated:v1` report that tells them first
+- `attempt_telemetry` — each dispatched attempt's row, with when its task was ready, in the statement that inserts the attempt; when its Job was created, when its pod got a machine, the names of the two and the moments the pod told on the `task.status.updated:v1` report that tells them first; the split of its runtime, its CPU time, its memory peak and the totals of its queries on the report of its end; `query_list_deleted` when the retention sweeper deletes its query list
+- `attempt_queries` — the query list of an attempt, on the `task.status.updated:v1` report of its end; deleted by the retention sweeper once it is older than `NODE_TELEMETRY_QUERY_LIST_DAYS`
 - `schedules` — a row created, replaced (a new cron, timezone, description or paused flag, at the next version) or deleted by `UpsertSchedule` and `DeleteSchedule`; `next_fire_at` moved on by each fire of the cron loop, which leaves the version, `updated_by` and `updated_at`
 - `topology_releases`, `topology_nodes`, `topology_edges` — on `release.promoted:v1` consumption, once per release; old releases are deleted by the retention sweep
 - `live_release` — on `release.promoted:v1` consumption, moved only to a higher `promotion_seq`
@@ -1484,7 +1576,7 @@ This recorded version is what the next pass compares against.
 | Seed reconcile loop (`seedreconcile.Reconciler.Loop`) | Every 60 seconds runs one seed reconcile pass for each tenant with a live release, each under the topology advisory lock (see "Seed Reconcile"). Its goroutine is tracked by the lifecycle manager, so shutdown waits for a pass in progress. The loop does not start while maintenance mode is on. |
 | Attempt reconcile loop (`attemptreconcile.Loop`) | Runs one pass at startup and every 60 seconds, over the rows of every tenant: asks execution-controller about each due attempt by dispatching it again with its known status, runs a lease waker pass, checks each stalled run (granting a waiting task its free node, or ending the run), sends again the cancel of each cancelling run whose stops are unanswered, and sets the cancelling gauges (see "Attempt reconcile"). Its goroutine is tracked by the lifecycle manager. It runs in maintenance mode too, since it starts no new work. |
 | Lease waker (`leasewaker.Waker`) | Runs one pass at startup, on every `node_leases` notification, every 60 seconds and before each stall scan of the attempt reconcile: deletes the leases of tasks that ended without releasing them, then grants each free node of each tenant to its oldest waiter and dispatches that task (see "Lease waker"). Its goroutine is tracked by the lifecycle manager, and a shutdown handler closes its `LISTEN` connection. It runs in maintenance mode too. |
-| Retention sweeper (`pkg/retention.Sweeper`) | Prunes processed `run_controller_outbox` rows, `message_processing` rows, old `command_requests` rows and old `topology_releases` rows on one timer (see "Redis producers (via transactional outbox)") |
+| Retention sweeper (`pkg/retention.Sweeper`) | Prunes processed `run_controller_outbox` rows, `message_processing` rows, old `command_requests` rows, old `topology_releases` rows and the old query lists of attempts (`attempt_queries`) on one timer (see "Redis producers (via transactional outbox)") |
 | gRPC server | Serves `run.v1.RunService` on port 50051 |
 | HTTP server | Serves health endpoint on port 8082 |
 
@@ -1584,12 +1676,12 @@ Cron fire (kind cron)                          StartRun (kind manual, request_id
 Published by: `execution-controller`, one report per change of an attempt it runs (`queued` once it accepts the attempt, `running` once the main container starts, each again when the worker tells something new of the attempt, then `succeeded`, `failed` or, for an attempt of a cancelled run that did not succeed first, `stopped` once no pod of the attempt can run again), and the attempt's latest report again in answer to each repeated dispatch and each cancel that names it; consumer group `run-controller-task-status-updated`.
 
 Payload: the shared event envelope (`event_id` is execution-controller's outbox row id, `producer` is `execution-controller`, `schema_version` 1) beside a JSON `payload` of `run_id`, `task_id`, `attempt`, `job_name`, `status` (`queued`, `running`, `succeeded`, `failed` or `stopped`) and every fact known of the attempt so far: `queued_at`, `started_at`, `finished_at`, `job_created_at`, `pod_has_machine_at`, `pod_name`, `machine_name` (when the attempt's Job was created, when its pod got a machine and the names of both, stored in `attempt_telemetry`), `execution_seconds`, `exit_code`, `failure_class` and `failure_reason` (a failed report only), `error_message`, `log_s3_key`, `run_results_uri`, `parse_cache`, `parse_cache_reason`, `dependents_check` (what a seed load's dependents check found in the warehouse, omitted on a report of an attempt that ran none; stored in `task_attempts.dependents_check_findings`), and what comes from inside the attempt's pod: `main_container_started_at`, `code_started_at`, `runtime_exited_at` and, on the report of the end, `node_telemetry` (`streams.md` says what each means).
-`run-controller` reads those last four with the report (`run.AttemptReport`) and copies none of them to a row of the run: only its copy of the message holds them (`message_processing.payload`), until the retention ends.
+The three moments and the numbers of `node_telemetry` are stored in `attempt_telemetry`, and its query list in `attempt_queries`.
 `ParseTaskStatusReport` (through `pkg/events.DecodeTaskStatusReport`) refuses, as a permanent parse error, an entry without an envelope or with another `schema_version`, a `run_id` or `task_id` that is not a UUID, a missing or negative `attempt`, a `status` other than `queued`, `running`, `succeeded`, `failed` or `stopped` (`dispatched`, which only `run-controller` sends, included), a failed report without a declared `failure_reason` or whose `failure_class` is not that reason's class, and any other report, a `stopped` one included, that names a failure.
 A fact the report leaves empty is not reported, so the attempt keeps what it holds.
 
 Effects, in the message's transaction (`AttemptReportHandler`, `Run.RecordAttemptReport`):
-1. Move the attempt by rank and copy the report's facts onto its `task_attempts` and `attempt_telemetry` rows (see "Attempt reports and finalization")
+1. Move the attempt by rank and copy the report's facts onto its `task_attempts` and `attempt_telemetry` rows, and, on the report of its end, its query list into `attempt_queries` (see "Attempt reports and finalization")
 2. When the report moves the task's current attempt: make the task `queued`, `running` or `succeeded`, or, for a `stopping` task, leave it `stopping` on `queued` or `running` and end it `cancelled`, `succeeded` or `failed` on `stopped`, a success or a failure, dispatching, retrying and skipping nothing; on a success of a running run, dispatch the tasks it makes ready that take their nodes' write leases (`MarkDispatched`, attempt 0 and one `task.dispatch:v1` row each; one whose node is held waits `pending`); on a failure, dispatch the next attempt when the class is retried and the task has retries left, else fail the task and skip the pending, undispatched tasks below it (`MarkSkipped`, added to `terminal_task_count`); release the write lease of a task the report ends
 3. Finalize the run once every task has ended: a `cancelling` run `cancelled`, a `running` one `succeeded` or `failed`
 4. If the report made the task `succeeded` and the run was planned by `run-controller` on a release with an operation other than `test`: record the node's `content_hash` and `seed_columns_hash` in that release as the version last loaded into the warehouse (`node_materializations`, `source='build'`) (see "Seed Reconcile"), close the node's view outage, and, for a seed load that carries a dependents check, open an outage for each view the run rebuilds after it (see "Seed reloads")
@@ -1619,8 +1711,8 @@ See "Promoted topologies and the live release" for the pointer outcomes and the 
 | Component | Methods used |
 |---|---|
 | `ui` | `ListSchedules`, `GetScheduleGraph`, `ListScheduleTopologies`, `ListRuns`, `StartRun`, `GetRun`, `ListTasks`, `ListRunAttempts`, `GetRunGraph`, `StartRerun`, `PreviewRebase`, `StartRebase`, `CancelRun`, `ListNodes`, `ListNodeNames`, `ListNodeProjects`, `ListNodeTasks`, `StartSingleNodeRun`, `PreviewSingleNodeRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
-| `continuo CLI` | `ListSchedules`, `GetScheduleGraph`, `GetRun`, `ListRuns`, `GetRunGraph`, `ListRunAttempts`, `ListTasks`, `CancelRun`, `StartRerun`, `PreviewRebase`, `StartRebase`, `StartRun`, `CancelActiveRun`, `ListNodes`, `ListNodeTasks`, `StartSingleNodeRun`, `PreviewSingleNodeRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
-| `tests/e2e` | `StartRun`, `StartRerun`, `StartRebase`, `PreviewRebase`, `CancelRun`, `CancelActiveRun`, `StartSingleNodeRun`, `GetRun`, `ListRuns`, `ListTasks`, `ListNodeTasks`, `GetRunGraph`, `ListActiveRunDrifts`, `ListSchedules`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
+| `continuo CLI` | `ListSchedules`, `GetScheduleGraph`, `GetRun`, `ListRuns`, `GetRunGraph`, `ListRunAttempts`, `ListAttemptQueries`, `ListTasks`, `CancelRun`, `StartRerun`, `PreviewRebase`, `StartRebase`, `StartRun`, `CancelActiveRun`, `ListNodes`, `ListNodeTasks`, `StartSingleNodeRun`, `PreviewSingleNodeRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
+| `tests/e2e` | `StartRun`, `StartRerun`, `StartRebase`, `PreviewRebase`, `CancelRun`, `CancelActiveRun`, `StartSingleNodeRun`, `GetRun`, `ListRuns`, `ListTasks`, `ListRunAttempts`, `ListAttemptQueries`, `ListNodes`, `ListNodeTasks`, `GetRunGraph`, `ListActiveRunDrifts`, `ListSchedules`, `ListScheduleTopologies`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
 
 No backend component calls `run-controller` over gRPC, and `run-controller` calls no external gRPC services.
 

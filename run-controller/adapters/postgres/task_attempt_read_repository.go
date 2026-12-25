@@ -67,11 +67,15 @@ func (r attemptReadRow) taskAttempt(taskID uuid.UUID, refused bool) (projection.
 	if err != nil {
 		return projection.TaskAttempt{}, fmt.Errorf("read attempt %d of task %s: %w", *r.Attempt, taskID, err)
 	}
+	telemetry, err := r.telemetry()
+	if err != nil {
+		return projection.TaskAttempt{}, fmt.Errorf("read attempt %d of task %s: %w", *r.Attempt, taskID, err)
+	}
 	return projection.TaskAttempt{
 		TaskID: taskID, Attempt: *r.Attempt, JobName: *r.JobName, Status: *r.Status, Refused: refused,
 		FailureClass: r.FailureClass, FailureReason: r.FailureReason, ExitCode: r.ExitCode,
 		DispatchedAt: *r.DispatchedAt, EndRecordedAt: r.endRecordedAt(),
-		QueuedAt: r.QueuedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Telemetry: r.telemetry(),
+		QueuedAt: r.QueuedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Telemetry: telemetry,
 		ExecutionSeconds: r.ExecutionSeconds, ErrorMessage: r.ErrorMessage,
 		LogS3Key: r.LogS3Key, RunResultsURI: r.RunResultsURI, DependentsCheck: findings,
 	}, nil

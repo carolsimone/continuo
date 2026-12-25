@@ -192,13 +192,16 @@ func TestTenantIsolation_AnotherTenantsRunReadsAsNotFound(t *testing.T) {
 }
 
 // Two tenants can hold a task of the same id at the same node, and each reads
-// the attempts and the node telemetry of its own only, in a run's attempts and
-// in the node's history.
+// the attempts, the node telemetry and the query list of its own only: in a run's
+// attempts, in the node's history and in the queries of one attempt.
 func TestTenantIsolation_AnotherTenantsNodeTelemetryIsNotRead(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
 	taskID := uuid.New()
 	runOf := map[string]uuid.UUID{pkgevents.DefaultTenantID: uuid.Nil, acmeTenant: uuid.Nil}
+	queriesOf := func(tenant string) []model.ListedQuery {
+		return []model.ListedQuery{{Position: 1, Kind: "SELECT", Table: "first-of-" + tenant}, {Position: 2, Kind: "CREATE", Table: "second-of-" + tenant}}
+	}
 	for tenant := range runOf {
 		runOf[tenant] = tenantRun(t, db, tenant, "running")
 		storeTenantTask(t, db, tenant, runOf[tenant], taskID, "orders", run.TaskStatusDispatched)
@@ -208,6 +211,7 @@ func TestTenantIsolation_AnotherTenantsNodeTelemetryIsNotRead(t *testing.T) {
 		inTenantTx(t, db, tenant, func(tasks run.TaskCollection) {
 			require.NoError(t, tasks.AddAttempts(ctx, []run.Attempt{attempt}))
 			attempt.Telemetry.PodName = "pod-of-" + tenant
+			attempt.Telemetry.Measured.Queries = queriesOf(tenant)
 			require.NoError(t, tasks.SaveAttempt(ctx, attempt, dispatched))
 		})
 	}
@@ -223,6 +227,10 @@ func TestTenantIsolation_AnotherTenantsNodeTelemetryIsNotRead(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, history, 1, "the node's one task of the tenant")
 		assert.Equal(t, listed, history[0].Attempts)
+		withQueries, err := postgres.NewQueryListRepository(db, nil).GetAttemptQueries(ctx, tenant, taskID, 0)
+		require.NoError(t, err)
+		assert.Equal(t, listed[0].Telemetry, withQueries.Telemetry)
+		assert.Equal(t, queriesOf(tenant), withQueries.Queries)
 		inTenantTx(t, db, tenant, func(tasks run.TaskCollection) {
 			loaded, found, err := tasks.LoadAttempt(ctx, taskID, 0)
 			require.NoError(t, err)

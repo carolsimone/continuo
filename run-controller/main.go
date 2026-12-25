@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmoiron/sqlx"
+
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/service/runsettle"
 
@@ -42,6 +44,7 @@ import (
 	svchandlers "github.com/carolsimone/continuo/run-controller/service/handlers"
 	"github.com/carolsimone/continuo/run-controller/service/leasewaker"
 	ports "github.com/carolsimone/continuo/run-controller/service/ports"
+	"github.com/carolsimone/continuo/run-controller/service/querylistretention"
 	"github.com/carolsimone/continuo/run-controller/service/runreads"
 	"github.com/carolsimone/continuo/run-controller/service/runstart"
 	"github.com/carolsimone/continuo/run-controller/service/schedules"
@@ -317,37 +320,8 @@ func main() {
 	}
 	logger.Info("Active runs run-controller did not plan cancelled", "runs", settled)
 
-	// Retention sweeper — keeps the unbounded-growth tables in check:
-	// processed run_controller_outbox rows, message_processing dedup rows (which retain
-	// a full payload per consumed message) and stored topologies. Processed
-	// outbox rows are kept RETENTION_DAYS; dedup rows, whatever their state,
-	// are kept at least 30 days (the replay horizon), longer when
-	// RETENTION_DAYS is longer; a promoted release is kept RETENTION_DAYS after
-	// it was loaded, and for as long as it is live or any run names it; a
-	// command request, like a dedup row, is kept at least the
-	// replay horizon, the longest a caller can still retry, longer when
-	// RETENTION_DAYS is longer. All are pruned on the same timer.
-	mpPruner := pkgmessageprocessing.NewPruner(db, postgres.OutboxTable, logger)
-	topologyPruner := topologyretention.NewPruner(uowFactory, logger)
-	commandRequestPruner := commands.NewPruner(uowFactory)
 	retentionSweeper := pkgretention.NewSweeper(
-		[]pkgretention.Target{
-			pkgoutbox.OutboxRetentionTarget(db, postgres.OutboxTable, logger),
-			{
-				Name:         "message_processing",
-				Prune:        mpPruner.DeleteOlderThan,
-				MinRetention: model.ReplayHorizon,
-			},
-			{
-				Name:  "topology_releases",
-				Prune: topologyPruner.Prune,
-			},
-			{
-				Name:         "command_requests",
-				Prune:        commandRequestPruner.Prune,
-				MinRetention: model.ReplayHorizon,
-			},
-		},
+		retentionTargets(cfg, db, uowFactory, logger),
 		pkgretention.Config{
 			Retention: time.Duration(cfg.RetentionDays) * 24 * time.Hour,
 			Interval:  time.Duration(cfg.RetentionSweepIntervalMin) * time.Minute,
@@ -501,6 +475,7 @@ func main() {
 	runService := runservice.NewServer(runservice.Reads{
 		Runs:           runreads.NewRunDetails(runRepo, postgres.NewTaskReadRepository(taskCollection)),
 		Attempts:       runreads.NewAttempts(taskAttemptReadRepo, clk),
+		Queries:        runreads.NewQueryLists(postgres.NewQueryListRepository(db, nil)),
 		Nodes:          runreads.NewNodes(postgres.NewNodeReadRepository(nodeRunsOf), postgres.NewViewOutageRepository(db, nil), taskDefaults.Timeout, clk),
 		Graphs:         runreads.New(runReadRepo),
 		ScheduleGraphs: runreads.NewScheduleGraphs(postgres.NewScheduleGraphRepository(db)),
@@ -548,4 +523,41 @@ func main() {
 	// so there is no fixed sleep racing the shutdown.
 	<-lifecycleManager.Done()
 	logger.Info("run-controller component stopped")
+}
+
+// retentionTargets are what the retention sweeper keeps from growing without
+// bound, all on the same timer: processed run_controller_outbox rows,
+// message_processing dedup rows (which retain a full payload per consumed
+// message), stored topologies, command requests and the query lists of attempts.
+// Processed outbox rows are kept RETENTION_DAYS; dedup rows, whatever their
+// state, are kept at least 30 days (the replay horizon), longer when
+// RETENTION_DAYS is longer; a promoted release is kept RETENTION_DAYS after it
+// was loaded, and for as long as it is live or any run names it; a command
+// request, like a dedup row, is kept at least the replay horizon, the longest a
+// caller can still retry, longer when RETENTION_DAYS is longer. A query list is
+// kept NODE_TELEMETRY_QUERY_LIST_DAYS after its attempt's end, whatever
+// RETENTION_DAYS is.
+func retentionTargets(cfg config.Config, db *sqlx.DB, newUoW func() uow.UnitOfWork, logger *slog.Logger) []pkgretention.Target {
+	return []pkgretention.Target{
+		pkgoutbox.OutboxRetentionTarget(db, postgres.OutboxTable, logger),
+		{
+			Name:         "message_processing",
+			Prune:        pkgmessageprocessing.NewPruner(db, postgres.OutboxTable, logger).DeleteOlderThan,
+			MinRetention: model.ReplayHorizon,
+		},
+		{
+			Name:  "topology_releases",
+			Prune: topologyretention.NewPruner(newUoW, logger).Prune,
+		},
+		{
+			Name:         "command_requests",
+			Prune:        commands.NewPruner(newUoW).Prune,
+			MinRetention: model.ReplayHorizon,
+		},
+		{
+			Name:      "attempt_query_lists",
+			Prune:     querylistretention.NewPruner(newUoW).Prune,
+			Retention: cfg.QueryListRetention,
+		},
+	}
 }
