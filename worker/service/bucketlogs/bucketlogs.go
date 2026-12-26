@@ -50,9 +50,9 @@ import (
 
 // Config is how the service waits.
 type Config struct {
-	// EndWait is how long a copy whose followed log ended waits for a read
-	// that shows its container ended before it opens the log again. Default
-	// 5 seconds.
+	// EndWait is how long a copy whose followed log ended, broke or was cut
+	// waits for a read that shows its container ended before it opens the log
+	// again. Default 5 seconds.
 	EndWait time.Duration
 	// RetryWait is how often the log backups are tried again while the
 	// bucket takes writes. Default 30 seconds.
@@ -801,17 +801,25 @@ const resumeCheckBytes = 4 << 10
 // the log ends once a read showed the container ended (whole), the log is
 // gone (not whole), or ctx ends: a write out refuses ends no read, so the
 // pass reads the log to its end. A followed log that ends before a read shows
-// its container ended, or that breaks, is opened again after EndWait, past
+// its container ended, that breaks, or whose follow Kubernetes cut, is opened
+// again after EndWait, or as soon as a read shows the container ended, past
 // the bytes written: the last bytes written must read the same in the
 // reopened log, else the log is no longer the one the copy holds (Kubernetes
 // rotated it, and serves only its newest file), and the copy ends there, not
-// whole.
+// whole. The log of a container a read showed ended is read without a follow,
+// which Kubernetes can serve when it can follow no log.
 func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole bool) {
 	var written int64
 	var tail []byte
 	buf := make([]byte, copyBytes)
+	warned := false
 	for ctx.Err() == nil {
-		log, err := s.logs.FollowLog(ctx, cp.pod, cp.container)
+		follows := !isClosed(cp.ended)
+		open := s.logs.ReadPodLog
+		if follows {
+			open = s.logs.FollowLog
+		}
+		log, err := open(ctx, cp.pod, cp.container)
 		if errors.Is(err, ports.ErrLogGone) {
 			return false
 		}
@@ -827,7 +835,7 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			}
 		}
 		if err != nil {
-			if !s.pause(ctx, cp, false) {
+			if !s.pause(ctx, cp, follows) {
 				return false
 			}
 			continue
@@ -849,7 +857,12 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			if errors.Is(rerr, io.EOF) && isClosed(cp.ended) {
 				return true
 			}
-			if !s.pause(ctx, cp, errors.Is(rerr, io.EOF)) {
+			if errors.Is(rerr, ports.ErrFollowCut) && !warned {
+				warned = true
+				s.logger.Warn("Kubernetes stopped following a container's log early; the worker opens the log again until it holds all of it. The pod's machine may have no inotify instance left (fs.inotify.max_user_instances)",
+					"location", s.bucket.Location(cp.key), "pod", cp.pod)
+			}
+			if !s.pause(ctx, cp, follows) {
 				return isClosed(cp.ended) && errors.Is(rerr, io.EOF)
 			}
 			break
@@ -860,32 +873,26 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 
 // resumes reads log, opened again, up to written bytes and reports whether
 // its last len(tail) bytes are tail: the log still starts as the copy does.
-// A log that ends before written bytes does not; an error is a read that
-// failed, to try again.
+// A log that ends (io.EOF) before written bytes does not; an error is a read
+// that failed, to try again.
 func resumes(log io.Reader, written int64, tail []byte) (bool, error) {
-	skip := written - int64(len(tail))
-	if _, err := io.CopyN(io.Discard, log, skip); err != nil {
-		if errors.Is(err, io.EOF) {
-			return false, nil
-		}
-		return false, err
+	var got bytes.Buffer
+	_, err := io.CopyN(io.Discard, log, written-int64(len(tail)))
+	if err == nil {
+		_, err = io.CopyN(&got, log, int64(len(tail)))
 	}
-	got := make([]byte, len(tail))
-	if _, err := io.ReadFull(log, got); err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return false, nil
-		}
-		return false, err
+	if errors.Is(err, io.EOF) {
+		return false, nil
 	}
-	return bytes.Equal(got, tail), nil
+	return err == nil && bytes.Equal(got.Bytes(), tail), err
 }
 
-// pause waits EndWait before a log is opened again, or less when a read
-// shows the container ended after a log that reached its end (eof). It
-// returns false when ctx ended.
-func (s *Service) pause(ctx context.Context, cp *copyOf, eof bool) bool {
+// pause waits EndWait before a log is opened again, or, after a follow
+// (follows), until a read shows the container ended, when that is sooner: the
+// log can then be read without a follow. It returns false when ctx ended.
+func (s *Service) pause(ctx context.Context, cp *copyOf, follows bool) bool {
 	var ended <-chan struct{}
-	if eof {
+	if follows {
 		ended = cp.ended
 	}
 	select {

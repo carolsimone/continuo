@@ -1,10 +1,8 @@
 package logfollowertest_test
 
 import (
-	"context"
 	"io"
 	"testing"
-	"time"
 
 	"github.com/carolsimone/continuo/worker/service/ports/logfollowertest"
 	"github.com/stretchr/testify/assert"
@@ -16,7 +14,7 @@ import (
 // printed since, as Kubernetes serves only a log's newest file: nothing, when
 // the container printed nothing since.
 func TestAnOpenReaderReadsThroughARotationAndALaterOneOnlyWhatFollowsIt(t *testing.T) {
-	ctx := bounded(t)
+	ctx := logfollowertest.Within(t)
 	logs := logfollowertest.New()
 	logs.Write("job-1-a", "dbt-job", "before\n")
 	open, err := logs.FollowLog(ctx, "job-1-a", "dbt-job")
@@ -44,7 +42,7 @@ func TestACutAfterARotationCountsFromTheReadersStart(t *testing.T) {
 	logs.Rotate("job-1-a", "dbt-job")
 	logs.Write("job-1-a", "dbt-job", "one\ntwo\n")
 	logs.Cut("job-1-a", "dbt-job", len("one\n"))
-	r, err := logs.FollowLog(bounded(t), "job-1-a", "dbt-job")
+	r, err := logs.FollowLog(logfollowertest.Within(t), "job-1-a", "dbt-job")
 	require.NoError(t, err)
 	assert.Equal(t, "one\n", readAll(t, r), "the reader ends once it read the cut's bytes, while the container runs")
 }
@@ -57,11 +55,7 @@ func readAll(t *testing.T, r io.ReadCloser) string {
 	return string(data)
 }
 
-// bounded is a context that ends after 10 seconds, so a reader that waits for
-// bytes that never come fails the test instead of hanging it.
-func bounded(t *testing.T) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	t.Cleanup(cancel)
-	return ctx
+// The fake keeps the contract the real adapter keeps.
+func TestTheFakeKeepsTheLogFollowersContract(t *testing.T) {
+	logfollowertest.RunContract(t, func(*testing.T) logfollowertest.Logs { return logfollowertest.New() })
 }

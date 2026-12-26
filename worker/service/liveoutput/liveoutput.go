@@ -39,8 +39,8 @@ type Config struct {
 	// after one failed; each failure in a row doubles it, up to RetryMaxWait.
 	RetryWait    time.Duration
 	RetryMaxWait time.Duration
-	// EndWait is how long a follower whose followed log ended waits for a read
-	// that shows its container ended before it opens the log again.
+	// EndWait is how long a follower whose followed log ended or was cut waits
+	// for a read that shows its container ended before it opens the log again.
 	EndWait time.Duration
 	// ReleaseWait is how long the followers of a released attempt may go on
 	// sending what their containers printed before they are stopped.
@@ -290,8 +290,10 @@ func (s *Service) follow(ctx context.Context, fl *follower) {
 // dropped connection lost after gRPC queued them), it reads the log again
 // from storedUpTo; when it lies ahead (an earlier worker process sent more),
 // it skips to it. Then it sends each chunk it reads from the log. A followed
-// log that ends before a read shows the container ended, or that breaks, is
-// opened again at the position read.
+// log that ends before a read shows the container ended, that breaks, or
+// whose follow Kubernetes cut, is opened again at the position read; after a
+// cut the log may hold more, so the container's end is sent only once the log
+// was read to its end.
 func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall, storedUpTo uint64, pos *position) error {
 	pending := pos.pending
 	pos.pending = nil
@@ -336,10 +338,13 @@ func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall,
 		if readErr == nil {
 			continue
 		}
-		if errors.Is(readErr, io.EOF) {
+		atEnd := errors.Is(readErr, io.EOF)
+		if atEnd || errors.Is(readErr, ports.ErrFollowCut) {
 			select {
 			case <-fl.ended:
-				return call.End(fl.end)
+				if atEnd {
+					return call.End(fl.end)
+				}
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-time.After(s.cfg.EndWait):
@@ -369,9 +374,15 @@ func (s *Service) endOrGiveUp(fl *follower, call ports.OutputCall, err error) er
 }
 
 // open opens fl's container's log and reads past its first at bytes, which
-// were sent already.
+// were sent already. It follows the log until a read showed the container
+// ended, and reads it without a follow from then on, which Kubernetes can
+// serve when it can follow no log.
 func (s *Service) open(ctx context.Context, fl *follower, pos *position, at uint64) error {
-	log, err := s.logs.FollowLog(ctx, fl.pod, fl.container)
+	open := s.logs.FollowLog
+	if closed(fl.ended) {
+		open = s.logs.ReadPodLog
+	}
+	log, err := open(ctx, fl.pod, fl.container)
 	if err != nil {
 		return err
 	}

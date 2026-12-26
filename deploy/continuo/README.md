@@ -167,6 +167,12 @@ Notes that matter before you commit to this path:
   warehouse the Job pods sign in to is yours: set
   `validation.createWarehouseSecret: false` and map each project's logins in
   `worker.secretRoles` ([WAREHOUSE-LOGINS.md](../WAREHOUSE-LOGINS.md)).
+- **A machine that runs many pods needs a higher inotify limit**, for example
+  `sysctl -w fs.inotify.max_user_instances=512`. Linux allows 128 by default.
+  The kubelet takes one instance for each log somebody follows, and the worker
+  follows the log of each running container twice, for the bucket and for the
+  live output. At the limit the live output comes in steps of some seconds, and
+  a log over the kubelet's rotation size (10 MiB by default) can miss a part.
 - **PostgreSQL only, today.** `externalDatabase.*` uses database-agnostic key
   names on purpose, but every SQL statement the chart and the components emit
   assumes Postgres. Another engine (MySQL is the only one planned) needs its

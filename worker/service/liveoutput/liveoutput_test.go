@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -416,4 +417,43 @@ func TestAGoneLogIsGivenUp(t *testing.T) {
 	require.Eventually(t, func() bool { return sender.callCount("a-1", "dbt-job") >= 1 }, wait, time.Millisecond)
 	time.Sleep(50 * time.Millisecond)
 	assert.Equal(t, 1, sender.callCount("a-1", "dbt-job"))
+}
+
+// While Kubernetes cuts every follow of a container's log, the follower opens
+// the log again and sends what is new, and once a read showed the container
+// ended it reads the rest without a follow: each byte arrives once, at its
+// own position, and then the end.
+func TestALogEveryFollowOfWhichIsCutIsSentWhole(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := newService(logs, sender)
+	logs.CutFollows("job-1-a", "dbt-job", math.MaxInt)
+	logs.Write("job-1-a", "dbt-job", "one\ntw")
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	logs.Write("job-1-a", "dbt-job", "o\nthr")
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\ntwo\n" }, wait, time.Millisecond)
+	_, over := sender.end("a-1", "dbt-job")
+	assert.False(t, over, "a cut follow is no end of the container")
+	logs.Write("job-1-a", "dbt-job", "ee")
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, []chunk{{offset: 0, data: "one\n"}, {offset: 4, data: "two\n"}, {offset: 8, data: "three"}},
+		sender.chunks("a-1", "dbt-job"))
+}
+
+// A follower whose follow was cut waits no longer than for the read that
+// shows its container ended, then sends the rest and the end.
+func TestACutFollowIsReadAgainAtOnceWhenItsContainerEnds(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := liveoutput.New(liveoutput.Config{RetryWait: time.Hour, RetryMaxWait: time.Hour, EndWait: time.Hour}, logs, sender,
+		slog.New(slog.DiscardHandler))
+	logs.CutFollows("job-1-a", "dbt-job", math.MaxInt)
+	logs.Write("job-1-a", "dbt-job", "one\ntwo")
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, "one\ntwo", sender.output("a-1", "dbt-job"))
 }

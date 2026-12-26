@@ -24,16 +24,33 @@ type LiveOutput interface {
 	Release(attemptID string)
 }
 
-// LogFollower opens the log of one container of a pod and follows it: the
-// reader returns what the container printed from its first byte, then what
-// it prints next as it prints it, and ends (io.EOF) once the container
-// exited. It fails with ErrLogGone when the pod or the container is gone.
+// LogFollower opens the log of one container of a pod. Both of its reads
+// return what the container printed from the first byte Kubernetes serves,
+// hand over nothing the container did not print, and fail with ErrLogGone
+// when the pod or the container is gone.
 type LogFollower interface {
+	// FollowLog follows the log: the reader returns what the container
+	// printed, then what it prints next as it prints it, and ends (io.EOF)
+	// once the container exited. The start of a line may wait for the
+	// line's end or the container's. The reader ends with ErrFollowCut when
+	// Kubernetes stopped following the log early; a log it cannot follow
+	// that holds nothing yet may fail to open instead.
 	FollowLog(ctx context.Context, pod, container string) (io.ReadCloser, error)
+	// ReadPodLog reads the log without following it: the reader ends
+	// (io.EOF) where the log ends at that moment. Kubernetes can serve it
+	// when it cannot follow the log, so it is the read for a container that
+	// has ended.
+	ReadPodLog(ctx context.Context, pod, container string) (io.ReadCloser, error)
 }
 
 // ErrLogGone is the error of a log whose pod or container no longer exists.
 var ErrLogGone = errors.New("the container's log is gone")
+
+// ErrFollowCut ends a followed log Kubernetes stopped following while more
+// of it may come, as the kubelet does when its machine has no inotify
+// instance left. The bytes read before it are the log's, and the log may
+// hold more already.
+var ErrFollowCut = errors.New("the follow of the container's log was cut short")
 
 // OutputSender opens Output calls to execution-controller on the open
 // connection (Connector.OpenOutput).

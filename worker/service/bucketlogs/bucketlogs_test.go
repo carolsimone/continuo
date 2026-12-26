@@ -7,12 +7,14 @@ import (
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"io"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/service/bucketlogs"
 	"github.com/carolsimone/continuo/worker/service/ports"
@@ -582,4 +584,111 @@ func TestALogRotatedBeforeItIsOpenedAgainEndsTheCopyIncomplete(t *testing.T) {
 			assert.Equal(t, "first\n", obj, "the copy holds no byte of the newer file")
 		})
 	}
+}
+
+// printed is the log of a failed container: two lines, a result block, and a
+// last line that ends in no line break.
+const printed = "one\ntwo\n" + validationresult.SentinelBegin + "\n{}\n" + validationresult.SentinelEnd + "\nthree"
+
+// landsPrintedWhole checks that the bucket holds printed, complete, and that
+// the facts of the pass are those of printed.
+func (r rig) landsPrintedWhole(t *testing.T) {
+	t.Helper()
+	full := r.copied(t, "dbt-job")
+	assert.True(t, full.Complete)
+	assert.True(t, full.ReadToEnd)
+	assert.Equal(t, attempt.Printed{ResultBlock: "{}", LastLines: "one\ntwo\n\nthree", Bytes: uint64(len(printed))}, full.Printed)
+	obj, ok := r.bucket.Object(key)
+	require.True(t, ok)
+	assert.Equal(t, printed, obj)
+}
+
+// A follow Kubernetes cuts while the container runs is opened again past the
+// bytes read: the bucket holds the whole log, complete, and the facts are
+// those of the whole log, whatever the container had printed at the cut.
+func TestAFollowCutWhileTheContainerRunsLeavesTheLogWhole(t *testing.T) {
+	for name, before := range map[string]int{"nothing printed": 0, "whole lines": len("one\ntwo\n"), "the start of a line": len("one\ntw")} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.logs.Write(pod, "dbt-job", printed[:before])
+			r.logs.CutFollows(pod, "dbt-job", 1)
+			r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+			require.Eventually(t, func() bool { return r.logs.CutsLeft(pod, "dbt-job") == 0 }, wait, time.Millisecond, "the follow is cut")
+			r.logs.Write(pod, "dbt-job", printed[before:])
+			r.logs.Close(pod, "dbt-job")
+			r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
+			r.landsPrintedWhole(t)
+		})
+	}
+}
+
+// While Kubernetes cuts every follow of a container that runs, each follow
+// brings what was printed since, and the rest is read without a follow once a
+// read shows the container ended: the bucket holds the whole log, complete.
+func TestALogEveryFollowOfWhichIsCutLandsWholeOnceItsContainerEnded(t *testing.T) {
+	r := newRig(t)
+	r.logs.CutFollows(pod, "dbt-job", math.MaxInt)
+	r.logs.Write(pod, "dbt-job", printed[:len("one\ntw")])
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("one\n") }, wait, time.Millisecond)
+	r.logs.Write(pod, "dbt-job", printed[len("one\ntw"):len("one\ntwo\n")])
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("one\ntwo\n") }, wait, time.Millisecond,
+		"a later follow brings the next line")
+	r.logs.Write(pod, "dbt-job", printed[len("one\ntwo\n"):])
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
+	r.landsPrintedWhole(t)
+}
+
+// A copy whose follow was cut waits no longer than for the read that shows
+// its container ended: an attempt's end does not wait EndWait for the log.
+func TestACutFollowIsReadAgainAtOnceWhenItsContainerEnds(t *testing.T) {
+	r := newRig(t)
+	r.s = bucketlogs.New(bucketlogs.Config{EndWait: time.Hour}, r.logs, r.bucket, r.spool, r.failed, slog.New(slog.DiscardHandler))
+	r.logs.CutFollows(pod, "dbt-job", math.MaxInt)
+	r.logs.Write(pod, "dbt-job", printed)
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len(printed)-len("three") }, wait, time.Millisecond,
+		"the cut follow brings every whole line")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
+	r.landsPrintedWhole(t)
+}
+
+// A log opened again whose connection drops inside the bytes compared with the
+// copy is opened once more: only a log that ends there was rotated.
+func TestAReopenedLogThatBreaksIsNoRotatedLog(t *testing.T) {
+	r := newRig(t)
+	r.logs.Write(pod, "dbt-job", "one\ntwo\n")
+	r.logs.CutFollows(pod, "dbt-job", 1)
+	r.logs.BreakFollow(pod, "dbt-job", len("one\n"))
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return !r.logs.BreakLeft(pod, "dbt-job") }, wait, time.Millisecond, "the log opened again breaks")
+	r.logs.Write(pod, "dbt-job", "three\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+	full := r.copied(t, "dbt-job")
+	assert.True(t, full.Complete)
+	obj, ok := r.bucket.Object(key)
+	require.True(t, ok)
+	assert.Equal(t, "one\ntwo\nthree\n", obj)
+}
+
+// A log Kubernetes rotated after it cut the follow no longer starts as the
+// copy does: the copy ends with what it holds, not complete.
+func TestALogRotatedAfterItsFollowWasCutEndsTheCopyIncomplete(t *testing.T) {
+	r := newRig(t)
+	r.logs.CutFollows(pod, "dbt-job", math.MaxInt)
+	r.logs.Write(pod, "dbt-job", "first\n")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("first\n") }, wait, time.Millisecond)
+	r.logs.Rotate(pod, "dbt-job")
+	r.logs.Write(pod, "dbt-job", "newer lines\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+	full := r.copied(t, "dbt-job")
+	assert.False(t, full.Complete)
+	obj, ok := r.bucket.Object(key)
+	require.True(t, ok)
+	assert.Equal(t, "first\n", obj, "the copy holds no byte of the newer file")
 }

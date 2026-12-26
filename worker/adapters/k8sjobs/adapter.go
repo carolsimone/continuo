@@ -456,12 +456,7 @@ func (j *Jobs) ReadLog(ctx context.Context, name, container string) (io.ReadClos
 			return io.NopCloser(strings.NewReader("")), nil
 		}
 	}
-	stream, err := j.clientset.CoreV1().Pods(j.settings.Namespace).GetLogs(pods[0].Name,
-		&corev1.PodLogOptions{Container: container}).Stream(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read the log of container %s of pod %s: %w", container, pods[0].Name, err)
-	}
-	return stream, nil
+	return j.ReadPodLog(ctx, pods[0].Name, container)
 }
 
 // Judge notes on the Job what the worker judged of the attempt.
@@ -735,19 +730,4 @@ func (r recordJSON) toDomain() attempt.Record {
 		out.Output = append(out.Output, attempt.OutputTotal(o))
 	}
 	return out
-}
-
-// FollowLog opens the log of the container of the pod and follows it as it
-// grows: the stream ends once the container exited. A pod or container that
-// is gone is ports.ErrLogGone.
-func (j *Jobs) FollowLog(ctx context.Context, pod, container string) (io.ReadCloser, error) {
-	stream, err := j.clientset.CoreV1().Pods(j.settings.Namespace).GetLogs(pod,
-		&corev1.PodLogOptions{Container: container, Follow: true}).Stream(ctx)
-	if k8serrors.IsNotFound(err) {
-		return nil, fmt.Errorf("follow the log of container %s of pod %s: %w: %v", container, pod, ports.ErrLogGone, err)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("follow the log of container %s of pod %s: %w", container, pod, err)
-	}
-	return stream, nil
 }
