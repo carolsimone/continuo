@@ -14,6 +14,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/worker/service/livenumbers"
 	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/livenumberstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -123,6 +124,31 @@ func memory(messages []message) []int64 {
 		out = append(out, *m.numbers.MemoryBytes)
 	}
 	return out
+}
+
+// served is the service with what execution-controller has of its attempts: the
+// numbers of the newest message, with the list of the last message that told one.
+type served struct {
+	*livenumbers.Service
+	sender *fakeSender
+}
+
+func (s served) Newest(attemptID string) (numbers model.LiveNumbers, found bool) {
+	for _, m := range s.sender.messages(attemptID) {
+		list := numbers.SoFar.Queries
+		numbers, found = m.numbers, true
+		if numbers.SameQueries {
+			numbers.SoFar.Queries, numbers.SameQueries = list, false
+		}
+	}
+	return numbers, found
+}
+
+func TestTheServiceKeepsTheContract(t *testing.T) {
+	livenumberstest.RunContract(t, func(t *testing.T) livenumberstest.Watched {
+		sender := newFakeSender()
+		return served{livenumbers.New(t.Context(), sender, slog.New(slog.DiscardHandler)), sender}
+	})
 }
 
 // The first numbers of an attempt go at once. After them a second passes between

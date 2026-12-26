@@ -9,7 +9,9 @@ import (
 // LiveNumbers sends the live numbers of the worker's attempts to
 // execution-controller while their pods run, for the people who watch an attempt
 // live. The owner of the attempts tells it the numbers each time a pod told new
-// ones (Told) and when the worker no longer holds the attempt (Release).
+// ones (Told) and when the worker no longer holds the attempt (Release). Nothing is
+// told of an attempt after its Release. livenumberstest holds its contract and its
+// fake.
 type LiveNumbers interface {
 	// Told hands over the numbers the attempt's pod told last. They take the place of
 	// older ones that still wait to be sent. It never waits.

@@ -1757,8 +1757,8 @@ Rules:
 
 Where the time of an attempt, a task or a run went, on the run page and the node
 page (`ui/src/client/attempt-stages/`). run-controller works the stages of an
-attempt out, and the pod of an attempt that runs tells how the time of its runtime
-splits up so far; the ui adds them up and draws them, and derives none.
+attempt out, and the ui adds them up and draws them. While an attempt runs, its pod
+tells how the time of its runtime splits up so far, and the node page draws that.
 
 ```jsx
 {/* A Time cell. The bar fills the row's share of the longest row beside it. */}
@@ -1858,6 +1858,10 @@ Rules:
   closed; under it stands that a query is listed once it has ended. On a Python node a
   note says that Python tells of a query once it has ended, and that its time counts
   as Python work until then.
+- **A live Stages card with 640px or less**, such as on a phone or with the assistant
+  beside the page, puts each bar under the name and the time of its stage, so that
+  both stay whole and the bar keeps a length worth reading. The query it waits for
+  has a line of its own there.
 - **The query list** (`QueryList`, `.query-list`) opens beneath the card's line of
   the warehouse time, which says how many queries there are
   (`warehouse time · 312 queries`) and has the card's one chevron. The other lines

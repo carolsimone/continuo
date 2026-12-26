@@ -30,7 +30,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
   const { telemetry } = attempt;
   const split = splitTime([attempt]);
   if (!telemetry || !split) return null;
-  const { stages, whole_milliseconds: whole, query_count: queryCount, live: told } = telemetry;
+  const { stages, whole_milliseconds: whole, query_count: queryCount, live: liveNumbers } = telemetry;
   const live = isLiveAttempt(attempt);
   const gotToRuntime = stages.some(s => ['runtime', 'warehouse'].includes(systemOf(s.stage)));
   const places = stagesOnAxis(telemetry);
@@ -38,14 +38,14 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
   const hasQueries = queryCount !== null && queryCount > 0;
   const queryList = open.queryLists.get(attempt.attempt);
   return (
-    <div className={`stages-card${told ? ' stages-card--live' : ''}`}>
+    <div className={`stages-card${liveNumbers ? ' stages-card--live' : ''}`}>
       <div className="stages-card__head">
         <span className="section-header__title">Stages</span>
         <span className="section-header__count">{stages.length}</span>
         <span className="stages-card__what">{`attempt ${attempt.attempt + 1} · ${wholeTimeText(split, live)}`}</span>
         <SystemsLegend split={split} runtime={runtime} />
       </div>
-      {told && <LiveLine told={told} />}
+      {liveNumbers && <LiveLine numbers={liveNumbers} />}
       <div className="stages-grid">
         <div className="stages-axis" aria-hidden="true">
           <span>stage</span>
@@ -102,7 +102,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
                     taskId={attempt.task_id}
                     attempt={attempt.attempt}
                     list={queryList}
-                    told={told && liveQueries(told)}
+                    soFar={liveNumbers && liveQueries(liveNumbers)}
                     onChange={changed => open.updateQueryList(attempt.attempt, changed)}
                   />
                 )}
@@ -111,7 +111,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
           })}
         </ol>
       </div>
-      {told && runtime === 'Python' && queryCount !== null && (
+      {liveNumbers && runtime === 'Python' && queryCount !== null && (
         <p className="stages-card__note">
           Python tells of a query once it has ended. Until then its time counts as Python work.
         </p>
@@ -139,7 +139,8 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
 // LiveLine says what the main container of an attempt that runs uses, as its pod told last,
 // when that was, and the query that has waited longest for its answer. That one comes last,
 // and its place stays while no query waits, so that nothing moves when it comes and goes.
-function LiveLine({ told: { at, memory_bytes, memory_peak_bytes, cpu_time_milliseconds, waiting } }: { told: LiveTelemetry }) {
+function LiveLine({ numbers }: { numbers: LiveTelemetry }) {
+  const { at, memory_bytes, memory_peak_bytes, cpu_time_milliseconds, waiting } = numbers;
   return (
     <div className="stages-card__live">
       memory now <b>{measured(memory_bytes, formatMemory)}</b>

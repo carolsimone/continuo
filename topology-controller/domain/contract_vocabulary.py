@@ -279,7 +279,7 @@ class AttemptStatus(StrEnum):
 
 
 class AttemptStage(StrEnum):
-    """The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments and the split of its runtime, and RunService returns them in this order. The time of the node's runtime is either split into runtime_start, warehouse_time and runtime_work, or one stage, runtime."""
+    """The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments and the split of its runtime, and RunService returns them in this order. The time of the node's runtime is either split into runtime_start, warehouse_time and runtime_work, or one stage, runtime. The live numbers of an attempt that runs name the one it is in."""
     CONTINUO_LEASE_WAIT = "continuo_lease_wait"
     CONTINUO_WAIT = "continuo_wait"
     KUBERNETES_WAIT = "kubernetes_wait"

@@ -1814,6 +1814,19 @@ describe('NodeDetailPage — live numbers of an attempt that runs', () => {
     expect(page.queries()).toEqual([['2', 'CREATE'], ['1', 'SELECT']]);
   });
 
+  it('lists a query that took less than a millisecond', async () => {
+    const page = await watching(runningTask);
+    FakeSocket.opened[0].deliver(...told(
+      {
+        stage: 'runtime_work', warehouse_time_milliseconds: 0, runtime_work_milliseconds: 9_400, waiting: null,
+        query_totals: [{ kind: 'SELECT', count: 1, milliseconds: 0.6, rows: 14 }],
+      },
+      [aQuery(1, 'SELECT', 0.6, { rows: 14 })],
+    ));
+    expect(page.stages().slice(-2)).toEqual([['warehouse time · 1 query', '0ms'], ['dbt work', '9.400s so far']]);
+    expect(page.queries()).toEqual([['1', 'SELECT']]);
+  });
+
   it('tells the same of the attempt in the history beneath', async () => {
     const page = await watching(runningTask);
     FakeSocket.opened[0].deliver(...told());

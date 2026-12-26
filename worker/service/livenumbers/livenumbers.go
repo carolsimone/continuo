@@ -44,13 +44,14 @@ type Service struct {
 	logger *slog.Logger
 
 	mu       sync.Mutex
-	attempts map[string]*told
+	attempts map[string]*attemptNumbers
 }
 
 var _ ports.LiveNumbers = (*Service)(nil)
 
-// told is one attempt whose numbers the service sends.
-type told struct {
+// attemptNumbers are the live numbers of one attempt, on their way to
+// execution-controller.
+type attemptNumbers struct {
 	// newest are the numbers told last. Service.mu guards them.
 	newest model.LiveNumbers
 	// unsent has an entry while newest was not sent.
@@ -61,7 +62,7 @@ type told struct {
 
 // New returns a Service that sends on sender until ctx ends.
 func New(ctx context.Context, sender ports.NumbersSender, logger *slog.Logger) *Service {
-	return &Service{ctx: ctx, sender: sender, logger: logger, attempts: map[string]*told{}}
+	return &Service{ctx: ctx, sender: sender, logger: logger, attempts: map[string]*attemptNumbers{}}
 }
 
 // Told implements ports.LiveNumbers.
@@ -71,7 +72,7 @@ func (s *Service) Told(attemptID string, numbers model.LiveNumbers) {
 	a := s.attempts[attemptID]
 	if a == nil {
 		ctx, stop := context.WithCancel(s.ctx)
-		a = &told{unsent: make(chan struct{}, 1), stop: stop}
+		a = &attemptNumbers{unsent: make(chan struct{}, 1), stop: stop}
 		s.attempts[attemptID] = a
 		go s.send(ctx, attemptID, a)
 	}
@@ -90,16 +91,16 @@ func (s *Service) Release(attemptID string) {
 }
 
 // toSend notes that the newest numbers were not sent.
-func (a *told) toSend() {
+func (a *attemptNumbers) toSend() {
 	select {
 	case a.unsent <- struct{}{}:
 	default:
 	}
 }
 
-// send sends the numbers of a, on a new call whenever one breaks, until
+// send sends the attempt's numbers, on a new call whenever one breaks, until
 // execution-controller refuses them or ctx ends.
-func (s *Service) send(ctx context.Context, attemptID string, a *told) {
+func (s *Service) send(ctx context.Context, attemptID string, a *attemptNumbers) {
 	for wait := retryWait; ; wait = min(2*wait, retryMaxWait) {
 		sent, err := s.call(ctx, attemptID, a)
 		if err == nil || ctx.Err() != nil {
@@ -115,10 +116,10 @@ func (s *Service) send(ctx context.Context, attemptID string, a *told) {
 	}
 }
 
-// call opens a call and sends the numbers of a on it. It returns whether it sent
+// call opens a call and sends the attempt's numbers on it. It returns whether it sent
 // any, with the error that broke the call, or with none once execution-controller
 // refused the call or ctx ended.
-func (s *Service) call(ctx context.Context, attemptID string, a *told) (sent bool, err error) {
+func (s *Service) call(ctx context.Context, attemptID string, a *attemptNumbers) (sent bool, err error) {
 	call, refused, err := s.sender.OpenNumbers(ctx, attemptID)
 	if err != nil {
 		return false, err

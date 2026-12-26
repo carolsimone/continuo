@@ -114,10 +114,11 @@ function watchedRun(runs: NodeRun[]): NodeRun | undefined {
 }
 
 // withNumbers is the node's history with what the pod of one attempt told last.
-function withNumbers(runs: NodeRun[], told: AttemptNumbers | null): NodeRun[] {
-  if (!told) return runs;
-  return runs.map(r => (r.task_id !== told.taskId ? r : {
-    ...r, attempts: r.attempts?.map(a => (a.attempt === told.attempt ? withLiveNumbers(a, told.numbers) : a)),
+function withNumbers(runs: NodeRun[], liveNumbers: AttemptNumbers | null): NodeRun[] {
+  if (!liveNumbers) return runs;
+  const { taskId, attempt, numbers } = liveNumbers;
+  return runs.map(r => (r.task_id !== taskId ? r : {
+    ...r, attempts: r.attempts?.map(a => (a.attempt === attempt ? withLiveNumbers(a, numbers) : a)),
   }));
 }
 
@@ -126,7 +127,7 @@ function withNumbers(runs: NodeRun[], told: AttemptNumbers | null): NodeRun[] {
 function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, openQueryList, onNumbers }: {
   run: NodeRun;
   openQueryList: (attempt: number) => OpenQueryLists;
-  onNumbers: (told: AttemptNumbers) => void;
+  onNumbers: (numbers: AttemptNumbers) => void;
 }) {
   const running = attempts.find(a => a.attempt === attempt && isLiveAttempt(a));
   return (

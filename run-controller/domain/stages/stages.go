@@ -1,6 +1,7 @@
 // Package stages works out the stages of an attempt: where its time went, one
-// stage after the other, each named after the system that spent it. It is the
-// only place that does, so every reader of an attempt shows the same numbers.
+// stage after the other, each named after the system that spent it. Every read of an
+// attempt that run-controller answers gets its stages from here, so all of them say
+// the same.
 package stages
 
 import (

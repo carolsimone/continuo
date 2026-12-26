@@ -178,11 +178,10 @@ export interface TaskAttempt {
 }
 
 // Where an attempt's time went: its stages, in the order they happened, which add up to
-// whole_milliseconds when none is unknown. run-controller works them out, and the pages
-// only show them. whole_milliseconds runs from the first moment known of the attempt to
-// its end, or to now while it goes on. The page that watches an attempt while it runs puts
-// what the attempt's pod tells in the place of what run-controller does not know yet
-// (withLiveNumbers).
+// whole_milliseconds when none is unknown. run-controller works them out.
+// whole_milliseconds runs from the first moment known of the attempt to its end, or to now
+// while it goes on. The page that watches an attempt while it runs puts what the attempt's
+// pod tells in the place of what run-controller does not know yet (withLiveNumbers).
 export interface AttemptTelemetry {
   stages: StageTime[];
   whole_milliseconds: number;

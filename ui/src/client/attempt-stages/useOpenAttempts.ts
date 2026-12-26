@@ -72,7 +72,8 @@ export function useOpenAttempts(): OpenAttempts {
 
 // useLiveQueryList keeps the query list on the card of the attempt a page watches: it is open,
 // the slowest first, until a person closes it. Like useOpenAttempts it is called by the
-// component that holds the page's tabs. The card says of which attempt it is.
+// component that holds the page's tabs. The card says of which attempt it is. Its queries
+// are the ones the attempt's pod tells, so there is no answer to keep, only the order.
 export function useLiveQueryList(): (attempt: number) => OpenQueryLists {
   const [isOpen, setOpen] = useState(true);
   const [order, setOrder] = useState<OpenQueryList['order']>('slowest');

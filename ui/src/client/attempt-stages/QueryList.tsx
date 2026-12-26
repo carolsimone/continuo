@@ -15,20 +15,20 @@ const NO_LIST: Record<Exclude<QueryListState, 'listed'>, string> = {
 };
 
 // QueryList shows the queries of one attempt: added up per kind and, when continuo has the
-// list, one by one. told are those of an attempt that runs, as its pod tells them. Without
-// told it reads them, and gives the answer to onChange, and the order a person chooses
-// too, whose caller keeps both in list: a list that was hidden for a while comes back as it
-// was, without another read. A read that failed, or that hiding the list stopped, is made
-// again.
-export default function QueryList({ taskId, attempt, list: { order, answer: read }, told, onChange }: {
+// list, one by one. soFar are the ones an attempt that runs sent so far, as its pod tells
+// them. Without soFar it reads them, and gives the answer to onChange, and the order a
+// person chooses too, whose caller keeps both in list: a list that was hidden for a while
+// comes back as it was, without another read. A read that failed, or that hiding the list
+// stopped, is made again.
+export default function QueryList({ taskId, attempt, list: { order, answer: read }, soFar, onChange }: {
   taskId: string;
   attempt: number;
   list: OpenQueryList;
-  told?: AttemptQueries;
+  soFar?: AttemptQueries;
   onChange: (changed: Partial<OpenQueryList>) => void;
 }) {
   const [failed, setFailed] = useState(false);
-  const answer = told ?? read;
+  const answer = soFar ?? read;
   const isKnown = answer !== undefined;
   useEffect(() => {
     if (isKnown) return undefined;
@@ -42,7 +42,7 @@ export default function QueryList({ taskId, attempt, list: { order, answer: read
   return (
     <div className="query-list">
       {answer && (
-        <Queries answer={answer} goesOn={told !== undefined} order={order} onOrder={chosen => onChange({ order: chosen })} />
+        <Queries answer={answer} goesOn={soFar !== undefined} order={order} onOrder={chosen => onChange({ order: chosen })} />
       )}
       {!answer && !failed && <p className="query-list__note">Reading the queries…</p>}
       {!answer && failed && (

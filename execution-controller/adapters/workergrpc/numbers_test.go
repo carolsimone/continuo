@@ -174,10 +174,10 @@ func TestLiveNumbersThePortCannotTakeEndTheCall(t *testing.T) {
 		numbers *workerv1.LiveNumbers
 		code    codes.Code
 	}{
-		"no known stage":    {&workerv1.LiveNumbers{Stage: "lunch"}, codes.InvalidArgument},
-		"too large":         {&workerv1.LiveNumbers{Stage: "runtime", Waiting: &workerv1.WaitingQuery{Kind: strings.Repeat("x", workerprotocol.NumbersBytes)}}, codes.InvalidArgument},
-		"no list held":      {&workerv1.LiveNumbers{Stage: "runtime", SameQueries: true}, codes.Unavailable},
-		"the first message": {&workerv1.LiveNumbers{}, codes.InvalidArgument},
+		"no known stage": {&workerv1.LiveNumbers{Stage: "lunch"}, codes.InvalidArgument},
+		"too large":      {&workerv1.LiveNumbers{Stage: "runtime", Waiting: &workerv1.WaitingQuery{Kind: strings.Repeat("x", workerprotocol.NumbersBytes)}}, codes.InvalidArgument},
+		"no list held":   {&workerv1.LiveNumbers{Stage: "runtime", SameQueries: true}, codes.Unavailable},
+		"nothing in it":  {&workerv1.LiveNumbers{}, codes.InvalidArgument},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := assignToWorker(t, h.db)

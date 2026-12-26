@@ -54,7 +54,10 @@ func (staticRegistration) Load(context.Context) (ports.Registration, error) {
 }
 
 // fakeStream plays one control stream from execution-controller's side: it
-// answers Hello with welcome, then delivers what the test pushes.
+// answers Hello with welcome, then delivers what the test pushes. Its real
+// counterpart, grpccarrier's stream, is covered by grpccarrier's tests against a fake
+// execution-controller and by execution-controller's workergrpc tests; a worker test
+// cannot run execution-controller itself.
 type fakeStream struct {
 	// stuck makes every heartbeat's Send block until the stream closes, as
 	// when execution-controller stops reading.

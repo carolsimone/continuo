@@ -483,7 +483,8 @@ const watchOutput = (state: MockState, startedAt: number) => (call: grpc.ServerW
 
 // WorkerQuery answers the workers of the mock state, read at the moment the
 // state was built, runs a worker's checks again (each check it ran ends now,
-// with its last result), and serves every attempt's live output.
+// with its last result), and serves every attempt's live output, with the live
+// numbers of the attempts that run.
 function workerQueryHandlers(state: MockState): Record<string, Handler> {
   return {
     WatchOutput: watchOutput(state, Date.now()) as unknown as Handler,

@@ -491,17 +491,20 @@ Three more vocabularies describe runs and travel as strings on
   TypeScript bindings expose `OPERATIONS` and `SINGLE_NODE_ONLY_OPERATIONS`.
 
 Three vocabularies name where the time of an attempt went and what became of its
-query list, and travel as strings on `run.v1.RunService`, not on a stream:
+query list, and travel as strings on gRPC calls, not on a stream:
 
 - **`attempt_stage`** (`model.AttemptStage`) — the stages of an attempt, in the
   order they happen: `continuo_lease_wait`, `continuo_wait`,
   `kubernetes_wait`, `kubernetes_start`, `runtime_start`, `warehouse_time`,
   `runtime_work`, `runtime` and `continuo_end`.
-  `runtime` stands in the place of the three before it while the attempt goes on,
-  and when nobody told how the time of its runtime splits up.
+  `runtime` stands in the place of the three before it in what `run.v1.RunService`
+  returns of an attempt that goes on, and wherever nobody told how the time of its
+  runtime splits up.
   "The stages of an attempt" in `components/run-controller.md` says when each
   starts and ends.
   `ListRunAttempts` and `ListNodeTasks` carry it, with the next one.
+  The live numbers of a running attempt (`Numbers` and `WatchOutput`) use it for
+  the stage the attempt is in.
 - **`attempt_stage_state`** (`model.AttemptStageState`) — what is known of the
   length of a stage: `ended`, `current` (the attempt is in it now) or `unknown`
   (when it started, when it ended or whether the attempt got to it was not told).

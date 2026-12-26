@@ -622,7 +622,8 @@ The three fields are empty on every task that waits for nothing, a dispatched ta
 #### The stages of an attempt
 
 `ListRunAttempts` and `ListNodeTasks` return with each attempt where its time went: its stages, one after the other, each named after the system that spent it.
-`run-controller/domain/stages` works them out and nothing else does, so every reader shows the same numbers.
+`run-controller/domain/stages` works them out for both, so every reader of `RunService` gets the same numbers.
+While an attempt runs, `run-controller` is not told how the time of its runtime splits up: the node's page takes that from the live numbers of the attempt's pod ("Where an attempt's time went" in `ui.md`).
 `service/runreads` calls it on each of the two reads, over the times of `task_attempts` and `attempt_telemetry`; no stage is stored.
 
 | Stage | It starts when | It ends when |

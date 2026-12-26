@@ -42,7 +42,9 @@ import (
 
 // fakeEC plays execution-controller's worker port on a real gRPC connection
 // over mutual TLS: it signs every registration with its test certificate
-// authority and welcomes every worker that shows a certificate.
+// authority and welcomes every worker that shows a certificate. Its real
+// counterpart is covered by execution-controller's workergrpc tests; a worker test
+// cannot run execution-controller itself.
 type fakeEC struct {
 	workerv1.UnimplementedWorkerConnectionServer
 	t      testing.TB

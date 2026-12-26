@@ -170,7 +170,10 @@ func TestWhatAPodSendsReachesItsAttemptsProgressAndItsExitRecord(t *testing.T) {
 }
 
 // numbersCalls is an execution-controller that takes the live numbers of every
-// attempt.
+// attempt. Its real counterpart, the connector's Numbers calls over grpccarrier, is
+// covered by grpccarrier's tests against a fake execution-controller and by
+// execution-controller's workergrpc tests; a worker test cannot run
+// execution-controller itself.
 type numbersCalls chan numbersOf
 
 type numbersOf struct {

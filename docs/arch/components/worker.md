@@ -411,7 +411,7 @@ The live output is for viewers only: neither the full log in the customer's buck
 
 ## Live numbers
 
-The worker tells what each running attempt of a task does now, so a person watching the attempt on its node's page sees it within about a second (`worker/service/livenumbers`).
+The worker tells what each running attempt of a task does now, so a person watching the attempt on its node's page gets new numbers about every second and sees a change within about three (`worker/service/livenumbers`).
 1. **What they are.**
    The telemetry process in the attempt's pod sends every second (see "Telemetry port"), and after each send the attempt owner hands on the attempt's live numbers (`ports.LiveNumbers.Told`, from `Owner.KeepTelemetry`), which the worker reads from what it holds of the attempt by then (`telemetry.Taken.Live`).
    They say the stage the attempt is in, the memory its main container uses now, and what the attempt's node telemetry adds up to so far: the CPU time, the memory peak, the split of its runtime into runtime start, warehouse time and runtime work, and the queries that ended, one by one and added up per kind.
@@ -761,7 +761,7 @@ The pause check (`pause`, the first word of the `worker_check` vocabulary) fails
 While it fails:
 - the attempt owner refuses every Run that is not sent again with `not_ready` and creates no Job, its platform text `worker not ready: ` and the problem (`checks.RefusalText`), which execution-controller fails `worker_not_ready` and run-controller tries again, each try counting against the task's retries;
 - the pause is named before the clock (`clock_off`) and any other check that keeps the worker from work, since it comes first in the vocabulary's order;
-- the Jobs the worker already follows run on to their own end, and their exit records are sealed and sent as usual; a Run sent again for one is answered as before, and Stops, StopRuns, Claims, staging, live output and log reads go on;
+- the Jobs the worker already follows run on to their own end, and their exit records are sealed and sent as usual; a Run sent again for one is answered as before, and Stops, StopRuns, Claims, staging, live output, live numbers and log reads go on;
 - the worker's own check Jobs keep their schedule, since they are built from its own settings, never from a recipe, so an unpaused worker takes work within seconds, even after a restart;
 - the connector reports the worker not ready with the failed check `pause` in Hello and as soon as the switch changes, and execution-controller stores it, exports `continuo_worker_ready` as 0 and `continuo_worker_check{check="pause"}` as 0, and the worker page shows the worker as paused.
 

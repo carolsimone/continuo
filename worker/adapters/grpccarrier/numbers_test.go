@@ -1,6 +1,7 @@
 package grpccarrier_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -66,17 +68,27 @@ func (f *fakeEC) Numbers(s workerv1.WorkerConnection_NumbersServer) error {
 	}
 }
 
+// openNumbers opens the Numbers call of attempt a-1 to f, and returns why f refuses
+// it, empty when it takes it. The call ends after 30 seconds at the latest, so no test
+// waits for an answer that never comes.
+func openNumbers(t *testing.T, f *fakeEC) (call ports.NumbersCall, refused string) {
+	t.Helper()
+	stream, _ := openStream(t, f)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+	call, refused, err := stream.Numbers(ctx, "a-1")
+	require.NoError(t, err)
+	t.Cleanup(call.Close)
+	return call, refused
+}
+
 // An attempt's live numbers cross the carrier: the first message names the
 // attempt and holds nothing else, and each later one holds the numbers it was
 // given, with what is missing left unset.
 func TestAnAttemptsLiveNumbersCrossTheCarrier(t *testing.T) {
 	f := startFakeEC(t)
-	stream, _ := openStream(t, f)
-
-	call, refused, err := stream.Numbers(t.Context(), "a-1")
-	require.NoError(t, err)
+	call, refused := openNumbers(t, f)
 	assert.Empty(t, refused)
-	defer call.Close()
 	require.NoError(t, call.Send(pkgmodel.LiveNumbers{Stage: pkgmodel.AttemptStageWarehouseTime, MemoryBytes: new(int64(640)),
 		Waiting: &pkgmodel.WaitingQuery{Position: 2, Kind: "INSERT", Time: 1500 * time.Millisecond},
 		SoFar: pkgmodel.NodeTelemetry{CPUTime: new(4 * time.Second), MemoryPeakBytes: new(int64(900)),
@@ -106,10 +118,7 @@ func TestAnAttemptsLiveNumbersCrossTheCarrier(t *testing.T) {
 // queries with the longest table names alike.
 func TestTheFullestNumbersFitIntoAMessage(t *testing.T) {
 	f := startFakeEC(t)
-	stream, _ := openStream(t, f)
-	call, _, err := stream.Numbers(t.Context(), "a-1")
-	require.NoError(t, err)
-	defer call.Close()
+	call, _ := openNumbers(t, f)
 
 	long := 100*time.Hour + 999_999*time.Microsecond
 	numbers := pkgmodel.LiveNumbers{Stage: pkgmodel.AttemptStageWarehouseTime, MemoryBytes: new(int64(1 << 50)),
@@ -145,10 +154,7 @@ func TestTheFullestNumbersFitIntoAMessage(t *testing.T) {
 func TestARefusedNumbersCallSaysWhy(t *testing.T) {
 	f := startFakeEC(t)
 	f.numbers.refuse = "attempt a-1 is not an attempt of worker worker"
-	stream, _ := openStream(t, f)
-	call, refused, err := stream.Numbers(t.Context(), "a-1")
-	require.NoError(t, err)
-	defer call.Close()
+	_, refused := openNumbers(t, f)
 	assert.Equal(t, "attempt a-1 is not an attempt of worker worker", refused)
 }
 
@@ -157,10 +163,8 @@ func TestARefusedNumbersCallSaysWhy(t *testing.T) {
 func TestSendingNumbersOnAnEndedCallSaysWhyItEnded(t *testing.T) {
 	f := startFakeEC(t)
 	f.numbers.endWith = status.Error(codes.Unavailable, "the live numbers cannot be taken now")
-	stream, _ := openStream(t, f)
-	call, _, err := stream.Numbers(t.Context(), "a-1")
-	require.NoError(t, err)
-	defer call.Close()
+	call, _ := openNumbers(t, f)
+	var err error
 	require.Eventually(t, func() bool {
 		err = call.Send(pkgmodel.LiveNumbers{Stage: pkgmodel.AttemptStageRuntime})
 		return err != nil

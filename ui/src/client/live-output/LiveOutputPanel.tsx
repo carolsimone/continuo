@@ -62,7 +62,7 @@ export interface AttemptNumbers {
 export default function LiveOutputPanel({ taskId, attempt, onNumbers }: {
   taskId: string;
   attempt: number;
-  onNumbers?: (told: AttemptNumbers) => void;
+  onNumbers?: (numbers: AttemptNumbers) => void;
 }) {
   const { output, state, version } = useAttemptOutput(taskId, attempt);
   const conn = output.connection;

@@ -2430,7 +2430,23 @@ a.release-author:hover { text-decoration: underline; }
    .log-block per container, under a row with the container's name, start
    and end. See "Live output" in the design guideline. */
 .live-output { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; }
+
+/* The Stages card of the attempt a page watches, above its live output. The columns of its
+   names and its times keep their width, so where there is no room for the bars beside them
+   each bar goes under the name and the time of its stage. */
+.live-attempt { container-type: inline-size; }
 .live-attempt > .stages-card { margin: 12px 14px 4px; }
+@container (max-width: 640px) {
+  .live-attempt .stages-grid { grid-template-columns: minmax(0, 1fr) minmax(136px, max-content); }
+  .live-attempt .stages-axis__ticks,
+  .live-attempt .stage-row__track { grid-column: 1 / -1; height: 16px; }
+  .live-attempt .stages-axis { height: auto; }
+  .live-attempt .stage-row { height: auto; padding: 4px 0; }
+  .live-attempt .stage-row__name { white-space: normal; }
+  .live-attempt .stages-card__waiting { display: block; min-width: 0; min-height: 1lh; white-space: normal; }
+  .live-attempt .stages-card__waiting .stages-card__sep { display: none; }
+}
+
 .live-output__head { display: flex; align-items: center; gap: 10px; }
 .live-output__container-head { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .live-output__text { margin-top: 4px; max-height: 320px; }

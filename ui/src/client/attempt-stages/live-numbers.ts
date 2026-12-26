@@ -39,12 +39,15 @@ export function liveQueries({ queries, query_totals: totals }: LiveTelemetry): A
 }
 
 // runtimeSplit lists the stages of the runtime the attempt has got to, or gives null when its
-// pod does not tell how the time of the runtime splits up.
+// pod does not tell how the time of the runtime splits up. The first query starts the
+// warehouse time, and the node's code the runtime work, however short they are.
 function runtimeSplit(live: LiveTelemetry): StageTime[] | null {
-  const { runtime_start_milliseconds: start, warehouse_time_milliseconds: warehouse, runtime_work_milliseconds: work } = live;
+  const { stage, runtime_start_milliseconds: start, warehouse_time_milliseconds: warehouse, runtime_work_milliseconds: work } = live;
   if (start === null || warehouse === null) return null;
-  return [ended('runtime_start', start), ended('warehouse_time', warehouse), ended('runtime_work', work ?? 0)]
-    .filter(({ stage, milliseconds }) => milliseconds !== 0 || stage === live.stage);
+  const split = [ended('runtime_start', start)];
+  if (stage === 'warehouse_time' || liveQueries(live).total_count > 0) split.push(ended('warehouse_time', warehouse));
+  if (stage === 'runtime_work' || work !== null) split.push(ended('runtime_work', work ?? 0));
+  return split;
 }
 
 // withSplit puts split in the place of the one stage of the runtime, for an attempt whose pod

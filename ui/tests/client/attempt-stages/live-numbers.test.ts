@@ -28,10 +28,27 @@ describe('withLiveNumbers', () => {
   it('knows the stage before run-controller tells that the main container started', () => {
     const { stages, whole_milliseconds } = told(IN_KUBERNETES_START, {
       stage: 'runtime_start', runtime_start_milliseconds: 1_200, warehouse_time_milliseconds: 0, runtime_work_milliseconds: null,
+      waiting: null, query_totals: [], queries: [],
     });
     // A stage the attempt has not got to is not there, as in the answer of run-controller.
     expect(stages).toEqual([...BEFORE_THE_RUNTIME, current('runtime_start', 1_200)]);
     expect(whole_milliseconds).toBe(10_200);
+  });
+
+  it('lists the warehouse time from the first query on, and the work from the start of the code, however short they are', () => {
+    const quick = { ...LIVE_NUMBERS.queries[0], milliseconds: 0.6 };
+    const over = {
+      warehouse_time_milliseconds: 0, waiting: null, queries: [quick], query_totals: [{ kind: 'SELECT', count: 1, milliseconds: 0.6, rows: 14 }],
+    };
+    const { stages, query_count } = told(IN_RUNTIME, { ...over, stage: 'runtime_work', runtime_work_milliseconds: 9_400 });
+    expect(stages.slice(3)).toEqual([ended('runtime_start', 3_100), ended('warehouse_time', 0), current('runtime_work', 9_400)]);
+    expect(query_count).toBe(1);
+
+    expect(told(IN_RUNTIME, { stage: 'warehouse_time', runtime_work_milliseconds: 0 }).stages.slice(3))
+      .toEqual([ended('runtime_start', 3_100), current('warehouse_time', 10_051), ended('runtime_work', 0)]);
+    expect(told(IN_RUNTIME, {
+      stage: 'runtime_work', warehouse_time_milliseconds: 0, runtime_work_milliseconds: 9_400, waiting: null, queries: [], query_totals: [],
+    }).stages.slice(3)).toEqual([ended('runtime_start', 3_100), current('runtime_work', 9_400)]);
   });
 
   it('leaves the runtime one part when the pod does not tell how it splits, and says what it used', () => {

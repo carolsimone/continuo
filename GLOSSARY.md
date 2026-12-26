@@ -223,7 +223,7 @@ _Avoid_: escalation, give-up
 ### Running attempts on a worker
 
 **Worker connection**:
-The one long-lived, encrypted connection a worker opens to execution-controller. Intents travel down it, and progress, live output, files and exit records travel up.
+The one long-lived, encrypted connection a worker opens to execution-controller. Intents travel down it, and progress, live output, live numbers, files and exit records travel up.
 _Avoid_: line, tunnel, channel, session
 
 **Offline worker**:

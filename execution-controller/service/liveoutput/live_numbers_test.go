@@ -215,6 +215,8 @@ func (f failingNumbers) Read(context.Context, uuid.UUID) (model.KeptNumbers, boo
 func TestAWatchEndsWhenTheLiveNumbersCannotBeRead(t *testing.T) {
 	r := newRig(t)
 	r.svc = liveoutput.New(liveoutput.Config{}, r.buffer, failingNumbers{assert.AnError}, r.attempts, slog.New(slog.DiscardHandler))
-	err := r.svc.Watch(t.Context(), r.taskID, 0, "", func(model.WatchEvent) error { return nil })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	err := r.svc.Watch(ctx, r.taskID, 0, "", func(model.WatchEvent) error { return nil })
 	assert.ErrorIs(t, err, assert.AnError)
 }
