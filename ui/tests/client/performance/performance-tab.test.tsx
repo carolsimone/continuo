@@ -8,7 +8,6 @@ import type { SchedulePerformance } from '../../../src/client/types';
 import { NODES, PERFORMANCE, timedRun } from '../fixtures/schedule-performance';
 
 const NOTICE = /Can't read the latest data/;
-const STILL_SHOWN = /^Below are still/;
 
 // A server with the schedule daily, whose last run is the given one. performance answers the
 // reads of the Performance tab, which are kept in performanceReads.
@@ -149,18 +148,20 @@ describe('the Performance tab of a schedule', () => {
   it('says that it still shows the runs of the choice before, until those of the new one are read', async () => {
     performance = () => json(theLast(14));
     await open('/schedule/daily?panel=performance');
-    expect(screen.queryByText(STILL_SHOWN)).toBeNull();
+    // There from the start, so that a screen reader says what comes into it.
+    const stillShown = screen.getByRole('combobox', { name: 'Show' }).parentElement!.querySelector('[role="status"]')!;
+    expect(stillShown).toBeEmptyDOMElement();
 
     performance = () => new Response('Bad Gateway', { status: 502 });
     fireEvent.change(screen.getByRole('combobox', { name: 'Show' }), { target: { value: '30' } });
     await advance(0);
     expect(barsShown()).toBe(14);
-    expect(screen.getByText(STILL_SHOWN)).toHaveTextContent('Below are still the last 14 runs.');
+    expect(stillShown).toHaveTextContent('Still shown: last 14 runs.');
 
     performance = () => json(theLast(30));
     await advance(5_000);
     expect(barsShown()).toBe(30);
-    expect(screen.queryByText(STILL_SHOWN)).toBeNull();
+    expect(stillShown).toBeEmptyDOMElement();
   });
 
   it('says so when no run of the schedule has ended', async () => {

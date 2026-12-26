@@ -182,8 +182,8 @@ no bar.
 median first. For each node you see:
 
 - how many of these runs its medians are of: the ones in which an attempt of the node
-  succeeded. Only that attempt counts. A rerun that took over the node's success from
-  an earlier run has no attempt of it, so it does not count.
+  succeeded. Only that attempt counts. A rerun or a rebase that took over the node's
+  success from an earlier run has no attempt of it, so it does not count.
 - the median of its whole time
 - the median time of each system. They do not add up to the median of the whole time,
   because each one is the middle of its own numbers.

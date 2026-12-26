@@ -2212,7 +2212,12 @@ a.release-author:hover { text-decoration: underline; }
   .run-chart__median span { left: auto; right: 0; transform: translateY(-100%); padding: 0 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.85); }
 }
 
-@container (max-width: 300px) { .run-chart__when--spare { display: none; } }
+/* A chart too narrow for all its dates has every second one. */
+.run-chart__when--narrow { display: none; }
+@container (max-width: 300px) {
+  .run-chart__when--wide { display: none; }
+  .run-chart__when--narrow { display: inline; }
+}
 /* The numbers of a run of many nodes take more lines the narrower the chart is. */
 @container (max-width: 1000px) { .run-chart--tall .run-chart__shown { min-height: 49px; } }
 @container (max-width: 700px) { .run-chart--tall .run-chart__shown { min-height: 81px; } }

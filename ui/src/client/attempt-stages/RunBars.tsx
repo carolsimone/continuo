@@ -97,9 +97,9 @@ export default function RunBars({ runs, label, median, focusable = false, tall =
                   : <span className="sr-only">{inWords}</span>}
                 {length != null && <span className="run-chart__length" style={{ bottom: percent(length, top) }} aria-hidden="true" />}
                 <span className={`rp-dot rp-${status}`} aria-hidden="true" />
-                {dates[i] && (
-                  <span className={`run-chart__when${dates[i].spare ? ' run-chart__when--spare' : ''}`} aria-hidden="true">{dates[i].text}</span>
-                )}
+                {dates[i].map(({ text, only }) => (
+                  <span key={text} className={`run-chart__when${only ? ` run-chart__when--${only}` : ''}`} aria-hidden="true">{text}</span>
+                ))}
               </li>
             );
           })}
@@ -118,20 +118,30 @@ function lengthText(milliseconds: number): string {
   return `run length ${formatMilliseconds(milliseconds)}`;
 }
 
+// A date under a bar. One with only stands in a chart of that width alone.
+interface DateUnder {
+  text: string;
+  only?: 'wide' | 'narrow';
+}
+
 // datesUnder gives the words under the bars, given when their runs were created, the oldest
-// first: at most six, each with the day of its run or, when that day already stands before it,
-// the time. The other bars have none. Every second one is spare: a chart too narrow for six
-// does without it, so a time follows only a day that such a chart shows too.
-function datesUnder(created: (string | null)[]): ({ text: string; spare: boolean } | null)[] {
+// first: at most six, each with the day of its run or, when the one before it has the same
+// day, the time. The other bars have none. A chart too narrow for six has every second one,
+// and one whose neighbour is missing there can need its day where a wide chart has its time.
+function datesUnder(created: (string | null)[]): DateUnder[][] {
   const step = Math.ceil(created.length / 6);
   let dayBefore: string | null = null;
+  let dayBeforeInNarrow: string | null = null;
   return created.map((iso, i) => {
     const at = new Date(iso ?? NaN);
-    if (i % step !== 0 || Number.isNaN(at.getTime())) return null;
-    const spare = (i / step) % 2 === 1;
+    if (i % step !== 0 || Number.isNaN(at.getTime())) return [];
     const day = at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    if (day === dayBefore) return { text: at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }), spare };
-    if (!spare) dayBefore = day;
-    return { text: day, spare };
+    const time = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const wide = day === dayBefore ? time : day;
+    dayBefore = day;
+    if ((i / step) % 2 === 1) return [{ text: wide, only: 'wide' }];
+    const narrow = day === dayBeforeInNarrow ? time : day;
+    dayBeforeInNarrow = day;
+    return wide === narrow ? [{ text: wide }] : [{ text: wide, only: 'wide' }, { text: narrow, only: 'narrow' }];
   });
 }

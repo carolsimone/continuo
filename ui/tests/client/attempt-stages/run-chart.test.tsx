@@ -136,16 +136,16 @@ describe('RunChart', () => {
       .toEqual([new Date(createdOn(5)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), timeOf(11), timeOf(12)]);
   });
 
-  // A chart too narrow for every date leaves out the spare ones.
-  it('gives each date that a narrow chart keeps the day of its run, when the kept one before it has another day', () => {
-    const at = (day: number, hour: number) => `2026-05-${String(day).padStart(2, '0')}T${hour}:00:00Z`;
-    const created = [at(5, 12), at(6, 10), at(6, 11), at(6, 12), at(6, 13)];
+  // The style sheet hides the narrow dates of a wide chart, and the wide ones of a narrow chart.
+  it('gives a run its time only after its day, in a wide chart and in a narrow one, which has every second date', () => {
+    const created = ['05T12:00', '06T12:00', '06T12:10', '06T12:20', '06T12:30'].map(at => `2026-05-${at}:00Z`);
     const { container } = render(chart(created.map((created_at, i) => runOn(5, [took(1_000)], { task_id: `r${i}`, created_at })).reverse()));
     const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
     const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     const texts = (selector: string) => Array.from(container.querySelectorAll(selector), t => t.textContent);
-    expect(texts('.run-chart__when')).toEqual([day(created[0]), day(created[1]), day(created[2]), time(created[3]), time(created[4])]);
-    expect(texts('.run-chart__when:not(.run-chart__when--spare)')).toEqual([day(created[0]), day(created[2]), time(created[4])]);
+    expect(texts('.run-chart__when:not(.run-chart__when--narrow)'))
+      .toEqual([day(created[0]), day(created[1]), time(created[2]), time(created[3]), time(created[4])]);
+    expect(texts('.run-chart__when:not(.run-chart__when--wide)')).toEqual([day(created[0]), day(created[2]), time(created[4])]);
   });
 
   it('marks no run as slower: one that took ten times the median is drawn as any other', () => {

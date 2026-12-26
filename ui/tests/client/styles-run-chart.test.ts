@@ -56,7 +56,7 @@ describe('styles.css chart of the runs', () => {
   });
 
   it('has a rule for each part of the chart', () => {
-    for (const part of ['', '--median', '--tall', '__run', '__plot', '__line', '__tick', '__runs', '__place--shown', '__when', '__when--spare']) {
+    for (const part of ['', '--median', '--tall', '__run', '__plot', '__line', '__tick', '__runs', '__place--shown', '__when', '__when--narrow', '__when--wide']) {
       expect(declarationsOf(`.run-chart${part}`) + declarationsOf(`.run-chart${part} .run-chart__plot`), part).not.toBe('');
     }
   });

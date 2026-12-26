@@ -887,12 +887,12 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     The **Performance** tab (`PerformanceView`, `src/client/performance/`) shows where the time of the schedule's last runs went, from the one read `GET /api/schedules/:name/performance` (`useSchedulePerformance`).
     A `Show` select chooses the last 7, 14 or 30 runs; 14 is the default, and another choice is kept in the page's address (`runs=30`).
     The times are read when the tab opens, on another choice, and when a run the page holds starts or ends while the tab is open; they stay on screen while a newer read is under way or fails, and the page keeps them while another tab is open.
-    After another choice, a line beside the select says which runs still stand below (`Below are still the last 14 runs.`) until the read of the new choice lands.
+    After another choice, a line beside the select says which choice the times on screen are of (`Still shown: last 14 runs.`) until the read of the new one lands.
     The card `Node time per run` draws one bar per run (`ScheduleRunChart`), the oldest at the left: the run's node time split by system, a dark line at the run's length on the same scale, and under it a dot in the colour of the run's status.
     A run in which no node started has its line, its dot and no bar, and reads `no node started`.
     Above the bars stand the numbers of the run the pointer or the keyboard is on, or else of the newest run that has a bar; each run takes the focus, since its numbers stand nowhere else on the tab.
     The card `Nodes by median time` (`NodeTimesTable`) lists the nodes as run-controller orders them, the slowest first: the type, how many of these runs its medians are of, and its median time, whole and per system.
-    A median is of the runs in which the latest attempt of the node succeeded, so a rerun that took over the node's success, which has no attempt of it, does not count.
+    A median is of the runs in which the latest attempt of the node succeeded, so a rerun or a rebase that took over the node's success, which has no attempt of it, does not count.
     A median that only some of those runs have a number for says how many, `6.400s (3 runs)`, and the median of a runtime with no breakdown stands on a line of its own, `41.000s (no breakdown, 2 runs)`.
     A node's name opens its page, whose way back leads to the tab with the same choice.
     Nothing marks a run or a node as slower than usual, and a schedule with no such run shows "No completed run yet.".

@@ -23,9 +23,11 @@ export default function PerformanceView({ schedule, performance, performanceOf, 
         <select id="performance-runs" value={runs} onChange={e => setRuns(Number(e.target.value))}>
           {RUN_CHOICES.map(choice => <option key={choice} value={choice}>last {choice} runs</option>)}
         </select>
-        {performance !== null && performance.runs.length > 0 && performanceOf !== runs && (
-          <span className="performance-view__behind" role="status">Below are still the last {performanceOf} runs.</span>
-        )}
+        <span role="status">
+          {performance !== null && performance.runs.length > 0 && performanceOf !== runs && (
+            <span className="performance-view__behind">Still shown: last {performanceOf} runs.</span>
+          )}
+        </span>
       </div>
       {performance === null ? (
         <EmptyState
@@ -69,7 +71,7 @@ function Times({ schedule, performance: { runs, nodes } }: { schedule: string; p
             </div>
             <div className="section-header__sub">
               The medians of a node are of the runs above in which an attempt of it succeeded, each with that attempt. A rerun
-              that took over a node's success has no attempt of it.
+              or a rebase that took over a node's success has no attempt of it.
             </div>
           </div>
           <NodeTimesTable schedule={schedule} nodes={nodes} runs={runs.length} />
