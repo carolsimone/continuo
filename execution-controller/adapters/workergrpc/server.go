@@ -27,6 +27,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/pgtext"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"google.golang.org/grpc"
@@ -680,7 +681,9 @@ func (s *Server) report(ctx context.Context, log *slog.Logger, conn *workerconn.
 // checksFromProto reads c: its clock offset is unknown when the worker has
 // measured none, and a result's time is zero while its check has not run. A
 // result that names no check of the worker_check vocabulary, and a second
-// result of a check, are left out (OneResultPerCheck).
+// result of a check, are left out (OneResultPerCheck). A problem may
+// quote what a container printed, with a zero byte Postgres cannot store, so it has
+// U+FFFD in place of it (pgtext).
 func checksFromProto(c *workerv1.CheckResults) domain.CheckReport {
 	r := domain.CheckReport{Ready: c.GetReady(), FailedCheck: c.GetFailedCheck()}
 	if c.GetClockOffset() != nil {
@@ -688,8 +691,8 @@ func checksFromProto(c *workerv1.CheckResults) domain.CheckReport {
 	}
 	var results []domain.CheckResult
 	for _, res := range c.GetResults() {
-		out := domain.CheckResult{Check: model.WorkerCheck(res.GetCheck()), Passed: res.GetPassed(), Problem: res.GetProblem(), Running: res.GetRunning(),
-			Off: res.GetOff()}
+		out := domain.CheckResult{Check: model.WorkerCheck(res.GetCheck()), Passed: res.GetPassed(), Problem: pgtext.Text(res.GetProblem()),
+			Running: res.GetRunning(), Off: res.GetOff()}
 		if res.GetCheckedAt() != nil {
 			out.CheckedAt = res.GetCheckedAt().AsTime()
 		}

@@ -264,6 +264,34 @@ func TestClassifyFailure_StructuredBranchWinsOverLog(t *testing.T) {
 	}
 }
 
+// Each zero byte is replaced by U+FFFD, which takes three bytes, before the failure
+// line is cut, so the failure line on the trigger stays within its 4 KiB.
+func TestClassifyFailure_ZeroBytesAreReplacedBeforeTheFailureLineIsCapped(t *testing.T) {
+	zeroBytes := strings.Repeat("\x00", 5000)
+	message, err := json.Marshal("syntax error " + zeroBytes)
+	require.NoError(t, err)
+	for name, objects := range map[string]map[string]string{
+		"from the result block": {"run-results/x.json": `{"schema_version":1,"status":"error","message":` + string(message) + `}`},
+		"from the log":          {"s3://b/log": "syntax error " + zeroBytes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := &fakeUoW{dec: &fakeDecisionRepo{inserted: true}, ob: &fakeOutbox{}}
+			deps := depsWith(u, "", nil)
+			deps.LogReader = mapLogReader{byURI: objects}
+
+			require.NoError(t, ClassifyRejection(context.Background(), deps, testTenant, []failure.FailureEvidence{{
+				Source: pkg_model.RemediationSourceValidation, ReleaseID: "r1", NodeID: "s.n",
+				DBTLogURI: "s3://b/log", RunResultsURI: "run-results/x.json",
+			}}))
+
+			require.Len(t, u.ob.entries, 1)
+			p := triggerOf(t, u.ob.entries[0])
+			require.Len(t, p.Nodes, 1)
+			assert.Equal(t, "syntax error "+strings.Repeat("�", 1361), p.Nodes[0].ErrorExcerpt, "13 bytes and 1361 characters of 3 bytes are 4096")
+		})
+	}
+}
+
 // TestClassifyFailure_MalformedRunResultsFallsBackToLog confirms the
 // fail-safe path when run_results does not decode as the structured
 // contract (missing schema_version here — the same shape that used to

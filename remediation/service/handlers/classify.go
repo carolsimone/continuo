@@ -9,6 +9,7 @@ import (
 	"log/slog"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/pgtext"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/remediation/domain/failure"
 	"github.com/carolsimone/continuo/remediation/service/ports"
@@ -40,7 +41,9 @@ func (d Deps) classifierMetrics() ports.ClassifierMetrics {
 // there is no dbt log to read. A parse rejection is likewise classified from
 // the evidence alone: its kind and the parser's detail travel on the
 // rejection. ev is a pointer because the compile path fills in FilePath from
-// the log text.
+// the log text. The log and the result block's message may hold a zero byte, which
+// Postgres cannot store. U+FFFD replaces each one (pgtext) as they are read, before
+// the failure line is cut to its cap, since U+FFFD takes three bytes.
 func classify(ctx context.Context, deps Deps, ev *failure.FailureEvidence) (failure.Classification, error) {
 	if ev.Source == model.RemediationSourceDuplicateTable {
 		return failure.ClassifyDuplicateTable(*ev), nil
@@ -56,6 +59,7 @@ func classify(ctx context.Context, deps Deps, ev *failure.FailureEvidence) (fail
 		}
 		logText = "" // not found → classify unknown:log_unavailable (or structured, below)
 	}
+	logText = pgtext.Text(logText)
 
 	// Prefer the structured validation result when present; a fetch/parse failure
 	// degrades to the text log rather than failing the message.
@@ -72,7 +76,7 @@ func classify(ctx context.Context, deps Deps, ev *failure.FailureEvidence) (fail
 			} else {
 				structured = &failure.StructuredResult{
 					Status:   r.Status,
-					Message:  r.Message,
+					Message:  pgtext.Text(r.Message),
 					Failures: r.Failures,
 					UniqueID: r.UniqueID,
 				}
