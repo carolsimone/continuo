@@ -2201,12 +2201,15 @@ describe('NodeDetailPage — history of a run still in flight', () => {
     expect(await screen.findByText('succeeded')).toBeInTheDocument();
   });
 
-  it('waits for a slow first answer of an operation, also after the read of another one failed', async () => {
+  it.each([
+    ['the read of another one failed', () => Promise.reject(new Error('no answer'))],
+    ['another one has a running run', () => jsonResp({ tasks: [mkRun({ task_status: 'running' })] })],
+  ])('waits for a slow first answer of an operation, also when %s', async (_, answerOfTheOther) => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     const answers: ReturnType<typeof deferred>[] = [];
     mockFetch.mockImplementation((input: RequestInfo | URL) => {
       if (!String(input).includes('/runs?')) return jsonResp({});
-      if (String(input).includes('operation=run')) return Promise.reject(new Error('no answer'));
+      if (String(input).includes('operation=run')) return answerOfTheOther();
       answers.push(deferred());
       return answers.at(-1)!.promise;
     });

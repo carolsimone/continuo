@@ -13,6 +13,15 @@ const CATCH_UP_POLLS = 10;
 // How long a read may go without an answer before a poll gives it up.
 const ANSWER_LIMIT_MS = 10_000;
 
+// History is the answer of one history route, with its URL.
+interface History {
+  url: string;
+  runs: NodeRun[];
+  outage: NodeOutage | null;
+  medians?: NodeMedians;
+}
+const NO_RUNS: NodeRun[] = [];
+
 // useNodeHistory reads the last runs of a node for an operation, and again every 5 s while one
 // has not ended or the last read failed. onNews takes what the live output of an attempt
 // tells. When that is ahead of the history, the history is read at once and then every second,
@@ -27,16 +36,14 @@ const ANSWER_LIMIT_MS = 10_000;
 export function useNodeHistory(
   { project, schema, table }: { project: string; schema: string; table: string }, operation: NodeOperation,
 ) {
-  const [runs, setRuns] = useState<NodeRun[]>([]);
+  // The latest answer. After a change of node or operation it is still the one of the history
+  // shown before, until the read of the new one ends.
+  const [held, setHeld] = useState<History | null>(null);
   const [runsKnown, setRunsKnown] = useState(false);
-  const [outage, setOutage] = useState<NodeOutage | null>(null);
-  const [medians, setMedians] = useState<NodeMedians>();
   const [readFailed, setReadFailed] = useState(false);
   const [news, setNews] = useState<LiveNews | null>(null);
   // The read under way, null while none is.
   const readRef = useRef<{ startedAt: number; controller: AbortController } | null>(null);
-  // The URL of the history that runs holds, null while it holds none.
-  const heldRef = useRef<string | null>(null);
 
   // The history route filters on run | test | build; a full refresh is a run
   // of the node, so its history is queried on the run dimension.
@@ -69,29 +76,24 @@ export function useNodeHistory(
       })
       .then((data: NodeRunsResponse) => {
         if (signal.aborted) return;
-        heldRef.current = url;
         setReadFailed(false);
-        setRuns(data.tasks || []);
+        setHeld({ url, runs: data.tasks || NO_RUNS, outage: data.outage ?? null, medians: data.medians });
         setRunsKnown(Array.isArray(data.tasks));
-        setOutage(data.outage ?? null);
-        setMedians(data.medians);
       })
       .catch(() => {
         if (signal.aborted) return;
         setReadFailed(true);
-        if (heldRef.current === url) return;
-        heldRef.current = null;
-        setRuns([]);
-        setOutage(null);
-        setMedians(undefined);
+        setHeld(last => (last?.url === url ? last : null));
       })
       .finally(() => { if (readRef.current === thisRead) readRef.current = null; });
   }, [url]);
 
   useEffect(() => { read(); }, [read]);
 
-  const shouldPoll = readFailed || runs.some(r => !isTerminalStatus(r.task_status as RunStatus));
-  const ahead = aheadOfHistory(runs, news);
+  // Rows of the history shown before neither make the page poll nor count as behind.
+  const ownRuns = held?.url === url ? held.runs : NO_RUNS;
+  const shouldPoll = readFailed || ownRuns.some(r => !isTerminalStatus(r.task_status as RunStatus));
+  const ahead = aheadOfHistory(ownRuns, news);
   useEffect(() => {
     if (!shouldPoll) return;
     let timer = 0;
@@ -121,7 +123,14 @@ export function useNodeHistory(
   )), []);
   const readAgain = useCallback(() => read(), [read]);
 
-  return { runs: withNumbers(runs, news), runsKnown, outage, medians, readAgain, onNews };
+  return {
+    runs: withNumbers(held?.runs ?? NO_RUNS, news),
+    runsKnown,
+    outage: held?.outage ?? null,
+    medians: held?.medians,
+    readAgain,
+    onNews,
+  };
 }
 
 // withNumbers is the node's runs with the numbers the pod of one attempt told last.
