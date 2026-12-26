@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-// What jsdom cannot see of the live Stages card: the columns of its names and its times keep
-// their width while the numbers change, so a narrow page has no room for the bars beside them.
+// What jsdom cannot see of the live Stages card: what changes every second stands in a place of
+// one width, so that it moves nothing else, and a narrow page has no room for the bars beside
+// the names and the times.
 const css = readFileSync(fileURLToPath(new URL('../../src/client/styles.css', import.meta.url)), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -19,6 +20,23 @@ function declarationsOf(selector: string, from: string): string {
 }
 
 describe('styles.css live Stages card', () => {
+  it('gives each number of the line under the head a place of one width, and wraps whole places', () => {
+    const line = declarationsOf('.stages-card__live', css);
+    expect(line).toContain('display: flex;');
+    expect(line).toContain('flex-wrap: wrap;');
+    expect(declarationsOf('.stages-card__live > *', css)).toContain('min-width: min(200px, 100%);');
+  });
+
+  it('keeps the place of the query it waits for while no query waits', () => {
+    const waiting = declarationsOf('.stages-card__live > .stages-card__waiting', css);
+    expect(waiting).toContain('min-width: min(290px, 100%);');
+    expect(waiting).toContain('min-height: 1lh;');
+  });
+
+  it('keeps the legend in its place while the whole time gets longer', () => {
+    expect(declarationsOf('.stages-card--live .stages-card__what', css)).toContain('min-width: 204px;');
+  });
+
   it('measures the room a live attempt has, whatever stands beside the page', () => {
     expect(declarationsOf('.live-attempt', css)).toContain('container-type: inline-size;');
   });
@@ -31,8 +49,14 @@ describe('styles.css live Stages card', () => {
     expect(declarationsOf('.live-attempt .stage-row', narrow)).toContain('height: auto;');
   });
 
-  it('lets long words wrap there', () => {
-    expect(declarationsOf('.live-attempt .stage-row__name', narrow)).toContain('white-space: normal;');
-    expect(declarationsOf('.live-attempt .stages-card__waiting', narrow)).toContain('white-space: normal;');
+  it('wraps a long name there the same way whether the attempt is in the stage or not', () => {
+    const name = declarationsOf('.live-attempt .stage-row__name', narrow);
+    expect(name).toContain('white-space: normal;');
+    expect(name).toContain('font-weight: 400;');
+  });
+
+  it('puts the number of queries there under the name, where it has room to grow', () => {
+    expect(declarationsOf('.live-attempt .stage-row__queries', narrow)).toContain('display: block;');
+    expect(declarationsOf('.live-attempt .stage-row__queries .stages-card__sep', narrow)).toContain('display: none;');
   });
 });

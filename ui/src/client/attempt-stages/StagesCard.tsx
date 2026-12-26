@@ -76,7 +76,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
                       {stageName(s, live, runtime)}
                       {opensQueries && (
                         <span className="stage-row__queries">
-                          {` · ${formatCount(queryCount)} ${queryCount === 1 ? 'query' : 'queries'}`}
+                          <Separator />{`${formatCount(queryCount)} ${queryCount === 1 ? 'query' : 'queries'}`}
                         </span>
                       )}
                     </>
@@ -137,20 +137,19 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
 }
 
 // LiveLine says what the main container of an attempt that runs uses, as its pod told last,
-// when that was, and the query that has waited longest for its answer. That one comes last,
-// and its place stays while no query waits, so that nothing moves when it comes and goes.
+// when that was, and the query that has waited longest for its answer. Each stands in a place
+// of its own, and the place of the query stays while no query waits, so that nothing moves
+// when a number gets longer or a query comes and goes.
 function LiveLine({ numbers }: { numbers: LiveTelemetry }) {
   const { at, memory_bytes, memory_peak_bytes, cpu_time_milliseconds, waiting } = numbers;
   return (
     <div className="stages-card__live">
-      memory now <b>{measured(memory_bytes, formatMemory)}</b>
-      <Separator />memory peak so far <b>{measured(memory_peak_bytes, formatMemory)}</b>
-      <Separator />CPU so far <b>{measured(cpu_time_milliseconds, formatMilliseconds)}</b>
-      {at && <><Separator />read at <time dateTime={at}>{new Date(at).toLocaleTimeString()}</time></>}
+      <span>memory now <b>{measured(memory_bytes, formatMemory)}</b></span>
+      <span>memory peak so far <b>{measured(memory_peak_bytes, formatMemory)}</b></span>
+      <span>CPU so far <b>{measured(cpu_time_milliseconds, formatMilliseconds)}</b></span>
+      {at && <span>read at <time dateTime={at}>{new Date(at).toLocaleTimeString()}</time></span>}
       <span className="stages-card__waiting">
-        {waiting && (
-          <><Separator />{`query ${waiting.position} (${waiting.kind}) running `}<b>{formatQueryTime(waiting.milliseconds)}</b></>
-        )}
+        {waiting && <>{`query ${waiting.position} (${waiting.kind}) running `}<b>{formatQueryTime(waiting.milliseconds)}</b></>}
       </span>
     </div>
   );

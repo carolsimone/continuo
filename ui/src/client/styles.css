@@ -2131,12 +2131,26 @@ a.release-author:hover { text-decoration: underline; }
 .stages-card__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .stages-card__head .systems-legend { margin-left: auto; }
 .stages-card__what { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
-.stages-card__live { margin-bottom: 10px; font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
-.stages-card__waiting { display: inline-block; min-width: 260px; white-space: nowrap; }
 .stages-grid { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); column-gap: 12px; }
 /* The numbers of an attempt that runs change every second, and so can the stage it is in,
-   whose line is bold and says "so far". The columns have room for "warehouse time · 1,234
-   queries" and "1h 59m 59.999s so far" in bold, so that the bars stay where they are. */
+   whose line is bold and says "so far". Whatever changes stands in a place with room for its
+   longest text, so that it moves nothing else: "attempt 12 · 1h 59m 59.999s so far" beside the
+   legend, "memory peak so far 65536.0 MiB" and "query 1234 (TRUNCATE) running 1h 59m 59.999s"
+   in the line of what the attempt uses, whose places wrap as a whole, and "warehouse time ·
+   1,234 queries" and "1h 59m 59.999s so far" in the columns. On a phone narrower than 400px
+   that query, and only one as long, takes a second line. */
+.stages-card--live .stages-card__what { min-width: 204px; }
+.stages-card__live {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+.stages-card__live > * { min-width: min(200px, 100%); }
+.stages-card__live > .stages-card__waiting { min-width: min(290px, 100%); min-height: 1lh; }
 .stages-card--live .stages-grid { grid-template-columns: minmax(206px, max-content) minmax(136px, max-content) minmax(0, 1fr); }
 .stages-axis, .stages-list, .stages-list > li, .stage-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .stages-axis { height: 18px; font-size: 10.5px; color: #64748b; }
@@ -2433,7 +2447,8 @@ a.release-author:hover { text-decoration: underline; }
 
 /* The Stages card of the attempt a page watches, above its live output. The columns of its
    names and its times keep their width, so where there is no room for the bars beside them
-   each bar goes under the name and the time of its stage. */
+   each bar goes under the name and the time of its stage. A name can wrap there: it is never
+   bold, and the number of queries stands under it, so that it always wraps the same way. */
 .live-attempt { container-type: inline-size; }
 .live-attempt > .stages-card { margin: 12px 14px 4px; }
 @container (max-width: 640px) {
@@ -2442,9 +2457,9 @@ a.release-author:hover { text-decoration: underline; }
   .live-attempt .stage-row__track { grid-column: 1 / -1; height: 16px; }
   .live-attempt .stages-axis { height: auto; }
   .live-attempt .stage-row { height: auto; padding: 4px 0; }
-  .live-attempt .stage-row__name { white-space: normal; }
-  .live-attempt .stages-card__waiting { display: block; min-width: 0; min-height: 1lh; white-space: normal; }
-  .live-attempt .stages-card__waiting .stages-card__sep { display: none; }
+  .live-attempt .stage-row__name { white-space: normal; font-weight: 400; }
+  .live-attempt .stage-row__queries { display: block; }
+  .live-attempt .stage-row__queries .stages-card__sep { display: none; }
 }
 
 .live-output__head { display: flex; align-items: center; gap: 10px; }

@@ -57,6 +57,17 @@ describe('withLiveNumbers', () => {
     });
   });
 
+  it('knows from the pod that a runtime of one part began and that it is over, before run-controller tells', () => {
+    expect(told(IN_KUBERNETES_START, LIVE_NO_BREAKDOWN)).toMatchObject({
+      stages: [...BEFORE_THE_RUNTIME, current('runtime', 0)], whole_milliseconds: 9_000,
+    });
+    expect(told(IN_RUNTIME, { ...LIVE_NO_BREAKDOWN, stage: 'continuo_end' })).toMatchObject({
+      stages: [...BEFORE_THE_RUNTIME, ended('runtime', 12_000), current('continuo_end', 0)], whole_milliseconds: 21_000,
+    });
+    // An answer of run-controller that knows more than the pod's last numbers stands.
+    expect(told(IN_CONTINUO_END, LIVE_NO_BREAKDOWN).stages).toEqual(IN_CONTINUO_END.stages);
+  });
+
   it('counts the time since the runtime exited as the continuo end', () => {
     const over = { stage: 'continuo_end', warehouse_time_milliseconds: 6_051, waiting: null } as const;
     const split = [ended('runtime_start', 3_100), ended('warehouse_time', 6_051), ended('runtime_work', 849)];

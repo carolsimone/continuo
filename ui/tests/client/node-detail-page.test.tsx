@@ -1783,7 +1783,7 @@ describe('NodeDetailPage — live numbers of an attempt that runs', () => {
     return {
       container,
       stages: () => Array.from(live().querySelectorAll('.stage-row'), row => cellsOf(row).slice(0, 2)),
-      uses: () => live().querySelector('.stages-card__live')?.textContent ?? '',
+      uses: () => Array.from(live().querySelectorAll('.stages-card__live > *'), place => place.textContent),
       queries: () => Array.from(live().querySelectorAll('[aria-label="Queries"] tbody tr'), row => cellsOf(row).slice(0, 2)),
       list: () => within(live() as HTMLElement).queryByRole('button', { name: /^Queries of attempt/ }),
     };
@@ -1793,13 +1793,16 @@ describe('NodeDetailPage — live numbers of an attempt that runs', () => {
     const page = await watching(runningTask);
     // Until the pod tells anything, the stages are the ones run-controller tells.
     expect(page.stages().at(-1)).toEqual(['dbt (no breakdown yet)', '12.000s so far']);
-    expect(page.uses()).toBe('');
+    expect(page.uses()).toEqual([]);
 
     expect(FakeSocket.opened.map(s => s.url)).toEqual([expect.stringContaining('task=t1&attempt=1')]);
     FakeSocket.opened[0].deliver(...told());
     expect(page.stages().slice(-3))
       .toEqual([['dbt start', '3.100s'], ['warehouse time · 1 query', '10.051s so far'], ['dbt work', '849ms']]);
-    expect(page.uses()).toMatch(/^memory now 640\.0 MiB · .* · CPU so far 2\.310s · .* · query 2 \(CREATE\) running 9\.800s$/);
+    expect(page.uses()).toEqual([
+      'memory now 640.0 MiB', 'memory peak so far 671.0 MiB', 'CPU so far 2.310s',
+      expect.stringMatching(/^read at .*\d:09:10/), 'query 2 (CREATE) running 9.800s',
+    ]);
     expect(page.queries()).toEqual([['1', 'SELECT']]);
 
     FakeSocket.opened[0].deliver(...told(
@@ -1810,7 +1813,8 @@ describe('NodeDetailPage — live numbers of an attempt that runs', () => {
       [...queries, aQuery(2, 'CREATE', 9_900, { rows: 5 })],
     ));
     expect(page.stages().slice(-2)).toEqual([['warehouse time · 2 queries', '10.051s'], ['dbt work', '1.900s so far']]);
-    expect(page.uses()).toMatch(/^memory now 80\.0 MiB /);
+    expect(page.uses()[0]).toBe('memory now 80.0 MiB');
+    expect(page.uses().at(-1)).toBe('');
     expect(page.queries()).toEqual([['2', 'CREATE'], ['1', 'SELECT']]);
   });
 
@@ -1865,7 +1869,7 @@ describe('NodeDetailPage — live numbers of an attempt that runs', () => {
     await nextPoll();
     await waitFor(() => expect(FakeSocket.opened).toHaveLength(2));
     expect(FakeSocket.opened[1].url).toContain('task=t1&attempt=1');
-    expect(page.uses()).toBe('');
+    expect(page.uses()).toEqual([]);
     expect(page.stages().at(-1)).toEqual(['dbt (no breakdown yet)', '12.000s so far']);
   });
 

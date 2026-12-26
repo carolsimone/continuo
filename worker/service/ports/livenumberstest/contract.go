@@ -16,6 +16,9 @@ type Watched interface {
 	// Newest returns the newest numbers of the attempt that got to them, with their
 	// query list; found is false when none did.
 	Newest(attemptID string) (numbers model.LiveNumbers, found bool)
+	// Released reports whether the numbers of an attempt that was told of have ended
+	// for them.
+	Released(attemptID string) bool
 }
 
 // arrivesWithin is how long numbers may take to get to the people who watch.
@@ -59,18 +62,27 @@ func RunContract(t *testing.T, newWatched func(t *testing.T) Watched) {
 		shows(t, w, "a-1", using(2, "SELECT"))
 		shows(t, w, "a-2", using(7))
 
-		w.Told("a-1", using(3, "SELECT", "INSERT"))
+		w.Told("a-1", using(3, "SELECT"))
 		time.Sleep(arrivesWithin)
-		shows(t, w, "a-1", using(3, "SELECT", "INSERT"))
+		shows(t, w, "a-1", using(3, "SELECT"))
+
+		w.Told("a-1", using(4, "SELECT", "INSERT"))
+		time.Sleep(arrivesWithin)
+		shows(t, w, "a-1", using(4, "SELECT", "INSERT"))
 	})
 
 	run("a release ends one attempt alone", func(t *testing.T, w Watched) {
 		w.Told("a-1", using(1))
+		w.Told("a-2", using(7))
 		time.Sleep(arrivesWithin)
+		assert.False(t, w.Released("a-1"), "a-1 goes on")
+
 		w.Release("a-1")
 		w.Release("a-3") // never told of
 		w.Told("a-2", using(8))
 		time.Sleep(arrivesWithin)
+		assert.True(t, w.Released("a-1"), "a-1 has ended")
+		assert.False(t, w.Released("a-2"), "a-2 goes on")
 		shows(t, w, "a-1", using(1))
 		shows(t, w, "a-2", using(8))
 	})

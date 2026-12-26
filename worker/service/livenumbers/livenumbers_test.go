@@ -144,6 +144,14 @@ func (s served) Newest(attemptID string) (numbers model.LiveNumbers, found bool)
 	return numbers, found
 }
 
+// Released reports whether the call of an attempt that was told of is closed.
+func (s served) Released(attemptID string) bool {
+	synctest.Wait()
+	s.sender.mu.Lock()
+	defer s.sender.mu.Unlock()
+	return s.sender.open[attemptID] == 0
+}
+
 func TestTheServiceKeepsTheContract(t *testing.T) {
 	livenumberstest.RunContract(t, func(t *testing.T) livenumberstest.Watched {
 		sender := newFakeSender()

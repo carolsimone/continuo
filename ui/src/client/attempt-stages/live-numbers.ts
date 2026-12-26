@@ -10,9 +10,9 @@ const LATE_MS = 10_000;
 
 // withLiveNumbers is an attempt that runs with what its pod told last. run-controller tells
 // how the time of the runtime splits up only once the attempt has ended, and one stage for
-// all of it until then: the stages the pod tells take the place of that one. What the main
-// container used so far and the queries that ended so far come with them. An attempt that has
-// ended is as run-controller tells it.
+// all of it until then: the stages the pod tells take the place of that one, and the pod says
+// which stage the attempt is in. What the main container used so far and the queries that
+// ended so far come with them. An attempt that has ended is as run-controller tells it.
 export function withLiveNumbers(attempt: TaskAttempt, live: LiveTelemetry): TaskAttempt {
   const { telemetry } = attempt;
   if (!telemetry || !isLiveAttempt(attempt)) return attempt;
@@ -21,7 +21,7 @@ export function withLiveNumbers(attempt: TaskAttempt, live: LiveTelemetry): Task
     ...attempt,
     telemetry: {
       ...telemetry,
-      ...(split && withSplit(telemetry, split, live.stage)),
+      ...withRuntime(telemetry, split, live.stage),
       cpu_time_milliseconds: live.cpu_time_milliseconds,
       memory_peak_bytes: live.memory_peak_bytes,
       query_count: split && liveQueries(live).total_count,
@@ -50,23 +50,25 @@ function runtimeSplit(live: LiveTelemetry): StageTime[] | null {
   return split;
 }
 
-// withSplit puts split in the place of the one stage of the runtime, for an attempt whose pod
-// is in the stage inPod. The time since the pod told it is the continuo end when the runtime
-// has exited, and runtime with no breakdown when it is long. run-controller can know less than
-// the pod, as its answer is older: a stage before the runtime is then over.
-function withSplit(
-  { stages, whole_milliseconds }: AttemptTelemetry, split: StageTime[], inPod: AttemptStage,
+// withRuntime puts split in the place of the one stage of the runtime, for an attempt whose
+// pod is in the stage inPod. The time since the pod told it is the continuo end when the
+// runtime has exited, and runtime with no breakdown when it is long. Without a split the one
+// stage stays, as long as run-controller tells. run-controller can know less than the pod, as
+// its answer is older: a stage before the one the pod is in is then over.
+function withRuntime(
+  { stages, whole_milliseconds }: AttemptTelemetry, split: StageTime[] | null, inPod: AttemptStage,
 ): Pick<AttemptTelemetry, 'stages' | 'whole_milliseconds'> {
   const runtime = stages.find(({ stage }) => stage === 'runtime');
   const end = stages.find(({ stage }) => stage === 'continuo_end');
-  const since = Math.max(0, (runtime?.milliseconds ?? 0) - knownTime(split));
+  const inRuntime = split ?? [runtime ?? ended('runtime', 0)];
+  const since = Math.max(0, (runtime?.milliseconds ?? 0) - knownTime(inRuntime));
   const after: StageTime[] = [];
   if (inPod !== 'continuo_end' && since > LATE_MS) after.push(ended('runtime', since));
   if (end) after.push(end);
   else if (inPod === 'continuo_end') after.push(ended('continuo_end', since));
 
   const now = after[after.length - 1]?.stage ?? inPod;
-  const all = [...stages.filter(s => s !== runtime && s !== end), ...split, ...after];
+  const all = [...stages.filter(s => s !== runtime && s !== end), ...inRuntime, ...after];
   return {
     stages: all.map(s => (s.state === 'unknown' ? s : { ...s, state: s.stage === now ? 'current' : 'ended' })),
     whole_milliseconds: whole_milliseconds - knownTime(stages) + knownTime(all),

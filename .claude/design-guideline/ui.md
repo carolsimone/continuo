@@ -1833,8 +1833,10 @@ Rules:
   2 attempts · in Kubernetes start`.
 - **Numbers that change every second move nothing else.** What comes, goes or gets
   bold has a place that is wide enough for its longest words from the start: the stage
-  at the end of a Time cell (`.time-cell__stage`), the names and times of a live Stages
-  card (`.stages-card--live`) and the query it waits for (`.stages-card__waiting`).
+  at the end of a Time cell (`.time-cell__stage`), the whole time, the names and the
+  times of a live Stages card (`.stages-card--live`), and each number of the line under
+  its head (`.stages-card__live`), the query it waits for included
+  (`.stages-card__waiting`).
 - **Nothing says that a node got slower**: no chip, no alert, no colour and no
   percentage of change. The numbers stand below each other on one scale, and the
   reader judges.
@@ -1851,17 +1853,19 @@ Rules:
   it lies in, and a note says how long the unknown stages took together.
 - **The live Stages card** stands above the live output on the node page, for the
   attempt that runs. Its runtime is split as the pod tells it, and one line under the
-  head (`.stages-card__live`) says what the main container uses: `memory now 151.0 MiB
-  · memory peak so far 210.0 MiB · CPU so far 12.605s · read at 12:06:54 · query 15
-  (INSERT) running 610ms`. The history row of the attempt beneath shows the same
+  head (`.stages-card__live`) says what the main container uses: `memory now 151.0 MiB`,
+  `memory peak so far 210.0 MiB`, `CPU so far 12.605s`, `read at 12:06:54` and `query 15
+  (INSERT) running 610ms`. Where the card has no room for all five, the last ones go to
+  the next line, each as a whole. The history row of the attempt beneath shows the same
   numbers. Its query list is open from the start, and one that the reader closed stays
   closed; under it stands that a query is listed once it has ended. On a Python node a
   note says that Python tells of a query once it has ended, and that its time counts
   as Python work until then.
-- **A live Stages card with 640px or less**, such as on a phone or with the assistant
-  beside the page, puts each bar under the name and the time of its stage, so that
-  both stay whole and the bar keeps a length worth reading. The query it waits for
-  has a line of its own there.
+- **Where a running attempt has 640px or less** (`.live-attempt`), such as on a phone
+  or with the assistant beside the page, each bar of its card stands under the name and
+  the time of its stage, so that it keeps a length worth reading. A long name wraps
+  there. It is never bold, and the number of queries stands under it, so that a name
+  takes the same lines whether the attempt is in its stage or not.
 - **The query list** (`QueryList`, `.query-list`) opens beneath the card's line of
   the warehouse time, which says how many queries there are
   (`warehouse time · 312 queries`) and has the card's one chevron. The other lines

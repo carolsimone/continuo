@@ -15,11 +15,11 @@ const NO_LIST: Record<Exclude<QueryListState, 'listed'>, string> = {
 };
 
 // QueryList shows the queries of one attempt: added up per kind and, when continuo has the
-// list, one by one. soFar are the ones an attempt that runs sent so far, as its pod tells
-// them. Without soFar it reads them, and gives the answer to onChange, and the order a
-// person chooses too, whose caller keeps both in list: a list that was hidden for a while
-// comes back as it was, without another read. A read that failed, or that hiding the list
-// stopped, is made again.
+// list, one by one. soFar are the queries of an attempt that runs which ended so far, as its
+// pod tells them. Without soFar it reads them, and gives the answer to onChange, and the
+// order a person chooses too, whose caller keeps both in list: a list that was hidden for a
+// while comes back as it was, without another read. A read that failed, or that hiding the
+// list stopped, is made again.
 export default function QueryList({ taskId, attempt, list: { order, answer: read }, soFar, onChange }: {
   taskId: string;
   attempt: number;

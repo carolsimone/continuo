@@ -159,11 +159,11 @@ describe('StagesCard', () => {
     const live = (over: Partial<LiveTelemetry> = {}): Partial<TaskAttempt> =>
       withLiveNumbers(anAttempt({ attempt: 1, status: 'running', telemetry: IN_RUNTIME }), { ...LIVE_NUMBERS, ...over });
     const SECOND_OPEN: Partial<OpenTask> = { queryLists: new Map([[1, { order: 'slowest' }]]) };
-    // The line of what the attempt uses now, without the time it was read at.
+    // What the attempt uses now, as the places of the line say it, without the time it was read at.
     const now = (container: HTMLElement) => {
       const line = container.querySelector('.stages-card__live')?.cloneNode(true) as Element | undefined;
       line?.querySelector('time')?.remove();
-      return line?.textContent;
+      return Array.from(line?.children ?? [], place => place.textContent);
     };
 
     it('says the stage it is in, what it uses, and which query it waits for', () => {
@@ -176,16 +176,17 @@ describe('StagesCard', () => {
       expect(Array.from(container.querySelectorAll('[aria-current="step"] .stage-row__time'), time => time.textContent))
         .toEqual(['10.051s so far']);
       expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 2 · 23.000s so far');
-      expect(now(container)).toBe(
-        'memory now 640.0 MiB · memory peak so far 671.0 MiB · CPU so far 2.310s · read at  · query 2 (CREATE) running 9.800s',
-      );
+      expect(now(container)).toEqual([
+        'memory now 640.0 MiB', 'memory peak so far 671.0 MiB', 'CPU so far 2.310s', 'read at ', 'query 2 (CREATE) running 9.800s',
+      ]);
       const readAt = container.querySelector('.stages-card__live time');
       expect(readAt).toHaveAttribute('datetime', '2026-12-26T06:09:10.000Z');
       expect(readAt?.textContent).toMatch(/\d:09:10/);
       expect(container.querySelector('.stages-card__where')?.textContent).toBe('pod orders-t1-r1-b9q4z · machine machine-2');
 
+      // The place of the query it waits for stays while none waits.
       rerender(card(live({ stage: 'runtime_work', waiting: null })));
-      expect(now(container)).toMatch(/read at $/);
+      expect(now(container).slice(3)).toEqual(['read at ', '']);
     });
 
     it('says that nobody measured what it uses, and never 0 for it', () => {
@@ -193,7 +194,9 @@ describe('StagesCard', () => {
         ...LIVE_NO_BREAKDOWN, memory_bytes: null, memory_peak_bytes: null, cpu_time_milliseconds: null,
       })));
       expect(rows()[4]).toEqual(['dbt (no breakdown yet)', '12.000s so far', '']);
-      expect(now(container)).toBe('memory now not measured · memory peak so far not measured · CPU so far not measured · read at ');
+      expect(now(container)).toEqual([
+        'memory now not measured', 'memory peak so far not measured', 'CPU so far not measured', 'read at ', '',
+      ]);
     });
 
     it('lists the queries that ended so far, which it does not read from the server', () => {
