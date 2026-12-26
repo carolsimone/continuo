@@ -4207,7 +4207,8 @@ type OutputEnd struct {
 	ExitCode int32                  `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	// Kubernetes's reason for the end, such as Completed, Error or OOMKilled.
 	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
-	// When the container ended, unset when Kubernetes gives no end time.
+	// When the container ended, the first instant of the year 1 (Go's zero time)
+	// when Kubernetes gives no end time.
 	FinishedAt    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

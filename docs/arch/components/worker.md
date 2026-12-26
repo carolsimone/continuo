@@ -399,7 +399,7 @@ The worker sends what each container of an attempt prints while it prints it, so
    It reads the log only as fast as it can send, so the output waits in the pod's log file, never in the worker's memory.
    Each call has its own HTTP/2 flow control on the connection of the control stream, so a flood of output never holds back an intent (`TestAFloodOfOutputNeverHoldsBackAnIntent`).
 3. **Ending.**
-   Once the log ends and a read shows the container ended, the follower sends the end (exit code, Kubernetes's reason and when, which it leaves out when Kubernetes gives no end time), closes its side and waits until `execution-controller` stored every message.
+   Once the log ends and a read shows the container ended, the follower sends the end (exit code, Kubernetes's reason and when, the zero time when Kubernetes gives no end time), closes its side and waits until `execution-controller` stored every message.
    A log that ends while no read shows the container ended is opened again after 5 seconds (`liveoutput.Config.EndWait`), past the bytes read; a log whose pod or container is gone ends the follower, with the end sent when a read showed it.
 4. **Breaks.**
    A call that breaks (a dropped connection, no connection open, `execution-controller` unavailable) is opened again after 1 second, doubling to 15 seconds and back to 1 second after a call that sent a chunk before it broke, and the follower sends from the position the new call's answer gives: the rest of the chunk it could not send when that position lies inside it, else, when the position lies behind what it read (a `Send` returns once gRPC queued the chunk, so the chunks queued when the connection broke are lost), it opens the log again and reads past that position.

@@ -878,7 +878,8 @@ message OutputEnd {
   int32 exit_code = 1;
   // Kubernetes's reason for the end, such as Completed, Error or OOMKilled.
   string reason = 2;
-  // When the container ended, unset when Kubernetes gives no end time.
+  // When the container ended, the first instant of the year 1 (Go's zero time)
+  // when Kubernetes gives no end time.
   google.protobuf.Timestamp finished_at = 3;
 }
 

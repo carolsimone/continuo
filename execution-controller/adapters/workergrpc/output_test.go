@@ -98,9 +98,9 @@ func TestTheWorkersOutputLandsInTheLiveBuffer(t *testing.T) {
 	assert.True(t, entries[3].At.Equal(started.Add(time.Minute)))
 }
 
-// The end of a container the worker knows no end time of lands in the live
-// buffer with no time, not with one of 1970.
-func TestAnEndWithNoTimeLandsInTheLiveBufferWithoutOne(t *testing.T) {
+// The end of a container the worker knows no end time of carries the zero time,
+// and lands in the live buffer with no time.
+func TestAnEndWithTheZeroTimeLandsInTheLiveBufferWithNoTime(t *testing.T) {
 	h, buffer := startOutput(t)
 	cert := h.register(t, "worker")
 	d := assignToWorker(t, h.db)
@@ -112,7 +112,8 @@ func TestAnEndWithNoTimeLandsInTheLiveBufferWithoutOne(t *testing.T) {
 	_, err = call.Recv()
 	require.NoError(t, err)
 
-	require.NoError(t, call.Send(&workerv1.OutputChunk{End: &workerv1.OutputEnd{ExitCode: 137, Reason: "ContainerStatusUnknown"}}))
+	require.NoError(t, call.Send(&workerv1.OutputChunk{End: &workerv1.OutputEnd{ExitCode: 137, Reason: "ContainerStatusUnknown",
+		FinishedAt: timestamppb.New(time.Time{})}}))
 	require.NoError(t, call.CloseSend())
 	_, err = call.Recv()
 	require.ErrorIs(t, err, io.EOF)

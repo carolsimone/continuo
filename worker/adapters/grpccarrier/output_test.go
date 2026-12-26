@@ -118,9 +118,9 @@ func TestAContainersOutputCrossesTheCarrier(t *testing.T) {
 	assert.Equal(t, uint64(2), f.outputs.messages["a-1/dbt-job"][1].GetOffset())
 }
 
-// The end of a container with no end time crosses the carrier with its time
-// left out, not as a time of the year 1.
-func TestAnEndWithNoTimeCrossesTheCarrierWithoutOne(t *testing.T) {
+// The end of a container with no end time crosses the carrier with the zero time,
+// which execution-controller reads as no time.
+func TestAnEndWithNoTimeCrossesTheCarrierWithTheZeroTime(t *testing.T) {
 	f := startFakeEC(t)
 	f.outputs.init()
 	stream, _ := openStream(t, f)
@@ -138,7 +138,8 @@ func TestAnEndWithNoTimeCrossesTheCarrierWithoutOne(t *testing.T) {
 	require.NotNil(t, end)
 	assert.Equal(t, int32(137), end.GetExitCode())
 	assert.Equal(t, "ContainerStatusUnknown", end.GetReason())
-	assert.Nil(t, end.GetFinishedAt())
+	require.NotNil(t, end.GetFinishedAt(), "a time left out would read as 1970")
+	assert.True(t, end.GetFinishedAt().AsTime().IsZero())
 }
 
 // A refused call returns execution-controller's reason and its end.

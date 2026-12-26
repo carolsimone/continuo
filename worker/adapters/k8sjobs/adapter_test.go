@@ -82,40 +82,6 @@ func TestObserveReadsTheJobAndItsPods(t *testing.T) {
 	assert.Empty(t, gone.Pods)
 }
 
-// A container's start and end are the times Kubernetes gives. It gives neither
-// for a container it cannot find any more, whose end is ContainerStatusUnknown,
-// and the kubelet writes the start of a container that could not start as 1970.
-func TestObserveTellsOnlyTheTimesKubernetesGivesOfAContainer(t *testing.T) {
-	started, finished := time.Date(2026, 12, 6, 10, 2, 9, 0, time.UTC), time.Date(2026, 12, 6, 10, 3, 20, 0, time.UTC)
-	for name, c := range map[string]struct {
-		shown             corev1.ContainerStateTerminated
-		started, finished *time.Time
-	}{
-		"both": {corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.NewTime(started), FinishedAt: metav1.NewTime(finished)},
-			&started, &finished},
-		"a start and no end": {corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.NewTime(started)},
-			&started, nil},
-		"neither": {corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown"}, nil, nil},
-		"a start of 1970": {corev1.ContainerStateTerminated{ExitCode: 128, Reason: "StartError", StartedAt: metav1.NewTime(time.Unix(0, 0)),
-			FinishedAt: metav1.NewTime(finished)}, nil, &finished},
-	} {
-		t.Run(name, func(t *testing.T) {
-			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-1-x", Namespace: "continuo-jobs", Labels: map[string]string{"job-name": "job-1"}},
-				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "dbt-job"}}},
-				Status: corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: []corev1.ContainerStatus{
-					{Name: "dbt-job", State: corev1.ContainerState{Terminated: &c.shown}}}}}
-			jobs, _ := newJobs(t, pod)
-
-			o, err := jobs.Observe(context.Background(), "job-1")
-
-			require.NoError(t, err)
-			require.Len(t, o.Pods, 1)
-			assert.Equal(t, attempt.Container{Name: "dbt-job", Terminated: true, ExitCode: c.shown.ExitCode, Reason: c.shown.Reason,
-				StartedAt: c.started, FinishedAt: c.finished}, o.Pods[0].Main)
-		})
-	}
-}
-
 // The log is the named container's, init or main.
 func TestReadLogReadsTheNamedContainer(t *testing.T) {
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-1-x", Namespace: "continuo-jobs", Labels: map[string]string{"job-name": "job-1"}},

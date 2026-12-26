@@ -40,7 +40,7 @@ func (c outputCall) Send(offset uint64, data []byte) error {
 // message.
 func (c outputCall) End(end protocol.OutputEnd) error {
 	if err := c.send(&workerv1.OutputChunk{End: &workerv1.OutputEnd{
-		ExitCode: end.ExitCode, Reason: end.Reason, FinishedAt: timestampOf(end.FinishedAt)}}); err != nil {
+		ExitCode: end.ExitCode, Reason: end.Reason, FinishedAt: timestamppb.New(end.FinishedAt)}}); err != nil {
 		return err
 	}
 	if err := c.stream.CloseSend(); err != nil {
