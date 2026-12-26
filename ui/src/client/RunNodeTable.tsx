@@ -11,6 +11,7 @@ interface Props {
   tasks: Task[];
   attemptsByTask: Map<string, TaskAttempt[]>; // each task's attempts in attempt order
   edges: GraphEdge[]; // run graph edges, for intra-project order
+  nodeTypes: ReadonlyMap<string, string>; // each node's type in the run's release, by node id
   expandedProjects: Set<string>;
   onProjectToggle: (project: string) => void;
   openAttempts: OpenAttempts; // kept above the table, which the Graph view and the Past runs tab take away
@@ -32,6 +33,7 @@ export default function RunNodeTable({
   tasks,
   attemptsByTask,
   edges,
+  nodeTypes,
   expandedProjects,
   onProjectToggle,
   openAttempts,
@@ -80,7 +82,7 @@ export default function RunNodeTable({
         >
           Failed {failedCount}
         </button>
-        {time && <div className="run-filters__legend">Time: <SystemsLegend split={time} /></div>}
+        {time && <div className="run-filters__legend">Time: <SystemsLegend split={time} runtime="runtime" /></div>}
         <input
           className="run-search"
           placeholder="Filter nodes…"
@@ -94,6 +96,7 @@ export default function RunNodeTable({
           attemptsByTask={attemptsByTask}
           edges={edges}
           startedAt={startedAt}
+          nodeTypes={nodeTypes}
           forceExpanded={isFiltering}
           expandedProjects={expandedProjects}
           onProjectToggle={onProjectToggle}

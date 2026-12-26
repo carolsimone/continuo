@@ -428,7 +428,7 @@ func TestListNodeTasks_MapsTheTaskAndItsLatestAttempt(t *testing.T) {
 	runID, taskID, holder := uuid.New(), uuid.New(), uuid.New()
 	store.nodeTasks = []*projection.NodeRun{{
 		ScheduleID: runID, ScheduleName: "daily", Kind: "cron", TerminalStatus: "failed",
-		TaskID: taskID, TaskStatus: run.TaskStatusFailed, Attempt: 1, ImageTag: "v1", CreatedAt: base, Operation: "run", ContentHash: "abc",
+		TaskID: taskID, TaskStatus: run.TaskStatusFailed, Attempt: 1, ImageTag: "v1", CreatedAt: base, Operation: "run", ContentHash: "abc", NodeType: "dbt-model",
 		WaitReason: run.WaitReasonNodeLease, WaitingSince: ptr(base.Add(time.Second)), WaitingOnRunID: &holder,
 		Attempts: []projection.TaskAttempt{
 			{TaskID: taskID, Status: "failed", DispatchedAt: base, StartedAt: ptr(base.Add(5 * time.Second)), ErrorMessage: ptr("first try")},
@@ -464,6 +464,7 @@ func TestListNodeTasks_MapsTheTaskAndItsLatestAttempt(t *testing.T) {
 	assert.Equal(t, "run", n.GetOperation())
 	assert.Equal(t, "res", n.GetRunResultsUri())
 	assert.Equal(t, "abc", n.GetContentHash())
+	assert.Equal(t, "dbt-model", n.GetNodeType())
 	assert.Equal(t, "task", n.GetFailureClass())
 	assert.Equal(t, "exit_nonzero", n.GetFailureReason())
 	assert.Equal(t, "node_lease", n.GetWaitReason())

@@ -1,7 +1,8 @@
 import type { AttemptTelemetry, StageTime, TaskAttempt } from '../../../src/client/types';
 
-const ended = (stage: StageTime['stage'], milliseconds: number): StageTime => ({ stage, state: 'ended', milliseconds });
-const unknown = (stage: StageTime['stage']): StageTime => ({ stage, state: 'unknown', milliseconds: null });
+export const ended = (stage: StageTime['stage'], milliseconds: number): StageTime => ({ stage, state: 'ended', milliseconds });
+export const unknown = (stage: StageTime['stage']): StageTime => ({ stage, state: 'unknown', milliseconds: null });
+const current = (stage: StageTime['stage'], milliseconds: number): StageTime => ({ stage, state: 'current', milliseconds });
 
 // anAttempt is one attempt of task t1, with nothing recorded but what a test gives.
 export function anAttempt(over: Partial<TaskAttempt> = {}): TaskAttempt {
@@ -15,83 +16,84 @@ export function anAttempt(over: Partial<TaskAttempt> = {}): TaskAttempt {
   };
 }
 
-// A first attempt whose every moment is known: 48.300s in all, of which continuo
-// 2.920s, Kubernetes 3.380s and the runtime 42.000s.
-export const EVERY_STAGE_KNOWN: AttemptTelemetry = {
-  stages: [
-    ended('continuo_lease_wait', 1_500), ended('continuo_wait', 120), ended('kubernetes_wait', 400),
-    ended('kubernetes_start', 2_980), ended('runtime_start', 3_100), ended('warehouse_time', 35_600),
-    ended('runtime_work', 3_300), ended('continuo_end', 1_300),
-  ],
-  whole_milliseconds: 48_300, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
-};
+// telemetryOf is where an attempt's time went, given by its stages and its whole time, with
+// nothing else told but what a test gives.
+export function telemetryOf(
+  stages: StageTime[], whole_milliseconds: number, over: Partial<AttemptTelemetry> = {},
+): AttemptTelemetry {
+  return {
+    stages, whole_milliseconds, pod_name: null, machine_name: null,
+    cpu_time_milliseconds: null, memory_peak_bytes: null, query_count: null, ...over,
+  };
+}
 
-// The same attempt when nobody told how its runtime splits.
+// A first attempt whose every moment is known: 48.300s in all, of which continuo
+// 2.920s, Kubernetes 3.380s, the runtime 6.400s and the warehouse 35.600s. It sent 312
+// queries, and its container used 393.75 MiB at most.
+export const EVERY_STAGE_KNOWN = telemetryOf([
+  ended('continuo_lease_wait', 1_500), ended('continuo_wait', 120), ended('kubernetes_wait', 400),
+  ended('kubernetes_start', 2_980), ended('runtime_start', 3_100), ended('warehouse_time', 35_600),
+  ended('runtime_work', 3_300), ended('continuo_end', 1_300),
+], 48_300, {
+  pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+  cpu_time_milliseconds: 6_412, memory_peak_bytes: 412_876_800, query_count: 312,
+});
+
+// The same attempt when nobody told how its runtime splits, so nothing is known of its
+// queries.
 export const NO_BREAKDOWN: AttemptTelemetry = {
+  ...EVERY_STAGE_KNOWN,
   stages: [...EVERY_STAGE_KNOWN.stages.slice(0, 4), ended('runtime', 42_000), ended('continuo_end', 1_300)],
-  whole_milliseconds: 48_300, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+  query_count: null,
 };
 
 // The same attempt when nobody recorded that its task was ready: its whole time starts
 // at its dispatch.
 export const CONTINUO_LEASE_WAIT_UNKNOWN: AttemptTelemetry = {
+  ...EVERY_STAGE_KNOWN,
   stages: [unknown('continuo_lease_wait'), ...EVERY_STAGE_KNOWN.stages.slice(1)],
-  whole_milliseconds: 46_800, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+  whole_milliseconds: 46_800,
 };
 
 // An attempt that keeps no node telemetry: of the 5 seconds between its dispatch and the
 // start of its main container nobody knows more.
-export const NOTHING_KEPT: AttemptTelemetry = {
-  stages: [
-    unknown('continuo_lease_wait'), unknown('continuo_wait'), unknown('kubernetes_wait'), unknown('kubernetes_start'),
-    ended('runtime', 42_000), ended('continuo_end', 1_300),
-  ],
-  whole_milliseconds: 48_300, pod_name: null, machine_name: null,
-};
+export const NOTHING_KEPT = telemetryOf([
+  unknown('continuo_lease_wait'), unknown('continuo_wait'), unknown('kubernetes_wait'), unknown('kubernetes_start'),
+  ended('runtime', 42_000), ended('continuo_end', 1_300),
+], 48_300);
+
+// An attempt whose image Kubernetes could not download, so its main container never started.
+export const NEVER_STARTED = telemetryOf([
+  ended('continuo_lease_wait', 0), ended('continuo_wait', 120), ended('kubernetes_wait', 400), ended('kubernetes_start', 600_000),
+], 600_520, { pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1' });
 
 // A second attempt that is in Kubernetes start now.
-export const IN_KUBERNETES_START: AttemptTelemetry = {
-  stages: [
-    ended('continuo_wait', 90), ended('kubernetes_wait', 1_910),
-    { stage: 'kubernetes_start', state: 'current', milliseconds: 7_000 },
-  ],
-  whole_milliseconds: 9_000, pod_name: 'orders-t1-r1-b9q4z', machine_name: 'machine-2',
-};
+const ON_MACHINE_2 = { pod_name: 'orders-t1-r1-b9q4z', machine_name: 'machine-2' };
+export const IN_KUBERNETES_START = telemetryOf([
+  ended('continuo_wait', 90), ended('kubernetes_wait', 1_910), current('kubernetes_start', 7_000),
+], 9_000, ON_MACHINE_2);
 
 // A second attempt whose runtime goes on.
-export const IN_RUNTIME: AttemptTelemetry = {
-  stages: [
-    ended('continuo_wait', 90), ended('kubernetes_wait', 1_910), ended('kubernetes_start', 7_000),
-    { stage: 'runtime', state: 'current', milliseconds: 12_000 },
-  ],
-  whole_milliseconds: 21_000, pod_name: 'orders-t1-r1-b9q4z', machine_name: 'machine-2',
-};
+export const IN_RUNTIME = telemetryOf([
+  ended('continuo_wait', 90), ended('kubernetes_wait', 1_910), ended('kubernetes_start', 7_000), current('runtime', 12_000),
+], 21_000, ON_MACHINE_2);
 
 // A second attempt whose runtime has exited and whose end continuo has not recorded yet, as
 // while the worker saves its log. How the time of the runtime splits comes with that end.
-export const IN_CONTINUO_END: AttemptTelemetry = {
-  stages: [
-    ended('continuo_wait', 90), ended('kubernetes_wait', 1_910), ended('kubernetes_start', 7_000), ended('runtime', 42_000),
-    { stage: 'continuo_end', state: 'current', milliseconds: 4_000 },
-  ],
-  whole_milliseconds: 55_000, pod_name: 'orders-t1-r1-b9q4z', machine_name: 'machine-2',
-};
+export const IN_CONTINUO_END = telemetryOf([
+  ended('continuo_wait', 90), ended('kubernetes_wait', 1_910), ended('kubernetes_start', 7_000), ended('runtime', 42_000),
+  current('continuo_end', 4_000),
+], 55_000, ON_MACHINE_2);
 
 // An attempt whose machine was lost, so nobody saw when its main container ended.
-export const END_UNSEEN: AttemptTelemetry = {
-  stages: [
-    ended('continuo_lease_wait', 0), ended('continuo_wait', 120), ended('kubernetes_wait', 400),
-    ended('kubernetes_start', 2_980), unknown('runtime'), unknown('continuo_end'),
-  ],
-  whole_milliseconds: 300_000, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
-};
+export const END_UNSEEN = telemetryOf([
+  ended('continuo_lease_wait', 0), ended('continuo_wait', 120), ended('kubernetes_wait', 400),
+  ended('kubernetes_start', 2_980), unknown('runtime'), unknown('continuo_end'),
+], 300_000, { pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1' });
 
 // An attempt whose machine was lost, and of which nobody told when its Job was created
 // either: a minute lies in the unknown stages before and after Kubernetes start.
-export const UNKNOWN_TWICE: AttemptTelemetry = {
-  stages: [
-    unknown('continuo_wait'), unknown('kubernetes_wait'), ended('kubernetes_start', 3_000),
-    unknown('runtime'), unknown('continuo_end'),
-  ],
-  whole_milliseconds: 63_000, pod_name: 'orders-t1-r1-b9q4z', machine_name: 'machine-2',
-};
+export const UNKNOWN_TWICE = telemetryOf([
+  unknown('continuo_wait'), unknown('kubernetes_wait'), ended('kubernetes_start', 3_000),
+  unknown('runtime'), unknown('continuo_end'),
+], 63_000, ON_MACHINE_2);

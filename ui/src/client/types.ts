@@ -1,5 +1,5 @@
 import type { WireOperation } from '../server/shared/operation';
-import type { ApproverSource, AttemptStage, AttemptStageState, AttemptStatus, DependentsDropOutcome, HandoverReason, RunStatus, TaskStatus, WorkerCheck } from '../server/generated/vocabulary.gen';
+import type { ApproverSource, AttemptStage, AttemptStageState, AttemptStatus, DependentsDropOutcome, HandoverReason, QueryListState, RunStatus, TaskStatus, WorkerCheck } from '../server/generated/vocabulary.gen';
 
 // ScheduleSummary is one schedule name: its cron when it has one, how many
 // models of the live release carry its tag, and its last run.
@@ -184,6 +184,14 @@ export interface AttemptTelemetry {
   whole_milliseconds: number;
   pod_name: string | null;
   machine_name: string | null;
+  // What the attempt's main container used: the CPU time of all its cores together, and
+  // the most memory at once. They come with the attempt's end; null when nobody measured
+  // them.
+  cpu_time_milliseconds: number | null;
+  memory_peak_bytes: number | null;
+  // How many queries of the attempt ended, as its pod told; null when nothing is known of
+  // its queries.
+  query_count: number | null;
 }
 
 // One stage of an attempt. milliseconds is the time spent in it so far while it is
@@ -192,6 +200,35 @@ export interface StageTime {
   stage: AttemptStage;
   state: AttemptStageState;
   milliseconds: number | null;
+}
+
+// The query list of an attempt: what became of it, the queries it holds in the order they
+// were sent (the slowest ones when the attempt sent more), how many the attempt sent, and
+// those added up per kind. Nothing here holds the text of a query, which continuo never
+// keeps.
+export interface AttemptQueries {
+  state: QueryListState;
+  queries: ListedQuery[];
+  total_count: number;
+  totals: QueryTotals[];
+}
+
+export interface ListedQuery {
+  position: number;                 // its place among all the queries of the attempt, from 1
+  kind: string;                     // its first SQL keyword, such as SELECT, or OTHER
+  table: string | null;             // null when the node's runtime names none
+  sent_after_milliseconds: number;  // from the start of the attempt's main container
+  milliseconds: number;             // how long the runtime waited for the answer
+  rows: number | null;              // null when the warehouse reported none
+  before_code_start: boolean;       // sent before the node's code started
+  failed: boolean;
+}
+
+export interface QueryTotals {
+  kind: string;
+  count: number;
+  milliseconds: number;
+  rows: number | null;
 }
 
 // A dependents check's findings: the objects that depend on the seed (allowed
@@ -228,6 +265,9 @@ export interface NodeRun {
   run_id: string;
   schedule_name: string;
   kind: string;             // cron | manual | rerun | rebase | single_node_run | promote_seed
+  // The type the node has in the run's release, a NodeType from
+  // src/server/generated/vocabulary.gen.ts; '' when the run names no release.
+  node_type: string;
   run_status: RunStatus;    // the status of the run the task belongs to
   task_id: string;
   task_status: TaskStatus;

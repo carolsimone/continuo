@@ -8,7 +8,7 @@ import RunSwimlane from '../RunSwimlane';
 import type { runTabState } from '../detail-page-helpers';
 import { useOpenAttempts } from '../attempt-stages/useOpenAttempts';
 import { toggled } from '../toggled';
-import type { ScheduleGraph, Task, TaskAttempt } from '../types';
+import type { RunGraph, ScheduleGraph, Task, TaskAttempt } from '../types';
 
 // The run layout: full-width tabs, status first (Run) then history (Past
 // runs). The Run tab summarises the shown run's task set as a list or a
@@ -16,7 +16,8 @@ import type { ScheduleGraph, Task, TaskAttempt } from '../types';
 // loading, its reads failing, or a run with no tasks. The Past runs tab lists
 // the schedule's runs.
 export default function RunView({
-  state, selectedRunId, releaseId, run, tasks, attemptsByTask, activeGraph, projects, expandedProjects, onProjectToggle, pastRuns,
+  state, selectedRunId, releaseId, run, tasks, attemptsByTask, activeGraph, runGraph, projects, expandedProjects, onProjectToggle,
+  pastRuns,
 }: {
   state: ReturnType<typeof runTabState>;
   selectedRunId: string | null;
@@ -26,7 +27,11 @@ export default function RunView({
   run: ComponentProps<typeof RunProgressHeader>['run'];
   tasks: Task[];
   attemptsByTask: Map<string, TaskAttempt[]>;
+  // The graph to draw: the shown run's, or the schedule's while the latest run's is not known.
   activeGraph: ScheduleGraph | null;
+  // The shown run's own graph, null while it is not known. It tells the types its nodes had
+  // when it ran, which the live release can have changed since.
+  runGraph: RunGraph | null;
   projects: string[];
   expandedProjects: Set<string>;
   onProjectToggle: (project: string) => void;
@@ -85,6 +90,7 @@ export default function RunView({
                   tasks={tasks}
                   attemptsByTask={attemptsByTask}
                   edges={activeGraph?.edges ?? []}
+                  nodeTypes={new Map(runGraph?.nodes.map(n => [n.node_id, n.node_type]))}
                   expandedProjects={expandedProjects}
                   onProjectToggle={onProjectToggle}
                   openAttempts={openAttempts}

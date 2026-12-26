@@ -1,22 +1,56 @@
+import { NODE_TYPE_RUNTIME } from '../../server/generated/vocabulary.gen';
+import { isLiveAttempt } from '../detail-page-helpers';
 import { formatDuration } from '../node-helpers';
 import type { AttemptTelemetry, StageTime, TaskAttempt } from '../types';
 
-// The systems an attempt's time is split by: continuo, Kubernetes and the
-// node's runtime.
-export type System = 'continuo' | 'Kubernetes' | 'runtime';
-export const SYSTEMS: readonly System[] = ['continuo', 'Kubernetes', 'runtime'];
+// The systems an attempt's time is split by: continuo, Kubernetes, the node's
+// runtime and the warehouse.
+export type System = 'continuo' | 'Kubernetes' | 'runtime' | 'warehouse';
+export const SYSTEMS: readonly System[] = ['continuo', 'Kubernetes', 'runtime', 'warehouse'];
 
-// stageLabel is a stage's name as people read it, such as "Kubernetes start".
-export function stageLabel(stage: string): string {
-  return stage.replace(/_/g, ' ').replace('kubernetes', 'Kubernetes');
+// RuntimeName is what people call a node's runtime. "runtime" is one that is not
+// known, and the runtimes of several nodes together.
+export type RuntimeName = 'dbt' | 'Python' | 'runtime';
+
+const RUNTIME_NAMES: Readonly<Record<string, RuntimeName>> = { dbt: 'dbt', python: 'Python' };
+
+// runtimeName names the runtime that runs the nodes of a type.
+export function runtimeName(nodeType: string | undefined): RuntimeName {
+  const runtime = (NODE_TYPE_RUNTIME as Readonly<Record<string, string>>)[nodeType ?? ''];
+  return RUNTIME_NAMES[runtime] ?? 'runtime';
+}
+
+// sharedRuntimeName names the runtime of rows that stand under one head: the one that
+// all of them with a known runtime have.
+export function sharedRuntimeName(names: RuntimeName[]): RuntimeName {
+  const [first, ...others] = new Set(names.filter(name => name !== 'runtime'));
+  return first && others.length === 0 ? first : 'runtime';
+}
+
+// systemLabel is a system's name as people read it, with the runtime's own name.
+export function systemLabel(system: System, runtime: RuntimeName): string {
+  return system === 'runtime' ? runtime : system;
+}
+
+// stageLabel is a stage's name as people read it, such as "Kubernetes start" and, for a
+// dbt node, "dbt work".
+export function stageLabel(stage: string, runtime: RuntimeName = 'runtime'): string {
+  return stage.replace(/_/g, ' ').replace('kubernetes', 'Kubernetes').replace(/^runtime/, runtime);
+}
+
+// hasNoBreakdown tells the stage that is the whole runtime with its queries, which an
+// attempt has when nobody told how that time splits up.
+function hasNoBreakdown(stage: string): boolean {
+  return stage === 'runtime';
 }
 
 // systemOf is the system that spends a stage's time, which the stage is named
-// after. A stage of neither continuo nor Kubernetes runs in the node's main
-// container, so it is the runtime's, also when a newer server named it.
+// after. A stage of none of the other three runs in the node's main container, so it
+// is the runtime's, also when a newer server named it.
 export function systemOf(stage: string): System {
   if (stage.startsWith('continuo_')) return 'continuo';
   if (stage.startsWith('kubernetes_')) return 'Kubernetes';
+  if (stage.startsWith('warehouse_')) return 'warehouse';
   return 'runtime';
 }
 
@@ -31,6 +65,11 @@ export function formatMilliseconds(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m ${seconds}`;
 }
 
+// formatMemory writes an amount of memory in MiB: 393.8 MiB.
+export function formatMemory(bytes: number): string {
+  return `${(bytes / 2 ** 20).toFixed(1)} MiB`;
+}
+
 // SystemTime is what one system spent: its stages of known length added up, null
 // when it has none, and whether a stage of its is unknown. A system the attempt
 // has not reached has neither.
@@ -43,6 +82,10 @@ export interface SystemTime {
 export interface TimeSplit {
   whole: number;
   systems: Record<System, SystemTime>;
+  // The time of the runtime and the warehouse together, of the attempts of which nobody
+  // told how it splits between the two; null when there are none. yet tells that the split
+  // can still come, as every one of those attempts goes on.
+  noBreakdown: { milliseconds: number; yet: boolean } | null;
   // The part of whole that went to stages of unknown length.
   unknown: number;
   // Whether nobody recorded how long the task waited for its node's write lease.
@@ -54,29 +97,41 @@ export interface TimeSplit {
 // splitTime adds up where the time of a task's attempts went, or gives null when
 // none of them was dispatched.
 export function splitTime(attempts: TaskAttempt[]): TimeSplit | null {
-  const kept = attempts.flatMap(a => a.telemetry ?? []);
-  if (kept.length === 0) return null;
-  const systems: Record<System, SystemTime> = {
-    continuo: { milliseconds: null, unknown: false },
-    Kubernetes: { milliseconds: null, unknown: false },
-    runtime: { milliseconds: null, unknown: false },
-  };
-  const split: TimeSplit = { whole: 0, systems, unknown: 0, continuoLeaseWaitUnknown: false };
-  for (const { stages, whole_milliseconds } of kept) {
+  let split: TimeSplit | null = null;
+  for (const attempt of attempts) {
+    if (!attempt.telemetry) continue;
+    split ??= noTime();
+    const { stages, whole_milliseconds } = attempt.telemetry;
     split.whole += whole_milliseconds;
-    split.unknown += whole_milliseconds;
+    split.unknown += whole_milliseconds - knownTime(stages);
     for (const { stage, milliseconds } of stages) {
-      const system = systems[systemOf(stage)];
+      const system = split.systems[systemOf(stage)];
       if (milliseconds === null) {
         system.unknown = true;
+        // An unknown runtime can hold warehouse time too.
+        if (hasNoBreakdown(stage)) split.systems.warehouse.unknown = true;
         split.continuoLeaseWaitUnknown ||= stage === 'continuo_lease_wait';
+      } else if (hasNoBreakdown(stage)) {
+        const { milliseconds: before, yet } = split.noBreakdown ?? { milliseconds: 0, yet: true };
+        split.noBreakdown = { milliseconds: before + milliseconds, yet: yet && isLiveAttempt(attempt) };
       } else {
         system.milliseconds = (system.milliseconds ?? 0) + milliseconds;
-        split.unknown -= milliseconds;
       }
     }
   }
   return split;
+}
+
+// noTime is the split that no attempt was added to yet.
+function noTime(): TimeSplit {
+  const none = (): SystemTime => ({ milliseconds: null, unknown: false });
+  return {
+    whole: 0,
+    systems: { continuo: none(), Kubernetes: none(), runtime: none(), warehouse: none() },
+    noBreakdown: null,
+    unknown: 0,
+    continuoLeaseWaitUnknown: false,
+  };
 }
 
 // longestOf is the whole time of the longest of tasks, each given by its attempts; 0
@@ -93,18 +148,77 @@ export function hasUnknown({ systems }: TimeSplit): boolean {
   return SYSTEMS.some(s => systems[s].unknown);
 }
 
-// systemTimeText writes what one system spent. A system with no stage reads "—"
-// and one of unknown length "unknown", so neither looks like a stage that took no
-// time, which reads "0ms".
-export function systemTimeText({ milliseconds, unknown }: SystemTime): string {
-  if (milliseconds === null) return unknown ? 'unknown' : '—';
-  return `${formatMilliseconds(milliseconds)}${unknown ? ' + unknown' : ''}`;
+// systemTimeText writes what one system spent, as a sum when nobody told all of it:
+// "6.400s + unknown". Time that has no breakdown counts as the runtime's, unless it stands
+// apart, as in a bar and its legend, and the warehouse says that some of it can be its. It is
+// null for a system with no time to tell of, which a page shows as "—", and "unknown" for
+// time of unknown length, so neither looks like a stage that took no time, which is "0ms".
+export function systemTimeText({ systems, noBreakdown }: TimeSplit, system: System, apart = false): string | null {
+  const { milliseconds, unknown } = systems[system];
+  const mark = noBreakdown && noBreakdownMark(noBreakdown.yet);
+  return [
+    milliseconds !== null && formatMilliseconds(milliseconds),
+    noBreakdown && system === 'runtime' && !apart && `${formatMilliseconds(noBreakdown.milliseconds)} (${mark})`,
+    system === 'warehouse' && mark,
+    unknown && 'unknown',
+  ].filter(Boolean).join(' + ') || null;
+}
+
+// noBreakdownMark is the mark of a runtime that is one part, as nobody told how long its
+// start, its queries and its work took. yet tells that the attempt goes on: its split
+// comes with its end.
+function noBreakdownMark(yet: boolean): string {
+  return yet ? 'no breakdown yet' : 'no breakdown';
+}
+
+// noBreakdownName is the name of a runtime that is one part: "dbt (no breakdown)".
+function noBreakdownName(runtime: RuntimeName, yet: boolean): string {
+  return `${runtime} (${noBreakdownMark(yet)})`;
+}
+
+// SplitPart is one part of a split: the time of a system, or the time that has no
+// breakdown. time says how long it is, null when there is none to tell of.
+interface SplitPart {
+  kind: System | 'no breakdown';
+  name: string;
+  milliseconds: number;
+  time: string | null;
+}
+
+// splitParts lists the parts of a split in the order in which a bar draws them and a legend
+// names them: the systems, and then the time that has no breakdown. When that is all there is
+// of the runtime, it stands in the runtime's place, so that the colours of Kubernetes and the
+// warehouse, which are hard to tell apart, are never side by side.
+export function splitParts(split: TimeSplit, runtime: RuntimeName): SplitPart[] {
+  const { systems, noBreakdown } = split;
+  const parts = SYSTEMS.map((system): SplitPart => ({
+    kind: system,
+    name: systemLabel(system, runtime),
+    milliseconds: systems[system].milliseconds ?? 0,
+    time: systemTimeText(split, system, true),
+  }));
+  if (!noBreakdown) return parts;
+  const { milliseconds, yet } = noBreakdown;
+  const apart: SplitPart = {
+    kind: 'no breakdown', name: noBreakdownName(runtime, yet), milliseconds, time: formatMilliseconds(milliseconds),
+  };
+  const runtimeHasTime = parts.some(part => part.kind === 'runtime' && part.time !== null);
+  return runtimeHasTime ? [...parts, apart] : parts.map(part => (part.kind === 'runtime' ? apart : part));
+}
+
+// PartKind is what a part of a bar shows: a part of a split, or time of which nobody told
+// where it went.
+export type PartKind = SplitPart['kind'] | 'unknown';
+
+// partClass is the class of a part's colour.
+export function partClass(kind: PartKind): string {
+  return `stage-part--${kind.toLowerCase().replace(' ', '-')}`;
 }
 
 // BarPart is one part of a bar: how much of the bar it takes, and what it says.
 // A part that is unknown is drawn hollow, also when it has no length.
 export interface BarPart {
-  system: System | 'unknown';
+  kind: PartKind;
   milliseconds: number;
   text: string;
   current: boolean;
@@ -116,8 +230,9 @@ export interface BarPart {
 // when it is unknown: it lies before the whole time, so it has no length there. When
 // the unknown stages are not all next to each other, nobody told how much of the
 // unknown time each part took: every part is drawn as long as the others and its
-// text gives no number. live tells that the attempt goes on.
-export function stageParts({ stages, whole_milliseconds }: AttemptTelemetry, live: boolean): BarPart[] {
+// text gives no number. live tells that the attempt goes on, and runtime names its node's
+// runtime.
+export function stageParts({ stages, whole_milliseconds }: AttemptTelemetry, live: boolean, runtime: RuntimeName): BarPart[] {
   const runs: StageTime[][] = [];
   for (const s of stages) {
     const last = runs[runs.length - 1];
@@ -130,35 +245,44 @@ export function stageParts({ stages, whole_milliseconds }: AttemptTelemetry, liv
     const [first] = run;
     if (first.milliseconds !== null) {
       return {
-        system: systemOf(first.stage),
+        kind: partKindOf(first.stage),
         milliseconds: first.milliseconds,
-        text: stageText(first, live),
+        text: stageText(first, live, runtime),
         current: first.state === 'current',
       };
     }
     const together = run.length > 1 && unknownRuns === 1 ? ` (${formatMilliseconds(eachUnknown)} together)` : '';
     return {
-      system: 'unknown',
+      kind: 'unknown',
       milliseconds: isUnknownInside(first) ? eachUnknown : 0,
-      text: `${inWords(run.map(s => stageName(s, live)))} unknown${together}`,
+      text: `${inWords(run.map(s => stageName(s, live, runtime)))} unknown${together}`,
       current: false,
     };
   });
 }
 
-// systemParts lays the time of a task's attempts out as the parts of its bar: one
-// per system, in a fixed order, and then the time that went to stages of unknown
-// length. currentStage is the stage the task is in now, null when it is in none.
-export function systemParts(split: TimeSplit, currentStage: string | null): BarPart[] {
-  const { systems, unknown } = split;
-  const parts = SYSTEMS.filter(s => systems[s].milliseconds !== null || systems[s].unknown).map((system): BarPart => {
-    const current = currentStage !== null && systemOf(currentStage) === system;
-    const text = `${system} ${systemTimeText(systems[system])}${current ? ' so far' : ''}`;
-    return { system, milliseconds: systems[system].milliseconds ?? 0, text, current };
-  });
+// partKindOf is what the part of a stage of known length shows.
+export function partKindOf(stage: string): PartKind {
+  return hasNoBreakdown(stage) ? 'no breakdown' : systemOf(stage);
+}
+
+// systemParts lays the time of a task's attempts out as the parts of its bar: every part of
+// their split that has a time, and then the time that went to stages of unknown length.
+// currentStage is the stage the task is in now, null when it is in none, and runtime names
+// the runtime of its node.
+export function systemParts(split: TimeSplit, currentStage: string | null, runtime: RuntimeName): BarPart[] {
+  const { unknown } = split;
+  const currentKind = currentStage && partKindOf(currentStage);
+  const part = (kind: PartKind, milliseconds: number, text: string): BarPart => {
+    const current = kind === currentKind;
+    return { kind, milliseconds, text: `${text}${current ? ' so far' : ''}`, current };
+  };
+  const parts = splitParts(split, runtime)
+    .filter(({ time }) => time !== null)
+    .map(({ kind, name, milliseconds, time }) => part(kind, milliseconds, `${name} ${time}`));
   if (hasUnknown(split)) {
     const text = unknown > 0 ? `stages of unknown length ${formatMilliseconds(unknown)}` : 'a stage of unknown length';
-    parts.push({ system: 'unknown', milliseconds: unknown, text, current: false });
+    parts.push(part('unknown', unknown, text));
   }
   return parts;
 }
@@ -170,11 +294,9 @@ export function currentStageOf(attempt: TaskAttempt | undefined): string | null 
 }
 
 // stageName is a stage's name as it reads where its time stands, known or not. A runtime
-// that is one part gets the mark "no breakdown" once its attempt has ended: nobody told
-// how long its start, its queries and its work took. While the attempt goes on (live) it
-// has no mark, also when it has exited: its split comes with the end of the attempt.
-export function stageName({ stage }: StageTime, live: boolean): string {
-  return `${stageLabel(stage)}${stage === 'runtime' && !live ? ' (no breakdown)' : ''}`;
+// that is one part gets its mark, which is another one while the attempt goes on (live).
+export function stageName({ stage }: StageTime, live: boolean, runtime: RuntimeName): string {
+  return hasNoBreakdown(stage) ? noBreakdownName(runtime, live) : stageLabel(stage, runtime);
 }
 
 // stageTimeText writes how long a stage took: "unknown" when nobody told, and
@@ -185,8 +307,8 @@ export function stageTimeText({ state, milliseconds }: StageTime): string {
 }
 
 // stageText writes a stage's name and its time: "Kubernetes start 2.980s".
-export function stageText(s: StageTime, live: boolean): string {
-  return `${stageName(s, live)} ${stageTimeText(s)}`;
+export function stageText(s: StageTime, live: boolean, runtime: RuntimeName): string {
+  return `${stageName(s, live, runtime)} ${stageTimeText(s)}`;
 }
 
 // wholeTimeText writes the whole time of the attempts split adds up: "so far" while

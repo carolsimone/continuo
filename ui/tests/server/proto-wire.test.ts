@@ -4,6 +4,7 @@ import * as grpc from '@grpc/grpc-js';
 import path from 'path';
 import express from 'express';
 import request from 'supertest';
+import { createAttemptsRouter } from '../../src/server/routes/attempts';
 import { createNodesRouter } from '../../src/server/routes/nodes';
 import { createRunsRouter } from '../../src/server/routes/runs';
 import { createSchedulesRouter } from '../../src/server/routes/schedules';
@@ -60,7 +61,7 @@ describe('proto wire: run.proto', () => {
     expect(svc).toBeTruthy();
     for (const rpc of [
       'StartRun', 'StartRerun', 'StartSingleNodeRun', 'PreviewSingleNodeRun', 'StartRebase', 'PreviewRebase',
-      'CancelRun', 'GetRun', 'ListRuns', 'ListTasks', 'ListRunAttempts', 'GetRunGraph',
+      'CancelRun', 'GetRun', 'ListRuns', 'ListTasks', 'ListRunAttempts', 'ListAttemptQueries', 'GetRunGraph',
       'ListNodeTasks', 'ListNodes', 'ListNodeNames', 'ListNodeProjects',
       'ListSchedules', 'GetScheduleGraph', 'ListScheduleTopologies',
       'UpsertSchedule', 'DeleteSchedule', 'PreviewSchedule',
@@ -336,8 +337,9 @@ describe('proto wire: run.proto', () => {
 
   it("a run's attempts and a node's history read each attempt, and where its time went, as the proto declares it", async () => {
     // Both fake RPCs answer through the real serializers, so a misspelled field
-    // is dropped, an int64 reaches the route as the string the wire gives, and
-    // an unknown stage has the 0 run-controller sends for it.
+    // is dropped, an int64 reaches the route as the string the wire gives,
+    // an unknown stage has the 0 run-controller sends for it, and a number that
+    // was not measured is not on the wire at all.
     const attempts = [
       {
         task_id: 't1', attempt: 0, job_name: 'orders-t1', status: 'failed', failure_class: 'resource', failure_reason: 'oom_killed',
@@ -353,6 +355,7 @@ describe('proto wire: run.proto', () => {
             { stage: 'continuo_end', state: 'ended', milliseconds: 500 },
           ],
           whole_milliseconds: 3_000_003_500, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+          cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800,
         },
       },
       {
@@ -360,6 +363,18 @@ describe('proto wire: run.proto', () => {
         telemetry: { stages: [{ stage: 'continuo_wait', state: 'current', milliseconds: 90 }], whole_milliseconds: 90 },
       },
       { task_id: 't1', attempt: 2, job_name: 'orders-t1-r2', status: 'failed', dispatched_at: { seconds: 1798178415, nanos: 0 } },
+      {
+        task_id: 't1', attempt: 3, job_name: 'orders-t1-r3', status: 'succeeded', dispatched_at: { seconds: 1798178416, nanos: 0 },
+        telemetry: {
+          stages: [
+            { stage: 'runtime_start', state: 'ended', milliseconds: 3100 },
+            { stage: 'warehouse_time', state: 'ended', milliseconds: 35600 },
+            { stage: 'runtime_work', state: 'ended', milliseconds: 3300 },
+          ],
+          whole_milliseconds: 42000, cpu_time_milliseconds: 0,
+          query_totals: [{ kind: 'SELECT', count: 311, milliseconds: 19600.5 }, { kind: 'CREATE', count: 1, milliseconds: 16000, rows: 0 }],
+        },
+      },
     ];
     const wanted = [
       {
@@ -377,6 +392,8 @@ describe('proto wire: run.proto', () => {
             { stage: 'continuo_end', state: 'ended', milliseconds: 500 },
           ],
           whole_milliseconds: 3_000_003_500, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+          // Nobody told how the runtime splits, so nothing is known of its queries.
+          cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800, query_count: null,
         },
       },
       {
@@ -386,6 +403,7 @@ describe('proto wire: run.proto', () => {
         telemetry: {
           stages: [{ stage: 'continuo_wait', state: 'current', milliseconds: 90 }],
           whole_milliseconds: 90, pod_name: null, machine_name: null,
+          cpu_time_milliseconds: null, memory_peak_bytes: null, query_count: null,
         },
       },
       {
@@ -394,15 +412,29 @@ describe('proto wire: run.proto', () => {
         error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
         telemetry: null,
       },
+      {
+        task_id: 't1', attempt: 3, job_name: 'orders-t1-r3', status: 'succeeded', failure_class: null, failure_reason: null,
+        dispatched_at: '2026-12-25T06:00:16.000Z', queued_at: null, started_at: null, finished_at: null, execution_seconds: null,
+        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
+        telemetry: {
+          stages: [
+            { stage: 'runtime_start', state: 'ended', milliseconds: 3100 },
+            { stage: 'warehouse_time', state: 'ended', milliseconds: 35600 },
+            { stage: 'runtime_work', state: 'ended', milliseconds: 3300 },
+          ],
+          whole_milliseconds: 42000, pod_name: null, machine_name: null,
+          cpu_time_milliseconds: 0, memory_peak_bytes: null, query_count: 312,
+        },
+      },
     ];
     const through = (rpc: string, res: Record<string, unknown>) => {
       const m = runMethod(rpc);
       return m.responseDeserialize(m.responseSerialize(res));
     };
     const client = {
-      listRunAttempts: (_req: any, cb: any) => cb(null, through('ListRunAttempts', { attempts, total_count: 3 })),
+      listRunAttempts: (_req: any, cb: any) => cb(null, through('ListRunAttempts', { attempts, total_count: 4 })),
       listNodeTasks: (_req: any, cb: any) => cb(null, through('ListNodeTasks', {
-        tasks: [{ run_id: 'run-1', task_id: 't1', attempts }, { run_id: 'run-0', task_id: 't0' }],
+        tasks: [{ run_id: 'run-1', task_id: 't1', node_type: 'dbt-model', attempts }, { run_id: 'run-0', task_id: 't0' }],
       })),
     };
     const app = express();
@@ -415,6 +447,59 @@ describe('proto wire: run.proto', () => {
     expect(ofRun.body.attempts).toEqual(wanted);
     expect(ofNode.body.tasks[0].attempts).toEqual(wanted);
     expect(ofNode.body.tasks[1].attempts).toEqual([]);
+    // The node's type in the release of each run; none for a run that names no release.
+    expect(ofNode.body.tasks.map((t: any) => t.node_type)).toEqual(['dbt-model', '']);
+  });
+
+  it("the queries route sends and reads an attempt's query list as the proto declares it", async () => {
+    // The fake RPC passes its request and its response through the real
+    // serializers: rows the warehouse did not report are not on the wire, and a 0 is.
+    const sent: unknown[] = [];
+    const m = runMethod('ListAttemptQueries');
+    const client = {
+      listAttemptQueries: (req: any, cb: any) => {
+        sent.push(m.requestDeserialize(m.requestSerialize(req)));
+        cb(null, m.responseDeserialize(m.responseSerialize({
+          state: 'listed',
+          queries: [
+            { position: 1, kind: 'SELECT', sent_after_milliseconds: 2100.5, milliseconds: 0.42, rows: 14, before_code_start: true },
+            { position: 9, kind: 'INSERT', table: 'analytics.orders', sent_after_milliseconds: 5200, milliseconds: 15400.25, rows: 0, failed: true },
+            { position: 10, kind: 'COMMIT', sent_after_milliseconds: 20700, milliseconds: 3 },
+          ],
+          total_count: 312,
+          totals: [{ kind: 'SELECT', count: 311, milliseconds: 19600.5, rows: 1204 }, { kind: 'COMMIT', count: 1, milliseconds: 3 }],
+        })));
+      },
+    };
+    const app = express();
+    app.use('/api/attempts', createAttemptsRouter(client as any));
+
+    const res = await request(app).get(`/api/attempts/${REQUEST_ID}/1/queries`);
+
+    expect(res.status).toBe(200);
+    expect(sent).toEqual([{ task_id: REQUEST_ID, attempt: 1 }]);
+    expect(res.body).toEqual({
+      state: 'listed',
+      queries: [
+        {
+          position: 1, kind: 'SELECT', table: null, sent_after_milliseconds: 2100.5, milliseconds: 0.42, rows: 14,
+          before_code_start: true, failed: false,
+        },
+        {
+          position: 9, kind: 'INSERT', table: 'analytics.orders', sent_after_milliseconds: 5200, milliseconds: 15400.25, rows: 0,
+          before_code_start: false, failed: true,
+        },
+        {
+          position: 10, kind: 'COMMIT', table: null, sent_after_milliseconds: 20700, milliseconds: 3, rows: null,
+          before_code_start: false, failed: false,
+        },
+      ],
+      total_count: 312,
+      totals: [
+        { kind: 'SELECT', count: 311, milliseconds: 19600.5, rows: 1204 },
+        { kind: 'COMMIT', count: 1, milliseconds: 3, rows: null },
+      ],
+    });
   });
 
   it('UpsertSchedule request carries expected_version as an int64 at field 6, above 2^31 and at 0', () => {

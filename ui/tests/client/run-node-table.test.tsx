@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { groupAttemptsByTask } from '../../src/client/detail-page-helpers';
 import type { Task, TaskAttempt } from '../../src/client/types';
-import { anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START } from './fixtures/attempt-telemetry';
+import {
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, ended, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, NO_BREAKDOWN, telemetryOf,
+} from './fixtures/attempt-telemetry';
+import { DBT_QUERIES, serveQueryLists } from './fixtures/query-list';
 import RunTable from './fixtures/RunTable';
 import { cellsOf, marksOf, openStateOf } from './fixtures/table';
 
@@ -18,6 +21,8 @@ const noAttempts = new Map<string, TaskAttempt[]>();
 
 const attempt = (task_id: string, n: number, overrides: Partial<TaskAttempt> = {}) =>
   anAttempt({ task_id, attempt: n, job_name: `${task_id}-${n}`, status: 'failed', ...overrides });
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('RunNodeTable', () => {
   it('filters to failed nodes only', () => {
@@ -115,6 +120,7 @@ describe('RunNodeTable', () => {
     ]);
     const { container } = render(
       <RunTable tasks={[task('bad_node', 'failed', { attempt: 1 })]} attemptsByTask={attempts} edges={[]}
+        nodeTypes={new Map([['core.a.bad_node', 'dbt-model']])}
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
 
@@ -136,14 +142,14 @@ describe('RunNodeTable', () => {
     const block = container.querySelector('.run-attempts') as HTMLElement;
     expect(block.closest('td')?.getAttribute('colspan')).toBe('8');
     const headers = within(block).getAllByRole('columnheader').map((th) => th.textContent);
-    expect(headers).toEqual(['#', 'Status', 'Class · reason', 'Time', 'continuo', 'Kubernetes', 'runtime', 'Log']);
+    expect(headers).toEqual(['#', 'Status', 'Class · reason', 'Time', 'continuo', 'Kubernetes', 'dbt', 'warehouse', 'Log']);
 
     const [first, second] = Array.from(block.querySelectorAll('.attempt-row'));
     expect(cellsOf(first)).toEqual([
-      '1', 'failed', 'resource · oom_killed', '48.300s', '2.920s', '3.380s', '42.000s', 'open log ↗',
+      '1', 'failed', 'resource · oom_killed', '48.300s', '2.920s', '3.380s', '6.400s', '35.600s', 'open log ↗',
     ]);
     expect(cellsOf(second)).toEqual([
-      '2', 'failed', 'task · exit_code', '46.800s', '1.420s', '3.380s', '42.000s', 'open log ↗',
+      '2', 'failed', 'task · exit_code', '46.800s', '1.420s', '3.380s', '6.400s', '35.600s', 'open log ↗',
     ]);
     expect(second.querySelector('.pill-sm')?.className).toContain('pill-sm--failed');
     expect(within(second as HTMLElement).getByRole('link', { name: 'open log ↗' }).getAttribute('href'))
@@ -206,15 +212,67 @@ describe('RunNodeTable', () => {
     expect([first, second].map(openStateOf)).toEqual(['false', 'true']);
     fireEvent.click(first);
     expect(cards()).toEqual(['attempt 1 · 48.300s', 'attempt 2 · 9.000s so far']);
+    expect(Array.from(container.querySelectorAll('.stages-card__where'), (where) => where.textContent)).toEqual([
+      'pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s · memory peak 393.8 MiB',
+      'pod orders-t1-r1-b9q4z · machine machine-2',
+    ]);
     // The continuo lease wait is a stage of the first attempt, and only of it.
     const leaseWaits = screen.getAllByText('continuo lease wait').map((name) => name.closest('li')!);
-    expect(leaseWaits.map((li) => Array.from(li.children, (c) => c.textContent))).toEqual([
+    expect(leaseWaits.map((li) => cellsOf(li.querySelector('.stage-row')!))).toEqual([
       ['continuo lease wait', '1.500s', ''],
       ['continuo lease wait', '—', 'first attempt only'],
     ]);
 
     fireEvent.click(second);
     expect(cards()).toEqual(['attempt 1 · 48.300s']);
+  });
+
+  it('reads the queries of an attempt once a person opens them, and leaves them open while the run is polled', async () => {
+    const asked = serveQueryLists(DBT_QUERIES);
+    const props = {
+      tasks: [task('retried', 'running')], edges: [], expandedProjects: new Set(['core']), onProjectToggle: vi.fn(),
+    };
+    const failed = attempt('retried', 0, { status: 'failed', telemetry: EVERY_STAGE_KNOWN });
+    const { container, rerender } = render(<RunTable {...props} attemptsByTask={groupAttemptsByTask([failed])} />);
+    const row = screen.getByText('retried').closest('tr')!;
+    fireEvent.click(row);
+    expect(asked).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Queries of attempt 1' }));
+    expect(await screen.findByRole('table', { name: 'Queries' })).toBeInTheDocument();
+    rerender(
+      <RunTable {...props} attemptsByTask={groupAttemptsByTask([
+        failed, attempt('retried', 1, { status: 'queued', telemetry: IN_KUBERNETES_START }),
+      ])} />,
+    );
+    expect(screen.getByRole('table', { name: 'Queries' })).toBeInTheDocument();
+    expect(asked).toEqual(['/api/attempts/retried/0/queries']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Queries of attempt 1' }));
+    expect(container.querySelector('.query-list')).toBeNull();
+
+    // A task that is closed and opened again starts with its queries closed.
+    fireEvent.click(screen.getByRole('button', { name: 'Queries of attempt 1' }));
+    fireEvent.click(row);
+    fireEvent.click(row);
+    expect(container.querySelector('.query-list')).toBeNull();
+  });
+
+  it('reads the queries again when a person closes and opens a list that could not be read', async () => {
+    serveQueryLists('fails', DBT_QUERIES);
+    const attempts = groupAttemptsByTask([attempt('retried', 0, { telemetry: EVERY_STAGE_KNOWN })]);
+    render(
+      <RunTable tasks={[task('retried', 'failed')]} attemptsByTask={attempts} edges={[]}
+        expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByText('retried').closest('tr')!);
+    const toggle = () => fireEvent.click(screen.getByRole('button', { name: 'Queries of attempt 1' }));
+    toggle();
+    expect(await screen.findByText(/Could not read the queries of this attempt/)).toBeInTheDocument();
+    toggle();
+    toggle();
+    expect(await screen.findByRole('table', { name: 'Queries' })).toBeInTheDocument();
+    expect(screen.queryByText(/Could not read the queries of this attempt/)).toBeNull();
   });
 
   it('leaves the cards a person opened as they are when a poll brings another attempt', () => {
@@ -267,12 +325,7 @@ describe('RunNodeTable', () => {
   it('shows where the time of each node went, to the scale of the longest node of the run', () => {
     const attempts = groupAttemptsByTask([
       attempt('ok_node', 0, { status: 'succeeded', telemetry: { ...EVERY_STAGE_KNOWN, whole_milliseconds: 48_300 } }),
-      attempt('bad_node', 0, {
-        telemetry: {
-          stages: [{ stage: 'runtime', state: 'ended', milliseconds: 12_075 }],
-          whole_milliseconds: 12_075, pod_name: null, machine_name: null,
-        },
-      }),
+      attempt('bad_node', 0, { telemetry: telemetryOf([ended('runtime', 12_075)], 12_075) }),
     ]);
     render(
       <RunTable tasks={tasks} attemptsByTask={attempts} edges={[]}
@@ -291,11 +344,7 @@ describe('RunNodeTable', () => {
 
   it('marks no node as slower than another', () => {
     const ran = (name: string, milliseconds: number) => attempt(name, 0, {
-      status: 'succeeded',
-      telemetry: {
-        stages: [{ stage: 'runtime', state: 'ended', milliseconds }],
-        whole_milliseconds: milliseconds, pod_name: null, machine_name: null,
-      },
+      status: 'succeeded', telemetry: telemetryOf([ended('runtime', milliseconds)], milliseconds),
     });
     render(
       <RunTable tasks={[task('quick', 'succeeded'), task('slow', 'succeeded')]}
@@ -307,7 +356,29 @@ describe('RunNodeTable', () => {
     expect(marksOf(row('slow'))).toEqual(marksOf(row('quick')));
   });
 
-  it('says beside the filters which colour is which system, and "unknown" only when a bar has such a part', () => {
+  it("names the runtime of each node after the node's type in the run, and says \"runtime\" for a type nobody told", () => {
+    const names = ['orders', 'daily_kpis', 'mystery'];
+    render(
+      <RunTable
+        tasks={names.map((name) => task(name, 'succeeded'))}
+        attemptsByTask={groupAttemptsByTask(names.map((name) => attempt(name, 0, { telemetry: NO_BREAKDOWN })))}
+        edges={[]}
+        nodeTypes={new Map([['core.a.orders', 'dbt-model'], ['core.a.daily_kpis', 'python-node']])}
+        expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
+    );
+    const runtimeOf = (name: string) => {
+      const row = screen.getByText(name).closest('tr')!;
+      return within(row).getByRole('img').getAttribute('aria-label')!.split('; ')[2];
+    };
+    expect(names.map(runtimeOf)).toEqual([
+      'dbt (no breakdown) 42.000s', 'Python (no breakdown) 42.000s', 'runtime (no breakdown) 42.000s',
+    ]);
+    fireEvent.click(screen.getByText('daily_kpis').closest('tr')!);
+    expect(screen.getByRole('columnheader', { name: 'Python' })).toBeInTheDocument();
+    expect(screen.getByText('Python (no breakdown)', { selector: '.stage-row__name' })).toBeInTheDocument();
+  });
+
+  it('says beside the filters which colour is which system, and what else a bar of the run has', () => {
     const legend = (attempts: TaskAttempt[]) => {
       const { container, unmount } = render(
         <RunTable tasks={tasks} attemptsByTask={groupAttemptsByTask(attempts)} edges={[]}
@@ -318,9 +389,10 @@ describe('RunNodeTable', () => {
       return names;
     };
     expect(legend([attempt('ok_node', 0, { telemetry: EVERY_STAGE_KNOWN })]))
-      .toEqual(['continuo', 'Kubernetes', 'runtime']);
-    expect(legend([attempt('ok_node', 0, { telemetry: CONTINUO_LEASE_WAIT_UNKNOWN })]))
-      .toEqual(['continuo', 'Kubernetes', 'runtime', 'unknown']);
+      .toEqual(['continuo', 'Kubernetes', 'runtime', 'warehouse']);
+    expect(legend([
+      attempt('ok_node', 0, { telemetry: CONTINUO_LEASE_WAIT_UNKNOWN }), attempt('bad_node', 0, { telemetry: NO_BREAKDOWN }),
+    ])).toEqual(['continuo', 'Kubernetes', 'runtime', 'warehouse', 'runtime (no breakdown)', 'unknown']);
     expect(legend([])).toEqual([]);
   });
 
@@ -343,7 +415,7 @@ describe('RunNodeTable', () => {
     const block = container.querySelector('.run-attempts') as HTMLElement;
     const cells = Array.from(within(block).getAllByRole('row')[1].querySelectorAll('td'), (td) => td.textContent);
     // An attempt with no stages has nothing to open: no button and no card.
-    expect(cells).toEqual(['1', 'dispatched', '—', '—', '—', '—', '—', '—']);
+    expect(cells).toEqual(['1', 'dispatched', '—', '—', '—', '—', '—', '—', '—']);
     const only = within(block).getAllByRole('row')[1];
     expect(only.querySelector('.pill-sm')?.className).toContain('pill-sm--pending');
     expect(only).not.toHaveAttribute('tabindex');

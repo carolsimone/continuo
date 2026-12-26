@@ -399,7 +399,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		// pulled its repository by that digest.
 		assertJobRunsImage(t, ctx, "run-id="+runID.String(), "python-job", recordedJobImage(t, pyFixtureSource).ByDigest)
 		assertJobRanOnTheWorker(t, ctx, "run-id="+runID.String())
-		verifyAttemptStages(t, ctx, clients, runID, pyE2EProject+"/e2e_schema/py_probe")
+		verifyAttemptStages(t, ctx, clients, runID, pyE2EProject+"/e2e_schema/py_probe", model.NodeTypePythonNode)
 		verifyNodeTelemetry(t, ctx, clients, reports, runID, "e2e_schema.py_probe", 3)
 
 		var count int

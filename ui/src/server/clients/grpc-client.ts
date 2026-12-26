@@ -61,6 +61,7 @@ export interface GrpcClient {
   listRuns: (request: any, callback: Callback) => void;
   listTasks: (request: any, callback: Callback) => void;
   listRunAttempts: (request: any, callback: Callback) => void;
+  listAttemptQueries: (request: any, callback: Callback) => void;
   getRunGraph: (request: any, callback: Callback) => void;
   listNodeTasks: (request: any, callback: Callback) => void;
   listNodes: (request: any, callback: Callback) => void;

@@ -1,21 +1,38 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import StagesCard from '../../../src/client/attempt-stages/StagesCard';
-import type { AttemptTelemetry, StageTime, TaskAttempt } from '../../../src/client/types';
+import type { OpenTask } from '../../../src/client/attempt-stages/useOpenAttempts';
+import type { TaskAttempt } from '../../../src/client/types';
 import {
-  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START, IN_RUNTIME,
-  NO_BREAKDOWN, NOTHING_KEPT,
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, ended, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START,
+  IN_RUNTIME, NEVER_STARTED, NO_BREAKDOWN, NOTHING_KEPT, telemetryOf, unknown,
 } from '../fixtures/attempt-telemetry';
+import { DBT_QUERIES, serveQueryLists } from '../fixtures/query-list';
+import { cellsOf } from '../fixtures/table';
 
-// The card of an attempt whose task has a continuo lease wait.
-const card = (over: Partial<TaskAttempt>) => <StagesCard attempt={anAttempt(over)} taskHasContinuoLeaseWait />;
+afterEach(() => { vi.unstubAllGlobals(); });
 
-// Each row of the card: its stage, its time and the note in the place of its bar.
-const rows = () => screen.getAllByRole('listitem').map(row => Array.from(row.children, cell => cell.textContent));
+// The card of an attempt of a dbt node, whose task has a continuo lease wait. Its query list
+// is closed, unless a test opens it.
+const card = (over: Partial<TaskAttempt>, open: Partial<OpenTask> = {}) => (
+  <StagesCard
+    attempt={anAttempt(over)}
+    taskHasContinuoLeaseWait
+    runtime="dbt"
+    open={{
+      cards: new Set([0]), queryLists: new Map(),
+      toggleCard: () => {}, toggleQueryList: () => {}, updateQueryList: () => {}, ...open,
+    }}
+  />
+);
+const QUERIES_OPEN: Partial<OpenTask> = { queryLists: new Map([[0, { order: 'slowest' }]]) };
+
+// Each line of the card: its stage, its time and the note in the place of its bar.
+const rows = () => screen.getAllByRole('listitem').map(item => cellsOf(item.querySelector('.stage-row')!));
 // Where a stage's bar starts and how long it is, on the axis of the whole time.
 const barOf = (stage: string) => {
-  const bar = screen.getByTitle(new RegExp(`^${stage} `));
+  const bar = within(screen.getByRole('list')).getByTitle(new RegExp(`^${stage} `));
   return [bar.style.marginLeft, bar.style.width];
 };
 
@@ -27,30 +44,44 @@ describe('StagesCard', () => {
       ['continuo wait', '120ms', ''],
       ['Kubernetes wait', '400ms', ''],
       ['Kubernetes start', '2.980s', ''],
-      ['runtime start', '3.100s', ''],
-      ['warehouse time', '35.600s', ''],
-      ['runtime work', '3.300s', ''],
+      ['dbt start', '3.100s', ''],
+      ['warehouse time · 312 queries', '35.600s', ''],
+      ['dbt work', '3.300s', ''],
       ['continuo end', '1.300s', ''],
     ]);
     expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 1 · 48.300s');
-    expect(container.querySelector('.stages-card__where')?.textContent).toBe('pod orders-t1-x7k2m · machine machine-1');
+    expect(container.querySelector('.stages-card__where')?.textContent)
+      .toBe('pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s · memory peak 393.8 MiB');
+  });
+
+  it('says that nobody measured what an attempt used, and never 0 for it', () => {
+    const { container, rerender } = render(card({ telemetry: NOTHING_KEPT }));
+    const used = () => container.querySelector('.stages-card__where')!.textContent!.split(' · ').slice(2);
+    expect(used()).toEqual(['CPU time not measured', 'memory peak not measured']);
+    rerender(card({ telemetry: END_UNSEEN }));
+    expect(used()).toEqual(['CPU time not measured', 'memory peak not measured']);
+    rerender(card({ telemetry: { ...EVERY_STAGE_KNOWN, cpu_time_milliseconds: 0 } }));
+    expect(used()).toEqual(['CPU time 0ms', 'memory peak 393.8 MiB']);
+  });
+
+  it('says nothing of what an attempt used while it goes on, and when its main container never started', () => {
+    const { container, rerender } = render(card({ status: 'running', telemetry: IN_RUNTIME }));
+    const where = () => container.querySelector('.stages-card__where')!.textContent;
+    expect(where()).toBe('pod orders-t1-r1-b9q4z · machine machine-2');
+    rerender(card({ status: 'failed', telemetry: NEVER_STARTED }));
+    expect(where()).toBe('pod orders-t1-x7k2m · machine machine-1');
   });
 
   it('draws each stage where it happened in the whole time', () => {
-    const telemetry: AttemptTelemetry = {
-      stages: [
-        { stage: 'continuo_wait', state: 'ended', milliseconds: 1_000 },
-        { stage: 'kubernetes_wait', state: 'ended', milliseconds: 0 },
-        { stage: 'kubernetes_start', state: 'ended', milliseconds: 3_000 },
-        { stage: 'runtime', state: 'ended', milliseconds: 5_000 },
-        { stage: 'continuo_end', state: 'ended', milliseconds: 1_000 },
-      ],
-      whole_milliseconds: 10_000, pod_name: null, machine_name: null,
-    };
+    const telemetry = telemetryOf([
+      ended('continuo_wait', 1_000), ended('kubernetes_wait', 0), ended('kubernetes_start', 3_000),
+      ended('runtime_start', 2_000), ended('warehouse_time', 3_000), ended('runtime_work', 0), ended('continuo_end', 1_000),
+    ], 10_000);
     const { container } = render(card({ telemetry }));
     expect(barOf('continuo wait')).toEqual(['0%', '10%']);
     expect(barOf('Kubernetes start')).toEqual(['10%', '30%']);
-    expect(barOf('runtime')).toEqual(['40%', '50%']);
+    expect(barOf('dbt start')).toEqual(['40%', '20%']);
+    expect(barOf('warehouse time')).toEqual(['60%', '30%']);
     expect(barOf('continuo end')).toEqual(['90%', '10%']);
     // A stage that took no time has no bar, and says 0ms.
     expect(rows()[1]).toEqual(['Kubernetes wait', '0ms', '']);
@@ -67,21 +98,73 @@ describe('StagesCard', () => {
       ['Kubernetes start', '7.000s so far', ''],
     ]);
     expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 2 · 9.000s so far');
-    expect(Array.from(container.querySelectorAll('[aria-current="step"]'), row => row.firstChild?.textContent)).toEqual(['Kubernetes start']);
+    expect(Array.from(container.querySelectorAll('[aria-current="step"] .stage-row__name'), name => name.textContent))
+      .toEqual(['Kubernetes start']);
     expect(container.querySelectorAll('.stage-part--current')).toHaveLength(1);
   });
 
-  it('marks the runtime of an ended attempt "no breakdown" when nobody told how it splits', () => {
+  it('marks a runtime that is one part "no breakdown" when nobody told how it splits', () => {
     const { rerender } = render(card({ telemetry: NO_BREAKDOWN }));
-    expect(rows()[4]).toEqual(['runtime (no breakdown)', '42.000s', '']);
-    expect(screen.getByTitle('runtime (no breakdown) 42.000s')).toBeInTheDocument();
-    // One that goes on has no mark, also when its runtime has exited: the split comes with
-    // the end of the attempt.
+    expect(rows()[4]).toEqual(['dbt (no breakdown)', '42.000s', '']);
+    expect(screen.getByTitle('dbt (no breakdown) 42.000s')).toHaveClass('stage-part--no-breakdown');
+    // While the attempt goes on the split can still come, also when its runtime has exited: it
+    // comes with the end of the attempt.
     rerender(card({ attempt: 1, status: 'running', telemetry: IN_RUNTIME }));
-    expect(rows()[4]).toEqual(['runtime', '12.000s so far', '']);
+    expect(rows()[4]).toEqual(['dbt (no breakdown yet)', '12.000s so far', '']);
     rerender(card({ attempt: 1, status: 'running', telemetry: IN_CONTINUO_END }));
-    expect(rows().slice(4)).toEqual([['runtime', '42.000s', ''], ['continuo end', '4.000s so far', '']]);
-    expect(screen.getByTitle('runtime 42.000s')).toBeInTheDocument();
+    expect(rows().slice(4)).toEqual([['dbt (no breakdown yet)', '42.000s', ''], ['continuo end', '4.000s so far', '']]);
+    expect(screen.getByTitle('dbt (no breakdown yet) 42.000s')).toBeInTheDocument();
+  });
+
+  it('opens the queries of the attempt under the line of its warehouse time', async () => {
+    serveQueryLists(DBT_QUERIES);
+    const toggleQueryList = vi.fn();
+    const updateQueryList = vi.fn();
+    const { container, rerender } = render(card({ telemetry: EVERY_STAGE_KNOWN }, { toggleQueryList }));
+    const button = () => screen.getByRole('button', { name: 'Queries of attempt 1' });
+    const line = () => button().closest('.stage-row')!;
+    expect(cellsOf(line())[0]).toBe('warehouse time · 312 queries');
+    expect(button()).toHaveAttribute('aria-expanded', 'false');
+    expect(container.querySelector('.query-list')).toBeNull();
+    // The whole line opens it, and the button in it only once.
+    fireEvent.click(line());
+    expect(toggleQueryList.mock.calls).toEqual([[0]]);
+    fireEvent.click(button());
+    expect(toggleQueryList.mock.calls).toEqual([[0], [0]]);
+
+    rerender(card({ telemetry: EVERY_STAGE_KNOWN }, { ...QUERIES_OPEN, updateQueryList }));
+    expect(button()).toHaveAttribute('aria-expanded', 'true');
+    expect(within(line().closest('li')!).getByText('Reading the queries…')).toBeInTheDocument();
+    await waitFor(() => expect(updateQueryList.mock.calls).toEqual([[0, { answer: DBT_QUERIES }]]));
+
+    rerender(card({ telemetry: EVERY_STAGE_KNOWN }, { queryLists: new Map([[0, { order: 'sent', answer: DBT_QUERIES }]]) }));
+    expect(within(line().closest('li')!).getByRole('table', { name: 'Queries' })).toBeInTheDocument();
+  });
+
+  it('has no queries to open when the attempt sent none or nothing is known of them', () => {
+    const { container, rerender } = render(card({ telemetry: { ...EVERY_STAGE_KNOWN, query_count: 1 } }));
+    expect(rows()[5][0]).toBe('warehouse time · 1 query');
+    rerender(card({ telemetry: { ...EVERY_STAGE_KNOWN, query_count: 0 } }, QUERIES_OPEN));
+    expect(rows()[5][0]).toBe('warehouse time');
+    expect(screen.queryByRole('button')).toBeNull();
+    rerender(card({ telemetry: NO_BREAKDOWN }, QUERIES_OPEN));
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('.query-list')).toBeNull();
+  });
+
+  it('says which colour is which system, and what a part is that is none of them', () => {
+    const { container, rerender } = render(card({ telemetry: EVERY_STAGE_KNOWN }));
+    const legend = () => Array.from(container.querySelectorAll('.systems-legend .system-name'), name => name.textContent);
+    expect(legend()).toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse']);
+    rerender(card({ telemetry: NO_BREAKDOWN }));
+    expect(legend()).toEqual(['continuo', 'Kubernetes', 'dbt (no breakdown)', 'warehouse']);
+    expect(screen.getByText('dbt (no breakdown)', { selector: '.system-name' }))
+      .toHaveAttribute('title', 'dbt and warehouse time together: nobody told how it splits');
+    rerender(card({ status: 'running', telemetry: IN_RUNTIME }));
+    expect(screen.getByText('dbt (no breakdown yet)', { selector: '.system-name' }))
+      .toHaveAttribute('title', 'dbt and warehouse time together: how it splits is told when the attempt ends');
+    rerender(card({ telemetry: END_UNSEEN }));
+    expect(legend()).toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse', 'unknown']);
   });
 
   it('says "unknown" for a stage nobody told the length of, and how long such stages took together', () => {
@@ -91,13 +174,13 @@ describe('StagesCard', () => {
       ['continuo wait', 'unknown', ''],
       ['Kubernetes wait', 'unknown', ''],
       ['Kubernetes start', 'unknown', ''],
-      ['runtime (no breakdown)', '42.000s', ''],
+      ['dbt (no breakdown)', '42.000s', ''],
       ['continuo end', '1.300s', ''],
     ]);
     expect(container.querySelector('.stages-card__note')?.textContent)
       .toBe('The other stages marked unknown took 5.000s together.');
     expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 1 · 48.300s + unknown');
-    expect(container.querySelector('.stages-card__where')?.textContent).toBe('pod — · machine —');
+    expect(container.querySelector('.stages-card__where')?.textContent).toMatch(/^pod — · machine — /);
   });
 
   it('says only what is missing, and nothing when no stage is unknown', () => {
@@ -107,42 +190,33 @@ describe('StagesCard', () => {
     expect(rows()[0]).toEqual(['continuo lease wait', 'unknown', 'not recorded, so the whole time leaves it out']);
     rerender(card({ telemetry: END_UNSEEN }));
     expect(note()).toBe('The stages marked unknown took 4m 56.500s together.');
-    expect(rows().slice(4)).toEqual([['runtime (no breakdown)', 'unknown', ''], ['continuo end', 'unknown', '']]);
+    expect(rows().slice(4)).toEqual([['dbt (no breakdown)', 'unknown', ''], ['continuo end', 'unknown', '']]);
     rerender(card({ telemetry: EVERY_STAGE_KNOWN }));
     expect(note()).toBeUndefined();
   });
 
   it('draws an unknown stage hollow, over the stretch it lies in, and the stages after it from the end', () => {
-    const stage = (name: StageTime['stage'], milliseconds: number | null): StageTime => (
-      { stage: name, state: milliseconds === null ? 'unknown' : 'ended', milliseconds }
-    );
-    const { rerender } = render(card({ telemetry: {
-      stages: [
-        stage('continuo_lease_wait', null), stage('continuo_wait', 1_000), stage('kubernetes_wait', null),
-        stage('kubernetes_start', null), stage('runtime', 4_000), stage('continuo_end', 1_000),
-      ],
-      whole_milliseconds: 10_000, pod_name: null, machine_name: null,
-    } }));
+    const { rerender } = render(card({ telemetry: telemetryOf([
+      unknown('continuo_lease_wait'), ended('continuo_wait', 1_000), unknown('kubernetes_wait'), unknown('kubernetes_start'),
+      ended('runtime', 4_000), ended('continuo_end', 1_000),
+    ], 10_000) }));
     expect(barOf('continuo wait')).toEqual(['0%', '10%']);
     // Kubernetes wait and start lie somewhere in the 4 seconds after the first.
     expect(barOf('Kubernetes wait')).toEqual(['10%', '40%']);
     expect(barOf('Kubernetes start')).toEqual(['10%', '40%']);
     expect(screen.getByTitle(/^Kubernetes start/).className).toContain('stage-part--unknown');
-    expect(barOf('runtime')).toEqual(['50%', '40%']);
+    expect(barOf('dbt')).toEqual(['50%', '40%']);
     expect(barOf('continuo end')).toEqual(['90%', '10%']);
 
     // With unknown stages on both sides, nobody knows where Kubernetes start lies.
-    rerender(card({ telemetry: {
-      stages: [
-        stage('continuo_wait', null), stage('kubernetes_wait', null), stage('kubernetes_start', 3_000),
-        stage('runtime', null), stage('continuo_end', null),
-      ],
-      whole_milliseconds: 10_000, pod_name: null, machine_name: null,
-    } }));
+    rerender(card({ telemetry: telemetryOf([
+      unknown('continuo_wait'), unknown('kubernetes_wait'), ended('kubernetes_start', 3_000), unknown('runtime'),
+      unknown('continuo_end'),
+    ], 10_000) }));
     expect(rows()[2]).toEqual(['Kubernetes start', '3.000s', '']);
     expect(screen.queryByTitle(/^Kubernetes start/)).toBeNull();
     expect(barOf('Kubernetes wait')).toEqual(['0%', '70%']);
-    expect(barOf('runtime')).toEqual(['30%', '70%']);
+    expect(barOf('dbt')).toEqual(['30%', '70%']);
   });
 
   it.each([

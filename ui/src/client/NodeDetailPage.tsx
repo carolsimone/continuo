@@ -14,7 +14,7 @@ import AttemptsRow from './attempt-stages/AttemptsRow';
 import { SystemCells, SystemHeads } from './attempt-stages/SystemColumns';
 import SystemsLegend from './attempt-stages/SystemsLegend';
 import { TaskTime } from './attempt-stages/TimeCell';
-import { longestOf, splitTime } from './attempt-stages/stages';
+import { longestOf, runtimeName, sharedRuntimeName, splitTime } from './attempt-stages/stages';
 import { useOpenAttempts, type OpenAttempts } from './attempt-stages/useOpenAttempts';
 import ErrorCell from './ErrorCell';
 import LogLink from './LogLink';
@@ -47,7 +47,7 @@ function formatTime(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
-const HISTORY_COLUMNS = 10;
+const HISTORY_COLUMNS = 11;
 
 // NodeRunRow is one task of the node's history: how it ended and where the time of all
 // its attempts went, on the scale of longest, the time of the longest task of the
@@ -55,9 +55,10 @@ const HISTORY_COLUMNS = 10;
 // openAttempts keeps.
 function NodeRunRow({ run: r, longest, openAttempts }: { run: NodeRun; longest: number; openAttempts: OpenAttempts }) {
   const attempts = r.attempts ?? [];
+  const runtime = runtimeName(r.node_type);
   const newest = latestAttempt(attempts);
   const toggle = newest && (() => openAttempts.toggleTask(r.task_id, newest.attempt));
-  const isOpen = openAttempts.cardsOf(r.task_id) !== undefined;
+  const isOpen = openAttempts.taskOf(r.task_id) !== undefined;
   const created = formatTime(r.created_at);
   const logHref = attemptLogHref(r, r.task_status === 'succeeded' || r.task_status === 'failed' || r.task_status === 'cancelled');
 
@@ -82,7 +83,7 @@ function NodeRunRow({ run: r, longest, openAttempts }: { run: NodeRun; longest: 
           {r.error_message && <ErrorCell message={r.error_message} />}
         </td>
         <td>{r.attempt + 1}</td>
-        <td><TaskTime attempts={attempts} longest={longest} /></td>
+        <td><TaskTime attempts={attempts} longest={longest} runtime={runtime} /></td>
         <SystemCells attempts={attempts} />
         <td><code>{r.image_tag || '—'}</code></td>
         <td><LogLink href={logHref} label="logs" /></td>
@@ -90,6 +91,7 @@ function NodeRunRow({ run: r, longest, openAttempts }: { run: NodeRun; longest: 
       <AttemptsRow
         taskId={r.task_id}
         attempts={attempts}
+        runtime={runtime}
         openAttempts={openAttempts}
         columns={HISTORY_COLUMNS}
         liveOutput={false}
@@ -335,6 +337,7 @@ export default function NodeDetailPage() {
   const attemptsOfRuns = runs.map(r => r.attempts ?? []);
   const longest = longestOf(attemptsOfRuns);
   const time = splitTime(attemptsOfRuns.flat());
+  const runtime = sharedRuntimeName(runs.map(r => runtimeName(r.node_type)));
 
   const runLatestClass = ['btn', 'btn--secondary', runState === 'loading' ? 'is-loading' : '', runState === 'success' ? 'is-success' : ''].filter(Boolean).join(' ');
 
@@ -514,7 +517,7 @@ export default function NodeDetailPage() {
               <div className="section-header__main">
                 <span className="section-header__title">Node history</span>
                 <span className="section-header__count">{stats.total}</span>
-                {time && <SystemsLegend split={time} />}
+                {time && <SystemsLegend split={time} runtime={runtime} />}
               </div>
               <div className="section-header__sub">
                 {stats.successRatePct !== null ? `${stats.successRatePct}% succeeded` : 'no terminal runs'}
@@ -538,7 +541,7 @@ export default function NodeDetailPage() {
                       <th>Status</th>
                       <th>Attempt</th>
                       <th>Time</th>
-                      <SystemHeads />
+                      <SystemHeads runtime={runtime} />
                       <th>Image tag</th>
                       <th>Logs</th>
                     </tr>

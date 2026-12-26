@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
-  formatMilliseconds, splitTime, stageLabel, stageParts, systemOf, systemTimeText,
+  formatMilliseconds, runtimeName, sharedRuntimeName, splitTime, stageLabel, stageParts, systemOf, SYSTEMS, systemTimeText,
 } from '../../../src/client/attempt-stages/stages';
-import { ATTEMPT_STAGES } from '../../../src/server/generated/vocabulary.gen';
-import type { AttemptTelemetry } from '../../../src/client/types';
+import { ATTEMPT_STAGES, NODE_TYPES } from '../../../src/server/generated/vocabulary.gen';
+import type { AttemptTelemetry, TaskAttempt } from '../../../src/client/types';
 import {
   anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START, IN_RUNTIME,
   NO_BREAKDOWN, NOTHING_KEPT, UNKNOWN_TWICE,
@@ -33,11 +33,19 @@ describe('the stages of an attempt', () => {
       ['Kubernetes wait', 'Kubernetes'],
       ['Kubernetes start', 'Kubernetes'],
       ['runtime start', 'runtime'],
-      ['warehouse time', 'runtime'],
+      ['warehouse time', 'warehouse'],
       ['runtime work', 'runtime'],
       ['runtime', 'runtime'],
       ['continuo end', 'continuo'],
     ]);
+  });
+
+  it("names the runtime's stages after the node's runtime when that is known", () => {
+    const names = (runtime: 'dbt' | 'Python') => (
+      ['runtime_start', 'warehouse_time', 'runtime_work', 'runtime'].map(stage => stageLabel(stage, runtime))
+    );
+    expect(names('dbt')).toEqual(['dbt start', 'warehouse time', 'dbt work', 'dbt']);
+    expect(names('Python')).toEqual(['Python start', 'warehouse time', 'Python work', 'Python']);
   });
 
   it('counts a stage it does not know, sent by a newer server, as the runtime', () => {
@@ -45,56 +53,84 @@ describe('the stages of an attempt', () => {
   });
 });
 
+describe('runtimeName', () => {
+  it('names the runtime of each type of node', () => {
+    expect(Object.fromEntries(NODE_TYPES.map(type => [type, runtimeName(type)]))).toEqual({
+      'dbt-model': 'dbt', 'dbt-seed': 'dbt', 'dbt-snapshot': 'dbt', 'dbt-test': 'dbt',
+      'python-node': 'Python', 'python-csv': 'Python', 'python-api': 'Python',
+      'unknown-external': 'runtime',
+    });
+  });
+
+  it('says "runtime" for a type nobody told, and for one it does not know', () => {
+    expect([undefined, '', 'spark-job', 'toString'].map(runtimeName)).toEqual(['runtime', 'runtime', 'runtime', 'runtime']);
+  });
+
+  it('names the one runtime that rows share, whatever rows of unknown type stand between them', () => {
+    expect(sharedRuntimeName(['runtime', 'dbt', 'dbt'])).toBe('dbt');
+    expect(sharedRuntimeName(['Python', 'dbt'])).toBe('runtime');
+    expect(sharedRuntimeName(['runtime'])).toBe('runtime');
+    expect(sharedRuntimeName([])).toBe('runtime');
+  });
+});
+
 describe('splitTime', () => {
-  const split = (...telemetries: (AttemptTelemetry | null)[]) => {
-    const time = splitTime(telemetries.map((telemetry, attempt) => anAttempt({ attempt, telemetry })));
-    if (!time) return null;
-    const { continuo, Kubernetes, runtime } = time.systems;
-    return {
-      whole: time.whole,
-      systems: [continuo, Kubernetes, runtime].map(systemTimeText),
-      unknown: time.unknown,
-      continuoLeaseWaitUnknown: time.continuoLeaseWaitUnknown,
-    };
+  const ended = (telemetry: AttemptTelemetry | null) => anAttempt({ telemetry });
+  const running = (telemetry: AttemptTelemetry) => anAttempt({ status: 'running', telemetry });
+  // The whole time of the attempts, and what the column of each system says of them.
+  const split = (...attempts: TaskAttempt[]) => {
+    const time = splitTime(attempts);
+    return time && [time.whole, ...SYSTEMS.map(system => systemTimeText(time, system))];
   };
 
-  it("adds up each system's stages, the same whether the runtime is split or not", () => {
-    const time = { whole: 48_300, systems: ['2.920s', '3.380s', '42.000s'], unknown: 0, continuoLeaseWaitUnknown: false };
-    expect(split(EVERY_STAGE_KNOWN)).toEqual(time);
-    expect(split(NO_BREAKDOWN)).toEqual(time);
+  it('splits the time by continuo, Kubernetes, the runtime and the warehouse', () => {
+    expect(SYSTEMS).toEqual(['continuo', 'Kubernetes', 'runtime', 'warehouse']);
+    expect(split(ended(EVERY_STAGE_KNOWN))).toEqual([48_300, '2.920s', '3.380s', '6.400s', '35.600s']);
   });
 
   it('adds up every attempt of a task', () => {
-    expect(split(EVERY_STAGE_KNOWN, IN_KUBERNETES_START)).toEqual({
-      whole: 57_300, systems: ['3.010s', '12.290s', '42.000s'], unknown: 0, continuoLeaseWaitUnknown: false,
-    });
+    expect(split(ended(EVERY_STAGE_KNOWN), running(IN_KUBERNETES_START))).toEqual([57_300, '3.010s', '12.290s', '6.400s', '35.600s']);
   });
 
-  it('writes a dash for a system the attempt has not reached, never 0', () => {
-    expect(split(IN_KUBERNETES_START)?.systems).toEqual(['90ms', '8.910s', '—']);
+  it('says "no breakdown" where nobody told how the runtime splits, and never a time or a dash for the warehouse', () => {
+    expect(split(ended(NO_BREAKDOWN))).toEqual([48_300, '2.920s', '3.380s', '42.000s (no breakdown)', 'no breakdown']);
+  });
+
+  it('keeps what is known beside what has no breakdown', () => {
+    expect(split(ended(NO_BREAKDOWN), ended(EVERY_STAGE_KNOWN))).toEqual([
+      96_600, '5.840s', '6.760s', '6.400s + 42.000s (no breakdown)', '35.600s + no breakdown',
+    ]);
+  });
+
+  it('says "no breakdown yet" while the attempt goes on, as its split comes with its end', () => {
+    expect(split(running(IN_RUNTIME))).toEqual([21_000, '90ms', '8.910s', '12.000s (no breakdown yet)', 'no breakdown yet']);
+    expect(split(running(IN_CONTINUO_END))).toEqual([55_000, '4.090s', '8.910s', '42.000s (no breakdown yet)', 'no breakdown yet']);
+    // The first attempt has ended, so part of the time gets no breakdown any more.
+    expect(split(ended(NO_BREAKDOWN), running(IN_RUNTIME))).toEqual([
+      69_300, '3.010s', '12.290s', '54.000s (no breakdown)', 'no breakdown',
+    ]);
+  });
+
+  it('has no time to write for a system the attempt has not reached, not even 0', () => {
+    expect(split(running(IN_KUBERNETES_START))).toEqual([9_000, '90ms', '8.910s', null, null]);
   });
 
   it('says that a system has an unknown part, or is unknown', () => {
-    expect(split(CONTINUO_LEASE_WAIT_UNKNOWN)).toEqual({
-      whole: 46_800, systems: ['1.420s + unknown', '3.380s', '42.000s'], unknown: 0, continuoLeaseWaitUnknown: true,
-    });
-    expect(split(NOTHING_KEPT)).toEqual({
-      whole: 48_300, systems: ['1.300s + unknown', 'unknown', '42.000s'], unknown: 5_000, continuoLeaseWaitUnknown: true,
-    });
-    expect(split(END_UNSEEN)).toEqual({
-      whole: 300_000, systems: ['120ms + unknown', '3.380s', 'unknown'], unknown: 296_500, continuoLeaseWaitUnknown: false,
-    });
+    expect(split(ended(CONTINUO_LEASE_WAIT_UNKNOWN))).toEqual([46_800, '1.420s + unknown', '3.380s', '6.400s', '35.600s']);
+    expect(split(ended(NOTHING_KEPT))).toEqual([48_300, '1.300s + unknown', 'unknown', '42.000s (no breakdown)', 'no breakdown']);
+    expect(split(ended(END_UNSEEN))).toEqual([300_000, '120ms + unknown', '3.380s', 'unknown', 'unknown']);
+    expect(split(ended(NO_BREAKDOWN), ended(END_UNSEEN))?.slice(3)).toEqual(['42.000s (no breakdown) + unknown', 'no breakdown + unknown']);
   });
 
   it('has nothing to split when no attempt was dispatched', () => {
     expect(split()).toBeNull();
-    expect(split(null)).toBeNull();
+    expect(split(ended(null))).toBeNull();
   });
 });
 
 describe('stageParts', () => {
   const parts = (telemetry: AttemptTelemetry, live = false) => (
-    stageParts(telemetry, live).map(p => [p.system, p.milliseconds, p.text])
+    stageParts(telemetry, live, 'dbt').map(p => [p.kind, p.milliseconds, p.text])
   );
 
   it('holds one part per stage, in the order they happened', () => {
@@ -103,24 +139,24 @@ describe('stageParts', () => {
       ['continuo', 120, 'continuo wait 120ms'],
       ['Kubernetes', 400, 'Kubernetes wait 400ms'],
       ['Kubernetes', 2_980, 'Kubernetes start 2.980s'],
-      ['runtime', 3_100, 'runtime start 3.100s'],
-      ['runtime', 35_600, 'warehouse time 35.600s'],
-      ['runtime', 3_300, 'runtime work 3.300s'],
+      ['runtime', 3_100, 'dbt start 3.100s'],
+      ['warehouse', 35_600, 'warehouse time 35.600s'],
+      ['runtime', 3_300, 'dbt work 3.300s'],
       ['continuo', 1_300, 'continuo end 1.300s'],
     ]);
   });
 
-  it('marks the runtime of an ended attempt "no breakdown" when nobody told how it splits', () => {
+  it('makes the runtime one part of its own kind, marked "no breakdown", when nobody told how it splits', () => {
     expect(parts(NO_BREAKDOWN).slice(4)).toEqual([
-      ['runtime', 42_000, 'runtime (no breakdown) 42.000s'],
+      ['no breakdown', 42_000, 'dbt (no breakdown) 42.000s'],
       ['continuo', 1_300, 'continuo end 1.300s'],
     ]);
   });
 
-  it('gives the runtime of an attempt that goes on no mark, as its split comes with the end of the attempt', () => {
-    expect(parts(IN_RUNTIME, true)[3]).toEqual(['runtime', 12_000, 'runtime 12.000s so far']);
+  it('marks the runtime of an attempt that goes on "no breakdown yet", also when it has exited', () => {
+    expect(parts(IN_RUNTIME, true)[3]).toEqual(['no breakdown', 12_000, 'dbt (no breakdown yet) 12.000s so far']);
     expect(parts(IN_CONTINUO_END, true).slice(3)).toEqual([
-      ['runtime', 42_000, 'runtime 42.000s'],
+      ['no breakdown', 42_000, 'dbt (no breakdown yet) 42.000s'],
       ['continuo', 4_000, 'continuo end 4.000s so far'],
     ]);
   });
@@ -131,7 +167,7 @@ describe('stageParts', () => {
       ['Kubernetes', 1_910, 'Kubernetes wait 1.910s'],
       ['Kubernetes', 7_000, 'Kubernetes start 7.000s so far'],
     ]);
-    expect(stageParts(IN_KUBERNETES_START, true).map(p => p.current)).toEqual([false, false, true]);
+    expect(stageParts(IN_KUBERNETES_START, true, 'dbt').map(p => p.current)).toEqual([false, false, true]);
   });
 
   it('holds an unknown continuo lease wait as a part with no length, as it is not in the whole time', () => {
@@ -142,17 +178,17 @@ describe('stageParts', () => {
     expect(parts(NOTHING_KEPT)).toEqual([
       ['unknown', 0, 'continuo lease wait unknown'],
       ['unknown', 5_000, 'continuo wait, Kubernetes wait and Kubernetes start unknown (5.000s together)'],
-      ['runtime', 42_000, 'runtime (no breakdown) 42.000s'],
+      ['no breakdown', 42_000, 'dbt (no breakdown) 42.000s'],
       ['continuo', 1_300, 'continuo end 1.300s'],
     ]);
-    expect(parts(END_UNSEEN)[4]).toEqual(['unknown', 296_500, 'runtime (no breakdown) and continuo end unknown (4m 56.500s together)']);
+    expect(parts(END_UNSEEN)[4]).toEqual(['unknown', 296_500, 'dbt (no breakdown) and continuo end unknown (4m 56.500s together)']);
   });
 
   it('gives each of two unknown parts half of the unknown time, and no number, as nobody told how much each took', () => {
     expect(parts(UNKNOWN_TWICE)).toEqual([
       ['unknown', 30_000, 'continuo wait and Kubernetes wait unknown'],
       ['Kubernetes', 3_000, 'Kubernetes start 3.000s'],
-      ['unknown', 30_000, 'runtime (no breakdown) and continuo end unknown'],
+      ['unknown', 30_000, 'dbt (no breakdown) and continuo end unknown'],
     ]);
   });
 });

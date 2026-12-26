@@ -3,7 +3,7 @@ import { kindLabel, computeNodeStats, formatDuration, formatRelative, groupRunsB
 import type { NodeRun } from '../../src/client/types';
 
 const mkRun = (over: Partial<NodeRun>): NodeRun => ({
-  run_id: 'r', schedule_name: 's', kind: 'cron',
+  run_id: 'r', schedule_name: 's', kind: 'cron', node_type: 'dbt-model',
   run_status: 'succeeded', task_id: 't',
   task_status: 'succeeded', attempt: 0, failure_class: null, failure_reason: null,
   image_tag: 'v1', operation: 'run',
@@ -139,7 +139,7 @@ describe('formatRelative', () => {
 
 describe('computeNodeStats — extended fields', () => {
   const mkRunExt = (over: Partial<NodeRun>): NodeRun => ({
-    run_id: 'r', schedule_name: 's', kind: 'cron', run_status: 'running',
+    run_id: 'r', schedule_name: 's', kind: 'cron', node_type: 'dbt-model', run_status: 'running',
     task_id: Math.random().toString(), task_status: 'succeeded', attempt: 0, failure_class: null, failure_reason: null,
     image_tag: '', operation: 'run', created_at: '2026-06-08T11:00:00Z',
     started_at: '2026-06-08T11:00:00Z', completed_at: '2026-06-08T11:00:10Z',

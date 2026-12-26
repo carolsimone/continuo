@@ -848,9 +848,10 @@ func TestNodeRunRepository_ListNodes_EmptyPageKeepsTotal(t *testing.T) {
 	assert.Equal(t, 3, total, "total_count must survive an empty page")
 }
 
-// A node run reports the node's content hash in the run's own release, not in
-// the live release, and none when the run names no release.
-func TestNodeRunRepository_ContentHashComesFromTheRunsRelease(t *testing.T) {
+// A node run reports the node's content hash and type in the run's own release,
+// not in the live release, and neither when the run names no release: the runs
+// from before a dbt model became a Python node keep dbt-model.
+func TestNodeRunRepository_ContentHashAndNodeTypeComeFromTheRunsRelease(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
 	tenant := "default"
@@ -861,19 +862,19 @@ func TestNodeRunRepository_ContentHashComesFromTheRunsRelease(t *testing.T) {
 	base := time.Now().UnixMicro()
 
 	// insertRelease stores a release holding the node under a given content
-	// hash and removes it (with its nodes) when the test ends.
-	insertRelease := func(release string, promotionSeq int64, contentHash string) {
+	// hash and type, and removes it (with its nodes) when the test ends.
+	insertRelease := func(release string, promotionSeq int64, contentHash, nodeType string) {
 		_, err := db.Exec(`INSERT INTO topology_releases (tenant_id, release_id, promotion_seq, topology_uri, topology_sha256) VALUES ($1, $2, $3, 's3://b/k', 'x')`, tenant, release, promotionSeq)
 		require.NoError(t, err)
 		t.Cleanup(func() {
 			_, _ = db.Exec(`DELETE FROM topology_releases WHERE tenant_id = $1 AND release_id = $2`, tenant, release)
 		})
 		_, err = db.Exec(`INSERT INTO topology_nodes (tenant_id, release_id, node_key, unique_id, project_name, schema_name, table_name, node_type, content_hash)
-			VALUES ($1, $2, $3, $3, 'svc', 'raw', $4, 'dbt-model', $5)`, tenant, release, key, table, contentHash)
+			VALUES ($1, $2, $3, $3, 'svc', 'raw', $4, $5, $6)`, tenant, release, key, table, nodeType, contentHash)
 		require.NoError(t, err)
 	}
-	insertRelease(oldRelease, base, "sha256:h1")
-	insertRelease(liveRelease, base+1, "sha256:h2")
+	insertRelease(oldRelease, base, "sha256:h1", "dbt-model")
+	insertRelease(liveRelease, base+1, "sha256:h2", "python-node")
 
 	// The newer release is the live one; whatever live row the tenant had is
 	// put back when the test ends.
@@ -896,17 +897,20 @@ func TestNodeRunRepository_ContentHashComesFromTheRunsRelease(t *testing.T) {
 	})
 
 	stamped := readRun(t, db, tenant, "hash-"+uuid.NewString()[:8], &oldRelease, nil, "succeeded", true)
+	newest := readRun(t, db, tenant, "hash-"+uuid.NewString()[:8], &liveRelease, nil, "succeeded", true)
 	legacy := readRun(t, db, tenant, "hash-"+uuid.NewString()[:8], nil, nil, "succeeded", true)
 	readTask(t, db, stamped, table, "succeeded")
+	readTask(t, db, newest, table, "succeeded")
 	readTask(t, db, legacy, table, "succeeded")
 
 	rows, err := postgres.NewNodeRunRepository(db, pkgevents.DefaultTenantID, discardLogger()).List(ctx, "svc", "raw", table, "run", 50)
 	require.NoError(t, err)
-	hashes := map[uuid.UUID]string{}
+	hashes, types := map[uuid.UUID]string{}, map[uuid.UUID]string{}
 	for _, r := range rows {
-		hashes[r.ScheduleID] = r.ContentHash
+		hashes[r.ScheduleID], types[r.ScheduleID] = r.ContentHash, r.NodeType
 	}
-	assert.Equal(t, map[uuid.UUID]string{stamped: "sha256:h1", legacy: ""}, hashes)
+	assert.Equal(t, map[uuid.UUID]string{stamped: "sha256:h1", newest: "sha256:h2", legacy: ""}, hashes)
+	assert.Equal(t, map[uuid.UUID]string{stamped: "dbt-model", newest: "python-node", legacy: ""}, types)
 }
 
 // declaredNode is one node a stored release declares: its project, schema and

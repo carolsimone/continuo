@@ -1861,8 +1861,10 @@ a.release-author:hover { text-decoration: underline; }
 }
 /* The inner column labels are a muted sub-label of the block — smaller and
    lighter than the group table's header, never sticky, no background of
-   their own — so the hierarchy reads at a glance. */
-.remediation-tries__table thead th, .run-attempts__table thead th {
+   their own — so the hierarchy reads at a glance. These rules reach the
+   table's own rows only: a table inside a card of the block has the look of
+   every table. */
+.remediation-tries__table > thead > tr > th, .run-attempts__table > thead > tr > th {
   position: static;
   background: transparent;
   font-size: 10px;
@@ -1871,26 +1873,26 @@ a.release-author:hover { text-decoration: underline; }
   border-bottom: 1px solid #e9eef4;
   white-space: nowrap;
 }
-.remediation-tries__table tbody tr, .run-attempts__table tbody tr { border-bottom: 1px solid #e9eef4; }
-.remediation-tries__table tbody tr:last-child, .run-attempts__table tbody tr:last-child { border-bottom: none; }
-.remediation-tries__table tbody tr:hover, .run-attempts__table tbody tr:hover { background: #eef2f7; }
-.remediation-tries__table tbody tr.nodes-row--selected, .run-attempts__table tbody tr.nodes-row--selected,
-.remediation-tries__table tbody tr.nodes-row--selected:hover, .run-attempts__table tbody tr.nodes-row--selected:hover { background: #f5f3ff; }
-.remediation-tries__table tbody tr.nodes-row--static:hover, .run-attempts__table tbody tr.nodes-row--static:hover { background: transparent; }
-.remediation-tries__table tbody td, .run-attempts__table tbody td { padding: 7px 12px; }
+.remediation-tries__table > tbody > tr, .run-attempts__table > tbody > tr { border-bottom: 1px solid #e9eef4; }
+.remediation-tries__table > tbody > tr:last-child, .run-attempts__table > tbody > tr:last-child { border-bottom: none; }
+.remediation-tries__table > tbody > tr:hover, .run-attempts__table > tbody > tr:hover { background: #eef2f7; }
+.remediation-tries__table > tbody > tr.nodes-row--selected, .run-attempts__table > tbody > tr.nodes-row--selected,
+.remediation-tries__table > tbody > tr.nodes-row--selected:hover, .run-attempts__table > tbody > tr.nodes-row--selected:hover { background: #f5f3ff; }
+.remediation-tries__table > tbody > tr.nodes-row--static:hover, .run-attempts__table > tbody > tr.nodes-row--static:hover { background: transparent; }
+.remediation-tries__table > tbody > tr > td, .run-attempts__table > tbody > tr > td { padding: 7px 12px; }
 /* The try's name, confidence and source are short: keep them shoulder to
    shoulder on one line and give the status column the remaining width. An
    attempt's cells are short too: its Time column shares the remaining width with
    the last one, so that the time stands beside its bar where there is room. A
    colspan cell — the release-check sub-row, the detail card — wraps as
    normal text, so a long rationale or file path never widens the table. */
-.remediation-tries__table td:not([colspan]), .run-attempts__table td:not([colspan]) { white-space: nowrap; }
-.remediation-tries__table th:not(:last-child), .run-attempts__table th:not(:last-child):not(.attempt-time),
-.remediation-tries__table td:not(:last-child):not([colspan]), .run-attempts__table td:not(:last-child):not([colspan]):not(.attempt-time) { width: 1%; }
+.remediation-tries__table > tbody > tr > td:not([colspan]), .run-attempts__table > tbody > tr > td:not([colspan]) { white-space: nowrap; }
+.remediation-tries__table > thead > tr > th:not(:last-child), .run-attempts__table > thead > tr > th:not(:last-child):not(.attempt-time),
+.remediation-tries__table > tbody > tr > td:not(:last-child):not([colspan]), .run-attempts__table > tbody > tr > td:not(:last-child):not([colspan]):not(.attempt-time) { width: 1%; }
 
 /* Sub-row lines: one compact labelled line per entry beneath its row (a
    try's release checks, a seed load's outside objects). */
-.remediation-tries__table tbody tr.remediation-subrow > td, .run-attempts__table tbody tr.remediation-subrow > td { padding-top: 0; }
+.remediation-tries__table > tbody > tr.remediation-subrow > td, .run-attempts__table > tbody > tr.remediation-subrow > td { padding-top: 0; }
 .remediation-subrow__lines { display: flex; flex-direction: column; gap: 4px; }
 .remediation-subrow__label {
   font-size: 10px;
@@ -2045,13 +2047,18 @@ a.release-author:hover { text-decoration: underline; }
 
 /* ---- Where an attempt's time went ----
    One colour per system, in the order a bar draws them: continuo, Kubernetes, the
-   node's runtime. The time each took always stands beside its colour as text, because
-   the orange and the green are light on white. Unknown time is hollow, as a pending
-   node is. */
-.stage-part--continuo   { background: #257de0; }
-.stage-part--kubernetes { background: #f47230; }
-.stage-part--runtime    { background: #00b894; }
-.stage-part--unknown    { background: transparent; box-shadow: inset 0 0 0 1.5px #94a3b8; }
+   node's runtime, the warehouse. The runtime always stands between Kubernetes and the
+   warehouse, whose orange and amber are hard to tell apart side by side. The time each
+   took always stands beside its colour as text, because all but the blue are light on
+   white. Time that has no breakdown is the runtime's and the warehouse's together: a
+   pale green, with the runtime's green as its outline. Unknown time is hollow, as a
+   pending node is. */
+.stage-part--continuo     { background: #257de0; }
+.stage-part--kubernetes   { background: #f47230; }
+.stage-part--runtime      { background: #00b894; }
+.stage-part--warehouse    { background: #f2a600; }
+.stage-part--no-breakdown { background: #99e3d4; box-shadow: inset 0 0 0 1.5px #00b894; }
+.stage-part--unknown      { background: transparent; box-shadow: inset 0 0 0 1.5px #94a3b8; }
 /* The part that goes on pulses, as the running segment of a run's status bar does. */
 .stage-part--current { animation: rp-pulse 2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .stage-part--current { animation: none; } }
@@ -2067,11 +2074,11 @@ a.release-author:hover { text-decoration: underline; }
   overflow: hidden;
 }
 .stage-part { flex: 0 1 0; min-width: 3px; }
-/* Hollow parts keep their outline whole at the bar's rounded ends. */
-.stage-part.stage-part--unknown { min-width: 8px; border-radius: 2px; }
-.stage-part.stage-part--unknown:first-child { border-radius: 4px 2px 2px 4px; }
-.stage-part.stage-part--unknown:last-child { border-radius: 2px 4px 4px 2px; }
-.stage-part.stage-part--unknown:only-child { border-radius: 4px; }
+/* A part with an outline keeps it whole at the bar's rounded ends. */
+.stage-part:is(.stage-part--no-breakdown, .stage-part--unknown) { min-width: 8px; border-radius: 2px; }
+.stage-part:is(.stage-part--no-breakdown, .stage-part--unknown):first-child { border-radius: 4px 2px 2px 4px; }
+.stage-part:is(.stage-part--no-breakdown, .stage-part--unknown):last-child { border-radius: 2px 4px 4px 2px; }
+.stage-part:is(.stage-part--no-breakdown, .stage-part--unknown):only-child { border-radius: 4px; }
 
 .system-swatch { flex: none; width: 14px; height: 8px; border-radius: 2px; }
 .system-name { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -2105,8 +2112,8 @@ a.release-author:hover { text-decoration: underline; }
 .node-time__note { margin: 0; font-size: 12px; color: #64748b; }
 
 /* An attempt's row, tinted while its Stages card beneath it is open. */
-.run-attempts__table tbody tr.attempt-row--open,
-.run-attempts__table tbody tr.attempt-row--open:hover { background: #eef2f7; }
+.run-attempts__table > tbody > tr.attempt-row--open,
+.run-attempts__table > tbody > tr.attempt-row--open:hover { background: #eef2f7; }
 
 /* The Stages card: one line per stage, on the time axis of the whole attempt. The
    lines share the card's columns, so every name, time and bar starts at the same x.
@@ -2123,7 +2130,7 @@ a.release-author:hover { text-decoration: underline; }
 .stages-card__head .systems-legend { margin-left: auto; }
 .stages-card__what { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
 .stages-grid { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); column-gap: 12px; }
-.stages-axis, .stages-list, .stage-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.stages-axis, .stages-list, .stages-list > li, .stage-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .stages-axis { height: 18px; font-size: 10.5px; color: #64748b; }
 .stages-axis__time { text-align: right; }
 .stages-axis__ticks { position: relative; }
@@ -2133,6 +2140,10 @@ a.release-author:hover { text-decoration: underline; }
 .stages-list { margin: 0; padding: 0; list-style: none; }
 .stage-row { align-items: center; height: 24px; font-size: 12px; color: #334155; }
 .stage-row--current { background: #f5f3ff; font-weight: 600; }
+/* The line of the warehouse time, which opens the attempt's query list beneath it. */
+.stage-row--opens { cursor: pointer; }
+.stage-row--opens:hover { background-color: #f8fafc; }
+.stage-row__queries { color: #64748b; }
 .stage-row__name, .stage-row__time { white-space: nowrap; }
 .stage-row__time { text-align: right; color: #1e293b; font-variant-numeric: tabular-nums; }
 /* The track draws the axis's grid lines: StagesCard sets how far apart they are. */
@@ -2154,7 +2165,35 @@ a.release-author:hover { text-decoration: underline; }
   color: #64748b;
 }
 .stages-card__where code { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 11.5px; color: #334155; }
+.stages-card__where b { font-weight: 600; color: #334155; font-variant-numeric: tabular-nums; }
 .stages-card__sep { color: #cbd5e1; }
+
+/* The query list of an attempt: what the queries of each kind took together, and the
+   queries one by one in a box that scrolls by itself, so that 300 of them leave the rest
+   of the card in reach. The two boxes are as wide as their tables, and stand side by side
+   where there is room. The list starts under the names of the card's lines: 12px of
+   chevron and its 8px gap. */
+.query-list {
+  grid-column: 1 / -1;
+  margin: 2px 0 8px 20px;
+  padding: 10px 12px 12px;
+  background: #f8fafc;
+  border-left: 3px solid #c7d2fe;
+  border-radius: 0 8px 8px 0;
+}
+.query-list__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.query-list__head .form-field { margin: 0 0 0 8px; }
+.query-list__note { margin: 0; font-size: 12px; color: #64748b; }
+.query-list__tables { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.query-list__tables + .query-list__note { margin-top: 8px; }
+.query-list__box { overflow: auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; }
+.query-list__box--list { max-height: min(52vh, 420px); scrollbar-gutter: stable; }
+.query-table thead th, .query-table tbody td { padding: 6px 12px; white-space: nowrap; }
+.query-table tbody tr { border-bottom-color: #f1f5f9; }
+.query-table tbody tr:last-child { border-bottom: none; }
+.query-table thead th.query-table__number, .query-table__number { text-align: right; font-variant-numeric: tabular-nums; }
+.query-table code { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 11.5px; }
+.query-table .pill-sm + .pill-sm { margin-left: 6px; }
 
 /* ---- Run swimlane (status graph: lane = project, column = dependency depth) ----
    The lane/node grid itself is laid out with inline styles from

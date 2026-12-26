@@ -27,9 +27,10 @@ type NodeRun struct {
 	ImageTag  string
 	CreatedAt time.Time
 	Operation string
-	// ContentHash is the node's content hash in the run's release; empty when
-	// the run names no release.
+	// ContentHash and NodeType are the node's content hash and type in the run's
+	// release; both are empty when the run names no release.
 	ContentHash string
+	NodeType    string
 	// WaitReason is what the pending task waits for besides its upstreams;
 	// empty when it waits for nothing else. WaitingSince is when it began
 	// waiting, nil without a reason.

@@ -120,7 +120,7 @@ Its gRPC callers are `ui` and the `continuo` CLI (including the subprocess `agen
 
 | Caller | Methods used |
 |---|---|
-| `ui` | `ListSchedules`, `GetScheduleGraph`, `ListScheduleTopologies`, `ListRuns`, `StartRun`, `GetRun`, `ListTasks`, `ListRunAttempts`, `GetRunGraph`, `StartRerun`, `PreviewRebase`, `StartRebase`, `CancelRun`, `ListNodes`, `ListNodeNames`, `ListNodeProjects`, `ListNodeTasks`, `StartSingleNodeRun`, `PreviewSingleNodeRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
+| `ui` | `ListSchedules`, `GetScheduleGraph`, `ListScheduleTopologies`, `ListRuns`, `StartRun`, `GetRun`, `ListTasks`, `ListRunAttempts`, `ListAttemptQueries`, `GetRunGraph`, `StartRerun`, `PreviewRebase`, `StartRebase`, `CancelRun`, `ListNodes`, `ListNodeNames`, `ListNodeProjects`, `ListNodeTasks`, `StartSingleNodeRun`, `PreviewSingleNodeRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
 | `continuo CLI` | `ListSchedules`, `GetScheduleGraph`, `GetRun`, `ListRuns`, `GetRunGraph`, `ListRunAttempts`, `ListAttemptQueries`, `ListTasks`, `CancelRun`, `StartRerun`, `PreviewRebase`, `StartRebase`, `StartRun`, `CancelActiveRun`, `ListNodes`, `ListNodeTasks`, `StartSingleNodeRun`, `PreviewSingleNodeRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule`; `EraseTenant` and `EraseAttempts` on `run.v1.FailedLogErasure` (`continuo erase`) |
 
 `run-controller` serves `run.v1.RunService` and `run.v1.FailedLogErasure` (`run-controller/proto/run/v1/run.proto`; `ui` and the CLI vendor copies that `make guards` holds identical).

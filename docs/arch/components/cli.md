@@ -27,7 +27,7 @@ It provides:
 - `run rebase-preview <run-id> [with-changed-upstream]` — what a rebase of a failed or cancelled run on the live release would re-execute, and the `release_id` of that live release; creates no run
 - `run rebase <run-id> <release-id> [with-changed-upstream]` — restart a failed or cancelled run from its failure on the live release; `<release-id>` is the `release_id` that `run rebase-preview` printed
 - `node list` — the node list, one page at a time: every node the live release builds, one that never ran included, each with its `node_type` and whether it is `dormant` (`--dormant` lists only the dormant nodes), with per-node run statistics over each node's most recent 50 runs and the task timeout the node's tasks get (`timeout_seconds`, always present: the live release's declared timeout, else the install default) with whether it is declared (`timeout_declared`, always present); resolves a bare table name into the `<project> <schema> <table>` triple every other node command takes
-- `node history <project> <schema> <table>` — the recent run history of one model node, enriched with the `content_hash` each run executed (in `--human` mode, rendered as an `EXECUTED_HASH` column) the node-lease wait of a run whose task waits for another run to finish writing the node, and the `blocking_objects` of a seed task whose load stopped with `unowned_dependents`
+- `node history <project> <schema> <table>` — the recent run history of one model node, enriched with the `content_hash` each run executed (in `--human` mode, rendered as an `EXECUTED_HASH` column), the `node_type` the node had in it, the node-lease wait of a run whose task waits for another run to finish writing the node, and the `blocking_objects` of a seed task whose load stopped with `unowned_dependents`
 - `node run <project> <schema> <table> [source-run-id]` — run one model node now; by default with its latest metadata, or pinned to the metadata snapshot of a past run when a run id is given
 - `node test <project> <schema> <table> [source-run-id]` — run one model node's dbt tests now, with the same latest-or-earlier-release choice
 - `node build <project> <schema> <table> [source-run-id]` — run and test one model node now (`dbt build`), with the same latest-or-earlier-release choice
@@ -217,9 +217,10 @@ The three are omitted when the task waits for nothing.
 
 Each run's JSON carries `attempt`, the zero-based number of the task's current attempt (0 on the first try), and `failure_class` and `failure_reason`, which say why the task's latest attempt failed and are omitted while empty (an attempt that did not fail carries neither).
 
-Each run's JSON also carries `content_hash` — the node's content hash in the release the run ran on, read by `run-controller` and returned on `ListNodeTasks` (`NodeTask.content_hash`).
+Each run's JSON also carries `content_hash` and `node_type` — the node's content hash and type in the release the run ran on, read by `run-controller` and returned on `ListNodeTasks` (`NodeTask.content_hash`, `NodeTask.node_type`).
+So the runs from before a dbt model became a Python node keep `dbt-model`.
 No second component is called, so `node history` has a single source.
-`content_hash` is omitted for a run that names no release or whose release lacks the node.
+Both are omitted for a run that names no release or whose release lacks the node.
 Each run also carries `blocking_objects` (`NodeTask.blocking_objects`), the `<schema>.<name>` of each object outside continuo that stopped a seed task's load with `failure_reason` `unowned_dependents`, and `[]` on every other run; these are the objects to name with `node full-refresh --acknowledge`, and the chat reads them here.
 Under `--human`, each line ends with an `EXECUTED_HASH` column (the first 12 characters of `content_hash`, or `-` when unavailable).
 

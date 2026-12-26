@@ -244,6 +244,7 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
             tasks={tasks}
             attemptsByTask={attemptsByTask}
             activeGraph={activeGraph}
+            runGraph={runOnScreenGraph}
             projects={tree.projects}
             expandedProjects={tree.effectiveExpandedProjects}
             onProjectToggle={tree.handleProjectToggle}
