@@ -1909,32 +1909,37 @@ describe('NodeDetailPage — live numbers of an attempt that runs', () => {
     const twoQueries = [...queries, aQuery(2, 'CREATE', 9_900)];
     const slowestFirst = [['2', 'CREATE'], ['1', 'SELECT']];
     const attempts = [anAttempt({ status: 'running', telemetry: IN_RUNTIME })];
-    const task = mkRun({ task_status: 'running', attempts });
-    const page = await watching(task);
-    const nextWatched = async (next: ReturnType<typeof mkRun>) => {
+    const runTask = mkRun({ task_status: 'running', attempts });
+    const testTask = mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running', attempts });
+
+    const page = await watching(runTask);
+    FakeSocket.opened[0].deliver(...told({}, twoQueries));
+    const watch = async (next: ReturnType<typeof mkRun>, bring: () => unknown) => {
       const opened = FakeSocket.opened.length;
       serve(next);
-      await nextPoll();
-      await waitFor(() => expect(FakeSocket.opened).toHaveLength(opened + 1));
+      await act(async () => { await bring(); });
+      expect(FakeSocket.opened).toHaveLength(opened + 1);
       FakeSocket.opened[opened].deliver(...told({}, twoQueries));
     };
-    FakeSocket.opened[0].deliver(...told({}, twoQueries));
-    fireEvent.change(screen.getByLabelText('Order'), { target: { value: 'sent' } });
+    const choose = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+    choose('Order', 'sent');
     fireEvent.click(page.list()!);
     expect(page.queries()).toEqual([]);
 
-    // An attempt of the same number, of another task, and then the next one of that task.
-    await nextWatched(mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running', attempts }));
+    await watch(testTask, () => choose('Operation', 'test'));
     expect(page.queries()).toEqual(slowestFirst);
     fireEvent.click(page.list()!);
-    await nextWatched(mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running', attempt: 1, attempts: [failed, running] }));
-    expect(page.queries()).toEqual(slowestFirst);
 
-    // The first attempt again, as when a person looked at another operation of the node.
-    await nextWatched(task);
+    await watch(runTask, () => choose('Operation', 'run'));
     expect(page.queries()).toEqual([]);
     fireEvent.click(page.list()!);
     expect(page.queries()).toEqual([['1', 'SELECT'], ['2', 'CREATE']]);
+    fireEvent.click(page.list()!);
+
+    // The next attempt of the same task.
+    await watch(runningTask, nextPoll);
+    expect(page.queries()).toEqual(slowestFirst);
   });
 });
 

@@ -962,7 +962,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   No page shows the text of a query, which continuo never keeps.
   The newest attempt's card is open when the block opens, and every query list closed, but the one of the card above the live output, which is open (`useLiveQueryList`); from then on only a person opens or closes a row, a card or a list.
   Neither a poll nor anything that hides the task for a while does, such as a filter, a closed project group, the run page's Graph view or another tab, because `RunView` and `NodeDetailPage` keep what is open (`useOpenAttempts`), each query list with the answer that was read and the order the person chose.
-  What a person did to the list above the live output holds for that attempt alone: closed or open, it keeps the order they chose, and the list of the next attempt the page watches is open, the slowest first.
+  What a person did to the list above the live output holds for that attempt alone, also when the page watched another attempt in between: closed or open, it keeps the order they chose, and a list they did nothing to is open, the slowest first.
   Only a task's first attempt can have a continuo lease wait: when it has one, the card of a later attempt says `first attempt only` in its place.
   Time nobody told never looks like no time.
   The stage `runtime` stands in the place of runtime start, warehouse time and runtime work when run-controller returns no split.

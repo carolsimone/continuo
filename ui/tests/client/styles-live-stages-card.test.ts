@@ -33,7 +33,7 @@ describe('styles.css live Stages card', () => {
     const waiting = declarationsOf('.stages-card__live > .stages-card__waiting', css);
     expect(waiting).toContain('min-width: min(290px, 100%);');
     expect(waiting).toContain('min-height: 1lh;');
-    // On a phone the card is narrower than the longest text of a query, which then takes two lines.
+    // Where the card is narrower than the longest text of a query, that text takes two lines.
     expect(declarationsOf('.live-attempt .stages-card__live > .stages-card__waiting', upTo(352))).toContain('min-height: 2lh;');
   });
 

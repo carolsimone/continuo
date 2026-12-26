@@ -70,8 +70,9 @@ export function useOpenAttempts(): OpenAttempts {
   };
 }
 
-// WatchedQueryList is the query list of an attempt a page watches, as a person left it.
-interface WatchedQueryList extends OpenQueryList {
+// WatchedQueryList is how a person left the query list of an attempt a page watches. Its
+// queries are the ones the attempt's pod tells, so there is no answer to keep.
+interface WatchedQueryList extends Pick<OpenQueryList, 'order'> {
   isOpen: boolean;
 }
 
