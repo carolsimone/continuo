@@ -1960,7 +1960,7 @@ last runs go, and which nodes took it. A `Show` select above both cards (`last 7
 runs`, `last 14 runs`, `last 30 runs`) sets the runs of both. The numbers on screen
 stay until those of a new choice are read, and a muted line beside the select says so
 (`Still shown: last 14 runs.`), after 0.3s, so that a quick read shows none. Its
-`role="status"` element is there from the start, empty.
+`role="status"` element stands in the tab also while the line has no words.
 
 - **The chart** (`ScheduleRunChart`) is `RunBars`, with four differences from the
   chart of a node:

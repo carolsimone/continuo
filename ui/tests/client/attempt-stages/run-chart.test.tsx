@@ -129,11 +129,11 @@ describe('RunChart', () => {
   });
 
   it('tells runs of one day apart by their time', () => {
-    const hours = [12, 11, 10].map(hour => runOn(5, [took(1_000)], { task_id: `h${hour}`, created_at: `2026-05-05T${hour}:00:00Z` }));
-    const { container } = render(chart(hours));
-    const timeOf = (hour: number) => new Date(`2026-05-05T${hour}:00:00Z`).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const at = (minute: number) => `2026-05-05T12:${minute}:00Z`;
+    const { container } = render(chart([30, 20, 10].map(minute => runOn(5, [took(1_000)], { task_id: `m${minute}`, created_at: at(minute) }))));
+    const timeOf = (minute: number) => new Date(at(minute)).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     expect(Array.from(container.querySelectorAll('.run-chart__when'), t => t.textContent))
-      .toEqual([new Date(createdOn(5)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), timeOf(11), timeOf(12)]);
+      .toEqual([new Date(at(10)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), timeOf(20), timeOf(30)]);
   });
 
   // The style sheet hides the narrow dates of a wide chart, and the wide ones of a narrow chart.
