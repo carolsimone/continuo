@@ -2123,9 +2123,10 @@ a.release-author:hover { text-decoration: underline; }
 .node-time__note { margin: 0; font-size: 12px; color: #64748b; }
 
 /* The chart of how long the last runs of a node took: one bar per run on one scale, whose
-   words stand left of the plot, a dot with the status of each run under its bar, and the
-   median across the bars, whose name and number stand right of them. The numbers of one run
-   stand above it, in a place with room for those of any run, so that the bars never move. */
+   words stand left of the plot, a dot under each bar with the status of the node's task in
+   that run, and the median across the bars, whose name and number stand right of them. The
+   numbers of one run stand above it, in a place with room for those of any run, so that the
+   bars never move. */
 .run-chart { container-type: inline-size; padding: 12px 16px 14px; border-bottom: 1px solid #f1f5f9; }
 .run-chart__shown { display: flex; flex-direction: column; gap: 4px; min-height: 42px; }
 .run-chart__run { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }

@@ -151,8 +151,8 @@ The medians are of the node's last 10 runs that succeeded:
 - When some of the 10 runs do not have a number, its median says how many do:
   `6.100s (3 runs)`. For example, a node that moved to continuo's newest Python
   runtime three runs ago has the time of its queries for those three only.
-- When no run has a number, the median of a stage shows as `—`, and the CPU time and
-  the memory stand alone.
+- When no run has a number, the median of a stage and of the whole time shows as `—`,
+  and the CPU time and the memory stand alone.
 
 The **Nodes** tab of the home page shows a median too. That one is of the time the
 node's container ran, without the time the node waited for continuo and for

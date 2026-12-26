@@ -1849,8 +1849,8 @@ Rules:
   While the attempt runs, those two medians stand behind the machine
   (`median CPU time 5.900s`), since the line of its live numbers has no room for them.
   When only some of those runs have the number, it says how many, `6.100s (3 runs)`.
-  When none has, the column reads `—`, and nothing stands behind the CPU time and the
-  memory peak. A node none of whose runs succeeded has no median anywhere on its
+  When none has, the column reads `—`, the head reads `median —`, and nothing stands
+  behind the CPU time and the memory peak. A node none of whose runs succeeded has no median anywhere on its
   cards. The run page has none.
 - **The Stages card** (`StagesCard`, `.stages-card`) is a white card in the block
   of attempts: a head like a section header's (`Stages`, the count, the attempt and

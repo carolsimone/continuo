@@ -978,7 +978,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   An attempt with no `telemetry` shows `—` and has no card.
   On the node's page a card also says the median of the node's last 10 succeeded runs beside each number: in a column beside the time of each stage, beside the whole time, and behind the CPU time and the memory peak, or behind the name of the machine while the attempt runs (`medians.ts`, over the `medians` run-controller returns with the history).
   A median that only some of those runs have a number for says how many, `6.100s (3 runs)`.
-  Where no run has the number, the column reads `—`, and nothing stands behind the CPU time and the memory peak.
+  Where no run has the number, the column and the whole time read `—`, and nothing stands behind the CPU time and the memory peak.
   A node none of whose runs succeeded has no medians on its cards.
   The run page shows none.
   Nothing marks an attempt or a node as slower than usual, neither a chip, an alert nor a colour: a person reads the numbers and judges.

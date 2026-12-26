@@ -99,7 +99,7 @@ func TestListNodeTasks_TellsTheMediansOfTheSucceededRuns(t *testing.T) {
 		only(slow.attempt("running")),
 		only(took{0, 120, 400, 2000, 1800, 9000, 800, 350, 4000, 300}.attempt("succeeded")),
 		only(slow.attempt("failed")),
-		only(slow.attempt("cancelled")),
+		only(slow.attempt("stopped")),
 		nil,
 		only(took{70, 100, 500, 2600, 1500, 9900, 700, 300, 6400, 100}.attempt("succeeded")),
 		only(took{10, 150, 450, 2100, 1900, 2400, 750, 310, 5200, 200}.attempt("succeeded")),
