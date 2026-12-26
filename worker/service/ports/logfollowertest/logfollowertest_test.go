@@ -65,3 +65,8 @@ func bounded(t *testing.T) context.Context {
 	t.Cleanup(cancel)
 	return ctx
 }
+
+// The fake keeps the contract the real adapter keeps.
+func TestTheFakeKeepsTheLogFollowersContract(t *testing.T) {
+	logfollowertest.RunContract(t, func(*testing.T) logfollowertest.Logs { return logfollowertest.New() })
+}

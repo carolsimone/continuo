@@ -44,6 +44,7 @@ In your cluster and your warehouse:
 3. A bucket for the logs (`worker.logBucket`), and a Secret with the keys `access-key-id` and `secret-access-key`, unless the worker's pod signs in with its own cloud identity.
 4. Where the pods of the worker's Jobs connect: the warehouse, and anything else your Jobs read (`networkPolicy.jobs.destinations`).
 5. A forward proxy, when the cluster reaches the internet through one (`worker.proxy`). The worker tunnels through it unopened and trusts only the worker certificate authority, so exclude execution-controller's address from inspection on a proxy that inspects traffic.
+6. A higher inotify limit on each machine that runs many of the Jobs' pods, for example `sysctl -w fs.inotify.max_user_instances=512`. Linux allows 128 by default. The kubelet takes one instance for each log somebody follows, and the worker follows the log of each running container twice, for the bucket and for the live output. At the limit the live output comes in steps of some seconds, and a log over the kubelet's rotation size (10 MiB by default) can miss a part.
 
 ## Install
 

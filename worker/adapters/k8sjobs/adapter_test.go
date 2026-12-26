@@ -109,7 +109,8 @@ func readLog(t *testing.T, jobs *k8sjobs.Jobs, name, container string) string {
 // clientset recorded, since the request's options are what the adapter
 // decides and no state shows them: the fake answers every log read with the
 // same text, and the real API server of the integration tests has no kubelet
-// to serve a log.
+// to serve a log. That text ends in no line break, so the follow is followed
+// by a read of the log's end.
 func TestFollowLogFollowsTheNamedContainer(t *testing.T) {
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-1-x", Namespace: "continuo-jobs", Labels: map[string]string{"job-name": "job-1"}},
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "dbt-job"}}}}
@@ -122,10 +123,13 @@ func TestFollowLogFollowsTheNamedContainer(t *testing.T) {
 	require.NoError(t, log.Close())
 	assert.Equal(t, "fake logs", string(data))
 
-	require.Len(t, cs.Actions(), 1)
-	got := cs.Actions()[0].(k8stesting.GenericAction)
-	assert.Equal(t, "log", got.GetSubresource())
-	assert.Equal(t, &corev1.PodLogOptions{Container: "dbt-job", Follow: true}, got.GetValue())
+	require.Len(t, cs.Actions(), 2)
+	entries := int64(2)
+	for i, want := range []*corev1.PodLogOptions{{Container: "dbt-job", Follow: true}, {Container: "dbt-job", TailLines: &entries}} {
+		got := cs.Actions()[i].(k8stesting.GenericAction)
+		assert.Equal(t, "log", got.GetSubresource())
+		assert.Equal(t, want, got.GetValue())
+	}
 }
 
 // A recipe with outputs runs every container of its own as an init

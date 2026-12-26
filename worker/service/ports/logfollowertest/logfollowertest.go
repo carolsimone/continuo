@@ -3,6 +3,7 @@
 package logfollowertest
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"sync"
@@ -13,9 +14,10 @@ import (
 // Fake plays Kubernetes's container logs. Each log grows as a test
 // writes to it; FollowLog returns a reader from the first byte of the log's
 // newest file that blocks for more until the log is closed, as kubelet's
-// follow does, and reads on through a rotation (Rotate). The real
-// adapter (k8sjobs) cannot run in a test: the API-server harness has no
-// kubelet to serve a log.
+// follow does, and reads on through a rotation (Rotate), unless Kubernetes
+// cuts the follow (CutFollows). RunContract holds it and the real adapter
+// (k8sjobs, over an HTTP server that answers as the kubelet does, since the
+// API-server harness has no kubelet to serve a log) to the same behaviour.
 type Fake struct {
 	mu      sync.Mutex
 	changed *sync.Cond
@@ -33,6 +35,8 @@ type followedLog struct {
 	// that many bytes from where it started, while the container still runs.
 	cutAt int
 	gone  bool
+	// cuts is how many of the next follows Kubernetes cuts.
+	cuts int
 	// eofWithData makes a reader of the closed log return its last bytes
 	// and io.EOF from one Read, as a Go reader may.
 	eofWithData bool
@@ -79,7 +83,16 @@ func (l *Fake) Cut(pod, container string, at int) {
 	l.log(pod, container).cutAt = at
 }
 
-// Opens counts the FollowLog calls of the pod's container.
+// CutFollows makes the next n follows of the log end where its last whole
+// line ends at that moment, with ports.ErrFollowCut, as when the kubelet
+// cannot follow the log (its machine has no inotify instance left).
+func (l *Fake) CutFollows(pod, container string, n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.log(pod, container).cuts = n
+}
+
+// Opens counts the FollowLog and ReadPodLog calls of the pod's container.
 func (l *Fake) Opens(pod, container string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -90,16 +103,43 @@ func (l *Fake) Opens(pod, container string) int {
 func (l *Fake) FollowLog(ctx context.Context, pod, container string) (io.ReadCloser, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	r, err := l.open(ctx, pod, container)
+	if err != nil {
+		return nil, err
+	}
+	lg := r.log
+	if lg.cutAt > 0 {
+		r.end(lg.start+lg.cutAt, io.EOF)
+	}
+	lg.cutAt = 0
+	if lg.cuts > 0 {
+		lg.cuts--
+		r.end(lg.start+bytes.LastIndexByte(lg.data[lg.start:], '\n')+1, ports.ErrFollowCut)
+	}
+	return r, nil
+}
+
+// ReadPodLog implements ports.LogFollower.
+func (l *Fake) ReadPodLog(ctx context.Context, pod, container string) (io.ReadCloser, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r, err := l.open(ctx, pod, container)
+	if err != nil {
+		return nil, err
+	}
+	r.end(len(r.log.data), io.EOF)
+	return r, nil
+}
+
+// open returns a reader of the log from where its newest file starts. The
+// caller holds l.mu.
+func (l *Fake) open(ctx context.Context, pod, container string) (*reader, error) {
 	lg := l.log(pod, container)
 	if lg.gone {
 		return nil, ports.ErrLogGone
 	}
 	l.opened[pod+"/"+container]++
 	r := &reader{logs: l, log: lg, pos: lg.start}
-	if lg.cutAt > 0 {
-		r.cutAt = lg.start + lg.cutAt
-	}
-	lg.cutAt = 0
 	stop := context.AfterFunc(ctx, func() {
 		l.mu.Lock()
 		r.done = true
@@ -113,13 +153,17 @@ func (l *Fake) FollowLog(ctx context.Context, pod, container string) (io.ReadClo
 type reader struct {
 	logs *Fake
 	log  *followedLog
-	// pos is the next byte the reader reads, and cutAt, when set, the byte
-	// it ends at with io.EOF; both count from the log's first byte.
-	pos   int
-	cutAt int
-	done  bool
-	stop  func() bool
+	// pos is the next byte the reader reads, and endAt, when endErr is set,
+	// the byte it ends at with endErr; both count from the log's first byte.
+	pos    int
+	endAt  int
+	endErr error
+	done   bool
+	stop   func() bool
 }
+
+// end makes the reader end with err at the byte at.
+func (r *reader) end(at int, err error) { r.endAt, r.endErr = at, err }
 
 func (r *reader) Read(p []byte) (int, error) {
 	r.logs.mu.Lock()
@@ -128,13 +172,13 @@ func (r *reader) Read(p []byte) (int, error) {
 		if r.done {
 			return 0, context.Canceled
 		}
-		if r.cutAt > 0 && r.pos >= r.cutAt {
-			return 0, io.EOF
+		if r.endErr != nil && r.pos >= r.endAt {
+			return 0, r.endErr
 		}
 		if r.pos < len(r.log.data) {
 			end := len(r.log.data)
-			if r.cutAt > 0 && end > r.cutAt {
-				end = r.cutAt
+			if r.endErr != nil && end > r.endAt {
+				end = r.endAt
 			}
 			n := copy(p, r.log.data[r.pos:end])
 			r.pos += n
