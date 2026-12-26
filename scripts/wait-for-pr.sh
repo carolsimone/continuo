@@ -7,9 +7,10 @@
 # conversation comments. An approval, a review with an empty body, is no comment
 # to handle. A comment is handled when its "<kind> <id>" line is in the handled
 # file; the caller appends that line once it has handled the comment, and the
-# line of every comment it posts itself. When the handled file does not exist,
-# the first poll writes into it every comment already there. Since the comments
-# are read after the checks, a comment that lands as the checks end is reported.
+# line of every comment it posts itself. This script only reads the file, and a
+# missing file is an empty one, so the first poll reports every comment already
+# there, however late it runs. Since the comments are read after the checks, a
+# comment that lands as the checks end is reported.
 #
 # Every passed or skipped check is green once every check REQUIRED_CHECKS names
 # is among them and GitHub reports the pull request MERGEABLE; a failed or
@@ -151,11 +152,9 @@ while :; do
   read_comments "$work/comments"
   found="$(cat "$work/comments")"
 
-  if [ ! -e "$HANDLED" ]; then
-    printf '%s\n' "$found" | awk 'NF { print $1, $2 }' > "$HANDLED" || refuse_handled
-    found=""
-  fi
-  new="$(printf '%s\n' "$found" | awk -v handled="$HANDLED" '
+  handled="$HANDLED"
+  [ -e "$handled" ] || handled=/dev/null
+  new="$(printf '%s\n' "$found" | awk -v handled="$handled" '
     BEGIN { while ((status = (getline line < handled)) > 0) { split(line, f, " "); seen[f[1] " " f[2]] = 1 }
             if (status < 0) exit 2 }
     NF && !(($1 " " $2) in seen) { print }')" || refuse_handled

@@ -155,11 +155,25 @@ wait_for
 assert "an id in the handled file is not reported" "[ $rc -eq 0 ] && ! grep -q 'new comment' \"$tmp/out\""
 
 scenario
-checks "$PENDING" "$GREEN"
+checks "$GREEN"
+reviews "[$(review 14 'A finding')]"
 inline "[$(comment 23)]"
 conversation "[$(comment 32)]"
 wait_for
-assert "the first run records the comments already there as handled" "[ $rc -eq 0 ] && grep -qx 'inline 23' \"$tmp/handled\" && grep -qx 'conversation 32' \"$tmp/handled\" && ! grep -q 'new comment' \"$tmp/out\""
+assert "with no handled file, the first poll reports every comment already there, also when the checks are green" "[ $rc -eq 3 ] && [ \"\$(polls)\" -eq 1 ] && grep -q '^checks green' \"$tmp/out\" && grep -qx 'new comment: review 14 https://x/r14' \"$tmp/out\" && grep -qx 'new comment: inline 23 https://x/c23' \"$tmp/out\" && grep -qx 'new comment: conversation 32 https://x/c32' \"$tmp/out\""
+assert "a missing handled file is not created" "[ ! -e \"$tmp/handled\" ]"
+
+scenario
+checks "$GREEN"
+wait_for
+assert "with no handled file and no comment, green checks end the wait green" "[ $rc -eq 0 ] && grep -q '^checks green' \"$tmp/out\" && [ ! -e \"$tmp/handled\" ]"
+
+scenario
+printf '%s\n' 'inline 28' > "$tmp/handled"
+checks "$GREEN"
+inline "[$(comment 28), $(comment 29)]"
+wait_for
+assert "a reported comment is not written into the handled file" "[ $rc -eq 3 ] && [ \"\$(grep -c '^new comment' \"$tmp/out\")\" -eq 1 ] && grep -q '^new comment: inline 29 ' \"$tmp/out\" && [ \"\$(cat \"$tmp/handled\")\" = 'inline 28' ]"
 
 scenario
 checks "$PENDING" "$GREEN"
@@ -211,7 +225,7 @@ checks '[{"name":"CodeQL","bucket":"pass"}]'
 inline "[$(comment 25)]"
 mergeable CONFLICTING
 REQUIRED_CHECKS=ci-sharded wait_for
-assert "a conflict on the first poll still records the comments already there as handled" "[ $rc -eq 5 ] && grep -qx 'inline 25' \"$tmp/handled\""
+assert "with no handled file, a comment already there is reported before a conflict on the first poll" "[ $rc -eq 3 ] && grep -q '^new comment: inline 25 ' \"$tmp/out\""
 
 scenario
 printf '%s\n' 'inline 26' > "$tmp/handled"
