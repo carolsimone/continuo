@@ -285,6 +285,7 @@ The same file is the page a tenant reads to use node telemetry export.
 The worker tells five moments of an attempt in its Progress messages, as they happen, and once more with its exit record ("Attempts" in `components/worker.md`, steps 4 and 9).
 Two of them, "Job created" and "pod has a machine", it sees in Kubernetes, with the names of the pod and the machine.
 The other three, "main container starts", "the node's code starts" and "the node's runtime exits", come from the telemetry process.
+Two more moments, "task ready" and "dispatch", only run-controller stamps: they reach the worker with the attempt, from `task.dispatch:v1` through the Run intent, together with the attempt's tenant, project, node, schedule, run, task, number and release.
 While the attempt runs, the worker also sends its live numbers, at most once a second, for the people who watch it: the stage it is in, its memory and CPU time, and its queries so far ("Live numbers" in `components/worker.md`).
 execution-controller keeps only the newest ones, in Redis, for an hour ("Live numbers" in `components/execution-controller.md`), and the ui shows them on the node's page.
 The exit record also seals what the attempt's node telemetry adds up to: the main container's CPU time and memory peak, the split of its time into runtime start, warehouse time and runtime work, the totals of its queries per kind and its query list.

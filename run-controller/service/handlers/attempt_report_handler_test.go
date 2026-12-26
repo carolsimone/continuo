@@ -574,6 +574,10 @@ func TestAttemptReport_ARetryableFailureDispatchesTheNextAttempt(t *testing.T) {
 	assert.Equal(t, 24*time.Hour, d.Timeout)
 	next, _ := taskColl.Attempt(taskID, 1)
 	assert.Equal(t, run.AttemptDispatched, next.Status)
+	assert.Equal(t, "rel-1", d.ReleaseID, "the dispatch names the run's release")
+	assert.Nil(t, d.TaskReadyAt, "a retry waits for no lease")
+	assert.False(t, d.DispatchedAt.IsZero())
+	assert.Equal(t, next.DispatchedAt, &d.DispatchedAt, "the dispatch tells the moment the attempt stores")
 }
 
 // A report for a run that has ended changes nothing: every attempt of such a

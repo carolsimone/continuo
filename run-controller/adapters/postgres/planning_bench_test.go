@@ -219,6 +219,10 @@ func BenchmarkReconcileDue(b *testing.B) {
 	_, err = db.Exec(`UPDATE tasks SET status = 'dispatched', dispatched_at = coalesce(dispatched_at, now())
 		WHERE run_id = $1`, r.RunID())
 	require.NoError(b, err)
+	// Without fresh statistics Postgres can believe the tables just filled are
+	// empty and read the due attempts with a plan that never ends.
+	_, err = db.Exec(`ANALYZE runs, tasks, task_attempts, attempt_telemetry`)
+	require.NoError(b, err)
 	loop := attemptreconcile.New(scopedUoW(db, tenant), testTaskDefaults, noRunMetrics{}, nil, discardLogger())
 
 	b.ResetTimer()

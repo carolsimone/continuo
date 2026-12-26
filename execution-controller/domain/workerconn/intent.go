@@ -97,19 +97,42 @@ const (
 
 // Intent is one numbered intent of a worker, as the execution-controller
 // instance that holds the worker's lease sends it. StartBy and Recipe are set
-// for a Run and empty for every other kind. A StopRun names its Run and the
+// for a Run and empty for every other kind, and TaskAttempt for a Run of an
+// attempt of a task. A StopRun names its Run and the
 // Attempts it ends, and no Attempt. A Claim carries Adoptable, the Job an
 // execution-controller of an earlier version created for the attempt itself.
 type Intent struct {
 	Identity
-	Number    uint64
-	Kind      string
-	Attempt   uuid.UUID
-	StartBy   time.Time
-	Recipe    recipe.Recipe
-	Run       uuid.UUID
-	Attempts  []uuid.UUID
-	Adoptable AdoptableJob
+	Number      uint64
+	Kind        string
+	Attempt     uuid.UUID
+	StartBy     time.Time
+	Recipe      recipe.Recipe
+	TaskAttempt *TaskAttempt
+	Run         uuid.UUID
+	Attempts    []uuid.UUID
+	Adoptable   AdoptableJob
+}
+
+// TaskAttempt names one attempt of a task as the tenant knows it, for the
+// attempt's node telemetry: its node, by project, schema and table, the schedule
+// of its run, its run and task, its number among the attempts of the task (from
+// 0) and the release the run runs on. TaskReadyAt and DispatchedAt are the two
+// moments only run-controller stamps: when the task was ready to be dispatched,
+// nil on an attempt with no lease wait, and when the attempt was dispatched. A
+// dispatch that told no release or moment leaves it empty.
+type TaskAttempt struct {
+	TenantID     string
+	ProjectName  string
+	SchemaName   string
+	TableName    string
+	ScheduleName string
+	RunID        string
+	TaskID       string
+	Number       int
+	ReleaseID    string
+	TaskReadyAt  *time.Time
+	DispatchedAt *time.Time
 }
 
 // AdoptableJob describes a Job the worker did not create, which it adopts

@@ -20,7 +20,7 @@ import (
 )
 
 // takeLease gives acmeWorker a lease held by instance ec-1.
-func takeLease(t *testing.T, db *sqlx.DB) workerconn.Lease {
+func takeLease(t testing.TB, db *sqlx.DB) workerconn.Lease {
 	t.Helper()
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
 		workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, 45*time.Second)
@@ -30,18 +30,24 @@ func takeLease(t *testing.T, db *sqlx.DB) workerconn.Lease {
 
 // handedAttempt stores an attempt of tenant acme handed to acmeWorker and
 // returns its deployment.
-func handedAttempt(t *testing.T, db *sqlx.DB) *model.Deployment {
+func handedAttempt(t testing.TB, db *sqlx.DB) *model.Deployment {
 	t.Helper()
-	ctx := context.Background()
-	repo := postgres.NewDeploymentsRepository(db, testLogger())
 	cmd := validCmd()
 	cmd.TenantID = acmeWorker.TenantID
 	d := model.NewDeployment(cmd, nil, time.Now())
+	handToAcmeWorker(t, db, d)
+	return d
+}
+
+// handToAcmeWorker stores d and hands it to acmeWorker.
+func handToAcmeWorker(t testing.TB, db *sqlx.DB, d *model.Deployment) {
+	t.Helper()
+	ctx := context.Background()
+	repo := postgres.NewDeploymentsRepository(db, testLogger())
 	require.NoError(t, repo.Add(ctx, d))
 	require.NoError(t, d.Reserve())
 	require.NoError(t, d.AssignToWorker(acmeWorker.WorkerID, time.Now().Add(15*time.Minute)))
 	require.NoError(t, repo.Save(ctx, d))
-	return d
 }
 
 func runIntent(d *model.Deployment) workerconn.RunIntent {
@@ -49,7 +55,7 @@ func runIntent(d *model.Deployment) workerconn.RunIntent {
 		Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: d.JobName(), Kind: recipe.KindTask}}}
 }
 
-func addRun(t *testing.T, db *sqlx.DB, d *model.Deployment) {
+func addRun(t testing.TB, db *sqlx.DB, d *model.Deployment) {
 	t.Helper()
 	require.NoError(t, postgres.NewWorkerIntentRepository(db).AddRun(context.Background(), runIntent(d)))
 }
@@ -525,4 +531,33 @@ func TestWorkerIntents_NumbersAboveTheWorkersDoneUpTo(t *testing.T) {
 	next, err := sender.NumberAndList(ctx, "ec-1", lease, 11)
 	require.NoError(t, err)
 	assert.Equal(t, []uint64{12, 13}, numbers(next), "the counter went up with it, without a gap")
+}
+
+// The Run of a task's attempt names the attempt, its release and the two
+// moments run-controller stamps; the Run of any other Job, such as a release
+// check leg's, runs no attempt of a task and names none.
+func TestWorkerIntents_ARunNamesItsAttemptOfATask(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	lease := takeLease(t, db)
+	ready := time.Date(2026, 12, 26, 8, 0, 0, 123456000, time.UTC)
+	dispatched := ready.Add(3 * time.Second)
+	cmd := validCmd()
+	cmd.TenantID, cmd.Attempt, cmd.ReleaseID, cmd.TaskReadyAt, cmd.DispatchedAt = acmeWorker.TenantID, 2, "rel-9", &ready, &dispatched
+	leg := validValidationCmd("rel-10", "model.sales.orders")
+	leg.TenantID = acmeWorker.TenantID
+	for _, d := range []*model.Deployment{model.NewDeployment(cmd, nil, time.Now()), model.NewValidationDeployment(leg, nil, time.Now(), false)} {
+		handToAcmeWorker(t, db, d)
+		addRun(t, db, d)
+	}
+
+	listed, err := postgres.NewWorkerIntentSender(db).NumberAndList(ctx, "ec-1", lease, 0)
+
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
+	assert.Equal(t, &workerconn.TaskAttempt{TenantID: "acme", ProjectName: "dbt", SchemaName: "public", TableName: "orders",
+		ScheduleName: "daily", RunID: cmd.RunID, TaskID: cmd.TaskID, Number: 2, ReleaseID: "rel-9",
+		TaskReadyAt: &ready, DispatchedAt: &dispatched}, listed[0].TaskAttempt)
+	assert.Nil(t, listed[1].TaskAttempt)
 }

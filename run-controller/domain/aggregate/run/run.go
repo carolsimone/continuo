@@ -813,14 +813,13 @@ func (r *Run) dispatchAttemptZero(ctx context.Context, tasks TaskCollection, rea
 	}
 	events := make([]DomainEvent, 0, len(stamped))
 	attempts := make([]Attempt, 0, len(stamped))
-	at := now
 	for _, t := range ready {
 		if !isStamped[t.taskID] {
 			continue
 		}
 		timeout := TaskTimeout(t.node, d)
-		attempts = append(attempts, dispatchedAttempt(t.taskID, 0, t.jobName, &at, timeout, AttemptTelemetry{TaskReadyAt: t.readyAt}))
-		events = append(events, r.dispatchEvent(t.taskID, 0, t.node, t.jobName, t.spec, timeout))
+		attempts = append(attempts, dispatchedAttempt(t.taskID, 0, t.jobName, now, timeout, AttemptTelemetry{TaskReadyAt: t.readyAt}))
+		events = append(events, r.dispatchEvent(attempts[len(attempts)-1], t.node, t.spec))
 	}
 	if err := tasks.AddAttempts(ctx, attempts); err != nil {
 		return nil, fmt.Errorf("add the first attempts of %d ready tasks: %w", len(attempts), err)
@@ -830,30 +829,33 @@ func (r *Run) dispatchAttemptZero(ctx context.Context, tasks TaskCollection, rea
 
 // dispatchedAttempt is attempt n of a task, dispatched at at with timeout, due
 // for its first check, and keeping what telemetry holds of its node telemetry.
-func dispatchedAttempt(taskID uuid.UUID, n int32, jobName string, at *time.Time, timeout time.Duration, telemetry AttemptTelemetry) Attempt {
-	return Attempt{TaskID: taskID, Number: n, JobName: jobName, Status: AttemptDispatched, DispatchedAt: at,
+func dispatchedAttempt(taskID uuid.UUID, n int32, jobName string, at time.Time, timeout time.Duration, telemetry AttemptTelemetry) Attempt {
+	return Attempt{TaskID: taskID, Number: n, JobName: jobName, Status: AttemptDispatched, DispatchedAt: &at,
 		NextCheckIn: NextCheckAfter(AttemptDispatched, 0), Timeout: timeout, Telemetry: &telemetry}
 }
 
-// dispatchEvent records the first send of attempt n of the task at node, in
-// r's run, with the task's spec and timeout, the attempt's timeout
-// (TaskTimeout), which the attempt stores.
-func (r *Run) dispatchEvent(taskID uuid.UUID, n int32, node topology.Node, jobName string, spec DispatchSpec, timeout time.Duration) TaskDispatched {
+// dispatchEvent records the first send of a, an attempt dispatchedAttempt made
+// of the task at node, in r's run, with the task's spec and r's release.
+func (r *Run) dispatchEvent(a Attempt, node topology.Node, spec DispatchSpec) TaskDispatched {
 	return TaskDispatched{
 		ID:              r.runID,
 		TenantID:        r.tenantID,
 		ScheduleName:    r.scheduleName,
-		TaskID:          taskID,
-		Attempt:         n,
-		KnownStatus:     AttemptDispatched,
+		TaskID:          a.TaskID,
+		Attempt:         a.Number,
+		KnownStatus:     a.Status,
 		Node:            node,
-		JobName:         jobName,
+		JobName:         a.JobName,
 		Operation:       spec.Operation,
 		Reason:          spec.Reason,
 		DependentsCheck: spec.DependentsCheck,
-		Timeout:         timeout,
+		Timeout:         a.Timeout,
 
 		OverridesFullRefreshSetting: spec.OverridesFullRefreshSetting,
+
+		ReleaseID:    r.release.ReleaseID,
+		TaskReadyAt:  a.Telemetry.TaskReadyAt,
+		DispatchedAt: *a.DispatchedAt,
 	}
 }
 

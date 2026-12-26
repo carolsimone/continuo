@@ -70,7 +70,7 @@ A fire that does not end within 30 seconds, fails, or meets a run another caller
 > Because the tasks and their attempts commit with the dispatches, every `task.dispatch:v1` names a task and an attempt `run-controller` already holds.
 > A `task.status.updated:v1` report for a run `run-controller` never created under the tenant of the report's envelope (`postgres.ErrNotFound` from the run's lock, which a run of another tenant returns too), for a task the run it names does not hold (`run.ErrTaskNotHeld`, including a task another run holds) or for an attempt `run-controller` never dispatched (`run.ErrAttemptNotIssued`) never becomes valid; the stream binding wraps each in `pkg/events.ErrPermanent`, so the consumer dead-letters it at once instead of retrying it.
 
-> The `task.dispatch:v1` payload carries the run (`run_id`, `schedule_name`), the task and its attempt (`task_id`, `attempt`, `known_status`, `job_name`), the node as the run's release holds it (`node_key`, `project_name`, `schema_name`, `table_name`, `node_type`, `image_tag`, `image_digest` when the release named one, `secret_ref`), the run's `operation` and the attempt's `timeout_seconds`.
+> The `task.dispatch:v1` payload carries the run (`run_id`, `schedule_name`), the task and its attempt (`task_id`, `attempt`, `known_status`, `job_name`), the node as the run's release holds it (`node_key`, `project_name`, `schema_name`, `table_name`, `node_type`, `image_tag`, `image_digest` when the release named one, `secret_ref`), the run's `operation`, the attempt's `timeout_seconds`, and, for the attempt's node telemetry, the run's `release_id`, `task_ready_at` when the attempt has a lease wait, and `dispatched_at`.
 > No retry budget travels: `run-controller` decides every retry.
 
 > `StartRun` carries `operation` (`""` \| `"run"` \| `"test"` \| `"build"`); a single-node-only operation (`full_refresh`) is refused with `InvalidArgument` before any transaction opens.
@@ -1830,7 +1830,7 @@ sequenceDiagram
   EC1->>PG: commit, then NOTIFY worker_intents (tenant/worker)
   PG-->>EC2: notification wakes the connections it holds
   Note over EC2,PG: 1 tx: lock the lease row at its epoch, number the unsent intents from last_intent
-  EC2->>W: Intent(number, epoch, Run: attempt, start_by, recipe)
+  EC2->>W: Intent(number, epoch, Run: attempt, start_by, recipe, and which attempt of which task it is)
   W->>K: create the Job (labels + continuo.dev/worker and continuo.dev/job-network, notes, the stage-in init container after mask-setup) or adopt the attempt's own Job of that name (same labels, same attempt)
   W->>EC2: Progress(attempt, accepted_intent, done_up_to, Job created)
   EC2->>PG: done_up_to rises, deployed_at set, Job created in the facts, queued report in the outbox

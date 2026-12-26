@@ -15,7 +15,9 @@ import "google/protobuf/timestamp.proto";
 // authority. Register is the one call execution-controller accepts from a
 // worker that shows no certificate; every other call needs the certificate
 // Register returned, and the tenant and the worker of a call are the ones
-// that certificate names. A message never names its own tenant.
+// that certificate names. A message never names its own tenant: the one that
+// names a tenant, TaskAttempt, tells the worker which tenant's node telemetry
+// an attempt's is, and decides nothing.
 //
 // Every message holds its whole meaning in its own fields: a refusal is a
 // message (Refusal), never a gRPC status, so a later carrier can move the same
@@ -369,6 +371,37 @@ message Run {
   // The latest time the worker may create the attempt's Job.
   google.protobuf.Timestamp start_by = 2;
   Recipe recipe = 3;
+  // The attempt of a task the Job runs. Unset on the Run of any other Job: a
+  // release check's, a schema Job's or a dependents drop's.
+  TaskAttempt task_attempt = 4;
+}
+
+// TaskAttempt names one attempt of a task as the tenant knows it, and the two
+// moments of it only run-controller stamps. The attempt's node telemetry names
+// the attempt with it; the worker decides nothing from it.
+message TaskAttempt {
+  string tenant = 1;
+  // The node's project, and the schema and the name of its table.
+  string project = 2;
+  string schema = 3;
+  string table = 4;
+  // The schedule of the run.
+  string schedule = 5;
+  // The ids of the run and the task.
+  string run = 6;
+  string task = 7;
+  // The attempt's number among the attempts of its task, from 0.
+  int32 number = 8;
+  // The release the run runs on; empty when the dispatch named none, as an
+  // older run-controller's does.
+  string release = 9;
+  // When the task was ready to be dispatched, on run-controller's clock. Unset
+  // when the attempt has no lease wait: on a task that takes no lease, such as
+  // a test, and on every attempt after a task's first.
+  google.protobuf.Timestamp task_ready_at = 10;
+  // When the attempt was dispatched, on run-controller's clock; unset when the
+  // dispatch did not tell it, as an older run-controller's does not.
+  google.protobuf.Timestamp dispatched_at = 11;
 }
 
 // Recipe describes the one Job of an attempt: its containers, the empty

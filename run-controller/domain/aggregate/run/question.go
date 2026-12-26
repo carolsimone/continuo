@@ -25,6 +25,12 @@ type Question struct {
 	// Timeout is the timeout the attempt stores (Attempt.Timeout), zero when
 	// it stores none.
 	Timeout time.Duration
+	// ReleaseID is the release the attempt's run runs on, TaskReadyAt when its
+	// task was ready to be dispatched (AttemptTelemetry.TaskReadyAt) and
+	// DispatchedAt when the attempt was dispatched.
+	ReleaseID    string
+	TaskReadyAt  *time.Time
+	DispatchedAt time.Time
 }
 
 // Dispatch is the question as a dispatch of the attempt, its known status the
@@ -48,6 +54,10 @@ func (q Question) Dispatch(d TaskDefaults) (TaskDispatched, time.Duration) {
 		Timeout:         q.timeout(d),
 
 		OverridesFullRefreshSetting: q.Spec.OverridesFullRefreshSetting,
+
+		ReleaseID:    q.ReleaseID,
+		TaskReadyAt:  q.TaskReadyAt,
+		DispatchedAt: q.DispatchedAt,
 	}, NextCheckAfter(q.Status, q.ChecksSent+1)
 }
 

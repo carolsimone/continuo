@@ -19,6 +19,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/num"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe/recipepb"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
@@ -552,6 +553,7 @@ func intentToProto(in domain.Intent, epoch uint64) (*workerv1.ToWorker, error) {
 	case domain.IntentKindRun:
 		out.Kind = &workerv1.Intent_Run{Run: &workerv1.Run{
 			Attempt: in.Attempt.String(), StartBy: timestamppb.New(in.StartBy), Recipe: recipepb.ToProto(in.Recipe),
+			TaskAttempt: taskAttemptToProto(in.TaskAttempt),
 		}}
 	case domain.IntentKindStop:
 		out.Kind = &workerv1.Intent_Stop{Stop: &workerv1.Stop{Attempt: in.Attempt.String()}}
@@ -568,6 +570,17 @@ func intentToProto(in domain.Intent, epoch uint64) (*workerv1.ToWorker, error) {
 		return nil, fmt.Errorf("intent %d is of kind %q, which the worker protocol does not carry", in.Number, in.Kind)
 	}
 	return &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: out}}, nil
+}
+
+// taskAttemptToProto names the attempt of a task a Run runs, nil for the Run of
+// any other Job.
+func taskAttemptToProto(a *domain.TaskAttempt) *workerv1.TaskAttempt {
+	if a == nil {
+		return nil
+	}
+	return &workerv1.TaskAttempt{Tenant: a.TenantID, Project: a.ProjectName, Schema: a.SchemaName, Table: a.TableName,
+		Schedule: a.ScheduleName, Run: a.RunID, Task: a.TaskID, Number: num.ClampInt32(a.Number), Release: a.ReleaseID,
+		TaskReadyAt: timeToProto(a.TaskReadyAt), DispatchedAt: timeToProto(a.DispatchedAt)}
 }
 
 func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
@@ -618,6 +631,14 @@ func lengthFromProto(d *durationpb.Duration) *time.Duration {
 		return nil
 	}
 	return new(d.AsDuration())
+}
+
+// timeToProto is t as the protocol carries it, unset when t is nil.
+func timeToProto(t *time.Time) *timestamppb.Timestamp {
+	if t == nil {
+		return nil
+	}
+	return timestamppb.New(*t)
 }
 
 // timeFromProto is the time ts carries, nil when the worker left it unset.

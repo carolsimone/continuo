@@ -5,6 +5,7 @@ package redis_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/commandcfg"
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
@@ -31,13 +32,15 @@ func BenchmarkTaskDispatch_AcceptsANewAttempt(b *testing.B) {
 	handler := ecredis.NewTaskDispatchBinding(newUoW,
 		handlers.NewTaskDispatchHandler(commandcfg.Defaults(), &countedStops{}, false, logger), logger)
 	runID := uuid.New()
+	readyAt := nowUTC()
+	dispatchedAt := readyAt.Add(time.Second)
 	msgs := make([]goredis.XMessage, b.N)
 	for i := range msgs {
 		taskID := uuid.New()
 		p := pkgevents.TaskDispatch{RunID: runID.String(), TaskID: taskID.String(), Attempt: 0, KnownStatus: "dispatched",
 			ScheduleName: "daily", NodeKey: "public.orders", ProjectName: "dbt", SchemaName: "public", TableName: "orders",
 			NodeType: "dbt-model", Operation: "run", ImageTag: "sha-abc", JobName: "dbt-public-orders-" + taskID.String()[:8],
-			TimeoutSeconds: 3600}
+			TimeoutSeconds: 3600, ReleaseID: "rel-9f2c4e71", TaskReadyAt: &readyAt, DispatchedAt: &dispatchedAt}
 		outboxID := uuid.New()
 		fields, err := pkgevents.TaskDispatchFields(outboxID.String(), "default", "run-controller", nowUTC(), p)
 		if err != nil {

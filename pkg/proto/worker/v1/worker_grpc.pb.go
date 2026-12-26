@@ -39,7 +39,9 @@ const (
 // authority. Register is the one call execution-controller accepts from a
 // worker that shows no certificate; every other call needs the certificate
 // Register returned, and the tenant and the worker of a call are the ones
-// that certificate names. A message never names its own tenant.
+// that certificate names. A message never names its own tenant: the one that
+// names a tenant, TaskAttempt, tells the worker which tenant's node telemetry
+// an attempt's is, and decides nothing.
 //
 // Every message holds its whole meaning in its own fields: a refusal is a
 // message (Refusal), never a gRPC status, so a later carrier can move the same
@@ -203,7 +205,9 @@ type WorkerConnection_NumbersClient = grpc.BidiStreamingClient[LiveNumbers, Numb
 // authority. Register is the one call execution-controller accepts from a
 // worker that shows no certificate; every other call needs the certificate
 // Register returned, and the tenant and the worker of a call are the ones
-// that certificate names. A message never names its own tenant.
+// that certificate names. A message never names its own tenant: the one that
+// names a tenant, TaskAttempt, tells the worker which tenant's node telemetry
+// an attempt's is, and decides nothing.
 //
 // Every message holds its whole meaning in its own fields: a refusal is a
 // message (Refusal), never a gRPC status, so a later carrier can move the same

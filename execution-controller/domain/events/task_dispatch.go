@@ -1,6 +1,8 @@
 package events
 
 import (
+	"time"
+
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
@@ -40,6 +42,15 @@ type TaskDispatch struct {
 	// macro, so dbt creates the table again: on Postgres and DuckDB it drops it, on
 	// Trino the seed load macro replaces it. False on every other task.
 	OverridesFullRefreshSetting bool
+	// ReleaseID is the release the run runs on, TaskReadyAt when the attempt's
+	// task was ready to be dispatched (nil on an attempt with no lease wait) and
+	// DispatchedAt when it was dispatched, both on run-controller's clock. They
+	// are for the attempt's node telemetry: the Run intent hands them to the
+	// worker, and nothing is decided from them. Each is empty when the dispatch
+	// did not tell it.
+	ReleaseID    string
+	TaskReadyAt  *time.Time
+	DispatchedAt *time.Time
 }
 
 // Command is the deploy command of the dispatched attempt.
@@ -50,5 +61,6 @@ func (d TaskDispatch) Command() command.DeployTask {
 		NodeType: d.NodeType, ImageTag: d.ImageTag, ImageDigest: d.ImageDigest, SecretRef: d.SecretRef, Attempt: d.Attempt,
 		Operation: d.Operation, TimeoutSeconds: d.TimeoutSeconds, ContentHash: d.ContentHash,
 		DependentsCheck: d.DependentsCheck, OverridesFullRefreshSetting: d.OverridesFullRefreshSetting,
+		ReleaseID: d.ReleaseID, TaskReadyAt: d.TaskReadyAt, DispatchedAt: d.DispatchedAt,
 	}
 }

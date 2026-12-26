@@ -89,3 +89,19 @@ func TestQuestion_DispatchKeepsTheOverrideOfTheFullRefreshSetting(t *testing.T) 
 
 	assert.True(t, d.OverridesFullRefreshSetting)
 }
+
+// A question can be the dispatch that creates the attempt, when
+// execution-controller holds no record of it, so it names the release and the
+// moments the attempt's first dispatch did: when the attempt was dispatched,
+// never when it was asked about.
+func TestQuestion_DispatchKeepsTheReleaseAndTheMomentsOfTheFirstDispatch(t *testing.T) {
+	ready := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	dispatched := ready.Add(3 * time.Second)
+
+	d, _ := Question{RunID: uuid.New(), TaskID: uuid.New(), Status: AttemptDispatched, ReleaseID: "R5",
+		TaskReadyAt: &ready, DispatchedAt: dispatched}.Dispatch(TaskDefaults{Timeout: 24 * time.Hour})
+
+	assert.Equal(t, "R5", d.ReleaseID)
+	assert.Equal(t, &ready, d.TaskReadyAt)
+	assert.Equal(t, dispatched, d.DispatchedAt)
+}

@@ -145,7 +145,7 @@ func TestGrantLease_DispatchesTheWaitingTask(t *testing.T) {
 	assert.Equal(t, []run.DomainEvent{run.TaskDispatched{
 		ID: r.RunID(), TenantID: r.TenantID(), ScheduleName: "e2e-schedule-failure", TaskID: a, Attempt: 0,
 		KnownStatus: run.AttemptDispatched, Node: node, JobName: task.JobName, Operation: model.OperationRun,
-		Timeout: 24 * time.Hour,
+		Timeout: 24 * time.Hour, ReleaseID: "R5", TaskReadyAt: &startNow, DispatchedAt: grantAt,
 	}}, events)
 	assert.Equal(t, []run.LeaseClaim{claimOf(r, "ftable_a")}, tc.waiterTakes)
 	assert.Equal(t, a, tc.leases[fkey("ftable_a")])
@@ -190,10 +190,13 @@ func TestDispatch_TheFirstAttemptKeepsWhenItsTaskWasReady(t *testing.T) {
 		plan := runplan.Plan{Tasks: []runplan.PlannedTask{{Key: fkey("ftable_a")}}, Ready: []topology.NodeKey{fkey("ftable_a")}}
 		r, tc := newCronRun(t, model.OperationTest), newFakeTaskCollection()
 
-		_, err := r.Start(context.Background(), tc, plan, failureSchedule(), taskDefaults, startNow)
+		events, err := r.Start(context.Background(), tc, plan, failureSchedule(), taskDefaults, startNow)
 
 		require.NoError(t, err)
 		assert.Equal(t, &run.AttemptTelemetry{}, telemetryOf(t, tc, r, "ftable_a", 0))
+		d := onlyDispatch(t, events)
+		assert.Nil(t, d.TaskReadyAt, "its dispatch tells no task ready")
+		assert.Equal(t, startNow, d.DispatchedAt)
 	})
 
 	t.Run("a later attempt", func(t *testing.T) {
@@ -307,7 +310,7 @@ func TestFailStalled_GrantsAWaitingTaskItsFreedNodeInsteadOfFailingTheRun(t *tes
 	assert.Equal(t, []run.DomainEvent{run.TaskDispatched{
 		ID: r.RunID(), TenantID: r.TenantID(), ScheduleName: "e2e-schedule-failure", TaskID: a, Attempt: 0,
 		KnownStatus: run.AttemptDispatched, Node: node, JobName: task.JobName, Operation: model.OperationRun,
-		Timeout: 24 * time.Hour,
+		Timeout: 24 * time.Hour, ReleaseID: "R5", TaskReadyAt: &startNow, DispatchedAt: now,
 	}}, check.Events)
 	assert.Equal(t, a, tc.leases[fkey("ftable_a")])
 	assert.Equal(t, run.TaskStatusDispatched, tc.statuses[a])
