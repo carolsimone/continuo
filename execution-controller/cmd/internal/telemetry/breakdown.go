@@ -176,6 +176,18 @@ func (b *breakdown) add(q *query, at time.Duration) {
 	}
 }
 
+// longestWaiting is the query that has waited longest for its answer, and nil
+// when none waits.
+func (b *breakdown) longestWaiting() *query {
+	var longest *query
+	for _, q := range b.waiting {
+		if longest == nil || cmp.Or(cmp.Compare(q.sent, longest.sent), cmp.Compare(q.position, longest.position)) < 0 {
+			longest = q
+		}
+	}
+	return longest
+}
+
 // split is how the time from when mask started to end splits up. warehouse is
 // the time in which at least one query was waiting. start is the rest of the time
 // before the node's code started, and work the rest after it. While the code has

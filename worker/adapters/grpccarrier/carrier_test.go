@@ -81,8 +81,10 @@ type fakeEC struct {
 	// data.
 	fetchable map[string][]byte
 	fetchGate chan struct{}
-	// outputs are the Output calls the fake took (output_test.go).
+	// outputs are the Output calls the fake took (output_test.go), and numbers the
+	// Numbers calls (numbers_test.go).
 	outputs fakeOutputs
+	numbers fakeNumbers
 }
 
 // startFakeEC starts a fakeEC; each tune changes its TLS settings.

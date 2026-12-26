@@ -122,6 +122,49 @@ describe('the mock of the ui API', () => {
     expect(again[2].printed).toMatchObject({ cursor: first[4].printed.cursor, offset: first[4].printed.offset });
   });
 
+  it('serves the live numbers of the attempts that run: one sends query after query, and one waits for a long query', async () => {
+    const { attempts } = (await request(app).get(`/api/runs/${await runIdOf('hourly')}/attempts?limit=200&offset=0`)).body;
+    const client = createExecutionClient(`localhost:${backend.ports.execution}`);
+    // What a viewer holds once the second numbers of the attempt have come.
+    const read = ({ task_id, attempt }: any) =>
+      new Promise<any>((resolve) => {
+        const told: any = { queries: null, numbers: [] };
+        const watch = client.watchOutput({ task_id, attempt, after: '' });
+        watch.on('error', () => {});
+        watch.on('data', (ev) => {
+          if (ev.event === 'queries') told.queries = ev.queries.queries;
+          if (ev.event !== 'numbers') return;
+          expect(told.queries).not.toBeNull();
+          told.numbers.push(ev.numbers);
+          if (told.numbers.length < 2) return;
+          watch.cancel();
+          resolve(told);
+        });
+      });
+    const running = attempts.filter((a: any) => a.status === 'running');
+    const told = await Promise.all(running.map(read));
+
+    const timeOf = (n: any) =>
+      Number(n.runtime_start_milliseconds) + Number(n.warehouse_time_milliseconds) + Number(n.runtime_work_milliseconds);
+    told.forEach(({ queries, numbers: [first, second] }, i) => {
+      // The numbers go on from the time run-controller tells, and a second later they tell more.
+      const { milliseconds: runtime } = running[i].telemetry.stages.find((s: any) => s.stage === 'runtime');
+      expect(timeOf(first)).toBeGreaterThanOrEqual(runtime);
+      expect(timeOf(second) - timeOf(first)).toBeGreaterThan(900);
+      expect(Number(second.cpu_time_milliseconds)).toBeGreaterThan(0);
+      expect(Number(second.memory_peak_bytes)).toBeGreaterThanOrEqual(Number(second.memory_bytes));
+      expect(second.stage).toBe(second.waiting ? 'warehouse_time' : 'runtime_work');
+      // Only the queries that ended are listed and counted.
+      expect(second.query_totals.reduce((sum: number, t: any) => sum + Number(t.count), 0)).toBe(queries.length);
+      if (second.waiting) expect(Number(second.waiting.position)).toBe(queries.length + 1);
+    });
+    const [oneAfterTheOther, inALongQuery] = told;
+    expect(oneAfterTheOther.queries.length).toBeGreaterThan(5);
+    expect(inALongQuery.queries.map((q: any) => q.kind)).toEqual(['SELECT', 'SELECT', 'BEGIN']);
+    expect(inALongQuery.numbers[1].waiting).toMatchObject({ position: '4', kind: 'CREATE' });
+    expect(inALongQuery.numbers[1].waiting.milliseconds).toBeGreaterThan(30_000);
+  });
+
   it('serves a schedule graph in the execution order of its fixture', async () => {
     const res = await request(app).get('/api/schedules/crm/graph');
     expect(res.status).toBe(200);

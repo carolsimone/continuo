@@ -122,6 +122,8 @@ func runtimeOf(span *tracepb.Span) *telemetry.Runtime {
 			}
 		case nodetelemetry.EventQueryTotals:
 			out.Totals = with(out.Totals, totalsOf(event))
+		case nodetelemetry.EventQueryWaiting:
+			out.Waiting = waitingOf(event)
 		}
 	}
 	return out
@@ -143,6 +145,22 @@ func totalsOf(event *tracepb.Span_Event) model.QueryTotals {
 			}
 		case nodetelemetry.AttrQueryRows:
 			out.Rows = countOf(a)
+		}
+	}
+	return out
+}
+
+// waitingOf is the query event says waits for its answer.
+func waitingOf(event *tracepb.Span_Event) *telemetry.Query {
+	out := &telemetry.Query{Sent: timeOf(event.GetTimeUnixNano()), Kind: nodetelemetry.DBOperationNameOther}
+	for _, a := range event.GetAttributes() {
+		switch a.GetKey() {
+		case nodetelemetry.AttrDBOperationName:
+			out.Kind = kindOf(a)
+		case nodetelemetry.AttrQueryPosition:
+			if n := countOf(a); n != nil {
+				out.Position = *n
+			}
 		}
 	}
 	return out

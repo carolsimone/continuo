@@ -154,6 +154,18 @@ func (c *fakeOutputCall) Send(_ uint64, data []byte) error {
 func (c *fakeOutputCall) End(protocol.OutputEnd) error { return nil }
 func (c *fakeOutputCall) Close()                       {}
 
+// Numbers opens a call that keeps the stages it is told as the numbers of the
+// attempt.
+func (s *fakeStream) Numbers(_ context.Context, attempt string) (ports.NumbersCall, string, error) {
+	return &fakeNumbersCall{fakeOutputCall{s: s, key: attempt + "/numbers"}}, "", nil
+}
+
+type fakeNumbersCall struct{ fakeOutputCall }
+
+func (c *fakeNumbersCall) Send(numbers pkgmodel.LiveNumbers) error {
+	return c.fakeOutputCall.Send(0, []byte(numbers.Stage))
+}
+
 func (s *fakeStream) delivered(attempt string) string {
 	s.filesMu.Lock()
 	defer s.filesMu.Unlock()

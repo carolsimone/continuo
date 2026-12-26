@@ -86,7 +86,8 @@ func (a *attempt) spans(now, exited time.Time, workerClock *clockoffset.Estimate
 }
 
 // addBreakdown adds to the runtime span, which ends at end, how its time splits
-// up, when the node's code started, and the totals of the queries at now.
+// up, when the node's code started, the query that has waited longest for its
+// answer, and the totals of the queries that ended at now.
 func (a *attempt) addBreakdown(runtime *tracepb.Span, now, end time.Time) {
 	b := &a.breakdown
 	start, warehouse, work := b.split(end.Sub(a.started))
@@ -98,6 +99,12 @@ func (a *attempt) addBreakdown(runtime *tracepb.Span, now, end time.Time) {
 	if b.codeStarted {
 		runtime.Attributes = append(runtime.Attributes, seconds(nodetelemetry.AttrRuntimeWorkTime, work))
 		runtime.Events = append(runtime.Events, &tracepb.Span_Event{Name: nodetelemetry.EventNodeCodeStart, TimeUnixNano: nanos(a.started.Add(b.codeStart))})
+	}
+	if q := b.longestWaiting(); q != nil {
+		runtime.Events = append(runtime.Events, &tracepb.Span_Event{Name: nodetelemetry.EventQueryWaiting, TimeUnixNano: nanos(a.started.Add(q.sent)), Attributes: []*commonpb.KeyValue{
+			text(nodetelemetry.AttrDBOperationName, q.kind),
+			integer(nodetelemetry.AttrQueryPosition, q.position),
+		}})
 	}
 	for _, kind := range slices.Sorted(maps.Keys(b.totals)) {
 		t := b.totals[kind]

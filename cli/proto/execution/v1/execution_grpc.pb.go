@@ -49,10 +49,11 @@ type WorkerQueryClient interface {
 	// WatchOutput sends the live output of one production attempt, found by its
 	// task and attempt number: first every entry the live buffer holds after
 	// the cursor `after` (all of them when it is empty), then each new entry as
-	// the worker sends it. Beside the entries it sends, whenever they change,
-	// whether the worker accepted the attempt's Run and whether the worker's
-	// connection is up. Once the attempt ended and the buffer holds the end of
-	// every container that started (or 20 seconds passed), it sends
+	// the worker sends it. Beside the entries it sends the live numbers of an
+	// attempt that runs, about once a second while they change, and, whenever
+	// they change, whether the worker accepted the attempt's Run and whether the
+	// worker's connection is up. Once the attempt ended and the buffer holds the
+	// end of every container that started (or 20 seconds passed), it sends
 	// AttemptEnded and ends the call. It answers NOT_FOUND for an attempt it
 	// holds no production attempt for, and INVALID_ARGUMENT for a task id that
 	// is no id or a cursor that is no entry id.
@@ -163,10 +164,11 @@ type WorkerQueryServer interface {
 	// WatchOutput sends the live output of one production attempt, found by its
 	// task and attempt number: first every entry the live buffer holds after
 	// the cursor `after` (all of them when it is empty), then each new entry as
-	// the worker sends it. Beside the entries it sends, whenever they change,
-	// whether the worker accepted the attempt's Run and whether the worker's
-	// connection is up. Once the attempt ended and the buffer holds the end of
-	// every container that started (or 20 seconds passed), it sends
+	// the worker sends it. Beside the entries it sends the live numbers of an
+	// attempt that runs, about once a second while they change, and, whenever
+	// they change, whether the worker accepted the attempt's Run and whether the
+	// worker's connection is up. Once the attempt ended and the buffer holds the
+	// end of every container that started (or 20 seconds passed), it sends
 	// AttemptEnded and ends the call. It answers NOT_FOUND for an attempt it
 	// holds no production attempt for, and INVALID_ARGUMENT for a task id that
 	// is no id or a cursor that is no entry id.

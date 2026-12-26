@@ -15,6 +15,7 @@ import type { GraphEdge } from '../src/client/types';
 import {
   allNodes, jobName, MOCK_RELEASE_ID, type MockAttempt, type MockRun, type MockSchedule, type MockState, type MockTask,
 } from './mock-scenarios';
+import { liveNumbersAt } from './mock-live-numbers';
 import { slowest, totalsOf } from './mock-queries';
 import { startMockReleaseController } from './mock-release-controller';
 
@@ -97,6 +98,11 @@ function taskAttempt(task: MockTask, a: MockAttempt) {
 
 const builtNodes = (s: MockSchedule) => s.graph.nodes.filter((n) => n.node_type !== 'unknown-external' && !n.dormant);
 const isActive = (run: MockRun) => run.completed_at === null;
+
+function attemptOf(state: MockState, taskId: string, attempt: number): MockAttempt | undefined {
+  const tasks = [...state.runs.values()].flatMap((run) => run.tasks);
+  return tasks.find((t) => t.task_id === taskId)?.attempts[attempt];
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -278,8 +284,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
     ListAttemptQueries: (call, callback) => {
       const { task_id, attempt } = call.request;
       if (refuseNoUuid('task_id', task_id, callback)) return;
-      const tasks = [...state.runs.values()].flatMap((run) => run.tasks);
-      const found = tasks.find((t) => t.task_id === task_id)?.attempts[attempt];
+      const found = attemptOf(state, task_id, attempt);
       if (!found) return callback({ code: grpc.status.NOT_FOUND, details: `attempt ${attempt} of task ${task_id} not found` });
       callback(null, {
         state: found.query_list,
@@ -422,12 +427,34 @@ const MOCK_OUTPUT_LINES = [
   'Finished running 1 table model in 0 hours 0 minutes and 1.92 seconds (1.92s).',
 ];
 const MOCK_OUTPUT_EVERY_MS = 700;
+const MOCK_NUMBERS_EVERY_MS = 1000;
+
+// tellNumbers sends the live numbers of an attempt that runs at once and then every
+// MOCK_NUMBERS_EVERY_MS, and ahead of them its query list when another query ended. They go
+// on from how long the runtime ran when the state was built, startedAt being the moment the
+// mock started. It gives back what stops it.
+function tellNumbers(call: grpc.ServerWritableStream<any, any>, attempt: MockAttempt, startedAt: number): () => void {
+  if (!attempt.live) return () => {};
+  const how = attempt.live;
+  const ranBefore = attempt.telemetry.stages.find((s) => s.stage === 'runtime')!.milliseconds;
+  let listed = -1;
+  const tell = () => {
+    const { ended, queries, numbers } = liveNumbersAt(how, ranBefore + (Date.now() - startedAt));
+    if (ended !== listed) call.write({ queries: { queries } });
+    listed = ended;
+    call.write({ numbers: { at: timestamp(new Date()), ...numbers } });
+  };
+  tell();
+  const timer = setInterval(tell, MOCK_NUMBERS_EVERY_MS);
+  return () => clearInterval(timer);
+}
 
 // watchOutput serves a WatchOutput call: the attempt's acceptance, its
 // worker's connection, its container's start, then one printed line every
 // MOCK_OUTPUT_EVERY_MS until the caller leaves, each entry with the cursor
-// 0-<n>, and from after the cursor the call names.
-function watchOutput(call: grpc.ServerWritableStream<any, any>) {
+// 0-<n>, and from after the cursor the call names. An attempt that runs tells its
+// live numbers beside it.
+const watchOutput = (state: MockState, startedAt: number) => (call: grpc.ServerWritableStream<any, any>) => {
   const accepted = timestamp(new Date());
   call.write({ accepted: { at: accepted } });
   call.write({ connection: { worker_id: 'analytics', up: true } });
@@ -446,15 +473,20 @@ function watchOutput(call: grpc.ServerWritableStream<any, any>) {
     call.write({ printed: { cursor: `0-${n}`, container: 'dbt-job', offset: String(offset), data: line } });
     offset += line.length;
   }, MOCK_OUTPUT_EVERY_MS);
-  call.on('cancelled', () => clearInterval(timer));
-}
+  const attempt = attemptOf(state, call.request.task_id, call.request.attempt);
+  const stopNumbers = attempt ? tellNumbers(call, attempt, startedAt) : () => {};
+  call.on('cancelled', () => {
+    clearInterval(timer);
+    stopNumbers();
+  });
+};
 
 // WorkerQuery answers the workers of the mock state, read at the moment the
 // state was built, runs a worker's checks again (each check it ran ends now,
 // with its last result), and serves every attempt's live output.
 function workerQueryHandlers(state: MockState): Record<string, Handler> {
   return {
-    WatchOutput: watchOutput as unknown as Handler,
+    WatchOutput: watchOutput(state, Date.now()) as unknown as Handler,
     RunWorkerChecks: (call, callback) => {
       const w = state.workers.find((x) => x.tenantId === call.request.tenant_id && x.workerId === call.request.worker_id);
       if (!w) {

@@ -224,7 +224,7 @@ func (n *pythonNode) replay(path string) (time.Time, []*tracepb.Span) {
 // units of the numbers. Beside them a request can hold the table of a query.
 var namesOfTheSpanList = slices.Concat(nodetelemetry.DBOperationNameValues, nodetelemetry.NodeRuntimeValues, []string{
 	nodetelemetry.MetricContainerMemoryWorkingSet, nodetelemetry.MetricMemoryPeak, "By", nodetelemetry.MetricContainerCPUTime, "s",
-	nodetelemetry.SpanRuntime, nodetelemetry.EventNodeCodeStart, nodetelemetry.EventQueryTotals,
+	nodetelemetry.SpanRuntime, nodetelemetry.EventNodeCodeStart, nodetelemetry.EventQueryTotals, nodetelemetry.EventQueryWaiting,
 	nodetelemetry.AttrLastSend, nodetelemetry.AttrMachineClockOffset, nodetelemetry.AttrNodeRuntime,
 	nodetelemetry.AttrRuntimeStartTime, nodetelemetry.AttrWarehouseTime, nodetelemetry.AttrRuntimeWorkTime,
 	nodetelemetry.AttrQueryCount, nodetelemetry.AttrQueryTime, nodetelemetry.AttrQueryRows,

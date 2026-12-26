@@ -15,7 +15,8 @@ type QuotaCounts interface {
 	ports.QuotaMetrics
 	// FileBytesOf is the bytes of files counted for tenant in direction.
 	FileBytesOf(tenant, direction string) float64
-	// OutputBytesOf is the bytes of live output counted for tenant.
+	// OutputBytesOf is the bytes of live output and live numbers counted for
+	// tenant.
 	OutputBytesOf(tenant string) float64
 	// WaitedOf is the time counted as tenant's waits on quota.
 	WaitedOf(tenant, quota string) time.Duration

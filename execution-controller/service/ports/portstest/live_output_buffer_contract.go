@@ -173,6 +173,15 @@ func RunLiveOutputBufferContract(t *testing.T, newBuffer func(t *testing.T, maxB
 		assert.GreaterOrEqual(t, time.Since(began), 150*time.Millisecond, "it waited")
 	})
 
+	t.Run("a read that may wait less than a millisecond returns at once", func(t *testing.T) {
+		b, attempt := newBuffer(t, 1<<20), uuid.New()
+		began := time.Now()
+		none, err := b.Read(ctx, attempt, "", 300*time.Microsecond)
+		require.NoError(t, err)
+		assert.Empty(t, none)
+		assert.Less(t, time.Since(began), time.Second)
+	})
+
 	t.Run("a cursor that is no entry's form is refused", func(t *testing.T) {
 		b := newBuffer(t, 1<<20)
 		for _, bad := range []string{"x", "12", "1-2-3", strings.Repeat("9", 40) + "-0"} {

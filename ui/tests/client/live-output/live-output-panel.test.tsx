@@ -2,27 +2,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import LiveOutputPanel from '../../../src/client/live-output/LiveOutputPanel';
-
-// FakeSocket stands in for the browser's WebSocket: each one the panel opens
-// is kept, with its URL, and the test delivers frames and closes it.
-class FakeSocket {
-  static opened: FakeSocket[] = [];
-  onmessage: ((ev: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  closed = false;
-  constructor(public url: string) {
-    FakeSocket.opened.push(this);
-  }
-  deliver(frame: object) {
-    act(() => this.onmessage?.({ data: JSON.stringify(frame) }));
-  }
-  drop() {
-    act(() => this.onclose?.());
-  }
-  close() {
-    this.closed = true;
-  }
-}
+import { FakeSocket } from '../fixtures/fake-socket';
 
 function printed(cursor: string, offset: number, text: string) {
   return { type: 'printed', cursor, container: 'dbt-job', offset, data: btoa(text) };

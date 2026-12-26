@@ -4,7 +4,7 @@ import type { LogRead, ReadLogRequest } from '../clients/execution-client';
 import type { GrpcClient } from '../clients/grpc-client';
 import { grpcDetails, sendGrpcError } from './grpc-status';
 import { serveStoredFile } from './stored-files';
-import { numberOrNull, toQueryTotals } from './task-attempt';
+import { toListedQuery, toQueryTotals } from './task-attempt';
 
 // MAX_ATTEMPT is the largest attempt number the routes read.
 const MAX_ATTEMPT = 2147483647;
@@ -89,22 +89,6 @@ export function createAttemptsRouter(
   });
 
   return router;
-}
-
-// toListedQuery maps one query of a query list onto the HTTP response. A table
-// the node's runtime did not name and rows the warehouse did not report cross as
-// null.
-function toListedQuery(q: any) {
-  return {
-    position: Number(q.position),
-    kind: q.kind,
-    table: q.table || null,
-    sent_after_milliseconds: Number(q.sent_after_milliseconds ?? 0),
-    milliseconds: Number(q.milliseconds ?? 0),
-    rows: numberOrNull(q.rows),
-    before_code_start: Boolean(q.before_code_start),
-    failed: Boolean(q.failed),
-  };
 }
 
 // passOn answers res with the log ReadLog reads for req: execution-controller

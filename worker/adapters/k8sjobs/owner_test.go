@@ -47,7 +47,7 @@ func owning(t *testing.T, jobs *k8sjobs.Jobs, opts ...attempts.Option) *attempts
 		append([]attempts.Option{attempts.WithRules(goldenSettings(t).Rules),
 			attempts.WithPolicy(allowingPolicy(t, goldenSettings(t).Rules.AllowedImages))}, opts...)...)
 	require.NoError(t, owner.Restore(ctx))
-	go owner.Run(ctx, noLogStore{}, nil, nil)
+	go owner.Run(ctx, noLogStore{}, nil, nil, nil)
 	return owner
 }
 

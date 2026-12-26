@@ -9,7 +9,7 @@ type QuotaMetrics interface {
 	// delivered (direction).
 	FileBytes(tenant, direction string, n int)
 	// OutputBytes counts n bytes of the live output of the tenant's
-	// containers.
+	// containers, or of the live numbers of its attempts.
 	OutputBytes(tenant string, n int)
 	// Waited counts d, a time the tenant's quota of kind quota held one of
 	// its worker's streams back.

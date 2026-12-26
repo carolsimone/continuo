@@ -3,8 +3,9 @@ import type { IncomingMessage } from 'http';
 import { status as grpcStatus } from '@grpc/grpc-js';
 import type { OutputWatch, WatchOutputRequest } from '../clients/execution-client';
 import type { WsRoute } from './upgrade';
+import { numberOrNull, toListedQuery, toQueryTotals } from '../routes/task-attempt';
 import { toISO } from '../routes/timestamp';
-import type { OutputFrame } from './output-frame';
+import type { LiveNumbers, OutputFrame } from './output-frame';
 
 export interface AttemptOutputOptions {
   // Opens a WatchOutput call of execution-controller's internal port; the
@@ -22,6 +23,26 @@ const MAX_PENDING_BYTES = 1 << 20;
 
 // MAX_ATTEMPT is the largest attempt number the request's int32 carries.
 const MAX_ATTEMPT = 2147483647;
+
+// toLiveNumbers maps the live numbers of a WatchOutput event onto their frame.
+function toLiveNumbers(n: any): LiveNumbers {
+  return {
+    at: toISO(n.at),
+    stage: n.stage,
+    memory_bytes: numberOrNull(n.memory_bytes),
+    memory_peak_bytes: numberOrNull(n.memory_peak_bytes),
+    cpu_time_milliseconds: numberOrNull(n.cpu_time_milliseconds),
+    runtime_start_milliseconds: numberOrNull(n.runtime_start_milliseconds),
+    warehouse_time_milliseconds: numberOrNull(n.warehouse_time_milliseconds),
+    runtime_work_milliseconds: numberOrNull(n.runtime_work_milliseconds),
+    waiting: n.waiting && {
+      position: Number(n.waiting.position),
+      kind: n.waiting.kind,
+      milliseconds: Number(n.waiting.milliseconds),
+    },
+    query_totals: (n.query_totals ?? []).map(toQueryTotals),
+  };
+}
 
 // toFrame is the frame of one WatchOutput event, as @grpc/proto-loader reads
 // it (oneofs: the set field's name in `event`; longs as strings).
@@ -55,6 +76,10 @@ function toFrame(ev: any): OutputFrame | null {
         reason: ev.container_ended.reason,
         at: toISO(ev.container_ended.at),
       };
+    case 'numbers':
+      return { type: 'numbers', ...toLiveNumbers(ev.numbers) };
+    case 'queries':
+      return { type: 'queries', queries: (ev.queries.queries ?? []).map(toListedQuery) };
     case 'ended':
       return { type: 'ended', status: ev.ended.status };
   }

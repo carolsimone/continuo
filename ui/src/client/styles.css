@@ -2095,6 +2095,8 @@ a.release-author:hover { text-decoration: underline; }
 .time-cell__track { flex: none; width: 150px; }
 .time-cell__text { min-width: 80px; font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
 .time-cell__text b { font-weight: 600; color: #334155; white-space: nowrap; }
+/* As wide as the longest stage, "in Kubernetes start". */
+.time-cell__stage { display: inline-block; min-width: 108px; }
 
 /* The node time of a run, under the counts of its status bar. */
 .node-time {
@@ -2129,7 +2131,13 @@ a.release-author:hover { text-decoration: underline; }
 .stages-card__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .stages-card__head .systems-legend { margin-left: auto; }
 .stages-card__what { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
+.stages-card__live { margin-bottom: 10px; font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
+.stages-card__waiting { display: inline-block; min-width: 260px; white-space: nowrap; }
 .stages-grid { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); column-gap: 12px; }
+/* The numbers of an attempt that runs change every second, and so can the stage it is in,
+   whose line is bold and says "so far". The columns have room for "warehouse time · 1,234
+   queries" and "1h 59m 59.999s so far" in bold, so that the bars stay where they are. */
+.stages-card--live .stages-grid { grid-template-columns: minmax(206px, max-content) minmax(136px, max-content) minmax(0, 1fr); }
 .stages-axis, .stages-list, .stages-list > li, .stage-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .stages-axis { height: 18px; font-size: 10.5px; color: #64748b; }
 .stages-axis__time { text-align: right; }
@@ -2165,7 +2173,7 @@ a.release-author:hover { text-decoration: underline; }
   color: #64748b;
 }
 .stages-card__where code { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 11.5px; color: #334155; }
-.stages-card__where b { font-weight: 600; color: #334155; font-variant-numeric: tabular-nums; }
+.stages-card__where b, .stages-card__live b { font-weight: 600; color: #334155; font-variant-numeric: tabular-nums; }
 .stages-card__sep { color: #cbd5e1; }
 
 /* The query list of an attempt: what the queries of each kind took together, and the
@@ -2422,6 +2430,7 @@ a.release-author:hover { text-decoration: underline; }
    .log-block per container, under a row with the container's name, start
    and end. See "Live output" in the design guideline. */
 .live-output { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; }
+.live-attempt > .stages-card { margin: 12px 14px 4px; }
 .live-output__head { display: flex; align-items: center; gap: 10px; }
 .live-output__container-head { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .live-output__text { margin-top: 4px; max-height: 320px; }

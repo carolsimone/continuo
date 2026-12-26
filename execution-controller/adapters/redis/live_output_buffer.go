@@ -199,7 +199,8 @@ func (b *LiveOutputBuffer) Read(ctx context.Context, attempt uuid.UUID, after st
 	stream, _ := liveOutputKeys(attempt)
 	args := &goredis.XReadArgs{Streams: []string{stream, after}, Count: liveOutputReadCount, Block: -1}
 	if wait > 0 {
-		args.Block = wait
+		// Redis waits whole milliseconds, and without end when they are 0.
+		args.Block = (wait + time.Millisecond - 1).Truncate(time.Millisecond)
 	}
 	res, err := b.client.XRead(ctx, args).Result()
 	if errors.Is(err, goredis.Nil) {

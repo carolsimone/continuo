@@ -92,7 +92,7 @@ func benchFinish(b *testing.B, exit int32, log string) {
 	if err := o.Restore(ctx); err != nil {
 		b.Fatal(err)
 	}
-	go o.Run(ctx, discardLogs{}, nil, nil)
+	go o.Run(ctx, discardLogs{}, nil, nil, nil)
 	wait := func(i int, what string) {
 		for {
 			select {

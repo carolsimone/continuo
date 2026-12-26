@@ -1,25 +1,27 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { withLiveNumbers } from '../../../src/client/attempt-stages/live-numbers';
 import StagesCard from '../../../src/client/attempt-stages/StagesCard';
+import type { RuntimeName } from '../../../src/client/attempt-stages/stages';
 import type { OpenTask } from '../../../src/client/attempt-stages/useOpenAttempts';
-import type { TaskAttempt } from '../../../src/client/types';
+import type { LiveTelemetry, TaskAttempt } from '../../../src/client/types';
 import {
   anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, ended, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START,
-  IN_RUNTIME, NEVER_STARTED, NO_BREAKDOWN, NOTHING_KEPT, telemetryOf, unknown,
+  IN_RUNTIME, LIVE_NO_BREAKDOWN, LIVE_NUMBERS, NEVER_STARTED, NO_BREAKDOWN, NOTHING_KEPT, telemetryOf, unknown,
 } from '../fixtures/attempt-telemetry';
-import { DBT_QUERIES, serveQueryLists } from '../fixtures/query-list';
+import { aQuery, DBT_QUERIES, serveQueryLists } from '../fixtures/query-list';
 import { cellsOf } from '../fixtures/table';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-// The card of an attempt of a dbt node, whose task has a continuo lease wait. Its query list
-// is closed, unless a test opens it.
-const card = (over: Partial<TaskAttempt>, open: Partial<OpenTask> = {}) => (
+// The card of an attempt, of a dbt node unless a test says otherwise, whose task has a
+// continuo lease wait. Its query list is closed, unless a test opens it.
+const card = (over: Partial<TaskAttempt>, open: Partial<OpenTask> = {}, runtime: RuntimeName = 'dbt') => (
   <StagesCard
     attempt={anAttempt(over)}
     taskHasContinuoLeaseWait
-    runtime="dbt"
+    runtime={runtime}
     open={{
       cards: new Set([0]), queryLists: new Map(),
       toggleCard: () => {}, toggleQueryList: () => {}, updateQueryList: () => {}, ...open,
@@ -150,6 +152,91 @@ describe('StagesCard', () => {
     rerender(card({ telemetry: NO_BREAKDOWN }, QUERIES_OPEN));
     expect(screen.queryByRole('button')).toBeNull();
     expect(container.querySelector('.query-list')).toBeNull();
+  });
+
+  describe('while the pod of the attempt tells its live numbers', () => {
+    // A second attempt whose runtime goes on, with what its pod tells.
+    const live = (over: Partial<LiveTelemetry> = {}): Partial<TaskAttempt> =>
+      withLiveNumbers(anAttempt({ attempt: 1, status: 'running', telemetry: IN_RUNTIME }), { ...LIVE_NUMBERS, ...over });
+    const SECOND_OPEN: Partial<OpenTask> = { queryLists: new Map([[1, { order: 'slowest' }]]) };
+    // The line of what the attempt uses now, without the time it was read at.
+    const now = (container: HTMLElement) => {
+      const line = container.querySelector('.stages-card__live')?.cloneNode(true) as Element | undefined;
+      line?.querySelector('time')?.remove();
+      return line?.textContent;
+    };
+
+    it('says the stage it is in, what it uses, and which query it waits for', () => {
+      const { container, rerender } = render(card(live()));
+      expect(rows().slice(4)).toEqual([
+        ['dbt start', '3.100s', ''],
+        ['warehouse time · 1 query', '10.051s so far', ''],
+        ['dbt work', '849ms', ''],
+      ]);
+      expect(Array.from(container.querySelectorAll('[aria-current="step"] .stage-row__time'), time => time.textContent))
+        .toEqual(['10.051s so far']);
+      expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 2 · 23.000s so far');
+      expect(now(container)).toBe(
+        'memory now 640.0 MiB · memory peak so far 671.0 MiB · CPU so far 2.310s · read at  · query 2 (CREATE) running 9.800s',
+      );
+      const readAt = container.querySelector('.stages-card__live time');
+      expect(readAt).toHaveAttribute('datetime', '2026-12-26T06:09:10.000Z');
+      expect(readAt?.textContent).toMatch(/\d:09:10/);
+      expect(container.querySelector('.stages-card__where')?.textContent).toBe('pod orders-t1-r1-b9q4z · machine machine-2');
+
+      rerender(card(live({ stage: 'runtime_work', waiting: null })));
+      expect(now(container)).toMatch(/read at $/);
+    });
+
+    it('says that nobody measured what it uses, and never 0 for it', () => {
+      const { container } = render(card(live({
+        ...LIVE_NO_BREAKDOWN, memory_bytes: null, memory_peak_bytes: null, cpu_time_milliseconds: null,
+      })));
+      expect(rows()[4]).toEqual(['dbt (no breakdown yet)', '12.000s so far', '']);
+      expect(now(container)).toBe('memory now not measured · memory peak so far not measured · CPU so far not measured · read at ');
+    });
+
+    it('lists the queries that ended so far, which it does not read from the server', () => {
+      const asked = serveQueryLists('fails');
+      const { container, rerender } = render(card(live(), SECOND_OPEN));
+      const listed = () => within(screen.getByRole('table', { name: 'Queries' })).getAllByRole('row').slice(1).map(row => cellsOf(row).slice(0, 2));
+      expect(listed()).toEqual([['1', 'SELECT']]);
+      expect(container.querySelector('.query-list')?.textContent).toContain('A query is listed once it has ended.');
+
+      rerender(card(live({
+        queries: [...LIVE_NUMBERS.queries, aQuery(2, 'CREATE', 34_000)],
+        query_totals: [...LIVE_NUMBERS.query_totals, { kind: 'CREATE', count: 1, milliseconds: 34_000, rows: null }],
+      }), SECOND_OPEN));
+      expect(listed()).toEqual([['2', 'CREATE'], ['1', 'SELECT']]);
+      expect(rows()[5][0]).toBe('warehouse time · 2 queries');
+      expect(asked).toEqual([]);
+    });
+
+    it('says why it lists no query when the list may lack some of them', () => {
+      const { container } = render(card(live({ queries: [] }), SECOND_OPEN));
+      expect(rows()[5][0]).toBe('warehouse time · 1 query');
+      expect(screen.queryByRole('table', { name: 'Queries' })).toBeNull();
+      expect(container.querySelector('.query-list .info-strip')?.textContent).toMatch(/^The query list did not reach continuo/);
+      expect(screen.getByRole('table', { name: 'Queries per kind' })).toBeInTheDocument();
+    });
+
+    it('reads the whole query list from the server once the attempt has ended', async () => {
+      const asked = serveQueryLists(DBT_QUERIES);
+      const { container, rerender } = render(card(live(), SECOND_OPEN));
+      rerender(card({ attempt: 1, telemetry: EVERY_STAGE_KNOWN }, SECOND_OPEN));
+      await waitFor(() => expect(asked).toEqual(['/api/attempts/t1/1/queries']));
+      expect(container.querySelector('.stages-card__live')).toBeNull();
+    });
+
+    it('says of a Python node that its queries are told once they have ended', () => {
+      const { container, rerender } = render(card(live({ stage: 'runtime_work', waiting: null }), {}, 'Python'));
+      const note = () => container.querySelector('.stages-card__note')?.textContent;
+      expect(note()).toBe('Python tells of a query once it has ended. Until then its time counts as Python work.');
+      rerender(card(live(LIVE_NO_BREAKDOWN), {}, 'Python'));
+      expect(note()).toBeUndefined();
+      rerender(card(live()));
+      expect(note()).toBeUndefined();
+    });
   });
 
   it('says which colour is which system, and what a part is that is none of them', () => {

@@ -486,7 +486,7 @@
         "tenantQuotas": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Each tenant's quota on execution-controller's worker port: file streams at once, file bytes a second and live output bytes a second. A tenant over its quota waits. tenants gives a tenant its own quota, each field it leaves out taken from the defaults. Reaches execution-controller as TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND, TENANT_OUTPUT_BYTES_PER_SECOND and TENANT_QUOTAS.",
+          "description": "Each tenant's quota on execution-controller's worker port: file streams at once, file bytes a second, and bytes of live output and live numbers together a second. A tenant over its quota waits. tenants gives a tenant its own quota, each field it leaves out taken from the defaults. Reaches execution-controller as TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND, TENANT_OUTPUT_BYTES_PER_SECOND and TENANT_QUOTAS.",
           "properties": {
             "fileStreams": {
               "type": "integer",
@@ -504,7 +504,7 @@
               "type": "integer",
               "minimum": 16384,
               "maximum": 2147483647,
-              "description": "Bytes of live output a second a tenant's containers may send, at least one output chunk."
+              "description": "Bytes a second of its containers' live output and its attempts' live numbers together a tenant's worker may send, at least one output chunk."
             },
             "tenants": {
               "type": "object",

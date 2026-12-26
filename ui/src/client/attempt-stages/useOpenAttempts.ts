@@ -16,14 +16,19 @@ interface Opened {
   queryLists: ReadonlyMap<number, OpenQueryList>;
 }
 
-// OpenTask is a task whose attempts are listed: what is open of it, and how to change that
-// for one attempt.
-export interface OpenTask extends Opened {
-  toggleCard: (attempt: number) => void;
+// OpenQueryLists are the query lists that are open on Stages cards, by attempt, and how to
+// change them.
+export interface OpenQueryLists extends Pick<Opened, 'queryLists'> {
   // toggleQueryList closes the query list of an attempt, or opens it, the slowest first.
   toggleQueryList: (attempt: number) => void;
   // updateQueryList changes the query list of an attempt while it is open.
   updateQueryList: (attempt: number, changed: Partial<OpenQueryList>) => void;
+}
+
+// OpenTask is a task whose attempts are listed: what is open of it, and how to change that
+// for one attempt.
+export interface OpenTask extends Opened, OpenQueryLists {
+  toggleCard: (attempt: number) => void;
 }
 
 // OpenAttempts is what a person opened in a table of tasks.
@@ -63,6 +68,19 @@ export function useOpenAttempts(): OpenAttempts {
       withOrWithout(prev, taskId, { cards: new Set([newest]), queryLists: new Map() })
     )),
   };
+}
+
+// useLiveQueryList keeps the query list on the card of the attempt a page watches: it is open,
+// the slowest first, until a person closes it. Like useOpenAttempts it is called by the
+// component that holds the page's tabs. The card says of which attempt it is.
+export function useLiveQueryList(): (attempt: number) => OpenQueryLists {
+  const [isOpen, setOpen] = useState(true);
+  const [order, setOrder] = useState<OpenQueryList['order']>('slowest');
+  return attempt => ({
+    queryLists: new Map(isOpen ? [[attempt, { order }]] : []),
+    toggleQueryList: () => setOpen(was => !was),
+    updateQueryList: (_, changed) => setOrder(was => changed.order ?? was),
+  });
 }
 
 // withOrWithout is a map without a key, or with value for it when it had none.

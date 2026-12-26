@@ -1,8 +1,9 @@
 // Package quotas holds each tenant to its quota on the worker port of one
 // execution-controller instance: how many file streams its worker may hold
-// open, and how many bytes a second its files and its containers' live output
-// may move. A tenant over its quota waits, so its own worker's streams slow
-// down and every other tenant's keep their pace.
+// open, how many bytes a second its files may move, and how many its containers'
+// live output and its attempts' live numbers may move together. A tenant over
+// its quota waits, so its own worker's streams slow down and every other
+// tenant's keep their pace.
 package quotas
 
 import (
@@ -125,7 +126,8 @@ func (l *Limiter) FileBytes(ctx context.Context, tenant, direction string, n int
 }
 
 // OutputBytes waits until tenant's output rate lets n more bytes of its
-// containers' live output move, or until ctx ends, and counts them.
+// containers' live output, or of its attempts' live numbers, move, or until ctx
+// ends, and counts them.
 func (l *Limiter) OutputBytes(ctx context.Context, tenant string, n int) error {
 	if err := l.take(ctx, tenant, QuotaOutputBytes, l.of(tenant).output, n); err != nil {
 		return err

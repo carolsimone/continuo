@@ -7,8 +7,9 @@ import (
 	"github.com/carolsimone/continuo/pkg/domain/model"
 )
 
-// NodeTelemetry is what the node telemetry of an attempt that ended adds up to,
-// as its final report carries it. model.NodeTelemetry says what each number is. A
+// NodeTelemetry is the JSON form of what the node telemetry of an attempt adds up
+// to, as the report of the attempt's end carries it and as execution-controller holds
+// it in Redis while the attempt runs. model.NodeTelemetry says what each number is. A
 // number that is missing is left out.
 type NodeTelemetry struct {
 	CPUTimeSeconds       *float64      `json:"cpu_time_seconds,omitempty"`

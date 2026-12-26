@@ -258,6 +258,37 @@ func TestARunningNodeSendsItsNumbersSoFar(t *testing.T) {
 	assert.Equal(t, []string{"CREATE: 1 queries, " + waited, "SELECT: 1 queries, 20ms, 4 rows"}, last.totals(t))
 }
 
+// A send while a query waits for its answer names that query. Of several, it
+// names the one that has waited longest. The last send names none, because no
+// query waits once dbt has exited.
+func TestASendNamesTheQueryThatHasWaitedLongest(t *testing.T) {
+	t.Parallel()
+	dbt := startDbt(t)
+	naming := func(query string) *sent {
+		return dbt.port.first(func(s *sent) bool { return s.waiting(t, dbt.started) == query })
+	}
+	dbt.send("MainThread", 10*ms, "select 1")
+	dbt.write()
+	naming("1 SELECT since 10ms")
+	dbt.answer("MainThread", 1100*ms, 1.09, "SELECT 1")
+	dbt.event("NodeExecuting", "Thread-1", 1110*ms)
+	dbt.send("Thread-2", 1120*ms, "insert into orders select 1")
+	dbt.send("Thread-1", 1130*ms, "create table customers as (select 1)")
+	dbt.write()
+	naming("2 INSERT since 1.12s")
+	dbt.answer("Thread-2", 2200*ms, 1.08, "INSERT 0 1")
+	dbt.write()
+	naming("3 CREATE since 1.13s")
+	dbt.answer("Thread-1", 3200*ms, 2.07, "SELECT 1")
+	dbt.write()
+	assert.Empty(t, dbt.firstWith(3).waiting(t, dbt.started), "every query is answered")
+	dbt.send("Thread-1", 3300*ms, "commit")
+	dbt.write()
+	naming("4 COMMIT since 3.3s")
+
+	assert.Empty(t, dbt.end().waiting(t, dbt.started))
+}
+
 // While the node runs, a query is in one send the worker took. The next send
 // after one the worker refused or did not answer has its queries again. The
 // last send has all of them, and a query has the same id in every send.

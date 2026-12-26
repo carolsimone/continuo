@@ -107,7 +107,7 @@ describe('TaskTime', () => {
         runtime="dbt"
       />,
     );
-    expect(container.textContent).toBe('57.300s so far · in Kubernetes start · 2 attempts');
+    expect(container.textContent).toBe('57.300s so far · 2 attempts · in Kubernetes start');
     expect(bar()).toHaveAccessibleName('continuo 3.010s; Kubernetes 12.290s so far; dbt 6.400s; warehouse 35.600s');
     expect(partsThatPulse()).toEqual(['Kubernetes 12.290s so far']);
   });

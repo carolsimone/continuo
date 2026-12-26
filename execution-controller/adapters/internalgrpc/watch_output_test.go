@@ -15,23 +15,27 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/internalgrpc"
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
+	"github.com/carolsimone/continuo/execution-controller/service/ports/portstest"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 )
 
-// watchRig is an internal port over the live output service, whose buffer
-// and attempt reader are the contract-held fakes, with one production
+// watchRig is an internal port over the live output service, whose buffer,
+// numbers and attempt reader are the contract-held fakes, with one production
 // attempt of worker w1, accepted at accepted.
 type watchRig struct {
 	client   executionv1.WorkerQueryClient
 	server   *internalgrpc.Server
 	buffer   *fakes.FakeLiveOutputBuffer
+	numbers  *fakes.FakeLiveNumbersStore
 	attempts *fakes.FakeAttemptWatchReader
 	live     *liveoutput.Service
 	taskID   uuid.UUID
@@ -42,13 +46,13 @@ var accepted = time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 
 func serveWatch(t *testing.T) watchRig {
 	t.Helper()
-	r := watchRig{buffer: fakes.NewFakeLiveOutputBuffer(1 << 20), attempts: fakes.NewFakeAttemptWatchReader(), taskID: uuid.New()}
+	r := watchRig{buffer: fakes.NewFakeLiveOutputBuffer(1 << 20), numbers: fakes.NewFakeLiveNumbersStore(), attempts: fakes.NewFakeAttemptWatchReader(), taskID: uuid.New()}
 	r.attempt = model.WatchedAttempt{ID: uuid.New(), TenantID: "acme", WorkerID: "w1", AcceptedAt: &accepted,
 		Status: pkgmodel.AttemptStatusRunning, WorkerUp: true}
 	r.attempts.Put(t, r.taskID, 0, r.attempt)
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r.live = liveoutput.New(liveoutput.Config{Poll: 20 * time.Millisecond, ReadWait: 10 * time.Millisecond, Drain: 100 * time.Millisecond},
-		r.buffer, r.attempts, quiet)
+		r.buffer, r.numbers, r.attempts, quiet)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	srv := internalgrpc.NewServer(lis, statuses{}, quiet, internalgrpc.WithLiveOutput(r.live))
@@ -195,4 +199,42 @@ func TestWatchOutput_ShutdownEndsAWatch(t *testing.T) {
 	assert.Less(t, time.Since(began), time.Second)
 	_, err = call.Recv()
 	assert.Error(t, err, "the watch ended with the port")
+}
+
+// A watch receives the attempt's live numbers as events of their own: its query list,
+// then the numbers that came with it, with what is missing left unset.
+func TestWatchOutput_SendsTheLiveNumbers(t *testing.T) {
+	r := serveWatch(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	example := portstest.LiveNumbersExample()
+	require.NoError(t, r.numbers.Keep(ctx, r.attempt.ID, example))
+	call, err := r.client.WatchOutput(ctx, &executionv1.WatchOutputRequest{TaskId: r.taskID.String()})
+	require.NoError(t, err)
+	got := recvUntil(t, call, func(e *executionv1.OutputEvent) bool { return e.GetNumbers() != nil })
+	require.GreaterOrEqual(t, len(got), 2)
+	assertSent(t, &executionv1.OutputEvent{Event: &executionv1.OutputEvent_Queries{Queries: &executionv1.QueryList{Queries: []*executionv1.ListedQuery{
+		{Position: 1, Kind: "SHOW", SentAfterMilliseconds: 1000, Milliseconds: 750, BeforeCodeStart: true},
+		{Position: 2, Kind: "CREATE", Table: "analytics.orders", SentAfterMilliseconds: 2000, Milliseconds: 1250, Rows: new(int64(0)), Failed: true},
+	}}}}, got[len(got)-2])
+	assertSent(t, &executionv1.OutputEvent{Event: &executionv1.OutputEvent_Numbers{Numbers: &executionv1.LiveNumbers{
+		At: timestamppb.New(example.At), Stage: "warehouse_time", MemoryBytes: new(int64(671088640)), MemoryPeakBytes: new(int64(734003200)),
+		CpuTimeMilliseconds: new(int64(70000)), RuntimeStartMilliseconds: new(int64(1250)), WarehouseTimeMilliseconds: new(int64(12000)), RuntimeWorkMilliseconds: new(int64(0)),
+		Waiting:     &executionv1.WaitingQuery{Position: 3, Kind: "INSERT", Milliseconds: 10000.25},
+		QueryTotals: []*executionv1.QueryTotals{{Kind: "SHOW", Count: 1, Milliseconds: 750}, {Kind: "CREATE", Count: 1, Milliseconds: 1250, Rows: new(int64(0))}},
+	}}}, got[len(got)-1])
+
+	bare := model.KeptNumbers{At: example.At.Add(time.Second), LiveNumbers: pkgmodel.LiveNumbers{Stage: pkgmodel.AttemptStageRuntime}}
+	require.NoError(t, r.numbers.Keep(ctx, r.attempt.ID, bare))
+	got = recvUntil(t, call, func(e *executionv1.OutputEvent) bool { return e.GetNumbers() != nil })
+	require.GreaterOrEqual(t, len(got), 2)
+	assertSent(t, &executionv1.OutputEvent{Event: &executionv1.OutputEvent_Queries{Queries: &executionv1.QueryList{}}}, got[len(got)-2])
+	assertSent(t, &executionv1.OutputEvent{Event: &executionv1.OutputEvent_Numbers{Numbers: &executionv1.LiveNumbers{
+		At: timestamppb.New(bare.At), Stage: "runtime"}}}, got[len(got)-1])
+}
+
+// assertSent requires got to be want.
+func assertSent(t *testing.T, want, got *executionv1.OutputEvent) {
+	t.Helper()
+	assert.True(t, proto.Equal(want, got), "want %v\ngot  %v", want, got)
 }

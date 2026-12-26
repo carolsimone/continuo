@@ -224,6 +224,8 @@ const (
 	EventNodeCodeStart = "continuo.node.code_start"
 	// EventQueryTotals — The queries of one kind that ended so far, added up, the ones with no query span included. Each kind has its own event, whose time is the time of the send. Missing: Until the attempt's first query ends, and when the queries are missing.
 	EventQueryTotals = "continuo.query.totals"
+	// EventQueryWaiting — The query that waits for its answer, with its kind and its place. Of several, the one that has waited longest. The event's time is when the query was sent. Missing: When no query waits, on the last send, and when the queries are missing. It is always missing on a Python node, because the Python runtime writes a query down when it ends.
+	EventQueryWaiting = "continuo.query.waiting"
 )
 
 // The metrics.

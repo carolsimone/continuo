@@ -101,6 +101,9 @@ type Stream interface {
 	// Output opens the Output call of one container of an attempt on the
 	// stream's connection (OutputSender.OpenOutput).
 	Output(ctx context.Context, attempt, container string, startedAt time.Time) (OutputCall, OutputOpened, error)
+	// Numbers opens the Numbers call of an attempt on the stream's connection
+	// (NumbersSender.OpenNumbers).
+	Numbers(ctx context.Context, attempt string) (call NumbersCall, refused string, err error)
 }
 
 // IdentityStore keeps the worker's key and certificate, so a restarted worker

@@ -7,15 +7,17 @@ import NodeDataContractPanel from './NodeDataContractPanel';
 import { useSingleNodeRun } from './useSingleNodeRun';
 import type { NodeOutage, NodeRun, NodeRunsResponse, NodeDetailFrom, NodesResponse } from './types';
 import { MEDIAN_RUNS, kindLabel, computeNodeStats, dormantTitle, formatDuration, formatRelative, formatTimeout } from './node-helpers';
-import { isTerminalStatus, latestAttempt, taskPillClass, taskStatusTitle } from './detail-page-helpers';
-import LiveOutputPanel from './live-output/LiveOutputPanel';
+import { isLiveAttempt, isTerminalStatus, latestAttempt, taskPillClass, taskStatusTitle } from './detail-page-helpers';
+import LiveOutputPanel, { type AttemptNumbers } from './live-output/LiveOutputPanel';
 import { attemptLogHref } from './attempt-log';
 import AttemptsRow from './attempt-stages/AttemptsRow';
+import { withLiveNumbers } from './attempt-stages/live-numbers';
+import StagesCard from './attempt-stages/StagesCard';
 import { SystemCells, SystemHeads } from './attempt-stages/SystemColumns';
 import SystemsLegend from './attempt-stages/SystemsLegend';
 import { TaskTime } from './attempt-stages/TimeCell';
-import { longestOf, runtimeName, sharedRuntimeName, splitTime } from './attempt-stages/stages';
-import { useOpenAttempts, type OpenAttempts } from './attempt-stages/useOpenAttempts';
+import { hasContinuoLeaseWait, longestOf, runtimeName, sharedRuntimeName, splitTime } from './attempt-stages/stages';
+import { useLiveQueryList, useOpenAttempts, type OpenAttempts, type OpenQueryLists } from './attempt-stages/useOpenAttempts';
 import ErrorCell from './ErrorCell';
 import LogLink from './LogLink';
 import NodeTypeIcon from './NodeTypeIcon';
@@ -100,6 +102,48 @@ function NodeRunRow({ run: r, longest, openAttempts }: { run: NodeRun; longest: 
   );
 }
 
+// watchedRun is the task whose attempt the page watches: the newest one with an attempt that
+// runs, as a newer task can wait for its turn to write the node, or else the newest one when
+// it has not ended.
+function watchedRun(runs: NodeRun[]): NodeRun | undefined {
+  const [newest] = runs;
+  return runs.find(({ attempts }) => {
+    const attempt = latestAttempt(attempts);
+    return attempt && isLiveAttempt(attempt);
+  }) ?? (newest && !isTerminalStatus(newest.task_status as RunStatus) ? newest : undefined);
+}
+
+// withNumbers is the node's history with what the pod of one attempt told last.
+function withNumbers(runs: NodeRun[], told: AttemptNumbers | null): NodeRun[] {
+  if (!told) return runs;
+  return runs.map(r => (r.task_id !== told.taskId ? r : {
+    ...r, attempts: r.attempts?.map(a => (a.attempt === told.attempt ? withLiveNumbers(a, told.numbers) : a)),
+  }));
+}
+
+// WatchedAttempt shows an attempt while it runs: where its time went so far and what it uses
+// now, above its live output. run is its task, and onNumbers gets what its pod tells.
+function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, openQueryList, onNumbers }: {
+  run: NodeRun;
+  openQueryList: (attempt: number) => OpenQueryLists;
+  onNumbers: (told: AttemptNumbers) => void;
+}) {
+  const running = attempts.find(a => a.attempt === attempt && isLiveAttempt(a));
+  return (
+    <div className="live-attempt">
+      {running && (
+        <StagesCard
+          attempt={running}
+          taskHasContinuoLeaseWait={hasContinuoLeaseWait(attempts)}
+          runtime={runtimeName(node_type)}
+          open={openQueryList(attempt)}
+        />
+      )}
+      <LiveOutputPanel key={`${task_id}/${attempt}`} taskId={task_id} attempt={attempt} onNumbers={onNumbers} />
+    </div>
+  );
+}
+
 const HISTORY_POLL_INTERVAL_MS = 5000;
 
 // The page's tabs, as the `tab` query parameter names them; History is the
@@ -129,6 +173,9 @@ export default function NodeDetailPage() {
   // reported, null when it has none.
   const [outage, setOutage] = useState<NodeOutage | null>(null);
   const openAttempts = useOpenAttempts();
+  const openLiveQueryList = useLiveQueryList();
+  // What the pod of the attempt the page watches told last, null until one told anything.
+  const [liveNumbers, setLiveNumbers] = useState<AttemptNumbers | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [operation, setOperation] = useState<NodeOperation>(initialOperation);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -334,7 +381,9 @@ export default function NodeDetailPage() {
     : undefined;
 
   const stats = computeNodeStats(runs);
-  const attemptsOfRuns = runs.map(r => r.attempts ?? []);
+  const history = withNumbers(runs, liveNumbers);
+  const watched = watchedRun(history);
+  const attemptsOfRuns = history.map(r => r.attempts ?? []);
   const longest = longestOf(attemptsOfRuns);
   const time = splitTime(attemptsOfRuns.flat());
   const runtime = sharedRuntimeName(runs.map(r => runtimeName(r.node_type)));
@@ -526,8 +575,8 @@ export default function NodeDetailPage() {
                 {stats.lastRunAt && <> {' · '}last {formatRelative(stats.lastRunAt)}</>}
               </div>
             </div>
-            {runs.length > 0 && !isTerminalStatus(runs[0].task_status as RunStatus) && (
-              <LiveOutputPanel key={`${runs[0].task_id}/${runs[0].attempt}`} taskId={runs[0].task_id} attempt={runs[0].attempt} />
+            {watched && (
+              <WatchedAttempt run={watched} openQueryList={openLiveQueryList} onNumbers={setLiveNumbers} />
             )}
             {runs.length === 0 ? (
               <p className="empty">No runs yet on this node.</p>
@@ -547,7 +596,7 @@ export default function NodeDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {runs.map(r => (
+                    {history.map(r => (
                       <NodeRunRow key={r.task_id} run={r} longest={longest} openAttempts={openAttempts} />
                     ))}
                   </tbody>

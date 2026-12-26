@@ -381,7 +381,7 @@ attributes:
 
   - name: db.operation.name
     to:
-      worker: [query, continuo.query.totals]
+      worker: [query, continuo.query.totals, continuo.query.waiting]
       tenant: [query]
     type: string
     values:
@@ -461,7 +461,7 @@ attributes:
 
   - name: continuo.query.position
     to:
-      worker: [query]
+      worker: [query, continuo.query.waiting]
       tenant: [query]
     type: int
     meaning: >-
@@ -562,7 +562,7 @@ attributes:
 
 # --------------------------------------------------------------------- events
 #
-# Both are on the runtime span, and only the worker gets them.
+# They are on the runtime span, and only the worker gets them.
 events:
   - name: continuo.node.code_start
     meaning: >-
@@ -578,6 +578,15 @@ events:
       span included. Each kind has its own event, whose time is the time of the
       send.
     missing: Until the attempt's first query ends, and when the queries are missing.
+
+  - name: continuo.query.waiting
+    meaning: >-
+      The query that waits for its answer, with its kind and its place. Of several,
+      the one that has waited longest. The event's time is when the query was sent.
+    missing: >-
+      When no query waits, on the last send, and when the queries are missing. It is
+      always missing on a Python node, because the Python runtime writes a query
+      down when it ends.
 
 # -------------------------------------------------------------------- metrics
 #

@@ -271,7 +271,9 @@ redis_access:
     commands: [get, set]
   - component: execution-controller
     # The live buffer of running attempts' output: a stream and a hash per
-    # attempt (adapters/redis.LiveOutputBuffer), written by one Lua script.
+    # attempt (adapters/redis.LiveOutputBuffer), written by one Lua script. The
+    # attempt's live numbers lie beside them, in a hash of their own under the
+    # same prefix (adapters/redis.LiveNumbersStore).
     # The log read relay (adapters/redis.LogReadRelay): the stream of the
     # reads of attempts' full logs every instance reads, and a stream per
     # read that carries the log's pieces to the instance that asked.

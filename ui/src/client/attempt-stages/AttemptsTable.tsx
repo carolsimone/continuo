@@ -8,7 +8,7 @@ import type { DependentsCheck, TaskAttempt } from '../types';
 import StagesCard from './StagesCard';
 import { SystemCells, SystemHeads } from './SystemColumns';
 import { AttemptTime } from './TimeCell';
-import { longestOf, type RuntimeName } from './stages';
+import { hasContinuoLeaseWait, longestOf, type RuntimeName } from './stages';
 import type { OpenTask } from './useOpenAttempts';
 
 const COLUMNS = 9;
@@ -24,8 +24,6 @@ export default function AttemptsTable({ attempts, runtime, open, liveOutput }: {
   open: OpenTask;
   liveOutput: boolean;
 }) {
-  // Only a task's first attempt can have a continuo lease wait, and a test's has none.
-  const hasContinuoLeaseWait = attempts.some(a => a.telemetry?.stages.some(s => s.stage === 'continuo_lease_wait'));
   const longest = longestOf(attempts.map(a => [a]));
   return (
     <table className="nodes-table run-attempts__table">
@@ -68,7 +66,7 @@ export default function AttemptsTable({ attempts, runtime, open, liveOutput }: {
               {isOpen && (
                 <tr className="nodes-row--static">
                   <td colSpan={COLUMNS}>
-                    <StagesCard attempt={a} taskHasContinuoLeaseWait={hasContinuoLeaseWait} runtime={runtime} open={open} />
+                    <StagesCard attempt={a} taskHasContinuoLeaseWait={hasContinuoLeaseWait(attempts)} runtime={runtime} open={open} />
                   </td>
                 </tr>
               )}

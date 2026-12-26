@@ -591,8 +591,8 @@ func telemetryFromProto(t *workerv1.AttemptTelemetry) domain.Telemetry {
 		CodeStartedAt: timeFromProto(t.GetCodeStartedAt()), RuntimeExitedAt: timeFromProto(t.GetRuntimeExitedAt())}
 }
 
-// nodeTelemetryFromProto is what the exit record says the rest of an attempt's
-// node telemetry adds up to, nil when it tells nothing of it.
+// nodeTelemetryFromProto is what the worker says an attempt's node telemetry adds up
+// to, nil when it tells nothing of it.
 func nodeTelemetryFromProto(t *workerv1.NodeTelemetry) *pkgmodel.NodeTelemetry {
 	if proto.Size(t) == 0 {
 		return nil

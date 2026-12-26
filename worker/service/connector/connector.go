@@ -785,6 +785,16 @@ func (c *Connector) OpenOutput(ctx context.Context, attemptID, container string,
 	return stream.Output(ctx, attemptID, container, startedAt)
 }
 
+// OpenNumbers opens the Numbers call of an attempt on the open connection; with
+// none open it fails, to be tried again.
+func (c *Connector) OpenNumbers(ctx context.Context, attemptID string) (ports.NumbersCall, string, error) {
+	stream, err := c.open()
+	if err != nil {
+		return nil, "", err
+	}
+	return stream.Numbers(ctx, attemptID)
+}
+
 // open returns the open control stream, whose connection carries the file
 // streams.
 func (c *Connector) open() (ports.Stream, error) {

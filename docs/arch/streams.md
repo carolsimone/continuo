@@ -89,7 +89,8 @@ streams, the dead-letter streams (`continuo:consumer.dead_letter:v1`,
 cache (`continuo:llmcache:<hash>`) and execution-controller's live buffer of
 the running attempts' output (`continuo:attempt-output:{<attempt>}`, a stream
 of plain entries, read with `XREAD` by no consumer group, and its hash
-`…:held`, see `components/execution-controller.md`, "Live buffer") and its
+`…:held`, see `components/execution-controller.md`, "Live buffer"), the hash
+of their live numbers beside it (`…:numbers`, see "Live numbers" there) and its
 log read relay (`continuo:log-read:requests` and `continuo:log-read:{<read>}`,
 plain streams read with `XREAD` by no consumer group, see
 `components/execution-controller.md`, "Log read relay").

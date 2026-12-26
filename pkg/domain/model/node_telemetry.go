@@ -2,11 +2,12 @@ package model
 
 import "time"
 
-// NodeTelemetry is what the node telemetry of an attempt that ended adds up to:
-// what its main container used, how the time of its runtime splits up, and its
-// queries. A number that is missing is nil. With no RuntimeStart, WarehouseTime
-// and RuntimeWork there is no breakdown of the attempt, and then there are no
-// totals and no queries either. The times are whole microseconds.
+// NodeTelemetry is what the node telemetry of an attempt adds up to, so far while
+// its pod runs (LiveNumbers) and as a whole once it ended: what its main container
+// used, how the time of its runtime splits up, and its queries. A number that is
+// missing is nil. With no RuntimeStart, WarehouseTime and RuntimeWork there is no
+// breakdown of the attempt, and then there are no totals and no queries either.
+// The times are whole microseconds.
 type NodeTelemetry struct {
 	// CPUTime and MemoryPeakBytes are the CPU time and the most memory the main
 	// container used, mask's own processes included.
@@ -27,6 +28,34 @@ type NodeTelemetry struct {
 
 // HasBreakdown reports whether t tells how the time of the runtime splits up.
 func (t NodeTelemetry) HasBreakdown() bool { return t.RuntimeStart != nil && t.WarehouseTime != nil }
+
+// LiveNumbers are the numbers of an attempt whose pod runs, as the pod told them
+// last.
+type LiveNumbers struct {
+	// Stage is the stage the attempt is in. It is AttemptStageRuntime while the pod
+	// does not tell what the node's runtime does.
+	Stage AttemptStage
+	// MemoryBytes is the memory the main container uses now, nil when it was not
+	// measured.
+	MemoryBytes *int64
+	// Waiting is the query that has waited longest for its answer, nil when none
+	// waits or the runtime does not tell.
+	Waiting *WaitingQuery
+	// SoFar is what the attempt's node telemetry adds up to so far.
+	SoFar NodeTelemetry
+	// SameQueries says that the query list is the one of the numbers told before
+	// these, and that SoFar leaves it out.
+	SameQueries bool
+}
+
+// WaitingQuery is a query whose answer has not come yet.
+type WaitingQuery struct {
+	// Position and Kind are as in ListedQuery.
+	Position int64
+	Kind     string
+	// Time is how long the query has waited.
+	Time time.Duration
+}
 
 // QueryTotals are all the queries of one kind, added up.
 type QueryTotals struct {
