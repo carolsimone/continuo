@@ -78,6 +78,13 @@ func startWork(t testing.TB, extra ...workergrpc.Option) (*harness, wakeSignal, 
 	return h, signal, logs
 }
 
+// taskReady and dispatched are the two moments run-controller stamped on every
+// attempt assignToWorker stores.
+var (
+	taskReady  = time.Date(2026, 12, 26, 8, 0, 0, 123456000, time.UTC)
+	dispatched = time.Date(2026, 12, 26, 8, 0, 3, 500000000, time.UTC)
+)
+
 // assignToWorker stores an attempt of tenant default handed to its worker, with
 // its unnumbered Run intent.
 func assignToWorker(t testing.TB, db *sqlx.DB) *model.Deployment {
@@ -92,7 +99,8 @@ func assignToWorkerOf(t testing.TB, db *sqlx.DB, tenant string) *model.Deploymen
 	repo := postgres.NewDeploymentsRepository(db, slog.Default())
 	d := model.NewDeployment(command.DeployTask{TenantID: tenant, TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
-		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1"}, nil, time.Now())
+		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1",
+		ReleaseID: "rel-9f2c4e71", TaskReadyAt: &taskReady, DispatchedAt: &dispatched}, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, d))
 	require.NoError(t, d.Reserve())
 	require.NoError(t, d.AssignToWorker("worker", time.Now().Add(15*time.Minute)))
@@ -274,6 +282,7 @@ func TestALateBindingSeedLoadIsAnsweredStoredWhileItsReportWaitsForTheDrop(t *te
 	signal.ch <- struct{}{}
 	dropRun := recvIntent(t, stream).GetRun()
 	require.NotNil(t, dropRun, "the drop's Run goes to the seed load's worker")
+	assert.Nil(t, dropRun.GetTaskAttempt(), "a dependents drop is no attempt of a task")
 	var dropFor string
 	require.NoError(t, h.db.Get(&dropFor, `SELECT job_params->>'drop_for' FROM deployments WHERE id = $1`, dropRun.GetAttempt()))
 	assert.Equal(t, seed.ID().String(), dropFor)
@@ -299,6 +308,11 @@ func TestTheWorkerGetsItsRunAndItsReportsSettleTheAttempt(t *testing.T) {
 	assert.Equal(t, d.JobName(), run.GetRecipe().GetJob().GetName())
 	assert.Equal(t, "dbt-job", run.GetRecipe().GetContainers()[0].GetName())
 	assert.WithinDuration(t, *d.StartBy(), run.GetStartBy().AsTime(), time.Millisecond)
+	names := &workerv1.TaskAttempt{Tenant: "default", Project: "sales", Schema: "analytics", Table: "fct_orders",
+		Schedule: "daily", Run: d.Command().RunID, Task: d.Command().TaskID, Number: 0, Release: "rel-9f2c4e71",
+		TaskReadyAt: timestamppb.New(taskReady), DispatchedAt: timestamppb.New(dispatched)}
+	assert.Truef(t, proto.Equal(names, run.GetTaskAttempt()),
+		"the Run names the attempt and the two moments only run-controller stamps: want %v, got %v", names, run.GetTaskAttempt())
 
 	require.NoError(t, stream.Send(progress(d.ID().String(), 1, 1)))
 	require.NoError(t, stream.Send(exit(d.ID().String(), "sha256:one", 0)))

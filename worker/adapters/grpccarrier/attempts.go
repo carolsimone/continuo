@@ -194,7 +194,8 @@ func (b *fetchBody) Close() error {
 func intentFromProto(in *workerv1.Intent) *protocol.Intent {
 	out := &protocol.Intent{Number: in.GetNumber(), Epoch: in.GetEpoch()}
 	if r := in.GetRun(); r != nil && r.GetAttempt() != "" && r.GetRecipe() != nil {
-		out.Run = &protocol.Run{Attempt: r.GetAttempt(), StartBy: r.GetStartBy().AsTime(), Recipe: recipepb.FromProto(r.GetRecipe())}
+		out.Run = &protocol.Run{Attempt: r.GetAttempt(), StartBy: r.GetStartBy().AsTime(), Recipe: recipepb.FromProto(r.GetRecipe()),
+			TaskAttempt: taskAttemptFromProto(r.GetTaskAttempt())}
 	}
 	if s := in.GetStop(); s != nil && s.GetAttempt() != "" {
 		out.Stop = &protocol.Stop{Attempt: s.GetAttempt()}
@@ -209,6 +210,17 @@ func intentFromProto(in *workerv1.Intent) *protocol.Intent {
 		}
 	}
 	return out
+}
+
+// taskAttemptFromProto is the attempt of a task a Run names, nil when it names
+// none.
+func taskAttemptFromProto(a *workerv1.TaskAttempt) *protocol.TaskAttempt {
+	if a == nil {
+		return nil
+	}
+	return &protocol.TaskAttempt{Tenant: a.GetTenant(), Project: a.GetProject(), Schema: a.GetSchema(), Table: a.GetTable(),
+		Schedule: a.GetSchedule(), Run: a.GetRun(), Task: a.GetTask(), Number: a.GetNumber(), Release: a.GetRelease(),
+		TaskReadyAt: timeOf(a.GetTaskReadyAt()), DispatchedAt: timeOf(a.GetDispatchedAt())}
 }
 
 func progressToProto(p protocol.Progress) *workerv1.Progress {

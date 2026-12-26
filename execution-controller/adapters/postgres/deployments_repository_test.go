@@ -26,7 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func setupPostgres(t *testing.T) (*sqlx.DB, func()) {
+func setupPostgres(t testing.TB) (*sqlx.DB, func()) {
 	return ectest.SetupPostgres(t)
 }
 

@@ -155,15 +155,17 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 // protocol 17 starts no telemetry process and tells nothing from inside the
 // pod, so no attempt would have a breakdown, CPU time or memory peak, and one of
 // protocol 18 sends no live numbers, so a running attempt's page would show
-// none. All eighteen are refused, naming the version to upgrade to.
+// none, and one of protocol 19 reads no attempt of a task from a Run, so the
+// attempt's node telemetry could name neither its release nor its first two
+// moments. All nineteen are refused, naming the version to upgrade to.
 func TestAWorkerOfAnOlderProtocolIsRefused(t *testing.T) {
-	require.Equal(t, uint32(19), workerprotocol.ProtocolVersion)
+	require.Equal(t, uint32(20), workerprotocol.ProtocolVersion)
 	j := workerconn.NewJudge("0.27.3", workerprotocol.ProtocolVersion)
 	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
 	// The release before is one execution-controller takes a worker of, so only the
 	// protocol refuses it.
 	worker := workerconn.Hello{WorkerID: "worker", Version: "0.26.0"}
-	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18} {
+	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19} {
 		worker.ProtocolVersions = []uint32{older}
 		refusal := j.Hello(id, worker)
 		require.NotNil(t, refusal, "protocol %d", older)

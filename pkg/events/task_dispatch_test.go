@@ -29,6 +29,7 @@ var taskDispatchFixtures = []string{
 	"testdata/task_dispatch_v1_dependents_check.json",
 	"testdata/task_dispatch_v1_overrides_full_refresh_setting.json",
 	"testdata/task_dispatch_v1_image_digest.json",
+	"testdata/task_dispatch_v1_node_telemetry.json",
 }
 
 func loadTaskDispatchFixture(t *testing.T, path string) taskDispatchFixture {
@@ -171,4 +172,30 @@ func TestTaskDispatch_DecodesTheOverrideOfTheFullRefreshSetting(t *testing.T) {
 	_, plain, err := events.DecodeTaskDispatch(fixtureFields(t, loadTaskDispatchFixture(t, "testdata/task_dispatch_v1_dependents_check.json").Fields))
 	require.NoError(t, err)
 	assert.False(t, plain.OverridesFullRefreshSetting)
+}
+
+// A dispatch names the release and the two moments only run-controller stamps,
+// in UTC; one that has none of them, such as one an older run-controller
+// wrote, leaves each out.
+func TestTaskDispatch_CarriesTheReleaseAndTheTwoMoments(t *testing.T) {
+	_, p, err := events.DecodeTaskDispatch(fixtureFields(t, loadTaskDispatchFixture(t, "testdata/task_dispatch_v1_node_telemetry.json").Fields))
+	require.NoError(t, err)
+	ready, dispatched := time.Date(2026, 10, 20, 23, 1, 49, 871204000, time.UTC), time.Date(2026, 10, 20, 23, 1, 52, 398000, time.UTC)
+	assert.Equal(t, "rel-9f2c4e71", p.ReleaseID)
+	assert.Equal(t, &ready, p.TaskReadyAt)
+	assert.Equal(t, &dispatched, p.DispatchedAt)
+
+	berlin := time.FixedZone("CEST", 2*60*60)
+	readyThere, dispatchedThere := ready.In(berlin), dispatched.In(berlin)
+	fields, err := events.TaskDispatchFields("e", "default", "run-controller", dispatched, events.TaskDispatch{
+		RunID: p.RunID, TaskID: p.TaskID, TaskReadyAt: &readyThere, DispatchedAt: &dispatchedThere})
+	require.NoError(t, err)
+	assert.Contains(t, fields["payload"], `"task_ready_at":"2026-10-20T23:01:49.871204Z"`)
+	assert.Contains(t, fields["payload"], `"dispatched_at":"2026-10-20T23:01:52.000398Z"`)
+
+	raw, err := json.Marshal(events.TaskDispatch{RunID: p.RunID, TaskID: p.TaskID})
+	require.NoError(t, err)
+	for _, field := range []string{"release_id", "task_ready_at", "dispatched_at"} {
+		assert.NotContains(t, string(raw), field)
+	}
 }

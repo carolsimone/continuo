@@ -1434,12 +1434,14 @@ travels as separate stream fields (`event_id`, `tenant_id`, `occurred_at`,
 task_id, attempt, known_status, schedule_name, node_key, project_name,
 schema_name, table_name, node_type, operation, image_tag, image_digest, secret_ref,
 job_name, timeout_seconds, content_hash, plan_reason, dependents_check,
-overrides_full_refresh_setting}` (`pkg/events.TaskDispatch`, pinned by
+overrides_full_refresh_setting, release_id, task_ready_at, dispatched_at}`
+(`pkg/events.TaskDispatch`, pinned by
 `pkg/events/testdata/task_dispatch_v1.json`, for a seed's load with its
 dependents check by `task_dispatch_v1_dependents_check.json`, for a load
 that overrides the seed's full refresh setting by
-`task_dispatch_v1_overrides_full_refresh_setting.json`, and for a node whose
-image has a digest by `task_dispatch_v1_image_digest.json`).
+`task_dispatch_v1_overrides_full_refresh_setting.json`, for a node whose
+image has a digest by `task_dispatch_v1_image_digest.json`, and for a task whose
+dispatch tells when it was ready by `task_dispatch_v1_node_telemetry.json`).
 `image_digest` is
 the node's in the run's release, omitted when the release named none:
 execution-controller then runs the image by digest instead of by `image_tag`.
@@ -1467,6 +1469,14 @@ Every
 dispatch of a task, retries, lease grants and questions included, carries the
 same `operation`, `plan_reason`, `dependents_check` and
 `overrides_full_refresh_setting`.
+`release_id` is the release the run runs on, `task_ready_at` when the attempt's
+task was ready to be dispatched and `dispatched_at` when the attempt was
+dispatched, both on `run-controller`'s clock and in UTC: execution-controller
+hands them to the worker in the attempt's Run intent, for the attempt's node
+telemetry, and decides nothing from them.
+`task_ready_at` is omitted when the attempt has no continuo lease wait: on a task that
+takes no write lease, such as a test, and on every attempt after a task's first.
+A question about an attempt repeats the three as the first dispatch told them.
 `attempt` is 0-based and
 `run-controller`'s numbering; `known_status` is `run-controller`'s view of the attempt, a value of
 the `attempt_status` vocabulary — `dispatched` until execution-controller

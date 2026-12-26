@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
@@ -39,6 +40,25 @@ func TestDeployTaskDTORoundTrip(t *testing.T) {
 	if string(out) != goldenDeployTask {
 		t.Fatalf("bytes changed:\n got %s\nwant %s", out, goldenDeployTask)
 	}
+}
+
+// The release and the two moments of the dispatch are stored with the command,
+// so the attempt's Run names them however long the attempt waited for Job
+// capacity.
+func TestDeployTaskDTO_KeepsTheReleaseAndTheTwoMoments(t *testing.T) {
+	const golden = `{"task_id":"t","run_id":"s","schedule_name":"sn","project_name":"svc","schema_name":"sch","table_name":"tbl","job_name":"j","node_type":"dbt-model","image_tag":"v1","attempt":0,"operation":"run","release_id":"rel-9f2c4e71","task_ready_at":"2026-12-26T08:00:00.123456Z","dispatched_at":"2026-12-26T08:00:03.5Z"}`
+	var dto DeployTaskDTO
+	require.NoError(t, json.Unmarshal([]byte(golden), &dto))
+
+	cmd := dto.ToDomain()
+
+	ready, dispatched := time.Date(2026, 12, 26, 8, 0, 0, 123456000, time.UTC), time.Date(2026, 12, 26, 8, 0, 3, 500000000, time.UTC)
+	assert.Equal(t, "rel-9f2c4e71", cmd.ReleaseID)
+	assert.Equal(t, &ready, cmd.TaskReadyAt)
+	assert.Equal(t, &dispatched, cmd.DispatchedAt)
+	out, err := json.Marshal(DeployTaskFromDomain(cmd))
+	require.NoError(t, err)
+	assert.Equal(t, golden, string(out))
 }
 
 // A stored job_params that holds a "mode" key still decodes, and the mode is

@@ -30,5 +30,6 @@ func ParseTaskDispatch(msg goredis.XMessage) (events.TaskDispatch, error) {
 		NodeType: p.NodeType, Operation: p.Operation, ImageTag: p.ImageTag, ImageDigest: p.ImageDigest, SecretRef: p.SecretRef,
 		JobName: p.JobName, TimeoutSeconds: p.TimeoutSeconds, ContentHash: p.ContentHash,
 		DependentsCheck: p.DependentsCheck.ToDomain(), OverridesFullRefreshSetting: p.OverridesFullRefreshSetting,
+		ReleaseID: p.ReleaseID, TaskReadyAt: p.TaskReadyAt, DispatchedAt: p.DispatchedAt,
 	}, nil
 }

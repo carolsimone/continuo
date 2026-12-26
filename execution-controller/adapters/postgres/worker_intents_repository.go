@@ -11,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/serialization"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/outbox"
@@ -246,6 +247,8 @@ func NewWorkerIntentSender(db *sqlx.DB) ports.WorkerIntentSender {
 // no start-by time and no recipe, and a StopRun names a run and its attempts
 // instead of one deployment. Mode, JobName, TaskID and AttemptNumber are the
 // intent's deployment's, which name the Job a Claim's worker may adopt.
+// TaskParams are the job_params of the attempt of a task a Run runs, NULL on
+// every other intent.
 type intentRow struct {
 	Number        int64          `db:"number"`
 	Kind          string         `db:"kind"`
@@ -258,6 +261,7 @@ type intentRow struct {
 	JobName       sql.NullString `db:"job_name"`
 	TaskID        sql.NullString `db:"task_id"`
 	AttemptNumber sql.NullInt64  `db:"attempt"`
+	TaskParams    []byte         `db:"task_params"`
 }
 
 // awaitingSQL lists, as SQL literals, the statuses of an attempt that still
@@ -315,7 +319,8 @@ func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string,
 	var rows []intentRow
 	if err := tx.SelectContext(ctx, &rows, `
 		SELECT i.number, i.kind, i.deployment_id, i.start_by, i.recipe, i.run_id, i.attempts::text[] AS attempts,
-		       d.mode, d.job_name, d.job_params->>'task_id' AS task_id, d.attempt
+		       d.mode, d.job_name, d.job_params->>'task_id' AS task_id, d.attempt,
+		       CASE WHEN i.kind = '`+workerconn.IntentKindRun+`' AND d.mode = '`+string(model.ModeProduction)+`' THEN d.job_params END AS task_params
 		FROM worker_intents i
 		LEFT JOIN deployments d ON d.id = i.deployment_id
 		WHERE i.tenant_id = $1 AND i.worker_id = $2 AND i.number > $3 AND i.withdrawn_at IS NULL
@@ -348,10 +353,28 @@ func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string,
 				return nil, fmt.Errorf("intent %d of worker %s/%s: %w", row.Number, l.TenantID, l.WorkerID, err)
 			}
 			in.StartBy, in.Recipe = row.StartBy.Time, rec
+			if in.TaskAttempt, err = taskAttemptOf(l.TenantID, row.TaskParams); err != nil {
+				return nil, fmt.Errorf("intent %d of worker %s/%s: %w", row.Number, l.TenantID, l.WorkerID, err)
+			}
 		}
 		out = append(out, in)
 	}
 	return out, nil
+}
+
+// taskAttemptOf names the attempt of a task whose job_params params holds, of
+// tenantID; nil when params is NULL, on the Run of any other Job.
+func taskAttemptOf(tenantID string, params []byte) (*workerconn.TaskAttempt, error) {
+	if params == nil {
+		return nil, nil
+	}
+	var dto serialization.DeployTaskDTO
+	if err := json.Unmarshal(params, &dto); err != nil {
+		return nil, fmt.Errorf("read the attempt its job_params name: %w", err)
+	}
+	cmd := dto.ToDomain()
+	cmd.TenantID = tenantID
+	return model.TaskAttemptOf(cmd), nil
 }
 
 // IntentNotifier notifies WorkerIntentsChannel, naming the worker

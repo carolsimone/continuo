@@ -1116,11 +1116,14 @@ The row stores the tenant of its run beside the payload, which is the bare `pkg/
 - `dependents_check` — the check a seed's pod runs before a load that creates its table again, omitted on every other task: `mode` (`check`), `engine_family` (`schema_bound` or `late_binding`), `relation` (the seed's `<schema>.<table>`), `allowed` (the relations of the views the run rebuilds after the load) and `acknowledged` (the objects an operator named), each list `[]` when empty, never `null`.
   Every dispatch of the task carries the spec its row stores (`run.DispatchSpec`)
 - `overrides_full_refresh_setting` — `true` on the load of a seed whose `+full_refresh: false` an operator's full refresh overrides for the run (`tasks.overrides_full_refresh_setting`, part of `run.DispatchSpec`), omitted when false; execution-controller then makes dbt drop and create the seed's table
+- `release_id` — the release the run runs on (`runs.release_id`)
+- `task_ready_at` — when the attempt's task was ready to be dispatched (`attempt_telemetry.task_ready_at`), omitted when the attempt has no continuo lease wait
+- `dispatched_at` — when the attempt was dispatched (`task_attempts.dispatched_at`); this, `task_ready_at` and `release_id` reach the worker in the attempt's Run intent, for its node telemetry, and a question repeats the stored ones
 - `job_name` — the attempt's Kubernetes Job name (`domain.ComputeJobName`: the task's name for attempt 0, with `-r<attempt>` for a later attempt)
 - `timeout_seconds` — how long the attempt's container may run once its Job has started its pod: the node's declared timeout in the run's release, else `TASK_TIMEOUT_SECONDS`
 
 No retry budget travels: `run-controller` decides every retry.
-The wire shape is pinned by `pkg/events/testdata/task_dispatch_v1.json`, a seed's load with its dependents check by `task_dispatch_v1_dependents_check.json`, and a load that overrides the seed's full refresh setting by `task_dispatch_v1_overrides_full_refresh_setting.json`.
+The wire shape is pinned by `pkg/events/testdata/task_dispatch_v1.json`, a seed's load with its dependents check by `task_dispatch_v1_dependents_check.json`, a load that overrides the seed's full refresh setting by `task_dispatch_v1_overrides_full_refresh_setting.json`, and a dispatch that tells when its task was ready by `task_dispatch_v1_node_telemetry.json`.
 
 #### `run.cancelled:v1`
 
@@ -1321,9 +1324,9 @@ Two passes at once cost at most a repeated question or cancel, which execution-c
 It lists exactly the attempts `LockQuestion` can lock, so an attempt that could never be asked about cannot hold the head of the order.
 For each attempt:
 
-1. `LockQuestion` locks the attempt row (`FOR UPDATE SKIP LOCKED`), re-checks that it is still open, due and of an active run, and reads its task, its run, its node in the run's release and its stored timeout.
+1. `LockQuestion` locks the attempt row (`FOR UPDATE SKIP LOCKED`), re-checks that it is still open, due and of an active run, and reads its task, its run with its release, its node in that release, its stored timeout and the moments its task was ready (`attempt_telemetry`) and it was dispatched.
    An attempt another transaction holds, or that no longer qualifies, is skipped.
-2. `Question.Dispatch` builds the attempt's `TaskDispatched` again — the same attempt, Job name, node and timeout, the stored one (an attempt that stores none takes its node's, else `TASK_TIMEOUT_SECONDS`) — with `known_status` the attempt's status as `run-controller` knows it, and the window before the next question.
+2. `Question.Dispatch` builds the attempt's `TaskDispatched` again — the same attempt, Job name, node, release, two moments and timeout, the stored one (an attempt that stores none takes its node's, else `TASK_TIMEOUT_SECONDS`) — with `known_status` the attempt's status as `run-controller` knows it, and the window before the next question.
 3. `MarkQuestioned` adds one to `checks_sent` and moves `next_check_at` that window past the question's time on `run-controller`'s clock, and the dispatch is appended to `run_controller_outbox`; the pass logs `Asked about a quiet attempt`.
 
 The windows (`run.NextCheckAfter`):

@@ -10,6 +10,8 @@
 package serialization
 
 import (
+	"time"
+
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 )
@@ -43,6 +45,12 @@ type DeployTaskDTO struct {
 	// SeedLoadMacro is stored so a Job created or adopted after a restart
 	// loads the seed as the dispatch was accepted.
 	SeedLoadMacro bool `json:"seed_load_macro,omitempty"`
+	// ReleaseID, TaskReadyAt and DispatchedAt are stored so the attempt's Run,
+	// sent only once the attempt has Job capacity and again after a reconnect,
+	// names them.
+	ReleaseID    string     `json:"release_id,omitempty"`
+	TaskReadyAt  *time.Time `json:"task_ready_at,omitempty"`
+	DispatchedAt *time.Time `json:"dispatched_at,omitempty"`
 }
 
 // DeployTaskFromDomain maps a domain command to its DTO.
@@ -67,6 +75,10 @@ func DeployTaskFromDomain(c command.DeployTask) DeployTaskDTO {
 
 		OverridesFullRefreshSetting: c.OverridesFullRefreshSetting,
 		SeedLoadMacro:               c.SeedLoadMacro,
+
+		ReleaseID:    c.ReleaseID,
+		TaskReadyAt:  c.TaskReadyAt,
+		DispatchedAt: c.DispatchedAt,
 	}
 }
 
@@ -92,6 +104,10 @@ func (d DeployTaskDTO) ToDomain() command.DeployTask {
 
 		OverridesFullRefreshSetting: d.OverridesFullRefreshSetting,
 		SeedLoadMacro:               d.SeedLoadMacro,
+
+		ReleaseID:    d.ReleaseID,
+		TaskReadyAt:  d.TaskReadyAt,
+		DispatchedAt: d.DispatchedAt,
 	}
 }
 

@@ -349,6 +349,28 @@ func TestOutboxPublisher_RendersTheNodesImageDigest(t *testing.T) {
 	assert.Empty(t, byTag.ImageDigest)
 }
 
+// A dispatch names the run's release, when its task was ready and when it was
+// dispatched; a task that takes no lease tells no task ready.
+func TestOutboxPublisher_RendersTheReleaseAndTheTwoMoments(t *testing.T) {
+	ready := time.Date(2026, 12, 26, 8, 0, 0, 123456000, time.UTC)
+	dispatched := ready.Add(3 * time.Second)
+	payloadOf := func(readyAt *time.Time) string {
+		entry, skip, err := postgres.TranslateRunEventForTest(run.TaskDispatched{ID: uuid.New(), TenantID: "default", TaskID: uuid.New(),
+			Node: topology.Node{Key: "analytics.orders"}, ReleaseID: "rel-1", TaskReadyAt: readyAt, DispatchedAt: dispatched}, uuid.Nil)
+		require.NoError(t, err)
+		require.False(t, skip)
+		_, wire, err := pkgoutbox.UnwrapTenant(entry.Payload)
+		require.NoError(t, err)
+		return string(wire)
+	}
+
+	leased := payloadOf(&ready)
+	assert.Contains(t, leased, `"release_id":"rel-1"`)
+	assert.Contains(t, leased, `"task_ready_at":"2026-12-26T08:00:00.123456Z"`)
+	assert.Contains(t, leased, `"dispatched_at":"2026-12-26T08:00:03.123456Z"`)
+	assert.NotContains(t, payloadOf(nil), "task_ready_at")
+}
+
 // A dispatch carries the task's plan reason and dependents check on the wire, in
 // the shape execution-controller reads; a refused task maps to no row.
 func TestOutboxPublisher_RendersPlanReasonAndDependentsCheck(t *testing.T) {

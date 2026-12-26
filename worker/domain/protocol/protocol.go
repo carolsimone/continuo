@@ -90,11 +90,35 @@ type Intent struct {
 }
 
 // Run asks the worker to run attempt Attempt with Recipe, creating its Job no
-// later than StartBy.
+// later than StartBy. TaskAttempt names the attempt of a task the Job runs, nil
+// when it runs none: a release check's, a schema Job's or a dependents drop's.
 type Run struct {
-	Attempt string
-	StartBy time.Time
-	Recipe  recipe.Recipe
+	Attempt     string
+	StartBy     time.Time
+	Recipe      recipe.Recipe
+	TaskAttempt *TaskAttempt
+}
+
+// TaskAttempt names one attempt of a task as the tenant knows it, for the
+// attempt's node telemetry: its node, by project, schema and table, the schedule
+// of its run, its run and task, its number among the attempts of the task (from
+// 0) and the release the run runs on. TaskReadyAt and DispatchedAt are the two
+// moments only run-controller stamps, on its own clock: when the task
+// was ready to be dispatched, the zero time on an attempt with no continuo lease wait,
+// and when the attempt was dispatched. A dispatch that told no release or moment
+// leaves it empty.
+type TaskAttempt struct {
+	Tenant       string
+	Project      string
+	Schema       string
+	Table        string
+	Schedule     string
+	Run          string
+	Task         string
+	Number       int32
+	Release      string
+	TaskReadyAt  time.Time
+	DispatchedAt time.Time
 }
 
 // Stop asks the worker to end attempt Attempt: to delete its Job with its

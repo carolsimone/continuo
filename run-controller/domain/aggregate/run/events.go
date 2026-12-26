@@ -76,7 +76,9 @@ func (e RunCancelled) RunID() uuid.UUID { return e.ID }
 // chose it, a seed's dependents check and whether its load overrides the
 // seed's full refresh setting. Every dispatch of a task carries the spec
 // its row stores. TenantID is the tenant of the run, which the event's outbox
-// row stores. No retry budget travels: run-controller decides every retry.
+// row stores. ReleaseID, TaskReadyAt and DispatchedAt are for the attempt's
+// node telemetry, the same on every dispatch of the attempt. No retry budget
+// travels: run-controller decides every retry.
 type TaskDispatched struct {
 	ID           uuid.UUID
 	TenantID     string
@@ -95,6 +97,13 @@ type TaskDispatched struct {
 	// OverridesFullRefreshSetting is true when the seed's load overrides its
 	// +full_refresh: false; false on every other task.
 	OverridesFullRefreshSetting bool
+	// ReleaseID is the release the run runs on.
+	ReleaseID string
+	// TaskReadyAt is when the attempt's task was ready to be dispatched, nil
+	// when the attempt has no continuo lease wait (AttemptTelemetry.TaskReadyAt).
+	TaskReadyAt *time.Time
+	// DispatchedAt is when the attempt was dispatched (Attempt.DispatchedAt).
+	DispatchedAt time.Time
 }
 
 func (TaskDispatched) runDomainEvent()    {}

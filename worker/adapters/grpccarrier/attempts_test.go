@@ -83,6 +83,7 @@ func (f *fakeEC) Fetch(req *workerv1.FetchRequest, s workerv1.WorkerConnection_F
 func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	f := startFakeEC(t)
 	startBy := time.Date(2026, 12, 6, 10, 17, 1, 0, time.UTC)
+	ready, dispatched := startBy.Add(-15*time.Minute), startBy.Add(-14*time.Minute)
 	r := recipe.Recipe{Version: 2, Scratch: []string{"parse-cache"}, Job: recipe.Job{Name: "job-1", Kind: "task", Project: "sales",
 		Labels: map[string]string{"app": "dbt-job"}, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},
 		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Command: []string{"dbt", "run"},
@@ -97,6 +98,8 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 					Env:    []*workerv1.EnvVar{{Name: "TASK_ID", Value: "t"}},
 					Roles:  []*workerv1.RecipeRole{{Name: "api_secret", Secret: "continuo-api-fx"}, {Name: "warehouse"}},
 					Mounts: []*workerv1.Mount{{Scratch: "parse-cache", Path: "/project/target", ReadOnly: true}}, Profile: "base"}}},
+			TaskAttempt: &workerv1.TaskAttempt{Tenant: "acme", Project: "sales", Schema: "analytics", Table: "fct_orders", Schedule: "daily",
+				Run: "r-1", Task: "t-1", Number: 2, Release: "rel-9", TaskReadyAt: timestamppb.New(ready), DispatchedAt: timestamppb.New(dispatched)},
 		}}}}},
 		{Protocol: 1, Body: &workerv1.ToWorker_ExitStored{ExitStored: &workerv1.ExitStored{Attempt: "a-6", Digest: "sha256:6"}}},
 		{Protocol: 1, Body: &workerv1.ToWorker_ReadLog{ReadLog: &workerv1.ReadLog{Request: "r-1", Attempt: "a-5",
@@ -110,7 +113,9 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	in, err := stream.Recv()
 	require.NoError(t, err)
 	require.NotNil(t, in.Intent)
-	assert.Equal(t, &protocol.Intent{Number: 7, Epoch: 3, Run: &protocol.Run{Attempt: "a-7", StartBy: startBy, Recipe: r}}, in.Intent)
+	assert.Equal(t, &protocol.Intent{Number: 7, Epoch: 3, Run: &protocol.Run{Attempt: "a-7", StartBy: startBy, Recipe: r,
+		TaskAttempt: &protocol.TaskAttempt{Tenant: "acme", Project: "sales", Schema: "analytics", Table: "fct_orders", Schedule: "daily",
+			Run: "r-1", Task: "t-1", Number: 2, Release: "rel-9", TaskReadyAt: ready, DispatchedAt: dispatched}}}, in.Intent)
 	stored, err := stream.Recv()
 	require.NoError(t, err)
 	assert.Equal(t, &protocol.ExitStored{Attempt: "a-6", Digest: "sha256:6"}, stored.ExitStored)
@@ -401,6 +406,7 @@ func TestARunsFilesCrossTheCarrier(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, in.Intent)
 	require.NotNil(t, in.Intent.Run)
+	assert.Nil(t, in.Intent.Run.TaskAttempt, "a Run that names no attempt of a task, such as a schema Job's")
 	r := in.Intent.Run.Recipe
 	assert.Equal(t, []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true, CacheKey: "parse-cache/sales/v1"}}, r.Inputs)
 	assert.Equal(t, []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}, r.Outputs)

@@ -114,15 +114,21 @@ type questionRow struct {
 	ChecksSent   int       `db:"checks_sent"`
 	JobName      string    `db:"job_name"`
 	Timeout      *int64    `db:"attempt_timeout_seconds"`
+	// ReleaseID, TaskReadyAt (NULL on an attempt with no lease wait, or that
+	// keeps no node telemetry) and DispatchedAt are for the attempt's node
+	// telemetry.
+	ReleaseID    string     `db:"release_id"`
+	TaskReadyAt  *time.Time `db:"task_ready_at"`
+	DispatchedAt time.Time  `db:"dispatched_at"`
 	dispatchSpecColumns
 	topologyNodeRow
 }
 
 // LockQuestion locks the attempt row of the key's tenant, skipping one another
 // transaction holds, and reads its task, run and the node of the run's
-// release, with the timeout the attempt stored at its dispatch, re-checking
-// that the attempt is still open, due at now and not asked to stop and its run
-// pending or running.
+// release, with the timeout and the moments the attempt stored at its
+// dispatch, re-checking that the attempt is still open, due at now and not
+// asked to stop and its run pending or running.
 func (r *AttemptRepository) LockQuestion(ctx context.Context, key repository.AttemptKey, now time.Time) (run.Question, bool, error) {
 	if r.tx == nil {
 		return run.Question{}, false, errors.New("LockQuestion requires an active transaction")
@@ -130,13 +136,15 @@ func (r *AttemptRepository) LockQuestion(ctx context.Context, key repository.Att
 	var row questionRow
 	err := r.tx.GetContext(ctx, &row, `
 		SELECT s.run_id, s.schedule_name AS run_schedule_name, a.task_id, a.attempt, a.status, a.checks_sent, a.job_name,
-		       a.timeout_seconds AS attempt_timeout_seconds, t.operation, t.plan_reason, t.dependents_check, t.overrides_full_refresh_setting,
+		       a.timeout_seconds AS attempt_timeout_seconds, s.release_id, k.task_ready_at, a.dispatched_at,
+		       t.operation, t.plan_reason, t.dependents_check, t.overrides_full_refresh_setting,
 		       n.node_key, n.unique_id, n.project_name, n.schema_name, n.table_name, n.node_type, n.test_count,
 		       n.content_hash, n.seed_columns_hash, n.image_tag, n.image_digest, n.secret_ref, n.schedule_name, n.timeout_seconds
 		FROM task_attempts a
 		JOIN tasks t ON t.tenant_id = a.tenant_id AND t.task_id = a.task_id
 		JOIN runs s ON s.tenant_id = t.tenant_id AND s.run_id = t.run_id
 		JOIN topology_nodes n ON n.tenant_id = s.tenant_id AND n.release_id = s.release_id AND n.node_key = t.node_key
+		`+attemptTelemetryJoin+`
 		WHERE a.tenant_id = $3 AND a.task_id = $1 AND a.attempt = $2
 		  AND a.status IN ('dispatched', 'queued', 'running') AND a.next_check_at <= $4
 		  AND a.stop_requested_at IS NULL
@@ -164,6 +172,9 @@ func (r *AttemptRepository) LockQuestion(ctx context.Context, key repository.Att
 		Node:         row.toDomain(),
 		Spec:         spec,
 		Timeout:      secondsOf(row.Timeout),
+		ReleaseID:    row.ReleaseID,
+		TaskReadyAt:  row.TaskReadyAt,
+		DispatchedAt: row.DispatchedAt,
 	}, true, nil
 }
 

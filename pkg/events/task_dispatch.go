@@ -52,11 +52,22 @@ type TaskDispatch struct {
 	// execution-controller runs with the plain seed command and its full
 	// refresh macro, so dbt drops the table. Absent on every other task.
 	OverridesFullRefreshSetting bool `json:"overrides_full_refresh_setting,omitempty"`
+	// ReleaseID is the release the run runs on. TaskReadyAt is when the
+	// attempt's task was ready to be dispatched, absent on a task that takes no
+	// lease and on every attempt after a task's first, and DispatchedAt when the
+	// attempt was dispatched, the same on every send of it. Both times are
+	// run-controller's clock. The three are for node telemetry: nothing is
+	// decided from them.
+	ReleaseID    string     `json:"release_id,omitempty"`
+	TaskReadyAt  *time.Time `json:"task_ready_at,omitempty"`
+	DispatchedAt *time.Time `json:"dispatched_at,omitempty"`
 }
 
 // TaskDispatchFields renders p as the Redis fields of one task.dispatch:v1
-// entry. eventID is the id of the outbox row that carries the entry.
+// entry, its times in UTC. eventID is the id of the outbox row that carries the
+// entry.
 func TaskDispatchFields(eventID, tenantID, producer string, occurredAt time.Time, p TaskDispatch) (map[string]any, error) {
+	p.TaskReadyAt, p.DispatchedAt = utc(p.TaskReadyAt), utc(p.DispatchedAt)
 	env := Envelope{
 		EventID:       eventID,
 		TenantID:      tenantID,

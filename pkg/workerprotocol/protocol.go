@@ -46,7 +46,9 @@ import (
 // worker saw, and an exit record carries what the attempt's node telemetry adds
 // up to (NodeTelemetry), and leaves out when the node's code started when that
 // does not say how the runtime's time splits up; and the worker sends the live
-// numbers of each attempt whose pod runs on a Numbers call (LiveNumbers). It
+// numbers of each attempt whose pod runs on a Numbers call (LiveNumbers); and
+// the Run of a task's attempt names the attempt, its release and the two
+// moments only run-controller stamps, for its node telemetry (TaskAttempt). It
 // refuses a worker that speaks only version 1 (which acts on no intent),
 // version 2 (which sends no snapshot), version 3 (which does not act on
 // StopRun, so a cancelled run's Jobs would keep running), version 4 (which
@@ -81,13 +83,15 @@ import (
 // its clock is off) or version 17 (which starts no telemetry process in a Job
 // and keeps nothing of what one sends, so no attempt report would say what
 // happened inside the attempt's pod) or version 18 (which sends no live
-// numbers, so a running attempt's page would show none).
+// numbers, so a running attempt's page would show none) or version 19 (which
+// reads no TaskAttempt from a Run, so an attempt's node telemetry could name
+// neither its release nor when its task was ready and when it was dispatched).
 // A change to the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 19
+const ProtocolVersion uint32 = 20
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.
