@@ -252,7 +252,8 @@ describe('the mock of the ui API', () => {
       ['continuo_lease_wait', 'continuo_wait', 'kubernetes_wait current'],
     ]);
     // The stages add up to the whole time, unless one of them is unknown.
-    for (const { telemetry } of attempts) {
+    for (const { status, telemetry } of attempts) {
+      expect(telemetry.end_recorded_at === null).toBe(['dispatched', 'queued', 'running'].includes(status));
       const known = telemetry.stages.reduce((sum: number, s: any) => sum + (s.milliseconds ?? 0), 0);
       if (telemetry.stages.every((s: any) => s.state !== 'unknown')) expect(telemetry.whole_milliseconds).toBe(known);
       else expect(telemetry.whole_milliseconds).toBeGreaterThanOrEqual(known);

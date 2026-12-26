@@ -42,6 +42,7 @@ function toTelemetry(t: any) {
       milliseconds: s.state === 'unknown' ? null : Number(s.milliseconds ?? 0),
     })),
     whole_milliseconds: Number(t.whole_milliseconds ?? 0),
+    end_recorded_at: toISO(t.end_recorded_at),
     pod_name: t.pod_name || null,
     machine_name: t.machine_name || null,
     cpu_time_milliseconds: numberOrNull(t.cpu_time_milliseconds),

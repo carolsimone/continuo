@@ -3,8 +3,8 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { AttemptTime, TaskTime } from '../../../src/client/attempt-stages/TimeCell';
 import {
-  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START, IN_RUNTIME,
-  NO_BREAKDOWN, NOTHING_KEPT,
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_NOT_RECORDED, END_UNSEEN, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START,
+  IN_RUNTIME, NO_BREAKDOWN, NOTHING_KEPT,
 } from '../fixtures/attempt-telemetry';
 
 const bar = () => screen.getByRole('img');
@@ -68,6 +68,13 @@ describe('AttemptTime', () => {
       />,
     );
     expect(container.textContent).toBe('5.000s so far · current stage unknown');
+  });
+
+  it('says that a part is missing from the whole time when nobody recorded the end of the attempt', () => {
+    const { container } = render(
+      <AttemptTime attempt={anAttempt({ attempt: 1, telemetry: END_NOT_RECORDED })} longest={45_500} runtime="dbt" />,
+    );
+    expect(container.textContent).toBe('45.500s + unknown');
   });
 
   it('says that the continuo lease wait is missing from the whole time when nobody recorded it, and draws it hollow', () => {

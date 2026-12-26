@@ -128,7 +128,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
       )}
       {split.unknown > 0 && (
         <p className="stages-card__note">
-          {split.continuoLeaseWaitUnknown ? 'The other stages' : 'The stages'} marked unknown
+          {split.wholeIncomplete ? 'The other stages' : 'The stages'} marked unknown
           took {formatMilliseconds(split.unknown)} together{live && ' so far'}.
         </p>
       )}

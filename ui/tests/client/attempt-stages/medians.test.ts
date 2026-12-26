@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { p95WholeTime, wholeMedianText } from '../../../src/client/attempt-stages/medians';
 import type { NodeMedians, TaskAttempt } from '../../../src/client/types';
-import { anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, ended, IN_RUNTIME, MEDIANS, telemetryOf } from '../fixtures/attempt-telemetry';
+import { anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_NOT_RECORDED, ended, IN_RUNTIME, MEDIANS, telemetryOf } from '../fixtures/attempt-telemetry';
 
 describe('wholeMedianText', () => {
   const of = (runs: number, median: NodeMedians['whole_milliseconds']) => wholeMedianText({ ...MEDIANS, runs, whole_milliseconds: median });
@@ -36,9 +36,11 @@ describe('p95WholeTime', () => {
       [took(900_000, { status: 'failed' })],
       [anAttempt({ status: 'running', telemetry: IN_RUNTIME })],
       [anAttempt({ telemetry: CONTINUO_LEASE_WAIT_UNKNOWN })],
+      [anAttempt({ attempt: 1, telemetry: END_NOT_RECORDED })],
       [anAttempt({ telemetry: null })],
       [],
     ])).toBe(20_000);
     expect(p95WholeTime([[]])).toBeNull();
+    expect(p95WholeTime([[anAttempt({ attempt: 1, telemetry: END_NOT_RECORDED })]])).toBeNull();
   });
 });

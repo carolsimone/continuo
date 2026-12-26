@@ -345,6 +345,13 @@ The **continuo lease wait** is different. It lies before the first moment
 continuo knows of. So when it is unknown, the whole time leaves it out and reads
 `+ unknown`.
 
+The same holds for an attempt that ended and of which continuo has no record of
+when. Its whole time stops at the last moment continuo knows of, and reads
+`+ unknown` too.
+
+The median and the p95 on the page of a node are of the attempts that succeeded.
+They leave out an attempt whose whole time reads `+ unknown`.
+
 ## A task with more than one attempt
 
 When an attempt fails, continuo can try the task again. Each attempt has stages

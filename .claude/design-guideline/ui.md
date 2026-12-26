@@ -1824,10 +1824,10 @@ Rules:
   attempts, and in every legend, the part takes the runtime's place when it is all
   there is of the runtime, and otherwise stands after the warehouse (`splitParts`).
 - **What is missing never looks like zero.** A stage of unknown length reads
-  `unknown` and is hollow, as a pending node is; a system or a whole time that
-  leaves one out reads `+ unknown`; a CPU time or a memory peak nobody measured
-  reads `not measured`. `0ms` is a number like any other, and `—` (`.nodes-dash`)
-  a system the attempt never got to.
+  `unknown` and is hollow, as a pending node is; a system that has such a part,
+  and a whole time that leaves a time out nobody recorded, read `+ unknown`; a CPU
+  time or a memory peak nobody measured reads `not measured`. `0ms` is a number like
+  any other, and `—` (`.nodes-dash`) a system the attempt never got to.
 - **What goes on pulses**, and stops under `prefers-reduced-motion`. Its time reads
   `so far`, and the words end with the stage the attempt is in: `57.300s so far ·
   2 attempts · in Kubernetes start`.

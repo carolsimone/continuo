@@ -117,7 +117,11 @@ function taskAttempt(task: MockTask, a: MockAttempt) {
     log_s3_key: '',
     run_results_uri: '',
     dependents_check: null,
-    telemetry: { ...a.telemetry, query_totals: totalsOf(a.queries) },
+    telemetry: {
+      ...a.telemetry,
+      end_recorded_at: timestamp(a.telemetry.end_recorded_at),
+      query_totals: totalsOf(a.queries),
+    },
   };
 }
 

@@ -33,6 +33,7 @@ export const MOCK_RELEASE_ID = 'rel-mock-0014';
 export interface MockTelemetry {
   stages: { stage: AttemptStage; state: AttemptStageState; milliseconds: number }[];
   whole_milliseconds: number;
+  end_recorded_at: Date | null;
   pod_name: string;
   machine_name: string;
   cpu_time_milliseconds: number | null;
@@ -326,6 +327,7 @@ function buildAttempt(
   const hasMachine = reached.includes('kubernetes_start') && !unknown('kubernetes_wait');
   const finishedAt = ended ? until('continuo_end') : null;
   const measured = ended && !how.unknown;
+  const whole = stages.reduce((sum, s) => sum + s.milliseconds, how.unknown?.milliseconds ?? 0);
   return {
     attempt,
     status: how.status,
@@ -337,7 +339,8 @@ function buildAttempt(
     error_message: how.failure?.message ?? '',
     telemetry: {
       stages,
-      whole_milliseconds: stages.reduce((sum, s) => sum + s.milliseconds, how.unknown?.milliseconds ?? 0),
+      whole_milliseconds: whole,
+      end_recorded_at: how.current ? null : new Date(readyAt + whole),
       pod_name: hasMachine ? `${jobName(nodeId)}-${attempt + 1}-x7k2m` : '',
       machine_name: hasMachine ? `worker-${1 + (lengths.runtime % 3)}` : '',
       ...(measured ? usesOf(nodeId, nodeType, lengths, how) : { cpu_time_milliseconds: null, memory_peak_bytes: null }),

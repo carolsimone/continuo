@@ -16,13 +16,15 @@ export function anAttempt(over: Partial<TaskAttempt> = {}): TaskAttempt {
   };
 }
 
-// telemetryOf is where an attempt's time went, given by its stages and its whole time, with
-// nothing else told but what a test gives.
+// telemetryOf is where an attempt's time went, given by its stages and its whole time. Its end
+// was recorded unless it is in a stage now, and nothing else is told but what a test gives.
 export function telemetryOf(
   stages: StageTime[], whole_milliseconds: number, over: Partial<AttemptTelemetry> = {},
 ): AttemptTelemetry {
   return {
-    stages, whole_milliseconds, pod_name: null, machine_name: null,
+    stages, whole_milliseconds,
+    end_recorded_at: stages.some(s => s.state === 'current') ? null : '2026-12-26T06:01:00.000Z',
+    pod_name: null, machine_name: null,
     cpu_time_milliseconds: null, memory_peak_bytes: null, query_count: null, ...over,
   };
 }
@@ -54,6 +56,13 @@ export const CONTINUO_LEASE_WAIT_UNKNOWN: AttemptTelemetry = {
   stages: [unknown('continuo_lease_wait'), ...EVERY_STAGE_KNOWN.stages.slice(1)],
   whole_milliseconds: 46_800,
 };
+
+// A second attempt that ended and nobody recorded when: its whole time stops at the end of its
+// runtime.
+export const END_NOT_RECORDED = telemetryOf([
+  ended('continuo_wait', 120), ended('kubernetes_wait', 400), ended('kubernetes_start', 2_980),
+  ended('runtime', 42_000), unknown('continuo_end'),
+], 45_500, { end_recorded_at: null });
 
 // An attempt that keeps no node telemetry: of the 5 seconds between its dispatch and the
 // start of its main container nobody knows more.

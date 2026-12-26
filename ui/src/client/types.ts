@@ -185,6 +185,9 @@ export interface TaskAttempt {
 export interface AttemptTelemetry {
   stages: StageTime[];
   whole_milliseconds: number;
+  // When run-controller recorded the attempt's end; null while the attempt goes on, and when
+  // nobody recorded it: then whole_milliseconds stops at the last moment known.
+  end_recorded_at: string | null;
   pod_name: string | null;
   machine_name: string | null;
   // What the attempt's main container used: the CPU time of all its cores together, and

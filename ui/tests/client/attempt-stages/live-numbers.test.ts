@@ -18,7 +18,7 @@ describe('withLiveNumbers', () => {
       stages: [
         ...BEFORE_THE_RUNTIME, ended('runtime_start', 3_100), current('warehouse_time', 10_051), ended('runtime_work', 849),
       ],
-      whole_milliseconds: 23_000,
+      whole_milliseconds: 23_000, end_recorded_at: null,
       pod_name: 'orders-t1-r1-b9q4z', machine_name: 'machine-2',
       cpu_time_milliseconds: 2_310, memory_peak_bytes: 703_594_496, query_count: 1,
       live: LIVE_NUMBERS,

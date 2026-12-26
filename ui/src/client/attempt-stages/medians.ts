@@ -4,14 +4,14 @@ import { formatMilliseconds, splitTime } from './stages';
 
 // p95WholeTime is the 95th percentile, in milliseconds, of how long the runs of a node took
 // that succeeded, each given by its attempts: the whole time of the attempt that succeeded.
-// A run whose continuo lease wait nobody recorded is left out, as from the median: its whole
-// time is not all of it. null when no run is left.
+// A run whose whole time leaves a part out that nobody recorded does not count, as in
+// run-controller's median. null when no run is left.
 export function p95WholeTime(runs: TaskAttempt[][]): number | null {
   const times: number[] = [];
   for (const attempts of runs) {
     const newest = latestAttempt(attempts);
     const split = newest?.status === 'succeeded' ? splitTime([newest]) : null;
-    if (split && !split.continuoLeaseWaitUnknown) times.push(split.whole);
+    if (split && !split.wholeIncomplete) times.push(split.whole);
   }
   if (times.length === 0) return null;
   times.sort((a, b) => a - b);
