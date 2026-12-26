@@ -597,12 +597,11 @@ test-topology:
 # and new review comments, against a stub gh that prints gh's hint on every
 # call: green, red and pending checks, green checks that wait for every
 # required check (ci-sharded by default) and for GitHub to report the pull
-# request mergeable, a conflicting pull request (which still records the
-# comments already there, and reports a new one first), a merged or closed
-# pull request, each kind of new
-# comment, an approval and a handled id that are not reported, a comment that
-# lands as the checks end, retried and exhausted gh failures, and no hint text
-# in the output.
+# request mergeable, a conflicting pull request (which reports a comment
+# first), a comment already there on the first poll with no handled file, a
+# merged or closed pull request, each kind of new comment, an approval and a
+# handled id that are not reported, a comment that lands as the checks end,
+# retried and exhausted gh failures, and no hint text in the output.
 # wait-for-dev-deploy_test.sh runs wait-for-dev-deploy.sh, the wait until dev
 # runs a continuo commit, against a stub gh that answers continuo-infra's
 # deploy runs (applying --limit and --status), the attempts a re-run
