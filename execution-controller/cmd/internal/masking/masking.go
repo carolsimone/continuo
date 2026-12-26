@@ -124,9 +124,8 @@ type span struct{ start, end int }
 // spans are the parts of s that are secret: every place each needle occurs,
 // overlapping places included, every match of each extra pattern in s as
 // printed, and the first lead bytes, which count as secret, joined where they
-// overlap or touch, in order. A line break is no secret: a part that ends in
-// one, or between its "\r" and its "\n", stops before it, so what follows a
-// secret on the next line stays there.
+// overlap or touch, in order. A part that ends in a line break, or between its
+// "\r" and its "\n", stops before it, so the next line stays a line of its own.
 func (m *Masker) spans(s string, lead int) []span {
 	var found []span
 	add := func(start, end int) {

@@ -129,10 +129,9 @@ func TestAWriterKeepsTheLineBreakAfterASecretThatEndsInOne(t *testing.T) {
 	}
 }
 
-// What a line holds of a secret is masked also when only the line break makes
-// it a match: a value in its Base64 form with the break, one that has 8
-// characters only with it, and an extra pattern that asks for white space.
-func TestAWriterMasksWhatMatchesOnlyWithALineBreak(t *testing.T) {
+// A writer looks for secrets in the line with its break, so it also finds what
+// needs the break to match, and leaves the break itself as it is.
+func TestAWriterLooksForSecretsInTheLineWithItsBreak(t *testing.T) {
 	for name, c := range map[string]struct {
 		value, pattern, line, want string
 	}{
@@ -140,10 +139,11 @@ func TestAWriterMasksWhatMatchesOnlyWithALineBreak(t *testing.T) {
 			line: "login " + password + " as loader\n", want: "login [MASKED] as loader\n"},
 		"the Base64 form of the value and its break": {value: password + "\n",
 			line: "basic " + base64.StdEncoding.EncodeToString([]byte(password+"\n")) + "\n", want: "basic [MASKED]\n"},
-		"a value of 7 characters and a break": {value: "1234567\n", line: "pin 1234567\n", want: "pin [MASKED]\n"},
-		"a pattern that ends in white space":  {pattern: `tok-[0-9a-f]+\s`, line: "token tok-12ab3f\r\n", want: "token [MASKED]\r\n"},
-		"a pattern for the end of a line":     {pattern: `(?m)tok-.*$`, line: "token tok-12ab3f\n", want: "token [MASKED]\n"},
-		"a pattern that matches the break":    {pattern: `\s`, line: "a b\n", want: "a[MASKED]b\n"},
+		"a value of 7 characters and a break":  {value: "1234567\n", line: "pin 1234567\n", want: "pin [MASKED]\n"},
+		"a pattern that ends in white space":   {pattern: `tok-[0-9a-f]+\s`, line: "token tok-12ab3f\r\n", want: "token [MASKED]\r\n"},
+		"a pattern for the end of a line":      {pattern: `tok-[0-9a-f]+\s*$`, line: "token tok-12ab3f\n", want: "token [MASKED]\n"},
+		"a pattern for the end of a CRLF line": {pattern: `tok-[0-9a-f]+\s*$`, line: "token tok-12ab3f\r\n", want: "token [MASKED]\r\n"},
+		"a pattern that matches the break":     {pattern: `\s`, line: "a b\n", want: "a[MASKED]b\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var patterns []*regexp.Regexp
