@@ -364,6 +364,7 @@ Every message holds its whole meaning in its own fields: a refusal is a `Refusal
   Once the instance sent Leave, the connection ends for the Leave's reason (`shutdown` or `connection_max_age`), whether the worker closes it or the leave grace runs out.
 - **Check results.**
   After Welcome the worker sends a `CheckResults` message (readiness, the first check that keeps it from work, clock offset, and the last result of each of its checks) whenever they change from what it last told the connection; the clock offset is set once it measured one, from Hello on when it measured one on an earlier connection.
+  A zero byte in a check's problem, which quotes what a container printed, is stored as `�` (U+FFFD), since Postgres stores none (`pkg/pgtext`), whether Hello or a `CheckResults` carries it.
   The server writes them to the worker's row (`Sessions.Report`), at the lease's epoch and instance, so one from a connection that lost the lease writes nothing; a failed write is logged and tried again at each heartbeat interval until it is stored, since the worker sends a report only once.
   A result that names no word of the `worker_check` vocabulary is left out.
 - **Running the checks again.**

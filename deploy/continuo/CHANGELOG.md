@@ -33,6 +33,8 @@ shipped in those.
 ### Fixed
 
 - A node that printed a zero byte near the end of its log, or whose result told of one in its message, left its attempt running for ever: the task never ended, and it kept its place in the Job capacity. The attempt now ends, and its message shows `�` in place of the zero byte. PATCH.
+- A rejected release whose failing node printed a zero byte in its log, or told of one in its result, got no fix: remediation could not store the message that starts one. It now starts one, and the node's error shows `�` in place of the zero byte. PATCH.
+- A worker whose check failed with a zero byte in what the check's container printed did not show that result, and once its connection closed it could not connect again, so none of its Jobs ran. It now connects, and the check's problem shows `�` in place of the zero byte. PATCH.
 - The clock offset of a worker no longer counts the time the database takes to commit. It showed a few milliseconds where the clocks were equal, more on a slow disk, and the moments of an attempt were told that much too early. PATCH.
 
 ### Breaking
