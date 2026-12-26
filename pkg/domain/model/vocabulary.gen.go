@@ -569,9 +569,9 @@ const (
 	WorkerEndingOutOfMemory WorkerEnding = "out_of_memory"
 	// WorkerEndingEvicted — the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
 	WorkerEndingEvicted WorkerEnding = "evicted"
-	// WorkerEndingNodeLost — no pod of the attempt can run again, yet none showed how it ended and the Job did not report success.
+	// WorkerEndingNodeLost — no pod of the attempt can run again, yet the worker's last read showed how none of them ended, and the Job did not report success.
 	WorkerEndingNodeLost WorkerEnding = "node_lost"
-	// WorkerEndingVanished — someone other than the worker deleted the attempt's Job, and nothing seen of the attempt shows how it ended.
+	// WorkerEndingVanished — someone other than the worker deleted the attempt's Job before the worker saw the Job finish.
 	WorkerEndingVanished WorkerEnding = "vanished"
 	// WorkerEndingLaunchFailed — Kubernetes refused the attempt's Job on every one of the worker's creation tries.
 	WorkerEndingLaunchFailed WorkerEnding = "launch_failed"
@@ -1597,9 +1597,9 @@ const (
 	FailureReasonOOMKilled FailureReason = "oom_killed"
 	// FailureReasonEvicted — the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (the worker's WORKER_SCRATCH_SIZE_LIMIT); a retry that writes as much is evicted again.
 	FailureReasonEvicted FailureReason = "evicted"
-	// FailureReasonNodeLost — the pod left the API before its main container terminated, and execution-controller did not remove it.
+	// FailureReasonNodeLost — the pod left the API before the attempt ended, and execution-controller did not remove it.
 	FailureReasonNodeLost FailureReason = "node_lost"
-	// FailureReasonJobMissing — the attempt's Job is gone from Kubernetes and nothing seen of the attempt shows how it ended.
+	// FailureReasonJobMissing — the attempt's Job was gone from Kubernetes before the worker saw the Job finish.
 	FailureReasonJobMissing FailureReason = "job_missing"
 	// FailureReasonWorkerOffline — the worker could not take the attempt's Run in time - it had no connection at the Run's start-by time, it did not answer the Run sent to it within 30 seconds of its start-by time, or the Run reached it after its start-by time - so no Job of it starts late; run-controller retries it like any infrastructure failure.
 	FailureReasonWorkerOffline FailureReason = "worker_offline"

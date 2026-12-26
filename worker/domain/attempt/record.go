@@ -271,15 +271,25 @@ func initBlockLeftOut(container string, size int) string {
 	return fmt.Sprintf("the result block of init container %s was %d bytes, more than an exit record carries", container, size)
 }
 
-// MainEnd returns how the main container of a pod ended, nil while none has.
-func (o Observation) MainEnd() *ContainerEnd {
-	for _, p := range o.Pods {
-		if p.Main.Terminated {
-			end := endOf(p.Main, false)
-			return &end
+// mainEnded returns the pod whose main container ended, nil while none has.
+func (o Observation) mainEnded() *Pod {
+	for i := range o.Pods {
+		if o.Pods[i].Main.Terminated {
+			return &o.Pods[i]
 		}
 	}
 	return nil
+}
+
+// MainEnd returns how the main container of the attempt ended, nil when o shows
+// no end of it.
+func (o Observation) MainEnd() *ContainerEnd {
+	p := o.mainEnded()
+	if p == nil {
+		return nil
+	}
+	end := endOf(p.Main, false)
+	return &end
 }
 
 // ContainerEnds returns every container of the pod that decides the
@@ -294,12 +304,9 @@ func (o Observation) ContainerEnds(seen *ContainerEnd) []ContainerEnd {
 		}
 		return []ContainerEnd{*seen}
 	}
-	pod := o.Pods[0]
-	for _, p := range o.Pods {
-		if p.Main.Terminated {
-			pod = p
-			break
-		}
+	pod := o.mainEnded()
+	if pod == nil {
+		pod = &o.Pods[0]
 	}
 	ends := make([]ContainerEnd, 0, len(pod.Inits)+1)
 	for _, c := range pod.Inits {

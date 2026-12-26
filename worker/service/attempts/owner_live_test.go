@@ -144,7 +144,8 @@ func TestAnAttemptSeenStartedIsNotJudgedUnstartedWhenItsPodsAreGone(t *testing.T
 // record then holds the main container as an earlier read showed it ended, and
 // no container when none did, as when the worker was restarted in between: an
 // end nobody saw is not told. The container's end does not change the word the
-// attempt ended with: the Job's deadline stands, and so does a Job someone deleted.
+// attempt ended with: the Job's deadline stands, and so does a Job someone deleted,
+// whose text does not say that nobody saw the end.
 func TestTheRecordOfAnAttemptWhosePodIsGoneHoldsTheEndAReadShowed(t *testing.T) {
 	started := time.Date(2026, 12, 26, 10, 2, 9, 0, time.UTC)
 	finished := started.Add(75 * time.Minute)
@@ -158,11 +159,13 @@ func TestTheRecordOfAnAttemptWhosePodIsGoneHoldsTheEndAReadShowed(t *testing.T) 
 	for name, c := range map[string]struct {
 		shown, end attempt.Observation
 		ending     pkgmodel.WorkerEnding
+		text       string
 		want       []attempt.ContainerEnd
 	}{
-		"a read showed the end before the Job failed at its deadline":  {exited, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, seen},
-		"a read showed the end before someone deleted the Job":         {exited, attempt.Observation{}, pkgmodel.WorkerEndingVanished, seen},
-		"no read showed the end before the Job failed at its deadline": {runs, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, nil},
+		"a read showed the end before the Job failed at its deadline": {exited, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, "", seen},
+		"a read showed the end before someone deleted the Job": {exited, attempt.Observation{}, pkgmodel.WorkerEndingVanished,
+			"the Job is gone from Kubernetes: someone other than the worker deleted it before the worker saw it finish", seen},
+		"no read showed the end before the Job failed at its deadline": {runs, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, "", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := followed(t, 20*time.Minute, runs, runs)
@@ -177,6 +180,7 @@ func TestTheRecordOfAnAttemptWhosePodIsGoneHoldsTheEndAReadShowed(t *testing.T) 
 
 			rec := r.nextExit(t)
 			assert.Equal(t, c.ending, rec.Ending)
+			assert.Equal(t, c.text, rec.PlatformText)
 			assert.Equal(t, c.want, rec.Containers)
 		})
 	}

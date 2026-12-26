@@ -138,7 +138,7 @@ func TestAMainContainerKilledAtOnce(t *testing.T) {
 	}{
 		"killed for its memory":   {main(true, 137), true},
 		"its machine was lost":    {main(false, 0), true},
-		"its pod is gone":         {nil, true},
+		"nobody saw it end":       {nil, true},
 		"it succeeded":            {main(true, 0), false},
 		"it failed":               {main(true, 1), false},
 		"it was asked to stop":    {main(true, 143), false},

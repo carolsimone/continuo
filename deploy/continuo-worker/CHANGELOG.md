@@ -23,7 +23,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ### Fixed
 
-- A task stopped at its deadline (`timeout_minutes`) now tells when its main container ended, how long it ran and its exit code. Kubernetes deletes the pod before it marks the Job failed, so these were usually missing, and most of the attempt's time showed as `unknown`. They are still missing when the worker restarts at that moment. Same as the chart `continuo`. PATCH.
+- A task stopped at its deadline (`timeout_minutes`) now tells when its main container ended, how long it ran and its exit code. Kubernetes deletes the pod before it marks the Job failed, so these were usually missing, and most of the attempt's time showed as `unknown`. The same holds for a task whose Job someone deleted. They are still missing when the worker restarts at that moment. Same as the chart `continuo`. PATCH.
 
 ## [0.27.0] - 2026-12-23
 
