@@ -66,5 +66,21 @@
     "main_container_started_ms": 1000, "runtime_exited_ms": 4500,
     "ended_ms": 4300,
     "stages": {"continuo_wait": 0, "kubernetes_wait": 120, "kubernetes_start": 380, "runtime": 3300, "continuo_end": 0}
+  },
+  {
+    "name": "a main container that started, by the pod's clock, before the pod had its machine",
+    "dispatched_ms": 100, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "main_container_started_ms": 593, "code_started_ms": 1800, "runtime_exited_ms": 3500,
+    "runtime_start_ms": 598, "warehouse_time_ms": 1000, "runtime_work_ms": 202,
+    "ended_ms": 3800,
+    "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 0, "runtime_start": 571, "warehouse_time": 1000, "runtime_work": 1309, "continuo_end": 300}
+  },
+  {
+    "name": "a runtime that exited, by the pod's clock, after the attempt had ended",
+    "dispatched_ms": 100, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "main_container_started_ms": 1000, "code_started_ms": 2000, "runtime_exited_ms": 4000,
+    "runtime_start_ms": 800, "warehouse_time_ms": 1700, "runtime_work_ms": 500,
+    "ended_ms": 3200,
+    "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 380, "runtime_start": 800, "warehouse_time": 1400, "runtime_work": 0, "continuo_end": 0}
   }
 ]

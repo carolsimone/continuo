@@ -692,7 +692,10 @@ Nothing is exported for a Job of no task, for the record of an attempt the worke
 
 One attempt is one trace (`telemetryexport.Of`): the attempt span, a child span for each stage the attempt got to, and a span for each query of the exit record's query list, under the stage it started in.
 Every span names the tenant, the project, the node, the schedule, the run, the task, the attempt's number and the release; the attempt span also has the CPU time, the memory peak, the pod and the machine, and the warehouse time and the number of queries when the record has a split.
-The stages follow the rules of run-controller ("The stages of an attempt" in `components/run-controller.md`), and the attempts of `pkg/nodetelemetry/testdata/attempt_stages.json`, which a test of each side reads, hold the two to the same times.
+The stages are the ones run-controller works out for continuo's own pages ("The stages of an attempt" in `components/run-controller.md`).
+While every moment is known the two tell the same times, which the attempts of `pkg/nodetelemetry/testdata/attempt_stages.json` hold them to: a test of each side reads them.
+A stage whose start or end nobody told is `unknown` in run-controller; a span needs both, so in the export the moment counts as the next one told, or as the attempt's end when there is none, and the next stage has no length.
+An attempt whose code start is not known, or whose record does not name its runtime, has one span `runtime` in the export, with or without a split.
 Every time is on the worker's clock: "task ready" and "dispatch", which run-controller stamps, are turned by the clock offset of the record, or by the one of now when the record has none.
 The last stage, `continuo end`, and the attempt span end when the worker got ExitStored.
 A span holds no SQL text and no printed message, and nothing but spans is sent.
@@ -704,17 +707,19 @@ A request holds whole attempts, up to 512 spans together, or one attempt with mo
 
 **What the address answers** (`adapters/otlpexport`).
 - A status from 200 to 299 is taken, less the spans the answer says it refused (OpenTelemetry's partial success), which count as `refused`.
-- 429, 502, 503 and 504, no answer, and headers that cannot be read are tried again: after 1 second, then after twice as long each time, up to 30 seconds, and no sooner than the answer's `Retry-After` says.
-  After 5 minutes the spans of the request are dropped (`gave_up`).
+- 429, 502, 503 and 504, no answer, and headers that cannot be read are tried again: after 1 second, then after twice as long each time, up to 30 seconds.
+  The first request that fails 5 minutes after the first try, or later, drops its spans (`gave_up`).
+  When the answer has a `Retry-After`, no request of any spans leaves sooner than it says, up to 1 hour, unless the worker stops.
 - Any other status, a redirect among them, drops the spans of the request at once (`refused`).
 
 A second try carries the same spans with the same IDs, since those are made from the attempt's ID, so a receiver that had taken the first one can tell.
 The worker reads the headers from the Secret's folder before each request, so a changed value needs no restart, and it follows no redirect, so they go to the tenant's address alone.
-No message holds the value of a header or a text the address answered with.
+No message holds the value of a header or a text the address answered with: Go's own errors can quote what came back, so once the connection is open the worker tells only the errors of the network, of time and of a closed connection (`withoutItsText`).
 The log tells of the same trouble at most once a minute, and the metrics count every span sent and dropped (see "Metrics").
 
-**When the worker stops**, it goes on for up to 5 seconds and sends what waits, each request once; the rest is dropped (`stopping`).
+**When the worker stops**, it goes on for up to 5 seconds and sends what waits, each request once; the rest is dropped (`stopping`), and so is an attempt stored after that.
 A worker that is killed loses the queue, and an attempt it had noted stored is not exported again.
+One it had not noted stored yet, because Kubernetes refused the note, is exported again after a restart, with the same IDs and a later end.
 
 ## Start-up checks
 

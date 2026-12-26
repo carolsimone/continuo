@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/clock"
@@ -90,46 +91,46 @@ func TestOf_AnAttemptIsOneTraceWithItsStagesAndItsQueries(t *testing.T) {
 	trace := telemetryexport.Of(orders(), succeeded(), at(9350), "postgres")
 
 	assert.Equal(t, []telemetryexport.Attribute{
-		{Name: "continuo.tenant.id", Value: "acme"},
-		{Name: "continuo.project.name", Value: "sales"},
-		{Name: "continuo.node.schema", Value: "analytics"},
-		{Name: "continuo.node.table", Value: "fct_orders"},
-		{Name: "continuo.schedule.name", Value: "daily"},
-		{Name: "continuo.run.id", Value: "run-1"},
-		{Name: "continuo.task.id", Value: "task-1"},
-		{Name: "continuo.attempt.number", Value: int64(0)},
-		{Name: "continuo.release.id", Value: "rel-7"},
+		{Name: nodetelemetry.AttrTenantID, Value: "acme"},
+		{Name: nodetelemetry.AttrProjectName, Value: "sales"},
+		{Name: nodetelemetry.AttrNodeSchema, Value: "analytics"},
+		{Name: nodetelemetry.AttrNodeTable, Value: "fct_orders"},
+		{Name: nodetelemetry.AttrScheduleName, Value: "daily"},
+		{Name: nodetelemetry.AttrRunID, Value: "run-1"},
+		{Name: nodetelemetry.AttrTaskID, Value: "task-1"},
+		{Name: nodetelemetry.AttrAttemptNumber, Value: int64(0)},
+		{Name: nodetelemetry.AttrReleaseID, Value: "rel-7"},
 	}, trace.Attributes, "every span names its attempt")
-	stage := func(seconds float64) map[string]any { return map[string]any{"continuo.stage.time": seconds} }
+	stage := func(seconds float64) map[string]any { return map[string]any{nodetelemetry.AttrStageTime: seconds} }
 	assert.Equal(t, []told{
-		{Name: "attempt", From: "0s", To: "9.35s", Attributes: map[string]any{
-			"k8s.pod.name": "orders-x7k2m", "k8s.node.name": "machine-1", "continuo.cpu.time": 2.5, "continuo.memory.peak": int64(734003200),
-			"continuo.warehouse.time": 3.0, "continuo.query.count": int64(41)}},
-		{Name: "continuo lease wait", Under: "attempt", From: "0s", To: "1.5s", Attributes: stage(1.5)},
-		{Name: "continuo wait", Under: "attempt", From: "1.5s", To: "1.62s", Attributes: stage(0.12)},
-		{Name: "Kubernetes wait", Under: "attempt", From: "1.62s", To: "2.02s", Attributes: stage(0.4)},
-		{Name: "Kubernetes start", Under: "attempt", From: "2.02s", To: "4.318s", Attributes: stage(2.298)},
-		{Name: "dbt start", Under: "attempt", From: "4.318s", To: "5.318s", Attributes: stage(0.8)},
-		{Name: "dbt work", Under: "attempt", From: "5.318s", To: "9.102s", Attributes: stage(0.984)},
-		{Name: "continuo end", Under: "attempt", From: "9.102s", To: "9.35s", Attributes: stage(0.248)},
-		{Name: "SELECT", Under: "dbt start", From: "4.818s", To: "5.018s", Client: true, Attributes: map[string]any{
-			"db.system.name": "postgresql", "db.operation.name": "SELECT", "db.response.returned_rows": int64(12),
-			"continuo.query.position": int64(1), "continuo.query.before_code_start": true}},
-		{Name: "INSERT analytics.fct_orders", Under: "dbt work", From: "5.518s", To: "8.018s", Client: true, Attributes: map[string]any{
-			"db.system.name": "postgresql", "db.operation.name": "INSERT", "db.collection.name": "analytics.fct_orders",
-			"db.response.returned_rows": int64(0), "continuo.query.position": int64(2), "continuo.query.before_code_start": false}},
-		{Name: "SELECT", Under: "dbt work", From: "8.318s", To: "8.618s", Client: true, Failed: true, Attributes: map[string]any{
-			"db.system.name": "postgresql", "db.operation.name": "SELECT", "error.type": "_OTHER",
-			"continuo.query.position": int64(41), "continuo.query.before_code_start": false}},
+		{Name: nodetelemetry.SpanAttempt, From: "0s", To: "9.35s", Attributes: map[string]any{
+			nodetelemetry.AttrK8SPodName: "orders-x7k2m", nodetelemetry.AttrK8SNodeName: "machine-1", nodetelemetry.AttrCPUTime: 2.5, nodetelemetry.AttrMemoryPeak: int64(734003200),
+			nodetelemetry.AttrWarehouseTime: 3.0, nodetelemetry.AttrQueryCount: int64(41)}},
+		{Name: nodetelemetry.SpanContinuoLeaseWait, Under: nodetelemetry.SpanAttempt, From: "0s", To: "1.5s", Attributes: stage(1.5)},
+		{Name: nodetelemetry.SpanContinuoWait, Under: nodetelemetry.SpanAttempt, From: "1.5s", To: "1.62s", Attributes: stage(0.12)},
+		{Name: nodetelemetry.SpanKubernetesWait, Under: nodetelemetry.SpanAttempt, From: "1.62s", To: "2.02s", Attributes: stage(0.4)},
+		{Name: nodetelemetry.SpanKubernetesStart, Under: nodetelemetry.SpanAttempt, From: "2.02s", To: "4.318s", Attributes: stage(2.298)},
+		{Name: nodetelemetry.SpanDbtStart, Under: nodetelemetry.SpanAttempt, From: "4.318s", To: "5.318s", Attributes: stage(0.8)},
+		{Name: nodetelemetry.SpanDbtWork, Under: nodetelemetry.SpanAttempt, From: "5.318s", To: "9.102s", Attributes: stage(0.984)},
+		{Name: nodetelemetry.SpanContinuoEnd, Under: nodetelemetry.SpanAttempt, From: "9.102s", To: "9.35s", Attributes: stage(0.248)},
+		{Name: "SELECT", Under: nodetelemetry.SpanDbtStart, From: "4.818s", To: "5.018s", Client: true, Attributes: map[string]any{
+			nodetelemetry.AttrDBSystemName: nodetelemetry.DBSystemNamePostgresql, nodetelemetry.AttrDBOperationName: "SELECT", nodetelemetry.AttrDBResponseReturnedRows: int64(12),
+			nodetelemetry.AttrQueryPosition: int64(1), nodetelemetry.AttrQueryBeforeCodeStart: true}},
+		{Name: "INSERT analytics.fct_orders", Under: nodetelemetry.SpanDbtWork, From: "5.518s", To: "8.018s", Client: true, Attributes: map[string]any{
+			nodetelemetry.AttrDBSystemName: nodetelemetry.DBSystemNamePostgresql, nodetelemetry.AttrDBOperationName: "INSERT", nodetelemetry.AttrDBCollectionName: "analytics.fct_orders",
+			nodetelemetry.AttrDBResponseReturnedRows: int64(0), nodetelemetry.AttrQueryPosition: int64(2), nodetelemetry.AttrQueryBeforeCodeStart: false}},
+		{Name: "SELECT", Under: nodetelemetry.SpanDbtWork, From: "8.318s", To: "8.618s", Client: true, Failed: true, Attributes: map[string]any{
+			nodetelemetry.AttrDBSystemName: nodetelemetry.DBSystemNamePostgresql, nodetelemetry.AttrDBOperationName: "SELECT", nodetelemetry.AttrErrorType: nodetelemetry.ErrorTypeOther,
+			nodetelemetry.AttrQueryPosition: int64(41), nodetelemetry.AttrQueryBeforeCodeStart: false}},
 	}, show(t, trace))
 }
 
 // stageOf is the glossary's name of each stage a span stands for.
 var stageOf = map[string]model.AttemptStage{
-	"continuo lease wait": model.AttemptStageContinuoLeaseWait, "continuo wait": model.AttemptStageContinuoWait,
-	"Kubernetes wait": model.AttemptStageKubernetesWait, "Kubernetes start": model.AttemptStageKubernetesStart,
-	"Python start": model.AttemptStageRuntimeStart, "Python work": model.AttemptStageRuntimeWork,
-	"runtime": model.AttemptStageRuntime, "continuo end": model.AttemptStageContinuoEnd,
+	nodetelemetry.SpanContinuoLeaseWait: model.AttemptStageContinuoLeaseWait, nodetelemetry.SpanContinuoWait: model.AttemptStageContinuoWait,
+	nodetelemetry.SpanKubernetesWait: model.AttemptStageKubernetesWait, nodetelemetry.SpanKubernetesStart: model.AttemptStageKubernetesStart,
+	nodetelemetry.SpanPythonStart: model.AttemptStageRuntimeStart, nodetelemetry.SpanPythonWork: model.AttemptStageRuntimeWork,
+	nodetelemetry.SpanRuntime: model.AttemptStageRuntime, nodetelemetry.SpanContinuoEnd: model.AttemptStageContinuoEnd,
 }
 
 // run-controller's own test (run-controller/domain/stages) reads the same attempts,
@@ -190,11 +191,11 @@ func TestOf_TellsTheStagesRunControllerTells(t *testing.T) {
 			var sum float64
 			for _, s := range spans[1:] {
 				require.Contains(t, stageOf, s.Name)
-				seconds := s.Attributes["continuo.stage.time"].(float64)
+				seconds := s.Attributes[nodetelemetry.AttrStageTime].(float64)
 				got[stageOf[s.Name]] = int64(seconds*1000 + 0.5)
 				sum += seconds
 			}
-			if waited, ok := spans[0].Attributes["continuo.warehouse.time"]; ok {
+			if waited, ok := spans[0].Attributes[nodetelemetry.AttrWarehouseTime]; ok {
 				got[model.AttemptStageWarehouseTime] = int64(waited.(float64)*1000 + 0.5)
 				sum += waited.(float64)
 			}
@@ -210,7 +211,7 @@ func TestOf_TellsTheStagesRunControllerTells(t *testing.T) {
 
 func TestSystemName_NamesEveryEngineAsTheSpanListDoes(t *testing.T) {
 	assert.ElementsMatch(t, []string{"postgres", "trino", "duckdb"}, checks.Engines())
-	for engine, name := range map[string]string{"postgres": "postgresql", "trino": "trino", "duckdb": "duckdb"} {
+	for engine, name := range map[string]string{"postgres": nodetelemetry.DBSystemNamePostgresql, "trino": nodetelemetry.DBSystemNameTrino, "duckdb": nodetelemetry.DBSystemNameDuckdb} {
 		assert.Equal(t, name, telemetryexport.SystemName(engine))
 	}
 }
@@ -238,9 +239,31 @@ func TestOf_WithoutTheCodeStartTheQueriesAreUnderOneRuntimeSpan(t *testing.T) {
 
 	trace := telemetryexport.Of(orders(), rec, at(9350), "trino")
 
-	assert.Equal(t, []string{"attempt", "continuo lease wait", "continuo wait", "Kubernetes wait", "Kubernetes start", "runtime", "continuo end",
-		"SELECT under runtime", "INSERT analytics.fct_orders under runtime", "SELECT under runtime"}, spanNames(t, trace))
-	assert.Equal(t, map[string]any{"continuo.stage.time": 1.784}, show(t, trace)[5].Attributes, "the span's 4.784 s less 3 s of queries")
+	assert.Equal(t, []string{nodetelemetry.SpanAttempt, nodetelemetry.SpanContinuoLeaseWait, nodetelemetry.SpanContinuoWait, nodetelemetry.SpanKubernetesWait, nodetelemetry.SpanKubernetesStart, nodetelemetry.SpanRuntime, nodetelemetry.SpanContinuoEnd,
+		"SELECT under " + nodetelemetry.SpanRuntime, "INSERT analytics.fct_orders under " + nodetelemetry.SpanRuntime, "SELECT under " + nodetelemetry.SpanRuntime}, spanNames(t, trace))
+	assert.Equal(t, map[string]any{nodetelemetry.AttrStageTime: 1.784}, show(t, trace)[5].Attributes, "the span's 4.784 s less 3 s of queries")
+}
+
+// A main container that took too much memory is killed at once, so nobody in the pod
+// tells when the runtime exited. The record has the numbers of the newest send, and
+// Kubernetes says, in whole seconds, when the container ended.
+func TestOf_AKilledAttemptHasItsNumbersAndTheQueriesItSent(t *testing.T) {
+	rec := succeeded()
+	rec.Telemetry.RuntimeExitedAt = time.Time{}
+	rec.Containers = []attempt.ContainerEnd{{Name: "main", Terminated: true, ExitCode: 137, StartedAt: new(at(4000)), FinishedAt: new(at(9000))}}
+
+	spans := show(t, telemetryexport.Of(orders(), rec, at(9350), "postgres"))
+
+	assert.Equal(t, told{Name: nodetelemetry.SpanAttempt, From: "0s", To: "9.35s", Attributes: map[string]any{
+		nodetelemetry.AttrK8SPodName: "orders-x7k2m", nodetelemetry.AttrK8SNodeName: "machine-1", nodetelemetry.AttrCPUTime: 2.5, nodetelemetry.AttrMemoryPeak: int64(734003200),
+		nodetelemetry.AttrWarehouseTime: 3.0, nodetelemetry.AttrQueryCount: int64(41)}}, spans[0])
+	assert.Equal(t, []string{nodetelemetry.SpanDbtWork, "5.318s", "9.102s"}, []string{spans[6].Name, spans[6].From, spans[6].To},
+		"no earlier than its numbers cover: 4.784 s after its start")
+	var queries []string
+	for _, s := range spans[8:] {
+		queries = append(queries, s.Name+" under "+s.Under)
+	}
+	assert.Equal(t, []string{"SELECT under " + nodetelemetry.SpanDbtStart, "INSERT analytics.fct_orders under " + nodetelemetry.SpanDbtWork, "SELECT under " + nodetelemetry.SpanDbtWork}, queries)
 }
 
 func TestOf_ALaterAttemptHasNoLeaseWaitAndAnAttemptThatEndedEarlyNoLaterStage(t *testing.T) {
@@ -250,10 +273,10 @@ func TestOf_ALaterAttemptHasNoLeaseWaitAndAnAttemptThatEndedEarlyNoLaterStage(t 
 
 	trace := telemetryexport.Of(task, refused, at(1800), "postgres")
 
-	assert.Contains(t, trace.Attributes, telemetryexport.Attribute{Name: "continuo.attempt.number", Value: int64(1)})
+	assert.Contains(t, trace.Attributes, telemetryexport.Attribute{Name: nodetelemetry.AttrAttemptNumber, Value: int64(1)})
 	assert.Equal(t, []told{
-		{Name: "attempt", From: "1.5s", To: "1.8s", Attributes: map[string]any{}},
-		{Name: "continuo wait", Under: "attempt", From: "1.5s", To: "1.8s", Attributes: map[string]any{"continuo.stage.time": 0.3}},
+		{Name: nodetelemetry.SpanAttempt, From: "1.5s", To: "1.8s", Attributes: map[string]any{}},
+		{Name: nodetelemetry.SpanContinuoWait, Under: nodetelemetry.SpanAttempt, From: "1.5s", To: "1.8s", Attributes: map[string]any{nodetelemetry.AttrStageTime: 0.3}},
 	}, show(t, trace), "what the worker does not know is left out")
 }
 
@@ -263,8 +286,8 @@ func TestOf_AMomentNobodyToldCountsAsTheNextOneTold(t *testing.T) {
 
 	spans := show(t, telemetryexport.Of(orders(), rec, at(9350), "postgres"))
 
-	assert.Equal(t, []string{"Kubernetes wait", "1.62s", "4.318s"}, []string{spans[3].Name, spans[3].From, spans[3].To})
-	assert.Equal(t, []string{"Kubernetes start", "4.318s", "4.318s"}, []string{spans[4].Name, spans[4].From, spans[4].To})
+	assert.Equal(t, []string{nodetelemetry.SpanKubernetesWait, "1.62s", "4.318s"}, []string{spans[3].Name, spans[3].From, spans[3].To})
+	assert.Equal(t, []string{nodetelemetry.SpanKubernetesStart, "4.318s", "4.318s"}, []string{spans[4].Name, spans[4].From, spans[4].To})
 }
 
 // The worker tells the numbers that count the queries after a restart that lost some
@@ -275,9 +298,9 @@ func TestOf_QueriesTheWorkerLostAreCountedAndHaveNoSpan(t *testing.T) {
 
 	trace := telemetryexport.Of(orders(), rec, at(9350), "postgres")
 
-	assert.Equal(t, []string{"attempt", "continuo lease wait", "continuo wait", "Kubernetes wait", "Kubernetes start", "dbt start", "dbt work", "continuo end"},
+	assert.Equal(t, []string{nodetelemetry.SpanAttempt, nodetelemetry.SpanContinuoLeaseWait, nodetelemetry.SpanContinuoWait, nodetelemetry.SpanKubernetesWait, nodetelemetry.SpanKubernetesStart, nodetelemetry.SpanDbtStart, nodetelemetry.SpanDbtWork, nodetelemetry.SpanContinuoEnd},
 		spanNames(t, trace))
-	assert.Equal(t, int64(41), show(t, trace)[0].Attributes["continuo.query.count"])
+	assert.Equal(t, int64(41), show(t, trace)[0].Attributes[nodetelemetry.AttrQueryCount])
 }
 
 // An exit record that a worker of an earlier version sealed on the Job does not say
@@ -288,8 +311,8 @@ func TestOf_ARuntimeNobodyNamedIsOneSpan(t *testing.T) {
 
 	names := spanNames(t, telemetryexport.Of(orders(), rec, at(9350), "postgres"))
 
-	assert.Contains(t, names, "SELECT under runtime")
-	assert.NotContains(t, names, "dbt work")
+	assert.Contains(t, names, "SELECT under "+nodetelemetry.SpanRuntime)
+	assert.NotContains(t, names, nodetelemetry.SpanDbtWork)
 }
 
 func TestOf_WhileTheClocksWereNotComparedTheyCountAsOne(t *testing.T) {
@@ -300,7 +323,7 @@ func TestOf_WhileTheClocksWereNotComparedTheyCountAsOne(t *testing.T) {
 
 	spans := show(t, telemetryexport.Of(task, rec, at(9350), "postgres"))
 
-	assert.Equal(t, []string{"continuo wait", "1.5s", "1.62s"}, []string{spans[2].Name, spans[2].From, spans[2].To})
+	assert.Equal(t, []string{nodetelemetry.SpanContinuoWait, "1.5s", "1.62s"}, []string{spans[2].Name, spans[2].From, spans[2].To})
 }
 
 func TestOf_AnAttemptHasTheSameIDsEachTimeAndNoOtherAttemptHasThem(t *testing.T) {

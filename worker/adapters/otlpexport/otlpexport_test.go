@@ -2,7 +2,9 @@ package otlpexport_test
 
 import (
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -162,6 +164,47 @@ func TestTheHeadersFollowNoRedirect(t *testing.T) {
 	_, err := send(t, newSender(t, to.URL, folder(t, map[string]string{"Api-Key": "k"})))
 	require.ErrorIs(t, err, ports.ErrSpansRefused)
 	assert.Empty(t, elsewhere.requests())
+}
+
+// An address that repeats what it was sent, a key included, says it where an error of
+// Go's quotes it: in an answer that is no HTTP, and in a redirect to nowhere.
+func TestNoErrorHoldsWhatTheAddressAnswered(t *testing.T) {
+	key := folder(t, map[string]string{"Api-Key": "s3cret"})
+
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if assert.NoError(t, err) {
+			_, _ = io.WriteString(conn, "bad-key:"+r.Header.Get("Api-Key")+"\r\n\r\n")
+			_ = conn.Close()
+		}
+	}))
+	t.Cleanup(broken.Close)
+	_, err := send(t, newSender(t, broken.URL, key))
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ports.ErrSpansRefused)
+	assert.NotContains(t, err.Error(), "s3cret")
+
+	astray := newAddress(t, answers(302, "", "Location", "http://[s3cret"))
+	_, err = send(t, newSender(t, astray.URL, key))
+	require.ErrorIs(t, err, ports.ErrSpansRefused)
+	assert.NotContains(t, err.Error(), "s3cret")
+}
+
+// An address that cannot be reached answered nothing, so the error says all of it.
+func TestAnErrorSaysWhyTheAddressCannotBeReached(t *testing.T) {
+	gone := newAddress(t, answers(200, ""))
+	gone.Close()
+	_, err := send(t, newSender(t, gone.URL, ""))
+	require.ErrorContains(t, err, "connection refused")
+
+	silent := newAddress(t, func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w.(*noting).ResponseWriter).Hijack()
+		if assert.NoError(t, err) {
+			_ = conn.Close()
+		}
+	})
+	_, err = send(t, newSender(t, silent.URL, ""))
+	require.ErrorContains(t, err, "EOF")
 }
 
 func TestASecretThatHoldsNoHeadersKeepsTheSenderFromStarting(t *testing.T) {

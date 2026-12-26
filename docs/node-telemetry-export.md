@@ -56,8 +56,9 @@ rules.
 value needs no restart. Kubernetes takes a minute or two to hand a changed
 Secret to a pod. The worker does not start when the Secret is missing, is empty or
 holds something that is no header, and its log then names the key but never the
-value. It sets the header `Content-Type` itself, so the Secret cannot hold that
-one.
+value. The worker or the connection sets some headers itself, so the Secret cannot
+hold them: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host`,
+`Connection`, `Upgrade`, `Trailer` and `Transfer-Encoding`.
 
 **The network.** The worker opens the connection, so your receiver never connects
 to the cluster.
@@ -100,7 +101,8 @@ attempt                    12.5 s
 - **One span for each stage**, in the order they happen. A Python node has
   `Python start` and `Python work` in place of dbt's. An attempt that ended early
   has only the stages it reached. An attempt whose code start is not known has one
-  span `runtime` in place of the two.
+  span `runtime` in place of the two. When nobody saw a stage end, continuo's own
+  pages say `unknown`. Here its span lasts until the next moment that is known.
 - **One span for each query**, with its kind (its first SQL keyword), its rows, its
   place in the order, its table when the runtime names it, and an error status when
   it failed. An attempt that sent many queries has only its slowest ones, at most
@@ -200,8 +202,10 @@ Your nodes are not affected. The worker puts the spans of an ended attempt in a
 queue in its memory and goes on. Sending happens beside its other work.
 
 - **The receiver does not answer, or answers 429, 502, 503 or 504.** The worker
-  tries again, first after a second, then less and less often, or when the receiver
-  says so. After 5 minutes it drops that request's spans and goes on with the next.
+  tries again, first after a second, then less and less often. After 5 minutes it
+  drops that request's spans and goes on with the next.
+- **The receiver asks to wait**, with the header `Retry-After`. The worker sends
+  nothing until then, for an hour at most.
 - **The receiver answers with another error**, such as 401. The worker drops the
   spans of that request, because a second try would get the same answer.
 - **The queue is full.** It holds 10,000 spans. The spans of further attempts are
@@ -217,8 +221,8 @@ The worker counts what it sent and what it dropped, on its own metrics port:
 
 Its log says why it dropped spans, at most once a minute for each reason.
 
-When an answer of your receiver gets lost, the worker sends the same spans again.
-They have the same trace ID and span IDs as the first time, so most tools show them
+When an answer of your receiver gets lost, the worker sends the same spans again. A
+worker that restarts just after an attempt ended can do so too. The spans have the same trace ID and span IDs as the first time, so most tools show them
 once. The metrics of a collector count them twice.
 
 ## When nothing arrives

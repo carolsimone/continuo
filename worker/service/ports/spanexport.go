@@ -25,8 +25,8 @@ type SpanReceiver interface {
 	// Send sends the spans of traces in one request. It returns how many of them the
 	// receiver refused while it took the rest. After an error the receiver may have
 	// taken none of them: ErrSpansRefused says that sending them again is of no use,
-	// and after any other error the same traces can be sent again, no sooner than a
-	// SendLaterError says.
+	// and after any other error the same traces can be sent again. No request comes
+	// sooner than a SendLaterError says.
 	Send(ctx context.Context, traces []telemetryexport.Trace) (refused int, err error)
 }
 

@@ -79,7 +79,8 @@
 # takes the time Kubernetes keeps, in whole seconds. When two clocks disagree so
 # much that a stage would end before it starts, the stage has no length. A moment
 # nobody saw counts as the next one that is known, so the stage before it is as much
-# longer, and the stage after it has no length.
+# longer, and the stage after it has no length. On continuo's own pages both stages
+# are then `unknown`.
 #
 # A query's OpenTelemetry span kind is CLIENT, every other span's is INTERNAL.
 spans:

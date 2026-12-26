@@ -77,6 +77,7 @@ func TestTheWorkerAndTheChartAcceptTheSameExportAddresses(t *testing.T) {
 		"https://otlp.acme.example/otlp":  true,
 		"https://api.acme.example/a/b_c~d.e/x-y/k=v,w:z@q+r": true,
 		"http://10.96.0.12:65535":                            true,
+		"http://collector:1":                                 true,
 		"collector:4318":                                     false,
 		"grpc://collector:4317":                              false,
 		"HTTP://collector:4318":                              false,

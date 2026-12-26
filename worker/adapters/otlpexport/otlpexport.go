@@ -13,13 +13,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -36,7 +39,8 @@ import (
 
 // Sender implements ports.SpanReceiver over HTTP.
 type Sender struct {
-	client     *http.Client
+	// transport sends one request and hands back its answer, a redirect too.
+	transport  http.RoundTripper
 	url        string
 	headersDir string
 }
@@ -54,10 +58,7 @@ func New(endpoint, headersDir string) (*Sender, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the address of node telemetry export: %w", err)
 	}
-	s := &Sender{url: to, headersDir: headersDir, client: &http.Client{
-		Transport:     http.DefaultTransport.(*http.Transport).Clone(),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	s := &Sender{url: to, headersDir: headersDir, transport: http.DefaultTransport.(*http.Transport).Clone()}
 	if _, err := s.headers(); err != nil {
 		return nil, err
 	}
@@ -79,6 +80,8 @@ func (s *Sender) Send(ctx context.Context, traces []telemetryexport.Trace) (refu
 	if err != nil {
 		return 0, fmt.Errorf("%w: they cannot be written as protobuf: %w", ports.ErrSpansRefused, err)
 	}
+	var connected atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
@@ -89,13 +92,9 @@ func (s *Sender) Send(ctx context.Context, traces []telemetryexport.Trace) (refu
 	}
 	req.Header.Set("Content-Type", nodetelemetry.PortContentType)
 
-	resp, err := s.client.Do(req)
+	resp, err := s.transport.RoundTrip(req)
 	if err != nil {
-		// The error of the client names the whole address, which the reader knows.
-		if failed := (*url.Error)(nil); errors.As(err, &failed) {
-			err = failed.Err
-		}
-		return 0, fmt.Errorf("no answer from the address: %w", err)
+		return 0, fmt.Errorf("no answer from the address: %w", withoutItsText(err, connected.Load()))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	// An answer that breaks off still said, with its status, what became of the spans.
@@ -104,6 +103,26 @@ func (s *Sender) Send(ctx context.Context, traces []telemetryexport.Trace) (refu
 		return 0, notTaken(resp)
 	}
 	return min(rejectedSpans(answer), spans), nil
+}
+
+// withoutItsText is err, of a request that got no answer, without what the address sent.
+// Once the two are connected, Go's error can quote what came back in place of an
+// answer, and an address can send a header's value back. So only the kinds of errors
+// that quote nothing are told then: of the network, of time and of a closed connection.
+func withoutItsText(err error, connected bool) error {
+	var network net.Error
+	switch {
+	case !connected:
+		return err
+	case errors.As(err, &network):
+		return network
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return io.ErrUnexpectedEOF
+	default:
+		return errors.New("the connection broke, or what came back is no HTTP")
+	}
 }
 
 // notTaken is the error of an answer that is no success. OpenTelemetry says which of

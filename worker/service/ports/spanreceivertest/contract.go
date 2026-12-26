@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 	"github.com/carolsimone/continuo/worker/domain/telemetryexport"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
@@ -19,6 +20,9 @@ type Receiver interface {
 	// Took returns the traces of the requests the other side took spans of, in the
 	// order they came.
 	Took() []telemetryexport.Trace
+	// Asked is how many requests came, the ones the other side took no spans of
+	// included.
+	Asked() int
 }
 
 // RunContract holds what newReceiver returns to the behaviour every
@@ -51,6 +55,15 @@ func RunContract(t *testing.T, newReceiver func(t *testing.T) Receiver) {
 		_, err := r.Send(t.Context(), traces)
 		require.ErrorIs(t, err, ports.ErrSpansRefused)
 		assert.Empty(t, r.Took())
+	})
+
+	t.Run("one Send is one request, whatever the answer", func(t *testing.T) {
+		r := newReceiver(t)
+		for sent, answer := range []Answer{Takes, TakesAllButOne, Refuses, IsBusy} {
+			r.Set(answer)
+			_, _ = r.Send(t.Context(), traces)
+			assert.Equal(t, sent+1, r.Asked())
+		}
 	})
 
 	t.Run("a busy receiver says when to send again", func(t *testing.T) {
@@ -94,13 +107,13 @@ func RunContract(t *testing.T, newReceiver func(t *testing.T) Receiver) {
 func Trace(n byte, spans int) telemetryexport.Trace {
 	start := time.Unix(1_800_000_000, 5).UTC()
 	trace := telemetryexport.Trace{ID: telemetryexport.TraceID{n, 1}, Attributes: []telemetryexport.Attribute{
-		{Name: "continuo.tenant.id", Value: "acme"}, {Name: "continuo.attempt.number", Value: int64(n)}}}
-	root := telemetryexport.Span{ID: telemetryexport.SpanID{n, 1}, Name: "attempt", Start: start, End: start.Add(time.Minute),
-		Attributes: []telemetryexport.Attribute{{Name: "continuo.cpu.time", Value: 2.5}}}
+		{Name: nodetelemetry.AttrTenantID, Value: "acme"}, {Name: nodetelemetry.AttrAttemptNumber, Value: int64(n)}}}
+	root := telemetryexport.Span{ID: telemetryexport.SpanID{n, 1}, Name: nodetelemetry.SpanAttempt, Start: start, End: start.Add(time.Minute),
+		Attributes: []telemetryexport.Attribute{{Name: nodetelemetry.AttrCPUTime, Value: 2.5}}}
 	for i := range spans {
 		span := telemetryexport.Span{ID: telemetryexport.SpanID{n, byte(i + 1)}, Parent: root.ID, Name: "SELECT", Start: start.Add(time.Second),
 			End: start.Add(2 * time.Second), Client: true, Failed: i == 1,
-			Attributes: []telemetryexport.Attribute{{Name: "continuo.query.before_code_start", Value: i == 1}}}
+			Attributes: []telemetryexport.Attribute{{Name: nodetelemetry.AttrQueryBeforeCodeStart, Value: i == 1}}}
 		if i == 0 {
 			span = root
 		}

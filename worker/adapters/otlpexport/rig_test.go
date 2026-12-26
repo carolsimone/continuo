@@ -136,6 +136,8 @@ func (s scripted) Took() (out []telemetryexport.Trace) {
 	return out
 }
 
+func (s scripted) Asked() int { return len(s.address.requests()) }
+
 // spansOf are the spans of the body of a request.
 func spansOf(t *testing.T, body []byte) []*tracepb.Span {
 	t.Helper()

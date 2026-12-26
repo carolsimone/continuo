@@ -295,7 +295,8 @@ run-controller stores the moments, the CPU time, the memory peak, the split and 
 It stores the query list in rows of its own (`attempt_queries`) and deletes them `NODE_TELEMETRY_QUERY_LIST_DAYS` after the attempt's end.
 run-controller works out an attempt's stages from its moments and the split, each time it is read, so every reader of `run.v1.RunService` gets the same numbers ("The stages of an attempt" in `components/run-controller.md`).
 With an address of the tenant set, the worker sends each attempt of a task there too, as OpenTelemetry spans, once execution-controller stored its exit record ("Node telemetry export" in `components/worker.md`).
-It works out the stages of those spans itself, by the same rules, and `pkg/nodetelemetry/testdata/attempt_stages.json` holds attempts with their stages, which a test of each side reads.
+It works out the stages of those spans itself.
+While every moment is known the two tell the same times, which the attempts of `pkg/nodetelemetry/testdata/attempt_stages.json` hold them to: a test of each side reads them.
 The `continuo` CLI prints them with the attempt's CPU time, memory peak and queries, the chat reads them through the CLI, and the ui shows the same on the run page and the node page ("Where an attempt's time went" in `components/ui.md`).
 While an attempt runs, run-controller knows no split, and the node page takes it from the live numbers.
 In the main container of every task's Job, and in no other container or Job, `mask`, the program the node's command runs under, starts a telemetry process, which sends the moments the node's runtime starts and exits and the main container's CPU time and memory to the telemetry port ("The telemetry process" in `components/execution-controller.md`).

@@ -8,6 +8,7 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
+	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 	"github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -49,7 +50,7 @@ func exported(t *testing.T, receiver *spanreceivertest.Fake, attempts int) (tabl
 	require.Eventually(t, func() bool { return len(receiver.Took()) >= attempts }, 5*time.Second, time.Millisecond, "the spans were sent")
 	for _, trace := range receiver.Took() {
 		for _, a := range trace.Attributes {
-			if a.Name == "continuo.node.table" {
+			if a.Name == nodetelemetry.AttrNodeTable {
 				tables = append(tables, a.Value.(string))
 			}
 		}
@@ -87,9 +88,39 @@ func TestAnAttemptIsExportedOnceWhenItsExitRecordIsStored(t *testing.T) {
 	}
 	tables, spans := exported(t, receiver, 2)
 	assert.Equal(t, []string{"fct_orders", "fct_customers"}, tables)
-	assert.Contains(t, spans[0], "continuo end")
-	assert.Equal(t, storedAt, spans[0]["attempt"].End, "the attempt ends when its record is stored")
-	assert.Equal(t, storedAt.Add(-57*time.Second), spans[0]["attempt"].Start, "a time of run-controller's is on the worker's clock, 3 s ahead")
+	assert.Contains(t, spans[0], nodetelemetry.SpanContinuoEnd)
+	assert.Equal(t, storedAt, spans[0][nodetelemetry.SpanAttempt].End, "the attempt ends when its record is stored")
+	assert.Equal(t, storedAt.Add(-57*time.Second), spans[0][nodetelemetry.SpanAttempt].Start, "a time of run-controller's is on the worker's clock, 3 s ahead")
+}
+
+func notedStored(jobs *fakeJobs, name string) bool {
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	return jobs.jobs[name].storedAt != nil
+}
+
+// The address the tenant set takes requests and never answers. Attempts go on ending,
+// their records are sealed and sent, and their Jobs are noted stored.
+func TestAReceiverThatNeverAnswersHoldsUpNoAttempt(t *testing.T) {
+	receiver := spanreceivertest.NewFake()
+	receiver.Set(spanreceivertest.Hangs)
+	r := startWith(t, newFakeJobs(), attempts.Config{JobTTL: time.Hour}, attempts.WithNow(atStoredAt), exportingTo(t, receiver))
+	began := time.Now()
+	for n, name := range []string{"job-1", "job-2", "job-3"} {
+		in := ofTask(run(uint64(n+1), "a-"+name, name), name)
+		require.NoError(t, r.owner.Take(context.Background(), in))
+		for {
+			if told := r.next(t).Progress; told != nil && told.AcceptedIntent == in.Number {
+				break
+			}
+		}
+		r.jobs.set(name, ended(0), "")
+		r.owner.Stored(protocol.ExitStored{Attempt: r.nextExit(t).Attempt})
+		require.Eventually(t, func() bool { return notedStored(r.jobs, name) }, 5*time.Second, time.Millisecond)
+	}
+	assert.Less(t, time.Since(began), 5*time.Second, "one request may take 10 seconds")
+	assert.Equal(t, 1, receiver.Asked(), "the first request still waits for its answer")
+	assert.Empty(t, receiver.Took())
 }
 
 // A Run the worker refused has no Job, and is an attempt like any other: it waited,
@@ -108,8 +139,8 @@ func TestARefusedRunIsExported(t *testing.T) {
 	tables, spans := exported(t, receiver, 1)
 	assert.Equal(t, []string{"fct_orders"}, tables)
 	require.Len(t, spans[0], 3)
-	wait := spans[0]["continuo wait"]
-	assert.Equal(t, 10*time.Second, wait.Start.Sub(spans[0]["continuo lease wait"].Start))
+	wait := spans[0][nodetelemetry.SpanContinuoWait]
+	assert.Equal(t, 10*time.Second, wait.Start.Sub(spans[0][nodetelemetry.SpanContinuoLeaseWait].Start))
 	assert.Equal(t, storedAt, wait.End)
 	assert.Equal(t, storedAt.Add(-47*time.Second), wait.Start)
 }

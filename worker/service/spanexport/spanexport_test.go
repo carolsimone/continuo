@@ -192,6 +192,41 @@ func TestABusyReceiverIsLeftAloneForAsLongAsItAsks(t *testing.T) {
 	})
 }
 
+// The time a receiver asks for counts for every request, also when it is longer than
+// the export tries for: the spans get one more try after it, and the next ones wait as
+// long.
+func TestAReceiverThatAsksForLongerThanTheExportTriesIsLeftAloneToo(t *testing.T) {
+	inBubble(t, spanexport.Config{RequestSpans: spansEach, GiveUpAfter: 5 * time.Second}, func(t *testing.T, r rig) {
+		r.receiver.Set(spanreceivertest.IsBusy)
+		r.store(1, 2)
+		time.Sleep(spanreceivertest.BusyFor - time.Millisecond)
+		assert.Empty(t, r.counted(t))
+		assert.Equal(t, 1, r.receiver.Asked())
+		time.Sleep(time.Millisecond)
+		assert.Equal(t, map[string]int{"droppedgave_up": spansEach}, r.counted(t))
+		time.Sleep(spanreceivertest.BusyFor - time.Millisecond)
+		synctest.Wait()
+		assert.Equal(t, 2, r.receiver.Asked(), "the next spans wait too")
+		r.receiver.Set(spanreceivertest.Takes)
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		assert.Equal(t, traces(2, 2), r.receiver.Took())
+	})
+}
+
+// A receiver whose clock is wrong can name a time years ahead.
+func TestNoReceiverStopsTheExportForLongerThanItsLimit(t *testing.T) {
+	inBubble(t, spanexport.Config{AskedMost: 3 * time.Second}, func(t *testing.T, r rig) {
+		r.receiver.Set(spanreceivertest.IsBusy)
+		r.store(1, 1)
+		synctest.Wait()
+		r.receiver.Set(spanreceivertest.Takes)
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, traces(1, 1), r.receiver.Took())
+	})
+}
+
 func TestTheExportGivesUpOnSpansAndGoesOnWithTheNext(t *testing.T) {
 	inBubble(t, spanexport.Config{RequestSpans: spansEach}, func(t *testing.T, r rig) {
 		r.receiver.Set(spanreceivertest.IsAway)
@@ -233,6 +268,16 @@ func TestAWorkerThatStopsSendsWhatWaits(t *testing.T) {
 		<-r.stopped
 		assert.Zero(t, time.Since(before))
 		assert.Equal(t, traces(1, 4), r.receiver.Took())
+	})
+}
+
+// The attempt owner can learn of a stored exit record in the moment the worker stops.
+func TestAnAttemptStoredOnceTheExportEndedIsCounted(t *testing.T) {
+	inBubble(t, spanexport.Config{}, func(t *testing.T, r rig) {
+		r.stop()
+		<-r.stopped
+		r.store(1, 1)
+		assert.Equal(t, map[string]int{"droppedstopping": spansEach}, r.counted(t))
 	})
 }
 

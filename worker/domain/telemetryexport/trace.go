@@ -177,21 +177,18 @@ func SystemName(engine string) string {
 	return engine
 }
 
-// stage is one stage of an attempt that has a span. waited is the warehouse time
-// inside it.
+// stage is one stage of an attempt that has a span. In a runtime one the node's runtime
+// ran, and waited is the warehouse time inside it.
 type stage struct {
 	name       string
+	runtime    bool
 	start, end time.Time
 	waited     time.Duration
 }
 
 func (s stage) length() time.Duration { return s.end.Sub(s.start) }
 
-// isRuntime reports whether the node's runtime ran in s.
-func (s stage) isRuntime() bool {
-	return !slices.Contains([]string{nodetelemetry.SpanContinuoLeaseWait, nodetelemetry.SpanContinuoWait, nodetelemetry.SpanKubernetesWait,
-		nodetelemetry.SpanKubernetesStart, nodetelemetry.SpanContinuoEnd}, s.name)
-}
+func (s stage) isRuntime() bool { return s.runtime }
 
 // stagesOf are the stages of the attempt, from the first to the one it ended in,
 // each from the end of the one before it, and the last until end. An attempt has at
@@ -199,10 +196,14 @@ func (s stage) isRuntime() bool {
 //
 // The moments come from several clocks, some of them in whole seconds. A moment
 // before the one it follows counts as that one, and a moment after end as end, so no
-// stage is below zero. A moment nobody told counts as the next one told. run-controller
-// works out the stages on continuo's own pages by the same rules
-// (run-controller/domain/stages), and both are held to
-// pkg/nodetelemetry/testdata/attempt_stages.json.
+// stage is below zero.
+//
+// run-controller works out the stages on continuo's own pages (run-controller/domain/stages).
+// While every moment is known the two tell the same times, which
+// pkg/nodetelemetry/testdata/attempt_stages.json holds both to. A stage whose start or
+// end nobody told is unknown there. A span needs both, so here the moment counts as the
+// next one told, and as end when there is none. And the split of a runtime whose code
+// start is not known has one span here, as the span list says.
 func stagesOf(task protocol.TaskAttempt, rec attempt.Record, end time.Time) []stage {
 	n := rec.NodeTelemetry
 	started, exited := runtimeMoments(rec)
@@ -215,9 +216,9 @@ func stagesOf(task protocol.TaskAttempt, rec attempt.Record, end time.Time) []st
 		stages = slices.Insert(stages, 0, stage{name: nodetelemetry.SpanContinuoLeaseWait, start: onWorkersClock(task.TaskReadyAt, rec)})
 	}
 	if before, after := runtimeSpans(rec.Runtime); before != "" && n.HasBreakdown() && !rec.Telemetry.CodeStartedAt.IsZero() {
-		stages = append(stages, stage{name: before, start: started}, stage{name: after, start: rec.Telemetry.CodeStartedAt})
+		stages = append(stages, stage{name: before, runtime: true, start: started}, stage{name: after, runtime: true, start: rec.Telemetry.CodeStartedAt})
 	} else {
-		stages = append(stages, stage{name: nodetelemetry.SpanRuntime, start: started})
+		stages = append(stages, stage{name: nodetelemetry.SpanRuntime, runtime: true, start: started})
 	}
 	stages = append(stages, stage{name: nodetelemetry.SpanContinuoEnd, start: exited})
 
@@ -246,7 +247,7 @@ func stagesOf(task protocol.TaskAttempt, rec attempt.Record, end time.Time) []st
 			stages[i].end = stages[i+1].start
 		}
 	}
-	spreadWarehouseTime(stages, n)
+	spreadWarehouseTime(stages, n, started)
 	return stages
 }
 
@@ -299,10 +300,12 @@ func runtimeMoments(rec attempt.Record) (started, exited time.Time) {
 }
 
 // spreadWarehouseTime sets the warehouse time inside each of the runtime's stages.
-// The pod told the runtime start less the warehouse time inside it: the rest of that
-// stage is warehouse time, and what is left of the warehouse time is in the runtime
-// work. Neither stage gets more than its length.
-func spreadWarehouseTime(stages []stage, n model.NodeTelemetry) {
+// started is when the main container started, before any clock that disagrees moved the
+// start of its stage. The pod told the runtime start less the warehouse time inside it,
+// so what is left of that stage is warehouse time. The runtime work comes last, so what
+// is left before it is warehouse time too. A time outside the runtime's stages counts as
+// their nearer end.
+func spreadWarehouseTime(stages []stage, n model.NodeTelemetry, started time.Time) {
 	first := slices.IndexFunc(stages, stage.isRuntime)
 	if first < 0 || !n.HasBreakdown() {
 		return
@@ -313,7 +316,17 @@ func spreadWarehouseTime(stages []stage, n model.NodeTelemetry) {
 		return
 	}
 	work := &stages[first+1]
-	waited := min(*n.WarehouseTime, start.length()+work.length())
-	start.waited = max(waited-work.length(), min(waited, max(0, start.length()-*n.RuntimeStart)))
-	work.waited = waited - start.waited
+	inside := func(at time.Time) time.Time {
+		if at.Before(start.start) {
+			return start.start
+		}
+		if at.After(work.end) {
+			return work.end
+		}
+		return at
+	}
+	startDone := started.Add(*n.RuntimeStart)
+	waitDone := startDone.Add(*n.WarehouseTime)
+	start.waited = max(0, start.end.Sub(inside(startDone)))
+	work.waited = max(0, inside(waitDone).Sub(work.start))
 }

@@ -88,7 +88,8 @@ func (f *Fake) Took() []telemetryexport.Trace {
 	return slices.Clone(f.took)
 }
 
-// Asked is how many requests came.
+// Asked is how many requests came, the ones it took no spans of included, and the ones
+// that found it away.
 func (f *Fake) Asked() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
