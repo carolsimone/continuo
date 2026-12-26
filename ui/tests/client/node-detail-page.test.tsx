@@ -1905,29 +1905,36 @@ describe('NodeDetailPage — live numbers of an attempt that runs', () => {
     expect(page.queries()).toEqual([]);
   });
 
-  it('opens the queries of each attempt it watches, the slowest first, also when a person closed the ones before', async () => {
+  it('keeps what a person did to the queries of an attempt for that attempt alone', async () => {
     const twoQueries = [...queries, aQuery(2, 'CREATE', 9_900)];
-    const first = anAttempt({ status: 'running', telemetry: IN_RUNTIME });
-    const page = await watching(mkRun({ task_status: 'running', attempts: [first] }));
+    const slowestFirst = [['2', 'CREATE'], ['1', 'SELECT']];
+    const attempts = [anAttempt({ status: 'running', telemetry: IN_RUNTIME })];
+    const task = mkRun({ task_status: 'running', attempts });
+    const page = await watching(task);
+    const nextWatched = async (next: ReturnType<typeof mkRun>) => {
+      const opened = FakeSocket.opened.length;
+      serve(next);
+      await nextPoll();
+      await waitFor(() => expect(FakeSocket.opened).toHaveLength(opened + 1));
+      FakeSocket.opened[opened].deliver(...told({}, twoQueries));
+    };
     FakeSocket.opened[0].deliver(...told({}, twoQueries));
     fireEvent.change(screen.getByLabelText('Order'), { target: { value: 'sent' } });
     fireEvent.click(page.list()!);
     expect(page.queries()).toEqual([]);
 
-    // The same attempt number, of the task of a later run.
-    serve(mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running', attempts: [first] }), mkRun({ attempts: [failed] }));
-    await nextPoll();
-    await waitFor(() => expect(FakeSocket.opened).toHaveLength(2));
-    FakeSocket.opened[1].deliver(...told({}, twoQueries));
-    expect(page.queries()).toEqual([['2', 'CREATE'], ['1', 'SELECT']]);
+    // An attempt of the same number, of another task, and then the next one of that task.
+    await nextWatched(mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running', attempts }));
+    expect(page.queries()).toEqual(slowestFirst);
     fireEvent.click(page.list()!);
+    await nextWatched(mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running', attempt: 1, attempts: [failed, running] }));
+    expect(page.queries()).toEqual(slowestFirst);
 
-    // The next attempt of that task.
-    serve(mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running', attempt: 1, attempts: [failed, running] }), mkRun({ attempts: [failed] }));
-    await nextPoll();
-    await waitFor(() => expect(FakeSocket.opened).toHaveLength(3));
-    FakeSocket.opened[2].deliver(...told({}, twoQueries));
-    expect(page.queries()).toEqual([['2', 'CREATE'], ['1', 'SELECT']]);
+    // The first attempt again, as when a person looked at another operation of the node.
+    await nextWatched(task);
+    expect(page.queries()).toEqual([]);
+    fireEvent.click(page.list()!);
+    expect(page.queries()).toEqual([['1', 'SELECT'], ['2', 'CREATE']]);
   });
 });
 

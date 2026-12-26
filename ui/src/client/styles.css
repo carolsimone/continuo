@@ -2460,7 +2460,8 @@ a.release-author:hover { text-decoration: underline; }
   .live-attempt .stage-row__queries { display: block; white-space: nowrap; }
   .live-attempt .stage-row__queries .stages-card__sep { display: none; }
 }
-/* On a phone the longest text of the query it waits for takes two lines. */
+/* The card's margins, borders and padding take 62px. They leave 290px or less here, where the
+   longest text of the query it waits for can need a second line. */
 @container (max-width: 352px) {
   .live-attempt .stages-card__live > .stages-card__waiting { min-height: 2lh; }
 }
