@@ -324,6 +324,7 @@ Every message holds its whole meaning in its own fields: a refusal is a `Refusal
   So neither the commit of the lease nor a wait for the worker's row counts as clock offset.
   It takes the time read for the middle of its local times before and after the read, and keeps its surest reading (`pkg/clockoffset`, as the worker does), so a read that waited, as for a free database connection, does not move the clock.
   A read that fails, or lasts longer than one second, is logged and changes nothing: the lease is held, and the next renewal, at most 15 seconds later, reads again; before the first read the local clock stands in for the database's.
+  The limit covers a read that waits for a free connection or for a slow database; on a connection whose other end is gone the driver waits on past it, as it does for every statement.
   When the stream ends, for whatever reason, the lease is released.
 - **Certificate renewal.**
   A worker sends a certificate request on the control stream before its certificate expires.

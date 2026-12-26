@@ -345,7 +345,8 @@ func TestNow_AFailedReadKeepsTheLeaseAndTheLastReading(t *testing.T) {
 }
 
 // stalledClock is a DatabaseClock whose reads last until their context ends, as
-// on a connection to the database that hangs.
+// when no connection to the database is free. It never tells a time, so the
+// contract of DatabaseClock, which reads two, cannot run on it.
 type stalledClock struct{}
 
 func (stalledClock) Read(ctx context.Context) (time.Time, error) {
@@ -353,7 +354,7 @@ func (stalledClock) Read(ctx context.Context) (time.Time, error) {
 	return time.Time{}, ctx.Err()
 }
 
-// A read of the database's clock that hangs holds up neither the renewals,
+// A read of the database's clock that never gets a connection holds up neither the renewals,
 // which keep every lease this instance holds, nor a worker's Welcome.
 func TestRun_AStalledClockReadHoldsUpNoRenewal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
