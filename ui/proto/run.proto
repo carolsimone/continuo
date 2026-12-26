@@ -411,6 +411,17 @@ service RunService {
   // Errors: none beyond the service-wide ones.
   rpc ListScheduleTopologies(ListScheduleTopologiesRequest)
       returns (ListScheduleTopologiesResponse);
+
+  // GetSchedulePerformance tells where the time of a schedule's last runs went:
+  // the node time of each run, split by system, and the medians of each node over
+  // those runs. The runs are the newest completed ones of the schedule, whatever
+  // their status and however they started, as many as the request asks for. A run
+  // that only tests, or that builds, does other work with the same nodes and is
+  // left out. All of it is read at once, so the medians are of the runs returned.
+  // A schedule with no such run returns no run and no node.
+  // Errors: INVALID_ARGUMENT (empty schedule_name).
+  rpc GetSchedulePerformance(GetSchedulePerformanceRequest)
+      returns (GetSchedulePerformanceResponse);
 }
 
 // ============================================================================
@@ -975,7 +986,7 @@ message StageMedian {
 // the middle two, rounded to a whole number, half up.
 message Median {
   int64 value = 1;
-  int32 runs = 2;  // how many runs have the number: at least 1, at most NodeMedians.runs
+  int32 runs = 2;  // how many runs have the number: at least 1, at most the runs of the message the median stands in
 }
 
 // ViewOutage is a view a seed load left missing or stale, until a task of the
@@ -1156,6 +1167,68 @@ message GetScheduleGraphResponse {
   // promotion_seq is the live promotion seq at query time. It is 0 when no
   // release is live; consumers treat 0 as unknown, not as a seq.
   int64 promotion_seq = 3;
+}
+
+message GetSchedulePerformanceRequest {
+  string schedule_name = 1;  // Required
+  int32 runs = 2;            // how many runs at most; 0 or less means 14, and more than 30 means 30
+}
+
+message GetSchedulePerformanceResponse {
+  repeated TimedRun runs = 1;  // newest first
+  // nodes are the nodes that have a task in one of the runs, the longest median
+  // whole time first. The nodes with no such median come last, by name.
+  repeated NodeSystemMedians nodes = 2;
+}
+
+// TimedRun is a run and where the time of its nodes went.
+message TimedRun {
+  RunSummary run = 1;
+  NodeTime node_time = 2;  // unset when no attempt of the run was dispatched
+}
+
+// NodeTime is the time of every attempt of every node of a run, added up and split
+// by the system that spent it: each stage of AttemptStage counts for the system it
+// is named after. Nodes run in parallel, so it can be longer than the run.
+message NodeTime {
+  int64 whole_milliseconds = 1;
+  SystemTime continuo = 2;
+  SystemTime kubernetes = 3;
+  SystemTime runtime = 4;
+  SystemTime warehouse = 5;
+  // no_breakdown_milliseconds is the time of the runtime and the warehouse together,
+  // of the attempts of which nobody told how it splits between the two; unset when
+  // there are none.
+  optional int64 no_breakdown_milliseconds = 6;
+  int64 unknown_milliseconds = 7;  // the part of whole_milliseconds that went to stages of unknown length
+  // whole_incomplete is true when whole_milliseconds leaves a time out that nobody
+  // recorded: the continuo lease wait or the end of an attempt.
+  bool whole_incomplete = 8;
+}
+
+// SystemTime is what one system spent.
+message SystemTime {
+  optional int64 milliseconds = 1;  // its stages of known length, added up; unset when it has none
+  bool unknown = 2;                 // whether it has a stage of unknown length too
+}
+
+// NodeSystemMedians are the medians of a node's times over the runs of a
+// GetSchedulePerformanceResponse in which the latest attempt of its task succeeded,
+// each with the times of that attempt. A time the attempt does not have, such as the
+// one of a system with a stage of unknown length, takes no place in its median, so
+// each median says how many runs it is of. A median is unset when no run has the time.
+message NodeSystemMedians {
+  string project_name = 1;
+  string schema_name = 2;
+  string table_name = 3;
+  string node_type = 4;                // the type of the node in the newest of the runs, such as dbt-model; empty when its release is not stored
+  int32 runs = 5;                      // in how many of the runs the latest attempt of the node's task succeeded; 0 when in none, and then no median is set
+  Median whole_milliseconds = 6;       // of the whole times; the whole time of an attempt whose continuo lease wait or end is unknown takes no place
+  Median continuo_milliseconds = 7;
+  Median kubernetes_milliseconds = 8;
+  Median runtime_milliseconds = 9;     // of the runs that tell how the runtime splits up
+  Median warehouse_milliseconds = 10;  // of the runs that tell how the runtime splits up
+  Median no_breakdown_milliseconds = 11;  // of the runtime and the warehouse together, of the runs that do not tell how it splits up
 }
 
 message ListScheduleTopologiesRequest {}

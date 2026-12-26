@@ -8,6 +8,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
+	"github.com/carolsimone/continuo/run-controller/domain/stages"
 )
 
 // TaskAttempt is one attempt of a task as run-controller stores it: one
@@ -48,6 +49,22 @@ type TaskAttempt struct {
 	// DependentsCheck is what the attempt's dependents check found in the
 	// warehouse; nil when the attempt ran no dependents check.
 	DependentsCheck *seedreload.Findings
+}
+
+// Moments is when the parts of the attempt happened, as far as run-controller was
+// told: what its stages are worked out from.
+func (a TaskAttempt) Moments() stages.Moments {
+	m := stages.Moments{
+		First: a.Attempt == 0, Telemetry: a.Telemetry, StartedAt: a.StartedAt, FinishedAt: a.FinishedAt,
+		Status: run.AttemptStatus(a.Status), EndRecordedAt: a.EndRecordedAt,
+	}
+	if !a.Refused {
+		m.DispatchedAt = &a.DispatchedAt
+	}
+	if a.FailureReason != nil {
+		m.FailureReason = model.FailureReason(*a.FailureReason)
+	}
+	return m
 }
 
 // AttemptQueries is the query list of one attempt of a task, and what says what
