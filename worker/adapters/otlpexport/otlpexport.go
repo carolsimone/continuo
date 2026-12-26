@@ -210,16 +210,19 @@ func (s *Sender) headers() (map[string]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read the headers of node telemetry export: %w", err)
 		}
+		header := http.CanonicalHeaderKey(name)
 		value := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
 		switch {
 		case !httpguts.ValidHeaderFieldName(name):
 			return nil, fmt.Errorf("the headers of node telemetry export: the key %q of the Secret is no name of an HTTP header", name)
-		case slices.Contains(ownHeaders, http.CanonicalHeaderKey(name)):
+		case slices.Contains(ownHeaders, header):
 			return nil, fmt.Errorf("the headers of node telemetry export: the worker sets the header %s itself, so the Secret cannot hold it", name)
+		case out[header] != "":
+			return nil, fmt.Errorf("the headers of node telemetry export: two keys of the Secret name the header %s, whose name is the same in upper and lower case", header)
 		case value == "" || !httpguts.ValidHeaderFieldValue(value):
 			return nil, fmt.Errorf("the headers of node telemetry export: the value of the key %s of the Secret is empty or has a character that an HTTP header cannot have, such as a line break", name)
 		}
-		out[name] = value
+		out[header] = value
 	}
 	if len(out) == 0 {
 		return nil, errors.New("the headers of node telemetry export: the Secret holds no key")

@@ -209,6 +209,36 @@ func TestOf_TellsTheStagesRunControllerTells(t *testing.T) {
 	}
 }
 
+// The pod tells when a query was sent by the time since its main container started. So a
+// start of that container that counts as a later moment moves no query.
+func TestOf_AQueryStartsWhenThePodSaysWhileClocksDisagree(t *testing.T) {
+	rec := succeeded()
+	rec.Telemetry.PodHasMachineAt = rec.Telemetry.MainContainerStartedAt.Add(27 * time.Millisecond)
+
+	var queries [][2]string
+	for _, s := range show(t, telemetryexport.Of(orders(), rec, at(9350), "postgres")) {
+		if s.Client {
+			queries = append(queries, [2]string{s.From, s.To})
+		}
+	}
+
+	assert.Equal(t, [][2]string{{"4.818s", "5.018s"}, {"5.518s", "8.018s"}, {"8.318s", "8.618s"}}, queries)
+}
+
+// Without the start of the main container the code start stands as it was told.
+func TestOf_ACodeStartIsKeptWhileNobodyToldWhenTheContainerStarted(t *testing.T) {
+	rec := succeeded()
+	rec.Telemetry.MainContainerStartedAt = time.Time{}
+
+	for _, s := range show(t, telemetryexport.Of(orders(), rec, at(9350), "postgres")) {
+		if s.Name == nodetelemetry.SpanDbtWork {
+			assert.Equal(t, []string{"5.318s", "9.102s"}, []string{s.From, s.To})
+			return
+		}
+	}
+	t.Error("the trace has the span of the runtime work")
+}
+
 func TestSystemName_NamesEveryEngineAsTheSpanListDoes(t *testing.T) {
 	assert.ElementsMatch(t, []string{"postgres", "trino", "duckdb"}, checks.Engines())
 	for engine, name := range map[string]string{"postgres": nodetelemetry.DBSystemNamePostgresql, "trino": nodetelemetry.DBSystemNameTrino, "duckdb": nodetelemetry.DBSystemNameDuckdb} {

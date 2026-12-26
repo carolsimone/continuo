@@ -41,8 +41,8 @@ type Config struct {
 	// A receiver that asks for a longer wait gets it before every next request, up to
 	// AskedMost. Default 1 hour.
 	AskedMost time.Duration
-	// StopWait is how long a worker that stops goes on sending what waits. Default 5
-	// seconds.
+	// StopWait is how long a worker that stops goes on sending what waits, a wait the
+	// receiver asked for included. Default 5 seconds.
 	StopWait time.Duration
 }
 
@@ -175,7 +175,7 @@ func (e *Export) next(stopping bool) (traces []telemetryexport.Trace, spans int)
 // deliver sends traces, again and again, until the receiver takes or refuses them, a
 // try fails once GiveUpAfter has passed, or one fails while the worker stops, which is
 // when ctx has ended. Each try ends with sending. It returns no sooner than the
-// receiver asked for the next request.
+// receiver asked for the next request, unless sending ends first.
 func (e *Export) deliver(ctx, sending context.Context, traces []telemetryexport.Trace, spans int) {
 	giveUpAt, wait := time.Now().Add(e.cfg.GiveUpAfter), e.cfg.RetryFirst
 	for {
@@ -190,25 +190,27 @@ func (e *Export) deliver(ctx, sending context.Context, traces []telemetryexport.
 		case errors.Is(err, ports.ErrSpansRefused):
 			e.drop(telemetryexport.DropRefused, spans, err)
 			return
+		}
+		pause, cut := min(wait, time.Until(giveUpAt)), ctx.Done()
+		dropped := true
+		switch {
 		case ctx.Err() != nil:
 			e.drop(telemetryexport.DropStopping, spans, err)
-			return
-		}
-		pause := min(wait, time.Until(giveUpAt))
-		gaveUp := pause <= 0
-		if gaveUp {
+			pause = 0
+		case pause <= 0:
 			e.drop(telemetryexport.DropGaveUp, spans, err)
-		} else {
+		default:
 			e.warn("retry", "Sending node telemetry to the tenant's address failed; trying again", "error", err)
+			dropped = false
 		}
 		if later := (*ports.SendLaterError)(nil); errors.As(err, &later) {
-			pause = max(pause, min(later.After, e.cfg.AskedMost))
+			pause, cut = max(pause, min(later.After, e.cfg.AskedMost)), sending.Done()
 		}
 		select {
 		case <-time.After(pause):
-		case <-ctx.Done():
+		case <-cut:
 		}
-		if gaveUp {
+		if dropped {
 			return
 		}
 		wait = min(2*wait, e.cfg.RetryMost)

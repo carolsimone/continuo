@@ -271,6 +271,48 @@ func TestAWorkerThatStopsSendsWhatWaits(t *testing.T) {
 	})
 }
 
+// The time a receiver asks for counts for a worker that stops too, as long as it goes
+// on sending.
+func TestAWorkerThatStopsLeavesABusyReceiverAlone(t *testing.T) {
+	busyThenStop := func(t *testing.T, r rig) (asked time.Time) {
+		r.receiver.Set(spanreceivertest.IsBusy)
+		r.store(1, 3)
+		synctest.Wait()
+		asked = time.Now()
+		r.stop()
+		return asked
+	}
+
+	t.Run("what cannot wait that long is dropped", func(t *testing.T) {
+		inBubble(t, spanexport.Config{RequestSpans: spansEach}, func(t *testing.T, r rig) {
+			asked := busyThenStop(t, r)
+			<-r.stopped
+			assert.Equal(t, 5*time.Second, time.Since(asked))
+			assert.Equal(t, 1, r.receiver.Asked())
+			assert.Equal(t, map[string]int{"droppedstopping": 3 * spansEach}, r.counted(t))
+		})
+	})
+
+	t.Run("what can is sent once that time is over", func(t *testing.T) {
+		inBubble(t, spanexport.Config{RequestSpans: spansEach, StopWait: 2 * spanreceivertest.BusyFor}, func(t *testing.T, r rig) {
+			asked := busyThenStop(t, r)
+			r.receiver.Set(spanreceivertest.Takes)
+			<-r.stopped
+			assert.Equal(t, spanreceivertest.BusyFor, time.Since(asked))
+			assert.Equal(t, traces(1, 3), r.receiver.Took())
+		})
+	})
+
+	t.Run("a receiver that is still busy then is left alone again", func(t *testing.T) {
+		inBubble(t, spanexport.Config{RequestSpans: spansEach, StopWait: 2*spanreceivertest.BusyFor - time.Second}, func(t *testing.T, r rig) {
+			busyThenStop(t, r)
+			<-r.stopped
+			assert.Equal(t, 2, r.receiver.Asked())
+			assert.Equal(t, map[string]int{"droppedstopping": 3 * spansEach}, r.counted(t))
+		})
+	})
+}
+
 // The attempt owner can learn of a stored exit record in the moment the worker stops.
 func TestAnAttemptStoredOnceTheExportEndedIsCounted(t *testing.T) {
 	inBubble(t, spanexport.Config{}, func(t *testing.T, r rig) {

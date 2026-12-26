@@ -89,6 +89,15 @@ func RunContract(t *testing.T, newReceiver func(t *testing.T) Receiver) {
 		assert.NotErrorIs(t, err, ports.ErrSpansRefused)
 	})
 
+	t.Run("a Send whose context is over asks the receiver nothing", func(t *testing.T) {
+		r := newReceiver(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err := r.Send(ctx, traces)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Zero(t, r.Asked())
+	})
+
 	t.Run("a receiver that never answers holds a request no longer than its context", func(t *testing.T) {
 		r := newReceiver(t)
 		r.Set(Hangs)

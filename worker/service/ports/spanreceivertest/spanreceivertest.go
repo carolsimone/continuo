@@ -50,6 +50,9 @@ func NewFake() *Fake { return &Fake{} }
 
 // Send implements ports.SpanReceiver.
 func (f *Fake) Send(ctx context.Context, traces []telemetryexport.Trace) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	f.mu.Lock()
 	f.asked++
 	answer := f.answer

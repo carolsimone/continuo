@@ -164,7 +164,7 @@ The golden recipes are in `pkg/recipe/testdata`, which execution-controller's te
 | `WORKER_JOB_NETWORK_POLICY` | whether the install puts the Job network policy in the worker's namespace, `on` or `off` (required): `on` runs the network policy check, `off` switches it off (see "Start-up checks"); the chart sets it from `networkPolicy.enabled` |
 | `WORKER_POD_IP` | the worker pod's own address, an IP address (required while `WORKER_JOB_NETWORK_POLICY` is `on`; the chart and the e2e manifest give it from the downward API's `status.podIP`), where the network policy check's Job tries the worker's status port (`HTTP_PORT`) |
 | `WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT` | the address the spans of each attempt go to, without `/v1/traces`, which the worker adds (see "Node telemetry export"): `http://` or `https://`, a host name or an IPv4 address, and a port and a path when it has them, with no user name, password, query or fragment (`config.NodeTelemetryExportPattern`); any other value stops it at startup, without repeating the value. Unset or empty: the export is off |
-| `WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR` | the folder of the Secret whose keys are the headers of each of those requests; unset or empty: they carry none. Set with no address, or a folder that cannot be read, holds no key or holds one that is no header the worker can send, it stops the worker at startup, naming the key and never the value |
+| `WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR` | the folder of the Secret whose keys are the headers of each of those requests; unset or empty: they carry none. Set with no address, or a folder that cannot be read, holds no key, holds one that is no header the worker can send or names one header twice (upper and lower case count as the same), it stops the worker at startup, naming the key and never the value |
 | `HTTPS_PROXY` (or `https_proxy`) | the forward proxy of the connection to `execution-controller`, and of node telemetry export to an `https://` address: `http://[user:password@]host:port` or `host:port`, the port from 1 to 65535; any other value (another scheme, no port or one out of range, a path, a query, a fragment) stops it at startup, without repeating the value. Unset: it dials directly. The connection does not follow `HTTP_PROXY`; node telemetry export to an `http://` address does |
 | `NO_PROXY` (or `no_proxy`) | hosts, domains, addresses and CIDR ranges it reaches directly; a loopback address and `localhost` never go through the proxy |
 
@@ -695,7 +695,8 @@ Every span names the tenant, the project, the node, the schedule, the run, the t
 The stages are the ones run-controller works out for continuo's own pages ("The stages of an attempt" in `components/run-controller.md`).
 While every moment is known the two tell the same times, which the attempts of `pkg/nodetelemetry/testdata/attempt_stages.json` hold them to: a test of each side reads them.
 A stage whose start or end nobody told is `unknown` in run-controller; a span needs both, so in the export the moment counts as the next one told, or as the attempt's end when there is none, and the next stage has no length.
-The pod tells the start of the main container and the code start in different sends, each with a clock offset of its own, so in the export the code start is no earlier than the runtime start after the first, and no later than that and the whole warehouse time.
+The start of the main container and the code start can come from different sends of the pod, each with a clock offset of its own, so in the export the code start is no earlier than the runtime start after the first, and no later than that and the whole warehouse time.
+A query starts as long after the start of the main container as the pod measured, also when that start counts as a later moment in its stage.
 An attempt whose code start is not known, or whose record does not name its runtime, has one span `runtime` in the export, with or without a split.
 Every time is on the worker's clock: "task ready" and "dispatch", which run-controller stamps, are turned by the clock offset of the record, or by the one of now when the record has none.
 The last stage, `continuo end`, and the attempt span end when the worker got ExitStored.
@@ -710,7 +711,7 @@ A request holds whole attempts, up to 512 spans together, or one attempt with mo
 - A status from 200 to 299 is taken, less the spans the answer says it refused (OpenTelemetry's partial success), which count as `refused`.
 - 429, 502, 503 and 504, no answer, and headers that cannot be read are tried again: after 1 second, then after twice as long each time, up to 30 seconds.
   The first request that fails 5 minutes after the first try, or later, drops its spans (`gave_up`).
-  When the answer has a `Retry-After`, no request of any spans leaves sooner than it says, up to 1 hour, unless the worker stops.
+  When the answer has a `Retry-After`, no request of any spans leaves sooner than it says, up to 1 hour.
 - Any other status, a redirect among them, drops the spans of the request at once (`refused`).
 
 A second try carries the same spans with the same IDs, since those are made from the attempt's ID, so a receiver that had taken the first one can tell.
@@ -719,7 +720,7 @@ No message holds the value of a header or a text the address answered with: Go's
 Each request has a connection of its own, which the worker closes after the answer, because Go writes in the log what comes on a connection it keeps for the next request.
 The log tells of the same trouble at most once a minute, and the metrics count every span sent and dropped (see "Metrics").
 
-**When the worker stops**, it goes on for up to 5 seconds and sends what waits, each request once; the rest is dropped (`stopping`), and so is an attempt stored after that.
+**When the worker stops**, it goes on for up to 5 seconds and sends what waits, each request once, and none sooner than a `Retry-After` says; the rest is dropped (`stopping`), and so is an attempt stored after that.
 A worker that is killed loses the queue, and an attempt it had noted stored is not exported again.
 One it had not noted stored yet, because Kubernetes refused the note, is exported again after a restart, with the same IDs and a later end.
 

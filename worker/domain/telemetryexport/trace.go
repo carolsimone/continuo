@@ -76,6 +76,10 @@ func Of(task protocol.TaskAttempt, rec attempt.Record, storedAt time.Time, engin
 		for i := first; i < len(stages) && stages[i].isRuntime(); i++ {
 			waited, last = waited+stages[i].waited, i
 		}
+		started, _ := runtimeMoments(rec)
+		if started.IsZero() {
+			started = stages[first].start
+		}
 		spans[0].Attributes = append(spans[0].Attributes, Attribute{nodetelemetry.AttrWarehouseTime, waited.Seconds()},
 			Attribute{nodetelemetry.AttrQueryCount, queryCount(rec.NodeTelemetry)})
 		for _, q := range rec.NodeTelemetry.Queries {
@@ -83,7 +87,7 @@ func Of(task protocol.TaskAttempt, rec attempt.Record, storedAt time.Time, engin
 			if q.BeforeCodeStart {
 				sentIn = first
 			}
-			span := querySpan(q, stages[first].start, engine)
+			span := querySpan(q, started, engine)
 			span.ID, span.Parent = trace.spanID("query "+strconv.FormatInt(q.Position, 10)), trace.spanID("stage "+stages[sentIn].name)
 			spans = append(spans, span)
 		}
@@ -300,8 +304,8 @@ func runtimeMoments(rec attempt.Record) (started, exited time.Time) {
 }
 
 // codeStart is when the node's code started, in an attempt whose main container started
-// at started. The pod tells the two moments in different sends, each by a comparison of
-// the clocks of its own, so the time between them can be off. It is no shorter than the
+// at started. The two moments can come from different sends of the pod, each with a clock
+// offset of its own, so the time between them can be off. It is no shorter than the
 // runtime start, and no longer than that and the whole warehouse time, which the pod
 // measured by one clock.
 func codeStart(rec attempt.Record, started time.Time) time.Time {
@@ -349,6 +353,6 @@ func spreadWarehouseTime(stages []stage, n model.NodeTelemetry, started time.Tim
 	}
 	startDone := started.Add(*n.RuntimeStart)
 	waitDone := startDone.Add(*n.WarehouseTime)
-	start.waited = max(0, start.end.Sub(inside(startDone)))
-	work.waited = max(0, inside(waitDone).Sub(work.start))
+	start.waited = start.end.Sub(inside(startDone))
+	work.waited = inside(waitDone).Sub(work.start)
 }

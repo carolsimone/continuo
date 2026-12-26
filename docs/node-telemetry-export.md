@@ -54,10 +54,11 @@ rules.
 
 **The headers.** The worker reads the Secret again for each request, so a new
 value needs no restart. Kubernetes takes a minute or two to hand a changed
-Secret to a pod. The worker does not start when the Secret is missing, is empty or
-holds something that is no header, and its log then names the key but never the
-value. The worker or the connection sets some headers itself, so the Secret cannot
-hold them: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host`,
+Secret to a pod. The worker does not start when the Secret is missing, is empty,
+holds something that is no header or names one header twice, such as
+`Authorization` and `authorization`. Its log then names the key but never the
+value. The worker or the connection sets some headers itself, so the Secret
+cannot hold them: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host`,
 `Connection`, `Upgrade`, `Trailer` and `Transfer-Encoding`.
 
 **The network.** The worker opens the connection, so your receiver never connects
