@@ -2148,15 +2148,56 @@ describe('NodeDetailPage — history of a run still in flight', () => {
     expect(await screen.findByText('succeeded')).toBeInTheDocument();
   });
 
-  it('shows no rows of another operation when the history of the chosen one cannot be read', async () => {
+  it('shows no rows of another operation when the history of the chosen one cannot be read, and reads it again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean } = { current: [mkRun({})] };
-    serveHistory(rows);
+    const reads = serveHistory(rows);
     renderPage();
     await screen.findByText('succeeded');
 
     rows.fail = true;
     fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'test' } });
     expect(await screen.findByText('No runs yet on this node.')).toBeInTheDocument();
+
+    rows.fail = false;
+    await nextPoll();
+    expect(screen.getByText('succeeded')).toBeInTheDocument();
+    expect(reads()).toBe(3);
+    await nextPoll();
+    expect(reads()).toBe(3);
+  });
+
+  it('shows a run started from the page when the read after its start fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean } = { current: [mkRun({})] };
+    const reads = serveHistory(rows);
+    renderPage();
+    await screen.findByText('succeeded');
+
+    rows.fail = true;
+    fireEvent.click(screen.getByRole('button', { name: /run this node/i }));
+    await waitFor(() => expect(reads()).toBe(2));
+    await flush();
+
+    rows.fail = false;
+    rows.current = [mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running' }), mkRun({})];
+    await nextPoll();
+    expect(screen.getByText('running')).toBeInTheDocument();
+  });
+
+  it('waits for a slow first answer, however long it takes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const answers: ReturnType<typeof deferred>[] = [];
+    mockFetch.mockImplementation((input: RequestInfo | URL) => {
+      if (!String(input).includes('/runs?')) return jsonResp({});
+      answers.push(deferred());
+      return answers.at(-1)!.promise;
+    });
+    renderPage();
+    for (let i = 0; i < 4; i++) await nextPoll();
+    expect(answers).toHaveLength(1);
+    answers[0].resolve(await jsonResp({ tasks: [mkRun({})] }));
+    expect(await screen.findByText('succeeded')).toBeInTheDocument();
   });
 
   // The live output comes over a socket and is told at once. The history is read.

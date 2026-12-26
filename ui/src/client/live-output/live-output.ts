@@ -21,7 +21,7 @@ export interface ContainerOutput {
 }
 
 // LiveNews is what the live output of an attempt told last beside its output: the numbers of
-// its pod, null while the pod told none, and whether the attempt has ended.
+// its pod, null while it brought none, and whether the attempt has ended.
 export interface LiveNews {
   taskId: string;
   attempt: number;

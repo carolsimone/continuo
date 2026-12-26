@@ -14,7 +14,7 @@ const CATCH_UP_POLLS = 10;
 const ANSWER_LIMIT_MS = 10_000;
 
 // useNodeHistory reads the last runs of a node for an operation, and again every 5 s while one
-// has not ended. onNews takes what the live output of an attempt tells. When that is ahead of
+// has not ended or the last read failed. onNews takes what the live output of an attempt tells. When that is ahead of
 // the history, the history is read at once and then every second, until it has caught up or
 // 10 s have passed. When the live output then tells that the attempt has got further, this
 // starts again. runs has the last live numbers in the attempt they are of.
@@ -31,6 +31,7 @@ export function useNodeHistory(
   const [runsKnown, setRunsKnown] = useState(false);
   const [outage, setOutage] = useState<NodeOutage | null>(null);
   const [medians, setMedians] = useState<NodeMedians>();
+  const [hasFailed, setHasFailed] = useState(false);
   const [news, setNews] = useState<LiveNews | null>(null);
   // The read under way, null while none is.
   const readRef = useRef<{ startedAt: number; controller: AbortController } | null>(null);
@@ -47,8 +48,7 @@ export function useNodeHistory(
   // A poll starts no read while another one is under way, unless that one has had no answer
   // for so long that none is likely to come. Any other read takes the place of the one under
   // way, which can be of another history, or from before the run a person just started. A read
-  // that fails leaves the runs of its own history in place, so that the next poll can try
-  // again, and never those of another history.
+  // that fails leaves the runs of its own history in place, and never those of another one.
   const read = useCallback((poll = false) => {
     if (!url) return;
     const underWay = readRef.current;
@@ -67,13 +67,16 @@ export function useNodeHistory(
       .then((data: NodeRunsResponse) => {
         if (signal.aborted) return;
         heldRef.current = url;
+        setHasFailed(false);
         setRuns(data.tasks || []);
         setRunsKnown(Array.isArray(data.tasks));
         setOutage(data.outage ?? null);
         setMedians(data.medians);
       })
       .catch(() => {
-        if (signal.aborted || heldRef.current === url) return;
+        if (signal.aborted) return;
+        setHasFailed(true);
+        if (heldRef.current === url) return;
         heldRef.current = null;
         setRuns([]);
         setOutage(null);
@@ -84,10 +87,10 @@ export function useNodeHistory(
 
   useEffect(() => { read(); }, [read]);
 
-  const isInFlight = runs.some(r => !isTerminalStatus(r.task_status as RunStatus));
+  const canChange = hasFailed || runs.some(r => !isTerminalStatus(r.task_status as RunStatus));
   const ahead = aheadOfHistory(runs, news);
   useEffect(() => {
-    if (!isInFlight) return;
+    if (!canChange) return;
     let timer = 0;
     const pollEvery = (interval: number, times = Infinity) => {
       timer = window.setInterval(() => {
@@ -105,7 +108,7 @@ export function useNodeHistory(
       pollEvery(POLL_INTERVAL_MS);
     }
     return () => window.clearInterval(timer);
-  }, [isInFlight, ahead, read]);
+  }, [canChange, ahead, read]);
 
   // A live output opened after the attempt's end tells no numbers, so the last ones stay.
   const onNews = useCallback((next: LiveNews) => setNews(held => (
