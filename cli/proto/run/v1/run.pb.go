@@ -3946,7 +3946,7 @@ type NodeMedians struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	Runs                int32                  `protobuf:"varint,1,opt,name=runs,proto3" json:"runs,omitempty"`                                                           // how many succeeded runs the medians are taken over, at most 10; 0 when none succeeded, and then no median is set
 	Stages              []*StageMedian         `protobuf:"bytes,2,rep,name=stages,proto3" json:"stages,omitempty"`                                                        // one for each stage a run has a time for, in the order the stages happen
-	WholeMilliseconds   *Median                `protobuf:"bytes,3,opt,name=whole_milliseconds,json=wholeMilliseconds,proto3" json:"whole_milliseconds,omitempty"`         // of the whole times; the whole time of an attempt whose lease wait or end is unknown takes no place
+	WholeMilliseconds   *Median                `protobuf:"bytes,3,opt,name=whole_milliseconds,json=wholeMilliseconds,proto3" json:"whole_milliseconds,omitempty"`         // of the whole times; the whole time of an attempt whose continuo lease wait or end is unknown takes no place
 	CpuTimeMilliseconds *Median                `protobuf:"bytes,4,opt,name=cpu_time_milliseconds,json=cpuTimeMilliseconds,proto3" json:"cpu_time_milliseconds,omitempty"` // of the CPU times of the main container
 	MemoryPeakBytes     *Median                `protobuf:"bytes,5,opt,name=memory_peak_bytes,json=memoryPeakBytes,proto3" json:"memory_peak_bytes,omitempty"`             // of the memory peaks of the main container
 	unknownFields       protoimpl.UnknownFields

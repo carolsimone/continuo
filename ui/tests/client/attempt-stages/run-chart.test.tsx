@@ -77,6 +77,14 @@ describe('RunChart', () => {
     expect(words(container)).toBe(`${atText(12)} · Cron run · pending · not started yet`);
   });
 
+  it('says of a run that inherited the node, such as a rebase, that it did not run the node itself', () => {
+    const { container } = render(chart([runOn(12, [], { kind: 'rebase' }), runOn(11, [took(10_000)])]));
+    const [, inherited] = screen.getAllByRole('listitem');
+    expect(inherited).toHaveTextContent(`${atText(12)}: succeeded, inherited from an earlier run`);
+    fireEvent.pointerEnter(inherited);
+    expect(words(container)).toBe(`${atText(12)} · Rebase · succeeded · inherited from an earlier run`);
+  });
+
   it('shows the numbers of the newest run that has any', () => {
     const { container } = render(chart([runOn(12, [], { task_status: 'pending' }), runOn(11, [took(10_000)]), runOn(10, [took(20_000)])]));
     expect(words(container)).toBe(`${atText(11)} · Cron run · succeeded · 10.000s`);

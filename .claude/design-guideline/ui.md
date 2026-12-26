@@ -1846,9 +1846,12 @@ Rules:
   node page it has a column of its own beside the time (`median`, right-aligned), it
   stands after the whole time in the head (`median 41.500s (last 10 succeeded runs)`)
   and in brackets behind the CPU time and the memory peak (`6.100s (median 5.900s)`).
-  When only some of those runs have the number, it says how many, `6.100s (3 runs)`,
-  and `—` when none has. A node none of whose runs succeeded has no median anywhere
-  on its cards. The run page has none.
+  While the attempt runs, those two medians stand behind the machine
+  (`median CPU time 5.900s`), since the line of its live numbers has no room for them.
+  When only some of those runs have the number, it says how many, `6.100s (3 runs)`.
+  When none has, the column reads `—`, and nothing stands behind the CPU time and the
+  memory peak. A node none of whose runs succeeded has no median anywhere on its
+  cards. The run page has none.
 - **The Stages card** (`StagesCard`, `.stages-card`) is a white card in the block
   of attempts: a head like a section header's (`Stages`, the count, the attempt and
   its whole time, the legend), one line per stage with its name, its time and a bar
@@ -1927,8 +1930,11 @@ Rules:
   has the parts and the colours of a task's bar, from the baseline up: continuo,
   Kubernetes, the runtime, the warehouse, 2px apart. It is at most 24px wide, rounded
   at its end and square at the baseline.
-- **The dot under a bar is the status of the run**, in the colours of the run's
-  status bar (`.rp-dot`). A run that never started has its dot and no bar.
+- **The dot under a bar is the status of the node's task in that run**, not of the
+  whole run, in the colours of the run's status bar (`.rp-dot`). A run whose task never
+  started has its dot and no bar, and so has a rerun or a rebase that inherited the
+  node's success. The words above the bars say which it is: `never started`, `not
+  started yet` or `inherited from an earlier run`.
 - **The numbers of one run stand above the bars** (`.run-chart__shown`): the run the
   pointer is on, whose place has a tint, or else the newest one that started. There is
   no tooltip. The place keeps its height, so nothing moves with the pointer. A place

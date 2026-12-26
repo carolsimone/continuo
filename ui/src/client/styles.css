@@ -2273,9 +2273,10 @@ a.release-author:hover { text-decoration: underline; }
   border-top: 1px solid #f1f5f9;
   font-size: 12px;
   color: #64748b;
+  font-variant-numeric: tabular-nums;
 }
 .stages-card__where code { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 11.5px; color: #334155; }
-.stages-card__where b, .stages-card__live b { font-weight: 600; color: #334155; font-variant-numeric: tabular-nums; }
+.stages-card__where b, .stages-card__live b { font-weight: 600; color: #334155; }
 .stages-card__sep { color: #cbd5e1; }
 
 /* The query list of an attempt: what the queries of each kind took together, and the

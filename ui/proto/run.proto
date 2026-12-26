@@ -960,7 +960,7 @@ message ListNodeTasksResponse {
 message NodeMedians {
   int32 runs = 1;                    // how many succeeded runs the medians are taken over, at most 10; 0 when none succeeded, and then no median is set
   repeated StageMedian stages = 2;   // one for each stage a run has a time for, in the order the stages happen
-  Median whole_milliseconds = 3;     // of the whole times; the whole time of an attempt whose lease wait or end is unknown takes no place
+  Median whole_milliseconds = 3;     // of the whole times; the whole time of an attempt whose continuo lease wait or end is unknown takes no place
   Median cpu_time_milliseconds = 4;  // of the CPU times of the main container
   Median memory_peak_bytes = 5;      // of the memory peaks of the main container
 }

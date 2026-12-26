@@ -89,8 +89,8 @@ func stageMedian(stage string, value int64, runs int32) *runv1.StageMedian {
 
 // A node's history comes with the median of each stage, of the whole time, of the
 // CPU time and of the memory peak over its succeeded runs. Each number has a median
-// of its own, whichever run it is from; a run that failed and one still going on
-// take no place in any.
+// of its own, whichever run it is from; a run that failed, one that was stopped, one
+// still going on and one that inherited the node's success take no place in any.
 func TestListNodeTasks_TellsTheMediansOfTheSucceededRuns(t *testing.T) {
 	store := newStore()
 	store.now = base.Add(time.Hour)
@@ -99,6 +99,8 @@ func TestListNodeTasks_TellsTheMediansOfTheSucceededRuns(t *testing.T) {
 		only(slow.attempt("running")),
 		only(took{0, 120, 400, 2000, 1800, 9000, 800, 350, 4000, 300}.attempt("succeeded")),
 		only(slow.attempt("failed")),
+		only(slow.attempt("cancelled")),
+		nil,
 		only(took{70, 100, 500, 2600, 1500, 9900, 700, 300, 6400, 100}.attempt("succeeded")),
 		only(took{10, 150, 450, 2100, 1900, 2400, 750, 310, 5200, 200}.attempt("succeeded")),
 	)
@@ -166,9 +168,9 @@ func TestListNodeTasks_RoundsTheMedianOfAnEvenCountHalfUp(t *testing.T) {
 
 // A number a succeeded run does not have takes no place in its median, and the
 // median says how many runs it is of. The three runs here are a full one; one
-// whose second attempt succeeded, so it has no lease wait, and nobody measured
-// what it used; and one that keeps no node telemetry, so nobody told its lease
-// wait and its whole time is not known.
+// whose second attempt succeeded, so it has no continuo lease wait, and nobody measured
+// what it used; and one that keeps no node telemetry, so nobody told its continuo
+// lease wait and its whole time is not known.
 func TestListNodeTasks_ANumberARunDoesNotHaveTakesNoPlaceInItsMedian(t *testing.T) {
 	store := newStore()
 	second := took{wait: 200, kubernetesWait: 300, kubernetesStart: 1000, runtimeStart: 1000, warehouse: 4000, work: 500, end: 100}.attempt("succeeded")

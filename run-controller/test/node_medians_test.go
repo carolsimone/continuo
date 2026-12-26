@@ -14,10 +14,10 @@ import (
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 )
 
-// plantedTask is one task of the node service-1's e2e_schema.node_medians, whose
-// one attempt ended.
+// plantedTask is one task of a node, service-1's table of e2e_schema, whose one
+// attempt ended.
 type plantedTask struct {
-	tenant, operation, status string
+	tenant, table, operation, status string
 	// age is how long before the newest task its run was created.
 	age time.Duration
 	// warehouse, cpu and memory are the attempt's warehouse time, CPU time and
@@ -34,7 +34,7 @@ func (p plantedTask) plant(t *testing.T, db *sqlx.DB, newest time.Time) {
 			VALUES ($1, $2, 'node-medians', $5, $6, $6, $6, $6, 1, $4)
 		), the_task AS (
 			INSERT INTO tasks (tenant_id, task_id, run_id, project_name, schema_name, table_name, job_name, status, max_retries, node_key, dispatched_at, operation)
-			VALUES ($1, $3, $2, 'service-1', 'e2e_schema', 'node_medians', 'node-medians', $5, 3, 'e2e_schema.node_medians', $6, $4)
+			VALUES ($1, $3, $2, 'service-1', 'e2e_schema', $10::varchar, 'node-medians', $5, 3, 'e2e_schema.' || $10::varchar, $6, $4)
 		), the_attempt AS (
 			INSERT INTO task_attempts (tenant_id, task_id, attempt, job_name, status, dispatched_at, last_report_at)
 			VALUES ($1, $3, 0, 'node-medians', $5, $6, $6::timestamptz + interval '1 second' + make_interval(secs => $7))
@@ -43,27 +43,28 @@ func (p plantedTask) plant(t *testing.T, db *sqlx.DB, newest time.Time) {
 		                               runtime_start_seconds, warehouse_time_seconds, runtime_work_seconds, cpu_time_seconds, memory_peak_bytes)
 		VALUES ($1, $3, 0, $6, $6::timestamptz + interval '100 milliseconds', $6::timestamptz + interval '300 milliseconds', $6::timestamptz + interval '600 milliseconds',
 		        $6::timestamptz + interval '800 milliseconds' + make_interval(secs => $7), 0.15, $7, 0.05, $8, $9)`,
-		p.tenant, uuid.New(), uuid.New(), p.operation, p.status, newest.Add(-p.age), p.warehouse.Seconds(), p.cpu.Seconds(), p.memory)
+		p.tenant, uuid.New(), uuid.New(), p.operation, p.status, newest.Add(-p.age), p.warehouse.Seconds(), p.cpu.Seconds(), p.memory, p.table)
 	require.NoError(t, err)
 }
 
 // A node's medians are of the succeeded runs among its newest 50 tasks of the
 // operation asked for, however many tasks the request asks for: a full refresh is
-// a run, a test is not, a task before those 50 and another tenant's node of the
-// same name do not count.
+// a run, a test is not, and a task before those 50, another node and another
+// tenant's node of the same name do not count.
 func TestListNodeTasks_TakesTheMediansOfTheStoredRuns(t *testing.T) {
 	needServer(t)
 	newest := time.Date(2026, 10, 27, 8, 0, 0, 0, time.UTC)
 	tasks := []plantedTask{
-		{"default", "test", "succeeded", 0, 9 * time.Second, 9 * time.Second, 900},
-		{"acme", "run", "succeeded", 0, 9 * time.Second, 9 * time.Second, 900},
-		{"default", "run", "succeeded", time.Hour, 1 * time.Second, 700 * time.Millisecond, 100},
-		{"default", "full_refresh", "succeeded", 2 * time.Hour, 3 * time.Second, 900 * time.Millisecond, 300},
+		{"default", "node_medians", "test", "succeeded", 0, 9 * time.Second, 9 * time.Second, 900},
+		{"default", "another_node", "run", "succeeded", 0, 9 * time.Second, 9 * time.Second, 900},
+		{"acme", "node_medians", "run", "succeeded", 0, 9 * time.Second, 9 * time.Second, 900},
+		{"default", "node_medians", "run", "succeeded", time.Hour, 1 * time.Second, 700 * time.Millisecond, 100},
+		{"default", "node_medians", "full_refresh", "succeeded", 2 * time.Hour, 3 * time.Second, 900 * time.Millisecond, 300},
 	}
 	for i := range 48 {
-		tasks = append(tasks, plantedTask{"default", "run", "failed", time.Duration(3+i) * time.Hour, 9 * time.Second, 9 * time.Second, 900})
+		tasks = append(tasks, plantedTask{"default", "node_medians", "run", "failed", time.Duration(3+i) * time.Hour, 9 * time.Second, 9 * time.Second, 900})
 	}
-	tasks = append(tasks, plantedTask{"default", "run", "succeeded", 100 * time.Hour, 9 * time.Second, 9 * time.Second, 900})
+	tasks = append(tasks, plantedTask{"default", "node_medians", "run", "succeeded", 100 * time.Hour, 9 * time.Second, 9 * time.Second, 900})
 	for _, task := range tasks {
 		task.plant(t, runControllerDB, newest)
 	}

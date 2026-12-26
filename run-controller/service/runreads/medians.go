@@ -37,8 +37,8 @@ type Medians struct {
 // mediansOf is the medians over the newest medianRuns of tasks, newest first,
 // whose latest attempt succeeded, each with the numbers of that attempt. A number
 // the attempt does not have takes no place in its median: a stage that is unknown
-// or that the attempt did not have, a whole time with an end or a lease wait nobody
-// told, and what nobody measured.
+// or that the attempt did not have, a whole time with an end or a continuo lease
+// wait nobody told, and what nobody measured.
 func mediansOf(tasks []NodeTask) Medians {
 	lengths := map[model.AttemptStage][]int64{}
 	var wholes, cpuTimes, memoryPeaks []int64

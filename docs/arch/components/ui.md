@@ -976,8 +976,10 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   A stage of unknown length reads `unknown`, never `0ms`, and is hollow in a bar; on the card its hollow bar covers the stretch of time it lies in, and a note says how long the unknown stages took together.
   A continuo lease wait nobody recorded is `unknown` too, and the whole time, which leaves it out, reads `+ unknown`.
   An attempt with no `telemetry` shows `—` and has no card.
-  On the node's page a card also says the median of the node's last 10 succeeded runs beside each number: in a column beside the time of each stage, beside the whole time, and behind the CPU time and the memory peak (`medians.ts`, over the `medians` run-controller returns with the history).
-  A median that only some of those runs have a number for says how many, `6.100s (3 runs)`, one no run has reads `—`, and a node none of whose runs succeeded has no medians on its cards.
+  On the node's page a card also says the median of the node's last 10 succeeded runs beside each number: in a column beside the time of each stage, beside the whole time, and behind the CPU time and the memory peak, or behind the name of the machine while the attempt runs (`medians.ts`, over the `medians` run-controller returns with the history).
+  A median that only some of those runs have a number for says how many, `6.100s (3 runs)`.
+  Where no run has the number, the column reads `—`, and nothing stands behind the CPU time and the memory peak.
+  A node none of whose runs succeeded has no medians on its cards.
   The run page shows none.
   Nothing marks an attempt or a node as slower than usual, neither a chip, an alert nor a colour: a person reads the numbers and judges.
   A table that needs more width than its window has scrolls sideways in a box of its own.
@@ -1037,7 +1039,8 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   The row of a task with an attempt opens the block of attempts the Run List has, without the live output, which the page shows above the table; the row and the block of the attempt the page watches show its live numbers too.
   In this table a time breaks before its marks `(no breakdown)` and `+ unknown`, the cells have 8 px at their sides, and `Image tag` shows the tag of an image reference alone, with the whole reference as its title (`tagOfImage`; a tag alone and a reference without one show as they are), so that `Logs` is in sight in a window of 1,440 px with the assistant open.
   Above the table a chart (`RunChart`) draws how long each run of the table took: one bar per run, the oldest at the left, split by system as the row's bar is and on one scale from 0, whose round times stand left of the bars, with a dot in the colour of the task's status under each bar and the day or the time of some runs under the dots.
-  A run that never started has a dot and no bar, and a history in which no run started has no chart.
+  A run whose task was never dispatched has a dot and no bar, and the words above the bars say why: `never started`, `not started yet`, or `inherited from an earlier run` for a rerun or a rebase that took over the node's success.
+  A history in which no run has a bar has no chart.
   A dashed line across the bars is the median whole time of the last 10 succeeded runs, with its name and its number at its end.
   Over the bars stand when one run was created, its kind, its status, its time and what each system took: the run the pointer is on, or else the newest one that started.
   The bars take no focus, since the table holds the same numbers.

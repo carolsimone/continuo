@@ -22,7 +22,7 @@ const FEWEST_PLACES = 5;
 // started.
 export default function RunChart({ runs, medians }: { runs: NodeRun[]; medians: NodeMedians | undefined }) {
   const [pointed, setPointed] = useState<string | null>(null);
-  const newestFirst = runs.map(describe);
+  const newestFirst = runs.map(chartedRun);
   const newestStarted = newestFirst.find(r => r.split);
   if (!newestStarted) return null;
   const oldestFirst = [...newestFirst].reverse();
@@ -83,15 +83,18 @@ export default function RunChart({ runs, medians }: { runs: NodeRun[]; medians: 
   );
 }
 
-// describe is what the chart says of one run: how long it took in words (took), and the
-// split of that time, null when no attempt of it was ever dispatched.
-function describe({ task_id, created_at, kind, task_status: status, node_type, attempts = [] }: NodeRun) {
+// chartedRun is what the chart says of one run: how long it took in words (took), and the
+// split of that time, null when no attempt of it was ever dispatched. A node's task that
+// succeeded with no attempt is one a rerun or a rebase inherited from an earlier run.
+function chartedRun({ task_id, created_at, kind, task_status: status, node_type, attempts = [] }: NodeRun) {
   const runtime = runtimeName(node_type);
   const newest = latestAttempt(attempts);
   const split = splitTime(attempts);
   const run = { id: task_id, created: formatDate(created_at), kind: kindLabel(kind), status, runtime, split };
   if (!split || !newest) {
-    return { ...run, took: [isTerminalStatus(status as RunStatus) ? 'never started' : 'not started yet'], parts: [] };
+    const why = status === 'succeeded' ? 'inherited from an earlier run'
+      : isTerminalStatus(status as RunStatus) ? 'never started' : 'not started yet';
+    return { ...run, took: [why], parts: [] };
   }
   return {
     ...run,

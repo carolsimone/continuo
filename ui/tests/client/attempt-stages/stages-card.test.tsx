@@ -286,7 +286,7 @@ describe('StagesCard', () => {
       );
     });
 
-    it('gives a later attempt no median for the lease wait it cannot have', () => {
+    it('gives a later attempt no median for the continuo lease wait it cannot have', () => {
       render(withMedians({ attempt: 1, telemetry: IN_KUBERNETES_START }));
       expect(rows()[0]).toEqual(['continuo lease wait', '—', 'median —', 'first attempt only']);
     });
@@ -298,6 +298,8 @@ describe('StagesCard', () => {
       expect(where(container)).toBe(
         'pod orders-t1-r1-b9q4z · machine machine-2 · median CPU time 6.100s · median memory peak 384.0 MiB (3 runs)',
       );
+      // A median is never bold, as the numbers of the attempt are.
+      expect(container.querySelector('.stages-card__where b')).toBeNull();
       expect(container.querySelector('.stages-card__live')?.textContent).not.toContain('median');
     });
 

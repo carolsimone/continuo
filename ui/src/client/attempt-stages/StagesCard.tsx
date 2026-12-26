@@ -145,8 +145,8 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
         )}
         {live && medians && (
           <>
-            <UsualUse name="CPU time" median={medians.cpu_time_milliseconds} medians={medians} format={formatMilliseconds} />
-            <UsualUse name="memory peak" median={medians.memory_peak_bytes} medians={medians} format={formatMemory} />
+            <MedianUse name="CPU time" median={medians.cpu_time_milliseconds} medians={medians} format={formatMilliseconds} />
+            <MedianUse name="memory peak" median={medians.memory_peak_bytes} medians={medians} format={formatMemory} />
           </>
         )}
       </div>
@@ -154,15 +154,15 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
   );
 }
 
-// UsualUse says the median of what the attempts of a node use, under a card whose attempt goes
+// MedianUse says the median of what the attempts of a node use, under a card whose attempt goes
 // on: what that one uses stands in the line of its live numbers, which has no room for more.
-function UsualUse({ name, median, medians, format }: {
+function MedianUse({ name, median, medians, format }: {
   name: string;
   median: Median | null;
   medians: NodeMedians;
   format: (n: number) => string;
 }) {
-  return median && <><Separator />median {name} <b>{medianText(median, medians, format)}</b></>;
+  return median && <><Separator />median {name} {medianText(median, medians, format)}</>;
 }
 
 // LiveLine says what the main container of an attempt that runs uses, as its pod told last,

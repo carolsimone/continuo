@@ -131,7 +131,9 @@ answers in two ways.
 **The chart** has one bar per run, the oldest at the left. Each bar is split by
 system, so you see which part got longer. The dashed line is the median of the whole
 time. Move the pointer over a bar to read its numbers. The dot under a bar has the
-colour of the run's status. A run that never started has a dot and no bar.
+colour of the node's status in that run. A run that did not start the node has a dot
+and no bar. That is so for a rerun or a rebase that took the node's result from an
+earlier run.
 
 **The median** stands beside each number of an attempt: beside the time of each
 stage, the whole time, the CPU time and the highest memory. The median is the number
@@ -149,7 +151,8 @@ The medians are of the node's last 10 runs that succeeded:
 - When some of the 10 runs do not have a number, its median says how many do:
   `6.100s (3 runs)`. For example, a node that moved to continuo's newest Python
   runtime three runs ago has the time of its queries for those three only.
-- A median that no run has a number for shows as `—`.
+- When no run has a number, the median of a stage shows as `—`, and the CPU time and
+  the memory stand alone.
 
 The **Nodes** tab of the home page shows a median too. That one is of the time the
 node's container ran, without the time the node waited for continuo and for
