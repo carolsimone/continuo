@@ -139,6 +139,10 @@ runs those once. The tests get none of your shell's database settings (`POSTGRES
 running stack. `COUNT=` sets the number of runs. A base that does not exist (an unfetched
 `origin/main`), and a package `go list` cannot read, fail the run.
 
+A test that needs a container of its own starts it with `testcontainer.Start`
+(`pkg/testdeps/testcontainer`), which starts it again when another program took the port
+Docker chose for it.
+
 On macOS `make` turns the testcontainers reaper (Ryuk) off, so only the tests remove the
 containers they start. Tests terminate them, even when they fail, but a run that is killed
 or times out leaves them running. This removes them, along with those of any test run still in progress:
