@@ -9,6 +9,9 @@ export interface OpenQueryList {
   answer?: AttemptQueries;
 }
 
+// SLOWEST_FIRST is a query list as it opens.
+const SLOWEST_FIRST: OpenQueryList = { order: 'slowest' };
+
 // Opened is what a person opened of one task: the attempts whose Stages card is shown, and
 // the query lists on those cards, by attempt.
 interface Opened {
@@ -56,7 +59,7 @@ export function useOpenAttempts(): OpenAttempts {
         ...task,
         toggleCard: attempt => change(taskId, ({ cards }) => ({ cards: toggled(cards, attempt) })),
         toggleQueryList: attempt => change(taskId, ({ queryLists }) => ({
-          queryLists: withOrWithout(queryLists, attempt, { order: 'slowest' }),
+          queryLists: withOrWithout(queryLists, attempt, SLOWEST_FIRST),
         })),
         updateQueryList: (attempt, changed) => change(taskId, ({ queryLists }) => {
           const list = queryLists.get(attempt);
@@ -71,17 +74,21 @@ export function useOpenAttempts(): OpenAttempts {
 }
 
 // useLiveQueryList keeps the query list on the card of the attempt a page watches: it is open,
-// the slowest first, until a person closes it. Like useOpenAttempts it is called by the
-// component that holds the page's tabs. The card says of which attempt it is. Its queries
-// are the ones the attempt's pod tells, so there is no answer to keep, only the order.
-export function useLiveQueryList(): (attempt: number) => OpenQueryLists {
-  const [isOpen, setOpen] = useState(true);
-  const [order, setOrder] = useState<OpenQueryList['order']>('slowest');
-  return attempt => ({
-    queryLists: new Map(isOpen ? [[attempt, { order }]] : []),
-    toggleQueryList: () => setOpen(was => !was),
-    updateQueryList: (_, changed) => setOrder(was => changed.order ?? was),
-  });
+// the slowest first, until a person closes it or changes its order. What they did holds for
+// that attempt, so the list of the next one is open again. Like useOpenAttempts it is called
+// by the component that holds the page's tabs.
+export function useLiveQueryList(): (taskId: string, attempt: number) => OpenQueryLists {
+  // The list a person changed last, null when they closed it, and the attempt it is of.
+  const [changed, setChanged] = useState<{ key: string; list: OpenQueryList | null } | null>(null);
+  return (taskId, attempt) => {
+    const key = `${taskId}/${attempt}`;
+    const list = changed?.key === key ? changed.list : SLOWEST_FIRST;
+    return {
+      queryLists: new Map(list ? [[attempt, list]] : []),
+      toggleQueryList: () => setChanged({ key, list: list ? null : SLOWEST_FIRST }),
+      updateQueryList: (_, change) => setChanged({ key, list: list && { ...list, ...change } }),
+    };
+  };
 }
 
 // withOrWithout is a map without a key, or with value for it when it had none.

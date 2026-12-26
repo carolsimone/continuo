@@ -112,6 +112,12 @@ describe('withLiveNumbers', () => {
     });
   });
 
+  it('names no query that runs once the runtime is over, whichever of the two tells so', () => {
+    expect(told(IN_RUNTIME).live).toEqual(LIVE_NUMBERS);
+    expect(told(IN_CONTINUO_END).live).toEqual({ ...LIVE_NUMBERS, waiting: null });
+    expect(told(IN_RUNTIME, { stage: 'continuo_end' }).live!.waiting).toBeNull();
+  });
+
   it('keeps the time after the last numbers as runtime with no breakdown once they stay away', () => {
     const inRuntimeFor = (ms: number) => telemetryOf([...BEFORE_THE_RUNTIME, current('runtime', ms)], 9_000 + ms);
     expect(told(inRuntimeFor(24_000)).stages.at(-1)).toEqual(ended('runtime_work', 849));

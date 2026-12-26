@@ -948,7 +948,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   The card of such an attempt has a line of its own: the memory its main container uses now, its memory peak so far and its CPU time so far, each `not measured` when nobody measured it, when execution-controller took these numbers, and the query that has waited longest, by its number and its kind, with how long it has waited.
   Under the stages of a Python node a sentence says that Python tells of a query once it has ended, and that until then its time counts as Python work.
   When the numbers stay away for more than 10 s (`LATE_MS`), the time since the last ones is a part of its own, `dbt (no breakdown yet)`; less than that is no sign of it, since run-controller's answer comes every 5 s and the numbers every second.
-  Once run-controller tells that the runtime is over, such a shorter time counts as the stage the pod was in, so that no time is left out.
+  Once run-controller tells that the runtime is over, such a shorter time counts as the stage the pod was in, so that no time is left out, and the card names no query that runs, also when the last numbers named one.
   Once the pod said that the runtime exited, the time since then is the attempt's continuo end.
   What changes every second moves nothing else on the page: each number of the card's own line stands in a place with room for its longest text, the query's also while none waits, and the stage an attempt is in stands last beside its time, in a place of one width for every stage.
   Where the block that holds the card and the live output (`.live-attempt`) has 640px or less, such as on a phone, the bar of each stage stands under its name and its time (a CSS container query).
@@ -962,6 +962,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   No page shows the text of a query, which continuo never keeps.
   The newest attempt's card is open when the block opens, and every query list closed, but the one of the card above the live output, which is open (`useLiveQueryList`); from then on only a person opens or closes a row, a card or a list.
   Neither a poll nor anything that hides the task for a while does, such as a filter, a closed project group, the run page's Graph view or another tab, because `RunView` and `NodeDetailPage` keep what is open (`useOpenAttempts`), each query list with the answer that was read and the order the person chose.
+  What a person did to the list above the live output holds for that attempt: when the page watches the next one, its list is open again, the slowest first.
   Only a task's first attempt can have a continuo lease wait: when it has one, the card of a later attempt says `first attempt only` in its place.
   Time nobody told never looks like no time.
   The stage `runtime` stands in the place of runtime start, warehouse time and runtime work when run-controller returns no split.

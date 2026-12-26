@@ -1857,10 +1857,11 @@ Rules:
   `memory peak so far 210.0 MiB`, `CPU so far 12.605s`, `read at 12:06:54` and `query 15
   (INSERT) running 610ms`. Where the card has no room for all five, the last ones go to
   the next line, each as a whole. The history row of the attempt beneath shows the same
-  numbers. Its query list is open from the start, and one that the reader closed stays
-  closed; under it stands that a query is listed once it has ended. On a Python node a
-  note says that Python tells of a query once it has ended, and that its time counts
-  as Python work until then.
+  numbers. Its query list is open from the start, the slowest first, and one that the
+  reader closed stays closed until the next attempt runs, whose list is open again;
+  under it stands that a query is listed once it has ended. On a Python node a note says
+  that Python tells of a query once it has ended, and that its time counts as Python
+  work until then.
 - **Where a running attempt has 640px or less** (`.live-attempt`), such as on a phone
   or with the assistant beside the page, each bar of its card stands under the name and
   the time of its stage, so that it keeps a length worth reading. A long name wraps

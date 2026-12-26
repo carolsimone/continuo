@@ -13,20 +13,22 @@ const LATE_MS = 10_000;
 // all of it until then: the stages the pod tells take the place of that one. A pod that does
 // not tell the split says which stage it is in but not for how long, so the stages stay as
 // run-controller tells them. What the main container used so far and the queries that ended
-// so far come from the pod too. An attempt that has ended is as run-controller tells it.
+// so far come from the pod too. No query runs once the runtime is over, also when only
+// run-controller tells that it is. An attempt that has ended is as run-controller tells it.
 export function withLiveNumbers(attempt: TaskAttempt, live: LiveTelemetry): TaskAttempt {
   const { telemetry } = attempt;
   if (!telemetry || !isLiveAttempt(attempt)) return attempt;
   const split = runtimeSplit(live);
+  const told = split ? { ...telemetry, ...withSplit(telemetry, split, live.stage) } : telemetry;
+  const isRuntimeOver = told.stages.some(({ stage }) => stage === 'continuo_end');
   return {
     ...attempt,
     telemetry: {
-      ...telemetry,
-      ...(split && withSplit(telemetry, split, live.stage)),
+      ...told,
       cpu_time_milliseconds: live.cpu_time_milliseconds,
       memory_peak_bytes: live.memory_peak_bytes,
       query_count: split && liveQueries(live).total_count,
-      live,
+      live: isRuntimeOver ? { ...live, waiting: null } : live,
     },
   };
 }

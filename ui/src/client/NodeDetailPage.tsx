@@ -126,7 +126,7 @@ function withNumbers(runs: NodeRun[], liveNumbers: AttemptNumbers | null): NodeR
 // now, above its live output. run is its task, and onNumbers gets what its pod tells.
 function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, openQueryList, onNumbers }: {
   run: NodeRun;
-  openQueryList: (attempt: number) => OpenQueryLists;
+  openQueryList: (taskId: string, attempt: number) => OpenQueryLists;
   onNumbers: (numbers: AttemptNumbers) => void;
 }) {
   const running = attempts.find(a => a.attempt === attempt && isLiveAttempt(a));
@@ -137,7 +137,7 @@ function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, o
           attempt={running}
           taskHasContinuoLeaseWait={hasContinuoLeaseWait(attempts)}
           runtime={runtimeName(node_type)}
-          open={openQueryList(attempt)}
+          open={openQueryList(task_id, attempt)}
         />
       )}
       <LiveOutputPanel key={`${task_id}/${attempt}`} taskId={task_id} attempt={attempt} onNumbers={onNumbers} />
