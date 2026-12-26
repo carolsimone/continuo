@@ -57,15 +57,11 @@ describe('withLiveNumbers', () => {
     });
   });
 
-  it('knows from the pod that a runtime of one part began and that it is over, before run-controller tells', () => {
-    expect(told(IN_KUBERNETES_START, LIVE_NO_BREAKDOWN)).toMatchObject({
-      stages: [...BEFORE_THE_RUNTIME, current('runtime', 0)], whole_milliseconds: 9_000,
-    });
-    expect(told(IN_RUNTIME, { ...LIVE_NO_BREAKDOWN, stage: 'continuo_end' })).toMatchObject({
-      stages: [...BEFORE_THE_RUNTIME, ended('runtime', 12_000), current('continuo_end', 0)], whole_milliseconds: 21_000,
-    });
-    // An answer of run-controller that knows more than the pod's last numbers stands.
-    expect(told(IN_CONTINUO_END, LIVE_NO_BREAKDOWN).stages).toEqual(IN_CONTINUO_END.stages);
+  it('waits for run-controller to tell a stage whose time the pod does not tell, and never shows 0 for it', () => {
+    const stagesOf = ({ stages, whole_milliseconds }: AttemptTelemetry) => ({ stages, whole_milliseconds });
+    // The pod says that the runtime began, and later that it is over, before run-controller does.
+    expect(stagesOf(told(IN_KUBERNETES_START, LIVE_NO_BREAKDOWN))).toEqual(stagesOf(IN_KUBERNETES_START));
+    expect(stagesOf(told(IN_RUNTIME, { ...LIVE_NO_BREAKDOWN, stage: 'continuo_end' }))).toEqual(stagesOf(IN_RUNTIME));
   });
 
   it('counts the time since the runtime exited as the continuo end', () => {
@@ -89,6 +85,33 @@ describe('withLiveNumbers', () => {
     });
   });
 
+  it('leaves out no time of a runtime that is over, however old the last numbers of its pod are', () => {
+    // run-controller tells 42 seconds of runtime, and 4 of continuo end. The pod told 40 seconds of it.
+    const split = { runtime_start_milliseconds: 3_100, warehouse_time_milliseconds: 35_600, runtime_work_milliseconds: 1_300, waiting: null };
+    expect(told(IN_CONTINUO_END, { ...split, stage: 'runtime_work' })).toMatchObject({
+      stages: [
+        ...BEFORE_THE_RUNTIME, ended('runtime_start', 3_100), ended('warehouse_time', 35_600), ended('runtime_work', 3_300),
+        current('continuo_end', 4_000),
+      ],
+      whole_milliseconds: 55_000,
+    });
+    expect(told(IN_CONTINUO_END, { ...split, stage: 'continuo_end' })).toMatchObject({
+      stages: [
+        ...BEFORE_THE_RUNTIME, ended('runtime_start', 3_100), ended('warehouse_time', 35_600), ended('runtime_work', 1_300),
+        current('continuo_end', 6_000),
+      ],
+      whole_milliseconds: 55_000,
+    });
+    // The pod told 14 seconds of it: 28 seconds are too long to count as the stage it was in then.
+    expect(told(IN_CONTINUO_END)).toMatchObject({
+      stages: [
+        ...BEFORE_THE_RUNTIME, ended('runtime_start', 3_100), ended('warehouse_time', 10_051), ended('runtime_work', 849),
+        ended('runtime', 28_000), current('continuo_end', 4_000),
+      ],
+      whole_milliseconds: 55_000,
+    });
+  });
+
   it('keeps the time after the last numbers as runtime with no breakdown once they stay away', () => {
     const inRuntimeFor = (ms: number) => telemetryOf([...BEFORE_THE_RUNTIME, current('runtime', ms)], 9_000 + ms);
     expect(told(inRuntimeFor(24_000)).stages.at(-1)).toEqual(ended('runtime_work', 849));
@@ -99,6 +122,23 @@ describe('withLiveNumbers', () => {
       ],
       whole_milliseconds: 83_000,
     });
+  });
+
+  it('is in one stage and adds up to the whole time, whichever of the two knows more', () => {
+    const answers = [IN_KUBERNETES_START, ...[500, 14_000, 24_000, 74_000].flatMap(ms => [
+      telemetryOf([...BEFORE_THE_RUNTIME, current('runtime', ms)], 9_000 + ms),
+      telemetryOf([...BEFORE_THE_RUNTIME, ended('runtime', ms), current('continuo_end', 4_000)], 13_000 + ms),
+    ])];
+    for (const answer of answers) {
+      for (const stage of ['runtime_start', 'warehouse_time', 'runtime_work', 'continuo_end'] as const) {
+        const { stages, whole_milliseconds } = told(answer, { stage });
+        expect(stages.filter(s => s.state === 'current')).toHaveLength(1);
+        expect(stages.reduce((sum, s) => sum + s.milliseconds!, 0)).toBe(whole_milliseconds);
+        // While the runtime goes on, the next numbers bring the time since the last ones.
+        const isOver = stages.some(s => s.stage === 'continuo_end');
+        expect(whole_milliseconds).toBeGreaterThanOrEqual(answer.whole_milliseconds - (isOver ? 0 : 10_000));
+      }
+    }
   });
 
   it('leaves the time that went to stages of unknown length in the whole time', () => {

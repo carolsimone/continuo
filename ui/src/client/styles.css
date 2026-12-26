@@ -2137,8 +2137,7 @@ a.release-author:hover { text-decoration: underline; }
    longest text, so that it moves nothing else: "attempt 12 · 1h 59m 59.999s so far" beside the
    legend, "memory peak so far 65536.0 MiB" and "query 1234 (TRUNCATE) running 1h 59m 59.999s"
    in the line of what the attempt uses, whose places wrap as a whole, and "warehouse time ·
-   1,234 queries" and "1h 59m 59.999s so far" in the columns. On a phone narrower than 400px
-   that query, and only one as long, takes a second line. */
+   1,234 queries" and "1h 59m 59.999s so far" in the columns. */
 .stages-card--live .stages-card__what { min-width: 204px; }
 .stages-card__live {
   display: flex;
@@ -2458,8 +2457,12 @@ a.release-author:hover { text-decoration: underline; }
   .live-attempt .stages-axis { height: auto; }
   .live-attempt .stage-row { height: auto; padding: 4px 0; }
   .live-attempt .stage-row__name { white-space: normal; font-weight: 400; }
-  .live-attempt .stage-row__queries { display: block; }
+  .live-attempt .stage-row__queries { display: block; white-space: nowrap; }
   .live-attempt .stage-row__queries .stages-card__sep { display: none; }
+}
+/* On a phone the longest text of the query it waits for takes two lines. */
+@container (max-width: 352px) {
+  .live-attempt .stages-card__live > .stages-card__waiting { min-height: 2lh; }
 }
 
 .live-output__head { display: flex; align-items: center; gap: 10px; }

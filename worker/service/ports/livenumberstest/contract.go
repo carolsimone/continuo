@@ -79,10 +79,11 @@ func RunContract(t *testing.T, newWatched func(t *testing.T) Watched) {
 
 		w.Release("a-1")
 		w.Release("a-3") // never told of
-		w.Told("a-2", using(8))
-		time.Sleep(arrivesWithin)
 		assert.True(t, w.Released("a-1"), "a-1 has ended")
 		assert.False(t, w.Released("a-2"), "a-2 goes on")
+
+		w.Told("a-2", using(8))
+		time.Sleep(arrivesWithin)
 		shows(t, w, "a-1", using(1))
 		shows(t, w, "a-2", using(8))
 	})

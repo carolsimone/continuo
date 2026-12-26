@@ -8,8 +8,10 @@ import { describe, expect, it } from 'vitest';
 const css = readFileSync(fileURLToPath(new URL('../../src/client/styles.css', import.meta.url)), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '');
 
-// The rules for a live attempt that has 640px or less.
-const narrow = /@container \(max-width: 640px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/.exec(css)?.[1] ?? '';
+// upTo gives the rules for a live attempt that has px pixels or less.
+const upTo = (px: number) =>
+  new RegExp(`@container \\(max-width: ${px}px\\) \\{((?:[^{}]*\\{[^{}]*\\})*)\\s*\\}`).exec(css)?.[1] ?? '';
+const narrow = upTo(640);
 
 // declarationsOf gives what the rules that name the selector declare.
 function declarationsOf(selector: string, from: string): string {
@@ -31,6 +33,8 @@ describe('styles.css live Stages card', () => {
     const waiting = declarationsOf('.stages-card__live > .stages-card__waiting', css);
     expect(waiting).toContain('min-width: min(290px, 100%);');
     expect(waiting).toContain('min-height: 1lh;');
+    // On a phone the card is narrower than the longest text of a query, which then takes two lines.
+    expect(declarationsOf('.live-attempt .stages-card__live > .stages-card__waiting', upTo(352))).toContain('min-height: 2lh;');
   });
 
   it('keeps the legend in its place while the whole time gets longer', () => {
@@ -56,7 +60,7 @@ describe('styles.css live Stages card', () => {
   });
 
   it('puts the number of queries there under the name, where it has room to grow', () => {
-    expect(declarationsOf('.live-attempt .stage-row__queries', narrow)).toContain('display: block;');
+    expect(declarationsOf('.live-attempt .stage-row__queries', narrow)).toContain('display: block; white-space: nowrap;');
     expect(declarationsOf('.live-attempt .stage-row__queries .stages-card__sep', narrow)).toContain('display: none;');
   });
 });

@@ -10,9 +10,10 @@ const LATE_MS = 10_000;
 
 // withLiveNumbers is an attempt that runs with what its pod told last. run-controller tells
 // how the time of the runtime splits up only once the attempt has ended, and one stage for
-// all of it until then: the stages the pod tells take the place of that one, and the pod says
-// which stage the attempt is in. What the main container used so far and the queries that
-// ended so far come with them. An attempt that has ended is as run-controller tells it.
+// all of it until then: the stages the pod tells take the place of that one. A pod that does
+// not tell the split says which stage it is in but not for how long, so the stages stay as
+// run-controller tells them. What the main container used so far and the queries that ended
+// so far come from the pod too. An attempt that has ended is as run-controller tells it.
 export function withLiveNumbers(attempt: TaskAttempt, live: LiveTelemetry): TaskAttempt {
   const { telemetry } = attempt;
   if (!telemetry || !isLiveAttempt(attempt)) return attempt;
@@ -21,7 +22,7 @@ export function withLiveNumbers(attempt: TaskAttempt, live: LiveTelemetry): Task
     ...attempt,
     telemetry: {
       ...telemetry,
-      ...withRuntime(telemetry, split, live.stage),
+      ...(split && withSplit(telemetry, split, live.stage)),
       cpu_time_milliseconds: live.cpu_time_milliseconds,
       memory_peak_bytes: live.memory_peak_bytes,
       query_count: split && liveQueries(live).total_count,
@@ -50,29 +51,31 @@ function runtimeSplit(live: LiveTelemetry): StageTime[] | null {
   return split;
 }
 
-// withRuntime puts split in the place of the one stage of the runtime, for an attempt whose
-// pod is in the stage inPod. The time since the pod told it is the continuo end when the
-// runtime has exited, and runtime with no breakdown when it is long. Without a split the one
-// stage stays, as long as run-controller tells. run-controller can know less than the pod, as
-// its answer is older: a stage before the one the pod is in is then over.
-function withRuntime(
-  { stages, whole_milliseconds }: AttemptTelemetry, split: StageTime[] | null, inPod: AttemptStage,
+// withSplit puts split in the place of the one stage of the runtime, for an attempt whose pod
+// was in the stage inPod when it told split. run-controller can know less than the pod, as its
+// answer is older: a stage before the runtime is then over. Where its runtime is longer than
+// split, the rest of it came after the pod told split. When that is long, it is runtime with
+// no breakdown. When it is short, the next numbers tell it while the runtime goes on, and once
+// the runtime is over it counts as the stage the pod was in, so that no time is left out.
+function withSplit(
+  { stages, whole_milliseconds }: AttemptTelemetry, split: StageTime[], inPod: AttemptStage,
 ): Pick<AttemptTelemetry, 'stages' | 'whole_milliseconds'> {
   const runtime = stages.find(({ stage }) => stage === 'runtime');
-  const end = stages.find(({ stage }) => stage === 'continuo_end');
-  const inRuntime = split ?? [runtime ?? ended('runtime', 0)];
-  const since = Math.max(0, (runtime?.milliseconds ?? 0) - knownTime(inRuntime));
-  const after: StageTime[] = [];
-  if (inPod !== 'continuo_end' && since > LATE_MS) after.push(ended('runtime', since));
-  if (end) after.push(end);
-  else if (inPod === 'continuo_end') after.push(ended('continuo_end', since));
+  const end = stages.find(({ stage }) => stage === 'continuo_end')
+    ?? (inPod === 'continuo_end' ? ended('continuo_end', 0) : undefined);
+  const since = Math.max(0, (runtime?.milliseconds ?? 0) - knownTime(split));
+  const isLong = inPod !== 'continuo_end' && since > LATE_MS;
 
-  const now = after[after.length - 1]?.stage ?? inPod;
-  const all = [...stages.filter(s => s !== runtime && s !== end), ...inRuntime, ...after];
-  return {
-    stages: all.map(s => (s.state === 'unknown' ? s : { ...s, state: s.stage === now ? 'current' : 'ended' })),
-    whole_milliseconds: whole_milliseconds - knownTime(stages) + knownTime(all),
-  };
+  const all = [...stages.filter(({ stage }) => stage !== 'runtime' && stage !== 'continuo_end'), ...split];
+  if (isLong) all.push(ended('runtime', since));
+  if (end) all.push(end);
+  const now = isLong || end ? all[all.length - 1].stage : inPod;
+  const told = all.map((s): StageTime => {
+    if (s.milliseconds === null) return s;
+    const more = end && !isLong && s.stage === inPod ? since : 0;
+    return { stage: s.stage, state: s.stage === now ? 'current' : 'ended', milliseconds: s.milliseconds + more };
+  });
+  return { stages: told, whole_milliseconds: whole_milliseconds - knownTime(stages) + knownTime(told) };
 }
 
 function ended(stage: AttemptStage, milliseconds: number): StageTime {
