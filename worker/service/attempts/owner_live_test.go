@@ -142,8 +142,8 @@ func TestAnAttemptSeenStartedIsNotJudgedUnstartedWhenItsPodsAreGone(t *testing.T
 // Kubernetes deletes the pod of a Job at its deadline before it marks the Job
 // failed, so the read that shows the attempt ended shows no pod. The exit
 // record then holds the main container as an earlier read showed it ended, and
-// no container when none did, as when the worker was restarted in between: an
-// end nobody saw is not told. The container's end does not change the word the
+// no container when none did, as when the worker was restarted in between, or when
+// Kubernetes lost the container and gives its end no time: an end nobody saw is not told. The container's end does not change the word the
 // attempt ended with: the Job's deadline stands, and so does a Job someone deleted,
 // whose text does not say that nobody saw the end.
 func TestTheRecordOfAnAttemptWhosePodIsGoneHoldsTheEndAReadShowed(t *testing.T) {
@@ -154,6 +154,9 @@ func TestTheRecordOfAnAttemptWhosePodIsGoneHoldsTheEndAReadShowed(t *testing.T) 
 	exited := attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Phase: attempt.PhaseFailed, Deleting: true,
 		Main: attempt.Container{Name: "dbt-job", StartedAt: &started, Terminated: true, ExitCode: 143, Reason: "Error",
 			Message: "stopped by a signal", FinishedAt: &finished}}}}
+	lost := attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Phase: attempt.PhaseFailed, Deleting: true,
+		Main: attempt.Container{Name: "dbt-job", Terminated: true, ExitCode: 137, Reason: "ContainerStatusUnknown",
+			Message: "The container could not be located when the pod was terminated"}}}}
 	seen := []attempt.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: 143, Reason: "Error", Message: "stopped by a signal",
 		StartedAt: &started, FinishedAt: &finished}}
 	for name, c := range map[string]struct {
@@ -165,7 +168,8 @@ func TestTheRecordOfAnAttemptWhosePodIsGoneHoldsTheEndAReadShowed(t *testing.T) 
 		"a read showed the end before the Job failed at its deadline": {exited, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, "", seen},
 		"a read showed the end before someone deleted the Job": {exited, attempt.Observation{}, pkgmodel.WorkerEndingVanished,
 			"the Job is gone from Kubernetes: someone other than the worker deleted it before the worker saw it finish", seen},
-		"no read showed the end before the Job failed at its deadline": {runs, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, "", nil},
+		"no read showed the end before the Job failed at its deadline":        {runs, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, "", nil},
+		"Kubernetes lost the container before the Job failed at its deadline": {lost, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, "", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := followed(t, 20*time.Minute, runs, runs)
