@@ -629,6 +629,10 @@ func timeFromProto(ts *timestamppb.Timestamp) *time.Time {
 	return &t
 }
 
+// storable is text a worker sent, with U+FFFD in place of each zero byte. A
+// container may print one, and Postgres stores none in a text or a jsonb.
+func storable(text string) string { return strings.ReplaceAll(text, "\x00", "\uFFFD") }
+
 func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 	attempt, err := uuid.Parse(e.GetAttempt())
 	if err != nil {
@@ -636,7 +640,7 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 	}
 	rec := model.ExitRecord{
 		Ending: pkgmodel.WorkerEnding(e.GetEnding()), Refusal: pkgmodel.WorkerRefusal(e.GetRefusal()),
-		PlatformText: e.GetPlatformText(), ResultBlock: e.GetResultBlock(), LastLines: e.GetLastLines(),
+		PlatformText: storable(e.GetPlatformText()), ResultBlock: storable(e.GetResultBlock()), LastLines: storable(e.GetLastLines()),
 		JobSucceeded: e.GetJobSucceeded(), LogLocation: e.GetLogLocation(), Digest: e.GetDigest(),
 		CustomerLog: e.GetCustomerLog(), CustomerLogComplete: e.GetCustomerLogComplete(),
 		Intent: e.GetIntent(), DoneUpTo: e.GetDoneUpTo(), Telemetry: telemetryFromProto(e.GetTelemetry()),
@@ -644,13 +648,13 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 	}
 	for _, c := range e.GetContainers() {
 		end := model.ContainerEnd{Name: c.GetName(), Init: c.GetInit(), Terminated: c.GetTerminated(),
-			ExitCode: c.GetExitCode(), Reason: c.GetReason(), Message: c.GetMessage(), ResultBlock: c.GetResultBlock(),
+			ExitCode: c.GetExitCode(), Reason: storable(c.GetReason()), Message: storable(c.GetMessage()), ResultBlock: storable(c.GetResultBlock()),
 			StartedAt: timeFromProto(c.GetStartedAt()), FinishedAt: timeFromProto(c.GetFinishedAt())}
 		rec.Containers = append(rec.Containers, end)
 	}
 	for _, f := range e.GetFiles() {
 		rec.Files = append(rec.Files, model.FileEnd{File: f.GetFile(), Output: f.GetOutput(),
-			State: pkgmodel.WorkerFileState(f.GetState()), Detail: f.GetDetail(), Location: f.GetLocation()})
+			State: pkgmodel.WorkerFileState(f.GetState()), Detail: storable(f.GetDetail()), Location: f.GetLocation()})
 	}
 	return attempt, rec, nil
 }

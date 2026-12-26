@@ -103,7 +103,7 @@ func registerWorkerOf(t testing.TB, db *sqlx.DB, tenant string) workerconn.Ident
 	t.Helper()
 	id := workerconn.Identity{TenantID: tenant, WorkerID: "worker"}
 	repo := postgres.NewWorkerConnectionRepository(db)
-	lease, _, err := repo.Take(context.Background(), workerconn.Taking{Identity: id, Instance: "ec-1"}, 45*time.Second)
+	lease, err := repo.Take(context.Background(), workerconn.Taking{Identity: id, Instance: "ec-1"}, 45*time.Second)
 	require.NoError(t, err)
 	require.NoError(t, repo.Release(context.Background(), "ec-1", lease, workerconn.DisconnectWorkerClosed))
 	return id

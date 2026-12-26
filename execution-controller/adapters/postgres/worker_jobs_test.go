@@ -91,7 +91,7 @@ func TestRepo_LockOfflineTry_FindsNothingOnceTheWorkerReconnected(t *testing.T) 
 	repo := postgres.NewDeploymentsRepository(db, testLogger())
 	conns := postgres.NewWorkerConnectionRepository(db)
 	id := workerconn.Identity{TenantID: "acme", WorkerID: "worker"}
-	lease, _, err := conns.Take(ctx, workerconn.Taking{Identity: id, Instance: "ec-1"}, 45*time.Second)
+	lease, err := conns.Take(ctx, workerconn.Taking{Identity: id, Instance: "ec-1"}, 45*time.Second)
 	require.NoError(t, err)
 	require.NoError(t, conns.Release(ctx, "ec-1", lease, workerconn.DisconnectMissedHeartbeats))
 	d, err := model.NewWorkerJob(model.ModeSchemaCreate, command.WorkerJob{TenantID: "acme", ReleaseID: "rel-off",
@@ -103,7 +103,7 @@ func TestRepo_LockOfflineTry_FindsNothingOnceTheWorkerReconnected(t *testing.T) 
 	require.NoError(t, err)
 	assert.True(t, found, "its worker is offline")
 
-	_, _, err = conns.Take(ctx, workerconn.Taking{Identity: id, Instance: "ec-2"}, 45*time.Second)
+	_, err = conns.Take(ctx, workerconn.Taking{Identity: id, Instance: "ec-2"}, 45*time.Second)
 	require.NoError(t, err)
 	_, _, found, err = repo.LockOfflineTry(ctx, d.ID())
 	require.NoError(t, err)

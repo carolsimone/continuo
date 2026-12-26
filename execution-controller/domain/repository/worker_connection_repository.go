@@ -17,16 +17,14 @@ type WorkerConnectionRepository interface {
 	// when the lease was taken, and makes the lease valid for validFor. When
 	// the worker had no working connection (its last one closed, or a lease
 	// nobody renewed ran out), it records how long it was offline, in the same
-	// statement. It returns the lease the connection now holds and the
-	// database's time as it answers, with no wait for a lock in it. A removed
+	// statement. It returns the lease the connection now holds. A removed
 	// worker takes no lease: workerconn.ErrWorkerRemoved.
-	Take(ctx context.Context, t workerconn.Taking, validFor time.Duration) (workerconn.Lease, time.Time, error)
+	Take(ctx context.Context, t workerconn.Taking, validFor time.Duration) (workerconn.Lease, error)
 	// Renew makes every lease of held that instance still holds, at its
 	// epoch, valid for validFor more and renewed now, in one statement, and
-	// returns the database's time, as Take does, and each lease of held it did
-	// not renew: one another connection took since (LossTaken), or one of a
+	// returns each lease of held it did not renew: one another connection took since (LossTaken), or one of a
 	// removed worker (LossRemoved), which is left as it is.
-	Renew(ctx context.Context, instance string, held []workerconn.Lease, validFor time.Duration) (time.Time, []workerconn.LostLease, error)
+	Renew(ctx context.Context, instance string, held []workerconn.Lease, validFor time.Duration) ([]workerconn.LostLease, error)
 	// Release ends the lease l of instance after its connection closed for
 	// reason: it counts one disconnect for reason and, while instance still
 	// holds the lease at l's epoch, clears the holder and valid_until and

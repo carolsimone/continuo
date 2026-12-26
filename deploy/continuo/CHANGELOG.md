@@ -29,6 +29,11 @@ shipped in those.
 - execution-controller refuses to start on a dbt-commands file whose `compile.manifest_path` sits anywhere under `/continuo/secrets` or `/continuo/pod-token`, where the worker itself mounts files. The worker refuses a recipe that mounts dbt's target folder there, so with such a file every dbt task would fail. PATCH.
 - The product's name is written `continuo`, in lowercase, in the browser tab of the ui, in the notes that `helm install` and `helm upgrade` print, in the help of the `continuo` CLI, and as the client name in the bundled Dex's configuration. No value changes. PATCH.
 
+### Fixed
+
+- A node that printed a zero byte near the end of its log left its attempt running for ever: the task never ended, and it kept its place in the Job capacity. The attempt now ends, and its message shows `�` in place of the zero byte. PATCH.
+- The clock offset of a worker no longer counts the time the database takes to commit. It showed a few milliseconds where the clocks were equal, more on a slow disk, and the moments of an attempt were told that much too early. PATCH.
+
 ### Breaking
 
 - **A node command that sets the level, the format or the size of dbt's log file stops execution-controller at startup.** In a task's pod continuo reads the node's queries from that file (see Changed), so it sets `DBT_LOG_LEVEL_FILE`, `DBT_LOG_FORMAT_FILE` and `DBT_LOG_FILE_MAX_BYTES` itself, and an option in the command would win over them. If you install your own dbt-commands file, remove `--log-level-file`, `--log-format-file` and `--log-file-max-bytes` from its node commands (`run`, `seed`, `snapshot`, `test`, `build`, `full_refresh`, `seed_full_refresh`, `seed_build`) before the upgrade; the error names the option. `--log-level` and `--log-format`, which also set what dbt prints, stay allowed. A `compile.manifest_path` directly in `/continuo/telemetry` is refused too, since a run pod mounts that folder itself. NOTES.txt says so on upgrade.

@@ -24,14 +24,14 @@ type checkRequests struct {
 	ports.WorkerCheckRequests
 	db     *sqlx.DB
 	leases interface {
-		Take(ctx context.Context, t workerconn.Taking, validFor time.Duration) (workerconn.Lease, time.Time, error)
+		Take(ctx context.Context, t workerconn.Taking, validFor time.Duration) (workerconn.Lease, error)
 		Release(ctx context.Context, instance string, l workerconn.Lease, reason workerconn.DisconnectReason) error
 	}
 }
 
 func (c checkRequests) Connect(t *testing.T, instance string, id workerconn.Identity) workerconn.Lease {
 	t.Helper()
-	l, _, err := c.leases.Take(context.Background(), workerconn.Taking{Identity: id, Instance: instance}, time.Minute)
+	l, err := c.leases.Take(context.Background(), workerconn.Taking{Identity: id, Instance: instance}, time.Minute)
 	require.NoError(t, err)
 	return l
 }
@@ -66,7 +66,7 @@ func TestWorkerCheckRequests_ARequestNotifiesTheChannelAndTakingItDoesNot(t *tes
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = waker.Close() })
 	listener := waker.Wake()
-	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	lease, err := postgres.NewWorkerConnectionRepository(db).Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
 	require.NoError(t, err)
 	requests := postgres.NewWorkerCheckRequests(db)
 	require.NoError(t, requests.Request(ctx, acmeWorker))

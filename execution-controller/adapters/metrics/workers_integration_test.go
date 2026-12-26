@@ -38,7 +38,7 @@ func TestWorkerCollector_AnOfflineWorkerShowsZeroOnEveryInstance(t *testing.T) {
 		}
 	}
 
-	lease, _, err := repo.Take(ctx, domain.Taking{Identity: acme, Instance: "ec-1"}, time.Minute)
+	lease, err := repo.Take(ctx, domain.Taking{Identity: acme, Instance: "ec-1"}, time.Minute)
 	require.NoError(t, err)
 	everyInstanceShows("1")
 
@@ -47,7 +47,7 @@ func TestWorkerCollector_AnOfflineWorkerShowsZeroOnEveryInstance(t *testing.T) {
 	requireLines(t, scrape(instances[1]),
 		`continuo_worker_disconnects_total{component="execution-controller",reason="missed_heartbeats",tenant="acme",worker="worker"} 1`)
 
-	_, _, err = repo.Take(ctx, domain.Taking{Identity: acme, Instance: "ec-2"}, time.Minute)
+	_, err = repo.Take(ctx, domain.Taking{Identity: acme, Instance: "ec-2"}, time.Minute)
 	require.NoError(t, err)
 	everyInstanceShows("1")
 	requireLines(t, scrape(instances[0]),
@@ -69,7 +69,7 @@ func TestWorkerCollector_ExportsTheRefusalsTheDatabaseCounted(t *testing.T) {
 	ctx := context.Background()
 	acme := domain.Identity{TenantID: "acme", WorkerID: "worker"}
 	conns := postgres.NewWorkerConnectionRepository(db)
-	_, _, err := conns.Take(ctx, domain.Taking{Identity: acme, Instance: "ec-1"}, time.Minute)
+	_, err := conns.Take(ctx, domain.Taking{Identity: acme, Instance: "ec-1"}, time.Minute)
 	require.NoError(t, err)
 	refusals := postgres.NewWorkerRefusalRepository(db)
 	require.NoError(t, refusals.Count(ctx, acme, pkgmodel.WorkerRefusalImageWithoutDigest))

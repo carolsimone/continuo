@@ -22,7 +22,7 @@ import (
 // takeLease gives acmeWorker a lease held by instance ec-1.
 func takeLease(t *testing.T, db *sqlx.DB) workerconn.Lease {
 	t.Helper()
-	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
+	lease, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
 		workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, 45*time.Second)
 	require.NoError(t, err)
 	return lease

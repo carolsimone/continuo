@@ -11,6 +11,7 @@ import (
 
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/stretchr/testify/assert"
@@ -38,11 +39,11 @@ func (s *stuckStream) Recv() (*workerv1.FromWorker, error) { select {} }
 // lease at epoch 1 and keeps nothing.
 type takeAll struct{}
 
-func (takeAll) Take(_ context.Context, t domain.Taking, _ time.Duration) (domain.Lease, time.Time, error) {
-	return domain.Lease{Identity: t.Identity, Epoch: 1}, time.Now(), nil
+func (takeAll) Take(_ context.Context, t domain.Taking, _ time.Duration) (domain.Lease, error) {
+	return domain.Lease{Identity: t.Identity, Epoch: 1}, nil
 }
-func (takeAll) Renew(context.Context, string, []domain.Lease, time.Duration) (time.Time, []domain.LostLease, error) {
-	return time.Now(), nil, nil
+func (takeAll) Renew(context.Context, string, []domain.Lease, time.Duration) ([]domain.LostLease, error) {
+	return nil, nil
 }
 func (takeAll) Release(context.Context, string, domain.Lease, domain.DisconnectReason) error {
 	return nil
@@ -61,7 +62,7 @@ func (takeAll) Removed(context.Context, domain.Identity) (bool, error) { return 
 // still closed, so its lease is released.
 func TestAStreamWhoseSendIsStuckCloses(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	sessions := workerconn.NewSessions(takeAll{}, domain.NewJudge("", 1), "ec-test", logger)
+	sessions := workerconn.NewSessions(takeAll{}, fakes.NewFakeDatabaseClock(time.Now()), domain.NewJudge("", 1), "ec-test", logger)
 	pacing := DefaultPacing()
 	// The silence limit outlasts the heartbeats that fill the send queue
 	// (sendQueue of them, one every 10 ms), so a full queue ends the stream.
@@ -131,7 +132,7 @@ func (s *openStream) Recv() (*workerv1.FromWorker, error) { select {} }
 func TestAFailedCheckReportIsWrittenAgain(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	repo := &flakyReports{}
-	sessions := workerconn.NewSessions(repo, domain.NewJudge("", 1), "ec-test", logger)
+	sessions := workerconn.NewSessions(repo, fakes.NewFakeDatabaseClock(time.Now()), domain.NewJudge("", 1), "ec-test", logger)
 	pacing := DefaultPacing()
 	pacing.Heartbeat, pacing.Silence = 20*time.Millisecond, 5*time.Second
 	s := &Server{logger: logger, pacing: pacing, stopping: make(chan struct{}), sessions: sessions}
