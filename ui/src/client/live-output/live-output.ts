@@ -20,6 +20,15 @@ export interface ContainerOutput {
   next: number;
 }
 
+// LiveNews is what the live output of an attempt told last beside its output: the numbers of
+// its pod, null while the pod told none, and whether the attempt has ended.
+export interface LiveNews {
+  taskId: string;
+  attempt: number;
+  numbers: LiveTelemetry | null;
+  hasEnded: boolean;
+}
+
 // GAP is the line that stands for output the live buffer no longer held.
 const GAP = '… output cut …\n';
 

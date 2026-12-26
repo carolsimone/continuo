@@ -1972,6 +1972,17 @@ describe('NodeDetailPage — live numbers of an attempt that runs', () => {
     expect(cellsOf(screen.getByText('Cron run').closest('tr')!)[4]).toBe('1m 36.600s · 2 attempts');
   });
 
+  it('keeps the last numbers when the attempt ends while a person looks at the data contract', async () => {
+    const page = await watching(runningTask);
+    FakeSocket.opened[0].deliver(...told());
+    fireEvent.click(screen.getByRole('tab', { name: 'Data contract' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^History/ }));
+    // Once an attempt has ended, a socket opened after that tells no numbers.
+    FakeSocket.opened[1].deliver({ type: 'ended', status: 'succeeded' });
+    expect(page.uses()).toContain('memory now 640.0 MiB');
+    expect(page.stages().slice(-2)[0]).toEqual(['warehouse time · 1 query', '10.051s so far']);
+  });
+
   it('keeps the queries closed, and their order, while a person looks at the data contract', async () => {
     const page = await watching(runningTask);
     const twoQueries = [...queries, aQuery(2, 'CREATE', 9_900)];
@@ -2116,6 +2127,36 @@ describe('NodeDetailPage — history of a run still in flight', () => {
     expect(reads()).toBe(3);
     expect(screen.getByText('succeeded')).toBeInTheDocument();
     expect(screen.queryByText('running')).toBeNull();
+  });
+
+  it('keeps the rows it holds, and reads on, when the read after a started run fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean } = { current: [mkRun({ task_status: 'running' })] };
+    const reads = serveHistory(rows);
+    renderPage();
+    await screen.findByText('running');
+
+    rows.fail = true;
+    fireEvent.click(screen.getByRole('button', { name: /run this node/i }));
+    await waitFor(() => expect(reads()).toBe(2));
+    await flush();
+    expect(screen.getByText('running')).toBeInTheDocument();
+
+    rows.fail = false;
+    rows.current = [mkRun({ task_status: 'succeeded' })];
+    await nextPoll();
+    expect(await screen.findByText('succeeded')).toBeInTheDocument();
+  });
+
+  it('shows no rows of another operation when the history of the chosen one cannot be read', async () => {
+    const rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean } = { current: [mkRun({})] };
+    serveHistory(rows);
+    renderPage();
+    await screen.findByText('succeeded');
+
+    rows.fail = true;
+    fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'test' } });
+    expect(await screen.findByText('No runs yet on this node.')).toBeInTheDocument();
   });
 
   // The live output comes over a socket and is told at once. The history is read.
