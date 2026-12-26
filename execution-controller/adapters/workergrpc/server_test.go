@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -679,4 +680,47 @@ func TestHelloAndCheckResultsRecordTheVersionReadinessAndClockOffset(t *testing.
 		r := h.monitored(t, "worker")
 		return r.ClockOffset != nil && *r.ClockOffset == -11 && !r.Ready && r.FailedCheck != nil && *r.FailedCheck == "clock"
 	}, 5*time.Second, 20*time.Millisecond)
+}
+
+// A check's problem may quote what a container of its Job printed, with a zero
+// byte in it, and Postgres stores none. The results are stored with � in its place:
+// those of Hello, so the worker takes its lease, and those it reports after Welcome.
+func TestACheckWhoseProblemHasAZeroByteIsStored(t *testing.T) {
+	h := start(t, "")
+	cert := h.register(t, "worker")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stream, err := h.dial(t, cert).Attempts(ctx)
+	require.NoError(t, err)
+	failed := func(problem string) *workerv1.CheckResults {
+		return &workerv1.CheckResults{FailedCheck: "warehouse", Results: []*workerv1.CheckResult{{Check: "warehouse", Problem: problem}}}
+	}
+	storedProblems := func() []string {
+		statuses, _, err := postgres.NewWorkerConnectionRepository(h.db).Statuses(ctx)
+		if !assert.NoError(t, err) {
+			return nil
+		}
+		var problems []string
+		for _, s := range statuses {
+			for _, c := range s.Checks {
+				problems = append(problems, c.Problem)
+			}
+		}
+		return problems
+	}
+
+	first := hello("worker", 1)
+	first.GetHello().Checks = failed("its container check exited 1: bad value a\x00b")
+	require.NoError(t, stream.Send(first))
+	welcome, err := stream.Recv()
+	require.NoError(t, err)
+	require.NotNil(t, welcome.GetWelcome().GetAccepted(), "welcome: %v", welcome)
+	assert.Equal(t, []string{"its container check exited 1: bad value a�b"}, storedProblems())
+
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Checks{
+		Checks: failed("its container check exited 1: \x00bad value c"),
+	}}))
+	assert.Eventually(t, func() bool {
+		return slices.Equal(storedProblems(), []string{"its container check exited 1: �bad value c"})
+	}, 5*time.Second, 20*time.Millisecond, "the reported checks were never stored")
 }
