@@ -77,6 +77,60 @@ func TestObserveShowsAContainersEndFromTheWatchsCopy(t *testing.T) {
 	assert.Empty(t, f.requests.counted(), "the watch's copy answered")
 }
 
+// A container's start and end are the times Kubernetes gives, as they come back
+// from the API server. It gives neither for a container it cannot find any more,
+// whose end is ContainerStatusUnknown, and the kubelet writes the start of a
+// container that could not start as 1970.
+func TestObserveTellsOnlyTheTimesKubernetesGivesOfAContainer(t *testing.T) {
+	f := newWorkerFixture(t)
+	started, finished := time.Date(2026, 12, 6, 10, 2, 9, 0, time.UTC), time.Date(2026, 12, 6, 10, 3, 20, 0, time.UTC)
+	for name, c := range map[string]struct {
+		shown             corev1.ContainerStateTerminated
+		started, finished *time.Time
+	}{
+		"both": {corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.NewTime(started), FinishedAt: metav1.NewTime(finished)},
+			&started, &finished},
+		"start-and-no-end": {corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.NewTime(started)},
+			&started, nil},
+		"neither": {corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown"}, nil, nil},
+		"start-of-1970": {corev1.ContainerStateTerminated{ExitCode: 128, Reason: "StartError", StartedAt: metav1.NewTime(time.Unix(0, 0)),
+			FinishedAt: metav1.NewTime(finished)}, nil, &finished},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			pods := f.admin.CoreV1().Pods(f.settings.Namespace)
+			pod, err := pods.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name + "-1", Labels: map[string]string{"job-name": name}},
+				Spec: podSpec(f.settings.JobServiceAccount)}, metav1.CreateOptions{})
+			require.NoError(t, err)
+			pod.Status = corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: []corev1.ContainerStatus{
+				{Name: "main", State: corev1.ContainerState{Terminated: &c.shown}}}}
+			_, err = pods.UpdateStatus(ctx, pod, metav1.UpdateOptions{})
+			require.NoError(t, err)
+
+			obs, err := f.jobs.Observe(ctx, name)
+
+			require.NoError(t, err)
+			require.Len(t, obs.Pods, 1)
+			main := obs.Pods[0].Main
+			assert.True(t, main.Terminated)
+			assert.Equal(t, c.shown.ExitCode, main.ExitCode)
+			assert.Equal(t, c.shown.Reason, main.Reason)
+			assert.Equal(t, inUTC(c.started), inUTC(main.StartedAt))
+			assert.Equal(t, inUTC(c.finished), inUTC(main.FinishedAt))
+		})
+	}
+}
+
+// inUTC is t in UTC, as the API server's times come back in the machine's zone;
+// nil when t is.
+func inUTC(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	return new(t.UTC())
+}
+
 // unwatchedJob creates, as admin, a Job of the name with one pod, both
 // labelled with another worker's id, so the adapter's watch never delivers
 // them.

@@ -609,12 +609,12 @@ func TestOf_TheEndOfTheMainContainerCountsOnlyAfterItsStart(t *testing.T) {
 		"whole 9.35s",
 	}, show(stages.Of(initStepFailed, *at(60000))), "the end is an init step's")
 
-	noEndTime := ended()
-	noEndTime.FinishedAt = &time.Time{}
+	clockSetBack := ended()
+	clockSetBack.FinishedAt = at(3000)
 	assert.Equal(t, []string{
 		"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start 1.98s",
 		"runtime ?", "continuo_end ?", "whole 9.35s",
-	}, show(stages.Of(noEndTime, *at(60000))), "Kubernetes gave no time for the end")
+	}, show(stages.Of(clockSetBack, *at(60000))), "an end before the start does not say when the container ended")
 }
 
 // An attempt's Job can be deleted, and its machine lost, while nobody watches:

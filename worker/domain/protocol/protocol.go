@@ -265,7 +265,8 @@ type Registered struct {
 }
 
 // OutputEnd says how a container whose output the worker sent live ended:
-// its exit code, Kubernetes's reason (Completed, Error, OOMKilled…) and when.
+// its exit code, Kubernetes's reason (Completed, Error, OOMKilled…) and when,
+// the zero time when Kubernetes gives no end time.
 type OutputEnd struct {
 	ExitCode   int32
 	Reason     string

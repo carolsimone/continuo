@@ -37,7 +37,8 @@ func (c outputCall) Send(offset uint64, data []byte) error {
 
 // End sends the end, closes the worker's side, and waits for
 // execution-controller to end the call, which it does once it stored every
-// message.
+// message. It always sends the time, the zero time included: execution-controller
+// reads the zero time as no time, and a time left out as 1970.
 func (c outputCall) End(end protocol.OutputEnd) error {
 	if err := c.send(&workerv1.OutputChunk{End: &workerv1.OutputEnd{
 		ExitCode: end.ExitCode, Reason: end.Reason, FinishedAt: timestamppb.New(end.FinishedAt)}}); err != nil {

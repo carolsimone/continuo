@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -26,13 +27,18 @@ func Write(ctx context.Context, repo outbox.Repository, d *model.Deployment, sta
 	return write(ctx, repo, d, r)
 }
 
-// TruncateMessage cuts message to maxLen bytes and marks the cut with
-// "...[truncated]"; a maxLen of 0 or less keeps message whole.
+// TruncateMessage cuts message to at most maxLen bytes, never inside a
+// character, and marks the cut with "...[truncated]"; a maxLen of 0 or less
+// keeps message whole.
 func TruncateMessage(message string, maxLen int) string {
-	if maxLen > 0 && len(message) > maxLen {
-		return message[:maxLen] + "...[truncated]"
+	if maxLen <= 0 || len(message) <= maxLen {
+		return message
 	}
-	return message
+	cut := maxLen
+	for cut > 0 && !utf8.RuneStart(message[cut]) {
+		cut--
+	}
+	return message[:cut] + "...[truncated]"
 }
 
 // Resend writes d's last report to the outbox again, as the answer to a

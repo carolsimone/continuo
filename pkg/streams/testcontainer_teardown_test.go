@@ -10,22 +10,31 @@ import (
 	"testing"
 )
 
-const testcontainersImportPath = "github.com/testcontainers/testcontainers-go"
+const (
+	testcontainersImportPath = "github.com/testcontainers/testcontainers-go"
+	// containerStartFolder is the package whose Start every test starts a
+	// container with.
+	containerStartFolder     = "pkg/testdeps/testcontainer"
+	containerStartImportPath = "github.com/carolsimone/continuo/" + containerStartFolder
+)
 
-// TestTestcontainerStartsRegisterTheirTeardownFirst fails on the two ways a test
-// leaks a container where nothing reaps it (Ryuk is off on macOS with colima):
+// TestTestcontainerStartsRegisterTheirTeardownFirst fails on a container that is
+// started with testcontainers itself (GenericContainer or Run) instead of
+// testcontainer.Start, which starts a container again when another program took
+// its port, and on the two ways a test leaks a container where nothing reaps it
+// (Ryuk is off on macOS with colima):
 //
-//   - The statement after testcontainers.GenericContainer does not touch the
-//     container. A container whose wait strategy fails comes back together with
-//     the error, so a teardown registered after the error check never runs. The
-//     next statement must register it: testcontainers.CleanupContainer, a defer,
-//     or recording the container for a TestMain to terminate.
+//   - The statement after testcontainer.Start does not touch the container. A
+//     container whose wait strategy fails comes back together with the error, so
+//     a teardown registered after the error check never runs. The next statement
+//     must register it: testcontainers.CleanupContainer, a defer, or recording
+//     the container for a TestMain to terminate.
 //   - A TestMain both defers and calls os.Exit. os.Exit skips deferred calls, so
 //     a container terminated in a defer stays running after every run. TestMain
 //     calls os.Exit on the result of a function that holds the defers instead.
 //
-// Every test file in the repository that imports testcontainers is checked, so a
-// new suite is covered the day it lands.
+// Every Go file in the repository that imports one of the two packages is
+// checked, so a new suite is covered the day it lands.
 func TestTestcontainerStartsRegisterTheirTeardownFirst(t *testing.T) {
 	root := repoRootFromTest(t)
 	fset := token.NewFileSet()
@@ -40,27 +49,31 @@ func TestTestcontainerStartsRegisterTheirTeardownFirst(t *testing.T) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, "_test.go") {
+		if !strings.HasSuffix(path, ".go") {
 			return nil
 		}
 		imports, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
 		if err != nil {
 			return err
 		}
-		name := importedPackageName(t, imports, testcontainersImportPath)
-		if name == "" {
+		library := importedPackageName(t, imports, testcontainersImportPath)
+		// The package at this path is named testcontainers, not after the path's
+		// last element, unless the file renames it.
+		if library == filepath.Base(testcontainersImportPath) {
+			library = "testcontainers"
+		}
+		starter := importedPackageName(t, imports, containerStartImportPath)
+		if library == "" && starter == "" {
 			return nil
 		}
 		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 		if err != nil {
 			return err
 		}
-		// The package at this path is named testcontainers, not after the path's
-		// last element, unless the file renames it.
-		if name == filepath.Base(testcontainersImportPath) {
-			name = "testcontainers"
+		if filepath.Dir(path) != filepath.Join(root, filepath.FromSlash(containerStartFolder)) {
+			checkNoDirectStart(t, fset, f, library)
 		}
-		starts += checkContainerStarts(t, fset, f, name)
+		starts += checkContainerStarts(t, fset, f, starter)
 		checkTestMainDoesNotDeferAndExit(t, fset, f)
 		return nil
 	})
@@ -68,13 +81,30 @@ func TestTestcontainerStartsRegisterTheirTeardownFirst(t *testing.T) {
 		t.Fatalf("walk the repository: %v", err)
 	}
 	if starts == 0 {
-		t.Fatal("found no testcontainers.GenericContainer call, so this guard checked nothing")
+		t.Fatal("found no testcontainer.Start call, so this guard checked nothing")
 	}
 }
 
-// checkContainerStarts reports each GenericContainer call in f whose next
-// statement does not use the container, and returns how many calls it found.
-func checkContainerStarts(t *testing.T, fset *token.FileSet, f *ast.File, testcontainers string) int {
+// checkNoDirectStart reports each use in f of a function of testcontainers,
+// which f imports as library, that starts a container.
+func checkNoDirectStart(t *testing.T, fset *token.FileSet, f *ast.File, library string) {
+	t.Helper()
+	ast.Inspect(f, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok || (sel.Sel.Name != "GenericContainer" && sel.Sel.Name != "Run") {
+			return true
+		}
+		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == library {
+			t.Errorf("%s: start the container with testcontainer.Start (%s): it starts the container again when another program took its port", fset.Position(sel.Pos()), containerStartFolder)
+		}
+		return true
+	})
+}
+
+// checkContainerStarts reports each Start call of the package f imports as
+// starter whose next statement does not use the container, and returns how many
+// calls it found.
+func checkContainerStarts(t *testing.T, fset *token.FileSet, f *ast.File, starter string) int {
 	t.Helper()
 	starts := 0
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -83,13 +113,13 @@ func checkContainerStarts(t *testing.T, fset *token.FileSet, f *ast.File, testco
 			return true
 		}
 		for i, stmt := range block.List {
-			container, isStart := startedContainer(stmt, testcontainers)
+			container, isStart := startedContainer(stmt, starter)
 			if !isStart {
 				continue
 			}
 			starts++
 			if i+1 == len(block.List) || !usesIdent(block.List[i+1], container) {
-				t.Errorf("%s: register the teardown of %q right after GenericContainer, before checking the error: a container whose wait failed comes back with the error", fset.Position(stmt.Pos()), container)
+				t.Errorf("%s: register the teardown of %q right after Start, before checking the error: a container whose wait failed comes back with the error", fset.Position(stmt.Pos()), container)
 			}
 		}
 		return true
@@ -97,9 +127,9 @@ func checkContainerStarts(t *testing.T, fset *token.FileSet, f *ast.File, testco
 	return starts
 }
 
-// startedContainer returns the variable a `c, err := testcontainers.GenericContainer(...)`
+// startedContainer returns the variable a `c, err := testcontainer.Start(...)`
 // statement assigns the container to.
-func startedContainer(stmt ast.Stmt, testcontainers string) (string, bool) {
+func startedContainer(stmt ast.Stmt, starter string) (string, bool) {
 	assign, ok := stmt.(*ast.AssignStmt)
 	if !ok || len(assign.Lhs) == 0 || len(assign.Rhs) != 1 {
 		return "", false
@@ -109,10 +139,10 @@ func startedContainer(stmt ast.Stmt, testcontainers string) (string, bool) {
 		return "", false
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "GenericContainer" {
+	if !ok || sel.Sel.Name != "Start" {
 		return "", false
 	}
-	if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != testcontainers {
+	if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != starter {
 		return "", false
 	}
 	target, ok := assign.Lhs[0].(*ast.Ident)

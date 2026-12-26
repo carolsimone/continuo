@@ -73,10 +73,15 @@ func TestResend_WritesTheLastReportAgain(t *testing.T) {
 	assert.Equal(t, pkgmodel.AttemptStatusRunning, payloadOf(t, out.created[0]).Status)
 }
 
-// A message longer than the limit is cut to it and marked; a shorter one, or
-// any message without a limit, is kept whole.
+// A message longer than the limit is cut to it and marked, before a character
+// the limit falls inside of; a shorter one, or any message without a limit, is
+// kept whole.
 func TestTruncateMessage(t *testing.T) {
 	assert.Equal(t, "abcd...[truncated]", TruncateMessage("abcdefgh", 4))
 	assert.Equal(t, "abcd", TruncateMessage("abcd", 4))
 	assert.Equal(t, "abcdefgh", TruncateMessage("abcdefgh", 0))
+	assert.Equal(t, "ab...[truncated]", TruncateMessage("ab→cd", 3), "the arrow takes three bytes")
+	assert.Equal(t, "ab...[truncated]", TruncateMessage("ab→cd", 4))
+	assert.Equal(t, "ab→...[truncated]", TruncateMessage("ab→cd", 5))
+	assert.Equal(t, "...[truncated]", TruncateMessage("→", 2))
 }
