@@ -15,6 +15,7 @@ import (
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
+	"github.com/carolsimone/continuo/pkg/testdeps/testcontainer"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -70,19 +71,16 @@ func TestMain(m *testing.M) {
 
 func startFenceRedis() {
 	ctx := context.Background()
-	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        fenceRedisImage,
-			ExposedPorts: []string{"6379/tcp"},
-			// The log line says Redis listens inside the container; the
-			// listening-port wait also dials the mapped host port, which a VM's
-			// port forward (colima, Docker Desktop) can open later.
-			WaitingFor: wait.ForAll(
-				wait.ForLog("Ready to accept connections"),
-				wait.ForListeningPort("6379/tcp"),
-			).WithDeadline(time.Minute),
-		},
-		Started: true,
+	c, err := testcontainer.Start(ctx, testcontainers.ContainerRequest{
+		Image:        fenceRedisImage,
+		ExposedPorts: []string{"6379/tcp"},
+		// The log line says Redis listens inside the container; the
+		// listening-port wait also dials the mapped host port, which a VM's
+		// port forward (colima, Docker Desktop) can open later.
+		WaitingFor: wait.ForAll(
+			wait.ForLog("Ready to accept connections"),
+			wait.ForListeningPort("6379/tcp"),
+		).WithDeadline(time.Minute),
 	})
 	if c != nil {
 		fenceRedisContainer.container = c

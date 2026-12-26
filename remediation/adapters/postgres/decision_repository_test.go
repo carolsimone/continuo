@@ -11,6 +11,7 @@ import (
 	"time"
 
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/testdeps/testcontainer"
 	"github.com/carolsimone/continuo/pkg/testmigrations"
 	"github.com/carolsimone/continuo/remediation/domain/failure"
 	"github.com/carolsimone/continuo/remediation/domain/repository"
@@ -54,10 +55,7 @@ func newTestDB(t *testing.T) *sqlx.DB {
 			WithStartupTimeout(60 * time.Second),
 	}
 
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
-	})
+	container, err := testcontainer.Start(ctx, req)
 	testcontainers.CleanupContainer(t, container)
 	require.NoError(t, err, "start postgres container")
 

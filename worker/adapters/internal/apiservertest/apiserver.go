@@ -2,9 +2,10 @@
 
 // Package apiservertest runs a real Kubernetes API server for the worker's
 // adapters' integration tests: etcd and kube-apiserver, the two programs
-// envtest runs, each in a container on one Docker network, at the Kubernetes
-// version of the e2e kind cluster and the etcd version kubeadm pairs with it
-// (KUBERNETES_VERSION and ETCD_VERSION in scripts/lib/versions.sh). They start
+// envtest runs, each in a container, at the Kubernetes version of the e2e kind
+// cluster and the etcd version kubeadm pairs with it (KUBERNETES_VERSION and
+// ETCD_VERSION in scripts/lib/versions.sh). kube-apiserver runs in the network
+// of etcd's container, so the two publish one port together. They start
 // on the first test that asks for them, and a package's TestMain calls Stop
 // once its tests end. No controller manager and no kubelet run, so each test
 // sees exactly the objects it writes. WorkerConfig runs a client as the
@@ -40,13 +41,13 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/testdeps"
+	"github.com/carolsimone/continuo/pkg/testdeps/testcontainer"
 	"github.com/carolsimone/continuo/worker/config"
 	"github.com/moby/moby/api/types/container"
 	dockernetwork "github.com/moby/moby/api/types/network"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -77,6 +78,9 @@ var (
 	chartWorkerTemplate = filepath.Join(repositoryRoot, "deploy", "continuo", "charts", "continuo-lib", "templates", "_worker-objects.tpl")
 )
 
+// serverPort is where the API server listens.
+const serverPort = "6443/tcp"
+
 // serverFiles is where the API server's certificate, keys and token file are
 // copied in its container.
 const serverFiles = "/etc/kubernetes/test"
@@ -88,27 +92,21 @@ var apiServer struct {
 	// adminToken is the static token, made for each run, of the user in
 	// system:masters that sets up each test's namespace.
 	adminToken string
-	network    *testcontainers.DockerNetwork
 	containers []testcontainers.Container
 	host       string
 	caPEM      []byte
 	err        error
 }
 
-// Stop removes the API server's containers and network, so they are removed
-// where Ryuk, the reaper of testcontainers, is off
-// (TESTCONTAINERS_RYUK_DISABLED, as on macOS with colima). Nothing they hold
-// outlives the tests, so they get no time to stop gracefully.
+// Stop removes the API server's containers, so they are removed where Ryuk,
+// the reaper of testcontainers, is off (TESTCONTAINERS_RYUK_DISABLED, as on
+// macOS with colima). Nothing they hold outlives the tests, so they get no time
+// to stop gracefully.
 func Stop() {
 	ctx := context.Background()
 	for _, c := range apiServer.containers {
 		if err := c.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
 			fmt.Fprintln(os.Stderr, "terminate a container of the test API server:", err)
-		}
-	}
-	if apiServer.network != nil {
-		if err := apiServer.network.Remove(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "remove the network of the test API server:", err)
 		}
 	}
 }
@@ -143,24 +141,21 @@ func startAPIServer() error {
 	if err != nil {
 		return err
 	}
-	nw, err := network.New(ctx)
-	if err != nil {
-		return fmt.Errorf("create the API server's network: %w", err)
-	}
-	apiServer.network = nw
-
-	etcd, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:      "registry.k8s.io/etcd:" + versions.etcd,
-			Entrypoint: []string{"/usr/local/bin/etcd"},
-			Cmd: []string{"--data-dir=/var/lib/etcd", "--listen-client-urls=http://0.0.0.0:2379",
-				"--advertise-client-urls=http://etcd:2379", "--unsafe-no-fsync"},
-			Tmpfs:          map[string]string{"/var/lib/etcd": "rw"},
-			Networks:       []string{nw.Name},
-			NetworkAliases: map[string][]string{nw.Name: {"etcd"}},
-			WaitingFor:     wait.ForLog("ready to serve client requests").WithStartupTimeout(time.Minute),
+	etcd, err := testcontainer.Start(ctx, testcontainers.ContainerRequest{
+		Image:      "registry.k8s.io/etcd:" + versions.etcd,
+		Entrypoint: []string{"/usr/local/bin/etcd"},
+		Cmd: []string{"--data-dir=/var/lib/etcd", "--listen-client-urls=http://127.0.0.1:2379",
+			"--advertise-client-urls=http://127.0.0.1:2379", "--unsafe-no-fsync"},
+		Tmpfs: map[string]string{"/var/lib/etcd": "rw"},
+		// The API server's port, on the loopback interface only. A request
+		// that names no port would publish every port of the image.
+		ExposedPorts: []string{serverPort},
+		HostConfigModifier: func(hc *container.HostConfig) {
+			hc.PortBindings = dockernetwork.PortMap{dockernetwork.MustParsePort(serverPort): {
+				{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "0"},
+			}}
 		},
-		Started: true,
+		WaitingFor: wait.ForLog("ready to serve client requests").WithStartupTimeout(time.Minute),
 	})
 	apiServer.containers = appendStarted(apiServer.containers, etcd)
 	if err != nil {
@@ -169,63 +164,75 @@ func startAPIServer() error {
 
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(caPEM)
-	server, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:      "registry.k8s.io/kube-apiserver:" + versions.kubernetes,
-			Entrypoint: []string{"/usr/local/bin/kube-apiserver"},
-			Cmd: []string{
-				"--etcd-servers=http://etcd:2379",
-				"--bind-address=0.0.0.0",
-				"--secure-port=6443",
-				"--tls-cert-file=" + serverFiles + "/serving.crt",
-				"--tls-private-key-file=" + serverFiles + "/serving.key",
-				"--token-auth-file=" + serverFiles + "/tokens.csv",
-				"--service-account-issuer=https://kubernetes.default.svc.cluster.local",
-				"--service-account-key-file=" + serverFiles + "/service-account.pub",
-				"--service-account-signing-key-file=" + serverFiles + "/service-account.key",
-				"--authorization-mode=RBAC",
-				"--service-cluster-ip-range=10.96.0.0/16",
-				// As kubeadm, and so kind, starts it: a privileged container
-				// passes the API server's own validation and meets only the
-				// cluster's admission policies.
-				"--allow-privileged=true",
-			},
-			Files:        files,
-			ExposedPorts: []string{"6443/tcp"},
-			// Published on the loopback interface only.
-			HostConfigModifier: func(hc *container.HostConfig) {
-				hc.PortBindings = dockernetwork.PortMap{dockernetwork.MustParsePort("6443/tcp"): {
-					{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "0"},
-				}}
-			},
-			Networks:       []string{nw.Name},
-			NetworkAliases: map[string][]string{nw.Name: {"kube-apiserver"}},
-			// /readyz answers 200 once the server's post-start hooks ran, the
-			// RBAC bootstrap roles included.
-			WaitingFor: wait.ForHTTP("/readyz").WithPort("6443/tcp").
-				WithTLS(true, &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}).
-				WithStartupTimeout(2 * time.Minute),
+	server, err := testcontainer.Start(ctx, testcontainers.ContainerRequest{
+		Image:      "registry.k8s.io/kube-apiserver:" + versions.kubernetes,
+		Entrypoint: []string{"/usr/local/bin/kube-apiserver"},
+		Cmd: []string{
+			"--etcd-servers=http://127.0.0.1:2379",
+			"--bind-address=0.0.0.0",
+			"--secure-port=6443",
+			"--tls-cert-file=" + serverFiles + "/serving.crt",
+			"--tls-private-key-file=" + serverFiles + "/serving.key",
+			"--token-auth-file=" + serverFiles + "/tokens.csv",
+			"--service-account-issuer=https://kubernetes.default.svc.cluster.local",
+			"--service-account-key-file=" + serverFiles + "/service-account.pub",
+			"--service-account-signing-key-file=" + serverFiles + "/service-account.key",
+			"--authorization-mode=RBAC",
+			"--service-cluster-ip-range=10.96.0.0/16",
+			// As kubeadm, and so kind, starts it: a privileged container
+			// passes the API server's own validation and meets only the
+			// cluster's admission policies.
+			"--allow-privileged=true",
 		},
-		Started: true,
+		Files: files,
+		HostConfigModifier: func(hc *container.HostConfig) {
+			hc.NetworkMode = container.NetworkMode("container:" + etcd.GetContainerID())
+		},
+		// /readyz answers 200 once the server's post-start hooks ran, the
+		// RBAC bootstrap roles included.
+		WaitingFor: atPortOf{etcd, wait.ForHTTP("/readyz").WithPort(serverPort).
+			WithTLS(true, &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}).
+			WithStartupTimeout(2 * time.Minute)},
 	})
 	apiServer.containers = appendStarted(apiServer.containers, server)
 	if err != nil {
 		return fmt.Errorf("start kube-apiserver %s: %w", versions.kubernetes, err)
 	}
-	host, err := server.Host(ctx)
+	host, err := etcd.Host(ctx)
 	if err != nil {
 		return err
 	}
 	if host == "localhost" {
 		host = "127.0.0.1"
 	}
-	port, err := server.MappedPort(ctx, "6443/tcp")
+	port, err := etcd.MappedPort(ctx, serverPort)
 	if err != nil {
 		return err
 	}
 	apiServer.host = "https://" + net.JoinHostPort(host, port.Port())
 	apiServer.caPEM = caPEM
 	return nil
+}
+
+// atPortOf waits, with strategy, for a container that runs in the network of
+// publisher, whose container publishes the ports of both.
+type atPortOf struct {
+	publisher testcontainers.Container
+	strategy  wait.Strategy
+}
+
+func (w atPortOf) WaitUntilReady(ctx context.Context, target wait.StrategyTarget) error {
+	return w.strategy.WaitUntilReady(ctx, portsOf{target, w.publisher})
+}
+
+// portsOf is the container StrategyTarget with the ports publisher publishes.
+type portsOf struct {
+	wait.StrategyTarget
+	publisher testcontainers.Container
+}
+
+func (t portsOf) MappedPort(ctx context.Context, port string) (dockernetwork.Port, error) {
+	return t.publisher.MappedPort(ctx, port)
 }
 
 // appendStarted adds c to the containers to terminate; a start that failed

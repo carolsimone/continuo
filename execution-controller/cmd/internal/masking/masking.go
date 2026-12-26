@@ -124,15 +124,23 @@ type span struct{ start, end int }
 // spans are the parts of s that are secret: every place each needle occurs,
 // overlapping places included, every match of each extra pattern in s as
 // printed, and the first lead bytes, which count as secret, joined where they
-// overlap or touch, in order.
+// overlap or touch, in order. A part that ends in a line break, or between its
+// "\r" and its "\n", stops before it, so the next line stays a line of its own.
 func (m *Masker) spans(s string, lead int) []span {
 	var found []span
-	if lead > 0 {
-		found = append(found, span{0, lead})
+	add := func(start, end int) {
+		stop := start + len(strings.TrimRight(s[start:end], "\r\n"))
+		if strings.Contains(s[stop:min(end+1, len(s))], "\n") {
+			end = stop
+		}
+		if start < end {
+			found = append(found, span{start, end})
+		}
 	}
+	add(0, lead)
 	for _, p := range m.patterns {
 		for _, loc := range p.FindAllStringIndex(s, -1) {
-			found = append(found, span{loc[0], loc[1]})
+			add(loc[0], loc[1])
 		}
 	}
 	for _, n := range m.needles {
@@ -141,7 +149,7 @@ func (m *Masker) spans(s string, lead int) []span {
 			if i < 0 {
 				break
 			}
-			found = append(found, span{from + i, from + i + len(n)})
+			add(from+i, from+i+len(n))
 			from += i + 1
 		}
 	}
