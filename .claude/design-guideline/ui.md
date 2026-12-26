@@ -752,7 +752,7 @@ inside `.page-content`. One markup pattern for every page.
     <span className="section-header__title">Node history</span>
     <span className="section-header__count">13</span>
   </div>
-  <div className="section-header__sub">75% succeeded · runtime median 8s (last 10 runs)</div>
+  <div className="section-header__sub">75% succeeded · median 8.000s (last 10 succeeded runs)</div>
 </div>
 ```
 
@@ -1824,10 +1824,10 @@ Rules:
   attempts, and in every legend, the part takes the runtime's place when it is all
   there is of the runtime, and otherwise stands after the warehouse (`splitParts`).
 - **What is missing never looks like zero.** A stage of unknown length reads
-  `unknown` and is hollow, as a pending node is; a system or a whole time that
-  leaves one out reads `+ unknown`; a CPU time or a memory peak nobody measured
-  reads `not measured`. `0ms` is a number like any other, and `—` (`.nodes-dash`)
-  a system the attempt never got to.
+  `unknown` and is hollow, as a pending node is; a system that has such a part,
+  and a whole time that leaves a time out nobody recorded, read `+ unknown`; a CPU
+  time or a memory peak nobody measured reads `not measured`. `0ms` is a number like
+  any other, and `—` (`.nodes-dash`) a system the attempt never got to.
 - **What goes on pulses**, and stops under `prefers-reduced-motion`. Its time reads
   `so far`, and the words end with the stage the attempt is in: `57.300s so far ·
   2 attempts · in Kubernetes start`.
@@ -1838,8 +1838,20 @@ Rules:
   its head (`.stages-card__live`), the query it waits for included
   (`.stages-card__waiting`).
 - **Nothing says that a node got slower**: no chip, no alert, no colour and no
-  percentage of change. The numbers stand below each other on one scale, and the
-  reader judges.
+  percentage of change. The numbers stand below each other on one scale, with the
+  node's median beside them, and the reader judges.
+- **A median is quieter than the number it stands beside**: the muted grey of the
+  other words (`#64748b`), never bold and never a colour that says more or less. It
+  is of the node's last 10 succeeded runs (`medians.ts`). On a Stages card of the
+  node page it has a column of its own beside the time (`median`, right-aligned), it
+  stands after the whole time in the head (`median 41.500s (last 10 succeeded runs)`)
+  and in brackets behind the CPU time and the memory peak (`6.100s (median 5.900s)`).
+  While the attempt runs, those two medians stand behind the machine
+  (`median CPU time 5.900s`), since the line of its live numbers has no room for them.
+  When only some of those runs have the number, it says how many, `6.100s (3 runs)`.
+  When none has, the column reads `—`, the head reads `median —`, and nothing stands
+  behind the CPU time and the memory peak. A node none of whose runs succeeded has no median anywhere on its
+  cards. The run page has none.
 - **The Stages card** (`StagesCard`, `.stages-card`) is a white card in the block
   of attempts: a head like a section header's (`Stages`, the count, the attempt and
   its whole time, the legend), one line per stage with its name, its time and a bar
@@ -1862,9 +1874,10 @@ Rules:
   next attempt is open again. Under it stands that a query is listed once it has ended.
   On a Python node a note says that Python tells of a query once it has ended, and that
   its time counts as Python work until then.
-- **Where a running attempt has 640px or less** (`.live-attempt`), such as on a phone
+- **Where a running attempt has 780px or less** (`.live-attempt`), such as on a phone
   or with the assistant beside the page, each bar of its card stands under the name and
-  the time of its stage, so that it keeps a length worth reading. A long name wraps
+  the time of its stage, so that it keeps a length worth reading, and the median stands
+  under the time with its word before it (`median 5.790s`). A long name wraps
   there. It is never bold, and the number of queries stands under it, so that a name
   takes the same lines whether the attempt is in its stage or not. At 352px or less the
   place of the query it waits for is two lines high, since its longest text needs 290px
@@ -1898,6 +1911,41 @@ Rules:
   The run page's table has that box only while it is narrower than 1,000px
   (`.run-table-wrap`, a container query), since a box that scrolls stops the table's
   sticky head; the node page's history always has it (`.history-table-wrap`).
+- **The history of a node is as narrow as it can be** (`.history-table`), so that
+  `Logs`, the last of its eleven columns, is in sight in a window of 1,440px with the
+  assistant open. Three rules hold in this table alone:
+  - The time of a system breaks before `(no breakdown)` and `+ unknown`, never
+    inside one of them: `SystemCells` gives each part a `.nodes-ts__part`. Every other
+    table keeps such a time on one line.
+  - Its cells have 8px at their sides, not 14px. The attempts beneath a row start at
+    28px, under the words of its first cell.
+  - `Image tag` shows the tag alone, with the whole reference as its `title`. A tag
+    alone, and a reference without a tag, show as they are.
+
+### The chart of a node's runs
+
+`RunChart` (`.run-chart`) stands above the history table and draws the same runs.
+
+- **One bar per run**, the oldest at the left, on one scale that starts at 0. A bar
+  has the parts and the colours of a task's bar, from the baseline up: continuo,
+  Kubernetes, the runtime, the warehouse, 2px apart. It is at most 24px wide, rounded
+  at its end and square at the baseline.
+- **The dot under a bar is the status of the node's task in that run**, not of the
+  whole run, in the colours of the run's status bar (`.rp-dot`). A run whose task never
+  started has its dot and no bar, and so has a rerun or a rebase that inherited the
+  node's success. The words above the bars say which it is: `never started`, `not
+  started yet` or `inherited from an earlier run`.
+- **The numbers of one run stand above the bars** (`.run-chart__shown`): the run the
+  pointer is on, whose place has a tint, or else the newest one that started. There is
+  no tooltip. The place keeps its height, so nothing moves with the pointer. A place
+  is as high as the plot, so a short bar is as easy to point at as a long one.
+- **The median is a dashed line** across the bars in a text colour, with its name and
+  number right of it, or on the line where the chart has 560px or less. A bar above
+  the line looks like any other.
+- **Few words**: at most six round times on the scale, 0 included, and at most six dates under
+  the bars. A run on the same day as the one before it shows its time.
+- **The bars take no focus.** The table beneath holds every number of theirs, and a
+  screen reader gets each bar as an item of a list, with its time and its parts.
 
 ## Schedule cards
 

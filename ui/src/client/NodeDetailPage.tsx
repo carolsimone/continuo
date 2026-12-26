@@ -5,18 +5,20 @@ import PageHeader from './PageHeader';
 import Tabs, { useActiveTab } from './Tabs';
 import NodeDataContractPanel from './NodeDataContractPanel';
 import { useSingleNodeRun } from './useSingleNodeRun';
-import type { NodeOutage, NodeRun, NodeRunsResponse, NodeDetailFrom, NodesResponse } from './types';
-import { MEDIAN_RUNS, kindLabel, computeNodeStats, dormantTitle, formatDuration, formatRelative, formatTimeout } from './node-helpers';
+import type { NodeMedians, NodeOutage, NodeRun, NodeRunsResponse, NodeDetailFrom, NodesResponse } from './types';
+import { kindLabel, computeNodeStats, dormantTitle, formatRelative, formatTimeout, tagOfImage } from './node-helpers';
 import { isLiveAttempt, isTerminalStatus, latestAttempt, taskPillClass, taskStatusTitle } from './detail-page-helpers';
 import LiveOutputPanel, { type AttemptNumbers } from './live-output/LiveOutputPanel';
 import { attemptLogHref } from './attempt-log';
 import AttemptsRow from './attempt-stages/AttemptsRow';
 import { withLiveNumbers } from './attempt-stages/live-numbers';
+import { p95WholeTime, wholeMedianText } from './attempt-stages/medians';
 import StagesCard from './attempt-stages/StagesCard';
 import { SystemCells, SystemHeads } from './attempt-stages/SystemColumns';
+import RunChart from './attempt-stages/RunChart';
 import SystemsLegend from './attempt-stages/SystemsLegend';
 import { TaskTime } from './attempt-stages/TimeCell';
-import { hasContinuoLeaseWait, longestOf, runtimeName, sharedRuntimeName, splitTime } from './attempt-stages/stages';
+import { formatMilliseconds, hasContinuoLeaseWait, longestOf, runtimeName, sharedRuntimeName, splitTime } from './attempt-stages/stages';
 import { useLiveQueryList, useOpenAttempts, type OpenAttempts, type OpenQueryLists } from './attempt-stages/useOpenAttempts';
 import ErrorCell from './ErrorCell';
 import LogLink from './LogLink';
@@ -51,11 +53,23 @@ function formatTime(iso: string | null): string {
 
 const HISTORY_COLUMNS = 11;
 
+// ImageTag shows the tag of an image alone, with the whole reference as its title. An image
+// that is a tag alone, as a dbt node's is, or that has no tag, shows as it is.
+function ImageTag({ image }: { image: string }) {
+  const tag = tagOfImage(image);
+  return <code title={tag === image ? undefined : image}>{tag || '—'}</code>;
+}
+
 // NodeRunRow is one task of the node's history: how it ended and where the time of all
 // its attempts went, on the scale of longest, the time of the longest task of the
 // history. The row opens and closes the table of every attempt beneath it, which
-// openAttempts keeps.
-function NodeRunRow({ run: r, longest, openAttempts }: { run: NodeRun; longest: number; openAttempts: OpenAttempts }) {
+// openAttempts keeps, and medians are the node's.
+function NodeRunRow({ run: r, longest, medians, openAttempts }: {
+  run: NodeRun;
+  longest: number;
+  medians: NodeMedians | undefined;
+  openAttempts: OpenAttempts;
+}) {
   const attempts = r.attempts ?? [];
   const runtime = runtimeName(r.node_type);
   const newest = latestAttempt(attempts);
@@ -87,7 +101,7 @@ function NodeRunRow({ run: r, longest, openAttempts }: { run: NodeRun; longest: 
         <td>{r.attempt + 1}</td>
         <td><TaskTime attempts={attempts} longest={longest} runtime={runtime} /></td>
         <SystemCells attempts={attempts} />
-        <td><code>{r.image_tag || '—'}</code></td>
+        <td><ImageTag image={r.image_tag} /></td>
         <td><LogLink href={logHref} label="logs" /></td>
       </tr>
       <AttemptsRow
@@ -97,6 +111,7 @@ function NodeRunRow({ run: r, longest, openAttempts }: { run: NodeRun; longest: 
         openAttempts={openAttempts}
         columns={HISTORY_COLUMNS}
         liveOutput={false}
+        medians={medians}
       />
     </Fragment>
   );
@@ -123,9 +138,11 @@ function withNumbers(runs: NodeRun[], liveNumbers: AttemptNumbers | null): NodeR
 }
 
 // WatchedAttempt shows an attempt while it runs: where its time went so far and what it uses
-// now, above its live output. run is its task, and onNumbers gets what its pod tells.
-function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, openQueryList, onNumbers }: {
+// now, beside the medians of its node, above its live output. run is its task, and onNumbers
+// gets what its pod tells.
+function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, medians, openQueryList, onNumbers }: {
   run: NodeRun;
+  medians: NodeMedians | undefined;
   openQueryList: (taskId: string, attempt: number) => OpenQueryLists;
   onNumbers: (numbers: AttemptNumbers) => void;
 }) {
@@ -138,6 +155,7 @@ function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, o
           taskHasContinuoLeaseWait={hasContinuoLeaseWait(attempts)}
           runtime={runtimeName(node_type)}
           open={openQueryList(task_id, attempt)}
+          medians={medians}
         />
       )}
       <LiveOutputPanel key={`${task_id}/${attempt}`} taskId={task_id} attempt={attempt} onNumbers={onNumbers} />
@@ -173,6 +191,8 @@ export default function NodeDetailPage() {
   // The outage of the node's production object the latest history read
   // reported, null when it has none.
   const [outage, setOutage] = useState<NodeOutage | null>(null);
+  // The medians of the node's last succeeded runs, of the history runs holds.
+  const [medians, setMedians] = useState<NodeMedians>();
   const openAttempts = useOpenAttempts();
   const openLiveQueryList = useLiveQueryList();
   // What the pod of the attempt the page watches told last, null until one told anything.
@@ -221,12 +241,14 @@ export default function NodeDetailPage() {
         setRuns(data.tasks || []);
         setRunsKnown(Array.isArray(data.tasks));
         setOutage(data.outage ?? null);
+        setMedians(data.medians);
       })
       .catch(() => {
         if (poll || myGen !== genRef.current) return;
         setRuns([]);
         setRunsKnown(false);
         setOutage(null);
+        setMedians(undefined);
       });
   }, [project, schema, table, historyOperation]);
 
@@ -386,6 +408,7 @@ export default function NodeDetailPage() {
   const watched = watchedRun(history);
   const attemptsOfRuns = history.map(r => r.attempts ?? []);
   const longest = longestOf(attemptsOfRuns);
+  const p95 = p95WholeTime(attemptsOfRuns);
   const time = splitTime(attemptsOfRuns.flat());
   const runtime = sharedRuntimeName(runs.map(r => runtimeName(r.node_type)));
 
@@ -571,19 +594,20 @@ export default function NodeDetailPage() {
               </div>
               <div className="section-header__sub">
                 {stats.successRatePct !== null ? `${stats.successRatePct}% succeeded` : 'no terminal runs'}
-                {' · '}runtime median {formatDuration(stats.medianDurationSec)} (last {MEDIAN_RUNS} runs)
-                {' · '}p95 {formatDuration(stats.p95DurationSec)}
-                {stats.lastRunAt && <> {' · '}last {formatRelative(stats.lastRunAt)}</>}
+                {' · '}{wholeMedianText(medians)}
+                {' · '}p95 {p95 === null ? '—' : formatMilliseconds(p95)}
+                {stats.lastRunAt && <>{' · '}last {formatRelative(stats.lastRunAt)}</>}
               </div>
             </div>
             {watched && (
-              <WatchedAttempt run={watched} openQueryList={openLiveQueryList} onNumbers={setLiveNumbers} />
+              <WatchedAttempt run={watched} medians={medians} openQueryList={openLiveQueryList} onNumbers={setLiveNumbers} />
             )}
+            <RunChart runs={history} medians={medians} />
             {runs.length === 0 ? (
               <p className="empty">No runs yet on this node.</p>
             ) : (
               <div className="history-table-wrap">
-                <table className="nodes-table">
+                <table className="nodes-table history-table">
                   <thead>
                     <tr>
                       <th>Run created</th>
@@ -598,7 +622,7 @@ export default function NodeDetailPage() {
                   </thead>
                   <tbody>
                     {history.map(r => (
-                      <NodeRunRow key={r.task_id} run={r} longest={longest} openAttempts={openAttempts} />
+                      <NodeRunRow key={r.task_id} run={r} longest={longest} medians={medians} openAttempts={openAttempts} />
                     ))}
                   </tbody>
                 </table>

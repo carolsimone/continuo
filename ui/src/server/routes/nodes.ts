@@ -52,6 +52,20 @@ function contractVersionDto(v: any) {
   };
 }
 
+// The medians of a node's last succeeded runs as the browser reads them. A median no run
+// has a number for crosses as null, never as 0, and a run-controller that sends no medians
+// at all reads as a node with no succeeded run.
+function mediansDto(m: any) {
+  const median = (of: any) => (of ? { value: Number(of.value ?? 0), runs: Number(of.runs ?? 0) } : null);
+  return {
+    runs: Number(m?.runs ?? 0),
+    stages: (m?.stages ?? []).map((s: any) => ({ stage: s.stage, milliseconds: median(s.milliseconds) })),
+    whole_milliseconds: median(m?.whole_milliseconds),
+    cpu_time_milliseconds: median(m?.cpu_time_milliseconds),
+    memory_peak_bytes: median(m?.memory_peak_bytes),
+  };
+}
+
 // A contract version is a whole number from 1 up that fits in a JS integer.
 function parseContractVersion(raw: unknown): number | null {
   if (typeof raw !== 'string' || !/^[1-9][0-9]*$/.test(raw)) return null;
@@ -129,7 +143,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
 
   // GET /api/nodes/:project/:schema/:table/runs — the node's last 50 tasks,
   // newest run first, each with its attempts as GET /api/runs/:id/attempts
-  // returns them
+  // returns them, and the medians of its last succeeded runs
   router.get('/:project/:schema/:table/runs', (req, res) => {
     const operation = parseNodeOperation(req.query.operation);
     if (operation === null) return res.status(400).json({ error: 'invalid operation' });
@@ -173,7 +187,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
               run_id:       response.outage.run_id,
             }
           : null;
-        res.json({ tasks, outage });
+        res.json({ tasks, outage, medians: mediansDto(response.medians) });
       },
     );
   });

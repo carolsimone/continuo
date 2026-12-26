@@ -15,8 +15,6 @@ export function kindLabel(kind: string): string {
 export interface NodeStats {
   total: number;
   successRatePct: number | null;
-  medianDurationSec: number | null;  // of the MEDIAN_RUNS newest ended runs that have a duration
-  p95DurationSec: number | null;     // of every ended run that has a duration
   lastStatus: string | null;
   lastRunAt: string | null;
 }
@@ -26,32 +24,9 @@ function isTerminal(r: NodeRun): boolean {
   return s === 'succeeded' || s === 'failed' || s === 'cancelled' || s === 'skipped';
 }
 
-function durationSec(r: NodeRun): number | null {
-  if (!r.started_at || !r.completed_at) return null;
-  const ms = new Date(r.completed_at).getTime() - new Date(r.started_at).getTime();
-  if (Number.isNaN(ms) || ms < 0) return null;
-  return ms / 1000;
-}
-
-// Linear-interpolation percentile matching Postgres PERCENTILE_CONT, which
-// computes the node list's median and p95, rounded to whole seconds; null when
-// there is no duration.
-function percentileCont(durations: number[], p: number): number | null {
-  if (durations.length === 0) return null;
-  const sortedAsc = [...durations].sort((a, b) => a - b);
-  const pos = p * (sortedAsc.length - 1);
-  const lo = Math.floor(pos);
-  const hi = Math.ceil(pos);
-  return Math.round(sortedAsc[lo] + (pos - lo) * (sortedAsc[hi] - sortedAsc[lo]));
-}
-
-// How many of a node's newest runs its median duration covers.
-export const MEDIAN_RUNS = 10;
-
 export function computeNodeStats(runs: NodeRun[]): NodeStats {
   if (runs.length === 0) {
-    return { total: 0, successRatePct: null, medianDurationSec: null,
-             p95DurationSec: null, lastStatus: null, lastRunAt: null };
+    return { total: 0, successRatePct: null, lastStatus: null, lastRunAt: null };
   }
 
   const byRecent = [...runs].sort(
@@ -63,16 +38,7 @@ export function computeNodeStats(runs: NodeRun[]): NodeStats {
     ? null
     : Math.round(terminal.filter(r => r.task_status === 'succeeded').length / terminal.length * 100);
 
-  // Newest run first. A run with no duration, such as a skipped one, is not
-  // there, so it takes no place among the MEDIAN_RUNS.
-  const durations = terminal.map(durationSec).filter((d): d is number => d !== null);
-
-  return {
-    total: runs.length, successRatePct,
-    medianDurationSec: percentileCont(durations.slice(0, MEDIAN_RUNS), 0.5),
-    p95DurationSec: percentileCont(durations, 0.95),
-    lastStatus: last.task_status || null, lastRunAt: last.created_at,
-  };
+  return { total: runs.length, successRatePct, lastStatus: last.task_status || null, lastRunAt: last.created_at };
 }
 
 // One distinct past image the node can be re-run with — an image_tag,
@@ -167,4 +133,13 @@ export function formatDuration(sec: number | null): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   return `${h}h ${m}m`;
+}
+
+// tagOfImage is the tag of an image reference, such as 1.14.2 of
+// ghcr.io/acme/daily-kpis:1.14.2, or all of a reference that has none. The colon of a
+// registry's port, before a slash, starts no tag, and neither does that of a digest.
+export function tagOfImage(image: string): string {
+  const [name] = image.split('@');
+  const colon = name.indexOf(':', name.lastIndexOf('/') + 1);
+  return colon === -1 ? image : name.slice(colon + 1);
 }

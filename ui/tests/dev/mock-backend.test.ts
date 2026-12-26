@@ -252,7 +252,8 @@ describe('the mock of the ui API', () => {
       ['continuo_lease_wait', 'continuo_wait', 'kubernetes_wait current'],
     ]);
     // The stages add up to the whole time, unless one of them is unknown.
-    for (const { telemetry } of attempts) {
+    for (const { status, telemetry } of attempts) {
+      expect(telemetry.end_recorded_at === null).toBe(['dispatched', 'queued', 'running'].includes(status));
       const known = telemetry.stages.reduce((sum: number, s: any) => sum + (s.milliseconds ?? 0), 0);
       if (telemetry.stages.every((s: any) => s.state !== 'unknown')) expect(telemetry.whole_milliseconds).toBe(known);
       else expect(telemetry.whole_milliseconds).toBeGreaterThanOrEqual(known);
@@ -271,6 +272,29 @@ describe('the mock of the ui API', () => {
       [['continuo_lease_wait unknown', ...BEFORE_RUNTIME.map((stage) => `${stage} unknown`), 'runtime', 'continuo_end']],
     ]);
     expect(tasks[1].attempts[0].telemetry).toMatchObject({ pod_name: null, machine_name: null });
+  });
+
+  it('serves the chart of a node: runs that took different times, and the medians of its last 10 that succeeded', async () => {
+    const { tasks, medians } = (await request(app).get('/api/nodes/core/analytics/daily_transactions/runs')).body;
+    const wholeOf = (t: any) => t.attempts[0]?.telemetry.whole_milliseconds;
+    const succeeded = tasks.filter((t: any) => t.task_status === 'succeeded');
+    expect(succeeded.length).toBeGreaterThan(10);
+    expect(new Set(succeeded.map(wholeOf)).size).toBe(succeeded.length);
+    // Of one of the 10, the oldest run of hourly, nobody told the first stages, so its whole
+    // time is not known.
+    const known = succeeded.slice(0, 10).filter((t: any) => !stagesOf(t.attempts[0]).includes('continuo_lease_wait unknown'));
+    expect(known).toHaveLength(9);
+    expect(medians.runs).toBe(10);
+    expect(medians.whole_milliseconds).toEqual({ value: known.map(wholeOf).sort((a: number, b: number) => a - b)[4], runs: 9 });
+    expect(medians.stages.map((s: any) => s.stage)).toEqual(['continuo_lease_wait', ...BEFORE_RUNTIME, ...SPLIT_RUNTIME, 'runtime', 'continuo_end']);
+    expect(medians.cpu_time_milliseconds.value).toBeGreaterThan(0);
+    expect(medians.memory_peak_bytes.value).toBeGreaterThan(0);
+  });
+
+  it('serves the tag of an image, and of one Python node the whole reference its author gave', async () => {
+    const tagOf = async (node: string) => (await request(app).get(`/api/nodes/${node}/runs`)).body.tasks[0].image_tag;
+    expect(await tagOf('core/analytics/daily_transactions')).toBe('mock-1');
+    expect(await tagOf('project-py/analytics/py_daily_kpis')).toBe('ghcr.io/acme/analytics-platform/py-daily-kpis:1.14.2');
   });
 
   // Every attempt of a run, each with its node and the answer for its queries.

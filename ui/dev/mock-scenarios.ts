@@ -33,6 +33,7 @@ export const MOCK_RELEASE_ID = 'rel-mock-0014';
 export interface MockTelemetry {
   stages: { stage: AttemptStage; state: AttemptStageState; milliseconds: number }[];
   whole_milliseconds: number;
+  end_recorded_at: Date | null;
   pod_name: string;
   machine_name: string;
   cpu_time_milliseconds: number | null;
@@ -220,12 +221,13 @@ function hashOf(nodeId: string): number {
   return h;
 }
 
-// How long an attempt of a node spends in each stage, in milliseconds. It stays the
-// same for a node: its runtime takes between 20 and 140 seconds, split into its start,
-// its queries and its work, and one node in nine waits for its lease.
-function stageLengths(nodeId: string): Record<AttemptStage, number> {
+// How long an attempt of a node spends in each stage in one run, in milliseconds. A node's
+// runtime takes between 20 and 140 seconds, split into its start, its queries and its work,
+// and one node in nine waits for its lease. From run to run it takes up to a quarter less or
+// more than that.
+function stageLengths(nodeId: string, runId: string): Record<AttemptStage, number> {
   const h = hashOf(nodeId);
-  const runtime = 20_000 + (h % 120_000);
+  const runtime = Math.round((20_000 + (h % 120_000)) * (0.75 + (hashOf(`${runId} ${nodeId}`) % 501) / 1_000));
   const runtimeStart = 2_500 + (h % 4_000);
   const warehouseTime = Math.floor((runtime - runtimeStart) * 0.8);
   return {
@@ -245,6 +247,12 @@ function stageLengths(nodeId: string): Record<AttemptStage, number> {
 // pod tells what it used but not how the time of its runtime splits up.
 const MANY_QUERIES = 'finance.analytics.ltv_cac_by_channel_cohort';
 const ON_DBT_V2 = 'marketing.analytics.channel_spend_summary';
+
+// The image of a mock run's tasks. A Python node can name its image itself, and one does, with
+// its whole reference.
+const NAMES_ITS_IMAGE = 'project-py.analytics.py_daily_kpis';
+export const imageTagOf = (nodeId: string): string =>
+  nodeId === NAMES_ITS_IMAGE ? 'ghcr.io/acme/analytics-platform/py-daily-kpis:1.14.2' : 'mock-1';
 
 // The memory a main container may use, and how long the mock's install keeps query lists.
 const MEMORY_LIMIT_BYTES = 2048 * MIB;
@@ -282,8 +290,7 @@ const SPLIT_RUNTIME: AttemptStage[] = ['runtime_start', 'warehouse_time', 'runti
 
 // usesOf is what the main container of a node uses: a Python node works in it, and dbt
 // lets the warehouse work.
-function usesOf(nodeId: string, nodeType: NodeType, how: AttemptCase) {
-  const lengths = stageLengths(nodeId);
+function usesOf(nodeId: string, nodeType: NodeType, lengths: Record<AttemptStage, number>, how: AttemptCase) {
   const python = NODE_TYPE_RUNTIME[nodeType] === 'python';
   return {
     cpu_time_milliseconds: Math.round(0.9 * lengths.runtime_start + (python ? 1.4 : 0.5) * lengths.runtime_work),
@@ -291,12 +298,12 @@ function usesOf(nodeId: string, nodeType: NodeType, how: AttemptCase) {
   };
 }
 
-// buildAttempt gives one attempt of a node its times: readyAt is when its task was
+// buildAttempt gives one attempt of a node in a run its times: readyAt is when its task was
 // ready to be dispatched, or, for a later attempt, when the one before it ended.
 function buildAttempt(
-  nodeId: string, nodeType: NodeType, attempt: number, readyAt: number, now: number, how: AttemptCase,
+  runId: string, nodeId: string, nodeType: NodeType, attempt: number, readyAt: number, now: number, how: AttemptCase,
 ): MockAttempt {
-  const lengths = stageLengths(nodeId);
+  const lengths = stageLengths(nodeId, runId);
   const split = !how.current && !how.unknown && nodeId !== ON_DBT_V2;
   const runtime = split ? SPLIT_RUNTIME : (['runtime'] as AttemptStage[]);
   const own = ATTEMPT_STAGES.filter((stage) => {
@@ -320,6 +327,7 @@ function buildAttempt(
   const hasMachine = reached.includes('kubernetes_start') && !unknown('kubernetes_wait');
   const finishedAt = ended ? until('continuo_end') : null;
   const measured = ended && !how.unknown;
+  const whole = stages.reduce((sum, s) => sum + s.milliseconds, how.unknown?.milliseconds ?? 0);
   return {
     attempt,
     status: how.status,
@@ -331,10 +339,11 @@ function buildAttempt(
     error_message: how.failure?.message ?? '',
     telemetry: {
       stages,
-      whole_milliseconds: stages.reduce((sum, s) => sum + s.milliseconds, how.unknown?.milliseconds ?? 0),
+      whole_milliseconds: whole,
+      end_recorded_at: how.current ? null : new Date(readyAt + whole),
       pod_name: hasMachine ? `${jobName(nodeId)}-${attempt + 1}-x7k2m` : '',
       machine_name: hasMachine ? `worker-${1 + (lengths.runtime % 3)}` : '',
-      ...(measured ? usesOf(nodeId, nodeType, how) : { cpu_time_milliseconds: null, memory_peak_bytes: null }),
+      ...(measured ? usesOf(nodeId, nodeType, lengths, how) : { cpu_time_milliseconds: null, memory_peak_bytes: null }),
     },
     query_list: queryListOf(how, split, finishedAt, now),
     queries: split ? buildQueries(
@@ -390,7 +399,7 @@ function buildRun(
     const next = (how: AttemptCase) => {
       const last = attempts[attempts.length - 1];
       const readyAt = last ? endOf(last) : created.getTime() + i * 5_000;
-      attempts.push(buildAttempt(nodeId, types.get(nodeId)!, attempts.length, readyAt, now, how));
+      attempts.push(buildAttempt(runId, nodeId, types.get(nodeId)!, attempts.length, readyAt, now, how));
     };
     if (status === 'succeeded') {
       next({ status: 'succeeded', unknown: oldest ? NOTHING_KEPT : undefined });

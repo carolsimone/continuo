@@ -88,10 +88,10 @@ export interface TimeSplit {
   noBreakdown: { milliseconds: number; yet: boolean } | null;
   // The part of whole that went to stages of unknown length.
   unknown: number;
-  // Whether nobody recorded how long the task waited for its node's write lease.
-  // That wait lies before the first moment known of its first attempt, so whole
-  // leaves it out.
-  continuoLeaseWaitUnknown: boolean;
+  // Whether whole leaves a time out that nobody recorded: how long the task waited for
+  // its node's write lease, which lies before the first moment known of its first
+  // attempt, or when an attempt ended, which lies after the last one.
+  wholeIncomplete: boolean;
 }
 
 // splitTime adds up where the time of a task's attempts went, or gives null when
@@ -101,16 +101,17 @@ export function splitTime(attempts: TaskAttempt[]): TimeSplit | null {
   for (const attempt of attempts) {
     if (!attempt.telemetry) continue;
     split ??= noTime();
-    const { stages, whole_milliseconds } = attempt.telemetry;
+    const { stages, whole_milliseconds, end_recorded_at } = attempt.telemetry;
     split.whole += whole_milliseconds;
     split.unknown += whole_milliseconds - knownTime(stages);
+    split.wholeIncomplete ||= end_recorded_at === null && !isLiveAttempt(attempt);
     for (const { stage, milliseconds } of stages) {
       const system = split.systems[systemOf(stage)];
       if (milliseconds === null) {
         system.unknown = true;
         // An unknown runtime can hold warehouse time too.
         if (hasNoBreakdown(stage)) split.systems.warehouse.unknown = true;
-        split.continuoLeaseWaitUnknown ||= stage === 'continuo_lease_wait';
+        split.wholeIncomplete ||= stage === 'continuo_lease_wait';
       } else if (hasNoBreakdown(stage)) {
         const { milliseconds: before, yet } = split.noBreakdown ?? { milliseconds: 0, yet: true };
         split.noBreakdown = { milliseconds: before + milliseconds, yet: yet && isLiveAttempt(attempt) };
@@ -130,7 +131,7 @@ function noTime(): TimeSplit {
     systems: { continuo: none(), Kubernetes: none(), runtime: none(), warehouse: none() },
     noBreakdown: null,
     unknown: 0,
-    continuoLeaseWaitUnknown: false,
+    wholeIncomplete: false,
   };
 }
 
@@ -318,10 +319,10 @@ export function stageText(s: StageTime, live: boolean, runtime: RuntimeName): st
 }
 
 // wholeTimeText writes the whole time of the attempts split adds up: "so far" while
-// the newest of them goes on, and "+ unknown" when it leaves out the continuo lease
-// wait.
-export function wholeTimeText({ whole, continuoLeaseWaitUnknown }: TimeSplit, live: boolean): string {
-  return `${formatMilliseconds(whole)}${live ? ' so far' : ''}${continuoLeaseWaitUnknown ? ' + unknown' : ''}`;
+// the newest of them goes on, and "+ unknown" when it leaves a time out that nobody
+// recorded.
+export function wholeTimeText({ whole, wholeIncomplete }: TimeSplit, live: boolean): string {
+  return `${formatMilliseconds(whole)}${live ? ' so far' : ''}${wholeIncomplete ? ' + unknown' : ''}`;
 }
 
 // Stretch is a part of an attempt's whole time, in milliseconds from its start.
@@ -382,7 +383,7 @@ export function percent(part: number, whole: number): string {
   return `${whole > 0 ? (100 * part) / whole : 0}%`;
 }
 
-// isUnknownInside tells a stage of unknown length that lies in the whole time:
+// isUnknownInside tells a stage of unknown length that gets a place in the whole time:
 // any but the continuo lease wait, which lies before it.
 function isUnknownInside({ stage, milliseconds }: StageTime): boolean {
   return milliseconds === null && stage !== 'continuo_lease_wait';

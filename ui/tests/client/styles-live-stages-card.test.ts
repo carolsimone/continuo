@@ -11,7 +11,7 @@ const css = readFileSync(fileURLToPath(new URL('../../src/client/styles.css', im
 // upTo gives the rules for a live attempt that has px pixels or less.
 const upTo = (px: number) =>
   new RegExp(`@container \\(max-width: ${px}px\\) \\{((?:[^{}]*\\{[^{}]*\\})*)\\s*\\}`).exec(css)?.[1] ?? '';
-const narrow = upTo(640);
+const narrow = upTo(780);
 
 // declarationsOf gives what the rules that name the selector declare.
 function declarationsOf(selector: string, from: string): string {
@@ -51,6 +51,21 @@ describe('styles.css live Stages card', () => {
       expect(declarationsOf(beneath, narrow)).toContain('grid-column: 1 / -1;');
     }
     expect(declarationsOf('.live-attempt .stage-row', narrow)).toContain('height: auto;');
+  });
+
+  it('gives the medians a column as wide as the longest of them, which a stage that comes later can bring', () => {
+    expect(declarationsOf('.stages-card--live.stages-card--medians .stages-grid', css)).toContain(
+      'grid-template-columns: minmax(206px, max-content) minmax(136px, max-content) minmax(140px, max-content) minmax(0, 1fr);',
+    );
+  });
+
+  it('puts each median there under the time it belongs to, and says what it is, as no column head does', () => {
+    expect(declarationsOf('.live-attempt .stages-card--medians .stages-grid', narrow))
+      .toContain('grid-template-columns: minmax(0, 1fr) minmax(136px, max-content);');
+    expect(declarationsOf('.live-attempt .stage-row__median', narrow)).toContain('grid-column: 2;');
+    expect(declarationsOf('.live-attempt .stages-axis__median', narrow)).toContain('display: none;');
+    expect(declarationsOf('.stage-row__median-word', css)).toContain('position: absolute;');
+    expect(declarationsOf('.live-attempt .stage-row__median-word', narrow)).toContain('position: static;');
   });
 
   it('wraps a long name there the same way whether the attempt is in the stage or not', () => {

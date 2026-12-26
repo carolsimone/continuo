@@ -89,7 +89,6 @@ type fakeStore struct {
 	attemptOffset         int
 	runsLimit, runsOffset int
 	releaseRunsKind       string
-	nodeTasksLimit        int
 	nodeTasksOperation    model.Operation
 	nodesOperation        model.Operation
 	nodesSearch           string
@@ -297,14 +296,17 @@ type fakeNodes struct{ *fakeStore }
 var _ repository.NodeReader = fakeNodes{}
 
 func (f fakeNodes) ListNodeTasks(_ context.Context, tenantID, _, _, _ string, operation model.Operation, limit int) ([]*projection.NodeRun, error) {
-	f.nodeTasksOperation, f.nodeTasksLimit = operation, limit
+	f.nodeTasksOperation = operation
 	if f.failWith != nil {
 		return nil, f.failWith
 	}
 	if tenantID != tenantA {
 		return nil, nil
 	}
-	return f.nodeTasks, nil
+	if limit <= 0 || limit > 50 {
+		limit = 50
+	}
+	return f.nodeTasks[:min(limit, len(f.nodeTasks))], nil
 }
 
 func (f fakeNodes) ListNodes(_ context.Context, tenantID, search, projectName string, operation model.Operation, dormantOnly bool, limit, offset int) ([]*projection.NodeSummary, int, error) {

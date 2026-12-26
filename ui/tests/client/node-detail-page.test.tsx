@@ -7,7 +7,7 @@ import NodeDetailPage from '../../src/client/NodeDetailPage';
 import type { NodeDetailFrom, TaskAttempt } from '../../src/client/types';
 import {
   anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, ended, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, IN_RUNTIME, LIVE_NUMBERS,
-  NO_BREAKDOWN, telemetryOf,
+  MEDIANS, NO_BREAKDOWN, telemetryOf,
 } from './fixtures/attempt-telemetry';
 import { FakeSocket } from './fixtures/fake-socket';
 import { aQuery, DBT_QUERIES } from './fixtures/query-list';
@@ -81,7 +81,7 @@ async function confirmFullRefresh() {
   await userEvent.click(button);
 }
 
-const mkRun = (over: Partial<{ run_id: string; task_id: string; kind: string; task_status: string; attempt: number; created_at: string; started_at: string | null; completed_at: string | null; error_message: string | null; failure_class: string | null; failure_reason: string | null; node_type: string; attempts: TaskAttempt[] }>) => ({
+const mkRun = (over: Partial<{ run_id: string; task_id: string; kind: string; task_status: string; attempt: number; created_at: string; started_at: string | null; completed_at: string | null; error_message: string | null; failure_class: string | null; failure_reason: string | null; node_type: string; image_tag: string; attempts: TaskAttempt[] }>) => ({
   run_id: 'r1', schedule_name: 'daily', kind: 'cron', node_type: 'dbt-model',
   run_status: 'succeeded', task_id: 't1',
   task_status: 'succeeded', attempt: 0, failure_class: null, failure_reason: null,
@@ -105,6 +105,28 @@ describe('NodeDetailPage', () => {
     renderPage();
     expect(await screen.findByRole('columnheader', { name: 'Image tag' })).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: /manifest/i })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['ghcr.io/acme/py-daily-kpis:1.14.2', '1.14.2'],
+    ['localhost:5000/py-daily-kpis:1.14.2', '1.14.2'],
+    ['python:3.14@sha256:0f1e2d', '3.14'],
+  ])('shows the tag of the image %s alone, with the whole reference as its title', async (image_tag, tag) => {
+    mockFetch.mockImplementation(() => jsonResp({ tasks: [mkRun({ image_tag })] }));
+    renderPage();
+    const shown = await screen.findByTitle(image_tag);
+    expect(shown).toHaveTextContent(tag);
+    expect(shown.closest('td')!.textContent).toBe(tag);
+  });
+
+  it.each([
+    'v1', '44c803d', 'py-daily-kpis', 'ghcr.io/acme/py-daily-kpis', 'localhost:5000/py-daily-kpis', 'ghcr.io/acme/py-daily-kpis@sha256:0f1e2d',
+  ])('shows the image %s as it is, as it is a tag or has none', async (image_tag) => {
+    mockFetch.mockImplementation(() => jsonResp({ tasks: [mkRun({ image_tag })] }));
+    renderPage();
+    const shown = await screen.findByText(image_tag);
+    expect(shown.closest('td')!.textContent).toBe(image_tag);
+    expect(shown).not.toHaveAttribute('title');
   });
 
   it('renders Run-this-node and Run-on-an-older-release buttons', async () => {
@@ -364,17 +386,25 @@ describe('NodeDetailPage — section-header alignment', () => {
     });
   });
 
-  it('shows the median runtime of the last 10 runs, which one very slow run does not move, and p95', async () => {
-    const took = (i: number, sec: number) => mkRun({
-      run_id: `r${i}`, task_id: `t${i}`, task_status: 'succeeded',
-      created_at: `2026-05-10T10:0${i}:00Z`, started_at: `2026-05-10T10:0${i}:00Z`,
-      completed_at: new Date(Date.UTC(2026, 4, 10, 10, i, sec)).toISOString(),
+  it('shows the median of the last succeeded runs as run-controller tells it, and p95 of the whole times', async () => {
+    const took = (i: number, milliseconds: number) => mkRun({
+      run_id: `r${i}`, task_id: `t${i}`, created_at: `2026-05-10T10:0${i}:00Z`,
+      attempts: [anAttempt({ task_id: `t${i}`, telemetry: telemetryOf([ended('runtime', milliseconds)], milliseconds) })],
     });
-    mockFetch.mockImplementation(() => jsonResp({ tasks: [took(3, 100), took(2, 10), took(1, 10), took(0, 10)] }));
+    const tasks = [took(3, 100_000), took(2, 10_000), took(1, 10_000), took(0, 10_000)];
+    mockFetch.mockImplementation(() => jsonResp({ tasks, medians: MEDIANS }));
     renderPage();
     await waitFor(() => {
       expect(document.querySelector('.section-header__sub')?.textContent)
-        .toContain('runtime median 10s (last 10 runs) · p95 1m 26s');
+        .toContain('100% succeeded · median 41.500s (last 10 succeeded runs) · p95 1m 26.500s · last ');
+    });
+  });
+
+  it('shows a dash for a median and a p95 no run has', async () => {
+    mockFetch.mockImplementation(() => jsonResp({ tasks: [mkRun({ task_status: 'failed' })] }));
+    renderPage();
+    await waitFor(() => {
+      expect(document.querySelector('.section-header__sub')?.textContent).toContain('0% succeeded · median — · p95 — · last ');
     });
   });
 
@@ -1560,6 +1590,8 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     });
   }
   const rowOf = async (kind: string) => (await screen.findByText(kind)).closest('tr')!;
+  // What stays on one line of the time of a system.
+  const partsOf = (cell: Element) => Array.from(cell.querySelectorAll('.nodes-ts__part'), (part) => part.textContent);
   const failedAttempt = anAttempt({ status: 'failed', telemetry: EVERY_STAGE_KNOWN });
   const startingAttempt = anAttempt({ attempt: 1, status: 'queued', telemetry: IN_KUBERNETES_START });
 
@@ -1578,8 +1610,10 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
   it('says "no breakdown", and gives the warehouse no time, when nobody told how the runtime splits', async () => {
     serve(mkRun({ attempts: [anAttempt({ telemetry: NO_BREAKDOWN })] }));
     renderPage();
-    expect(cellsOf(await rowOf('Cron run')).slice(4, 9))
+    const row = await rowOf('Cron run');
+    expect(cellsOf(row).slice(4, 9))
       .toEqual(['48.300s', '2.920s', '3.380s', '42.000s (no breakdown)', 'no breakdown']);
+    expect(partsOf(row.children[7])).toEqual(['42.000s', '(no breakdown)']);
   });
 
   it('names the runtime of each run after the type the node had then, and heads the column with both as "runtime"', async () => {
@@ -1595,11 +1629,63 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     expect(await runtimeOf('Manual run')).toBe('dbt (no breakdown) 42.000s');
     expect(await runtimeOf('Rerun')).toBe('runtime (no breakdown) 42.000s');
     expect(screen.getByRole('columnheader', { name: 'runtime' })).toBeInTheDocument();
-    expect(Array.from(container.querySelectorAll('.systems-legend .system-name'), (name) => name.textContent))
+    expect(Array.from(container.querySelectorAll('.section-header .system-name'), (name) => name.textContent))
       .toEqual(['continuo', 'Kubernetes', 'runtime (no breakdown)', 'warehouse']);
 
     fireEvent.click(await rowOf('Manual run'));
     expect(screen.getByRole('columnheader', { name: 'dbt' })).toBeInTheDocument();
+  });
+
+  it('draws one bar per run above the table, with the median', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const tasks = [
+      mkRun({ run_id: 'r2', task_id: 't2', kind: 'manual', task_status: 'running', attempts: [anAttempt({ task_id: 't2', status: 'running', telemetry: IN_RUNTIME })] }),
+      mkRun({ attempts: [anAttempt({ telemetry: EVERY_STAGE_KNOWN })] }),
+    ];
+    mockFetch.mockImplementation((input: RequestInfo | URL) => jsonResp(String(input).includes('/runs?') ? { tasks, medians: MEDIANS } : {}));
+    renderPage();
+    const chart = await screen.findByRole('list', { name: 'Time per run, the oldest first' });
+    const [older, newer] = within(chart).getAllByRole('img');
+    expect(older).toHaveAccessibleName(expect.stringContaining('succeeded, 48.300s; '));
+    expect(newer).toHaveAccessibleName(expect.stringContaining('running, '));
+    expect(screen.getByText('median 41.500s')).toBeInTheDocument();
+    expect(chart.compareDocumentPosition(screen.getByRole('table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows the medians of the node beside the numbers of each attempt, the one it watches too', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const tasks = [
+      mkRun({ run_id: 'r2', task_id: 't2', kind: 'manual', task_status: 'running', attempts: [anAttempt({ task_id: 't2', status: 'running', telemetry: IN_RUNTIME })] }),
+      mkRun({ attempts: [anAttempt({ telemetry: EVERY_STAGE_KNOWN })] }),
+    ];
+    mockFetch.mockImplementation((input: RequestInfo | URL) => jsonResp(String(input).includes('/runs?') ? { tasks, medians: MEDIANS } : {}));
+    const { container } = renderPage();
+    fireEvent.click(await rowOf('Cron run'));
+    const linesOf = (card: Element) => Array.from(card.querySelectorAll('.stage-row'), row => cellsOf(row).slice(0, 3));
+    const [watched, inTable] = Array.from(container.querySelectorAll('.stages-card'));
+    expect(watched.closest('.live-attempt')).not.toBeNull();
+    expect(linesOf(watched)[0]).toEqual(['continuo wait', '90ms', 'median 110ms']);
+    expect(linesOf(inTable)[1]).toEqual(['continuo wait', '120ms', 'median 110ms']);
+    for (const card of [watched, inTable]) {
+      expect(card.querySelector('.stages-card__median')?.textContent).toBe('median 41.500s (last 10 succeeded runs)');
+    }
+  });
+
+  it('shows the medians of the operation the page shows, and none once that history could not be read', async () => {
+    const medians = (value: number) => ({ ...MEDIANS, whole_milliseconds: { value, runs: 10 } });
+    mockFetch.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (!url.includes('/runs?')) return jsonResp({});
+      if (url.endsWith('operation=build')) return jsonResp({ error: 'down' }, 503);
+      return jsonResp({ tasks: [mkRun({})], medians: medians(url.endsWith('operation=test') ? 2_000 : 9_000) });
+    });
+    renderPage();
+    const median = () => /median [^·]*/.exec(document.querySelector('.section-header__sub')!.textContent!)![0].trim();
+    await waitFor(() => expect(median()).toBe('median 9.000s (last 10 succeeded runs)'));
+    fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'test' } });
+    await waitFor(() => expect(median()).toBe('median 2.000s (last 10 succeeded runs)'));
+    fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'build' } });
+    await waitFor(() => expect(median()).toBe('median —'));
   });
 
   it('opens a retried task into every attempt, each with its stages, its pod and machine, and what it used', async () => {
@@ -1689,7 +1775,7 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     const { container } = renderPage();
     expect(cellsOf(await rowOf('Cron run')).slice(4, 9))
       .toEqual(['46.800s + unknown', '1.420s + unknown', '3.380s', '6.400s', '35.600s']);
-    expect(Array.from(container.querySelectorAll('.systems-legend .system-name'), (name) => name.textContent))
+    expect(Array.from(container.querySelectorAll('.section-header .system-name'), (name) => name.textContent))
       .toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse', 'unknown']);
   });
 

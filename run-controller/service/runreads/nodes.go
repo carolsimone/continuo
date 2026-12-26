@@ -31,6 +31,17 @@ type NodeTask struct {
 	Attempts []Attempt
 }
 
+// NodeHistory is the most recent tasks of a node, newest run first, and the
+// medians of its last succeeded runs.
+type NodeHistory struct {
+	Tasks   []NodeTask
+	Medians Medians
+}
+
+// nodeHistoryTasks is how many tasks a node's history holds at most: the newest
+// ones of its operation. Its medians are taken over them.
+const nodeHistoryTasks = 50
+
 // Nodes reads the history and node list of the nodes of the tenant each read is
 // given.
 type Nodes struct {
@@ -57,18 +68,24 @@ func (n *Nodes) ViewOutage(ctx context.Context, tenantID, schemaName, tableName 
 
 // ListNodeTasks returns the most recent tasks of a node of tenantID applying
 // operation, newest run first, each with every attempt of it and where the time
-// of each went. The repository caps limit, which counts tasks, at 50.
-func (n *Nodes) ListNodeTasks(ctx context.Context, tenantID, projectName, schemaName, tableName string, operation model.Operation, limit int) ([]NodeTask, error) {
-	stored, err := n.nodes.ListNodeTasks(ctx, tenantID, projectName, schemaName, tableName, operation, limit)
+// of each went, and the node's medians. limit cuts the tasks and not the medians,
+// which are always over the whole history; a limit below 1 or above
+// nodeHistoryTasks becomes nodeHistoryTasks.
+func (n *Nodes) ListNodeTasks(ctx context.Context, tenantID, projectName, schemaName, tableName string, operation model.Operation, limit int) (NodeHistory, error) {
+	stored, err := n.nodes.ListNodeTasks(ctx, tenantID, projectName, schemaName, tableName, operation, nodeHistoryTasks)
 	if err != nil {
-		return nil, err
+		return NodeHistory{}, err
 	}
 	now := n.clock.Now()
-	out := make([]NodeTask, len(stored))
+	tasks := make([]NodeTask, len(stored))
 	for i, task := range stored {
-		out[i] = NodeTask{Task: task, Attempts: withStages(task.Attempts, now)}
+		tasks[i] = NodeTask{Task: task, Attempts: withStages(task.Attempts, now)}
 	}
-	return out, nil
+	medians := mediansOf(tasks)
+	if limit >= 1 && limit < len(tasks) {
+		tasks = tasks[:limit]
+	}
+	return NodeHistory{Tasks: tasks, Medians: medians}, nil
 }
 
 // ListNodes returns one page of tenantID's node list, the nodes of its live

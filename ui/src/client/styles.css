@@ -695,6 +695,7 @@ a.release-author:hover { text-decoration: underline; }
 .nodes-try        { font-size: 12px; color: #64748b; white-space: nowrap; }
 .nodes-ts         { font-size: 12px; color: #64748b; white-space: nowrap; }
 .nodes-ts--dim    { color: #d1d5db; }
+.nodes-ts__part   { white-space: nowrap; }
 .nodes-dash       { color: #d1d5db; font-size: 12px; }
 
 .nodes-error-text {
@@ -1606,6 +1607,11 @@ a.release-author:hover { text-decoration: underline; }
 
 /* A wide table scrolls inside its card instead of widening the page. */
 .contract-table-wrap, .history-table-wrap { overflow-x: auto; }
+/* The history of a node has eleven columns and is as narrow as it can be, so that its last
+   one, Logs, is in sight beside the open assistant on a laptop: the time of a system breaks
+   between its parts, and the cells have less space at their sides. */
+.history-table > tbody > tr > td > .nodes-ts { white-space: normal; }
+.history-table > thead > tr > th, .history-table > tbody > tr > td { padding-left: 8px; padding-right: 8px; }
 .contract-table-wrap .pill-sm + .pill-sm { margin-left: 6px; }
 
 /* A release link reads like the links of the provenance line. */
@@ -1853,6 +1859,9 @@ a.release-author:hover { text-decoration: underline; }
    indented under the release id, tinted, with a left accent rail — so the
    tries read as belonging to the group row above. */
 .nodes-table tbody tr.remediation-group__body > td { padding: 0 14px 12px 34px; }
+/* In a node's history the words of the first cell start further left: 8px, 12px of chevron
+   and its 8px gap. */
+.history-table > tbody > tr.remediation-group__body > td { padding: 0 8px 12px 28px; }
 .remediation-tries, .run-attempts {
   background: #f8fafc;
   border-left: 3px solid #c7d2fe;
@@ -2113,6 +2122,78 @@ a.release-author:hover { text-decoration: underline; }
 .node-time .systems-legend { gap: 6px 16px; font-size: 12.5px; color: #334155; }
 .node-time__note { margin: 0; font-size: 12px; color: #64748b; }
 
+/* The chart of how long the last runs of a node took: one bar per run on one scale, whose
+   words stand left of the plot, a dot under each bar with the status of the node's task in
+   that run, and the median across the bars, whose name and number stand right of them. The
+   numbers of one run stand above it, in a place with room for those of any run, so that the
+   bars never move. */
+.run-chart { container-type: inline-size; padding: 12px 16px 14px; border-bottom: 1px solid #f1f5f9; }
+.run-chart__shown { display: flex; flex-direction: column; gap: 4px; min-height: 42px; }
+.run-chart__run { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
+.run-chart__run b { font-weight: 600; color: #334155; }
+.run-chart__plot { position: relative; height: 132px; margin: 14px 0 32px 48px; }
+.run-chart--median .run-chart__plot { margin-right: 128px; }
+.run-chart__line { position: absolute; left: 0; right: 0; border-top: 1px solid #eef2f6; }
+.run-chart__line:first-child { border-top-color: #cbd5e1; }
+.run-chart__tick {
+  position: absolute;
+  right: 100%;
+  margin-right: 8px;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+.run-chart__runs { position: relative; display: flex; height: 100%; margin: 0; padding: 0; list-style: none; }
+/* The place of a run is as high as the plot, so that a short bar is as easy to point at as
+   a long one. */
+.run-chart__place { position: relative; display: flex; align-items: flex-end; justify-content: center; flex: 1 1 0; min-width: 0; max-width: 56px; }
+.run-chart__place--shown { background: #f1f5f9; }
+.run-chart__bar {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  width: min(100% - 2px, 24px);
+  min-height: 3px;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+}
+.run-chart__bar > .stage-part:nth-child(n) { min-width: 0; min-height: 2px; border-radius: 0; }
+.run-chart__bar > .stage-part:last-child { border-radius: 4px 4px 0 0; }
+.run-chart__place > .rp-dot { position: absolute; top: calc(100% + 5px); width: min(8px, 100% - 1px); }
+.run-chart__when {
+  position: absolute;
+  top: calc(100% + 17px);
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: #64748b;
+}
+.run-chart__median {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  transform: translateY(50%);
+  background: repeating-linear-gradient(to right, #475569 0 6px, transparent 6px 10px);
+  pointer-events: none;
+}
+.run-chart__median span {
+  position: absolute;
+  left: 100%;
+  margin-left: 8px;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+}
+/* No room right of the plot: the words of the median stand on their line. */
+@container (max-width: 560px) {
+  .run-chart--median .run-chart__plot { margin-right: 0; }
+  .run-chart__median span { left: auto; right: 0; transform: translateY(-100%); padding: 0 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.85); }
+}
+
 /* An attempt's row, tinted while its Stages card beneath it is open. */
 .run-attempts__table > tbody > tr.attempt-row--open,
 .run-attempts__table > tbody > tr.attempt-row--open:hover { background: #eef2f7; }
@@ -2130,14 +2211,16 @@ a.release-author:hover { text-decoration: underline; }
 }
 .stages-card__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .stages-card__head .systems-legend { margin-left: auto; }
-.stages-card__what { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
+.stages-card__what, .stages-card__median { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
 .stages-grid { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); column-gap: 12px; }
+.stages-card--medians .stages-grid { grid-template-columns: max-content max-content max-content minmax(0, 1fr); }
 /* The numbers of an attempt that runs change every second, and so can the stage it is in,
    whose line is bold and says "so far". Whatever changes stands in a place with room for its
    longest text, so that it moves nothing else: "attempt 12 · 1h 59m 59.999s so far" beside the
    legend, "memory peak so far 65536.0 MiB" and "query 1234 (TRUNCATE) running 1h 59m 59.999s"
    in the line of what the attempt uses, whose places wrap as a whole, and "warehouse time ·
-   1,234 queries" and "1h 59m 59.999s so far" in the columns. */
+   1,234 queries", "1h 59m 59.999s so far" and the median "1h 59m 59.999s (9 runs)" in the
+   columns. */
 .stages-card--live .stages-card__what { min-width: 204px; }
 .stages-card__live {
   display: flex;
@@ -2151,9 +2234,12 @@ a.release-author:hover { text-decoration: underline; }
 .stages-card__live > * { min-width: min(200px, 100%); }
 .stages-card__live > .stages-card__waiting { min-width: min(290px, 100%); min-height: 1lh; }
 .stages-card--live .stages-grid { grid-template-columns: minmax(206px, max-content) minmax(136px, max-content) minmax(0, 1fr); }
+.stages-card--live.stages-card--medians .stages-grid {
+  grid-template-columns: minmax(206px, max-content) minmax(136px, max-content) minmax(140px, max-content) minmax(0, 1fr);
+}
 .stages-axis, .stages-list, .stages-list > li, .stage-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .stages-axis { height: 18px; font-size: 10.5px; color: #64748b; }
-.stages-axis__time { text-align: right; }
+.stages-axis__time, .stages-axis__median { text-align: right; }
 .stages-axis__ticks { position: relative; }
 .stages-axis__tick { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .stages-axis__tick--start { transform: none; }
@@ -2165,8 +2251,12 @@ a.release-author:hover { text-decoration: underline; }
 .stage-row--opens { cursor: pointer; }
 .stage-row--opens:hover { background-color: #f8fafc; }
 .stage-row__queries { color: #64748b; }
-.stage-row__name, .stage-row__time { white-space: nowrap; }
-.stage-row__time { text-align: right; color: #1e293b; font-variant-numeric: tabular-nums; }
+.stage-row__name, .stage-row__time, .stage-row__median { white-space: nowrap; }
+.stage-row__time, .stage-row__median { text-align: right; font-variant-numeric: tabular-nums; }
+.stage-row__time { color: #1e293b; }
+.stage-row__median { position: relative; color: #64748b; font-weight: 400; }
+/* The word stands in the head of the column, so in the line only a screen reader gets it. */
+.stage-row__median-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* The track draws the axis's grid lines: StagesCard sets how far apart they are. */
 .stage-row__track {
   display: flex;
@@ -2184,9 +2274,10 @@ a.release-author:hover { text-decoration: underline; }
   border-top: 1px solid #f1f5f9;
   font-size: 12px;
   color: #64748b;
+  font-variant-numeric: tabular-nums;
 }
 .stages-card__where code { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 11.5px; color: #334155; }
-.stages-card__where b, .stages-card__live b { font-weight: 600; color: #334155; font-variant-numeric: tabular-nums; }
+.stages-card__where b, .stages-card__live b { font-weight: 600; color: #334155; }
 .stages-card__sep { color: #cbd5e1; }
 
 /* The query list of an attempt: what the queries of each kind took together, and the
@@ -2445,16 +2536,21 @@ a.release-author:hover { text-decoration: underline; }
 .live-output { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; }
 
 /* The Stages card of the attempt a page watches, above its live output. The columns of its
-   names and its times keep their width, so where there is no room for the bars beside them
-   each bar goes under the name and the time of its stage. A name can wrap there: it is never
-   bold, and the number of queries stands under it, so that it always wraps the same way. */
+   names, its times and its medians keep their width, so where there is no room for the bars
+   beside them each bar goes under the name and the time of its stage, and the median under
+   the time, with its own word. A name can wrap there: it is never bold, and the number of
+   queries stands under it, so that it always wraps the same way. */
 .live-attempt { container-type: inline-size; }
 .live-attempt > .stages-card { margin: 12px 14px 4px; }
-@container (max-width: 640px) {
-  .live-attempt .stages-grid { grid-template-columns: minmax(0, 1fr) minmax(136px, max-content); }
+@container (max-width: 780px) {
+  .live-attempt .stages-grid,
+  .live-attempt .stages-card--medians .stages-grid { grid-template-columns: minmax(0, 1fr) minmax(136px, max-content); }
   .live-attempt .stages-axis__ticks,
   .live-attempt .stage-row__track { grid-column: 1 / -1; height: 16px; }
   .live-attempt .stages-axis { height: auto; }
+  .live-attempt .stages-axis__median { display: none; }
+  .live-attempt .stage-row__median { grid-column: 2; }
+  .live-attempt .stage-row__median-word { position: static; clip-path: none; }
   .live-attempt .stage-row { height: auto; padding: 4px 0; }
   .live-attempt .stage-row__name { white-space: normal; font-weight: 400; }
   .live-attempt .stage-row__queries { display: block; white-space: nowrap; }

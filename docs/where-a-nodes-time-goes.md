@@ -14,6 +14,7 @@ This page says:
 - [where you see it](#where-you-see-it)
 - [the eight stages](#the-eight-stages), and what makes each one long
 - [how to read the numbers](#how-to-read-the-numbers), with an example
+- [how to see whether a time is a usual one](#is-this-a-usual-time)
 - [what you see while the node runs](#while-the-node-runs)
 - [which queries an attempt sent](#the-queries-of-an-attempt)
 - [what `no breakdown` means](#no-breakdown)
@@ -42,9 +43,11 @@ This page says:
 - Click the line **warehouse time** of an attempt to see its queries: see
   [the queries of an attempt](#the-queries-of-an-attempt).
 
-**The node page.** Its **History** tab lists the node's last 50 tasks, with the
-same bars. A row opens in the same way. The bars have one scale here too, so
-you can compare last night with the nights before.
+**The node page.** Its **History** tab shows the node's last 50 tasks: a chart with
+one bar per run, and a list with the same bars. A row of the list opens in the same
+way. The bars have one scale here too, so you can compare last night with the nights
+before. Beside each number of an attempt stands the node's median: see
+[is this a usual time?](#is-this-a-usual-time)
 
 **The command line.** `continuo run attempts <run-id>` prints the attempts of a
 run with their stages. Add a task id to see one task. When an attempt has ended,
@@ -61,8 +64,8 @@ command line calls it **runtime**. The run page calls it by the runtime's name,
 such as `dbt (no breakdown yet)`. The three stages it is made of, and the queries,
 come there when the attempt has ended.
 
-continuo does not mark a node as slower than before. It shows the numbers, and
-you judge them.
+continuo does not mark a node as slower than before. It shows the numbers and the
+medians, and you judge them.
 
 ## The eight stages
 
@@ -119,6 +122,41 @@ while it works. A stage says how long something took, not when.
 A `0ms` means that the stage took no time that continuo could measure: see
 [how exact the times are](#how-exact-the-times-are). A `—` in the column of a
 system means that the attempt never got to it.
+
+## Is this a usual time?
+
+A stage took 40 seconds. Is that much for this node? Open the node's page. It
+answers in two ways.
+
+**The chart** has one bar per run, the oldest at the left. Each bar is split by
+system, so you see which part got longer. The dashed line is the median of the whole
+time. Move the pointer over a bar to read its numbers. The dot under a bar has the
+colour of the node's status in that run. A run that did not start the node has a dot
+and no bar. That is so for a rerun or a rebase that took the node's result from an
+earlier run.
+
+**The median** stands beside each number of an attempt: beside the time of each
+stage, the whole time, the CPU time and the highest memory. The median is the number
+in the middle: half of the runs took less, and half took more. One very slow run does
+not move it.
+
+The medians are of the node's last 10 runs that succeeded:
+
+- They are of the same operation as the list: runs, tests or builds. A full refresh
+  counts as a run.
+- When a run needed a second attempt, only the attempt that succeeded counts. The
+  whole time of a run in the chart adds up all its attempts.
+- continuo looks for the 10 runs among the node's last 50. A new node has fewer, and
+  the page says how many.
+- When some of the 10 runs do not have a number, its median says how many do:
+  `6.100s (3 runs)`. For example, a node that moved to continuo's newest Python
+  runtime three runs ago has the time of its queries for those three only.
+- When no run has a number, the median of a stage and of the whole time shows as `—`,
+  and the CPU time and the memory stand alone.
+
+The **Nodes** tab of the home page shows a median too. That one is of the time the
+node's container ran, without the time the node waited for continuo and for
+Kubernetes. So it is shorter.
 
 ## While the node runs
 
@@ -306,6 +344,14 @@ unknown stage covers the time in which the stage lies.
 The **continuo lease wait** is different. It lies before the first moment
 continuo knows of. So when it is unknown, the whole time leaves it out and reads
 `+ unknown`.
+
+The same holds for an attempt that ended and of which continuo has no record of
+when. Its whole time stops at the last moment continuo knows of, and reads
+`+ unknown` too.
+
+The median and the p95 of the whole time, on the page of a node, leave out an
+attempt whose whole time reads `+ unknown`. Its other numbers still count in their
+medians.
 
 ## A task with more than one attempt
 

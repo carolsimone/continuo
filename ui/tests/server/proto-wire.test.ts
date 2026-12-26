@@ -354,7 +354,8 @@ describe('proto wire: run.proto', () => {
             { stage: 'runtime', state: 'ended', milliseconds: 3_000_000_000 },
             { stage: 'continuo_end', state: 'ended', milliseconds: 500 },
           ],
-          whole_milliseconds: 3_000_003_500, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+          whole_milliseconds: 3_000_003_500, end_recorded_at: { seconds: 1798178414, nanos: 500_000_000 },
+          pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
           cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800,
         },
       },
@@ -391,7 +392,8 @@ describe('proto wire: run.proto', () => {
             { stage: 'runtime', state: 'ended', milliseconds: 3_000_000_000 },
             { stage: 'continuo_end', state: 'ended', milliseconds: 500 },
           ],
-          whole_milliseconds: 3_000_003_500, pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+          whole_milliseconds: 3_000_003_500, end_recorded_at: '2026-12-25T06:00:14.500Z',
+          pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
           // Nobody told how the runtime splits, so nothing is known of its queries.
           cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800, query_count: null,
         },
@@ -402,7 +404,7 @@ describe('proto wire: run.proto', () => {
         error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
         telemetry: {
           stages: [{ stage: 'continuo_wait', state: 'current', milliseconds: 90 }],
-          whole_milliseconds: 90, pod_name: null, machine_name: null,
+          whole_milliseconds: 90, end_recorded_at: null, pod_name: null, machine_name: null,
           cpu_time_milliseconds: null, memory_peak_bytes: null, query_count: null,
         },
       },
@@ -422,7 +424,7 @@ describe('proto wire: run.proto', () => {
             { stage: 'warehouse_time', state: 'ended', milliseconds: 35600 },
             { stage: 'runtime_work', state: 'ended', milliseconds: 3300 },
           ],
-          whole_milliseconds: 42000, pod_name: null, machine_name: null,
+          whole_milliseconds: 42000, end_recorded_at: null, pod_name: null, machine_name: null,
           cpu_time_milliseconds: 0, memory_peak_bytes: null, query_count: 312,
         },
       },
@@ -449,6 +451,47 @@ describe('proto wire: run.proto', () => {
     expect(ofNode.body.tasks[1].attempts).toEqual([]);
     // The node's type in the release of each run; none for a run that names no release.
     expect(ofNode.body.tasks.map((t: any) => t.node_type)).toEqual(['dbt-model', '']);
+  });
+
+  it("a node's history reads the medians of its last succeeded runs as the proto declares them", async () => {
+    // Through the real serializers a 0 is not on the wire, and neither is a median no
+    // run has a number for: the first must read 0 and the second null.
+    const m = runMethod('ListNodeTasks');
+    const answer = (medians?: Record<string, unknown>) => {
+      const client = {
+        listNodeTasks: (_req: any, cb: any) => cb(null, m.responseDeserialize(m.responseSerialize({ tasks: [], medians }))),
+      };
+      const app = express();
+      app.use('/api/nodes', createNodesRouter(client as any, {} as any));
+      return request(app).get('/api/nodes/svc/sch/orders/runs');
+    };
+
+    const told = await answer({
+      runs: 10,
+      stages: [
+        { stage: 'continuo_lease_wait', milliseconds: { value: 0, runs: 9 } },
+        { stage: 'warehouse_time', milliseconds: { value: 35600, runs: 10 } },
+      ],
+      whole_milliseconds: { value: 48300, runs: 9 },
+      memory_peak_bytes: { value: '5368709120', runs: 1 },
+    });
+    expect(told.body.medians).toEqual({
+      runs: 10,
+      stages: [
+        { stage: 'continuo_lease_wait', milliseconds: { value: 0, runs: 9 } },
+        { stage: 'warehouse_time', milliseconds: { value: 35600, runs: 10 } },
+      ],
+      whole_milliseconds: { value: 48300, runs: 9 },
+      cpu_time_milliseconds: null,
+      memory_peak_bytes: { value: 5368709120, runs: 1 },
+    });
+
+    const none = {
+      runs: 0, stages: [], whole_milliseconds: null, cpu_time_milliseconds: null, memory_peak_bytes: null,
+    };
+    expect((await answer({})).body.medians).toEqual(none);
+    // A run-controller of the version before, which sends no medians.
+    expect((await answer()).body.medians).toEqual(none);
   });
 
   it("the queries route sends and reads an attempt's query list as the proto declares it", async () => {
