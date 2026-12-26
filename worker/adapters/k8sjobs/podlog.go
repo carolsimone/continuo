@@ -36,7 +36,7 @@ func (j *Jobs) FollowLog(ctx context.Context, pod, container string) (io.ReadClo
 	if err != nil {
 		return nil, err
 	}
-	return &followedLog{stream: stream, buf: make([]byte, followBufferBytes),
+	return &heldBackLog{stream: stream, buf: make([]byte, followBufferBytes),
 		endsWith: func(end []byte) (bool, error) { return j.logEndsWith(ctx, pod, container, end) }}, nil
 }
 
@@ -56,20 +56,20 @@ func (j *Jobs) logEndsWith(ctx context.Context, pod, container string, end []byt
 }
 
 const (
-	// heldBackBytes is how much of a line that has not ended a followedLog
+	// heldBackBytes is how much of a line that has not ended a heldBackLog
 	// holds back at most: more than any error text of the kubelet, which
 	// names at most one path.
 	heldBackBytes = 4 << 10
-	// followBufferBytes is how much of its log a followedLog holds at most.
+	// followBufferBytes is how much of its log a heldBackLog holds at most.
 	followBufferBytes = 16 << 10
 	// lastEntriesBytes bounds the read of a log's last two entries.
 	lastEntriesBytes = 64 << 10
 )
 
-// followedLog hands over a followed log's stream, and holds back the end of
+// heldBackLog hands over a followed log's stream, and holds back the end of
 // what it read when that is the start of a line, at most heldBackBytes: the
 // kubelet's error text can only be there.
-type followedLog struct {
+type heldBackLog struct {
 	stream io.ReadCloser
 	// endsWith tells whether the log itself ends with the bytes given.
 	endsWith func(end []byte) (bool, error)
@@ -81,7 +81,7 @@ type followedLog struct {
 	err error
 }
 
-func (f *followedLog) Read(p []byte) (int, error) {
+func (f *heldBackLog) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
@@ -104,7 +104,7 @@ func (f *followedLog) Read(p []byte) (int, error) {
 
 // end keeps why the stream ended. An answer that ended on bytes held back
 // was a whole one only when the log ends with them.
-func (f *followedLog) end(err error) {
+func (f *heldBackLog) end(err error) {
 	f.err = err
 	if !errors.Is(err, io.EOF) || f.sure == f.read {
 		return
@@ -120,7 +120,7 @@ func (f *followedLog) end(err error) {
 	}
 }
 
-func (f *followedLog) Close() error { return f.stream.Close() }
+func (f *heldBackLog) Close() error { return f.stream.Close() }
 
 // podLog opens a log of the pod as opts ask. A pod or container that is gone
 // is ports.ErrLogGone.

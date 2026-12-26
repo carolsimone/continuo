@@ -5,6 +5,7 @@ package logfollowertest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"sync"
 
@@ -24,6 +25,9 @@ type Fake struct {
 	logs    map[string]*followedLog
 	opened  map[string]int
 }
+
+// errNotFollowed is the error of a cut follow of a log that holds nothing.
+var errNotFollowed = errors.New("the log cannot be followed")
 
 type followedLog struct {
 	// data is every byte the container printed, and start where the log's
@@ -85,7 +89,8 @@ func (l *Fake) Cut(pod, container string, at int) {
 
 // CutFollows makes the next n follows of the log end where its last whole
 // line ends at that moment, with ports.ErrFollowCut, as when the kubelet
-// cannot follow the log (its machine has no inotify instance left).
+// cannot follow the log (its machine has no inotify instance left). A follow
+// of a log that holds nothing then fails to open.
 func (l *Fake) CutFollows(pod, container string, n int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -103,17 +108,24 @@ func (l *Fake) Opens(pod, container string) int {
 func (l *Fake) FollowLog(ctx context.Context, pod, container string) (io.ReadCloser, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	lg := l.log(pod, container)
+	cut := lg.cuts > 0 && !lg.gone
+	if cut {
+		lg.cuts--
+	}
+	if cut && lg.start == len(lg.data) {
+		l.opened[pod+"/"+container]++
+		return nil, errNotFollowed
+	}
 	r, err := l.open(ctx, pod, container)
 	if err != nil {
 		return nil, err
 	}
-	lg := r.log
 	if lg.cutAt > 0 {
 		r.end(lg.start+lg.cutAt, io.EOF)
 	}
 	lg.cutAt = 0
-	if lg.cuts > 0 {
-		lg.cuts--
+	if cut {
 		r.end(lg.start+bytes.LastIndexByte(lg.data[lg.start:], '\n')+1, ports.ErrFollowCut)
 	}
 	return r, nil

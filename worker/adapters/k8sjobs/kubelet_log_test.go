@@ -1,6 +1,7 @@
 package k8sjobs_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -173,7 +175,7 @@ func TestAFollowOfAnEndedContainerNeverHandsOverTheKubeletsErrorText(t *testing.
 			k.Write("job-1-a", "dbt-job", log)
 			k.Close("job-1-a", "dbt-job")
 			k.CutFollows("job-1-a", "dbt-job", 1)
-			stream, err := k.FollowLog(t.Context(), "job-1-a", "dbt-job")
+			stream, err := k.FollowLog(shortly(t), "job-1-a", "dbt-job")
 			require.NoError(t, err)
 			defer func() { _ = stream.Close() }()
 			got, err := io.ReadAll(stream)
@@ -191,10 +193,38 @@ func TestAFollowHandsOverALongLineWithNoLineBreak(t *testing.T) {
 	k := newKubeletLogs(t)
 	k.Write("job-1-a", "dbt-job", log)
 	k.Close("job-1-a", "dbt-job")
-	stream, err := k.FollowLog(t.Context(), "job-1-a", "dbt-job")
+	stream, err := k.FollowLog(shortly(t), "job-1-a", "dbt-job")
 	require.NoError(t, err)
 	defer func() { _ = stream.Close() }()
 	got, err := io.ReadAll(stream)
 	require.NoError(t, err)
 	assert.Equal(t, log, string(got))
+}
+
+// An answer that holds the kubelet's error text alone, with no byte of a log
+// before it, hands over nothing.
+func TestAFollowOfAnEmptyLogNeverHandsOverTheKubeletsErrorText(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("follow") == "true" {
+			_, _ = io.WriteString(w, errorText)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
+	require.NoError(t, err)
+	stream, err := k8sjobs.New(cs, goldenSettings(t)).FollowLog(shortly(t), "job-1-a", "dbt-job")
+	require.NoError(t, err)
+	defer func() { _ = stream.Close() }()
+	got, err := io.ReadAll(stream)
+	require.ErrorIs(t, err, ports.ErrFollowCut)
+	assert.Empty(t, got)
+}
+
+// shortly is a context that ends after 10 seconds, so a read that waits for
+// bytes that never come fails the test instead of hanging it.
+func shortly(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }

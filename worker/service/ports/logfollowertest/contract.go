@@ -3,6 +3,7 @@ package logfollowertest
 import (
 	"context"
 	"io"
+	"math"
 	"testing"
 	"time"
 
@@ -48,12 +49,12 @@ func RunContract(t *testing.T, open func(t *testing.T) Logs) {
 		require.ErrorIs(t, err, ports.ErrFollowCut)
 	})
 
-	t.Run("a follow cut before the container printed fails", func(t *testing.T) {
+	t.Run("a follow cut before the container printed does not open", func(t *testing.T) {
 		logs := open(t)
 		logs.CutFollows(pod, container, 1)
-		got, err := follow(t, logs, pod, container)
-		assert.Empty(t, got)
+		_, err := logs.FollowLog(within(t), pod, container)
 		require.Error(t, err)
+		require.NotErrorIs(t, err, ports.ErrLogGone)
 	})
 
 	t.Run("the follow after a cut one reads the whole log to its end", func(t *testing.T) {
@@ -81,7 +82,9 @@ func RunContract(t *testing.T, open func(t *testing.T) Logs) {
 	t.Run("a read without following ends where the log ends, while every follow is cut", func(t *testing.T) {
 		logs := open(t)
 		logs.Write(pod, container, "one\ntwo")
-		logs.CutFollows(pod, container, 1)
+		logs.CutFollows(pod, container, math.MaxInt)
+		_, err := follow(t, logs, pod, container)
+		require.ErrorIs(t, err, ports.ErrFollowCut)
 		got, err := read(t, logs, pod, container)
 		require.NoError(t, err)
 		assert.Equal(t, "one\ntwo", got, "the container still runs")

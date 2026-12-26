@@ -33,7 +33,7 @@ shipped in those.
 ### Fixed
 
 - A node that printed a zero byte near the end of its log, or whose result told of one in its message, left its attempt running for ever: the task never ended, and it kept its place in the Job capacity. The attempt now ends, and its message shows `�` in place of the zero byte. PATCH.
-- A node's log is no longer lost when the machine of its pod has no inotify instance left (`fs.inotify.max_user_instances`, 128 by default). The bucket then held only `failed to create fsnotify watcher: too many open files`, the attempt showed that text as its failure, and a dbt node that matched nothing counted as succeeded. The worker now leaves the kubelet's error text out, opens the log again past what it has read, and reads it without following it once the container ended, so the bucket, the attempt's result and the live output get the whole log. PATCH.
+- A node's log is no longer lost when the machine of its pod has no inotify instance left (`fs.inotify.max_user_instances`, 128 by default). The bucket then held only `failed to create fsnotify watcher: too many open files`, the attempt showed that text as its failure, and a dbt node that matched nothing counted as succeeded. The worker now leaves the kubelet's error text out, opens the log again past what it has read, and reads it without following it once the container ended, so the bucket, the attempt's result and the live output get the whole log, unless Kubernetes rotated it meanwhile (10 MiB by default). PATCH.
 - The clock offset of a worker no longer counts the time the database takes to commit. It showed a few milliseconds where the clocks were equal, more on a slow disk, and the moments of an attempt were told that much too early. PATCH.
 
 ### Breaking

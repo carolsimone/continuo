@@ -23,7 +23,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ### Fixed
 
-- A node's log is no longer lost when the machine of its pod has no inotify instance left (`fs.inotify.max_user_instances`, 128 by default). The bucket then held only `failed to create fsnotify watcher: too many open files`, the attempt showed that text as its failure, and a dbt node that matched nothing counted as succeeded. The worker now leaves the kubelet's error text out, opens the log again past what it has read, and reads it without following it once the container ended, so the bucket, the attempt's result and the live output get the whole log. No value changes. Same as the chart `continuo`.
+- A node's log is no longer lost when the machine of its pod has no inotify instance left (`fs.inotify.max_user_instances`, 128 by default). The bucket then held only `failed to create fsnotify watcher: too many open files`, the attempt showed that text as its failure, and a dbt node that matched nothing counted as succeeded. The worker now leaves the kubelet's error text out, opens the log again past what it has read, and reads it without following it once the container ended, so the bucket, the attempt's result and the live output get the whole log, unless Kubernetes rotated it meanwhile (10 MiB by default). No value changes. Same as the chart `continuo`.
 
 ## [0.27.0] - 2026-12-23
 

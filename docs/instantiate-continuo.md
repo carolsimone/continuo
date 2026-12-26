@@ -240,8 +240,8 @@ kubectl -n kube-system delete pod -l k8s-app=kube-proxy
 
 The same limit counts on any machine that runs many pods at once. The kubelet
 takes one instance for each log somebody follows, and the worker follows the log
-of each running container twice, so at the limit a node's log can come late or
-miss a part. Raise the limit on such a machine too.
+of each running container twice, so at the limit a node's log can be lost. Raise
+the limit on such a machine too.
 
 **Everything is slow, or pods are being OOM-killed.** The bundled install asks
 for roughly 4 GiB in resource requests before your own Jobs even start. Give the
