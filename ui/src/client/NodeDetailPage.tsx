@@ -4,14 +4,15 @@ import { useLocation, useNavigate, useParams } from 'react-router';
 import PageHeader from './PageHeader';
 import Tabs, { useActiveTab } from './Tabs';
 import NodeDataContractPanel from './NodeDataContractPanel';
+import { useNodeHistory } from './useNodeHistory';
 import { useSingleNodeRun } from './useSingleNodeRun';
-import type { NodeMedians, NodeOutage, NodeRun, NodeRunsResponse, NodeDetailFrom, NodesResponse } from './types';
+import type { NodeMedians, NodeRun, NodeDetailFrom, NodesResponse } from './types';
 import { kindLabel, computeNodeStats, dormantTitle, formatRelative, formatTimeout, tagOfImage } from './node-helpers';
 import { isLiveAttempt, isTerminalStatus, latestAttempt, taskPillClass, taskStatusTitle } from './detail-page-helpers';
-import LiveOutputPanel, { type AttemptNumbers } from './live-output/LiveOutputPanel';
+import type { LiveNews } from './live-output/live-output';
+import LiveOutputPanel from './live-output/LiveOutputPanel';
 import { attemptLogHref } from './attempt-log';
 import AttemptsRow from './attempt-stages/AttemptsRow';
-import { withLiveNumbers } from './attempt-stages/live-numbers';
 import { p95WholeTime, wholeMedianText } from './attempt-stages/medians';
 import StagesCard from './attempt-stages/StagesCard';
 import { SystemCells, SystemHeads } from './attempt-stages/SystemColumns';
@@ -128,23 +129,14 @@ function watchedRun(runs: NodeRun[]): NodeRun | undefined {
   }) ?? (newest && !isTerminalStatus(newest.task_status as RunStatus) ? newest : undefined);
 }
 
-// withNumbers is the node's history with what the pod of one attempt told last.
-function withNumbers(runs: NodeRun[], liveNumbers: AttemptNumbers | null): NodeRun[] {
-  if (!liveNumbers) return runs;
-  const { taskId, attempt, numbers } = liveNumbers;
-  return runs.map(r => (r.task_id !== taskId ? r : {
-    ...r, attempts: r.attempts?.map(a => (a.attempt === attempt ? withLiveNumbers(a, numbers) : a)),
-  }));
-}
-
 // WatchedAttempt shows an attempt while it runs: where its time went so far and what it uses
-// now, beside the medians of its node, above its live output. run is its task, and onNumbers
-// gets what its pod tells.
-function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, medians, openQueryList, onNumbers }: {
+// now, beside the medians of its node, above its live output. run is its task, and onNews
+// gets what its live output tells.
+function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, medians, openQueryList, onNews }: {
   run: NodeRun;
   medians: NodeMedians | undefined;
   openQueryList: (taskId: string, attempt: number) => OpenQueryLists;
-  onNumbers: (numbers: AttemptNumbers) => void;
+  onNews: (news: LiveNews) => void;
 }) {
   const running = attempts.find(a => a.attempt === attempt && isLiveAttempt(a));
   return (
@@ -158,12 +150,10 @@ function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, m
           medians={medians}
         />
       )}
-      <LiveOutputPanel key={`${task_id}/${attempt}`} taskId={task_id} attempt={attempt} onNumbers={onNumbers} />
+      <LiveOutputPanel key={`${task_id}/${attempt}`} taskId={task_id} attempt={attempt} onNews={onNews} />
     </div>
   );
 }
-
-const HISTORY_POLL_INTERVAL_MS = 5000;
 
 // The page's tabs, as the `tab` query parameter names them; History is the
 // default and writes nothing to the URL.
@@ -184,19 +174,8 @@ export default function NodeDetailPage() {
     backLabel = `← Back to ${from.name}`;
     backPath = from.mode === 'latest' ? `/schedule/${from.name}/latest` : `/schedule/${from.name}`;
   }
-  const [runs, setRuns] = useState<NodeRun[]>([]);
-  // Whether runs holds the answer of the latest history read: false while a
-  // read is in flight and after one failed.
-  const [runsKnown, setRunsKnown] = useState(false);
-  // The outage of the node's production object the latest history read
-  // reported, null when it has none.
-  const [outage, setOutage] = useState<NodeOutage | null>(null);
-  // The medians of the node's last succeeded runs, of the history runs holds.
-  const [medians, setMedians] = useState<NodeMedians>();
   const openAttempts = useOpenAttempts();
   const openLiveQueryList = useLiveQueryList();
-  // What the pod of the attempt the page watches told last, null until one told anything.
-  const [liveNumbers, setLiveNumbers] = useState<AttemptNumbers | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [operation, setOperation] = useState<NodeOperation>(initialOperation);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -213,7 +192,6 @@ export default function NodeDetailPage() {
   // schedule), and when it last ran; null while unknown or when the node has no
   // node-list row.
   const [dormant, setDormant] = useState<{ lastRunAt: string | null } | null>(null);
-  const genRef = useRef(0);
   const activeTab = useActiveTab('tab', 'history', TAB_SLUGS);
 
   const parts = (fqn ?? '').split('.');
@@ -221,46 +199,7 @@ export default function NodeDetailPage() {
   const schema  = parts[1] ?? '';
   const table   = parts.slice(2).join('.');
 
-  // The history route filters on run | test | build; a full refresh is a run
-  // of the node, so its history is queried on the run dimension.
-  const historyOperation = operation === 'full_refresh' ? 'run' : operation;
-
-  // A poll leaves what the page holds in place until its answer lands, and when
-  // the read fails, so the next poll can try again.
-  const fetchRuns = useCallback((poll = false) => {
-    if (!project || !schema || !table) return;
-    const myGen = ++genRef.current;
-    if (!poll) setRunsKnown(false);
-    fetch(`/api/nodes/${encodeURIComponent(project)}/${encodeURIComponent(schema)}/${encodeURIComponent(table)}/runs?operation=${encodeURIComponent(historyOperation)}`)
-      .then(r => {
-        if (!r.ok) throw new Error(`node history answered ${r.status}`);
-        return r.json();
-      })
-      .then((data: NodeRunsResponse) => {
-        if (myGen !== genRef.current) return;
-        setRuns(data.tasks || []);
-        setRunsKnown(Array.isArray(data.tasks));
-        setOutage(data.outage ?? null);
-        setMedians(data.medians);
-      })
-      .catch(() => {
-        if (poll || myGen !== genRef.current) return;
-        setRuns([]);
-        setRunsKnown(false);
-        setOutage(null);
-        setMedians(undefined);
-      });
-  }, [project, schema, table, historyOperation]);
-
-  useEffect(() => { fetchRuns(); }, [fetchRuns]);
-
-  // The history is read again every 5 s while a row has not ended.
-  const historyInFlight = runs.some(r => !isTerminalStatus(r.task_status as RunStatus));
-  useEffect(() => {
-    if (!historyInFlight) return;
-    const timer = window.setInterval(() => fetchRuns(true), HISTORY_POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [historyInFlight, fetchRuns]);
+  const { runs, runsKnown, outage, medians, readAgain, onNews } = useNodeHistory({ project, schema, table }, operation);
 
   useEffect(() => {
     setTestCount(null);
@@ -369,9 +308,9 @@ export default function NodeDetailPage() {
   // A started run reads the history again, and the node's row of the node list,
   // whose last run a run or a full refresh moves.
   const handleStarted = useCallback(() => {
-    fetchRuns();
+    readAgain();
     fetchNodeSummary();
-  }, [fetchRuns, fetchNodeSummary]);
+  }, [readAgain, fetchNodeSummary]);
 
   // A press is one action while the history shows no single-node run newer than the
   // one the press saw.
@@ -404,9 +343,8 @@ export default function NodeDetailPage() {
     : undefined;
 
   const stats = computeNodeStats(runs);
-  const history = withNumbers(runs, liveNumbers);
-  const watched = watchedRun(history);
-  const attemptsOfRuns = history.map(r => r.attempts ?? []);
+  const watched = watchedRun(runs);
+  const attemptsOfRuns = runs.map(r => r.attempts ?? []);
   const longest = longestOf(attemptsOfRuns);
   const p95 = p95WholeTime(attemptsOfRuns);
   const time = splitTime(attemptsOfRuns.flat());
@@ -600,9 +538,9 @@ export default function NodeDetailPage() {
               </div>
             </div>
             {watched && (
-              <WatchedAttempt run={watched} medians={medians} openQueryList={openLiveQueryList} onNumbers={setLiveNumbers} />
+              <WatchedAttempt run={watched} medians={medians} openQueryList={openLiveQueryList} onNews={onNews} />
             )}
-            <RunChart runs={history} medians={medians} />
+            <RunChart runs={runs} medians={medians} />
             {runs.length === 0 ? (
               <p className="empty">No runs yet on this node.</p>
             ) : (
@@ -621,7 +559,7 @@ export default function NodeDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {history.map(r => (
+                    {runs.map(r => (
                       <NodeRunRow key={r.task_id} run={r} longest={longest} medians={medians} openAttempts={openAttempts} />
                     ))}
                   </tbody>

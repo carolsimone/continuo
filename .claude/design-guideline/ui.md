@@ -1854,7 +1854,8 @@ Rules:
   cards. The run page has none.
 - **The Stages card** (`StagesCard`, `.stages-card`) is a white card in the block
   of attempts: a head like a section header's (`Stages`, the count, the attempt and
-  its whole time, the legend), one line per stage with its name, its time and a bar
+  its whole time, the legend, which has a line of its own on a card with medians, whose
+  text leaves it too little room beside it), one line per stage with its name, its time and a bar
   where the stage lies in the whole time, over an axis of at most six round times,
   and, under a hairline, the names of the pod and the machine in monospace and, once
   the attempt has ended, its CPU time and its memory peak (`393.8 MiB`, always in

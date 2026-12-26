@@ -54,6 +54,11 @@ export function systemOf(stage: string): System {
   return 'runtime';
 }
 
+// gotToRuntime tells whether an attempt has got to its runtime, by the stages it has got to.
+export function gotToRuntime(stages: { stage: string }[]): boolean {
+  return stages.some(({ stage }) => ['runtime', 'warehouse'].includes(systemOf(stage)));
+}
+
 // formatMilliseconds writes a duration to the millisecond: 850ms, 41.027s,
 // 1m 22.310s, 1h 2m 3.004s.
 export function formatMilliseconds(ms: number): string {

@@ -1,11 +1,12 @@
 import type { AttemptStage } from '../../server/generated/vocabulary.gen';
 import { isLiveAttempt } from '../detail-page-helpers';
-import type { AttemptQueries, AttemptTelemetry, LiveTelemetry, StageTime, TaskAttempt } from '../types';
-import { knownTime } from './stages';
+import type { LiveNews } from '../live-output/live-output';
+import type { AttemptQueries, AttemptTelemetry, LiveTelemetry, NodeRun, StageTime, TaskAttempt } from '../types';
+import { gotToRuntime, knownTime } from './stages';
 
 // LATE_MS is how much of the runtime's time the live numbers may leave out before the page
-// says that nobody told how it splits. The numbers come every second and the answer of
-// run-controller every five, so less than this is no sign that the numbers stay away.
+// says that nobody told how it splits. The numbers come every second and the page asks
+// run-controller at least every five, so less than this is no sign that the numbers stay away.
 const LATE_MS = 10_000;
 
 // withLiveNumbers is an attempt that runs with what its pod told last. run-controller tells
@@ -31,6 +32,35 @@ export function withLiveNumbers(attempt: TaskAttempt, live: LiveTelemetry): Task
       live: isRuntimeOver ? { ...live, waiting: null } : live,
     },
   };
+}
+
+// Progress is how far an attempt has got.
+enum Progress { NotInRuntime, InRuntime, RuntimeOver, Ended }
+
+// aheadOfHistory names what the live output told of an attempt (news) that the history of its
+// node (runs) does not say yet: that it got to its runtime, that its runtime is over or that it
+// has ended. Each of these, of each attempt, has a name of its own, so a caller sees that there
+// is something new. null when the history is as far, or has no such task.
+export function aheadOfHistory(runs: NodeRun[], news: LiveNews | null): string | null {
+  const run = news && runs.find(r => r.task_id === news.taskId);
+  if (!run) return null;
+  const { taskId, attempt, numbers, hasEnded } = news;
+  const told = hasEnded ? Progress.Ended : progressIn(numbers ? [numbers] : []);
+  const inHistory = progressInHistory(run.attempts?.find(a => a.attempt === attempt));
+  return told > inHistory ? `${taskId}/${attempt}: ${Progress[told]}` : null;
+}
+
+// progressInHistory is how far the history says that an attempt has got. attempt is undefined
+// while the history does not hold it.
+function progressInHistory(attempt: TaskAttempt | undefined): Progress {
+  if (attempt && !isLiveAttempt(attempt)) return Progress.Ended;
+  return progressIn(attempt?.telemetry?.stages ?? []);
+}
+
+// progressIn is how far an attempt that has not ended has got, by the stages it has got to.
+function progressIn(stages: { stage: AttemptStage }[]): Progress {
+  if (stages.some(({ stage }) => stage === 'continuo_end')) return Progress.RuntimeOver;
+  return gotToRuntime(stages) ? Progress.InRuntime : Progress.NotInRuntime;
 }
 
 // liveQueries is the query list of an attempt that runs, as the query list of one that ended

@@ -41,6 +41,10 @@ describe('styles.css live Stages card', () => {
     expect(declarationsOf('.stages-card--live .stages-card__what', css)).toContain('min-width: 204px;');
   });
 
+  it('gives the legend a line of its own beside the median, so that a longer legend breaks no line', () => {
+    expect(declarationsOf('.stages-card--medians .systems-legend', css)).toContain('flex-basis: 100%;');
+  });
+
   it('measures the room a live attempt has, whatever stands beside the page', () => {
     expect(declarationsOf('.live-attempt', css)).toContain('container-type: inline-size;');
   });

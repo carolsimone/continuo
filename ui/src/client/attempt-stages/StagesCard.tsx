@@ -8,8 +8,8 @@ import { medianBeside, medianText, wholeMedianText } from './medians';
 import QueryList, { formatQueryTime } from './QueryList';
 import SystemsLegend from './SystemsLegend';
 import {
-  axisTicks, formatMemory, formatMilliseconds, partClass, partKindOf, percent, splitTime, stageLabel, stageName,
-  stagesOnAxis, stageText, stageTimeText, systemOf, wholeTimeText, type RuntimeName, type Stretch,
+  axisTicks, formatMemory, formatMilliseconds, gotToRuntime, partClass, partKindOf, percent, splitTime, stageLabel,
+  stageName, stagesOnAxis, stageText, stageTimeText, wholeTimeText, type RuntimeName, type Stretch,
 } from './stages';
 import type { OpenQueryLists } from './useOpenAttempts';
 
@@ -36,7 +36,6 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
   if (!telemetry || !split) return null;
   const { stages, whole_milliseconds: whole, query_count: queryCount, live: liveNumbers } = telemetry;
   const live = isLiveAttempt(attempt);
-  const gotToRuntime = stages.some(s => ['runtime', 'warehouse'].includes(systemOf(s.stage)));
   const places = stagesOnAxis(telemetry);
   const continuoLeaseWaitUnknown = stages.some(s => s.stage === 'continuo_lease_wait' && s.milliseconds === null);
   const { step, ticks } = axisTicks(whole);
@@ -136,7 +135,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
       <div className="stages-card__where">
         pod <code>{telemetry.pod_name ?? '—'}</code>
         <Separator />machine <code>{telemetry.machine_name ?? '—'}</code>
-        {!live && gotToRuntime && (
+        {!live && gotToRuntime(stages) && (
           <>
             <Separator />CPU time <b>{measured(telemetry.cpu_time_milliseconds, formatMilliseconds)}</b>
             {medians && medianBeside(medians.cpu_time_milliseconds, medians, formatMilliseconds)}
