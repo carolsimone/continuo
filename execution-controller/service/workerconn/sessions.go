@@ -396,17 +396,26 @@ func (s *Sessions) Now() time.Time {
 	return s.steady().Add(ahead)
 }
 
+// clockReadLimit is how long a read of the database's clock may take, a small
+// part of the heartbeat interval. A slower read would tell little, since the
+// time read is off by up to half of what the read took.
+const clockReadLimit = time.Second
+
 // readClock measures the database's clock against the local one. The read is a
 // statement of its own, after the lease was written: the time a commit takes,
 // or a wait for a lock on the worker's row, would count as a difference between
 // the two clocks. The time read is taken for the middle of the read, and the
 // surest reading holds (clockoffset.Estimate), so a read that had to wait for a
-// free connection to the database does not move the clock. A failed read is
-// logged and leaves the clock as it was: the lease is held all the same, and
-// the next renewal reads again.
+// free connection to the database does not move the clock. A read that fails, or
+// lasts longer than clockReadLimit, is logged and leaves the clock as it was: the
+// lease is held all the same, and the next renewal reads again. The limit keeps a
+// read that hangs from holding up the renewals and the signals Run handles, and
+// a worker's Welcome.
 func (s *Sessions) readClock(ctx context.Context) {
+	limited, cancel := context.WithTimeout(ctx, clockReadLimit)
+	defer cancel()
 	sent := s.steady()
-	at, err := s.clock.Read(ctx)
+	at, err := s.clock.Read(limited)
 	got := s.steady()
 	if err != nil {
 		if ctx.Err() == nil {

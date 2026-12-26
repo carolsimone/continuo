@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
@@ -16,6 +17,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -340,6 +342,37 @@ func TestNow_AFailedReadKeepsTheLeaseAndTheLastReading(t *testing.T) {
 
 	assert.Equal(t, repo.dbNow.Add(domain.LeaseDuration), repo.row(acme).validUntil, "the lease is renewed")
 	assert.Equal(t, theDatabasesTime.Add(7*time.Second), s.Now())
+}
+
+// stalledClock is a DatabaseClock whose reads last until their context ends, as
+// on a connection to the database that hangs.
+type stalledClock struct{}
+
+func (stalledClock) Read(ctx context.Context) (time.Time, error) {
+	<-ctx.Done()
+	return time.Time{}, ctx.Err()
+}
+
+// A read of the database's clock that hangs holds up neither the renewals,
+// which keep every lease this instance holds, nor a worker's Welcome.
+func TestRun_AStalledClockReadHoldsUpNoRenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo := newLeases()
+		s := workerconn.NewSessions(repo, stalledClock{}, domain.NewJudge("", 1), "ec-1", quiet())
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { _ = s.Run(ctx); close(done) }()
+		defer func() { cancel(); <-done }()
+
+		opening := time.Now()
+		_, _, err := s.Open(ctx, acme, helloOf(acme), "")
+		require.NoError(t, err)
+		assert.Less(t, time.Since(opening), 5*time.Second, "the worker waits for its Welcome")
+		time.Sleep(3*workerprotocol.HeartbeatInterval + time.Second)
+		synctest.Wait()
+
+		assert.GreaterOrEqual(t, repo.renewalCount(), 4, "one at the start and one each heartbeat interval")
+	})
 }
 
 // Before the first read, the clock is the local one.

@@ -323,7 +323,7 @@ Every message holds its whole meaning in its own fields: a refusal is a `Refusal
   `Sessions` keeps how far the database's clock is ahead of the local one, and reads the database's time (`SELECT clock_timestamp()`, `ports.DatabaseClock`) right after it took a lease and right after each renewal, in a statement of its own that writes nothing.
   So neither the commit of the lease nor a wait for the worker's row counts as clock offset.
   It takes the time read for the middle of its local times before and after the read, and keeps its surest reading (`pkg/clockoffset`, as the worker does), so a read that waited, as for a free database connection, does not move the clock.
-  A failed read is logged and changes nothing: the lease is held, and the next renewal, at most 15 seconds later, reads again; before the first read the local clock stands in for the database's.
+  A read that fails, or lasts longer than one second, is logged and changes nothing: the lease is held, and the next renewal, at most 15 seconds later, reads again; before the first read the local clock stands in for the database's.
   When the stream ends, for whatever reason, the lease is released.
 - **Certificate renewal.**
   A worker sends a certificate request on the control stream before its certificate expires.
