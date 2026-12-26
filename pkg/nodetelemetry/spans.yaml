@@ -14,13 +14,13 @@
 #            stored how the attempt ended. It gets spans only: no events and no
 #            metrics. The export never holds an attempt up: when its queue is
 #            full, the worker drops spans and counts them.
+#            docs/node-telemetry-export.md says how to turn it on.
 #   worker   The worker's telemetry port, inside the tenant's cluster. The
 #            telemetry process sends to it from the attempt's pod, where mask,
 #            continuo's program that runs the node's command, starts it. It
 #            sends at most once a second while the attempt runs, and once at the
 #            end.
 #
-# docs/features.md lists the export from the version that has it, and
 # docs/arch/04-component-ownership.md ("Node Telemetry Convention") says which
 # components send and receive node telemetry.
 #
@@ -77,7 +77,10 @@
 # The worker gets times on the clock of the pod's machine, and the tenant gets
 # them on the clock of the worker. When continuo did not see a moment itself, it
 # takes the time Kubernetes keeps, in whole seconds. When two clocks disagree so
-# much that a stage would end before it starts, the stage has no length.
+# much that a stage would end before it starts, the stage has no length. A moment
+# nobody saw counts as the next one that is known, so the stage before it is as much
+# longer, and the stage after it has no length. On continuo's own pages both stages
+# are then `unknown`.
 #
 # A query's OpenTelemetry span kind is CLIENT, every other span's is INTERNAL.
 spans:

@@ -97,6 +97,7 @@ Each value the chart `continuo` also has means the same there; [its values refer
 | `worker.paused` | The pause switch, `false` by default. |
 | `worker.proxy.httpsProxy` / `worker.proxy.noProxy` | The forward proxy of the worker's connection (`HTTPS_PROXY`, `NO_PROXY`). |
 | `worker.logBucket.bucket` / `prefix` / `endpointUrl` / `region` / `existingSecret` | Your bucket for every full log. `bucket` is required. |
+| `worker.nodeTelemetryExport.endpoint` / `worker.nodeTelemetryExport.headersSecret` | Where the worker sends the spans of each ended attempt, off by default, and your Secret with the headers it sends them with ([node-telemetry-export.md](../../docs/node-telemetry-export.md)). |
 | `worker.jobServiceAccount.name` / `annotations` / `imagePullSecrets` | The Job ServiceAccount, `continuo-job` by default (the chart `continuo`'s `execution.jobServiceAccount`). |
 | `worker.jobTTLMinutes` | How long a finished Job stays once its exit record is stored, 30 minutes by default (the chart `continuo`'s `execution.jobTTLMinutes`). |
 | `networkPolicy.enabled` / `networkPolicy.jobs.destinations` / `networkPolicy.jobs.apiServerAddresses` | The Job network policy. While it is on, `destinations` must name the warehouse. |

@@ -27,8 +27,9 @@ type Jobs interface {
 	// that carries the recipe's labels and was made for attempt was created
 	// by an earlier Run of the attempt and is adopted (adopted is true,
 	// createdAt its own creation); one that carries other labels, or was made
-	// for another attempt, is ErrNameTaken.
-	Create(ctx context.Context, attempt string, intent uint64, r recipe.Recipe) (createdAt time.Time, adopted bool, err error)
+	// for another attempt, is ErrNameTaken. task names the attempt of a task the
+	// Job runs, which Create notes on the Job, nil when it runs none.
+	Create(ctx context.Context, attempt string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (createdAt time.Time, adopted bool, err error)
 	// Adopt adopts for attempt the Job job describes, which the worker did not
 	// create: a Job of job's name that carries no worker label, every label
 	// job names and an active deadline. It notes on the Job the worker's
@@ -86,6 +87,9 @@ type HeldJob struct {
 	// Run is the attempt's run, as the Job's run-id label names it
 	// (recipe.RunLabel); empty when the Job carries none.
 	Run string
+	// Task names the attempt of a task the Job runs, nil when it runs none and for
+	// a Job the worker adopted.
+	Task *protocol.TaskAttempt
 	// Intent is the intent the worker holds the Job for: the Run it created it
 	// for, or the Claim it adopted it for.
 	Intent           uint64

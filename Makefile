@@ -669,7 +669,7 @@ test-topology:
 # over the example alert rules of deploy/OBSERVABILITY.md and the unit tests in
 # scripts/example-alert-rules/ (WorkerOffline fires after 2 minutes, not before).
 #
-# The tests cover the two Go modules no other test target reaches: pkg (the
+# The tests cover the Go modules no other test target reaches: pkg (the
 # cross-cutting static guards, among them pkg/deploycheck's TestNoRetiredNames,
 # which fails on a name retired-names.yaml lists in any tracked file, and
 # TestOneSentencePerLine, which fails on a line that starts a second sentence
@@ -680,9 +680,10 @@ test-topology:
 # Markdown or YAML file or a Makefile that no test file declares) and
 # tests/e2e/stub-llm (the canned model the remediation e2e scenarios read as
 # an LLM's answers, whose tests run against the real contract fixtures on
-# disk), and tests/e2e/worker-proxy (the forward proxy between the worker in
-# kind and execution-controller). GOWORK=off because both sit under
-# a go.work member but are modules of their own. pkg/lifecycle also runs a second
+# disk), tests/e2e/stub-otlp (the receiver of the spans the workers export) and
+# tests/e2e/worker-proxy (the forward proxy between the worker in kind and
+# execution-controller). GOWORK=off because the last three sit under a go.work
+# member but are modules of their own. pkg/lifecycle also runs a second
 # time under -race: its concurrency invariants (Go/Shutdown,
 # RegisterShutdownHandler/Shutdown racing on the shared handler slice) are only
 # checked by the race detector, not by a plain pass/fail test run.
@@ -765,6 +766,7 @@ guards:
 	cd pkg && go test ./...
 	cd pkg && go test -race ./lifecycle/...
 	cd tests/e2e/stub-llm && GOWORK=off go test ./...
+	cd tests/e2e/stub-otlp && GOWORK=off go test ./...
 	cd tests/e2e/worker-proxy && GOWORK=off go test ./...
 	diff agent-remediation/proto/remediation/v1/remediation.proto ui/proto/remediation/v1/remediation.proto
 	diff agent-chat/proto/agentchat/v1/agentchat.proto ui/proto/agentchat/v1/agentchat.proto

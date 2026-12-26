@@ -11,7 +11,7 @@ import (
 )
 
 // telemetryJSON is the JSON form of the node telemetry in a sealed record
-// (attempt.Record.Telemetry, NodeTelemetry and ClockOffset). A part that is
+// (attempt.Record.Telemetry, NodeTelemetry, ClockOffset and Runtime). A part that is
 // missing is left out, and every length of time is in microseconds.
 type telemetryJSON struct {
 	JobCreatedAt           time.Time    `json:"job_created_at,omitzero"`
@@ -22,6 +22,7 @@ type telemetryJSON struct {
 	CodeStartedAt          time.Time    `json:"code_started_at,omitzero"`
 	RuntimeExitedAt        time.Time    `json:"runtime_exited_at,omitzero"`
 	ClockOffset            *int64       `json:"clock_offset_us,omitempty"`
+	Runtime                string       `json:"runtime,omitempty"`
 	CPUTime                *int64       `json:"cpu_time_us,omitempty"`
 	MemoryPeak             *int64       `json:"memory_peak_bytes,omitempty"`
 	RuntimeStart           *int64       `json:"runtime_start_us,omitempty"`
@@ -35,6 +36,7 @@ func telemetryToJSON(r attempt.Record) telemetryJSON {
 	t, n := r.Telemetry, r.NodeTelemetry
 	out := telemetryJSON{JobCreatedAt: t.JobCreatedAt.UTC(), PodHasMachineAt: t.PodHasMachineAt.UTC(), PodName: t.PodName, MachineName: t.MachineName,
 		MainContainerStartedAt: t.MainContainerStartedAt.UTC(), CodeStartedAt: t.CodeStartedAt.UTC(), RuntimeExitedAt: t.RuntimeExitedAt.UTC(),
+		Runtime: string(r.Runtime),
 		CPUTime: microseconds(n.CPUTime), MemoryPeak: n.MemoryPeakBytes,
 		RuntimeStart: microseconds(n.RuntimeStart), WarehouseTime: microseconds(n.WarehouseTime), RuntimeWork: microseconds(n.RuntimeWork)}
 	if r.ClockOffset.Known {
@@ -53,6 +55,7 @@ func telemetryToJSON(r attempt.Record) telemetryJSON {
 func (t telemetryJSON) addTo(r *attempt.Record) {
 	r.Telemetry = attempt.Telemetry{JobCreatedAt: t.JobCreatedAt, PodHasMachineAt: t.PodHasMachineAt, PodName: t.PodName, MachineName: t.MachineName,
 		MainContainerStartedAt: t.MainContainerStartedAt, CodeStartedAt: t.CodeStartedAt, RuntimeExitedAt: t.RuntimeExitedAt}
+	r.Runtime = pkgmodel.NodeRuntime(t.Runtime)
 	if offset := fromMicroseconds(t.ClockOffset); offset != nil {
 		r.ClockOffset = clock.Reading{Offset: *offset, Known: true}
 	}

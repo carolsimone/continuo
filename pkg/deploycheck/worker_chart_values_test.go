@@ -45,6 +45,7 @@ var workerChartSharedValues = map[string]string{
 	"worker.paused":                        "worker.paused",
 	"worker.proxy":                         "worker.proxy",
 	"worker.logBucket":                     "worker.logBucket",
+	"worker.nodeTelemetryExport":           "worker.nodeTelemetryExport",
 	"worker.registration.existingSecret":   "worker.registration.existingSecret",
 	"worker.jobServiceAccount":             "execution.jobServiceAccount",
 	"worker.jobTTLMinutes":                 "execution.jobTTLMinutes",

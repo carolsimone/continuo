@@ -154,6 +154,15 @@ func (t *Taken) Final(killedAtOnce bool) model.NodeTelemetry {
 	return t.soFar()
 }
 
+// Program is the runtime that ran the node, by the attempt's newest send, and empty
+// while no send told it.
+func (t *Taken) Program() model.NodeRuntime {
+	if t.runtime == nil {
+		return ""
+	}
+	return t.runtime.Program
+}
+
 // Live is what the attempt's node telemetry tells while its pod runs.
 func (t *Taken) Live() model.LiveNumbers {
 	out := model.LiveNumbers{Stage: t.stage(), SoFar: t.soFar()}

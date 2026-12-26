@@ -235,6 +235,8 @@ type Config struct {
 	// downward API's status.podIP), where the network policy check tries the
 	// worker's status port; read while JobNetworkPolicy is true.
 	PodIP string
+	// NodeTelemetryExport is where node telemetry export goes.
+	NodeTelemetryExport NodeTelemetryExport
 }
 
 // Load reads the configuration, recording missing and invalid values on v.
@@ -284,6 +286,7 @@ func Load(v *pkgconfig.Validator) Config {
 		LogPrefix:             logPrefix(v),
 		ValidationImage:       v.Require("VALIDATION_IMAGE"),
 		WarehouseEngine:       warehouseEngine(v),
+		NodeTelemetryExport:   nodeTelemetryExport(v),
 	}
 	cfg.JobNetworkPolicy, cfg.PodIP = jobNetworkPolicy(v)
 	cfg.KubeClientQPS, cfg.KubeClientBurst = kubeClientRateLimit(v)

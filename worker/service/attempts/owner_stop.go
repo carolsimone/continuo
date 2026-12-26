@@ -76,7 +76,7 @@ func (o *Owner) stopAttempts(ctx context.Context, log *slog.Logger, number uint6
 			recs = append(recs, attempt.Record{Attempt: att, Intent: number, Ending: pkgmodel.WorkerEndingUnknownAttempt, PlatformText: unknownText})
 		}
 		if len(recs) > 0 {
-			o.noJobs(recs)
+			o.noJobs(nil, recs)
 			return // Stored settles the intent once every record is stored.
 		}
 	} else if len(unknown) > 0 {

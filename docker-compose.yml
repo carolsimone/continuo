@@ -739,11 +739,18 @@ services:
       - AWS_DEFAULT_REGION=us-east-1
       - AWS_ACCESS_KEY_ID=minioadmin
       - AWS_SECRET_ACCESS_KEY=minioadmin
+      # Node telemetry export: the address the worker sends each attempt's
+      # spans to, empty by default: the export is off. The stack's own receiver
+      # is http://stub-otlp:9300. With an address set, the worker sends the
+      # header of tests/e2e/telemetry-headers with them, as the e2e workers do.
+      - WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT=${WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT:-}
+      - WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR=${WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT:+/etc/continuo/node-telemetry-headers}
     volumes:
       - ./worker:/app/worker
       - ./pkg:/app/pkg
       - ./go.work:/app/go.work
       - ./kubeconfig:/app/kubeconfig
+      - ./tests/e2e/telemetry-headers:/etc/continuo/node-telemetry-headers:ro
     networks:
       - default
       - kind
@@ -807,6 +814,21 @@ services:
       - ./tests/e2e/fixtures/py-remediation-repo:/fixtures/repo:ro
     ports:
       - "9200:9200"
+    networks:
+      - default
+
+  # The receiver of node telemetry export (tests/e2e/stub-otlp): each worker
+  # sends the spans of its attempts here, as a tenant's worker sends them to the
+  # tenant's own system, and the e2e tests read them back at
+  # http://stub-otlp:9300/received. The workers run in the kind cluster, so the
+  # port is published on the docker bridge's gateway (DOCKER_BRIDGE_IP), where a
+  # pod in kind reaches it, and on no other interface of the host.
+  stub-otlp:
+    build:
+      context: ./tests/e2e/stub-otlp
+    container_name: stub-otlp
+    ports:
+      - "${DOCKER_BRIDGE_IP:-172.17.0.1}:9300:9300"
     networks:
       - default
 

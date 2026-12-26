@@ -33,6 +33,7 @@ updates:
       - /tests/e2e
       - /tests/e2e/stub-github
       - /tests/e2e/stub-llm
+      - /tests/e2e/stub-otlp
       - /tests/e2e/worker-proxy
     schedule:
       interval: weekly

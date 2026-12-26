@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Removes what tests/e2e/deploy-worker.sh and the e2e suite leave in the kind
 # cluster: the worker, its RBAC and the Secrets of the worker connection, the
-# Secret the Job pods read their S3 keys from, the e2e schedule's Jobs and the
-# ResourceQuota a killed test run can leave behind, the workers' admission
-# policies, and the namespace of the suite's second tenant with its worker
-# and everything in it.
+# Secret the Job pods read their S3 keys from, the Secret of the headers the
+# worker exports its spans with, the e2e schedule's Jobs and the ResourceQuota a
+# killed test run can leave behind, the workers' admission policies, and the
+# namespace of the suite's second tenant with its worker and everything in it.
 # execution-controller and the worker's forward proxy run in docker-compose
 # and are left running.
 set -euo pipefail
@@ -26,6 +26,10 @@ kubectl delete secret execution-controller-worker-pki worker-registration worker
 # Delete the Secret the Job pods read their S3 keys from
 log_info "Deleting the Job S3 Secret..."
 kubectl delete secret continuo-job-s3 -n default --ignore-not-found=true
+
+# Delete the Secret of the headers the worker exports its spans with
+log_info "Deleting the Secret of the export's headers..."
+kubectl delete secret worker-telemetry-headers -n default --ignore-not-found=true
 
 # Delete any test jobs (cleanup test data)
 log_info "Deleting test jobs..."

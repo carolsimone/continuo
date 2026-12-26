@@ -43,7 +43,13 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   never the SQL. It reads the queries from a file the node's runtime writes
   into a folder of the pod: dbt's debug log, which does hold the SQL, or the
   spans of the Python runtime. That folder is on the machine's disk, nothing
-  copies it, and it is gone with the pod.
+  copies it, and it is gone with the pod. With node telemetry export
+  (`worker.nodeTelemetryExport`, off by default) the worker also sends these
+  numbers, with the names of the node, the run, the pod and the machine, to the
+  one address you set. It follows no redirect. The headers it sends, which can
+  hold a key, come from a Secret mounted in its pod, so it needs no Kubernetes
+  permission for them, and no log or error message holds their values
+  ([node-telemetry-export.md](../docs/node-telemetry-export.md)).
 - **Default-deny NetworkPolicies** (`networkPolicy.enabled: true` by
   default) with allow rules derived from the real component graph. On
   policy-enforcing CNIs these are load-bearing — the CI install test

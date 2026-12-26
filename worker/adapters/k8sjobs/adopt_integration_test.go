@@ -64,7 +64,7 @@ func TestAnAdoptedJobIsKeptAsLongAsAJobTheWorkerCreated(t *testing.T) {
 	labels := map[string]string{"app": "dbt-job", "task-id": "t-1", "attempt": "1"}
 	c.HoldEarlier(t, "job-e", labels, 75*time.Minute)
 	own := readGoldenRecipe(t, "dbt-run")
-	_, _, err := f.jobs.Create(ctx, "a-2", 1, own)
+	_, _, err := f.jobs.Create(ctx, "a-2", 1, own, nil)
 	require.NoError(t, err)
 
 	_, adopted, err := f.jobs.Adopt(ctx, "a-1", 7, protocol.AdoptableJob{Name: "job-e", Labels: labels})

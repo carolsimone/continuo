@@ -130,5 +130,12 @@ func (o *Owner) tell(h *held, intent, doneUpTo uint64) {
 }
 
 // sealedOn is the exit record the Job j holds, to be sent until
-// execution-controller stored it.
-func sealedOn(j ports.HeldJob) *unstored { return &unstored{record: *j.Sealed, job: j.Name} }
+// execution-controller stored it. One it stored before was handed to node telemetry
+// export then.
+func sealedOn(j ports.HeldJob) *unstored {
+	u := &unstored{record: *j.Sealed, job: j.Name}
+	if j.StoredAt == nil {
+		u.task = j.Task
+	}
+	return u
+}

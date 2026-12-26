@@ -50,7 +50,7 @@ func measured() attempt.Record {
 				{Position: 2, Kind: "SHOW", Table: "\"odd\" <schema>.t\u00e4ble\x00", SentAfter: time.Second, Time: 750 * time.Millisecond, Rows: new(int64(0)), Failed: true},
 				{Position: 3, Kind: "INSERT", Table: "analytics.orders", SentAfter: 2 * time.Second, Time: 5 * time.Second, Rows: new(int64(1200)), Failed: true, BeforeCodeStart: true},
 			}},
-		ClockOffset: clock.Reading{Offset: -1234567 * time.Microsecond, Known: true}}.Sealed()
+		ClockOffset: clock.Reading{Offset: -1234567 * time.Microsecond, Known: true}, Runtime: pkgmodel.NodeRuntimePython}.Sealed()
 }
 
 // What the worker seals on the Job is what it reads back after a restart: it
@@ -59,7 +59,7 @@ func TestTheNodeTelemetryOfASealedRecordSurvivesARestart(t *testing.T) {
 	missing := measured()
 	missing.NodeTelemetry = pkgmodel.NodeTelemetry{MemoryPeakBytes: new(int64(0))}
 	missing.Telemetry = attempt.Telemetry{JobCreatedAt: missing.Telemetry.JobCreatedAt}
-	missing.ClockOffset = clock.Reading{Known: true}
+	missing.ClockOffset, missing.Runtime = clock.Reading{Known: true}, ""
 	noQueries := measured()
 	noQueries.NodeTelemetry.QueryTotals, noQueries.NodeTelemetry.Queries = nil, nil
 	for name, rec := range map[string]attempt.Record{
@@ -109,7 +109,7 @@ func TestATelemetryPartThatCannotBeReadCostsTheRecordNothingElse(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(note), &parts))
 	require.Contains(t, parts, "telemetry")
 	want := measured()
-	want.Telemetry, want.NodeTelemetry, want.ClockOffset = attempt.Telemetry{}, pkgmodel.NodeTelemetry{}, clock.Reading{}
+	want.Telemetry, want.NodeTelemetry, want.ClockOffset, want.Runtime = attempt.Telemetry{}, pkgmodel.NodeTelemetry{}, clock.Reading{}, ""
 	for name, broken := range map[string]string{
 		"no object":                  `"none"`,
 		"a time that is none":        `{"code_started_at": "yesterday"}`,

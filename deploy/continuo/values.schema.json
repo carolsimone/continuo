@@ -751,6 +751,20 @@
             "noProxy": {"type": "string", "description": "NO_PROXY: the hosts, domains, addresses and CIDR ranges the worker reaches directly, comma-separated."}
           }
         },
+        "nodeTelemetryExport": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Node telemetry export: where the worker sends the OpenTelemetry spans of each attempt. Off while endpoint is empty.",
+          "properties": {
+            "endpoint": {
+              "type": "string",
+              "pattern": "^(https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/[A-Za-z0-9._~+@:=,/-]*)?)?$",
+              "not": {"pattern": "/v1/traces/*$"},
+              "description": "The base address of your OpenTelemetry receiver, http:// or https://, without /v1/traces, which the worker adds, and without a user name, password or query (WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT). Empty: nothing is sent."
+            },
+            "headersSecret": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "description": "A Secret of your own in the release's namespace, whose every key is the name of a header each request has, such as an API key's; empty: no header. Set it with endpoint."}
+          }
+        },
         "logBucket": {
           "type": "object",
           "additionalProperties": false,

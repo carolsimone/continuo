@@ -40,6 +40,7 @@ port, its ServiceAccount, Role and RoleBinding. */}}
 {{- include "continuo.worker.jobImagesPinned" . }}
 {{- include "continuo.worker.assertSecretRolesNameEachEnvOnce" . }}
 {{- $w := .Values.worker | default dict }}
+{{- $export := include "continuo.worker.nodeTelemetryExport" . | fromJson }}
 {{- /* The keys of the bucket the chart names as files, when the worker
        signs into it (worker.logBucket.bucket empty) and the chart delivers
        credentials as files. */}}
@@ -242,6 +243,17 @@ spec:
               value: {{ .noProxy | quote }}
             {{- end }}
             {{- end }}
+            {{- if $export.endpoint }}
+            # Node telemetry export (worker.nodeTelemetryExport): the address the
+            # worker sends the spans of each attempt to, and the folder with the
+            # headers of each request.
+            - name: WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT
+              value: {{ $export.endpoint | quote }}
+            {{- end }}
+            {{- if $export.headersSecret }}
+            - name: WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR
+              value: /etc/continuo/node-telemetry-headers
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ include "continuo.worker.httpPort" . }}
@@ -276,6 +288,11 @@ spec:
               mountPath: /tmp
             - name: worker-files
               mountPath: /worker-files
+            {{- if $export.headersSecret }}
+            - name: node-telemetry-headers
+              mountPath: /etc/continuo/node-telemetry-headers
+              readOnly: true
+            {{- end }}
             {{- if $projection }}
             - name: continuo-credentials
               mountPath: {{ include "continuo.credentialDir" . }}
@@ -287,6 +304,14 @@ spec:
         - name: worker-files
           emptyDir:
             sizeLimit: {{ include "continuo.worker.fileDiskSizeLimit" . }}
+        {{- if $export.headersSecret }}
+        # The headers of node telemetry export, one file each. The kubelet mounts
+        # the Secret, so the worker's Role does not name it, and writes a changed
+        # value into the folder.
+        - name: node-telemetry-headers
+          secret:
+            secretName: {{ $export.headersSecret | quote }}
+        {{- end }}
         {{- if $projection }}
         # The keys of the bucket the chart names, as files.
         - name: continuo-credentials

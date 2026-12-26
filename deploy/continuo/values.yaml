@@ -929,6 +929,27 @@ worker:
     # the worker reaches without the proxy, comma-separated. The worker always
     # reaches its own cluster's Kubernetes API directly.
     noProxy: ""
+  # Node telemetry export: the worker sends what it learned of each attempt to
+  # your own monitoring tool, as OpenTelemetry spans over HTTP, once continuo
+  # stored how the attempt ended. docs/node-telemetry-export.md says what it
+  # sends and how to set it up. Nothing is sent while endpoint is empty. A
+  # receiver that is slow or away delays no attempt: the spans that find no room
+  # in the worker's queue are dropped and counted.
+  nodeTelemetryExport:
+    # The base address of the receiver, such as http://otel-collector:4318 or
+    # https://otlp.example.com/otlp (WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT). The
+    # worker adds /v1/traces, so leave it out. It takes no user name, password or
+    # query: what is secret goes in headersSecret. An https address is reached
+    # through proxy.httpsProxy unless proxy.noProxy names it.
+    endpoint: ""
+    # A Secret of yours in the release's namespace, whose every key is the name of
+    # a header each request has and its value the header's, such as DD-API-KEY. It
+    # is mounted in the worker's pod
+    # (WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR), so the worker needs no
+    # permission to read it, and a changed value is used within minutes, with no
+    # restart. The pod does not start while the Secret is missing, and the worker
+    # stops at start-up when it holds no header it can send. Empty: no header.
+    headersSecret: ""
   # The customer's bucket: the worker writes the full log of every container
   # its Jobs run there, already masked, as the container prints it, and reads
   # a log from there when someone opens one continuo keeps no copy of (a
