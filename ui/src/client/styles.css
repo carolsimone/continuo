@@ -2211,6 +2211,10 @@ a.release-author:hover { text-decoration: underline; }
 }
 .stages-card__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .stages-card__head .systems-legend { margin-left: auto; }
+/* The median leaves no room beside it for the longest legend, "Python (no breakdown yet)"
+   among its names. The legend gets longer while an attempt runs, so there it always has a line
+   of its own, and moves nothing beneath it. */
+.stages-card--medians .systems-legend { flex-basis: 100%; margin-left: 0; }
 .stages-card__what, .stages-card__median { font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
 .stages-grid { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); column-gap: 12px; }
 .stages-card--medians .stages-grid { grid-template-columns: max-content max-content max-content minmax(0, 1fr); }

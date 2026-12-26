@@ -4,10 +4,10 @@ import { render, screen, fireEvent, waitFor, act, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
-import type { NodeDetailFrom, TaskAttempt } from '../../src/client/types';
+import type { AttemptTelemetry, NodeDetailFrom, TaskAttempt } from '../../src/client/types';
 import {
-  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, ended, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, IN_RUNTIME, LIVE_NUMBERS,
-  MEDIANS, NO_BREAKDOWN, telemetryOf,
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, current, ended, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START,
+  IN_RUNTIME, LIVE_NO_BREAKDOWN, LIVE_NUMBERS, MEDIANS, NO_BREAKDOWN, telemetryOf,
 } from './fixtures/attempt-telemetry';
 import { FakeSocket } from './fixtures/fake-socket';
 import { aQuery, DBT_QUERIES } from './fixtures/query-list';
@@ -2116,6 +2116,160 @@ describe('NodeDetailPage — history of a run still in flight', () => {
     expect(reads()).toBe(3);
     expect(screen.getByText('succeeded')).toBeInTheDocument();
     expect(screen.queryByText('running')).toBeNull();
+  });
+
+  // The live output comes over a socket and is told at once. The history is read.
+  describe('while the live output is ahead of it', () => {
+    beforeEach(() => {
+      FakeSocket.opened = [];
+      vi.stubGlobal('WebSocket', FakeSocket);
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    });
+
+    const seconds = (n: number) => act(async () => { await vi.advanceTimersByTimeAsync(n * 1000); });
+    const running = (telemetry: AttemptTelemetry) =>
+      mkRun({ task_status: 'running', attempts: [anAttempt({ status: 'running', telemetry })] });
+    const IN_CONTINUO_WAIT = telemetryOf([current('continuo_wait', 64)], 64);
+    const { queries: _, ...noBreakdown } = LIVE_NO_BREAKDOWN;
+    const told = { type: 'numbers', ...noBreakdown };
+
+    // The page, once it watches an attempt of which the history says what rows holds.
+    async function watching(rows: { current: ReturnType<typeof mkRun>[] }) {
+      const reads = serveHistory(rows);
+      const { container } = renderPage();
+      await screen.findByText('Live output');
+      const stage = () => container.querySelector('.live-attempt .stage-row--current .stage-row__name')?.textContent;
+      return { reads, stage, socket: FakeSocket.opened[0] };
+    }
+
+    it('reads it at once when the pod tells its first numbers, and shows the runtime', async () => {
+      const rows = { current: [running(IN_CONTINUO_WAIT)] };
+      const { reads, stage, socket } = await watching(rows);
+      expect(stage()).toBe('continuo wait');
+      expect(reads()).toBe(1);
+
+      rows.current = [running(IN_RUNTIME)];
+      socket.deliver(told);
+      await seconds(0);
+      expect(reads()).toBe(2);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+    });
+
+    it('reads it at once when it does not hold the attempt yet', async () => {
+      const rows = { current: [mkRun({ task_status: 'pending', attempts: [] })] };
+      const { reads, stage, socket } = await watching(rows);
+      rows.current = [running(IN_RUNTIME)];
+      socket.deliver(told);
+      await seconds(0);
+      expect(reads()).toBe(2);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+    });
+
+    it('reads it again every second until it has caught up, and then every 5 seconds', async () => {
+      const rows = { current: [running(IN_CONTINUO_WAIT)] };
+      const { reads, stage, socket } = await watching(rows);
+      socket.deliver(told);
+      await seconds(0);
+      expect(reads()).toBe(2);
+      expect(stage()).toBe('continuo wait');
+
+      rows.current = [running(IN_RUNTIME)];
+      await seconds(1);
+      expect(reads()).toBe(3);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+
+      socket.deliver(told);
+      await seconds(4);
+      expect(reads()).toBe(3);
+      await seconds(1);
+      expect(reads()).toBe(4);
+      await seconds(10);
+      expect(reads()).toBe(6);
+    });
+
+    it('reads it at once when the pod tells that the runtime exited', async () => {
+      const rows = { current: [running(IN_RUNTIME)] };
+      const { reads, stage, socket } = await watching(rows);
+      socket.deliver(told);
+      await seconds(0);
+      expect(reads()).toBe(1);
+
+      rows.current = [running(IN_CONTINUO_END)];
+      socket.deliver({ ...told, stage: 'continuo_end' });
+      await seconds(0);
+      expect(reads()).toBe(2);
+      expect(stage()).toBe('continuo end');
+    });
+
+    it('reads it at once when the attempt has ended, and the card goes away', async () => {
+      const rows = { current: [running(IN_RUNTIME)] };
+      const { reads, stage, socket } = await watching(rows);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+
+      rows.current = [mkRun({ attempts: [anAttempt({ telemetry: EVERY_STAGE_KNOWN })] })];
+      socket.deliver({ type: 'ended', status: 'succeeded' });
+      await seconds(0);
+      expect(reads()).toBe(2);
+      expect(screen.queryByText('Live output')).toBeNull();
+      expect(screen.getByText('succeeded')).toBeInTheDocument();
+    });
+
+    it('reads it every 5 seconds again when it has not caught up after 10 seconds, until the pod tells more', async () => {
+      const rows = { current: [running(IN_CONTINUO_WAIT)] };
+      const { reads, stage, socket } = await watching(rows);
+      socket.deliver(told);
+      await seconds(10);
+      const readsInTime = reads();
+      expect(readsInTime).toBe(12);
+      await seconds(4);
+      socket.deliver(told);
+      expect(reads()).toBe(readsInTime);
+      await seconds(6);
+      expect(reads()).toBe(readsInTime + 2);
+
+      socket.deliver({ ...told, stage: 'continuo_end' });
+      await seconds(0);
+      expect(reads()).toBe(readsInTime + 3);
+      rows.current = [running(IN_CONTINUO_END)];
+      await seconds(1);
+      expect(reads()).toBe(readsInTime + 4);
+      expect(stage()).toBe('continuo end');
+    });
+
+    it('starts no read before the one under way has its answer, and shows a slow answer', async () => {
+      const rows = { current: [running(IN_CONTINUO_WAIT)] };
+      const { stage, socket } = await watching(rows);
+      const answers: ReturnType<typeof deferred>[] = [];
+      mockFetch.mockImplementation(() => {
+        answers.push(deferred());
+        return answers.at(-1)!.promise;
+      });
+
+      socket.deliver(told);
+      await seconds(3);
+      expect(answers).toHaveLength(1);
+
+      answers[0].resolve(await jsonResp({ tasks: [running(IN_RUNTIME)] }));
+      await seconds(0);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+    });
+
+    it('gives a read up that has had no answer for 10 seconds, and reads again', async () => {
+      const rows = { current: [running(IN_CONTINUO_WAIT)] };
+      const { stage, socket } = await watching(rows);
+      const signals: AbortSignal[] = [];
+      mockFetch.mockImplementation((_: RequestInfo | URL, { signal }: RequestInit) => {
+        signals.push(signal!);
+        return signals.length === 1 ? new Promise(() => {}) : jsonResp({ tasks: [running(IN_RUNTIME)] });
+      });
+
+      socket.deliver(told);
+      await seconds(9);
+      expect(signals.map(s => s.aborted)).toEqual([false]);
+      await seconds(1);
+      expect(signals.map(s => s.aborted)).toEqual([true, false]);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+    });
   });
 });
 

@@ -47,29 +47,32 @@ function ContainerBlock({ c, version }: { c: ContainerOutput; version: number })
   );
 }
 
-// AttemptNumbers is what the pod of an attempt told last, with the attempt it is of.
-export interface AttemptNumbers {
+// LiveAttempt is what the live output of an attempt told last: the numbers of its pod, null
+// until the pod told any, and whether the attempt has ended.
+export interface LiveAttempt {
   taskId: string;
   attempt: number;
-  numbers: LiveTelemetry;
+  numbers: LiveTelemetry | null;
+  hasEnded: boolean;
 }
 
 // LiveOutputPanel shows a running attempt's output as its containers print
 // it, with the attempt's progress: when the worker accepted it, each
 // container's start and end, whether the worker's connection is down, and
-// how the attempt ended. It gives the attempt's live numbers, which come with
-// the output, to onNumbers.
-export default function LiveOutputPanel({ taskId, attempt, onNumbers }: {
+// how the attempt ended. It gives that end and the attempt's live numbers, which
+// come with the output, to onLive.
+export default function LiveOutputPanel({ taskId, attempt, onLive }: {
   taskId: string;
   attempt: number;
-  onNumbers?: (numbers: AttemptNumbers) => void;
+  onLive?: (live: LiveAttempt) => void;
 }) {
   const { output, state, version } = useAttemptOutput(taskId, attempt);
   const conn = output.connection;
   const { numbers } = output;
+  const hasEnded = output.ended !== null;
   useEffect(() => {
-    if (numbers) onNumbers?.({ taskId, attempt, numbers });
-  }, [taskId, attempt, numbers, onNumbers]);
+    if (numbers || hasEnded) onLive?.({ taskId, attempt, numbers, hasEnded });
+  }, [taskId, attempt, numbers, hasEnded, onLive]);
   return (
     <div className="live-output" aria-label="Live output">
       <div className="live-output__head">
