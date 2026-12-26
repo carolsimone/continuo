@@ -2045,7 +2045,8 @@ describe('NodeDetailPage — history of a run still in flight', () => {
 
   // Answers every read with the history `rows` holds at that moment, and
   // counts the history reads.
-  function serveHistory(rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean; httpStatus?: number }) {
+  type ServedHistory = { current: ReturnType<typeof mkRun>[]; fail?: boolean; httpStatus?: number };
+  function serveHistory(rows: ServedHistory) {
     let reads = 0;
     mockFetch.mockImplementation((input: RequestInfo | URL) => {
       if (String(input).includes('/runs?')) {
@@ -2094,7 +2095,7 @@ describe('NodeDetailPage — history of a run still in flight', () => {
 
   it('keeps the rows it holds when a poll fails', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean } = { current: [mkRun({ task_status: 'running' })] };
+    const rows: ServedHistory = { current: [mkRun({ task_status: 'running' })] };
     serveHistory(rows);
     renderPage();
     await screen.findByText('running');
@@ -2131,7 +2132,7 @@ describe('NodeDetailPage — history of a run still in flight', () => {
 
   it('keeps the rows it holds, and reads on, when the read after a started run fails', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean } = { current: [mkRun({ task_status: 'running' })] };
+    const rows: ServedHistory = { current: [mkRun({ task_status: 'running' })] };
     const reads = serveHistory(rows);
     renderPage();
     await screen.findByText('running');
@@ -2150,7 +2151,7 @@ describe('NodeDetailPage — history of a run still in flight', () => {
 
   it('shows no rows of another operation when the history of the chosen one cannot be read, and reads it again', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean } = { current: [mkRun({})] };
+    const rows: ServedHistory = { current: [mkRun({})] };
     const reads = serveHistory(rows);
     renderPage();
     await screen.findByText('succeeded');
@@ -2169,7 +2170,7 @@ describe('NodeDetailPage — history of a run still in flight', () => {
 
   it('shows a run started from the page when the read after its start fails', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean } = { current: [mkRun({})] };
+    const rows: ServedHistory = { current: [mkRun({})] };
     const reads = serveHistory(rows);
     renderPage();
     await screen.findByText('succeeded');
@@ -2194,6 +2195,24 @@ describe('NodeDetailPage — history of a run still in flight', () => {
       return answers.at(-1)!.promise;
     });
     renderPage();
+    for (let i = 0; i < 4; i++) await nextPoll();
+    expect(answers).toHaveLength(1);
+    answers[0].resolve(await jsonResp({ tasks: [mkRun({})] }));
+    expect(await screen.findByText('succeeded')).toBeInTheDocument();
+  });
+
+  it('waits for a slow first answer of an operation, also after the read of another one failed', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const answers: ReturnType<typeof deferred>[] = [];
+    mockFetch.mockImplementation((input: RequestInfo | URL) => {
+      if (!String(input).includes('/runs?')) return jsonResp({});
+      if (String(input).includes('operation=run')) return Promise.reject(new Error('no answer'));
+      answers.push(deferred());
+      return answers.at(-1)!.promise;
+    });
+    renderPage();
+    await flush();
+    fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'test' } });
     for (let i = 0; i < 4; i++) await nextPoll();
     expect(answers).toHaveLength(1);
     answers[0].resolve(await jsonResp({ tasks: [mkRun({})] }));
