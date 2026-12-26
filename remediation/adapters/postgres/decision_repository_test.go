@@ -4,101 +4,73 @@ package postgres
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
-	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	pkgdb "github.com/carolsimone/continuo/pkg/db"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
-	"github.com/carolsimone/continuo/pkg/testdeps/testcontainer"
-	"github.com/carolsimone/continuo/pkg/testmigrations"
+	"github.com/carolsimone/continuo/pkg/testdeps"
 	"github.com/carolsimone/continuo/remediation/domain/failure"
 	"github.com/carolsimone/continuo/remediation/domain/repository"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
-	_ "github.com/lib/pq"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// remediationMigrationDir resolves <repo>/db/migration/remediation/ from this
-// source file's location so the testcontainer schema stays in lock-step with
-// the production migration.
-func remediationMigrationDir() (string, error) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("runtime.Caller failed — cannot locate decision_repository_test.go")
-	}
-	// thisFile = <repo>/remediation/adapters/postgres/decision_repository_test.go
-	repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(thisFile))))
-	return filepath.Join(repoRoot, "db", "migration", "remediation"), nil
-}
+// testDBTimeout bounds opening the test database, and removing a test's rows.
+const testDBTimeout = 10 * time.Second
 
-// newTestDB boots a PostgreSQL testcontainer, applies the remediation
-// migration, and returns a ready *sqlx.DB. The container is terminated when
-// the test finishes via t.Cleanup.
+// newTestDB opens remediation's test database, the one of docker-compose.yml
+// that the POSTGRES_* settings name, on the schema the Flyway migrations built:
+// make test-go starts it and sets them. With no database the test is skipped,
+// or fails when REQUIRE_TEST_DEPS is set (pkg/testdeps).
 func newTestDB(t *testing.T) *sqlx.DB {
 	t.Helper()
-	ctx := context.Background()
-
-	req := testcontainers.ContainerRequest{
-		Image:        "postgres:16-alpine",
-		ExposedPorts: []string{"5432/tcp"},
-		Env: map[string]string{
-			"POSTGRES_USER":     "testuser",
-			"POSTGRES_PASSWORD": "testpass",
-			"POSTGRES_DB":       "testdb",
-		},
-		WaitingFor: wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).
-			WithStartupTimeout(60 * time.Second),
+	ctx, cancel := context.WithTimeout(context.Background(), testDBTimeout)
+	defer cancel()
+	v := &pkgconfig.Validator{}
+	cfg := pkgconfig.LoadPostgres(v)
+	if missing := v.Missing(); len(missing) > 0 {
+		testdeps.Unavailable(t, "%s not set; run `make test-go COMPONENT=remediation`", strings.Join(missing, ", "))
 	}
-
-	container, err := testcontainer.Start(ctx, req)
-	testcontainers.CleanupContainer(t, container)
-	require.NoError(t, err, "start postgres container")
-
-	host, err := container.Host(ctx)
-	require.NoError(t, err, "get container host")
-	port, err := container.MappedPort(ctx, "5432")
-	require.NoError(t, err, "get container port")
-
-	// Force IPv4 for macOS compatibility.
-	if host == "localhost" {
-		host = "127.0.0.1"
+	db, err := pkgdb.Open(ctx, cfg, pkgconfig.PoolConfig{MaxOpenConns: 2, MaxIdleConns: 2})
+	if err != nil {
+		testdeps.Unavailable(t, "remediation's test database: %v", err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
 
-	connStr := fmt.Sprintf(
-		"host=%s port=%s user=testuser password=testpass dbname=testdb sslmode=disable",
-		host, port.Port(),
-	)
-
-	var db *sqlx.DB
-	for i := 0; i < 10; i++ {
-		db, err = sqlx.Connect("postgres", connStr)
-		if err == nil {
-			break
-		}
-		t.Logf("connection attempt %d/10 failed, retrying...", i+1)
-		time.Sleep(500 * time.Millisecond)
-	}
-	require.NoError(t, err, "connect to postgres after retries")
-
-	dir, err := remediationMigrationDir()
-	require.NoError(t, err, "resolve remediation migration dir")
-	require.NoError(t, testmigrations.Apply(db.DB, dir), "apply remediation migrations")
-
+	var migrated bool
+	require.NoError(t, db.GetContext(ctx, &migrated, `SELECT to_regclass('classification_decision') IS NOT NULL`))
+	require.True(t, migrated, "classification_decision is missing; `make test-deps-up` applies the Flyway migrations")
 	return db
+}
+
+// newRelease returns the id of a release no other test writes, and removes the
+// decisions recorded for it when the test ends.
+func newRelease(t *testing.T, db *sqlx.DB) string {
+	t.Helper()
+	releaseID := "release-" + uuid.NewString()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), testDBTimeout)
+		defer cancel()
+		_, err := db.ExecContext(ctx, `DELETE FROM classification_decision WHERE release_id = $1`, releaseID)
+		assert.NoError(t, err, "delete the test's decisions")
+	})
+	return releaseID
 }
 
 func TestDecisionRepositoryUpsertIdempotent(t *testing.T) {
 	db := newTestDB(t)
+	releaseID := newRelease(t, db)
 	tx, err := db.Beginx()
 	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
 	repo := NewDecisionRepository(tx) // bound to the tx, matching the UnitOfWork
 	d := repository.ClassificationDecision{
-		Source: pkg_model.RemediationSourceValidation, ReleaseID: "r1", Round: 1, NodeID: "s.n",
+		Source: pkg_model.RemediationSourceValidation, ReleaseID: releaseID, Round: 1, NodeID: "s.n",
 		Category: failure.CategoryLogic, ErrorSignature: "sig",
 		Decision: failure.DecisionEmit, Reason: "logic:x", CreatedAt: time.Now().UTC(),
 	}
@@ -118,12 +90,14 @@ func TestDecisionRepositoryUpsertIdempotent(t *testing.T) {
 // earlier round's decision.
 func TestDecisionRepositoryUpsertScopedByRound(t *testing.T) {
 	db := newTestDB(t)
+	releaseID := newRelease(t, db)
 	tx, err := db.Beginx()
 	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
 	repo := NewDecisionRepository(tx)
 
 	base := repository.ClassificationDecision{
-		Source: pkg_model.RemediationSourceValidation, ReleaseID: "r1", NodeID: "s.n",
+		Source: pkg_model.RemediationSourceValidation, ReleaseID: releaseID, NodeID: "s.n",
 		Category: failure.CategoryLogic, ErrorSignature: "sig",
 		Decision: failure.DecisionEmit, Reason: "logic:x", CreatedAt: time.Now().UTC(),
 	}
