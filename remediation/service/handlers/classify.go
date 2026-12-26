@@ -42,7 +42,8 @@ func (d Deps) classifierMetrics() ports.ClassifierMetrics {
 // the evidence alone: its kind and the parser's detail travel on the
 // rejection. ev is a pointer because the compile path fills in FilePath from
 // the log text. The log and the result block's message may hold a zero byte, which
-// Postgres cannot store, so both are read with U+FFFD in place of it (pgtext).
+// Postgres cannot store. U+FFFD replaces each one (pgtext) as they are read, before
+// the failure line is cut to its cap, since U+FFFD takes three bytes.
 func classify(ctx context.Context, deps Deps, ev *failure.FailureEvidence) (failure.Classification, error) {
 	if ev.Source == model.RemediationSourceDuplicateTable {
 		return failure.ClassifyDuplicateTable(*ev), nil

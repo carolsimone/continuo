@@ -682,10 +682,9 @@ func TestHelloAndCheckResultsRecordTheVersionReadinessAndClockOffset(t *testing.
 	}, 5*time.Second, 20*time.Millisecond)
 }
 
-// A check's problem quotes what a container of its Job printed, which may hold a
-// zero byte, and Postgres stores none. The results are stored with � in its
-// place: those of Hello, so the worker takes its lease, and those it reports
-// after Welcome.
+// A check's problem may quote what a container of its Job printed, with a zero
+// byte in it, and Postgres stores none. The results are stored with � in its place:
+// those of Hello, so the worker takes its lease, and those it reports after Welcome.
 func TestACheckWhoseProblemHasAZeroByteIsStored(t *testing.T) {
 	h := start(t, "")
 	cert := h.register(t, "worker")

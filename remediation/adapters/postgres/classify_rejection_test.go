@@ -26,24 +26,24 @@ import (
 
 // A failing node's result block and its log may hold a zero byte, which Postgres
 // cannot store. The heal trigger is written to the outbox all the same, with � in
-// its place in the node's excerpt.
+// its place in the node's failure line.
 func TestARejectionWhoseFailureHoldsAZeroByteWritesItsHealTrigger(t *testing.T) {
 	db := newTestDB(t)
 	const logURI, resultURI = "s3://continuo/node/dbt.log", "s3://continuo/node/result.json"
 	for name, tc := range map[string]struct {
-		objects map[string]string // the stored objects, by URI
-		excerpt string
+		objects     map[string]string // the stored objects, by URI
+		failureLine string
 	}{
 		"in the message of the result block": {
 			objects: map[string]string{
 				logURI:    "a log that tells nothing",
 				resultURI: `{"schema_version":1,"status":"error","message":"syntax error at a\u0000b in C:\\u0000"}`,
 			},
-			excerpt: `syntax error at a�b in C:\u0000`,
+			failureLine: `syntax error at a�b in C:\u0000`,
 		},
 		"in the log of a node with no result block": {
-			objects: map[string]string{logURI: "Running with dbt\nDatabase Error: syntax error at a\x00b\n"},
-			excerpt: "Database Error: syntax error at a�b",
+			objects:     map[string]string{logURI: "Running with dbt\nDatabase Error: syntax error at a\x00b\n"},
+			failureLine: "Database Error: syntax error at a�b",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -80,7 +80,7 @@ func TestARejectionWhoseFailureHoldsAZeroByteWritesItsHealTrigger(t *testing.T) 
 			var trigger pkgevents.HealTriggered
 			require.NoError(t, json.Unmarshal(payload, &trigger))
 			require.Len(t, trigger.Nodes, 1)
-			assert.Equal(t, tc.excerpt, trigger.Nodes[0].ErrorExcerpt)
+			assert.Equal(t, tc.failureLine, trigger.Nodes[0].ErrorExcerpt)
 			assert.Equal(t, "logic:syntax_error", trigger.Nodes[0].Reason)
 		})
 	}

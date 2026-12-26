@@ -681,8 +681,8 @@ func (s *Server) report(ctx context.Context, log *slog.Logger, conn *workerconn.
 // checksFromProto reads c: its clock offset is unknown when the worker has
 // measured none, and a result's time is zero while its check has not run. A
 // result that names no check of the worker_check vocabulary, and a second
-// result of a check, are left out (OneResultPerCheck). A problem quotes what a
-// container printed, which may hold a zero byte Postgres cannot store, so it has
+// result of a check, are left out (OneResultPerCheck). A problem may
+// quote what a container printed, with a zero byte Postgres cannot store, so it has
 // U+FFFD in place of it (pgtext).
 func checksFromProto(c *workerv1.CheckResults) domain.CheckReport {
 	r := domain.CheckReport{Ready: c.GetReady(), FailedCheck: c.GetFailedCheck()}
