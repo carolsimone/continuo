@@ -28,10 +28,10 @@ export interface ChartRun {
 // RunBars draws the last runs of something: one bar per run, the oldest first, split by
 // system, all on one scale, with a dot for its status under it and, when a run has a length,
 // a line at it. A median is a line across the bars. Above the bars stand the numbers of the
-// run the pointer or the keyboard is on, or else of the newest one that has a bar. runs has
-// the newest run first, and at least one. label names the chart for a screen reader. A
-// focusable chart lets the keyboard reach each run, for a page that has the numbers nowhere
-// else. A tall one is the main thing on its page.
+// run the pointer or the keyboard is on, whichever moved last, or else of the newest run that
+// has a bar. runs has the newest run first, and at least one. label names the chart for a
+// screen reader. A focusable chart lets the keyboard reach each run, for a page that has the
+// numbers nowhere else. A tall one is the main thing on its page.
 export default function RunBars({ runs, label, median, focusable = false, tall = false }: {
   runs: ChartRun[];
   label: string;
@@ -80,7 +80,7 @@ export default function RunBars({ runs, label, median, focusable = false, tall =
                 className={`run-chart__place${id === shown.id ? ' run-chart__place--shown' : ''}`}
                 tabIndex={focusable ? 0 : undefined}
                 onPointerEnter={() => setPointed(id)}
-                onFocus={() => setFocused(id)}
+                onFocus={() => { setFocused(id); setPointed(null); }}
                 onBlur={() => setFocused(null)}
               >
                 {split

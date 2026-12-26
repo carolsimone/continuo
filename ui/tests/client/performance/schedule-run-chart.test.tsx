@@ -57,6 +57,22 @@ describe('ScheduleRunChart', () => {
     expect(words(container)).toBe(newest);
   });
 
+  it('shows the run the keyboard comes to while the pointer rests on another, and the one the pointer goes to next', () => {
+    const { container } = render(<ScheduleRunChart runs={[26, 25, 24].map(day => timedRun(day, 65_000))} />);
+    const [first, second, third] = places();
+    const isShown = (day: number) => expect(words(container)).toContain(atText(day));
+    fireEvent.pointerEnter(first);
+    fireEvent.focus(second);
+    isShown(25);
+    fireEvent.blur(second);
+    fireEvent.focus(third);
+    isShown(26);
+    fireEvent.pointerEnter(first);
+    isShown(24);
+    fireEvent.pointerLeave(screen.getByRole('list'));
+    isShown(26);
+  });
+
   it('has the length and the status of a run in which no node started, and no bar', () => {
     const { container } = render(<ScheduleRunChart runs={[
       timedRun(26, 2_000, { status: 'failed', node_time: null }), timedRun(25, 65_000),

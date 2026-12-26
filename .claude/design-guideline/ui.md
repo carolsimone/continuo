@@ -1972,7 +1972,8 @@ stay until those of a new choice are read, and a muted line beside the select sa
     before `run length` in the words above the bars.
   - It is the main thing on its page (`.run-chart--tall`): a plot 220px high, and up to
     80px for the place of a run.
-  - **Each run takes the focus**, since its numbers stand nowhere else on the tab.
+  - **Each run takes the focus**, since its numbers stand nowhere else on the tab. When
+    the pointer rests on one run and the keyboard goes to another, the last move counts.
 - **The numbers of one run have room for those of any run**, at each width of the
   chart, so the bars never move with the pointer.
 - **The table** (`NodeTimesTable`) has a row per node, the slowest first. The median of
