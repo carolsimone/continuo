@@ -29,7 +29,8 @@ type Container struct {
 	// StartedAt is when the container started running; nil until it has.
 	StartedAt *time.Time
 	// Terminated is true once the container exited; ExitCode, Reason,
-	// Message and FinishedAt then say how.
+	// Message and FinishedAt then say how. FinishedAt stays nil when
+	// Kubernetes gives no end time.
 	Terminated bool
 	ExitCode   int32
 	Reason     string

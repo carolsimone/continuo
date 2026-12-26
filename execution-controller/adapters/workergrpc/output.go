@@ -76,8 +76,11 @@ func (s *Server) Output(stream workerv1.WorkerConnection_OutputServer) error {
 			pieces = append(pieces, model.OutputPiece{Container: container, Kind: model.OutputPrinted, Offset: m.GetOffset(), Data: m.GetData()})
 		}
 		if e := m.GetEnd(); e != nil {
-			pieces = append(pieces, model.OutputPiece{Container: container, Kind: model.OutputEnded, At: e.GetFinishedAt().AsTime(),
-				ExitCode: e.GetExitCode(), Reason: e.GetReason()})
+			ended := model.OutputPiece{Container: container, Kind: model.OutputEnded, ExitCode: e.GetExitCode(), Reason: e.GetReason()}
+			if at := timeFromProto(e.GetFinishedAt()); at != nil {
+				ended.At = *at
+			}
+			pieces = append(pieces, ended)
 		}
 		for _, p := range pieces {
 			err := s.output.Take(ctx, attempt, p)

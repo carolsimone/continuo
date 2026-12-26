@@ -28,8 +28,8 @@ type Moments struct {
 	// ended, as Kubernetes tells it in whole seconds; the pod's own moments in
 	// Telemetry come before them. A FinishedAt with no StartedAt before it does
 	// not count: it is the end of an init step when the main container never
-	// started, and no time at all when Kubernetes could not tell when the
-	// container ended.
+	// started, and it does not say when the container ended when the clock of the
+	// pod's machine was set back between the two.
 	StartedAt  *time.Time
 	FinishedAt *time.Time
 	// Status is the attempt's status, EndRecordedAt when run-controller recorded

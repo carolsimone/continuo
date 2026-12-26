@@ -408,18 +408,24 @@ func containerOf(name string, statuses []corev1.ContainerStatus) attempt.Contain
 		}
 		if t := s.State.Terminated; t != nil {
 			c.Terminated, c.ExitCode, c.Reason, c.Message = true, t.ExitCode, t.Reason, t.Message
-			if !t.StartedAt.IsZero() {
-				at := t.StartedAt.Time
-				c.StartedAt = &at
-			}
-			fin := t.FinishedAt.Time
-			c.FinishedAt = &fin
+			c.StartedAt, c.FinishedAt = timeGiven(t.StartedAt), timeGiven(t.FinishedAt)
 		}
 		if w := s.State.Waiting; w != nil {
 			c.WaitingReason, c.WaitingMessage = w.Reason, w.Message
 		}
 	}
 	return c
+}
+
+// timeGiven is the time Kubernetes gives, nil when it gives none. A container it
+// cannot find any more is shown terminated with neither a start nor an end, and
+// the kubelet writes a time the container runtime left out, such as the start of
+// a container that could not start, as the first second of 1970.
+func timeGiven(t metav1.Time) *time.Time {
+	if t.IsZero() || t.Unix() == 0 {
+		return nil
+	}
+	return &t.Time
 }
 
 // Delete deletes the Job, its pods first; a Job that is gone is no error.

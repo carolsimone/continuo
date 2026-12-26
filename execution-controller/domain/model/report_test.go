@@ -42,6 +42,23 @@ func TestReportOf_CarriesEveryFactSeenOfTheAttempt(t *testing.T) {
 		LogKey: "logs/k", RunResultsKey: "results/k", ParseCache: "degraded", ParseCacheReason: "missing"}, r)
 }
 
+// An attempt whose main container ended with no end time is reported with no
+// end and no run time: only its start and its exit code are known.
+func TestReportOf_AnEndWithNoTimeGivesNoRunTime(t *testing.T) {
+	accepted := time.Date(2026, 10, 20, 23, 1, 20, 0, time.UTC)
+	started := accepted.Add(4 * time.Second)
+	d := NewDeployment(command.DeployTask{TaskID: uuid.NewString()}, nil, accepted)
+	d.Observe(ExitRecord{Ending: pkgmodel.WorkerEndingKilledBySignal, Containers: []ContainerEnd{
+		{Name: "dbt-job", Terminated: true, ExitCode: 137, Reason: "ContainerStatusUnknown", StartedAt: &started}}}.Facts(false))
+
+	r := d.ReportOf(pkgmodel.AttemptStatusFailed, "ContainerStatusUnknown")
+
+	assert.Equal(t, &started, r.StartedAt)
+	assert.Equal(t, new(int32(137)), r.ExitCode)
+	assert.Nil(t, r.FinishedAt)
+	assert.Nil(t, r.ExecutionSeconds)
+}
+
 // The report last emitted is kept with the attempt.
 func TestDeployment_RecordReportKeepsTheLastReport(t *testing.T) {
 	d := NewDeployment(command.DeployTask{TaskID: uuid.NewString()}, nil, time.Now())

@@ -95,6 +95,32 @@ func TestTheWorkersOutputLandsInTheLiveBuffer(t *testing.T) {
 	assert.Equal(t, uint64(17), entries[2].Offset)
 	assert.True(t, entries[0].At.Equal(started))
 	assert.Equal(t, "Completed", entries[3].Reason)
+	assert.True(t, entries[3].At.Equal(started.Add(time.Minute)))
+}
+
+// The end of a container the worker knows no end time of lands in the live
+// buffer with no time, not with one of 1970.
+func TestAnEndWithNoTimeLandsInTheLiveBufferWithoutOne(t *testing.T) {
+	h, buffer := startOutput(t)
+	cert := h.register(t, "worker")
+	d := assignToWorker(t, h.db)
+	ctx := context.Background()
+	call, err := h.dial(t, cert).Output(ctx)
+	require.NoError(t, err)
+	require.NoError(t, call.Send(&workerv1.OutputChunk{Attempt: d.ID().String(), Container: "dbt-job", StartedAt: timestamppb.Now()}))
+	_, err = call.Recv()
+	require.NoError(t, err)
+
+	require.NoError(t, call.Send(&workerv1.OutputChunk{End: &workerv1.OutputEnd{ExitCode: 137, Reason: "ContainerStatusUnknown"}}))
+	require.NoError(t, call.CloseSend())
+	_, err = call.Recv()
+	require.ErrorIs(t, err, io.EOF)
+
+	entries, err := buffer.Read(ctx, d.ID(), "", 0)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	assert.Equal(t, model.OutputPiece{Container: "dbt-job", Kind: model.OutputEnded, ExitCode: 137, Reason: "ContainerStatusUnknown"},
+		entries[1].OutputPiece)
 }
 
 // Output for another worker's attempt, or for no attempt, is refused, and
