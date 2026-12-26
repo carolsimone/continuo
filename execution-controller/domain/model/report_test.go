@@ -42,14 +42,16 @@ func TestReportOf_CarriesEveryFactSeenOfTheAttempt(t *testing.T) {
 		LogKey: "logs/k", RunResultsKey: "results/k", ParseCache: "degraded", ParseCacheReason: "missing"}, r)
 }
 
-// An attempt whose main container ended with no end time is reported with no
-// end and no run time: only its start and its exit code are known.
-func TestReportOf_AnEndWithNoTimeGivesNoRunTime(t *testing.T) {
+// An attempt whose main container was seen running, and whose exit record then
+// tells neither its start nor its end, is reported with no end and no duration:
+// only its start and its exit code are known.
+func TestReportOf_AnEndWithNoTimeGivesNoDuration(t *testing.T) {
 	accepted := time.Date(2026, 10, 20, 23, 1, 20, 0, time.UTC)
 	started := accepted.Add(4 * time.Second)
 	d := NewDeployment(command.DeployTask{TaskID: uuid.NewString()}, nil, accepted)
+	d.Observe(AttemptFacts{StartedAt: &started})
 	d.Observe(ExitRecord{Ending: pkgmodel.WorkerEndingKilledBySignal, Containers: []ContainerEnd{
-		{Name: "dbt-job", Terminated: true, ExitCode: 137, Reason: "ContainerStatusUnknown", StartedAt: &started}}}.Facts(false))
+		{Name: "dbt-job", Terminated: true, ExitCode: 137, Reason: "ContainerStatusUnknown"}}}.Facts(false))
 
 	r := d.ReportOf(pkgmodel.AttemptStatusFailed, "ContainerStatusUnknown")
 
