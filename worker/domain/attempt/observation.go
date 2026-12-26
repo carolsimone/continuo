@@ -267,7 +267,7 @@ func (j Judged) Bounded() Judged {
 
 // jobGoneText is the text of an attempt whose Job someone else deleted and
 // whose pods say nothing of why.
-const jobGoneText = "the Job is gone from Kubernetes: someone other than the worker deleted it before the worker saw it finish"
+const jobGoneText = "the Job is gone from Kubernetes: someone other than the worker deleted it before the worker recorded how the attempt ended"
 
 // Kubernetes words Ending reads.
 const (

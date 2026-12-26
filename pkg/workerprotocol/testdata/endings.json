@@ -65,11 +65,11 @@
       "ending": "none", "succeeded": true, "message": ""
     },
     {
-      "name": "someone deletes the Job before the worker saw it finish",
+      "name": "someone deletes the Job before the worker recorded how the attempt ended",
       "job": {"present": false},
       "pods": [],
-      "ending": "vanished", "platform_text": "the Job is gone from Kubernetes: someone other than the worker deleted it before the worker saw it finish", "failure_reason": "job_missing",
-      "message": "the Job is gone from Kubernetes: someone other than the worker deleted it before the worker saw it finish"
+      "ending": "vanished", "platform_text": "the Job is gone from Kubernetes: someone other than the worker deleted it before the worker recorded how the attempt ended", "failure_reason": "job_missing",
+      "message": "the Job is gone from Kubernetes: someone other than the worker deleted it before the worker recorded how the attempt ended"
     },
     {
       "name": "an image cannot be pulled",

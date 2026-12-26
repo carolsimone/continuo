@@ -585,7 +585,7 @@ vocabularies:
         description: no pod of the attempt can run again, yet the worker's last read showed how none of them ended, and the Job did not report success.
       - value: vanished
         const: Vanished
-        description: someone other than the worker deleted the attempt's Job before the worker saw the Job finish.
+        description: someone other than the worker deleted the attempt's Job before the worker recorded how the attempt ended.
       - value: launch_failed
         const: LaunchFailed
         description: Kubernetes refused the attempt's Job on every one of the worker's creation tries.
@@ -1104,7 +1104,7 @@ vocabularies:
       - value: job_missing
         const: JobMissing
         class: infra
-        description: the attempt's Job was gone from Kubernetes before the worker saw the Job finish.
+        description: the attempt's Job was gone from Kubernetes before the worker recorded how the attempt ended.
       - value: worker_offline
         const: WorkerOffline
         class: infra

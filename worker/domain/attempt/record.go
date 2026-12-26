@@ -283,7 +283,7 @@ func (o Observation) mainEnded() *Pod {
 
 // MainEnd returns how the main container of the attempt ended, nil when o shows
 // no end of it. An end with no time is one nobody saw: Kubernetes writes it for
-// a container it lost and for one that never started.
+// a container it lost, and for one that never started when its pod is deleted.
 func (o Observation) MainEnd() *ContainerEnd {
 	p := o.mainEnded()
 	if p == nil || p.Main.FinishedAt == nil {

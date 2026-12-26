@@ -167,7 +167,7 @@ func TestTheRecordOfAnAttemptWhosePodIsGoneHoldsTheEndAReadShowed(t *testing.T) 
 	}{
 		"a read showed the end before the Job failed at its deadline": {exited, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, "", seen},
 		"a read showed the end before someone deleted the Job": {exited, attempt.Observation{}, pkgmodel.WorkerEndingVanished,
-			"the Job is gone from Kubernetes: someone other than the worker deleted it before the worker saw it finish", seen},
+			"the Job is gone from Kubernetes: someone other than the worker deleted it before the worker recorded how the attempt ended", seen},
 		"no read showed the end before the Job failed at its deadline":        {runs, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, "", nil},
 		"Kubernetes lost the container before the Job failed at its deadline": {lost, pastDeadline, pkgmodel.WorkerEndingDeadlineExceeded, "", nil},
 	} {
