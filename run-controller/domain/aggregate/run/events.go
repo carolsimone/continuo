@@ -100,7 +100,7 @@ type TaskDispatched struct {
 	// ReleaseID is the release the run runs on.
 	ReleaseID string
 	// TaskReadyAt is when the attempt's task was ready to be dispatched, nil
-	// when the attempt has no lease wait (AttemptTelemetry.TaskReadyAt).
+	// when the attempt has no continuo lease wait (AttemptTelemetry.TaskReadyAt).
 	TaskReadyAt *time.Time
 	// DispatchedAt is when the attempt was dispatched (Attempt.DispatchedAt).
 	DispatchedAt time.Time

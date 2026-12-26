@@ -1772,7 +1772,7 @@ type TaskAttempt struct {
 	// older run-controller's does.
 	Release string `protobuf:"bytes,9,opt,name=release,proto3" json:"release,omitempty"`
 	// When the task was ready to be dispatched, on run-controller's clock. Unset
-	// when the attempt has no lease wait: on a task that takes no lease, such as
+	// when the attempt has no continuo lease wait: on a task that takes no lease, such as
 	// a test, and on every attempt after a task's first.
 	TaskReadyAt *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=task_ready_at,json=taskReadyAt,proto3" json:"task_ready_at,omitempty"`
 	// When the attempt was dispatched, on run-controller's clock; unset when the

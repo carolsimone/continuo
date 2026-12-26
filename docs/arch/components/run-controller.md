@@ -1117,7 +1117,7 @@ The row stores the tenant of its run beside the payload, which is the bare `pkg/
   Every dispatch of the task carries the spec its row stores (`run.DispatchSpec`)
 - `overrides_full_refresh_setting` — `true` on the load of a seed whose `+full_refresh: false` an operator's full refresh overrides for the run (`tasks.overrides_full_refresh_setting`, part of `run.DispatchSpec`), omitted when false; execution-controller then makes dbt drop and create the seed's table
 - `release_id` — the release the run runs on (`runs.release_id`)
-- `task_ready_at` — when the attempt's task was ready to be dispatched (`attempt_telemetry.task_ready_at`), omitted when the attempt has no lease wait
+- `task_ready_at` — when the attempt's task was ready to be dispatched (`attempt_telemetry.task_ready_at`), omitted when the attempt has no continuo lease wait
 - `dispatched_at` — when the attempt was dispatched (`task_attempts.dispatched_at`); this, `task_ready_at` and `release_id` reach the worker in the attempt's Run intent, for its node telemetry, and a question repeats the stored ones
 - `job_name` — the attempt's Kubernetes Job name (`domain.ComputeJobName`: the task's name for attempt 0, with `-r<attempt>` for a later attempt)
 - `timeout_seconds` — how long the attempt's container may run once its Job has started its pod: the node's declared timeout in the run's release, else `TASK_TIMEOUT_SECONDS`

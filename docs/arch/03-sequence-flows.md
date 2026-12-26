@@ -70,7 +70,7 @@ A fire that does not end within 30 seconds, fails, or meets a run another caller
 > Because the tasks and their attempts commit with the dispatches, every `task.dispatch:v1` names a task and an attempt `run-controller` already holds.
 > A `task.status.updated:v1` report for a run `run-controller` never created under the tenant of the report's envelope (`postgres.ErrNotFound` from the run's lock, which a run of another tenant returns too), for a task the run it names does not hold (`run.ErrTaskNotHeld`, including a task another run holds) or for an attempt `run-controller` never dispatched (`run.ErrAttemptNotIssued`) never becomes valid; the stream binding wraps each in `pkg/events.ErrPermanent`, so the consumer dead-letters it at once instead of retrying it.
 
-> The `task.dispatch:v1` payload carries the run (`run_id`, `schedule_name`), the task and its attempt (`task_id`, `attempt`, `known_status`, `job_name`), the node as the run's release holds it (`node_key`, `project_name`, `schema_name`, `table_name`, `node_type`, `image_tag`, `image_digest` when the release named one, `secret_ref`), the run's `operation`, the attempt's `timeout_seconds`, and, for the attempt's node telemetry, the run's `release_id`, `task_ready_at` when the attempt has a lease wait, and `dispatched_at`.
+> The `task.dispatch:v1` payload carries the run (`run_id`, `schedule_name`), the task and its attempt (`task_id`, `attempt`, `known_status`, `job_name`), the node as the run's release holds it (`node_key`, `project_name`, `schema_name`, `table_name`, `node_type`, `image_tag`, `image_digest` when the release named one, `secret_ref`), the run's `operation`, the attempt's `timeout_seconds`, and, for the attempt's node telemetry, the run's `release_id`, `task_ready_at` when the attempt has a continuo lease wait, and `dispatched_at`.
 > No retry budget travels: `run-controller` decides every retry.
 
 > `StartRun` carries `operation` (`""` \| `"run"` \| `"test"` \| `"build"`); a single-node-only operation (`full_refresh`) is refused with `InvalidArgument` before any transaction opens.
@@ -494,7 +494,7 @@ sequenceDiagram
   loop every 60 s
     L->>PG: DueAttempts — open attempts (dispatched, queued, running) not asked to stop, with next_check_at ≤ the pass's time on run-controller's clock, of a pending or running run, whose node the run's release holds (≤ 500, longest due first)
     loop each due attempt, one transaction each
-      L->>PG: LockQuestion — the attempt FOR UPDATE SKIP LOCKED, still open, due and of an active run, with its task, run and node in the run's release
+      L->>PG: LockQuestion — the attempt FOR UPDATE SKIP LOCKED, still open, due and of an active run, with its task, run, node in the run's release and two moments
       Note over L,PG: Question.Dispatch → the attempt's TaskDispatched again, known_status = the attempt's status<br/>MarkQuestioned — checks_sent + 1, next_check_at = the question's time + the next window<br/>run_controller_outbox: one task.dispatch:v1
     end
     L->>R: (relay) publish task.dispatch:v1 per question
@@ -526,9 +526,9 @@ Step by step:
 1. **Due attempts.**
    `AttemptRepository.DueAttempts` reads, through `idx_task_attempts_due`, up to 500 `dispatched`, `queued` or `running` attempts that were not asked to stop and whose `next_check_at` is at or before the pass's time on `run-controller`'s clock, whose run is `pending` or `running` and whose node the run's release holds for the tenant, longest due first, across every tenant; the rest wait for the next pass.
 2. **Lock.**
-   For each, a transaction of its own, under the tenant of its attempt: `LockQuestion` locks the attempt (`FOR UPDATE SKIP LOCKED`) and re-checks that it is still open, due and of an active run, reading its task, its run and its node in the run's release; an attempt another transaction holds, or that no longer qualifies, is skipped.
+   For each, a transaction of its own, under the tenant of its attempt: `LockQuestion` locks the attempt (`FOR UPDATE SKIP LOCKED`) and re-checks that it is still open, due and of an active run, reading its task, its run with its release, its node in that release and when its task was ready and it was dispatched; an attempt another transaction holds, or that no longer qualifies, is skipped.
 3. **Ask.**
-   `Question.Dispatch` rebuilds the attempt's dispatch — the same attempt number, Job name, node and timeout — with `known_status` the attempt's status as `run-controller` knows it.
+   `Question.Dispatch` rebuilds the attempt's dispatch — the same attempt number, Job name, node, release, two moments and timeout — with `known_status` the attempt's status as `run-controller` knows it.
    `MarkQuestioned` adds one to `checks_sent` and moves `next_check_at` to the next window, and the dispatch goes to `run_controller_outbox`.
 4. **Answer.**
    execution-controller answers by what it holds of `(task_id, attempt)` (`model.DecideDispatch`): a held row's last report again; no row, while `run-controller` still knows the attempt as `dispatched` — the attempt created and a `queued` report; no row, though `run-controller` knows it as `queued` or `running` — the row rebuilt waiting for the tenant's worker and a Claim of the attempt written for that worker in the same transaction, answered with what the worker holds of it (the Claim names the attempt's Job, which the worker adopts when it holds no Job of its own for the attempt, Flow 21), or, when the worker holds nothing or the tenant has no worker, a `failed` report, `infra` / `attempt_lost`.

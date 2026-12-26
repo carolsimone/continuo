@@ -68,7 +68,7 @@ type DeployTask struct {
 	// the dispatch (model.MarkSeedLoadMacro); it is not on the wire.
 	SeedLoadMacro bool
 	// ReleaseID is the release the run runs on, TaskReadyAt when the attempt's
-	// task was ready to be dispatched (nil on an attempt with no lease wait) and
+	// task was ready to be dispatched (nil on an attempt with no continuo lease wait) and
 	// DispatchedAt when it was dispatched, both on run-controller's clock. They
 	// are for the attempt's node telemetry: the Run intent hands them to the
 	// worker, and nothing is decided from them. Each is empty when the dispatch

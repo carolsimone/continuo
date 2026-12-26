@@ -103,8 +103,8 @@ type Run struct {
 // attempt's node telemetry: its node, by project, schema and table, the schedule
 // of its run, its run and task, its number among the attempts of the task (from
 // 0) and the release the run runs on. TaskReadyAt and DispatchedAt are the two
-// moments only run-controller stamps, in continuo's server time: when the task
-// was ready to be dispatched, the zero time on an attempt with no lease wait,
+// moments only run-controller stamps, on its own clock: when the task
+// was ready to be dispatched, the zero time on an attempt with no continuo lease wait,
 // and when the attempt was dispatched. A dispatch that told no release or moment
 // leaves it empty.
 type TaskAttempt struct {

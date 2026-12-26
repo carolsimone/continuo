@@ -119,7 +119,7 @@ type Intent struct {
 // of its run, its run and task, its number among the attempts of the task (from
 // 0) and the release the run runs on. TaskReadyAt and DispatchedAt are the two
 // moments only run-controller stamps: when the task was ready to be dispatched,
-// nil on an attempt with no lease wait, and when the attempt was dispatched. A
+// nil on an attempt with no continuo lease wait, and when the attempt was dispatched. A
 // dispatch that told no release or moment leaves it empty.
 type TaskAttempt struct {
 	TenantID     string

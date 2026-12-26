@@ -1474,7 +1474,7 @@ task was ready to be dispatched and `dispatched_at` when the attempt was
 dispatched, both on `run-controller`'s clock and in UTC: execution-controller
 hands them to the worker in the attempt's Run intent, for the attempt's node
 telemetry, and decides nothing from them.
-`task_ready_at` is omitted when the attempt has no lease wait: on a task that
+`task_ready_at` is omitted when the attempt has no continuo lease wait: on a task that
 takes no write lease, such as a test, and on every attempt after a task's first.
 A question about an attempt repeats the three as the first dispatch told them.
 `attempt` is 0-based and

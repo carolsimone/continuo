@@ -396,7 +396,7 @@ message TaskAttempt {
   // older run-controller's does.
   string release = 9;
   // When the task was ready to be dispatched, on run-controller's clock. Unset
-  // when the attempt has no lease wait: on a task that takes no lease, such as
+  // when the attempt has no continuo lease wait: on a task that takes no lease, such as
   // a test, and on every attempt after a task's first.
   google.protobuf.Timestamp task_ready_at = 10;
   // When the attempt was dispatched, on run-controller's clock; unset when the
