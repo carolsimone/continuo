@@ -291,6 +291,33 @@ describe('the mock of the ui API', () => {
     expect(medians.memory_peak_bytes.value).toBeGreaterThan(0);
   });
 
+  it('serves the performance of a schedule: its last completed runs with their node time, and its nodes, the slowest first', async () => {
+    const { runs, nodes } = (await request(app).get('/api/schedules/daily/performance')).body;
+    expect(runs).toHaveLength(12);
+    expect(new Set(runs.map((r: any) => r.status))).toEqual(new Set(['succeeded', 'failed', 'cancelled']));
+    expect(new Set(runs.map((r: any) => Date.parse(r.completed_at) - Date.parse(r.created_at))).size).toBeGreaterThan(5);
+    for (const { node_time: time } of runs) {
+      const known = [time.continuo, time.kubernetes, time.runtime, time.warehouse].map((s: any) => s.milliseconds ?? 0);
+      expect(known.reduce((a: number, b: number) => a + b, 0) + (time.no_breakdown_milliseconds ?? 0) + time.unknown_milliseconds)
+        .toBe(time.whole_milliseconds);
+    }
+    expect(nodes).toHaveLength(46);
+    const medians = nodes.map((n: any) => n.whole_milliseconds.value);
+    expect(medians).toEqual([...medians].sort((a, b) => b - a));
+    expect(nodes.some((n: any) => n.no_breakdown_milliseconds)).toBe(true);
+    // Of the oldest run nobody told the first stages, so it has no whole time.
+    expect(nodes[0].whole_milliseconds.runs).toBeLessThan(nodes[0].runs);
+
+    const billing = (await request(app).get('/api/schedules/billing/performance?runs=30')).body;
+    expect(billing.runs).toHaveLength(30);
+    const hourly = (await request(app).get('/api/schedules/hourly/performance')).body;
+    // The live run is not one of them, and of the oldest nobody told the first stages.
+    expect(hourly.runs.map((r: any) => r.status)).toEqual(['succeeded', 'succeeded', 'failed']);
+    expect(hourly.runs[2].node_time.whole_incomplete).toBe(true);
+
+    expect((await request(app).get('/api/schedules/ad-hoc/performance')).body).toEqual({ runs: [], nodes: [] });
+  });
+
   it('serves the tag of an image, and of one Python node the whole reference its author gave', async () => {
     const tagOf = async (node: string) => (await request(app).get(`/api/nodes/${node}/runs`)).body.tasks[0].image_tag;
     expect(await tagOf('core/analytics/daily_transactions')).toBe('mock-1');

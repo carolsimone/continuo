@@ -1911,10 +1911,12 @@ Rules:
 - **A table too wide for its window scrolls in a box of its own**, never the page.
   The run page's table has that box only while it is narrower than 1,000px
   (`.run-table-wrap`, a container query), since a box that scrolls stops the table's
-  sticky head; the node page's history always has it (`.history-table-wrap`).
-- **The history of a node is as narrow as it can be** (`.history-table`), so that
-  `Logs`, the last of its eleven columns, is in sight in a window of 1,440px with the
-  assistant open. Three rules hold in this table alone:
+  sticky head; the node page's history and the Performance tab's table always have it
+  (`.times-table-wrap`).
+- **A table whose rows hold the time of each system is as narrow as it can be**
+  (`.times-table`: the history of a node and the nodes of the Performance tab), so that
+  its last column, such as `Logs`, the eleventh of a node's history, is in sight in a
+  window of 1,440px with the assistant open. Three rules hold in these two tables alone:
   - The time of a system breaks before `(no breakdown)` and `+ unknown`, never
     inside one of them: `SystemCells` gives each part a `.nodes-ts__part`. Every other
     table keeps such a time on one line.
@@ -1925,7 +1927,8 @@ Rules:
 
 ### The chart of a node's runs
 
-`RunChart` (`.run-chart`) stands above the history table and draws the same runs.
+`RunChart` stands above the history table and draws the same runs. `RunBars`
+(`.run-chart`) draws it, as it draws every chart of runs.
 
 - **One bar per run**, the oldest at the left, on one scale that starts at 0. A bar
   has the parts and the colours of a task's bar, from the baseline up: continuo,
@@ -1944,9 +1947,44 @@ Rules:
   number right of it, or on the line where the chart has 560px or less. A bar above
   the line looks like any other.
 - **Few words**: at most six round times on the scale, 0 included, and at most six dates under
-  the bars. A run on the same day as the one before it shows its time.
+  the bars. A run on the same day as the date before it shows its time. A chart of
+  300px or less has every second date, and a run there shows its time only when the
+  date before it in that chart has the same day.
 - **The bars take no focus.** The table beneath holds every number of theirs, and a
   screen reader gets each bar as an item of a list, with its time and its parts.
+
+### The Performance tab of a schedule
+
+`PerformanceView` (`.performance-view`) stands under the third tab of the schedule
+page. It answers two questions, one card each, 16px apart: where did the time of the
+last runs go, and which nodes took it. A `Show` select above both cards (`last 7
+runs`, `last 14 runs`, `last 30 runs`) sets the runs of both. The numbers on screen
+stay until those of a new choice are read, and a muted line beside the select says so
+(`Still shown: last 14 runs.`), after 0.3s, so that a quick read shows none. Its
+`role="status"` element stands in the tab also while the line has no words.
+
+- **The chart** (`ScheduleRunChart`) is `RunBars`, with four differences from the
+  chart of a node:
+  - The dot is the status of the whole run. A run in which no node started has its dot,
+    its line and no bar, and reads `no node started`.
+  - **A dark line across each bar is the length of the run** (`.run-chart__length`), on
+    the scale of the bars. It is 3px high, in the ink of the text and never in the colour
+    of a system, with a white edge that keeps it apart from the bar. The same line stands
+    before `run length` in the words above the bars.
+  - It is the main thing on its page (`.run-chart--tall`): a plot 220px high, and up to
+    80px for the place of a run.
+  - **Each run takes the focus**, since its numbers stand nowhere else on the tab. When
+    the pointer rests on one run and the keyboard comes to another, the one that came
+    last counts, and the other again once it leaves.
+- **The numbers of one run have room for those of any run**, at each width of the
+  chart, so the bars never move with the pointer.
+- **The table** (`NodeTimesTable`) has a row per node, the slowest first. The median of
+  the whole time is bold and the time of each system stands under the name of the
+  system. `Medians of` says how many of the runs count for the node, `5 of 14 runs`,
+  and a median that only some of those have a number for says how many, `6.400s (3
+  runs)`. A row opens nothing (`.nodes-row--static`): the name of the node is the link.
+- **No run and no node is marked as slower than usual**: no arrow, no percentage, no
+  colour. The numbers stand below each other and the reader judges.
 
 ## Schedule cards
 

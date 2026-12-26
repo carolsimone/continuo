@@ -167,7 +167,10 @@ interface RunPlan {
   durationMs: number | null;
 }
 
-const succeeded = (ageMs: number): RunPlan => ({ status: 'succeeded', ageMs, durationMs: 8 * MINUTE });
+// Runs that succeeded took 8 to 10 minutes, each its own.
+const succeeded = (ageMs: number): RunPlan => ({
+  status: 'succeeded', ageMs, durationMs: 8 * MINUTE + ((ageMs / HOUR) * 7_919) % (2 * MINUTE),
+});
 const failed = (ageMs: number): RunPlan => ({ status: 'failed', ageMs, durationMs: 5 * MINUTE });
 const cancelled = (ageMs: number): RunPlan => ({ status: 'cancelled', ageMs, durationMs: 3 * MINUTE });
 const live = (): RunPlan => ({ status: 'running', ageMs: 4 * MINUTE, durationMs: null });
@@ -490,9 +493,9 @@ const SPECS: ScheduleSpec[] = [
   },
   {
     name: 'billing', cron: '15 * * * *', cron_words: 'At minute 15', timezone: 'UTC',
-    description: 'A graph of one box',
+    description: 'A graph of one box, with more than 30 past runs',
     graph: ONE_BOX_GRAPH,
-    plans: [succeeded(HOUR), succeeded(2 * HOUR)],
+    plans: Array.from({ length: 34 }, (_, k) => (k % 9 === 4 ? failed((k + 1) * HOUR) : succeeded((k + 1) * HOUR))),
   },
   {
     name: 'large', cron: '0 2 * * *', cron_words: 'At 02:00', timezone: 'Europe/Berlin',

@@ -43,8 +43,20 @@ describe('styles.css chart of the runs', () => {
     expect(median).toContain('pointer-events: none;');
   });
 
+  it('draws the length of a run dark, apart from the colours it crosses, and lets the pointer through to the bar', () => {
+    const length = declarationsOf('.run-chart__length');
+    expect(length).toContain('background: #0f172a;');
+    expect(length).toContain('box-shadow: 0 0 0 1px #fff;');
+    expect(length).toContain('pointer-events: none;');
+    expect(declarationsOf('.run-chart__length-key')).toContain('background: #0f172a;');
+  });
+
+  it('shows which run the keyboard is on', () => {
+    expect(declarationsOf('.run-chart__place:focus-visible')).toContain('outline: 2px solid');
+  });
+
   it('has a rule for each part of the chart', () => {
-    for (const part of ['', '--median', '__run', '__plot', '__line', '__tick', '__runs', '__place--shown', '__when']) {
+    for (const part of ['', '--median', '--tall', '__run', '__plot', '__line', '__tick', '__runs', '__place--shown', '__when', '__when--narrow', '__when--wide']) {
       expect(declarationsOf(`.run-chart${part}`) + declarationsOf(`.run-chart${part} .run-chart__plot`), part).not.toBe('');
     }
   });

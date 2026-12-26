@@ -63,7 +63,7 @@ describe('proto wire: run.proto', () => {
       'StartRun', 'StartRerun', 'StartSingleNodeRun', 'PreviewSingleNodeRun', 'StartRebase', 'PreviewRebase',
       'CancelRun', 'GetRun', 'ListRuns', 'ListTasks', 'ListRunAttempts', 'ListAttemptQueries', 'GetRunGraph',
       'ListNodeTasks', 'ListNodes', 'ListNodeNames', 'ListNodeProjects',
-      'ListSchedules', 'GetScheduleGraph', 'ListScheduleTopologies',
+      'ListSchedules', 'GetScheduleGraph', 'GetSchedulePerformance', 'ListScheduleTopologies',
       'UpsertSchedule', 'DeleteSchedule', 'PreviewSchedule',
     ]) {
       expect(svc[rpc], `missing rpc method: ${rpc}`).toBeTruthy();
@@ -542,6 +542,134 @@ describe('proto wire: run.proto', () => {
         { kind: 'SELECT', count: 311, milliseconds: 19600.5, rows: 1204 },
         { kind: 'COMMIT', count: 1, milliseconds: 3, rows: null },
       ],
+    });
+  });
+
+  describe("the performance route of a schedule", () => {
+    // The fake RPC passes its request and its response through the real serializers: a time
+    // nobody knows is not on the wire, and a 0 is.
+    function performanceApp(answer: Record<string, unknown> | grpc.ServiceError) {
+      const sent: unknown[] = [];
+      const m = runMethod('GetSchedulePerformance');
+      const client = {
+        getSchedulePerformance: (req: any, cb: any) => {
+          sent.push(m.requestDeserialize(m.requestSerialize(req)));
+          if (answer instanceof Error) return cb(answer);
+          cb(null, m.responseDeserialize(m.responseSerialize(answer)));
+        },
+      };
+      const app = express();
+      app.use('/api/schedules', createSchedulesRouter(client as any));
+      return { app, sent };
+    }
+
+    it('reads the node time of each run and the medians of each node as the proto declares them', async () => {
+      const { app } = performanceApp({
+        runs: [
+          {
+            run: {
+              run_id: 'run-2', schedule_name: 'daily', status: 'succeeded', kind: 'cron', release_id: 'rel-1',
+              created_at: '2026-12-26T01:00:00.000Z', completed_at: '2026-12-26T01:01:30.000Z',
+            },
+            node_time: {
+              whole_milliseconds: 130_000,
+              continuo: { milliseconds: 2_000 },
+              kubernetes: { milliseconds: 0 },
+              runtime: { unknown: true },
+              warehouse: { milliseconds: 80_000, unknown: true },
+              no_breakdown_milliseconds: 9_000,
+              unknown_milliseconds: 39_000,
+              whole_incomplete: true,
+            },
+          },
+          {
+            run: {
+              run_id: 'run-1', schedule_name: 'daily', status: 'failed', kind: 'manual', failure_reason: 'empty_selection',
+              created_at: '2026-12-25T01:00:00.000Z', completed_at: '2026-12-25T01:00:01.000Z',
+            },
+          },
+        ],
+        nodes: [
+          {
+            project_name: 'shop', schema_name: 'analytics', table_name: 'orders', node_type: 'dbt-model', runs: 5,
+            whole_milliseconds: { value: 3_000_000_000, runs: 5 },
+            continuo_milliseconds: { value: 0, runs: 5 },
+            warehouse_milliseconds: { value: 21_000, runs: 3 },
+          },
+          { project_name: 'shop', schema_name: 'analytics', table_name: 'broken', node_type: 'python-node' },
+        ],
+      });
+
+      const res = await request(app).get('/api/schedules/daily/performance');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        runs: [
+          {
+            run_id: 'run-2', schedule_name: 'daily', kind: 'cron', status: 'succeeded', failure_reason: null, release_id: 'rel-1',
+            created_at: '2026-12-26T01:00:00.000Z', completed_at: '2026-12-26T01:01:30.000Z',
+            node_time: {
+              whole_milliseconds: 130_000,
+              continuo: { milliseconds: 2_000, unknown: false },
+              kubernetes: { milliseconds: 0, unknown: false },
+              runtime: { milliseconds: null, unknown: true },
+              warehouse: { milliseconds: 80_000, unknown: true },
+              no_breakdown_milliseconds: 9_000,
+              unknown_milliseconds: 39_000,
+              whole_incomplete: true,
+            },
+          },
+          {
+            run_id: 'run-1', schedule_name: 'daily', kind: 'manual', status: 'failed', failure_reason: 'empty_selection', release_id: null,
+            created_at: '2026-12-25T01:00:00.000Z', completed_at: '2026-12-25T01:00:01.000Z',
+            node_time: null,
+          },
+        ],
+        nodes: [
+          {
+            project_name: 'shop', schema_name: 'analytics', table_name: 'orders', node_type: 'dbt-model', runs: 5,
+            whole_milliseconds: { value: 3_000_000_000, runs: 5 },
+            continuo_milliseconds: { value: 0, runs: 5 },
+            kubernetes_milliseconds: null,
+            runtime_milliseconds: null,
+            warehouse_milliseconds: { value: 21_000, runs: 3 },
+            no_breakdown_milliseconds: null,
+          },
+          {
+            project_name: 'shop', schema_name: 'analytics', table_name: 'broken', node_type: 'python-node', runs: 0,
+            whole_milliseconds: null, continuo_milliseconds: null, kubernetes_milliseconds: null,
+            runtime_milliseconds: null, warehouse_milliseconds: null, no_breakdown_milliseconds: null,
+          },
+        ],
+      });
+    });
+
+    it.each([
+      ['', 14],
+      ['?runs=7', 7],
+      ['?runs=30', 30],
+      ['?runs=500', 30],
+      ['?runs=0', 14],
+      ['?runs=many', 14],
+    ])('asks for the last runs the query "%s" names: %i', async (query, runs) => {
+      const { app, sent } = performanceApp({});
+
+      const res = await request(app).get(`/api/schedules/daily%20load/performance${query}`);
+
+      expect(res.body).toEqual({ runs: [], nodes: [] });
+      expect(sent).toEqual([{ schedule_name: 'daily load', runs }]);
+    });
+
+    it("answers a refused read with the status and the words of run-controller", async () => {
+      const refused = Object.assign(new Error('3 INVALID_ARGUMENT: schedule_name is required'), {
+        code: grpc.status.INVALID_ARGUMENT, details: 'schedule_name is required', metadata: new grpc.Metadata(),
+      });
+      const { app } = performanceApp(refused);
+
+      const res = await request(app).get('/api/schedules/daily/performance');
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'schedule_name is required' });
     });
   });
 

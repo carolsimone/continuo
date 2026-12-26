@@ -47,6 +47,8 @@ type fakeStore struct {
 	completed map[string][]projection.RunSummary
 	// queryLists are the attempts of tenantA with their query lists.
 	queryLists *repositorytest.FakeAttempts
+	// timedRuns are the runs of schedules with the moments of their attempts.
+	timedRuns *repositorytest.FakeTimedRuns
 	// releaseRuns are the runs of every release, by tenant.
 	releaseRuns map[string][]projection.RunSummary
 	// outages are the open view outages by tenant and node key.
@@ -110,6 +112,7 @@ func newStore() *fakeStore {
 		completed: map[string][]projection.RunSummary{},
 
 		queryLists:  &repositorytest.FakeAttempts{TenantID: tenantA},
+		timedRuns:   &repositorytest.FakeTimedRuns{},
 		releaseRuns: map[string][]projection.RunSummary{},
 		outages:     map[string]map[topology.NodeKey]seeds.ViewOutage{},
 
@@ -223,6 +226,18 @@ func (f fakeQueryLists) GetAttemptQueries(ctx context.Context, tenantID string, 
 		return projection.AttemptQueries{}, f.failWith
 	}
 	return f.queryLists.GetAttemptQueries(ctx, tenantID, taskID, attempt)
+}
+
+// fakeTimedRuns reads the timed runs of the store.
+type fakeTimedRuns struct{ *fakeStore }
+
+var _ repository.TimedRunReader = fakeTimedRuns{}
+
+func (f fakeTimedRuns) ListTimedRuns(ctx context.Context, tenantID, scheduleName string, limit int) ([]projection.TimedRun, error) {
+	if f.failWith != nil {
+		return nil, f.failWith
+	}
+	return f.timedRuns.ListTimedRuns(ctx, tenantID, scheduleName, limit)
 }
 
 type fakeRunReads struct{ *fakeStore }
@@ -429,6 +444,7 @@ func readsOf(store *fakeStore) runservice.Reads {
 		Queries:  runreads.NewQueryLists(fakeQueryLists{store}),
 		Nodes:    runreads.NewNodes(fakeNodes{store}, fakeOutages{store}, 30*time.Minute, storeClock{store}),
 		Graphs:   runreads.New(fakeRunReads{store}),
+		Times:    runreads.NewScheduleTimes(fakeTimedRuns{store}, storeClock{store}),
 
 		ScheduleGraphs: runreads.NewScheduleGraphs(fakeScheduleGraphs{store}),
 	}

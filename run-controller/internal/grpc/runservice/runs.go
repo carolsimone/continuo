@@ -324,21 +324,25 @@ func (s *Server) ListRuns(ctx context.Context, req *runv1.ListRunsRequest) (*run
 		TotalCount: num.ClampInt32(total),
 	}
 	for _, r := range runs {
-		summary := &runv1.RunSummary{
-			RunId:         r.RunID.String(),
-			ScheduleName:  r.ScheduleName,
-			Status:        string(r.Status),
-			CreatedAt:     r.CreatedAt.UTC().Format(runSummaryTimeLayout),
-			FailureReason: string(r.FailureReason),
-			Kind:          string(r.Kind),
-			ReleaseId:     r.ReleaseID,
-		}
-		if r.CompletedAt != nil {
-			summary.CompletedAt = r.CompletedAt.UTC().Format(runSummaryTimeLayout)
-		}
-		resp.Runs = append(resp.Runs, summary)
+		resp.Runs = append(resp.Runs, toProtoRunSummary(r))
 	}
 	return resp, nil
+}
+
+func toProtoRunSummary(r projection.RunSummary) *runv1.RunSummary {
+	out := &runv1.RunSummary{
+		RunId:         r.RunID.String(),
+		ScheduleName:  r.ScheduleName,
+		Status:        string(r.Status),
+		CreatedAt:     r.CreatedAt.UTC().Format(runSummaryTimeLayout),
+		FailureReason: string(r.FailureReason),
+		Kind:          string(r.Kind),
+		ReleaseId:     r.ReleaseID,
+	}
+	if r.CompletedAt != nil {
+		out.CompletedAt = r.CompletedAt.UTC().Format(runSummaryTimeLayout)
+	}
+	return out
 }
 
 // ListActiveRunDrifts returns the live promotion seq and every schedule's

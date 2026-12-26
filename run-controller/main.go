@@ -479,6 +479,7 @@ func main() {
 		Nodes:          runreads.NewNodes(postgres.NewNodeReadRepository(nodeRunsOf), postgres.NewViewOutageRepository(db, nil), taskDefaults.Timeout, clk),
 		Graphs:         runreads.New(runReadRepo),
 		ScheduleGraphs: runreads.NewScheduleGraphs(postgres.NewScheduleGraphRepository(db)),
+		Times:          runreads.NewScheduleTimes(postgres.NewTimedRunReadRepository(db), clk),
 		Rebases:        runreads.NewRebasePreviewer(planner, uowFactory, runReadRepo),
 		SingleNodeRuns: svchandlers.NewSingleNodeRunPreviewer(planner, uowFactory, logger),
 	}, svchandlers.NewRunCommands(uowFactory, runMetrics, planner, logger), scheduleService, logger)

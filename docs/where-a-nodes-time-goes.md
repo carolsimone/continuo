@@ -15,6 +15,7 @@ This page says:
 - [the eight stages](#the-eight-stages), and what makes each one long
 - [how to read the numbers](#how-to-read-the-numbers), with an example
 - [how to see whether a time is a usual one](#is-this-a-usual-time)
+- [which nodes of a schedule take the most time](#which-nodes-take-the-most-time)
 - [what you see while the node runs](#while-the-node-runs)
 - [which queries an attempt sent](#the-queries-of-an-attempt)
 - [what `no breakdown` means](#no-breakdown)
@@ -48,6 +49,10 @@ one bar per run, and a list with the same bars. A row of the list opens in the s
 way. The bars have one scale here too, so you can compare last night with the nights
 before. Beside each number of an attempt stands the node's median: see
 [is this a usual time?](#is-this-a-usual-time)
+
+**The Performance tab.** Open a schedule and click **Performance**: it shows the last
+runs of the schedule and its nodes, the slowest first. See
+[which nodes take the most time](#which-nodes-take-the-most-time).
 
 **The command line.** `continuo run attempts <run-id>` prints the attempts of a
 run with their stages. Add a task id to see one task. When an attempt has ended,
@@ -157,6 +162,48 @@ The medians are of the node's last 10 runs that succeeded:
 The **Nodes** tab of the home page shows a median too. That one is of the time the
 node's container ran, without the time the node waited for continuo and for
 Kubernetes. So it is shorter.
+
+## Which nodes take the most time?
+
+A schedule takes longer than you want. Which node should you work on, and is it the
+node's queries, its own work, or the wait for a machine? Open the schedule and click
+**Performance**. Choose the last 7, 14 or 30 runs under **Show**. A run that only
+tests or builds is left out.
+
+**Node time per run** has one bar per run, the oldest at the left. The bar is the
+run's node time: the time of every attempt of all its nodes, added up and split by
+system. The dark line across it is the length of the run, from its start to its end.
+Nodes run in parallel, so the bar can be higher than the line. Move the pointer over
+a bar to read its numbers, or go from bar to bar with the Tab key. The dot under a
+bar has the colour of the run's status. A run in which no node started has a line and
+no bar.
+
+**Nodes by median time** lists every node of these runs, the one with the longest
+median first. For each node you see:
+
+- how many of these runs its medians are of: the ones in which an attempt of the node
+  succeeded. Only that attempt counts. A rerun or a rebase that took over the node's
+  success from an earlier run has no attempt of it, so it does not count.
+- the median of its whole time
+- the median time of each system. They do not add up to the median of the whole time,
+  because each one is the middle of its own numbers.
+
+For example, over the last 14 runs:
+
+| Node | Medians of | Median total | continuo | Kubernetes | runtime | warehouse |
+|---|---|---|---|---|---|---|
+| `orders` | 14 of 14 runs | 48.300s | 2.920s | 3.380s | 6.400s | 35.600s |
+| `load_rates` | 13 of 14 runs | 31.000s | 1.100s | 22.400s | 7.200s | 300ms |
+
+`orders` spends most of its time in its queries. `load_rates` spends most of its time
+waiting for Kubernetes, so a faster script would not help it much.
+
+`6.400s (3 runs)` means that only three of the runs have that number, and
+`41.000s (no breakdown, 2 runs)` that in two of them nobody told how the runtime
+splits up: see [no breakdown](#no-breakdown). A `—` means that no run has the number.
+
+The page does not say that a node got slower. Click a node to see its own runs side
+by side.
 
 ## While the node runs
 

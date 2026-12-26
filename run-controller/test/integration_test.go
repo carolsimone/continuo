@@ -126,6 +126,7 @@ func runTests(m *testing.M) int {
 		Queries:  runreads.NewQueryLists(postgres.NewQueryListRepository(db, nil)),
 		Nodes:    runreads.NewNodes(postgres.NewNodeReadRepository(nodeRunsOf), postgres.NewViewOutageRepository(db, nil), 24*time.Hour, clk),
 		Graphs:   runreads.New(runReadRepo),
+		Times:    runreads.NewScheduleTimes(postgres.NewTimedRunReadRepository(db), clk),
 		Rebases:  runreads.NewRebasePreviewer(defaultPlanner, integrationUoWFactory, runReadRepo),
 
 		SingleNodeRuns: svchandlers.NewSingleNodeRunPreviewer(defaultPlanner, integrationUoWFactory, logger),

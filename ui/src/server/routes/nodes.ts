@@ -4,6 +4,7 @@ import { GrpcClient, userMetadata } from '../clients/grpc-client';
 import { GrpcGraphClient } from '../clients/grpc-graph-client';
 import { sendGrpcError } from './grpc-status';
 import { requireRequestId } from './request-id';
+import { toMedian } from './median';
 import { parseLimit, parseOffset } from './paging';
 import { operationFromWire } from '../shared/operation';
 import { parseNodeOperation, parseNodeRunOperation } from './operation';
@@ -52,17 +53,15 @@ function contractVersionDto(v: any) {
   };
 }
 
-// The medians of a node's last succeeded runs as the browser reads them. A median no run
-// has a number for crosses as null, never as 0, and a run-controller that sends no medians
-// at all reads as a node with no succeeded run.
+// The medians of a node's last succeeded runs as the browser reads them. A run-controller
+// that sends no medians at all reads as a node with no succeeded run.
 function mediansDto(m: any) {
-  const median = (of: any) => (of ? { value: Number(of.value ?? 0), runs: Number(of.runs ?? 0) } : null);
   return {
     runs: Number(m?.runs ?? 0),
-    stages: (m?.stages ?? []).map((s: any) => ({ stage: s.stage, milliseconds: median(s.milliseconds) })),
-    whole_milliseconds: median(m?.whole_milliseconds),
-    cpu_time_milliseconds: median(m?.cpu_time_milliseconds),
-    memory_peak_bytes: median(m?.memory_peak_bytes),
+    stages: (m?.stages ?? []).map((s: any) => ({ stage: s.stage, milliseconds: toMedian(s.milliseconds) })),
+    whole_milliseconds: toMedian(m?.whole_milliseconds),
+    cpu_time_milliseconds: toMedian(m?.cpu_time_milliseconds),
+    memory_peak_bytes: toMedian(m?.memory_peak_bytes),
   };
 }
 

@@ -69,6 +69,7 @@ export interface GrpcClient {
   listNodeProjects: (request: any, callback: Callback) => void;
   listSchedules: (request: any, callback: Callback) => void;
   getScheduleGraph: (request: any, callback: Callback) => void;
+  getSchedulePerformance: (request: any, callback: Callback) => void;
   listScheduleTopologies: (request: any, callback: Callback) => void;
 }
 

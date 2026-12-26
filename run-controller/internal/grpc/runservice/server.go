@@ -38,6 +38,8 @@ type Reads struct {
 	Graphs *runreads.Service
 	// ScheduleGraphs serves GetScheduleGraph and ListScheduleTopologies.
 	ScheduleGraphs *runreads.ScheduleGraphs
+	// Times serves GetSchedulePerformance.
+	Times *runreads.ScheduleTimes
 	// Rebases serves PreviewRebase.
 	Rebases RebasePreviewer
 	// SingleNodeRuns serves PreviewSingleNodeRun.

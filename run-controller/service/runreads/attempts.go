@@ -2,13 +2,10 @@ package runreads
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/carolsimone/continuo/pkg/domain/model"
-	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/projection"
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
 	"github.com/carolsimone/continuo/run-controller/domain/stages"
@@ -37,12 +34,9 @@ type Attempt struct {
 	Whole  time.Duration
 }
 
-// wholeIsKnown reports whether Whole is all of the attempt's time. It is not when
-// nobody told how long the attempt waited for its node's lease, or when it ended.
+// wholeIsKnown reports whether Whole is all of the attempt's time.
 func (a Attempt) wholeIsKnown() bool {
-	return a.EndRecordedAt != nil && !slices.ContainsFunc(a.Stages, func(s stages.Stage) bool {
-		return s.Name == model.AttemptStageContinuoLeaseWait && s.State == model.AttemptStageStateUnknown
-	})
+	return stages.WholeIsKnown(a.Stages, a.EndRecordedAt != nil)
 }
 
 // ListRunAttempts returns one page of the attempts of tenantID's run runID,
@@ -68,22 +62,7 @@ func withStages(stored []projection.TaskAttempt, now time.Time) []Attempt {
 	out := make([]Attempt, len(stored))
 	for i, s := range stored {
 		out[i].TaskAttempt = s
-		out[i].Stages, out[i].Whole = stages.Of(momentsOf(s), now)
+		out[i].Stages, out[i].Whole = stages.Of(s.Moments(), now)
 	}
 	return out
-}
-
-// momentsOf is when the parts of a happened, as far as run-controller was told.
-func momentsOf(a projection.TaskAttempt) stages.Moments {
-	m := stages.Moments{
-		First: a.Attempt == 0, Telemetry: a.Telemetry, StartedAt: a.StartedAt, FinishedAt: a.FinishedAt,
-		Status: run.AttemptStatus(a.Status), EndRecordedAt: a.EndRecordedAt,
-	}
-	if !a.Refused {
-		m.DispatchedAt = &a.DispatchedAt
-	}
-	if a.FailureReason != nil {
-		m.FailureReason = model.FailureReason(*a.FailureReason)
-	}
-	return m
 }

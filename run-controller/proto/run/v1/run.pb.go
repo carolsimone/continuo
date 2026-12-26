@@ -4076,7 +4076,7 @@ func (x *StageMedian) GetMilliseconds() *Median {
 type Median struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Value         int64                  `protobuf:"varint,1,opt,name=value,proto3" json:"value,omitempty"`
-	Runs          int32                  `protobuf:"varint,2,opt,name=runs,proto3" json:"runs,omitempty"` // how many runs have the number: at least 1, at most NodeMedians.runs
+	Runs          int32                  `protobuf:"varint,2,opt,name=runs,proto3" json:"runs,omitempty"` // how many runs have the number: at least 1, at most the runs of the message the median stands in
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5702,6 +5702,455 @@ func (x *GetScheduleGraphResponse) GetPromotionSeq() int64 {
 	return 0
 }
 
+type GetSchedulePerformanceRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ScheduleName  string                 `protobuf:"bytes,1,opt,name=schedule_name,json=scheduleName,proto3" json:"schedule_name,omitempty"` // Required
+	Runs          int32                  `protobuf:"varint,2,opt,name=runs,proto3" json:"runs,omitempty"`                                    // how many runs at most; 0 or less means 14, and more than 30 means 30
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSchedulePerformanceRequest) Reset() {
+	*x = GetSchedulePerformanceRequest{}
+	mi := &file_proto_run_v1_run_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSchedulePerformanceRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSchedulePerformanceRequest) ProtoMessage() {}
+
+func (x *GetSchedulePerformanceRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_run_v1_run_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSchedulePerformanceRequest.ProtoReflect.Descriptor instead.
+func (*GetSchedulePerformanceRequest) Descriptor() ([]byte, []int) {
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *GetSchedulePerformanceRequest) GetScheduleName() string {
+	if x != nil {
+		return x.ScheduleName
+	}
+	return ""
+}
+
+func (x *GetSchedulePerformanceRequest) GetRuns() int32 {
+	if x != nil {
+		return x.Runs
+	}
+	return 0
+}
+
+type GetSchedulePerformanceResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Runs  []*TimedRun            `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"` // newest first
+	// nodes are the nodes that have a task in one of the runs, the longest median
+	// whole time first. The nodes with no such median come last, by name.
+	Nodes         []*NodeSystemMedians `protobuf:"bytes,2,rep,name=nodes,proto3" json:"nodes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSchedulePerformanceResponse) Reset() {
+	*x = GetSchedulePerformanceResponse{}
+	mi := &file_proto_run_v1_run_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSchedulePerformanceResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSchedulePerformanceResponse) ProtoMessage() {}
+
+func (x *GetSchedulePerformanceResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_run_v1_run_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSchedulePerformanceResponse.ProtoReflect.Descriptor instead.
+func (*GetSchedulePerformanceResponse) Descriptor() ([]byte, []int) {
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *GetSchedulePerformanceResponse) GetRuns() []*TimedRun {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
+func (x *GetSchedulePerformanceResponse) GetNodes() []*NodeSystemMedians {
+	if x != nil {
+		return x.Nodes
+	}
+	return nil
+}
+
+// TimedRun is a run and where the time of its nodes went.
+type TimedRun struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Run           *RunSummary            `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	NodeTime      *NodeTime              `protobuf:"bytes,2,opt,name=node_time,json=nodeTime,proto3" json:"node_time,omitempty"` // unset when no attempt of the run was dispatched
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TimedRun) Reset() {
+	*x = TimedRun{}
+	mi := &file_proto_run_v1_run_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TimedRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TimedRun) ProtoMessage() {}
+
+func (x *TimedRun) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_run_v1_run_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TimedRun.ProtoReflect.Descriptor instead.
+func (*TimedRun) Descriptor() ([]byte, []int) {
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *TimedRun) GetRun() *RunSummary {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+func (x *TimedRun) GetNodeTime() *NodeTime {
+	if x != nil {
+		return x.NodeTime
+	}
+	return nil
+}
+
+// NodeTime is the time of every attempt of every node of a run, added up and split
+// by the system that spent it: each stage of AttemptStage counts for the system it
+// is named after. Nodes run in parallel, so it can be longer than the run.
+type NodeTime struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	WholeMilliseconds int64                  `protobuf:"varint,1,opt,name=whole_milliseconds,json=wholeMilliseconds,proto3" json:"whole_milliseconds,omitempty"`
+	Continuo          *SystemTime            `protobuf:"bytes,2,opt,name=continuo,proto3" json:"continuo,omitempty"`
+	Kubernetes        *SystemTime            `protobuf:"bytes,3,opt,name=kubernetes,proto3" json:"kubernetes,omitempty"`
+	Runtime           *SystemTime            `protobuf:"bytes,4,opt,name=runtime,proto3" json:"runtime,omitempty"`
+	Warehouse         *SystemTime            `protobuf:"bytes,5,opt,name=warehouse,proto3" json:"warehouse,omitempty"`
+	// no_breakdown_milliseconds is the time of the runtime and the warehouse together,
+	// of the attempts of which nobody told how it splits between the two; unset when
+	// there are none.
+	NoBreakdownMilliseconds *int64 `protobuf:"varint,6,opt,name=no_breakdown_milliseconds,json=noBreakdownMilliseconds,proto3,oneof" json:"no_breakdown_milliseconds,omitempty"`
+	UnknownMilliseconds     int64  `protobuf:"varint,7,opt,name=unknown_milliseconds,json=unknownMilliseconds,proto3" json:"unknown_milliseconds,omitempty"` // the part of whole_milliseconds that went to stages of unknown length
+	// whole_incomplete is true when whole_milliseconds leaves a time out that nobody
+	// recorded: the continuo lease wait or the end of an attempt.
+	WholeIncomplete bool `protobuf:"varint,8,opt,name=whole_incomplete,json=wholeIncomplete,proto3" json:"whole_incomplete,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *NodeTime) Reset() {
+	*x = NodeTime{}
+	mi := &file_proto_run_v1_run_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodeTime) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodeTime) ProtoMessage() {}
+
+func (x *NodeTime) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_run_v1_run_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodeTime.ProtoReflect.Descriptor instead.
+func (*NodeTime) Descriptor() ([]byte, []int) {
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *NodeTime) GetWholeMilliseconds() int64 {
+	if x != nil {
+		return x.WholeMilliseconds
+	}
+	return 0
+}
+
+func (x *NodeTime) GetContinuo() *SystemTime {
+	if x != nil {
+		return x.Continuo
+	}
+	return nil
+}
+
+func (x *NodeTime) GetKubernetes() *SystemTime {
+	if x != nil {
+		return x.Kubernetes
+	}
+	return nil
+}
+
+func (x *NodeTime) GetRuntime() *SystemTime {
+	if x != nil {
+		return x.Runtime
+	}
+	return nil
+}
+
+func (x *NodeTime) GetWarehouse() *SystemTime {
+	if x != nil {
+		return x.Warehouse
+	}
+	return nil
+}
+
+func (x *NodeTime) GetNoBreakdownMilliseconds() int64 {
+	if x != nil && x.NoBreakdownMilliseconds != nil {
+		return *x.NoBreakdownMilliseconds
+	}
+	return 0
+}
+
+func (x *NodeTime) GetUnknownMilliseconds() int64 {
+	if x != nil {
+		return x.UnknownMilliseconds
+	}
+	return 0
+}
+
+func (x *NodeTime) GetWholeIncomplete() bool {
+	if x != nil {
+		return x.WholeIncomplete
+	}
+	return false
+}
+
+// SystemTime is what one system spent.
+type SystemTime struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Milliseconds  *int64                 `protobuf:"varint,1,opt,name=milliseconds,proto3,oneof" json:"milliseconds,omitempty"` // its stages of known length, added up; unset when it has none
+	Unknown       bool                   `protobuf:"varint,2,opt,name=unknown,proto3" json:"unknown,omitempty"`                 // whether it has a stage of unknown length too
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SystemTime) Reset() {
+	*x = SystemTime{}
+	mi := &file_proto_run_v1_run_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SystemTime) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SystemTime) ProtoMessage() {}
+
+func (x *SystemTime) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_run_v1_run_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SystemTime.ProtoReflect.Descriptor instead.
+func (*SystemTime) Descriptor() ([]byte, []int) {
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *SystemTime) GetMilliseconds() int64 {
+	if x != nil && x.Milliseconds != nil {
+		return *x.Milliseconds
+	}
+	return 0
+}
+
+func (x *SystemTime) GetUnknown() bool {
+	if x != nil {
+		return x.Unknown
+	}
+	return false
+}
+
+// NodeSystemMedians are the medians of a node's times over the runs of a
+// GetSchedulePerformanceResponse in which the latest attempt of its task succeeded,
+// each with the times of that attempt. A time the attempt does not have, such as the
+// one of a system with a stage of unknown length, takes no place in its median, so
+// each median says how many runs it is of. A median is unset when no run has the time.
+type NodeSystemMedians struct {
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	ProjectName             string                 `protobuf:"bytes,1,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
+	SchemaName              string                 `protobuf:"bytes,2,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"`
+	TableName               string                 `protobuf:"bytes,3,opt,name=table_name,json=tableName,proto3" json:"table_name,omitempty"`
+	NodeType                string                 `protobuf:"bytes,4,opt,name=node_type,json=nodeType,proto3" json:"node_type,omitempty"`                            // the type of the node in the newest of the runs that has a task of it, such as dbt-model; empty when that run's release is not stored
+	Runs                    int32                  `protobuf:"varint,5,opt,name=runs,proto3" json:"runs,omitempty"`                                                   // in how many of the runs the latest attempt of the node's task succeeded; 0 when in none, and then no median is set
+	WholeMilliseconds       *Median                `protobuf:"bytes,6,opt,name=whole_milliseconds,json=wholeMilliseconds,proto3" json:"whole_milliseconds,omitempty"` // of the whole times; the whole time of an attempt whose continuo lease wait or end is unknown takes no place
+	ContinuoMilliseconds    *Median                `protobuf:"bytes,7,opt,name=continuo_milliseconds,json=continuoMilliseconds,proto3" json:"continuo_milliseconds,omitempty"`
+	KubernetesMilliseconds  *Median                `protobuf:"bytes,8,opt,name=kubernetes_milliseconds,json=kubernetesMilliseconds,proto3" json:"kubernetes_milliseconds,omitempty"`
+	RuntimeMilliseconds     *Median                `protobuf:"bytes,9,opt,name=runtime_milliseconds,json=runtimeMilliseconds,proto3" json:"runtime_milliseconds,omitempty"`                // of the runs that tell how the runtime splits up
+	WarehouseMilliseconds   *Median                `protobuf:"bytes,10,opt,name=warehouse_milliseconds,json=warehouseMilliseconds,proto3" json:"warehouse_milliseconds,omitempty"`         // of the runs that tell how the runtime splits up
+	NoBreakdownMilliseconds *Median                `protobuf:"bytes,11,opt,name=no_breakdown_milliseconds,json=noBreakdownMilliseconds,proto3" json:"no_breakdown_milliseconds,omitempty"` // of the runtime and the warehouse together, of the runs that do not tell how it splits up
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *NodeSystemMedians) Reset() {
+	*x = NodeSystemMedians{}
+	mi := &file_proto_run_v1_run_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodeSystemMedians) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodeSystemMedians) ProtoMessage() {}
+
+func (x *NodeSystemMedians) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_run_v1_run_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodeSystemMedians.ProtoReflect.Descriptor instead.
+func (*NodeSystemMedians) Descriptor() ([]byte, []int) {
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *NodeSystemMedians) GetProjectName() string {
+	if x != nil {
+		return x.ProjectName
+	}
+	return ""
+}
+
+func (x *NodeSystemMedians) GetSchemaName() string {
+	if x != nil {
+		return x.SchemaName
+	}
+	return ""
+}
+
+func (x *NodeSystemMedians) GetTableName() string {
+	if x != nil {
+		return x.TableName
+	}
+	return ""
+}
+
+func (x *NodeSystemMedians) GetNodeType() string {
+	if x != nil {
+		return x.NodeType
+	}
+	return ""
+}
+
+func (x *NodeSystemMedians) GetRuns() int32 {
+	if x != nil {
+		return x.Runs
+	}
+	return 0
+}
+
+func (x *NodeSystemMedians) GetWholeMilliseconds() *Median {
+	if x != nil {
+		return x.WholeMilliseconds
+	}
+	return nil
+}
+
+func (x *NodeSystemMedians) GetContinuoMilliseconds() *Median {
+	if x != nil {
+		return x.ContinuoMilliseconds
+	}
+	return nil
+}
+
+func (x *NodeSystemMedians) GetKubernetesMilliseconds() *Median {
+	if x != nil {
+		return x.KubernetesMilliseconds
+	}
+	return nil
+}
+
+func (x *NodeSystemMedians) GetRuntimeMilliseconds() *Median {
+	if x != nil {
+		return x.RuntimeMilliseconds
+	}
+	return nil
+}
+
+func (x *NodeSystemMedians) GetWarehouseMilliseconds() *Median {
+	if x != nil {
+		return x.WarehouseMilliseconds
+	}
+	return nil
+}
+
+func (x *NodeSystemMedians) GetNoBreakdownMilliseconds() *Median {
+	if x != nil {
+		return x.NoBreakdownMilliseconds
+	}
+	return nil
+}
+
 type ListScheduleTopologiesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -5710,7 +6159,7 @@ type ListScheduleTopologiesRequest struct {
 
 func (x *ListScheduleTopologiesRequest) Reset() {
 	*x = ListScheduleTopologiesRequest{}
-	mi := &file_proto_run_v1_run_proto_msgTypes[75]
+	mi := &file_proto_run_v1_run_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5722,7 +6171,7 @@ func (x *ListScheduleTopologiesRequest) String() string {
 func (*ListScheduleTopologiesRequest) ProtoMessage() {}
 
 func (x *ListScheduleTopologiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_run_v1_run_proto_msgTypes[75]
+	mi := &file_proto_run_v1_run_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5735,7 +6184,7 @@ func (x *ListScheduleTopologiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListScheduleTopologiesRequest.ProtoReflect.Descriptor instead.
 func (*ListScheduleTopologiesRequest) Descriptor() ([]byte, []int) {
-	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{75}
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{81}
 }
 
 type ScheduleTopologySummary struct {
@@ -5749,7 +6198,7 @@ type ScheduleTopologySummary struct {
 
 func (x *ScheduleTopologySummary) Reset() {
 	*x = ScheduleTopologySummary{}
-	mi := &file_proto_run_v1_run_proto_msgTypes[76]
+	mi := &file_proto_run_v1_run_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5761,7 +6210,7 @@ func (x *ScheduleTopologySummary) String() string {
 func (*ScheduleTopologySummary) ProtoMessage() {}
 
 func (x *ScheduleTopologySummary) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_run_v1_run_proto_msgTypes[76]
+	mi := &file_proto_run_v1_run_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5774,7 +6223,7 @@ func (x *ScheduleTopologySummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScheduleTopologySummary.ProtoReflect.Descriptor instead.
 func (*ScheduleTopologySummary) Descriptor() ([]byte, []int) {
-	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{76}
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *ScheduleTopologySummary) GetScheduleName() string {
@@ -5808,7 +6257,7 @@ type ListScheduleTopologiesResponse struct {
 
 func (x *ListScheduleTopologiesResponse) Reset() {
 	*x = ListScheduleTopologiesResponse{}
-	mi := &file_proto_run_v1_run_proto_msgTypes[77]
+	mi := &file_proto_run_v1_run_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5820,7 +6269,7 @@ func (x *ListScheduleTopologiesResponse) String() string {
 func (*ListScheduleTopologiesResponse) ProtoMessage() {}
 
 func (x *ListScheduleTopologiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_run_v1_run_proto_msgTypes[77]
+	mi := &file_proto_run_v1_run_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5833,7 +6282,7 @@ func (x *ListScheduleTopologiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListScheduleTopologiesResponse.ProtoReflect.Descriptor instead.
 func (*ListScheduleTopologiesResponse) Descriptor() ([]byte, []int) {
-	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{77}
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *ListScheduleTopologiesResponse) GetSchedules() []*ScheduleTopologySummary {
@@ -5864,7 +6313,7 @@ type EraseTenantRequest struct {
 
 func (x *EraseTenantRequest) Reset() {
 	*x = EraseTenantRequest{}
-	mi := &file_proto_run_v1_run_proto_msgTypes[78]
+	mi := &file_proto_run_v1_run_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5876,7 +6325,7 @@ func (x *EraseTenantRequest) String() string {
 func (*EraseTenantRequest) ProtoMessage() {}
 
 func (x *EraseTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_run_v1_run_proto_msgTypes[78]
+	mi := &file_proto_run_v1_run_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5889,7 +6338,7 @@ func (x *EraseTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EraseTenantRequest.ProtoReflect.Descriptor instead.
 func (*EraseTenantRequest) Descriptor() ([]byte, []int) {
-	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{78}
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *EraseTenantRequest) GetTenantId() string {
@@ -5924,7 +6373,7 @@ type AttemptRef struct {
 
 func (x *AttemptRef) Reset() {
 	*x = AttemptRef{}
-	mi := &file_proto_run_v1_run_proto_msgTypes[79]
+	mi := &file_proto_run_v1_run_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5936,7 +6385,7 @@ func (x *AttemptRef) String() string {
 func (*AttemptRef) ProtoMessage() {}
 
 func (x *AttemptRef) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_run_v1_run_proto_msgTypes[79]
+	mi := &file_proto_run_v1_run_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5949,7 +6398,7 @@ func (x *AttemptRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttemptRef.ProtoReflect.Descriptor instead.
 func (*AttemptRef) Descriptor() ([]byte, []int) {
-	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{79}
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *AttemptRef) GetTaskId() string {
@@ -5979,7 +6428,7 @@ type EraseAttemptsRequest struct {
 
 func (x *EraseAttemptsRequest) Reset() {
 	*x = EraseAttemptsRequest{}
-	mi := &file_proto_run_v1_run_proto_msgTypes[80]
+	mi := &file_proto_run_v1_run_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5991,7 +6440,7 @@ func (x *EraseAttemptsRequest) String() string {
 func (*EraseAttemptsRequest) ProtoMessage() {}
 
 func (x *EraseAttemptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_run_v1_run_proto_msgTypes[80]
+	mi := &file_proto_run_v1_run_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6004,7 +6453,7 @@ func (x *EraseAttemptsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EraseAttemptsRequest.ProtoReflect.Descriptor instead.
 func (*EraseAttemptsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{80}
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *EraseAttemptsRequest) GetAttempts() []*AttemptRef {
@@ -6044,7 +6493,7 @@ type FailedLogErasureResult struct {
 
 func (x *FailedLogErasureResult) Reset() {
 	*x = FailedLogErasureResult{}
-	mi := &file_proto_run_v1_run_proto_msgTypes[81]
+	mi := &file_proto_run_v1_run_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6056,7 +6505,7 @@ func (x *FailedLogErasureResult) String() string {
 func (*FailedLogErasureResult) ProtoMessage() {}
 
 func (x *FailedLogErasureResult) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_run_v1_run_proto_msgTypes[81]
+	mi := &file_proto_run_v1_run_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6069,7 +6518,7 @@ func (x *FailedLogErasureResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailedLogErasureResult.ProtoReflect.Descriptor instead.
 func (*FailedLogErasureResult) Descriptor() ([]byte, []int) {
-	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{81}
+	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *FailedLogErasureResult) GetFailedLogCopies() int64 {
@@ -6621,7 +7070,48 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x18GetScheduleGraphResponse\x12/\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x19.run.v1.ScheduleGraphNodeR\x05nodes\x12/\n" +
 	"\x05edges\x18\x02 \x03(\v2\x19.run.v1.ScheduleGraphEdgeR\x05edges\x12#\n" +
-	"\rpromotion_seq\x18\x03 \x01(\x03R\fpromotionSeq\"\x1f\n" +
+	"\rpromotion_seq\x18\x03 \x01(\x03R\fpromotionSeq\"X\n" +
+	"\x1dGetSchedulePerformanceRequest\x12#\n" +
+	"\rschedule_name\x18\x01 \x01(\tR\fscheduleName\x12\x12\n" +
+	"\x04runs\x18\x02 \x01(\x05R\x04runs\"w\n" +
+	"\x1eGetSchedulePerformanceResponse\x12$\n" +
+	"\x04runs\x18\x01 \x03(\v2\x10.run.v1.TimedRunR\x04runs\x12/\n" +
+	"\x05nodes\x18\x02 \x03(\v2\x19.run.v1.NodeSystemMediansR\x05nodes\"_\n" +
+	"\bTimedRun\x12$\n" +
+	"\x03run\x18\x01 \x01(\v2\x12.run.v1.RunSummaryR\x03run\x12-\n" +
+	"\tnode_time\x18\x02 \x01(\v2\x10.run.v1.NodeTimeR\bnodeTime\"\xba\x03\n" +
+	"\bNodeTime\x12-\n" +
+	"\x12whole_milliseconds\x18\x01 \x01(\x03R\x11wholeMilliseconds\x12.\n" +
+	"\bcontinuo\x18\x02 \x01(\v2\x12.run.v1.SystemTimeR\bcontinuo\x122\n" +
+	"\n" +
+	"kubernetes\x18\x03 \x01(\v2\x12.run.v1.SystemTimeR\n" +
+	"kubernetes\x12,\n" +
+	"\aruntime\x18\x04 \x01(\v2\x12.run.v1.SystemTimeR\aruntime\x120\n" +
+	"\twarehouse\x18\x05 \x01(\v2\x12.run.v1.SystemTimeR\twarehouse\x12?\n" +
+	"\x19no_breakdown_milliseconds\x18\x06 \x01(\x03H\x00R\x17noBreakdownMilliseconds\x88\x01\x01\x121\n" +
+	"\x14unknown_milliseconds\x18\a \x01(\x03R\x13unknownMilliseconds\x12)\n" +
+	"\x10whole_incomplete\x18\b \x01(\bR\x0fwholeIncompleteB\x1c\n" +
+	"\x1a_no_breakdown_milliseconds\"`\n" +
+	"\n" +
+	"SystemTime\x12'\n" +
+	"\fmilliseconds\x18\x01 \x01(\x03H\x00R\fmilliseconds\x88\x01\x01\x12\x18\n" +
+	"\aunknown\x18\x02 \x01(\bR\aunknownB\x0f\n" +
+	"\r_milliseconds\"\xca\x04\n" +
+	"\x11NodeSystemMedians\x12!\n" +
+	"\fproject_name\x18\x01 \x01(\tR\vprojectName\x12\x1f\n" +
+	"\vschema_name\x18\x02 \x01(\tR\n" +
+	"schemaName\x12\x1d\n" +
+	"\n" +
+	"table_name\x18\x03 \x01(\tR\ttableName\x12\x1b\n" +
+	"\tnode_type\x18\x04 \x01(\tR\bnodeType\x12\x12\n" +
+	"\x04runs\x18\x05 \x01(\x05R\x04runs\x12=\n" +
+	"\x12whole_milliseconds\x18\x06 \x01(\v2\x0e.run.v1.MedianR\x11wholeMilliseconds\x12C\n" +
+	"\x15continuo_milliseconds\x18\a \x01(\v2\x0e.run.v1.MedianR\x14continuoMilliseconds\x12G\n" +
+	"\x17kubernetes_milliseconds\x18\b \x01(\v2\x0e.run.v1.MedianR\x16kubernetesMilliseconds\x12A\n" +
+	"\x14runtime_milliseconds\x18\t \x01(\v2\x0e.run.v1.MedianR\x13runtimeMilliseconds\x12E\n" +
+	"\x16warehouse_milliseconds\x18\n" +
+	" \x01(\v2\x0e.run.v1.MedianR\x15warehouseMilliseconds\x12J\n" +
+	"\x19no_breakdown_milliseconds\x18\v \x01(\v2\x0e.run.v1.MedianR\x17noBreakdownMilliseconds\"\x1f\n" +
 	"\x1dListScheduleTopologiesRequest\"\xa1\x01\n" +
 	"\x17ScheduleTopologySummary\x12#\n" +
 	"\rschedule_name\x18\x01 \x01(\tR\fscheduleName\x12\x1d\n" +
@@ -6646,7 +7136,7 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x16FailedLogErasureResult\x12*\n" +
 	"\x11failed_log_copies\x18\x01 \x01(\x03R\x0ffailedLogCopies\x12)\n" +
 	"\x10failure_messages\x18\x02 \x01(\x03R\x0ffailureMessages\x12#\n" +
-	"\rfailure_lines\x18\x03 \x01(\x03R\ffailureLines2\xbf\x0f\n" +
+	"\rfailure_lines\x18\x03 \x01(\x03R\ffailureLines2\xa8\x10\n" +
 	"\n" +
 	"RunService\x12=\n" +
 	"\bStartRun\x12\x17.run.v1.StartRunRequest\x1a\x18.run.v1.StartRunResponse\x12C\n" +
@@ -6674,7 +7164,8 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x0fPreviewSchedule\x12\x1e.run.v1.PreviewScheduleRequest\x1a\x1f.run.v1.PreviewScheduleResponse\x12L\n" +
 	"\rListSchedules\x12\x1c.run.v1.ListSchedulesRequest\x1a\x1d.run.v1.ListSchedulesResponse\x12U\n" +
 	"\x10GetScheduleGraph\x12\x1f.run.v1.GetScheduleGraphRequest\x1a .run.v1.GetScheduleGraphResponse\x12g\n" +
-	"\x16ListScheduleTopologies\x12%.run.v1.ListScheduleTopologiesRequest\x1a&.run.v1.ListScheduleTopologiesResponse2\xac\x01\n" +
+	"\x16ListScheduleTopologies\x12%.run.v1.ListScheduleTopologiesRequest\x1a&.run.v1.ListScheduleTopologiesResponse\x12g\n" +
+	"\x16GetSchedulePerformance\x12%.run.v1.GetSchedulePerformanceRequest\x1a&.run.v1.GetSchedulePerformanceResponse2\xac\x01\n" +
 	"\x10FailedLogErasure\x12I\n" +
 	"\vEraseTenant\x12\x1a.run.v1.EraseTenantRequest\x1a\x1e.run.v1.FailedLogErasureResult\x12M\n" +
 	"\rEraseAttempts\x12\x1c.run.v1.EraseAttemptsRequest\x1a\x1e.run.v1.FailedLogErasureResultBCZAgithub.com/carolsimone/continuo/run-controller/proto/run/v1;runv1b\x06proto3"
@@ -6691,7 +7182,7 @@ func file_proto_run_v1_run_proto_rawDescGZIP() []byte {
 	return file_proto_run_v1_run_proto_rawDescData
 }
 
-var file_proto_run_v1_run_proto_msgTypes = make([]protoimpl.MessageInfo, 82)
+var file_proto_run_v1_run_proto_msgTypes = make([]protoimpl.MessageInfo, 88)
 var file_proto_run_v1_run_proto_goTypes = []any{
 	(*Run)(nil),                            // 0: run.v1.Run
 	(*Task)(nil),                           // 1: run.v1.Task
@@ -6768,137 +7259,159 @@ var file_proto_run_v1_run_proto_goTypes = []any{
 	(*ScheduleGraphNode)(nil),              // 72: run.v1.ScheduleGraphNode
 	(*ScheduleGraphEdge)(nil),              // 73: run.v1.ScheduleGraphEdge
 	(*GetScheduleGraphResponse)(nil),       // 74: run.v1.GetScheduleGraphResponse
-	(*ListScheduleTopologiesRequest)(nil),  // 75: run.v1.ListScheduleTopologiesRequest
-	(*ScheduleTopologySummary)(nil),        // 76: run.v1.ScheduleTopologySummary
-	(*ListScheduleTopologiesResponse)(nil), // 77: run.v1.ListScheduleTopologiesResponse
-	(*EraseTenantRequest)(nil),             // 78: run.v1.EraseTenantRequest
-	(*AttemptRef)(nil),                     // 79: run.v1.AttemptRef
-	(*EraseAttemptsRequest)(nil),           // 80: run.v1.EraseAttemptsRequest
-	(*FailedLogErasureResult)(nil),         // 81: run.v1.FailedLogErasureResult
-	(*timestamppb.Timestamp)(nil),          // 82: google.protobuf.Timestamp
+	(*GetSchedulePerformanceRequest)(nil),  // 75: run.v1.GetSchedulePerformanceRequest
+	(*GetSchedulePerformanceResponse)(nil), // 76: run.v1.GetSchedulePerformanceResponse
+	(*TimedRun)(nil),                       // 77: run.v1.TimedRun
+	(*NodeTime)(nil),                       // 78: run.v1.NodeTime
+	(*SystemTime)(nil),                     // 79: run.v1.SystemTime
+	(*NodeSystemMedians)(nil),              // 80: run.v1.NodeSystemMedians
+	(*ListScheduleTopologiesRequest)(nil),  // 81: run.v1.ListScheduleTopologiesRequest
+	(*ScheduleTopologySummary)(nil),        // 82: run.v1.ScheduleTopologySummary
+	(*ListScheduleTopologiesResponse)(nil), // 83: run.v1.ListScheduleTopologiesResponse
+	(*EraseTenantRequest)(nil),             // 84: run.v1.EraseTenantRequest
+	(*AttemptRef)(nil),                     // 85: run.v1.AttemptRef
+	(*EraseAttemptsRequest)(nil),           // 86: run.v1.EraseAttemptsRequest
+	(*FailedLogErasureResult)(nil),         // 87: run.v1.FailedLogErasureResult
+	(*timestamppb.Timestamp)(nil),          // 88: google.protobuf.Timestamp
 }
 var file_proto_run_v1_run_proto_depIdxs = []int32{
-	82, // 0: run.v1.Run.created_at:type_name -> google.protobuf.Timestamp
-	82, // 1: run.v1.Run.started_at:type_name -> google.protobuf.Timestamp
-	82, // 2: run.v1.Run.completed_at:type_name -> google.protobuf.Timestamp
-	82, // 3: run.v1.Run.last_progress_at:type_name -> google.protobuf.Timestamp
-	82, // 4: run.v1.Run.cancelled_at:type_name -> google.protobuf.Timestamp
-	82, // 5: run.v1.Task.created_at:type_name -> google.protobuf.Timestamp
-	82, // 6: run.v1.Task.cancelled_at:type_name -> google.protobuf.Timestamp
-	82, // 7: run.v1.Task.waiting_since:type_name -> google.protobuf.Timestamp
-	82, // 8: run.v1.TaskAttempt.dispatched_at:type_name -> google.protobuf.Timestamp
-	82, // 9: run.v1.TaskAttempt.queued_at:type_name -> google.protobuf.Timestamp
-	82, // 10: run.v1.TaskAttempt.started_at:type_name -> google.protobuf.Timestamp
-	82, // 11: run.v1.TaskAttempt.finished_at:type_name -> google.protobuf.Timestamp
-	7,  // 12: run.v1.TaskAttempt.dependents_check:type_name -> run.v1.DependentsCheckFindings
-	3,  // 13: run.v1.TaskAttempt.telemetry:type_name -> run.v1.AttemptTelemetry
-	6,  // 14: run.v1.AttemptTelemetry.stages:type_name -> run.v1.AttemptStage
-	82, // 15: run.v1.AttemptTelemetry.task_ready_at:type_name -> google.protobuf.Timestamp
-	82, // 16: run.v1.AttemptTelemetry.job_created_at:type_name -> google.protobuf.Timestamp
-	82, // 17: run.v1.AttemptTelemetry.pod_has_machine_at:type_name -> google.protobuf.Timestamp
-	82, // 18: run.v1.AttemptTelemetry.end_recorded_at:type_name -> google.protobuf.Timestamp
-	82, // 19: run.v1.AttemptTelemetry.main_container_started_at:type_name -> google.protobuf.Timestamp
-	82, // 20: run.v1.AttemptTelemetry.code_started_at:type_name -> google.protobuf.Timestamp
-	82, // 21: run.v1.AttemptTelemetry.runtime_exited_at:type_name -> google.protobuf.Timestamp
-	4,  // 22: run.v1.AttemptTelemetry.query_totals:type_name -> run.v1.QueryTotals
-	8,  // 23: run.v1.DependentsCheckFindings.dependents:type_name -> run.v1.DependentObject
-	9,  // 24: run.v1.DependentsCheckFindings.drops:type_name -> run.v1.DependentDrop
-	82, // 25: run.v1.Schedule.next_fire_at:type_name -> google.protobuf.Timestamp
-	82, // 26: run.v1.Schedule.updated_at:type_name -> google.protobuf.Timestamp
-	18, // 27: run.v1.PreviewSingleNodeRunResponse.tasks:type_name -> run.v1.PlannedTask
-	19, // 28: run.v1.PreviewSingleNodeRunResponse.refresh_on_schedule:type_name -> run.v1.ScheduledNode
-	20, // 29: run.v1.PreviewSingleNodeRunResponse.refusal:type_name -> run.v1.SingleNodeRunRefusal
-	25, // 30: run.v1.PreviewRebaseResponse.changed_nodes:type_name -> run.v1.ChangedUpstreamNode
-	0,  // 31: run.v1.RunResponse.run:type_name -> run.v1.Run
-	33, // 32: run.v1.ListRunsResponse.runs:type_name -> run.v1.RunSummary
-	36, // 33: run.v1.ListActiveRunDriftsResponse.active_runs:type_name -> run.v1.ActiveRunDrift
-	1,  // 34: run.v1.ListTasksResponse.tasks:type_name -> run.v1.Task
-	2,  // 35: run.v1.ListRunAttemptsResponse.attempts:type_name -> run.v1.TaskAttempt
-	5,  // 36: run.v1.ListAttemptQueriesResponse.queries:type_name -> run.v1.ListedQuery
-	4,  // 37: run.v1.ListAttemptQueriesResponse.totals:type_name -> run.v1.QueryTotals
-	44, // 38: run.v1.GetRunGraphResponse.nodes:type_name -> run.v1.RunGraphNode
-	45, // 39: run.v1.GetRunGraphResponse.edges:type_name -> run.v1.RunGraphEdge
-	54, // 40: run.v1.ListNodeTasksResponse.tasks:type_name -> run.v1.NodeTask
-	53, // 41: run.v1.ListNodeTasksResponse.outage:type_name -> run.v1.ViewOutage
-	50, // 42: run.v1.ListNodeTasksResponse.medians:type_name -> run.v1.NodeMedians
-	51, // 43: run.v1.NodeMedians.stages:type_name -> run.v1.StageMedian
-	52, // 44: run.v1.NodeMedians.whole_milliseconds:type_name -> run.v1.Median
-	52, // 45: run.v1.NodeMedians.cpu_time_milliseconds:type_name -> run.v1.Median
-	52, // 46: run.v1.NodeMedians.memory_peak_bytes:type_name -> run.v1.Median
-	52, // 47: run.v1.StageMedian.milliseconds:type_name -> run.v1.Median
-	2,  // 48: run.v1.NodeTask.attempts:type_name -> run.v1.TaskAttempt
-	57, // 49: run.v1.ListNodesResponse.nodes:type_name -> run.v1.NodeSummary
-	10, // 50: run.v1.UpsertScheduleResponse.schedule:type_name -> run.v1.Schedule
-	82, // 51: run.v1.UpsertScheduleResponse.next_fire_times:type_name -> google.protobuf.Timestamp
-	82, // 52: run.v1.PreviewScheduleResponse.next_fire_times:type_name -> google.protobuf.Timestamp
-	82, // 53: run.v1.ScheduleSummary.last_run_at:type_name -> google.protobuf.Timestamp
-	82, // 54: run.v1.ScheduleSummary.next_fire_at:type_name -> google.protobuf.Timestamp
-	82, // 55: run.v1.ScheduleSummary.updated_at:type_name -> google.protobuf.Timestamp
-	69, // 56: run.v1.ListSchedulesResponse.schedules:type_name -> run.v1.ScheduleSummary
-	72, // 57: run.v1.GetScheduleGraphResponse.nodes:type_name -> run.v1.ScheduleGraphNode
-	73, // 58: run.v1.GetScheduleGraphResponse.edges:type_name -> run.v1.ScheduleGraphEdge
-	82, // 59: run.v1.ScheduleTopologySummary.last_updated_at:type_name -> google.protobuf.Timestamp
-	76, // 60: run.v1.ListScheduleTopologiesResponse.schedules:type_name -> run.v1.ScheduleTopologySummary
-	79, // 61: run.v1.EraseAttemptsRequest.attempts:type_name -> run.v1.AttemptRef
-	11, // 62: run.v1.RunService.StartRun:input_type -> run.v1.StartRunRequest
-	13, // 63: run.v1.RunService.StartRerun:input_type -> run.v1.StartRerunRequest
-	15, // 64: run.v1.RunService.StartSingleNodeRun:input_type -> run.v1.StartSingleNodeRunRequest
-	17, // 65: run.v1.RunService.PreviewSingleNodeRun:input_type -> run.v1.PreviewSingleNodeRunRequest
-	22, // 66: run.v1.RunService.StartRebase:input_type -> run.v1.StartRebaseRequest
-	24, // 67: run.v1.RunService.PreviewRebase:input_type -> run.v1.PreviewRebaseRequest
-	27, // 68: run.v1.RunService.CancelRun:input_type -> run.v1.CancelRunRequest
-	28, // 69: run.v1.RunService.CancelActiveRun:input_type -> run.v1.CancelActiveRunRequest
-	30, // 70: run.v1.RunService.GetRun:input_type -> run.v1.GetRunRequest
-	32, // 71: run.v1.RunService.ListRuns:input_type -> run.v1.ListRunsRequest
-	35, // 72: run.v1.RunService.ListActiveRunDrifts:input_type -> run.v1.ListActiveRunDriftsRequest
-	38, // 73: run.v1.RunService.ListTasks:input_type -> run.v1.ListTasksRequest
-	40, // 74: run.v1.RunService.ListRunAttempts:input_type -> run.v1.ListRunAttemptsRequest
-	42, // 75: run.v1.RunService.ListAttemptQueries:input_type -> run.v1.ListAttemptQueriesRequest
-	46, // 76: run.v1.RunService.GetRunGraph:input_type -> run.v1.GetRunGraphRequest
-	48, // 77: run.v1.RunService.ListNodeTasks:input_type -> run.v1.ListNodeTasksRequest
-	55, // 78: run.v1.RunService.ListNodes:input_type -> run.v1.ListNodesRequest
-	58, // 79: run.v1.RunService.ListNodeNames:input_type -> run.v1.ListNodeNamesRequest
-	60, // 80: run.v1.RunService.ListNodeProjects:input_type -> run.v1.ListNodeProjectsRequest
-	62, // 81: run.v1.RunService.UpsertSchedule:input_type -> run.v1.UpsertScheduleRequest
-	64, // 82: run.v1.RunService.DeleteSchedule:input_type -> run.v1.DeleteScheduleRequest
-	66, // 83: run.v1.RunService.PreviewSchedule:input_type -> run.v1.PreviewScheduleRequest
-	68, // 84: run.v1.RunService.ListSchedules:input_type -> run.v1.ListSchedulesRequest
-	71, // 85: run.v1.RunService.GetScheduleGraph:input_type -> run.v1.GetScheduleGraphRequest
-	75, // 86: run.v1.RunService.ListScheduleTopologies:input_type -> run.v1.ListScheduleTopologiesRequest
-	78, // 87: run.v1.FailedLogErasure.EraseTenant:input_type -> run.v1.EraseTenantRequest
-	80, // 88: run.v1.FailedLogErasure.EraseAttempts:input_type -> run.v1.EraseAttemptsRequest
-	12, // 89: run.v1.RunService.StartRun:output_type -> run.v1.StartRunResponse
-	14, // 90: run.v1.RunService.StartRerun:output_type -> run.v1.StartRerunResponse
-	16, // 91: run.v1.RunService.StartSingleNodeRun:output_type -> run.v1.StartSingleNodeRunResponse
-	21, // 92: run.v1.RunService.PreviewSingleNodeRun:output_type -> run.v1.PreviewSingleNodeRunResponse
-	23, // 93: run.v1.RunService.StartRebase:output_type -> run.v1.StartRebaseResponse
-	26, // 94: run.v1.RunService.PreviewRebase:output_type -> run.v1.PreviewRebaseResponse
-	31, // 95: run.v1.RunService.CancelRun:output_type -> run.v1.RunResponse
-	29, // 96: run.v1.RunService.CancelActiveRun:output_type -> run.v1.CancelActiveRunResponse
-	31, // 97: run.v1.RunService.GetRun:output_type -> run.v1.RunResponse
-	34, // 98: run.v1.RunService.ListRuns:output_type -> run.v1.ListRunsResponse
-	37, // 99: run.v1.RunService.ListActiveRunDrifts:output_type -> run.v1.ListActiveRunDriftsResponse
-	39, // 100: run.v1.RunService.ListTasks:output_type -> run.v1.ListTasksResponse
-	41, // 101: run.v1.RunService.ListRunAttempts:output_type -> run.v1.ListRunAttemptsResponse
-	43, // 102: run.v1.RunService.ListAttemptQueries:output_type -> run.v1.ListAttemptQueriesResponse
-	47, // 103: run.v1.RunService.GetRunGraph:output_type -> run.v1.GetRunGraphResponse
-	49, // 104: run.v1.RunService.ListNodeTasks:output_type -> run.v1.ListNodeTasksResponse
-	56, // 105: run.v1.RunService.ListNodes:output_type -> run.v1.ListNodesResponse
-	59, // 106: run.v1.RunService.ListNodeNames:output_type -> run.v1.ListNodeNamesResponse
-	61, // 107: run.v1.RunService.ListNodeProjects:output_type -> run.v1.ListNodeProjectsResponse
-	63, // 108: run.v1.RunService.UpsertSchedule:output_type -> run.v1.UpsertScheduleResponse
-	65, // 109: run.v1.RunService.DeleteSchedule:output_type -> run.v1.DeleteScheduleResponse
-	67, // 110: run.v1.RunService.PreviewSchedule:output_type -> run.v1.PreviewScheduleResponse
-	70, // 111: run.v1.RunService.ListSchedules:output_type -> run.v1.ListSchedulesResponse
-	74, // 112: run.v1.RunService.GetScheduleGraph:output_type -> run.v1.GetScheduleGraphResponse
-	77, // 113: run.v1.RunService.ListScheduleTopologies:output_type -> run.v1.ListScheduleTopologiesResponse
-	81, // 114: run.v1.FailedLogErasure.EraseTenant:output_type -> run.v1.FailedLogErasureResult
-	81, // 115: run.v1.FailedLogErasure.EraseAttempts:output_type -> run.v1.FailedLogErasureResult
-	89, // [89:116] is the sub-list for method output_type
-	62, // [62:89] is the sub-list for method input_type
-	62, // [62:62] is the sub-list for extension type_name
-	62, // [62:62] is the sub-list for extension extendee
-	0,  // [0:62] is the sub-list for field type_name
+	88,  // 0: run.v1.Run.created_at:type_name -> google.protobuf.Timestamp
+	88,  // 1: run.v1.Run.started_at:type_name -> google.protobuf.Timestamp
+	88,  // 2: run.v1.Run.completed_at:type_name -> google.protobuf.Timestamp
+	88,  // 3: run.v1.Run.last_progress_at:type_name -> google.protobuf.Timestamp
+	88,  // 4: run.v1.Run.cancelled_at:type_name -> google.protobuf.Timestamp
+	88,  // 5: run.v1.Task.created_at:type_name -> google.protobuf.Timestamp
+	88,  // 6: run.v1.Task.cancelled_at:type_name -> google.protobuf.Timestamp
+	88,  // 7: run.v1.Task.waiting_since:type_name -> google.protobuf.Timestamp
+	88,  // 8: run.v1.TaskAttempt.dispatched_at:type_name -> google.protobuf.Timestamp
+	88,  // 9: run.v1.TaskAttempt.queued_at:type_name -> google.protobuf.Timestamp
+	88,  // 10: run.v1.TaskAttempt.started_at:type_name -> google.protobuf.Timestamp
+	88,  // 11: run.v1.TaskAttempt.finished_at:type_name -> google.protobuf.Timestamp
+	7,   // 12: run.v1.TaskAttempt.dependents_check:type_name -> run.v1.DependentsCheckFindings
+	3,   // 13: run.v1.TaskAttempt.telemetry:type_name -> run.v1.AttemptTelemetry
+	6,   // 14: run.v1.AttemptTelemetry.stages:type_name -> run.v1.AttemptStage
+	88,  // 15: run.v1.AttemptTelemetry.task_ready_at:type_name -> google.protobuf.Timestamp
+	88,  // 16: run.v1.AttemptTelemetry.job_created_at:type_name -> google.protobuf.Timestamp
+	88,  // 17: run.v1.AttemptTelemetry.pod_has_machine_at:type_name -> google.protobuf.Timestamp
+	88,  // 18: run.v1.AttemptTelemetry.end_recorded_at:type_name -> google.protobuf.Timestamp
+	88,  // 19: run.v1.AttemptTelemetry.main_container_started_at:type_name -> google.protobuf.Timestamp
+	88,  // 20: run.v1.AttemptTelemetry.code_started_at:type_name -> google.protobuf.Timestamp
+	88,  // 21: run.v1.AttemptTelemetry.runtime_exited_at:type_name -> google.protobuf.Timestamp
+	4,   // 22: run.v1.AttemptTelemetry.query_totals:type_name -> run.v1.QueryTotals
+	8,   // 23: run.v1.DependentsCheckFindings.dependents:type_name -> run.v1.DependentObject
+	9,   // 24: run.v1.DependentsCheckFindings.drops:type_name -> run.v1.DependentDrop
+	88,  // 25: run.v1.Schedule.next_fire_at:type_name -> google.protobuf.Timestamp
+	88,  // 26: run.v1.Schedule.updated_at:type_name -> google.protobuf.Timestamp
+	18,  // 27: run.v1.PreviewSingleNodeRunResponse.tasks:type_name -> run.v1.PlannedTask
+	19,  // 28: run.v1.PreviewSingleNodeRunResponse.refresh_on_schedule:type_name -> run.v1.ScheduledNode
+	20,  // 29: run.v1.PreviewSingleNodeRunResponse.refusal:type_name -> run.v1.SingleNodeRunRefusal
+	25,  // 30: run.v1.PreviewRebaseResponse.changed_nodes:type_name -> run.v1.ChangedUpstreamNode
+	0,   // 31: run.v1.RunResponse.run:type_name -> run.v1.Run
+	33,  // 32: run.v1.ListRunsResponse.runs:type_name -> run.v1.RunSummary
+	36,  // 33: run.v1.ListActiveRunDriftsResponse.active_runs:type_name -> run.v1.ActiveRunDrift
+	1,   // 34: run.v1.ListTasksResponse.tasks:type_name -> run.v1.Task
+	2,   // 35: run.v1.ListRunAttemptsResponse.attempts:type_name -> run.v1.TaskAttempt
+	5,   // 36: run.v1.ListAttemptQueriesResponse.queries:type_name -> run.v1.ListedQuery
+	4,   // 37: run.v1.ListAttemptQueriesResponse.totals:type_name -> run.v1.QueryTotals
+	44,  // 38: run.v1.GetRunGraphResponse.nodes:type_name -> run.v1.RunGraphNode
+	45,  // 39: run.v1.GetRunGraphResponse.edges:type_name -> run.v1.RunGraphEdge
+	54,  // 40: run.v1.ListNodeTasksResponse.tasks:type_name -> run.v1.NodeTask
+	53,  // 41: run.v1.ListNodeTasksResponse.outage:type_name -> run.v1.ViewOutage
+	50,  // 42: run.v1.ListNodeTasksResponse.medians:type_name -> run.v1.NodeMedians
+	51,  // 43: run.v1.NodeMedians.stages:type_name -> run.v1.StageMedian
+	52,  // 44: run.v1.NodeMedians.whole_milliseconds:type_name -> run.v1.Median
+	52,  // 45: run.v1.NodeMedians.cpu_time_milliseconds:type_name -> run.v1.Median
+	52,  // 46: run.v1.NodeMedians.memory_peak_bytes:type_name -> run.v1.Median
+	52,  // 47: run.v1.StageMedian.milliseconds:type_name -> run.v1.Median
+	2,   // 48: run.v1.NodeTask.attempts:type_name -> run.v1.TaskAttempt
+	57,  // 49: run.v1.ListNodesResponse.nodes:type_name -> run.v1.NodeSummary
+	10,  // 50: run.v1.UpsertScheduleResponse.schedule:type_name -> run.v1.Schedule
+	88,  // 51: run.v1.UpsertScheduleResponse.next_fire_times:type_name -> google.protobuf.Timestamp
+	88,  // 52: run.v1.PreviewScheduleResponse.next_fire_times:type_name -> google.protobuf.Timestamp
+	88,  // 53: run.v1.ScheduleSummary.last_run_at:type_name -> google.protobuf.Timestamp
+	88,  // 54: run.v1.ScheduleSummary.next_fire_at:type_name -> google.protobuf.Timestamp
+	88,  // 55: run.v1.ScheduleSummary.updated_at:type_name -> google.protobuf.Timestamp
+	69,  // 56: run.v1.ListSchedulesResponse.schedules:type_name -> run.v1.ScheduleSummary
+	72,  // 57: run.v1.GetScheduleGraphResponse.nodes:type_name -> run.v1.ScheduleGraphNode
+	73,  // 58: run.v1.GetScheduleGraphResponse.edges:type_name -> run.v1.ScheduleGraphEdge
+	77,  // 59: run.v1.GetSchedulePerformanceResponse.runs:type_name -> run.v1.TimedRun
+	80,  // 60: run.v1.GetSchedulePerformanceResponse.nodes:type_name -> run.v1.NodeSystemMedians
+	33,  // 61: run.v1.TimedRun.run:type_name -> run.v1.RunSummary
+	78,  // 62: run.v1.TimedRun.node_time:type_name -> run.v1.NodeTime
+	79,  // 63: run.v1.NodeTime.continuo:type_name -> run.v1.SystemTime
+	79,  // 64: run.v1.NodeTime.kubernetes:type_name -> run.v1.SystemTime
+	79,  // 65: run.v1.NodeTime.runtime:type_name -> run.v1.SystemTime
+	79,  // 66: run.v1.NodeTime.warehouse:type_name -> run.v1.SystemTime
+	52,  // 67: run.v1.NodeSystemMedians.whole_milliseconds:type_name -> run.v1.Median
+	52,  // 68: run.v1.NodeSystemMedians.continuo_milliseconds:type_name -> run.v1.Median
+	52,  // 69: run.v1.NodeSystemMedians.kubernetes_milliseconds:type_name -> run.v1.Median
+	52,  // 70: run.v1.NodeSystemMedians.runtime_milliseconds:type_name -> run.v1.Median
+	52,  // 71: run.v1.NodeSystemMedians.warehouse_milliseconds:type_name -> run.v1.Median
+	52,  // 72: run.v1.NodeSystemMedians.no_breakdown_milliseconds:type_name -> run.v1.Median
+	88,  // 73: run.v1.ScheduleTopologySummary.last_updated_at:type_name -> google.protobuf.Timestamp
+	82,  // 74: run.v1.ListScheduleTopologiesResponse.schedules:type_name -> run.v1.ScheduleTopologySummary
+	85,  // 75: run.v1.EraseAttemptsRequest.attempts:type_name -> run.v1.AttemptRef
+	11,  // 76: run.v1.RunService.StartRun:input_type -> run.v1.StartRunRequest
+	13,  // 77: run.v1.RunService.StartRerun:input_type -> run.v1.StartRerunRequest
+	15,  // 78: run.v1.RunService.StartSingleNodeRun:input_type -> run.v1.StartSingleNodeRunRequest
+	17,  // 79: run.v1.RunService.PreviewSingleNodeRun:input_type -> run.v1.PreviewSingleNodeRunRequest
+	22,  // 80: run.v1.RunService.StartRebase:input_type -> run.v1.StartRebaseRequest
+	24,  // 81: run.v1.RunService.PreviewRebase:input_type -> run.v1.PreviewRebaseRequest
+	27,  // 82: run.v1.RunService.CancelRun:input_type -> run.v1.CancelRunRequest
+	28,  // 83: run.v1.RunService.CancelActiveRun:input_type -> run.v1.CancelActiveRunRequest
+	30,  // 84: run.v1.RunService.GetRun:input_type -> run.v1.GetRunRequest
+	32,  // 85: run.v1.RunService.ListRuns:input_type -> run.v1.ListRunsRequest
+	35,  // 86: run.v1.RunService.ListActiveRunDrifts:input_type -> run.v1.ListActiveRunDriftsRequest
+	38,  // 87: run.v1.RunService.ListTasks:input_type -> run.v1.ListTasksRequest
+	40,  // 88: run.v1.RunService.ListRunAttempts:input_type -> run.v1.ListRunAttemptsRequest
+	42,  // 89: run.v1.RunService.ListAttemptQueries:input_type -> run.v1.ListAttemptQueriesRequest
+	46,  // 90: run.v1.RunService.GetRunGraph:input_type -> run.v1.GetRunGraphRequest
+	48,  // 91: run.v1.RunService.ListNodeTasks:input_type -> run.v1.ListNodeTasksRequest
+	55,  // 92: run.v1.RunService.ListNodes:input_type -> run.v1.ListNodesRequest
+	58,  // 93: run.v1.RunService.ListNodeNames:input_type -> run.v1.ListNodeNamesRequest
+	60,  // 94: run.v1.RunService.ListNodeProjects:input_type -> run.v1.ListNodeProjectsRequest
+	62,  // 95: run.v1.RunService.UpsertSchedule:input_type -> run.v1.UpsertScheduleRequest
+	64,  // 96: run.v1.RunService.DeleteSchedule:input_type -> run.v1.DeleteScheduleRequest
+	66,  // 97: run.v1.RunService.PreviewSchedule:input_type -> run.v1.PreviewScheduleRequest
+	68,  // 98: run.v1.RunService.ListSchedules:input_type -> run.v1.ListSchedulesRequest
+	71,  // 99: run.v1.RunService.GetScheduleGraph:input_type -> run.v1.GetScheduleGraphRequest
+	81,  // 100: run.v1.RunService.ListScheduleTopologies:input_type -> run.v1.ListScheduleTopologiesRequest
+	75,  // 101: run.v1.RunService.GetSchedulePerformance:input_type -> run.v1.GetSchedulePerformanceRequest
+	84,  // 102: run.v1.FailedLogErasure.EraseTenant:input_type -> run.v1.EraseTenantRequest
+	86,  // 103: run.v1.FailedLogErasure.EraseAttempts:input_type -> run.v1.EraseAttemptsRequest
+	12,  // 104: run.v1.RunService.StartRun:output_type -> run.v1.StartRunResponse
+	14,  // 105: run.v1.RunService.StartRerun:output_type -> run.v1.StartRerunResponse
+	16,  // 106: run.v1.RunService.StartSingleNodeRun:output_type -> run.v1.StartSingleNodeRunResponse
+	21,  // 107: run.v1.RunService.PreviewSingleNodeRun:output_type -> run.v1.PreviewSingleNodeRunResponse
+	23,  // 108: run.v1.RunService.StartRebase:output_type -> run.v1.StartRebaseResponse
+	26,  // 109: run.v1.RunService.PreviewRebase:output_type -> run.v1.PreviewRebaseResponse
+	31,  // 110: run.v1.RunService.CancelRun:output_type -> run.v1.RunResponse
+	29,  // 111: run.v1.RunService.CancelActiveRun:output_type -> run.v1.CancelActiveRunResponse
+	31,  // 112: run.v1.RunService.GetRun:output_type -> run.v1.RunResponse
+	34,  // 113: run.v1.RunService.ListRuns:output_type -> run.v1.ListRunsResponse
+	37,  // 114: run.v1.RunService.ListActiveRunDrifts:output_type -> run.v1.ListActiveRunDriftsResponse
+	39,  // 115: run.v1.RunService.ListTasks:output_type -> run.v1.ListTasksResponse
+	41,  // 116: run.v1.RunService.ListRunAttempts:output_type -> run.v1.ListRunAttemptsResponse
+	43,  // 117: run.v1.RunService.ListAttemptQueries:output_type -> run.v1.ListAttemptQueriesResponse
+	47,  // 118: run.v1.RunService.GetRunGraph:output_type -> run.v1.GetRunGraphResponse
+	49,  // 119: run.v1.RunService.ListNodeTasks:output_type -> run.v1.ListNodeTasksResponse
+	56,  // 120: run.v1.RunService.ListNodes:output_type -> run.v1.ListNodesResponse
+	59,  // 121: run.v1.RunService.ListNodeNames:output_type -> run.v1.ListNodeNamesResponse
+	61,  // 122: run.v1.RunService.ListNodeProjects:output_type -> run.v1.ListNodeProjectsResponse
+	63,  // 123: run.v1.RunService.UpsertSchedule:output_type -> run.v1.UpsertScheduleResponse
+	65,  // 124: run.v1.RunService.DeleteSchedule:output_type -> run.v1.DeleteScheduleResponse
+	67,  // 125: run.v1.RunService.PreviewSchedule:output_type -> run.v1.PreviewScheduleResponse
+	70,  // 126: run.v1.RunService.ListSchedules:output_type -> run.v1.ListSchedulesResponse
+	74,  // 127: run.v1.RunService.GetScheduleGraph:output_type -> run.v1.GetScheduleGraphResponse
+	83,  // 128: run.v1.RunService.ListScheduleTopologies:output_type -> run.v1.ListScheduleTopologiesResponse
+	76,  // 129: run.v1.RunService.GetSchedulePerformance:output_type -> run.v1.GetSchedulePerformanceResponse
+	87,  // 130: run.v1.FailedLogErasure.EraseTenant:output_type -> run.v1.FailedLogErasureResult
+	87,  // 131: run.v1.FailedLogErasure.EraseAttempts:output_type -> run.v1.FailedLogErasureResult
+	104, // [104:132] is the sub-list for method output_type
+	76,  // [76:104] is the sub-list for method input_type
+	76,  // [76:76] is the sub-list for extension type_name
+	76,  // [76:76] is the sub-list for extension extendee
+	0,   // [0:76] is the sub-list for field type_name
 }
 
 func init() { file_proto_run_v1_run_proto_init() }
@@ -6909,13 +7422,15 @@ func file_proto_run_v1_run_proto_init() {
 	file_proto_run_v1_run_proto_msgTypes[3].OneofWrappers = []any{}
 	file_proto_run_v1_run_proto_msgTypes[4].OneofWrappers = []any{}
 	file_proto_run_v1_run_proto_msgTypes[5].OneofWrappers = []any{}
+	file_proto_run_v1_run_proto_msgTypes[78].OneofWrappers = []any{}
+	file_proto_run_v1_run_proto_msgTypes[79].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_run_v1_run_proto_rawDesc), len(file_proto_run_v1_run_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   82,
+			NumMessages:   88,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

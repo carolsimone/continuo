@@ -129,11 +129,23 @@ describe('RunChart', () => {
   });
 
   it('tells runs of one day apart by their time', () => {
-    const hours = [12, 11, 10].map(hour => runOn(5, [took(1_000)], { task_id: `h${hour}`, created_at: `2026-05-05T${hour}:00:00Z` }));
-    const { container } = render(chart(hours));
-    const timeOf = (hour: number) => new Date(`2026-05-05T${hour}:00:00Z`).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const at = (minute: number) => `2026-05-05T12:${minute}:00Z`;
+    const { container } = render(chart([30, 20, 10].map(minute => runOn(5, [took(1_000)], { task_id: `m${minute}`, created_at: at(minute) }))));
+    const timeOf = (minute: number) => new Date(at(minute)).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     expect(Array.from(container.querySelectorAll('.run-chart__when'), t => t.textContent))
-      .toEqual([new Date(createdOn(5)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), timeOf(11), timeOf(12)]);
+      .toEqual([new Date(at(10)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), timeOf(20), timeOf(30)]);
+  });
+
+  // The style sheet hides the narrow dates of a wide chart, and the wide ones of a narrow chart.
+  it('gives a run its time only after its day, in a wide chart and in a narrow one, which has every second date', () => {
+    const created = ['05T12:00', '06T12:00', '06T12:10', '06T12:20', '06T12:30'].map(at => `2026-05-${at}:00Z`);
+    const { container } = render(chart(created.map((created_at, i) => runOn(5, [took(1_000)], { task_id: `r${i}`, created_at })).reverse()));
+    const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const texts = (selector: string) => Array.from(container.querySelectorAll(selector), t => t.textContent);
+    expect(texts('.run-chart__when:not(.run-chart__when--narrow)'))
+      .toEqual([day(created[0]), day(created[1]), time(created[2]), time(created[3]), time(created[4])]);
+    expect(texts('.run-chart__when:not(.run-chart__when--wide)')).toEqual([day(created[0]), day(created[2]), time(created[4])]);
   });
 
   it('marks no run as slower: one that took ten times the median is drawn as any other', () => {
