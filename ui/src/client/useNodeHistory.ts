@@ -13,8 +13,8 @@ const CATCH_UP_POLLS = 10;
 // How long a read may go without an answer before a poll gives it up.
 const ANSWER_LIMIT_MS = 10_000;
 
-// History is the answer of one history route, with its URL.
-interface History {
+// NodeHistory is the answer of one history route, with its URL.
+interface NodeHistory {
   url: string;
   runs: NodeRun[];
   outage: NodeOutage | null;
@@ -38,7 +38,7 @@ export function useNodeHistory(
 ) {
   // The latest answer. After a change of node or operation it is still the one of the history
   // shown before, until the read of the new one ends.
-  const [held, setHeld] = useState<History | null>(null);
+  const [held, setHeld] = useState<NodeHistory | null>(null);
   const [runsKnown, setRunsKnown] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
   const [news, setNews] = useState<LiveNews | null>(null);
@@ -116,9 +116,9 @@ export function useNodeHistory(
   }, [shouldPoll, ahead, read]);
 
   // A live output opened after the attempt's end tells no numbers, so the last ones stay.
-  const onNews = useCallback((next: LiveNews) => setNews(held => (
-    held?.taskId === next.taskId && held.attempt === next.attempt
-      ? { ...next, numbers: next.numbers ?? held.numbers }
+  const onNews = useCallback((next: LiveNews) => setNews(last => (
+    last?.taskId === next.taskId && last.attempt === next.attempt
+      ? { ...next, numbers: next.numbers ?? last.numbers }
       : next
   )), []);
   const readAgain = useCallback(() => read(), [read]);
