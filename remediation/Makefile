@@ -8,10 +8,11 @@ test:
 test-unit:
 	go test -v -short ./...
 
-# Run the integration tests too, on the Postgres the POSTGRES_* settings name
-# (`make test-go COMPONENT=remediation` at the root starts it and sets them)
+# Run integration tests against the externally migrated remediation database the
+# POSTGRES_* settings name (`make test-go COMPONENT=remediation` at the root
+# starts it and sets them).
 test-integration:
-	go test -v -tags integration ./... -timeout 5m
+	REQUIRE_TEST_DEPS=1 go test -v -tags integration ./... -timeout 5m
 
 # Run full test suite with coverage (used in CI)
 test-ci:

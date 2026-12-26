@@ -20,13 +20,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// testDBTimeout bounds opening the test database, and removing a test's rows.
+const testDBTimeout = 10 * time.Second
+
 // newTestDB opens remediation's test database, the one of docker-compose.yml
 // that the POSTGRES_* settings name, on the schema the Flyway migrations built:
 // make test-go starts it and sets them. With no database the test is skipped,
 // or fails when REQUIRE_TEST_DEPS is set (pkg/testdeps).
 func newTestDB(t *testing.T) *sqlx.DB {
 	t.Helper()
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), testDBTimeout)
+	defer cancel()
 	v := &pkgconfig.Validator{}
 	cfg := pkgconfig.LoadPostgres(v)
 	if missing := v.Missing(); len(missing) > 0 {
@@ -50,7 +54,9 @@ func newRelease(t *testing.T, db *sqlx.DB) string {
 	t.Helper()
 	releaseID := "release-" + uuid.NewString()
 	t.Cleanup(func() {
-		_, err := db.ExecContext(context.Background(), `DELETE FROM classification_decision WHERE release_id = $1`, releaseID)
+		ctx, cancel := context.WithTimeout(context.Background(), testDBTimeout)
+		defer cancel()
+		_, err := db.ExecContext(ctx, `DELETE FROM classification_decision WHERE release_id = $1`, releaseID)
 		assert.NoError(t, err, "delete the test's decisions")
 	})
 	return releaseID
