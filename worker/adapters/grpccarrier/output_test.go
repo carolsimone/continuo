@@ -124,7 +124,9 @@ func TestAnEndWithNoTimeCrossesTheCarrierWithoutOne(t *testing.T) {
 	f := startFakeEC(t)
 	f.outputs.init()
 	stream, _ := openStream(t, f)
-	call, _, err := stream.Output(t.Context(), "a-1", "dbt-job", time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	call, _, err := stream.Output(ctx, "a-1", "dbt-job", time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 
 	require.NoError(t, call.End(protocol.OutputEnd{ExitCode: 137, Reason: "ContainerStatusUnknown"}))

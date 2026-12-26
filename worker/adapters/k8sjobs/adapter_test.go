@@ -93,7 +93,7 @@ func TestObserveTellsOnlyTheTimesKubernetesGivesOfAContainer(t *testing.T) {
 	}{
 		"both": {corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.NewTime(started), FinishedAt: metav1.NewTime(finished)},
 			&started, &finished},
-		"a start and no end": {corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown", StartedAt: metav1.NewTime(started)},
+		"a start and no end": {corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.NewTime(started)},
 			&started, nil},
 		"neither": {corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown"}, nil, nil},
 		"a start of 1970": {corev1.ContainerStateTerminated{ExitCode: 128, Reason: "StartError", StartedAt: metav1.NewTime(time.Unix(0, 0)),

@@ -3427,7 +3427,8 @@ type ContainerEnd struct {
 	ExitCode   int32  `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	Reason     string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	Message    string `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`
-	// When the container started running, unset when it never did.
+	// When the container started running, unset when it never did or Kubernetes
+	// gives no start time.
 	StartedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	// When the container ended, unset when Kubernetes gives no end time.
 	FinishedAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`

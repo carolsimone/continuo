@@ -23,7 +23,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ### Fixed
 
-- A task whose container Kubernetes lost while it ran, for example when its machine restarted, now ends. Kubernetes gives no end time for such a container (`ContainerStatusUnknown`), and the worker reported that it ended in the year 1, so the task had a run time of minus billions of seconds, which run-controller could not store: the task stayed `running` for ever. The same happened to a container that could not start (`StartError`), whose start time was 1970. The attempt now ends with its exit code and its reason, and a time that Kubernetes does not give stays empty, also in the live output of the node's page. Same as the chart `continuo`. PATCH.
+- A task whose container Kubernetes lost while it ran now ends. Kubernetes gives no end time for such a container (`ContainerStatusUnknown`), and the worker reported that it ended in the year 1, so the task had a run time of minus billions of seconds, which run-controller could not store: the task stayed `running` for ever. The same happened to a container that could not start (`StartError`), whose start time was 1970. The attempt now ends with its exit code and its reason, and a time that Kubernetes does not give stays empty, also in the live output of the node's page. Same as the chart `continuo`. PATCH.
 
 ## [0.27.0] - 2026-12-23
 

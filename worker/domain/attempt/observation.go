@@ -26,7 +26,8 @@ const (
 // Container is what Kubernetes shows of one container of a pod.
 type Container struct {
 	Name string
-	// StartedAt is when the container started running; nil until it has.
+	// StartedAt is when the container started running; nil until it has, and
+	// when Kubernetes gives no start time of a container that ended.
 	StartedAt *time.Time
 	// Terminated is true once the container exited; ExitCode, Reason,
 	// Message and FinishedAt then say how. FinishedAt stays nil when

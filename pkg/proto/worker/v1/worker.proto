@@ -743,7 +743,8 @@ message ContainerEnd {
   int32 exit_code = 4;
   string reason = 5;
   string message = 6;
-  // When the container started running, unset when it never did.
+  // When the container started running, unset when it never did or Kubernetes
+  // gives no start time.
   google.protobuf.Timestamp started_at = 7;
   // When the container ended, unset when Kubernetes gives no end time.
   google.protobuf.Timestamp finished_at = 8;
