@@ -1,6 +1,16 @@
-package postgres
+// Package pgtext makes text storable in Postgres, which refuses a zero byte
+// (the character U+0000) in a text and in a string of a jsonb. Text replaces the
+// byte itself and JSON the escape a JSON document writes it as, both with U+FFFD,
+// the replacement character.
+package pgtext
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
+
+// Text returns s with every zero byte replaced.
+func Text(s string) string { return strings.ReplaceAll(s, "\x00", "\uFFFD") }
 
 // nulEscape is how JSON writes the character U+0000, and replacementEscape how
 // it writes U+FFFD, the replacement character.
@@ -9,14 +19,15 @@ var (
 	replacementEscape = []byte("\\ufffd")
 )
 
-// replaceNULEscapes returns raw, a JSON document, with every \u0000 escape
+// JSON returns raw, a JSON document, with every \u0000 escape
 // replaced by the replacement character's escape. A jsonb column refuses a
 // string holding U+0000, and encoding/json writes a NUL byte of the text it
 // encodes as \u0000. A backslash the text holds is written \\, so each
 // backslash is read together with the character after it: \\u0000 is a
 // backslash followed by "u0000", and is kept. raw is returned as it is when it
-// holds no NUL escape.
-func replaceNULEscapes(raw []byte) []byte {
+// holds no NUL escape. Valid JSON holds no zero byte itself, and JSON leaves one as
+// it is: pass text that may be no valid JSON through Text first.
+func JSON(raw []byte) []byte {
 	if !bytes.Contains(raw, nulEscape) {
 		return raw
 	}

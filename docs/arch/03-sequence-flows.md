@@ -1743,7 +1743,8 @@ sequenceDiagram
   W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection, sent at)
   EC->>EC: Judge: worker matches the certificate, the current protocol, same minor version or the one before
   EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, Job capacity, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
-  PG-->>EC: epoch, done_up_to, clock_timestamp()
+  PG-->>EC: epoch, done_up_to
+  EC->>PG: read the database's clock: clock_timestamp(), a statement of its own
   EC-->>W: Welcome(epoch, done up to, the first Heartbeat)
   W->>EC: snapshot: Progress(snapshot) per attempt it holds, Exit of each sealed record not stored, then SnapshotDone (Flow 18)
   loop every 15 s, by the worker
@@ -1752,6 +1753,7 @@ sequenceDiagram
   end
   loop every 15 s, by execution-controller
     EC->>PG: renew every lease ec-1 holds, one statement (valid_until and renewed_at)
+    EC->>PG: read the database's clock, a statement of its own
     EC-->>W: Heartbeat (the same times)
   end
   W->>EC: CheckResults(ready, clock offset), at the first offset it measures and when it moves by 1 s or more

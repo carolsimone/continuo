@@ -174,7 +174,7 @@ func TestTaskDispatch_AnAcknowledgedAttemptWithNoRecordIsClaimedFromTheWorker(t 
 	ctx := context.Background()
 	f := newDispatchFlow(t, db)
 	conns := postgres.NewWorkerConnectionRepository(db)
-	lease, _, err := conns.Take(ctx, workerconn.Taking{Identity: workerconn.Identity{TenantID: "default", WorkerID: "worker"},
+	lease, err := conns.Take(ctx, workerconn.Taking{Identity: workerconn.Identity{TenantID: "default", WorkerID: "worker"},
 		Instance: "ec-1"}, time.Minute)
 	require.NoError(t, err)
 	require.NoError(t, conns.Release(ctx, "ec-1", lease, workerconn.DisconnectWorkerClosed))

@@ -36,7 +36,7 @@ func (f *fenceFlow) handed(sent bool) *model.Deployment {
 	require.NoError(f.t, postgres.NewWorkerIntentRepository(f.db).AddRun(ctx, workerconn.RunIntent{Identity: id,
 		Attempt: d.ID(), StartBy: *d.StartBy(), Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: d.JobName()}}}))
 	if sent {
-		lease, _, err := postgres.NewWorkerConnectionRepository(f.db).Take(ctx, workerconn.Taking{Identity: id, Instance: "ec-1"}, time.Minute)
+		lease, err := postgres.NewWorkerConnectionRepository(f.db).Take(ctx, workerconn.Taking{Identity: id, Instance: "ec-1"}, time.Minute)
 		require.NoError(f.t, err)
 		_, err = postgres.NewWorkerIntentSender(f.db).NumberAndList(ctx, "ec-1", lease, 0)
 		require.NoError(f.t, err)
@@ -47,7 +47,7 @@ func (f *fenceFlow) handed(sent bool) *model.Deployment {
 // registerWorker gives the tenant its worker, connected through ec-1.
 func (f *fenceFlow) registerWorker() {
 	f.t.Helper()
-	_, _, err := postgres.NewWorkerConnectionRepository(f.db).Take(context.Background(),
+	_, err := postgres.NewWorkerConnectionRepository(f.db).Take(context.Background(),
 		workerconn.Taking{Identity: workerconn.Identity{TenantID: "default", WorkerID: "worker"}, Instance: "ec-1"}, time.Minute)
 	require.NoError(f.t, err)
 }
@@ -137,7 +137,7 @@ func TestRunCancelled_ANamedAttemptWithNoRecordWaitsForTheWorker(t *testing.T) {
 	f := newFenceFlow(t)
 	f.handed(true)
 	f.cancel(f.handler(), f.event())
-	lease, _, err := postgres.NewWorkerConnectionRepository(f.db).Take(context.Background(),
+	lease, err := postgres.NewWorkerConnectionRepository(f.db).Take(context.Background(),
 		workerconn.Taking{Identity: workerconn.Identity{TenantID: "default", WorkerID: "worker"}, Instance: "ec-1"}, time.Minute)
 	require.NoError(t, err)
 	_, err = postgres.NewWorkerIntentSender(f.db).NumberAndList(context.Background(), "ec-1", lease, 0)

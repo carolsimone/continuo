@@ -522,7 +522,7 @@ func main() {
 	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return checkRequestWaker.CloseContext(ctx) })
 	workerCheckRequests := postgres.NewWorkerCheckRequests(pgDB)
 	workerConnections := postgres.NewWorkerConnectionRepository(pgDB)
-	workerSessions := workerconn.NewSessions(workerConnections,
+	workerSessions := workerconn.NewSessions(workerConnections, postgres.NewDatabaseClock(pgDB),
 		domainworkerconn.NewJudge(cfg.Version, workerprotocol.ProtocolVersion), instance, logger,
 		workerconn.WithRemovalSignal(removalWaker),
 		workerconn.WithIntents(postgres.NewWorkerIntentSender(pgDB), intentWaker),

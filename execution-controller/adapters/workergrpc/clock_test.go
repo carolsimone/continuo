@@ -9,6 +9,7 @@ import (
 
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,7 +67,7 @@ func welcomed(t *testing.T) *handStream {
 	pacing := DefaultPacing()
 	pacing.Heartbeat = 20 * time.Millisecond
 	s := &Server{logger: logger, pacing: pacing, stopping: make(chan struct{}), live: map[*leaver]struct{}{},
-		sessions: workerconn.NewSessions(takeAll{}, domain.NewJudge("", 1), "ec-test", logger)}
+		sessions: workerconn.NewSessions(takeAll{}, fakes.NewFakeDatabaseClock(time.Now()), domain.NewJudge("", 1), "ec-test", logger)}
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), identityKey{},
 		domain.Identity{TenantID: "default", WorkerID: "worker"}))
 	stream := &handStream{ctx: ctx, in: make(chan *workerv1.FromWorker, 1), out: make(chan *workerv1.ToWorker)}

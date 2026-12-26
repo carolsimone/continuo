@@ -22,7 +22,7 @@ func TestWorkerRefusals_CountEachRefusalForItsWorkerAndRule(t *testing.T) {
 	conns := postgres.NewWorkerConnectionRepository(db)
 	edge := workerconn.Identity{TenantID: "globex", WorkerID: "edge"}
 	for _, id := range []workerconn.Identity{acmeWorker, edge} {
-		_, _, err := conns.Take(ctx, workerconn.Taking{Identity: id, Instance: "ec-1"}, 0)
+		_, err := conns.Take(ctx, workerconn.Taking{Identity: id, Instance: "ec-1"}, 0)
 		require.NoError(t, err)
 	}
 	refusals := postgres.NewWorkerRefusalRepository(db)
