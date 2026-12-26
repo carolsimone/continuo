@@ -890,7 +890,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     After another choice, a line beside the select says which choice the times on screen are of (`Still shown: last 14 runs.`) until the read of the new one lands.
     The card `Node time per run` draws one bar per run (`ScheduleRunChart`), the oldest at the left: the run's node time split by system, a dark line at the run's length on the same scale, and under it a dot in the colour of the run's status.
     A run in which no node started has its line, its dot and no bar, and reads `no node started`.
-    Above the bars stand the numbers of the run the pointer or the keyboard is on, whichever moved last, or else of the newest run that has a bar; each run takes the focus, since its numbers stand nowhere else on the tab.
+    Above the bars stand the numbers of the run that the pointer or the keyboard came to last and is still on, or else of the newest run that has a bar; each run takes the focus, since its numbers stand nowhere else on the tab.
     The card `Nodes by median time` (`NodeTimesTable`) lists the nodes as run-controller orders them, the slowest first: the type, how many of these runs its medians are of, and its median time, whole and per system.
     A median is of the runs in which the latest attempt of the node succeeded, so a rerun or a rebase that took over the node's success, which has no attempt of it, does not count.
     A median that only some of those runs have a number for says how many, `6.400s (3 runs)`, and the median of a runtime with no breakdown stands on a line of its own, `41.000s (no breakdown, 2 runs)`.

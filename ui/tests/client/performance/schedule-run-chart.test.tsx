@@ -67,10 +67,19 @@ describe('ScheduleRunChart', () => {
     fireEvent.blur(second);
     fireEvent.focus(third);
     isShown(26);
-    fireEvent.pointerEnter(first);
-    isShown(24);
+    fireEvent.pointerEnter(second);
+    isShown(25);
     fireEvent.pointerLeave(screen.getByRole('list'));
     isShown(26);
+  });
+
+  it('shows the run the pointer rests on, or that was tapped, again when the keyboard leaves the chart', () => {
+    const { container } = render(<ScheduleRunChart runs={[26, 25, 24].map(day => timedRun(day, 65_000))} />);
+    const [first, second] = places();
+    fireEvent.pointerEnter(first);
+    fireEvent.focus(second);
+    fireEvent.blur(second);
+    expect(words(container)).toContain(atText(24));
   });
 
   it('has the length and the status of a run in which no node started, and no bar', () => {

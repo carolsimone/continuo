@@ -28,8 +28,8 @@ export interface ChartRun {
 // RunBars draws the last runs of something: one bar per run, the oldest first, split by
 // system, all on one scale, with a dot for its status under it and, when a run has a length,
 // a line at it. A median is a line across the bars. Above the bars stand the numbers of the
-// run the pointer or the keyboard is on, whichever moved last, or else of the newest run that
-// has a bar. runs has the newest run first, and at least one. label names the chart for a
+// run that the pointer or the keyboard came to last and is still on, or else of the newest run
+// that has a bar. runs has the newest run first, and at least one. label names the chart for a
 // screen reader. A focusable chart lets the keyboard reach each run, for a page that has the
 // numbers nowhere else. A tall one is the main thing on its page.
 export default function RunBars({ runs, label, median, focusable = false, tall = false }: {
@@ -41,10 +41,12 @@ export default function RunBars({ runs, label, median, focusable = false, tall =
 }) {
   const [pointed, setPointed] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
+  const [keyboardCameLast, setKeyboardCameLast] = useState(false);
   const oldestFirst = [...runs].reverse();
   const top = Math.max(median ?? 0, ...runs.map(r => Math.max(r.split?.whole ?? 0, r.length ?? 0)));
   const byId = (id: string | null) => runs.find(r => r.id === id);
-  const shown = byId(pointed) ?? byId(focused) ?? runs.find(r => r.split) ?? runs[0];
+  const [last, other] = keyboardCameLast ? [focused, pointed] : [pointed, focused];
+  const shown = byId(last) ?? byId(other) ?? runs.find(r => r.split) ?? runs[0];
   const dates = datesUnder(oldestFirst.map(r => r.createdAt));
   const className = ['run-chart', median !== undefined && 'run-chart--median', tall && 'run-chart--tall'].filter(Boolean).join(' ');
   return (
@@ -79,8 +81,8 @@ export default function RunBars({ runs, label, median, focusable = false, tall =
                 key={id}
                 className={`run-chart__place${id === shown.id ? ' run-chart__place--shown' : ''}`}
                 tabIndex={focusable ? 0 : undefined}
-                onPointerEnter={() => setPointed(id)}
-                onFocus={() => { setFocused(id); setPointed(null); }}
+                onPointerEnter={() => { setPointed(id); setKeyboardCameLast(false); }}
+                onFocus={() => { setFocused(id); setKeyboardCameLast(true); }}
                 onBlur={() => setFocused(null)}
               >
                 {split
