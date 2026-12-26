@@ -63,6 +63,7 @@ func toProtoNodeTask(n runreads.NodeTask) *runv1.NodeTask {
 		CreatedAt:      t.CreatedAt.UTC().Format(time.RFC3339),
 		Operation:      t.Operation,
 		ContentHash:    t.ContentHash,
+		NodeType:       t.NodeType,
 		WaitReason:     string(t.WaitReason),
 		WaitingOnRunId: uuidOrEmpty(t.WaitingOnRunID),
 		WaitingSince:   rfc3339OrEmpty(t.WaitingSince),

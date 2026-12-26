@@ -4029,6 +4029,7 @@ type NodeTask struct {
 	// completed_at, error_message, log_s3_key, run_results_uri, failure_class and
 	// failure_reason above are those of the last one.
 	Attempts      []*TaskAttempt `protobuf:"bytes,23,rep,name=attempts,proto3" json:"attempts,omitempty"`
+	NodeType      string         `protobuf:"bytes,24,opt,name=node_type,json=nodeType,proto3" json:"node_type,omitempty"` // the type of the node in the release of the run, such as dbt-model; empty when the run names no release
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4222,6 +4223,13 @@ func (x *NodeTask) GetAttempts() []*TaskAttempt {
 		return x.Attempts
 	}
 	return nil
+}
+
+func (x *NodeTask) GetNodeType() string {
+	if x != nil {
+		return x.NodeType
+	}
+	return ""
 }
 
 type ListNodesRequest struct {
@@ -6263,7 +6271,7 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x05since\x18\x02 \x01(\tR\x05since\x12 \n" +
 	"\fseed_node_id\x18\x03 \x01(\tR\n" +
 	"seedNodeId\x12\x15\n" +
-	"\x06run_id\x18\x04 \x01(\tR\x05runId\"\x90\x06\n" +
+	"\x06run_id\x18\x04 \x01(\tR\x05runId\"\xad\x06\n" +
 	"\bNodeTask\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12#\n" +
 	"\rschedule_name\x18\x02 \x01(\tR\fscheduleName\x12\x12\n" +
@@ -6294,7 +6302,8 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x11waiting_on_run_id\x18\x14 \x01(\tR\x0ewaitingOnRunId\x12#\n" +
 	"\rwaiting_since\x18\x15 \x01(\tR\fwaitingSince\x12)\n" +
 	"\x10blocking_objects\x18\x16 \x03(\tR\x0fblockingObjects\x12/\n" +
-	"\battempts\x18\x17 \x03(\v2\x13.run.v1.TaskAttemptR\battempts\"\xbc\x01\n" +
+	"\battempts\x18\x17 \x03(\v2\x13.run.v1.TaskAttemptR\battempts\x12\x1b\n" +
+	"\tnode_type\x18\x18 \x01(\tR\bnodeType\"\xbc\x01\n" +
 	"\x10ListNodesRequest\x12\x16\n" +
 	"\x06search\x18\x01 \x01(\tR\x06search\x12!\n" +
 	"\fproject_name\x18\x02 \x01(\tR\vprojectName\x12\x14\n" +

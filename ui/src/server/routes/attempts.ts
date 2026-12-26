@@ -1,11 +1,20 @@
 import { Router, type Response } from 'express';
 import * as grpc from '@grpc/grpc-js';
 import type { LogRead, ReadLogRequest } from '../clients/execution-client';
-import { grpcDetails } from './grpc-status';
+import type { GrpcClient } from '../clients/grpc-client';
+import { grpcDetails, sendGrpcError } from './grpc-status';
 import { serveStoredFile } from './stored-files';
+import { numberOrNull, toQueryTotals } from './task-attempt';
 
-// MAX_ATTEMPT is the largest attempt number the log route reads.
+// MAX_ATTEMPT is the largest attempt number the routes read.
 const MAX_ATTEMPT = 2147483647;
+const NO_ATTEMPT_NUMBER = 'the attempt number is a whole number from 0';
+
+// attemptNumber reads an attempt's number from a route, null when it is none.
+function attemptNumber(raw: string): number | null {
+  const attempt = /^\d{1,10}$/.test(raw) ? Number(raw) : MAX_ATTEMPT + 1;
+  return attempt <= MAX_ATTEMPT ? attempt : null;
+}
 
 // readLogStatus maps how execution-controller's ReadLog failed onto the HTTP
 // status the browser sees: no such attempt, or no log of it in the
@@ -27,12 +36,14 @@ function readLogStatus(code: number | undefined): number {
   }
 }
 
-// createAttemptsRouter serves the logs of attempts under /api/attempts.
-// readLog is execution-controller's ReadLog; without it the routes that read
-// a log from the customer's bucket answer 503. readStoredFile is
+// createAttemptsRouter serves the logs and the query lists of attempts under
+// /api/attempts. client is run-controller's RunService, which holds the query
+// lists. readLog is execution-controller's ReadLog; without it the routes that
+// read a log from the customer's bucket answer 503. readStoredFile is
 // execution-controller's ReadStoredFile; without it the route that reads
 // continuo's copy of a failed attempt's log answers 503.
 export function createAttemptsRouter(
+  client: GrpcClient,
   readLog?: (req: ReadLogRequest) => LogRead,
   readStoredFile?: (key: string) => Promise<string>,
 ) {
@@ -47,12 +58,27 @@ export function createAttemptsRouter(
   // attempt continuo keeps no copy of, a succeeded one's, by its task and
   // number (passOn).
   router.get('/:taskId/:attempt/log', (req, res) => {
-    const raw = req.params.attempt;
-    const attempt = /^\d{1,10}$/.test(raw) ? Number(raw) : -1;
-    if (attempt < 0 || attempt > MAX_ATTEMPT) {
-      return res.status(400).type('text/plain').send('the attempt number is a whole number from 0');
-    }
+    const attempt = attemptNumber(req.params.attempt);
+    if (attempt === null) return res.status(400).type('text/plain').send(NO_ATTEMPT_NUMBER);
     passOn(readLog, { task_id: req.params.taskId, attempt }, res);
+  });
+
+  // GET /api/attempts/:taskId/:attempt/queries — the query list of a production
+  // attempt, by its task and number: what became of the list, the queries it
+  // holds in the order they were sent, how many the attempt sent, and those
+  // added up per kind.
+  router.get('/:taskId/:attempt/queries', (req, res) => {
+    const attempt = attemptNumber(req.params.attempt);
+    if (attempt === null) return res.status(400).json({ error: NO_ATTEMPT_NUMBER });
+    client.listAttemptQueries({ task_id: req.params.taskId, attempt }, (err: any, r: any) => {
+      if (err) return sendGrpcError(res, err);
+      res.json({
+        state: r.state,
+        queries: (r.queries ?? []).map(toListedQuery),
+        total_count: Number(r.total_count ?? 0),
+        totals: (r.totals ?? []).map(toQueryTotals),
+      });
+    });
   });
 
   // GET /api/attempts/:attemptId/log — the full log of an attempt continuo
@@ -63,6 +89,22 @@ export function createAttemptsRouter(
   });
 
   return router;
+}
+
+// toListedQuery maps one query of a query list onto the HTTP response. A table
+// the node's runtime did not name and rows the warehouse did not report cross as
+// null.
+function toListedQuery(q: any) {
+  return {
+    position: Number(q.position),
+    kind: q.kind,
+    table: q.table || null,
+    sent_after_milliseconds: Number(q.sent_after_milliseconds ?? 0),
+    milliseconds: Number(q.milliseconds ?? 0),
+    rows: numberOrNull(q.rows),
+    before_code_start: Boolean(q.before_code_start),
+    failed: Boolean(q.failed),
+  };
 }
 
 // passOn answers res with the log ReadLog reads for req: execution-controller

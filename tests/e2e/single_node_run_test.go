@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/streams"
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 	"github.com/google/uuid"
@@ -21,7 +22,8 @@ import (
 //  1. Calls StartSingleNodeRun (gRPC) for a known seed node.
 //  2. Waits for the synthesised run to reach 'succeeded' in runs.
 //  3. Asserts the ui's API tells where the time of its attempt went.
-//  4. Asserts the attempt's final report carries its node telemetry.
+//  4. Asserts the attempt's final report carries its node telemetry, and that
+//     the ui's API tells the same numbers and the same queries.
 //  5. Asserts exactly ONE tasks row exists with non-empty image_tag.
 //  6. Asserts the run is stored with kind = "single_node_run" and no
 //     source_run_id.
@@ -95,7 +97,7 @@ func TestSingleNodeRunLatest(t *testing.T) {
 		`SELECT tableowner FROM pg_tables WHERE schemaname = $1 AND tablename = $2`, targetSchema, targetTable))
 	assert.Equal(t, warehouseLoginOf(targetProject), owner, "the project's own login owns its table")
 
-	verifyAttemptStages(t, ctx, clients, runID, targetProject+"/"+targetSchema+"/"+targetTable)
+	verifyAttemptStages(t, ctx, clients, runID, targetProject+"/"+targetSchema+"/"+targetTable, model.NodeTypeDbtSeed)
 	var rows int64
 	require.NoError(t, clients.dbtDB.GetContext(ctx, &rows, `SELECT count(*) FROM e2e_schema.seed_table_1`))
 	verifyNodeTelemetry(t, ctx, clients, reports, runID, "", rows)

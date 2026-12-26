@@ -14,7 +14,7 @@ import {
 import { attemptLogHref } from './attempt-log';
 import AttemptsRow from './attempt-stages/AttemptsRow';
 import { TaskTime } from './attempt-stages/TimeCell';
-import { longestOf } from './attempt-stages/stages';
+import { longestOf, runtimeName } from './attempt-stages/stages';
 import type { OpenAttempts } from './attempt-stages/useOpenAttempts';
 import ErrorCell from './ErrorCell';
 import LeaseWaitPill from './LeaseWaitPill';
@@ -36,6 +36,9 @@ interface Props {
   // intraProjectOrder's alphabetical tiebreak.
   edges: GraphEdge[];
   startedAt: Record<string, string | null | undefined>;
+  // Each node's type, by node id: it names the node's runtime where its time stands.
+  // A caller that knows no types gives none, and every runtime reads "runtime".
+  nodeTypes?: ReadonlyMap<string, string>;
   // A group is expanded when forceExpanded || expandedProjects.has(project) —
   // callers that are actively filtering (RunNodeTable) force every remaining
   // group open regardless of the persisted expand/collapse state.
@@ -64,6 +67,7 @@ export default function NodeTableBody({
   attemptsByTask,
   edges,
   startedAt,
+  nodeTypes,
   forceExpanded,
   expandedProjects,
   onProjectToggle,
@@ -145,11 +149,12 @@ export default function NodeTableBody({
                 const latest = latestAttempt(attempts);
                 const leaseWait = leaseWaitOf(task);
                 const nid = taskNodeId(task);
+                const runtime = runtimeName(nodeTypes?.get(nid));
                 const isSelected = nid === selectedNodeId;
                 const isRunning = task.status === 'running';
                 const expandable = openAttempts !== undefined && latest !== undefined;
                 const toggle = expandable ? () => openAttempts.toggleTask(task.task_id, latest.attempt) : undefined;
-                const isOpen = expandable && openAttempts.cardsOf(task.task_id) !== undefined;
+                const isOpen = expandable && openAttempts.taskOf(task.task_id) !== undefined;
                 const rowClass = [
                   isSelected ? 'nodes-row--selected' : '',
                   !isSelected && isRunning ? 'nodes-row--active' : '',
@@ -211,7 +216,7 @@ export default function NodeTableBody({
                             : `${task.attempt + 1}`}
                         </span>
                       </td>
-                      <td><TaskTime attempts={attempts} longest={longest} /></td>
+                      <td><TaskTime attempts={attempts} longest={longest} runtime={runtime} /></td>
                       <td>
                         {latest?.error_message
                           ? <ErrorCell message={latest.error_message} />
@@ -233,6 +238,7 @@ export default function NodeTableBody({
                       <AttemptsRow
                         taskId={task.task_id}
                         attempts={attempts}
+                        runtime={runtime}
                         openAttempts={openAttempts}
                         columns={COLUMNS}
                         liveOutput

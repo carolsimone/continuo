@@ -66,7 +66,7 @@ export function createApp(
   app.use('/api/runs', createRunsRouter(client));
   app.use('/api/nodes', createNodesRouter(client, graphClient));
   app.use('/api/schedules', createSchedulesRouter(client));
-  app.use('/api/attempts', createAttemptsRouter(executionClient?.readLog, executionClient?.readStoredFile));
+  app.use('/api/attempts', createAttemptsRouter(client, executionClient?.readLog, executionClient?.readStoredFile));
   app.use('/api/topology', createTopologyRouter(client));
   app.use('/api/config', createConfigRouter(configFilePath));
   app.use('/api/features', createFeaturesRouter(chatBridgeEnabled, maintenanceEnabled));

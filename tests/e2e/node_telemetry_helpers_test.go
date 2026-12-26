@@ -10,10 +10,13 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 // verifyNodeTelemetry asserts that the final report of a succeeded single-node
@@ -23,7 +26,8 @@ import (
 // last of those moments; and every query it sent. One of them is the INSERT that
 // loaded rows rows into the node's table. The list names that table as table,
 // which is empty for a dbt node, because dbt's log names no table. run-controller
-// returns the same list for the attempt.
+// returns the same list for the attempt, and the ui's HTTP API the same numbers and
+// the same list.
 func verifyNodeTelemetry(t *testing.T, ctx context.Context, clients *testClients, reports *streamTap, runID uuid.UUID, table string, rows int64) {
 	t.Helper()
 
@@ -93,9 +97,34 @@ func verifyNodeTelemetry(t *testing.T, ctx context.Context, clients *testClients
 			Rows: q.Rows, BeforeCodeStart: q.GetBeforeCodeStart(), Failed: q.GetFailed(),
 		})
 	}
-	assert.Equal(t, node.ToDomain().Queries, listed, "run-controller returns the query list the report carried")
+	measured := node.ToDomain()
+	assert.Equal(t, measured.Queries, listed, "run-controller returns the query list the report carried")
+
+	used := uiAttemptOf(t, clients, runID).Telemetry
+	assert.Equal(t, new(measured.CPUTime.Milliseconds()), used.CPUTimeMilliseconds, "the CPU time the ui tells")
+	assert.Equal(t, measured.MemoryPeakBytes, used.MemoryPeakBytes, "the memory peak the ui tells")
+	assert.Equal(t, &sent, used.QueryCount, "how many queries the ui counts")
+	verifyUIQueries(t, clients, stored, final.TaskID, final.Attempt)
 
 	t.Logf("✅ run %s's final report carries its pod's moments, its split of %.3f s and its %d queries", runID, split, sent)
+}
+
+// verifyUIQueries asserts that the ui's HTTP API tells of an attempt's queries what
+// run-controller does, and no more. The ui's answer has the fields of run-controller's,
+// so it is read as that message: a field the message does not have, such as one with a
+// query's text, fails the read. The two texts it has of a query cannot be that text: the
+// kind is one of a closed list, and the table is a name, with no space in it.
+func verifyUIQueries(t *testing.T, clients *testClients, stored *runv1.ListAttemptQueriesResponse, taskID string, attempt int32) {
+	t.Helper()
+	answer, err := getBody(fmt.Sprintf("%s/api/attempts/%s/%d/queries", clients.uiBase, taskID, attempt))
+	require.NoError(t, err)
+	var told runv1.ListAttemptQueriesResponse
+	require.NoError(t, protojson.Unmarshal(answer, &told), "the ui's answer: %s", answer)
+	assert.True(t, proto.Equal(stored, &told), "run-controller tells %v, and the ui %s", stored, answer)
+	for _, q := range told.GetQueries() {
+		assert.Contains(t, nodetelemetry.DBOperationNameValues, q.GetKind(), "the kind of query %d", q.GetPosition())
+		assert.NotRegexp(t, `\s`, q.GetTable(), "the table of query %d", q.GetPosition())
+	}
 }
 
 // waitForReport waits until reports holds one of run runID with status, and

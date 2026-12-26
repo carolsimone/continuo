@@ -3,9 +3,12 @@
 // same cases. Times are relative to the moment the state is built, so a live
 // run always reads as started a few minutes ago.
 import type { GraphEdge, GraphNode, ScheduleGraph } from '../src/client/types';
-import type { AttemptStage, AttemptStageState, AttemptStatus, RunStatus, TaskStatus } from '../src/server/generated/vocabulary.gen';
-import { ATTEMPT_STAGES, WORKER_CHECKS } from '../src/server/generated/vocabulary.gen';
+import type {
+  AttemptStage, AttemptStageState, AttemptStatus, NodeType, QueryListState, RunStatus, TaskStatus,
+} from '../src/server/generated/vocabulary.gen';
+import { ATTEMPT_STAGES, NODE_TYPE_RUNTIME, WORKER_CHECKS } from '../src/server/generated/vocabulary.gen';
 import { isWatched } from '../src/client/worker-helpers';
+import { buildQueries, type MockQuery } from './mock-queries';
 import {
   DAILY_GRAPH,
   DORMANT_NODE_GRAPH,
@@ -19,17 +22,20 @@ import { edge, graphNode } from '../tests/client/fixtures/random-graph';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+const MIB = 1024 * 1024;
 
 // The release every mock run executes on, which is the live release.
 export const MOCK_RELEASE_ID = 'rel-mock-0014';
 
-// Where an attempt's time went, as run-controller works it out: the length of an
-// unknown stage is 0.
+// Where an attempt's time went, as run-controller works it out, and what its main
+// container used: the length of an unknown stage is 0, and what was not measured is null.
 export interface MockTelemetry {
   stages: { stage: AttemptStage; state: AttemptStageState; milliseconds: number }[];
   whole_milliseconds: number;
   pod_name: string;
   machine_name: string;
+  cpu_time_milliseconds: number | null;
+  memory_peak_bytes: number | null;
 }
 
 export interface MockAttempt {
@@ -42,12 +48,16 @@ export interface MockAttempt {
   finished_at: Date | null;
   error_message: string;
   telemetry: MockTelemetry;
+  // What became of the attempt's query list, and every query its pod told, in the order
+  // they were sent, whether or not the list still holds them.
+  query_list: QueryListState;
+  queries: MockQuery[];
 }
 
 export interface MockTask {
   task_id: string;
   node_id: string;
-  node_type: string;
+  node_type: NodeType;
   status: TaskStatus;
   attempts: MockAttempt[];
 }
@@ -144,7 +154,8 @@ export interface MockState {
 //   one that ran out of memory, the second after one whose machine was lost, and
 //   the third waits for a machine.
 // Of the oldest run of a schedule that has several, continuo kept no more of each
-// attempt than its start and its end.
+// attempt than its start and its end. The query list of an attempt that ended more than
+// a week ago was deleted, and the one of the attempt that ran out of memory never came.
 interface RunPlan {
   status: 'succeeded' | 'failed' | 'cancelled' | 'running';
   ageMs: number;
@@ -158,9 +169,9 @@ const live = (): RunPlan => ({ status: 'running', ageMs: 4 * MINUTE, durationMs:
 
 // The nodes a run builds: every node of the graph but the unknown-external
 // tables and the dormant nodes, in topological order with ties broken by id.
-function builtOrder(graph: ScheduleGraph): { order: string[]; types: Map<string, string>; edges: GraphEdge[] } {
+function builtOrder(graph: ScheduleGraph): { order: string[]; types: Map<string, NodeType>; edges: GraphEdge[] } {
   const built = graph.nodes.filter((n) => n.node_type !== 'unknown-external' && !n.dormant);
-  const types = new Map(built.map((n) => [n.node_id, n.node_type]));
+  const types = new Map(built.map((n) => [n.node_id, n.node_type as NodeType]));
   const edges = graph.edges.filter((e) => types.has(e.from_node_id) && types.has(e.to_node_id));
   const inDegree = new Map([...types.keys()].map((id) => [id, 0]));
   for (const e of edges) inDegree.set(e.to_node_id, inDegree.get(e.to_node_id)! + 1);
@@ -197,12 +208,19 @@ function downstreamOf(start: string, edges: GraphEdge[]): Set<string> {
   return found;
 }
 
+// hashOf is a number that stays the same for a node, from which come the numbers of its
+// attempts.
+function hashOf(nodeId: string): number {
+  let h = 0;
+  for (const c of nodeId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return h;
+}
+
 // How long an attempt of a node spends in each stage, in milliseconds. It stays the
 // same for a node: its runtime takes between 20 and 140 seconds, split into its start,
 // its queries and its work, and one node in nine waits for its lease.
 function stageLengths(nodeId: string): Record<AttemptStage, number> {
-  let h = 0;
-  for (const c of nodeId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const h = hashOf(nodeId);
   const runtime = 20_000 + (h % 120_000);
   const runtimeStart = 2_500 + (h % 4_000);
   const warehouseTime = Math.floor((runtime - runtimeStart) * 0.8);
@@ -219,6 +237,15 @@ function stageLengths(nodeId: string): Record<AttemptStage, number> {
   };
 }
 
+// A node that sends 312 queries, more than a query list holds, and one on dbt v2, whose
+// pod tells what it used but not how the time of its runtime splits up.
+const MANY_QUERIES = 'finance.analytics.ltv_cac_by_channel_cohort';
+const ON_DBT_V2 = 'marketing.analytics.channel_spend_summary';
+
+// The memory a main container may use, and how long the mock's install keeps query lists.
+const MEMORY_LIMIT_BYTES = 2048 * MIB;
+const QUERY_LISTS_KEPT_MS = 7 * DAY;
+
 // How one attempt goes: how it ended or, when it has not, the stage it is in now, and
 // the stages whose length nobody told, with the time those after the continuo lease
 // wait took together.
@@ -228,6 +255,11 @@ interface AttemptCase {
   current?: AttemptStage;
   unknown?: { stages: AttemptStage[]; milliseconds: number };
 }
+
+const OUT_OF_MEMORY: AttemptCase = {
+  status: 'failed',
+  failure: { class: 'resource', reason: 'oom_killed', message: 'container ran out of memory' },
+};
 
 const LOST_MACHINE: AttemptCase = {
   status: 'failed',
@@ -243,11 +275,25 @@ const NOTHING_KEPT = {
 // the runtime of one that goes on, or of which not every stage is known, is one stage.
 const SPLIT_RUNTIME: AttemptStage[] = ['runtime_start', 'warehouse_time', 'runtime_work'];
 
+// usesOf is what the main container of a node uses: a Python node works in it, and dbt
+// lets the warehouse work.
+function usesOf(nodeId: string, nodeType: NodeType, how: AttemptCase) {
+  const lengths = stageLengths(nodeId);
+  const python = NODE_TYPE_RUNTIME[nodeType] === 'python';
+  return {
+    cpu_time_milliseconds: Math.round(0.9 * lengths.runtime_start + (python ? 1.4 : 0.5) * lengths.runtime_work),
+    memory_peak_bytes: how === OUT_OF_MEMORY ? MEMORY_LIMIT_BYTES : ((python ? 700 : 160) + (hashOf(nodeId) % 400)) * MIB,
+  };
+}
+
 // buildAttempt gives one attempt of a node its times: readyAt is when its task was
 // ready to be dispatched, or, for a later attempt, when the one before it ended.
-function buildAttempt(nodeId: string, attempt: number, readyAt: number, now: number, how: AttemptCase): MockAttempt {
+function buildAttempt(
+  nodeId: string, nodeType: NodeType, attempt: number, readyAt: number, now: number, how: AttemptCase,
+): MockAttempt {
   const lengths = stageLengths(nodeId);
-  const runtime = how.current || how.unknown ? (['runtime'] as AttemptStage[]) : SPLIT_RUNTIME;
+  const split = !how.current && !how.unknown && nodeId !== ON_DBT_V2;
+  const runtime = split ? SPLIT_RUNTIME : (['runtime'] as AttemptStage[]);
   const own = ATTEMPT_STAGES.filter((stage) => {
     if (stage === 'continuo_lease_wait') return attempt === 0;
     return runtime.includes(stage) || !(stage === 'runtime' || SPLIT_RUNTIME.includes(stage));
@@ -267,6 +313,8 @@ function buildAttempt(nodeId: string, attempt: number, readyAt: number, now: num
   const ended = ran && !how.current && !unknown(runtime[0]);
   // run-controller names a pod once it has a machine.
   const hasMachine = reached.includes('kubernetes_start') && !unknown('kubernetes_wait');
+  const finishedAt = ended ? until('continuo_end') : null;
+  const measured = ended && !how.unknown;
   return {
     attempt,
     status: how.status,
@@ -274,15 +322,30 @@ function buildAttempt(nodeId: string, attempt: number, readyAt: number, now: num
     failure_reason: how.failure?.reason ?? '',
     dispatched_at: new Date(readyAt + (attempt === 0 ? lengthOf('continuo_lease_wait') : 0)),
     started_at: ran ? new Date(until(runtime[0])) : null,
-    finished_at: ended ? new Date(until('continuo_end')) : null,
+    finished_at: finishedAt === null ? null : new Date(finishedAt),
     error_message: how.failure?.message ?? '',
     telemetry: {
       stages,
       whole_milliseconds: stages.reduce((sum, s) => sum + s.milliseconds, how.unknown?.milliseconds ?? 0),
       pod_name: hasMachine ? `${jobName(nodeId)}-${attempt + 1}-x7k2m` : '',
       machine_name: hasMachine ? `worker-${1 + (lengths.runtime % 3)}` : '',
+      ...(measured ? usesOf(nodeId, nodeType, how) : { cpu_time_milliseconds: null, memory_peak_bytes: null }),
     },
+    query_list: queryListOf(how, split, finishedAt, now),
+    queries: split ? buildQueries(
+      { id: nodeId, type: nodeType, rows: 1_000 + (hashOf(nodeId) % 1_500_000), oneForEachPartition: nodeId === MANY_QUERIES },
+      lengths,
+      how.failure?.reason === 'exit_code',
+    ) : [],
   };
+}
+
+// queryListOf is what became of the query list of an attempt.
+function queryListOf(how: AttemptCase, split: boolean, finishedAt: number | null, now: number): QueryListState {
+  if (how.current) return 'not_ended';
+  if (!split || finishedAt === null) return 'no_breakdown';
+  if (how === OUT_OF_MEMORY) return 'lost';
+  return finishedAt < now - QUERY_LISTS_KEPT_MS ? 'deleted' : 'listed';
 }
 
 // jobName is the name of a node's Jobs, which their pods' names start with.
@@ -320,7 +383,8 @@ function buildRun(
     const attempts: MockAttempt[] = [];
     const next = (how: AttemptCase) => {
       const last = attempts[attempts.length - 1];
-      attempts.push(buildAttempt(nodeId, attempts.length, last ? endOf(last) : created.getTime() + i * 5_000, now, how));
+      const readyAt = last ? endOf(last) : created.getTime() + i * 5_000;
+      attempts.push(buildAttempt(nodeId, types.get(nodeId)!, attempts.length, readyAt, now, how));
     };
     if (status === 'succeeded') {
       next({ status: 'succeeded', unknown: oldest ? NOTHING_KEPT : undefined });
@@ -334,7 +398,7 @@ function buildRun(
         unknown: oldest ? NOTHING_KEPT : undefined,
       });
     } else if (status === 'running') {
-      next(i === liveDone ? { status: 'failed', failure: { class: 'resource', reason: 'oom_killed', message: 'container ran out of memory' } } : LOST_MACHINE);
+      next(i === liveDone ? OUT_OF_MEMORY : LOST_MACHINE);
       next({ status: 'running', current: 'runtime' });
     } else if (status === 'queued') {
       next({ status: 'queued', current: 'kubernetes_wait' });

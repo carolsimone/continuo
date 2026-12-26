@@ -1,34 +1,49 @@
+import type { ReactNode } from 'react';
 import { isLiveAttempt } from '../detail-page-helpers';
+import { formatCount } from '../node-helpers';
+import RowToggle from '../RowToggle';
 import type { StageTime, TaskAttempt } from '../types';
+import QueryList from './QueryList';
 import SystemsLegend from './SystemsLegend';
 import {
-  axisTicks, formatMilliseconds, percent, splitTime, stageLabel, stageName, stagesOnAxis, stageText, stageTimeText,
-  systemOf, wholeTimeText, type Stretch,
+  axisTicks, formatMemory, formatMilliseconds, partClass, partKindOf, percent, splitTime, stageLabel, stageName,
+  stagesOnAxis, stageText, stageTimeText, systemOf, wholeTimeText, type RuntimeName, type Stretch,
 } from './stages';
+import type { OpenTask } from './useOpenAttempts';
 
 // StagesCard lists the stages of one attempt in the order they happened, each with
 // its time and a bar where it lies in the whole time, and names the attempt's pod and
-// the machine it ran on. When the task's first attempt has a continuo lease wait, the
-// card of a later attempt says that only the first one has it. An attempt that was
+// the machine it ran on. Once an attempt that got to its runtime has ended, it also says
+// what its main container used. When the task's first attempt has a continuo lease wait,
+// the card of a later attempt says that only the first one has it. The line of the
+// warehouse time counts the attempt's queries, and opens and closes the list of them
+// beneath it, which open keeps. runtime names the runtime of its node. An attempt that was
 // never dispatched has no card.
-export default function StagesCard({ attempt, taskHasContinuoLeaseWait }: {
+export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime, open }: {
   attempt: TaskAttempt;
   taskHasContinuoLeaseWait: boolean;
+  runtime: RuntimeName;
+  open: OpenTask;
 }) {
   const { telemetry } = attempt;
   const split = splitTime([attempt]);
   if (!telemetry || !split) return null;
-  const { stages, whole_milliseconds: whole } = telemetry;
+  const {
+    stages, whole_milliseconds: whole, cpu_time_milliseconds: cpuTime, memory_peak_bytes: memoryPeak, query_count: queryCount,
+  } = telemetry;
   const live = isLiveAttempt(attempt);
+  const gotToRuntime = stages.some(s => ['runtime', 'warehouse'].includes(systemOf(s.stage)));
   const places = stagesOnAxis(telemetry);
   const { step, ticks } = axisTicks(whole);
+  const hasQueries = queryCount !== null && queryCount > 0;
+  const queryList = open.queryLists.get(attempt.attempt);
   return (
     <div className="stages-card">
       <div className="stages-card__head">
         <span className="section-header__title">Stages</span>
         <span className="section-header__count">{stages.length}</span>
         <span className="stages-card__what">{`attempt ${attempt.attempt + 1} · ${wholeTimeText(split, live)}`}</span>
-        <SystemsLegend split={split} />
+        <SystemsLegend split={split} runtime={runtime} />
       </div>
       <div className="stages-grid">
         <div className="stages-axis" aria-hidden="true">
@@ -44,27 +59,54 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait }: {
         </div>
         <ol className="stages-list">
           {attempt.attempt > 0 && taskHasContinuoLeaseWait && (
-            <li className="stage-row">
-              <span className="stage-row__name">{stageLabel('continuo_lease_wait')}</span>
-              <span className="stage-row__time">—</span>
-              <span className="stage-row__track">first attempt only</span>
+            <li>
+              <StageLine name={stageLabel('continuo_lease_wait')} time="—" chevronSpace={hasQueries}>
+                first attempt only
+              </StageLine>
             </li>
           )}
-          {stages.map((s, i) => (
-            <li
-              key={s.stage}
-              className={`stage-row${s.state === 'current' ? ' stage-row--current' : ''}`}
-              aria-current={s.state === 'current' ? 'step' : undefined}
-            >
-              <span className="stage-row__name">{stageName(s, live)}</span>
-              <span className="stage-row__time">{stageTimeText(s)}</span>
-              <span className="stage-row__track" style={{ backgroundSize: `${percent(step, whole)} 100%` }}>
-                {s.stage === 'continuo_lease_wait' && s.milliseconds === null
-                  ? 'not recorded, so the whole time leaves it out'
-                  : <StageOnAxis stage={s} place={places[i]} whole={whole} live={live} />}
-              </span>
-            </li>
-          ))}
+          {stages.map((s, i) => {
+            const opensQueries = hasQueries && s.stage === 'warehouse_time';
+            return (
+              <li key={s.stage} aria-current={s.state === 'current' ? 'step' : undefined}>
+                <StageLine
+                  name={(
+                    <>
+                      {stageName(s, live, runtime)}
+                      {opensQueries && (
+                        <span className="stage-row__queries">
+                          {` · ${formatCount(queryCount)} ${queryCount === 1 ? 'query' : 'queries'}`}
+                        </span>
+                      )}
+                    </>
+                  )}
+                  time={stageTimeText(s)}
+                  current={s.state === 'current'}
+                  gridStep={percent(step, whole)}
+                  chevronSpace={hasQueries}
+                  toggle={opensQueries
+                    ? {
+                      label: `Queries of attempt ${attempt.attempt + 1}`,
+                      isOpen: queryList !== undefined,
+                      onToggle: () => open.toggleQueryList(attempt.attempt),
+                    }
+                    : undefined}
+                >
+                  {s.stage === 'continuo_lease_wait' && s.milliseconds === null
+                    ? 'not recorded, so the whole time leaves it out'
+                    : <StageOnAxis stage={s} place={places[i]} whole={whole} text={stageText(s, live, runtime)} />}
+                </StageLine>
+                {opensQueries && queryList && (
+                  <QueryList
+                    taskId={attempt.task_id}
+                    attempt={attempt.attempt}
+                    list={queryList}
+                    onChange={changed => open.updateQueryList(attempt.attempt, changed)}
+                  />
+                )}
+              </li>
+            );
+          })}
         </ol>
       </div>
       {split.unknown > 0 && (
@@ -75,28 +117,72 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait }: {
       )}
       <div className="stages-card__where">
         pod <code>{telemetry.pod_name ?? '—'}</code>
-        <span className="stages-card__sep"> · </span>
-        machine <code>{telemetry.machine_name ?? '—'}</code>
+        <Separator />machine <code>{telemetry.machine_name ?? '—'}</code>
+        {!live && gotToRuntime && (
+          <>
+            <Separator />CPU time <b>{cpuTime === null ? 'not measured' : formatMilliseconds(cpuTime)}</b>
+            <Separator />memory peak <b>{memoryPeak === null ? 'not measured' : formatMemory(memoryPeak)}</b>
+          </>
+        )}
       </div>
     </div>
   );
 }
 
+// StageLine is one line of the card: a stage's name, its time, and on a track with a grid
+// line at every gridStep of the whole time what the card shows of it (children). toggle
+// makes it the line that opens; the other lines of its card keep the space of the chevron
+// (chevronSpace), so that all names start at the same x.
+function StageLine({ name, time, current = false, gridStep, chevronSpace, toggle, children }: {
+  name: ReactNode;
+  time: string;
+  current?: boolean;
+  gridStep?: string;
+  chevronSpace: boolean;
+  toggle?: { label: string; isOpen: boolean; onToggle: () => void };
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={`stage-row${current ? ' stage-row--current' : ''}${toggle ? ' stage-row--opens' : ''}`}
+      onClick={toggle?.onToggle}
+    >
+      <div className="stage-row__name">
+        {chevronSpace
+          ? (
+            <RowToggle label={toggle?.label ?? ''} isOpen={toggle?.isOpen ?? false} onToggle={toggle?.onToggle}>
+              {name}
+            </RowToggle>
+          )
+          : name}
+      </div>
+      <span className="stage-row__time">{time}</span>
+      <span className="stage-row__track" style={gridStep ? { backgroundSize: `${gridStep} 100%` } : undefined}>
+        {children}
+      </span>
+    </div>
+  );
+}
+
+function Separator() {
+  return <span className="stages-card__sep"> · </span>;
+}
+
 // StageOnAxis is a stage's bar, where it lies in the whole time. The bar of an unknown
 // stage is hollow: the stage lies somewhere in it.
-function StageOnAxis({ stage: s, place, whole, live }: {
+function StageOnAxis({ stage: { stage, state, milliseconds }, place, whole, text }: {
   stage: StageTime;
   place: Stretch | null;
   whole: number;
-  live: boolean;
+  text: string;
 }) {
   if (!place) return null;
-  const colour = s.milliseconds === null ? 'unknown' : systemOf(s.stage).toLowerCase();
+  const colour = partClass(milliseconds === null ? 'unknown' : partKindOf(stage));
   return (
     <span
-      className={`stage-row__bar stage-part--${colour}${s.state === 'current' ? ' stage-part--current' : ''}`}
+      className={`stage-row__bar ${colour}${state === 'current' ? ' stage-part--current' : ''}`}
       style={{ marginLeft: percent(place.start, whole), width: percent(place.length, whole) }}
-      title={stageText(s, live)}
+      title={text}
     />
   );
 }

@@ -28,14 +28,18 @@ This page says:
 **Past runs** tab has the older ones.
 
 - The top of the page shows the run's **node time**: the time of all its nodes
-  added up, and how much of it each system took. Nodes run in parallel, so the
-  node time can be longer than the run.
+  added up, and how much of it each system took: continuo, Kubernetes, the nodes'
+  runtime and the warehouse. Nodes run in parallel, so the node time can be longer
+  than the run.
 - The list shows one bar per node, split by system. The legend above the list
   names the colours. All bars have the same scale, so the longest bar is the
   node that took longest.
 - Click a node to see its attempts. The newest one is open: it lists each stage,
-  the pod the attempt ran in and the machine the pod ran on. Click another
-  attempt to open it too.
+  the pod the attempt ran in and the machine the pod ran on. When the attempt has
+  ended, it also shows the CPU time and the highest memory of the node's
+  container. Click another attempt to open it too.
+- Click the line **warehouse time** of an attempt to see its queries: see
+  [the queries of an attempt](#the-queries-of-an-attempt).
 
 **The node page.** Its **History** tab lists the node's last 50 tasks, with the
 same bars. A row opens in the same way. The bars have one scale here too, so
@@ -49,8 +53,10 @@ container, and the node's queries added up per kind. `continuo run queries
 [the queries of an attempt](#the-queries-of-an-attempt).
 
 An attempt that still runs shows the stage it is in, and its time says
-`so far`. While the node's runtime works, that stage is called **runtime**. The
-three stages it is made of, and its queries, come when the attempt has ended.
+`so far`. While the node's runtime works, that stage is called **runtime** on the
+command line. On the pages it has the runtime's name, such as
+`dbt (no breakdown yet)`. The three stages it is made of, and its queries, come
+when the attempt has ended.
 
 continuo does not mark a node as slower than before. It shows the numbers, and
 you judge them.
@@ -72,7 +78,10 @@ sends it off to run.
 | **continuo end** | continuo | the node's runtime ends | continuo has recorded the end of the attempt | The log is large, or the bucket is slow: the worker saves the log before it reports the end. |
 
 The node's runtime is what builds the node: dbt for a dbt node, continuo's
-Python runtime for a Python node.
+Python runtime for a Python node. The pages call these stages by its name:
+`dbt start` and `dbt work`, or `Python start` and `Python work`. They say
+`runtime` for the sum over many nodes, and for a node whose type continuo does
+not know. The command line always says `runtime`.
 
 A task that writes nothing, such as a test, has no **continuo lease wait**. An
 attempt does not list a stage it never got to: when Kubernetes cannot download
@@ -96,9 +105,9 @@ This attempt took 48.3 seconds:
 | continuo end | 1.300s |
 | **whole time** | **48.300s** |
 
-Split by system, continuo took 2.920s, Kubernetes 3.380s and the runtime
-42.000s: its start, its queries and its work. Most of that is warehouse time. So
-the place to look is the node's queries, not its script and not the cluster.
+Split by system, continuo took 2.920s, Kubernetes 3.380s, the runtime 6.400s
+and the warehouse 35.600s. So the place to look is the node's queries, not its
+script and not the cluster.
 
 The three stages of the runtime are listed one after the other. In truth the
 queries lie inside the other two: dbt sends some while it starts, and the rest
@@ -110,11 +119,16 @@ system means that the attempt never got to it.
 
 ## The queries of an attempt
 
-`continuo run attempts` adds the queries of an attempt up per kind: how many
-`SELECT`, `CREATE`, `INSERT` and so on, and how long they took. `continuo run
-queries <task-id> <attempt>` lists them one by one, in the order they were sent.
-`<attempt>` is the number of the attempt, from 0. This is the attempt from the
-example above:
+**On a page**, open an attempt and click its line **warehouse time**. One table
+adds the queries up per kind: how many `SELECT`, `CREATE`, `INSERT` and so on, how
+long they took and their rows. The other lists them one by one, the slowest
+first. Choose **As sent** to see them in the order they were sent. An attempt that
+sent no query has no list to open.
+
+**On the command line**, `continuo run attempts` adds the queries up per kind.
+`continuo run queries <task-id> <attempt>` lists them one by one, in the order
+they were sent. `<attempt>` is the number of the attempt, from 0: attempt 1 on a
+page is `0` here. This is the attempt from the example above:
 
 ```
 $ continuo run queries 7c9e6679-7425-40de-944b-e07fc1f90ae7 0 --human
@@ -125,7 +139,7 @@ $ continuo run queries 7c9e6679-7425-40de-944b-e07fc1f90ae7 0 --human
 312 queries: 311 SELECT in 19.6s, 1 CREATE in 16s
 ```
 
-A line says:
+A line, here and on a page, says:
 
 - the query's place among all queries of the attempt, and its kind
 - the table it writes, for a Python node. dbt does not tell the table of a query
@@ -139,8 +153,8 @@ Good to know:
   schemas and tables it has before it builds the model. Such a query is marked
   `before the model started`. Many of them, or slow ones, mean that dbt's own
   questions cost the time, not your model.
-- **The list holds at most the 300 slowest queries.** The first line says so. The
-  numbers per kind count the faster ones too.
+- **The list holds at most the 300 slowest queries.** It says so above the first
+  query. The numbers per kind count the faster ones too.
 - **The numbers per kind can be more than the warehouse time.** Two queries that
   run at the same moment count twice in them, and once in the warehouse time.
 - **The last queries of a node that was killed or stopped can be missing** from the
@@ -152,17 +166,21 @@ Good to know:
 - **continuo never keeps the SQL.** The log of the attempt shows what dbt or your
   script prints of it.
 - **continuo keeps the list for 90 days** after the attempt ended. Then it deletes
-  the list, and the command says so. The stages, the CPU time, the memory and the
-  numbers per kind stay. Your admin can set another number of days: the chart value
-  `nodeTelemetry.queryListDays`. The message that brought the list to continuo stays
-  in continuo's database for at least 30 days, also when that number is lower.
+  the list, and the page and the command say so. The stages, the CPU time, the
+  memory and the numbers per kind stay. Your admin can set another number of days:
+  the chart value `nodeTelemetry.queryListDays`. The message that brought the list
+  to continuo stays in continuo's database for at least 30 days, also when that
+  number is lower.
 
 ## `no breakdown`
 
 The node's pod tells continuo how the time of the runtime splits up. When nobody
 told it, the **runtime start**, the **warehouse time** and the **runtime work**
 are one part, called **runtime** and marked `no breakdown` once the attempt has
-ended. continuo then knows nothing of the queries. This happens when:
+ended. On the pages that part has the runtime's name, such as
+`dbt (no breakdown)`, and a colour of its own. The warehouse then reads
+`no breakdown` too, because nobody knows how much of the part was its time.
+continuo then knows nothing of the queries. This happens when:
 
 - the node runs with dbt v2, or with a Python runtime older than 0.22.0. These two
   do not tell continuo when their queries start and end
@@ -176,9 +194,12 @@ its runtime started.
 The attempt's log can say more: dbt prints how long it took to build the model.
 
 The CPU time and the memory do not need the queries, so a node on dbt v2 has them
-too. When they are missing, they read `not measured`, never 0. That happens when
-the numbers did not reach continuo, and on a machine whose Linux still uses the
-old version 1 of control groups (cgroup v1).
+too. When they are missing, they read `not measured`, never 0. This happens when:
+
+- the numbers did not reach continuo
+- an older version of continuo ran the attempt
+- the pod ran on a machine whose Linux still uses the old version 1 of control
+  groups (cgroup v1).
 
 ## What continuo measures in the pod
 
@@ -225,7 +246,7 @@ cannot reach the worker, the node runs on. Its output, its exit code and its
 result stay the same, and only the numbers are missing. They are missing too when
 the node ends while the worker restarts. In rare cases only the list of its
 queries is missing, for example when a node is killed after such a restart
-because it took too much memory. `continuo run queries` then says so.
+because it took too much memory. The page and `continuo run queries` then say so.
 
 ## `unknown`
 

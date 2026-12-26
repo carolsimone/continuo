@@ -63,6 +63,8 @@ func NewNodeRunRepository(db *sqlx.DB, tenantID string, logger *slog.Logger) Nod
 //   - task-level: task_status, attempt, image_tag, and, while the task waits
 //     for the node's lease, wait_reason, lease_wait_since and the run whose
 //     task holds the lease in the repository's tenant
+//   - the node's content_hash and node_type in the release of the run; both are
+//     empty when the run names no release
 //   - every attempt of the task, in attempt order, as ListRunAttempts reads it;
 //     none for a task with no attempt row
 //
@@ -112,6 +114,7 @@ func (r *nodeRunRepository) List(
 		       newest.run_created_at   AS created_at,
 		       newest.operation        AS operation,
 		       COALESCE(n.content_hash, '') AS content_hash,
+		       COALESCE(n.node_type, '') AS node_type,
 		       COALESCE(newest.wait_reason, '') AS wait_reason,
 		       newest.lease_wait_since AS waiting_since,
 		       l.run_id                AS waiting_on_run_id,
@@ -162,6 +165,7 @@ type nodeRunRow struct {
 	CreatedAt      time.Time      `db:"created_at"`
 	Operation      string         `db:"operation"`
 	ContentHash    string         `db:"content_hash"`
+	NodeType       string         `db:"node_type"`
 	WaitReason     string         `db:"wait_reason"`
 	WaitingSince   *time.Time     `db:"waiting_since"`
 	WaitingOnRunID *uuid.UUID     `db:"waiting_on_run_id"`
@@ -207,6 +211,7 @@ func toNodeRun(row nodeRunRow) *projection.NodeRun {
 		CreatedAt:      row.CreatedAt,
 		Operation:      row.Operation,
 		ContentHash:    row.ContentHash,
+		NodeType:       row.NodeType,
 		WaitReason:     run.WaitReason(row.WaitReason),
 		WaitingSince:   row.WaitingSince,
 		WaitingOnRunID: row.WaitingOnRunID,

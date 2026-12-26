@@ -152,7 +152,7 @@ func TestHistory_SuccessMapsAllFields(t *testing.T) {
 		RunStatus: "succeeded", TaskId: "task_1", TaskStatus: "succeeded",
 		Attempt: 1, FailureClass: "task", FailureReason: "exit_code",
 		ImageTag: "img:v9", CreatedAt: "2026-07-10T10:00:00Z", CompletedAt: "2026-07-10T10:05:00Z",
-		RunResultsUri: "run-results/task-executions/finance/analytics/orders/e1.json",
+		RunResultsUri: "run-results/task-executions/finance/analytics/orders/e1.json", NodeType: "python-node",
 	}}}}
 
 	stdout, stderr, exit := runHistory(t, fake, []string{"finance", "analytics", "orders"}, false)
@@ -185,6 +185,7 @@ func TestHistory_SuccessMapsAllFields(t *testing.T) {
 	// through this module.s own proto copy, so a run-controller-side addition is
 	// invisible here until that copy is regenerated.
 	assert.Equal(t, "run-results/task-executions/finance/analytics/orders/e1.json", r["run_results_uri"])
+	assert.Equal(t, "python-node", r["node_type"])
 }
 
 func TestHistory_OperationFlagIsForwarded(t *testing.T) {
@@ -233,6 +234,16 @@ func TestHistory_OmitsEmptyOptionalFields(t *testing.T) {
 	assert.NotContains(t, stdout, "run_results_uri")
 	assert.NotContains(t, stdout, "failure_class")
 	assert.NotContains(t, stdout, "failure_reason")
+	assert.NotContains(t, stdout, "node_type")
+}
+
+// The help says whose type node_type is: the node's in the release of the run,
+// which can differ from the type it has now.
+func TestHistory_LongExplainsTheNodeType(t *testing.T) {
+	long := NewHistoryCommand(nil, nil, io.Discard, io.Discard).Long
+
+	assert.Contains(t, long, `"content_hash":string,"node_type":string,`)
+	assert.Contains(t, long, "node_type is the node's type in that release")
 }
 
 func TestHistory_WrongArgCountExits2(t *testing.T) {
@@ -351,7 +362,7 @@ func TestHistory_OutputSchemaDeclaresEveryRunField(t *testing.T) {
 		RunStatus: "running", TaskId: "task_2", TaskStatus: "pending", Attempt: 1,
 		ImageTag: "img:v9", CreatedAt: "2026-10-24T10:00:00Z", StartedAt: "2026-10-24T10:01:00Z",
 		CompletedAt: "2026-10-24T10:02:00Z", ErrorMessage: "boom", FailureClass: "task", FailureReason: "exit_code",
-		LogS3Key: "logs/k", RunResultsUri: "results/k", Operation: "run", ContentHash: "c1",
+		LogS3Key: "logs/k", RunResultsUri: "results/k", Operation: "run", ContentHash: "c1", NodeType: "dbt-model",
 		WaitReason: "node_lease", WaitingOnRunId: "run_1", WaitingSince: "2026-10-24T10:05:00Z",
 		BlockingObjects: []string{"bi.customer_report"},
 	}}}}

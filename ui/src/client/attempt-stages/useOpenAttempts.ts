@@ -1,15 +1,37 @@
 import { useState } from 'react';
 import { toggled } from '../toggled';
+import type { AttemptQueries } from '../types';
 
-// OpenAttempts is what a person opened in a table of tasks: the tasks whose attempts
-// are listed, and in each the attempts whose Stages card is shown.
+// OpenQueryList is an open query list: how its queries follow each other, the slowest first
+// or as they were sent, and the answer it shows, once that was read.
+export interface OpenQueryList {
+  order: 'slowest' | 'sent';
+  answer?: AttemptQueries;
+}
+
+// Opened is what a person opened of one task: the attempts whose Stages card is shown, and
+// the query lists on those cards, by attempt.
+interface Opened {
+  cards: ReadonlySet<number>;
+  queryLists: ReadonlyMap<number, OpenQueryList>;
+}
+
+// OpenTask is a task whose attempts are listed: what is open of it, and how to change that
+// for one attempt.
+export interface OpenTask extends Opened {
+  toggleCard: (attempt: number) => void;
+  // toggleQueryList closes the query list of an attempt, or opens it, the slowest first.
+  toggleQueryList: (attempt: number) => void;
+  // updateQueryList changes the query list of an attempt while it is open.
+  updateQueryList: (attempt: number, changed: Partial<OpenQueryList>) => void;
+}
+
+// OpenAttempts is what a person opened in a table of tasks.
 export interface OpenAttempts {
-  // cardsOf are the open cards of a task, undefined while the task itself is closed.
-  cardsOf: (taskId: string) => ReadonlySet<number> | undefined;
+  // taskOf is a task whose attempts are listed, undefined while the task is closed.
+  taskOf: (taskId: string) => OpenTask | undefined;
   // toggleTask closes a task, or opens it with the card of its newest attempt.
   toggleTask: (taskId: string, newest: number) => void;
-  // toggleCard opens or closes the card of one attempt of an open task.
-  toggleCard: (taskId: string, attempt: number) => void;
 }
 
 // useOpenAttempts keeps what a person opened. The component that holds a page's tabs
@@ -17,17 +39,35 @@ export interface OpenAttempts {
 // group, another view or another tab hides, and a poll that brings another attempt
 // leaves it as it is.
 export function useOpenAttempts(): OpenAttempts {
-  const [open, setOpen] = useState<ReadonlyMap<string, ReadonlySet<number>>>(new Map());
+  const [open, setOpen] = useState<ReadonlyMap<string, Opened>>(new Map());
+  const change = (taskId: string, changed: (task: Opened) => Partial<Opened>) => setOpen(prev => {
+    const task = prev.get(taskId);
+    return task ? new Map(prev).set(taskId, { ...task, ...changed(task) }) : prev;
+  });
   return {
-    cardsOf: taskId => open.get(taskId),
-    toggleTask: (taskId, newest) => setOpen(prev => {
-      const next = new Map(prev);
-      if (!next.delete(taskId)) next.set(taskId, new Set([newest]));
-      return next;
-    }),
-    toggleCard: (taskId, attempt) => setOpen(prev => {
-      const cards = prev.get(taskId);
-      return cards ? new Map(prev).set(taskId, toggled(cards, attempt)) : prev;
-    }),
+    taskOf: taskId => {
+      const task = open.get(taskId);
+      return task && {
+        ...task,
+        toggleCard: attempt => change(taskId, ({ cards }) => ({ cards: toggled(cards, attempt) })),
+        toggleQueryList: attempt => change(taskId, ({ queryLists }) => ({
+          queryLists: withOrWithout(queryLists, attempt, { order: 'slowest' }),
+        })),
+        updateQueryList: (attempt, changed) => change(taskId, ({ queryLists }) => {
+          const list = queryLists.get(attempt);
+          return list ? { queryLists: new Map(queryLists).set(attempt, { ...list, ...changed }) } : {};
+        }),
+      };
+    },
+    toggleTask: (taskId, newest) => setOpen(prev => (
+      withOrWithout(prev, taskId, { cards: new Set([newest]), queryLists: new Map() })
+    )),
   };
+}
+
+// withOrWithout is a map without a key, or with value for it when it had none.
+function withOrWithout<K, V>(map: ReadonlyMap<K, V>, key: K, value: V): Map<K, V> {
+  const next = new Map(map);
+  if (!next.delete(key)) next.set(key, value);
+  return next;
 }

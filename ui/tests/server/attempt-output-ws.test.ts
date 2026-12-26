@@ -52,12 +52,12 @@ async function serve(user: AuthUser | null, watch: () => FakeWatch = () => new F
       chatRoute({ agentClient: () => ({ write() {}, end() {}, cancel() {}, on() {} }) as any }),
     ],
   });
-  const port = await new Promise<number>((r) => server!.listen(0, () => r((server!.address() as AddressInfo).port)));
+  const port = await new Promise<number>((r) => server!.listen(0, '127.0.0.1', () => r((server!.address() as AddressInfo).port)));
   return { port, requests };
 }
 
 function open(port: number, query: string): WebSocket {
-  return new WebSocket(`ws://localhost:${port}/ws/attempt-output?${query}`);
+  return new WebSocket(`ws://127.0.0.1:${port}/ws/attempt-output?${query}`);
 }
 
 function frames(ws: WebSocket): any[] {
@@ -177,7 +177,7 @@ describe('live output WebSocket', () => {
       authenticate: async () => viewer,
       routes: [attemptOutputRoute({ watchOutput: () => watch as any, maxPendingBytes: 10 })],
     });
-    const port = await new Promise<number>((r) => server!.listen(0, () => r((server!.address() as AddressInfo).port)));
+    const port = await new Promise<number>((r) => server!.listen(0, '127.0.0.1', () => r((server!.address() as AddressInfo).port)));
     const ws = open(port, `task=${TASK}&attempt=0`);
     const got = frames(ws);
     await new Promise((r) => ws.on('open', r));
@@ -197,11 +197,11 @@ describe('live output WebSocket', () => {
         chatRoute({ agentClient: () => ({ write() {}, end() {}, cancel() {}, on() {} }) as any }),
       ],
     });
-    const port = await new Promise<number>((r) => server!.listen(0, () => r((server!.address() as AddressInfo).port)));
-    const chat = new WebSocket(`ws://localhost:${port}/ws/chat`);
+    const port = await new Promise<number>((r) => server!.listen(0, '127.0.0.1', () => r((server!.address() as AddressInfo).port)));
+    const chat = new WebSocket(`ws://127.0.0.1:${port}/ws/chat`);
     await new Promise((r) => chat.on('open', r));
     chat.close();
-    const other = new WebSocket(`ws://localhost:${port}/ws/other`);
+    const other = new WebSocket(`ws://127.0.0.1:${port}/ws/other`);
     await new Promise((r) => other.on('error', r));
   });
 });

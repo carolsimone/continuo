@@ -5,6 +5,7 @@ import request from 'supertest';
 import * as grpc from '@grpc/grpc-js';
 import { createAttemptsRouter } from '../../src/server/routes/attempts';
 import type { LogRead, ReadLogRequest } from '../../src/server/clients/execution-client';
+import type { GrpcClient } from '../../src/server/clients/grpc-client';
 
 // fakeRead plays execution-controller's ReadLog call: after the route
 // listens it emits the messages a test gives it, one at a time and only while
@@ -38,7 +39,7 @@ function fakeRead(messages: any[], err?: { code: number; details: string }) {
 
 function app(readLog: (req: ReadLogRequest) => LogRead) {
   const a = express();
-  a.use('/api/attempts', createAttemptsRouter(readLog));
+  a.use('/api/attempts', createAttemptsRouter({} as GrpcClient, readLog));
   return a;
 }
 
@@ -126,7 +127,7 @@ describe('GET /api/attempts/:taskId/:attempt/log', () => {
 
   it('answers 503 when the ui reads no logs through execution-controller', async () => {
     const a = express();
-    a.use('/api/attempts', createAttemptsRouter());
+    a.use('/api/attempts', createAttemptsRouter({} as GrpcClient));
     const res = await request(a).get('/api/attempts/task-1/0/log');
     expect(res.status).toBe(503);
   });

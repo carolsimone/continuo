@@ -25,12 +25,15 @@ export function toTaskAttempt(a: any) {
   };
 }
 
-// toTelemetry maps where an attempt's time went, and where its pod ran, onto
-// the HTTP response; an attempt that was refused has none (null). The length of
-// an unknown stage crosses as null, not as the 0 run-controller sends for it,
-// so that a reader never takes it for a stage that took no time.
+// toTelemetry maps where an attempt's time went, where its pod ran, what it
+// used and how many queries it sent onto the HTTP response; an attempt that was
+// refused has none (null). What nobody told crosses as null and never as 0, so
+// that a reader does not take it for a time or a number that is 0: the length of
+// an unknown stage, for which run-controller sends 0, a number that was not
+// measured, and the number of queries while no warehouse time is told.
 function toTelemetry(t: any) {
   if (!t) return null;
+  const knowsQueries = (t.stages ?? []).some((s: { stage: AttemptStage }) => s.stage === 'warehouse_time');
   return {
     stages: (t.stages ?? []).map((s: { stage: AttemptStage; state: AttemptStageState; milliseconds?: string }) => ({
       stage: s.stage,
@@ -40,7 +43,29 @@ function toTelemetry(t: any) {
     whole_milliseconds: Number(t.whole_milliseconds ?? 0),
     pod_name: t.pod_name || null,
     machine_name: t.machine_name || null,
+    cpu_time_milliseconds: numberOrNull(t.cpu_time_milliseconds),
+    memory_peak_bytes: numberOrNull(t.memory_peak_bytes),
+    query_count: knowsQueries
+      ? (t.query_totals ?? []).reduce((sum: number, kind: any) => sum + Number(kind.count ?? 0), 0)
+      : null,
   };
+}
+
+// toQueryTotals maps the queries of one kind, added up, onto the HTTP response;
+// rows the warehouse did not report cross as null.
+export function toQueryTotals(q: any) {
+  return {
+    kind: q.kind,
+    count: Number(q.count ?? 0),
+    milliseconds: Number(q.milliseconds ?? 0),
+    rows: numberOrNull(q.rows),
+  };
+}
+
+// numberOrNull reads an optional number of a gRPC answer: null when the answer
+// leaves it out, which is not the same as 0.
+export function numberOrNull(n: unknown): number | null {
+  return n === undefined || n === null ? null : Number(n);
 }
 
 // toDependentsCheck maps an attempt's DependentsCheckFindings onto the HTTP

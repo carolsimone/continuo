@@ -148,6 +148,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
           schedule_name:    r.schedule_name,
           kind:             r.kind,
           run_status:       r.run_status,
+          node_type:        r.node_type || '',
           task_id:          r.task_id,
           task_status:      r.task_status,
           attempt:          Number(r.attempt ?? 0),

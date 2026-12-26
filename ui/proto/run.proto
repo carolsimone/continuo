@@ -989,6 +989,7 @@ message NodeTask {
   // completed_at, error_message, log_s3_key, run_results_uri, failure_class and
   // failure_reason above are those of the last one.
   repeated TaskAttempt attempts = 23;
+  string node_type = 24;          // the type of the node in the release of the run, such as dbt-model; empty when the run names no release
 }
 
 message ListNodesRequest {

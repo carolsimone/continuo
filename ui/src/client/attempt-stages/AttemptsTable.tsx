@@ -8,18 +8,20 @@ import type { DependentsCheck, TaskAttempt } from '../types';
 import StagesCard from './StagesCard';
 import { SystemCells, SystemHeads } from './SystemColumns';
 import { AttemptTime } from './TimeCell';
-import { longestOf } from './stages';
+import { longestOf, type RuntimeName } from './stages';
+import type { OpenTask } from './useOpenAttempts';
 
-const COLUMNS = 8;
+const COLUMNS = 9;
 
 // AttemptsTable lists every attempt of one task, in attempt order, inside the task's
-// expansion block, with where the time of each went. A row opens and closes its
-// attempt's Stages card: openCards are the attempts whose card is open. liveOutput adds
-// the output of each attempt that has not ended.
-export default function AttemptsTable({ attempts, openCards, onCardToggle, liveOutput }: {
+// expansion block, with where the time of each went. runtime names the runtime of the
+// task's node. A row opens and closes its attempt's Stages card, and a line of the card
+// the attempt's queries, which open keeps. liveOutput adds the output of each attempt that
+// has not ended.
+export default function AttemptsTable({ attempts, runtime, open, liveOutput }: {
   attempts: TaskAttempt[];
-  openCards: ReadonlySet<number>;
-  onCardToggle: (attempt: number) => void;
+  runtime: RuntimeName;
+  open: OpenTask;
   liveOutput: boolean;
 }) {
   // Only a task's first attempt can have a continuo lease wait, and a test's has none.
@@ -33,7 +35,7 @@ export default function AttemptsTable({ attempts, openCards, onCardToggle, liveO
           <th>Status</th>
           <th>Class · reason</th>
           <th className="attempt-time">Time</th>
-          <SystemHeads />
+          <SystemHeads runtime={runtime} />
           <th>Log</th>
         </tr>
       </thead>
@@ -42,8 +44,8 @@ export default function AttemptsTable({ attempts, openCards, onCardToggle, liveO
           const classReason = attemptClassReason(a);
           const live = isLiveAttempt(a);
           const expandable = Boolean(a.telemetry);
-          const toggle = expandable ? () => onCardToggle(a.attempt) : undefined;
-          const isOpen = expandable && openCards.has(a.attempt);
+          const toggle = expandable ? () => open.toggleCard(a.attempt) : undefined;
+          const isOpen = expandable && open.cards.has(a.attempt);
           return (
             <Fragment key={a.attempt}>
               <tr
@@ -59,13 +61,15 @@ export default function AttemptsTable({ attempts, openCards, onCardToggle, liveO
                 <td>
                   <span className={classReason === '—' ? 'nodes-dash' : 'nodes-reason'}>{classReason}</span>
                 </td>
-                <td className="attempt-time"><AttemptTime attempt={a} longest={longest} /></td>
+                <td className="attempt-time"><AttemptTime attempt={a} longest={longest} runtime={runtime} /></td>
                 <SystemCells attempts={[a]} />
                 <td><LogLink href={attemptLogHref(a, !live)} label="open log ↗" /></td>
               </tr>
               {isOpen && (
                 <tr className="nodes-row--static">
-                  <td colSpan={COLUMNS}><StagesCard attempt={a} taskHasContinuoLeaseWait={hasContinuoLeaseWait} /></td>
+                  <td colSpan={COLUMNS}>
+                    <StagesCard attempt={a} taskHasContinuoLeaseWait={hasContinuoLeaseWait} runtime={runtime} open={open} />
+                  </td>
                 </tr>
               )}
               <DependentsCheckFindings dependentsCheck={a.dependents_check} />

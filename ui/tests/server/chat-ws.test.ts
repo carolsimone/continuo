@@ -21,7 +21,7 @@ const viewer: AuthUser = { userId: 'i|v', email: 'v@c.com', name: 'V', role: 'vi
 const asOperator = async () => operator;
 
 function listen(server: Server): Promise<number> {
-  return new Promise((r) => server.listen(0, () => r((server.address() as AddressInfo).port)));
+  return new Promise((r) => server.listen(0, '127.0.0.1', () => r((server.address() as AddressInfo).port)));
 }
 function connected(ws: WebSocket): Promise<void> {
   return new Promise((res) => ws.on('open', () => res()));
@@ -44,7 +44,7 @@ describe('chat auth upgrade', () => {
     server = createServer();
     attachChatWebSocket(server, { agentClient: () => new FakeStream() as any });
     const port = await listen(server);
-    const client = new WebSocket(`ws://localhost:${port}/ws/chat`);
+    const client = new WebSocket(`ws://127.0.0.1:${port}/ws/chat`);
     const err = await new Promise<Error>((resolve) => client.on('error', resolve));
     expect(err.message).toContain('401');
   });
@@ -53,7 +53,7 @@ describe('chat auth upgrade', () => {
     server = createServer();
     attachChatWebSocket(server, { agentClient: () => new FakeStream() as any, authenticate: async () => viewer });
     const port = await listen(server);
-    const client = new WebSocket(`ws://localhost:${port}/ws/chat`);
+    const client = new WebSocket(`ws://127.0.0.1:${port}/ws/chat`);
     const err = await new Promise<Error>((resolve) => client.on('error', resolve));
     expect(err.message).toContain('401');
   });
@@ -62,7 +62,7 @@ describe('chat auth upgrade', () => {
     server = createServer();
     attachChatWebSocket(server, { agentClient: () => new FakeStream() as any, authenticate: asOperator });
     const port = await listen(server);
-    const client = new WebSocket(`ws://localhost:${port}/ws/chat`);
+    const client = new WebSocket(`ws://127.0.0.1:${port}/ws/chat`);
     await new Promise((resolve) => client.on('open', resolve));
     client.close();
   });
@@ -71,7 +71,7 @@ describe('chat auth upgrade', () => {
     server = createServer();
     attachChatWebSocket(server, { agentClient: () => new FakeStream() as any, authenticate: asOperator, allowedOrigin: 'https://app.example.com' });
     const port = await listen(server);
-    const client = new WebSocket(`ws://localhost:${port}/ws/chat`, { origin: 'https://evil.example.com' });
+    const client = new WebSocket(`ws://127.0.0.1:${port}/ws/chat`, { origin: 'https://evil.example.com' });
     const err = await new Promise<Error>((resolve) => client.on('error', resolve));
     expect(err.message).toContain('403');
   });
@@ -80,7 +80,7 @@ describe('chat auth upgrade', () => {
     server = createServer();
     attachChatWebSocket(server, { agentClient: () => new FakeStream() as any, authenticate: asOperator, allowedOrigin: 'https://app.example.com' });
     const port = await listen(server);
-    const client = new WebSocket(`ws://localhost:${port}/ws/chat`, { origin: 'https://app.example.com' });
+    const client = new WebSocket(`ws://127.0.0.1:${port}/ws/chat`, { origin: 'https://app.example.com' });
     await new Promise((resolve) => client.on('open', resolve));
     client.close();
   });
@@ -89,7 +89,7 @@ describe('chat auth upgrade', () => {
     server = createServer();
     attachChatWebSocket(server, { agentClient: () => new FakeStream() as any, authenticate: asOperator, allowedOrigin: 'https://app.example.com' });
     const port = await listen(server);
-    const client = new WebSocket(`ws://localhost:${port}/ws/chat`);
+    const client = new WebSocket(`ws://127.0.0.1:${port}/ws/chat`);
     await new Promise((resolve) => client.on('open', resolve));
     client.close();
   });

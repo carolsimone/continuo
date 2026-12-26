@@ -15,6 +15,7 @@ import type { GraphEdge } from '../src/client/types';
 import {
   allNodes, jobName, MOCK_RELEASE_ID, type MockAttempt, type MockRun, type MockSchedule, type MockState, type MockTask,
 } from './mock-scenarios';
+import { slowest, totalsOf } from './mock-queries';
 import { startMockReleaseController } from './mock-release-controller';
 
 type Handler = grpc.handleUnaryCall<any, any>;
@@ -90,7 +91,7 @@ function taskAttempt(task: MockTask, a: MockAttempt) {
     log_s3_key: '',
     run_results_uri: '',
     dependents_check: null,
-    telemetry: a.telemetry,
+    telemetry: { ...a.telemetry, query_totals: totalsOf(a.queries) },
   };
 }
 
@@ -99,13 +100,18 @@ const isActive = (run: MockRun) => run.completed_at === null;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+// Answers an id run-controller would refuse, which is no UUID, with the error it sends;
+// returns true when it answered.
+function refuseNoUuid(field: string, id: string, callback: grpc.sendUnaryData<any>): boolean {
+  if (UUID.test(id)) return false;
+  callback({ code: grpc.status.INVALID_ARGUMENT, details: `${field} must be a UUID` });
+  return true;
+}
+
 // Answers a run id run-controller would refuse, or one of no run, with the
 // error run-controller sends; returns true when it answered.
 function refuseRunId(runId: string, callback: grpc.sendUnaryData<any>, notFound: boolean, state: MockState): boolean {
-  if (!UUID.test(runId)) {
-    callback({ code: grpc.status.INVALID_ARGUMENT, details: 'run_id must be a UUID' });
-    return true;
-  }
+  if (refuseNoUuid('run_id', runId, callback)) return true;
   if (notFound && !state.runs.has(runId)) {
     callback({ code: grpc.status.NOT_FOUND, details: 'run not found' });
     return true;
@@ -267,6 +273,22 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
       });
     },
 
+    // The queries of one attempt: the slowest of them while its list is there, and what
+    // the queries of each kind took together.
+    ListAttemptQueries: (call, callback) => {
+      const { task_id, attempt } = call.request;
+      if (refuseNoUuid('task_id', task_id, callback)) return;
+      const tasks = [...state.runs.values()].flatMap((run) => run.tasks);
+      const found = tasks.find((t) => t.task_id === task_id)?.attempts[attempt];
+      if (!found) return callback({ code: grpc.status.NOT_FOUND, details: `attempt ${attempt} of task ${task_id} not found` });
+      callback(null, {
+        state: found.query_list,
+        queries: found.query_list === 'listed' ? slowest(found.queries) : [],
+        total_count: found.queries.length,
+        totals: totalsOf(found.queries),
+      });
+    },
+
     ListScheduleTopologies: (_call, callback) => {
       const dormant = new Set(state.schedules.flatMap((s) => s.graph.nodes.filter((n) => n.dormant).map((n) => n.node_id)));
       callback(null, {
@@ -345,6 +367,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
             kind: 'cron',
             run_status: run.status,
             task_id: task.task_id,
+            node_type: task.node_type,
             task_status: task.status,
             attempt: Math.max(0, task.attempts.length - 1),
             image_tag: 'mock-1',

@@ -230,6 +230,121 @@ describe('the mock of the ui API', () => {
     expect(tasks[1].attempts[0].telemetry).toMatchObject({ pod_name: null, machine_name: null });
   });
 
+  // Every attempt of a run, each with its node and the answer for its queries.
+  const queriesOfRun = async (runId: string) => {
+    const { tasks } = (await request(app).get(`/api/runs/${runId}/tasks?limit=200&offset=0`)).body;
+    const nodeOf = new Map(tasks.map((t: any) => [t.task_id, `${t.project_name}.${t.schema_name}.${t.table_name}`]));
+    const { attempts } = (await request(app).get(`/api/runs/${runId}/attempts?limit=200&offset=0`)).body;
+    return Promise.all(attempts.map(async (attempt: any) => {
+      const answer = await request(app).get(`/api/attempts/${attempt.task_id}/${attempt.attempt}/queries`);
+      return { node: nodeOf.get(attempt.task_id), attempt, answer: answer.body };
+    }));
+  };
+  const runOfDaily = async (daysAgo: number): Promise<string> =>
+    (await request(app).get('/api/schedules/daily/runs?limit=12&offset=0')).body.runs[daysAgo - 1].run_id;
+  const usedBy = ({ attempt: { telemetry } }: any) =>
+    [telemetry.cpu_time_milliseconds, telemetry.memory_peak_bytes, telemetry.query_count];
+
+  it('serves what each ended attempt used, and its queries, which add up to its warehouse time', async () => {
+    const attempts = await queriesOfRun(await runOfDaily(1));
+    const listed = attempts.filter((a) => a.answer.state === 'listed');
+    expect(listed).toHaveLength(45);
+    for (const { attempt, answer } of listed) {
+      const { telemetry } = attempt;
+      const stage = (name: string) => telemetry.stages.find((s: any) => s.stage === name).milliseconds;
+      const sum = (key: string) => answer.totals.reduce((total: number, t: any) => total + t[key], 0);
+      expect(sum('milliseconds')).toBeCloseTo(stage('warehouse_time'), 3);
+      expect([sum('count'), telemetry.query_count]).toEqual([answer.total_count, answer.total_count]);
+      expect(telemetry.cpu_time_milliseconds).toBeGreaterThan(0);
+      expect(telemetry.memory_peak_bytes).toBeGreaterThan(100 * 1024 * 1024);
+      // Every query lies within the time the main container ran.
+      const runtime = stage('runtime_start') + stage('warehouse_time') + stage('runtime_work');
+      for (const q of answer.queries) expect(q.sent_after_milliseconds + q.milliseconds).toBeLessThanOrEqual(runtime);
+    }
+  });
+
+  it('serves the slowest 300 of a node that sends 312 queries, in the order they were sent', async () => {
+    const attempts = await queriesOfRun(await runOfDaily(1));
+    const cut = attempts.filter((a) => a.answer.total_count > a.answer.queries.length);
+    expect(cut.map((a) => [a.node, a.answer.state, a.answer.queries.length, a.answer.total_count])).toEqual([
+      ['finance.analytics.ltv_cac_by_channel_cohort', 'listed', 300, 312],
+    ]);
+    const [{ answer: { queries, totals } }] = cut;
+    const positions = queries.map((q: any) => q.position);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    const shown = queries.reduce((sum: number, q: any) => sum + q.milliseconds, 0);
+    const all = totals.reduce((sum: number, t: any) => sum + t.milliseconds, 0);
+    const fastestShown = Math.min(...queries.map((q: any) => q.milliseconds));
+    expect((all - shown) / 12).toBeLessThanOrEqual(fastestShown);
+  });
+
+  it('names the tables a Python node writes, and none of a dbt node', async () => {
+    const attempts = await queriesOfRun(await runOfDaily(1));
+    const tablesOf = (node: string) =>
+      new Set(attempts.find((a) => a.node === node)!.answer.queries.map((q: any) => q.table));
+    expect(tablesOf('project-py.analytics.py_daily_kpis')).toEqual(new Set([null, 'analytics.py_daily_kpis']));
+    expect(tablesOf('core.analytics.daily_transactions')).toEqual(new Set([null]));
+  });
+
+  it('serves a node whose pod told the CPU time and the memory but no breakdown, as one on dbt v2 does', async () => {
+    const attempts = await queriesOfRun(await runOfDaily(1));
+    const untold = attempts.filter((a) => a.answer.state === 'no_breakdown');
+    expect(untold.map((a) => [a.node, stagesOf(a.attempt)])).toEqual([
+      ['marketing.analytics.channel_spend_summary', ['continuo_lease_wait', ...BEFORE_RUNTIME, 'runtime', 'continuo_end']],
+    ]);
+    expect(usedBy(untold[0])).toEqual([expect.any(Number), expect.any(Number), null]);
+    expect(untold[0].answer).toEqual({ state: 'no_breakdown', queries: [], total_count: 0, totals: [] });
+  });
+
+  it('serves the failed query of a failed node', async () => {
+    const failed = (await queriesOfRun(await runOfDaily(4))).filter((a) => a.attempt.status === 'failed');
+    expect(failed).toHaveLength(1);
+    expect(failed[0].answer.queries.filter((q: any) => q.failed)).toMatchObject([{ kind: 'CREATE', rows: null }]);
+  });
+
+  it('serves no list of a run older than a week, whose lists were deleted, but its totals', async () => {
+    const statesOf = async (daysAgo: number) => {
+      const attempts = await queriesOfRun(await runOfDaily(daysAgo));
+      return [...new Set(attempts.map((a) => a.answer.state))].sort();
+    };
+    expect(await statesOf(7)).toEqual(['listed', 'no_breakdown']);
+    expect(await statesOf(11)).toEqual(['deleted', 'no_breakdown']);
+    const deleted = (await queriesOfRun(await runOfDaily(11))).filter((a) => a.answer.state === 'deleted');
+    for (const { answer, attempt } of deleted) {
+      expect(answer.queries).toEqual([]);
+      expect(answer.total_count).toBe(attempt.telemetry.query_count);
+      expect(answer.totals.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('serves no numbers of an attempt of which nobody told any', async () => {
+    const oldest = await queriesOfRun(await runOfDaily(12));
+    expect(new Set(oldest.map((a) => a.answer.state))).toEqual(new Set(['no_breakdown']));
+    for (const attempt of oldest) expect(usedBy(attempt)).toEqual([null, null, null]);
+  });
+
+  it('serves the queries of the live run: a lost list, one of which nothing is known and the attempts that go on', async () => {
+    const attempts = await queriesOfRun(await runIdOf('hourly'));
+    const by = (reason: string) => attempts.filter((a) => a.attempt.failure_reason === reason);
+    const [lost] = by('oom_killed');
+    expect([lost.answer.state, lost.answer.queries, lost.answer.total_count]).toEqual(['lost', [], lost.attempt.telemetry.query_count]);
+    expect(lost.answer.total_count).toBeGreaterThan(0);
+    // The main container took all the memory it may use.
+    expect(lost.attempt.telemetry.memory_peak_bytes).toBe(2 * 1024 ** 3);
+    const [unseen] = by('node_lost');
+    expect([unseen.answer.state, usedBy(unseen)]).toEqual(['no_breakdown', [null, null, null]]);
+    const live = attempts.filter((a) => ['running', 'queued'].includes(a.attempt.status));
+    expect(live.map((a) => [a.answer.state, a.answer.totals, usedBy(a)])).toEqual(
+      Array.from({ length: 3 }, () => ['not_ended', [], [null, null, null]]),
+    );
+  });
+
+  it('refuses the queries of an attempt that is not there, as run-controller does', async () => {
+    const taskId = (await queriesOfRun(await runOfDaily(1)))[0].attempt.task_id;
+    expect((await request(app).get(`/api/attempts/${taskId}/7/queries`)).status).toBe(404);
+    expect((await request(app).get('/api/attempts/not-a-uuid/0/queries')).status).toBe(400);
+  });
+
   it('answers the empty reads of a schedule that never ran', async () => {
     const schedules = await request(app).get('/api/schedules');
     expect(schedules.body.schedules.find((s: any) => s.schedule_name === 'ad-hoc')).toMatchObject({
@@ -274,6 +389,7 @@ describe('the mock of the ui API', () => {
   it('serves a node page: its runs, its type and no data contract', async () => {
     const runs = await request(app).get('/api/nodes/crm/analytics/pipeline_daily/runs');
     expect(runs.body.tasks.map((t: any) => t.task_status)).toEqual(['succeeded', 'succeeded']);
+    expect(runs.body.tasks.map((t: any) => t.node_type)).toEqual(['dbt-model', 'dbt-model']);
     expect(runs.body.outage).toBeNull();
     const meta = await request(app).get('/api/nodes/crm/analytics/pipeline_daily/meta');
     expect(meta.body).toMatchObject({ node_type: 'dbt-model', inactive: false });

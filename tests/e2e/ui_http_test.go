@@ -133,7 +133,7 @@ func verifyUIHTTPAPI(t *testing.T, ctx context.Context, runID string) {
 }
 
 // uiAttempt is what the tests read of an attempt in the ui's HTTP API: where its time
-// went, and where its pod ran.
+// went, where its pod ran, what its main container used and how many queries it sent.
 type uiAttempt struct {
 	Telemetry struct {
 		Stages []struct {
@@ -141,10 +141,25 @@ type uiAttempt struct {
 			State        model.AttemptStageState `json:"state"`
 			Milliseconds *int64                  `json:"milliseconds"`
 		} `json:"stages"`
-		WholeMilliseconds int64  `json:"whole_milliseconds"`
-		PodName           string `json:"pod_name"`
-		MachineName       string `json:"machine_name"`
+		WholeMilliseconds   int64  `json:"whole_milliseconds"`
+		PodName             string `json:"pod_name"`
+		MachineName         string `json:"machine_name"`
+		CPUTimeMilliseconds *int64 `json:"cpu_time_milliseconds"`
+		MemoryPeakBytes     *int64 `json:"memory_peak_bytes"`
+		QueryCount          *int64 `json:"query_count"`
 	} `json:"telemetry"`
+}
+
+// uiAttemptOf reads the one attempt of a succeeded single-node run from the run's
+// attempts in the ui's HTTP API.
+func uiAttemptOf(t *testing.T, clients *testClients, runID uuid.UUID) uiAttempt {
+	t.Helper()
+	var run struct {
+		Attempts []uiAttempt `json:"attempts"`
+	}
+	require.NoError(t, getJSONInto(fmt.Sprintf("%s/api/runs/%s/attempts", clients.uiBase, runID), &run))
+	require.Len(t, run.Attempts, 1, "the run's one task succeeded on its first attempt")
+	return run.Attempts[0]
 }
 
 // verifyAttemptStages asserts that the ui's HTTP API tells where the time of a
@@ -153,16 +168,13 @@ type uiAttempt struct {
 // shows. The eight stages of a task's first attempt have all ended, each with a known
 // time, and add up to the attempt's whole time. The attempt names its pod and the
 // machine the pod ran on, as Kubernetes does. nodePath is the run's node as
-// "<project>/<schema>/<table>".
-func verifyAttemptStages(t *testing.T, ctx context.Context, clients *testClients, runID uuid.UUID, nodePath string) {
+// "<project>/<schema>/<table>", and nodeType its type, which the history names: from it
+// the page has the name of the node's runtime.
+func verifyAttemptStages(t *testing.T, ctx context.Context, clients *testClients, runID uuid.UUID, nodePath string, nodeType model.NodeType) {
 	t.Helper()
 
-	var run struct {
-		Attempts []uiAttempt `json:"attempts"`
-	}
-	require.NoError(t, getJSONInto(fmt.Sprintf("%s/api/runs/%s/attempts", clients.uiBase, runID), &run))
-	require.Len(t, run.Attempts, 1, "the run's one task succeeded on its first attempt")
-	telemetry := run.Attempts[0].Telemetry
+	attempt := uiAttemptOf(t, clients, runID)
+	telemetry := attempt.Telemetry
 
 	var stages []model.AttemptStage
 	var sum int64
@@ -189,14 +201,16 @@ func verifyAttemptStages(t *testing.T, ctx context.Context, clients *testClients
 
 	var history struct {
 		Tasks []struct {
-			RunID    uuid.UUID   `json:"run_id"`
-			Attempts []uiAttempt `json:"attempts"`
+			RunID    uuid.UUID      `json:"run_id"`
+			NodeType model.NodeType `json:"node_type"`
+			Attempts []uiAttempt    `json:"attempts"`
 		} `json:"tasks"`
 	}
 	require.NoError(t, getJSONInto(fmt.Sprintf("%s/api/nodes/%s/runs", clients.uiBase, nodePath), &history))
 	require.NotEmpty(t, history.Tasks, "the history of %s holds the run", nodePath)
 	require.Equal(t, runID, history.Tasks[0].RunID, "the newest run comes first")
-	assert.Equal(t, run.Attempts, history.Tasks[0].Attempts, "the node's history tells the same of the attempt as its run")
+	assert.Equal(t, nodeType, history.Tasks[0].NodeType, "the node's history names its type")
+	assert.Equal(t, []uiAttempt{attempt}, history.Tasks[0].Attempts, "the node's history tells the same of the attempt as its run")
 
 	t.Logf("✅ ui: the %d stages of run %s's attempt add up to its %d ms", len(stages), runID, sum)
 }
@@ -214,24 +228,33 @@ func getJSON(url string) (map[string]interface{}, error) {
 // getJSONInto is getJSON for a caller that reads the body as a type of its own: it
 // decodes the body into out.
 func getJSONInto(url string, out any) error {
-	resp, err := http.Get(url) //nolint:noctx,gosec // only ever called with internally-built ui base-URL requests from this harness, not external input
+	raw, err := getBody(url)
 	if err != nil {
-		return fmt.Errorf("GET %s: %w", url, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: status %d", url, resp.StatusCode)
-	}
-
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("reading body from GET %s: %w", url, err)
+		return err
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("unmarshalling JSON from GET %s: %w", url, err)
 	}
 	return nil
+}
+
+// getBody performs a GET request and returns the body of a 200 answer.
+func getBody(url string) ([]byte, error) {
+	resp, err := http.Get(url) //nolint:noctx,gosec // only ever called with internally-built ui base-URL requests from this harness, not external input
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", url, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: status %d", url, resp.StatusCode)
+	}
+
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("reading body from GET %s: %w", url, err)
+	}
+	return raw, nil
 }
 
 // mustGetJSON wraps getJSON and fails the test immediately on any error.
