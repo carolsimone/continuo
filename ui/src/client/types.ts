@@ -296,11 +296,29 @@ export interface NodeOutage {
   run_id: string;
 }
 
-// A node's history: one row per task that ran the node, with its run, and the
-// outage of the node's production object when it has one.
+// A node's history: one row per task that ran the node, with its run, the outage of the
+// node's production object when it has one, and the medians of its last succeeded runs.
 export interface NodeRunsResponse {
   tasks: NodeRun[];
   outage?: NodeOutage | null;
+  medians?: NodeMedians;
+}
+
+// The median of one number, and how many runs have that number.
+export interface Median {
+  value: number;
+  runs: number;
+}
+
+// The medians of a node's last succeeded runs, at most 10: runs says how many there are,
+// each with the numbers of the attempt that succeeded. A median is null, and a stage is not
+// there, when none of them has the number.
+export interface NodeMedians {
+  runs: number;
+  stages: { stage: AttemptStage; milliseconds: Median }[];
+  whole_milliseconds: Median | null;
+  cpu_time_milliseconds: Median | null;
+  memory_peak_bytes: Median | null;
 }
 
 // One version of a node's data contract. catalog numbers a node's versions 1, 2, 3

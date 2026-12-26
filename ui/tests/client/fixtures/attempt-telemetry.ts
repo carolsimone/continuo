@@ -1,4 +1,4 @@
-import type { AttemptTelemetry, LiveTelemetry, StageTime, TaskAttempt } from '../../../src/client/types';
+import type { AttemptTelemetry, LiveTelemetry, NodeMedians, StageTime, TaskAttempt } from '../../../src/client/types';
 
 export const ended = (stage: StageTime['stage'], milliseconds: number): StageTime => ({ stage, state: 'ended', milliseconds });
 export const unknown = (stage: StageTime['stage']): StageTime => ({ stage, state: 'unknown', milliseconds: null });
@@ -97,6 +97,25 @@ export const UNKNOWN_TWICE = telemetryOf([
   unknown('continuo_wait'), unknown('kubernetes_wait'), ended('kubernetes_start', 3_000),
   unknown('runtime'), unknown('continuo_end'),
 ], 63_000, ON_MACHINE_2);
+
+// The medians of the last 10 succeeded runs of a dbt node. One of them succeeded at its
+// second attempt, so it has no continuo lease wait, and nobody measured the memory of 7.
+export const MEDIANS: NodeMedians = {
+  runs: 10,
+  stages: [
+    { stage: 'continuo_lease_wait', milliseconds: { value: 0, runs: 9 } },
+    { stage: 'continuo_wait', milliseconds: { value: 110, runs: 10 } },
+    { stage: 'kubernetes_wait', milliseconds: { value: 390, runs: 10 } },
+    { stage: 'kubernetes_start', milliseconds: { value: 3_050, runs: 10 } },
+    { stage: 'runtime_start', milliseconds: { value: 3_000, runs: 10 } },
+    { stage: 'warehouse_time', milliseconds: { value: 30_200, runs: 10 } },
+    { stage: 'runtime_work', milliseconds: { value: 3_150, runs: 10 } },
+    { stage: 'continuo_end', milliseconds: { value: 1_250, runs: 10 } },
+  ],
+  whole_milliseconds: { value: 41_500, runs: 10 },
+  cpu_time_milliseconds: { value: 6_100, runs: 10 },
+  memory_peak_bytes: { value: 402_653_184, runs: 3 },
+};
 
 // What the pod of an attempt of a dbt node tells while it runs, 14 seconds after its main
 // container started: the second of its queries has waited 9.8 seconds, and the first has

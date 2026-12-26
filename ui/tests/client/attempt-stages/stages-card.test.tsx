@@ -5,10 +5,10 @@ import { withLiveNumbers } from '../../../src/client/attempt-stages/live-numbers
 import StagesCard from '../../../src/client/attempt-stages/StagesCard';
 import type { RuntimeName } from '../../../src/client/attempt-stages/stages';
 import type { OpenTask } from '../../../src/client/attempt-stages/useOpenAttempts';
-import type { LiveTelemetry, TaskAttempt } from '../../../src/client/types';
+import type { LiveTelemetry, NodeMedians, TaskAttempt } from '../../../src/client/types';
 import {
   anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, ended, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START,
-  IN_RUNTIME, LIVE_NO_BREAKDOWN, LIVE_NUMBERS, NEVER_STARTED, NO_BREAKDOWN, NOTHING_KEPT, telemetryOf, unknown,
+  IN_RUNTIME, LIVE_NO_BREAKDOWN, LIVE_NUMBERS, MEDIANS, NEVER_STARTED, NO_BREAKDOWN, NOTHING_KEPT, telemetryOf, unknown,
 } from '../fixtures/attempt-telemetry';
 import { aQuery, DBT_QUERIES, serveQueryLists } from '../fixtures/query-list';
 import { cellsOf } from '../fixtures/table';
@@ -17,8 +17,11 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 // The card of an attempt, of a dbt node unless a test says otherwise, whose task has a
 // continuo lease wait. Its query list is closed, unless a test opens it.
-const card = (over: Partial<TaskAttempt>, open: Partial<OpenTask> = {}, runtime: RuntimeName = 'dbt') => (
+const card = (
+  over: Partial<TaskAttempt>, open: Partial<OpenTask> = {}, runtime: RuntimeName = 'dbt', medians?: NodeMedians,
+) => (
   <StagesCard
+    medians={medians}
     attempt={anAttempt(over)}
     taskHasContinuoLeaseWait
     runtime={runtime}
@@ -239,6 +242,79 @@ describe('StagesCard', () => {
       expect(note()).toBeUndefined();
       rerender(card(live()));
       expect(note()).toBeUndefined();
+    });
+  });
+
+  describe('with the medians of its node', () => {
+    const withMedians = (over: Partial<TaskAttempt>, medians: NodeMedians = MEDIANS) => card(over, {}, 'dbt', medians);
+    const where = (container: HTMLElement) => container.querySelector('.stages-card__where')?.textContent;
+
+    it('shows the median beside each number, and of how many runs it is when not all have the number', () => {
+      const { container } = render(withMedians({ telemetry: EVERY_STAGE_KNOWN }));
+      expect(rows().map(row => row.slice(0, 3))).toEqual([
+        ['continuo lease wait', '1.500s', 'median 0ms (9 runs)'],
+        ['continuo wait', '120ms', 'median 110ms'],
+        ['Kubernetes wait', '400ms', 'median 390ms'],
+        ['Kubernetes start', '2.980s', 'median 3.050s'],
+        ['dbt start', '3.100s', 'median 3.000s'],
+        ['warehouse time · 312 queries', '35.600s', 'median 30.200s'],
+        ['dbt work', '3.300s', 'median 3.150s'],
+        ['continuo end', '1.300s', 'median 1.250s'],
+      ]);
+      expect(Array.from(container.querySelector('.stages-axis')!.children, head => head.textContent).slice(0, 3)).toEqual(['stage', 'time', 'median']);
+      expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 1 · 48.300s');
+      expect(container.querySelector('.stages-card__median')?.textContent).toBe('median 41.500s (last 10 succeeded runs)');
+      expect(where(container)).toBe(
+        'pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s (median 6.100s) · memory peak 393.8 MiB (median 384.0 MiB, 3 runs)',
+      );
+    });
+
+    it('shows no median for a number no succeeded run has', () => {
+      const { container } = render(withMedians({ telemetry: NOTHING_KEPT }, {
+        ...MEDIANS, whole_milliseconds: null, cpu_time_milliseconds: null, memory_peak_bytes: null,
+      }));
+      // The medians hold the parts of a runtime that splits up, and none of the whole of it.
+      expect(rows()[4].slice(0, 3)).toEqual(['dbt (no breakdown)', '42.000s', 'median —']);
+      expect(container.querySelector('.stages-card__median')?.textContent).toBe('median —');
+      expect(where(container)).toBe('pod — · machine — · CPU time not measured · memory peak not measured');
+    });
+
+    it('says so when nobody measured the attempt, beside the median of those that were', () => {
+      const { container } = render(withMedians({ telemetry: NOTHING_KEPT }));
+      expect(where(container)).toBe(
+        'pod — · machine — · CPU time not measured (median 6.100s) · memory peak not measured (median 384.0 MiB, 3 runs)',
+      );
+    });
+
+    it('gives a later attempt no median for the lease wait it cannot have', () => {
+      render(withMedians({ attempt: 1, telemetry: IN_KUBERNETES_START }));
+      expect(rows()[0]).toEqual(['continuo lease wait', '—', 'median —', 'first attempt only']);
+    });
+
+    it('names the medians of an attempt that goes on in the line of its pod, which does not move', () => {
+      const attempt = withLiveNumbers(anAttempt({ attempt: 1, status: 'running', telemetry: IN_RUNTIME }), LIVE_NUMBERS);
+      const { container } = render(withMedians(attempt));
+      expect(rows()[5].slice(0, 3)).toEqual(['warehouse time · 1 query', '10.051s so far', 'median 30.200s']);
+      expect(where(container)).toBe(
+        'pod orders-t1-r1-b9q4z · machine machine-2 · median CPU time 6.100s · median memory peak 384.0 MiB (3 runs)',
+      );
+      expect(container.querySelector('.stages-card__live')?.textContent).not.toContain('median');
+    });
+
+    it('says nothing of what an attempt uses whose main container never started', () => {
+      const { container } = render(withMedians({ status: 'failed', telemetry: NEVER_STARTED }));
+      expect(where(container)).toBe('pod orders-t1-x7k2m · machine machine-1');
+    });
+
+    it('is the card without medians while no run of the node succeeded', () => {
+      const none: NodeMedians = {
+        runs: 0, stages: [], whole_milliseconds: null, cpu_time_milliseconds: null, memory_peak_bytes: null,
+      };
+      const { container, rerender } = render(withMedians({ telemetry: EVERY_STAGE_KNOWN }, none));
+      const without = container.innerHTML;
+      expect(without).not.toContain('median');
+      rerender(card({ telemetry: EVERY_STAGE_KNOWN }));
+      expect(container.innerHTML).toBe(without);
     });
   });
 

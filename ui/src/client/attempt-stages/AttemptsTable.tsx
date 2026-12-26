@@ -4,7 +4,7 @@ import { attemptClassReason, attemptPillClass, isLiveAttempt } from '../detail-p
 import LiveOutputPanel from '../live-output/LiveOutputPanel';
 import LogLink from '../LogLink';
 import RowToggle from '../RowToggle';
-import type { DependentsCheck, TaskAttempt } from '../types';
+import type { DependentsCheck, NodeMedians, TaskAttempt } from '../types';
 import StagesCard from './StagesCard';
 import { SystemCells, SystemHeads } from './SystemColumns';
 import { AttemptTime } from './TimeCell';
@@ -17,12 +17,13 @@ const COLUMNS = 9;
 // expansion block, with where the time of each went. runtime names the runtime of the
 // task's node. A row opens and closes its attempt's Stages card, and a line of the card
 // the attempt's queries, which open keeps. liveOutput adds the output of each attempt that
-// has not ended.
-export default function AttemptsTable({ attempts, runtime, open, liveOutput }: {
+// has not ended. medians are the node's, on a page that shows them beside each number of a card.
+export default function AttemptsTable({ attempts, runtime, open, liveOutput, medians }: {
   attempts: TaskAttempt[];
   runtime: RuntimeName;
   open: OpenTask;
   liveOutput: boolean;
+  medians?: NodeMedians;
 }) {
   const longest = longestOf(attempts.map(a => [a]));
   return (
@@ -66,7 +67,13 @@ export default function AttemptsTable({ attempts, runtime, open, liveOutput }: {
               {isOpen && (
                 <tr className="nodes-row--static">
                   <td colSpan={COLUMNS}>
-                    <StagesCard attempt={a} taskHasContinuoLeaseWait={hasContinuoLeaseWait(attempts)} runtime={runtime} open={open} />
+                    <StagesCard
+                      attempt={a}
+                      taskHasContinuoLeaseWait={hasContinuoLeaseWait(attempts)}
+                      runtime={runtime}
+                      open={open}
+                      medians={medians}
+                    />
                   </td>
                 </tr>
               )}

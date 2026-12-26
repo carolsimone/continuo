@@ -451,6 +451,47 @@ describe('proto wire: run.proto', () => {
     expect(ofNode.body.tasks.map((t: any) => t.node_type)).toEqual(['dbt-model', '']);
   });
 
+  it("a node's history reads the medians of its last succeeded runs as the proto declares them", async () => {
+    // Through the real serializers a 0 is not on the wire, and neither is a median no
+    // run has a number for: the first must read 0 and the second null.
+    const m = runMethod('ListNodeTasks');
+    const answer = (medians?: Record<string, unknown>) => {
+      const client = {
+        listNodeTasks: (_req: any, cb: any) => cb(null, m.responseDeserialize(m.responseSerialize({ tasks: [], medians }))),
+      };
+      const app = express();
+      app.use('/api/nodes', createNodesRouter(client as any, {} as any));
+      return request(app).get('/api/nodes/svc/sch/orders/runs');
+    };
+
+    const told = await answer({
+      runs: 10,
+      stages: [
+        { stage: 'continuo_lease_wait', milliseconds: { value: 0, runs: 9 } },
+        { stage: 'warehouse_time', milliseconds: { value: 35600, runs: 10 } },
+      ],
+      whole_milliseconds: { value: 48300, runs: 9 },
+      memory_peak_bytes: { value: '5368709120', runs: 1 },
+    });
+    expect(told.body.medians).toEqual({
+      runs: 10,
+      stages: [
+        { stage: 'continuo_lease_wait', milliseconds: { value: 0, runs: 9 } },
+        { stage: 'warehouse_time', milliseconds: { value: 35600, runs: 10 } },
+      ],
+      whole_milliseconds: { value: 48300, runs: 9 },
+      cpu_time_milliseconds: null,
+      memory_peak_bytes: { value: 5368709120, runs: 1 },
+    });
+
+    const none = {
+      runs: 0, stages: [], whole_milliseconds: null, cpu_time_milliseconds: null, memory_peak_bytes: null,
+    };
+    expect((await answer({})).body.medians).toEqual(none);
+    // A run-controller of the version before, which sends no medians.
+    expect((await answer()).body.medians).toEqual(none);
+  });
+
   it("the queries route sends and reads an attempt's query list as the proto declares it", async () => {
     // The fake RPC passes its request and its response through the real
     // serializers: rows the warehouse did not report are not on the wire, and a 0 is.

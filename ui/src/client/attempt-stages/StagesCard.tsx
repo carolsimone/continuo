@@ -2,8 +2,9 @@ import type { ReactNode } from 'react';
 import { isLiveAttempt } from '../detail-page-helpers';
 import { formatCount } from '../node-helpers';
 import RowToggle from '../RowToggle';
-import type { LiveTelemetry, StageTime, TaskAttempt } from '../types';
+import type { LiveTelemetry, Median, NodeMedians, StageTime, TaskAttempt } from '../types';
 import { liveQueries } from './live-numbers';
+import { medianBeside, medianText, wholeMedianText } from './medians';
 import QueryList, { formatQueryTime } from './QueryList';
 import SystemsLegend from './SystemsLegend';
 import {
@@ -19,13 +20,16 @@ import type { OpenQueryLists } from './useOpenAttempts';
 // and the query it waits for. When the task's first attempt has a continuo lease wait,
 // the card of a later attempt says that only the first one has it. The line of the
 // warehouse time counts the attempt's queries, and opens and closes the list of them
-// beneath it, which open keeps. runtime names the runtime of its node. An attempt that was
-// never dispatched has no card.
-export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime, open }: {
+// beneath it, which open keeps. runtime names the runtime of its node. medians are what the
+// node's last succeeded runs took and used: with them the card shows the median beside each
+// number, and it marks no number as high or low. An attempt that was never dispatched has no
+// card.
+export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime, open, medians: ofNode }: {
   attempt: TaskAttempt;
   taskHasContinuoLeaseWait: boolean;
   runtime: RuntimeName;
   open: OpenQueryLists;
+  medians?: NodeMedians;
 }) {
   const { telemetry } = attempt;
   const split = splitTime([attempt]);
@@ -37,12 +41,16 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
   const { step, ticks } = axisTicks(whole);
   const hasQueries = queryCount !== null && queryCount > 0;
   const queryList = open.queryLists.get(attempt.attempt);
+  const medians = ofNode && ofNode.runs > 0 ? ofNode : undefined;
+  const stageMedian = (stage: string) =>
+    medians && medianText(medians.stages.find(m => m.stage === stage)?.milliseconds, medians, formatMilliseconds);
   return (
-    <div className={`stages-card${liveNumbers ? ' stages-card--live' : ''}`}>
+    <div className={`stages-card${liveNumbers ? ' stages-card--live' : ''}${medians ? ' stages-card--medians' : ''}`}>
       <div className="stages-card__head">
         <span className="section-header__title">Stages</span>
         <span className="section-header__count">{stages.length}</span>
         <span className="stages-card__what">{`attempt ${attempt.attempt + 1} · ${wholeTimeText(split, live)}`}</span>
+        {medians && <span className="stages-card__median">{wholeMedianText(medians)}</span>}
         <SystemsLegend split={split} runtime={runtime} />
       </div>
       {liveNumbers && <LiveLine numbers={liveNumbers} />}
@@ -50,6 +58,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
         <div className="stages-axis" aria-hidden="true">
           <span>stage</span>
           <span className="stages-axis__time">time</span>
+          {medians && <span className="stages-axis__median">median</span>}
           <div className="stages-axis__ticks">
             {ticks.map(({ at, label }) => (
               <span key={at} className={`stages-axis__tick${tickEdge(at, whole)}`} style={{ left: percent(at, whole) }}>
@@ -61,7 +70,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
         <ol className="stages-list">
           {attempt.attempt > 0 && taskHasContinuoLeaseWait && (
             <li>
-              <StageLine name={stageLabel('continuo_lease_wait')} time="—" chevronSpace={hasQueries}>
+              <StageLine name={stageLabel('continuo_lease_wait')} time="—" median={medians && '—'} chevronSpace={hasQueries}>
                 first attempt only
               </StageLine>
             </li>
@@ -82,6 +91,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
                     </>
                   )}
                   time={stageTimeText(s)}
+                  median={stageMedian(s.stage)}
                   current={s.state === 'current'}
                   gridStep={percent(step, whole)}
                   chevronSpace={hasQueries}
@@ -128,12 +138,31 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
         {!live && gotToRuntime && (
           <>
             <Separator />CPU time <b>{measured(telemetry.cpu_time_milliseconds, formatMilliseconds)}</b>
+            {medians && medianBeside(medians.cpu_time_milliseconds, medians, formatMilliseconds)}
             <Separator />memory peak <b>{measured(telemetry.memory_peak_bytes, formatMemory)}</b>
+            {medians && medianBeside(medians.memory_peak_bytes, medians, formatMemory)}
+          </>
+        )}
+        {live && medians && (
+          <>
+            <UsualUse name="CPU time" median={medians.cpu_time_milliseconds} medians={medians} format={formatMilliseconds} />
+            <UsualUse name="memory peak" median={medians.memory_peak_bytes} medians={medians} format={formatMemory} />
           </>
         )}
       </div>
     </div>
   );
+}
+
+// UsualUse says the median of what the attempts of a node use, under a card whose attempt goes
+// on: what that one uses stands in the line of its live numbers, which has no room for more.
+function UsualUse({ name, median, medians, format }: {
+  name: string;
+  median: Median | null;
+  medians: NodeMedians;
+  format: (n: number) => string;
+}) {
+  return median && <><Separator />median {name} <b>{medianText(median, medians, format)}</b></>;
 }
 
 // LiveLine says what the main container of an attempt that runs uses, as its pod told last,
@@ -160,13 +189,15 @@ function measured(n: number | null, format: (n: number) => string): string {
   return n === null ? 'not measured' : format(n);
 }
 
-// StageLine is one line of the card: a stage's name, its time, and on a track with a grid
-// line at every gridStep of the whole time what the card shows of it (children). toggle
+// StageLine is one line of the card: a stage's name, its time, the median of the node's runs
+// when the card has medians, and on a track with a grid line at every gridStep of the whole
+// time what the card shows of it (children). toggle
 // makes it the line that opens; the other lines of its card keep the space of the chevron
 // (chevronSpace), so that all names start at the same x.
-function StageLine({ name, time, current = false, gridStep, chevronSpace, toggle, children }: {
+function StageLine({ name, time, median, current = false, gridStep, chevronSpace, toggle, children }: {
   name: ReactNode;
   time: string;
+  median?: string;
   current?: boolean;
   gridStep?: string;
   chevronSpace: boolean;
@@ -188,6 +219,7 @@ function StageLine({ name, time, current = false, gridStep, chevronSpace, toggle
           : name}
       </div>
       <span className="stage-row__time">{time}</span>
+      {median && <span className="stage-row__median"><span className="stage-row__median-word">median </span>{median}</span>}
       <span className="stage-row__track" style={gridStep ? { backgroundSize: `${gridStep} 100%` } : undefined}>
         {children}
       </span>

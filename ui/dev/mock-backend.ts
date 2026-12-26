@@ -12,8 +12,9 @@ import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import path from 'node:path';
 import type { GraphEdge } from '../src/client/types';
+import { ATTEMPT_STAGES, type AttemptStage } from '../src/server/generated/vocabulary.gen';
 import {
-  allNodes, jobName, MOCK_RELEASE_ID, type MockAttempt, type MockRun, type MockSchedule, type MockState, type MockTask,
+  allNodes, imageTagOf, jobName, MOCK_RELEASE_ID, type MockAttempt, type MockRun, type MockSchedule, type MockState, type MockTask,
 } from './mock-scenarios';
 import { liveNumbersAt } from './mock-live-numbers';
 import { slowest, totalsOf } from './mock-queries';
@@ -71,6 +72,30 @@ function tasksOfNode(state: MockState, nodeId: string): { run: MockRun; task: Mo
   return [...state.runs.values()]
     .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
     .flatMap((run) => run.tasks.filter((t) => t.node_id === nodeId).map((task) => ({ run, task })));
+}
+
+// The medians of a node's last 10 tasks that succeeded, given all its tasks, the newest
+// first. A number nobody told of an attempt takes no place in its median.
+function mediansOf(tasks: MockTask[]) {
+  const attempts = tasks.filter((t) => t.status === 'succeeded').slice(0, 10).map((t) => t.attempts[t.attempts.length - 1].telemetry);
+  const medianOf = (told: (number | null | undefined)[]) => {
+    const values = told.filter((v) => typeof v === 'number').sort((a, b) => a - b);
+    if (values.length === 0) return null;
+    const middle = values.length / 2;
+    return { value: Math.round((values[Math.ceil(middle) - 1] + values[Math.floor(middle)]) / 2), runs: values.length };
+  };
+  const endedIn = (t: MockAttempt['telemetry'], stage: AttemptStage) =>
+    t.stages.find((s) => s.stage === stage && s.state === 'ended')?.milliseconds;
+  return {
+    runs: attempts.length,
+    stages: ATTEMPT_STAGES.flatMap((stage) => {
+      const milliseconds = medianOf(attempts.map((t) => endedIn(t, stage)));
+      return milliseconds ? [{ stage, milliseconds }] : [];
+    }),
+    whole_milliseconds: medianOf(attempts.map((t) => (endedIn(t, 'continuo_lease_wait') === undefined ? null : t.whole_milliseconds))),
+    cpu_time_milliseconds: medianOf(attempts.map((t) => t.cpu_time_milliseconds)),
+    memory_peak_bytes: medianOf(attempts.map((t) => t.memory_peak_bytes)),
+  };
 }
 
 // One attempt of a task, as both a run's attempts and a node's history send it.
@@ -375,7 +400,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
             node_type: task.node_type,
             task_status: task.status,
             attempt: Math.max(0, task.attempts.length - 1),
-            image_tag: 'mock-1',
+            image_tag: imageTagOf(nodeId),
             created_at: rfc3339(run.created_at),
             started_at: rfc3339(task.attempts[0]?.started_at),
             completed_at: rfc3339(last?.finished_at),
@@ -394,6 +419,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
           };
         }),
         outage: null,
+        medians: mediansOf(tasks.map(({ task }) => task)),
       });
     },
   };

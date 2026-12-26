@@ -622,7 +622,7 @@ sequenceDiagram
 
 Before it starts a single-node run the UI fetches the node's task history: `GET /api/nodes/:project/:schema/:table/runs` → `run-controller.ListNodeTasks(project_name, schema_name, table_name, limit=50)`.
 This is a pure read with no side effects.
-`run-controller` executes one SQL query (`NodeRunRepository.List`) that picks the node's newest tasks, ordered by `runs.created_at DESC`, and joins every attempt of them, and works out where the time of each attempt went ("The stages of an attempt" in `components/run-controller.md`).
+`run-controller` executes one SQL query (`NodeRunRepository.List`) that picks the node's newest tasks, ordered by `runs.created_at DESC`, and joins every attempt of them, and works out where the time of each attempt went ("The stages of an attempt" in `components/run-controller.md`) and the medians of the node's last 10 succeeded runs ("`ListNodeTasks`" there).
 The result drives the node detail page and populates the release picker used by the `metadata_source=release_of_run` branch of Flow 9.
 The picker groups these runs client-side into the distinct releases the node can be re-run against — one entry per `image_tag` — and resolves the operator's pick to that snapshot's most-recent terminal run, whose `run_id` becomes the `source_run_id` sent to `StartSingleNodeRun`.
 

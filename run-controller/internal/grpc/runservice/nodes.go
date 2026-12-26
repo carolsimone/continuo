@@ -15,8 +15,9 @@ import (
 )
 
 // ListNodeTasks returns the most recent tasks of a node, newest run first, each
-// with its attempts and where the time of each went. An operation the operation
-// vocabulary does not declare is InvalidArgument.
+// with its attempts and where the time of each went, and the medians of the node's
+// last succeeded runs. An operation the operation vocabulary does not declare is
+// InvalidArgument.
 func (s *Server) ListNodeTasks(ctx context.Context, req *runv1.ListNodeTasksRequest) (*runv1.ListNodeTasksResponse, error) {
 	tenantID, err := requestTenant(ctx)
 	if err != nil {
@@ -29,7 +30,7 @@ func (s *Server) ListNodeTasks(ctx context.Context, req *runv1.ListNodeTasksRequ
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid operation: %v", err)
 	}
-	rows, err := s.reads.Nodes.ListNodeTasks(ctx, tenantID, req.GetProjectName(), req.GetSchemaName(), req.GetTableName(), operation, int(req.GetLimit()))
+	history, err := s.reads.Nodes.ListNodeTasks(ctx, tenantID, req.GetProjectName(), req.GetSchemaName(), req.GetTableName(), operation, int(req.GetLimit()))
 	if err != nil {
 		return nil, s.internalError("ListNodeTasks", err,
 			"project", req.GetProjectName(), "schema", req.GetSchemaName(), "table", req.GetTableName())
@@ -39,9 +40,12 @@ func (s *Server) ListNodeTasks(ctx context.Context, req *runv1.ListNodeTasksRequ
 		return nil, s.internalError("ListNodeTasks", err,
 			"project", req.GetProjectName(), "schema", req.GetSchemaName(), "table", req.GetTableName())
 	}
-	resp := &runv1.ListNodeTasksResponse{Tasks: make([]*runv1.NodeTask, 0, len(rows))}
-	for _, r := range rows {
-		resp.Tasks = append(resp.Tasks, toProtoNodeTask(r))
+	resp := &runv1.ListNodeTasksResponse{
+		Tasks:   make([]*runv1.NodeTask, 0, len(history.Tasks)),
+		Medians: toProtoMedians(history.Medians),
+	}
+	for _, t := range history.Tasks {
+		resp.Tasks = append(resp.Tasks, toProtoNodeTask(t))
 	}
 	if found {
 		resp.Outage = toProtoOutage(outage)
@@ -81,6 +85,27 @@ func toProtoNodeTask(n runreads.NodeTask) *runv1.NodeTask {
 		out.FailureClass, out.FailureReason = stringOrEmpty(latest.FailureClass), stringOrEmpty(latest.FailureReason)
 	}
 	return out
+}
+
+func toProtoMedians(m runreads.Medians) *runv1.NodeMedians {
+	out := &runv1.NodeMedians{
+		Runs:                num.ClampInt32(m.Runs),
+		Stages:              make([]*runv1.StageMedian, 0, len(m.Stages)),
+		WholeMilliseconds:   toProtoMedian(m.WholeMilliseconds),
+		CpuTimeMilliseconds: toProtoMedian(m.CPUTimeMilliseconds),
+		MemoryPeakBytes:     toProtoMedian(m.MemoryPeakBytes),
+	}
+	for _, s := range m.Stages {
+		out.Stages = append(out.Stages, &runv1.StageMedian{Stage: string(s.Stage), Milliseconds: toProtoMedian(&s.Milliseconds)})
+	}
+	return out
+}
+
+func toProtoMedian(m *runreads.Median) *runv1.Median {
+	if m == nil {
+		return nil
+	}
+	return &runv1.Median{Value: m.Value, Runs: num.ClampInt32(m.Runs)}
 }
 
 func toProtoOutage(o seeds.ViewOutage) *runv1.ViewOutage {

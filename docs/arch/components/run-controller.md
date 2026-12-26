@@ -755,6 +755,18 @@ Each row is one task with `tasks.operation = <operation>` (or, for `operation=ru
 
 Besides the rows, the response carries `outage` (field 2, a `ViewOutage`): the node's open row in `view_outages` (`state` `missing` or `stale`, `since` RFC3339, `seed_node_id` the seed whose load did it, lowercased `schema.table`, and `run_id` that load's run), read by `runreads.Nodes.ViewOutage` under the request's tenant, whatever the requested `operation`; unset when the node has none.
 
+It also carries `medians` (field 3, a `NodeMedians`): what the node's last succeeded runs took and used, so that a reader sees whether a number is a usual one.
+`runreads.mediansOf` works them out on each read, from the rows the read returns, and nothing is stored or decided from them:
+- They are of the newest 10 of the node's last 50 tasks of the requested `operation` whose latest attempt succeeded, each with the numbers of that attempt, so the time of a failed try is in none of them.
+  `runs` says how many there are, 0 when none succeeded.
+  `limit` cuts the tasks that are returned and never the medians: the read always takes 50.
+- There is one for each stage a run has a time for (`stages`), one of the whole time, one of the main container's CPU time and one of its memory peak.
+- A number the attempt does not have takes no place in its median, neither as zero: a stage that is `unknown` or that the attempt did not have, a whole time with an unknown `continuo_lease_wait` or with no recorded end, and a CPU time or a memory peak nobody measured.
+  So each median (`Median`) says how many `runs` it is of beside its `value`, and it is unset when no run has the number.
+- The median of an even count is the mean of the two in the middle, rounded half up to a whole millisecond or byte.
+
+They are not the `median_duration_sec` of `ListNodes`, which is of the time of the main container alone, over every succeeded task of the last 50.
+
 All timestamps are RFC3339 strings; empty string indicates the field is not yet populated.
 
 Implementation: `postgres.NodeRunRepository.List` reads the history in one SQL statement, so a task and its attempts are of the same moment.

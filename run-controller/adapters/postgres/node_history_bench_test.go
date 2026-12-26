@@ -5,12 +5,15 @@ package postgres_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
+	"github.com/carolsimone/continuo/run-controller/service/runreads"
 )
 
 // nodeHistoryPage is how many tasks the node page reads at once.
@@ -20,9 +23,11 @@ const nodeHistoryPage = 50
 // the node page reads them when it opens and every five seconds while one of
 // them goes on: of a node with 500 tasks and of one with 5,000, about seven
 // months of an hourly schedule. The node is one of 20 with as many tasks each,
-// and one task in twenty needed a second attempt.
+// and one task in twenty needed a second attempt. "newest-page" is the read of the
+// database, and "history" that read with what is worked out from it: the stages of
+// each attempt and the medians of the node.
 //
-//	go test -tags integration -run '^$' -bench BenchmarkListNodeTasks -benchtime 100x ./adapters/postgres/
+//	go test -tags integration -run '^$' -bench BenchmarkListNodeTasks -benchtime 100x -count 10 -benchmem ./adapters/postgres/
 func BenchmarkListNodeTasks(b *testing.B) {
 	ctx := context.Background()
 	db := newTestDB(b)
@@ -39,6 +44,16 @@ func BenchmarkListNodeTasks(b *testing.B) {
 					rows, err := repo.List(ctx, "svc_3", "analytics", "t_3", model.OperationRun, nodeHistoryPage)
 					require.NoError(b, err)
 					require.Len(b, rows, nodeHistoryPage)
+				}
+			})
+			nodes := runreads.NewNodes(
+				postgres.NewNodeReadRepository(func(string) postgres.NodeRunRepository { return repo }),
+				postgres.NewViewOutageRepository(db, nil), 24*time.Hour, ports.SystemClock{},
+			)
+			b.Run("history", func(b *testing.B) {
+				for range b.N {
+					_, err := nodes.ListNodeTasks(ctx, tenant, "svc_3", "analytics", "t_3", model.OperationRun, nodeHistoryPage)
+					require.NoError(b, err)
 				}
 			})
 		})

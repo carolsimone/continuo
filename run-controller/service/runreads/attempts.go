@@ -2,6 +2,7 @@ package runreads
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,6 +35,14 @@ type Attempt struct {
 	projection.TaskAttempt
 	Stages []stages.Stage
 	Whole  time.Duration
+}
+
+// wholeIsKnown reports whether Whole is all of the attempt's time. It is not when
+// nobody told how long the attempt waited for its node's lease, or when it ended.
+func (a Attempt) wholeIsKnown() bool {
+	return a.EndRecordedAt != nil && !slices.ContainsFunc(a.Stages, func(s stages.Stage) bool {
+		return s.Name == model.AttemptStageContinuoLeaseWait && s.State == model.AttemptStageStateUnknown
+	})
 }
 
 // ListRunAttempts returns one page of the attempts of tenantID's run runID,

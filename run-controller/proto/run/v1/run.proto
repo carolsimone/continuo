@@ -946,6 +946,36 @@ message ListNodeTasksResponse {
   // outage is the open outage of the node, a view a seed load left missing or
   // stale; unset when the node has none.
   ViewOutage outage = 2;
+  // medians are what the node's last succeeded runs took and used. They are the
+  // same whatever limit asks for.
+  NodeMedians medians = 3;
+}
+
+// NodeMedians are the medians of a node's numbers over its last succeeded runs:
+// the newest 10 of its last 50 tasks of the request's operation whose latest
+// attempt succeeded, each with the numbers of that attempt. A number the attempt
+// does not have, such as a stage that is unknown, takes no place in its median, so
+// each median says how many runs it is of. A median is unset when no run has the
+// number.
+message NodeMedians {
+  int32 runs = 1;                    // how many succeeded runs the medians are taken over, at most 10; 0 when none succeeded, and then no median is set
+  repeated StageMedian stages = 2;   // one for each stage a run has a time for, in the order the stages happen
+  Median whole_milliseconds = 3;     // of the whole times; the whole time of an attempt whose lease wait or end is unknown takes no place
+  Median cpu_time_milliseconds = 4;  // of the CPU times of the main container
+  Median memory_peak_bytes = 5;      // of the memory peaks of the main container
+}
+
+// StageMedian is the median of how long one stage lasted.
+message StageMedian {
+  string stage = 1;  // a stage of AttemptStage
+  Median milliseconds = 2;
+}
+
+// Median is the median of one number. For an even count of runs it is the mean of
+// the middle two, rounded to a whole number, half up.
+message Median {
+  int64 value = 1;
+  int32 runs = 2;  // how many runs have the number: at least 1, at most NodeMedians.runs
 }
 
 // ViewOutage is a view a seed load left missing or stale, until a task of the
