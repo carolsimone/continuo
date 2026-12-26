@@ -7,12 +7,16 @@ import (
 	"io"
 	"net/netip"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/testdeps"
 	"github.com/carolsimone/continuo/pkg/testdeps/testcontainer"
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -35,7 +39,9 @@ func takenPort(t *testing.T) string {
 		WaitingFor: wait.ForLog("LISTEN").WithStartupTimeout(time.Minute),
 	})
 	testcontainers.CleanupContainer(t, c, testcontainers.StopTimeout(0))
-	require.NoError(t, err)
+	if err != nil {
+		testdeps.Unavailable(t, "Docker starts no container: %v", err)
+	}
 	logs, err := c.Logs(ctx)
 	require.NoError(t, err)
 	defer func() { _ = logs.Close() }()
@@ -47,11 +53,12 @@ func takenPort(t *testing.T) string {
 }
 
 // Docker refuses to start a container on a port another program listens on.
-// Start removes that container and starts one that gets a free port.
+// Start removes that container and starts one that gets a free port and the same
+// files.
 func TestStart_StartsAgainWhenAProgramOfTheHostTookThePort(t *testing.T) {
 	ctx := context.Background()
 	taken := takenPort(t)
-	starts := 0
+	var started []string
 
 	c, err := testcontainer.Start(ctx, testcontainers.ContainerRequest{
 		Image:        image,
@@ -60,7 +67,7 @@ func TestStart_StartsAgainWhenAProgramOfTheHostTookThePort(t *testing.T) {
 		// free port.
 		HostConfigModifier: func(hc *container.HostConfig) {
 			port := taken
-			if starts > 0 {
+			if len(started) > 0 {
 				port = "0"
 			}
 			hc.PortBindings = network.PortMap{network.MustParsePort("6379/tcp"): {
@@ -68,17 +75,29 @@ func TestStart_StartsAgainWhenAProgramOfTheHostTookThePort(t *testing.T) {
 			}}
 		},
 		LifecycleHooks: []testcontainers.ContainerLifecycleHooks{{
-			PreStarts: []testcontainers.ContainerHook{func(context.Context, testcontainers.Container) error {
-				starts++
+			PreStarts: []testcontainers.ContainerHook{func(_ context.Context, c testcontainers.Container) error {
+				started = append(started, c.GetContainerID())
 				return nil
 			}},
 		}},
+		Files:      []testcontainers.ContainerFile{{Reader: strings.NewReader("the key"), ContainerFilePath: "/key", FileMode: 0o644}},
 		WaitingFor: wait.ForLog("Ready to accept connections").WithStartupTimeout(time.Minute),
 	})
 	testcontainers.CleanupContainer(t, c, testcontainers.StopTimeout(0))
 
 	require.NoError(t, err)
-	assert.Equal(t, 2, starts)
+	require.GreaterOrEqual(t, len(started), 2, "Docker started a container on a taken port")
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	require.NoError(t, err)
+	defer func() { _ = docker.Close() }()
+	_, err = docker.ContainerInspect(ctx, started[0], client.ContainerInspectOptions{})
+	require.True(t, errdefs.IsNotFound(err), "the container on the taken port is still there: %v", err)
+	key, err := c.CopyFileFromContainer(ctx, "/key")
+	require.NoError(t, err)
+	defer func() { _ = key.Close() }()
+	content, err := io.ReadAll(key)
+	require.NoError(t, err)
+	assert.Equal(t, "the key", string(content))
 	port, err := c.MappedPort(ctx, "6379/tcp")
 	require.NoError(t, err)
 	assert.NotEqual(t, taken, port.Port())

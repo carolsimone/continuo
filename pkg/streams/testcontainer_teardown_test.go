@@ -24,10 +24,11 @@ const (
 // its port, and on the two ways a test leaks a container where nothing reaps it
 // (Ryuk is off on macOS with colima):
 //
-//   - The statement after testcontainer.Start does not touch the container. A container whose wait strategy fails comes back together with
-//     the error, so a teardown registered after the error check never runs. The
-//     next statement must register it: testcontainers.CleanupContainer, a defer,
-//     or recording the container for a TestMain to terminate.
+//   - The statement after testcontainer.Start does not touch the container. A
+//     container whose wait strategy fails comes back together with the error, so
+//     a teardown registered after the error check never runs. The next statement
+//     must register it: testcontainers.CleanupContainer, a defer, or recording
+//     the container for a TestMain to terminate.
 //   - A TestMain both defers and calls os.Exit. os.Exit skips deferred calls, so
 //     a container terminated in a defer stays running after every run. TestMain
 //     calls os.Exit on the result of a function that holds the defers instead.

@@ -7,7 +7,6 @@ import (
 	"os"
 	"testing"
 
-	dockernetwork "github.com/moby/moby/api/types/network"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,16 +22,15 @@ func TestMain(m *testing.M) {
 // before Docker listens on it.
 func TestTheAPIServersContainersPublishOnePort(t *testing.T) {
 	Admin(t)
-	published := map[string]string{}
+	var published []string
 	for _, c := range apiServer.containers {
 		inspected, err := c.Inspect(context.Background())
 		require.NoError(t, err)
 		for port, bindings := range inspected.NetworkSettings.Ports {
 			for _, b := range bindings {
-				published[port.String()+" on "+b.HostIP.String()] = b.HostPort
+				published = append(published, port.String()+" on "+b.HostIP.String())
 			}
 		}
 	}
-	require.Len(t, published, 1)
-	assert.Contains(t, published, dockernetwork.MustParsePort(serverPort).String()+" on 127.0.0.1")
+	assert.Equal(t, []string{"6443/tcp on 127.0.0.1"}, published)
 }

@@ -31,8 +31,9 @@ func (c *fakeContainer) Terminate(context.Context, ...testcontainers.TerminateOp
 
 // fakeDocker starts containers in memory: the start of each fails with the next
 // of errs, and succeeds once they are used up. It reads the files of each
-// request, as testcontainers does to copy them into the container. Start's
-// integration test runs against the real Docker.
+// request, as testcontainers does to copy them into the container.
+// TestStart_StartsAgainWhenAProgramOfTheHostTookThePort checks the same against
+// the real Docker: the removal, the next container and its files.
 type fakeDocker struct {
 	errs       []error
 	containers []*fakeContainer
